@@ -1,17 +1,16 @@
 // @ts-check
 import { prepared } from "../core/recall-boundary.mjs";
 import { visibleCognitionEvidence } from "./store.mjs";
-import { dreamSources, sourceScope } from "./source-filter.mjs";
+import {
+  dreamSources,
+  sourceScope,
+  allDreamSources,
+} from "./source-filter.mjs";
 import { storyOpening } from "./consumption.mjs";
 
 /** @typedef {import("./store.mjs").Cognition} Cognition */
 /** @typedef {{shown?:Record<string,number>,line:string,evidenceIds:string[],commitDream?:()=>void}} Opening */
 /** @typedef {{line:string,refresh:() => Opening}} PreparedOpening */
-const watermarks = {
-  events: Number.MAX_SAFE_INTEGER,
-  diaries: Number.MAX_SAFE_INTEGER,
-  corrections: Number.MAX_SAFE_INTEGER,
-};
 
 /** @typedef {{id:string,version:number,content?:string,status?:string,fromPrivate?:boolean}} OpeningItem */
 /** @typedef {{summary:string,source_refs_json:string,cognition_version:number,scope_id:string}} AwakeningRow */
@@ -72,7 +71,7 @@ function cognitionOpening(runtime, ctx, { fresh, personIds = [] }) {
   const purged = (/** @type {Cognition} */ row) =>
     row.status === "disputed" &&
     !!purgeRevision.get(agentId, row.id, row.version);
-  const { read } = dreamSources(runtime, ctx, watermarks);
+  const { read } = dreamSources(runtime, ctx, allDreamSources);
   const candidate = prepared(
     db,
     `SELECT c.* FROM cognitions c WHERE c.agent_id=? AND (
@@ -185,7 +184,7 @@ function cognitionOpening(runtime, ctx, { fresh, personIds = [] }) {
       const currentShown = fresh
         ? {}
         : { ...memory.state(conversation).cognitionsShown };
-      const currentSources = dreamSources(runtime, ctx, watermarks);
+      const currentSources = dreamSources(runtime, ctx, allDreamSources);
       const currentRow = prepared(
         db,
         "SELECT * FROM cognitions WHERE agent_id=? AND id=? AND version=? AND status=?",

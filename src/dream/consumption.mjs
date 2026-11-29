@@ -1,7 +1,7 @@
 // @ts-check
 import { prepared } from "../core/recall-boundary.mjs";
-import { dreamFictionLabel, storyWatermarks } from "./story.mjs";
-import { dreamSources } from "./source-filter.mjs";
+import { dreamFictionLabel } from "./story.mjs";
+import { dreamSources, allDreamSources } from "./source-filter.mjs";
 import { visibleCognitionEvidence } from "./store.mjs";
 
 /** @typedef {{agentId:string,conversation:string}} Scope */
@@ -127,7 +127,7 @@ function awakeningMaterial(runtime, ctx) {
     db,
     "SELECT * FROM cognitions WHERE agent_id=? AND id=? AND version=? AND status='active' AND scope_id=?",
   );
-  const { read } = dreamSources(runtime, ctx, storyWatermarks);
+  const { read } = dreamSources(runtime, ctx, allDreamSources);
   /** @type {AwakeningSummary[]} */
   const summaries = [];
   /** @type {Map<string,string>} */

@@ -14,11 +14,13 @@ test("a completed cognitive run refreshes the selected page and filters", async 
       },
     },
     source = { dataset: { dreamSource: "0" } };
-  const reads = [];
+  const reads = [],
+    cards = [];
+  const boardButton = { dataset: { dreamSource: "1" } };
   const buttons = {
     "[data-dream-run]": [button],
     "[data-dream-detail]": [detail],
-    "[data-dream-source]": [source],
+    "[data-dream-source]": [source, boardButton],
   };
   const get = (id) => {
     if (!nodes.has(id))
@@ -49,15 +51,39 @@ test("a completed cognitive run refreshes the selected page and filters", async 
         limit: 6,
         lag: {},
       };
+    if (url.includes("/board-entry?"))
+      return {
+        kind: "comment",
+        title: "帖子标题",
+        body: "具体评论原文",
+        author: { kind: "admin" },
+      };
     if (url.includes("/revisions?"))
       return {
         cognition: { content: "新认知", version: 1 },
-        items: [{ version: 1, after_json: '{"content":"新认知"}' }],
+        people: [{ id: "30000", hasCard: true, label: "示例人物" }],
+        items: [
+          {
+            personId: "30000",
+            reason: "参照了原文",
+            version: 1,
+            after_json: '{"content":"新认知"}',
+          },
+        ],
         evidence: [
           {
             source_type: "diary",
             source_id: "diary",
             source_revision: 2,
+            title: "当时的日记",
+            mood: { mood: "高兴", intensity: 2, reason: "读到了回信" },
+            cognition_version: 1,
+          },
+          {
+            source_type: "board",
+            source_id: "comment",
+            kind: "comment",
+            title: "帖子标题",
             cognition_version: 1,
           },
         ],
@@ -96,6 +122,7 @@ test("a completed cognitive run refreshes the selected page and filters", async 
     api,
     action: (fn) => fn(),
     esc: String,
+    bindPersonCards: (target, agentId) => cards.push([target, agentId]),
     icon: () => "",
     foldOpen: () => false,
     fold: (id, title, body) =>
@@ -144,7 +171,22 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   assert.match(get("#dream-list").innerHTML, /新认知/);
   assert.ok(requests.every((p) => p.get("limit") === "5"));
   await detail.onclick();
-  assert.match(get("detail-slot").innerHTML, /新认知/);
+  const markup = get("detail-slot").innerHTML;
+  for (const expected of [
+    "新认知",
+    "当前人物卡",
+    "示例人物",
+    "参照了原文",
+    "当时的日记",
+    "高兴",
+    "读到了回信",
+    "留言评论",
+    "帖子标题",
+  ])
+    assert.ok(markup.includes(expected), expected);
+  assert.deepEqual(cards, [[get("detail-slot"), "agent-0"]]);
+  await boardButton.onclick();
+  assert.match(get("#dream-evidence").innerHTML, /具体评论原文/);
   await source.onclick();
   assert.deepEqual(reads, [["diary", "agent-0", 2]]);
   await get("#dream-prev").onclick();

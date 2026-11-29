@@ -7,8 +7,8 @@ import { checkpoint } from "./store.mjs";
 import {
   dreamSources,
   SOURCES,
-  SOURCE_PARTITIONS,
   sourceRoleColumn,
+  cognitivePartitions,
 } from "./source-filter.mjs";
 
 const tenMinutes = 600000;
@@ -61,7 +61,7 @@ export async function dreamLag(runtime, agentId, minimum = Infinity) {
   const db = runtime.memory.db,
     { starts } = checkpoint(db, agentId);
   const limits = { ...starts };
-  for (const partition of SOURCE_PARTITIONS) {
+  for (const partition of cognitivePartitions(runtime)) {
     const { from, cursor } = SOURCES[partition];
     const latest = prepared(
       db,
@@ -74,8 +74,8 @@ export async function dreamLag(runtime, agentId, minimum = Infinity) {
     { agentId, conversation: "@dream" },
     limits,
   );
-  const result = { events: 0, diaries: 0, corrections: 0 };
-  for (const partition of SOURCE_PARTITIONS) {
+  const result = { events: 0, diaries: 0, corrections: 0, board: 0 };
+  for (const partition of cognitivePartitions(runtime)) {
     let after = starts[partition];
     const threshold =
       minimum === Infinity || partition === "events" ? minimum : 1;
@@ -256,7 +256,7 @@ export class DreamScheduler {
         deep &&
         (!sleeping || stillSleeping) &&
         lag &&
-        (lag.events || lag.diaries || lag.corrections)
+        (lag.events || lag.diaries || lag.corrections || lag.board)
       ) {
         void runtime.dreams
           .run(role.id, {

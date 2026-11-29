@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prepared } from "../core/recall-boundary.mjs";
 import {
   dreamSources,
+  allDreamSources,
   SOURCES,
   SOURCE_PARTITIONS,
   sourceRoleColumn,
@@ -32,19 +33,16 @@ export const storyPatch = z.strictObject({
     )
     .max(3),
 });
-export const storyWatermarks = {
-  events: Number.MAX_SAFE_INTEGER,
-  diaries: Number.MAX_SAFE_INTEGER,
-  corrections: Number.MAX_SAFE_INTEGER,
-};
+
 export const dreamFictionLabel = "[虚构梦境 · 非现实事件]";
 
 /** @param {any} runtime @param {{agentId:string,conversation:string}} ctx */
 export function sampleStoryMaterial(runtime, ctx) {
-  const { read } = dreamSources(runtime, ctx, storyWatermarks);
+  const { read } = dreamSources(runtime, ctx, allDreamSources);
   /** @type {import("./source-filter.mjs").DreamSource[]} */
   const items = [];
   for (const partition of SOURCE_PARTITIONS) {
+    if (partition === "board") continue;
     const { from, cursor } = SOURCES[partition];
     const candidates = /** @type {{id:string}[]} */ (
       prepared(
@@ -95,7 +93,7 @@ export function commitStory(runtime, snapshot, patch) {
     const { read } = dreamSources(
       runtime,
       { agentId, conversation: "@dream" },
-      storyWatermarks,
+      allDreamSources,
     );
     if (
       snapshot.items.some(

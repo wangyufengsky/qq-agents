@@ -5,8 +5,15 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 
 /** @typedef {keyof typeof SOURCES} Partition */
 /** @typedef {Record<Partition, number>} Watermarks */
-/** @typedef {{id:string, seq:number, revision:number, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string}} SourceRow */
-/** @typedef {{id:string, type:"event"|"diary"|"correction", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null}} DreamSource */
+/** @typedef {{id:string, seq:number, revision:number, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
+/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,board?:{postId:string,title:string,author:{kind:string,id:string}}}} DreamSource */
+
+export const allDreamSources = {
+  events: Number.MAX_SAFE_INTEGER,
+  diaries: Number.MAX_SAFE_INTEGER,
+  corrections: Number.MAX_SAFE_INTEGER,
+  board: Number.MAX_SAFE_INTEGER,
+};
 
 export const SOURCES = Object.freeze({
   events: {
@@ -18,6 +25,11 @@ export const SOURCES = Object.freeze({
     from: "diary_revisions r JOIN diaries d ON d.id=r.id",
     cursor: "r.rowid",
     type: /** @type {const} */ ("diary"),
+  },
+  board: {
+    from: "dream_board_sources r",
+    cursor: "r.seq",
+    type: /** @type {const} */ ("board"),
   },
   corrections: {
     from: "memory_corrections r",
@@ -33,6 +45,13 @@ export function sourceRoleColumn(partition) {
 export const SOURCE_PARTITIONS = /** @type {Partition[]} */ (
   Object.keys(SOURCES)
 );
+
+/** @param {any} runtime */
+export function cognitivePartitions(runtime) {
+  return runtime.config?.board?.enabled
+    ? SOURCE_PARTITIONS
+    : SOURCE_PARTITIONS.filter((p) => p !== "board");
+}
 
 /** @param {unknown} value */
 export function sourceScope(value) {
@@ -142,6 +161,19 @@ export function dreamSources(runtime, ctx, limits) {
         direction: row.direction,
         kind: row.kind,
         senderId: row.sender_id,
+      };
+    } else if (partition === "board") {
+      if (!runtime.config?.board?.enabled) return null;
+      scopeId = "global";
+      text = row.body;
+      time = row.created_at;
+      eventFields = {
+        kind: row.post_id ? "comment" : "post",
+        board: {
+          postId: row.post_id ?? id,
+          title: row.title,
+          author: { kind: row.author_kind, id: row.author_id },
+        },
       };
     } else if (partition === "diaries") {
       eventFields = { revision: row.revision };
@@ -307,7 +339,7 @@ export function dreamSources(runtime, ctx, limits) {
           !needle ||
           (partition === "events"
             ? row.body
-            : partition === "diaries"
+            : partition === "diaries" || partition === "board"
               ? `${row.title}\n${row.body}`
               : row.value
           )
@@ -339,6 +371,7 @@ export function visibleSource(source, maxChars = 1600) {
     direction,
     kind,
     senderId,
+    board,
   } = source;
   return {
     id,
@@ -350,6 +383,7 @@ export function visibleSource(source, maxChars = 1600) {
     direction,
     kind,
     senderId,
+    ...(board && { board }),
     text: text.slice(0, maxChars),
     truncated: text.length > maxChars,
   };

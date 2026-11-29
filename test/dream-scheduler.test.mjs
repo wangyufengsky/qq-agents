@@ -207,6 +207,7 @@ test("overview lag counts all eligible diaries and corrections and filters prote
     events: 3,
     diaries: 3,
     corrections: 3,
+    board: 0,
   });
 });
 
