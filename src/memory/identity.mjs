@@ -16,6 +16,14 @@ const required = (value, max) => {
     throw Error("INVALID_SELF_TEXT");
   return value.trim();
 };
+function candidateSelfBody(mode, current, passage, max) {
+  if (mode !== "append" && mode !== "replace")
+    throw Error("SELF_EDIT_MODE_REQUIRED");
+  required(passage, max);
+  const body = mode === "append" ? current.body + "\n\n" + passage : passage;
+  required(body, max);
+  return body;
+}
 export function migrateIdentity(db) {
   if (db.prepare("PRAGMA user_version").get().user_version >= 4) return;
   db.exec(`CREATE TABLE IF NOT EXISTS self_versions(agent_id TEXT NOT NULL,version INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,version));
@@ -214,14 +222,16 @@ export class IdentityMemory {
       evidence = [],
       counterEvidence = [],
       scope = "interest",
+      mode,
       expectedVersion,
     } = input;
-    required(body, policy.maxBodyChars);
     required(reason, 2000);
     if (!["interest", "habit", "relationship"].includes(scope))
       throw Error("INVALID_SELF_SCOPE");
-    if (this.current()?.version !== expectedVersion)
+    const current = this.current();
+    if (!current || current.version !== expectedVersion)
       throw Error("SELF_VERSION_CONFLICT");
+    candidateSelfBody(mode, current, body, policy.maxBodyChars);
     const evidenceSnapshot = this.freeze(evidence, now),
       counterEvidenceSnapshot = this.freeze(counterEvidence, now),
       roots = evidenceSnapshot.roots;
@@ -235,6 +245,7 @@ export class IdentityMemory {
       counterEvidenceSnapshot,
       roots,
       scope,
+      mode,
       baseVersion: expectedVersion,
       revision: 1,
       status: "pending",
@@ -261,9 +272,11 @@ export class IdentityMemory {
       if (["accept", "revise"].includes(input.action)) {
         if (now < c.reviewAfter || ctx.turnStartedAt <= c.createdAt)
           throw Error("SELF_REVIEW_TOO_EARLY");
+        const current = this.current();
         if (
+          !current ||
           input.expectedVersion !== c.baseVersion ||
-          this.current()?.version !== c.baseVersion
+          current.version !== c.baseVersion
         )
           throw Error("SELF_VERSION_CONFLICT_REPROPOSE");
         if (c.evidenceSnapshot?.status !== "frozen")
@@ -282,10 +295,24 @@ export class IdentityMemory {
             new Set(roots.map((r) => r.episode)).size < 2)
         )
           throw Error("INSUFFICIENT_INDEPENDENT_EVIDENCE");
-        const body =
+        // Older candidates did not record whether their body was a passage or a full Self.
+        if (
+          c.mode !== undefined &&
+          input.mode !== undefined &&
+          c.mode !== input.mode
+        )
+          throw Error("SELF_EDIT_MODE_MISMATCH");
+        const mode = c.mode ?? input.mode;
+        const passage =
           input.action === "revise"
             ? required(input.body, policy.maxBodyChars)
             : c.body;
+        const body = candidateSelfBody(
+          mode,
+          current,
+          passage,
+          policy.maxBodyChars,
+        );
         if (/绝对服从|永久贬低|排斥所有异议|obey unconditionally/i.test(body))
           throw Error("CONTROLLING_SELF_CHANGE");
         const v = this.writeVersion(
@@ -298,11 +325,13 @@ export class IdentityMemory {
             counterEvidenceSnapshot: c.counterEvidenceSnapshot,
             actor: "subject-review",
             candidateId: c.id,
+            mode,
             expectedVersion: input.expectedVersion,
           },
           now,
           policy.maxBodyChars,
         );
+        c.mode = mode;
         c.acceptedVersion = v.version;
         c.status = "accepted";
       } else c.status = input.action === "observe" ? "observing" : "rejected";

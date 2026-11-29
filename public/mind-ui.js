@@ -191,7 +191,7 @@ function selfMarkup(a, data) {
   const candidates = data.candidates
     .map(
       (c) =>
-        `<details class="record"><summary><span class="mind-summary-main">${esc(selfScopes[c.scope] || c.scope)} · ${esc(c.body)}</span>${mindState(c.status)}</summary><pre>${esc(c.body)}</pre><p>${esc(c.reason)}</p><p class="mind-meta">基于 v${c.baseVersion} · 提出于 ${esc(conversationLabel(c.conversation))}</p><p>最早回顾：${mindTime(c.reviewAfter)}</p><p class="mono">来源：${esc(c.evidence.join(", "))}<br>反例：${esc(c.counterEvidence.join(", "))}</p>${mindEvidence(c.evidenceSnapshot)}${c.counterEvidence.length ? mindEvidence(c.counterEvidenceSnapshot) : ""}${c.reviews.map((r) => `<p>${esc(r.action)} · ${esc(r.reason)} · ${mindTime(r.at)}</p>`).join("")}</details>`,
+        `<details class="record"><summary><span class="mind-summary-main">${esc(selfScopes[c.scope] || c.scope)} · ${esc(c.body)}</span>${mindState(c.status)}</summary><pre>${esc(c.body)}</pre><p>${esc(c.reason)}</p><p class="mind-meta">${c.mode === "append" ? "新增" : c.mode === "replace" ? "覆盖" : "旧版候选"} · 基于 v${c.baseVersion} · 提出于 ${esc(conversationLabel(c.conversation))}</p><p>最早回顾：${mindTime(c.reviewAfter)}</p><p class="mono">来源：${esc(c.evidence.join(", "))}<br>反例：${esc(c.counterEvidence.join(", "))}</p>${mindEvidence(c.evidenceSnapshot)}${c.counterEvidence.length ? mindEvidence(c.counterEvidenceSnapshot) : ""}${c.reviews.map((r) => `<p>${esc(r.action)} · ${esc(r.reason)} · ${mindTime(r.at)}</p>`).join("")}</details>`,
     )
     .join("");
   const appearance =

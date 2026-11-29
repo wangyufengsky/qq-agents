@@ -227,6 +227,7 @@ test("private files are bounded, allowlisted, owner-scoped, and protected across
       body: "private code",
       reason: "reason",
       evidence: [r.sourceRecordId],
+      mode: "append",
       scope: "interest",
       expectedVersion: 1,
     }),

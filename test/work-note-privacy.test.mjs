@@ -203,6 +203,7 @@ test("note-derived diaries and subsequent notes keep all inherited markers", asy
       body: "derived",
       reason: "test",
       evidence: [f.source.id],
+      mode: "append",
       scope: "interest",
       expectedVersion: 1,
     }),

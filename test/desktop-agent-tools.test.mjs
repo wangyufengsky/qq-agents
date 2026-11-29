@@ -232,6 +232,7 @@ test("desktop diary, Self candidates and projects retain the existing ownership 
     /RECALL_SOURCE_NOT_ALLOWED/,
   );
   const candidate = await call("self_propose", {
+    mode: "append",
     body: "我喜欢在桌边听大家聊天。",
     reason: "桌面试聊",
     evidence: [],
