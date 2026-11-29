@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### Dream Agent 设计沿革（[#421](https://github.com/wangyufengsky/qq-agents/pull/421)）
+
+- 整理认知梦和幻想梦的设计取舍，记录四阶段交付与后续证据、时限和管理台变化，提供实现、测试和现行指南入口。仅更新文档。
+
 ### 认知梦关联阅读与留言板证据（[#420](https://github.com/wangyufengsky/qq-agents/pull/420)）
 
 - 每个认知版本可查看改变看法的理由、有关人物的当前人物卡、所引日记的标题和具体版本，以及记录时的心情与原因。
