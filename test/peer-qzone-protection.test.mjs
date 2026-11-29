@@ -234,6 +234,7 @@ test("shared Self, person and board writes cannot launder a peer-tainted context
             reason: "reason",
             evidence: [],
             counterEvidence: [],
+            mode: "append",
             scope: "interest",
             expectedVersion: 1,
           }

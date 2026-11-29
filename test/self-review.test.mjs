@@ -48,6 +48,7 @@ function event(m, n, extra = {}) {
 function propose(runtime, evidence, scope = "habit") {
   return runtime.memory.bind(id).identity.propose(
     {
+      mode: "append",
       body: "继续探索兴趣和习惯",
       reason: "回顾原始经历",
       evidence,
@@ -587,6 +588,7 @@ test("F3 review: restore retains frozen counterevidence; cross-chat excerpts rem
   const counter = event(m, 2, { body: "相反的观察" });
   const candidate = m.identity.propose(
     {
+      mode: "append",
       body: "尝试一种新的兴趣",
       reason: "回顾并保留反例",
       evidence: [privateSource.id],

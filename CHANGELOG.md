@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### Self 候选明确选择新增或覆盖（[#422](https://github.com/wangyufengsky/qq-agents/pull/422)）
+
+- 提出候选时选择新增段落或覆盖全文，工具说明和管理台标明两种效果。旧候选在采纳或修订时补选模式；已有正式版本保留。回退旧框架时使用升级前备份，详见 [Self 指南](docs/SELF-CONTEXT.md)。
+
 ### Dream Agent 设计沿革（[#421](https://github.com/wangyufengsky/qq-agents/pull/421)）
 
 - 整理认知梦和幻想梦的设计取舍，记录四阶段交付与后续证据、时限和管理台变化，提供实现、测试和现行指南入口。仅更新文档。

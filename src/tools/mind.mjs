@@ -38,6 +38,7 @@ const restFields = {
   durationMs: z.number().int().min(60000).max(86400000),
   earlyWake: z.enum(["none", "owner", "direct"]).default("owner"),
 };
+const selfEditMode = z.enum(["append", "replace"]);
 const reviewFields = { id: text.max(180), expectedRevision: version };
 export const mindDefinitions = {
   ...frameworkDefinitions,
@@ -51,30 +52,34 @@ export const mindDefinitions = {
     z.object({ offset: z.number().int().min(0).default(0) }).strict(),
   ],
   self_candidates: [
-    "分页读取独立候选和回顾状态；候选不是已生效人格。",
+    "分页读取 Self 候选的 mode、正文和回顾状态。旧候选可能没有 mode。",
     z.object({ offset: z.number().int().min(0).default(0) }).strict(),
   ],
   self_propose: [
-    "提出 self 候选，不能直接改写正式 self。提供原始经历、反例和原因；当前版本冲突应重读后重新考虑。",
+    "提出 Self 候选，必须选 mode。增加一条习惯选 append（新增），body 只写新段落，采纳后保留原文并空一行追加。整体改写选 replace（覆盖），先 self_read，再把想保留的内容写进 body 的完整新全文，采纳后整篇替换。提供原始经历、反例、理由与当前版本，版本冲突时重读。成功返回待回顾候选。",
     z
       .object({
         body: text.max(16000),
         reason: text.max(2000),
         evidence: ids,
         counterEvidence: ids.default([]),
+        mode: selfEditMode,
         scope: z.enum(["interest", "habit", "relationship"]),
         expectedVersion: version,
       })
       .strict(),
   ],
   self_review: [
-    "仅主体可延后回顾候选：采纳/修订/继续观察/拒绝。重复引用、同场争论不构成独立证据；固定账号和权限不能改。",
+    "仅主体可延后回顾 Self 候选。accept 采用候选正文，revise 用本次 body 修订并采纳，均沿用候选 mode：append（新增）只追加新段落，replace（覆盖）用完整新全文替换原文。旧候选缺 mode 时须在采纳或修订时明确选；成功返回 acceptedVersion。observe 继续观察，reject 拒绝。重复引用、同场争论不算独立证据，固定账号和权限不能改。",
     z
       .object({
         id: text,
         expectedRevision: version,
         expectedVersion: version,
         action: z.enum(["accept", "revise", "observe", "reject"]),
+        mode: selfEditMode
+          .optional()
+          .describe("旧候选采纳或修订时补选；已有模式须与候选一致。"),
         reason: text.max(2000),
         body: text.max(16000).optional(),
       })

@@ -81,6 +81,7 @@ function setup(t) {
 function interest(f, evidence) {
   return f.mem.identity.propose(
     {
+      mode: "append",
       body: "探索新的兴趣",
       reason: "回顾来源",
       evidence,

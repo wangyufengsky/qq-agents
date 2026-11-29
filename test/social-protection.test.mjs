@@ -248,6 +248,7 @@ test("persisted social taint survives deleted sources and defeats ordinary grant
       reason: "private",
       evidence: [],
       counterEvidence: [],
+      mode: "append",
       scope: "interest",
       expectedVersion: 1,
     }),

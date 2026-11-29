@@ -388,7 +388,7 @@ test("Self shows the current self first and folds the rest with what each holds"
   );
   for (const body of ["喜欢深夜聊天", "喜欢看星星"])
     m.identity.propose(
-      { body, reason: "最近常这样", expectedVersion: 2 },
+      { body, mode: "append", reason: "最近常这样", expectedVersion: 2 },
       { conversation: "group:20000" },
       agent.selfPolicy,
       T0 + 2000,

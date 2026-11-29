@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fixture, config, context, settle, temp } from "./helpers.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { ConfigStore } from "../src/core/config.mjs";
 const event = (m, n, extra = {}) =>
@@ -24,6 +25,7 @@ const enabled = () => {
   return c;
 };
 const proposal = (m, e) => ({
+  mode: "append",
   body: "喜欢慢慢观察和交流。",
   reason: "不同经历支持尝试",
   evidence: [e.id],
@@ -92,6 +94,110 @@ test("candidate is inert, delayed, reviewed only by subject; current turn versio
   assert.equal(m.identity.current().version, 2);
   assert.equal(m.identity.get("self_candidates", c.id).status, "accepted");
 });
+test("Self discovery and review distinguish appending a passage from replacing the full text", async (t) => {
+  for (const mode of ["append", "replace"]) {
+    for (const action of ["accept", "revise"]) {
+      const { runtime, store } = fixture(t, { cfg: enabled() });
+      const m = store.bind("agent-0");
+      const original = m.identity.current().body;
+      const chat = context(runtime);
+      const input = { ...proposal(m, event(m, 1)), mode };
+      const [spec] = scopedCatalog(runtime, chat, {
+        names: ["self_propose"],
+      }).tools;
+      assert.deepEqual(spec.inputSchema.properties.mode.enum, [
+        "append",
+        "replace",
+      ]);
+      assert.ok(spec.inputSchema.required.includes("mode"));
+      assert.match(spec.description, /新增/);
+      assert.match(spec.description, /覆盖/);
+      await assert.rejects(
+        runtime.callTool(chat, "self_propose", { ...input, mode: undefined }),
+      );
+      const candidate = await runtime.callTool(chat, "self_propose", input);
+      assert.equal(candidate.mode, mode);
+      runtime.clock = () => new Date(candidate.reviewAfter + 1);
+      const subject = context(runtime, "agent-0", "@subject");
+      const [review] = scopedCatalog(runtime, subject, {
+        names: ["self_review"],
+      }).tools;
+      assert.match(review.description, /新增/);
+      assert.match(review.description, /覆盖/);
+      const args = {
+        id: candidate.id,
+        expectedVersion: 1,
+        expectedRevision: 1,
+        reason: "延后回顾",
+        action,
+        ...(action === "revise" ? { body: "修订的文字" } : {}),
+      };
+      const reviewed = await runtime.callTool(subject, "self_review", args);
+      const passage = args.body ?? input.body;
+      assert.equal(
+        m.identity.current().body,
+        mode === "append" ? original + "\n\n" + passage : passage,
+      );
+      assert.equal(reviewed.acceptedVersion, 2);
+      await assert.rejects(
+        runtime.callTool(subject, "self_review", args),
+        /CANDIDATE_CLOSED/,
+      );
+      assert.equal(m.identity.history().length, 2);
+    }
+  }
+});
+
+test("Self review preserves pending candidates on length or mode errors and requires a choice for legacy data", (t) => {
+  const { runtime, store } = fixture(t, { cfg: enabled() });
+  const m = store.bind("agent-0"),
+    policy = runtime.agent("agent-0").selfPolicy;
+  const original = m.identity.current();
+  const input = { ...proposal(m, event(m, 1)), mode: "append" };
+  const ctx = context(runtime);
+  assert.throws(
+    () => m.identity.propose({ ...input, mode: undefined }, ctx, policy, 100),
+    /SELF_EDIT_MODE_REQUIRED/,
+  );
+  const tight = { ...policy, maxBodyChars: original.body.length + 2 };
+  assert.throws(
+    () => m.identity.propose(input, ctx, tight, 100),
+    /INVALID_SELF_TEXT/,
+  );
+  const c = m.identity.propose(input, ctx, policy, 100);
+  const subject = {
+    conversation: "@subject",
+    turnStartedAt: c.reviewAfter + 1,
+  };
+  const args = {
+    id: c.id,
+    expectedVersion: 1,
+    expectedRevision: 1,
+    reason: "回顾后决定",
+    action: "accept",
+  };
+  const review = (extra, limit = policy) =>
+    m.identity.review(
+      { ...args, ...extra },
+      subject,
+      limit,
+      subject.turnStartedAt,
+    );
+  assert.throws(() => review({}, tight), /INVALID_SELF_TEXT/);
+  assert.throws(() => review({ mode: "replace" }), /SELF_EDIT_MODE_MISMATCH/);
+  assert.deepEqual(m.identity.get("self_candidates", c.id), c);
+  delete c.mode;
+  m.identity.put("self_candidates", c);
+  assert.throws(() => review({}), /SELF_EDIT_MODE_REQUIRED/);
+  assert.throws(
+    () => review({ action: "revise", body: "另一段" }),
+    /SELF_EDIT_MODE_REQUIRED/,
+  );
+  assert.deepEqual(m.identity.current(), original);
+  assert.equal(review({ mode: "append" }).mode, "append");
+  assert.equal(m.identity.current().body, original.body + "\n\n" + input.body);
+});
+
 test("a restricted turn can withdraw its own Self candidate without adding text", async (t) => {
   const { runtime, store } = fixture(t, { cfg: enabled() });
   const memory = store.bind("agent-0"),
