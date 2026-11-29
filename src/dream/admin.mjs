@@ -8,6 +8,7 @@ import {
   cognitionHistoryPage,
   rollbackCognition,
 } from "./store.mjs";
+import { dreamSources, allDreamSources } from "./source-filter.mjs";
 import { category, scopeId } from "./validator.mjs";
 
 const roleId = z.string().min(1);
@@ -28,6 +29,52 @@ function overviewProfile(profile) {
     backendId: profile?.backend.id ?? null,
     model: profile?.definition.model ?? null,
     dedicated: profile?.backend.functionalAgentOnly === true,
+  };
+}
+
+/** @param {any} memory @param {any} ref */
+function evidenceContext(memory, ref) {
+  const { db, agentId } = memory;
+  let title, metadata;
+  if (ref.source_type === "diary" && ref.source_revision) {
+    const row = prepared(
+      db,
+      `SELECT r.title,r.metadata FROM diary_revisions r JOIN diaries d ON d.id=r.id
+      WHERE d.agent_id=? AND r.id=? AND r.revision=?`,
+    ).get(agentId, ref.source_id, ref.source_revision);
+    if (row) {
+      title = row.title;
+      metadata = JSON.parse(String(row.metadata));
+    }
+  } else if (ref.source_type === "event") {
+    const row = prepared(
+      db,
+      "SELECT payload FROM events WHERE agent_id=? AND id=? AND kind IN ('subject.log','message.sent')",
+    ).get(agentId, ref.source_id);
+    if (row) {
+      const payload = JSON.parse(String(row.payload));
+      metadata = {
+        moodId: payload.moodId,
+        people: payload.personCard?.personId
+          ? [payload.personCard.personId]
+          : [],
+      };
+    }
+  }
+  const moodRow =
+    metadata?.moodId &&
+    prepared(db, "SELECT value FROM moods WHERE agent_id=? AND id=?").get(
+      agentId,
+      metadata.moodId,
+    );
+  const mood = moodRow && JSON.parse(String(moodRow.value));
+  return {
+    ...ref,
+    ...(title && { title }),
+    ...(metadata?.people && { people: metadata.people }),
+    ...(mood?.action === "set" && {
+      mood: { mood: mood.mood, intensity: mood.intensity, reason: mood.reason },
+    }),
   };
 }
 
@@ -94,6 +141,21 @@ export async function dreamAdmin(runtime, method, url, readBody) {
       const filters = queryOptions.parse(query);
       return send(cognitionHistoryPage(db, agent.id, filters));
     }
+    if (method === "GET" && path === "/api/dreams/board-entry") {
+      const agent = agentFromQuery();
+      const source = dreamSources(
+        runtime,
+        { agentId: agent.id, conversation: "@dream" },
+        allDreamSources,
+      ).read(roleId.parse(params.id));
+      if (!source?.board) return send({ error: "RECORD_NOT_FOUND" }, 404);
+      return send({
+        ...source.board,
+        kind: source.kind,
+        body: source.text,
+        time: source.time,
+      });
+    }
     if (method === "GET" && path === "/api/dreams/correction") {
       const agent = agentFromQuery();
       return send(
@@ -126,19 +188,57 @@ export async function dreamAdmin(runtime, method, url, readBody) {
         "SELECT * FROM cognitions WHERE agent_id=? AND id=?",
       ).get(agent.id, id);
       if (!cognition) return send({ error: "RECORD_NOT_FOUND" }, 404);
-      const rows = prepared(
-        db,
-        "SELECT * FROM cognition_revisions WHERE agent_id=? AND cognition_id=? ORDER BY version DESC",
-      ).all(agent.id, id);
-      const evidence = prepared(
-        db,
-        "SELECT * FROM cognition_evidence WHERE agent_id=? AND cognition_id=? ORDER BY cognition_version DESC,source_id",
-      ).all(agent.id, id);
+      const rows = /** @type {{after_json:string}[]} */ (
+        prepared(
+          db,
+          "SELECT * FROM cognition_revisions WHERE agent_id=? AND cognition_id=? ORDER BY version DESC",
+        ).all(agent.id, id)
+      );
+      const evidence = /** @type {{source_type:string,source_id:string}[]} */ (
+        prepared(
+          db,
+          "SELECT * FROM cognition_evidence WHERE agent_id=? AND cognition_id=? ORDER BY cognition_version DESC,source_id",
+        ).all(agent.id, id)
+      );
       const links = prepared(
         db,
         "SELECT * FROM cognition_links WHERE agent_id=? AND (from_id=? OR to_id=?) ORDER BY created_at DESC",
       ).all(agent.id, id, id);
-      return send({ cognition, items: rows, evidence, links });
+      const memory = runtime.memory.bind(agent.id);
+      const items = rows.map((row) => {
+        const snapshot = JSON.parse(String(row.after_json));
+        const personId = /^user:(\d+):/.exec(snapshot.subject_key)?.[1];
+        return { ...row, ...(personId && { personId }) };
+      });
+      const sources = evidence.map((ref) => {
+        if (ref.source_type !== "board") return evidenceContext(memory, ref);
+        const row =
+          runtime.config.board.enabled &&
+          prepared(
+            db,
+            "SELECT title,post_id FROM dream_board_sources WHERE agent_id=? AND id=?",
+          ).get(agent.id, ref.source_id);
+        return {
+          ...ref,
+          available: !!row,
+          ...(row && {
+            title: row.title,
+            kind: row.post_id ? "comment" : "post",
+          }),
+        };
+      });
+      const people = [
+        ...new Set(
+          [
+            ...items.map((row) => row.personId),
+            ...sources.flatMap((ref) => ref.people ?? []),
+          ].filter(Boolean),
+        ),
+      ].map((id) => {
+        const card = memory.identity.personCard(id);
+        return { id, label: card?.call || id, hasCard: !!card };
+      });
+      return send({ cognition, items, evidence: sources, links, people });
     }
     if (method === "POST" && revisionPath?.[2] === "rollback") {
       const input = z

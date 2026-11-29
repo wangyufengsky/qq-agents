@@ -4,7 +4,10 @@ import { randomBytes } from "node:crypto";
 import { dreamAdmin } from "../src/dream/admin.mjs";
 import { listCognitions } from "../src/dream/store.mjs";
 import { createServer } from "../src/server.mjs";
-import { config, fixture } from "./helpers.mjs";
+import { Board, ADMIN_AUTHOR } from "../src/core/board.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { restoreExport } from "../src/memory/migrate.mjs";
+import { config, fixture, context } from "./helpers.mjs";
 
 test("administrator alone can read, trigger, filter, roll back, pause and delete role cognitions", async (t) => {
   const cfg = config(2);
@@ -226,4 +229,158 @@ test("cognition history counts only matching rows and pages deterministically by
     listCognitions(f.store.db, "agent-0", { category: "fact" })[0].id,
     "b",
   );
+});
+
+test("a cognition connects the cited diary revision, its original mood, the current card and individual board entries", async (t) => {
+  const cfg = config(2),
+    role = cfg.agents[0].id;
+  cfg.board.enabled = true;
+  cfg.agents[0].dream.enabled = true;
+  let diary, post, comment, unread, hiddenDuringRun;
+  let sourceIds = [];
+  const f = fixture(t, {
+    cfg,
+    run: async (p) => {
+      const page = await p.callTool("memory_search", { query: "留言样本" });
+      sourceIds = page.items.map((x) => x.id);
+      const source = await p.callTool("memory_read", { id: comment.id });
+      assert.equal(source.board.postId, post.id);
+      assert.equal(source.kind, "comment");
+      await assert.rejects(
+        p.callTool("memory_read", { id: unread.id }),
+        /DREAM_EVIDENCE_NOT_FOUND/,
+      );
+      await p.callTool("dream_cognition_submit", {
+        schemaVersion: 1,
+        awakeningSummary: "",
+        noChangesReason: null,
+        operations: [
+          {
+            op: "ADD",
+            scopeId: "global",
+            category: "reflection",
+            subjectKey: "user:30000:board",
+            content: "对留言有了新的理解",
+            epistemicStatus: "reported",
+            confidence: 0.7,
+            importance: 0.5,
+            reason: "读到了进一步解释",
+            evidenceIds: [diary.id, post.id, comment.id],
+          },
+        ],
+      });
+      if (hiddenDuringRun) hiddenDuringRun();
+    },
+  });
+  const board = new Board(f.store.db);
+  const write = (args) =>
+    board.write({
+      author: ADMIN_AUTHOR,
+      now: Date.now(),
+      timeZone: "UTC",
+      body: "留言样本",
+      ...args,
+    });
+  post = write({ title: "留言样本主题" });
+  comment = write({ postId: post.id, body: "留言样本解释" });
+  unread = write({ title: "另一帖" });
+  const memory = f.store.bind(role);
+  const readPost = () =>
+    f.runtime.callTool(context(f.runtime, role), "board_read", {
+      postId: post.id,
+    });
+  await readPost();
+  await readPost();
+  memory.identity.savePersonCard(
+    { personId: "30000", call: "小林", body: "初次印象" },
+    { author: "admin", now: Date.now() },
+  );
+  memory.identity.setMood(
+    { mood: "开心", reason: "收到了留言", intensity: 2 },
+    { now: Date.now() },
+  );
+  diary = memory.diaryWrite({
+    title: "原始标题",
+    body: "示例日记",
+    people: ["30000"],
+  });
+  const run = () => f.runtime.dreams.run(role, { mode: "nap" });
+  assert.equal((await run()).status, "COMMITTED");
+  assert.deepEqual(new Set(sourceIds), new Set([post.id, comment.id]));
+  assert.equal(
+    f.store.db.prepare("SELECT count(*) AS n FROM board_reads").get().n,
+    0,
+  );
+  memory.diaryRevise({
+    id: diary.id,
+    expectedRevision: 1,
+    title: "修订标题",
+    body: "后来修订",
+    people: [],
+  });
+  memory.identity.setMood(
+    { mood: "平静", reason: "读完了", intensity: 1 },
+    { now: Date.now() },
+  );
+  memory.identity.savePersonCard(
+    {
+      personId: "30000",
+      call: "林同学",
+      body: "现在的印象",
+      expectedRevision: 1,
+    },
+    { author: "admin", now: Date.now() },
+  );
+  const id = listCognitions(f.store.db, role, {})[0].id;
+  const get = (path, agent = role) =>
+    dreamAdmin(
+      f.runtime,
+      "GET",
+      new URL("/api/dreams/" + path + "&agentId=" + agent, "http://localhost"),
+      () => assert.fail(),
+    );
+  const history = async () =>
+    (await get("cognitions/" + id + "/revisions?")).result;
+  const data = await history();
+  const ref = data.evidence.find((e) => e.source_type === "diary");
+  assert.deepEqual(
+    [ref.title, ref.source_revision, ref.people, ref.mood],
+    [
+      "原始标题",
+      1,
+      ["30000"],
+      { mood: "开心", intensity: 2, reason: "收到了留言" },
+    ],
+  );
+  assert.deepEqual(data.people, [
+    { id: "30000", label: "林同学", hasCard: true },
+  ]);
+  assert.equal(data.items[0].reason, "读到了进一步解释");
+  assert.equal(data.items[0].personId, "30000");
+  const target = "board-entry?id=" + comment.id;
+  assert.equal((await get(target)).result.body, "留言样本解释");
+  assert.equal((await get(target, "agent-1")).status, 404);
+  const isolated = new MemoryStore(":memory:");
+  t.after(() => isolated.close());
+  restoreExport(isolated.bind(role), memory.export());
+  assert.equal(
+    isolated.db.prepare("SELECT status FROM cognitions").get().status,
+    "disputed",
+  );
+  f.runtime.config.board.enabled = false;
+  assert.equal((await get(target)).status, 404);
+  f.runtime.config.board.enabled = true;
+  board.remove(post.id, Date.now());
+  assert.equal((await get(target)).status, 404);
+  assert.equal((await history()).cognition.status, "disputed");
+  assert.doesNotMatch(JSON.stringify(await history()), /读到了进一步解释/);
+
+  post = write({ title: "下一封留言样本" });
+  comment = write({ postId: post.id });
+  await readPost();
+  hiddenDuringRun = () => board.retract(ADMIN_AUTHOR, comment.id, Date.now());
+  const interrupted = await run();
+  assert.equal(interrupted.status, "FAILED");
+  assert.equal(interrupted.errorCode, "DREAM_EVIDENCE_NOT_FOUND");
+  assert.equal((await get("board-entry?id=" + post.id)).status, 200);
 });

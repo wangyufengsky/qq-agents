@@ -1,5 +1,5 @@
 // @ts-check
-import { sampleStoryMaterial, storyWatermarks } from "./story.mjs";
+import { sampleStoryMaterial } from "./story.mjs";
 import { randomUUID } from "node:crypto";
 import { prepared } from "../core/recall-boundary.mjs";
 import {
@@ -7,6 +7,8 @@ import {
   SOURCES,
   dreamSources,
   sourceRoleColumn,
+  cognitivePartitions,
+  allDreamSources,
 } from "./source-filter.mjs";
 import { parsePatch, validateEvidence } from "./validator.mjs";
 
@@ -19,7 +21,7 @@ import { parsePatch, validateEvidence } from "./validator.mjs";
 
 /** @param {Database} db @param {string} agentId */
 export function checkpoint(db, agentId) {
-  const starts = { events: 0, diaries: 0, corrections: 0 };
+  const starts = { events: 0, diaries: 0, corrections: 0, board: 0 };
   let version = 0;
   const rows = prepared(
     db,
@@ -67,7 +69,7 @@ export function startDream(
     const { starts, version } = checkpoint(db, agentId);
     const limits = { ...starts };
     if (mode !== "imaginative")
-      for (const partition of SOURCE_PARTITIONS) {
+      for (const partition of cognitivePartitions(runtime)) {
         const { from, cursor } = SOURCES[partition];
         const last = prepared(
           db,
@@ -86,7 +88,7 @@ export function startDream(
       limits,
     );
     if (mode !== "imaginative")
-      for (const partition of SOURCE_PARTITIONS) {
+      for (const partition of cognitivePartitions(runtime)) {
         for (const row of sources.scan(
           partition,
           starts[partition],
@@ -142,7 +144,7 @@ export function startDream(
       runId,
       agentId,
       cursorStart: starts,
-      cursorEnd: mode === "imaginative" ? storyWatermarks : cursorEnd,
+      cursorEnd: mode === "imaginative" ? allDreamSources : cursorEnd,
       snapshotVersion: version,
       items: items.sort(
         (a, b) =>
@@ -222,7 +224,7 @@ export function visibleCognitionEvidence(db, row, read) {
   for (const ref of evidence) {
     if (ref.source_type === "diary" && !ref.source_revision) return null;
     const source = read(ref.source_id, ref.source_revision || undefined);
-    if (!source) return null;
+    if (!source || source.type !== ref.source_type) return null;
     for (const scope of source.sourceScopes) scopes.add(scope);
   }
   // Upgrade the in-memory projection too: historical rows can predate transitive scope tracking.
@@ -695,7 +697,7 @@ export function reconcileCognitionProvenance(memory) {
   const { read } = dreamSources(
     { memory: memory.store },
     { agentId, conversation: "@dream" },
-    allSources,
+    allDreamSources,
   );
   for (const before of rows) {
     const refs = storedEvidence(db, before);
@@ -715,12 +717,6 @@ export function reconcileCognitionProvenance(memory) {
   }
 }
 
-const allSources = {
-  events: Number.MAX_SAFE_INTEGER,
-  diaries: Number.MAX_SAFE_INTEGER,
-  corrections: Number.MAX_SAFE_INTEGER,
-};
-
 /** @param {any} runtime @param {string} agentId @param {number} version @param {string} time */
 function rebuildAwakening(runtime, agentId, version, time) {
   const db = runtime.memory.db,
@@ -730,7 +726,7 @@ function rebuildAwakening(runtime, agentId, version, time) {
   const { read } = dreamSources(
     runtime,
     { agentId, conversation: "@dream" },
-    allSources,
+    allDreamSources,
   );
   const rows = /** @type {Iterable<Cognition>} */ (
     prepared(
@@ -788,7 +784,7 @@ export function rollbackCognition(
     const { read } = dreamSources(
       runtime,
       { agentId, conversation: "@dream" },
-      allSources,
+      allDreamSources,
     );
     if (!visibleCognitionEvidence(db, original, read))
       throw Error("DREAM_ROLLBACK_FAILED");

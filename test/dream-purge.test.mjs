@@ -8,12 +8,11 @@ import {
   rollbackCognition,
   startDream,
 } from "../src/dream/store.mjs";
-import { dreamSources } from "../src/dream/source-filter.mjs";
+import { dreamSources, allDreamSources } from "../src/dream/source-filter.mjs";
 import {
   cognitionContext,
   commitCognitionContext,
 } from "../src/dream/context-builder.mjs";
-import { storyWatermarks } from "../src/dream/story.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { config, fixture } from "./helpers.mjs";
@@ -156,7 +155,7 @@ test("raw event erasure scrubs current and historical cognition text while retai
     dreamSources(
       runtime,
       { agentId: role, conversation: "@dream" },
-      storyWatermarks,
+      allDreamSources,
     ).read(diary.id),
     null,
   );
@@ -307,7 +306,7 @@ test("reopening an existing schema 9 installs diary deletion and sanitizes old d
   t.after(() => reopened.close());
   assert.equal(
     reopened.db.prepare("PRAGMA user_version").get().user_version,
-    10,
+    11,
   );
   assert.doesNotMatch(
     JSON.stringify(reopened.bind(role).export().tables.cognition_revisions),
@@ -399,14 +398,14 @@ test("diary provenance erasure reaches older dependent revisions and preserves i
     dreamSources(
       runtime,
       { agentId: role, conversation: "@dream" },
-      storyWatermarks,
+      allDreamSources,
     ).read(diary.id),
   );
   assert.equal(
     dreamSources(
       runtime,
       { agentId: role, conversation: "@dream" },
-      storyWatermarks,
+      allDreamSources,
     ).read(derived.id),
     null,
   );
@@ -579,7 +578,7 @@ test("forwarded nodes and card observations lose their root before recall and ex
   const sources = dreamSources(
     runtime,
     { agentId: role, conversation: "@dream" },
-    storyWatermarks,
+    allDreamSources,
   );
   assert.equal(sources.read(node.id), null);
   assert.equal(sources.read(card.id), null);

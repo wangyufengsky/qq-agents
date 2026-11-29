@@ -14,7 +14,7 @@ import {
   isDreamKind,
 } from "../tools/names.mjs";
 import {
-  SOURCE_PARTITIONS,
+  cognitivePartitions,
   dreamSources,
   visibleSource,
 } from "./source-filter.mjs";
@@ -514,7 +514,7 @@ export class DreamRunner {
     /** @type {Source[]} */
     const matches = [];
     let seen = 0;
-    for (const partition of SOURCE_PARTITIONS) {
+    for (const partition of cognitivePartitions(runtime)) {
       let after = 0;
       const batchSize = 50;
       for (;;) {

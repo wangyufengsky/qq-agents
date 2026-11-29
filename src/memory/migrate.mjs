@@ -332,6 +332,9 @@ export function restoreExport(memory, data) {
               throw Error("EXPORT_INTEGRITY_FAILED");
             row.last_event_seq = mapped;
             row.last_cursor_token = null;
+          } else if (row.source_partition === "board") {
+            // Board encounters belong to the destination's shared board.
+            row.last_event_seq = 0;
           } else throw Error("EXPORT_INTEGRITY_FAILED");
         }
         if (

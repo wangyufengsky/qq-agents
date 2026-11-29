@@ -65,7 +65,7 @@ const append = (memory, dedupe, other = {}) =>
     ...other,
   });
 
-test("schema 8 opens as schema 10 and all eight tables are role-exportable", (t) => {
+test("schema 8 opens as schema 11 and all eight tables are role-exportable", (t) => {
   const file = path.join(temp(t), "memory.sqlite");
   const old = new MemoryStore(file);
   const source = append(old.bind(role), "history");
@@ -78,7 +78,7 @@ test("schema 8 opens as schema 10 and all eight tables are role-exportable", (t)
   t.after(() => upgraded.close());
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    10,
+    11,
   );
   assert.equal(
     upgraded.db.prepare("SELECT id FROM events").get().id,

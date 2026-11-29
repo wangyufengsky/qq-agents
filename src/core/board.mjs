@@ -391,6 +391,15 @@ export class Board {
       nextOffset: offset + rows.length < total ? offset + rows.length : null,
     };
   }
+  /** @param {string} agentId @param {{id:string}[]} items */
+  noteRead(agentId, items) {
+    if (!items.length) return;
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO board_encounters(agent_id,entry_id) SELECT ?,value FROM json_each(?)",
+      )
+      .run(agentId, JSON.stringify(items.map(({ id }) => id)));
+  }
   /** Entries newer than what this agent last read, oldest first. Reading
    * advances the agent's own marker to the last entry returned only.
    * @param {string} agentId @param {{limit?: number}} [options] */
