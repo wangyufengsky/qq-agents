@@ -145,7 +145,7 @@ async function renderDreams() {
       `<p>今日运行 ${data.used} / ${data.limit}</p>
       <p>认知梦：${esc(trackStatus(data.cognitive, blocker))}${backend(data.cognitive)}</p>
       <p>幻想梦：${esc(trackStatus(data.imaginative, imaginativeBlocker))}${backend(data.imaginative)} · 今日 ${data.imaginative.used} / ${data.imaginative.limit}</p>
-      ${data.cognitive.enabled ? `<p>待整理：事件 ${data.lag.events} · 日记 ${data.lag.diaries} · 更正 ${data.lag.corrections}</p>` : ""}
+      ${data.cognitive.enabled ? `<p>待整理：事件 ${data.lag.events} · 日记 ${data.lag.diaries} · 更正 ${data.lag.corrections} · 留言 ${data.lag.board ?? 0}</p>` : ""}
       <div class="card-actions"><button type="button" id="dream-refresh">刷新</button><button type="button" id="dream-pause">${data.paused ? "恢复梦境" : "暂停梦境"}</button>
       <button type="button" data-dream-run="nap" ${!data.cognitive.enabled || blocker ? "disabled" : ""}>立即小憩</button>
       <button type="button" data-dream-run="deep" ${!data.cognitive.enabled || blocker ? "disabled" : ""}>立即深度睡眠</button>
@@ -229,22 +229,62 @@ async function renderDreams() {
     if (!active() || selectedButton !== button) return;
     button.setAttribute("aria-expanded", "true");
     const target = button.nextElementSibling;
+    const person = (id) => {
+      const entry = data.people?.find((p) => p.id === id);
+      return entry?.hasCard
+        ? `<button type="button" class="ghost" data-open-person="${esc(id)}">${esc(entry.label)} · 当前人物卡</button>`
+        : esc(entry?.label || id);
+    };
+    const sourceMarkup = (source, index) => {
+      const labels = {
+        event: "经历",
+        correction: "明确纠正",
+        diary: "日记",
+        board: source.kind === "comment" ? "留言评论" : "留言帖子",
+      };
+      const version =
+        source.source_type === "diary"
+          ? source.source_revision
+            ? ` v${source.source_revision}`
+            : "（历史版本未知）"
+          : "";
+      const unavailable =
+        source.available === false ||
+        (source.source_type === "diary" && !source.source_revision);
+      const mood = source.mood;
+      return `<div><button type="button" class="ghost" data-dream-source="${index}" ${unavailable ? "disabled" : ""}>${esc(labels[source.source_type] || source.source_type)}${esc(version)} · ${esc(source.title || source.scope_id)}${source.available === false ? "（不可读）" : ""}</button>
+        ${source.people?.length ? `<span>记录中的人物：${source.people.map(person).join("、")}</span>` : ""}
+        ${mood ? `<p>记录时的心情：${esc(mood.mood)}（${esc(mood.intensity)}/5） · ${esc(mood.reason)}</p>` : ""}</div>`;
+    };
     target.innerHTML = `<h3>版本记录</h3><p>${esc(data.cognition.content)}</p>
       ${data.items
         .map((version) => {
           const snapshot = JSON.parse(version.after_json);
-          return `<div class="record"><strong>v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot.content)}</p><p class="hint">${esc(version.reason)} · ${esc(version.created_at)}</p>
-          ${data.evidence.map((source, index) => (source.cognition_version === version.version ? `<button type="button" class="ghost" data-dream-source="${index}" ${source.source_type === "diary" && !source.source_revision ? "disabled" : ""}>${esc(source.source_type)}${source.source_type === "diary" ? (source.source_revision ? " v" + esc(source.source_revision) : "（历史版本未知）") : ""} · ${esc(source.scope_id)}</button>` : "")).join("")}
+          return `<div class="record"><strong>v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot.content)}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
+          ${data.evidence.map((source, index) => (source.cognition_version === version.version ? sourceMarkup(source, index) : "")).join("")}
           ${version.version !== data.cognition.version ? `<button type="button" data-dream-rollback="${version.version}">回滚到此版本</button>` : ""}</div>`;
         })
         .join("")}
       <div id="dream-evidence"></div><button type="button" id="dream-delete">彻底删除认知</button>`;
+    bindPersonCards(target, agentId);
     target.scrollIntoView({ block: "nearest" });
     target.querySelectorAll("[data-dream-source]").forEach((button) => {
       button.onclick = () =>
         action(async () => {
           const source = data.evidence[Number(button.dataset.dreamSource)];
           const query = new URLSearchParams({ agentId, id: source.source_id });
+          if (source.source_type === "board") {
+            const entry = await api("/api/dreams/board-entry?" + query);
+            if (!active() || !target.contains(button)) return;
+            const author =
+              entry.author.kind === "admin"
+                ? "管理员"
+                : find("agents", entry.author.id)?.name || entry.author.id;
+            const evidence = $("#dream-evidence");
+            evidence.innerHTML = `<h4>${esc(entry.title)} · ${entry.kind === "comment" ? "评论" : "帖子"}</h4><p>${esc(author)} · ${esc(entry.time)}</p><pre>${esc(entry.body)}</pre>`;
+            evidence.scrollIntoView({ block: "nearest" });
+            return;
+          }
           if (source.source_type !== "correction")
             return readMemory(source.source_id, {
               agentId,

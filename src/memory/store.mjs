@@ -2,6 +2,7 @@ import { initializeDreamPurge, reconcileDreamPurges } from "../dream/purge.mjs";
 import {
   DREAM_SCHEMA_VERSION,
   upgradeDreamProvenance,
+  initializeBoardEncounters,
   exportDreamCheckpoint,
   initializeDreamTables,
 } from "../dream/schema.mjs";
@@ -222,7 +223,8 @@ export class MemoryStore {
       if (version < DREAM_SCHEMA_VERSION)
         this.transaction(() => {
           initializeDreamTables(this.db);
-          upgradeDreamProvenance(this.db);
+          if (version < 10) upgradeDreamProvenance(this.db);
+          initializeBoardEncounters(this.db);
           this.db.exec(`PRAGMA user_version=${DREAM_SCHEMA_VERSION}`);
         });
       migrateHomeSocial(this.db);

@@ -26,6 +26,11 @@ export function initializeDreamPurge(db) {
         AND (s.until_at IS NULL OR d.used_at<=s.until_at)
     END
   )`;
+  // Hiding a thread also hides every comment, including comments cited on their own.
+  const purgeBoard = `INSERT INTO dream_privacy_purge
+    SELECT DISTINCT e.agent_id,e.source_id,'board',NULL FROM cognition_evidence e
+    WHERE e.source_type='board' AND (e.source_id=OLD.id OR e.source_id IN (
+      SELECT id FROM board_entries WHERE post_id=OLD.id));`;
   db.exec(`
     ${dreamEventParents};
     CREATE VIEW IF NOT EXISTS dream_source_dependencies(
@@ -169,6 +174,9 @@ export function initializeDreamPurge(db) {
       DELETE FROM awakening_contexts WHERE agent_id=NEW.agent_id AND summary='';
     END;
 
+    CREATE TRIGGER IF NOT EXISTS dream_privacy_board_hidden AFTER UPDATE OF removed_at ON board_entries
+    WHEN OLD.removed_at IS NULL AND NEW.removed_at IS NOT NULL BEGIN ${purgeBoard} END;
+    CREATE TRIGGER IF NOT EXISTS dream_privacy_board_delete AFTER DELETE ON board_entries BEGIN ${purgeBoard} END;
     CREATE TRIGGER IF NOT EXISTS dream_privacy_event_delete AFTER DELETE ON events BEGIN
       DELETE FROM event_links WHERE source_seq=OLD.seq;
       DELETE FROM message_aliases WHERE event_id=OLD.id;
@@ -220,6 +228,7 @@ export function reconcileDreamPurges(memory) {
       (source_type='event' AND NOT EXISTS(SELECT 1 FROM events WHERE agent_id=e.agent_id AND id=e.source_id))
       OR (source_type='diary' AND NOT EXISTS(SELECT 1 FROM diaries WHERE agent_id=e.agent_id AND id=e.source_id))
       OR (source_type='diary' AND source_revision>0 AND NOT EXISTS(SELECT 1 FROM diary_revisions WHERE id=e.source_id AND revision=e.source_revision))
+      OR (source_type='board' AND NOT EXISTS(SELECT 1 FROM dream_board_sources WHERE agent_id=e.agent_id AND id=e.source_id))
       OR (source_type='correction' AND NOT EXISTS(SELECT 1 FROM memory_corrections WHERE agent_id=e.agent_id AND id=e.source_id))
     )
     UNION

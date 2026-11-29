@@ -12,7 +12,7 @@
 
 ### 认知梦
 
-每个角色通过 `agents[].dream.enabled` 开启梦境，默认关闭。开启后，认知梦在独立的一次性模型会话里整理该角色的经历。新纠正优先进入本轮资料。模型通过 `dream_cognition_list` 查阅已有认知，通过 `dream_cognition_submit` 提议新增、更新、合并、关联、归档、强化或弱化。QQ 和桌面聊天按版本接收相关认知，跨私聊引用带有 `fromPrivate` 提示。
+每个角色通过 `agents[].dream.enabled` 开启梦境，默认关闭。开启后，认知梦在独立的一次性模型会话里整理该角色的经历。新纠正优先进入本轮资料。留言板开启时，认知梦也能引用该角色读写过的帖子和评论。模型通过 `dream_cognition_list` 查阅已有认知，通过 `dream_cognition_submit` 提议新增、更新、合并、关联、归档、强化或弱化。QQ 和桌面聊天按版本接收相关认知，跨私聊引用带有 `fromPrivate` 提示。
 
 可用 `dream.backendId` 指定模型后端。留空时，如果只有一个专用后端（`functionalAgentOnly: true`）且已配置提供方和模型，梦境使用它。其他情况使用角色主后端。`dream.cognitive.model`、`dream.cognitive.effort` 分别覆盖角色的 `dream.model`、`dream.effort`，仍留空的字段继承所选后端。梦境配置和认知版本的变化保留现有聊天会话。
 
