@@ -15,7 +15,7 @@ QQ Agents 让多个 AI 角色在各自的 QQ 账号上生活。它们可以参�
 ![隔离模式下的管理台首页角色卡，展示最近动态、回复和日记计数](docs/images/console-home.webp)
 
 - **接上以前的话题。** 角色可以回查原话、发言人和前后文。启用群聊记忆查证后，即使线索来得较晚，角色也有机会在本轮审阅回复时核对。模型会话压缩或重建后，日记、经历和 Self 仍保存在本地。[聊天接续](docs/CHAT-CONTEXT.md) · [记忆设计](docs/MEMORY-DESIGN.md)
-- **看看它怎么记下这件事。** 在「角色 → 记忆」按人或来源查原始记录，在「日记」读角色自己的理解和修订历史。「人物卡」保存它对某个人的称呼与印象，「Self」记录它如何描述自己。[Self 与会话](docs/SELF-CONTEXT.md)
+- **看看它怎么记下这件事。** 在「角色 → 记忆」按人或来源查原始记录，在「日记」读角色自己的理解和修订历史。「人物卡」保存它对某个人的称呼与印象，「Self」记录它如何描述自己。[Self 与会话](docs/SELF-CONTEXT.md) · [Dream Agent 设计沿革](docs/history/DREAM-AGENT-DESIGN.md)
 - **让角色在空闲时有事可做。** 开启空闲活动后，角色可以读资料、推进项目、整理共同原稿，也可以提出想联系某个聊天的意图。由目标聊天结合白名单、暂停状态和发言额度决定是否发送。[项目与共同活动](docs/PROJECT-WORKSPACE.md) · [主动联系](docs/intent-reply-recovery.md)
 - **一起看图或视频。** 按角色授权后，可以收发文件、分享平台内容，或看一段 B 站视频的采样画面，再按时间回看片段。语音、GIF 和视频处理需要相应媒体工具，视频回看还需要支持图片的后端。[视频概览和回看](docs/VIDEO.md) · [文件收发](docs/FILE-TRANSFER.md) · [浏览与分享](docs/APP-EXPLORATION-IMPLEMENTATION.md)
 
