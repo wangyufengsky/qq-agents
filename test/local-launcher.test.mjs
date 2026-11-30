@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
+import { randomInt } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { temp, fixture, config } from "./helpers.mjs";
+import { knownErrorCodes } from "../src/core/error-codes.mjs";
 import {
   NativeQQ,
   nativeEnv,
@@ -16,6 +18,61 @@ import {
   writeJson,
 } from "../scripts/lib/local-process.mjs";
 const exec = promisify(execFile);
+async function launcherPort() {
+  // The launcher needs a fixed port across restart. Use a range below the default
+  // ephemeral ports on Linux and macOS so concurrent listen(0) calls cannot race it.
+  const first = 16000;
+  const count = 8000;
+  const start = randomInt(count);
+  for (let offset = 0; offset < count; offset++) {
+    const port = first + ((start + offset) % count);
+    const probe = http.createServer();
+    try {
+      await new Promise((resolve, reject) => {
+        probe.once("error", reject);
+        probe.listen(port, "127.0.0.1", resolve);
+      });
+    } catch (error) {
+      if (error.code === "EADDRINUSE") continue;
+      throw error;
+    }
+    await new Promise((resolve) => probe.close(resolve));
+    return port;
+  }
+  throw Error("No available local launcher fixture port");
+}
+
+function reportLauncherFailure(t, root) {
+  for (const file of ["bridge.log", "updates-runtime/manager.log"]) {
+    try {
+      // Child logs belong to this synthetic fixture. Only publish known codes.
+      const log = fs.readFileSync(path.join(root, file), "utf8");
+      const words = log.match(/\b[A-Z][A-Z0-9_]+\b/g) ?? [];
+      const codes = new Set(words.filter((word) => knownErrorCodes.has(word)));
+      if (codes.size) t.diagnostic(`${file}: ${[...codes].join(", ")}`);
+    } catch {
+      // Diagnostics must not replace the original failure.
+    }
+  }
+}
+
+async function checkLauncher(t, root, launch, check) {
+  try {
+    await check();
+  } catch (error) {
+    reportLauncherFailure(t, root);
+    await launch("stop").catch(() => {
+      t.diagnostic("Launcher cleanup also failed");
+    });
+    throw error;
+  }
+  try {
+    await launch("stop");
+  } catch (error) {
+    reportLauncherFailure(t, root);
+    throw error;
+  }
+}
 for (const managedUpdates of [true, false])
   test(
     `local launcher restarts and stops drained services (managed=${managedUpdates})`,
@@ -23,10 +80,7 @@ for (const managedUpdates of [true, false])
     async (t) => {
       const root = temp(t),
         codeRoot = fileURLToPath(new URL("..", import.meta.url));
-      const probe = http.createServer();
-      await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
-      const port = probe.address().port;
-      await new Promise((resolve) => probe.close(resolve));
+      const port = await launcherPort();
       const value = config(0);
       value.mode = "isolated";
       value.port = port;
@@ -41,7 +95,7 @@ for (const managedUpdates of [true, false])
           [path.join(codeRoot, "scripts/robots.mjs"), action, "--data", root],
           { timeout: 45000 },
         );
-      try {
+      await checkLauncher(t, root, launch, async () => {
         await launch("start");
         const record = JSON.parse(
           fs.readFileSync(path.join(root, "launcher-process.json")),
@@ -90,9 +144,7 @@ for (const managedUpdates of [true, false])
         );
         assert.equal(drained.status, 200);
         assert.equal((await drained.json()).active, true);
-      } finally {
-        await launch("stop");
-      }
+      });
       assert.equal(fs.existsSync(path.join(root, "process.lock")), false);
       assert.equal(
         fs.existsSync(path.join(root, "updates-runtime/supervisor.lock")),
@@ -474,12 +526,9 @@ test(
       path.join(root, "games", "rooms.sqlite"),
       "synthetic preflight input",
     );
-    const probe = http.createServer();
-    await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
     const value = config(0);
     value.mode = "isolated";
-    value.port = probe.address().port;
-    await new Promise((resolve) => probe.close(resolve));
+    value.port = await launcherPort();
     writeJson(path.join(root, "config.json"), value);
     writeJson(path.join(root, "deployment.json"), {
       codeRoot: bootstrap,
@@ -496,7 +545,7 @@ test(
         path.join(bootstrap, "scripts", "game-compatibility.mjs"),
       ]),
     );
-    try {
+    await checkLauncher(t, root, launch, async () => {
       await launch("start");
       await launch("restart");
       const token = fs
@@ -515,8 +564,6 @@ test(
         ),
         pointer,
       );
-    } finally {
-      await launch("stop");
-    }
+    });
   },
 );

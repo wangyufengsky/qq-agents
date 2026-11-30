@@ -1,3 +1,4 @@
+import { RECALL_NOTICE_BODY, recallNoticeSource } from "../memory/recalls.mjs";
 import { chatHistory } from "./chat-context.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { references, quotedMessage } from "./person-cards.mjs";
@@ -42,7 +43,34 @@ export function chatRecall(
     notice:
       "历史回放，不是新来信，不改变处理水位。items 按本聊天账本顺序连续选取；quoted 是明确引用的较早消息；earlier 中本轮未完成笔记关联的来源可展开，其余起始线索只留时间与回查入口，不代表仍与当前话题有关。继续旧任务且条件不全时先回查，不凭省略内容猜测。",
   };
+  const withdrawals = new Map();
+  function withdrawal(row) {
+    if (
+      row.kind !== "message.received" ||
+      row.direction !== "in" ||
+      !row.message_id
+    )
+      return null;
+    if (!withdrawals.has(row.id))
+      withdrawals.set(row.id, recallNoticeSource(memory.db, row));
+    const recalled = withdrawals.get(row.id);
+    // Keep the position in the conversation without replaying the body or
+    // offering an automatic continuation that would open the archive.
+    return recalled
+      ? {
+          id: row.id,
+          seq: row.seq,
+          type: row.kind,
+          direction: row.direction,
+          status: "recalled",
+          occurredAt: row.occurred_at,
+          recalled,
+          recallNotice: RECALL_NOTICE_BODY,
+        }
+      : null;
+  }
   const project = (row) =>
+    withdrawal(row) ??
     chatHistory(
       {
         items: [
@@ -67,15 +95,17 @@ export function chatRecall(
     return true;
   }
   function reference(row) {
-    return {
-      id: row.id,
-      seq: row.seq,
-      type: row.kind,
-      ...memory.recallAnnotation(row.id),
-      bodyOmitted: true,
-      notice: "原文超出本次材料预算；需要时完整续读，不据此猜测内容。",
-      continuation: { tool: "memory_read", id: row.id, offset: 0 },
-    };
+    return (
+      withdrawal(row) ?? {
+        id: row.id,
+        seq: row.seq,
+        type: row.kind,
+        ...memory.recallAnnotation(row.id),
+        bodyOmitted: true,
+        notice: "原文超出本次材料预算；需要时完整续读，不据此猜测内容。",
+        continuation: { tool: "memory_read", id: row.id, offset: 0 },
+      }
+    );
   }
   const selectedRows = [];
   for (const row of rows.slice(0, 40)) {
@@ -91,7 +121,7 @@ export function chatRecall(
       if (!result.items.length) add("items", reference(row), 8500);
       break;
     }
-    selectedRows.unshift(row);
+    if (!withdrawal(row)) selectedRows.unshift(row);
   }
   result.continuation.beforeSeq = result.items[0]?.seq || throughSeq + 1;
 
@@ -109,7 +139,7 @@ export function chatRecall(
       )
       .map((x) => read.get(ctx.agentId, ctx.conversation, x.id)),
     selectedRows[0],
-  ].filter(Boolean);
+  ].filter((row) => row && !withdrawal(row));
   const quoteRequests = candidates.flatMap((row) =>
     references(row).replies.map((messageId) => ({ row, messageId })),
   );
@@ -156,7 +186,7 @@ export function chatRecall(
     if (shown.has(id)) continue;
     const row = read.get(ctx.agentId, ctx.conversation, id);
     if (!available(row) || row.seq > throughSeq) continue;
-    const pointer = {
+    const pointer = withdrawal(row) ?? {
       id,
       occurredAt: row.occurred_at,
       ...memory.recallAnnotation(row.id),

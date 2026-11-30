@@ -18,30 +18,37 @@ import { storyOpening } from "./consumption.mjs";
 function cognitionLine(items, caches, budget) {
   const summaries = [];
   let remaining = budget;
+  const positions = new Map(items.map((item, index) => [item.id, index]));
   for (const cache of caches) {
     if (!remaining || cache.summary.length > remaining) continue;
     const refs = /** @type {{id:string,version:number}[]} */ (
       JSON.parse(cache.source_refs_json)
     );
-    const matching = refs.map((ref) =>
-      items.find((item) => item.id === ref.id && item.version === ref.version),
-    );
+    // A cache names exact versions already visible in this opening.
+    const matching = refs.flatMap(({ id, version }) => {
+      const index = positions.get(id);
+      return index !== undefined && items[index].version === version
+        ? [index]
+        : [];
+    });
     if (
       !matching.length ||
-      matching.some((item) => !item) ||
-      matching.map((item) => item?.content).join("\n") !== cache.summary
+      matching.length !== refs.length ||
+      matching.map((index) => items[index].content).join("\n") !== cache.summary
     )
       continue;
     summaries.push({
       scopeId: cache.scope_id,
-      summary: cache.summary,
-      ...(matching.some((item) => item?.fromPrivate) && { fromPrivate: true }),
+      items: matching.map((index) => index + 1),
+      ...(matching.some((index) => items[index].fromPrivate) && {
+        fromPrivate: true,
+      }),
     });
     remaining -= cache.summary.length;
   }
 
   return items.length
-    ? `长期认知（本轮资料。根据认识状态理解，遇到分歧按原文核对。标为 disputed、archived 或 deleted 时，停止沿用该 ID 的旧认知。fromPrivate 仅用于调整理解与表达，不要主动提起其他私聊内容）：${JSON.stringify(items)}${summaries.length ? `\n\n醒来摘要（同属本轮参考资料）：${JSON.stringify(summaries)}` : ""}`
+    ? `长期认知（本轮资料。根据认识状态理解，遇到分歧按原文核对。标为 disputed、archived 或 deleted 时，停止沿用该 ID 的旧认知。fromPrivate 仅用于调整理解与表达，不要主动提起其他私聊内容）：${JSON.stringify(items)}${summaries.length ? `\n\n醒来摘要（序号对应上方认知，从 1 起）：${JSON.stringify(summaries)}` : ""}`
     : "";
 }
 /** @param {any} runtime @param {{agentId:string,conversation:string}} ctx @param {{fresh:boolean,personIds?:string[],onDemand?:boolean}} options @returns {PreparedOpening|null} */

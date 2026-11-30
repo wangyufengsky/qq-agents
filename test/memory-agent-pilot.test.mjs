@@ -268,7 +268,7 @@ test("an opening deadline lets ordinary QQ continue and records no presented evi
   assert.equal(turn.memoryRecall.opening.presented, 0);
 });
 
-function delayedLookup(t, chat, { correction = false } = {}) {
+function delayedLookup(t, chat, { correction = false, configure } = {}) {
   const release = Promise.withResolvers();
   let old;
   let lookups = 0;
@@ -277,6 +277,7 @@ function delayedLookup(t, chat, { correction = false } = {}) {
   cfg.agents[0].contextPolicy.capacityTokens = 1000000;
   cfg.agents[0].maxSendsPerTurn = 3;
   cfg.agents[0].maxConsecutiveSends = 3;
+  configure?.(cfg.agents[0]);
   const f = setup(
     t,
     async (p) => {
@@ -532,6 +533,102 @@ for (const mode of ["silent", "supplement", "withdrawn"]) {
     },
   );
 }
+test("late recall follows the original chat through capacity retirement without repeating a confirmed reply", async (t) => {
+  const prompts = [];
+  let sourceTurn;
+  const f = delayedLookup(
+    t,
+    async (p) => {
+      prompts.push({ conversation: p.conversation, prompt: p.prompt });
+      if (p.conversation !== group) {
+        const ledger = await p.callTool("qq_delivery_status", {
+          unresolvedOnly: false,
+        });
+        assert.equal(ledger.total, 0);
+        p.saveSession({ id: "another-chat", backend: "fixture" });
+        return;
+      }
+      if (prompts.length === 1) {
+        sourceTurn = [...f.runtime.running.values()][0].turnId;
+        const anchor = f.memory.db
+          .prepare("SELECT id FROM events WHERE agent_id=? AND message_id=?")
+          .get("agent-0", "2");
+        await p.callTool("work_note", {
+          status: "open",
+          body: "待核对读书会的最终集合安排",
+          evidence: [anchor.id],
+          uncertainty: "正在核对改约线索",
+        });
+        p.saveSession({ id: "near-capacity-session", backend: "fixture" });
+        assert.equal(
+          (await fixtureReply(p, "confirmed-before-handoff", "我先按北门回复"))
+            .status,
+          "sent",
+        );
+        p.onUsage({
+          source: "measured",
+          contextTokens: 990000,
+          capacityTokens: 1000000,
+        });
+        return;
+      }
+      assert.equal(p.session ?? null, null);
+      const original = f.memory.db
+        .prepare("SELECT id FROM events WHERE agent_id=? AND message_id=?")
+        .get("agent-0", "1");
+      const reread = await p.callTool("memory_read", { id: original.id });
+      assert.equal(reread.nextOffset, null);
+      assert.equal(JSON.parse(reread.chunk).body, "读书会已从北门改到东门");
+      const ledger = await p.callTool("qq_delivery_status", {
+        unresolvedOnly: false,
+      });
+      assert.equal(ledger.total, 1);
+      assert.equal(ledger.latest.status, "sent");
+      p.saveSession({ id: "recall-replacement-session", backend: "fixture" });
+    },
+    {
+      configure: (agent) =>
+        agent.tools.push("work_note", "work_notes", "qq_delivery_status"),
+    },
+  );
+
+  assert.equal((await f.start()).status, "sent");
+  assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0].prompt, /记忆消息（框架内部通知）/);
+  const retired = f.memory.identity.list("session_history");
+  assert.equal(retired.length, 1);
+  assert.equal(retired[0].session.id, "near-capacity-session");
+  assert.equal(retired[0].reason, "capacity-guard");
+  const other = await f.add(3, "你好", 20001);
+  await f.turn(other, "group:20001");
+  assert.equal(prompts.length, 2);
+  assert.doesNotMatch(
+    prompts[1].prompt,
+    /待核对读书会|confirmedReply|记忆消息（框架内部通知）|已从北门改到东门/,
+  );
+
+  f.release();
+  while (f.runtime.work.size) await Promise.allSettled([...f.runtime.work]);
+  assert.deepEqual(
+    prompts.map(({ conversation }) => conversation),
+    [group, "group:20001", group],
+  );
+  const continued = prompts.at(-1).prompt;
+  assert.match(continued, /待核对读书会的最终集合安排/);
+  assert.match(continued, /最近一次投递：\{"status":"sent"/);
+  assert.match(continued, /"confirmedReply".*我先按北门回复/);
+  assert.match(continued, /记忆消息（框架内部通知）/);
+  assert.match(continued, /读书会已从北门改到东门/);
+  assert.equal(f.lookups(), 1);
+  assert.equal(f.memory.state(group).session.id, "recall-replacement-session");
+  assert.equal(f.memory.state("group:20001").session.id, "another-chat");
+  assert.equal(f.runtime.transports.get("qq-0").sent.length, 1);
+  assert.equal(
+    f.memory.identity.get("model_turns", sourceTurn).memoryRecall.opening
+      .presentedAtStage,
+    "queue",
+  );
+});
 test("a recovered memory wake retains the acknowledged sources and can supplement once", async (t) => {
   let recovered,
     deliveries = 0;

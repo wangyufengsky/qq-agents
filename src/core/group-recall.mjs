@@ -274,7 +274,7 @@ export function trackGroupRecall(ctx, material) {
   }
 }
 
-export function groupRecallLine(ctx, material) {
+export function groupRecallLine(material, replay) {
   if (
     !material ||
     (!material.required.length &&
@@ -282,6 +282,32 @@ export function groupRecallLine(ctx, material) {
       !material.quoteNeedsReview)
   )
     return "";
-  trackGroupRecall(ctx, material);
-  return `本轮相关相处与原话（历史资料。称呼和边界只用于调整做法。needsReview 表示旧判断需核对，以当前纠正和来信为准）：${JSON.stringify(material)}`;
+  // Keep the relationship and correction metadata, but let the full replay
+  // own the speech text. A pointer or partial replay is insufficient.
+  const replayBodies = new Map(
+    [
+      ...(replay?.items ?? []),
+      ...(replay?.quoted ?? []),
+      ...(replay?.earlier ?? []),
+    ]
+      .filter(
+        (row) =>
+          row.body &&
+          !row.bodyTruncated &&
+          !row.summaryOmitted &&
+          !row.bodyOmitted,
+      )
+      .map(({ id, body }) => [id, body]),
+  );
+  let reused = false;
+  const optional = material.optional.map((item) => {
+    if (item.quotedBy && item.body && replayBodies.get(item.id) === item.body) {
+      const { body: _body, ...reference } = item;
+      reused = true;
+      return { ...reference, inReplay: true };
+    }
+    return item;
+  });
+  const reuseNotice = reused ? "inReplay 表示同 ID 的原话见历史回放。" : "";
+  return `本轮相关相处与原话（历史资料。称呼和边界只用于调整做法。needsReview 表示旧判断需核对，以当前纠正和来信为准。${reuseNotice}）：${JSON.stringify({ ...material, optional })}`;
 }

@@ -21,10 +21,10 @@ export function recallAnnotation(db, agentId, id) {
 }
 
 /** @param {import("node:sqlite").DatabaseSync} db @param {{agent_id:string,connection_id:string,conversation:string,message_id:string,payload:string}} row */
-export function hasRecallNotice(db, row) {
-  return !!db
+export function recallNoticeSource(db, row) {
+  const notice = db
     .prepare(
-      `SELECT 1 FROM event_links l JOIN events n ON n.seq=l.source_seq
+      `SELECT n.id,n.observed_at FROM event_links l JOIN events n ON n.seq=l.source_seq
     WHERE l.agent_id=? AND l.connection_id=? AND l.conversation=? AND l.target_message_id=?
       AND l.relation='recall-notice' AND n.kind='message.recalled' AND n.origin='live'
       AND json_extract(n.payload,'$.trustedInput')=1
@@ -37,4 +37,12 @@ export function hasRecallNotice(db, row) {
       row.message_id,
       JSON.parse(row.payload).messageNamespace || "onebot",
     );
+  return notice
+    ? { eventId: String(notice.id), at: String(notice.observed_at) }
+    : null;
+}
+
+/** @param {Parameters<typeof recallNoticeSource>[0]} db @param {Parameters<typeof recallNoticeSource>[1]} row */
+export function hasRecallNotice(db, row) {
+  return recallNoticeSource(db, row) !== null;
 }
