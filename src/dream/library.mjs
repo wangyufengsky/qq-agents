@@ -1,0 +1,142 @@
+// @ts-check
+import { prepared } from "../core/recall-boundary.mjs";
+import {
+  allDreamSources,
+  dreamSources,
+  sourceScope,
+} from "./source-filter.mjs";
+import { visibleCognitionEvidence } from "./store.mjs";
+import { dreamFictionLabel } from "./story.mjs";
+
+/** @param {string} id */
+export const isDreamReference = (id) => /^(?:cognition|story):/.test(id);
+
+/** @param {any} runtime @param {any} ctx @param {{id:string}[]} entries */
+export function rememberChatDreams(runtime, ctx, entries) {
+  const cognitions = entries.filter((entry) =>
+    entry.id.startsWith("cognition:"),
+  );
+  if (!cognitions.length) return;
+  const memory = runtime.memory.bind(ctx.agentId),
+    state = memory.state(ctx.conversation);
+  const shown = { ...state.cognitionsShown };
+  for (const entry of cognitions) {
+    const [, id, version] = entry.id.split(":");
+    shown[id] = Math.max(shown[id] ?? 0, Number(version));
+  }
+  memory.setState(ctx.conversation, { ...state, cognitionsShown: shown });
+}
+
+/** @param {any} runtime @param {any} ctx @param {string} id */
+export function readChatDream(runtime, ctx, id) {
+  const role = runtime.agent(ctx.agentId);
+  const scope = sourceScope(ctx.conversation);
+  if (!role.dream?.enabled || scope === "global") return null;
+  const db = runtime.memory.db;
+  const [kind, key, version] = id.split(":");
+  if (!key) return null;
+  if (kind === "story" && role.dream.imaginative?.enabled) {
+    const row = prepared(
+      db,
+      "SELECT title,narrative,reflection,themes_json,created_at FROM imaginative_dreams WHERE agent_id=? AND dream_id=? AND fictional=1",
+    ).get(role.id, key);
+    if (!row || id !== "story:" + key) return null;
+    return {
+      id,
+      kind,
+      fictional: true,
+      label: dreamFictionLabel,
+      title: String(row.title),
+      body: String(row.narrative),
+      reflection: String(row.reflection),
+      themes: JSON.parse(String(row.themes_json)),
+      time: String(row.created_at),
+      evidenceIds: [],
+    };
+  }
+  if (kind !== "cognition" || !role.dream.cognitive?.enabled) return null;
+  const item = prepared(
+    db,
+    `SELECT r.after_json,r.reason,r.created_at,c.version AS latest,c.status AS current_status FROM cognition_revisions r JOIN cognitions c ON c.agent_id=r.agent_id AND c.id=r.cognition_id WHERE r.agent_id=? AND r.cognition_id=? AND r.version=?`,
+  ).get(role.id, key, Number(version));
+  if (!item || id !== "cognition:" + key + ":" + Number(version)) return null;
+  const row = JSON.parse(String(item.after_json));
+  if (row.scope_id !== "global" && row.scope_id !== scope) return null;
+  // The dialogue and its delegated search see the same source-checked projection.
+  const sources = dreamSources(
+    runtime,
+    { agentId: role.id, conversation: ctx.conversation },
+    allDreamSources,
+  );
+  const evidenceIds = visibleCognitionEvidence(db, row, sources.read);
+  if (
+    !evidenceIds ||
+    JSON.parse(row.source_scopes_json).some(
+      (/** @type {string} */ s) => s !== "global" && s !== scope,
+    )
+  )
+    return null;
+  return {
+    id,
+    kind,
+    version: Number(version),
+    latestVersion: Number(item.latest),
+    status: row.status,
+    currentStatus: item.current_status,
+    title: String(row.subject_key),
+    body: String(row.content),
+    reason: String(item.reason),
+    epistemicStatus: row.epistemic_status,
+    time: String(item.created_at),
+    evidenceIds,
+  };
+}
+
+/** @param {any} runtime @param {any} ctx @param {{terms:string[],kind?:string,offset?:number,limit?:number}} options */
+export function searchChatDreams(
+  runtime,
+  ctx,
+  { terms, kind, offset = 0, limit = 8 },
+) {
+  const role = runtime.agent(ctx.agentId);
+  const scope = sourceScope(ctx.conversation);
+  const entries = [];
+  if (role.dream?.enabled && scope !== "global") {
+    const queries = [];
+    if (kind !== "story" && role.dream.cognitive?.enabled)
+      queries.push(
+        `SELECT 'cognition:'||id||':'||version AS ref, updated_at AS time, subject_key||' '||content AS text FROM cognitions WHERE agent_id=$role AND scope_id IN ('global',$scope) AND status='active'`,
+      );
+    if (kind !== "cognition" && role.dream.imaginative?.enabled)
+      queries.push(
+        `SELECT 'story:'||dream_id AS ref,created_at AS time,title||' '||narrative||' '||themes_json AS text FROM imaginative_dreams WHERE agent_id=$role AND fictional=1`,
+      );
+    if (queries.length) {
+      const sql = `WITH library AS (${queries.join(" UNION ALL ")}), hits AS (SELECT ref,time,(SELECT count(*) FROM json_each($terms) WHERE instr(lower(text),lower(value))>0) AS score FROM library) SELECT ref FROM hits WHERE score>0 OR $terms='[]' ORDER BY score DESC,time DESC,ref`;
+      const params = {
+        $role: role.id,
+        $terms: JSON.stringify(terms),
+        ...(queries[0].includes("$scope") && { $scope: scope }),
+      };
+      let skipped = 0;
+      for (const row of prepared(runtime.memory.db, sql).iterate(params)) {
+        const dream = readChatDream(runtime, ctx, String(row.ref));
+        if (!dream || skipped++ < offset) continue;
+        entries.push({
+          id: dream.id,
+          kind: dream.kind,
+          title: dream.title,
+          body: dream.body.slice(0, 180),
+          time: dream.time,
+          evidenceIds: dream.evidenceIds,
+          ...(dream.fictional && { fictional: true, label: dream.label }),
+        });
+        if (entries.length > limit) break;
+      }
+    }
+  }
+  return {
+    items: entries.slice(0, limit),
+    nextOffset: entries.length > limit ? offset + limit : null,
+  };
+}

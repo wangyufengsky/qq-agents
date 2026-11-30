@@ -220,10 +220,10 @@ function recordedLegacy(runtime, ctx, scope, items) {
   return found;
 }
 
-function currentCorrectionDraft(ctx, draft) {
+function currentFollowupDraft(ctx, draft) {
   const origin = draft.value.origin;
   return (
-    origin?.recallCorrection &&
+    origin?.memoryFollowup &&
     origin.turnId === ctx.turnId &&
     origin.epoch === ctx.inputEpoch
   );
@@ -236,7 +236,7 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
   const { requestId, inputReview, readThroughSeq, gapMs, messages, ...input } =
     args;
   let prior = runtime.drafts.find(scope, toolName, requestId);
-  if (ctx.recallCorrection && prior && !currentCorrectionDraft(ctx, prior))
+  if (ctx.memoryFollowup && prior && !currentFollowupDraft(ctx, prior))
     throw Error("QQ_DRAFT_TURN_EXPIRED");
   let legacyReceipt =
     !prior && !burst && scopedLegacyDelivery(runtime, ctx, scope, requestId);
@@ -342,10 +342,10 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
         input.replyEventId ? [{ eventId: input.replyEventId }] : [],
       ),
       ...(checkpointIntent ? { checkpointIntent } : {}),
-      ...(ctx.activeIntentId || ctx.scheduleRunId || ctx.recallCorrection
+      ...(ctx.activeIntentId || ctx.scheduleRunId || ctx.memoryFollowup
         ? {
             origin: {
-              ...(ctx.recallCorrection && { recallCorrection: true }),
+              ...(ctx.memoryFollowup && { memoryFollowup: true }),
               turnId: ctx.turnId,
               epoch: ctx.inputEpoch,
               intentId: ctx.activeIntentId,
@@ -764,7 +764,7 @@ export async function draftTool(runtime, ctx, _toolName, args) {
     };
   }
   const draft = runtime.drafts.read(scope, args.draftId);
-  if (ctx.recallCorrection && !currentCorrectionDraft(ctx, draft))
+  if (ctx.memoryFollowup && !currentFollowupDraft(ctx, draft))
     throw Error("QQ_DRAFT_TURN_EXPIRED");
   assertDraftTool(runtime, ctx, draft.toolName);
   boundary.assert(draft.value);

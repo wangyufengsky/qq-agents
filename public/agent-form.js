@@ -47,6 +47,14 @@ const AGENT_TOOL_GROUPS = [
     },
   },
   {
+    id: "dreams",
+    title: "梦境查询",
+    builtin: true,
+    builtinLabel: "随梦境与记忆读取开启",
+    desc: "在 QQ 对话中查找自己的认知与虚构故事。",
+    tools: { dream_search: "搜索自己的梦", dream_read: "展开认知版本或故事" },
+  },
+  {
     id: "memory",
     title: "记忆与日记",
     desc: "回忆过去的经历、翻阅聊天记录、写日记。",

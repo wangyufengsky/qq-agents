@@ -1,3 +1,4 @@
+import { isDreamReference, readChatDream } from "../dream/library.mjs";
 import { DreamScheduler } from "../dream/scheduler.mjs";
 import { DreamRunner } from "../dream/runner.mjs";
 import { QzoneApprovals } from "./qzone-approvals.mjs";
@@ -96,6 +97,7 @@ import {
   githubMarker,
   privateGithubSources,
 } from "../github/policy.mjs";
+import { CHAT_DREAM_TOOLS } from "../tools/names.mjs";
 import { FILE_TOOL_NAMES } from "../tools/file-tools.mjs";
 import { filesSchema } from "./policy.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -453,7 +455,10 @@ export class Runtime {
     const boundary = recallBoundary(this, ctx);
     for (const id of evidenceIds) {
       if (!ctx.privateRead.has(id)) throw Error("RECALL_SOURCE_NOT_ALLOWED");
-      boundary.assertId(id);
+      if (isDreamReference(id)) {
+        if (!readChatDream(this, ctx, id))
+          throw Error("RECALL_SOURCE_NOT_ALLOWED");
+      } else boundary.assertId(id);
     }
   }
   toolsForContext(agent, ctx) {
@@ -617,6 +622,7 @@ export class Runtime {
               ...a.tools.filter(
                 (n) => n !== "self_update" && n !== "self_review",
               ),
+              ...CHAT_DREAM_TOOLS,
               ...CHAT_MIND_TOOLS,
               ...BOARD_TOOLS,
             ]),
@@ -1584,8 +1590,15 @@ export class Runtime {
         ...(validated.evidence || []),
         ...(validated.evidenceIds || []),
         ...(validated.counterEvidence || []),
-      ].filter((id) => typeof id === "string"))
+      ].filter((id) => typeof id === "string")) {
+        // Dream reads and submitted dream IDs have their own versioned source check.
+        if (
+          (name === "dream_read" || name === FUNCTIONAL_AGENT_RESULT) &&
+          isDreamReference(id)
+        )
+          continue;
         boundary.assertId(id);
+      }
       for (const [id, library] of [
         // Deletion checks the live metadata under the file lock. Its own
         // tombstone must also be reachable to finish an interrupted delete.

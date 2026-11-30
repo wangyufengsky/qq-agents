@@ -299,6 +299,7 @@ export function wakeBackground(reasons, focusSeq) {
   const background = reasons.filter(
     (r) =>
       !scheduled.includes(r) &&
+      r.reason !== "memoryRecall" &&
       !(
         focusSeq !== undefined &&
         r.seq === focusSeq &&

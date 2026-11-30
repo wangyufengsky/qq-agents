@@ -44,8 +44,12 @@ function cognitionLine(items, caches, budget) {
     ? `长期认知（本轮资料。根据认识状态理解，遇到分歧按原文核对。标为 disputed、archived 或 deleted 时，停止沿用该 ID 的旧认知。fromPrivate 仅用于调整理解与表达，不要主动提起其他私聊内容）：${JSON.stringify(items)}${summaries.length ? `\n\n醒来摘要（同属本轮参考资料）：${JSON.stringify(summaries)}` : ""}`
     : "";
 }
-/** @param {any} runtime @param {{agentId:string,conversation:string}} ctx @param {{fresh:boolean,personIds?:string[]}} options @returns {PreparedOpening|null} */
-function cognitionOpening(runtime, ctx, { fresh, personIds = [] }) {
+/** @param {any} runtime @param {{agentId:string,conversation:string}} ctx @param {{fresh:boolean,personIds?:string[],onDemand?:boolean}} options @returns {PreparedOpening|null} */
+function cognitionOpening(
+  runtime,
+  ctx,
+  { fresh, personIds = [], onDemand = false },
+) {
   const { agentId, conversation } = ctx;
   const scope = sourceScope(conversation);
   const role = runtime.agent(agentId);
@@ -74,7 +78,7 @@ function cognitionOpening(runtime, ctx, { fresh, personIds = [] }) {
   const { read } = dreamSources(runtime, ctx, allDreamSources);
   const candidate = prepared(
     db,
-    `SELECT c.* FROM cognitions c WHERE c.agent_id=? AND (
+    `SELECT c.* FROM cognitions c WHERE c.agent_id=? AND (?=0 OR c.id IN (SELECT key FROM json_each(?))) AND (
       (c.status='active' AND (c.scope_id=? OR c.scope_id='global' OR EXISTS (
         SELECT 1 FROM json_each(?) p WHERE c.subject_key LIKE 'user:'||p.value||':%'
       ))) OR (c.status IN ('disputed','archived') AND EXISTS (
@@ -86,6 +90,8 @@ function cognitionOpening(runtime, ctx, { fresh, personIds = [] }) {
   const rows = /** @type {Iterable<Cognition>} */ (
     candidate.iterate(
       agentId,
+      Number(onDemand),
+      JSON.stringify(shown),
       scope,
       JSON.stringify([...people]),
       JSON.stringify(shown),
@@ -246,11 +252,11 @@ function cognitionOpening(runtime, ctx, { fresh, personIds = [] }) {
   };
 }
 
-/** @param {any} runtime @param {{agentId:string,conversation:string}} ctx @param {{fresh:boolean,personIds?:string[]}} options @returns {PreparedOpening|null} */
+/** @param {any} runtime @param {{agentId:string,conversation:string}} ctx @param {{fresh:boolean,personIds?:string[],onDemand?:boolean}} options @returns {PreparedOpening|null} */
 export function cognitionContext(runtime, ctx, options) {
   const cognition = cognitionOpening(runtime, ctx, options);
   const story =
-    sourceScope(ctx.conversation) === "global"
+    options.onDemand || sourceScope(ctx.conversation) === "global"
       ? null
       : storyOpening(runtime, ctx, options.fresh);
   if (!story) return cognition;

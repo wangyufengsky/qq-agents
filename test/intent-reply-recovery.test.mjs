@@ -84,6 +84,16 @@ test("cancelled intent wake can reply after reading new human input without repl
   assert.equal(f.runtime.transports.get("qq-0").sent.length, 1);
 });
 
+test("a queued memory message supplies no fresh human authority to an intent wake", (t) => {
+  const f = fixture(t, { cfg: enabled() });
+  const ctx = context(f.runtime),
+    intent = handoff(f, ctx);
+  f.runtime.subject.begin(ctx, [
+    { reason: "intent", intentId: intent.id },
+    { reason: "memoryRecall", seq: 0 },
+  ]);
+  assert.equal(ctx.intentOnly, true);
+});
 async function cancelled(t, beforeBegin = async () => {}) {
   const f = fixture(t, { cfg: enabled() });
   await beforeBegin(f);

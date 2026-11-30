@@ -4,7 +4,13 @@ import { allowed, allowedGroups } from "./policy.mjs";
 import { isDesktopConversation } from "../home/desktop-decision.mjs";
 
 export const MEMORY_AGENT_TOOLS = Object.freeze(
-  /** @type {const} */ (["memory_search", "memory_read", "memory_related"]),
+  /** @type {const} */ ([
+    "memory_search",
+    "memory_read",
+    "memory_related",
+    "dream_search",
+    "dream_read",
+  ]),
 );
 export const MEMORY_AGENT_LIMITS = Object.freeze({
   timeoutMs: 10000,

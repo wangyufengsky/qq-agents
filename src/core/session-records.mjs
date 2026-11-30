@@ -93,6 +93,7 @@ const recallReasons = new Set([
   "tool",
   "local-familiarity",
   "local-semantic",
+  "dream",
 ]);
 const recallStatuses = new Set([
   "skipped",
@@ -142,9 +143,16 @@ export function memoryRecallDiagnostic(
           ...(Number.isSafeInteger(value.openingWaitMs) && {
             openingWaitMs: count(value.openingWaitMs, 60000),
           }),
-          ...(["opening", "active", "tool", "draft", "correction"].includes(
-            value.presentedAtStage,
-          ) && { presentedAtStage: value.presentedAtStage }),
+          ...([
+            "opening",
+            "active",
+            "tool",
+            "draft",
+            "correction",
+            "queue",
+          ].includes(value.presentedAtStage) && {
+            presentedAtStage: value.presentedAtStage,
+          }),
           ...(route === "familiarity" && { checked: count(value.checked, 31) }),
           ...(includeContribution &&
             value.status === "matched" &&

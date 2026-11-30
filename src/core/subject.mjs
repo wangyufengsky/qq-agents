@@ -650,7 +650,9 @@ export class SubjectCoordinator {
         ctx.privateRead.add(`context:${reason.target}`);
         ctx.privateRead.add(reason.eventId);
       }
-    ctx.intentOnly = reasons.length > 0 && reasons.every((x) => x.intentId);
+    ctx.intentOnly =
+      reasons.some((r) => r.intentId) &&
+      reasons.every((r) => r.intentId || r.reason === "memoryRecall");
     ctx.intentSnapshotSeq = m.state(ctx.conversation).lastReceivedSeq || 0;
     ctx.activityThroughSeq = Math.max(
       0,

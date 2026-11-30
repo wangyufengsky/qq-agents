@@ -198,7 +198,7 @@ export const definitions = {
       .strict(),
   ],
   memory_recall: [
-    "主动委托记忆 Agent 查证本轮来信涉及的旧事。新委托至少填 query 或 cue 一项。query 写要核对的问题，cue 可填来信中的短原文。只填 cue 时须匹配原文；同时给 query 时可按问题查。no-cue 表示委托未启动，empty 表示已查证但没有可补充的信息。每轮可主动发起一次。单独传 opening:true 会领取当前群聊开场的迟到线索，等待原委托剩余时间，沿用原查证预算。no-pending 表示没有延后的开场委托，already-presented 表示线索已交付。",
+    "主动委托记忆 Agent 查证本轮来信涉及的旧事及相关梦境。幻想梦始终标记为虚构。群聊开场查证晚到时，框架会通过原会话的消息队列送达，角色可以保持沉默或补充。新委托至少填 query 或 cue 一项。query 写要核对的问题，cue 可填来信中的短原文。只填 cue 时须匹配原文；同时给 query 时可按问题查。no-cue 表示委托未启动，empty 表示已查证但没有可补充的信息。每轮可主动发起一次。单独传 opening:true 会领取当前群聊开场的迟到线索，等待原委托剩余时间，沿用原查证预算。no-pending 表示没有延后的开场委托，already-presented 表示线索已交付。",
     z
       .object({
         opening: z.literal(true).optional(),
