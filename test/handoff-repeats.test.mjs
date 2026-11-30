@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, config, context } from "./helpers.mjs";
+import { groupRecallLine } from "../src/core/group-recall.mjs";
 import { sourceHandoff } from "../src/core/context-handoff.mjs";
 
 const scope = "group:20000";
@@ -143,4 +144,95 @@ test("free time lists an intent once, with its history, instead of again under s
   assert(Array.isArray(listed.history));
   assert(!handoff.recentContacts.some((i) => i.id === intent.id));
   assert(!materials.shares.some((i) => i.id === intent.id));
+});
+
+test("a restarted group prompt presents an explicitly quoted old message once", async (t) => {
+  const cfg = config(1);
+  cfg.agents[0].behavior.relationshipRecallGroups = ["20000"];
+  cfg.agents[0].contextPolicy.capacityTokens = 1000000;
+  const prompts = [];
+  let source;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run: async (p) => {
+      prompts.push(p.prompt);
+      p.saveSession({ id: "restart-fixture", backend: "fixture" });
+      if (prompts.length === 1)
+        await p.callTool("qq_mark_read", { throughSeq: source.seq });
+    },
+  });
+  const memory = store.bind("agent-0");
+  const append = (n, body, segments = []) =>
+    memory.append({
+      dedupe: "fixture-" + n,
+      messageId: String(n),
+      connectionId: "qq-0",
+      conversation: scope,
+      kind: "message.received",
+      senderId: "30000",
+      payload: { trustedInput: true, segments },
+      body,
+    });
+  const original = "本次展板只做试装，不能提前固定，先等最终尺寸。".repeat(8);
+  source = append(1, original);
+  await runtime.wake("agent-0", scope);
+  const note = memory.identity.saveNote(
+    {
+      body: "未完成：核对最终尺寸后再固定展板。",
+      uncertainty: "尺寸尚待确认。",
+      evidence: [source.id],
+    },
+    scope,
+    runtime.now(),
+  );
+  memory.reserveDelivery("fixture-unresolved", scope, { text: "夹具" });
+  memory.completeDelivery("fixture-unresolved", "unknown");
+  runtime.contexts.retire("agent-0", scope, "test");
+  const followUp = "照这个要求继续，先说我们还缺什么？";
+  const latest = append(2, followUp, [
+    { type: "at", data: { qq: "10000" } },
+    { type: "reply", data: { id: "1" } },
+  ]);
+  await runtime.wake("agent-0", scope);
+  const prompt = prompts[1];
+  const replay = JSON.parse(
+    prompt.split("最近对话（历史回放）：")[1].split("\n\n")[0],
+  );
+  assert.equal(replay.items.find(({ id }) => id === source.id)?.body, original);
+  const relationship = JSON.parse(
+    prompt.split("本轮相关相处与原话")[1].split("）：")[1].split("\n\n")[0],
+  );
+  const quoted = relationship.optional.find(({ id }) => id === source.id);
+  assert.equal(quoted.quotedBy, latest.id);
+  assert.equal(quoted.inReplay, true);
+  assert.match(prompt, /未完成：核对最终尺寸后再固定展板/);
+  assert.ok(prompt.includes(note.id));
+  assert.ok(prompt.includes("fixture-unresolved"));
+  assert.equal(count(prompt, followUp), 1);
+  assert.ok(prompt.includes(latest.id));
+  assert.equal(memory.state(scope).readThroughSeq, source.seq);
+  assert.equal(
+    count(prompt, original),
+    1,
+    `opening chars=${prompt.length}, quote chars=${original.length}`,
+  );
+});
+
+test("a partial replay does not replace a relationship quote or its corrections", () => {
+  const quote = {
+    id: "old-fixture-message",
+    quotedBy: "current-fixture-message",
+    body: "展板仅试装，确认尺寸才能固定。",
+    corrections: [{ sourceId: "fixture-correction", current: "先确认宽度。" }],
+  };
+  const material = { required: [], optional: [quote] };
+  for (const fragment of [
+    { id: quote.id, bodyOmitted: true },
+    { id: quote.id, body: quote.body, bodyTruncated: true },
+    { id: quote.id, body: "展板仅试装。" },
+  ]) {
+    const line = groupRecallLine(material, { quoted: [fragment] });
+    const projection = JSON.parse(line.split("）：")[1]);
+    assert.deepEqual(projection.optional, [quote]);
+  }
 });

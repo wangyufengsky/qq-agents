@@ -36,6 +36,7 @@ import {
   groupRecall,
   groupRecallLine,
   groupRecallMaterial,
+  trackGroupRecall,
 } from "./group-recall.mjs";
 import {
   chatFloor,
@@ -743,10 +744,8 @@ export class ContextLifecycle {
       openingHistory.notice = openingHistory.withheld
         ? "部分来源受保护。可按返回游标继续翻页。"
         : undefined;
-    const relationshipLine = groupRecallLine(
-      ctx,
-      groupRecallMaterial(relationship),
-    );
+    const displayedRelationship = groupRecallMaterial(relationship);
+    trackGroupRecall(ctx, displayedRelationship);
     ctx.focusedReplyId = focus?.id;
     const separateFocus =
       focus && !history.items.some(({ id }) => id === focus.id);
@@ -897,6 +896,7 @@ export class ContextLifecycle {
             correctionAllowed,
           )
         : null;
+    const relationshipLine = groupRecallLine(displayedRelationship, replay);
     if (ctx.recallOpening)
       captureRecallContext(ctx, [
         ...openingHistory.items,
