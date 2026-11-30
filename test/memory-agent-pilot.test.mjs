@@ -1622,7 +1622,7 @@ test("chat and delegated lookup find real stored dreams with their source and fi
   const cfg = pilotConfig();
   cfg.agents[0].dream.enabled = true;
   cfg.agents[0].dream.imaginative.enabled = true;
-  let patch, dreamIds, delivered;
+  let patch, dreamIds, delivered, diary;
   const f = setup(
     t,
     async (p) => {
@@ -1646,8 +1646,29 @@ test("chat and delegated lookup find real stored dreams with their source and fi
           ),
           new Set(dreamIds),
         );
-        const story = await p.callTool("dream_read", { id: dreamIds[1] });
-        assert.equal(story.fictional, true);
+        assert.match(
+          p.tools.find(({ name }) => name === "dream_read").description,
+          /evidenceLineage.*共同根/,
+        );
+        const cognition = await p.callTool("dream_read", { id: dreamIds[0] });
+        assert.deepEqual(cognition.evidenceLineage, {
+          groups: [],
+          mixed: [],
+          unresolved: [],
+          partial: [
+            {
+              evidence: { id: diary.id, type: "diary", revision: 1 },
+              roots: [{ id: old.id, type: "event" }],
+            },
+          ],
+        });
+        const ctx = [...f.runtime.capabilities.values()].find(
+          ({ runtimeKind }) => runtimeKind === "functional-agent",
+        );
+        assert.throws(
+          () => f.runtime.validateFunctionalEvidence(ctx, [old.id]),
+          /RECALL_SOURCE_NOT_ALLOWED/,
+        );
         return p.callTool("functional_agent_result", {
           evidenceIds: dreamIds,
           contribution: "补上了当时的看法和梦中的故事。",
@@ -1657,7 +1678,33 @@ test("chat and delegated lookup find real stored dreams with their source and fi
     },
     cfg,
   );
-  const old = await f.add(1, "图书馆的书适合慢慢读", 20000, 30000, 1799900000);
+  const old = await f.add(
+    1,
+    "可以按自己的节奏读书。",
+    20000,
+    30000,
+    1799900000,
+  );
+  const previousConnection = f.memory.append({
+    dedupe: "previous-connection",
+    conversation: group,
+    connectionId: "fixture-previous-connection",
+    kind: "message.received",
+    body: "旧连接中的观察。",
+  });
+  const action = f.memory.append({
+    dedupe: "confirmed-action",
+    conversation: group,
+    connectionId: "qq-0",
+    kind: "action.confirmed",
+    status: "confirmed",
+    body: "角色执行过相关动作。",
+  });
+  diary = f.memory.diaryWrite({
+    title: "图书馆日记",
+    body: "记录了关于慢慢读书的原话。",
+    evidence: [old.id, previousConnection.id, action.id],
+  });
   patch = {
     schemaVersion: 1,
     operations: [
@@ -1666,7 +1713,7 @@ test("chat and delegated lookup find real stored dreams with their source and fi
         scopeId: group,
         category: "preference",
         subjectKey: "library-preference",
-        evidenceIds: [old.id],
+        evidenceIds: [diary.id],
         importance: 0.7,
         confidence: 0.7,
         content: "喜欢在图书馆慢慢读书。",
@@ -1697,10 +1744,20 @@ test("chat and delegated lookup find real stored dreams with their source and fi
   dreamIds = ["cognition", "story"].map(
     (kind) => all.items.find((item) => item.kind === kind).id,
   );
-  assert.equal(
-    (await f.runtime.callTool(ctx, "dream_read", { id: dreamIds[0] })).reason,
-    "从本次读书经历形成。",
+  const cognition = await f.runtime.callTool(ctx, "dream_read", {
+    id: dreamIds[0],
+  });
+  assert.equal(cognition.reason, "从本次读书经历形成。");
+  const [mixed] = cognition.evidenceLineage.mixed;
+  assert.deepEqual(
+    new Set(mixed.roots.map(({ id }) => id)),
+    new Set([old.id, previousConnection.id, action.id]),
   );
+  const story = await f.runtime.callTool(ctx, "dream_read", {
+    id: dreamIds[1],
+  });
+  assert.equal(story.fictional, true);
+  assert.equal(story.evidenceLineage, undefined);
   const page = await f.runtime.callTool(ctx, "dream_search", { limit: 1 });
   assert.equal(page.nextOffset, 1);
   assert.notEqual(

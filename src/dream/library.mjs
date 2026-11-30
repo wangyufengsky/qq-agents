@@ -1,11 +1,12 @@
 // @ts-check
-import { prepared } from "../core/recall-boundary.mjs";
+import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 import {
   allDreamSources,
   dreamSources,
   sourceScope,
 } from "./source-filter.mjs";
-import { visibleCognitionEvidence } from "./store.mjs";
+import { cognitionEvidenceLineage } from "./lineage.mjs";
+import { storedEvidence, visibleCognitionEvidence } from "./store.mjs";
 import { dreamFictionLabel } from "./story.mjs";
 
 /** @param {string} id */
@@ -27,8 +28,8 @@ export function rememberChatDreams(runtime, ctx, entries) {
   memory.setState(ctx.conversation, { ...state, cognitionsShown: shown });
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} id */
-export function readChatDream(runtime, ctx, id) {
+/** @param {any} runtime @param {any} ctx @param {string} id @param {{lineageOffset?:number}} [options] */
+export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
   const role = runtime.agent(ctx.agentId);
   const scope = sourceScope(ctx.conversation);
   if (!role.dream?.enabled || scope === "global") return null;
@@ -61,7 +62,8 @@ export function readChatDream(runtime, ctx, id) {
   ).get(role.id, key, Number(version));
   if (!item || id !== "cognition:" + key + ":" + Number(version)) return null;
   const row = JSON.parse(String(item.after_json));
-  if (row.scope_id !== "global" && row.scope_id !== scope) return null;
+  if (!row || (row.scope_id !== "global" && row.scope_id !== scope))
+    return null;
   // The dialogue and its delegated search see the same source-checked projection.
   const sources = dreamSources(
     runtime,
@@ -89,6 +91,41 @@ export function readChatDream(runtime, ctx, id) {
     epistemicStatus: row.epistemic_status,
     time: String(item.created_at),
     evidenceIds,
+    ...(lineageOffset !== undefined &&
+      modelEvidenceLineage(runtime, ctx, row, lineageOffset)),
+  };
+}
+
+/** @param {any} runtime @param {any} ctx @param {Parameters<typeof storedEvidence>[1]} row @param {number} offset */
+function modelEvidenceLineage(runtime, ctx, row, offset) {
+  const refs = storedEvidence(runtime.memory.db, row);
+  // Page by direct reference; roots retain their identity across pages.
+  const end = offset + 8;
+  const sources = dreamSources(
+    runtime,
+    { agentId: ctx.agentId, conversation: ctx.conversation },
+    {
+      ...allDreamSources,
+      ...(ctx.runtimeKind === "functional-agent" &&
+      ctx.evidenceBeforeSeq != null
+        ? { events: ctx.evidenceBeforeSeq - 1 }
+        : {}),
+    },
+  );
+  const boundary =
+    ctx.runtimeKind === "functional-agent"
+      ? recallBoundary(runtime, ctx)
+      : null;
+  return {
+    evidenceLineage: cognitionEvidenceLineage(
+      sources,
+      refs.slice(offset, end),
+      {
+        allowRoot: ({ id, type }) =>
+          type !== "event" || !boundary || boundary.allowed({ id }),
+      },
+    ),
+    nextLineageOffset: end < refs.length ? end : null,
   };
 }
 

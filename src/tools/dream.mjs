@@ -30,8 +30,8 @@ export const dreamDefinitions = {
     }),
   ],
   dream_read: [
-    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和可读证据 ID；幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
-    z.strictObject({ id: z.string().min(1).max(120) }),
+    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
+    z.strictObject({ id, lineageOffset: offset }),
   ],
   [DREAM_STORY]: [
     "提交本次虚构梦境和可选生活灵感建议。仅使用本轮给出的创作主题；禁止写入现实认知或发起行动。accepted 表示提议已通过校验，正常结束后才会保存。",
@@ -83,7 +83,9 @@ export function dreamTool(runtime, ctx, name, args) {
             ...args,
             terms: args.query ? [args.query] : [],
           })
-        : readChatDream(runtime, ctx, args.id);
+        : readChatDream(runtime, ctx, args.id, {
+            lineageOffset: args.lineageOffset ?? 0,
+          });
     const result = read();
     if (!result) throw Error("RECALL_SOURCE_NOT_ALLOWED");
     const commit = () => {
@@ -93,6 +95,24 @@ export function dreamTool(runtime, ctx, name, args) {
       for (const dream of dreams) {
         ctx.privateRead.add(dream.id);
         for (const id of dream.evidenceIds) ctx.privateRead.add(id);
+      }
+      // Lineage only shows references. It must not authorize the delegated
+      // agent to submit a root it has not looked up as first-hand evidence.
+      if (
+        ctx.runtimeKind !== "functional-agent" &&
+        "evidenceLineage" in result
+      ) {
+        const lineage =
+          /** @type {ReturnType<typeof import("../dream/lineage.mjs").cognitionEvidenceLineage>|undefined} */ (
+            result.evidenceLineage
+          );
+        for (const { root } of lineage?.groups ?? [])
+          ctx.privateRead.add(root.id);
+        for (const { roots } of [
+          ...(lineage?.mixed ?? []),
+          ...(lineage?.partial ?? []),
+        ])
+          for (const root of roots) ctx.privateRead.add(root.id);
       }
       ctx.persistTaint?.();
     };

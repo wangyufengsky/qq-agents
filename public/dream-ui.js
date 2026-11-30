@@ -235,6 +235,53 @@ async function renderDreams() {
         ? `<button type="button" class="ghost" data-open-person="${esc(id)}">${esc(entry.label)} · 当前人物卡</button>`
         : esc(entry?.label || id);
     };
+    const commonRoots = [];
+    const lineageMarkup = (lineage, sources, version) => {
+      if (!lineage) return "";
+      const matches = (source, ref) =>
+        source.source_type === ref.type &&
+        source.source_id === ref.id &&
+        (!ref.revision || source.source_revision === ref.revision);
+      const description = (ref) => {
+        const source = sources.find((source) => matches(source, ref));
+        return source?.title || (ref.type === "diary" ? "日记" : "证据");
+      };
+      const rootButton = (root, label) => {
+        const index = commonRoots.push({ root, version }) - 1;
+        return `<button type="button" class="ghost" data-dream-common-root="${index}">${label}</button>`;
+      };
+      const origins = (roots) =>
+        roots
+          .map((root, index) => rootButton(root, `查看来源 ${index + 1}`))
+          .join(" ");
+      return [
+        ...lineage.groups.map(({ root, evidence }) => {
+          if (evidence.length > 1)
+            return `<p class="hint">${evidence.length} 条证据引用了同一来源：${evidence.map((ref) => esc(description(ref))).join("、")} ${rootButton(root, "查看共同来源")}</p>`;
+          const [ref] = evidence;
+          if (
+            ref.type === root.type &&
+            ref.id === root.id &&
+            ref.revision === root.revision
+          )
+            return "";
+          return `<p class="hint">${esc(description(ref))}引用了原始材料 ${rootButton(root, "查看原始来源")}</p>`;
+        }),
+        ...(lineage.unresolved.length
+          ? [
+              `<p class="hint">来源未知：${lineage.unresolved.map((ref) => esc(description(ref))).join("、")}</p>`,
+            ]
+          : []),
+        ...lineage.mixed.map(
+          ({ evidence, roots }) =>
+            `<p class="hint">${esc(description(evidence))}引用了多个来源 ${origins(roots)}</p>`,
+        ),
+        ...(lineage.partial ?? []).map(
+          ({ evidence, roots }) =>
+            `<p class="hint">${esc(description(evidence))}的部分来源未知 ${origins(roots)}</p>`,
+        ),
+      ].join("");
+    };
     const sourceMarkup = (source, index) => {
       const labels = {
         event: "经历",
@@ -260,7 +307,11 @@ async function renderDreams() {
       ${data.items
         .map((version) => {
           const snapshot = JSON.parse(version.after_json);
-          return `<div class="record"><strong>v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot.content)}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
+          const sources = data.evidence.filter(
+            (source) => source.cognition_version === version.version,
+          );
+          return `<div class="record"><strong>v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot?.content ?? "")}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
+          ${lineageMarkup(version.evidenceLineage, sources, version.version)}
           ${data.evidence.map((source, index) => (source.cognition_version === version.version ? sourceMarkup(source, index) : "")).join("")}
           ${version.version !== data.cognition.version ? `<button type="button" data-dream-rollback="${version.version}">回滚到此版本</button>` : ""}</div>`;
         })
@@ -268,37 +319,53 @@ async function renderDreams() {
       <div id="dream-evidence"></div><button type="button" id="dream-delete">彻底删除认知</button>`;
     bindPersonCards(target, agentId);
     target.scrollIntoView({ block: "nearest" });
+    const openSource = (button, source) =>
+      action(async () => {
+        const query = new URLSearchParams({ agentId, id: source.source_id });
+        if (source.source_type === "board") {
+          const entry = await api("/api/dreams/board-entry?" + query);
+          if (!active() || !target.contains(button)) return;
+          const author =
+            entry.author.kind === "admin"
+              ? "管理员"
+              : find("agents", entry.author.id)?.name || entry.author.id;
+          const evidence = $("#dream-evidence");
+          evidence.innerHTML = `<h4>${esc(entry.title)} · ${entry.kind === "comment" ? "评论" : "帖子"}</h4><p>${esc(author)} · ${esc(entry.time)}</p><pre>${esc(entry.body)}</pre>`;
+          evidence.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        if (source.source_type !== "correction")
+          return readMemory(source.source_id, {
+            agentId,
+            revision:
+              source.source_type === "diary"
+                ? source.source_revision
+                : undefined,
+          });
+        const entry = await api("/api/dreams/correction?" + query);
+        if (active() && target.contains(button)) {
+          const evidence = $("#dream-evidence");
+          evidence.innerHTML = `<h4>原始证据</h4><pre>${esc(entry.body || entry.text || JSON.stringify(entry, null, 2))}</pre>`;
+          evidence.scrollIntoView({ block: "nearest" });
+        }
+      });
     target.querySelectorAll("[data-dream-source]").forEach((button) => {
       button.onclick = () =>
+        openSource(button, data.evidence[Number(button.dataset.dreamSource)]);
+    });
+    target.querySelectorAll("[data-dream-common-root]").forEach((button) => {
+      button.onclick = () =>
         action(async () => {
-          const source = data.evidence[Number(button.dataset.dreamSource)];
-          const query = new URLSearchParams({ agentId, id: source.source_id });
-          if (source.source_type === "board") {
-            const entry = await api("/api/dreams/board-entry?" + query);
-            if (!active() || !target.contains(button)) return;
-            const author =
-              entry.author.kind === "admin"
-                ? "管理员"
-                : find("agents", entry.author.id)?.name || entry.author.id;
-            const evidence = $("#dream-evidence");
-            evidence.innerHTML = `<h4>${esc(entry.title)} · ${entry.kind === "comment" ? "评论" : "帖子"}</h4><p>${esc(author)} · ${esc(entry.time)}</p><pre>${esc(entry.body)}</pre>`;
-            evidence.scrollIntoView({ block: "nearest" });
-            return;
-          }
-          if (source.source_type !== "correction")
-            return readMemory(source.source_id, {
-              agentId,
-              revision:
-                source.source_type === "diary"
-                  ? source.source_revision
-                  : undefined,
-            });
-          const entry = await api("/api/dreams/correction?" + query);
-          if (active() && target.contains(button)) {
-            const evidence = $("#dream-evidence");
-            evidence.innerHTML = `<h4>原始证据</h4><pre>${esc(entry.body || entry.text || JSON.stringify(entry, null, 2))}</pre>`;
-            evidence.scrollIntoView({ block: "nearest" });
-          }
+          const { root, version } =
+            commonRoots[Number(button.dataset.dreamCommonRoot)];
+          const query = new URLSearchParams({ agentId, id: root.id, version });
+          if (root.revision) query.set("revision", root.revision);
+          const evidence = $("#dream-evidence");
+          evidence.replaceChildren();
+          const entry = await api(path + "/evidence-root?" + query);
+          if (!active() || !target.contains(button)) return;
+          evidence.innerHTML = `<h4>${esc(entry.title || "原始来源")}</h4><p>${esc(entry.time)}</p><pre>${esc(entry.text)}</pre>`;
+          evidence.scrollIntoView({ block: "nearest" });
         });
     });
     target.querySelectorAll("[data-dream-rollback]").forEach((button) => {
