@@ -120,6 +120,7 @@ function safeCause(error) {
       return error.message;
     if (ioCodes.has(error.code)) return error.code;
     if (error.code === "ERR_SQLITE_ERROR") return "SQLITE";
+    if (error.code === "ERR_WORKER_OUT_OF_MEMORY") return "WORKER_HEAP_LIMIT";
     if (error instanceof ZodError) return "VALIDATION";
     if (error instanceof SyntaxError) return "JSON_SYNTAX";
   }

@@ -9,6 +9,7 @@ import vm from "node:vm";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createServer } from "../src/server.mjs";
+import { validateExport } from "../src/memory/export-format.mjs";
 import { deriveRelayToken } from "../src/core/relay-auth.mjs";
 import { VoiceStore } from "../src/tools/voice.mjs";
 import { wav } from "./audio-fixture.mjs";
@@ -447,6 +448,44 @@ test("the bounded export worker supports large rows below its advertised limit",
     JSON.parse(data.tables.events[0].payload).text.length,
     4 * 1024 * 1024,
   );
+});
+test("the export worker preserves the manifest and UTF-8 at the large row boundary", async (t) => {
+  const { request, store } = await setup(t);
+  const prefix = "x".repeat(64 * 1024 - 1);
+  const body = prefix + "🎨" + "x".repeat(2 * 1024 * 1024 - prefix.length - 2);
+  const payload = "y".repeat(5.75 * 1024 * 1024);
+  store.bind("agent-0").append({
+    dedupe: "large-mixed-row",
+    conversation: "group:20000",
+    kind: "message.received",
+    body,
+    payload: { text: payload },
+  });
+  const response = await request("/api/export?agentId=agent-0");
+  const failure =
+    response.status === 200 ? undefined : (await response.json()).error;
+  assert.equal(response.status, 200, failure);
+  const data = await response.json();
+  validateExport(data);
+  assert.equal(data.tables.events[0].body === body, true);
+  assert.equal(
+    JSON.parse(data.tables.events[0].payload).text === payload,
+    true,
+  );
+});
+test("JSON escaping over the export row budget keeps the normal error response", async (t) => {
+  const { request, store } = await setup(t, {
+    limits: { rowBytes: 100 * 1024 },
+  });
+  store.bind("agent-0").append({
+    dedupe: "json-escaped-row",
+    conversation: "group:20000",
+    kind: "message.received",
+    body: '"'.repeat(70 * 1024),
+  });
+  const response = await request("/api/export?agentId=agent-0");
+  assert.equal(response.status, 429);
+  assert.equal((await response.json()).error, "EXPORT_ROW_BUDGET");
 });
 test("native export downloads use a single-use agent-bound POST ticket", async (t) => {
   const { request, store } = await setup(t);

@@ -14,6 +14,60 @@ const cancelled = new Int32Array(workerData.cancelled);
 const checkCancelled = () => {
   if (Atomics.load(cancelled, 0)) throw Error("EXPORT_CANCELLED");
 };
+const textChunkChars = 64 * 1024;
+
+function rowParts(row) {
+  const entries = Object.entries(row);
+  if (
+    !entries.some(
+      ([, value]) => typeof value === "string" && value.length > textChunkChars,
+    )
+  ) {
+    const text = JSON.stringify(row);
+    if (Buffer.byteLength(text) > limits.rowBytes)
+      throw Error("EXPORT_ROW_BUDGET");
+    return [text];
+  }
+
+  // Avoid materializing the escaped form of an oversized row. A raw SQLite
+  // string can grow severalfold in JSON, and a wide string can double heap use.
+  let bytes = 0;
+  const parts = [];
+  const add = (text) => {
+    checkCancelled();
+    bytes += Buffer.byteLength(text);
+    if (bytes > limits.rowBytes) throw Error("EXPORT_ROW_BUDGET");
+    parts.push(text);
+  };
+  add("{");
+  let separator = "";
+  for (const [key, value] of entries) {
+    if (value === undefined) continue;
+    add(separator + JSON.stringify(key) + ":");
+    separator = ",";
+    if (typeof value !== "string" || value.length <= textChunkChars) {
+      add(JSON.stringify(value));
+      continue;
+    }
+    add('"');
+    for (let start = 0; start < value.length;) {
+      let end = Math.min(start + textChunkChars, value.length);
+      // Keep a surrogate pair together so escaping and the digest match JSON.stringify.
+      if (
+        end < value.length &&
+        (value.charCodeAt(end - 1) & 0xfc00) === 0xd800 &&
+        (value.charCodeAt(end) & 0xfc00) === 0xdc00
+      )
+        end++;
+      add(JSON.stringify(value.slice(start, end)).slice(1, -1));
+      start = end;
+    }
+    add('"');
+  }
+  add("}");
+  return parts;
+}
+
 let db, fd;
 try {
   db = new DatabaseSync(source, { readOnly: true });
@@ -124,11 +178,13 @@ try {
         row.value = JSON.stringify(
           withoutClosenessCache(JSON.parse(row.value)),
         );
-      const json = Buffer.from(JSON.stringify(row));
-      if (json.length > limits.rowBytes) throw Error("EXPORT_ROW_BUDGET");
+      const parts = rowParts(row);
       if (count++) write(",");
-      write(json);
-      digest.update(json).update("\n");
+      for (const part of parts) {
+        write(part);
+        digest.update(part);
+      }
+      digest.update("\n");
     }
     counts[name] = count;
     write("]");
