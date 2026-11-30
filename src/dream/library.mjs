@@ -56,13 +56,10 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
     };
   }
   if (kind !== "cognition" || !role.dream.cognitive?.enabled) return null;
-  const item = prepared(
-    db,
-    `SELECT r.after_json,r.reason,r.created_at,c.version AS latest,c.status AS current_status FROM cognition_revisions r JOIN cognitions c ON c.agent_id=r.agent_id AND c.id=r.cognition_id WHERE r.agent_id=? AND r.cognition_id=? AND r.version=?`,
-  ).get(role.id, key, Number(version));
-  if (!item || id !== "cognition:" + key + ":" + Number(version)) return null;
-  const row = JSON.parse(String(item.after_json));
-  if (!row || (row.scope_id !== "global" && row.scope_id !== scope))
+  if (
+    !Number.isSafeInteger(Number(version)) ||
+    id !== `cognition:${key}:${Number(version)}`
+  )
     return null;
   // The dialogue and its delegated search see the same source-checked projection.
   const sources = dreamSources(
@@ -70,14 +67,30 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
     { agentId: role.id, conversation: ctx.conversation },
     allDreamSources,
   );
-  const evidenceIds = visibleCognitionEvidence(db, row, sources.read);
-  if (
-    !evidenceIds ||
-    JSON.parse(row.source_scopes_json).some(
-      (/** @type {string} */ s) => s !== "global" && s !== scope,
-    )
-  )
-    return null;
+  const selected = readableCognitionVersion(
+    db,
+    role.id,
+    scope,
+    key,
+    Number(version),
+    sources.read,
+  );
+  if (!selected) return null;
+  const { item, row, evidenceIds } = selected;
+  const historical = Number(version) < Number(item.latest);
+  const latestId = `cognition:${key}:${item.latest}`;
+  const currentReadable =
+    lineageOffset !== undefined &&
+    historical &&
+    item.current_status === "active" &&
+    readableCognitionVersion(
+      db,
+      role.id,
+      scope,
+      key,
+      Number(item.latest),
+      sources.read,
+    );
   return {
     id,
     kind,
@@ -85,6 +98,10 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
     latestVersion: Number(item.latest),
     status: row.status,
     currentStatus: item.current_status,
+    ...(lineageOffset !== undefined && {
+      historical,
+      ...(currentReadable && { currentId: latestId }),
+    }),
     title: String(row.subject_key),
     body: String(row.content),
     reason: String(item.reason),
@@ -94,6 +111,36 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
     ...(lineageOffset !== undefined &&
       modelEvidenceLineage(runtime, ctx, row, lineageOffset)),
   };
+}
+
+/**
+ * @param {import("node:sqlite").DatabaseSync} db
+ * @param {string} agentId
+ * @param {string} scope
+ * @param {string} id
+ * @param {number} version
+ * @param {ReturnType<typeof dreamSources>["read"]} read
+ */
+function readableCognitionVersion(db, agentId, scope, id, version, read) {
+  const item = prepared(
+    db,
+    `SELECT r.after_json,r.reason,r.created_at,c.version AS latest,c.status AS current_status FROM cognition_revisions r JOIN cognitions c ON c.agent_id=r.agent_id AND c.id=r.cognition_id WHERE r.agent_id=? AND r.cognition_id=? AND r.version=?`,
+  ).get(agentId, id, version);
+  if (!item) return null;
+  const row = /** @type {import("./store.mjs").Cognition|null} */ (
+    JSON.parse(String(item.after_json))
+  );
+  if (!row || (row.scope_id !== "global" && row.scope_id !== scope))
+    return null;
+  const evidenceIds = visibleCognitionEvidence(db, row, read);
+  if (
+    !evidenceIds ||
+    JSON.parse(row.source_scopes_json).some(
+      (/** @type {string} */ s) => s !== "global" && s !== scope,
+    )
+  )
+    return null;
+  return { item, row, evidenceIds };
 }
 
 /** @param {any} runtime @param {any} ctx @param {Parameters<typeof storedEvidence>[1]} row @param {number} offset */
