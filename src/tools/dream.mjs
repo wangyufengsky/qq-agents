@@ -30,7 +30,7 @@ export const dreamDefinitions = {
     }),
   ],
   dream_read: [
-    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
+    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。historical=true 表示旧版本，引用时注明当时的看法；有 currentId 时，用它再调用 dream_read 读取当前认知和修订理由。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
     z.strictObject({ id, lineageOffset: offset }),
   ],
   [DREAM_STORY]: [
@@ -38,8 +38,9 @@ export const dreamDefinitions = {
     storyPatch,
   ],
   [DREAM_LIST]: [
-    "查找本角色已有的长期认知，UPDATE 须引用其中的 id 和当前 version。可以按作用域、类别、状态及关键词筛选，用 nextOffset 续页。",
+    "查找本角色已有的长期认知，返回认知 ID 和版本。correctionId 填本轮明确纠正的 ID，优先查直接关联的当前认知，默认包括有争议项。也可省略 correctionId 并用具体主题关键词补查。按关联或关键词查阅时附上当时的理由、证据 ID 和可读原话摘录，每页最多六条。提交要使用摘录中的原话时先用 memory_read 打开；用 nextOffset 续页。",
     z.strictObject({
+      correctionId: id.optional(),
       scopeId: scopeId.optional(),
       category: category.optional(),
       status: z.enum(["active", "disputed", "archived"]).optional(),
@@ -49,7 +50,7 @@ export const dreamDefinitions = {
     }),
   ],
   [DREAM_SUBMIT]: [
-    "提交本次认知巩固补丁，支持 ADD、UPDATE、MERGE、LINK、ARCHIVE、REINFORCE、WEAKEN。REINFORCE 和 WEAKEN 可请求微调分数，每次最多 0.2。仅引用实际展示过的本轮安全证据，日记按展示的修订绑定，留言板帖子和评论分别引用各自的 id；reason 说明本次认识为何形成或改变。旧纠正被替代后可依据新证据为同一主题 ADD 新认知；无变更时传空 operations 及非空 noChangesReason。校验失败可在本轮修正。accepted 表示当前提议通过校验，框架会在模型回合正常结束后复查来源和版本并原子提交。",
+    "提交本次认知巩固补丁，支持 ADD、UPDATE、MERGE、LINK、ARCHIVE、REINFORCE、WEAKEN。REINFORCE 和 WEAKEN 可请求微调分数，每次最多 0.2。对外部认知，已确认同源的重复证据不增加确信度；根据已有证据的新解释可用 UPDATE 修订内容和适用范围，证据冲突可用 WEAKEN 标记争议。仅引用实际展示过的本轮安全证据，日记按展示的修订绑定，留言板帖子和评论分别引用各自的 id；reason 说明本次认识为何形成或改变。旧纠正被替代后可依据新证据为同一主题 ADD 新认知；无变更时传空 operations 及非空 noChangesReason。校验失败可在本轮修正。accepted 表示当前提议通过校验，框架会在模型回合正常结束后复查来源和版本并原子提交。",
     cognitionPatch,
   ],
 };

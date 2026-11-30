@@ -592,3 +592,208 @@ test("schema 9 source tables preserve evidence and resume above a deleted high w
       .get().seq > 90,
   );
 });
+
+test("repeated derivations do not inflate confidence or create revisions while other operations commit", (t) => {
+  const { runtime, store } = fixture(t);
+  const memory = store.bind(role);
+  const original = append(memory, "busy", { body: "今天有点忙" });
+  const run = (...operations) => {
+    const { snapshot } = startDream(runtime, role, options);
+    return commitDream(
+      runtime,
+      snapshot,
+      patch(...operations),
+      access(snapshot),
+    );
+  };
+  run({ ...add([original.id]), content: "用户现在不想被打扰。" });
+  const current = () =>
+    store.db
+      .prepare("SELECT * FROM cognitions WHERE subject_key='user:30000:tea'")
+      .get();
+  const initial = current();
+  const repeat = (evidenceIds, extra = {}) => ({
+    op: "REINFORCE",
+    targetId: initial.id,
+    expectedVersion: current().version,
+    evidenceIds,
+    reason: "重新看到了相同说法。",
+    ...extra,
+  });
+  const retellings = Array.from(
+    { length: 20 },
+    (_, i) =>
+      memory.diaryWrite(
+        { title: "复述 " + i, body: "用户说今天忙。", evidence: [original.id] },
+        "ai-diary",
+        { conversation: group },
+      ).id,
+  );
+  const other = append(memory, "other topic");
+  assert.equal(
+    run(repeat(retellings), {
+      ...add([other.id]),
+      subjectKey: "user:30000:other",
+    }).changesCount,
+    1,
+  );
+  assert.deepEqual(current(), initial);
+
+  const retelling = () =>
+    memory.diaryWrite(
+      { title: "再次复述", body: "用户那天忙。", evidence: [original.id] },
+      "ai-diary",
+      { conversation: group },
+    ).id;
+  assert.equal(run(repeat([retelling()], { confidence: 1 })).changesCount, 0);
+  assert.deepEqual(current(), initial);
+  assert.equal(
+    run(repeat([retelling()], { confidence: 1, importance: 0.8 })).changesCount,
+    1,
+  );
+  assert.equal(current().confidence, initial.confidence);
+  assert.equal(current().importance, 0.8);
+  assert.deepEqual(
+    store.db
+      .prepare(
+        "SELECT source_id FROM cognition_evidence WHERE cognition_id=? AND cognition_version=?",
+      )
+      .all(initial.id, current().version)
+      .map(({ source_id }) => source_id),
+    [original.id],
+  );
+  assert.equal(run(repeat([retelling()], { importance: 0.8 })).changesCount, 0);
+  assert.equal(current().version, initial.version + 1);
+});
+
+test("reinforcement keeps existing handling for fresh roots, new unknown sources and subjective experiences", (t) => {
+  const { runtime, store } = fixture(t);
+  const memory = store.bind(role);
+  const run = (...operations) => {
+    const { snapshot } = startDream(runtime, role, options);
+    return commitDream(
+      runtime,
+      snapshot,
+      patch(...operations),
+      access(snapshot),
+    );
+  };
+  const original = append(memory, "original");
+  run(
+    { ...add([original.id]), confidence: 0.2 },
+    {
+      ...add([original.id]),
+      subjectKey: "self:reflection",
+      category: "reflection",
+      epistemicStatus: "subjective",
+      content: "我享受安静阅读。",
+      confidence: 0.2,
+    },
+  );
+  const current = (key) =>
+    store.db.prepare("SELECT * FROM cognitions WHERE subject_key=?").get(key);
+  const reinforce = (key, evidenceIds) => {
+    const prior = current(key);
+    return {
+      op: "REINFORCE",
+      targetId: prior.id,
+      expectedVersion: prior.version,
+      evidenceIds,
+      reason: "本轮有支持材料。",
+    };
+  };
+  const newer = append(memory, "new event");
+  const mixed = memory.diaryWrite(
+    {
+      title: "两次表达",
+      body: "用户又说喜欢茶。",
+      evidence: [original.id, newer.id],
+    },
+    "ai-diary",
+    { conversation: group },
+  );
+  const repeated = memory.diaryWrite(
+    {
+      title: "读书感想",
+      body: "我重读时更喜欢这种安静。",
+      evidence: [original.id],
+    },
+    "ai-diary",
+    { conversation: group },
+  );
+  run(
+    reinforce("user:30000:tea", [mixed.id]),
+    reinforce("self:reflection", [repeated.id]),
+  );
+  const confidence = current("user:30000:tea").confidence;
+  assert.ok(confidence > 0.2);
+  assert.ok(current("self:reflection").confidence > 0.2);
+
+  const mixedRepeat = memory.diaryWrite(
+    {
+      title: "再次复述两次表达",
+      body: "重新看了这两次原话。",
+      evidence: [original.id, newer.id],
+    },
+    "ai-diary",
+    { conversation: group },
+  );
+  assert.equal(
+    run(reinforce("user:30000:tea", [mixedRepeat.id])).changesCount,
+    0,
+  );
+  assert.equal(current("user:30000:tea").confidence, confidence);
+
+  const unknown = memory.diaryWrite(
+    { title: "未记录来源", body: "用户常喝茶。" },
+    "ai-diary",
+    { conversation: group },
+  );
+  run(reinforce("user:30000:tea", [unknown.id]));
+  assert.ok(current("user:30000:tea").confidence > confidence);
+});
+
+test("an update may revise a claim using evidence with the same confirmed root", (t) => {
+  const { runtime, store } = fixture(t);
+  const memory = store.bind(role);
+  const run = (...operations) => {
+    const { snapshot } = startDream(runtime, role, options);
+    return commitDream(
+      runtime,
+      snapshot,
+      patch(...operations),
+      access(snapshot),
+    );
+  };
+  const original = append(memory, "busy", { body: "今天有点忙" });
+  run({ ...add([original.id]), content: "用户平时不希望被叫到。" });
+  const initial = store.db.prepare("SELECT * FROM cognitions").get();
+  const sameRoot = memory.diaryWrite(
+    { title: "复看原话", body: "原话只说今天忙。", evidence: [original.id] },
+    "ai-diary",
+    { conversation: group },
+  );
+  const reason = "原话只限定当天，旧认识把它扩成了长期判断。";
+  assert.equal(
+    run({
+      op: "UPDATE",
+      targetId: initial.id,
+      expectedVersion: initial.version,
+      evidenceIds: [sameRoot.id],
+      content: "用户曾表示当天有点忙。",
+      epistemicStatus: "reported",
+      reason,
+    }).changesCount,
+    1,
+  );
+  const row = store.db.prepare("SELECT * FROM cognitions").get();
+  assert.equal(row.version, initial.version + 1);
+  assert.equal(row.content, "用户曾表示当天有点忙。");
+  assert.equal(row.confidence, initial.confidence);
+  assert.equal(
+    store.db
+      .prepare("SELECT reason FROM cognition_revisions WHERE version=2")
+      .get().reason,
+    reason,
+  );
+});

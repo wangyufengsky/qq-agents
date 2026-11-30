@@ -10,7 +10,8 @@ import {
   DREAM_SUBMIT,
 } from "../src/tools/names.mjs";
 import { registry } from "../src/tools/registry.mjs";
-import { fixture } from "./helpers.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
+import { config, fixture } from "./helpers.mjs";
 
 test("every advertised tool has exactly one schema and handler, and unknown/prototype names fail closed", async (t) => {
   assert.deepEqual(
@@ -80,4 +81,20 @@ test("discovery describes accepted input before defaults and preserves source co
       specs[name].oneOf.map((option) => option.required),
       fields.map((field) => [field]),
     );
+});
+
+test("native and bridge discovery explain historical dream reads without changing input", (t) => {
+  const cfg = config(1);
+  cfg.agents[0].dream.enabled = true;
+  const { runtime } = fixture(t, { cfg });
+  const ctx = runtime.makeContext("agent-0", "group:20000");
+  const [native] = toolSpecs(["dream_read"]);
+  const [bridge] = scopedCatalog(runtime, ctx, { names: ["dream_read"] }).tools;
+  assert.deepEqual(native, bridge);
+  assert.match(native.description, /historical=true.*旧版本/);
+  assert.match(native.description, /currentId.*dream_read.*修订理由/);
+  assert.deepEqual(native.inputSchema.required, ["id"]);
+  assert.ok(
+    registry.dream_read.schema.safeParse({ id: "cognition:fixture:2" }).success,
+  );
 });

@@ -1,4 +1,5 @@
 import { BackendTurnFailure } from "../src/backends/turn-failure.mjs";
+import { dreamAdmin } from "../src/dream/admin.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import test from "node:test";
@@ -1786,6 +1787,173 @@ test("chat and delegated lookup find real stored dreams with their source and fi
   );
   await assert.rejects(
     f.runtime.callTool(ctx, "dream_read", { id: dreamIds[0] }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+});
+
+test("a correction is usable in the same chat and later recall delivers the revised cognition", async (t) => {
+  const cfg = pilotConfig();
+  cfg.agents[0].dream.enabled = true;
+  cfg.agents[0].tools.push("memory_correct");
+  const original = "今天有点忙";
+  const correctionText = "昨天在赶稿，平时可以叫我";
+  const before = "平时忙，不宜主动叫他。";
+  const after = "昨天在赶稿，平时可以叫他。";
+  const reason = "明确纠正把忙碌限定为昨天的赶稿。";
+  let old, corrected, correction, operation, currentRef, received;
+  const f = setup(
+    t,
+    async (p) => {
+      if (p.dream)
+        return p.callTool("dream_cognition_submit", {
+          schemaVersion: 1,
+          operations: [operation],
+          awakeningSummary: "",
+          noChangesReason: null,
+        });
+      if (p.modelSelection) {
+        if (currentRef) {
+          const input = JSON.parse(p.prompt.split("任务资料：\n").at(-1));
+          assert.ok(input.candidates.some(({ id }) => id === currentRef));
+          return p.callTool("functional_agent_result", {
+            evidenceIds: [currentRef],
+            contribution: "补上了角色依据更正调整后的判断。",
+          });
+        }
+        return p.callTool("functional_agent_result", { evidenceIds: [] });
+      }
+      received = p.prompt;
+      if (corrected && !correction) {
+        assert.match(received, /昨天在赶稿，平时可以叫我/);
+        correction = await p.callTool("memory_correct", {
+          personId: "30000",
+          sourceId: corrected.id,
+          oldBelief: before,
+          current: correctionText,
+          scope: "昨天的忙碌与平时的联系",
+          kind: "mistaken",
+          targets: [{ type: "event", id: old.id }],
+        });
+      }
+    },
+    cfg,
+  );
+  const ctx = f.runtime.makeContext("agent-0", group);
+  old = await f.add(1, original, 20000, 30000, 1799913600);
+  operation = {
+    op: "ADD",
+    scopeId: group,
+    category: "preference",
+    subjectKey: "user:30000:contact",
+    content: before,
+    epistemicStatus: "inferred",
+    evidenceIds: [old.id],
+    importance: 0.5,
+    confidence: 0.5,
+    reason: "从当天的忙碌推断了联系偏好。",
+  };
+  const run = () => f.runtime.dreams.run("agent-0", { mode: "nap" });
+  assert.equal((await run()).status, "COMMITTED");
+  const prior = (
+    await f.runtime.callTool(ctx, "dream_search", { kind: "cognition" })
+  ).items[0];
+  const [, id] = prior.id.split(":");
+  corrected = await f.add(2, correctionText);
+  await f.turn(corrected);
+  assert.equal(correction?.current, correctionText);
+  assert.equal(correction?.sourceId, corrected.id);
+  assert.equal(
+    f.store.db.prepare("SELECT version FROM cognitions WHERE id=?").get(id)
+      .version,
+    1,
+  );
+
+  operation = {
+    op: "UPDATE",
+    targetId: id,
+    expectedVersion: 1,
+    content: after,
+    epistemicStatus: "reported",
+    evidenceIds: [correction.id],
+    reason,
+  };
+  assert.equal((await run()).status, "COMMITTED");
+  currentRef = `cognition:${id}:2`;
+  const historical = await f.runtime.callTool(ctx, "dream_read", {
+    id: prior.id,
+  });
+  assert.equal(historical.historical, true);
+  assert.equal(historical.body, before);
+  assert.equal(historical.currentId, currentRef);
+  const current = await f.runtime.callTool(ctx, "dream_read", {
+    id: currentRef,
+  });
+  assert.equal(current.historical, false);
+  assert.equal(current.body, after);
+  assert.equal(current.reason, reason);
+  assert.deepEqual(current.evidenceIds, [correction.id]);
+  const url = new URL(
+    `http://localhost/api/dreams/cognitions/${id}/revisions?agentId=agent-0`,
+  );
+  const history = await dreamAdmin(f.runtime, "GET", url, () => assert.fail());
+  assert.equal(history.status, 200);
+  assert.deepEqual(
+    history.result.items.map((item) => [
+      item.version,
+      JSON.parse(item.after_json).content,
+    ]),
+    [
+      [2, after],
+      [1, before],
+    ],
+  );
+  assert.equal(history.result.items[0].reason, reason);
+  assert.ok(
+    history.result.evidence.some(
+      (source) =>
+        source.cognition_version === 2 &&
+        source.source_type === "correction" &&
+        source.source_id === correction.id,
+    ),
+  );
+
+  const later = await f.add(
+    3,
+    "还记得上次赶稿后，平时可以叫你的约定吗？",
+    20000,
+    30000,
+    1800086400,
+  );
+  const turn = await f.turn(later);
+  assert.equal(
+    turn.memoryRecall.opening.presented,
+    1,
+    JSON.stringify(turn.memoryRecall),
+  );
+  const recall = JSON.parse(
+    received.split("本轮记忆查证 ")[1].split("。回想资料")[0],
+  );
+  assert.ok(
+    recall.evidence.some(
+      (row) =>
+        row.id === currentRef && row.body === after && row.reason === reason,
+    ),
+  );
+  assert.ok(
+    recall.evidence.every((row) => row.id !== prior.id && row.body !== before),
+  );
+
+  await f.runtime.ingest(
+    "qq-0",
+    raw(2, { post_type: "notice", notice_type: "group_recall" }),
+  );
+  const afterRecall = await f.runtime.callTool(ctx, "dream_read", {
+    id: prior.id,
+  });
+  assert.equal(afterRecall.historical, true);
+  assert.equal(afterRecall.currentId, undefined);
+  await assert.rejects(
+    f.runtime.callTool(ctx, "dream_read", { id: currentRef }),
     /RECALL_SOURCE_NOT_ALLOWED/,
   );
 });

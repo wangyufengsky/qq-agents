@@ -303,17 +303,18 @@ async function renderDreams() {
         ${source.people?.length ? `<span>记录中的人物：${source.people.map(person).join("、")}</span>` : ""}
         ${mood ? `<p>记录时的心情：${esc(mood.mood)}（${esc(mood.intensity)}/5） · ${esc(mood.reason)}</p>` : ""}</div>`;
     };
-    target.innerHTML = `<h3>版本记录</h3><p>${esc(data.cognition.content)}</p>
+    target.innerHTML = `<h3>版本记录</h3>
       ${data.items
         .map((version) => {
           const snapshot = JSON.parse(version.after_json);
           const sources = data.evidence.filter(
             (source) => source.cognition_version === version.version,
           );
-          return `<div class="record"><strong>v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot?.content ?? "")}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
+          const current = version.version === data.cognition.version;
+          return `<div class="record"><strong>${current ? "当前版本" : "历史版本"} v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot?.content ?? "")}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${snapshot?.scope_id ? `作用域：${esc(snapshot.scope_id)} · ` : ""}${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
           ${lineageMarkup(version.evidenceLineage, sources, version.version)}
           ${data.evidence.map((source, index) => (source.cognition_version === version.version ? sourceMarkup(source, index) : "")).join("")}
-          ${version.version !== data.cognition.version ? `<button type="button" data-dream-rollback="${version.version}">回滚到此版本</button>` : ""}</div>`;
+          ${!current ? `<button type="button" data-dream-rollback="${version.version}">回滚到此版本</button>` : ""}</div>`;
         })
         .join("")}
       <div id="dream-evidence"></div><button type="button" id="dream-delete">彻底删除认知</button>`;
@@ -345,7 +346,7 @@ async function renderDreams() {
         const entry = await api("/api/dreams/correction?" + query);
         if (active() && target.contains(button)) {
           const evidence = $("#dream-evidence");
-          evidence.innerHTML = `<h4>原始证据</h4><pre>${esc(entry.body || entry.text || JSON.stringify(entry, null, 2))}</pre>`;
+          evidence.innerHTML = `<h4>明确纠正</h4><p>原先的判断：${esc(entry.oldBelief)}</p><p>更正后的说法：${esc(entry.current)}</p><p>适用范围：${esc(entry.scope)}</p>`;
           evidence.scrollIntoView({ block: "nearest" });
         }
       });

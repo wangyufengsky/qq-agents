@@ -1,8 +1,10 @@
 // @ts-check
+import { cognitionEvidenceLineage } from "./lineage.mjs";
 import { commitStory } from "./story.mjs";
 import { dreamDaily, dreamPaused } from "./scheduler.mjs";
 import { setImmediate } from "node:timers/promises";
 import { randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { resolveFunctionalAgent } from "../core/functional-agents.mjs";
 import { resolveFunctionalContract } from "../core/functional-contracts.mjs";
 import { prepared } from "../core/recall-boundary.mjs";
@@ -25,6 +27,7 @@ import {
   planDreamPatch,
   recoverDreamRuns,
   startDream,
+  storedEvidence,
   visibleCognitionEvidence,
 } from "./store.mjs";
 
@@ -394,38 +397,49 @@ export class DreamRunner {
       return { status: "accepted" };
     }
     if (name === DREAM_LIST) {
-      const limit = args.limit ?? 10;
       const db = runtime.memory.db;
-      const rows = listCognitions(db, snapshot.agentId, {
-        ...args,
-        limit: limit + 1,
-      });
-      const selected = rows
-        .slice(0, limit)
-        .filter((row) => visibleCognitionEvidence(db, row, sources.read));
-      const result = {
-        items: selected.map((row) => ({
-          id: row.id,
-          version: row.version,
-          scopeId: row.scope_id,
-          category: row.category,
-          subjectKey: row.subject_key,
-          content: row.content,
-          epistemicStatus: row.epistemic_status,
-          status: row.status,
-          fromPrivate: !!row.from_private,
-        })),
-        nextOffset: rows.length > limit ? (args.offset ?? 0) + limit : null,
+      const list = () => {
+        const detailed = Boolean(args.correctionId || args.query?.trim());
+        const limit = detailed
+          ? Math.min(args.limit ?? 4, 6)
+          : (args.limit ?? 10);
+        const correction = args.correctionId
+          ? reviewCorrection(db, sources, snapshot.agentId, args.correctionId)
+          : null;
+        const rows = correction
+          ? listCorrectionCognitions(db, snapshot.agentId, correction.refs, {
+              ...args,
+              limit: limit + 1,
+            })
+          : listCognitions(db, snapshot.agentId, { ...args, limit: limit + 1 });
+        const selected = rows
+          .slice(0, limit)
+          .filter((row) => visibleCognitionEvidence(db, row, sources.read));
+        return {
+          items: selected.map((row) => ({
+            id: row.id,
+            version: row.version,
+            scopeId: row.scope_id,
+            category: row.category,
+            subjectKey: row.subject_key,
+            content: row.content,
+            epistemicStatus: row.epistemic_status,
+            status: row.status,
+            fromPrivate: !!row.from_private,
+            ...(detailed && reviewCognition(db, sources, row)),
+          })),
+          ...(correction && { correction: correction.visible }),
+          nextOffset: rows.length > limit ? (args.offset ?? 0) + limit : null,
+        };
       };
+      const result = list();
       runtime.stageToolOutput(ctx, result, [
         {
           value: result,
           expected: result,
           current: () => {
             runtime.assertActive(ctx);
-            return selected.every((row) =>
-              visibleCognitionEvidence(db, row, sources.read),
-            );
+            return isDeepStrictEqual(result, list());
           },
         },
       ]);
@@ -550,6 +564,106 @@ export class DreamRunner {
       nextOffset: matches.length > limit ? offset + limit : null,
     });
   }
+}
+
+/** @typedef {ReturnType<typeof dreamSources>} DreamSources */
+/** @typedef {Parameters<typeof listCognitions>[0]} Database */
+/** @typedef {Parameters<typeof storedEvidence>[1]} Cognition */
+/** @typedef {{id:string,type:string,revision?:number}} ReviewRef */
+
+/** @param {Database} db @param {DreamSources} sources @param {string} agentId @param {string} id */
+function reviewCorrection(db, sources, agentId, id) {
+  const source = sources.read(id);
+  if (source?.type !== "correction") throw Error("DREAM_EVIDENCE_NOT_FOUND");
+  const record = prepared(
+    db,
+    "SELECT value FROM memory_corrections WHERE agent_id=? AND id=?",
+  ).get(agentId, id);
+  const value = JSON.parse(String(record?.value));
+  const original = sources.read(value.sourceId);
+  const targets = /** @type {ReviewRef[]} */ (value.targets ?? []);
+  const refs = targets.filter(
+    ({ type }) => type === "event" || type === "diary",
+  );
+  if (value.supersedes) refs.push({ id: value.supersedes, type: "correction" });
+  return {
+    refs,
+    visible: {
+      id,
+      scope: String(value.scope ?? "").slice(0, 180),
+      text: source.text.slice(0, 500),
+      original: original
+        ? { id: original.id, text: original.text.slice(0, 300) }
+        : null,
+    },
+  };
+}
+
+/** @param {Database} db @param {string} agentId @param {ReviewRef[]} refs @param {{scopeId?:string,category?:string,status?:string,query?:string,offset?:number,limit:number}} args */
+function listCorrectionCognitions(db, agentId, refs, args) {
+  return /** @type {Cognition[]} */ (
+    prepared(
+      db,
+      `WITH affected AS (
+      SELECT DISTINCT e.cognition_id, e.cognition_version
+      FROM json_each($refs) t
+      JOIN cognition_evidence e ON e.agent_id=$agent AND e.source_id=json_extract(t.value,'$.id')
+        AND e.source_type=json_extract(t.value,'$.type')
+        AND (e.source_type!='diary' OR e.source_revision=json_extract(t.value,'$.revision'))
+    )
+    SELECT c.* FROM affected a JOIN cognitions c
+      ON c.agent_id=$agent AND c.id=a.cognition_id AND c.version=a.cognition_version
+    WHERE (($status IS NULL AND c.status!='archived') OR c.status=$status)
+      AND ($scope IS NULL OR c.scope_id=$scope)
+      AND ($category IS NULL OR c.category=$category)
+      AND ($query IS NULL OR instr(lower(c.subject_key),lower($query))>0 OR instr(lower(c.content),lower($query))>0)
+    ORDER BY c.importance DESC,c.updated_at DESC,c.id
+    LIMIT $limit OFFSET $offset`,
+    ).all({
+      $agent: agentId,
+      $refs: JSON.stringify(refs),
+      $scope: args.scopeId ?? null,
+      $category: args.category ?? null,
+      $status: args.status ?? null,
+      $query: args.query ?? null,
+      $limit: args.limit,
+      $offset: args.offset ?? 0,
+    })
+  );
+}
+
+/** @param {Database} db @param {DreamSources} sources @param {Cognition} row */
+function reviewCognition(db, sources, row) {
+  const revision = prepared(
+    db,
+    "SELECT reason FROM cognition_revisions WHERE agent_id=? AND cognition_id=? AND version=?",
+  ).get(row.agent_id, row.id, row.version);
+  const refs = storedEvidence(db, row);
+  const result = {
+    reason: String(revision?.reason ?? "").slice(0, 300),
+    evidenceIds: refs.slice(0, 8).map(({ source_id }) => source_id),
+  };
+  const { groups, mixed, partial } = cognitionEvidenceLineage(
+    sources,
+    refs.slice(0, 4),
+  );
+  const roots = [
+    ...groups.map(({ root }) => root),
+    ...mixed.flatMap(({ roots }) => roots),
+    ...partial.flatMap(({ roots }) => roots),
+  ];
+  const eventIds = [
+    ...new Set(
+      roots.filter(({ type }) => type === "event").map(({ id }) => id),
+    ),
+  ].slice(0, 2);
+  return {
+    ...result,
+    originals: eventIds.flatMap((id) => {
+      const source = sources.read(id);
+      return source ? [{ id, text: source.text.slice(0, 200) }] : [];
+    }),
+  };
 }
 
 /** @param {{privateRead:Set<string>,fingerprints:Map<string,string>}} ctx @param {Source[]} records */

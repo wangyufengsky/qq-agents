@@ -17,6 +17,7 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   const reads = [],
     cards = [];
   const boardButton = { dataset: { dreamSource: "1" } };
+  const correctionButton = { dataset: { dreamSource: "2" } };
   const roots = Array.from({ length: 5 }, (_, index) => ({
     dataset: { dreamCommonRoot: String(index) },
   }));
@@ -24,7 +25,7 @@ test("a completed cognitive run refreshes the selected page and filters", async 
     "[data-dream-common-root]": roots,
     "[data-dream-run]": [button],
     "[data-dream-detail]": [detail],
-    "[data-dream-source]": [source, boardButton],
+    "[data-dream-source]": [source, boardButton, correctionButton],
   };
   const get = (id) => {
     if (!nodes.has(id))
@@ -65,6 +66,12 @@ test("a completed cognitive run refreshes the selected page and filters", async 
       if (rootRecalled) throw Error("RECORD_NOT_FOUND");
       return { text: "共同来源原文", time: "2026-01-01" };
     }
+    if (url.includes("/correction?"))
+      return {
+        oldBelief: "平时不宜叫他",
+        current: "平时可以叫我",
+        scope: "昨天在赶稿",
+      };
     if (url.includes("/board-entry?"))
       return {
         kind: "comment",
@@ -74,14 +81,14 @@ test("a completed cognitive run refreshes the selected page and filters", async 
       };
     if (url.includes("/revisions?"))
       return {
-        cognition: { content: "新认知", version: 1 },
+        cognition: { content: "新认知", version: 2 },
         people: [{ id: "30000", hasCard: true, label: "示例人物" }],
         items: [
           {
             personId: "30000",
             reason: "参照了原文",
-            version: 1,
-            after_json: '{"content":"新认知"}',
+            version: 2,
+            after_json: '{"content":"新认知","scope_id":"group:20000"}',
             evidenceLineage: {
               groups: [
                 {
@@ -120,6 +127,11 @@ test("a completed cognitive run refreshes the selected page and filters", async 
               ],
             },
           },
+          {
+            reason: "从当天推断",
+            version: 1,
+            after_json: '{"content":"平时不宜叫他","scope_id":"global"}',
+          },
         ],
         evidence: [
           {
@@ -128,14 +140,20 @@ test("a completed cognitive run refreshes the selected page and filters", async 
             source_revision: 2,
             title: "当时的日记",
             mood: { mood: "高兴", intensity: 2, reason: "读到了回信" },
-            cognition_version: 1,
+            cognition_version: 2,
           },
           {
             source_type: "board",
             source_id: "comment",
             kind: "comment",
             title: "帖子标题",
-            cognition_version: 1,
+            cognition_version: 2,
+          },
+          {
+            source_type: "correction",
+            source_id: "clarification",
+            scope_id: "group:20000",
+            cognition_version: 2,
           },
         ],
       };
@@ -225,6 +243,12 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   const markup = get("detail-slot").innerHTML;
   for (const expected of [
     "新认知",
+    "当前版本 v2",
+    "历史版本 v1",
+    "作用域：group:20000",
+    "作用域：global",
+    "平时不宜叫他",
+    "明确纠正",
     "当前人物卡",
     "示例人物",
     "参照了原文",
@@ -246,6 +270,11 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   assert.deepEqual(cards, [[get("detail-slot"), "agent-0"]]);
   await boardButton.onclick();
   assert.match(get("#dream-evidence").innerHTML, /具体评论原文/);
+  await correctionButton.onclick();
+  assert.match(
+    get("#dream-evidence").innerHTML,
+    /平时不宜叫他.*平时可以叫我.*昨天在赶稿/,
+  );
   await source.onclick();
   assert.equal(
     (markup.match(/data-dream-common-root=/g) || []).length,
@@ -256,11 +285,11 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   assert.deepEqual(
     rootRequests.map((entries) => Object.fromEntries(entries)),
     [
-      { agentId: "agent-0", id: "event", version: "1" },
-      { agentId: "agent-0", id: "single-original", version: "1" },
-      { agentId: "agent-0", id: "mixed-event", version: "1" },
-      { agentId: "agent-0", id: "original-diary", version: "1", revision: "3" },
-      { agentId: "agent-0", id: "partial-event", version: "1" },
+      { agentId: "agent-0", id: "event", version: "2" },
+      { agentId: "agent-0", id: "single-original", version: "2" },
+      { agentId: "agent-0", id: "mixed-event", version: "2" },
+      { agentId: "agent-0", id: "original-diary", version: "2", revision: "3" },
+      { agentId: "agent-0", id: "partial-event", version: "2" },
     ],
   );
   assert.match(get("#dream-evidence").innerHTML, /共同来源原文/);

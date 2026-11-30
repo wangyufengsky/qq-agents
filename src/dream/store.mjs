@@ -10,6 +10,7 @@ import {
   cognitivePartitions,
   allDreamSources,
 } from "./source-filter.mjs";
+import { cognitionEvidenceLineage } from "./lineage.mjs";
 import { parsePatch, validateEvidence } from "./validator.mjs";
 
 /** @typedef {import("./source-filter.mjs").Watermarks} Watermarks */
@@ -238,12 +239,13 @@ export function visibleCognitionEvidence(db, row, read) {
 export function planDreamPatch(runtime, snapshot, input, access) {
   const patch = parsePatch(input, access.maxOps);
   const { agentId, cursorEnd } = snapshot;
-  const db = runtime.memory.db,
-    { read } = dreamSources(
-      runtime,
-      { agentId, conversation: "@dream" },
-      cursorEnd,
-    );
+  const db = runtime.memory.db;
+  const reader = dreamSources(
+    runtime,
+    { agentId, conversation: "@dream" },
+    cursorEnd,
+  );
+  const { read } = reader;
   const changes = [],
     links = [],
     keys = new Set(),
@@ -350,6 +352,19 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       access.fingerprints,
     );
     const predecessors = before ? [before, ...merged] : merged;
+    /** @type {Evidence[]} */
+    const cited = sources.map((source) => ({
+      source_revision: source.revision ?? 0,
+      source_id: source.id,
+      source_type: source.type,
+      scope_id: source.scopeId,
+      relation:
+        op.op === "WEAKEN"
+          ? "contradicts"
+          : source.type === "correction" && op.op === "UPDATE"
+            ? "supersedes"
+            : "supports",
+    }));
     for (const item of predecessors)
       for (const priorScope of JSON.parse(item.source_scopes_json))
         scopes.add(priorScope);
@@ -361,12 +376,28 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       ("confidence" in op ? op.confidence : undefined) ??
       before?.confidence ??
       0;
+    let repeated = false;
     if (before && (op.op === "REINFORCE" || op.op === "WEAKEN")) {
       const direction = op.op === "REINFORCE" ? 1 : -1;
       if (!visibleCognitionEvidence(db, before, read))
         throw Error("RECALL_SOURCE_NOT_ALLOWED");
-      importance = adjust(op.importance, before.importance, direction);
-      confidence = adjust(op.confidence, before.confidence, direction);
+      repeated =
+        op.op === "REINFORCE" &&
+        before.epistemic_status !== "subjective" &&
+        repeatsCognitionEvidence(reader, storedEvidence(db, before), cited);
+      if (repeated) {
+        // Repetition alone is neither stronger support nor higher priority.
+        importance = adjust(
+          op.importance ?? before.importance,
+          before.importance,
+          direction,
+        );
+        confidence = before.confidence;
+        if (importance === before.importance) continue;
+      } else {
+        importance = adjust(op.importance, before.importance, direction);
+        confidence = adjust(op.confidence, before.confidence, direction);
+      }
     }
     /** @type {Cognition} */
     const after = {
@@ -398,23 +429,9 @@ export function planDreamPatch(runtime, snapshot, input, access) {
     if (["REINFORCE", "WEAKEN", "MERGE"].includes(op.op))
       for (const item of predecessors)
         for (const source of storedEvidence(db, item))
-          evidence.set(
-            JSON.stringify([source.source_id, source.source_revision]),
-            source,
-          );
-    for (const source of sources)
-      evidence.set(JSON.stringify([source.id, source.revision ?? 0]), {
-        source_revision: source.revision ?? 0,
-        source_id: source.id,
-        source_type: source.type,
-        scope_id: source.scopeId,
-        relation:
-          op.op === "WEAKEN"
-            ? "contradicts"
-            : source.type === "correction" && op.op === "UPDATE"
-              ? "supersedes"
-              : "supports",
-      });
+          evidence.set(evidenceKey(source), source);
+    if (!repeated)
+      for (const source of cited) evidence.set(evidenceKey(source), source);
     if (
       before &&
       before.status !== "active" &&
@@ -433,6 +450,42 @@ export function planDreamPatch(runtime, snapshot, input, access) {
     });
   }
   return { changes, links, time };
+}
+
+/** @param {Evidence} source */
+function evidenceKey(source) {
+  return JSON.stringify([source.source_id, source.source_revision]);
+}
+
+/** @param {ReturnType<typeof dreamSources>} reader @param {Evidence[]} previous @param {Evidence[]} proposed */
+function repeatsCognitionEvidence(reader, previous, proposed) {
+  const existed = new Set(previous.map(evidenceKey));
+  const newlyCited = proposed.filter(
+    (source) => !existed.has(evidenceKey(source)),
+  );
+  if (!newlyCited.length) return true;
+
+  const candidate = cognitionEvidenceLineage(reader, newlyCited);
+  if (candidate.partial.length || candidate.unresolved.length) return false;
+  const confirmed = candidate.groups.reduce(
+    (count, group) => count + group.evidence.length,
+    candidate.mixed.length,
+  );
+  if (confirmed !== newlyCited.length) return false;
+
+  const current = cognitionEvidenceLineage(reader, previous);
+  const roots = new Set([
+    ...current.groups.map(({ root }) => root.id),
+    ...[...current.mixed, ...current.partial].flatMap(({ roots }) =>
+      roots.map(({ id }) => id),
+    ),
+  ]);
+  return (
+    candidate.groups.every(({ root }) => roots.has(root.id)) &&
+    candidate.mixed.every(({ roots: group }) =>
+      group.every(({ id }) => roots.has(id)),
+    )
+  );
 }
 
 /** @param {Cognition} a @param {Cognition} b */
