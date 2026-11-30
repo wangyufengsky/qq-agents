@@ -465,10 +465,22 @@ class AgentMemory {
     return recallAnnotation(this.db, this.agentId, id);
   }
   event(row, current, summary = false) {
+    return this.#event(row, current, summary, true);
+  }
+  // Gateway operations need the original attachment locators and forward snapshots.
+  // Keep recall tombstones, audience metadata and send-attempt protection on both paths.
+  transportEvent(row, current) {
+    return this.#event(row, current, false, false);
+  }
+  #event(row, current, summary, display) {
     const payload = parse(row.payload);
     if (row.kind === "message.send-attempt") delete payload.submission;
     const recall = row.kind === "message.recalled";
-    const body = recall ? RECALL_NOTICE_BODY : chatText(this.db, row.body);
+    const body = recall
+      ? RECALL_NOTICE_BODY
+      : display
+        ? chatText(this.db, row.body)
+        : row.body;
     const transcript = row.kind === "voice.transcript",
       voiceTranscript = this.voiceTranscript(row, summary),
       faces = qqFaces(payload.segments);
@@ -508,7 +520,7 @@ class AgentMemory {
       ...this.corrections.annotation("event", row.id),
       ...this.recallAnnotation(row.id),
       ...(!summary && !recall
-        ? { payload: chatDisplayFields(this.db, payload) }
+        ? { payload: display ? chatDisplayFields(this.db, payload) : payload }
         : {}),
     };
   }

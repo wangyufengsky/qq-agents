@@ -1,3 +1,4 @@
+import { chatText } from "../memory/chat-word-mask.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { contextProtection } from "../core/protected-mind.mjs";
 import { trackPeerQzone } from "../core/peer-qzone-protection.mjs";
@@ -13,13 +14,15 @@ import {
 
 const hash = (x) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");
-export function ownedEvent(runtime, ctx, id) {
+export function ownedEvent(runtime, ctx, id, { transport = false } = {}) {
   const mem = runtime.memory.bind(ctx.agentId);
   const row = mem.db
     .prepare("SELECT * FROM events WHERE agent_id=? AND id=?")
     .get(ctx.agentId, id);
   if (!row) throw Error("RECORD_NOT_FOUND");
-  const event = mem.event(row, ctx.conversation);
+  const event = transport
+    ? mem.transportEvent(row, ctx.conversation)
+    : mem.event(row, ctx.conversation);
   recallBoundary(runtime, ctx).assert(event);
   trackPeerQzone(ctx, event);
   ctx.persistTaint?.();
@@ -109,7 +112,7 @@ function confirmedForward(runtime, ctx, root) {
       ns,
     );
   if (rows.length !== 1) return null;
-  const sent = mem.event(rows[0], root.conversation),
+  const sent = mem.transportEvent(rows[0], root.conversation),
     p = sent.payload;
   if (
     !Array.isArray(p.eventIds) ||
@@ -135,7 +138,7 @@ function confirmedForward(runtime, ctx, root) {
     // were persisted before the network write, and events are append-only.
     if (sources.some((x) => !x)) return null;
     snapshot = forwardPayload(
-      sources.map((x) => mem.event(x, sent.conversation)),
+      sources.map((x) => mem.transportEvent(x, sent.conversation)),
       runtime.agent(ctx.agentId),
       runtime.connection(sent.connectionId),
     ).snapshot;
@@ -157,7 +160,7 @@ function confirmedForward(runtime, ctx, root) {
     connectionId: sent.connectionId,
     data: { messages: snapshot.messages },
     sources: sources.map((row) =>
-      row ? mem.event(row, sent.conversation) : null,
+      row ? mem.transportEvent(row, sent.conversation) : null,
     ),
   };
 }
@@ -173,7 +176,7 @@ export async function readForward(
     maxDepth = 3,
   },
 ) {
-  const root = ownedEvent(runtime, ctx, eventId),
+  const root = ownedEvent(runtime, ctx, eventId, { transport: true }),
     mem = runtime.memory.bind(ctx.agentId);
   const confirmed = confirmedForward(runtime, ctx, root);
   const protection = mergeProtection(
@@ -278,7 +281,11 @@ export async function readForward(
           .get(ctx.agentId, p.confirmedEventId);
         const candidate =
           row &&
-          confirmedForward(runtime, ctx, mem.event(row, root.conversation));
+          confirmedForward(
+            runtime,
+            ctx,
+            mem.transportEvent(row, root.conversation),
+          );
         rememberConfirmed(p.resourceId, candidate);
         rememberConfirmedChildren(candidate);
       }
@@ -379,21 +386,19 @@ export async function readForward(
     // a deeper child may fail independently. Only returned child IDs are queued.
     rememberConfirmedChildren(confirmedSource);
     if (warning) warnings.push({ resourceId: entry.id, code: warning });
-    const nodes = Array.isArray(data) ? data : data?.messages || [],
-      previews = formatForwardResponse(data, {
-        maxMessages: 100,
-        maxCharsPerMessage: 600,
-      }).messages;
+    const nodes = Array.isArray(data) ? data : data?.messages || [];
     if (nodes.length > 1000 || items.length + nodes.length > 5000)
       throw Error("FORWARD_NODE_LIMIT");
     // Archive every node, including the nodes beyond this response's display budget.
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i],
         segs = segments(node),
-        preview =
-          previews[i] ||
-          formatForwardResponse([node], { maxCharsPerMessage: 600 })
-            .messages[0];
+        body = nodeText(node),
+        // Join text segments before masking, then apply the normal display budget.
+        preview = formatForwardResponse(
+          [{ ...node, message: chatText(mem.db, body) }],
+          { maxCharsPerMessage: 600 },
+        ).messages[0];
       rememberEmbedded(segs);
       const time =
         preview?.time && Number.isFinite(preview.time)
@@ -404,7 +409,7 @@ export async function readForward(
         conversation: root.conversation,
         kind: "forward.node",
         senderId: preview?.userId || "",
-        body: nodeText(node),
+        body,
         ...(time && !Number.isNaN(+time)
           ? { occurredAt: time.toISOString() }
           : {}),
@@ -425,7 +430,7 @@ export async function readForward(
         resourceId: entry.id,
         index: i,
         depth: entry.depth,
-        sender: preview?.sender,
+        sender: chatText(mem.db, preview.sender),
         userId: preview?.userId,
         text: preview?.text,
         attachmentTypes: segs

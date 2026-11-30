@@ -47,6 +47,7 @@ const textKeys = new Set([
   "nickname",
   "card",
   "senderName",
+  "sender",
   "group_name",
   "title",
   "summary",

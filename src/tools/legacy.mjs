@@ -7,6 +7,7 @@ import { allowed } from "../core/config.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { chatText } from "../memory/chat-word-mask.mjs";
 import { ownedEvent, readForward, forwardPayload } from "./forward.mjs";
 import { safeFetchBuffer } from "../../vendor/social-reader/safe-fetch.js";
 import { modelScheduleSchema } from "./schedule-schema.mjs";
@@ -89,7 +90,7 @@ export const legacyDefinitions = {
     }),
   ],
   qq_voice_read: [
-    "语音库用 audioId，聊天附件用 eventId，两者必须选一个。附件可用 index 指定同条消息中的第几段语音，从 0 开始。转录以实际返回为准。",
+    "语音库用 audioId，聊天附件用 eventId，两者必须选一个。附件可用 index 指定同条消息中的第几段语音，从 0 开始。转录以实际返回为准，转录文本按聊天屏蔽词显示。",
     object({
       audioId: id.optional(),
       eventId: id.optional(),
@@ -116,7 +117,7 @@ export const legacyDefinitions = {
     }),
   ],
   qq_forward_read: [
-    "展开已观察转发或 qq_forward_send 返回的 eventId，按预算分页；source 标明网关、内嵌内容或已确认发送来源，warnings 保留网关回查失败。节点 ID 可继续读原文或附件。",
+    "展开已观察转发或 qq_forward_send 返回的 eventId，按预算分页；source 标明网关、内嵌内容或已确认发送来源，warnings 保留网关回查失败。节点作者名和正文按聊天屏蔽词显示；节点 ID 可继续读正文或附件。",
     object({
       eventId: id,
       resourceId: str.min(1).max(256).optional(),
@@ -280,7 +281,7 @@ export async function legacyTool(runtime, ctx, name, args) {
       ? runtime.voices.metadata(a.id, args.audioId)
       : await runtime.voices.fromMessage(
           a.id,
-          ownedEvent(runtime, ctx, args.eventId),
+          ownedEvent(runtime, ctx, args.eventId, { transport: true }),
           args.index || 0,
           a.voice,
           (params) =>
@@ -306,7 +307,7 @@ export async function legacyTool(runtime, ctx, name, args) {
             transcript: transcript
               ? {
                   id: transcript.id,
-                  text: transcript.body,
+                  text: chatText(mem.db, transcript.body),
                   epistemic: "machine-transcription",
                 }
               : null,
@@ -318,7 +319,9 @@ export async function legacyTool(runtime, ctx, name, args) {
   }
   if (name === "qq_forward_read") return readForward(runtime, ctx, args);
   if (name === "qq_forward_send") {
-    const events = args.eventIds.map((id) => ownedEvent(runtime, ctx, id));
+    const events = args.eventIds.map((id) =>
+      ownedEvent(runtime, ctx, id, { transport: true }),
+    );
     disclose(runtime, ctx);
     const memory = runtime.memory.bind(a.id),
       connection = runtime.connection(a.connectionId);
