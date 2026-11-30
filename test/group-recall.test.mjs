@@ -40,6 +40,7 @@ function setup(t) {
       onRun = run;
     },
     wake: (scope = group) => f.runtime.wake("agent-0", scope),
+    retire: () => f.runtime.contexts.retire("agent-0", group, "test"),
     async add(id, sender, message, extra = {}) {
       await f.runtime.ingest(
         "qq-0",
@@ -330,6 +331,63 @@ test("a recalled quote leaves a review note and never replays the withdrawn body
   assert.deepEqual(material.optional, []);
   assert.match(material.quoteNeedsReview, /撤回/);
   assert.doesNotMatch(next, /夹具撤回内容/);
+});
+
+test("fresh group replay keeps a trusted incoming withdrawal as a position-only notice", async (t) => {
+  const f = setup(t);
+  const earlier = await f.add(1, person, "较早可读原话");
+  const body = "已撤回的夹具旧原话";
+  const withdrawn = await f.add(2, person, body);
+  const later = await f.add(3, person, "较晚可读原话");
+  const sent = f.memory.append({
+    dedupe: "fixture-confirmed-send",
+    conversation: group,
+    connectionId: "qq-0",
+    kind: "message.sent",
+    direction: "out",
+    status: "confirmed",
+    body: "确认发出的夹具回复",
+  });
+  await f.wake();
+  f.memory.setState(group, {
+    ...f.memory.state(group),
+    readThroughSeq: sent.seq,
+  });
+  await f.add(2, person, "", {
+    post_type: "notice",
+    notice_type: "group_recall",
+  });
+  f.retire();
+  await f.add(4, "30000", [
+    at("10000"),
+    reply("2"),
+    text("还能按当时的话继续吗？"),
+  ]);
+  await f.wake();
+  const prompt = f.prompts.at(-1);
+  assert.doesNotMatch(prompt, new RegExp(body));
+  assert.match(recall(prompt).quoteNeedsReview, /撤回/);
+  const line = prompt
+    .split("\n\n")
+    .find((part) => part.startsWith("最近对话（历史回放）："));
+  const history = JSON.parse(line.slice(line.indexOf("：") + 1));
+  assert.deepEqual(
+    history.items.map(({ id }) => id),
+    [earlier.id, withdrawn.id, later.id, sent.id],
+  );
+  const [, notice, , outgoing] = history.items;
+  assert.equal(notice.seq, withdrawn.seq);
+  assert.equal(notice.status, "recalled");
+  assert.match(notice.recallNotice, /已撤回/);
+  assert.equal(notice.body, undefined);
+  assert.equal(notice.continuation, undefined);
+  assert.equal(outgoing.status, "confirmed");
+  assert.equal(outgoing.body, "确认发出的夹具回复");
+  assert.equal(f.memory.state(group).readThroughSeq, sent.seq);
+  const archived = f.memory.db
+    .prepare("SELECT body FROM events WHERE agent_id=? AND id=?")
+    .get("agent-0", withdrawn.id);
+  assert.equal(archived.body, body);
 });
 
 test("a later side conversation does not hide an earlier addressed request in the same batch", async (t) => {
