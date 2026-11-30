@@ -84,7 +84,7 @@ export function conversationExchange(
       commitRecallOpening(runtime, ctx);
       for (const { packet, material } of submittedRecalls ?? [])
         receiveRecallMessage(runtime, ctx, packet, material);
-      if (ctx.memoryOnlyWake) {
+      if (ctx.memoryOnlyWake && !ctx.memoryFollowup) {
         const packets = (submittedRecalls ?? []).map(({ packet }) => packet);
         ctx.memoryFollowup = {
           current: () =>

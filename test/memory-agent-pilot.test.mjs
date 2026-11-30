@@ -1,3 +1,4 @@
+import { BackendTurnFailure } from "../src/backends/turn-failure.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import test from "node:test";
@@ -530,6 +531,38 @@ for (const mode of ["silent", "supplement", "withdrawn"]) {
     },
   );
 }
+test("a recovered memory wake retains the acknowledged sources and can supplement once", async (t) => {
+  let recovered,
+    deliveries = 0;
+  const f = delayedLookup(t, async (p) => {
+    if (p.recovery) {
+      recovered = await fixtureReply(
+        p,
+        "recovered-memory",
+        "补充一下，约在东门",
+      );
+    } else if (p.prompt.includes("记忆消息（框架内部通知）")) {
+      deliveries++;
+      const error = new BackendTurnFailure(
+        "fixture",
+        "MALFORMED_RESPONSE",
+        "generation",
+        "fixture-turn",
+        true,
+      );
+      error.sessionReusable = true;
+      throw error;
+    } else {
+      p.saveSession({ id: "fixture-recoverable-recall", backend: "fixture" });
+    }
+  });
+  assert.equal((await f.start()).status, "completed-no-send");
+  f.release();
+  while (f.runtime.work.size) await Promise.allSettled([...f.runtime.work]);
+  assert.equal(deliveries, 1);
+  assert.equal(recovered?.status, "sent");
+  assert.equal(f.runtime.transports.get("qq-0").sent.length, 1);
+});
 test("pilot opening timeout accepts six seconds while the default stays four", () => {
   const cfg = pilotConfig();
   const pilot = cfg.agents[0].functionalAgents.memory.pilot;
