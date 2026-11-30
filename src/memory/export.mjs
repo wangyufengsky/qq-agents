@@ -63,7 +63,8 @@ export async function withExport(
         cancelled: cancelled.buffer,
       },
       resourceLimits: {
-        maxOldGenerationSizeMb: 24,
+        // Leave room for the SQLite row and bounded JSON chunks, including wide strings.
+        maxOldGenerationSizeMb: 48,
         maxYoungGenerationSizeMb: 2,
       },
       execArgv: [],
@@ -76,7 +77,9 @@ export async function withExport(
         controller.signal.removeEventListener("abort", abort);
         message.error ? reject(Error(message.error)) : resolve(message);
       });
-      worker.once("error", () => reject(Error("EXPORT_FAILED")));
+      worker.once("error", (cause) =>
+        reject(Error("EXPORT_FAILED", { cause })),
+      );
       worker.once("exit", () => reject(Error("EXPORT_FAILED")));
     });
     controller.signal.throwIfAborted();

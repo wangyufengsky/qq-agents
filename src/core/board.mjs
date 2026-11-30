@@ -162,6 +162,28 @@ export class Board {
       }),
     );
   }
+  /** A restatement may only point to a visible source this role encountered.
+   * @param {{id:string,removedAt?:string}[]} items @param {string} agentId */
+  restatements(items, agentId) {
+    const ids = items.filter((item) => !item.removedAt).map(({ id }) => id);
+    /** @type {Map<string,{entryId:string,postId:string}|{unavailable:true}>} */
+    const refs = new Map();
+    if (!ids.length) return refs;
+    for (const row of this.db
+      .prepare(
+        `SELECT r.entry_id,s.id AS source_id,coalesce(s.post_id,s.id) AS source_post
+        FROM json_each(?) i JOIN board_restatements r ON r.entry_id=i.value
+        LEFT JOIN dream_board_sources s ON s.id=r.source_id AND s.agent_id=?`,
+      )
+      .all(JSON.stringify(ids), agentId))
+      refs.set(
+        String(row.entry_id),
+        row.source_id
+          ? { entryId: String(row.source_id), postId: String(row.source_post) }
+          : { unavailable: true },
+      );
+    return refs;
+  }
   /** Posts and comments an author wrote on one day, removed ones included,
    * so deleting does not refill the quota.
    * @param {Author} author @param {string} day */
@@ -183,11 +205,19 @@ export class Board {
    * knows the configured agents; here they are only deduplicated, and an
    * author mentioning themselves is dropped.
    * @param {{author: Author, title?: string, body: string, postId?: string,
-   *   replyTo?: string, requestId?: string, mentions?: Author[], tag?: string,
+   *   replyTo?: string, restatesEntryId?: string, requestId?: string, mentions?: Author[], tag?: string,
    *   now: number, timeZone: string, limit?: number}} input
    */
   write(input) {
-    const { author, postId, replyTo, requestId, now, timeZone } = input;
+    const {
+      author,
+      postId,
+      replyTo,
+      restatesEntryId,
+      requestId,
+      now,
+      timeZone,
+    } = input;
     const title = postId ? "" : String(input.title || "").trim(),
       body = String(input.body || "").trim(),
       tag = postId ? "" : String(input.tag || "").trim();
@@ -223,7 +253,13 @@ export class Board {
           const before = (this.mentionsOf([old]).get(old.seq) || [])
             .map(actorKey)
             .sort();
+          const source = this.db
+            .prepare(
+              "SELECT source_id FROM board_restatements WHERE entry_id=?",
+            )
+            .get(old.id)?.source_id;
           if (
+            (source || null) !== (restatesEntryId || null) ||
             (old.post_id || null) !== (postId || null) ||
             (old.reply_to || null) !== (replyTo || null) ||
             old.title !== title ||
@@ -246,6 +282,17 @@ export class Board {
             throw Error("BOARD_COMMENT_NOT_FOUND");
         }
       }
+      // The encounter view is initialized with the board, independent of dream settings.
+      if (
+        restatesEntryId &&
+        (author.kind !== "agent" ||
+          !this.db
+            .prepare(
+              "SELECT 1 FROM dream_board_sources WHERE agent_id=? AND id=?",
+            )
+            .get(author.id, restatesEntryId))
+      )
+        throw Error("BOARD_ENTRY_NOT_FOUND");
       const day = boardDay(now, timeZone);
       if (input.limit !== undefined) {
         const used = this.usage(author, day);
@@ -273,6 +320,12 @@ export class Board {
           day,
           new Date(now).toISOString(),
         );
+      if (restatesEntryId)
+        this.db
+          .prepare(
+            "INSERT INTO board_restatements(entry_id,source_id) VALUES(?,?)",
+          )
+          .run(id, restatesEntryId);
       const mention = this.db.prepare(
         "INSERT INTO board_mentions(entry_seq,target_kind,target_id) VALUES(?,?,?)",
       );
