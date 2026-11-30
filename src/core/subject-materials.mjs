@@ -1,3 +1,6 @@
+import { listCreativeIntentions } from "../memory/creative-intentions.mjs";
+import { currentPersonalDraft } from "./project-files.mjs";
+import { CREATIVE_INTENTION } from "../tools/names.mjs";
 export { subjectDreamOpening } from "../dream/consumption.mjs";
 import { adminCloseness, personInteraction } from "./closeness.mjs";
 import { APP_CAPABILITIES } from "../apps/adapter.mjs";
@@ -70,11 +73,15 @@ function owedBrief(memory, item) {
 
 // Where each of the agent's own projects stands, enough to take the next
 // step: the last two steps, what it made, what is next and what is in the way.
-const projectBrief = (p) => ({
+const projectBrief = (p, intention, currentDraft) => ({
   id: p.id,
   title: p.title,
   why: clip(p.why, NOTE_CHARS),
   revision: p.revision,
+  ...(intention && {
+    intentionId: intention.id,
+    ...(currentDraft ? { currentDraft } : {}),
+  }),
   since: new Date(p.createdAt).toISOString(),
   lastSteps: p.steps.slice(0, 2).map((s) => ({
     at: new Date(s.at).toISOString(),
@@ -151,9 +158,21 @@ export function subjectMaterials(runtime, ctx) {
   );
   // Protected notes are left out before the limit, so they take no place.
   const owed = m.identity.openPersonItems("promise");
+  const creative = listCreativeIntentions(m);
+  const byProject = new Map(
+    creative
+      .filter((item) => item.projectId)
+      .map((item) => [item.projectId, item]),
+  );
   const ownProjects = m.identity.projects().filter((p) => !p.activity),
-    active = ownProjects.filter((p) => p.status === "active"),
-    paused = ownProjects.filter((p) => p.status === "paused");
+    active = ownProjects.filter(
+      (p) =>
+        p.status === "active" &&
+        (!byProject.has(p.id) || byProject.get(p.id).status === "active"),
+    ),
+    paused = ownProjects.filter(
+      (p) => p.status === "paused" && !byProject.has(p.id),
+    );
   const allNotes = m.identity.openNotes(),
     visibleNotes = boundary.rows(allNotes),
     notes = visibleNotes.slice(0, OPEN_NOTES);
@@ -324,12 +343,42 @@ export function subjectMaterials(runtime, ctx) {
       toolCallsThisTurn: a.subject.maxToolCallsPerTurn,
     },
     ...(allNotes.length ? { openNotes } : {}),
-    ...(ownProjects.length
+    ...(ctx.allowedTools?.includes(CREATIVE_INTENTION)
+      ? {
+          creativeIntentions: {
+            notice:
+              "想把自己的点子或梦里的项目灵感留到以后，可用 creative_intention 保存，想开始再采纳。有关联项目时用 projects 查当前进度与最近文件；暂停的意愿可以主动从列表找回并恢复。你可以选择不继续。",
+            ideas: creative
+              .filter(
+                (item) =>
+                  item.status === "idea" && item.inspirationAvailable !== false,
+              )
+              .slice(0, 3)
+              .map((item) => ({
+                id: item.id,
+                title: item.title,
+                why: clip(item.why, NOTE_CHARS),
+                revision: item.revision,
+              })),
+          },
+        }
+      : {}),
+    ...(active.length ||
+    paused.length ||
+    ownProjects.some((p) => !byProject.has(p.id))
       ? {
           projects: {
             notice:
-              "你自己的长期小项目。可以接着推进一步（先用 file_read 读回 files 里的上一稿，改好用 file_revise 存成新版本，再把新 fileId 记进 files），卡住了就记 blocker，没兴趣了可以 paused，做完或决定放弃就写 outcome 结束；不必每次都做，也不为凑进度编造进展。",
-            active: active.map(projectBrief),
+              "你自己的长期小项目。可以接着推进一步（先用 file_read 读回 files 里的上一稿，改好用 file_revise 存成新版本，再把新 fileId 记进 files），卡住了就记 blocker，没兴趣了可以 paused，做完或决定放弃就写 outcome 结束；不必每次都做，也不为凑进度编造进展。" +
+              (active.some((p) => byProject.has(p.id))
+                ? "有关联意愿的项目如果给出 currentDraft，以上一稿读取它的 fileId，续写后用 project 更新 draftFileId。"
+                : ""),
+            active: active.map((project) => {
+              const intention = byProject.get(project.id);
+              const draft =
+                intention && currentPersonalDraft(runtime, a.id, project, ctx);
+              return projectBrief(project, intention, draft);
+            }),
             ...(paused.length
               ? { paused: paused.map((p) => ({ id: p.id, title: p.title })) }
               : {}),

@@ -8,18 +8,29 @@ import {
   defaultAgentCapabilities,
 } from "../src/core/default-config.mjs";
 import { TOOL_NAMES } from "../src/tools/specs.mjs";
+import { CREATIVE_INTENTION } from "../src/tools/names.mjs";
 import { APP_NAMES } from "../src/apps/urls.mjs";
 import { config, fixture, context } from "./helpers.mjs";
 
 const defaultTools = TOOL_NAMES.filter(
   (name) =>
-    !["video_read", "garden_read", "garden_act", "story_circle"].includes(name),
+    ![
+      "video_read",
+      "garden_read",
+      "garden_act",
+      "story_circle",
+      CREATIVE_INTENTION,
+    ].includes(name),
 );
 
 test("new roles enable standard tools while retaining setup requirements and explicit video and garden opt-in", () => {
   const cfg = validateConfig(defaultConfig());
   for (const agent of cfg.agents) {
     assert.deepEqual(agent.tools, defaultTools);
+    assert.ok(
+      agent.tools.includes("project") && agent.tools.includes("projects"),
+    );
+    assert.ok(!agent.tools.includes(CREATIVE_INTENTION));
     for (const name of [
       "apps",
       "files",

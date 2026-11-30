@@ -1,3 +1,11 @@
+import { CREATIVE_INTENTION } from "./names.mjs";
+import {
+  adoptCreativeIntention,
+  listCreativeIntentions,
+  saveCreativeIntention,
+  setCreativeIntentionState,
+} from "../memory/creative-intentions.mjs";
+import { assertPersonalDraft } from "../core/project-files.mjs";
 import { homeDefinitions } from "./home.mjs";
 import { homeGeneration, homeRevision } from "../home/policy.mjs";
 import { projectSnapshotProof } from "../home/project-snapshots.mjs";
@@ -160,10 +168,14 @@ export const mindDefinitions = {
       .strict(),
   ],
   project: [
-    "项目新建给 title/why（最多5个进行中），更新给 id/expectedRevision、真实 progress、来源 evidence/files、后续 next/blocker；done/dropped 须 outcome。shared.participants 填明确同意者，创建附本轮 participantEventId；turn 指轮次、pending 留选项、draft 存整稿，不代选。QQ活动仅原聊天继续，管理员明确加入的 mode=console 可在空闲主体继续。先 projects(id) 按返回指引读全旧稿与贡献；administratorRead 只确认阅读和摘要，不混入修改或授予QQ发送权限。",
+    "项目新建给 title/why（最多5个进行中），更新给 id/expectedRevision、真实 progress、来源 evidence/files、后续 next/blocker；done/dropped 须 outcome。个人项目用 draftFileId 指定一份文本为原稿，自动关联该文件，后来添加参考资料仍可用 projects(id) 的 currentDraft 找到最新修订。shared.participants 填明确同意者，创建附本轮 participantEventId；turn 指轮次、pending 留选项、draft 存整稿，不代选。QQ活动仅原聊天继续，管理员明确加入的 mode=console 可在空闲主体继续。先 projects(id) 按返回指引读全旧稿与贡献；administratorRead 只确认阅读和摘要，不混入修改或授予QQ发送权限。",
     z
       .object({
         ...activityFields,
+        draftFileId: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
         id: text.optional(),
         title: z.string().max(60).optional(),
         why: z.string().max(300).optional(),
@@ -182,8 +194,43 @@ export const mindDefinitions = {
       .strict(),
   ],
   projects: [
-    "读取项目：id 读当前状态、原稿、贡献与历史；revision 读旧版，offset/maxChars 续读正文，historyOffset 翻历史。省略 id 列当前场合可见的项目。",
+    "读取项目：个人项目用 id 读状态，currentDraft 是已标记原稿的最新可读版本，可用 file_read 读正文。共同活动用 id 读当前状态、原稿、贡献与历史；revision 读旧版，offset/maxChars 续读正文，historyOffset 翻历史。省略 id 列当前场合可见的项目。",
     projectReadSchema,
+  ],
+  [CREATIVE_INTENTION]: [
+    "空闲主人格可选用的个人创作意愿。save 只记想法，用 title/why，若采用梦中项目灵感则复制 inspiration 中的 dreamId/index，同一灵感重复保存返回原记录。adopt 给 id/expectedRevision 开始创作，可用 projectId 关联已有个人项目；返回 projectId 后用 projects 查进度和 currentDraft。首次存稿用 project 的 draftFileId 标明原稿；续写先 file_read 读当前稿，用 file_revise 保存新稿，再用 project 更新 draftFileId 和真实进度。list 可按状态查看，省略状态也能找回暂停或已放弃的记录，用 nextOffset 续查。set_state 给 id/expectedRevision/status，paused 可搁置未采纳的想法或已开始的项目，并暂停提示。active 恢复到之前的阶段；若返回 idea，须另用 adopt 才立项。abandoned 放弃但保留作品。源梦不可用时，列表仍保留你此前记下的想法，可以自主采纳；不再引用原梦。若返回 sharedActivity=true，暂停、恢复或放弃只作用于个人意愿，共同活动照常进行；通过 projects 按原有权限查阅共同活动正文。想做就做，不需要每轮记或继续。",
+    z.discriminatedUnion("action", [
+      z.strictObject({
+        action: z.literal("list"),
+        status: z
+          .enum(["idea", "active", "paused", "abandoned", "completed"])
+          .optional(),
+        offset: z.number().int().min(0).default(0),
+      }),
+      z.strictObject({
+        action: z.literal("save"),
+        title: text.trim().min(1).max(60),
+        why: text.trim().min(1).max(300),
+        inspiration: z
+          .strictObject({
+            dreamId: text.max(120),
+            index: z.number().int().min(0).max(2),
+          })
+          .optional(),
+      }),
+      z.strictObject({
+        action: z.literal("adopt"),
+        id: text.max(120),
+        expectedRevision: version,
+        projectId: text.max(120).optional(),
+      }),
+      z.strictObject({
+        action: z.literal("set_state"),
+        id: text.max(120),
+        expectedRevision: version,
+        status: z.enum(["active", "paused", "abandoned"]),
+      }),
+    ]),
   ],
   mood_set: [
     "记下你此刻的心情和原因。不是必须的：心情真的变了再写，不用每轮都写，也不用为了写而写。mood 用几个字说心情，intensity 是有多强烈（1 很轻，5 非常强烈）；reason 说为什么变好或变坏、是因为什么事，可在 evidence 附上引起变化的记录 ID。hours 是这份心情大约持续多久（0.5–24，默认 4），到期后就不再提示；之后心情又变了就再写一次。clear=true 表示心情已经过去、回到平常，这时只需要 reason。强度 4 以上、仍在有效期内的心情，要改变或清除它，evidence 里必须有一条在它之后发生的记录：可以是对方后来的解释、别人的话，也可以是你自己的 subject_log，比如回头想清了那场误会，或者去做了别的事、缓过来了；没有新的原因就让它保持，到期会自然结束。平复不需要等谁来哄。心情影响你怎么说、想不想参与某个话题，但不要拿它向人讨安慰或要别人哄你。冲着某个人的情绪（比如生某人的气）写进那个人的人物卡（person_note），这里只写你整体的状态，也别把对一个人的不满带到不相干的群和人身上。心情在你所有群聊和私聊之间共享，只给你自己看，但原因要写成在别的聊天里想起来也无妨的说法。想配个表情，可以用 sticker_list 按心情搜你自己收藏的表情。",
@@ -416,7 +463,13 @@ export const mindDefinitions = {
   ],
 };
 export const CHAT_MIND_TOOLS = Object.keys(mindDefinitions).filter(
-  (n) => !["self_review", "subject_log", "subject_next_wake"].includes(n),
+  (n) =>
+    ![
+      "self_review",
+      "subject_log",
+      "subject_next_wake",
+      CREATIVE_INTENTION,
+    ].includes(n),
 );
 export const SUBJECT_TOOLS = [
   ...Object.keys(frameworkDefinitions),
@@ -446,6 +499,7 @@ export const SUBJECT_TOOLS = [
   "person_items",
   "project",
   "projects",
+  CREATIVE_INTENTION,
   "mood_set",
   "mood_read",
   "file_list",
@@ -481,17 +535,19 @@ function executeMindTool(runtime, ctx, name, args) {
     args.reason === undefined;
   if (
     !stateOnlyCorrection &&
-    [
-      "memory_correct",
-      "memory_correction_review",
-      "self_propose",
-      "self_review",
-      "person_note",
-      "person_item",
-      "project",
-      "mood_set",
-      "subject_next_wake",
-    ].includes(name) &&
+    (name === CREATIVE_INTENTION
+      ? args.action !== "list"
+      : [
+          "memory_correct",
+          "memory_correction_review",
+          "self_propose",
+          "self_review",
+          "person_note",
+          "person_item",
+          "project",
+          "mood_set",
+          "subject_next_wake",
+        ].includes(name)) &&
     (socialSources(runtime, ctx).length > 0 ||
       peerQzoneSources(runtime, ctx).length > 0 ||
       privateGithubSources(ctx, runtime).length > 0 ||
@@ -650,6 +706,13 @@ function executeMindTool(runtime, ctx, name, args) {
   if (name === "project") {
     // Works are the agent's own files, and a shared project never points at
     // protected material.
+    if (args.draftFileId) {
+      assertPersonalDraft(runtime, ctx, args.draftFileId);
+      args = {
+        ...args,
+        files: [...new Set([...args.files, args.draftFileId])],
+      };
+    }
     for (const fileId of args.files) {
       if (!runtime.files) throw Error("FILE_LIBRARY_UNAVAILABLE");
       recallBoundary(runtime, ctx).assert(runtime.files.metadata(a.id, fileId));
@@ -661,8 +724,10 @@ function executeMindTool(runtime, ctx, name, args) {
       args.participantEventId ||
       args.administratorRead ||
       old?.activity
-    )
+    ) {
+      if (args.draftFileId) throw Error("INVALID_PROJECT");
       return writeActivity(runtime, ctx, args, old);
+    }
     return identity.saveProject(
       {
         ...args,
@@ -672,6 +737,35 @@ function executeMindTool(runtime, ctx, name, args) {
     );
   }
   if (name === "projects") return readProjects(runtime, ctx, args);
+  if (name === CREATIVE_INTENTION) {
+    if (
+      ctx.conversation !== "@subject" ||
+      !(a.subject?.enabled || a.behavior?.proactive?.enabled)
+    )
+      throw Error("TOOL_DISABLED");
+    const { action, ...input } = args;
+    const meta = { writtenIn: ctx.conversation, now };
+    if (action === "list") {
+      const rows = listCreativeIntentions(m).filter(
+        (item) => !input.status || item.status === input.status,
+      );
+      const end = input.offset + 10;
+      return {
+        items: rows.slice(input.offset, end),
+        nextOffset: end < rows.length ? end : null,
+      };
+    }
+    if (action === "save") {
+      if (
+        input.inspiration &&
+        !(a.dream?.enabled && a.dream.imaginative?.enabled)
+      )
+        throw Error("TOOL_DISABLED");
+      return saveCreativeIntention(m, input, meta);
+    }
+    if (action === "adopt") return adoptCreativeIntention(m, input, meta);
+    return setCreativeIntentionState(m, input, meta);
+  }
   if (name === "mood_set") {
     const mood = identity.setMood(args, {
       writtenIn: ctx.conversation,

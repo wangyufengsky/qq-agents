@@ -20,6 +20,7 @@
     "src/core/peer-qzone-protection.mjs",
     "src/core/closeness.mjs",
     "src/core/message-recall.mjs",
+    "src/memory/creative-intentions.mjs",
     "src/memory/recalls.mjs",
     "src/memory/recall-health.mjs",
     "src/memory/input-state.mjs",

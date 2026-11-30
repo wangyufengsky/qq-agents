@@ -9,6 +9,13 @@ const projectStateLabels = {
   done: "已完成",
   dropped: "已结束",
 };
+const creativeIntentionLabels = {
+  idea: "待开展",
+  active: "进行中",
+  paused: "已搁置",
+  abandoned: "已放弃",
+  completed: "已完成",
+};
 const projectDate = (at) => new Date(at).toLocaleString("zh-CN");
 const projectActor = (id) =>
   id === "agent" ? "角色" : id === "administrator" ? "管理员" : id;
@@ -52,7 +59,18 @@ function bindProjectFiles(root, agentId, files) {
           )),
     );
 }
-async function renderProjects(offset = 0) {
+function creativeIntentionsMarkup(page, offset) {
+  if (!page) return '<p class="hint">暂时无法读取创作意愿。</p>';
+  return `<div class="project-grid">${
+    page.items
+      .map(
+        ({ title, why, status, project, projectId, sharedActivity }) =>
+          `<article class="project-card"><div class="project-head"><h4>${esc(title)}</h4>${tag(creativeIntentionLabels[status])}</div><p class="project-clamp" title="${esc(why)}">${esc(why)}</p>${project ? `<p class="project-clamp" title="${esc(project.title)}">个人项目：${esc(project.title)}</p>${project.latest ? `<p class="project-clamp" title="${esc(project.latest)}">最近进展：${esc(project.latest)}</p>` : ""}${project.next ? `<p class="project-clamp" title="${esc(project.next)}">下一步：${esc(project.next)}</p>` : ""}<button type="button" data-project-open="${esc(project.id)}">${project.fileCount ? "打开项目与作品" : "打开个人项目"}</button>` : sharedActivity ? `<p class="hint">已转为共同活动</p><button type="button" data-project-open="${esc(projectId)}">打开共同活动</button>` : '<p class="hint">尚未关联个人项目。</p>'}</article>`,
+      )
+      .join("") || '<p class="hint">还没有记录创作意愿。</p>'
+  }</div>${offset || page.nextOffset !== null ? `<div class="toolbar"><span>${page.total} 条意愿</span><button type="button" data-intention-prev ${offset ? "" : "disabled"}>上一页意愿</button><button type="button" data-intention-next ${page.nextOffset === null ? "disabled" : ""}>下一页意愿</button></div>` : ""}`;
+}
+async function renderProjects(offset = 0, intentionsOffset = 0) {
   const agentId = projectAgentId,
     ticket = ++projectRequest;
   const active = () =>
@@ -82,12 +100,18 @@ async function renderProjects(offset = 0) {
     return;
   }
   await action(async () => {
-    const data = await api(
-      "/api/projects?" +
-        new URLSearchParams({ agentId, ...projectFilters, offset }),
-    );
+    const [data, intentions] = await Promise.all([
+      api(
+        "/api/projects?" +
+          new URLSearchParams({ agentId, ...projectFilters, offset }),
+      ),
+      api(
+        "/api/projects/creative-intentions?" +
+          new URLSearchParams({ agentId, offset: intentionsOffset }),
+      ).catch(() => null),
+    ]);
     if (!active()) return;
-    root.innerHTML = `<section class="card"><div class="project-head"><h2>项目与活动</h2><span class="hint">个人项目 ${data.counts.personal} · 共同活动 ${data.counts.shared}</span></div><form id="project-filter" class="toolbar">${select(
+    root.innerHTML = `<section class="card"><div class="project-head"><h2>项目与活动</h2><span class="hint">个人项目 ${data.counts.personal} · 共同活动 ${data.counts.shared}</span></div><section class="project-intentions" aria-labelledby="creative-intentions-title"><h3 id="creative-intentions-title">创作意愿</h3>${creativeIntentionsMarkup(intentions, intentionsOffset)}</section><form id="project-filter" class="toolbar">${select(
       "kind",
       "类型",
       projectFilters.kind,
@@ -100,7 +124,7 @@ async function renderProjects(offset = 0) {
     root.querySelector("#project-filter").onsubmit = (e) => {
       e.preventDefault();
       projectFilters = Object.fromEntries(new FormData(e.target));
-      action(() => renderProjects());
+      action(() => renderProjects(0, intentionsOffset));
     };
     root
       .querySelectorAll("[data-project-open]")
@@ -108,12 +132,23 @@ async function renderProjects(offset = 0) {
         (b) => (b.onclick = () => openProject(agentId, b.dataset.projectOpen)),
       );
     root.querySelector("[data-project-prev]").onclick = () =>
-      action(() => renderProjects(Math.max(0, offset - 20)));
+      action(() => renderProjects(Math.max(0, offset - 20), intentionsOffset));
     root.querySelector("[data-project-next]").onclick = () =>
-      action(() => renderProjects(data.nextOffset));
+      action(() => renderProjects(data.nextOffset, intentionsOffset));
+    if (intentions && (intentionsOffset || intentions.nextOffset !== null)) {
+      root.querySelector("[data-intention-prev]").onclick = () =>
+        action(() => renderProjects(offset, Math.max(0, intentionsOffset - 8)));
+      root.querySelector("[data-intention-next]").onclick = () =>
+        action(() => renderProjects(offset, intentions.nextOffset));
+    }
   });
 }
-async function showProjectDetail(root, agentId, { project: p, files }, active) {
+async function showProjectDetail(
+  root,
+  agentId,
+  { project: p, files, currentDraft },
+  active,
+) {
   root.innerHTML = `<div class="toolbar"><button type="button" data-project-back>所有项目</button><button type="button" data-project-refresh>刷新</button></div><section class="card"><div class="project-head"><h2>${esc(p.title)}</h2>${tag(projectStateLabels[p.status])}</div><p>${esc(p.why)}</p><p class="hint">${p.activity ? "共同活动" : "个人项目"} · 修订 ${p.revision} · ${esc(projectDate(p.updatedAt))}</p>${p.activity ? `<p>参与者：${p.activity.participants.map((id) => esc(projectActor(id))).join("、")} · 轮到 ${esc(projectActor(p.activity.turn))}</p><p class="hint">${p.activity.mode === "console" ? "管理台共同活动" : esc(conversationLabel(p.activity.conversation))}</p>` : ""}<p>下一步：${esc(p.next || "尚未记录")}</p>${p.blocker ? `<p>卡点：${esc(p.blocker)}</p>` : ""}${p.outcome ? `<p>结果：${esc(p.outcome)}</p>` : ""}<div id="project-participation"></div></section><div class="project-columns"><section class="card"><h2>${p.activity ? "活动原稿与版本" : "作品与文件"}</h2>${p.activity ? '<div id="project-draft">正在读取…</div>' : `<div id="project-current-work"></div>${projectFileButtons(files)}`}${!p.activity && files.filter((f) => f.readable).length > 1 ? '<div id="project-compare"></div>' : ""}</section><section class="card"><h2>进展时间线</h2>${
     p.steps
       .map(
@@ -145,20 +180,29 @@ async function showProjectDetail(root, agentId, { project: p, files }, active) {
     files,
     active,
   );
-  const currentWork = !p.activity && files.find((f) => f.readable);
-  if (currentWork) {
+  const currentWork =
+    !p.activity &&
+    (currentDraft ?? (!p.draftFileId && files.find((f) => f.readable)));
+  if (!p.activity && p.draftFileId && !currentDraft) {
+    root.querySelector("#project-current-work").textContent =
+      "当前原稿暂不可读";
+  } else if (currentWork) {
     try {
       const text = await api(
         "/api/files/read?" +
           new URLSearchParams({ agentId, fileId: currentWork.fileId }),
       );
       if (!active()) return;
-      root.querySelector("#project-current-work").innerHTML =
-        `<h3 class="project-clamp" title="${esc(currentWork.name)}">最近关联：${esc(currentWork.name)}</h3><article class="document-content">${text.format === "markdown" ? documentMarkdown(text.text, text) : `<pre>${esc(text.text)}</pre>`}</article>${text.nextOffset !== null ? '<p class="hint">此处显示开头，点击在线阅读查看全文。</p>' : ""}`;
+      const preview = root.querySelector("#project-current-work");
+      preview.innerHTML = `<h3 class="project-clamp" title="${esc(currentWork.name)}">${currentDraft ? "当前原稿" : "最近关联"}：${esc(currentWork.name)}${currentDraft ? ` · 修订 ${currentDraft.version}` : ""}</h3>${currentDraft ? '<button type="button" data-project-current-draft>在线阅读当前原稿</button>' : ""}<article class="document-content">${text.format === "markdown" ? documentMarkdown(text.text, text) : `<pre>${esc(text.text)}</pre>`}</article>${text.nextOffset !== null ? '<p class="hint">此处显示开头，点击在线阅读查看全文。</p>' : ""}`;
+      if (currentDraft)
+        preview.querySelector("[data-project-current-draft]").onclick = () =>
+          action(() => openDocument(agentId, currentDraft.fileId));
     } catch {
       if (active())
-        root.querySelector("#project-current-work").textContent =
-          "暂时无法预览，请打开作品查看详情。";
+        root.querySelector("#project-current-work").textContent = currentDraft
+          ? "当前原稿暂不可读"
+          : "暂时无法预览，请打开作品查看详情。";
     }
   }
   if (!active()) return;

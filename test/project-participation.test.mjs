@@ -6,6 +6,13 @@ import { fixture, context } from "./helpers.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { participateInProject } from "../src/core/project-participation.mjs";
 import { activityVersion, activityForTurn } from "../src/tools/activities.mjs";
+import {
+  adoptCreativeIntention,
+  listCreativeIntentions,
+  saveCreativeIntention,
+  setCreativeIntentionState,
+} from "../src/memory/creative-intentions.mjs";
+import { withExportManifest } from "../src/memory/export-format.mjs";
 
 function setup(t) {
   const f = fixture(t),
@@ -598,4 +605,79 @@ test("a model cannot convert a personal project into a console activity", async 
   );
   assert.deepEqual(f.m.identity.project(f.personal.id), f.personal);
   assert.equal(f.countEvents(), 0);
+});
+
+test("joining a linked personal project preserves the creative intention across export and restore", async (t) => {
+  const { MemoryStore } = await import("../src/memory/store.mjs");
+  const { restoreExport } = await import("../src/memory/migrate.mjs");
+  const f = setup(t);
+  const meta = { writtenIn: "@subject", now: f.runtime.now() };
+  const idea = { title: f.personal.title, why: "想继续写故事。" };
+  const initial = saveCreativeIntention(f.m, idea, meta);
+  const adopt = {
+    id: initial.id,
+    expectedRevision: initial.revision,
+    projectId: f.personal.id,
+  };
+  adoptCreativeIntention(f.m, adopt, meta);
+
+  const joined = f.join();
+  const modelView = adoptCreativeIntention(f.m, adopt, meta);
+  assert.equal(modelView.projectId, joined.id);
+  assert.equal(modelView.sharedActivity, true);
+
+  const newIdea = saveCreativeIntention(f.m, idea, meta);
+  assert.throws(
+    () =>
+      adoptCreativeIntention(
+        f.m,
+        {
+          ...adopt,
+          id: newIdea.id,
+          expectedRevision: newIdea.revision,
+        },
+        meta,
+      ),
+    /INVALID_PROJECT/,
+  );
+
+  let current = modelView;
+  for (const status of ["paused", "active", "abandoned"]) {
+    current = setCreativeIntentionState(
+      f.m,
+      { id: current.id, expectedRevision: current.revision, status },
+      meta,
+    );
+    assert.equal(current.status, status);
+    assert.equal(current.projectId, joined.id);
+    assert.deepEqual(f.m.identity.project(joined.id), joined);
+  }
+
+  const restored = new MemoryStore(":memory:");
+  const tampered = new MemoryStore(":memory:");
+  t.after(() => {
+    restored.close();
+    tampered.close();
+  });
+  const portable = f.m.export();
+  const target = restored.bind(f.m.agentId);
+  restoreExport(target, portable);
+  assert.deepEqual(
+    listCreativeIntentions(target).find(({ id }) => id === current.id),
+    current,
+  );
+  assert.equal(
+    activityVersion(target, joined.id, joined.revision).draft.text,
+    "# 原始作品\n\n第一稿",
+  );
+
+  portable.tables.activity_history.length = 0;
+  assert.throws(
+    () =>
+      restoreExport(
+        tampered.bind(f.m.agentId),
+        withExportManifest(portable, portable.tables),
+      ),
+    /EXPORT_INTEGRITY_FAILED/,
+  );
 });

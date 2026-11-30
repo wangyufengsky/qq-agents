@@ -104,6 +104,15 @@ test("the add-role form uses server capability defaults and preserves them on sa
     );
 });
 
+test("personal creative intentions are shown as a derived project capability with no checkbox", async () => {
+  const run = editor(await sampleConfig());
+  run("agentForm.bind = () => {}; openEditor('agents');");
+  const html = run("agentForm.toolGroupsMarkup(editing.row)");
+  assert.match(html, /随空闲时间的项目读写权限提供[^<]*<\/span>/);
+  assert.match(html, /<code>creative_intention<\/code>/);
+  assert.doesNotMatch(html, /<input[^>]+value="creative_intention"/);
+});
+
 const unescape = (s) =>
   s.replace(
     /&(amp|lt|gt|quot|#39);/g,

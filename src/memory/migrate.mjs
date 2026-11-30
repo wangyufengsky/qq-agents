@@ -6,6 +6,7 @@ import { QQDraftStore } from "./qq-drafts.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 export { inspectLegacy, importLegacy } from "./legacy-import.mjs";
 import { INPUT_EXPORT_TABLES, validateExport } from "./export-format.mjs";
+import { validateRestoredCreativeIntention } from "./creative-intentions.mjs";
 import {
   inputBelongsToScope,
   migrateInputBaselines,
@@ -102,6 +103,7 @@ export function restoreExport(memory, data) {
     projects: ["agent_id", "id", "value"],
     memory_corrections: ["agent_id", "id", "value"],
     activity_history: ["agent_id", "project_id", "revision", "value"],
+    creative_intentions: ["agent_id", "id", "value"],
     qq_drafts: [
       "id",
       "agent_id",
@@ -304,6 +306,12 @@ export function restoreExport(memory, data) {
               value[key] = remapBoundary(value[key]);
           row.value = JSON.stringify(value);
         }
+        if (table === "creative_intentions")
+          validateRestoredCreativeIntention(
+            memory,
+            row.id,
+            JSON.parse(row.value),
+          );
         if (table === "cognition_evidence") {
           row.source_revision ??= 0;
           if (

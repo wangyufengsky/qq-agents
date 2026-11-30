@@ -518,6 +518,12 @@ export class FileStore {
     );
     return versionIndex([...versions.byId.values(), saved]).annotate(saved);
   }
+  latestRevision(agentId, fileId) {
+    const versions = versionIndex(this.scan(agentId).items);
+    if (!versions.byId.has(fileId)) return null;
+    const latest = versions.latest(fileId);
+    return { ...latest, version: versions.version(latest) };
+  }
   // Version facts for one file, computed from the current library.
   versionOf(agentId, fileId) {
     const versions = versionIndex(this.scan(agentId).items);
