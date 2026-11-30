@@ -209,6 +209,16 @@ const AGENT_TOOL_GROUPS = [
     },
   },
   {
+    id: "creative-intentions",
+    builtin: true,
+    builtinLabel: "随空闲时间的项目读写权限提供",
+    title: "个人创作意愿",
+    desc: "主人格在空闲时间可自行记录、采纳与搁置创作想法。",
+    tools: {
+      creative_intention: "管理个人创作意愿",
+    },
+  },
+  {
     id: "chat-drafts",
     builtin: true,
     builtinLabel: "随对应聊天发送权限提供",

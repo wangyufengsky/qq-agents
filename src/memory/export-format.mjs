@@ -36,10 +36,12 @@ export const INPUT_EXPORT_TABLES = [
   "input_scopes",
   "input_versions",
 ];
+const ADDED_AFTER_V3 = ["creative_intentions"];
 export const EXPORT_TABLES = [
   ...V2_TABLES,
   ...INPUT_EXPORT_TABLES,
   ...DREAM_TABLES,
+  ...ADDED_AFTER_V3,
 ];
 // Appended after v2 shipped. An older v2 export simply lacks them; their
 // absence must not fail the checksum of the tables it does carry.
@@ -106,6 +108,7 @@ export function validateExport(data) {
       ? [...V2_TABLES, ...INPUT_EXPORT_TABLES]
       : V2_TABLES.filter((name) => !ADDED_AFTER_V2.has(name) || present(name))),
     ...DREAM_TABLES.filter(present),
+    ...ADDED_AFTER_V3.filter(present),
   ];
   if (Object.keys(data.tables || {}).length !== tables.length)
     throw Error("EXPORT_INTEGRITY_FAILED");

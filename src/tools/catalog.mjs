@@ -25,6 +25,7 @@ import {
   DESKTOP_BROWSER_CONTROL,
   DESKTOP_BODY_CONTROL,
   FUNCTIONAL_AGENT_RESULT,
+  CREATIVE_INTENTION,
   DREAM_STORY,
   isDreamKind,
   CHAT_DREAM_TOOLS,
@@ -235,6 +236,12 @@ export function toolAvailable(
     return (
       config?.desktopHome?.enabled === true &&
       (conversation === "@subject" || conversation === DESKTOP_CONVERSATION)
+    );
+  if (name === CREATIVE_INTENTION)
+    return (
+      conversation === "@subject" &&
+      (agent.subject?.enabled === true ||
+        agent.behavior?.proactive?.enabled === true)
     );
   if (name === "story_circle")
     return conversation === "@subject" && agent.tools.includes(name);

@@ -746,6 +746,7 @@ export class IdentityMemory {
       activity,
       evidence = [],
       files = [],
+      draftFileId,
       next,
       blocker,
       status,
@@ -774,6 +775,7 @@ export class IdentityMemory {
       !short(blocker, 200) ||
       !short(outcome, 300) ||
       (status !== undefined && !PROJECT_STATUSES.includes(status)) ||
+      (draftFileId !== undefined && !/^[a-f0-9]{64}$/.test(draftFileId)) ||
       !Array.isArray(files) ||
       files.length > 10 ||
       files.some((f) => typeof f !== "string" || !/^[a-f0-9]{64}$/.test(f))
@@ -793,6 +795,16 @@ export class IdentityMemory {
         MAX_LIVE_PROJECTS
     )
       throw Error("PROJECT_LIMIT");
+    const manuscript = !activity && (draftFileId ?? old?.draftFileId);
+    const linkedFiles = [...new Set([...files, ...(old?.files || [])])].slice(
+      0,
+      30,
+    );
+    // Keep the manuscript reachable even as reference files rotate through the list.
+    if (manuscript && !linkedFiles.includes(manuscript)) {
+      if (linkedFiles.length === 30) linkedFiles.pop();
+      linkedFiles.push(manuscript);
+    }
     const step = progress.trim()
       ? [
           {
@@ -813,7 +825,8 @@ export class IdentityMemory {
       ...(activity ? { activity } : {}),
       steps: [...step, ...(old?.steps || [])].slice(0, PROJECT_STEPS),
       // Everything it made along the way, newest first.
-      files: [...new Set([...files, ...(old?.files || [])])].slice(0, 30),
+      files: linkedFiles,
+      ...(manuscript && { draftFileId: manuscript }),
       next: next === undefined ? (old?.next ?? "") : next.trim(),
       blocker: blocker === undefined ? (old?.blocker ?? "") : blocker.trim(),
       ...(closing ? { outcome: outcome.trim(), closedAt: now } : {}),

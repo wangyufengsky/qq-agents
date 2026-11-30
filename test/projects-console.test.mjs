@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { fixture, context } from "./helpers.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { createServer } from "../src/server.mjs";
+import {
+  adoptCreativeIntention,
+  saveCreativeIntention,
+  setCreativeIntentionState,
+} from "../src/memory/creative-intentions.mjs";
+import { participateInProject } from "../src/core/project-participation.mjs";
 import { compareProjectText } from "../src/core/projects-console.mjs";
 
 async function setup(t) {
@@ -78,6 +84,131 @@ test("project workspace filters and pages role-owned records without returning d
     0,
   );
   assert.ok(!(await f.request(route + "&offset=-1")).ok);
+});
+test("creative intentions are role-owned and retained project works stay readable", async (t) => {
+  const f = await setup(t);
+  const memory = f.store.bind("agent-0");
+  const options = { writtenIn: "@subject", now: new Date().toISOString() };
+  const idea = ({ title, why = "写成短篇" }) =>
+    saveCreativeIntention(memory, { title, why }, options);
+  const draft = f.put("cafe.md", "凌晨的咖啡馆响起门铃。");
+  const project = f.project({
+    title: "深夜咖啡馆",
+    files: [draft.fileId],
+    next: "继续第二段",
+    progress: "写完第一段",
+  });
+  const cafe = idea({ title: "咖啡馆灵感" });
+  const route = "/api/projects/creative-intentions?agentId=agent-0";
+  let current = adoptCreativeIntention(
+    memory,
+    { id: cafe.id, expectedRevision: cafe.revision, projectId: project.id },
+    options,
+  );
+  for (const status of ["paused", "active", "abandoned"]) {
+    current = setCreativeIntentionState(
+      memory,
+      { id: cafe.id, expectedRevision: current.revision, status },
+      options,
+    );
+    const page = await (await f.request(route)).json();
+    assert.equal(page.items[0].status, status);
+    assert.equal(page.items[0].project.id, project.id);
+  }
+  const waiting = idea({ title: "另一篇还在构思" });
+  for (let i = 0; i < 7; i++) idea({ title: "想法 " + i });
+
+  assert.equal((await f.request(route, false)).status, 401);
+  const first = await (await f.request(route)).json();
+  const second = await (await f.request(route + "&offset=8")).json();
+  assert.equal(first.total, 9);
+  assert.equal(first.items.length, 8);
+  assert.equal(first.nextOffset, 8);
+  assert.equal(second.items.length, 1);
+  assert.equal(second.nextOffset, null);
+  assert.equal(
+    new Set([...first.items, ...second.items].map(({ id }) => id)).size,
+    9,
+  );
+  const items = [...first.items, ...second.items];
+  assert.equal(items.find(({ id }) => id === waiting.id).status, "idea");
+  assert.equal(items.find(({ id }) => id === waiting.id).project, undefined);
+  const retained = items.find(({ id }) => id === cafe.id);
+  assert.equal(retained.status, "abandoned");
+  assert.deepEqual(retained.project, {
+    id: project.id,
+    title: "深夜咖啡馆",
+    latest: "写完第一段",
+    next: "继续第二段",
+    fileCount: 1,
+  });
+  assert.ok(!JSON.stringify(items).includes("凌晨的咖啡馆响起门铃"));
+  const references = await (
+    await f.request(
+      "/api/project/files?" +
+        new URLSearchParams({ agentId: "agent-0", id: retained.project.id }),
+    )
+  ).json();
+  assert.equal(references.files[0].fileId, draft.fileId);
+  const text = await (
+    await f.request(
+      "/api/files/read?" +
+        new URLSearchParams({
+          agentId: "agent-0",
+          fileId: references.files[0].fileId,
+        }),
+    )
+  ).json();
+  assert.match(text.text, /凌晨的咖啡馆响起门铃/);
+
+  const other = await (
+    await f.request(route.replace("agent-0", "agent-1"))
+  ).json();
+  assert.deepEqual(other, { items: [], total: 0, nextOffset: null });
+  assert.ok(!(await f.request(route + "&offset=-1")).ok);
+});
+test("a converted creative intention links only to the existing shared activity", async (t) => {
+  const f = await setup(t);
+  const memory = f.store.bind("agent-0");
+  const options = { writtenIn: "@subject", now: f.runtime.now() };
+  const source = f.put("personal.md", "# 共同活动原稿");
+  const p = f.project({ files: [source.fileId], progress: "原有进展" });
+  const idea = saveCreativeIntention(
+    memory,
+    { title: "转成共同创作的故事", why: "想继续写" },
+    options,
+  );
+  const adopted = adoptCreativeIntention(
+    memory,
+    { id: idea.id, expectedRevision: idea.revision, projectId: p.id },
+    options,
+  );
+  const joined = participateInProject(f.runtime, "agent-0", {
+    id: p.id,
+    expectedRevision: p.revision,
+    submissionId: randomUUID(),
+    action: "join",
+    sourceFileId: source.fileId,
+  }).project;
+  setCreativeIntentionState(
+    memory,
+    { id: idea.id, expectedRevision: adopted.revision, status: "paused" },
+    options,
+  );
+
+  const route = "/api/projects/creative-intentions?agentId=agent-0";
+  const {
+    items: [view],
+  } = await (await f.request(route)).json();
+  assert.equal(view.projectId, joined.id);
+  assert.equal(view.sharedActivity, true);
+  assert.equal(view.status, "paused");
+  assert.equal(view.project, undefined);
+  assert.deepEqual(memory.identity.project(joined.id), joined);
+  const detail = "/api/project?agentId=agent-0&id=" + view.projectId;
+  const result = await (await f.request(detail)).json();
+  assert.equal(result.draft.text, "# 共同活动原稿");
+  assert.ok(!(await f.request(detail.replace("agent-0", "agent-1"))).ok);
 });
 test("comparisons use complete immutable text and require explicit membership in the project", async (t) => {
   const f = await setup(t),

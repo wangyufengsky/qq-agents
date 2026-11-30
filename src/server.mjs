@@ -22,6 +22,7 @@ import { readFileText } from "./tools/file-text.mjs";
 import { fileProjects, projectFiles } from "./core/project-files.mjs";
 import {
   listConsoleProjects,
+  listConsoleCreativeIntentions,
   compareConsoleProjects,
 } from "./core/projects-console.mjs";
 import { participateInProject } from "./core/project-participation.mjs";
@@ -1136,6 +1137,18 @@ export function createServer({
         const query = Object.fromEntries(url.searchParams);
         delete query.agentId;
         return send(compareConsoleProjects(runtime, a.id, query));
+      }
+      if (
+        req.method === "GET" &&
+        url.pathname === "/api/projects/creative-intentions"
+      ) {
+        const a = runtime.agent(url.searchParams.get("agentId"));
+        return send(
+          listConsoleCreativeIntentions(
+            runtime.memory.bind(a.id),
+            url.searchParams.get("offset") ?? undefined,
+          ),
+        );
       }
       if (req.method === "GET" && url.pathname === "/api/projects") {
         const a = runtime.agent(url.searchParams.get("agentId"));

@@ -70,6 +70,7 @@ import {
   DESKTOP_BROWSER_CONTROL,
   DESKTOP_BODY_CONTROL,
   FUNCTIONAL_AGENT_RESULT,
+  CREATIVE_INTENTION,
   isDreamKind,
 } from "../tools/names.mjs";
 import { BackendConnections } from "./backend-connections.mjs";
@@ -605,6 +606,7 @@ export class Runtime {
                   n.startsWith("person_") ||
                   n.startsWith("mood_") ||
                   n.startsWith("project") ||
+                  n === CREATIVE_INTENTION ||
                   n.startsWith("memory_correction") ||
                   [
                     "framework_read",
@@ -668,7 +670,10 @@ export class Runtime {
       (name) =>
         (![DESKTOP_VISIT_TOOL, DESKTOP_INVITATION_TOOL].includes(name) ||
           desktopVisit) &&
-        (!configured || configured.includes(name)) &&
+        (!configured ||
+          (name === CREATIVE_INTENTION
+            ? configured.includes("project") && configured.includes("projects")
+            : configured.includes(name))) &&
         (!gardenToolNames.includes(name) || gardenOpen) &&
         toolAvailable(a, name, conversation, this.config) &&
         (!name.startsWith("game_") || this.config.games.enabled) &&

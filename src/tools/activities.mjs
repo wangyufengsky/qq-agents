@@ -1,3 +1,4 @@
+import { currentPersonalDraft } from "../core/project-files.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { isDesktopToolContext } from "./desktop-policy.mjs";
@@ -305,7 +306,13 @@ export function readProjects(runtime, ctx, args) {
   }
   const project = memory.identity.project(args.id);
   if (!project || !visible(project)) throw Error("RECORD_NOT_FOUND");
-  if (!project.activity) return project;
+  if (!project.activity)
+    return {
+      ...project,
+      ...(project.draftFileId && {
+        currentDraft: currentPersonalDraft(runtime, ctx.agentId, project, ctx),
+      }),
+    };
   const entry = activityVersion(
     memory,
     project.id,

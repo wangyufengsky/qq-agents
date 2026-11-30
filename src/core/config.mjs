@@ -3,7 +3,7 @@ import { homeSocialPolicySchema } from "../home/social-policy.mjs";
 import { homePolicySchema } from "../home/policy.mjs";
 import { gamePolicy, agentGamePolicy } from "../games/framework/policy.mjs";
 import fs from "node:fs";
-import { TOOL_NAMES } from "../tools/names.mjs";
+import { CREATIVE_INTENTION, TOOL_NAMES } from "../tools/names.mjs";
 import { appsPolicySchema } from "../apps/policy.mjs";
 import { githubPolicySchema } from "../github/policy.mjs";
 import {
@@ -555,6 +555,7 @@ export const configSchema = z
               TOOL_NAMES.filter(
                 (name) =>
                   ![
+                    CREATIVE_INTENTION,
                     "video_read",
                     "garden_read",
                     "garden_act",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { listCreativeIntentions } from "../memory/creative-intentions.mjs";
 import { activityVersion } from "../tools/activities.mjs";
 import { loadFileText } from "../tools/file-text.mjs";
 
@@ -52,6 +53,42 @@ export function listConsoleProjects(memory, input) {
     })),
     total: matched.length,
     nextOffset: args.offset + 20 < matched.length ? args.offset + 20 : null,
+  };
+}
+
+const creativeIntentionsPageSize = 8;
+const creativeIntentionsOffset = z.coerce.number().int().min(0).default(0);
+export function listConsoleCreativeIntentions(memory, inputOffset) {
+  const offset = creativeIntentionsOffset.parse(inputOffset);
+  const all = listCreativeIntentions(memory);
+  const end = offset + creativeIntentionsPageSize;
+  return {
+    items: all.slice(offset, end).map((intention) => {
+      const { id, title, why, status, updatedAt, projectId, sharedActivity } =
+        intention;
+      const project = projectId && memory.identity.project(projectId);
+      return {
+        id,
+        title,
+        why,
+        status,
+        updatedAt,
+        ...(sharedActivity &&
+          project?.activity && { projectId, sharedActivity }),
+        ...(project &&
+          !project.activity && {
+            project: {
+              id: project.id,
+              title: project.title,
+              latest: project.steps[0]?.did,
+              next: project.next,
+              fileCount: project.files.length,
+            },
+          }),
+      };
+    }),
+    total: all.length,
+    nextOffset: end < all.length ? end : null,
   };
 }
 

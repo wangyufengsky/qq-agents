@@ -4618,9 +4618,13 @@ button.mem-more {
   flex-wrap: wrap;
 }
 .project-head h2,
-.project-head h3 {
+.project-head h3,
+.project-head h4 {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.project-intentions {
+  margin-block-end: 24px;
 }
 .project-clamp {
   display: -webkit-box;

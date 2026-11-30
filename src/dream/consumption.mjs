@@ -1,10 +1,11 @@
 // @ts-check
+import { CREATIVE_INTENTION } from "../tools/names.mjs";
 import { prepared } from "../core/recall-boundary.mjs";
 import { dreamFictionLabel } from "./story.mjs";
 import { dreamSources, allDreamSources } from "./source-filter.mjs";
 import { visibleCognitionEvidence } from "./store.mjs";
 
-/** @typedef {{agentId:string,conversation:string}} Scope */
+/** @typedef {{agentId:string,conversation:string,allowedTools?:readonly string[]}} Scope */
 /** @typedef {{dream_id:string,title:string,narrative:string,inspirations_json:string,created_at:string}} Story */
 /** @typedef {{scopeId:string,summary:string,fromPrivate?:true}} AwakeningSummary */
 const DAY = 24 * 60 * 60 * 1000;
@@ -66,7 +67,16 @@ export function storyOpening(runtime, ctx, fresh) {
   const projection = story && {
     ...storyProjection(story),
     ...(subject && {
-      inspirations: JSON.parse(story.inspirations_json),
+      inspirations: JSON.parse(story.inspirations_json).map(
+        (
+          /** @type {{kind:string,content:string}} */ entry,
+          /** @type {number} */ index,
+        ) =>
+          ctx.allowedTools?.includes(CREATIVE_INTENTION) &&
+          entry.kind === "project"
+            ? { ...entry, inspiration: { dreamId: story.dream_id, index } }
+            : entry,
+      ),
       inspirationNotice,
     }),
   };

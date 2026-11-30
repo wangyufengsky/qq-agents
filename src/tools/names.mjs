@@ -14,6 +14,7 @@ export const DESKTOP_MEMORY_TOOLS = Object.freeze([
   "memory_read",
 ]);
 export const CHAT_DREAM_TOOLS = Object.freeze(["dream_search", "dream_read"]);
+export const CREATIVE_INTENTION = "creative_intention";
 export const DREAM_STORY = "dream_story_submit";
 export const DREAM_SUBMIT = "dream_cognition_submit";
 export const DREAM_LIST = "dream_cognition_list";
@@ -59,6 +60,7 @@ export const TOOL_NAMES = Object.freeze([
   "person_items",
   "project",
   "projects",
+  CREATIVE_INTENTION,
   "mood_set",
   "mood_read",
   "intent_create",

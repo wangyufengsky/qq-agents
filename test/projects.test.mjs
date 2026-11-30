@@ -99,6 +99,56 @@ test("a project carries steps, works, next step and blocker until it is finished
   );
 });
 
+test("a personal manuscript follows its revision chain even without another project write", async (t) => {
+  const { runtime } = setup(t);
+  const idle = context(runtime, "agent-0", "@subject");
+  const call = (name, args) => runtime.callTool(idle, name, args);
+  const draft = await call("file_create", {
+    name: "故事.md",
+    text: "第一段。",
+  });
+  const initial = await call("project", {
+    title: "咖啡馆的故事",
+    why: "想写一段雨声。",
+    draftFileId: draft.fileId,
+  });
+  const reference = await call("file_create", {
+    name: "资料.md",
+    text: "开业日期。",
+  });
+  await call("project", {
+    id: initial.id,
+    expectedRevision: initial.revision,
+    files: [reference.fileId],
+  });
+  await call("file_read", { fileId: draft.fileId });
+  const revised = await call("file_revise", {
+    baseFileId: draft.fileId,
+    text: "第一段。第二段。",
+  });
+  const read = await call("projects", { id: initial.id });
+  const limited = context(runtime, "agent-0", "@subject");
+  limited.allowedTools = runtime
+    .toolsFor(runtime.agent("agent-0"), "@subject")
+    .filter((name) => name !== "file_read");
+  assert.equal(
+    (await runtime.callTool(limited, "projects", { id: initial.id }))
+      .currentDraft,
+    null,
+  );
+  assert.equal(read.files[0], reference.fileId);
+  assert.equal(read.draftFileId, draft.fileId);
+  assert.deepEqual(read.currentDraft, {
+    fileId: revised.fileId,
+    name: "故事.md",
+    version: 2,
+  });
+  assert.equal(
+    (await call("file_read", { fileId: read.currentDraft.fileId })).text,
+    "第一段。第二段。",
+  );
+});
+
 test("at most five projects are active at once; a paused one can resume when there is room", async (t) => {
   const f = setup(t),
     // Each call its own free time, clear of the per-turn tool budget.
