@@ -5,7 +5,13 @@ import { fixture, context, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { Board, boardDay } from "../src/core/board.mjs";
-import { toolAvailable } from "../src/tools/catalog.mjs";
+import { scopedCatalog, toolAvailable } from "../src/tools/catalog.mjs";
+import {
+  acceptsSession,
+  sessionContract,
+  sessionSignature,
+} from "../src/backends/session-contract.mjs";
+import { toolSpecs } from "../src/tools/specs.mjs";
 import { boardActor } from "../src/tools/board.mjs";
 import { subjectMaterials } from "../src/core/subject-materials.mjs";
 
@@ -160,6 +166,117 @@ test("a retried requestId returns the first entry; changed content conflicts", a
   await assert.rejects(
     f.call("agent-0", "board_post", { ...args, body: "y" }),
     /BOARD_REQUEST_CONFLICT/,
+  );
+});
+
+test("a whole-entry restatement links only a source read by the writer and each reader", async (t) => {
+  const f = setup(t);
+  assert.ok(f.runtime.config.agents.every(({ dream }) => !dream.enabled));
+  const post = await f.call("agent-0", "board_post", {
+    title: "共画一张地图",
+    body: "周六下午一起画地图。",
+  });
+  const source = await f.call("agent-0", "board_comment", {
+    postId: post.id,
+    body: "原话另有一个明确约定。",
+  });
+  const write = {
+    title: "转述地图安排",
+    body: "转述一下当时关于地图的约定。",
+    restatesEntryId: source.id,
+    requestId: "fixture-restatement",
+  };
+  await assert.rejects(
+    f.call("agent-1", "board_post", write),
+    /BOARD_ENTRY_NOT_FOUND/,
+  );
+  assert.equal(
+    f.store.db.prepare("SELECT count(*) AS n FROM board_restatements").get().n,
+    0,
+  );
+  await f.call("agent-1", "board_read", { postId: post.id });
+  const derived = await f.call("agent-1", "board_post", write);
+  const ref = { entryId: source.id, postId: post.id };
+  assert.deepEqual(derived.restatement, ref);
+  const duplicated = await f.call("agent-1", "board_post", write);
+  assert.equal(duplicated.id, derived.id);
+  assert.equal(duplicated.duplicate, true);
+  await assert.rejects(
+    f.call("agent-1", "board_post", { ...write, restatesEntryId: post.id }),
+    /BOARD_REQUEST_CONFLICT/,
+  );
+  const opinion = await f.call("agent-1", "board_comment", {
+    postId: post.id,
+    replyTo: source.id,
+    body: "我更喜欢把海岸线留白。",
+  });
+  assert.equal(opinion.replyTo, source.id);
+  assert.equal(opinion.restatement, undefined);
+  const derivedComment = await f.call("agent-1", "board_comment", {
+    postId: derived.id,
+    body: "这里也转述一下相同的约定。",
+    restatesEntryId: source.id,
+  });
+  assert.deepEqual(derivedComment.restatement, ref);
+
+  const readDerived = () =>
+    f.call("agent-2", "board_read", { postId: derived.id });
+  const unseen = await readDerived();
+  assert.deepEqual(unseen.post.restatement, { unavailable: true });
+  assert.deepEqual(unseen.comments[0].restatement, { unavailable: true });
+  assert.ok(!JSON.stringify(unseen).includes(source.id));
+  assert.equal(
+    f.store.db
+      .prepare("SELECT 1 FROM board_encounters WHERE agent_id=? AND entry_id=?")
+      .get("agent-2", source.id),
+    undefined,
+  );
+  await f.call("agent-2", "board_read", { postId: post.id });
+  const visible = await readDerived();
+  assert.deepEqual(visible.post.restatement, ref);
+  assert.deepEqual(visible.comments[0].restatement, ref);
+  assert.ok(!JSON.stringify(visible).includes(source.body));
+
+  await f.call("agent-0", "board_retract", { id: post.id });
+  const withdrawn = await readDerived();
+  assert.equal(withdrawn.post.body, write.body);
+  assert.deepEqual(withdrawn.post.restatement, { unavailable: true });
+  assert.deepEqual(withdrawn.comments[0].restatement, { unavailable: true });
+  assert.ok(!JSON.stringify(withdrawn).includes(source.id));
+  const retry = await f.call("agent-1", "board_post", write);
+  assert.equal(retry.id, derived.id);
+  assert.equal(retry.duplicate, true);
+  assert.deepEqual(retry.restatement, { unavailable: true });
+  await assert.rejects(
+    f.call("agent-1", "board_post", {
+      ...write,
+      requestId: "fixture-retracted",
+    }),
+    /BOARD_ENTRY_NOT_FOUND/,
+  );
+});
+
+test("turn discovery adds optional restatements without invalidating an authenticated old board contract", (t) => {
+  const { runtime } = setup(t);
+  const names = ["board_read", "board_post", "board_comment"];
+  const ctx = context(runtime);
+  const current = toolSpecs(names);
+  assert.deepEqual(scopedCatalog(runtime, ctx, { names }).tools, current);
+  const previous = structuredClone(current);
+  for (const spec of previous.filter(({ name }) => name !== "board_read")) {
+    assert.match(spec.description, /restatesEntryId.*(?:看法|回复)/);
+    assert.equal(spec.inputSchema.properties.restatesEntryId.format, "uuid");
+    assert.ok(!spec.inputSchema.required.includes("restatesEntryId"));
+    delete spec.inputSchema.properties.restatesEntryId;
+  }
+  const backend = { config: runtime.config.backends[0] };
+  const old = {
+    id: "fixture-session",
+    backend: backend.config.type,
+    signature: sessionSignature(backend, previous),
+  };
+  assert.ok(
+    acceptsSession(backend, old, current, sessionContract(backend, previous)),
   );
 });
 

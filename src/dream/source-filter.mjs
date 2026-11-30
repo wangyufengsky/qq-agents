@@ -10,7 +10,8 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 /** @typedef {{id:string, type:DreamSource["type"], revision?:number}} SourceRef */
 /** @typedef {{remaining:number, incomplete:boolean, roots:Map<string, SourceRef>}} LineageTrace */
 /** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
-/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,board?:{postId:string,title:string,author:{kind:string,id:string}}}} DreamSource */
+/** @typedef {{entryId:string,postId:string}|{unavailable:true}} BoardRestatement */
+/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
 
 export const allDreamSources = {
   events: Number.MAX_SAFE_INTEGER,
@@ -80,6 +81,13 @@ export function dreamSources(runtime, ctx, limits) {
       ).get(ctx.agentId, id)
     );
   };
+
+  /** @param {string} id */
+  const boardRestatement = (id) =>
+    prepared(
+      db,
+      "SELECT source_id FROM board_restatements WHERE entry_id=?",
+    ).get(id);
 
   /** @param {string} id @param {number} beforeRevisionRow */
   const diaryBefore = (id, beforeRevisionRow) =>
@@ -194,6 +202,26 @@ export function dreamSources(runtime, ctx, limits) {
       };
     } else if (partition === "board") {
       if (!runtime.config?.board?.enabled) return null;
+      const link = boardRestatement(id);
+      const original = link && get("board", String(link.source_id));
+      /** @type {BoardRestatement|undefined} */
+      const restatement = link
+        ? original && original.seq <= limits.board && original.body.trim()
+          ? { entryId: original.id, postId: original.post_id ?? original.id }
+          : { unavailable: true }
+        : undefined;
+      if (trace && link) {
+        isRoot = false;
+        // A restatement may have been read before the original. Traverse by
+        // explicit ID and role visibility, never by shared thread membership.
+        if (
+          !restatement ||
+          "unavailable" in restatement ||
+          !original ||
+          !project("board", original, new Set([...seen, id]), true, trace)
+        )
+          trace.incomplete = true;
+      }
       scopeId = "global";
       text = row.body;
       time = row.created_at;
@@ -203,6 +231,7 @@ export function dreamSources(runtime, ctx, limits) {
           postId: row.post_id ?? id,
           title: row.title,
           author: { kind: row.author_kind, id: row.author_id },
+          ...(restatement && { restatement }),
         },
       };
     } else if (partition === "diaries") {
@@ -333,6 +362,7 @@ export function dreamSources(runtime, ctx, limits) {
     const sourceScopes = [...scopes]
       .filter((scope) => scope !== "global")
       .sort();
+    const restatement = eventFields.board?.restatement;
     return {
       id,
       seq,
@@ -343,7 +373,13 @@ export function dreamSources(runtime, ctx, limits) {
       time,
       observed,
       fingerprint: createHash("sha256")
-        .update(JSON.stringify([row, sourceScopes]))
+        .update(
+          JSON.stringify([
+            row,
+            sourceScopes,
+            ...(restatement ? [restatement] : []),
+          ]),
+        )
         .digest("hex"),
       ...eventFields,
     };
@@ -365,6 +401,16 @@ export function dreamSources(runtime, ctx, limits) {
   return {
     /** @param {string} id @param {number} [revision] */
     read: (id, revision) => read(id, revision),
+    /** @param {string} id */
+    isBoardRestatement: (id) => {
+      const row = get("board", id);
+      return !!(
+        runtime.config?.board?.enabled &&
+        row &&
+        row.seq <= limits.board &&
+        boardRestatement(id)
+      );
+    },
     /** @param {string} id @param {number} [revision] */
     readLineage(id, revision) {
       /** @type {LineageTrace} */

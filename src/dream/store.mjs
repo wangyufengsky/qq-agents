@@ -376,17 +376,17 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       ("confidence" in op ? op.confidence : undefined) ??
       before?.confidence ??
       0;
-    let repeated = false;
+    let noNewSupport = false;
     if (before && (op.op === "REINFORCE" || op.op === "WEAKEN")) {
       const direction = op.op === "REINFORCE" ? 1 : -1;
       if (!visibleCognitionEvidence(db, before, read))
         throw Error("RECALL_SOURCE_NOT_ALLOWED");
-      repeated =
+      noNewSupport =
         op.op === "REINFORCE" &&
         before.epistemic_status !== "subjective" &&
-        repeatsCognitionEvidence(reader, storedEvidence(db, before), cited);
-      if (repeated) {
-        // Repetition alone is neither stronger support nor higher priority.
+        lacksNewCognitionSupport(reader, storedEvidence(db, before), cited);
+      if (noNewSupport) {
+        // Repetition and unverified restatements do not raise confidence or priority.
         importance = adjust(
           op.importance ?? before.importance,
           before.importance,
@@ -430,7 +430,7 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       for (const item of predecessors)
         for (const source of storedEvidence(db, item))
           evidence.set(evidenceKey(source), source);
-    if (!repeated)
+    if (!noNewSupport)
       for (const source of cited) evidence.set(evidenceKey(source), source);
     if (
       before &&
@@ -458,7 +458,7 @@ function evidenceKey(source) {
 }
 
 /** @param {ReturnType<typeof dreamSources>} reader @param {Evidence[]} previous @param {Evidence[]} proposed */
-function repeatsCognitionEvidence(reader, previous, proposed) {
+function lacksNewCognitionSupport(reader, previous, proposed) {
   const existed = new Set(previous.map(evidenceKey));
   const newlyCited = proposed.filter(
     (source) => !existed.has(evidenceKey(source)),
@@ -466,12 +466,22 @@ function repeatsCognitionEvidence(reader, previous, proposed) {
   if (!newlyCited.length) return true;
 
   const candidate = cognitionEvidenceLineage(reader, newlyCited);
-  if (candidate.partial.length || candidate.unresolved.length) return false;
+  // A role may read a restatement without being able to verify its original.
+  // Lack of access to that root cannot turn the restatement into new support.
+  if (
+    candidate.partial.length ||
+    candidate.unresolved.some(
+      ({ id, type }) => type !== "board" || !reader.isBoardRestatement(id),
+    )
+  )
+    return false;
   const confirmed = candidate.groups.reduce(
     (count, group) => count + group.evidence.length,
     candidate.mixed.length,
   );
-  if (confirmed !== newlyCited.length) return false;
+  if (confirmed + candidate.unresolved.length !== newlyCited.length)
+    return false;
+  if (!confirmed) return true;
 
   const current = cognitionEvidenceLineage(reader, previous);
   const roots = new Set([

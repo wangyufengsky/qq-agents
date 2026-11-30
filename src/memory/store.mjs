@@ -180,6 +180,7 @@ export class MemoryStore {
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_inspiration ON creative_intentions(agent_id,json_extract(value,'$.inspiration.dreamId'),json_extract(value,'$.inspiration.index'));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_project ON creative_intentions(agent_id,json_extract(value,'$.projectId'));
       CREATE TABLE IF NOT EXISTS board_entries(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,post_id TEXT,reply_to TEXT,author_kind TEXT NOT NULL,author_id TEXT NOT NULL,request_id TEXT,title TEXT NOT NULL,body TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,removed_at TEXT,UNIQUE(author_kind,author_id,request_id));
+      CREATE TABLE IF NOT EXISTS board_restatements(entry_id TEXT PRIMARY KEY,source_id TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS board_threads ON board_entries(post_id,seq);
       CREATE INDEX IF NOT EXISTS board_quota ON board_entries(author_kind,author_id,day);
       CREATE TABLE IF NOT EXISTS home_item_sources(generation TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(generation,slot));
