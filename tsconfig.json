@@ -94,6 +94,7 @@
     "src/core/protected-mind.mjs",
     "src/core/person-cards.mjs",
     "src/core/elsewhere.mjs",
+    "src/memory/chat-word-mask.mjs",
     "src/core/mood.mjs",
     "src/core/floor.mjs",
     "src/core/runtime-status.mjs",

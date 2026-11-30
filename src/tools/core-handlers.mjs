@@ -384,7 +384,7 @@ async function handle_qq_image_read(runtime, ctx, args, name) {
     .prepare("SELECT * FROM events WHERE id=? AND agent_id=?")
     .get(args.id, ctx.agentId);
   if (!row) throw Error("RECORD_NOT_FOUND");
-  const event = mem.event(row, ctx.conversation);
+  const event = mem.transportEvent(row, ctx.conversation);
   if (isDesktopToolContext(ctx)) {
     const agent = runtime.agent(ctx.agentId);
     if (

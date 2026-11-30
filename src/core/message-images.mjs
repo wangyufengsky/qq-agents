@@ -40,7 +40,7 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
   const source = (/** @type {string} */ id) => {
     const row = liveInput(runtime, ctx.agentId, ctx.conversation, id);
     if (!row) return null;
-    const event = mem.event(row, ctx.conversation);
+    const event = mem.transportEvent(row, ctx.conversation);
     return boundary.allowed(event) ? event : null;
   };
   const controller = new AbortController();

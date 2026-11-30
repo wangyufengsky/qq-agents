@@ -1,4 +1,5 @@
 // @ts-check
+import { chatText } from "../memory/chat-word-mask.mjs";
 
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { createHash } from "node:crypto";
@@ -159,7 +160,7 @@ export function dreamSources(runtime, ctx, limits) {
           row.direction === "in" &&
           row.status === "observed") ||
         (row.kind === "action.confirmed" && row.status === "confirmed");
-      text = row.body;
+      text = chatText(db, row.body);
       time = row.occurred_at;
       eventFields = {
         direction: row.direction,

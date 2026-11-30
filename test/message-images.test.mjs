@@ -368,3 +368,31 @@ test("a large album has bounded omission labels and does not trigger excess down
   assert.equal(f.downloads(), 1);
   assert.match(p.images.at(-1).label, /33 至 100.*未附上/);
 });
+
+test("automatic and explicit image reads use the observed URL while record details mask it", async (t) => {
+  for (const automatic of [true, false]) {
+    const f = await setup(t);
+    await f.runtime.changeConfig(
+      { ...f.runtime.config, chatBlockedWords: ["example"] },
+      f.configStore.revision,
+    );
+    const mem = f.store.bind(f.ctx.agentId);
+    assert.equal(
+      mem.readRecord({ id: f.row.id }).payload.segments[0].data.url,
+      "https://****.com/synthetic.png",
+    );
+    const urls = [];
+    f.runtime.media.fetchBuffer = async (url) => {
+      urls.push(url);
+      return colorGrid(["red", "blue", "green", "yellow"]);
+    };
+    if (automatic) assert.equal((await f.prepare()).images.length, 1);
+    else {
+      const result = await f.runtime.callTool(f.ctx, "qq_image_read", {
+        id: f.row.id,
+      });
+      assert.ok(result.content.some((part) => part.type === "image"));
+    }
+    assert.deepEqual(urls, ["https://example.com/synthetic.png"]);
+  }
+});

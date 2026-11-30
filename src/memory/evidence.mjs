@@ -1,3 +1,4 @@
+import { chatText } from "./chat-word-mask.mjs";
 import { createHash } from "node:crypto";
 import { mergeProtection } from "./protection.mjs";
 import { extractForwardIds } from "../../vendor/legacy/forward.js";
@@ -338,6 +339,9 @@ export function evidenceView(memory, record) {
     ...snapshot,
     references: snapshot.references.map((ref) => ({
       ...ref,
+      ...(typeof ref.excerpt === "string" && {
+        excerpt: chatText(memory.db, ref.excerpt),
+      }),
       ...memory.recallAnnotation(ref.id),
     })),
     availability: snapshot.references.map((ref) => {

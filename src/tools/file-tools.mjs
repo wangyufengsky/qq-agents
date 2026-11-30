@@ -9,6 +9,7 @@ import { readFileText, searchFileText, TEXT_FILE } from "./file-text.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
 import { allowed } from "../core/config.mjs";
+import { chatDisplayFields } from "../memory/chat-word-mask.mjs";
 import { ownedEvent } from "./forward.mjs";
 import { fileName } from "./files.mjs";
 import { githubMarker, privateGithubSources } from "../github/policy.mjs";
@@ -331,7 +332,7 @@ export async function fileTool(runtime, ctx, tool, args) {
       signal: ctx.controller.signal,
     };
     if (args.eventId) {
-      const event = ownedEvent(runtime, ctx, args.eventId);
+      const event = ownedEvent(runtime, ctx, args.eventId, { transport: true });
       if (
         event.connectionId !== a.connectionId ||
         !allowed(a, event.conversation, runtime.config)
@@ -429,6 +430,6 @@ export async function fileTool(runtime, ctx, tool, args) {
     );
     recallBoundary(runtime, ctx).assert(saved);
     protect(ctx, saved);
-    return saved;
+    return args.eventId ? chatDisplayFields(runtime.memory.db, saved) : saved;
   });
 }

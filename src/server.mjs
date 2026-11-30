@@ -1925,6 +1925,7 @@ export function createServer({
         mem.setState(data.conversation, {
           ...mem.state(data.conversation),
           paused: data.paused,
+          pauseReason: undefined,
           silenceUntil: 0,
         });
         if (data.paused)

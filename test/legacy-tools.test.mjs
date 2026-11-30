@@ -668,3 +668,54 @@ test("disabled packet rejection is a failed action with an actionable reason and
   );
   assert.equal(calls, 1);
 });
+
+test("forward display masks joined gateway and cached text while retaining original nodes and attachment locators", async (t) => {
+  const f = setup(t),
+    ctx = context(f.runtime);
+  const mem = f.store.bind(ctx.agentId);
+  const root = event(f, [{ type: "forward", data: { id: "sample-root" } }]);
+  const data = {
+    messages: [
+      {
+        sender: { nickname: "SAMPLE", user_id: 30001 },
+        message: [
+          { type: "text", data: { text: "x".repeat(597) + "sam" } },
+          { type: "text", data: { text: "ple" } },
+          { type: "image", data: { url: "https://sample.example/image.png" } },
+        ],
+      },
+    ],
+  };
+  let calls = 0;
+  f.runtime.transports.get("qq-0").call = async (_, args) => {
+    assert.equal(args.message_id, "sample-root");
+    calls++;
+    return data;
+  };
+  const setWords = async (words) => {
+    await f.runtime.changeConfig(
+      { ...f.runtime.config, chatBlockedWords: words },
+      f.configStore.revision,
+    );
+  };
+  const read = () =>
+    f.runtime.callTool(ctx, "qq_forward_read", { eventId: root });
+  await setWords(["sample"]);
+  const first = (await read()).items[0];
+  assert.equal(first.sender, "****");
+  assert.equal(first.text, "x".repeat(597) + "***");
+  assert.equal(
+    mem.readRecord({ id: first.id }).payload.segments[2].data.url,
+    "https://****.example/image.png",
+  );
+  const rawNode = mem.db
+    .prepare("SELECT body,payload FROM events WHERE id=?")
+    .get(first.id);
+  assert.ok(rawNode.body.includes("sample"));
+  assert.deepEqual(JSON.parse(rawNode.payload).node, data.messages[0]);
+  await setWords([]);
+  assert.equal((await read()).items[0].text, "x".repeat(597) + "sam");
+  await setWords(["sample"]);
+  assert.deepEqual((await read()).items[0], first);
+  assert.equal(calls, 1);
+});

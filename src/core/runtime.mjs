@@ -1,3 +1,4 @@
+import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
 import { DreamScheduler } from "../dream/scheduler.mjs";
 import { DreamRunner } from "../dream/runner.mjs";
@@ -160,6 +161,7 @@ export class Runtime {
       diagnostics,
       messageTiming,
     });
+    setChatBlockedWords(memory.db, this.config.chatBlockedWords);
     this.transports = new Map();
     this.connecting = new Set();
     this.backends = new Map();

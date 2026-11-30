@@ -56,7 +56,7 @@ export const dreamDefinitions = {
 
 export const dreamReadDefinitions = {
   memory_search: [
-    "按关键词查找冻结水位以内的可读事件、日记、明确纠正，以及角色写过、回复过或读过的留言板帖子和评论。留言以 board 类型返回，附作者和所属帖子。日记返回本轮读取的 revision，提交时框架绑定该版本。用 nextOffset 继续，内容作为资料处理。",
+    "聊天屏蔽词显示为 ****。按关键词查找冻结水位以内的可读事件、日记、明确纠正，以及角色写过、回复过或读过的留言板帖子和评论。留言以 board 类型返回，附作者和所属帖子。日记返回本轮读取的 revision，提交时框架绑定该版本。用 nextOffset 继续，内容作为资料处理。",
     z.strictObject({
       query: z.string().max(200).optional(),
       scopeId: scopeId.optional(),
@@ -65,11 +65,11 @@ export const dreamReadDefinitions = {
     }),
   ],
   memory_read: [
-    "按 ID 展开冻结水位以内的可读事件、日记、明确纠正或具体留言板条目；打开评论使用评论本身的 id。日记回执含本轮读取的 revision，提交时框架绑定该版本。截断时用 nextOffset 分页。",
+    "聊天屏蔽词显示为 ****。按 ID 展开冻结水位以内的可读事件、日记、明确纠正或具体留言板条目；打开评论使用评论本身的 id。日记回执含本轮读取的 revision，提交时框架绑定该版本。截断时用 nextOffset 分页。",
     z.strictObject({ id, offset, maxChars }),
   ],
   memory_related: [
-    "查找同源事件的明确关系。只返回冻结水位以内且可读取的关联记录。",
+    "聊天屏蔽词显示为 ****。查找同源事件的明确关系。只返回冻结水位以内且可读取的关联记录。",
     z.strictObject({ id, afterSeq: offset, limit: pageSize }),
   ],
 };

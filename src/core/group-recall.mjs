@@ -1,3 +1,4 @@
+import { chatText } from "../memory/chat-word-mask.mjs";
 import { liveInput } from "./live-input.mjs";
 import { quotedMessage, references } from "./person-cards.mjs";
 import { prepared, recallBoundary } from "./recall-boundary.mjs";
@@ -168,7 +169,7 @@ export function groupRecall(runtime, ctx, history, focus, accountId) {
         senderId: row.direction === "out" ? accountId : row.sender_id,
         occurredAt: row.occurred_at,
         ...(row.body.length <= 500
-          ? { body: row.body }
+          ? { body: chatText(memory.db, row.body) }
           : { continuation: { tool: "memory_read", id: row.id, offset: 0 } }),
         ...annotation("event", row.id),
       });

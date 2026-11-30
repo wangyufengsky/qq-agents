@@ -1,3 +1,4 @@
+import { chatText, chatDisplayFields } from "./chat-word-mask.mjs";
 import { recallAnnotation } from "./recalls.mjs";
 import { timeBasis, timelineAnchor, timelineNeighbors } from "./timeline.mjs";
 import { resolveMessage, scopeFor } from "./message-ids.mjs";
@@ -46,8 +47,9 @@ export function provenance(row) {
     ].slice(0, 30),
   };
 }
-function message(row, anchorId) {
-  const p = provenance(row);
+function message(db, row, anchorId) {
+  const p = chatDisplayFields(db, provenance(row));
+  const body = chatText(db, row.body);
   return {
     id: row.id,
     seq: row.seq,
@@ -56,8 +58,8 @@ function message(row, anchorId) {
     senderName: p.senderName,
     occurredAt: row.occurred_at,
     timeBasis: p.timeBasis,
-    body: row.body.slice(0, 200),
-    bodyTruncated: row.body.length > 200,
+    body: body.slice(0, 200),
+    bodyTruncated: body.length > 200,
     matched: row.id === anchorId,
     mentions: p.mentions,
     replyTo: p.replyToMessageIds.map((messageId) => ({
@@ -125,7 +127,7 @@ export function sceneForMatch(db, agentId, anchor, { before, after, seconds }) {
         nameObservedAt: named.nameObservedAt,
       });
   }
-  const messages = rows.map((row) => message(row, anchor.id)),
+  const messages = rows.map((row) => message(db, row, anchor.id)),
     quoted = [],
     byEvent = new Map(messages.map((x) => [x.id, x]));
   let lookups = 0;
@@ -140,7 +142,7 @@ export function sceneForMatch(db, agentId, anchor, { before, after, seconds }) {
       let target = row && byEvent.get(row.id);
       if (!target) {
         if (row) {
-          target = message(row, anchor.id);
+          target = message(db, row, anchor.id);
           quoted.push(target);
           byEvent.set(row.id, target);
         }

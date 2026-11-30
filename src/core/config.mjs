@@ -300,6 +300,10 @@ export const configSchema = z
       .strict()
       .prefault({}),
     globalPaused: z.boolean().default(true),
+    chatBlockedWords: z
+      .array(z.string().trim().min(1).max(128))
+      .max(256)
+      .default([]),
     privateLikeGroups: z.array(qq).default([]),
     connections: z.array(
       z
