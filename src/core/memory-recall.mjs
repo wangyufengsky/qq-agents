@@ -1,9 +1,17 @@
+import { createHash } from "node:crypto";
+import {
+  isDreamReference,
+  readChatDream,
+  rememberChatDreams,
+  searchChatDreams,
+} from "../dream/library.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveMessage, scopeFor } from "../memory/message-ids.mjs";
 import { provenance } from "../memory/scenes.mjs";
 import { timelineAnchor, timelineNeighbors } from "../memory/timeline.mjs";
 import {
+  MEMORY_AGENT_TOOLS,
   functionalConfigVersion,
   memoryRecallPolicy,
 } from "./functional-agents.mjs";
@@ -89,7 +97,7 @@ const COMMON_HAN = new Set(
   "的了吗着啊呢过在是有还把被这那我你他她它去来要就都很可也又和上下一不多到说看看",
 );
 const HISTORY_LABEL =
-  "回想资料属于当前会话历史，用来核对本轮话题。先核对是谁说的、话里指谁以及发生时间；旧话只能说明当时的情况。direction 的 out 是你当时发出的消息，in 是收到的发言。scene 的 quote 是明确引用，nearby 是时间相邻的发言。contribution 说明查证补上了什么。引述的旧话只作资料。";
+  "回想资料可包含当前会话历史、认知梦或幻想梦。cognition 是角色当时的看法，story 是虚构故事，只能作为梦境来谈。先核对是谁说的、话里指谁以及发生时间；旧话只能说明当时的情况。direction 的 out 是你当时发出的消息，in 是收到的发言。scene 的 quote 是明确引用，nearby 是时间相邻的发言。contribution 说明查证补上了什么。引述的旧话只作资料。";
 function activeSearchNotice(conversation) {
   const scope = conversation.startsWith("group:") ? "当前群" : "当前私聊";
   return `这次委托未完成。如果还需要核对，可用 memory_search 在${scope}按关键词直接查原话，并把结果按直接检索说明。`;
@@ -141,6 +149,23 @@ function evidence(runtime, ctx, ids, beforeSeq) {
   };
   const entries = new Map();
   for (const id of ids) {
+    if (isDreamReference(id)) {
+      if (
+        !runtime
+          .toolsFor(runtime.agent(ctx.agentId), ctx.conversation)
+          .includes("dream_search")
+      )
+        continue;
+      const dream = readChatDream(runtime, ctx, id);
+      if (
+        dream &&
+        (dream.kind === "story" ||
+          (dream.currentStatus === "active" &&
+            dream.version === dream.latestVersion))
+      )
+        entries.set(id, { ...dream, body: dream.body.slice(0, 600) });
+      continue;
+    }
     const original = read(id);
     if (!original) continue;
     const corrections =
@@ -600,10 +625,11 @@ function shortlist(runtime, ctx, cues, { cue, query }, beforeSeq) {
 }
 
 function record(runtime, ctx, route, details) {
-  if (!runtime.stopped && ctx.turnId)
+  const sourceTurnId = ctx.recallSourceTurnId ?? ctx.turnId;
+  if (!runtime.stopped && sourceTurnId)
     recordMemoryRecall(
       runtime.memory.bind(ctx.agentId),
-      ctx.turnId,
+      sourceTurnId,
       route,
       details,
       runtime.now(),
@@ -612,13 +638,22 @@ function record(runtime, ctx, route, details) {
 
 function presented(runtime, ctx, route, rows, contribution, stage = route) {
   if (rows.length) {
-    if (route === "opening" && ctx.openingLookup)
+    if (route === "opening" && ctx.openingLookup) {
       ctx.openingLookup.delivered = true;
+      if (ctx.openingLookup.queued)
+        removeQueuedRecall(
+          runtime.memory.bind(ctx.agentId),
+          ctx.conversation,
+          ctx.turnId,
+        );
+    }
+    rememberChatDreams(runtime, ctx, rows);
     const sources = rows.flatMap((row) => [
       row,
       ...(row.scene?.messages || []),
     ]);
-    for (const { id, corrects } of sources) {
+    for (const { id, corrects, evidenceIds } of sources) {
+      for (const sourceId of evidenceIds ?? []) ctx.privateRead.add(sourceId);
       ctx.privateRead.add(id);
       if (corrects) ctx.privateRead.add(corrects);
     }
@@ -643,8 +678,13 @@ export function captureRecallOpening(
 ) {
   const role = runtime.agent(ctx.agentId);
   const policy = memoryRecallPolicy(role, ctx.conversation, runtime.config);
-  if (!policy) return;
+  if (
+    !policy ||
+    (reasons.length && reasons.every((r) => r.reason === "memoryRecall"))
+  )
+    return;
   const bounds = reasons
+    .filter((r) => r.reason !== "memoryRecall")
     .map((reason) => reason.firstSeq ?? reason.seq)
     .filter(Number.isSafeInteger);
   const after = bounds.length ? Math.min(...bounds) - 1 : previous;
@@ -751,8 +791,28 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
     review
       ? familiarityCandidates(runtime, ctx, cues, context, beforeSeq, to)
       : shortlist(runtime, ctx, cues, { cue, query }, beforeSeq);
+  const terms = [
+    ...new Set(
+      keywords([
+        ...WORDS.segment(
+          [query, cue, ...cues.map((r) => r.body.slice(0, 240))]
+            .filter(Boolean)
+            .join(" "),
+        ),
+      ]).filter(substantiveWord),
+    ),
+  ].slice(0, 8);
+  const includeDreams =
+    terms.length &&
+    runtime.toolsFor(role, ctx.conversation).includes("dream_search");
+  const dreamRows = () =>
+    includeDreams
+      ? searchChatDreams(runtime, ctx, { terms, limit: 3 }).items
+      : [];
+  const combine = (lexical, semantic) =>
+    mergeCandidates(mergeCandidates(lexical, semantic), dreamRows());
   const getCandidates = (context) =>
-    mergeCandidates(lexicalRows(context), semanticRows(context));
+    combine(lexicalRows(context), semanticRows(context));
   const empty = (status, why = reason, trace = {}) => {
     const details = {
       reason: why,
@@ -782,14 +842,15 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
       }
     : {};
   const lexical = lexicalRows(known);
-  const candidates = mergeCandidates(lexical, semanticMatches);
+  const candidates = combine(lexical, semanticMatches);
   if (review && !candidates.length)
     return semantic ? empty("skipped", "no-cue", trace) : undefined;
   const lexicalIds = new Set(lexical.map(({ id }) => id));
   const semanticOnly = new Set(
     semanticMatches.map(({ id }) => id).filter((id) => !lexicalIds.has(id)),
   );
-  if (review && !lexical.length) reason = "local-semantic";
+  if (review && !lexical.length)
+    reason = semanticMatches.length ? "local-semantic" : "dream";
   const prompt = JSON.stringify({
     task: "先根据 current 和 recent 确认发言者、话里所指的人或事、时间及信息缺口，有 query 时核对它问的缺口。发言者可能在说别人；同一句状态描述用在不同人或不同事情上，不能当成同一件事。仅措辞、话题或状态相同而对象不明时，不选证据。相关旧事可作背景，但只能说明当时发生了什么。不同人说同一句话时，报名、承诺等可能新增了参与者；重复转述同一条通知且没有新事实时跳过。只选能补充当前上下文的证据，说明中省略原话、身份编号和凭据。有更正时优先用更正消息的 ID。候选够用就提交，确有缺口才补查一次。",
     cue,
@@ -873,6 +934,7 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
   record(runtime, ctx, route, details);
   return {
     details,
+    beforeSeq,
     correction:
       result.correction === true && selectedContribution !== undefined,
     read: () => {
@@ -885,7 +947,9 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
       );
       const rows = evidence(runtime, ctx, approved, beforeSeq).filter(
         (row) =>
-          !review || (row.occurredAt <= to && novelEvidence(row, context)),
+          !review ||
+          isDreamReference(row.id) ||
+          (row.occurredAt <= to && novelEvidence(row, context)),
       );
       return {
         contribution:
@@ -893,7 +957,9 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
             ? selectedContribution
             : undefined,
         rows: rows.map((row) => {
-          const scene = evidenceScene(runtime, ctx, row.id, beforeSeq);
+          const scene =
+            !isDreamReference(row.id) &&
+            evidenceScene(runtime, ctx, row.id, beforeSeq);
           return scene ? { ...row, scene } : row;
         }),
       };
@@ -938,12 +1004,25 @@ export async function prepareRecallOpening(runtime, ctx) {
       input.familiarity.filter(({ terms }) => terms.length).map(({ id }) => id),
       useBatch,
     ).slice(-3);
-    const review = policy.semantic
-      ? [...new Map([...marked, ...cues].map((row) => [row.id, row])).values()]
-          .sort((a, b) => a.seq - b.seq)
-          .slice(-3)
-      : marked;
-    if (review.length) search = { reason: "local-familiarity", cues: review };
+    const review =
+      policy.semantic ||
+      runtime
+        .toolsFor(runtime.agent(ctx.agentId), ctx.conversation)
+        .includes("dream_search")
+        ? [
+            ...new Map(
+              [...marked, ...cues].map((row) => [row.id, row]),
+            ).values(),
+          ]
+            .sort((a, b) => a.seq - b.seq)
+            .slice(-3)
+        : marked;
+    if (review.length)
+      search = {
+        reason: "local-familiarity",
+        cues: review,
+        dreamOnly: !policy.semantic && !marked.length,
+      };
   }
   function skipped() {
     const details = {
@@ -961,22 +1040,43 @@ export async function prepareRecallOpening(runtime, ctx) {
     return;
   }
   const waitingSince = performance.now();
+  // Only the read-only delegation outlives its caller. The dialogue token still expires normally.
+  const reader = runtime.makeContext(ctx.agentId, ctx.conversation);
+  reader.allowedTools = ctx.allowedTools.filter((name) =>
+    MEMORY_AGENT_TOOLS.includes(name),
+  );
+  reader.recallOpening = input;
+  reader.recallSourceTurnId = ctx.turnId;
   const task = {
-    controller: new AbortController(),
+    reader,
+    controller: reader.controller,
+    epoch: ctx.inputEpoch,
     cueIds: search.cues.map((row) => row.id),
     anchorSeq: Math.max(...[...batch, ...search.cues].map((row) => row.seq)),
   };
   ctx.openingLookup = task;
   task.done = runtime.trackWork(
-    lookup(runtime, ctx, "opening", search.reason, search.cues).then(
-      (result) => {
+    lookup(runtime, reader, "opening", search.reason, search.cues)
+      .then((result) => {
         ctx.openingRecall = result ?? skipped();
-      },
-    ),
+      })
+      .finally(() => {
+        task.settled = true;
+        if (task.finished) releaseRecallReader(runtime, ctx);
+        else if (task.deferred) publishRecall(runtime, ctx);
+      }),
   );
-  const waitMs = search.reason === "local-familiarity" ? 300 : 1200;
+  const waitMs = search.dreamOnly
+    ? 0
+    : search.reason === "local-familiarity"
+      ? 300
+      : 1200;
   let timer;
   try {
+    if (!waitMs) {
+      task.deferred = true;
+      return;
+    }
     if (policy.openingTimeoutMs <= waitMs) return await task.done;
     await Promise.race([
       task.done,
@@ -995,6 +1095,171 @@ export async function prepareRecallOpening(runtime, ctx) {
     });
   }
 }
+
+function messageDigest(view) {
+  return createHash("sha256").update(JSON.stringify(view)).digest("hex");
+}
+
+function recallMaterial(runtime, ctx, packet) {
+  const role = runtime.agent(ctx.agentId);
+  if (
+    role.connectionId !== packet.connectionId ||
+    !memoryRecallPolicy(role, ctx.conversation, runtime.config)?.opening
+  )
+    return;
+  const question = anchors(runtime, ctx, packet.cueIds, true).map((row) =>
+    messageExcerpt(row, 480),
+  );
+  const rows = evidence(runtime, ctx, packet.sourceIds, packet.beforeSeq);
+  if (
+    question.length !== packet.cueIds.length ||
+    rows.length !== packet.sourceIds.length
+  )
+    return;
+  let confirmedReply;
+  if (packet.replyId) {
+    const { memory, boundary } = sources(runtime, ctx);
+    const sent = prepared(
+      memory.db,
+      "SELECT * FROM events WHERE agent_id=? AND connection_id=? AND conversation=? AND id=? AND kind='message.sent' AND status='confirmed'",
+    ).get(role.id, role.connectionId, ctx.conversation, packet.replyId);
+    const row = sent && boundary.project(memory.event(sent, ctx.conversation));
+    if (!row?.body) return;
+    confirmedReply = messageExcerpt(row, 600);
+  }
+  const contribution = runtime.memory
+    .bind(ctx.agentId)
+    .identity.get("model_turns", packet.turnId)?.memoryRecall
+    ?.opening?.contribution;
+  return {
+    question,
+    ...(confirmedReply && { confirmedReply }),
+    ...(packet.correction && { correction: true }),
+    evidence: rows,
+    ...(contribution && { contribution }),
+  };
+}
+
+export function readRecallMessage(runtime, ctx, packet) {
+  const view = recallMaterial(runtime, ctx, packet);
+  if (view && messageDigest(view) === packet.digest) return view;
+}
+
+function publishRecall(runtime, ctx) {
+  const task = ctx.openingLookup;
+  if (
+    task.delivered ||
+    task.controller.signal.aborted ||
+    runtime.closed ||
+    task.epoch !== ctx.inputEpoch
+  )
+    return;
+  const recall = ctx.openingRecall;
+  const view = recall?.read();
+  if (!view?.rows.length) return;
+  const packet = {
+    turnId: ctx.turnId,
+    connectionId: runtime.agent(ctx.agentId).connectionId,
+    cueIds: task.cueIds,
+    replyId: task.replyId,
+    ...(recall.correction && view.contribution && { correction: true }),
+    sourceIds: view.rows.map((row) => row.corrects || row.id),
+    beforeSeq: recall.beforeSeq,
+  };
+  record(runtime, ctx, "opening", { contribution: view.contribution ?? null });
+  const material = recallMaterial(runtime, ctx, packet);
+  if (!material) return;
+  if (task.queued && packet.replyId === task.queued.replyId) return;
+  packet.digest = messageDigest(material);
+  task.queued = packet;
+  runtime.conversations.request(ctx.agentId, ctx.conversation, "memoryRecall", {
+    immediate: true,
+    recall: packet,
+  });
+  runtime.conversations.notify(ctx.agentId, ctx.conversation);
+}
+
+export function finishRecallOpening(runtime, ctx, outcome) {
+  const task = ctx.openingLookup;
+  if (!task) return;
+  task.finished = true;
+  if (
+    !["completed-no-send", "sent"].includes(outcome) ||
+    ctx.recoveryDeliveryBlocked ||
+    ctx.pendingDeliveries ||
+    ctx.sendCount !== ctx.confirmedSends ||
+    task.epoch !== ctx.inputEpoch
+  ) {
+    task.controller.abort();
+    if (task.queued)
+      removeQueuedRecall(
+        runtime.memory.bind(ctx.agentId),
+        ctx.conversation,
+        ctx.turnId,
+      );
+  }
+  if (task.settled) releaseRecallReader(runtime, ctx);
+}
+
+function releaseRecallReader(runtime, ctx) {
+  try {
+    publishRecall(runtime, ctx);
+  } finally {
+    runtime.capabilities.delete(ctx.openingLookup.reader.token);
+  }
+}
+
+function removeQueuedRecall(memory, conversation, turnId) {
+  const state = memory.state(conversation);
+  state.pendingWakes = (state.pendingWakes ?? []).filter(
+    (r) => r.recall?.turnId !== turnId,
+  );
+  memory.setState(conversation, state);
+}
+
+export function waitingRecall(runtime, ctx) {
+  const memory = runtime.memory.bind(ctx.agentId);
+  for (const { recall } of memory.state(ctx.conversation).pendingWakes || []) {
+    if (!recall) continue;
+    if (recall.turnId === ctx.turnId) {
+      const live = lateOpeningClue(runtime, ctx, "queue");
+      if (live) return live;
+      continue;
+    }
+    const material = readRecallMessage(runtime, ctx, recall);
+    if (!material) continue;
+    const pending = () =>
+      memory
+        .state(ctx.conversation)
+        .pendingWakes?.some((r) => r.recall?.turnId === recall.turnId);
+    return {
+      evidence: material,
+      current: () =>
+        pending() && Boolean(readRecallMessage(runtime, ctx, recall)),
+      commit: () => {
+        if (!pending()) return false;
+        removeQueuedRecall(memory, ctx.conversation, recall.turnId);
+        receiveRecallMessage(runtime, ctx, recall, material);
+        return true;
+      },
+    };
+  }
+}
+
+export function receiveRecallMessage(runtime, ctx, packet, material) {
+  presented(
+    runtime,
+    { ...ctx, openingLookup: undefined, turnId: packet.turnId },
+    "opening",
+    material.evidence,
+    material.contribution,
+    "queue",
+  );
+}
+
+export const recallMessageNotice =
+  "记忆消息（框架内部通知）：这是先前聊天引发的回忆。对照原问题和已经说过的话，自行决定保持沉默、补充或改口。" +
+  HISTORY_LABEL;
 
 export function renderRecallOpening(runtime, ctx) {
   const recall = ctx.openingRecall;
@@ -1044,7 +1309,13 @@ export function commitRecallOpening(runtime, ctx) {
 // A clue is delivered only when its enclosing model input or tool result is acknowledged.
 export function lateOpeningClue(runtime, ctx, stage) {
   const task = ctx.openingLookup;
-  if (!task?.deferred || task.offered || !ctx.openingRecall) return;
+  if (
+    !task?.deferred ||
+    task.offered ||
+    task.epoch !== ctx.inputEpoch ||
+    !ctx.openingRecall
+  )
+    return;
   const recall = ctx.openingRecall;
   const view = recall.read();
   if (!view.rows.length) return;
@@ -1062,11 +1333,10 @@ export function lateOpeningClue(runtime, ctx, stage) {
     evidence: {
       evidence: view.rows,
       ...(view.contribution && { contribution: view.contribution }),
+      ...(((recall.correction && view.contribution) ||
+        view.rows.some((row) => row.corrects)) && { correction: true }),
       notice: HISTORY_LABEL,
     },
-    correction:
-      (recall.correction && Boolean(view.contribution)) ||
-      view.rows.some((row) => row.corrects),
     valid,
     current,
     reserve: () => {
@@ -1080,36 +1350,6 @@ export function lateOpeningClue(runtime, ctx, stage) {
       const count = countPresentedFamiliarity(runtime, ctx, view.rows);
       if (count) record(runtime, ctx, "familiarity", { presented: count });
       return true;
-    },
-  };
-}
-
-export function recallCorrection(runtime, ctx) {
-  const task = ctx.openingLookup;
-  const clue = lateOpeningClue(runtime, ctx, "correction");
-  if (!clue?.correction || !task.replyId) return;
-  const { role, memory, boundary } = sources(runtime, ctx);
-  const reply = () => {
-    const row = prepared(
-      memory.db,
-      "SELECT * FROM events WHERE agent_id=? AND connection_id=? AND conversation=? AND id=? AND kind='message.sent' AND status='confirmed'",
-    ).get(role.id, role.connectionId, ctx.conversation, task.replyId);
-    return row && boundary.project(memory.event(row, ctx.conversation));
-  };
-  const sent = reply();
-  if (!sent?.body) return;
-  const current = () => clue.valid() && isDeepStrictEqual(sent, reply());
-  if (!current()) return;
-  return {
-    current,
-    reserve: clue.reserve,
-    commit: clue.commit,
-    material: {
-      question: anchors(runtime, ctx, task.cueIds, true).map((row) =>
-        messageExcerpt(row, 480),
-      ),
-      confirmedReply: messageExcerpt(sent, sent.body.length),
-      ...clue.evidence,
     },
   };
 }

@@ -97,6 +97,8 @@ test("explicit definitions retain their configuration and memory has one interna
     "memory_search",
     "memory_read",
     "memory_related",
+    "dream_search",
+    "dream_read",
   ]);
   assert.deepEqual(memory.definition.onDemand, {
     timeoutMs: 10000,

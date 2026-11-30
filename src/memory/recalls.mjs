@@ -19,3 +19,22 @@ export function recallAnnotation(db, agentId, id) {
       }
     : {};
 }
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {{agent_id:string,connection_id:string,conversation:string,message_id:string,payload:string}} row */
+export function hasRecallNotice(db, row) {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM event_links l JOIN events n ON n.seq=l.source_seq
+    WHERE l.agent_id=? AND l.connection_id=? AND l.conversation=? AND l.target_message_id=?
+      AND l.relation='recall-notice' AND n.kind='message.recalled' AND n.origin='live'
+      AND json_extract(n.payload,'$.trustedInput')=1
+      AND COALESCE(json_extract(n.payload,'$.messageNamespace'),'onebot')=? LIMIT 1`,
+    )
+    .get(
+      row.agent_id,
+      row.connection_id,
+      row.conversation,
+      row.message_id,
+      JSON.parse(row.payload).messageNamespace || "onebot",
+    );
+}

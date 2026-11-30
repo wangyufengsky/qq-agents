@@ -13,6 +13,7 @@ export const DESKTOP_MEMORY_TOOLS = Object.freeze([
   "memory_search",
   "memory_read",
 ]);
+export const CHAT_DREAM_TOOLS = Object.freeze(["dream_search", "dream_read"]);
 export const DREAM_STORY = "dream_story_submit";
 export const DREAM_SUBMIT = "dream_cognition_submit";
 export const DREAM_LIST = "dream_cognition_list";
@@ -93,6 +94,7 @@ export const TOOL_NAMES = Object.freeze([
   "ops_propose",
   "ops_result",
   "qq_draft",
+  ...CHAT_DREAM_TOOLS,
   "file_list",
   "file_read",
   "file_download",

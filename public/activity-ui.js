@@ -326,6 +326,7 @@ function activityEntry(e) {
       "no-cue": "没有旧事线索",
       tool: "对话主动查证",
       "local-familiarity": "同群历史匹配",
+      dream: "相关梦境",
       "local-semantic": "同群语义匹配",
     };
     for (const [kind, label] of [
@@ -347,6 +348,7 @@ function activityEntry(e) {
         tool: "领取开场线索",
         draft: "草稿审阅",
         correction: "已发回复复核",
+        queue: "会话消息队列",
       };
       const stage = stages[trace?.presentedAtStage]
         ? " · 交付于" + stages[trace.presentedAtStage]

@@ -1,4 +1,5 @@
 // @ts-check
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   DREAM_LIST,
@@ -6,6 +7,11 @@ import {
   DREAM_STORY,
   isDreamKind,
 } from "./names.mjs";
+import {
+  readChatDream,
+  searchChatDreams,
+  rememberChatDreams,
+} from "../dream/library.mjs";
 import { storyPatch } from "../dream/story.mjs";
 import { category, cognitionPatch, scopeId } from "../dream/validator.mjs";
 
@@ -14,6 +20,19 @@ const id = z.string().min(1).max(120);
 const offset = z.number().int().min(0).optional();
 const maxChars = z.number().int().min(1).max(8000).optional();
 export const dreamDefinitions = {
+  dream_search: [
+    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。仅返回当前会话可读的短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。",
+    z.strictObject({
+      query: z.string().trim().min(1).max(160).optional(),
+      kind: z.enum(["cognition", "story"]).optional(),
+      offset,
+      limit: pageSize,
+    }),
+  ],
+  dream_read: [
+    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和可读证据 ID；幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
+    z.strictObject({ id: z.string().min(1).max(120) }),
+  ],
   [DREAM_STORY]: [
     "提交本次虚构梦境和可选生活灵感建议。仅使用本轮给出的创作主题；禁止写入现实认知或发起行动。accepted 表示提议已通过校验，正常结束后才会保存。",
     storyPatch,
@@ -57,6 +76,40 @@ export const dreamReadDefinitions = {
 
 /** @param {any} runtime @param {any} ctx @param {string} name @param {any} args */
 export function dreamTool(runtime, ctx, name, args) {
+  if (name === "dream_search" || name === "dream_read") {
+    const read = () =>
+      name === "dream_search"
+        ? searchChatDreams(runtime, ctx, {
+            ...args,
+            terms: args.query ? [args.query] : [],
+          })
+        : readChatDream(runtime, ctx, args.id);
+    const result = read();
+    if (!result) throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    const commit = () => {
+      const dreams = "items" in result ? result.items : [result];
+      if (ctx.runtimeKind !== "functional-agent")
+        rememberChatDreams(runtime, ctx, dreams);
+      for (const dream of dreams) {
+        ctx.privateRead.add(dream.id);
+        for (const id of dream.evidenceIds) ctx.privateRead.add(id);
+      }
+      ctx.persistTaint?.();
+    };
+    runtime.stageToolOutput(ctx, result, [
+      {
+        value: result,
+        expected: result,
+        current: () => {
+          if (!isDeepStrictEqual(result, read()))
+            throw Error("RECALL_SOURCE_NOT_ALLOWED");
+          return true;
+        },
+        commit,
+      },
+    ]);
+    return result;
+  }
   if (!isDreamKind(ctx.runtimeKind)) throw Error("TOOL_DISABLED");
   return runtime.dreams.call(ctx, name, args);
 }

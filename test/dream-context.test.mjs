@@ -92,7 +92,18 @@ test("QQ delivers new versions incrementally and dream configuration retains the
   assert.match(seen[1].prompt, /醒来摘要.*fromPrivate/);
   assert.equal(seen[1].session.id, nativeSession.id);
   assert.equal(seen[1].instructions, seen[0].instructions);
-  assert.deepEqual(seen[1].tools, seen[0].tools);
+  assert.deepEqual(
+    seen[1].tools.filter(
+      ({ name }) => !["dream_search", "dream_read"].includes(name),
+    ),
+    seen[0].tools,
+  );
+  assert.deepEqual(
+    seen[1].tools
+      .filter(({ name }) => name.startsWith("dream_"))
+      .map((t) => t.name),
+    ["dream_search", "dream_read"],
+  );
   assert.equal(memory.state(group).cognitionsShown[id], 1);
   await wake();
   assert.doesNotMatch(seen[2].prompt, /长期认知|喜欢听钢琴/);

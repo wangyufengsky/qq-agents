@@ -403,10 +403,10 @@ export class DeliveryService {
     // request ID, wording, media, action or target. Same-ID receipt reads above
     // remain available; new deliveries are fenced for this continuation.
     if (ctx.recoveryDeliveryBlocked) throw Error("RECOVERY_DELIVERY_BLOCKED");
-    if (ctx.recallCorrection) {
-      if (!ctx.recallCorrection.submitted || !ctx.recallCorrection.current())
+    if (ctx.memoryFollowup) {
+      if (!ctx.memoryFollowup.current())
         throw Error("RECALL_SOURCE_NOT_ALLOWED");
-      if (ctx.sendCount !== ctx.recallCorrection.priorSends)
+      if (ctx.sendCount !== ctx.memoryFollowup.priorSends)
         throw Error("REPLY_BURST_LIMIT");
     }
     this.assertDraftDelivery(
@@ -743,7 +743,7 @@ export class DeliveryService {
       if (
         ctx.openingLookup?.deferred &&
         !action &&
-        !ctx.recallCorrection &&
+        !ctx.memoryFollowup &&
         ctx.inputEpoch === reservedEpoch
       )
         ctx.openingLookup.replyId = record?.id;

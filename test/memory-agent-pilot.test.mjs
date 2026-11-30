@@ -1,3 +1,4 @@
+import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import test from "node:test";
 import { recordMemoryRecall } from "../src/core/session-records.mjs";
@@ -270,7 +271,8 @@ function delayedLookup(t, chat, { correction = false } = {}) {
   let old;
   let lookups = 0;
   const cfg = pilotConfig();
-  cfg.agents[0].tools.push("qq_draft");
+  cfg.agents[0].tools.push("qq_draft", "qq_wait_for_messages");
+  cfg.agents[0].contextPolicy.capacityTokens = 1000000;
   cfg.agents[0].maxSendsPerTurn = 3;
   cfg.agents[0].maxConsecutiveSends = 3;
   const f = setup(
@@ -406,20 +408,26 @@ test("concurrent tool outputs reserve a clue once and only record a confirmed re
   assert.equal((await f.start()).status, "completed-no-send");
 });
 
-test("a chat ending without a send cancels the detached lookup", async (t) => {
-  let job;
-  const f = delayedLookup(t, async () => {
-    job = [...f.runtime.running.values()][0].openingLookup;
+test("an active wait receives internal recall without new QQ input or a later duplicate wake", async (t) => {
+  let result, sourceTurn;
+  const f = delayedLookup(t, async (p) => {
+    const ctx = [...f.runtime.running.values()][0];
+    sourceTurn = ctx.turnId;
+    const wait = p.callTool("qq_wait_for_messages", { timeoutMs: 1500 });
+    f.release();
+    result = await wait;
   });
   assert.equal((await f.start()).status, "completed-no-send");
-  await job.done;
-  const turn = f.memory.identity.get(
-    "model_turns",
-    f.memory.state(group).lastTurnId,
+  assert.equal(result.reason, "memory");
+  assert.equal(result.memoryRecall.evidence[0].body, "读书会已从北门改到东门");
+  assert.deepEqual(result.newMessages.items, []);
+  assert.equal(
+    f.memory.identity.get("model_turns", sourceTurn).memoryRecall.opening
+      .presentedAtStage,
+    "queue",
   );
-  assert.equal(job.controller.signal.aborted, true);
-  assert.equal(turn.memoryRecall.opening.status, "cancelled");
-  assert.equal(turn.memoryRecall.opening.presented, 0);
+  assert.equal(f.runtime.transports.get("qq-0").sent.length, 0);
+  assert.equal(f.lookups(), 1);
 });
 
 test("an unknown delivery cannot trigger a late correction", async (t) => {
@@ -451,79 +459,77 @@ async function fixtureReply(p, requestId, text) {
   );
 }
 
-for (const kind of ["correction", "background", "new-input", "withdrawn"]) {
+for (const mode of ["silent", "supplement", "withdrawn"]) {
   test(
-    "confirmed reply receives one bounded late review: " + kind,
+    "late memory independently wakes its original chat: " + mode,
     async (t) => {
-      let reviews = 0,
-        nativeTools,
-        first,
-        second,
-        duplicate,
+      let turns = 0,
+        sourceTurn,
+        followup,
         blocked;
-      const f = delayedLookup(
-        t,
-        async (p) => {
-          if (p.prompt.includes("本轮回复已确认发送")) {
-            reviews++;
-            assert.deepEqual(p.tools, nativeTools);
-            assert.equal(p.session.id, "late-recall-session");
-            await assert.rejects(
-              p.callTool("diary_write", { body: "无关工具" }),
-              /TOOL_DISABLED/,
-            );
-            assert.match(p.prompt, /"confirmedReply".*北门/);
-            assert.match(p.prompt, /改到东门/);
-            if (kind === "withdrawn") {
-              f.memory.db
-                .prepare(
-                  "UPDATE events SET status='recalled' WHERE message_id='1'",
-                )
-                .run();
-              await assert.rejects(
-                fixtureReply(p, "late-correction", "更正为东门"),
-                /RECALL_SOURCE_NOT_ALLOWED/,
-              );
-              blocked = true;
-              return;
-            }
-            second = await fixtureReply(p, "late-correction", "更正为东门");
-            try {
-              await fixtureReply(p, "late-extra", "再发一条");
-            } catch (error) {
-              duplicate = error.message;
-            }
-            return;
-          }
-          nativeTools = p.tools;
+      const f = delayedLookup(t, async (p) => {
+        turns++;
+        if (turns === 1) {
+          sourceTurn = [...f.runtime.running.values()][0].turnId;
           p.saveSession({ id: "late-recall-session", backend: "fixture" });
-          first = await fixtureReply(p, "before-clue", "约在北门");
-          if (kind === "new-input") await f.add(3, "聊个新话题");
-          f.release();
-        },
-        { correction: kind !== "background" },
-      );
-      const outcome = await f.start();
-      assert.equal(first?.status, "sent");
-      assert.equal(outcome.status, "sent");
-      assert.equal(f.lookups(), 1);
+          if (mode !== "silent")
+            assert.equal(
+              (await fixtureReply(p, "before-recall", "约在北门")).status,
+              "sent",
+            );
+          return;
+        }
+        assert.equal(p.conversation, group);
+        assert.equal(p.session.id, "late-recall-session");
+        followup = p.prompt;
+        if (mode === "withdrawn") {
+          f.memory.db
+            .prepare("UPDATE events SET status='recalled' WHERE message_id='1'")
+            .run();
+          await assert.rejects(
+            fixtureReply(p, "late-recall", "更正为东门"),
+            /RECALL_SOURCE_NOT_ALLOWED/,
+          );
+          blocked = true;
+        } else if (mode === "supplement") {
+          assert.equal(
+            (await fixtureReply(p, "late-recall", "补充一下，约在东门")).status,
+            "sent",
+          );
+          await assert.rejects(
+            fixtureReply(p, "extra-recall", "重复补充"),
+            /REPLY_BURST_LIMIT/,
+          );
+        }
+      });
       assert.equal(
-        reviews,
-        kind === "correction" || kind === "withdrawn" ? 1 : 0,
+        (await f.start()).status,
+        mode === "silent" ? "completed-no-send" : "sent",
       );
-      if (kind === "correction") {
-        assert.equal(second?.status, "sent");
-        assert.equal(duplicate, "REPLY_BURST_LIMIT");
-      }
-      if (kind === "withdrawn") assert.equal(blocked, true);
+      assert.equal(turns, 1);
+      const seq = f.memory.state(group).lastReceivedSeq;
+      f.release();
+      while (f.runtime.work.size) await Promise.allSettled([...f.runtime.work]);
+      assert.equal(turns, 2);
+      assert.match(followup, /记忆消息（框架内部通知）/);
+      assert.match(followup, /读书会已从北门改到东门/);
+      if (mode !== "silent")
+        assert.match(followup, /"confirmedReply".*约在北门/);
+      assert.equal(f.lookups(), 1);
+      assert.equal(f.memory.state(group).lastReceivedSeq, seq);
+      assert.equal(
+        f.memory.identity.get("model_turns", sourceTurn).memoryRecall.opening
+          .presentedAtStage,
+        "queue",
+      );
       assert.equal(
         f.runtime.transports.get("qq-0").sent.length,
-        kind === "correction" ? 2 : 1,
+        mode === "silent" ? 0 : mode === "supplement" ? 2 : 1,
       );
+      if (mode === "withdrawn") assert.equal(blocked, true);
     },
   );
 }
-
 test("pilot opening timeout accepts six seconds while the default stays four", () => {
   const cfg = pilotConfig();
   const pilot = cfg.agents[0].functionalAgents.memory.pilot;
@@ -1577,4 +1583,119 @@ test("recall service history preserves legacy turns, empty reviews and committed
   assert.deepEqual(history().delivered, { at: 16, estimated: false });
   f.runtime.config.agents[0].memoryRecall = "disabled";
   assert.equal(history(), undefined);
+});
+
+test("chat and delegated lookup find real stored dreams with their source and fiction labels", async (t) => {
+  const cfg = pilotConfig();
+  cfg.agents[0].dream.enabled = true;
+  cfg.agents[0].dream.imaginative.enabled = true;
+  let patch, dreamIds, delivered;
+  const f = setup(
+    t,
+    async (p) => {
+      if (p.dream) {
+        if (p.tools.some((tool) => tool.name === "dream_story_submit"))
+          return p.callTool("dream_story_submit", {
+            schemaVersion: 1,
+            title: "月亮图书馆",
+            narrative: "纸做的月亮来借书。",
+            reflection: "梦醒仍记得纸页。",
+            themes: ["图书馆"],
+            inspirations: [],
+          });
+        return p.callTool("dream_cognition_submit", patch);
+      }
+      if (p.modelSelection) {
+        const input = JSON.parse(p.prompt.split("任务资料：\n").at(-1));
+        assert.deepEqual(
+          new Set(
+            input.candidates.filter((item) => item.kind).map((item) => item.id),
+          ),
+          new Set(dreamIds),
+        );
+        const story = await p.callTool("dream_read", { id: dreamIds[1] });
+        assert.equal(story.fictional, true);
+        return p.callTool("functional_agent_result", {
+          evidenceIds: dreamIds,
+          contribution: "补上了当时的看法和梦中的故事。",
+        });
+      }
+      delivered = p.prompt;
+    },
+    cfg,
+  );
+  const old = await f.add(1, "图书馆的书适合慢慢读", 20000, 30000, 1799900000);
+  patch = {
+    schemaVersion: 1,
+    operations: [
+      {
+        op: "ADD",
+        scopeId: group,
+        category: "preference",
+        subjectKey: "library-preference",
+        evidenceIds: [old.id],
+        importance: 0.7,
+        confidence: 0.7,
+        content: "喜欢在图书馆慢慢读书。",
+        epistemicStatus: "reported",
+        reason: "从本次读书经历形成。",
+      },
+    ],
+    awakeningSummary: "",
+    noChangesReason: null,
+  };
+  assert.equal((await f.runtime.dreams.run("agent-0")).status, "COMMITTED");
+  assert.equal(
+    (await f.runtime.dreams.run("agent-0", { mode: "imaginative" })).status,
+    "COMMITTED",
+  );
+  const greeting = await f.add(3, "你好");
+  await f.turn(greeting);
+  assert.doesNotMatch(delivered, /纸做的月亮|喜欢在图书馆慢慢读书|月亮图书馆/);
+  const ctx = f.runtime.makeContext("agent-0", group);
+  const discovery = scopedCatalog(f.runtime, ctx, {
+    names: ["dream_search", "dream_read"],
+  }).tools;
+  assert.match(discovery[0].description, /nextOffset/);
+  assert.match(discovery[1].description, /虚构/);
+  const all = await f.runtime.callTool(ctx, "dream_search", {
+    query: "图书馆",
+  });
+  dreamIds = ["cognition", "story"].map(
+    (kind) => all.items.find((item) => item.kind === kind).id,
+  );
+  assert.equal(
+    (await f.runtime.callTool(ctx, "dream_read", { id: dreamIds[0] })).reason,
+    "从本次读书经历形成。",
+  );
+  const page = await f.runtime.callTool(ctx, "dream_search", { limit: 1 });
+  assert.equal(page.nextOffset, 1);
+  assert.notEqual(
+    page.items[0].id,
+    (await f.runtime.callTool(ctx, "dream_search", { limit: 1, offset: 1 }))
+      .items[0].id,
+  );
+  const other = f.runtime.makeContext("agent-0", "group:20001");
+  await assert.rejects(
+    f.runtime.callTool(other, "dream_read", { id: dreamIds[0] }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const input = await f.add(2, "上次图书馆的事你还记得吗？");
+  const turn = await f.turn(input);
+  assert.equal(turn.memoryRecall.opening.presented, 2);
+  assert.match(delivered, /虚构梦境/);
+  assert.match(delivered, /从本次读书经历形成/);
+  await f.runtime.ingest(
+    "qq-0",
+    raw(1, {
+      group_id: 20000,
+      user_id: 30000,
+      post_type: "notice",
+      notice_type: "group_recall",
+    }),
+  );
+  await assert.rejects(
+    f.runtime.callTool(ctx, "dream_read", { id: dreamIds[0] }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
 });

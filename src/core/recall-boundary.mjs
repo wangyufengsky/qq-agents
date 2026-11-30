@@ -1,3 +1,4 @@
+import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import {
   socialSources,
@@ -97,7 +98,13 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       if (!stored || stored.seq >= (ctx.evidenceBeforeSeq ?? Infinity))
         return false;
       const record = memory.event(stored, ctx.conversation);
-      if (record.recalled) return false;
+      if (
+        record.recalled ||
+        (stored.kind === "message.received" &&
+          stored.message_id &&
+          hasRecallNotice(memory.db, stored))
+      )
+        return false;
       row = record;
     }
     try {

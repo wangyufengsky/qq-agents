@@ -1,3 +1,8 @@
+import {
+  readRecallMessage,
+  waitingRecall,
+  recallMessageNotice,
+} from "./memory-recall.mjs";
 import { ConversationTiming } from "./message-timing-runtime.mjs";
 import {
   inlineChatInputChars,
@@ -245,6 +250,7 @@ export class ConversationEngine {
       instruction = "",
       taskRunId = null,
       intentId = null,
+      recall,
       immediate = false,
       senderId = null,
       addressed = false,
@@ -285,10 +291,12 @@ export class ConversationEngine {
     const existing = state.pendingWakes.find(
       (x) =>
         x.reason === reason &&
+        x.recall?.turnId === recall?.turnId &&
         x.taskRunId === taskRunId &&
         x.intentId === intentId,
     );
     if (existing) {
+      if (recall) existing.recall = recall;
       // Keep the first input for the review boundary and the latest for the wake.
       if (seq > 0) {
         const first = existing.firstSeq ?? existing.seq;
@@ -304,6 +312,7 @@ export class ConversationEngine {
         taskRunId,
         intentId,
         at: now,
+        ...(recall && { recall }),
         ...(addressed ? { addressed: true } : {}),
       });
     // Never discard a persisted scheduled instruction when coalescing ordinary chat wakes.
@@ -430,6 +439,10 @@ export class ConversationEngine {
       return { queued: true, rateLimited: true };
     }
     const pending = state.pendingWakes.filter((x) => {
+      if (x.recall)
+        return Boolean(
+          readRecallMessage(runtime, { agentId: id, conversation }, x.recall),
+        );
       if (x.reason === "replyCheck" && !a.behavior.replyCheckEnabled)
         return false;
       if (x.intentId) {
@@ -552,6 +565,7 @@ export class ConversationEngine {
       end = realStart + duration;
     ctx.waiting = true;
     try {
+      let clue;
       const reason = await new Promise((resolve, reject) => {
         let timer,
           lastSeq = from,
@@ -581,6 +595,8 @@ export class ConversationEngine {
             lastSeq = seq;
             lastChange = Date.now();
           }
+          clue = waitingRecall(runtime, ctx);
+          if (clue) return finish(null, "memory");
           if (lastChange !== null && Date.now() - lastChange >= quiet)
             return finish(null, "messages");
           if (Date.now() >= end)
@@ -605,6 +621,29 @@ export class ConversationEngine {
       });
       runtime.assertActive(ctx);
       if (ctx.inputEpoch !== epoch) throw Error("INPUT_EPOCH_CHANGED");
+      if (reason === "memory") {
+        const basic = {
+          waitedMs: Date.now() - realStart,
+          newMessages: { items: [] },
+          unfinished: false,
+        };
+        const result = {
+          ...basic,
+          reason,
+          memoryRecall: { ...clue.evidence, notice: recallMessageNotice },
+        };
+        runtime.stageToolOutput(ctx, result, [
+          {
+            value: result,
+            expected: result,
+            current: clue.current,
+            reserve: clue.reserve,
+            commit: clue.commit,
+          },
+          { value: { ...basic, reason: "memory-withdrawn" } },
+        ]);
+        return result;
+      }
       const messages = recallPage(
         runtime,
         ctx,

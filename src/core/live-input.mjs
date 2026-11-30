@@ -1,4 +1,5 @@
 // @ts-check
+import { hasRecallNotice } from "../memory/recalls.mjs";
 import {
   inputBelongsToScope,
   inputScope,
@@ -24,22 +25,7 @@ export function recordedInput(runtime, agentId, conversation, id) {
     JSON.parse(row.payload).trustedInput !== true
   )
     return null;
-  const recalled = db
-    .prepare(
-      `SELECT 1 FROM event_links l JOIN events n ON n.seq=l.source_seq
-    WHERE l.agent_id=? AND l.connection_id=? AND l.conversation=? AND l.target_message_id=?
-      AND l.relation='recall-notice' AND n.kind='message.recalled' AND n.origin='live'
-      AND json_extract(n.payload,'$.trustedInput')=1
-      AND COALESCE(json_extract(n.payload,'$.messageNamespace'),'onebot')=? LIMIT 1`,
-    )
-    .get(
-      a.id,
-      a.connectionId,
-      conversation,
-      row.message_id,
-      JSON.parse(row.payload).messageNamespace || "onebot",
-    );
-  return recalled ? null : row;
+  return hasRecallNotice(db, row) ? null : row;
 }
 
 /** @param {any} runtime @param {string} agentId @param {string} conversation @param {string} id */

@@ -27,6 +27,7 @@ import {
   FUNCTIONAL_AGENT_RESULT,
   DREAM_STORY,
   isDreamKind,
+  CHAT_DREAM_TOOLS,
   DREAM_LIST,
   DREAM_SUBMIT,
   TOOL_NAMES,
@@ -223,6 +224,13 @@ export function toolAvailable(
   config,
   unifiedDesktop = false,
 ) {
+  if (CHAT_DREAM_TOOLS.includes(name))
+    return (
+      agent.dream?.enabled &&
+      (agent.dream.cognitive?.enabled || agent.dream.imaginative?.enabled) &&
+      agent.tools.includes("memory_search") &&
+      /^(group|private):\d+$/.test(conversation)
+    );
   if (name === DESKTOP_ROLE_MAIL)
     return (
       config?.desktopHome?.enabled === true &&

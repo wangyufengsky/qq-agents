@@ -1,11 +1,12 @@
 // @ts-check
 
+import { hasRecallNotice } from "../memory/recalls.mjs";
 import { createHash } from "node:crypto";
 import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 
 /** @typedef {keyof typeof SOURCES} Partition */
 /** @typedef {Record<Partition, number>} Watermarks */
-/** @typedef {{id:string, seq:number, revision:number, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
+/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,board?:{postId:string,title:string,author:{kind:string,id:string}}}} DreamSource */
 
 export const allDreamSources = {
@@ -126,6 +127,9 @@ export function dreamSources(runtime, ctx, limits) {
         return null;
       if (
         memory.recallAnnotation(id).recalled ||
+        (row.kind === "message.received" &&
+          row.message_id &&
+          hasRecallNotice(db, row)) ||
         row.kind === "message.recalled"
       )
         return null;

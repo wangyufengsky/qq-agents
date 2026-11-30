@@ -20,6 +20,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { githubMarker } from "../github/policy.mjs";
 import {
   resolveFunctionalAgent,
+  memoryRecallPolicy,
   roleBackendConfig,
 } from "./functional-agents.mjs";
 import {
@@ -929,7 +930,19 @@ export class ContextLifecycle {
     ctx.cognitionOpening =
       ctx.conversation === SUBJECT
         ? subjectDreamOpening(r, ctx)
-        : cognitionContext(r, ctx, { fresh: ctx.initialSession, personIds });
+        : cognitionContext(r, ctx, {
+            fresh: ctx.initialSession,
+            personIds,
+            onDemand:
+              ctx.allowedTools?.includes("dream_search") &&
+              Boolean(
+                memoryRecallPolicy(
+                  r.agent(ctx.agentId),
+                  ctx.conversation,
+                  r.config,
+                ),
+              ),
+          });
     const details = [
       activities.length
         ? `共同活动（继续时先读当前原稿；多个活动不明确时简短确认；轮到对方时等待真实来信）：${JSON.stringify(activities)}`
