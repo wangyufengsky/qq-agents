@@ -9,10 +9,16 @@ import {
   rollbackCognition,
 } from "./store.mjs";
 import { dreamSources, allDreamSources } from "./source-filter.mjs";
+import { cognitionEvidenceLineage } from "./lineage.mjs";
 import { category, scopeId } from "./validator.mjs";
 
 const roleId = z.string().min(1);
 const version = z.number().int().min(1);
+const evidenceRootQuery = z.object({
+  id: roleId,
+  version: z.coerce.number().int().min(1),
+  revision: z.coerce.number().int().min(1).optional(),
+});
 const queryOptions = z.strictObject({
   category: category.optional(),
   scopeId: scopeId.optional(),
@@ -102,10 +108,12 @@ export async function dreamAdmin(runtime, method, url, readBody) {
   });
   const agentFromQuery = () => runtime.agent(roleId.parse(params.agentId));
   const revisionPath =
-    /^\/api\/dreams\/cognitions\/([a-z0-9-]+)\/(revisions|rollback)$/.exec(
+    /^\/api\/dreams\/cognitions\/([a-z0-9-]+)\/(revisions|rollback|evidence-root)$/.exec(
       path,
     );
   const deletePath = /^\/api\/dreams\/cognitions\/([a-z0-9-]+)$/.exec(path);
+  const sourceReader = (/** @type {string} */ agentId) =>
+    dreamSources(runtime, { agentId, conversation: "@dream" }, allDreamSources);
   try {
     if (method === "GET" && path === "/api/dreams/overview") {
       const agent = agentFromQuery();
@@ -180,6 +188,43 @@ export async function dreamAdmin(runtime, method, url, readBody) {
         ).all(agent.id),
       });
     }
+    if (method === "GET" && revisionPath?.[2] === "evidence-root") {
+      const agent = agentFromQuery();
+      const target = evidenceRootQuery.parse(params);
+      const evidence =
+        /** @type {{source_id:string,source_type:string,source_revision:number}[]} */ (
+          prepared(
+            db,
+            `SELECT e.source_id,e.source_type,e.source_revision FROM cognition_evidence e
+          JOIN cognition_revisions r ON r.agent_id=e.agent_id AND r.cognition_id=e.cognition_id
+            AND r.version=e.cognition_version
+          WHERE e.agent_id=? AND e.cognition_id=? AND e.cognition_version=? AND r.after_json!='null'
+          ORDER BY e.source_id,e.source_revision`,
+          ).all(agent.id, revisionPath[1], target.version)
+        );
+      const reader = sourceReader(agent.id);
+      const { groups, mixed, partial } = cognitionEvidenceLineage(
+        reader,
+        evidence,
+      );
+      const root = [
+        ...groups.map(({ root }) => root),
+        ...mixed.flatMap(({ roots }) => roots),
+        ...partial.flatMap(({ roots }) => roots),
+      ].find(
+        ({ id, revision }) => id === target.id && revision === target.revision,
+      );
+      if (!root) return send({ error: "RECORD_NOT_FOUND" }, 404);
+      const source = reader.read(root.id, root.revision);
+      if (!source || source.type !== root.type)
+        return send({ error: "RECORD_NOT_FOUND" }, 404);
+      return send({
+        type: source.type,
+        time: source.time,
+        text: source.text,
+        title: source.board?.title,
+      });
+    }
     if (method === "GET" && revisionPath?.[2] === "revisions") {
       const agent = agentFromQuery(),
         id = revisionPath[1];
@@ -188,27 +233,42 @@ export async function dreamAdmin(runtime, method, url, readBody) {
         "SELECT * FROM cognitions WHERE agent_id=? AND id=?",
       ).get(agent.id, id);
       if (!cognition) return send({ error: "RECORD_NOT_FOUND" }, 404);
-      const rows = /** @type {{after_json:string}[]} */ (
+      const rows = /** @type {{after_json:string,version:number}[]} */ (
         prepared(
           db,
           "SELECT * FROM cognition_revisions WHERE agent_id=? AND cognition_id=? ORDER BY version DESC",
         ).all(agent.id, id)
       );
-      const evidence = /** @type {{source_type:string,source_id:string}[]} */ (
-        prepared(
-          db,
-          "SELECT * FROM cognition_evidence WHERE agent_id=? AND cognition_id=? ORDER BY cognition_version DESC,source_id",
-        ).all(agent.id, id)
-      );
+      const evidence =
+        /** @type {{source_type:string,source_id:string,source_revision:number,cognition_version:number}[]} */ (
+          prepared(
+            db,
+            "SELECT * FROM cognition_evidence WHERE agent_id=? AND cognition_id=? ORDER BY cognition_version DESC,source_id",
+          ).all(agent.id, id)
+        );
       const links = prepared(
         db,
         "SELECT * FROM cognition_links WHERE agent_id=? AND (from_id=? OR to_id=?) ORDER BY created_at DESC",
       ).all(agent.id, id, id);
       const memory = runtime.memory.bind(agent.id);
+      const reader = sourceReader(agent.id);
+      const evidenceByVersion = new Map();
+      for (const ref of evidence) {
+        const refs = evidenceByVersion.get(ref.cognition_version);
+        if (refs) refs.push(ref);
+        else evidenceByVersion.set(ref.cognition_version, [ref]);
+      }
       const items = rows.map((row) => {
         const snapshot = JSON.parse(String(row.after_json));
-        const personId = /^user:(\d+):/.exec(snapshot.subject_key)?.[1];
-        return { ...row, ...(personId && { personId }) };
+        const personId = /^user:(\d+):/.exec(snapshot?.subject_key)?.[1];
+        return {
+          ...row,
+          ...(personId && { personId }),
+          evidenceLineage: cognitionEvidenceLineage(
+            reader,
+            evidenceByVersion.get(row.version) ?? [],
+          ),
+        };
       });
       const sources = evidence.map((ref) => {
         if (ref.source_type !== "board") return evidenceContext(memory, ref);

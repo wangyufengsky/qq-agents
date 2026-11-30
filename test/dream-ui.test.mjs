@@ -17,7 +17,11 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   const reads = [],
     cards = [];
   const boardButton = { dataset: { dreamSource: "1" } };
+  const roots = Array.from({ length: 5 }, (_, index) => ({
+    dataset: { dreamCommonRoot: String(index) },
+  }));
   const buttons = {
+    "[data-dream-common-root]": roots,
     "[data-dream-run]": [button],
     "[data-dream-detail]": [detail],
     "[data-dream-source]": [source, boardButton],
@@ -26,7 +30,9 @@ test("a completed cognitive run refreshes the selected page and filters", async 
     if (!nodes.has(id))
       nodes.set(id, {
         contains: () => true,
-        replaceChildren() {},
+        replaceChildren() {
+          this.innerHTML = "";
+        },
         scrollIntoView() {},
         insertAdjacentHTML() {},
         querySelectorAll: (selector) => buttons[selector] ?? [],
@@ -34,6 +40,8 @@ test("a completed cognitive run refreshes the selected page and filters", async 
     return nodes.get(id);
   };
   const requests = [];
+  const rootRequests = [];
+  let rootRecalled = false;
   let committed = false;
   let count = 6;
   let draft = "筛选";
@@ -51,6 +59,12 @@ test("a completed cognitive run refreshes the selected page and filters", async 
         limit: 6,
         lag: {},
       };
+    if (url.includes("/evidence-root?")) {
+      const params = new URL(url, "http://localhost").searchParams;
+      rootRequests.push([...params]);
+      if (rootRecalled) throw Error("RECORD_NOT_FOUND");
+      return { text: "共同来源原文", time: "2026-01-01" };
+    }
     if (url.includes("/board-entry?"))
       return {
         kind: "comment",
@@ -68,6 +82,43 @@ test("a completed cognitive run refreshes the selected page and filters", async 
             reason: "参照了原文",
             version: 1,
             after_json: '{"content":"新认知"}',
+            evidenceLineage: {
+              groups: [
+                {
+                  root: { id: "event", type: "event" },
+                  evidence: [
+                    { id: "diary", type: "diary", revision: 2 },
+                    { id: "comment", type: "board" },
+                  ],
+                },
+                {
+                  root: { id: "single-original", type: "event" },
+                  evidence: [
+                    { id: "single-diary", type: "diary", revision: 1 },
+                  ],
+                },
+                {
+                  root: { id: "direct-event", type: "event" },
+                  evidence: [{ id: "direct-event", type: "event" }],
+                },
+              ],
+              unresolved: [{ id: "legacy", type: "diary", revision: 1 }],
+              partial: [
+                {
+                  evidence: { id: "partial-diary", type: "diary", revision: 1 },
+                  roots: [{ id: "partial-event", type: "event" }],
+                },
+              ],
+              mixed: [
+                {
+                  evidence: { id: "mixed-diary", type: "diary", revision: 2 },
+                  roots: [
+                    { id: "mixed-event", type: "event" },
+                    { id: "original-diary", type: "diary", revision: 3 },
+                  ],
+                },
+              ],
+            },
           },
         ],
         evidence: [
@@ -178,6 +229,14 @@ test("a completed cognitive run refreshes the selected page and filters", async 
     "示例人物",
     "参照了原文",
     "当时的日记",
+    "2 条证据引用了同一来源",
+    "查看共同来源",
+    "查看原始来源",
+    "引用了多个来源",
+    "部分来源未知",
+    "查看来源 1",
+    "查看来源 2",
+    "来源未知",
     "高兴",
     "读到了回信",
     "留言评论",
@@ -188,7 +247,26 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   await boardButton.onclick();
   assert.match(get("#dream-evidence").innerHTML, /具体评论原文/);
   await source.onclick();
+  assert.equal(
+    (markup.match(/data-dream-common-root=/g) || []).length,
+    roots.length,
+  );
+  for (const root of roots) await root.onclick();
   assert.deepEqual(reads, [["diary", "agent-0", 2]]);
+  assert.deepEqual(
+    rootRequests.map((entries) => Object.fromEntries(entries)),
+    [
+      { agentId: "agent-0", id: "event", version: "1" },
+      { agentId: "agent-0", id: "single-original", version: "1" },
+      { agentId: "agent-0", id: "mixed-event", version: "1" },
+      { agentId: "agent-0", id: "original-diary", version: "1", revision: "3" },
+      { agentId: "agent-0", id: "partial-event", version: "1" },
+    ],
+  );
+  assert.match(get("#dream-evidence").innerHTML, /共同来源原文/);
+  rootRecalled = true;
+  await assert.rejects(roots[0].onclick(), /RECORD_NOT_FOUND/);
+  assert.equal(get("#dream-evidence").innerHTML, "");
   await get("#dream-prev").onclick();
   assert.equal(requests.at(-1).get("offset"), "0");
   let release;

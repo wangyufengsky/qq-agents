@@ -7,6 +7,8 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 
 /** @typedef {keyof typeof SOURCES} Partition */
 /** @typedef {Record<Partition, number>} Watermarks */
+/** @typedef {{id:string, type:DreamSource["type"], revision?:number}} SourceRef */
+/** @typedef {{remaining:number, incomplete:boolean, roots:Map<string, SourceRef>}} LineageTrace */
 /** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,board?:{postId:string,title:string,author:{kind:string,id:string}}}} DreamSource */
 
@@ -100,10 +102,26 @@ export function dreamSources(runtime, ctx, limits) {
       ).get(ctx.agentId, id, revision)
     );
 
-  /** @param {Partition} partition @param {SourceRow} row @param {Set<string>} [seen] @param {boolean} [provenanceOnly] @returns {DreamSource|null} */
-  function project(partition, row, seen = new Set(), provenanceOnly = false) {
+  /** @param {Partition} partition @param {SourceRow} row @param {Set<string>} [seen] @param {boolean} [provenanceOnly] @param {LineageTrace} [trace] @returns {DreamSource|null} */
+  function project(
+    partition,
+    row,
+    seen = new Set(),
+    provenanceOnly = false,
+    trace,
+  ) {
     if ((!provenanceOnly && row.seq > limits[partition]) || seen.has(row.id))
       return null;
+    // Stop collecting lineage at the budget or watermark without skipping the
+    // existing authorization checks for the rest of the source graph.
+    if (
+      trace &&
+      (seen.size >= 24 || --trace.remaining < 0 || row.seq > limits[partition])
+    ) {
+      trace.incomplete = true;
+      trace = undefined;
+    }
+    let isRoot = partition === "board";
     const { id, seq } = row,
       { type } = SOURCES[partition];
     /** @type {Set<string>} */
@@ -143,15 +161,16 @@ export function dreamSources(runtime, ctx, limits) {
         ),
       ])
         scopes.add(sourceScope(source));
-      for (const { parent_id } of prepared(
+      const parents = prepared(
         db,
         "SELECT DISTINCT parent_id FROM dream_event_parents WHERE agent_id=? AND id=?",
-      ).all(ctx.agentId, id)) {
+      ).all(ctx.agentId, id);
+      for (const { parent_id } of parents) {
         const parent = get("events", String(parent_id));
         const source =
           parent &&
           parent.seq < row.seq &&
-          project("events", parent, new Set([...seen, id]), true);
+          project("events", parent, new Set([...seen, id]), true, trace);
         if (!source) return null;
         for (const scope of source.sourceScopes) scopes.add(scope);
       }
@@ -160,6 +179,12 @@ export function dreamSources(runtime, ctx, limits) {
           row.direction === "in" &&
           row.status === "observed") ||
         (row.kind === "action.confirmed" && row.status === "confirmed");
+      if (trace && !parents.length) {
+        isRoot =
+          observed ||
+          (row.kind === "message.sent" && row.status === "confirmed");
+        if (!isRoot) trace.incomplete = true;
+      }
       text = chatText(db, row.body);
       time = row.occurred_at;
       eventFields = {
@@ -197,9 +222,15 @@ export function dreamSources(runtime, ctx, limits) {
         })
       )
         return null;
-      for (const evidence of metadata.evidence ?? []) {
-        if (typeof evidence !== "string") continue;
+      const references = metadata.evidence ?? [];
+      if (trace && !references.length) trace.incomplete = true;
+      for (const evidence of references) {
+        if (typeof evidence !== "string") {
+          if (trace) trace.incomplete = true;
+          continue;
+        }
         if (evidence.startsWith("context:")) {
+          if (trace) trace.incomplete = true;
           scopes.add(sourceScope(evidence.slice(8)));
           continue;
         }
@@ -207,8 +238,8 @@ export function dreamSources(runtime, ctx, limits) {
         const diary = event ? undefined : diaryBefore(evidence, row.seq);
         const ancestors = new Set([...seen, id]);
         const source = event
-          ? project("events", event, ancestors, true)
-          : diary && project("diaries", diary, ancestors, true);
+          ? project("events", event, ancestors, true, trace)
+          : diary && project("diaries", diary, ancestors, true, trace);
         if (!source) return null;
         for (const scope of source.sourceScopes) scopes.add(scope);
       }
@@ -216,10 +247,15 @@ export function dreamSources(runtime, ctx, limits) {
       text = `${row.title}\n${row.body}`;
       time = row.updated_at || row.written_at;
     } else {
+      // The source attests the correction. Targets only identify previous
+      // records to review, so their content does not establish lineage.
+      if (trace) trace.incomplete = true;
       const value = JSON.parse(row.value);
       if (value.supersededBy) return null;
       const source = get("events", value.sourceId);
-      const supporting = source && project("events", source);
+      const supporting =
+        source &&
+        project("events", source, new Set([...seen, id]), false, trace);
       if (
         !supporting ||
         !boundary.allowed({
@@ -288,6 +324,11 @@ export function dreamSources(runtime, ctx, limits) {
       time = value.createdAt;
     }
     if (!text.trim() && !provenanceOnly) return null;
+    if (trace && isRoot) {
+      if (!text.trim() || (!trace.roots.has(id) && trace.roots.size >= 12))
+        trace.incomplete = true;
+      else trace.roots.set(id, { id, type });
+    }
     scopes.add(scopeId);
     const sourceScopes = [...scopes]
       .filter((scope) => scope !== "global")
@@ -308,18 +349,33 @@ export function dreamSources(runtime, ctx, limits) {
     };
   }
 
+  /** @param {string} id @param {number} [revision] @param {LineageTrace} [trace] */
+  function read(id, revision, trace) {
+    if (revision !== undefined) {
+      const row = diaryRevision(id, revision);
+      return row && project("diaries", row, undefined, false, trace);
+    }
+    for (const partition of SOURCE_PARTITIONS) {
+      const row = get(partition, id);
+      if (row) return project(partition, row, undefined, false, trace);
+    }
+    return undefined;
+  }
+
   return {
     /** @param {string} id @param {number} [revision] */
-    read(id, revision) {
-      if (revision !== undefined) {
-        const row = diaryRevision(id, revision);
-        return row && project("diaries", row);
-      }
-      for (const partition of SOURCE_PARTITIONS) {
-        const row = get(partition, id);
-        if (row) return project(partition, row);
-      }
-      return undefined;
+    read: (id, revision) => read(id, revision),
+    /** @param {string} id @param {number} [revision] */
+    readLineage(id, revision) {
+      /** @type {LineageTrace} */
+      const trace = { remaining: 96, incomplete: false, roots: new Map() };
+      const source = read(id, revision, trace);
+      if (!source) return null;
+      return {
+        source,
+        roots: [...trace.roots.values()],
+        incomplete: trace.incomplete,
+      };
     },
     /** @param {Partition} partition @param {number} after @param {number} limit @param {string} [needle] */
     *scan(partition, after, limit, needle) {

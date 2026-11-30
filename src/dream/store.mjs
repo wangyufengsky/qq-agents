@@ -474,7 +474,7 @@ function archived(row, time, mergedInto = null) {
 
 /** @typedef {{source_id:string,source_type:string,scope_id:string,relation:string,source_revision:number}} Evidence */
 /** @param {Database} db @param {Cognition} row */
-function storedEvidence(db, row) {
+export function storedEvidence(db, row) {
   return /** @type {Evidence[]} */ (
     prepared(
       db,

@@ -384,3 +384,142 @@ test("a cognition connects the cited diary revision, its original mood, the curr
   assert.equal(interrupted.errorCode, "DREAM_EVIDENCE_NOT_FOUND");
   assert.equal((await get("board-entry?id=" + post.id)).status, 200);
 });
+
+test("version details group diary citations by their shared event and update after erasure", async (t) => {
+  const cfg = config(2);
+  const role = cfg.agents[0].id;
+  cfg.agents[0].dream.enabled = true;
+  let evidenceIds;
+  const f = fixture(t, {
+    cfg,
+    run: async (p) => {
+      await p.callTool("dream_cognition_submit", {
+        schemaVersion: 1,
+        operations: [
+          {
+            op: "ADD",
+            scopeId: "group:20000",
+            category: "fact",
+            subjectKey: "shared-source",
+            content: "引自待撤回的原话",
+            epistemicStatus: "reported",
+            evidenceIds,
+            importance: 0.5,
+            confidence: 0.5,
+            reason: "读到待撤回的原话",
+          },
+        ],
+        awakeningSummary: "",
+        noChangesReason: null,
+      });
+    },
+  });
+  const memory = f.store.bind(role);
+  const event = memory.append({
+    dedupe: "shared-evidence",
+    conversation: "group:20000",
+    kind: "message.received",
+    body: "待撤回的原话",
+  });
+  const diaries = ["第一篇", "第二篇", "第三篇"].map((title) =>
+    memory.diaryWrite({ title, body: "引用同一原话", evidence: [event.id] }),
+  );
+  const legacy = memory.diaryWrite({ title: "旧日记", body: "仍可阅读" });
+  evidenceIds = [...diaries.map(({ id }) => id), legacy.id];
+  assert.equal(
+    (await f.runtime.dreams.run(role, { mode: "nap" })).status,
+    "COMMITTED",
+  );
+
+  const id = listCognitions(f.store.db, role, {})[0].id;
+  const history = async () => {
+    const response = await dreamAdmin(
+      f.runtime,
+      "GET",
+      new URL(
+        `/api/dreams/cognitions/${id}/revisions?agentId=${role}`,
+        "http://localhost",
+      ),
+      () => assert.fail(),
+    );
+    assert.equal(response.status, 200);
+    return response.result;
+  };
+
+  memory.diaryRevise({
+    id: diaries[0].id,
+    expectedRevision: 1,
+    title: "后来修订的标题",
+    body: "另一份内容",
+  });
+  const openRoot = (rootId, version = 1, agentId = role) => {
+    const query = new URLSearchParams({ agentId, id: rootId, version });
+    return dreamAdmin(
+      f.runtime,
+      "GET",
+      new URL(
+        `/api/dreams/cognitions/${id}/evidence-root?${query}`,
+        "http://localhost",
+      ),
+      () => assert.fail(),
+    );
+  };
+  const before = await history();
+  const lineage = before.items[0].evidenceLineage;
+  const readDream = () =>
+    f.runtime.callTool(
+      f.runtime.makeContext(role, "group:20000"),
+      "dream_read",
+      { id: `cognition:${id}:${before.items[0].version}` },
+    );
+  assert.deepEqual((await readDream()).evidenceLineage, lineage);
+  assert.equal(lineage.groups.length, 1);
+  assert.deepEqual(lineage.groups[0].root, { id: event.id, type: "event" });
+  assert.deepEqual(
+    new Set(lineage.groups[0].evidence),
+    new Set(diaries.map(({ id }) => ({ id, type: "diary", revision: 1 }))),
+  );
+  assert.deepEqual(lineage.unresolved, [
+    { id: legacy.id, type: "diary", revision: 1 },
+  ]);
+  for (const diary of [...diaries, legacy]) {
+    const ref = before.evidence.find((source) => source.source_id === diary.id);
+    assert.equal(ref.source_revision, 1);
+    assert.notEqual(ref.title, "后来修订的标题");
+  }
+
+  const unrelated = memory.append({
+    dedupe: "unrelated-root",
+    conversation: "group:20000",
+    kind: "message.received",
+    body: "无关消息",
+  });
+  assert.equal((await openRoot(event.id)).result.text, "待撤回的原话");
+  assert.equal((await openRoot(unrelated.id)).status, 404);
+  assert.equal((await openRoot(event.id, 2)).status, 404);
+  assert.equal((await openRoot(event.id, 1, "agent-1")).status, 404);
+
+  memory.append({
+    dedupe: "recalled-root",
+    conversation: "group:20000",
+    kind: "action.confirmed",
+    status: "confirmed",
+    payload: { actionKind: "recall", recalledEventId: event.id },
+  });
+  assert.equal((await openRoot(event.id)).status, 404);
+  assert.equal(memory.view({ id: event.id }).body, "待撤回的原话");
+
+  f.store.db
+    .prepare("DELETE FROM events WHERE agent_id=? AND id=?")
+    .run(role, event.id);
+  const after = await history();
+  await assert.rejects(readDream(), /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal(after.cognition.status, "disputed");
+  assert.doesNotMatch(JSON.stringify(after), /待撤回的原话|后来修订的标题/);
+  assert.ok(!JSON.stringify(after).includes(event.id));
+  assert.ok(
+    after.items.every(
+      ({ evidenceLineage }) => evidenceLineage.groups.length === 0,
+    ),
+  );
+});
