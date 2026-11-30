@@ -2,7 +2,7 @@ import test from "node:test";
 import { EventEmitter } from "node:events";
 import { CodexBackend } from "../src/backends/codex.mjs";
 import assert from "node:assert/strict";
-import { config, fixture } from "./helpers.mjs";
+import { config, fixture, raw, settle } from "./helpers.mjs";
 import { DshBackend } from "../src/backends/dsh.mjs";
 import {
   BackendTurnFailure,
@@ -1326,4 +1326,25 @@ test("new opening text can cross the DSH hard guard while existing history is be
   assert.equal(client.creates, 2);
   assert.equal(client.prompts.length, 3);
   assert.equal(m.identity.list("session_history")[0].reason, "capacity-guard");
+});
+
+test("DSH content refusal stops subsequent wakes only in the affected QQ chat", async (t) => {
+  const f = fixture(t, { cfg: config(1) });
+  const client = dshClient({
+    reasons: [{ kind: "error", error: { code: "CONTENT_REFUSED" } }],
+  });
+  f.runtime.backendFactory = (b, a) =>
+    new DshBackend({ ...b, preset: "qq-unified" }, a, { root: f.root, client });
+  assert.equal((await f.runtime.wake("agent-0", chat)).status, "failed");
+  await assert.rejects(f.runtime.wake("agent-0", chat), /AGENT_PAUSED/);
+  const memory = f.store.bind("agent-0");
+  assert.equal(memory.state(chat).paused, true);
+  assert.ok(!memory.state("group:20001").paused);
+  await f.runtime.ingest("qq-0", raw(1));
+  await settle(f.runtime);
+  assert.equal(memory.conversation({ conversation: chat }).items.length, 1);
+  assert.equal(memory.state(chat).pauseReason, "DSH_CONTENT_REFUSED");
+  assert.equal(client.prompts.length, 1);
+  assert.equal(client.creates, 1);
+  assert.equal(f.runtime.faults.get("agent-0"), "DSH_CONTENT_REFUSED");
 });

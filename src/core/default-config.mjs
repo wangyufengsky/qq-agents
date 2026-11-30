@@ -55,6 +55,7 @@ export function defaultConfig() {
       refreshMinutes: 10,
       autonomyMinutes: 10,
     },
+    chatBlockedWords: [],
     privateLikeGroups: [],
     games: {
       enabled: false,

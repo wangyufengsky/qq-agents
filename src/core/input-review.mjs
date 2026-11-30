@@ -1,4 +1,5 @@
 // @ts-check
+import { chatText } from "../memory/chat-word-mask.mjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { isPrivateLikeGroup } from "./config.mjs";
 import { liveInput, recordedInput } from "./live-input.mjs";
@@ -131,7 +132,9 @@ export function describeInputPresentation(runtime, ctx, items) {
       item.type !== row.kind ||
       item.status !== row.status ||
       item.body !==
-        (row.kind === "message.recalled" ? RECALL_NOTICE_BODY : row.body) ||
+        (row.kind === "message.recalled"
+          ? RECALL_NOTICE_BODY
+          : chatText(db, row.body)) ||
       (item.senderId ?? null) !== (row.sender_id ?? null) ||
       (item.messageId ?? null) !== (row.message_id ?? null) ||
       !eligible(runtime, ctx, row) ||
@@ -148,7 +151,7 @@ export function describeInputPresentation(runtime, ctx, items) {
       transcriptVersion &&
       transcript?.kind === "voice.transcript" &&
       transcript.dedupe === transcriptKey(item.id) &&
-      transcript.body === voice.text &&
+      chatText(db, transcript.body) === voice.text &&
       eligible(runtime, ctx, transcript) &&
       visible(runtime, ctx, transcript, boundary)
     )

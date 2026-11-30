@@ -1,3 +1,4 @@
+import { chatText } from "../memory/chat-word-mask.mjs";
 // A role's activity timeline: one entry per model turn (a chat reply or a
 // free-time turn), with what that turn actually did attached. Records are
 // linked by conversation and the turn's time window; nothing is stored here.
@@ -320,7 +321,7 @@ export function activityPage(
         const b = refs.basis(parse(e.payload));
         return {
           id: e.id,
-          text: clip(e.body, 120),
+          text: clip(chatText(m.db, e.body), 120),
           action: e.kind === "action.confirmed",
           ...(b ? { basis: b } : {}),
         };

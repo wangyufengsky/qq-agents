@@ -1,3 +1,4 @@
+import { chatText } from "../memory/chat-word-mask.mjs";
 import { qqFaces } from "../transport/qq-faces.mjs";
 // Retain source handles automatically, independently of optional model-written notes.
 // A bounded excerpt is orientation, never an acknowledgement or a new evidence root.
@@ -64,7 +65,7 @@ export function sourceHandoff(memory, conversation) {
       };
     const payload = JSON.parse(row.payload || "{}"),
       app = payload.app;
-    const text = String(app?.text ?? row.body ?? "");
+    const text = chatText(memory.db, String(app?.text ?? row.body ?? ""));
     const excerpt = text.slice(0, perSource),
       faces = qqFaces(payload.segments);
     return {

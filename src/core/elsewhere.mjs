@@ -1,4 +1,5 @@
 // @ts-check
+import { chatText } from "../memory/chat-word-mask.mjs";
 import { interactionEvents, sentLedger } from "./closeness.mjs";
 import { peopleInTurn, quotedSender } from "./person-cards.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -135,7 +136,7 @@ function ownWords(
       continue;
     }
     perChat.set(row.conversation, count + 1);
-    const text = [...(row.body || "")];
+    const text = [...chatText(memory.db, row.body || "")];
     const to = addressees(memory, row, payload);
     items.push({
       where: row.conversation,

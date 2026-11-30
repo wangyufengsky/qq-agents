@@ -264,12 +264,29 @@ export class TurnRunner {
       const failure = failureSummary(e);
       const contextLimit =
         failure?.backend === "dsh" && failure.category === "context-limit";
+      const refused =
+        failure?.backend === "dsh" && failure.category === "content-refused";
+      if (
+        refused &&
+        !controller.signal.aborted &&
+        /^(group|private):/.test(conversation)
+      ) {
+        ctx.contentRefused = true;
+        // Persist admission before finalization can flush another queued wake.
+        mem.setState(conversation, {
+          ...mem.state(conversation),
+          paused: true,
+          pauseReason: "DSH_CONTENT_REFUSED",
+        });
+      }
       if (!controller.signal.aborted)
         runtime.diagnostics.report(
           Error(
-            contextLimit
-              ? "DSH_CONTEXT_WINDOW_EXCEEDED"
-              : "BACKEND_TURN_FAILED",
+            refused
+              ? "DSH_CONTENT_REFUSED"
+              : contextLimit
+                ? "DSH_CONTEXT_WINDOW_EXCEEDED"
+                : "BACKEND_TURN_FAILED",
             { cause: e },
           ),
           {
@@ -375,6 +392,7 @@ export class TurnRunner {
       runtime.closed ||
       ctx.deliveryAttempted ||
       ctx.pendingDeliveries ||
+      ctx.contentRefused ||
       ctx.backendTurnUnverified
     )
       return;

@@ -865,7 +865,13 @@ function settingsMarkup() {
       summary: `${config.privateLikeGroups?.length || 0} 个群 · 对所有角色生效`,
     },
   );
-  return control + privateGroups + full + migrate;
+  const words = fold(
+    "settings-chat-words",
+    "聊天屏蔽词",
+    '<p>新来信和历史聊天里命中的文字显示为 ****。英文不区分大小写。</p><button data-do="chat-words">编辑屏蔽词</button>',
+    { summary: `${config.chatBlockedWords?.length || 0} 个词 · 所有角色` },
+  );
+  return control + words + privateGroups + full + migrate;
 }
 function bindOperations(root) {
   root
@@ -1084,6 +1090,8 @@ const backendErrors = {
     "Antigravity 模型上下文达到上限，旧会话已退休，本轮不会自动重试。",
   ANTIGRAVITY_PERMISSION:
     "Antigravity 工具或文件读取被拒绝，请按当前回合工具目录重新读取资料。",
+  DSH_CONTENT_REFUSED:
+    "DSH 内容审核拒绝。普通 QQ 聊天已单独暂停，可在设置中更新屏蔽词。",
   DSH_CONTEXT_WINDOW_EXCEEDED:
     "DSH 模型拒绝了超过上下文窗口的请求，本轮不会自动重试。",
   DSH_NOT_FOUND: "未找到 DSH，请先打开桌面应用，再恢复连接。",
@@ -1479,6 +1487,14 @@ async function operate(kind, id) {
         'maxlength="160"',
       ) +
       '<p class="hint">开启后角色不会被新帖或 @ 唤醒，只在自己想看时调用工具；空闲时间会看到“有几条新内容、几条 @ 你”的提示。管理员发帖、评论和贴表情不受上限限制。去掉的分类不影响已有帖子。</p>';
+    $("#editor").showModal();
+    return;
+  }
+  if (kind === "chat-words") {
+    editing = { type: "chatBlockedWords" };
+    $("#edit-title").textContent = "聊天屏蔽词";
+    $("#edit-fields").innerHTML =
+      `<label>每行一个词，最多 256 个，每个最多 128 字符<textarea name="words" rows="9">${esc((config.chatBlockedWords || []).join("\n"))}</textarea></label>`;
     $("#editor").showModal();
     return;
   }
@@ -2189,6 +2205,15 @@ $("#edit-form").onsubmit = (e) => {
           ),
         ],
       };
+    } else if (editing.type === "chatBlockedWords") {
+      next.chatBlockedWords = [
+        ...new Set(
+          String(new FormData(e.target).get("words") || "")
+            .split(/\r?\n/)
+            .map((word) => word.trim())
+            .filter(Boolean),
+        ),
+      ];
     } else if (editing.type === "privateLikeGroups") {
       next.privateLikeGroups = idsList(
         new FormData(e.target).get("privateLikeGroups"),
@@ -2496,7 +2521,11 @@ function conversationStateText(c) {
   if (!c) return "尚无会话状态，按角色设置参与";
   return (
     [
-      c.paused ? "已暂停" : "",
+      c.paused
+        ? c.pauseReason === "DSH_CONTENT_REFUSED"
+          ? "内容审核拒绝，已暂停"
+          : "已暂停"
+        : "",
       c.silenceUntil > Date.now()
         ? `静默至 ${new Date(c.silenceUntil).toLocaleString()}`
         : "",

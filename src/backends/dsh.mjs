@@ -826,7 +826,7 @@ export class DshBackend {
         (e === unverified ||
           (active.interrupted &&
             e instanceof BackendTurnFailure &&
-            e.category !== "context-limit"))
+            !["context-limit", "content-refused"].includes(e.category)))
       ) {
         // A confirmed terminal failure after reattachment still belongs to
         // this native session. Inspect idle state before the next normal wake.

@@ -1,3 +1,4 @@
+import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { refreshRhythm } from "./rhythm.mjs";
 import { isPrivateLikeGroup, validateConfig } from "./config.mjs";
 import { configImpact, changedConfigFields } from "./config-impact.mjs";
@@ -130,6 +131,7 @@ export async function commitConfig(runtime, next, revision) {
     }
     // Commit before revoking permissions; a failed disk write leaves old work usable.
     const saved = runtime.configStore.save(next, revision);
+    setChatBlockedWords(runtime.memory.db, saved.chatBlockedWords);
     runtime.desktopVisits.refresh?.();
     if (groupAdmissionOnly) retainFunctionalConfigVersion(before, saved);
     else runtime.functionalDelegation?.invalidate();

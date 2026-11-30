@@ -1,3 +1,4 @@
+import { chatText, chatDisplayFields } from "./chat-word-mask.mjs";
 import { initializeDreamPurge, reconcileDreamPurges } from "../dream/purge.mjs";
 import {
   DREAM_SCHEMA_VERSION,
@@ -392,7 +393,7 @@ class AgentMemory {
         return event;
       return {
         ...event,
-        body: row.body,
+        body: chatText(this.db, row.body),
         bodyTruncated: false,
         ...(event.voiceTranscript
           ? { voiceTranscript: this.voiceTranscript(row, false) }
@@ -444,13 +445,15 @@ class AgentMemory {
     // audience. Protected transcripts remain separate records for that audience.
     if (t && Object.keys(mergeProtection(parse(t.payload))).length)
       return undefined;
-    if (t)
+    if (t) {
+      const displayed = chatText(this.db, t.body);
       return {
         id: t.id,
-        text: summary ? t.body.slice(0, 1000) : t.body,
-        ...(summary && t.body.length > 1000 ? { textTruncated: true } : {}),
+        text: summary ? displayed.slice(0, 1000) : displayed,
+        ...(summary && displayed.length > 1000 ? { textTruncated: true } : {}),
         notice: TRANSCRIPT_NOTICE,
       };
+    }
     if (this.store.transcribing.has(this.agentId + "|" + row.id))
       return {
         status: "pending",
@@ -465,7 +468,7 @@ class AgentMemory {
     const payload = parse(row.payload);
     if (row.kind === "message.send-attempt") delete payload.submission;
     const recall = row.kind === "message.recalled";
-    const body = recall ? RECALL_NOTICE_BODY : row.body;
+    const body = recall ? RECALL_NOTICE_BODY : chatText(this.db, row.body);
     const transcript = row.kind === "voice.transcript",
       voiceTranscript = this.voiceTranscript(row, summary),
       faces = qqFaces(payload.segments);
@@ -501,10 +504,12 @@ class AgentMemory {
       ...(transcript ? { sourceEventId: payload.sourceEventId } : {}),
       ...(voiceTranscript ? { voiceTranscript } : {}),
       ...(faces ? { qqFaces: faces } : {}),
-      ...provenance(row),
+      ...chatDisplayFields(this.db, provenance(row)),
       ...this.corrections.annotation("event", row.id),
       ...this.recallAnnotation(row.id),
-      ...(!summary && !recall ? { payload } : {}),
+      ...(!summary && !recall
+        ? { payload: chatDisplayFields(this.db, payload) }
+        : {}),
     };
   }
   diary(row, summary = false) {
@@ -1015,7 +1020,7 @@ class AgentMemory {
           ...this.recallAnnotation(r.id),
           text:
             (this.recallAnnotation(r.id).recallNotice || "") +
-            Array.from(r.body || "")
+            Array.from(chatText(this.db, r.body || ""))
               .slice(0, 120)
               .join(""),
         });
