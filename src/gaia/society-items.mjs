@@ -352,20 +352,25 @@ export function itemsView(ctx) {
     });
   const gifts = db
     .prepare(
-      `SELECT g.id,g.version,g.status,g.due_ms AS dueMs,g.sender,s.item_type AS kind
+      `SELECT g.id,g.version,g.status,g.due_ms AS dueMs,g.sender,s.item_type AS kind,
+      CASE WHEN p.entity_id IS NOT NULL THEN json_extract(e.state,'$.work.name') END AS label
     FROM society_gifts g JOIN society_items s ON s.id=g.item
+    JOIN entities e ON e.id=g.item
+    LEFT JOIN pack_objects p ON p.entity_id=g.item
     WHERE (sender=? OR recipient=?) AND (g.status<>'pending' OR g.due_ms>?)
     ORDER BY g.rowid DESC LIMIT 24`,
     )
     .all(actor.avatar, actor.avatar, now)
     .map(
       (
-        /** @type {{id:string,version:number,status:string,dueMs:number,sender:string,kind:string}} */ {
+        /** @type {{id:string,version:number,status:string,dueMs:number,sender:string,kind:string,label:string|null}} */ {
           sender,
+          label,
           ...gift
         },
       ) => ({
         ...gift,
+        ...(label && { label }),
         outgoing: sender === actor.avatar,
         canAccept:
           gift.status === "pending" &&

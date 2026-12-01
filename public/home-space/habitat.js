@@ -52,9 +52,28 @@ function communityName(key) {
   return Object.hasOwn(communityNames, key) ? communityNames[key] : key;
 }
 
+function creationDetail(state, placement) {
+  if (state.displayed) return "已陈列";
+  if (state.lifecycle === "planted") {
+    return state.stage ? "已种植 · " + communityName(state.stage) : "已种植";
+  }
+  return placement === "public" ? "公开放置" : "已收起";
+}
+
 function showCommunity(view, element, content) {
   const community = view.society;
   if (!community) return;
+  const localIds = new Set(view.entities.map(({ id }) => id));
+  const works = new Map(
+    (view.creation?.items ?? []).map((item) => [item.id, item]),
+  );
+  const shared = community.items.filter(
+    (item) =>
+      item.placement === "public" &&
+      item.placeId === view.place.id &&
+      !localIds.has(item.id),
+  );
+  const sharedIds = new Set(shared.map(({ id }) => id));
 
   function section(title, rows) {
     if (!rows.length) return;
@@ -96,7 +115,7 @@ function showCommunity(view, element, content) {
       .filter((gift) => !gift.outgoing)
       .map(
         (gift) =>
-          communityName(gift.kind) +
+          (gift.label || communityName(gift.kind)) +
           " · " +
           (gift.status === "pending" && !gift.canAccept
             ? "暂不可接受，可婉拒"
@@ -106,30 +125,34 @@ function showCommunity(view, element, content) {
   section(
     "拥有的物品",
     community.items
-      .filter((item) => item.owned)
-      .map(
+      .filter(
         (item) =>
-          communityName(item.kind) +
-          " · " +
-          (item.reserved
-            ? "赠送中"
+          item.owned && !localIds.has(item.id) && !sharedIds.has(item.id),
+      )
+      .map((item) => {
+        const work = works.get(item.id);
+        const label = work?.label || communityName(item.kind);
+        const detail = item.reserved
+          ? "赠送中"
+          : work
+            ? creationDetail(work.state, item.placement)
             : item.placement === "public"
               ? "公开放置"
-              : "已收起"),
-      ),
+              : "已收起";
+        return label + " · " + detail;
+      }),
   );
   section(
     "共用物品",
-    community.items
-      .filter((item) => item.placement === "public")
-      .map(
-        (item) =>
-          communityName(item.kind) +
-          " · 使用中 " +
-          item.occupied +
-          "/" +
-          item.useLimit,
-      ),
+    shared.map((item) => {
+      const work = works.get(item.id);
+      const label = work?.label || communityName(item.kind);
+      const detail =
+        item.useLimit > 0
+          ? "使用中 " + item.occupied + "/" + item.useLimit
+          : "公开放置";
+      return label + " · " + detail;
+    }),
   );
   section(
     "社区提案",
@@ -148,7 +171,7 @@ function showCommunity(view, element, content) {
   );
   section(
     "场所建设提案",
-    (view.creation?.scenes.proposals ?? []).map(
+    (view.creation?.scenes?.proposals ?? []).map(
       (proposal) =>
         proposal.label +
         " · " +
@@ -233,10 +256,12 @@ export function openHabitat(root, { residents, read, current, visit }) {
         const label = item.label || item.id;
         const row = element("li");
         row.dataset.entityId = item.id;
-        const detail = item.state?.stageLabel || item.state?.stage;
-        row.textContent = detail
-          ? label + " · " + communityName(detail)
-          : label;
+        const stage = item.state?.stageLabel || item.state?.stage;
+        const detail =
+          item.kind === "created-item"
+            ? creationDetail(item.state, "public")
+            : stage && communityName(stage);
+        row.textContent = detail ? label + " · " + detail : label;
         list.append(row);
       }
       content.append(

@@ -328,6 +328,12 @@ test("one pack plant shares the actual garden and its displayed flower never lea
     (entry) =>
       entry.target === display.target && entry.recipient === peer.agentId,
   );
+  const incoming = current(peer).society.gifts.find(
+    ({ id }) => id === gift.target,
+  );
+  assert.equal(incoming.label, draft.name);
+  assert.equal(incoming.outgoing, false);
+  assert.equal(incoming.description, undefined);
   await invoke(
     peer,
     "item.respond",
