@@ -291,6 +291,9 @@ const AGENT_TOOL_GROUPS = [
     title: "小窝花园",
     desc: "开园后，获准角色的主人格可查看花圃和优先事项，并在回合额度内经营。",
     tools: {
+      gaia_observe: "观察化身所在的世界",
+      gaia_act: "执行模拟世界行动",
+      gaia_action_status: "查询自己的世界行动",
       garden_read: "查看共享花园与照料提示",
       garden_act: "主人格经营共享花园",
     },
