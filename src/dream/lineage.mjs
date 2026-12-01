@@ -42,9 +42,9 @@ export function cognitionEvidenceLineage(sources, refs, { allowRoot } = {}) {
     } else if (roots.length > 1) {
       mixed.push({ evidence, roots });
     } else {
-      const group = groups.get(root.id) ?? { root, evidence: [] };
+      const group = groups.get(root.key ?? root.id) ?? { root, evidence: [] };
       group.evidence.push(evidence);
-      groups.set(root.id, group);
+      groups.set(root.key ?? root.id, group);
     }
   }
   return { groups: [...groups.values()], unresolved, mixed, partial };
@@ -92,7 +92,7 @@ export function cognitionSupport(
     );
     if (!origin) continue;
     comparable ||= !origin.incomplete && origin.roots.length > 0;
-    for (const root of origin.roots) known.add(root.id);
+    for (const root of origin.roots) known.add(root.key ?? root.id);
   }
   let unknown = false;
   for (const ref of fresh) {
@@ -107,7 +107,7 @@ export function cognitionSupport(
       unknown = true;
       continue;
     }
-    if (origin.roots.some((root) => !known.has(root.id))) {
+    if (origin.roots.some((root) => !known.has(root.key ?? root.id))) {
       return !previous.length || comparable ? "independent" : "baseline";
     }
   }

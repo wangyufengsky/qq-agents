@@ -1,3 +1,4 @@
+import { isWorldExperience } from "../memory/world-experience.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import {
@@ -46,6 +47,7 @@ const functionalEventFields = [
   "timeBasis",
   "body",
   "bodyTruncated",
+  "sourceKind",
 ];
 
 // Only the message's own text and basic metadata belong to this projection.
@@ -93,10 +95,17 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       const memory = runtime.memory.bind(agent.id);
       const stored = prepared(
         memory.db,
-        "SELECT * FROM events WHERE agent_id=? AND id=? AND connection_id=? AND conversation=? AND ((kind='message.received' AND status='observed') OR (kind='message.sent' AND status='confirmed'))",
-      ).get(agent.id, row?.id ?? null, agent.connectionId, ctx.conversation);
+        "SELECT * FROM events WHERE agent_id=? AND id=?",
+      ).get(agent.id, row?.id ?? null);
       if (!stored || stored.seq >= (ctx.evidenceBeforeSeq ?? Infinity))
         return false;
+      const ownWorld = isWorldExperience(stored);
+      const sameChat =
+        stored.connection_id === agent.connectionId &&
+        stored.conversation === ctx.conversation &&
+        ((stored.kind === "message.received" && stored.status === "observed") ||
+          (stored.kind === "message.sent" && stored.status === "confirmed"));
+      if (!ownWorld && !sameChat) return false;
       const record = memory.event(stored, ctx.conversation);
       if (
         record.recalled ||
@@ -197,7 +206,11 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
   }
   function project(row) {
     if (!allowed(row)) return null;
-    if (functional) return functionalEventProjection(row);
+    if (functional)
+      return functionalEventProjection({
+        ...row,
+        ...(row.conversation === "@gaia" && { sourceKind: "world-experience" }),
+      });
     // Scene projections omit protection metadata. Check their durable source
     // IDs too, and withhold the whole scene (including participant summaries).
     if (

@@ -1,3 +1,4 @@
+import { gaiaIntentionAvailable } from "./gaia-intention.mjs";
 import { gaiaToolAvailable } from "./gaia-definitions.mjs";
 import { gardenPublicScope } from "./garden.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
@@ -34,6 +35,7 @@ import {
   DREAM_SUBMIT,
   TOOL_NAMES,
   GAIA_TOOLS,
+  GAIA_INTENTION,
 } from "./names.mjs";
 import { memoryRecallPolicy } from "../core/functional-agents.mjs";
 import { toolSpecs } from "./specs.mjs";
@@ -230,6 +232,8 @@ export function toolAvailable(
   config,
   unifiedDesktop = false,
 ) {
+  if (name === GAIA_INTENTION)
+    return gaiaIntentionAvailable(agent, conversation, config);
   if (GAIA_TOOLS.includes(name))
     return gaiaToolAvailable(agent, name, conversation, config, unifiedDesktop);
   if (CHAT_DREAM_TOOLS.includes(name))

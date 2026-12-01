@@ -1,3 +1,4 @@
+import { hasWorldExperience } from "../memory/world-experience.mjs";
 import { recordCognitionCitation } from "./disclosure-reads.mjs";
 import { createHash } from "node:crypto";
 import {
@@ -142,7 +143,7 @@ function evidence(runtime, ctx, ids, beforeSeq) {
   const { memory, boundary } = sources(runtime, ctx);
   const stored = prepared(
     memory.db,
-    "SELECT * FROM events WHERE agent_id=? AND id=? AND conversation=? AND seq<?",
+    "SELECT * FROM events WHERE agent_id=? AND id=? AND conversation IN (?, '@gaia') AND seq<?",
   );
   const read = (id) => {
     const row = stored.get(ctx.agentId, id, ctx.conversation, beforeSeq);
@@ -190,6 +191,9 @@ function evidence(runtime, ctx, ids, beforeSeq) {
       conversation: row.conversation,
       ...speechSource(row),
       body: row.body.slice(0, 600),
+      ...(row.sourceKind === "world-experience" && {
+        sourceKind: row.sourceKind,
+      }),
       ...(latest ? { corrects: id } : {}),
     });
   }
@@ -892,6 +896,10 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
     task: "先根据 current 和 recent 确认发言者、话里所指的人或事、时间及信息缺口，有 query 时核对它问的缺口。发言者可能在说别人；同一句状态描述用在不同人或不同事情上，不能当成同一件事。仅措辞、话题或状态相同而对象不明时，不选证据。相关旧事可作背景，但只能说明当时发生了什么。不同人说同一句话时，报名、承诺等可能新增了参与者；重复转述同一条通知且没有新事实时跳过。只选能补充当前上下文的证据，说明中省略原话、身份编号和凭据。有更正时优先用更正消息的 ID。候选够用就提交，确有缺口才补查一次。",
     cue,
     query,
+    ...(hasWorldExperience(runtime.memory.bind(ctx.agentId)) && {
+      worldSources:
+        "只有本次问题确实涉及你的模拟世界经历时，才用 memory_search 指定 conversation=@gaia。只引用有权读到的已实际接收经历，并明确标明模拟世界和当时的观察。",
+    }),
     current: cues.map((row) => messageExcerpt(row, 480)),
     recent: known.recent,
     candidates,

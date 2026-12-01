@@ -76,6 +76,21 @@ export async function dreamLag(runtime, agentId, minimum = Infinity) {
     limits,
   );
   const result = { events: 0, diaries: 0, corrections: 0, board: 0 };
+  const seenWorldRoots = new Set();
+  const priorWorldRoot = prepared(
+    db,
+    `
+    SELECT 1 FROM events e
+    WHERE e.agent_id=? AND e.conversation='@gaia' AND e.seq<=?
+      AND e.kind='gaia.experience' AND e.origin='gaia' AND e.status='observed'
+      AND json_extract(e.payload,'$.worldId')=?
+      AND (json_extract(e.payload,'$.eventSeq')=? OR EXISTS (
+        SELECT 1 FROM json_each(e.payload,'$.facts') AS fact
+        WHERE CASE WHEN fact.type='object' THEN json_extract(fact.value,'$.seq') END=?
+      ))
+    LIMIT 1
+  `,
+  );
   for (const partition of cognitivePartitions(runtime)) {
     let after = starts[partition];
     const threshold =
@@ -85,6 +100,23 @@ export async function dreamLag(runtime, agentId, minimum = Infinity) {
       const page = [...source.scan(partition, after, 50)];
       for (const { item } of page) {
         if (!item) continue;
+        if (partition === "events" && item.worldRoots) {
+          const novel = item.worldRoots.filter((root) => {
+            if (seenWorldRoots.has(root)) return false;
+            seenWorldRoots.add(root);
+            const [, worldId, seq] = root.split(":");
+            return !priorWorldRoot.get(
+              agentId,
+              starts.events,
+              worldId,
+              Number(seq),
+              Number(seq),
+            );
+          });
+          if (novel.length) result.events++;
+          if (result.events >= threshold) break;
+          continue;
+        }
         if (
           partition !== "events" ||
           (item.kind === "message.received" && item.direction === "in") ||

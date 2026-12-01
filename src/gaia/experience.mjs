@@ -1,4 +1,5 @@
 // @ts-check
+import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
 import { createHash } from "node:crypto";
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} seen */
@@ -107,22 +108,41 @@ export function offerWorldExperience(runtime, ctx, tool, projection, current) {
           .digest("hex");
         // The memory event is itself the durable confirmation. No second table
         // or cross-database write must succeed to turn a receipt into history.
-        runtime.memory.bind(ctx.agentId).append({
-          dedupe: "gaia-experience:" + digest,
-          kind: "gaia.experience",
-          direction: "internal",
-          origin: "gaia",
-          status: "observed",
-          conversation: "@gaia",
-          connectionId: runtime.agent(ctx.agentId).connectionId,
-          observedAt: new Date(runtime.now()).toISOString(),
-          body: entry.body,
-          payload: {
-            worldId: expected.worldId,
-            logicalMs: expected.logicalMs,
-            tool,
-            ...entry.payload,
-          },
+        const memory = runtime.memory.bind(ctx.agentId);
+        const now = runtime.now();
+        memory.store.transaction(() => {
+          memory.append({
+            dedupe: "gaia-experience:" + digest,
+            kind: "gaia.experience",
+            direction: "internal",
+            origin: "gaia",
+            status: "observed",
+            conversation: "@gaia",
+            connectionId: runtime.agent(ctx.agentId).connectionId,
+            observedAt: new Date(now).toISOString(),
+            body: entry.body,
+            payload: {
+              worldId: expected.worldId,
+              logicalMs: expected.logicalMs,
+              tool,
+              ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
+              ...entry.payload,
+            },
+          });
+          if (tool === "gaia_act" || tool === "gaia_action_status") {
+            const { requestId, status, eventSeq, activityId } = expected;
+            recordWorldIntentionFeedback(
+              memory,
+              expected.worldId,
+              {
+                requestId,
+                status,
+                ...(eventSeq !== undefined && { eventSeq }),
+                ...(activityId !== undefined && { activityId }),
+              },
+              now,
+            );
+          }
         });
         return true;
       },

@@ -36,7 +36,11 @@ export const INPUT_EXPORT_TABLES = [
   "input_scopes",
   "input_versions",
 ];
-const ADDED_AFTER_V3 = ["creative_intentions"];
+const ADDED_AFTER_V3 = [
+  "creative_intentions",
+  "world_intentions",
+  "world_intention_revisions",
+];
 export const EXPORT_TABLES = [
   ...V2_TABLES,
   ...INPUT_EXPORT_TABLES,

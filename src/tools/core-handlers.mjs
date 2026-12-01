@@ -84,12 +84,16 @@ async function handle_memory_search(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
 
   const functional = ctx.runtimeKind === "functional-agent";
+  const worldLookup = functional && args.conversation === "@gaia";
   const query = functional
     ? {
         ...args,
-        conversation: ctx.conversation,
-        connectionId: runtime.agent(ctx.agentId).connectionId,
+        conversation: worldLookup ? "@gaia" : ctx.conversation,
+        connectionId: worldLookup
+          ? undefined
+          : runtime.agent(ctx.agentId).connectionId,
         conversationType: undefined,
+        ...(worldLookup && { kind: "gaia.experience" }),
         type: "event",
         offset: 0,
         cursor: ctx.evidenceBeforeSeq

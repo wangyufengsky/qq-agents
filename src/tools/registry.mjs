@@ -32,6 +32,10 @@ import { fileDefinitions, fileTool } from "./file-tools.mjs";
 import { savedMediaDefinitions, savedMediaTool } from "./saved-media.mjs";
 import { screenshotDefinitions, screenshotTool } from "./screenshots.mjs";
 import { legacyDefinitions, legacyTool } from "./legacy.mjs";
+import {
+  gaiaIntentionDefinitions,
+  gaiaIntentionTool,
+} from "./gaia-intention.mjs";
 import { gaiaDefinitions } from "./gaia-definitions.mjs";
 import { gaiaTool } from "./gaia.mjs";
 import { gardenDefinitions, gardenTool } from "./garden.mjs";
@@ -100,6 +104,7 @@ for (const [group, dispatch] of [
   [boardDefinitions, boardTool],
   [homeDefinitions, homeTool],
   [gaiaDefinitions, gaiaTool],
+  [gaiaIntentionDefinitions, gaiaIntentionTool],
   [gardenDefinitions, gardenTool],
   [storyDefinitions, storyTool],
   [socialDefinitions, socialTool],

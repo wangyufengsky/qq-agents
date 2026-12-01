@@ -1,5 +1,6 @@
 // Shared by configuration defaults and the tool registry without loading handlers.
 import { SOCIAL_TOOLS } from "../home/social-tool-names.mjs";
+export const GAIA_INTENTION = "gaia_intention";
 export const GAIA_TOOLS = Object.freeze([
   "gaia_observe",
   "gaia_act",
@@ -161,6 +162,7 @@ export const TOOL_NAMES = Object.freeze([
   "room_retract",
   "room_operation_status",
   ...GAIA_TOOLS,
+  GAIA_INTENTION,
   "garden_read",
   "garden_act",
   "story_circle",

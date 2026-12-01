@@ -1,4 +1,8 @@
 // @ts-check
+import {
+  isWorldExperience,
+  worldExperienceRoots,
+} from "../memory/world-experience.mjs";
 import { chatText } from "../memory/chat-word-mask.mjs";
 
 import { hasRecallNotice } from "../memory/recalls.mjs";
@@ -7,11 +11,11 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 
 /** @typedef {keyof typeof SOURCES} Partition */
 /** @typedef {Record<Partition, number>} Watermarks */
-/** @typedef {{id:string, type:DreamSource["type"], revision?:number}} SourceRef */
+/** @typedef {{id:string, type:DreamSource["type"], revision?:number,key?:string}} SourceRef */
 /** @typedef {{remaining:number, incomplete:boolean, external?:boolean, speaker?:string, testimony?:{id:string,kind:string}, roots:Map<string, SourceRef>}} LineageTrace */
-/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
+/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, origin:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{entryId:string,postId:string}|{unavailable:true}} BoardRestatement */
-/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
+/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,worldRoots?:string[],board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
 
 export const allDreamSources = {
   events: Number.MAX_SAFE_INTEGER,
@@ -210,12 +214,24 @@ export function dreamSources(runtime, ctx, limits) {
         if (!source) return null;
         for (const scope of source.sourceScopes) scopes.add(scope);
       }
+      const experience = isWorldExperience(row);
+      const worldRoots = experience ? worldExperienceRoots(payload) : [];
       observed =
+        worldRoots.length > 0 ||
         (row.kind === "message.received" &&
           row.direction === "in" &&
           row.status === "observed") ||
         (row.kind === "action.confirmed" && row.status === "confirmed");
-      if (trace && !parents.length) {
+      if (trace && experience && !parents.length) {
+        // A projected bundle contains several possible referents. The model can
+        // read it, but cannot use unrelated roots to strengthen an assertion.
+        if (worldRoots.length !== 1) trace.incomplete = true;
+        for (const key of worldRoots) {
+          if (!trace.roots.has(key) && trace.roots.size >= 12)
+            trace.incomplete = true;
+          else trace.roots.set(key, { id, type, key });
+        }
+      } else if (trace && !parents.length) {
         isRoot =
           observed ||
           (row.kind === "message.sent" && row.status === "confirmed");
@@ -229,6 +245,7 @@ export function dreamSources(runtime, ctx, limits) {
         kind: row.kind,
         senderId: row.sender_id,
         ...(speakerAgentId !== undefined && { speakerAgentId }),
+        ...(experience && { worldRoots }),
       };
     } else if (partition === "board") {
       if (!runtime.config?.board?.enabled) return null;

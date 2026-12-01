@@ -220,6 +220,163 @@ export class SubjectCoordinator {
     m.setState(SUBJECT, { ...state, nextCheckAt, nextCheckNote: note });
     return { nextCheckAt };
   }
+  lifeAvailable(a) {
+    const r = this.runtime;
+    return (
+      r.config.gaia?.enabled &&
+      r.config.gaia.lifeEnabled &&
+      r.config.gaia.avatarRoles.includes(a.id) &&
+      a.tools.includes("gaia_observe")
+    );
+  }
+  lifeHasPriority(a, activeContext) {
+    const r = this.runtime;
+    if (
+      !this.lifeAvailable(a) ||
+      !r.writable(a, SUBJECT, activeContext || { gaiaLifeId: true }) ||
+      roleRest(r, a) ||
+      rhythmStatus(r, a, true).state === "sleeping" ||
+      r.dreams.busy(a.id) ||
+      r.games.busy(a.backendId) ||
+      [...r.running.values()].some(
+        (ctx) => ctx !== activeContext && ctx.agentId === a.id,
+      ) ||
+      [...r.capabilities.values()].some(
+        (ctx) => ctx.agentId === a.id && ctx.runtimeKind === "desktop",
+      )
+    )
+      return false;
+    const mem = this.memory(a.id),
+      state = mem.state(SUBJECT),
+      now = r.now();
+    const budget = state.gaiaLifeBudget;
+    const reserved =
+      activeContext?.gaiaLifeId && activeContext.gaiaLifeId === budget?.id
+        ? budget
+        : undefined;
+    // The reservation advances the ordinary cadence. Its due note is already
+    // part of this input, but a replacement appointment still takes priority.
+    const deliveringNote =
+      reserved?.note === state.nextCheckNote &&
+      reserved?.nextCheckAt === state.nextCheckAt;
+    if (
+      (!activeContext &&
+        checksWithinDay(state, now).length >= a.subject.maxChecksPerDay) ||
+      (state.nextCheckNote && state.nextCheckAt > now && !deliveringNote)
+    )
+      return false;
+    if (!r.transports.get(a.connectionId)?.connected) return true;
+    const since = reserved?.incomingSeq ?? null;
+    const { batchWindowMs, batchMaxMs } = a.behavior;
+    // Use the QQ batch's own debounce limit. A rhythm or rate-limit delay
+    // beyond that limit can wait, unless new input arrived during reservation.
+    const waiting = mem.db
+      .prepare(
+        `WITH batches AS (
+        SELECT conversation,value,
+          COALESCE(json_extract(value,'$.wakeDueAt'),0) AS due,
+          json_extract(value,'$.wakeBatchAt')+:batchLimit AS normalDeadline
+        FROM runtime WHERE agent_id=:agent
+          AND (conversation LIKE 'group:%' OR conversation LIKE 'private:%')
+          AND json_array_length(value,'$.pendingWakes')>0
+      )
+      SELECT conversation FROM batches
+      WHERE due<=:now OR ((due<=normalDeadline OR :since IS NOT NULL) AND EXISTS (
+        SELECT 1 FROM json_each(batches.value,'$.pendingWakes') AS wake
+        WHERE json_extract(wake.value,'$.seq')>0
+          AND (due<=normalDeadline OR json_extract(wake.value,'$.seq')>:since)
+          AND json_extract(wake.value,'$.taskRunId') IS NULL
+          AND json_extract(wake.value,'$.intentId') IS NULL
+          AND json_extract(wake.value,'$.recall') IS NULL
+      ))`,
+      )
+      .all({
+        agent: a.id,
+        now,
+        since,
+        batchLimit: Math.max(batchWindowMs, batchMaxMs),
+      });
+    return !waiting.some(({ conversation }) => r.writable(a, conversation));
+  }
+  dispatchLife(a) {
+    const r = this.runtime;
+    if (
+      !this.lifeAvailable(a) ||
+      r.faults.has("gaia-life:" + a.id) ||
+      r.subjectExecution.busy(a.id)
+    )
+      return false;
+    const candidate = r.gaiaLife.next(a);
+    if (!candidate || !this.lifeHasPriority(a)) return false;
+    r.trackJob(
+      r.wake(a.id, SUBJECT, {
+        reasons: [{ reason: "gaia-life", candidateId: candidate.id }],
+      }),
+      a.id,
+    );
+    return true;
+  }
+  beginLife(a, id) {
+    if (!this.lifeHasPriority(a)) return;
+    const r = this.runtime,
+      mem = this.memory(a.id);
+    let note;
+    const candidate = r.gaiaLife.begin(a, id, () => {
+      const state = mem.state(SUBJECT),
+        now = r.now();
+      note = state.nextCheckNote;
+      const nextCheckAt = Math.max(
+        state.nextCheckAt || 0,
+        now + a.subject.intervalMs,
+      );
+      mem.setState(SUBJECT, {
+        ...state,
+        checks: [...checksWithinDay(state, now), now],
+        nextCheckAt,
+        gaiaLifeBudget: {
+          id,
+          checkAt: now,
+          incomingSeq: state.lastActivitySeq || 0,
+          ...(note && { note }),
+          nextCheckAt,
+          priorNextCheckAt: state.nextCheckAt,
+        },
+      });
+    });
+    return candidate && { ...candidate, ...(note && { nextCheckNote: note }) };
+  }
+  submitLife(agentId, id, turnId) {
+    return this.runtime.gaiaLife.submitted(agentId, id, turnId, () =>
+      this.settleLifeBudget(agentId, id, "submitted"),
+    );
+  }
+  finishLife(agentId, id, turnId, outcome) {
+    return this.runtime.gaiaLife.finish(agentId, id, turnId, outcome, () =>
+      this.settleLifeBudget(agentId, id, outcome),
+    );
+  }
+  settleLifeBudget(agentId, id, outcome) {
+    // Called inside the queue's settlement transaction. If the backend may
+    // have received input, its check remains charged even across restart.
+    const memory = this.memory(agentId);
+    const { gaiaLifeBudget: budget, ...state } = memory.state(SUBJECT);
+    if (budget?.id !== id) return;
+    const sameAppointment =
+      state.nextCheckAt === budget.nextCheckAt &&
+      state.nextCheckNote === budget.note;
+    if (sameAppointment && outcome === "submitted") delete state.nextCheckNote;
+    if (outcome === "not-submitted") {
+      const checks = [...(state.checks || [])];
+      const index = checks.lastIndexOf(budget.checkAt);
+      if (index !== -1) checks.splice(index, 1);
+      state.checks = checks;
+      if (sameAppointment) {
+        if (budget.priorNextCheckAt === undefined) delete state.nextCheckAt;
+        else state.nextCheckAt = budget.priorNextCheckAt;
+      }
+    }
+    memory.setState(SUBJECT, state);
+  }
   beginOpportunity(a) {
     const m = this.memory(a.id),
       state = m.state(SUBJECT),
@@ -242,7 +399,7 @@ export class SubjectCoordinator {
     });
     return { nextCheckNote };
   }
-  internalAllowed(a) {
+  internalAllowed(a, worldLife = false) {
     const r = this.runtime;
     return (
       !r.closed &&
@@ -250,7 +407,8 @@ export class SubjectCoordinator {
       !r.config.globalPaused &&
       !a.paused &&
       this.enabled(a) &&
-      (a.subject.offlineReview ||
+      ((worldLife && this.lifeAvailable(a)) ||
+        a.subject.offlineReview ||
         r.transports.get(a.connectionId)?.connected) &&
       (a.subject.reviewInSilence || !inSilence(a, r.clock()))
     );
@@ -752,7 +910,23 @@ export class SubjectCoordinator {
           });
         }
       }
+      if (this.lifeAvailable(a)) {
+        try {
+          r.gaiaLife.tick(a);
+          r.faults.delete("gaia-life:" + a.id);
+        } catch (error) {
+          r.faults.set("gaia-life:" + a.id, "GAIA_LIFE_UNAVAILABLE");
+          r.diagnostics.report(error, {
+            component: "gaia-life",
+            agentId: a.id,
+          });
+        }
+      }
       if (r.subjectInbox.dispatch(a)) continue;
+      if (!r.writable(a, SUBJECT)) {
+        this.dispatchLife(a);
+        continue;
+      }
       if (
         !r.writable(a, SUBJECT) ||
         roleRest(r, a) ||
@@ -800,6 +974,7 @@ export class SubjectCoordinator {
         );
         continue;
       }
+      if (this.dispatchLife(a)) continue;
       if (!s.nextCheckAt) {
         m.setState(SUBJECT, { ...s, nextCheckAt: now + a.subject.intervalMs });
         continue;
@@ -827,6 +1002,10 @@ export class SubjectCoordinator {
           reasons: [
             {
               reason: "subject-opportunity",
+              ...(this.lifeAvailable(a) && {
+                worldOpportunity:
+                  "可以使用 gaia_observe 看看所在地，自行决定探索、继续意愿、独处或休息。",
+              }),
               candidateIds: candidates,
               activities,
               activityOverflow: Math.max(0, pending - activities.length),

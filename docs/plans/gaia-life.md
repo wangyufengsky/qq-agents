@@ -1,6 +1,6 @@
 # Project Gaia Phase IV · 生活
 
-状态：详细设计，待 Phase II 交互和 Phase III 迁移验收后实施。
+实现与启用步骤见[自主生活指南](../GAIA-LIFE.md)。
 
 ## 目标、现状与阶段边界
 

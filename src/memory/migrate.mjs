@@ -6,6 +6,7 @@ import { QQDraftStore } from "./qq-drafts.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 export { inspectLegacy, importLegacy } from "./legacy-import.mjs";
 import { INPUT_EXPORT_TABLES, validateExport } from "./export-format.mjs";
+import { validateRestoredWorldIntention } from "./world-intentions.mjs";
 import { validateRestoredCreativeIntention } from "./creative-intentions.mjs";
 import {
   inputBelongsToScope,
@@ -104,6 +105,8 @@ export function restoreExport(memory, data) {
     memory_corrections: ["agent_id", "id", "value"],
     activity_history: ["agent_id", "project_id", "revision", "value"],
     creative_intentions: ["agent_id", "id", "value"],
+    world_intentions: ["agent_id", "id", "value"],
+    world_intention_revisions: ["agent_id", "id", "revision", "value"],
     qq_drafts: [
       "id",
       "agent_id",
@@ -305,6 +308,20 @@ export function restoreExport(memory, data) {
             if (value[key] !== undefined)
               value[key] = remapBoundary(value[key]);
           row.value = JSON.stringify(value);
+        }
+        if (
+          table === "world_intentions" ||
+          table === "world_intention_revisions"
+        ) {
+          const intention = validateRestoredWorldIntention(
+            row.id,
+            JSON.parse(row.value),
+          );
+          if (
+            table === "world_intention_revisions" &&
+            row.revision !== intention.revision
+          )
+            throw Error("EXPORT_INTEGRITY_FAILED");
         }
         if (table === "creative_intentions")
           validateRestoredCreativeIntention(
