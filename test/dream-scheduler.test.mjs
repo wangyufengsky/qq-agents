@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { config, fixture } from "./helpers.mjs";
+import { deepReviewCandidates, recordReview } from "../src/dream/review.mjs";
+import { allDreamSources } from "../src/dream/source-filter.mjs";
 import { DreamScheduler, dreamLag } from "../src/dream/scheduler.mjs";
 import { beginRoleRest, settleRoleRest } from "../src/core/role-rest.mjs";
 
@@ -253,4 +255,280 @@ test("manual work waits through maintenance and counts the local day it actually
     () => f.runtime.dreams.trigger("agent-1", "nap"),
     /DREAM_BUDGET_EXCEEDED/,
   );
+});
+
+test("deep sleep rechecks an old belief without new messages and can keep the exact version", async (t) => {
+  let source, counterexample, candidate, reviewPrompt;
+  const f = setup(
+    t,
+    1,
+    (cfg) => {
+      cfg.agents[0].dream.cognitive.longWeekly = false;
+      cfg.agents[0].dream.budget.maxRunsPerDay = 1;
+    },
+    async (p) => {
+      if (!candidate)
+        return p.callTool("dream_cognition_submit", {
+          ...empty,
+          operations: [
+            {
+              op: "ADD",
+              scopeId: "group:20000",
+              category: "fact",
+              subjectKey: "fixture:meeting",
+              content: "展示暂定在周六。",
+              epistemicStatus: "inferred",
+              importance: 0.4,
+              confidence: 0.4,
+              evidenceIds: [source.id],
+              reason: "初步安排。",
+            },
+          ],
+        });
+      reviewPrompt = p.prompt;
+      const search = await p.callTool("memory_search", { query: "尚未排定" });
+      assert.ok(search.items.some((item) => item.id === counterexample.id));
+      const checked = await p.callTool("memory_read", { id: source.id });
+      assert.equal(checked.id, source.id);
+      return p.callTool("dream_cognition_submit", empty);
+    },
+  );
+  source = f.add(1);
+  counterexample = f.store.bind("agent-0").append({
+    dedupe: "old-counterexample",
+    kind: "message.received",
+    conversation: "group:20000",
+    body: "周六的其他档期尚未排定。",
+  });
+  assert.equal((await f.runtime.dreams.run("agent-0")).status, "COMMITTED");
+  candidate = f.store.db.prepare("SELECT * FROM cognitions").get();
+  await f.tick(31 * 24 * 60);
+  assert.deepEqual(
+    f.rows().map((row) => row.mode),
+    ["nap", "deep"],
+  );
+  assert.match(reviewPrompt, new RegExp(candidate.id));
+  assert.match(reviewPrompt, /长期未验证/);
+  assert.deepEqual(
+    f.store.db.prepare("SELECT * FROM cognitions").get(),
+    candidate,
+  );
+  await f.tick(24 * 60);
+  assert.equal(f.rows().length, 2);
+
+  // The candidate's original source is outside the new-event batch.
+  f.runtime.clock = () => new Date(Date.UTC(2026, 2, 1));
+  const memory = f.store.bind("agent-0");
+  const before = memory.state("@dream-review");
+  let delivered = false;
+  f.runtime.backendFactory = () => ({
+    async run(p) {
+      assert.match(p.prompt, new RegExp(candidate.id));
+      f.store.db
+        .prepare("UPDATE events SET payload=? WHERE id=?")
+        .run(JSON.stringify({ protectedOperations: true }), source.id);
+      await p.beforeInputSubmitted();
+      p.onInputSubmitted();
+      delivered = true;
+    },
+    close() {},
+  });
+  const failure = await f.runtime.dreams.run("agent-0", { mode: "deep" });
+  assert.equal(failure.errorCode, "RECALL_SOURCE_NOT_ALLOWED");
+  assert.equal(delivered, false);
+  assert.deepEqual(memory.state("@dream-review"), before);
+});
+
+test("deep review selects visible conflict, uncertain provenance and repeated increases under one operation budget", async (t) => {
+  const f = setup(
+    t,
+    1,
+    (cfg) => {
+      cfg.agents[0].dream.cognitive.maxOpsPerRun = 3;
+    },
+    (p) => p.callTool("dream_cognition_submit", proposal),
+  );
+  const mem = f.store.bind("agent-0");
+  const read = () =>
+    deepReviewCandidates(f.runtime, "agent-0", allDreamSources);
+  const event = f.add(1);
+  const diary = mem.diaryWrite(
+    { title: "感想", body: "合成资料" },
+    "ai-diary",
+    { conversation: "group:20000" },
+  );
+  const add = (key, ref) => ({
+    op: "ADD",
+    category: "fact",
+    scopeId: "group:20000",
+    subjectKey: key,
+    content: "临时看法",
+    epistemicStatus: "reported",
+    importance: 0.4,
+    confidence: 0.4,
+    evidenceIds: [ref],
+    reason: "记录待核对。",
+  });
+  let proposal = {
+    ...empty,
+    operations: [
+      add("fixture:unknown", diary.id),
+      add("fixture:repeated", event.id),
+      add("fixture:conflict", event.id),
+    ],
+  };
+  const run = async () =>
+    assert.equal((await f.runtime.dreams.run("agent-0")).status, "COMMITTED");
+  await run();
+  const rows = f.store.db
+    .prepare("SELECT id,subject_key FROM cognitions ORDER BY subject_key")
+    .all();
+  for (let i = 1; i <= 3; i++) {
+    const evidence = f.add(i + 1);
+    proposal = {
+      ...empty,
+      operations: [
+        {
+          op: "REINFORCE",
+          targetId: rows[1].id,
+          expectedVersion: i,
+          evidenceIds: [evidence.id],
+          reason: "独立来信。",
+        },
+      ],
+    };
+    if (i === 1)
+      proposal.operations.push({
+        op: "WEAKEN",
+        targetId: rows[0].id,
+        expectedVersion: 1,
+        evidenceIds: [evidence.id],
+        reason: "出现反例。",
+      });
+    await run();
+  }
+  assert.deepEqual(
+    read()
+      .map((x) => x.reasons[0])
+      .sort(),
+    ["证据冲突", "反复强化", "血缘不明"].sort(),
+  );
+  f.runtime.agent("agent-0").dream.cognitive.maxOpsPerRun = 1;
+  assert.deepEqual(
+    read().map((x) => x.reasons[0]),
+    ["证据冲突"],
+  );
+  f.store.db
+    .prepare("UPDATE events SET payload=? WHERE id=?")
+    .run('{"protectedOperations":true}', event.id);
+  assert.deepEqual(
+    read().map((x) => x.reasons[0]),
+    ["血缘不明"],
+  );
+});
+
+test("deep review distinguishes a legacy outward guess from a firsthand personal diary", async (t) => {
+  let sources;
+  const f = setup(
+    t,
+    1,
+    () => {},
+    (p) =>
+      p.callTool("dream_cognition_submit", {
+        ...empty,
+        operations: [
+          {
+            op: "ADD",
+            category: "fact",
+            scopeId: "group:20000",
+            subjectKey: "fixture:forecast",
+            content: "我猜周末会下雨。",
+            epistemicStatus: "inferred",
+            importance: 0.5,
+            confidence: 0.4,
+            evidenceIds: [sources.sent.id],
+            reason: "自己的发言记录。",
+          },
+          {
+            op: "ADD",
+            category: "reflection",
+            scopeId: "group:20000",
+            subjectKey: "self:rain",
+            content: "我喜欢听雨。",
+            epistemicStatus: "subjective",
+            importance: 0.5,
+            confidence: 0.4,
+            evidenceIds: [sources.diary.id],
+            reason: "这次听雨的感受。",
+          },
+        ],
+      }),
+  );
+  const memory = f.store.bind("agent-0");
+  sources = {
+    sent: memory.append({
+      dedupe: "forecast",
+      kind: "message.sent",
+      status: "confirmed",
+      direction: "out",
+      conversation: "group:20000",
+      body: "我猜周末会下雨。",
+    }),
+    diary: memory.diaryWrite(
+      { title: "听雨", body: "在窗边听雨很愉快。" },
+      "ai-diary",
+      { conversation: "group:20000" },
+    ),
+  };
+  assert.equal((await f.runtime.dreams.run("agent-0")).status, "COMMITTED");
+  assert.deepEqual(
+    deepReviewCandidates(f.runtime, "agent-0", allDreamSources).map((r) => [
+      r.subjectKey,
+      r.reasons,
+    ]),
+    [["fixture:forecast", ["血缘不明"]]],
+  );
+});
+
+test("a large set of equally stale beliefs shares the three daily review slots", async (t) => {
+  let operations;
+  const f = setup(
+    t,
+    1,
+    (cfg) => {
+      cfg.agents[0].dream.cognitive.maxOpsPerRun = 100;
+    },
+    (p) => p.callTool("dream_cognition_submit", { ...empty, operations }),
+  );
+  for (let batch = 0; batch < 2; batch++) {
+    const source = f.add(batch);
+    operations = Array.from({ length: 96 }, (_, i) => ({
+      op: "ADD",
+      category: "fact",
+      scopeId: "group:20000",
+      subjectKey: `fixture:calendar-${batch}-${i}`,
+      content: "当时的展期仍待核实。",
+      epistemicStatus: "inferred",
+      importance: 0.4,
+      confidence: 0.4,
+      evidenceIds: [source.id],
+      reason: "合成展期。",
+    }));
+    assert.equal((await f.runtime.dreams.run("agent-0")).status, "COMMITTED");
+  }
+  const memory = f.store.bind("agent-0"),
+    reviewed = new Set();
+  for (let i = 0; i < 9; i++) {
+    const now = Date.UTC(2026, 2, 1 + i);
+    f.runtime.clock = () => new Date(now);
+    const candidates = deepReviewCandidates(
+      f.runtime,
+      "agent-0",
+      allDreamSources,
+    );
+    assert.equal(candidates.length, 3);
+    for (const row of candidates) reviewed.add(row.id);
+    recordReview(memory, candidates, now);
+  }
+  assert.equal(reviewed.size, 27);
 });
