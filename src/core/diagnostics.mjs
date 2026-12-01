@@ -32,6 +32,7 @@ const conflicts = new Set([
   "DELIVERY_ALREADY_SETTLED",
 ]);
 const components = new Set([
+  "gaia",
   "games",
   "desktop-home",
   "http",

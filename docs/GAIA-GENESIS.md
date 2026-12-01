@@ -1,0 +1,49 @@
+# Genesis 独立世界运行指南
+
+Genesis 提供一个本地验证世界。私有房间和公共花园以拓扑相连，花园有一个花盆和一株可持续生长的测试植物。阶段背景与数据契约见 [Genesis 设计](plans/gaia-genesis.md)。
+
+## 初始化并运行
+
+从仓库目录使用 Node.js 24+。按[贡献指南](../CONTRIBUTING.md#开发环境)安装依赖后，选定一个私有目录，执行下列命令。目录中的 `gaia.sqlite` 是该世界的权威数据。命令通过本机文件访问权限授权，运行期间可以关闭 QQ、模型和浏览器。
+
+```sh
+node src/gaia/cli.mjs init --data ./private-gaia
+node src/gaia/cli.mjs run --data ./private-gaia
+```
+
+只有 `init` 创建目录或数据库。运行器在前台每秒检查到期规则并继续推进。收到 SIGINT 或 SIGTERM 后会关闭数据库。单次命令在标准输出写一行 JSON。运行器在启动、停止、有规则提交、追赶状态变化或重试恢复时写 JSON 记录。错误写到标准错误，只报告稳定分类。调度出错时保留待处理规则，退避后重试，退避最长 30 秒。
+
+## 查看事件和控制植物
+
+在另一个终端读取快照和已提交的事件。分页时用上页最后的事件序号作为 `--after`，下页从该序号之后开始。默认读取最多 100 条。
+
+```sh
+node src/gaia/cli.mjs status --data ./private-gaia
+node src/gaia/cli.mjs events --data ./private-gaia --after 0 --limit 10
+```
+
+水分变化、暂停和恢复都需要请求 ID。原请求回执丢失时，用相同 ID 和相同参数重试。新操作用新 ID。修改水分时先从 `status` 读取植物当前版本，并在下例中替换 `1`。版本冲突时重读后按需提交新请求。
+
+```sh
+node src/gaia/cli.mjs set-moisture --data ./private-gaia --request-id dry-1 --expected-version 1 --moist false
+node src/gaia/cli.mjs pause --data ./private-gaia --request-id pause-1
+node src/gaia/cli.mjs resume --data ./private-gaia --request-id resume-1
+```
+
+暂停作为持久状态保存，恢复后继续处理暂停前积压。直接关闭运行器只停止执行。未显式暂停的世界再次启动时按墙钟高水位分批补算停机期间的逻辑时间。遇到墙钟回拨时等待时间追上高水位；进程故障时，待处理记录和已提交游标可从快照核对。
+
+## 备份和恢复
+
+使用仓库的 SQLite 在线备份命令创建一致快照。恢复到一个新建的私有目录，先读取并核对状态、事件及逻辑时间。
+
+```sh
+node scripts/backup.mjs --source ./private-gaia/gaia.sqlite --destination ./genesis-backup.sqlite
+mkdir ./private-gaia-restore
+node scripts/backup.mjs --source ./genesis-backup.sqlite --destination ./private-gaia-restore/gaia.sqlite
+node src/gaia/cli.mjs status --data ./private-gaia-restore
+node src/gaia/cli.mjs events --data ./private-gaia-restore
+```
+
+两份数据库会保留相同世界标识。将恢复目录选作权威前，停止使用原目录的运行器。已关联其他持久消费者的世界需要按对应阶段的协议恢复到一致切点，并核对事件游标。
+
+验收及故障演练记录见[Genesis 验收](history/gaia-genesis.md)。

@@ -10,6 +10,8 @@
     "skipLibCheck": true
   },
   "include": [
+    "src/core/sqlite-transaction.mjs",
+    "src/gaia/*.mjs",
     "src/core/social-protection.mjs",
     "src/core/peer-profile.mjs",
     "src/core/group-read.mjs",

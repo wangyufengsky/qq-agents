@@ -1,0 +1,100 @@
+// @ts-check
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+
+const applicationId = 0x47414941;
+const schemaVersion = 1;
+const schema = `
+CREATE TABLE world (
+  id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
+  wall_high_ms INTEGER NOT NULL, paused INTEGER NOT NULL CHECK(paused IN (0,1)),
+  rule_version INTEGER NOT NULL, CHECK(logical_ms >= 0 AND target_ms >= logical_ms)
+);
+CREATE UNIQUE INDEX one_world ON world((1));
+CREATE TABLE places (id TEXT PRIMARY KEY, access TEXT NOT NULL, owner TEXT);
+CREATE TABLE connections (
+  from_id TEXT NOT NULL REFERENCES places, to_id TEXT NOT NULL REFERENCES places,
+  PRIMARY KEY(from_id,to_id), CHECK(from_id != to_id)
+);
+CREATE TABLE entities (
+  id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES places, kind TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK(version > 0), state TEXT NOT NULL, owner TEXT,
+  container_id TEXT REFERENCES entities
+);
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, type TEXT NOT NULL,
+  entity_id TEXT REFERENCES entities, cause_seq INTEGER REFERENCES events,
+  request_id TEXT, rule TEXT, payload TEXT NOT NULL
+);
+CREATE INDEX entity_events ON events(entity_id,seq);
+CREATE TABLE scheduled_rules (
+  id TEXT PRIMARY KEY, rule TEXT NOT NULL, due_ms INTEGER NOT NULL,
+  entity_id TEXT NOT NULL REFERENCES entities, cause_seq INTEGER NOT NULL REFERENCES events
+);
+CREATE INDEX scheduled_rules_due ON scheduled_rules(due_ms,id);
+CREATE TABLE receipts (request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL);
+`;
+
+/** @param {DatabaseSync} db */
+function identity(db) {
+  // A competing initializer can commit all three markers between statements.
+  return /** @type {{application:number,version:number,populated:number}} */ (
+    db
+      .prepare(
+        `SELECT application_id AS application, user_version AS version,
+      EXISTS(SELECT 1 FROM sqlite_schema) AS populated FROM pragma_application_id, pragma_user_version`,
+      )
+      .get()
+  );
+}
+
+/** @param {ReturnType<typeof identity>} info @param {boolean} create */
+function check(info, create) {
+  if (info.application === applicationId && info.version === schemaVersion)
+    return;
+  if (create && info.application === 0 && info.version === 0 && !info.populated)
+    return;
+  throw Error("GAIA_DATABASE_INCOMPATIBLE");
+}
+
+/** One explicitly selected file owns one world. Only initialization can adopt an empty file.
+ * @param {string} file @param {{create?:boolean}} [options]
+ */
+export function openWorldDatabase(file, { create = false } = {}) {
+  if (file !== ":memory:") {
+    if (create) {
+      try {
+        fs.closeSync(fs.openSync(file, "wx", 0o600));
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST")
+          throw error;
+      }
+    } else if (!fs.existsSync(file)) throw Error("GAIA_NOT_INITIALIZED");
+  }
+  // SQLite must never recreate a missing authority during an ordinary open.
+  const source =
+    file === ":memory:" ? file : pathToFileURL(file).href + "?mode=rw";
+  const db = new DatabaseSync(source);
+  try {
+    db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
+    check(identity(db), create);
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
+    if (create) {
+      withImmediateTransaction(db, () => {
+        const info = identity(db);
+        check(info, true);
+        if (info.application === applicationId) return;
+        db.exec(schema);
+        db.exec(
+          `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
+        );
+      });
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
