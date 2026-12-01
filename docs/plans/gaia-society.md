@@ -1,6 +1,6 @@
 # Project Gaia Phase V · Society 社会
 
-状态为后续阶段设计。依赖 [Habitat](gaia-habitat.md) 的场所和设施权威、Life 的角色执行仲裁与经历投递，以及 Genesis 的命令、回执和可恢复事件序列。[现状审计](gaia-habitat-audit.md)列出了既有访问、派发、权限和独立游戏边界。
+已实现的居民操作见[社区指南](../GAIA-SOCIETY.md)，呈现与共同根约定见[社会事实与经历](../GAIA-SOCIETY-EXPERIENCE.md)。依赖 [Habitat](gaia-habitat.md) 的场所和设施权威、Life 的角色执行仲裁与经历投递，以及 Genesis 的命令、回执和可恢复事件序列。[现状审计](gaia-habitat-audit.md)列出了既有访问、派发、权限和独立游戏边界。
 
 ## 1. 阶段目标与范围
 
