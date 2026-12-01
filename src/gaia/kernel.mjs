@@ -1,0 +1,439 @@
+// @ts-check
+import { createHash, randomUUID } from "node:crypto";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import {
+  CONNECTIONS,
+  ENTITIES,
+  INITIAL_DUE,
+  PLACES,
+  RULES,
+  RULE_VERSION,
+  FIXTURE_NAME,
+  fixtureChange,
+  normalizeFixtureCommand,
+} from "./fixture.mjs";
+import { openWorldDatabase } from "./storage.mjs";
+
+const MAX_BATCH = 1000;
+const MAX_EVENT_PAGE = 1000;
+
+/** @typedef {{id:string,logical_ms:number,target_ms:number,wall_high_ms:number,paused:number,rule_version:number}} WorldRow */
+/** @typedef {{id:string,due_ms:number,rule:string,entity_id:string,cause_seq:number}} DueRow */
+/** @typedef {import("./fixture.mjs").Due} Due */
+/** @typedef {import("./fixture.mjs").FixtureCommand} FixtureCommand */
+
+/** @param {number} value */
+function nonNegativeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+/** @param {number} value */
+function worldTime(value) {
+  if (!nonNegativeInteger(value)) throw Error("GAIA_CLOCK_INVALID");
+  return value;
+}
+
+/** @param {unknown} input */
+function normalizeCommand(input) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Object.getPrototypeOf(input) !== Object.prototype
+  )
+    throw Error("GAIA_COMMAND_INVALID");
+  const fields = /** @type {Record<string,unknown>} */ (input);
+  const { type, requestId } = fields;
+  if (
+    typeof requestId !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(requestId)
+  )
+    throw Error("GAIA_COMMAND_INVALID");
+  if (type === "pause" || type === "resume") {
+    if (
+      Reflect.ownKeys(fields).length !== 2 ||
+      !Object.hasOwn(fields, "type") ||
+      !Object.hasOwn(fields, "requestId")
+    )
+      throw Error("GAIA_COMMAND_INVALID");
+    return { type, requestId };
+  }
+  return { ...normalizeFixtureCommand(fields), requestId };
+}
+
+export class WorldKernel {
+  /** @param {string} file */
+  constructor(file, { clock = Date.now, batchSize = 32, create = false } = {}) {
+    if (
+      typeof clock !== "function" ||
+      !nonNegativeInteger(batchSize) ||
+      !batchSize ||
+      batchSize > MAX_BATCH
+    )
+      throw Error("GAIA_OPTIONS_INVALID");
+    this.db = openWorldDatabase(file, { create });
+    this.clock = clock;
+    this.batchSize = batchSize;
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  initialize() {
+    return withImmediateTransaction(this.db, () => {
+      if (this.#findWorld()) return this.#snapshot();
+      this.db
+        .prepare(
+          "INSERT INTO world(id,logical_ms,target_ms,wall_high_ms,paused,rule_version) VALUES(?,0,0,?,0,?)",
+        )
+        .run(randomUUID(), worldTime(this.clock()), RULE_VERSION);
+      const place = this.db.prepare(
+        "INSERT INTO places(id,access,owner) VALUES(?,?,?)",
+      );
+      for (const entry of PLACES)
+        place.run(entry.id, entry.access, entry.owner);
+      const connection = this.db.prepare(
+        "INSERT INTO connections(from_id,to_id) VALUES(?,?)",
+      );
+      for (const edge of CONNECTIONS) connection.run(edge.from, edge.to);
+      const entity = this.db.prepare(
+        "INSERT INTO entities(id,place_id,kind,version,state,owner,container_id) VALUES(?,?,?,1,?,?,?)",
+      );
+      for (const entry of ENTITIES)
+        entity.run(
+          entry.id,
+          entry.placeId,
+          entry.kind,
+          JSON.stringify(entry.state),
+          entry.owner,
+          entry.containerId,
+        );
+      const causeSeq = this.#event(0, "world.initialized");
+      for (const due of INITIAL_DUE) this.#schedule(due, causeSeq);
+      return this.#snapshot();
+    });
+  }
+
+  status() {
+    this.db.exec("BEGIN");
+    try {
+      const result = this.#snapshot();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  events(after = 0, limit = 100) {
+    if (
+      !nonNegativeInteger(after) ||
+      !nonNegativeInteger(limit) ||
+      !limit ||
+      limit > MAX_EVENT_PAGE
+    )
+      throw Error("GAIA_EVENT_PAGE_INVALID");
+    this.#world();
+    return this.db
+      .prepare("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?")
+      .all(after, limit)
+      .map((row) => ({
+        seq: row.seq,
+        atMs: row.at_ms,
+        type: row.type,
+        entityId: row.entity_id,
+        causeSeq: row.cause_seq,
+        requestId: row.request_id,
+        rule: row.rule,
+        payload: JSON.parse(/** @type {string} */ (row.payload)),
+      }));
+  }
+
+  advance() {
+    return withImmediateTransaction(this.db, () => {
+      const world = this.#sampleClock(this.#world());
+      const processed = this.#advanceRules(world);
+      return {
+        logicalMs: world.logical_ms,
+        targetMs: world.target_ms,
+        backlogMs: world.target_ms - world.logical_ms,
+        processed,
+        paused: Boolean(world.paused),
+      };
+    });
+  }
+
+  /** @param {unknown} principal @param {unknown} input */
+  command(principal, input) {
+    if (principal !== "admin") throw Error("GAIA_COMMAND_DENIED");
+    const command = normalizeCommand(input);
+    const { requestId, type } = command;
+    const digest = createHash("sha256")
+      .update(JSON.stringify(command))
+      .digest("hex");
+    const result = withImmediateTransaction(this.db, () => {
+      const world = this.#world();
+      const existing = this.db
+        .prepare("SELECT digest,result FROM receipts WHERE request_id=?")
+        .get(requestId);
+      if (existing) {
+        if (existing.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+        return JSON.parse(/** @type {string} */ (existing.result));
+      }
+
+      this.#sampleClock(world);
+      const execution =
+        "target" in command
+          ? this.#applyEntityCommand(world, command)
+          : this.#setPaused(world, type, requestId);
+      // Progress up to this wall sample remains committed even if the entity
+      // command conflicts; a caller must see the newly settled world on retry.
+      const error = "error" in execution ? execution.error : undefined;
+      if (error === "GAIA_BACKLOG_PENDING") return execution;
+      const receipt = error
+        ? { requestId, status: "rejected", ...execution }
+        : { requestId, status: "applied", ...execution };
+      this.db
+        .prepare("INSERT INTO receipts(request_id,digest,result) VALUES(?,?,?)")
+        .run(requestId, digest, JSON.stringify(receipt));
+      return receipt;
+    });
+    if (result.error) throw Error(result.error);
+    return result;
+  }
+
+  #findWorld() {
+    return /** @type {WorldRow|undefined} */ (
+      this.db.prepare("SELECT * FROM world LIMIT 1").get()
+    );
+  }
+
+  #world() {
+    const world = this.#findWorld();
+    if (!world) throw Error("GAIA_NOT_INITIALIZED");
+    return world;
+  }
+
+  #snapshot() {
+    const world = this.#world();
+    return {
+      worldId: world.id,
+      fixture: FIXTURE_NAME,
+      logicalMs: world.logical_ms,
+      targetMs: world.target_ms,
+      wallHighMs: world.wall_high_ms,
+      paused: Boolean(world.paused),
+      backlogMs: world.target_ms - world.logical_ms,
+      ruleVersion: world.rule_version,
+      places: this.db
+        .prepare("SELECT id,access,owner FROM places ORDER BY id")
+        .all(),
+      connections: this.db
+        .prepare(
+          "SELECT from_id AS fromId,to_id AS toId FROM connections ORDER BY from_id,to_id",
+        )
+        .all(),
+      entities: this.db
+        .prepare(
+          "SELECT id,place_id AS placeId,kind,version,state,owner,container_id AS containerId FROM entities ORDER BY id",
+        )
+        .all()
+        .map((entity) => ({
+          ...entity,
+          state: JSON.parse(/** @type {string} */ (entity.state)),
+        })),
+      pendingRules: this.db
+        .prepare(
+          "SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules ORDER BY due_ms,id",
+        )
+        .all(),
+    };
+  }
+
+  /** @param {WorldRow} world */
+  #sampleClock(world) {
+    const wallHighMs = Math.max(worldTime(this.clock()), world.wall_high_ms);
+    const elapsed = world.paused ? 0 : wallHighMs - world.wall_high_ms;
+    const targetMs = worldTime(world.target_ms + elapsed);
+    if (wallHighMs !== world.wall_high_ms)
+      this.db
+        .prepare("UPDATE world SET wall_high_ms=?,target_ms=? WHERE id=?")
+        .run(wallHighMs, targetMs, world.id);
+    Object.assign(world, { wall_high_ms: wallHighMs, target_ms: targetMs });
+    return world;
+  }
+
+  /** @param {WorldRow} world */
+  #advanceRules(world) {
+    if (world.paused) return 0;
+    if (world.rule_version !== RULE_VERSION)
+      throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
+    const nextDue = this.db.prepare(
+      "SELECT * FROM scheduled_rules WHERE due_ms<=? ORDER BY due_ms,id LIMIT 1",
+    );
+    let due = /** @type {DueRow|undefined} */ (nextDue.get(world.target_ms));
+    let processed = 0;
+    let settledAt = world.logical_ms;
+    while (due && processed < this.batchSize) {
+      this.#executeRule(due, settledAt);
+      settledAt = due.due_ms;
+      due = /** @type {DueRow|undefined} */ (nextDue.get(world.target_ms));
+      processed++;
+    }
+    // Publish only the horizon actually settled. The persisted target survives
+    // until the next batch can account for every remaining deadline.
+    world.logical_ms = due ? settledAt : world.target_ms;
+    this.db
+      .prepare("UPDATE world SET logical_ms=? WHERE id=?")
+      .run(world.logical_ms, world.id);
+    return processed;
+  }
+
+  /** @param {WorldRow} world @param {string} type @param {string} requestId */
+  #setPaused(world, type, requestId) {
+    const paused = type === "pause";
+    this.db
+      .prepare("UPDATE world SET paused=? WHERE id=?")
+      .run(Number(paused), world.id);
+    return {
+      eventSeq: this.#event(
+        world.logical_ms,
+        paused ? "world.paused" : "world.resumed",
+        {
+          requestId,
+          payload: { changed: Boolean(world.paused) !== paused },
+        },
+      ),
+    };
+  }
+
+  /** @param {WorldRow} world @param {FixtureCommand & {requestId:string}} command */
+  #applyEntityCommand(world, command) {
+    if (world.rule_version !== RULE_VERSION)
+      throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
+    this.#advanceRules(world);
+    const overdue = this.db
+      .prepare("SELECT 1 FROM scheduled_rules WHERE due_ms<=? LIMIT 1")
+      .get(world.target_ms);
+    if (overdue || world.logical_ms < world.target_ms)
+      return { error: "GAIA_BACKLOG_PENDING" };
+    const entity = this.#entity(command.target);
+    if (command.expectedVersion !== entity.version)
+      return { error: "GAIA_VERSION_CONFLICT" };
+    const change = fixtureChange(command, entity, world.logical_ms);
+    const entityVersion = this.#writeEntity(entity, change.state);
+    const related =
+      change.relatedDueId === undefined
+        ? undefined
+        : this.db
+            .prepare("SELECT cause_seq FROM scheduled_rules WHERE id=?")
+            .get(change.relatedDueId);
+    const last = this.db
+      .prepare(
+        "SELECT seq FROM events WHERE entity_id=? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(entity.id);
+    const eventSeq = this.#event(world.logical_ms, change.type, {
+      entityId: entity.id,
+      causeSeq:
+        /** @type {number|undefined} */ (last?.seq ?? related?.cause_seq) ??
+        null,
+      requestId: command.requestId,
+      payload: { ...change.payload, entityVersion },
+    });
+    // A changed precondition gets its own link without rescheduling the deadline.
+    if (related && change.rebindCause && change.relatedDueId)
+      this.db
+        .prepare("UPDATE scheduled_rules SET cause_seq=? WHERE id=?")
+        .run(eventSeq, change.relatedDueId);
+    if (change.next) this.#schedule(change.next, eventSeq);
+    return { eventSeq, entityVersion };
+  }
+
+  /** @param {string} id @returns {import("./fixture.mjs").Entity} */
+  #entity(id) {
+    const row =
+      /** @type {{id:string,kind:string,version:number,state:string}|undefined} */ (
+        this.db
+          .prepare("SELECT id,kind,version,state FROM entities WHERE id=?")
+          .get(id)
+      );
+    if (!row) throw Error("GAIA_RULE_STATE_INVALID");
+    const state = JSON.parse(row.state);
+    if (!state || typeof state !== "object" || Array.isArray(state))
+      throw Error("GAIA_RULE_STATE_INVALID");
+    return { ...row, state };
+  }
+
+  /** @param {import("./fixture.mjs").Entity} entity @param {Record<string,unknown>} state */
+  #writeEntity(entity, state) {
+    const version = entity.version + 1;
+    this.db
+      .prepare("UPDATE entities SET state=?,version=? WHERE id=?")
+      .run(JSON.stringify(state), version, entity.id);
+    return version;
+  }
+
+  /** @param {Due} due @param {number} causeSeq */
+  #schedule(due, causeSeq) {
+    this.db
+      .prepare(
+        "INSERT INTO scheduled_rules(id,rule,due_ms,entity_id,cause_seq) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+      )
+      .run(due.id, due.rule, worldTime(due.dueMs), due.entityId, causeSeq);
+  }
+
+  /** @param {DueRow} due @param {number} logicalMs */
+  #executeRule(due, logicalMs) {
+    const evaluate = RULES.get(due.rule);
+    if (!evaluate) throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
+    if (due.due_ms < logicalMs) throw Error("GAIA_RULE_STATE_INVALID");
+    const entity = this.#entity(due.entity_id);
+    const result = evaluate(entity, due.due_ms);
+    this.db.prepare("DELETE FROM scheduled_rules WHERE id=?").run(due.id);
+    const payload = result.state
+      ? {
+          ...result.payload,
+          entityVersion: this.#writeEntity(entity, result.state),
+        }
+      : result.payload;
+    const eventSeq = this.#event(due.due_ms, result.type, {
+      entityId: entity.id,
+      causeSeq: due.cause_seq,
+      rule: due.rule,
+      payload,
+    });
+    if (result.next) this.#schedule(result.next, eventSeq);
+  }
+
+  /** @param {number} atMs @param {string} type
+   * @param {{entityId?:string|null,causeSeq?:number|null,requestId?:string|null,rule?:string|null,payload?:Record<string,unknown>}} [event]
+   */
+  #event(
+    atMs,
+    type,
+    {
+      entityId = null,
+      causeSeq = null,
+      requestId = null,
+      rule = null,
+      payload = {},
+    } = {},
+  ) {
+    const row = this.db
+      .prepare(
+        "INSERT INTO events(at_ms,type,entity_id,cause_seq,request_id,rule,payload) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run(
+        atMs,
+        type,
+        entityId,
+        causeSeq,
+        requestId,
+        rule,
+        JSON.stringify(payload),
+      );
+    return Number(row.lastInsertRowid);
+  }
+}

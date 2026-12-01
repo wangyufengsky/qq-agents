@@ -53,6 +53,7 @@ import { around } from "./around.mjs";
 import { migrateMessageIds, observeKnownMessage } from "./message-ids.mjs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
   createDraftTables,
   MEMORY_DRAFT_SCHEMA_VERSION,
@@ -140,6 +141,7 @@ export class MemoryStore {
     this.file = file === ":memory:" ? file : path.resolve(file);
     if (file !== ":memory:")
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    /** @type {DatabaseSync} */
     this.db = new DatabaseSync(file);
     try {
       const version = this.db.prepare("PRAGMA user_version").get().user_version;
@@ -271,16 +273,9 @@ export class MemoryStore {
       )
       .run(now());
   }
+  /** @template T @param {()=>T} fn @returns {T} */
   transaction(fn) {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const value = fn();
-      this.db.exec("COMMIT");
-      return value;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
+    return withImmediateTransaction(this.db, fn);
   }
   bind(agentId) {
     assertMemoryAgentId(agentId);
