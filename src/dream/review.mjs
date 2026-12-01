@@ -53,6 +53,20 @@ export function deepReviewCandidates(runtime, agentId, limits) {
         ).all(agentId, Math.min(24, count) - rows.length)
       ),
     );
+  const opponents = prepared(
+    db,
+    `SELECT other.* FROM cognition_links l
+    JOIN cognitions other ON other.agent_id=l.agent_id AND other.id=CASE WHEN l.from_id=$id THEN l.to_id ELSE l.from_id END
+    WHERE l.agent_id=$agent AND l.relation='contradicts' AND (l.from_id=$id OR l.to_id=$id)
+    AND other.status IN ('active','disputed') AND other.content<>''`,
+  );
+  /** @param {string} id */
+  function hasVisibleConflict(id) {
+    for (const other of opponents.iterate({ $id: id, $agent: agentId })) {
+      if (visibleCognitionEvidence(db, other, reader.read)) return true;
+    }
+    return false;
+  }
   const candidates = [];
   for (const row of rows) {
     if (
@@ -73,13 +87,7 @@ export function deepReviewCandidates(runtime, agentId, limits) {
        AND json_extract(after_json,'$.confidence')>json_extract(before_json,'$.confidence')`,
     ).get(agentId, row.id);
     const reasons = [];
-    if (
-      row.status === "disputed" ||
-      prepared(
-        db,
-        "SELECT 1 FROM cognition_links WHERE agent_id=? AND relation='contradicts' AND (from_id=? OR to_id=?) LIMIT 1",
-      ).get(agentId, row.id, row.id)
-    )
+    if (row.status === "disputed" || hasVisibleConflict(row.id))
       reasons.push("证据冲突");
     if (Number(history?.n) >= 3) reasons.push("反复强化");
     if (now - Date.parse(String(history?.last ?? row.created_at)) >= 30 * day)
