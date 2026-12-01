@@ -119,6 +119,23 @@ export function deepReviewCandidates(runtime, agentId, limits) {
     .slice(0, max);
 }
 
+/** @param {any} memory @param {Review[]} candidates @param {ReturnType<typeof dreamSources>["read"]} read */
+export function reviewStillVisible(memory, candidates, read) {
+  const lookup = prepared(
+    memory.db,
+    `SELECT * FROM cognitions WHERE agent_id=? AND id=? AND version=?
+    AND content<>'' AND status IN ('active','disputed')`,
+  );
+  // Check only the versions already included in the prompt. Rotation and
+  // cooldown decide what to select next time, even if midnight passes now.
+  return candidates.every(({ id, version }) => {
+    const row = /** @type {import("./store.mjs").Cognition|undefined} */ (
+      lookup.get(memory.agentId, id, version)
+    );
+    return row && visibleCognitionEvidence(memory.db, row, read);
+  });
+}
+
 /** @param {any} memory @param {Review[]} candidates @param {number} now */
 export function recordReview(memory, candidates, now) {
   if (!candidates.length) return;

@@ -1,4 +1,4 @@
-import { deepReviewCandidates } from "../dream/review.mjs";
+import { reviewStillVisible } from "../dream/review.mjs";
 import { storyMaterial } from "../dream/story.mjs";
 import { commitCognitionContext } from "./chat-context.mjs";
 import { dreamSources, visibleSource } from "../dream/source-filter.mjs";
@@ -152,9 +152,11 @@ const contracts = Object.freeze({
           runtime.assertActive(ctx);
           if (
             snapshot.review?.length &&
-            JSON.stringify(
-              deepReviewCandidates(runtime, ctx.agentId, snapshot.cursorEnd),
-            ) !== JSON.stringify(snapshot.review)
+            !reviewStillVisible(
+              runtime.memory.bind(ctx.agentId),
+              snapshot.review,
+              read,
+            )
           )
             throw Error("RECALL_SOURCE_NOT_ALLOWED");
           if (

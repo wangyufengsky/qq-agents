@@ -531,4 +531,20 @@ test("a large set of equally stale beliefs shares the three daily review slots",
     recordReview(memory, candidates, now);
   }
   assert.equal(reviewed.size, 27);
+
+  let now = Date.UTC(2026, 2, 15, 23, 59, 59);
+  f.runtime.clock = () => new Date(now);
+  const factory = f.runtime.backendFactory;
+  f.runtime.backendFactory = (...args) => {
+    const adapter = factory(...args);
+    const run = adapter.run.bind(adapter);
+    adapter.run = (params) => {
+      now += 2000;
+      return run(params);
+    };
+    return adapter;
+  };
+  operations = [];
+  const midnight = await f.runtime.dreams.run("agent-0", { mode: "deep" });
+  assert.equal(midnight.status, "COMMITTED", midnight.errorCode);
 });
