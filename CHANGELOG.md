@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### Project Gaia Phase III 栖居与旧资产迁移
+### Project Gaia Phase III 栖居与旧资产迁移（[#458](https://github.com/wangyufengsky/qq-agents/pull/458)）
 
 居民可在花园、走廊、客厅及有权进入的房间之间移动。角色工具、Web 与桌面读取相同的场所、家具和植株，旧园艺账本、留言板和私房作品继续由原域保存。提供离线迁移与逆向回退工具，保留共享布局修订和原请求回执；已有部署可在维护窗口自行选择切换。
 
