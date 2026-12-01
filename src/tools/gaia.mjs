@@ -5,7 +5,10 @@ import {
 } from "../gaia/experience.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
-import { gaiaToolAvailable } from "./gaia-definitions.mjs";
+import {
+  gaiaToolAvailable,
+  habitatCommandSchema,
+} from "./gaia-definitions.mjs";
 
 /** @typedef {import("zod").infer<typeof import("../core/config.mjs").configSchema>} Config */
 /** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean}} ctx @param {string} name @param {unknown} args */
@@ -37,7 +40,7 @@ export function gaiaTool(runtime, ctx, name, args) {
     "action" in args &&
     args.action === "use-service"
   )
-    return runtime.gaia.useService(ctx, args);
+    return runtime.gaia.useService(ctx, habitatCommandSchema.parse(args));
   if (name === "gaia_act") {
     const visit = societyVisitActionSchema.safeParse(args);
     if (visit.success) return runtime.gaia.processSocietyVisit(ctx, visit.data);

@@ -88,7 +88,7 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
     const view = runtime.gaia.observeFor(ctx.agentId, ctx);
     if (
       !view.entities.some(
-        (/** @type {{id:string}} */ { id }) => id === args.entityId,
+        (/** @type {{id:string}} */ entity) => entity.id === args.entityId,
       ) &&
       view.avatar.id !== args.entityId
     )

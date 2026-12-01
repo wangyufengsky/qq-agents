@@ -155,7 +155,7 @@ export default [
   {
     files: [
       "public/home-preview/*.mjs",
-      "public/home-space/*.mjs",
+      "public/home-space/*.{js,mjs}",
       "public/garden-art/*.js",
     ],
     languageOptions: { sourceType: "module", globals: globals.browser },

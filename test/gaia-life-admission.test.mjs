@@ -137,3 +137,23 @@ test("uncertain provider submission survives a Life restart without repeat deliv
     "unknown",
   );
 });
+
+test("a failed inference budget write rolls back the world opportunity reservation", (t) => {
+  const f = setup(t);
+  f.advance(1000);
+  const candidateId = f.offer();
+  assert.ok(candidateId);
+  f.store.db.exec(`CREATE TRIGGER fail_budget BEFORE INSERT ON runtime
+    WHEN NEW.conversation='@subject' BEGIN SELECT RAISE(ABORT,'budget write failed'); END`);
+  assert.throws(
+    () => f.runtime.subject.beginLife(f.agent, candidateId),
+    /budget write failed/,
+  );
+  assert.equal(f.offer(), candidateId);
+  f.store.db.exec("DROP TRIGGER fail_budget");
+  assert.equal(
+    f.runtime.subject.beginLife(f.agent, candidateId)?.id,
+    candidateId,
+  );
+  assert.equal(f.memory.state(subject).checks.length, 1);
+});
