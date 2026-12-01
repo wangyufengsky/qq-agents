@@ -181,6 +181,7 @@ function stageExternalOutput(runtime, ctx, result, available) {
     ctx.agentId,
     receipt.eventSeq - 1,
     1,
+    ctx,
   ).events[0];
   if (!fact) return { externalReceipt: receipt };
   return offerSocietyHistory(

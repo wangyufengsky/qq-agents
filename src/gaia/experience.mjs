@@ -184,7 +184,7 @@ function stageExperiences(
       return (
         current() &&
         facts.every((fact) =>
-          currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact),
+          currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact, ctx),
         )
       );
     } catch {

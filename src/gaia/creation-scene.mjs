@@ -1,7 +1,10 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
-import { activityAction } from "./society-activities.mjs";
+import {
+  activityAction,
+  activityPlaceOccupied,
+} from "./society-activities.mjs";
 import {
   deny,
   expected,
@@ -55,6 +58,20 @@ export function creationPlaceLabel(world, placeId) {
   return row ? String(row.label) : undefined;
 }
 
+/** @param {ReturnType<typeof state>} ctx @param {Pack} pack @param {string} spaceId */
+function spaceProposalAvailable(ctx, pack, spaceId) {
+  return (
+    !ctx.db
+      .prepare("SELECT 1 FROM places WHERE id=?")
+      .get(placeKey(pack, spaceId)) &&
+    !ctx.db
+      .prepare(
+        "SELECT 1 FROM creation_space_proposals WHERE pack_id=? AND pack_version=? AND space_key=? AND status='open' AND due_ms>?",
+      )
+      .get(pack.id, pack.version, spaceId, ctx.now)
+  );
+}
+
 /** @param {Context} ctx @param {Extract<Command,{action:"construct.propose"}>} args */
 function propose(ctx, args) {
   const pack = packFor(ctx.world, args.packId, args.version);
@@ -62,16 +79,7 @@ function propose(ctx, args) {
   if (!space || !pack) return deny();
   local(ctx, space.entry);
   const { db, actor, now } = ctx;
-  if (
-    db
-      .prepare("SELECT 1 FROM creation_spaces WHERE place_id=?")
-      .get(placeKey(pack, space.id)) ||
-    db
-      .prepare(
-        "SELECT 1 FROM creation_space_proposals WHERE pack_id=? AND pack_version=? AND space_key=? AND status='open'",
-      )
-      .get(pack.id, pack.version, space.id)
-  )
+  if (!spaceProposalAvailable(ctx, pack, space.id))
     return deny("GAIA_SOCIETY_CONFLICT");
   const candidates = /** @type {{id:string,avatar:string}[]} */ (
     db
@@ -249,34 +257,22 @@ function startActivity(ctx, args) {
   return result;
 }
 
-/** @param {ReturnType<typeof state>} ctx */
-function expire(ctx) {
-  if (ctx.paused) return;
-  const rows = /** @type {Proposal[]} */ (
-    ctx.db
-      .prepare(
-        "SELECT * FROM creation_space_proposals WHERE status='open' AND due_ms<=? ORDER BY due_ms,id",
-      )
-      .all(ctx.now)
+/** @param {ReturnType<typeof state>} ctx @param {string} id */
+export function expireCreationProposal(ctx, id) {
+  const row = /** @type {Proposal} */ (
+    ctx.db.prepare("SELECT * FROM creation_space_proposals WHERE id=?").get(id)
   );
-  for (const row of rows) {
-    ctx.db
-      .prepare(
-        "UPDATE creation_space_proposals SET status='expired',version=version+1 WHERE id=?",
-      )
-      .run(row.id);
-    fact(ctx, "creation.space.expired", {
-      target: row.id,
-      root: row.root_seq,
-      members: [row.proposer],
-      publicPlace: row.place_id,
-    });
-  }
-}
-
-/** @param {WorldKernel} world */
-export function tickCreationScenes(world) {
-  return withImmediateTransaction(world.db, () => expire(state(world)));
+  ctx.db
+    .prepare(
+      "UPDATE creation_space_proposals SET status='expired',version=version+1 WHERE id=?",
+    )
+    .run(id);
+  fact(ctx, "creation.space.expired", {
+    target: row.id,
+    root: row.root_seq,
+    members: [row.proposer],
+    publicPlace: row.place_id,
+  });
 }
 
 /** @param {WorldKernel} world @param {string} agentId @param {unknown} input @param {string[]} eligibleIds */
@@ -285,9 +281,8 @@ export function creationSceneAct(world, agentId, input, eligibleIds) {
   const digest = createHash("sha256")
     .update(JSON.stringify(args))
     .digest("hex");
-  return withImmediateTransaction(world.db, () => {
-    const current = state(world);
-    const { db, now, worldId } = current;
+  const outcome = withImmediateTransaction(world.db, () => {
+    const { db } = world;
     const actor = requireActor(db, agentId);
     const existing = db
       .prepare(
@@ -306,10 +301,12 @@ export function creationSceneAct(world, agentId, input, eligibleIds) {
         .get(actor.avatar, args.requestId)
     )
       throw Error("GAIA_REQUEST_CONFLICT");
-    if (current.paused) throw Error("PAUSED");
+    if (state(world).paused) throw Error("PAUSED");
+    if (!world.settleActionTime()) return null;
+    const current = state(world);
+    const { now, worldId } = current;
     const eligible = new Set(eligibleIds);
     if (!eligible.has(agentId)) throw Error("GAIA_TARGET_UNAVAILABLE");
-    expire(current);
     const ctx = {
       ...current,
       world,
@@ -354,6 +351,8 @@ export function creationSceneAct(world, agentId, input, eligibleIds) {
     );
     return result;
   });
+  if (!outcome) throw Error("GAIA_BACKLOG_PENDING");
+  return outcome;
 }
 
 /** @param {WorldKernel} world @param {string} agentId @param {string} requestId */
@@ -410,18 +409,7 @@ export function creationScenesView(world, agentId) {
     (pack.manifest.spaces ?? [])
       .filter(
         ({ entry, id }) =>
-          entry === actor.place &&
-          !ctx.db
-            .prepare("SELECT 1 FROM places WHERE id=?")
-            .get(placeKey(pack, id)) &&
-          !proposals.some(
-            (p) =>
-              p.status === "open" &&
-              p.dueMs > ctx.now &&
-              p.packId === pack.id &&
-              p.packVersion === pack.version &&
-              p.spaceId === id,
-          ),
+          entry === actor.place && spaceProposalAvailable(ctx, pack, id),
       )
       .map((space) => ({ ...space, packId: pack.id, version: pack.version })),
   );
@@ -443,12 +431,14 @@ export function creationScenesView(world, agentId) {
           spaceId: id,
           durationMs: 300_000,
         })),
-        ...activities.map(({ packId, version, id }) => ({
-          action: "construct.activity",
-          packId,
-          version,
-          activityId: id,
-        })),
+        ...(!activityPlaceOccupied(ctx, actor.place)
+          ? activities.map(({ packId, version, id }) => ({
+              action: "construct.activity",
+              packId,
+              version,
+              activityId: id,
+            }))
+          : []),
         ...live.flatMap((proposal) => [
           ...(proposal.canVote
             ? ["yes", "no"].map((vote) => ({

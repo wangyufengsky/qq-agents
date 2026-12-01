@@ -3,13 +3,11 @@ import { createHash } from "node:crypto";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
   activityAction,
+  activityPlaceOccupied,
   activityView,
-  expireActivities,
 } from "./society-activities.mjs";
 import {
   ensureFacilities,
-  expireItems,
-  expireProposals,
   itemAction,
   itemsView,
   proposalAction,
@@ -32,20 +30,6 @@ function read(db, query) {
     if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
-}
-
-/** @param {import("./society-state.mjs").State} ctx */
-function expire(ctx) {
-  return expireActivities(ctx) + expireItems(ctx) + expireProposals(ctx);
-}
-
-/** @param {{db:import("node:sqlite").DatabaseSync}} world */
-export function societyTick(world) {
-  return withImmediateTransaction(world.db, () => {
-    const ctx = state(world);
-    ensureFacilities(ctx);
-    return ctx.paused ? 0 : expire(ctx);
-  });
 }
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
@@ -89,7 +73,7 @@ export function societyActionStatus(world, agentId, requestId) {
   });
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[]}} [options] */
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[]}} [options] */
 export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
   const parsed = societyCommandSchema.safeParse(input);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
@@ -97,9 +81,8 @@ export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
   const digest = createHash("sha256")
     .update(JSON.stringify(args))
     .digest("hex");
-  return withImmediateTransaction(world.db, () => {
-    const current = state(world);
-    const { db, worldId, now } = current;
+  const outcome = withImmediateTransaction(world.db, () => {
+    const { db } = world;
     const actor = requireActor(db, agentId);
     const eligible = eligibleAgentIds ? new Set(eligibleAgentIds) : null;
     if (eligible && !eligible.has(agentId))
@@ -117,10 +100,12 @@ export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
         .get(actor.avatar, args.requestId)
     )
       throw Error("GAIA_REQUEST_CONFLICT");
-    if (current.paused) throw Error("PAUSED");
+    if (state(world).paused) throw Error("PAUSED");
+    if (!world.settleActionTime()) return null;
+    const current = state(world);
+    const { now, worldId } = current;
     const ctx = { ...current, actor, eligible, requestId: args.requestId };
     ensureFacilities(ctx);
-    expire(current);
     const receipt = {
       worldId,
       requestId: args.requestId,
@@ -143,6 +128,8 @@ export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
     ).run(actor.avatar, args.requestId, digest, JSON.stringify(result));
     return result;
   });
+  if (!outcome) throw Error("GAIA_BACKLOG_PENDING");
+  return outcome;
 }
 
 const facts = `
@@ -239,12 +226,7 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
-  const currentPlaceTaken = ctx.db
-    .prepare(
-      "SELECT 1 FROM society_activities WHERE place_id=? AND status IN ('open','active') AND due_ms>?",
-    )
-    .get(ctx.actor.place, ctx.now);
-  if (ctx.actor.publicPlace && !currentPlaceTaken)
+  if (ctx.actor.publicPlace && !activityPlaceOccupied(ctx, ctx.actor.place))
     out.push({
       action: "activity.create",
       kind: "gathering",

@@ -101,7 +101,13 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         societySourcesCurrent.set(
           id,
           !!fact &&
-            currentSocietyFact(runtime, ctx.agentId, value.worldId, fact),
+            currentSocietyFact(
+              runtime,
+              ctx.agentId,
+              value.worldId,
+              fact,
+              publicOnly ? undefined : ctx,
+            ),
         );
       }
     }

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { habitatClientView } from "../src/gaia/client-view.mjs";
 import { GameHost } from "../src/games/framework/host.mjs";
 import { GameError } from "../src/games/core/value.mjs";
+import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -10,6 +12,11 @@ test("actual game-domain observation resolves an unknown original request once, 
   const cfg = config(2);
   cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
   cfg.games.enabled = true;
+  cfg.agents[0].allow.users.push("30001");
+  cfg.desktopHome.enabled = true;
+  cfg.desktopHome.toolRoles = ["agent-0"];
+  cfg.agents[0].subject.enabled = true;
+  cfg.agents[0].subject.offlineReview = true;
   for (const role of cfg.agents) {
     role.games.enabled = true;
     role.tools.push(...GAIA_TOOLS, "game_create", "game_close");
@@ -134,12 +141,103 @@ test("actual game-domain observation resolves an unknown original request once, 
     ["agent-0"],
   );
 
+  const seq = observed.externalReceipt.eventSeq;
+  assert.equal(observed.events[0].entityId, null);
+  const historyContainsGame = ({ society }) =>
+    society.history.some((event) => event.seq === seq);
+  assert(historyContainsGame(await runtime.callTool(ctx, "gaia_observe", {})));
+  assert(!historyContainsGame(habitatClientView(runtime, ctx.agentId).view));
+  assert.deepEqual(runtime.gaia.visibleEventsFor(ctx.agentId, seq - 1, 1), {
+    events: [],
+    nextAfter: seq,
+  });
+  assert.deepEqual(
+    runtime.gaia.societyEventsFor(ctx.agentId, seq - 1, 1).events,
+    [],
+  );
+  assert.equal(
+    runtime.gaia.societyEventsFor(ctx.agentId, seq - 1, 1, ctx).events[0].seq,
+    seq,
+  );
+
+  const archived = store.db
+    .prepare(
+      "SELECT id,payload FROM events WHERE agent_id=? AND kind='gaia.experience' AND json_extract(payload,'$.societyFact.seq')=?",
+    )
+    .get(ctx.agentId, seq);
+  assert.equal(JSON.parse(archived.payload).societyFact.entityId, undefined);
+  assert(!archived.payload.includes(game.roomId));
+  assert(!archived.payload.includes(observed.externalReceipt.sourceKey));
+  const readExperience = (actor) =>
+    runtime.callTool(actor, "memory_read", { id: archived.id });
+  assert.match(
+    JSON.parse((await readExperience(ctx)).chunk).body,
+    /确认自己参与的事实/,
+  );
+  const desktop = runtime.makeContext(ctx.agentId, DESKTOP_CONVERSATION, {
+    controller: new AbortController(),
+    unified: true,
+    kind: "chat",
+  });
+  for (const actor of [
+    wrongScope,
+    context(runtime, ctx.agentId, "private:30001"),
+    context(runtime, ctx.agentId, "@subject"),
+    desktop,
+  ]) {
+    assert(
+      !historyContainsGame(await runtime.callTool(actor, "gaia_observe", {})),
+    );
+    await assert.rejects(readExperience(actor), /RECALL_SOURCE_NOT_ALLOWED/);
+  }
+  const ordinary = await runtime.callTool(wrongScope, "memory_read", {
+    id: event.id,
+  });
+  assert.equal(JSON.parse(ordinary.chunk).body, "下五子棋");
+  assert(
+    (
+      await runtime.callTool(wrongScope, "diary_write", {
+        title: "晴天",
+        body: "庭院里的天气很好。",
+      })
+    ).id,
+  );
+
+  const deferred = await runtime.callTool(
+    ctx,
+    "gaia_act",
+    { ...payload, requestId: "game-observe-withdrawn" },
+    { deferInput: true },
+  );
+  const encode = (value) => {
+    const text = JSON.stringify(value);
+    return { wire: text, text };
+  };
+  const staged = await runtime.finalizeToolOutput(ctx, deferred, { encode });
+  assert(staged.receipt);
+  const duringEncoding = await runtime.callTool(
+    ctx,
+    "gaia_observe",
+    {},
+    { deferInput: true },
+  );
   runtime.agent(ctx.agentId).games.enabled = false;
+  assert.equal(
+    runtime.commitToolOutput(ctx, staged.receipt, staged.wire),
+    false,
+  );
+  const withheld = await runtime.finalizeToolOutput(ctx, duringEncoding, {
+    encode,
+  });
+  assert.deepEqual(JSON.parse(withheld.wire), { status: "withheld" });
+  assert(!historyContainsGame(await runtime.callTool(ctx, "gaia_observe", {})));
+  await assert.rejects(readExperience(ctx), /RECALL_SOURCE_NOT_ALLOWED/);
   assert.deepEqual(
     runtime.gaia.societyEventsFor(
       ctx.agentId,
       observed.externalReceipt.eventSeq - 1,
       1,
+      ctx,
     ).events,
     [],
   );

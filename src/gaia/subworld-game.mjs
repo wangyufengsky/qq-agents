@@ -5,6 +5,7 @@ import { canonical, GameError } from "../games/core/value.mjs";
 import { fact, requireActor, state } from "./society-state.mjs";
 
 const MAX_AGE_MS = 60_000;
+const gameObserved = "creation.subworld.observed";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
 /** @typedef {{agentId:string,conversation:string}} Context */
@@ -125,7 +126,7 @@ function confirm(world, ctx, receipt, source) {
     const current = state(world);
     const eventSeq = row
       ? Number(row.event_seq)
-      : fact(current, "creation.subworld.observed", {
+      : fact(current, gameObserved, {
           target: source.key,
           members: [actor.avatar],
           payload: {
@@ -271,27 +272,40 @@ export function gameSubworldStatus(runtime, ctx, world, requestId) {
 }
 
 /** @param {any} runtime @param {WorldKernel} world @param {string} agentId
- * @param {{type:string,seq:number}} event
+ * @param {{type:string,seq:number}} event @param {Context} [ctx]
  */
-export function canReadGameFact(runtime, world, agentId, event) {
-  if (event.type !== "creation.subworld.observed") return true;
-  if (!runtime.config.games.enabled || !runtime.games.kernel) return false;
+function canReadGameFact(runtime, world, agentId, event, ctx) {
+  if (
+    ctx?.agentId !== agentId ||
+    !runtime.config.games.enabled ||
+    !runtime.games.kernel
+  )
+    return false;
   const origin = world.db
     .prepare("SELECT room_id FROM creation_external_facts WHERE event_seq=?")
     .get(event.seq);
   if (!origin || typeof origin.room_id !== "string") return false;
   try {
-    const source = runtime.games.source(origin.room_id);
-    return (
-      source.agentId === agentId &&
-      !runtime.games.permission(source) &&
-      Boolean(
-        runtime.games.kernel.store.db
-          .prepare("SELECT 1 FROM game_rooms WHERE id=?")
-          .get(origin.room_id),
-      )
+    runtime.games.chatAccess(ctx, origin.room_id);
+    return Boolean(
+      runtime.games.kernel.store.db
+        .prepare("SELECT 1 FROM game_rooms WHERE id=?")
+        .get(origin.room_id),
     );
   } catch {
     return false;
   }
+}
+
+/** @template {{type:string,seq:number,entityId?:any}} T
+ * @param {any} runtime @param {WorldKernel} world @param {string} agentId
+ * @param {T[]} events @param {Context} [ctx]
+ */
+export function scopeGameFacts(runtime, world, agentId, events, ctx) {
+  return events.flatMap((event) => {
+    if (event.type !== gameObserved) return [event];
+    if (!canReadGameFact(runtime, world, agentId, event, ctx)) return [];
+    // A remembered observation is evidence of participation, not a game locator.
+    return [{ ...event, entityId: null }];
+  });
 }

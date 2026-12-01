@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +15,6 @@ import {
   installWorldPack,
   listWorldPacks,
   retireWorldPack,
-  tickWorldPacks,
   verifyWorldPack,
 } from "../src/gaia/world-packs.mjs";
 import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
@@ -43,6 +46,10 @@ function fixture(t, { install = true } = {}) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   });
   return {
+    dir,
+    jump(ms) {
+      time += ms;
+    },
     get world() {
       return world;
     },
@@ -52,8 +59,7 @@ function fixture(t, { install = true } = {}) {
     },
     time(ms) {
       time += ms;
-      world.advance();
-      return tickWorldPacks(world);
+      return world.advance();
     },
     act(role, action, parameters) {
       return creationAct(world, role, {
@@ -194,9 +200,9 @@ test("Pack growth pins version, identity, causal root and ownership across retir
   );
   bad(f.act(helper, "materials.claim", pack), "GAIA_PACK_UNAVAILABLE");
   f.reopen();
-  assert.deepEqual(f.time(999), { processed: 0, blocked: 0 });
+  assert.equal(f.time(999).processed, 0);
   assert.equal(f.view(helper).entities[0].state.stage, "bud");
-  assert.deepEqual(f.time(1), { processed: 1, blocked: 0 });
+  assert.equal(f.time(1).processed, 2);
   const flower = f
     .view(helper)
     .entities.find(({ id }) => id === planted.target);
@@ -331,5 +337,132 @@ test("a lost pinned dependency blocks its own rule until the original content is
       )
       .get(flower.target).n,
     1,
+  );
+});
+
+test("The standalone world runner resumes one bounded ordered batch across native and extension deadlines", async (t) => {
+  const f = fixture(t);
+  for (let index = 0; index < 33; index++) {
+    const role = "grower-" + index;
+    f.world.bindAvatar(role, "generation-" + role);
+    ok(f.act(role, "materials.claim", pack));
+    const crafted = ok(
+      f.act(role, "item.craft", { ...pack, recipeId: "rose" }),
+    );
+    const planted = ok(f.act(role, "item.plant", dto(crafted)));
+    ok(f.act(role, "item.water", dto(planted)));
+  }
+  const request = {
+    requestId: "during-catchup",
+    action: "materials.claim",
+    ...pack,
+  };
+  f.jump(1000);
+  assert.throws(
+    () => creationAct(f.world, owner, request),
+    /GAIA_BACKLOG_PENDING/,
+  );
+  assert.equal(f.world.status().targetMs, 1000);
+  assert.equal(f.world.status().logicalMs, 1000);
+  assert.equal(f.world.status().backlogged, true);
+  assert.equal(
+    f.world.db
+      .prepare("SELECT count(*) AS n FROM avatar_receipts WHERE request_id=?")
+      .get(request.requestId).n,
+    0,
+  );
+  assert.equal(
+    f.world.db.prepare("SELECT count(*) AS n FROM pack_due").get().n,
+    2,
+  );
+  f.reopen();
+  assert.equal(f.world.status().backlogged, true);
+
+  const runner = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/gaia/cli.mjs", import.meta.url)),
+      "run",
+      "--data",
+      f.dir,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 },
+  );
+  const closed = once(runner, "close");
+  t.after(() => runner.kill());
+  const lines = createInterface({ input: runner.stdout });
+  let advanced = false;
+  try {
+    for await (const line of lines) {
+      const result = JSON.parse(line);
+      if (result.event !== "advanced") continue;
+      assert.equal(result.processed, 3);
+      assert.equal(result.backlogged, false);
+      assert.equal(result.backlogMs, 0);
+      advanced = true;
+      break;
+    }
+  } finally {
+    runner.kill();
+    const [code] = await closed;
+    if (process.platform !== "win32") assert.equal(code, 0);
+  }
+  assert.equal(advanced, true);
+  const rows = f.world.db
+    .prepare(
+      "SELECT at_ms,type,entity_id FROM events WHERE type IN ('plant.grew','creation.item.bloomed') ORDER BY seq",
+    )
+    .all();
+  assert.equal(rows.length, 35);
+  assert.equal(
+    rows.filter(({ type }) => type === "creation.item.bloomed").length,
+    33,
+  );
+  assert.equal(
+    new Set(
+      rows
+        .filter(({ type }) => type === "creation.item.bloomed")
+        .map(({ entity_id }) => entity_id),
+    ).size,
+    33,
+  );
+  assert.deepEqual(
+    rows.map(({ at_ms }) => at_ms),
+    [...Array(34).fill(1000), 2000],
+  );
+  assert.equal(f.world.status().backlogged, false);
+  assert.equal(
+    ok(creationAct(f.world, owner, request)).requestId,
+    request.requestId,
+  );
+});
+
+test("An extension rule write failure rolls back native work and the clock in the same batch", (t) => {
+  const f = fixture(t);
+  const planted = plant(f);
+  ok(f.act(helper, "item.water", dto(planted)));
+  const before = f.world.status();
+  const events = f.world.events();
+  f.world.db.exec(`
+    CREATE TRIGGER fail_bloom BEFORE INSERT ON events
+    WHEN NEW.type='creation.item.bloomed'
+    BEGIN SELECT RAISE(ABORT,'injected bloom failure'); END
+  `);
+  f.jump(1000);
+  assert.throws(() => f.world.advance(), /injected bloom failure/);
+  assert.deepEqual(f.world.status(), before);
+  assert.deepEqual(f.world.events(), events);
+  f.world.db.exec("DROP TRIGGER fail_bloom");
+  f.reopen();
+  assert.equal(f.world.advance().processed, 2);
+  assert.deepEqual(
+    f.world
+      .events()
+      .slice(-2)
+      .map(({ type, atMs }) => ({ type, atMs })),
+    [
+      { type: "plant.grew", atMs: 1000 },
+      { type: "creation.item.bloomed", atMs: 1000 },
+    ],
   );
 });

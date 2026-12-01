@@ -13,7 +13,6 @@ import {
   societyActionStatus,
   societyCommandSchema,
   societyEventsFor,
-  societyTick,
   societyView,
 } from "../src/gaia/society.mjs";
 
@@ -32,7 +31,6 @@ function fixture(t) {
   world.setupCommunity();
   for (const role of [owner, guest, other])
     world.bindAvatar(role, "generation:" + role);
-  societyTick(world);
   t.after(() => {
     world.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -45,7 +43,6 @@ function fixture(t) {
     advance(ms) {
       wall += ms;
       world.advance();
-      societyTick(world);
     },
     restart() {
       world.close();
@@ -409,7 +406,7 @@ test("Society upgrades preexisting v3 tables without losing world identity or na
   assert.equal(f.world.status().worldId, worldId);
   assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 5);
   assert.deepEqual(f.world.actionStatus(owner, native.requestId), native);
-  societyTick(f.world);
+  f.world.setupCommunity();
   assert.equal(f.view(guest).items[0].id, bench);
   assert.throws(
     () =>

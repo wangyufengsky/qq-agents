@@ -12,26 +12,17 @@ import {
   societyActionStatus,
   societyAct,
   societyEventsFor,
-  societyTick,
 } from "./society.mjs";
 import {
   projectSocietyRole,
   societySnapshotStillVisible,
 } from "./society-role.mjs";
 import { queueSocietyVisit } from "./society-visits.mjs";
-import {
-  creationAct,
-  creationActionStatus,
-  tickWorldPacks,
-} from "./world-packs.mjs";
-import {
-  creationSceneAct,
-  creationSceneStatus,
-  tickCreationScenes,
-} from "./creation-scene.mjs";
+import { creationAct, creationActionStatus } from "./world-packs.mjs";
+import { creationSceneAct, creationSceneStatus } from "./creation-scene.mjs";
 import { projectCreationRole, creationStillVisible } from "./creation-role.mjs";
 import {
-  canReadGameFact,
+  scopeGameFacts,
   gameSubworldStatus,
   readGameSubworld,
 } from "./subworld-game.mjs";
@@ -98,9 +89,6 @@ export class GaiaHost {
       }
     }
     world.advance();
-    societyTick(world);
-    tickWorldPacks(world);
-    tickCreationScenes(world);
   }
 
   /** @param {string} agentId */
@@ -199,23 +187,21 @@ export class GaiaHost {
     );
   }
 
-  /** @param {WorldKernel} world @param {string} agentId @param {number} after @param {number} limit */
-  #societyPage(world, agentId, after, limit) {
+  /** @param {WorldKernel} world @param {string} agentId @param {number} after @param {number} limit @param {{agentId:string,conversation:string}} [ctx] */
+  #societyPage(world, agentId, after, limit, ctx) {
     const page = societyEventsFor(world, agentId, after, limit);
     return {
       ...page,
-      events: page.events.filter((event) =>
-        canReadGameFact(this.runtime, world, agentId, event),
-      ),
+      events: scopeGameFacts(this.runtime, world, agentId, page.events, ctx),
     };
   }
 
-  /** @param {string} agentId @param {number} [after] @param {number} [limit] */
-  societyEventsFor(agentId, after = 0, limit = 100) {
+  /** @param {string} agentId @param {number} [after] @param {number} [limit] @param {{agentId:string,conversation:string}} [ctx] */
+  societyEventsFor(agentId, after = 0, limit = 100, ctx) {
     return this.#readWithVisits(agentId, (world, visits) =>
       world.observeWith(
         agentId,
-        () => this.#societyPage(world, agentId, after, limit),
+        () => this.#societyPage(world, agentId, after, limit, ctx),
         visits,
       ),
     );

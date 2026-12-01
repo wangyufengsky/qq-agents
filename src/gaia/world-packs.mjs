@@ -301,7 +301,7 @@ export function creationActionStatus(world, agentId, requestId) {
   return result.domain === "creation" ? result : undefined;
 }
 
-/** @param {World} world @param {string} agentId @param {unknown} raw */
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} raw */
 export function creationAct(world, agentId, raw) {
   const parsed = creationCommandSchema.safeParse(raw);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
@@ -309,9 +309,8 @@ export function creationAct(world, agentId, raw) {
   const digest = createHash("sha256")
     .update(JSON.stringify(args))
     .digest("hex");
-  return withImmediateTransaction(world.db, () => {
-    const current = state(world);
-    const { db, worldId, now } = current;
+  const outcome = withImmediateTransaction(world.db, () => {
+    const { db } = world;
     const actor = requireActor(db, agentId);
     const prior = getReceipt(db, actor.avatar, args.requestId);
     if (prior) {
@@ -326,7 +325,10 @@ export function creationAct(world, agentId, raw) {
         .get(actor.avatar, args.requestId)
     )
       throw Error("GAIA_REQUEST_CONFLICT");
-    if (current.paused) throw Error("PAUSED");
+    if (state(world).paused) throw Error("PAUSED");
+    if (!world.settleActionTime()) return null;
+    const current = state(world);
+    const { now, worldId } = current;
     const ctx = { ...current, actor, requestId: args.requestId };
     const receipt = {
       worldId,
@@ -354,6 +356,8 @@ export function creationAct(world, agentId, raw) {
     ).run(actor.avatar, args.requestId, digest, JSON.stringify(result));
     return result;
   });
+  if (!outcome) throw Error("GAIA_BACKLOG_PENDING");
+  return outcome;
 }
 
 /** @param {State} ctx @param {Job} job */
@@ -373,18 +377,13 @@ function applyRule(ctx, job) {
   const bloom =
     pack.manifest.items.find((model) => model.id === row.item_key)?.plant
       ?.harvestStage === rule.to;
-  const eventSeq = notice(
-    { ...ctx, now: job.due_ms },
-    bloom ? "item.bloomed" : "item.grew",
-    row.id,
-    {
-      members: [row.owner, job.waterer],
-      place: "garden",
-      cause: job.cause_seq,
-      root: row.root_seq,
-      payload: { stage: rule.to },
-    },
-  );
+  const eventSeq = notice(ctx, bloom ? "item.bloomed" : "item.grew", row.id, {
+    members: [row.owner, job.waterer],
+    place: "garden",
+    cause: job.cause_seq,
+    root: row.root_seq,
+    payload: { stage: rule.to },
+  });
   db.prepare("UPDATE pack_objects SET stage=? WHERE entity_id=?").run(
     rule.to,
     row.id,
@@ -394,40 +393,21 @@ function applyRule(ctx, job) {
   return eventSeq;
 }
 
-/** @param {World} world */
-export function tickWorldPacks(world) {
-  return withImmediateTransaction(world.db, () => {
-    const ctx = state(world);
-    if (ctx.paused) return { processed: 0, blocked: 0 };
-    const jobs = /** @type {Job[]} */ (
-      ctx.db
-        .prepare(
-          "SELECT * FROM pack_due WHERE due_ms<=? AND blocked=0 ORDER BY due_ms,entity_id LIMIT 32",
-        )
-        .all(ctx.now)
-    );
-    let processed = 0,
-      blocked = 0;
-    for (const job of jobs) {
-      try {
-        applyRule(ctx, job);
-        processed++;
-      } catch (error) {
-        if (
-          !(error instanceof Error) ||
-          !["GAIA_PACK_INVALID", "GAIA_PACK_UNAVAILABLE"].includes(
-            error.message,
-          )
-        )
-          throw error;
-        ctx.db
-          .prepare("UPDATE pack_due SET blocked=1 WHERE entity_id=?")
-          .run(job.entity_id);
-        blocked++;
-      }
-    }
-    return { processed, blocked };
-  });
+/** @param {State} ctx @param {string} id */
+export function settlePackRule(ctx, id) {
+  const job = /** @type {Job} */ (
+    ctx.db.prepare("SELECT * FROM pack_due WHERE entity_id=?").get(id)
+  );
+  try {
+    applyRule(ctx, job);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !["GAIA_PACK_INVALID", "GAIA_PACK_UNAVAILABLE"].includes(error.message)
+    )
+      throw error;
+    ctx.db.prepare("UPDATE pack_due SET blocked=1 WHERE entity_id=?").run(id);
+  }
 }
 
 /** @param {Context} ctx @param {Pack[]} packs */

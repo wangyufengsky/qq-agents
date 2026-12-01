@@ -19,13 +19,17 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
     role.tools.push(...GAIA_TOOLS);
   }
   const { runtime } = fixture(t, { cfg });
-  runtime.clock = () => new Date(1000);
+  let clock = 1000;
+  runtime.clock = () => new Date(clock);
   runtime.initializeRuntime();
   const roles = cfg.agents.map(({ id }) => context(runtime, id));
   const [builder, neighbor] = roles;
   const world = runtime.gaia.boundWorld(builder.agentId);
   const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
-  manifest.spaces = [{ id: "reading-porch", label: "阅读廊", entry: "garden" }];
+  manifest.spaces = [
+    { id: "reading-porch", label: "阅读廊", entry: "garden" },
+    { id: "practice-pavilion", label: "练习亭", entry: "garden" },
+  ];
   manifest.activities = [
     {
       id: "porch-gathering",
@@ -50,21 +54,71 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
     assert.equal(result.status, "succeeded", JSON.stringify(result));
     return result;
   };
-  const pending = await invoke(builder, "construct.propose", "propose-porch");
+  const pending = await invoke(
+    builder,
+    "construct.propose",
+    "propose-porch",
+    ({ spaceId }) => spaceId === "reading-porch",
+  );
+  // Real newer proposals push the still-open porch out of the display limit.
+  for (let index = 0; index < 16; index++) {
+    const practice = await invoke(
+      builder,
+      "construct.propose",
+      "practice-" + index,
+      ({ spaceId }) => spaceId === "practice-pavilion",
+    );
+    await invoke(
+      builder,
+      "construct.withdraw",
+      "withdraw-practice-" + index,
+      ({ target }) => target === practice.target,
+    );
+  }
+  const current = await view(builder);
+  assert.equal(current.creation.scenes.proposals.length, 16);
+  assert(
+    !current.creation.scenes.proposals.some(({ id }) => id === pending.target),
+  );
+  assert(
+    !current.availableActions.some(
+      ({ action, spaceId }) =>
+        action === "construct.propose" && spaceId === "reading-porch",
+    ),
+  );
+  const duplicate = await runtime.callTool(builder, "gaia_act", {
+    action: "construct.propose",
+    requestId: "duplicate-porch",
+    packId: manifest.packId,
+    version: manifest.version,
+    spaceId: "reading-porch",
+    durationMs: 300_000,
+  });
+  assert.equal(duplicate.reason, "GAIA_SOCIETY_CONFLICT");
+  // Once an open proposal drops off the recent list, its known version and
+  // electorate can still vote via the exact original proposal receipt.
+  const voteKnown = (ctx, requestId) =>
+    runtime.callTool(ctx, "gaia_act", {
+      action: "construct.vote",
+      requestId,
+      target: pending.target,
+      expectedVersion: pending.version,
+      vote: "yes",
+    });
   assert(
     !runtime.gaia
       .observeFor(builder.agentId)
       .exits.some(({ label }) => label === "阅读廊"),
   );
-  const vote = ({ target, vote }) =>
-    target === pending.target && vote === "yes";
-  await invoke(builder, "construct.vote", "builder-yes", vote);
-  const accepted = await invoke(
-    neighbor,
-    "construct.vote",
-    "neighbor-yes",
-    vote,
-  );
+  const firstVote = await voteKnown(builder, "builder-yes");
+  assert.equal(firstVote.status, "succeeded");
+  const accepted = await runtime.callTool(neighbor, "gaia_act", {
+    action: "construct.vote",
+    requestId: "neighbor-yes",
+    target: pending.target,
+    expectedVersion: firstVote.version,
+    vote: "yes",
+  });
   assert.equal(accepted.result, "adopted");
   assert.equal(accepted.societyFact.rootSeq, pending.eventSeq);
   const place = accepted.placeId;
@@ -85,7 +139,27 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
     0,
   );
   assert(!local.services.some(({ id }) => id === "service:layout"));
+  const gathering = local.availableActions.find(
+    ({ action }) => action === "construct.activity",
+  );
+  assert.ok(gathering);
   const ran = await invoke(builder, "construct.activity", "gathering-porch");
+  const occupied = await view(builder);
+  assert(
+    occupied.creation.scenes.activities.some(
+      ({ id }) => id === gathering.activityId,
+    ),
+  );
+  assert(
+    !occupied.availableActions.some(
+      ({ action }) => action === "construct.activity",
+    ),
+  );
+  const racing = await runtime.callTool(builder, "gaia_act", {
+    ...gathering,
+    requestId: "gathering-race",
+  });
+  assert.equal(racing.reason, "GAIA_SOCIETY_CONFLICT");
   assert.ok(
     (await view(builder)).society.activities.some(
       ({ id }) => id === ran.target,
@@ -99,6 +173,14 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
   assert.equal(origin.pack_id, manifest.packId);
   assert.equal(origin.pack_version, manifest.version);
   assert.equal(origin.activity_key, "porch-gathering");
+  clock += 3000;
+  runtime.syncGaia();
+  const restarted = await invoke(
+    builder,
+    "construct.activity",
+    "gathering-after-expiry",
+  );
+  assert.notEqual(restarted.target, ran.target);
   retireWorldPack(world, manifest.packId, manifest.version);
   const retired = await view(builder);
   assert.equal(retired.place.label, "阅读廊");
@@ -107,7 +189,7 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
       ({ action }) => action === "construct.activity",
     ),
   );
-  assert(retired.society.activities.some(({ id }) => id === ran.target));
+  assert(retired.society.activities.some(({ id }) => id === restarted.target));
 });
 
 test("one pack plant shares the actual garden and its displayed flower never leaks to another room", async (t) => {

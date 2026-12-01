@@ -80,8 +80,9 @@ export function societyFact(input) {
   };
 }
 
-/** @param {any} runtime @param {string} agentId @param {unknown} worldId @param {SocietyFact} seen */
-export function currentSocietyFact(runtime, agentId, worldId, seen) {
+/** @param {any} runtime @param {string} agentId @param {unknown} worldId @param {SocietyFact} seen
+ * @param {{agentId:string,conversation:string}} [ctx] */
+export function currentSocietyFact(runtime, agentId, worldId, seen, ctx) {
   try {
     const world = runtime.gaia?.boundWorld(agentId);
     if (
@@ -90,7 +91,7 @@ export function currentSocietyFact(runtime, agentId, worldId, seen) {
       world.db.prepare("SELECT id FROM world").get()?.id !== worldId
     )
       return false;
-    const result = runtime.gaia.societyEventsFor(agentId, seen.seq - 1, 1);
+    const result = runtime.gaia.societyEventsFor(agentId, seen.seq - 1, 1, ctx);
     const current = societyFact(result.events[0]);
     return (
       current?.seq === seen.seq &&
@@ -101,7 +102,10 @@ export function currentSocietyFact(runtime, agentId, worldId, seen) {
       (current.relation === seen.relation ||
         (seen.relation === "public" && current.relation === "participant")) &&
       current.placeId === seen.placeId &&
-      current.entityId === seen.entityId
+      (current.entityId === seen.entityId ||
+        // Older archived game observations used an external source hash.
+        (current.type === "creation.subworld.observed" &&
+          current.entityId === undefined))
     );
   } catch {
     // An inaccessible, withdrawn or inoperative authority cannot prove a visible fact.

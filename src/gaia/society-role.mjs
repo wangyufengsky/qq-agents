@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { habitatVisitGrants } from "./habitat-visit.mjs";
-import { canReadGameFact } from "./subworld-game.mjs";
+import { scopeGameFacts } from "./subworld-game.mjs";
 import { societyView } from "./society.mjs";
 import { societyVisitAffordances } from "./society-visits.mjs";
 
@@ -54,9 +54,7 @@ export function projectSocietyRole(runtime, world, agentId, base, ctx) {
   const projected = societyView(world, agentId, base, { eligibleAgentIds });
   const society = {
     ...projected,
-    history: projected.history.filter((event) =>
-      canReadGameFact(runtime, world, agentId, event),
-    ),
+    history: scopeGameFacts(runtime, world, agentId, projected.history, ctx),
   };
   const visits = ctx ? societyVisitAffordances(runtime, ctx) : [];
   const availableActions = [
