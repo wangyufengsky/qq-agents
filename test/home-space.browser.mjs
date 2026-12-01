@@ -14,9 +14,11 @@ await fs.mkdir(output, { recursive: true });
 const cleanup = [],
   cfg = config(7);
 cfg.agents[1].paused = true;
+cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
 cfg.desktopHome.activityRoles = ["agent-0"];
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
 f.runtime.transports.get("qq-2").connected = false;
+f.runtime.syncGaia();
 const token = "test-admin-token-placeholder",
   app = createServer({ runtime: f.runtime, token, allowLive: true });
 const base = `http://127.0.0.1:${await app.listen()}`;
@@ -84,6 +86,19 @@ try {
       (await page.locator("#stage").textContent()).includes("暂停") &&
       (await page.locator("#stage").textContent()).includes("离线"),
   );
+  await page.click("#menu-toggle");
+  await page.click("#habitat-open");
+  await page.getByRole("heading", { name: "花园", exact: true }).waitFor();
+  check(
+    "world inspector renders the bound avatar and committed plant",
+    (await page.locator("#reader-content select").inputValue()) === "agent-0" &&
+      (await page
+        .locator('#reader-content [data-entity-id="plant"]')
+        .isVisible()),
+  );
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByRole("heading", { name: "花园", exact: true }).waitFor();
+  await page.click("#close-reader");
   await page.click("#menu-toggle");
   await page.click("#desktop-open");
   const observationRoles = page.getByRole("group", {

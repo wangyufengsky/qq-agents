@@ -57,6 +57,7 @@
     "scripts/default-config.mjs",
     "scripts/backup.mjs",
     "scripts/gaia-backup.mjs",
+    "scripts/gaia-layout-migrate.mjs",
     "scripts/check.mjs",
     "scripts/export.mjs",
     "src/core/secrets.mjs",

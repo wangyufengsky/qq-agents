@@ -1,3 +1,4 @@
+import { habitatResidents } from "../gaia/client-view.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { SessionPreparationFailure } from "../backends/turn-failure.mjs";
@@ -1480,6 +1481,7 @@ export class DesktopHost {
         desktopUnified: true,
         desktopObservationEnabled: runtime.config.desktopHome.observeDesktop,
       }),
+      habitatResidents: habitatResidents(runtime),
       companionMode: this.mode,
       companionRevision: this.modeRevision,
       interactionsAvailable: this.interactionsAvailable(),
