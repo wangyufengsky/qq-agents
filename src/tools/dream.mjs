@@ -1,4 +1,5 @@
 // @ts-check
+import { recordCognitionCitation } from "../core/disclosure-reads.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
@@ -21,7 +22,7 @@ const offset = z.number().int().min(0).optional();
 const maxChars = z.number().int().min(1).max(8000).optional();
 export const dreamDefinitions = {
   dream_search: [
-    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。可以跨群、私聊、桌面和空闲回合回看自己的经历，fromPrivate 表示材料含私聊来源。受委派的记忆查询按其任务范围返回短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。只读自己的虚构故事后，可以继续使用已获准的其他工具。",
+    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。可以跨群、私聊、桌面和空闲回合回看自己的经历，fromPrivate 表示材料含私聊来源。受委派的记忆查询按其任务范围返回短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。只读自己的虚构故事后，可以继续使用已获准的其他工具。仅回想完全源自普通群消息的认知，仍可按原权限更新签名或发文字说说。",
     z.strictObject({
       query: z.string().trim().min(1).max(160).optional(),
       kind: z.enum(["cognition", "story"]).optional(),
@@ -94,8 +95,9 @@ export function dreamTool(runtime, ctx, name, args) {
       if (ctx.runtimeKind !== "functional-agent")
         rememberChatDreams(runtime, ctx, dreams);
       for (const dream of dreams) {
-        ctx.privateRead.add(dream.id);
-        for (const id of dream.evidenceIds) ctx.privateRead.add(id);
+        recordCognitionCitation(ctx.privateRead, dream.id, dream.id);
+        for (const id of dream.evidenceIds)
+          recordCognitionCitation(ctx.privateRead, id, dream.id);
       }
       // Lineage only shows references. It must not authorize the delegated
       // agent to submit a root it has not looked up as first-hand evidence.
@@ -108,12 +110,13 @@ export function dreamTool(runtime, ctx, name, args) {
             result.evidenceLineage
           );
         for (const { root } of lineage?.groups ?? [])
-          ctx.privateRead.add(root.id);
+          recordCognitionCitation(ctx.privateRead, root.id, result.id);
         for (const { roots } of [
           ...(lineage?.mixed ?? []),
           ...(lineage?.partial ?? []),
         ])
-          for (const root of roots) ctx.privateRead.add(root.id);
+          for (const root of roots)
+            recordCognitionCitation(ctx.privateRead, root.id, result.id);
       }
       ctx.persistTaint?.();
     };

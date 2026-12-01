@@ -18,6 +18,7 @@
     "src/transport/group-read.mjs",
     "src/core/board.mjs",
     "src/core/peer-qzone-protection.mjs",
+    "src/core/disclosure-reads.mjs",
     "src/core/closeness.mjs",
     "src/core/message-recall.mjs",
     "src/memory/creative-intentions.mjs",

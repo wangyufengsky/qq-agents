@@ -1,3 +1,4 @@
+import { recordCognitionCitation } from "./disclosure-reads.mjs";
 import { createHash } from "node:crypto";
 import {
   isDreamReference,
@@ -661,8 +662,9 @@ function presented(runtime, ctx, route, rows, contribution, stage = route) {
       ...(row.scene?.messages || []),
     ]);
     for (const { id, corrects, evidenceIds } of sources) {
-      for (const sourceId of evidenceIds ?? []) ctx.privateRead.add(sourceId);
-      ctx.privateRead.add(id);
+      for (const sourceId of evidenceIds ?? [])
+        recordCognitionCitation(ctx.privateRead, sourceId, id);
+      recordCognitionCitation(ctx.privateRead, id, id);
       if (corrects) ctx.privateRead.add(corrects);
     }
     ctx.persistTaint?.();

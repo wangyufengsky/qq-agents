@@ -56,6 +56,8 @@ import { runtimeStatus } from "./runtime-status.mjs";
 import { observeInput } from "./input-progress.mjs";
 import { AppCursors } from "../apps/cursors.mjs";
 import { Diagnostics } from "./diagnostics.mjs";
+import { DisclosureReads } from "./disclosure-reads.mjs";
+import { groupCognitionReferences } from "../dream/library.mjs";
 import { GeneratedImages } from "./generated-images.mjs";
 import { resolveFunctionalAgent } from "./functional-agents.mjs";
 import { FunctionalDelegation } from "./functional-delegation.mjs";
@@ -361,7 +363,10 @@ export class Runtime {
       expires: Date.now() + a.behavior.turnTimeoutMs,
       subjectToolBudget: a.subject.maxToolCallsPerTurn,
       controller: new AbortController(),
-      privateRead: new Set(mem.state(conversation).disclosureTaint || []),
+      privateRead: new DisclosureReads(
+        state.disclosureTaint || [],
+        state.cognitionCitations || [],
+      ),
       grants: new Set(),
       sendCount: 0,
       replyBatchSends: mem.state(conversation).replyBatchSends || 0,
@@ -397,9 +402,14 @@ export class Runtime {
       const current = mem.state(conversation);
       if ((current.recallRecovery?.generation || 0) !== recallGeneration)
         return;
+      ctx.privateRead.preserveDirectReads?.(
+        current.disclosureTaint || [],
+        current.cognitionCitations || [],
+      );
       mem.setState(conversation, {
         ...current,
         disclosureTaint: [...ctx.privateRead],
+        cognitionCitations: [...(ctx.privateRead.cognitionCitations || [])],
       });
       this.generatedImages.taint(ctx);
     };
@@ -1683,7 +1693,7 @@ export class Runtime {
         : JSON.stringify(result ?? null).length);
     return result;
   }
-  assertDisclosure(ctx, { external = false } = {}) {
+  assertDisclosure(ctx, { external = false, groupCognitionText = false } = {}) {
     assertNoSocialDisclosure(this, ctx);
     if (this.protectedWork?.context(ctx))
       throw Error("PROTECTED_WORK_OUTBOUND_DENIED");
@@ -1693,10 +1703,22 @@ export class Runtime {
     for (const id of peerQzoneSources(this, ctx))
       ctx.privateRead.add(peerQzoneMarker(id));
     ctx.persistTaint?.();
+    const groups = new Map();
+    const citationOnly = (id) => {
+      const refs =
+        groupCognitionText && ctx.privateRead.cognitionCitations?.get(id);
+      if (!refs) return false;
+      return refs.every((ref) => {
+        if (!groups.has(ref))
+          groups.set(ref, groupCognitionReferences(this, ctx, ref));
+        return groups.get(ref)?.has(id);
+      });
+    };
     const ids = [...ctx.privateRead].filter(
       (id) =>
         !ctx.grants.has(id) &&
         !ownedStoryReceipt(this, ctx, id) &&
+        !citationOnly(id) &&
         (external ||
           /^(operations|operations-result):/.test(id) ||
           (id.startsWith("peer-qzone:") &&

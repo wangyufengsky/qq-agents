@@ -168,7 +168,7 @@ test("recollections from other chats need a disclosure grant before posting", as
     (await post(f, { requestId: "leak", content: "别人的事" })).status,
     "awaiting_approval",
   );
-  assert.deepEqual(options, { external: true });
+  assert.deepEqual(options, { external: true, groupCognitionText: true });
   assert.equal(f.calls.length, 0);
 });
 
