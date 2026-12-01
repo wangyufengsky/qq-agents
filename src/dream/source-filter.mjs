@@ -8,7 +8,7 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 /** @typedef {keyof typeof SOURCES} Partition */
 /** @typedef {Record<Partition, number>} Watermarks */
 /** @typedef {{id:string, type:DreamSource["type"], revision?:number}} SourceRef */
-/** @typedef {{remaining:number, incomplete:boolean, external?:boolean, speaker?:string, roots:Map<string, SourceRef>}} LineageTrace */
+/** @typedef {{remaining:number, incomplete:boolean, external?:boolean, speaker?:string, testimony?:{id:string,kind:string}, roots:Map<string, SourceRef>}} LineageTrace */
 /** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{entryId:string,postId:string}|{unavailable:true}} BoardRestatement */
 /** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
@@ -70,21 +70,6 @@ export function dreamSources(runtime, ctx, limits) {
   const memory = runtime.memory.bind(ctx.agentId),
     db = memory.db;
   const boundary = recallBoundary(runtime, ctx, { publicOnly: true });
-
-  // A QQ statement by a managed role can report a belief to its peers. The
-  // receiving role can identify that speaker from configuration without reading
-  // the speaker's private archive.
-  const roleAccounts = new Set(
-    (runtime.config?.agents ?? [])
-      .map(
-        (/** @type {{connectionId:string}} */ role) =>
-          runtime.config.connections.find(
-            (/** @type {{id:string}} */ connection) =>
-              connection.id === role.connectionId,
-          )?.accountId,
-      )
-      .filter(Boolean),
-  );
 
   /** @param {Partition} partition @param {string} id */
   const get = (partition, id) => {
@@ -184,12 +169,33 @@ export function dreamSources(runtime, ctx, limits) {
         ),
       ])
         scopes.add(sourceScope(source));
+      const desktopSpeaker =
+        row.conversation === "@desktop" &&
+        row.connection_id === "@desktop" &&
+        row.sender_id?.startsWith("desktop:agent:");
+      const speakerAgentId =
+        payload.trustedInput && typeof payload.speakerAgentId === "string"
+          ? payload.speakerAgentId
+          : desktopSpeaker
+            ? row.sender_id?.slice("desktop:agent:".length)
+            : undefined;
+      const speakerAccount = desktopSpeaker
+        ? payload.desktop?.senderQq
+        : row.sender_id;
+      // Classify only the cited inbound event. A diary, an outgoing assertion or a
+      // nested parent cannot acquire firsthand status from its enclosing citation.
+      const testimony =
+        trace?.testimony?.id === id && !seen.size
+          ? trace.testimony.kind
+          : undefined;
       const assertion =
         trace?.external &&
         (row.kind === "message.sent" ||
           (row.kind === "message.received" &&
-            roleAccounts.has(row.sender_id) &&
-            row.sender_id !== trace.speaker));
+            (testimony === "hearsay" ||
+              (speakerAgentId !== undefined &&
+                testimony !== "firsthand" &&
+                speakerAccount !== trace.speaker))));
       if (assertion && trace) trace.incomplete = true;
       const parents = prepared(
         db,
@@ -222,13 +228,7 @@ export function dreamSources(runtime, ctx, limits) {
         direction: row.direction,
         kind: row.kind,
         senderId: row.sender_id,
-        ...(payload.trustedInput && typeof payload.speakerAgentId === "string"
-          ? { speakerAgentId: payload.speakerAgentId }
-          : row.conversation === "@desktop" &&
-              row.connection_id === "@desktop" &&
-              row.sender_id?.startsWith("desktop:agent:")
-            ? { speakerAgentId: row.sender_id.slice("desktop:agent:".length) }
-            : {}),
+        ...(speakerAgentId !== undefined && { speakerAgentId }),
       };
     } else if (partition === "board") {
       if (!runtime.config?.board?.enabled) return null;
@@ -440,14 +440,15 @@ export function dreamSources(runtime, ctx, limits) {
   return {
     /** @param {string} id @param {number} [revision] */
     read: (id, revision) => read(id, revision),
-    /** @param {string} id @param {number} [revision] */
-    readLineage(id, revision, external = false, speaker = "") {
+    /** @param {string} id @param {number} [revision] @param {string} [kind] */
+    readLineage(id, revision, external = false, speaker = "", kind) {
       /** @type {LineageTrace} */
       const trace = {
         remaining: 96,
         incomplete: false,
         external,
         speaker,
+        ...(kind && { testimony: { id, kind } }),
         roots: new Map(),
       };
       const source = read(id, revision, trace);

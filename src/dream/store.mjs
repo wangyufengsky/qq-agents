@@ -356,6 +356,12 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       access.fingerprints,
     );
     const predecessors = before ? [before, ...merged] : merged;
+    const testimony = new Map(
+      ("testimony" in op ? op.testimony : undefined)?.map(({ id, kind }) => [
+        id,
+        kind,
+      ]),
+    );
     /** @type {Evidence[]} */
     const cited = sources.map((source) => ({
       source_revision: source.revision ?? 0,
@@ -365,9 +371,11 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       relation:
         op.op === "WEAKEN"
           ? "contradicts"
-          : source.type === "correction" && op.op === "UPDATE"
-            ? "supersedes"
-            : "supports",
+          : source.kind === "message.received" && source.observed
+            ? (testimony.get(source.id) ?? "supports")
+            : source.type === "correction" && op.op === "UPDATE"
+              ? "supersedes"
+              : "supports",
     }));
     for (const item of predecessors)
       for (const priorScope of JSON.parse(item.source_scopes_json))

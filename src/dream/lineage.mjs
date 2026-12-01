@@ -1,7 +1,7 @@
 // @ts-check
 
 /** @typedef {import("./source-filter.mjs").SourceRef} SourceRef */
-/** @typedef {{source_id:string, source_type:string, source_revision?:number}} EvidenceRef */
+/** @typedef {{source_id:string, source_type:string, source_revision?:number,relation?:string}} EvidenceRef */
 
 /**
  * Resolve the direct evidence already selected for one cognition revision.
@@ -101,6 +101,7 @@ export function cognitionSupport(
       ref.source_revision || undefined,
       !personal,
       speaker,
+      ref.relation,
     );
     if (!origin || origin.incomplete || !origin.roots.length) {
       unknown = true;
