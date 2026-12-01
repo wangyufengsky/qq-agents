@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 明确主人格自主性契约与 Project Psyche 优化路线（[#435](https://github.com/wangyufengsky/qq-agents/pull/435)）
+
+- 记录普通经历跨场景可用、角色自主判断和按具体动作授权的设计原则，列出分阶段改动与可复跑的验收。此条为设计文档，当前服务行为和数据格式沿用原版。
+
 ### 新增可复跑的 Cognitive Lab（[#434](https://github.com/wangyufengsky/qq-agents/pull/434)）
 
 - 九项合成场景通过实际 Dream 工具、角色隔离的 SQLite 和模拟网关比较正文、版本、确信度与撤回删除结果。支持针对已有工作树复跑同一套场景。真实模型的澄清理解实验有独立入口和人工判读标准。
