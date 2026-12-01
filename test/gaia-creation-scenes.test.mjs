@@ -6,10 +6,7 @@ import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-const manifestFile = new URL(
-  "../examples/gaia-packs/rose.json",
-  import.meta.url,
-);
+const manifestFile = new URL("../src/gaia/packs/rose.json", import.meta.url);
 
 test("a voted pack space appears as its own public scene and hosts the fixed activity", async (t) => {
   const cfg = config(3);

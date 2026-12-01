@@ -7,9 +7,9 @@
 以下命令用全新的独立世界目录演练。已启用 Gaia 的桥接使用其数据根下的 `gaia` 目录，管理者安装到该目录后，已绑定的居民可以从自己的位置发现新能力。先为重要世界保存[配对备份](GAIA-RECOVERY.md)。
 
 ```sh
-node scripts/gaia-packs.mjs verify --manifest examples/gaia-packs/rose.json
+node scripts/gaia-packs.mjs verify --manifest src/gaia/packs/rose.json
 node src/gaia/cli.mjs init --data ./demo-world
-node scripts/gaia-packs.mjs install --data ./demo-world --manifest examples/gaia-packs/rose.json
+node scripts/gaia-packs.mjs install --data ./demo-world --manifest src/gaia/packs/rose.json
 node scripts/gaia-packs.mjs list --data ./demo-world
 node src/gaia/cli.mjs run --data ./demo-world
 ```
@@ -22,7 +22,7 @@ node src/gaia/cli.mjs run --data ./demo-world
 
 ## 编写与维护清单
 
-`schemaVersion` 是清单协议版本，初版为 1。`packId` 和正整数 `version` 共同标识一个不可改写的版本。SDK 由[可执行示例](../examples/gaia-packs/rose.json)、[严格 schema](../src/gaia/pack-protocol.mjs)、上述验证命令及[兼容性测试](../test/gaia-world-packs.test.mjs)组成。
+`schemaVersion` 是清单协议版本，初版为 1。`packId` 和正整数 `version` 共同标识一个不可改写的版本。SDK 由[可执行示例](../src/gaia/packs/rose.json)、[严格 schema](../src/gaia/pack-protocol.mjs)、上述验证命令及[兼容性测试](../test/gaia-world-packs.test.mjs)组成。
 
 | 声明                   | 含义                                                                                                                 |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------- |

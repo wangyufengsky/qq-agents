@@ -29,7 +29,7 @@ test("the pack CLI validates offline, installs in an existing isolated world and
     }),
   );
   const pack = (...args) => cli("scripts/gaia-packs.mjs", ...args);
-  const manifest = "examples/gaia-packs/rose.json";
+  const manifest = "src/gaia/packs/rose.json";
   const verify = pack("verify", "--manifest", manifest);
   assert.equal(verify.status, 0, verify.stderr);
   assert.equal(existsSync(join(dir, "gaia.sqlite")), false);

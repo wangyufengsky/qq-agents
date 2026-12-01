@@ -79,7 +79,6 @@
     "scripts/gaia-packs.mjs",
     "scripts/gaia-backup.mjs",
     "scripts/gaia-layout-migrate.mjs",
-    "examples/gaia-packs/rose.json",
     "NOTICE.md"
   ],
   "qqAgentsUpdateProtocol": 1

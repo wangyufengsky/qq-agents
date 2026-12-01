@@ -129,7 +129,7 @@ async function authenticatedViews(t, runtime, agentId) {
 test("two controlled agents grow, remember, gift and display one persistent rose", async (t) => {
   const manifest = JSON.parse(
     readFileSync(
-      new URL("../examples/gaia-packs/rose.json", import.meta.url),
+      new URL("../src/gaia/packs/rose.json", import.meta.url),
       "utf8",
     ),
   );

@@ -21,10 +21,7 @@ import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
 import { downgradeWorldSchemaForTest } from "./fixtures/gaia-schema.mjs";
 
 const manifest = JSON.parse(
-  readFileSync(
-    new URL("../examples/gaia-packs/rose.json", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("../src/gaia/packs/rose.json", import.meta.url), "utf8"),
 );
 const owner = "agent-owner";
 const helper = "agent-helper";

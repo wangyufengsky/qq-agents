@@ -13,10 +13,7 @@ data
 instances
 coverage
 test
-examples/*
-!examples/gaia-packs
-examples/gaia-packs/*
-!examples/gaia-packs/rose.json
+examples
 scripts/*
 !scripts/framework-build.mjs
 !scripts/gaia-packs.mjs
