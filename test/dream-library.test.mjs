@@ -6,7 +6,11 @@ import {
   contextCognitions,
   cognitionInfluences,
 } from "../src/dream/influence.mjs";
-import { dreamSources, allDreamSources } from "../src/dream/source-filter.mjs";
+import {
+  dreamSources,
+  allDreamSources,
+  visibleSource,
+} from "../src/dream/source-filter.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { config, fixture, raw, sendReviewed } from "./helpers.mjs";
@@ -232,4 +236,57 @@ test("chat dream reads show a common root and keep the exact diary citations", a
       .get(role.id, key).n,
     0,
   );
+});
+
+test("speaker identity is retained at intake, including after a single-role restore", async (t) => {
+  const { runtime, store } = fixture(t, { cfg: config(2) });
+  const role = runtime.agent("agent-0");
+  for (const [id, speaker] of [
+    [1, 10001],
+    [2, 30000],
+  ])
+    await runtime.ingest(
+      "qq-0",
+      raw(id, { user_id: speaker, speakerAgentId: "untrusted-role" }),
+    );
+  const memory = store.bind(role.id);
+  const find = (id) =>
+    store.db
+      .prepare("SELECT id FROM events WHERE agent_id=? AND message_id=?")
+      .get(role.id, String(id)).id;
+  const original = find(1),
+    human = find(2);
+  const restored = new MemoryStore(":memory:");
+  try {
+    restoreExport(restored.bind(role.id), memory.export());
+    const reader = dreamSources(
+      {
+        ...runtime,
+        memory: restored,
+        config: { ...runtime.config, agents: [role] },
+        agent: runtime.agent.bind(runtime),
+      },
+      { agentId: role.id, conversation: "group:20000" },
+      allDreamSources,
+    );
+    assert.equal(
+      visibleSource(reader.read(original)).speakerAgentId,
+      "agent-1",
+    );
+    assert.equal(visibleSource(reader.read(human)).speakerAgentId, undefined);
+    const desktop = restored.bind(role.id).append({
+      dedupe: "desktop-speaker",
+      kind: "message.received",
+      conversation: "@desktop",
+      connectionId: "@desktop",
+      senderId: "desktop:agent:agent-1",
+      body: "今天我也在这里。",
+    });
+    assert.equal(
+      visibleSource(reader.read(desktop.id)).speakerAgentId,
+      "agent-1",
+    );
+  } finally {
+    restored.close();
+  }
 });
