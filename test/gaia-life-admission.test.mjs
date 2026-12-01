@@ -79,6 +79,31 @@ test("an eligible world wake reaches the existing subject while QQ is offline", 
   );
 });
 
+test("a due subject note reaches the model with a world wake and spends one check", async (t) => {
+  const seen = [];
+  const f = setup(t, (params) => seen.push(params.prompt));
+  const note = "花开时读回自己的画稿";
+  f.runtime.subject.scheduleNextWake(f.runtime.makeContext(id, subject), {
+    minutes: 10,
+    note,
+  });
+  f.advance(600000);
+  const candidateId = f.offer();
+  assert.ok(candidateId);
+  f.runtime.subject.tick();
+  await settle(f.runtime);
+  assert.equal(seen.length, 1);
+  assert.match(seen[0], /花开时读回自己的画稿/);
+  assert.match(seen[0], /附近的世界有了变化/);
+  assert.equal(
+    f.state().queue.find((item) => item.id === candidateId).status,
+    "presented",
+  );
+  assert.equal(f.memory.state(subject).checks.length, 1);
+  assert.equal(f.memory.state(subject).nextCheckNote, undefined);
+  assert(f.memory.state(subject).nextCheckAt > f.runtime.now());
+});
+
 test("an inbound message coalesced after reservation outranks Life even if its batch is delayed", async (t) => {
   const f = setup(t, undefined, { lateReply: true });
   f.advance(1000);
@@ -88,6 +113,7 @@ test("an inbound message coalesced after reservation outranks Life even if its b
     ...f.memory.state(subject),
     checks: [100],
     nextCheckAt: 101,
+    nextCheckNote: "回到自己的花册",
   });
   await f.runtime.ingest(f.agent.connectionId, raw(1));
   const previousWake = f.memory.state(qq).pendingWakes[0];
@@ -118,6 +144,7 @@ test("an inbound message coalesced after reservation outranks Life even if its b
   assert.equal(submitted, false);
   assert.deepEqual(f.memory.state(subject).checks, [100]);
   assert.equal(f.memory.state(subject).nextCheckAt, 101);
+  assert.equal(f.memory.state(subject).nextCheckNote, "回到自己的花册");
   assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.ok(f.state().queue.some(({ status }) => status === "pending"));
   assert.ok(!f.state().queue.some(({ status }) => status === "presented"));
@@ -196,6 +223,11 @@ test("uncertain provider submission survives a Life restart without repeat deliv
   f.advance(1000);
   const candidateId = f.offer();
   assert.ok(candidateId);
+  f.memory.setState(subject, {
+    ...f.memory.state(subject),
+    nextCheckAt: f.runtime.now(),
+    nextCheckNote: "核对雨后的花圃",
+  });
   let entered = 0;
   f.runtime.backends.get(id).run = async (params) => {
     entered++;
@@ -206,6 +238,7 @@ test("uncertain provider submission survives a Life restart without repeat deliv
     reasons: [{ reason: "gaia-life", candidateId }],
   });
   assert.equal(entered, 1);
+  assert.equal(f.memory.state(subject).nextCheckNote, "核对雨后的花圃");
   assert.equal(f.memory.state(subject).checks.length, 1);
   assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.equal(

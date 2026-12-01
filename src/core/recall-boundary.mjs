@@ -1,7 +1,4 @@
-import {
-  isWorldExperience,
-  canRecallWorldExperience,
-} from "../memory/world-experience.mjs";
+import { isWorldExperience } from "../memory/world-experience.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import {
@@ -102,8 +99,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       ).get(agent.id, row?.id ?? null);
       if (!stored || stored.seq >= (ctx.evidenceBeforeSeq ?? Infinity))
         return false;
-      const ownWorld =
-        isWorldExperience(stored) && canRecallWorldExperience(runtime, ctx);
+      const ownWorld = isWorldExperience(stored);
       const sameChat =
         stored.connection_id === agent.connectionId &&
         stored.conversation === ctx.conversation &&

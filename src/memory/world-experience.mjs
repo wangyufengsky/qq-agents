@@ -35,11 +35,14 @@ export function worldExperienceRoots(payload) {
   ].map((seq) => `gaia:${worldId}:${seq}`);
 }
 
-/** @param {{config:{gaia?:{enabled:boolean,avatarRoles:string[]}}}} runtime
- * @param {{agentId:string}} ctx */
-export function canRecallWorldExperience(runtime, ctx) {
-  return (
-    !!runtime.config.gaia?.enabled &&
-    runtime.config.gaia.avatarRoles.includes(ctx.agentId)
+/** @param {{db:import("node:sqlite").DatabaseSync,agentId:string}} memory */
+export function hasWorldExperience(memory) {
+  return Boolean(
+    memory.db
+      .prepare(
+        `SELECT 1 FROM events WHERE agent_id=? AND conversation='@gaia'
+      AND kind='gaia.experience' AND origin='gaia' AND direction='internal' AND status='observed' LIMIT 1`,
+      )
+      .get(memory.agentId),
   );
 }

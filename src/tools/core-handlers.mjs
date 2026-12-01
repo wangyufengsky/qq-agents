@@ -1,4 +1,3 @@
-import { canRecallWorldExperience } from "../memory/world-experience.mjs";
 import { contextCognitions } from "../dream/influence.mjs";
 import { noteChecklistRead } from "../core/subject-checklist.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
@@ -86,8 +85,6 @@ async function handle_memory_search(runtime, ctx, args, name) {
 
   const functional = ctx.runtimeKind === "functional-agent";
   const worldLookup = functional && args.conversation === "@gaia";
-  if (worldLookup && !canRecallWorldExperience(runtime, ctx))
-    throw Error("RECALL_SOURCE_NOT_ALLOWED");
   const query = functional
     ? {
         ...args,

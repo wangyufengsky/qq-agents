@@ -249,18 +249,24 @@ export class SubjectCoordinator {
     const mem = this.memory(a.id),
       state = mem.state(SUBJECT),
       now = r.now();
+    const budget = state.gaiaLifeBudget;
+    const reserved =
+      activeContext?.gaiaLifeId && activeContext.gaiaLifeId === budget?.id
+        ? budget
+        : undefined;
+    // The reservation advances the ordinary cadence. Its due note is already
+    // part of this input, but a replacement appointment still takes priority.
+    const deliveringNote =
+      reserved?.note === state.nextCheckNote &&
+      reserved?.nextCheckAt === state.nextCheckAt;
     if (
       (!activeContext &&
         checksWithinDay(state, now).length >= a.subject.maxChecksPerDay) ||
-      (state.nextCheckNote && state.nextCheckAt > now)
+      (state.nextCheckNote && state.nextCheckAt > now && !deliveringNote)
     )
       return false;
     if (!r.transports.get(a.connectionId)?.connected) return true;
-    const budget = state.gaiaLifeBudget;
-    const since =
-      activeContext?.gaiaLifeId && activeContext.gaiaLifeId === budget?.id
-        ? (budget.incomingSeq ?? null)
-        : null;
+    const since = reserved?.incomingSeq ?? null;
     const { batchWindowMs, batchMaxMs } = a.behavior;
     // Use the QQ batch's own debounce limit. A rhythm or rate-limit delay
     // beyond that limit can wait, unless new input arrived during reservation.
@@ -314,9 +320,11 @@ export class SubjectCoordinator {
     if (!this.lifeHasPriority(a)) return;
     const r = this.runtime,
       mem = this.memory(a.id);
-    return r.gaiaLife.begin(a, id, () => {
+    let note;
+    const candidate = r.gaiaLife.begin(a, id, () => {
       const state = mem.state(SUBJECT),
         now = r.now();
+      note = state.nextCheckNote;
       const nextCheckAt = Math.max(
         state.nextCheckAt || 0,
         now + a.subject.intervalMs,
@@ -329,34 +337,40 @@ export class SubjectCoordinator {
           id,
           checkAt: now,
           incomingSeq: state.lastActivitySeq || 0,
+          ...(note && { note }),
           nextCheckAt,
           priorNextCheckAt: state.nextCheckAt,
         },
       });
     });
+    return candidate && { ...candidate, ...(note && { nextCheckNote: note }) };
   }
   submitLife(agentId, id, turnId) {
     return this.runtime.gaiaLife.submitted(agentId, id, turnId, () =>
-      this.settleLifeBudget(agentId, id, false),
+      this.settleLifeBudget(agentId, id, "submitted"),
     );
   }
   finishLife(agentId, id, turnId, outcome) {
     return this.runtime.gaiaLife.finish(agentId, id, turnId, outcome, () =>
-      this.settleLifeBudget(agentId, id, outcome === "not-submitted"),
+      this.settleLifeBudget(agentId, id, outcome),
     );
   }
-  settleLifeBudget(agentId, id, refund) {
+  settleLifeBudget(agentId, id, outcome) {
     // Called inside the queue's settlement transaction. If the backend may
     // have received input, its check remains charged even across restart.
     const memory = this.memory(agentId);
     const { gaiaLifeBudget: budget, ...state } = memory.state(SUBJECT);
     if (budget?.id !== id) return;
-    if (refund) {
+    const sameAppointment =
+      state.nextCheckAt === budget.nextCheckAt &&
+      state.nextCheckNote === budget.note;
+    if (sameAppointment && outcome === "submitted") delete state.nextCheckNote;
+    if (outcome === "not-submitted") {
       const checks = [...(state.checks || [])];
       const index = checks.lastIndexOf(budget.checkAt);
       if (index !== -1) checks.splice(index, 1);
       state.checks = checks;
-      if (state.nextCheckAt === budget.nextCheckAt) {
+      if (sameAppointment) {
         if (budget.priorNextCheckAt === undefined) delete state.nextCheckAt;
         else state.nextCheckAt = budget.priorNextCheckAt;
       }
