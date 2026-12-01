@@ -1,3 +1,4 @@
+import { dreamSources } from "../src/dream/source-filter.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -916,4 +917,66 @@ test("rewriting the same personal diary or relabelling an external inference doe
   apply(op("impression:weather", diary("我又想起昨天的天气。")));
   assert.equal(read("self:museum").confidence, 0.4);
   assert.equal(read("impression:weather").confidence, 0.4);
+});
+
+test("a first traceable confirmation anchors an old impression without raising its score", (t) => {
+  const { runtime, store } = fixture(t),
+    mem = store.bind(role);
+  const impression = mem.diaryWrite({
+    title: "旧印象",
+    body: "以前好像听说过。",
+  });
+  const apply = (op) => {
+    const { snapshot } = startDream(runtime, role, options);
+    const shown = access(snapshot);
+    const reader = dreamSources(
+      runtime,
+      { agentId: role, conversation: "@dream" },
+      snapshot.cursorEnd,
+    );
+    for (const id of op.evidenceIds) {
+      const source = reader.read(id);
+      shown.privateRead.add(id);
+      shown.fingerprints.set(id, source.fingerprint);
+    }
+    return commitDream(runtime, snapshot, patch(op), shown);
+  };
+  apply({ ...add([impression.id]), scopeId: "global", confidence: 0.4 });
+  const current = () =>
+    store.db.prepare("SELECT * FROM cognitions WHERE agent_id=?").get(role);
+  const confirm = (id) =>
+    apply({
+      op: "REINFORCE",
+      targetId: current().id,
+      expectedVersion: current().version,
+      evidenceIds: [id],
+      reason: "本人再次说明。",
+    });
+  const first = append(mem, "first-confirmation");
+  confirm(first.id);
+  assert.equal(current().confidence, 0.4);
+  assert.equal(current().version, 2);
+  assert(
+    store.db
+      .prepare(
+        "SELECT 1 FROM cognition_evidence WHERE cognition_id=? AND source_id=?",
+      )
+      .get(current().id, first.id),
+  );
+  confirm(first.id);
+  assert.equal(current().version, 2);
+  confirm(append(mem, "later-confirmation").id);
+  assert.equal(current().confidence, 0.5);
+  rollbackCognition(runtime, role, current().id, {
+    version: 1,
+    expectedVersion: 3,
+  });
+  assert.equal(current().confidence, 0.4);
+  assert(
+    !store.db
+      .prepare(
+        "SELECT 1 FROM cognition_evidence WHERE cognition_id=? AND cognition_version=? AND source_id=?",
+      )
+      .get(current().id, current().version, first.id),
+  );
 });

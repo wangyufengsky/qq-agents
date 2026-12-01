@@ -50,7 +50,7 @@ export const dreamDefinitions = {
     }),
   ],
   [DREAM_SUBMIT]: [
-    "提交本次认知巩固补丁，支持 ADD、UPDATE、MERGE、LINK、ARCHIVE、REINFORCE、WEAKEN。REINFORCE 和 WEAKEN 可请求微调分数，每次最多 0.2。UPDATE 和 REINFORCE 提高外部事实或他人偏好的 confidence 都需要可确认的新独立来源，每次最多 0.2。同源、未知和部分可追溯材料可以用于 UPDATE 重新解释或缩小范围、降低 confidence。importance 表示召回优先级，可单独调整。自身体验和兴趣用 reflection + subjective，可引用新的亲历日记。冲突可用 WEAKEN 标记争议。自身发言与引用它的日记不能作为推断正确的新印证，同伴自述偏好可按本人主题核对。仅引用实际展示过的本轮安全证据，日记按展示的修订绑定，留言板帖子和评论分别引用各自的 id；reason 说明本次认识为何形成或改变。旧纠正被替代后可依据新证据为同一主题 ADD 新认知；无变更时传空 operations 及非空 noChangesReason。校验失败可在本轮修正。accepted 表示当前提议通过校验，框架会在模型回合正常结束后复查来源和版本并原子提交。",
+    "提交本次认知巩固补丁，支持 ADD、UPDATE、MERGE、LINK、ARCHIVE、REINFORCE、WEAKEN。REINFORCE 和 WEAKEN 可请求微调分数，每次最多 0.2。UPDATE 和 REINFORCE 提高外部事实或他人偏好的 confidence 都需要可确认的新独立来源，每次最多 0.2。旧印象缺少可比较的出处时，REINFORCE 会保留第一份可核实的独立材料，确信度维持原值。后续不同的新来源可以强化。同源、未知和部分可追溯材料可以用于 UPDATE 重新解释或缩小范围、降低 confidence。importance 表示召回优先级，可单独调整。自身体验和兴趣用 reflection + subjective，可引用新的亲历日记。冲突可用 WEAKEN 标记争议。自身发言与引用它的日记不能作为推断正确的新印证，同伴自述偏好可按本人主题核对。仅引用实际展示过的本轮安全证据，日记按展示的修订绑定，留言板帖子和评论分别引用各自的 id；reason 说明本次认识为何形成或改变。旧纠正被替代后可依据新证据为同一主题 ADD 新认知；无变更时传空 operations 及非空 noChangesReason。校验失败可在本轮修正。accepted 表示当前提议通过校验，框架会在模型回合正常结束后复查来源和版本并原子提交。",
     cognitionPatch,
   ],
 };
