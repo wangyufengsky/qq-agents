@@ -87,7 +87,9 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
   ) {
     const view = runtime.gaia.observeFor(ctx.agentId, ctx);
     if (
-      !view.entities.some(({ id }) => id === args.entityId) &&
+      !view.entities.some(
+        (/** @type {{id:string}} */ entity) => entity.id === args.entityId,
+      ) &&
       view.avatar.id !== args.entityId
     )
       throw Error("GAIA_TARGET_UNAVAILABLE");
