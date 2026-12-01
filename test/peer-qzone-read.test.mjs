@@ -1,12 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  config,
-  fixture,
-  context,
-  disclosureApproval,
-  FakeTransport,
-} from "./helpers.mjs";
+import { config, fixture, context, FakeTransport } from "./helpers.mjs";
 import { OneBot } from "../src/transport/onebot.mjs";
 
 const name = "qq_peer_qzone_read";
@@ -81,7 +75,7 @@ test("private reads bind to the current peer and record source claims without gr
     .get(result.source.recordId);
   assert.equal(row.kind, "external.read");
   assert.deepEqual(JSON.parse(row.payload).protectedPeerQzoneTargets, [person]);
-  assert(f.ctx.privateRead.has("peer-qzone:" + person));
+  assert(!f.ctx.privateRead.has("peer-qzone:" + person));
   f.runtime.assertDisclosure(f.ctx);
   assert.equal(f.ctx.sendCount, 0);
   assert.equal(f.m.state(own).replyBatchSends, before.replyBatchSends);
@@ -133,28 +127,35 @@ test("core rechecks gateway membership identity before reading any space", async
   assert.equal(f.calls.length, 0);
 });
 
-test("reading a group member protects this and later turns, and a new read invalidates the previous grant", async (t) => {
+test("reading a real post leaves ordinary actions available in this and the next turn", async (t) => {
   const f = setup(t),
-    ctx = context(f.runtime, "agent-0", group);
+    role = f.runtime.agent("agent-0");
+  role.tools.push("web_fetch");
+  role.network.autonomous = true;
+  const ctx = context(f.runtime, role.id, group);
   const first = await read(f, { userId: person }, ctx);
+  assert(first.posts.length);
+  assert.match(first.notice, /不要到处说别人的 QQ 空间帖子/);
+  const calls = [];
+  f.runtime.fetchPublicPage = async (url) => {
+    calls.push(url);
+    return { body: "天气明朗" };
+  };
+  for (const [i, turn] of [ctx, context(f.runtime, role.id, group)].entries()) {
+    await f.runtime.callTool(turn, "web_fetch", {
+      url: "https://example.com/weather",
+    });
+    const receipt = await f.runtime.send(turn, {
+      requestId: "after-read-" + i,
+      text: "晚点一起去花园吧。",
+    });
+    assert.equal(receipt.status, "sent");
+  }
+  assert.equal(calls.length, 2);
   await assert.rejects(
-    f.runtime.send(ctx, { requestId: "before-grant", text: "引用空间" }),
-    /REQUIRES_DISCLOSURE_GRANT/,
+    f.runtime.callTool(ctx, "memory_read", { id: first.source.recordId }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
   );
-  f.runtime.grant(disclosureApproval(ctx));
-  f.runtime.assertDisclosure(ctx);
-  const second = await read(f, { userId: person }, ctx);
-  assert.notEqual(second.source.recordId, first.source.recordId);
-  assert.throws(
-    () => f.runtime.assertDisclosure(ctx),
-    /REQUIRES_DISCLOSURE_GRANT/,
-  );
-  const next = context(f.runtime, "agent-0", group);
-  assert.throws(
-    () => f.runtime.assertDisclosure(next),
-    /REQUIRES_DISCLOSURE_GRANT/,
-  );
-  assert.equal(f.transport.sent.length, 0);
 });
 
 test("schema rejects caller identity, arbitrary URLs and out-of-range limits", async (t) => {
