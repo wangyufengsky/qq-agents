@@ -1,4 +1,5 @@
 // @ts-check
+import { recordCognitionCitation } from "../core/disclosure-reads.mjs";
 import { receiveCognitions } from "./influence.mjs";
 import { prepared } from "../core/recall-boundary.mjs";
 import { visibleCognitionEvidence } from "./store.mjs";
@@ -10,7 +11,7 @@ import {
 import { storyOpening } from "./consumption.mjs";
 
 /** @typedef {import("./store.mjs").Cognition} Cognition */
-/** @typedef {{cognitionRefs?:string[],shown?:Record<string,number>,line:string,evidenceIds:string[],commitDream?:()=>void}} Opening */
+/** @typedef {{cognitionRefs?:string[],citations?:[string,string][],shown?:Record<string,number>,line:string,evidenceIds:string[],commitDream?:()=>void}} Opening */
 /** @typedef {{line:string,refresh:() => Opening}} PreparedOpening */
 
 /** @typedef {{id:string,version:number,content?:string,status?:string,fromPrivate?:boolean}} OpeningItem */
@@ -205,6 +206,8 @@ function cognitionOpening(
       );
       const items = [],
         evidenceIds = new Set();
+      /** @type {[string,string][]} */
+      const citations = [];
       if (currentRole.dream?.enabled && currentRole.dream.cognitive.enabled)
         for (const { item, fingerprints, removed } of candidates) {
           if (removed) {
@@ -241,13 +244,17 @@ function cognitionOpening(
           if (!evidence || evidence.length !== fingerprints.size) continue;
           items.push(item);
           currentShown[item.id] = item.version;
-          for (const id of evidence) evidenceIds.add(id);
+          for (const id of evidence) {
+            evidenceIds.add(id);
+            citations.push([id, `cognition:${item.id}:${item.version}`]);
+          }
         }
       return {
         shown: currentShown,
         cognitionRefs: items
           .filter((item) => !item.status)
           .map((item) => `cognition:${item.id}:${item.version}`),
+        citations,
         evidenceIds: [...evidenceIds],
         line: cognitionLine(
           items,
@@ -309,6 +316,11 @@ export function commitCognitionContext(memory, ctx, opening) {
     });
   receiveCognitions(ctx, opening.cognitionRefs ?? []);
   opening.commitDream?.();
-  for (const id of opening.evidenceIds) ctx.privateRead.add(id);
+  if (opening.citations) {
+    for (const [id, owner] of opening.citations)
+      recordCognitionCitation(ctx.privateRead, id, owner);
+  } else {
+    for (const id of opening.evidenceIds) ctx.privateRead.add(id);
+  }
   if (opening.evidenceIds.length) ctx.persistTaint?.();
 }

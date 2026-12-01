@@ -141,6 +141,8 @@ function awakeningMaterial(runtime, ctx) {
   /** @type {AwakeningSummary[]} */
   const summaries = [];
   const cognitionRefs = [];
+  /** @type {[string,string][]} */
+  const citations = [];
   /** @type {Map<string,string>} */
   const evidence = new Map();
   for (const row of rows) {
@@ -161,6 +163,8 @@ function awakeningMaterial(runtime, ctx) {
       continue;
     /** @type {Map<string,string>} */
     const fingerprints = new Map();
+    /** @type {[string,string][]} */
+    const currentCitations = [];
     let fromPrivate = records.some((record) => record?.from_private);
     if (
       !records.every(
@@ -169,6 +173,10 @@ function awakeningMaterial(runtime, ctx) {
           visibleCognitionEvidence(db, record, (id, revision) => {
             const source = read(id, revision);
             if (source) {
+              currentCitations.push([
+                id,
+                `cognition:${record.id}:${record.version}`,
+              ]);
               fingerprints.set(
                 id,
                 (fingerprints.get(id) ?? "") + source.fingerprint,
@@ -182,6 +190,7 @@ function awakeningMaterial(runtime, ctx) {
       )
     )
       continue;
+    citations.push(...currentCitations);
     for (const [id, fingerprint] of fingerprints)
       evidence.set(id, (evidence.get(id) ?? "") + fingerprint);
     summaries.push({
@@ -198,6 +207,7 @@ function awakeningMaterial(runtime, ctx) {
     ? {
         summaries,
         cognitionRefs,
+        citations,
         evidence: [...evidence],
         runId: rows[0].run_id,
       }
@@ -235,6 +245,7 @@ export function subjectDreamOpening(runtime, ctx) {
       return {
         line: render(checked, fictional),
         cognitionRefs: checked?.cognitionRefs ?? [],
+        citations: checked?.citations,
         evidenceIds: checked?.evidence.map(([id]) => id) ?? [],
         commitDream: () => story?.commit(!!fictional),
       };

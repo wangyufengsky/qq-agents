@@ -380,6 +380,7 @@ export class ContextLifecycle {
       ...extra,
       session: null,
       disclosureTaint: [],
+      cognitionCitations: [],
       // Continuity holds source IDs only; handoff() re-checks them at the boundary.
       continuity: (keepContinuity && state.continuity) || {
         anchors: [],
