@@ -5,7 +5,7 @@ import {
   storedEvidence,
   visibleCognitionEvidence,
 } from "./store.mjs";
-import { dreamSources } from "./source-filter.mjs";
+import { dreamSources, dreamEvidenceId } from "./source-filter.mjs";
 
 const day = 86_400_000;
 /** @typedef {{id:string,version:number,content:string,subjectKey:string,confidence:number,epistemicStatus:string,reasons:string[],evidenceIds:string[]}} Review */
@@ -106,7 +106,9 @@ export function deepReviewCandidates(runtime, agentId, limits) {
         confidence: row.confidence,
         epistemicStatus: row.epistemic_status,
         reasons,
-        evidenceIds: refs.slice(0, 4).map((ref) => ref.source_id),
+        evidenceIds: refs
+          .slice(0, 4)
+          .map((ref) => dreamEvidenceId(ref.source_id, ref.source_revision)),
       });
   }
   return candidates

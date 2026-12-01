@@ -104,7 +104,9 @@ for (const mode of ["nap", "deep"])
         assert.equal(previous.reason, priorReason);
         assert.equal(previous.confidence, 0.7);
         assert.equal(previous.importance, 0.5);
-        assert.deepEqual(previous.evidenceIds, [diary.id]);
+        assert.deepEqual(previous.evidenceIds, [
+          `diary-revision:1:${diary.id}`,
+        ]);
         assert.deepEqual(previous.originals, [
           {
             id: first.id,
@@ -190,3 +192,122 @@ for (const mode of ["nap", "deep"])
       ],
     );
   });
+
+test("deep review reads and cites the two actual diary revisions independently", async (t) => {
+  const cfg = config(2);
+  const role = cfg.agents[0];
+  role.dream.enabled = true;
+  let diary, other, historical, latest;
+  const propose = (ids, subjectKey) => ({
+    schemaVersion: 1,
+    awakeningSummary: "",
+    noChangesReason: null,
+    operations: [
+      {
+        op: "ADD",
+        scopeId: "global",
+        category: "reflection",
+        subjectKey,
+        content: "核对约定日期。",
+        epistemicStatus: "reported",
+        evidenceIds: ids,
+        importance: 0.5,
+        confidence: 0.4,
+        reason: "当时记下的日期。",
+      },
+    ],
+  });
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run: async ({ prompt, callTool, tools }) => {
+      if (!latest)
+        return callTool(
+          "dream_cognition_submit",
+          propose([diary.id], "fixture:first"),
+        );
+      const [candidate] = JSON.parse(prompt.match(/复审候选：(.+)\n/)[1]);
+      [historical] = candidate.evidenceIds;
+      assert.match(
+        tools.find((tool) => tool.name === "memory_read").description,
+        /evidenceId/,
+      );
+      await assert.rejects(
+        callTool(
+          "dream_cognition_submit",
+          propose([historical], "fixture:diff"),
+        ),
+        /DREAM_EVIDENCE_NOT_SHOWN/,
+      );
+      await assert.rejects(
+        callTool("memory_read", { id: historical.replace(diary.id, other.id) }),
+        /DREAM_EVIDENCE_NOT_FOUND/,
+      );
+      await assert.rejects(
+        callTool("memory_read", {
+          id: historical.replace("revision:1:", "revision:9:"),
+        }),
+        /DREAM_EVIDENCE_NOT_FOUND/,
+      );
+      const originalMetadata = store.db
+        .prepare(
+          "SELECT metadata FROM diary_revisions WHERE id=? AND revision=1",
+        )
+        .get(diary.id).metadata;
+      const setMetadata = store.db.prepare(
+        "UPDATE diary_revisions SET metadata=? WHERE id=? AND revision=1",
+      );
+      setMetadata.run(
+        JSON.stringify({
+          ...JSON.parse(originalMetadata),
+          protectedOperations: true,
+        }),
+        diary.id,
+      );
+      await assert.rejects(
+        callTool("memory_read", { id: historical }),
+        /RECALL_SOURCE_NOT_ALLOWED/,
+      );
+      setMetadata.run(originalMetadata, diary.id);
+      const current = await callTool("memory_read", { id: diary.id });
+      const original = await callTool("memory_read", { id: historical });
+      assert.equal(original.evidenceId, historical);
+      assert.match(original.text, /周六/);
+      assert.match(current.text, /周日/);
+      assert.equal(current.revision, 2);
+      assert.equal(original.revision, 1);
+      const receipt = await callTool(
+        "dream_cognition_submit",
+        propose([historical, diary.id, current.evidenceId], "fixture:diff"),
+      );
+      assert.equal(receipt.status, "accepted");
+    },
+  });
+  const own = store.bind(role.id);
+  diary = own.diaryWrite({ title: "安排", body: "周六" });
+  other = store
+    .bind(cfg.agents[1].id)
+    .diaryWrite({ title: "安排", body: "其他角色的日记" });
+  assert.equal((await runtime.dreams.run(role.id)).status, "COMMITTED");
+  latest = own.diaryRevise({
+    id: diary.id,
+    expectedRevision: 1,
+    title: "安排",
+    body: "周日",
+  });
+  assert.equal(
+    (await runtime.dreams.run(role.id, { mode: "deep" })).status,
+    "COMMITTED",
+  );
+  const refs = store.db
+    .prepare(
+      "SELECT e.source_id,e.source_revision FROM cognition_evidence e JOIN cognitions c ON c.agent_id=e.agent_id AND c.id=e.cognition_id WHERE c.agent_id=? AND c.subject_key=? ORDER BY e.source_revision",
+    )
+    .all(role.id, "fixture:diff");
+  assert.deepEqual(
+    refs.map((r) => [r.source_id, r.source_revision]),
+    [
+      [diary.id, 1],
+      [diary.id, 2],
+    ],
+  );
+});

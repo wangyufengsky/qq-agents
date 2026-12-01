@@ -493,6 +493,32 @@ export function dreamSources(runtime, ctx, limits) {
   };
 }
 
+/** @param {string} id @param {number} [revision] */
+export function dreamEvidenceId(id, revision) {
+  return revision ? `diary-revision:${revision}:${id}` : id;
+}
+
+/** @param {ReturnType<typeof dreamSources>["read"]} read @param {string} id */
+export function readDreamEvidence(read, id) {
+  const match = /^diary-revision:([1-9]\d*):(.+)$/.exec(id);
+  if (!match) return read(id);
+  const revision = Number(match[1]);
+  return Number.isSafeInteger(revision) ? read(match[2], revision) : undefined;
+}
+
+/** @param {{privateRead:Set<string>,fingerprints:Map<string,string>}} ctx @param {DreamSource[]} records @param {boolean} [pinned] */
+export function recordDreamSources(ctx, records, pinned = false) {
+  for (const item of records) {
+    // An explicit historical read cannot replace the receipt for a bare, current ID.
+    const keys = new Set([dreamEvidenceId(item.id, item.revision)]);
+    if (!pinned) keys.add(item.id);
+    for (const key of keys) {
+      ctx.privateRead.add(key);
+      ctx.fingerprints.set(key, item.fingerprint);
+    }
+  }
+}
+
 /** @param {DreamSource} source @param {number} [maxChars] */
 export function visibleSource(source, maxChars = 1600) {
   const {
@@ -512,6 +538,7 @@ export function visibleSource(source, maxChars = 1600) {
     id,
     type,
     revision,
+    ...(revision && { evidenceId: dreamEvidenceId(id, revision) }),
     scopeId,
     sourceScopes,
     time,
