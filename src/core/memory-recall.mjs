@@ -156,7 +156,15 @@ function evidence(runtime, ctx, ids, beforeSeq) {
           .includes("dream_search")
       )
         continue;
-      const dream = readChatDream(runtime, ctx, id);
+      const dream = readChatDream(
+        runtime,
+        {
+          ...ctx,
+          runtimeKind: "functional-agent",
+          evidenceBeforeSeq: beforeSeq,
+        },
+        id,
+      );
       if (
         dream &&
         (dream.kind === "story" ||
@@ -807,7 +815,15 @@ async function lookup(runtime, ctx, route, reason, cues, { cue, query } = {}) {
     runtime.toolsFor(role, ctx.conversation).includes("dream_search");
   const dreamRows = () =>
     includeDreams
-      ? searchChatDreams(runtime, ctx, { terms, limit: 3 }).items
+      ? searchChatDreams(
+          runtime,
+          {
+            ...ctx,
+            runtimeKind: "functional-agent",
+            evidenceBeforeSeq: beforeSeq,
+          },
+          { terms, limit: 3 },
+        ).items
       : [];
   const combine = (lexical, semantic) =>
     mergeCandidates(mergeCandidates(lexical, semantic), dreamRows());

@@ -149,6 +149,7 @@ const desktopLocalTools = new Set([
   DESKTOP_BROWSER_CONTROL,
 ]);
 const desktopImplicitTools = new Set([
+  ...CHAT_DREAM_TOOLS,
   ...CHAT_MIND_TOOLS,
   ...BOARD_TOOLS,
   ...HOME_TOOLS,
@@ -230,7 +231,10 @@ export function toolAvailable(
       agent.dream?.enabled &&
       (agent.dream.cognitive?.enabled || agent.dream.imaginative?.enabled) &&
       agent.tools.includes("memory_search") &&
-      /^(group|private):\d+$/.test(conversation)
+      (/^(group|private):\d+$/.test(conversation) ||
+        conversation === "@subject" ||
+        (conversation === DESKTOP_CONVERSATION &&
+          config?.desktopHome?.enabled === true))
     );
   if (name === DESKTOP_ROLE_MAIL)
     return (
