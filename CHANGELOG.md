@@ -8,7 +8,7 @@
 
 ## 0.6.0（2026-12-01）
 
-### 发布 Project Psyche 0.6.0
+### 发布 Project Psyche 0.6.0（[#452](https://github.com/wangyufengsky/qq-agents/pull/452)）
 
 归档自 0.5.12 以来的角色图谱、梦境、认知修订、聊天交接与花园更新，同步应用和锁文件版本。从 0.5.12 升级时主 SQLite 自动升至 Schema 12。请先备份配置和数据库，回退时使用升级前的配套备份。
 
