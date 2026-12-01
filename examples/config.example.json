@@ -19,6 +19,7 @@
   },
   "gaia": {
     "enabled": false,
+    "lifeEnabled": false,
     "avatarRoles": []
   },
   "desktopHome": {

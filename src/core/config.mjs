@@ -3,7 +3,11 @@ import { homeSocialPolicySchema } from "../home/social-policy.mjs";
 import { homePolicySchema } from "../home/policy.mjs";
 import { gamePolicy, agentGamePolicy } from "../games/framework/policy.mjs";
 import fs from "node:fs";
-import { CREATIVE_INTENTION, TOOL_NAMES } from "../tools/names.mjs";
+import {
+  CREATIVE_INTENTION,
+  GAIA_INTENTION,
+  TOOL_NAMES,
+} from "../tools/names.mjs";
 import { appsPolicySchema } from "../apps/policy.mjs";
 import { githubPolicySchema } from "../github/policy.mjs";
 import {
@@ -272,6 +276,7 @@ export const configSchema = z
     gaia: z
       .object({
         enabled: z.boolean().default(false),
+        lifeEnabled: z.boolean().default(false),
         avatarRoles: z
           .array(id)
           .max(64)
@@ -567,6 +572,7 @@ export const configSchema = z
                 (name) =>
                   ![
                     CREATIVE_INTENTION,
+                    GAIA_INTENTION,
                     "video_read",
                     "garden_read",
                     "garden_act",

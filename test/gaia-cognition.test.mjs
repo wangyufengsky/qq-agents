@@ -1,0 +1,368 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { validateConfig } from "../src/core/config.mjs";
+import { cognitionSupport } from "../src/dream/lineage.mjs";
+import { dreamLag } from "../src/dream/scheduler.mjs";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
+import { restoreExport } from "../src/memory/migrate.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { matchingWorldIntentions } from "../src/memory/world-intentions.mjs";
+import { GAIA_INTENTION, GAIA_TOOLS } from "../src/tools/names.mjs";
+import { config, context, fixture, raw } from "./helpers.mjs";
+
+function configured() {
+  const cfg = config(2);
+  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  for (const role of cfg.agents) {
+    role.tools.push(...GAIA_TOOLS, GAIA_INTENTION);
+    role.subject.enabled = true;
+    role.subject.offlineReview = true;
+  }
+  return cfg;
+}
+
+function setup(t, { cfg = configured(), run } = {}) {
+  const f = fixture(t, { cfg, run });
+  let now = 100;
+  f.runtime.clock = () => new Date(now);
+  f.runtime.initializeRuntime();
+  return {
+    ...f,
+    tick: (ms) => {
+      now += ms;
+      f.runtime.syncGaia();
+    },
+  };
+}
+
+const subject = "agent-0";
+const other = "agent-1";
+const source = (id) => ({ source_id: id, source_type: "event" });
+
+function experienceIds(store, agentId) {
+  return store.db
+    .prepare(
+      "SELECT id,payload FROM events WHERE agent_id=? AND kind='gaia.experience' ORDER BY seq",
+    )
+    .all(agentId)
+    .map(({ id, payload }) => ({ id, ...JSON.parse(payload) }));
+}
+
+test("confirmed avatar action and later observation share a single dream evidence root", async (t) => {
+  const { runtime, store } = setup(t);
+  const ctx = context(runtime, subject);
+  ctx.turnId = "fixture-gaia-turn";
+  const view = await runtime.callTool(ctx, "gaia_observe", {});
+  const movement = view.availableActions.find(
+    ({ action }) => action === "move",
+  );
+  assert.ok(movement);
+  const receipt = await runtime.callTool(ctx, "gaia_act", {
+    ...movement,
+    requestId: "visit-own-room",
+  });
+  assert.equal(receipt.status, "succeeded");
+  await runtime.callTool(ctx, "gaia_observe", {});
+  const [, action, observation] = experienceIds(store, subject);
+  assert.equal(action.turnId, ctx.turnId);
+  assert.equal(observation.turnId, ctx.turnId);
+  const reader = dreamSources(
+    runtime,
+    { agentId: subject, conversation: "@dream" },
+    allDreamSources,
+  );
+  const witness = reader.readLineage(observation.id);
+  assert.equal(witness.source.observed, true);
+  assert.equal(witness.roots.length, 1);
+  assert.equal(
+    witness.roots[0].key,
+    reader.readLineage(action.id).roots[0].key,
+  );
+  assert.equal(
+    cognitionSupport(
+      reader,
+      [source(action.id)],
+      [source(observation.id)],
+      false,
+    ),
+    "same",
+  );
+
+  const outsider = dreamSources(
+    runtime,
+    { agentId: other, conversation: "@dream" },
+    allDreamSources,
+  );
+  assert.equal(outsider.readLineage(action.id), null);
+  const rejected = await runtime.callTool(ctx, "gaia_act", {
+    action: "move",
+    requestId: "nonexistent-place",
+    target: "missing",
+    expectedVersion: 2,
+  });
+  assert.equal(rejected.status, "rejected");
+  const denied = experienceIds(store, subject).at(-1);
+  const notEvidence = reader.readLineage(denied.id);
+  assert.equal(notEvidence.source.observed, false);
+  assert.deepEqual(notEvidence.roots, []);
+  assert.equal((await dreamLag(runtime, subject)).events, 2);
+  assert.equal((await dreamLag(runtime, other)).events, 0);
+});
+
+test("real Memory Agent can recall the role's confirmed world experiences by explicit scope", async (t) => {
+  const cfg = configured();
+  const role = cfg.agents[0];
+  role.wake.participation = 0;
+  role.ownerIds = ["30000"];
+  role.tools.push("memory_recall");
+  role.functionalAgents = {
+    qq: { kind: "qq-dialogue", delegatesTo: ["memory"] },
+    memory: {
+      kind: "memory",
+      enabled: true,
+      backendId: "recall-fixture",
+      pilot: { groups: ["20000"] },
+    },
+  };
+  cfg.backends.push({
+    id: "recall-fixture",
+    label: "Fixture recall",
+    type: "dsh",
+    baseUrl: "http://127.0.0.1:9",
+    functionalAgentOnly: true,
+    provider: "fixture",
+    model: "fixture-fast",
+  });
+  let expected, returned;
+  const f = setup(t, {
+    cfg: validateConfig(cfg),
+    async run(p) {
+      if (!p.modelSelection) {
+        returned = await p.callTool("memory_recall", { query: "plant" });
+        return;
+      }
+      assert.match(p.instructions, /模拟世界经历/);
+      const defaultHits = await p.callTool("memory_search", { query: "plant" });
+      assert.ok(!defaultHits.items.some(({ id }) => id === expected));
+      const hits = await p.callTool("memory_search", {
+        query: "plant",
+        conversation: "@gaia",
+      });
+      assert.equal(hits.items[0].id, expected);
+      assert.equal(hits.items[0].sourceKind, "world-experience");
+      await p.callTool("functional_agent_result", {
+        evidenceIds: [expected],
+        contribution: "回想起自己在模拟世界看到的植物。",
+      });
+    },
+  });
+  await f.runtime.callTool(context(f.runtime), "gaia_observe", {});
+  expected = experienceIds(f.store, subject)[0].id;
+  await f.runtime.ingest(
+    "qq-0",
+    raw(1, {
+      message: [
+        { type: "text", data: { text: "回想你在模拟花园看到的 plant" } },
+      ],
+    }),
+  );
+  const input = f.store.db
+    .prepare("SELECT seq FROM events WHERE agent_id=? AND message_id='1'")
+    .get(subject);
+  assert.ok(input);
+  await f.runtime.runTurn(subject, "group:20000", {
+    reasons: [{ reason: "mention", seq: input.seq }],
+  });
+  assert.ok(
+    returned,
+    "the dialogue receives the independently reviewed result",
+  );
+  assert.match(JSON.stringify(returned), /world-experience/);
+  assert.match(JSON.stringify(returned), new RegExp(expected));
+});
+
+test("the subject can revise a private world intention, verify action feedback, export it, and leave it abandoned", async (t) => {
+  const { runtime, store, tick } = setup(t);
+  const ctx = context(runtime, subject, "@subject");
+  const peer = context(runtime, other, "@subject");
+  const observation = await runtime.callTool(ctx, "gaia_observe", {});
+  const { worldId } = observation;
+  const manage = (args) =>
+    runtime.callTool(
+      context(runtime, subject, "@subject"),
+      GAIA_INTENTION,
+      args,
+    );
+  const proposed = {
+    operation: "create",
+    worldId,
+    goal: "照顾花园的植株",
+    eventType: "plant.grew",
+    entityId: "plant",
+  };
+  assert.ok(
+    runtime
+      .toolsFor(runtime.agent(subject), "@subject")
+      .includes(GAIA_INTENTION),
+  );
+  assert.ok(
+    !runtime
+      .toolsFor(runtime.agent(subject), "group:20000")
+      .includes(GAIA_INTENTION),
+  );
+  await assert.rejects(
+    manage({ ...proposed, entityId: "a-hidden-object" }),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  const intention = await manage(proposed);
+  const { id } = intention;
+  await assert.rejects(
+    runtime.callTool(peer, GAIA_INTENTION, { operation: "read", id }),
+    /GAIA_INTENTION_NOT_FOUND/,
+  );
+  const memory = store.bind(subject);
+  assert.equal(
+    matchingWorldIntentions(memory, worldId, {
+      type: "plant.grew",
+      entityId: "plant",
+    })[0].id,
+    id,
+  );
+
+  const paused = await manage({
+    operation: "set-status",
+    id,
+    expectedRevision: 1,
+    status: "paused",
+  });
+  assert.equal(paused.revision, 2);
+  assert.deepEqual(
+    matchingWorldIntentions(memory, worldId, {
+      type: "plant.grew",
+      entityId: "plant",
+    }),
+    [],
+  );
+  await assert.rejects(
+    manage({
+      operation: "set-status",
+      id,
+      expectedRevision: 1,
+      status: "active",
+    }),
+    /GAIA_INTENTION_CONFLICT/,
+  );
+  let current = await manage({
+    operation: "set-status",
+    id,
+    expectedRevision: 2,
+    status: "active",
+  });
+  current = await manage({
+    operation: "revise",
+    id,
+    expectedRevision: current.revision,
+    entityId: null,
+    eventType: "activity.completed",
+  });
+  const care = observation.availableActions.find(
+    ({ action }) => action === "start-care",
+  );
+  const requestId = "my-care";
+  const receipt = await runtime.callTool(ctx, "gaia_act", {
+    ...care,
+    requestId,
+  });
+  assert.equal(receipt.status, "running");
+  await assert.rejects(
+    manage({
+      operation: "link-action",
+      id,
+      expectedRevision: current.revision,
+      requestId: "missing",
+    }),
+    /GAIA_ACTION_NOT_FOUND/,
+  );
+  const binding = { operation: "link-action", id, requestId };
+  current = await manage({ ...binding, expectedRevision: current.revision });
+  assert.equal(current.action.status, "running");
+  assert.deepEqual(
+    matchingWorldIntentions(memory, worldId, {
+      type: "activity.completed",
+      requestId: "other-care",
+    }),
+    [],
+  );
+  assert.equal(
+    matchingWorldIntentions(memory, worldId, {
+      type: "activity.completed",
+      payload: { activityId: receipt.activityId },
+    })[0].id,
+    id,
+  );
+
+  tick(1000);
+  const received = context(runtime, subject, "@subject");
+  const staged = await runtime.callModelTool(
+    received,
+    "gaia_action_status",
+    { requestId },
+    { deferInput: true },
+  );
+  assert.equal(staged.status, "completed");
+  assert.equal(
+    (await manage({ operation: "read", id })).intention.action.status,
+    "running",
+  );
+  const finalized = await runtime.finalizeToolOutput(received, staged, {
+    encode(value) {
+      const text = JSON.stringify(value);
+      return { wire: text, text };
+    },
+  });
+  assert.equal(
+    runtime.commitToolOutput(received, finalized.receipt, finalized.wire),
+    true,
+  );
+  current = (await manage({ operation: "read", id })).intention;
+  current = await manage({ ...binding, expectedRevision: current.revision });
+  assert.equal(current.action.status, "completed");
+  assert.ok(current.action.eventSeq > receipt.eventSeq);
+  assert.equal(
+    (await manage({ ...binding, expectedRevision: current.revision })).revision,
+    current.revision,
+  );
+  current = await manage({
+    operation: "set-status",
+    id,
+    expectedRevision: current.revision,
+    status: "abandoned",
+  });
+  await assert.rejects(
+    manage({
+      operation: "set-status",
+      id,
+      expectedRevision: current.revision,
+      status: "active",
+    }),
+    /GAIA_INTENTION_ABANDONED/,
+  );
+  const read = await manage({ operation: "read", id });
+  assert.deepEqual(
+    read.history.map(({ revision }) => revision),
+    [7, 6, 5, 4, 3, 2, 1],
+  );
+
+  const restored = new MemoryStore(":memory:");
+  t.after(() => restored.close());
+  restoreExport(restored.bind(subject), memory.export());
+  const exported = restored.bind(subject).export();
+  assert.deepEqual(
+    exported.tables.world_intentions,
+    memory.export().tables.world_intentions,
+  );
+  assert.deepEqual(
+    exported.tables.world_intention_revisions,
+    memory.export().tables.world_intention_revisions,
+  );
+});

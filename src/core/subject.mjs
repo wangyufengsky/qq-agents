@@ -220,6 +220,67 @@ export class SubjectCoordinator {
     m.setState(SUBJECT, { ...state, nextCheckAt, nextCheckNote: note });
     return { nextCheckAt };
   }
+  lifeAvailable(a) {
+    const r = this.runtime;
+    return (
+      r.config.gaia?.enabled &&
+      r.config.gaia.lifeEnabled &&
+      r.config.gaia.avatarRoles.includes(a.id) &&
+      a.tools.includes("gaia_observe")
+    );
+  }
+  lifeHasPriority(a) {
+    const r = this.runtime;
+    if (
+      !this.lifeAvailable(a) ||
+      !r.writable(a, SUBJECT) ||
+      roleRest(r, a) ||
+      rhythmStatus(r, a, true).state === "sleeping" ||
+      r.dreams.busy(a.id) ||
+      r.games.busy(a.backendId) ||
+      [...r.running.values()].some((ctx) => ctx.agentId === a.id) ||
+      [...r.capabilities.values()].some(
+        (ctx) => ctx.agentId === a.id && ctx.runtimeKind === "desktop",
+      )
+    )
+      return false;
+    const mem = this.memory(a.id),
+      state = mem.state(SUBJECT),
+      now = r.now();
+    if (
+      checksWithinDay(state, now).length >= a.subject.maxChecksPerDay ||
+      (state.nextCheckNote && state.nextCheckAt > now)
+    )
+      return false;
+    // Incoming conversations go first, including a ready batch not yet flushed.
+    const waiting = mem.db
+      .prepare(
+        `SELECT conversation FROM runtime WHERE agent_id=?
+      AND (conversation LIKE 'group:%' OR conversation LIKE 'private:%')
+      AND json_array_length(value,'$.pendingWakes')>0 AND COALESCE(json_extract(value,'$.wakeDueAt'),0)<=?`,
+      )
+      .all(a.id, now);
+    return !waiting.some(
+      ({ conversation }) =>
+        r.writable(a, conversation) &&
+        r.transports.get(a.connectionId)?.connected,
+    );
+  }
+  beginLife(a, id) {
+    if (!this.lifeHasPriority(a)) return;
+    const r = this.runtime,
+      mem = this.memory(a.id);
+    const candidate = r.gaiaLife.begin(a, id);
+    if (!candidate) return;
+    const state = mem.state(SUBJECT),
+      now = r.now();
+    mem.setState(SUBJECT, {
+      ...state,
+      checks: [...checksWithinDay(state, now), now],
+      nextCheckAt: Math.max(state.nextCheckAt || 0, now + a.subject.intervalMs),
+    });
+    return candidate;
+  }
   beginOpportunity(a) {
     const m = this.memory(a.id),
       state = m.state(SUBJECT),
@@ -752,6 +813,18 @@ export class SubjectCoordinator {
           });
         }
       }
+      if (this.lifeAvailable(a)) {
+        try {
+          r.gaiaLife.tick(a);
+          r.faults.delete("gaia-life:" + a.id);
+        } catch (error) {
+          r.faults.set("gaia-life:" + a.id, "GAIA_LIFE_UNAVAILABLE");
+          r.diagnostics.report(error, {
+            component: "gaia-life",
+            agentId: a.id,
+          });
+        }
+      }
       if (r.subjectInbox.dispatch(a)) continue;
       if (
         !r.writable(a, SUBJECT) ||
@@ -800,6 +873,18 @@ export class SubjectCoordinator {
         );
         continue;
       }
+      if (this.lifeAvailable(a) && !r.faults.has("gaia-life:" + a.id)) {
+        const candidate = r.gaiaLife.next(a);
+        if (candidate && this.lifeHasPriority(a)) {
+          r.trackJob(
+            r.wake(a.id, SUBJECT, {
+              reasons: [{ reason: "gaia-life", candidateId: candidate.id }],
+            }),
+            a.id,
+          );
+          continue;
+        }
+      }
       if (!s.nextCheckAt) {
         m.setState(SUBJECT, { ...s, nextCheckAt: now + a.subject.intervalMs });
         continue;
@@ -827,6 +912,10 @@ export class SubjectCoordinator {
           reasons: [
             {
               reason: "subject-opportunity",
+              ...(this.lifeAvailable(a) && {
+                worldOpportunity:
+                  "可以使用 gaia_observe 看看所在地，自行决定探索、继续意愿、独处或休息。",
+              }),
               candidateIds: candidates,
               activities,
               activityOverflow: Math.max(0, pending - activities.length),

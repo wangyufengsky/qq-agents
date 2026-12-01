@@ -179,6 +179,9 @@ export class MemoryStore {
       CREATE TABLE IF NOT EXISTS activity_history(agent_id TEXT NOT NULL,project_id TEXT NOT NULL,revision INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,project_id,revision));
       CREATE TABLE IF NOT EXISTS memory_corrections(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
       CREATE TABLE IF NOT EXISTS projects(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
+      CREATE TABLE IF NOT EXISTS world_intentions(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
+      CREATE INDEX IF NOT EXISTS world_intention_triggers ON world_intentions(agent_id,json_extract(value,'$.worldId'),json_extract(value,'$.status'),json_extract(value,'$.eventType'));
+      CREATE TABLE IF NOT EXISTS world_intention_revisions(agent_id TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id,revision),FOREIGN KEY(agent_id,id) REFERENCES world_intentions(agent_id,id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS creative_intentions(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_inspiration ON creative_intentions(agent_id,json_extract(value,'$.inspiration.dreamId'),json_extract(value,'$.inspiration.index'));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_project ON creative_intentions(agent_id,json_extract(value,'$.projectId'));

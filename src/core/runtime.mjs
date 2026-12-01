@@ -37,6 +37,7 @@ import {
   peerQzoneContext,
 } from "./peer-qzone-protection.mjs";
 import { ownsReactionTarget } from "./reactions.mjs";
+import { GaiaLife } from "../gaia/life.mjs";
 import { GaiaHost } from "../gaia/host.mjs";
 import { GameHost, sensitiveGameMessage } from "../games/framework/host.mjs";
 import { ProtectedWork, isWorkScope } from "./protected-work.mjs";
@@ -63,6 +64,7 @@ import { resolveFunctionalAgent } from "./functional-agents.mjs";
 import { FunctionalDelegation } from "./functional-delegation.mjs";
 import {
   GAIA_TOOLS,
+  GAIA_INTENTION,
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_DECISION,
   DESKTOP_HISTORY,
@@ -210,6 +212,7 @@ export class Runtime {
     this.transcripts = new VoiceTranscription(this);
     this.games = new GameHost(this);
     this.gaia = new GaiaHost(this);
+    this.gaiaLife = new GaiaLife(this);
     this.protectedWork = new ProtectedWork(this);
     this.protectedWork.recover();
     for (const a of this.config.agents) {
@@ -644,6 +647,7 @@ export class Runtime {
               ),
               ...CHAT_DREAM_TOOLS,
               ...GAIA_TOOLS,
+              GAIA_INTENTION,
               ...a.subject.readTools.filter((n) => a.tools.includes(n)),
               ...BOARD_TOOLS,
               DESKTOP_ROLE_MAIL,

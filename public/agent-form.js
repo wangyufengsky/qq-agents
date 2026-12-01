@@ -285,6 +285,12 @@ const AGENT_TOOL_GROUPS = [
     tools: { story_circle: "参加故事会" },
   },
   {
+    id: "gaia-life",
+    title: "Gaia 世界意愿",
+    desc: "主人格可以自行保存长期世界意愿并关联自己的世界行动回执。",
+    tools: { gaia_intention: "管理自己的世界意愿" },
+  },
+  {
     id: "garden",
     builtin: true,
     builtinLabel: "在花园设置中授权",

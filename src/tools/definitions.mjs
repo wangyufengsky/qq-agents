@@ -39,6 +39,7 @@ import {
 } from "../home/desktop-decision.mjs";
 import { qqSegmentsSchema } from "./qq-message.mjs";
 import { legacyDefinitions } from "./legacy.mjs";
+import { gaiaIntentionDefinitions } from "./gaia-intention.mjs";
 import { gaiaDefinitions } from "./gaia.mjs";
 import { gardenDefinitions } from "./garden.mjs";
 import { homeDefinitions } from "./home.mjs";
@@ -157,6 +158,7 @@ export const definitions = {
   ...boardDefinitions,
   ...homeDefinitions,
   ...gaiaDefinitions,
+  ...gaiaIntentionDefinitions,
   ...gardenDefinitions,
   ...storyDefinitions,
   ...socialDefinitions,

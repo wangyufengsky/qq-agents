@@ -1,3 +1,4 @@
+import { canRecallWorldExperience } from "../memory/world-experience.mjs";
 import { contextCognitions } from "../dream/influence.mjs";
 import { noteChecklistRead } from "../core/subject-checklist.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
@@ -84,12 +85,18 @@ async function handle_memory_search(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
 
   const functional = ctx.runtimeKind === "functional-agent";
+  const worldLookup = functional && args.conversation === "@gaia";
+  if (worldLookup && !canRecallWorldExperience(runtime, ctx))
+    throw Error("RECALL_SOURCE_NOT_ALLOWED");
   const query = functional
     ? {
         ...args,
-        conversation: ctx.conversation,
-        connectionId: runtime.agent(ctx.agentId).connectionId,
+        conversation: worldLookup ? "@gaia" : ctx.conversation,
+        connectionId: worldLookup
+          ? undefined
+          : runtime.agent(ctx.agentId).connectionId,
         conversationType: undefined,
+        ...(worldLookup && { kind: "gaia.experience" }),
         type: "event",
         offset: 0,
         cursor: ctx.evidenceBeforeSeq

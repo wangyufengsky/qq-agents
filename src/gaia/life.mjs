@@ -1,0 +1,496 @@
+// @ts-check
+import { randomUUID } from "node:crypto";
+import { matchingWorldIntentions } from "../memory/world-intentions.mjs";
+
+const STORE = "@gaia-life";
+const PAGE = 48;
+const MAX_PENDING = 8;
+const MAX_TERMINAL = 32;
+const WINDOW = 10 * 60_000;
+const ACK_WINDOW = 24 * 60 * 60_000;
+const MIN_GAP = 30_000;
+const MAX_ATTEMPTS = 3;
+const visibilityDenials = new Set([
+  "GAIA_TARGET_UNAVAILABLE",
+  "GAIA_AVATAR_UNBOUND",
+  "AUDIENCE_DENIED",
+]);
+
+const activityTypes = new Set([
+  "activity.completed",
+  "activity.interrupted",
+  "activity.canceled",
+]);
+const plantTypes = new Set(["plant.grew", "plant.growth-blocked"]);
+const quietPlantTypes = new Set(["plant.moisture-set"]);
+const gardenTypes = new Set([
+  "mature",
+  "withered",
+  "discovery",
+  "event",
+  "followup",
+]);
+const quietGardenTypes = new Set(["harvest", "water", "planted"]);
+
+const prompts = {
+  activity: "你的世界活动有了结算。可以查看世界、继续计划或选择休息。",
+  local: "附近的世界有了变化。可以观察当前地点、继续计划或选择休息。",
+  intent: "你的一项世界意愿遇到了相关变化。可以重读意愿并自行选择下一步。",
+};
+
+/** @typedef {import("node:sqlite").DatabaseSync} Db */
+/** @typedef {ReturnType<import("../memory/store.mjs").MemoryStore["bind"]>} Memory */
+/** @typedef {{id:string}} Agent */
+/** @typedef {{world:{db:Db},worldId:string,generation:string,memory:Memory}} Scope */
+/** @typedef {{place:{id:string},avatar:{id:string},entities:{id:string}[]}} View */
+/** @typedef {{source:"world"|"garden",seq:number,type:string}} Ref */
+/** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null}} Source */
+/** @typedef {{key:string,priority:number,prompt:keyof typeof prompts,intentIds:string[]}} Relevance */
+/** @typedef {{id:string,key:string,source:Ref,priority:number,readyAt:number,expiresAt:number,attempts:number,status:"pending"|"reserved"|"unknown"|"presented",intentIds?:string[],turnId?:string,settledAt?:number}} Candidate */
+/** @typedef {{worldId:string,generation:string,worldSeq:number,gardenSeq:number,epoch:string,nextAt:number,queue:Candidate[]}} Queue */
+
+const worldRows =
+  "SELECT seq,type,entity_id AS entityId,place_id AS placeId,cause_seq AS causeSeq,request_id AS requestId,payload FROM events";
+const gardenRows =
+  "SELECT id AS seq,type,plants,clock,CASE WHEN actor_kind='agent' THEN actor_id END AS actorId FROM garden_facts";
+
+/** @param {Db} db @param {"world"|"garden"} source */
+function head(db, source) {
+  return Number(
+    db
+      .prepare(
+        source === "world"
+          ? "SELECT coalesce(max(seq),0) AS seq FROM events"
+          : "SELECT coalesce(max(id),0) AS seq FROM garden_facts",
+      )
+      .get()?.seq,
+  );
+}
+
+/** @param {Db} db @param {number} after */
+function gardenPage(db, after) {
+  return /** @type {Source[]} */ (
+    db.prepare(gardenRows + " WHERE id>? ORDER BY id LIMIT ?").all(after, PAGE)
+  );
+}
+
+/** @param {Scope} scope @param {Ref} ref */
+function sourceFact(scope, ref) {
+  const row =
+    ref.source === "world"
+      ? scope.world.db.prepare(worldRows + " WHERE seq=?").get(ref.seq)
+      : scope.memory.db
+          .prepare(gardenRows + " WHERE id=? AND type<>'private_gift'")
+          .get(ref.seq);
+  return row?.type === ref.type ? /** @type {Source} */ (row) : undefined;
+}
+
+/** @param {Candidate} item @param {number} now */
+function isPending(item, now) {
+  return item.status === "pending" && item.expiresAt > now;
+}
+
+/** @param {Queue} state @param {number} now */
+function trim(state, now) {
+  const waiting = state.queue.filter((item) => isPending(item, now));
+  waiting.sort((a, b) => b.priority - a.priority || a.readyAt - b.readyAt);
+  const reserved = state.queue.filter(({ status }) => status === "reserved");
+  const settled = state.queue.filter(
+    (item) =>
+      (item.status === "unknown" || item.status === "presented") &&
+      (item.settledAt ?? 0) > now - ACK_WINDOW,
+  );
+  state.queue = [
+    ...waiting.slice(0, MAX_PENDING),
+    ...reserved,
+    ...settled.slice(-MAX_TERMINAL),
+  ];
+}
+
+/** @param {Queue} state @param {Ref} source @param {Relevance} relevance @param {number} now */
+function enqueue(state, source, relevance, now) {
+  const prior = state.queue.find(
+    (item) => item.expiresAt > now && item.key === relevance.key,
+  );
+  if (prior) {
+    if (prior.status === "pending" && relevance.priority >= prior.priority) {
+      prior.source = source;
+      prior.priority = relevance.priority;
+    }
+    return;
+  }
+  state.queue.push({
+    id: randomUUID(),
+    key: relevance.key,
+    source,
+    priority: relevance.priority,
+    readyAt: now,
+    expiresAt: now + WINDOW,
+    attempts: 0,
+    status: "pending",
+  });
+}
+
+export class GaiaLife {
+  #epoch = randomUUID();
+
+  /**
+   * Future public or participant facts can supply a reviewable audience
+   * predicate. The same predicate is applied before both queue and delivery.
+   * @param {any} runtime
+   * @param {{eventAudience?:(agent:Agent,view:View,event:Source)=>boolean}} [options]
+   */
+  constructor(runtime, { eventAudience } = {}) {
+    this.runtime = runtime;
+    this.eventAudience = eventAudience;
+  }
+
+  /** @param {Agent} agent @returns {Scope|undefined} */
+  #scope(agent) {
+    const r = this.runtime;
+    if (
+      r.closed ||
+      !r.config.gaia?.enabled ||
+      !r.config.gaia.lifeEnabled ||
+      !r.config.gaia.avatarRoles.includes(agent.id)
+    )
+      return undefined;
+    const world = r.gaia.boundWorld(agent.id);
+    if (!world) return undefined;
+    const status = world.db.prepare("SELECT id,paused FROM world").get();
+    if (!status || status.paused || typeof status.id !== "string")
+      return undefined;
+    return {
+      world,
+      worldId: status.id,
+      generation: r.home.generation(agent.id),
+      memory: r.memory.bind(agent.id),
+    };
+  }
+
+  /** @param {Agent} agent @returns {View} */
+  #view(agent) {
+    return this.runtime.gaia.observeFor(agent.id);
+  }
+
+  /** @param {Scope} scope @param {Agent} agent @param {View} view @param {Ref["source"]} source @param {Source} event @returns {Relevance|undefined} */
+  #relevance(scope, agent, view, source, event) {
+    const { type } = event;
+    let own,
+      ordinary,
+      entityId = event.entityId ?? null,
+      activityId;
+    if (source === "world") {
+      const activity = activityTypes.has(type);
+      const visible = view.entities.some(({ id }) => id === entityId);
+      own = activity && entityId === view.avatar.id;
+      const local = event.placeId === view.place.id && (own || visible);
+      const extension = this.eventAudience?.(agent, view, event) === true;
+      if (!local && !extension) return undefined;
+      if (
+        !activity &&
+        !plantTypes.has(type) &&
+        !quietPlantTypes.has(type) &&
+        !extension
+      )
+        return undefined;
+      if (activity && !own && !extension) return undefined;
+      ordinary = own || plantTypes.has(type) || extension;
+      if (activity && event.payload) {
+        const value = JSON.parse(event.payload)?.activityId;
+        if (typeof value === "string") activityId = value;
+      }
+    } else {
+      if (
+        view.place.id !== "garden" ||
+        event.clock == null ||
+        (!gardenTypes.has(type) && !quietGardenTypes.has(type))
+      )
+        return undefined;
+      const plants = /** @type {{plantId?:string}[]} */ (
+        JSON.parse(event.plants ?? "[]")
+      );
+      const visible = plants
+        .map(({ plantId }) => "garden-plant:" + plantId)
+        .find((id) => view.entities.some((item) => item.id === id));
+      if (plants.length && !visible) return undefined;
+      entityId = visible ?? null;
+      own = event.actorId === agent.id;
+      ordinary = gardenTypes.has(type) || own;
+    }
+    const intentIds = matchingWorldIntentions(scope.memory, scope.worldId, {
+      type,
+      entityId,
+      requestId: event.requestId,
+      activityId,
+    }).map(({ id }) => id);
+    if (!ordinary && !intentIds.length) return undefined;
+    return {
+      key:
+        source +
+        ":" +
+        (activityId ??
+          (activityTypes.has(type) ? event.causeSeq : entityId) ??
+          type),
+      priority: (intentIds.length ? 20 : 0) + (own ? 10 : 1),
+      prompt: intentIds.length
+        ? "intent"
+        : own && source === "world"
+          ? "activity"
+          : "local",
+      intentIds,
+    };
+  }
+
+  /** @param {Scope} scope @returns {Queue|undefined} */
+  #state(scope) {
+    const state = /** @type {Queue} */ (scope.memory.state(STORE));
+    return state.worldId === scope.worldId &&
+      state.generation === scope.generation
+      ? state
+      : undefined;
+  }
+
+  /** @param {Scope} scope @param {Agent} agent @param {Candidate} item */
+  #valid(scope, agent, item) {
+    const state = this.#state(scope);
+    if (
+      !state ||
+      state.worldSeq > head(scope.world.db, "world") ||
+      state.gardenSeq > head(scope.memory.db, "garden")
+    )
+      return undefined;
+    try {
+      if (item.source.source === "world") {
+        const { events } = this.runtime.gaia.visibleEventsFor(
+          agent.id,
+          item.source.seq - 1,
+          1,
+        );
+        if (events[0]?.seq !== item.source.seq) return undefined;
+      }
+      const event = sourceFact(scope, item.source);
+      if (!event) return undefined;
+      return this.#relevance(
+        scope,
+        agent,
+        this.#view(agent),
+        item.source.source,
+        event,
+      );
+    } catch (error) {
+      if (visibilityDenials.has(/** @type {Error} */ (error).message))
+        return undefined;
+      throw error;
+    }
+  }
+
+  /** @param {Agent} agent */
+  tick(agent) {
+    const scope = this.#scope(agent);
+    if (!scope) return;
+    const r = this.runtime,
+      now = r.now();
+    const worldHead = head(scope.world.db, "world"),
+      gardenHead = head(scope.memory.db, "garden");
+    const stored = this.#state(scope);
+    if (
+      stored?.epoch === this.#epoch &&
+      stored.worldSeq === worldHead &&
+      stored.gardenSeq === gardenHead
+    )
+      return;
+    r.memory.transaction(() => {
+      const state = this.#state(scope);
+      if (!state) {
+        scope.memory.setState(STORE, {
+          worldId: scope.worldId,
+          generation: scope.generation,
+          epoch: this.#epoch,
+          worldSeq: worldHead,
+          gardenSeq: gardenHead,
+          nextAt: 0,
+          queue: [],
+        });
+        return;
+      }
+      if (state.worldSeq > worldHead || state.gardenSeq > gardenHead) return;
+      for (const item of state.queue) {
+        if (
+          item.status === "reserved" &&
+          (state.epoch !== this.#epoch || item.expiresAt <= now)
+        ) {
+          item.status = "unknown";
+          item.settledAt = now;
+        }
+      }
+      state.epoch = this.#epoch;
+      const visible =
+        state.worldSeq < worldHead
+          ? this.runtime.gaia.visibleEventsFor(agent.id, state.worldSeq, PAGE)
+          : { events: [], nextAfter: state.worldSeq };
+      // The source may carry private payload. Supplement only already
+      // visible facts, and retain only event keys in the delivery queue.
+      const world = /** @type {Source[]} */ (visible.events).flatMap(
+        ({ seq, type }) => {
+          const event = sourceFact(scope, { source: "world", seq, type });
+          return event ? [event] : [];
+        },
+      );
+      const garden = gardenPage(scope.memory.db, state.gardenSeq);
+      if (world.length || garden.length) {
+        const view = this.#view(agent);
+        for (const source of /** @type {const} */ (["world", "garden"])) {
+          for (const event of source === "world" ? world : garden) {
+            const relevance = this.#relevance(
+              scope,
+              agent,
+              view,
+              source,
+              event,
+            );
+            if (relevance)
+              enqueue(
+                state,
+                { source, seq: event.seq, type: event.type },
+                relevance,
+                now,
+              );
+          }
+        }
+      }
+      state.worldSeq = visible.nextAfter;
+      state.gardenSeq = garden.at(-1)?.seq ?? state.gardenSeq;
+      trim(state, now);
+      scope.memory.setState(STORE, state);
+    });
+  }
+
+  /** @param {Agent} agent */
+  next(agent) {
+    const scope = this.#scope(agent);
+    if (!scope) return undefined;
+    const state = this.#state(scope),
+      now = this.runtime.now();
+    if (!state || state.epoch !== this.#epoch || state.nextAt > now)
+      return undefined;
+    if (
+      state.queue.some(
+        (item) => item.status === "reserved" && item.expiresAt > now,
+      )
+    )
+      return undefined;
+    const first = state.queue.find(
+      (item) => isPending(item, now) && item.readyAt <= now,
+    );
+    return first && { id: first.id };
+  }
+
+  /** @param {Agent} agent @param {string} id */
+  begin(agent, id) {
+    const scope = this.#scope(agent);
+    if (!scope) return undefined;
+    const r = this.runtime,
+      now = r.now();
+    return r.memory.transaction(() => {
+      const state = this.#state(scope),
+        item = state?.queue.find((entry) => entry.id === id);
+      if (
+        !state ||
+        state.epoch !== this.#epoch ||
+        !item ||
+        !isPending(item, now) ||
+        state.nextAt > now ||
+        item.readyAt > now ||
+        state.queue.some(
+          (entry) => entry.status === "reserved" && entry.expiresAt > now,
+        )
+      )
+        return undefined;
+      const relevance = this.#valid(scope, agent, item);
+      if (!relevance) {
+        state.queue = state.queue.filter((entry) => entry.id !== id);
+        scope.memory.setState(STORE, state);
+        return undefined;
+      }
+      item.status = "reserved";
+      item.intentIds = relevance.intentIds;
+      state.nextAt = now + MIN_GAP;
+      scope.memory.setState(STORE, state);
+      return {
+        id,
+        worldId: scope.worldId,
+        prompt: prompts[relevance.prompt],
+        intentIds: relevance.intentIds,
+        sourceRefs: [item.source],
+      };
+    });
+  }
+
+  /** @param {Agent} agent @param {string} id */
+  current(agent, id) {
+    const scope = this.#scope(agent);
+    if (!scope) return false;
+    const state = this.#state(scope),
+      item = state?.queue.find((entry) => entry.id === id);
+    if (
+      state?.epoch !== this.#epoch ||
+      item?.status !== "reserved" ||
+      item.expiresAt <= this.runtime.now()
+    )
+      return false;
+    const relevance = this.#valid(scope, agent, item);
+    return (
+      !!relevance &&
+      (item.intentIds ?? []).every((id) => relevance.intentIds.includes(id))
+    );
+  }
+
+  /** @param {string} agentId @param {string} id @param {string} turnId */
+  submitted(agentId, id, turnId) {
+    return this.#settle(agentId, id, turnId, true, "unknown");
+  }
+
+  /** @param {string} agentId @param {string} id @param {string} turnId @param {"not-submitted"|"unknown"} state */
+  finish(agentId, id, turnId, state) {
+    return this.#settle(agentId, id, turnId, false, state);
+  }
+
+  /** @param {string} agentId @param {string} id @param {string} turnId @param {boolean} ack @param {"not-submitted"|"unknown"} outcome */
+  #settle(agentId, id, turnId, ack, outcome) {
+    const r = this.runtime,
+      memory = r.memory.bind(agentId),
+      now = r.now();
+    return r.memory.transaction(() => {
+      const state = /** @type {Queue} */ (memory.state(STORE));
+      const item = state.queue?.find((entry) => entry.id === id);
+      if (
+        !item ||
+        (item.turnId && item.turnId !== turnId) ||
+        (item.status !== "reserved" && !(ack && item.status === "unknown"))
+      )
+        return false;
+      item.turnId = turnId;
+      item.status = ack ? "presented" : "unknown";
+      item.settledAt = now;
+      if (!ack && outcome === "not-submitted") {
+        state.queue = state.queue.filter((entry) => entry.id !== id);
+        if (item.attempts + 1 < MAX_ATTEMPTS && item.expiresAt > now) {
+          state.queue.push({
+            ...item,
+            id: randomUUID(),
+            status: "pending",
+            attempts: item.attempts + 1,
+            readyAt: Math.max(state.nextAt, now + 5_000 * 2 ** item.attempts),
+            turnId: undefined,
+            intentIds: undefined,
+            settledAt: undefined,
+          });
+        }
+      }
+      trim(state, now);
+      memory.setState(STORE, state);
+      return true;
+    });
+  }
+}

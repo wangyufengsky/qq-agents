@@ -114,6 +114,21 @@ export class TurnRunner {
             : reason,
         );
     }
+    const lifeReason =
+      conversation === SUBJECT &&
+      reasons.find((reason) => reason.reason === "gaia-life");
+    let lifeCandidate;
+    if (lifeReason) {
+      lifeCandidate = runtime.subject.beginLife(a, lifeReason.candidateId);
+      if (!lifeCandidate) return;
+      reasons = [
+        {
+          reason: "gaia-life",
+          instruction: lifeCandidate.prompt,
+          intentIds: lifeCandidate.intentIds,
+        },
+      ];
+    }
     const mem = runtime.memory.bind(agentId);
     runtime.protectedWork.prepareDaily(agentId, conversation);
     const freshSubject = runtime.contexts.startFreshSubject(
@@ -126,6 +141,7 @@ export class TurnRunner {
     ctx.memoryOnlyWake =
       ctx.recallWakes.length > 0 && ctx.recallWakes.length === reasons.length;
     ctx.freshSubject = freshSubject;
+    if (lifeCandidate) ctx.gaiaLifeId = lifeCandidate.id;
     if (conversation === SUBJECT)
       ctx.subjectChecklist = createSubjectChecklist(reasons);
     ctx.messageTimingId = timingId;
@@ -242,6 +258,7 @@ export class TurnRunner {
           }
         },
       };
+      ctx.backendEntered = true;
       const result = await this.runBackend(ctx, backend, params);
       if (result?.streamReattached && ctx.pendingDeliveries) {
         // The native terminal and an already accepted HTTP tool request can
@@ -320,6 +337,15 @@ export class TurnRunner {
                   : "BACKEND_TURN_FAILED"),
         );
     } finally {
+      if (ctx.gaiaLifeId)
+        runtime.gaiaLife.finish(
+          agentId,
+          ctx.gaiaLifeId,
+          ctx.turnId,
+          !ctx.backendEntered || ctx.inputNotSubmitted || ctx.gaiaLifeWithheld
+            ? "not-submitted"
+            : "unknown",
+        );
       finishRecallOpening(runtime, ctx, outcome);
       runtime.capabilities.delete(ctx.token);
       await ctx.videoSource?.dispose?.().catch(() => {});
@@ -479,7 +505,7 @@ export class TurnRunner {
     const stopTyping = startTypingIndicator(runtime, ctx);
     try {
       const result = await runWithRecovery(backend, params, {
-        retry: !checklist,
+        retry: !checklist && !ctx.gaiaLifeId,
         // A late native reference is useful as history but never owns the turn.
         onLateSession: (session) => {
           if (runtime.stopped) return;
