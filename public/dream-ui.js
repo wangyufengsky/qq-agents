@@ -370,8 +370,8 @@ async function renderDreams() {
             }
           } catch (error) {
             if (
-              error.message === "INVALID_CURSOR" ||
-              error.message === "RECORD_NOT_FOUND"
+              error.code === "INVALID_CURSOR" ||
+              error.code === "RECORD_NOT_FOUND"
             ) {
               cursor = undefined;
               list.replaceChildren();

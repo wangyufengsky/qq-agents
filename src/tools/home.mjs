@@ -112,7 +112,7 @@ export const homeDefinitions = {
     z.object({ ...scene, undoRevision: homeRevision }).strict(),
   ],
   room_publish: [
-    "主人格明确发布自己愿意展示的原创文字到 tagline、intro 或三个 work 槽位；tagline 正文最多80字符，仅实例管理员和自己的会话可见，不发 QQ。先 room_read 取得当前版本；不贴私人聊天、他人资料、凭据或受保护工作，不接受文件引用。读过自己的幻想梦后仍可发布原创文字。修改原稿不自动更新展示。管理员隐藏的槽位不能重发绕过。",
+    "主人格明确发布自己愿意展示的原创文字到 tagline、intro 或三个 work 槽位；tagline 正文最多80字符，仅实例管理员和自己的会话可见，不发 QQ。先 room_read 取得当前版本；不贴私人聊天、他人资料、凭据或受保护工作，不接受文件引用。读过自己的幻想梦后仍可发布原创文字，房主可以在串门时逐项选择分享。修改原稿不自动更新展示。管理员隐藏的槽位不能重发绕过。",
     z
       .object({
         ...item,
