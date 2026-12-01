@@ -83,7 +83,17 @@ export class TurnRunner {
     const runtime = this.runtime;
     if (runtime.closed) throw Error("RUNTIME_CLOSING");
     const a = runtime.agent(agentId);
-    if (!runtime.writable(a, conversation)) throw Error("AGENT_PAUSED");
+    const lifeReason =
+      conversation === SUBJECT &&
+      reasons.find((reason) => reason.reason === "gaia-life");
+    if (
+      !runtime.writable(
+        a,
+        conversation,
+        lifeReason ? { gaiaLifeId: lifeReason.candidateId } : null,
+      )
+    )
+      throw Error("AGENT_PAUSED");
     if (
       conversation !== SUBJECT &&
       !runtime.transports.get(a.connectionId)?.connected
@@ -114,9 +124,6 @@ export class TurnRunner {
             : reason,
         );
     }
-    const lifeReason =
-      conversation === SUBJECT &&
-      reasons.find((reason) => reason.reason === "gaia-life");
     let lifeCandidate;
     if (lifeReason) {
       lifeCandidate = runtime.subject.beginLife(a, lifeReason.candidateId);
@@ -337,15 +344,22 @@ export class TurnRunner {
                   : "BACKEND_TURN_FAILED"),
         );
     } finally {
-      if (ctx.gaiaLifeId)
-        runtime.gaiaLife.finish(
-          agentId,
-          ctx.gaiaLifeId,
-          ctx.turnId,
-          !ctx.backendEntered || ctx.inputNotSubmitted || ctx.gaiaLifeWithheld
-            ? "not-submitted"
-            : "unknown",
+      try {
+        if (ctx.gaiaLifeId)
+          runtime.gaiaLife.finish(
+            agentId,
+            ctx.gaiaLifeId,
+            ctx.turnId,
+            !ctx.backendEntered || ctx.inputNotSubmitted || ctx.gaiaLifeWithheld
+              ? "not-submitted"
+              : "unknown",
+          );
+      } catch (error) {
+        runtime.diagnostics.report(
+          Error("GAIA_LIFE_UNAVAILABLE", { cause: error }),
+          { component: "gaia-life", agentId },
         );
+      }
       finishRecallOpening(runtime, ctx, outcome);
       runtime.capabilities.delete(ctx.token);
       await ctx.videoSource?.dispose?.().catch(() => {});

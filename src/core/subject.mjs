@@ -229,16 +229,18 @@ export class SubjectCoordinator {
       a.tools.includes("gaia_observe")
     );
   }
-  lifeHasPriority(a) {
+  lifeHasPriority(a, activeContext) {
     const r = this.runtime;
     if (
       !this.lifeAvailable(a) ||
-      !r.writable(a, SUBJECT) ||
+      !r.writable(a, SUBJECT, activeContext || { gaiaLifeId: true }) ||
       roleRest(r, a) ||
       rhythmStatus(r, a, true).state === "sleeping" ||
       r.dreams.busy(a.id) ||
       r.games.busy(a.backendId) ||
-      [...r.running.values()].some((ctx) => ctx.agentId === a.id) ||
+      [...r.running.values()].some(
+        (ctx) => ctx !== activeContext && ctx.agentId === a.id,
+      ) ||
       [...r.capabilities.values()].some(
         (ctx) => ctx.agentId === a.id && ctx.runtimeKind === "desktop",
       )
@@ -248,7 +250,8 @@ export class SubjectCoordinator {
       state = mem.state(SUBJECT),
       now = r.now();
     if (
-      checksWithinDay(state, now).length >= a.subject.maxChecksPerDay ||
+      (!activeContext &&
+        checksWithinDay(state, now).length >= a.subject.maxChecksPerDay) ||
       (state.nextCheckNote && state.nextCheckAt > now)
     )
       return false;
@@ -265,6 +268,24 @@ export class SubjectCoordinator {
         r.writable(a, conversation) &&
         r.transports.get(a.connectionId)?.connected,
     );
+  }
+  dispatchLife(a) {
+    const r = this.runtime;
+    if (
+      !this.lifeAvailable(a) ||
+      r.faults.has("gaia-life:" + a.id) ||
+      r.subjectExecution.busy(a.id)
+    )
+      return false;
+    const candidate = r.gaiaLife.next(a);
+    if (!candidate || !this.lifeHasPriority(a)) return false;
+    r.trackJob(
+      r.wake(a.id, SUBJECT, {
+        reasons: [{ reason: "gaia-life", candidateId: candidate.id }],
+      }),
+      a.id,
+    );
+    return true;
   }
   beginLife(a, id) {
     if (!this.lifeHasPriority(a)) return;
@@ -303,7 +324,7 @@ export class SubjectCoordinator {
     });
     return { nextCheckNote };
   }
-  internalAllowed(a) {
+  internalAllowed(a, worldLife = false) {
     const r = this.runtime;
     return (
       !r.closed &&
@@ -311,7 +332,8 @@ export class SubjectCoordinator {
       !r.config.globalPaused &&
       !a.paused &&
       this.enabled(a) &&
-      (a.subject.offlineReview ||
+      ((worldLife && this.lifeAvailable(a)) ||
+        a.subject.offlineReview ||
         r.transports.get(a.connectionId)?.connected) &&
       (a.subject.reviewInSilence || !inSilence(a, r.clock()))
     );
@@ -826,6 +848,10 @@ export class SubjectCoordinator {
         }
       }
       if (r.subjectInbox.dispatch(a)) continue;
+      if (!r.writable(a, SUBJECT)) {
+        this.dispatchLife(a);
+        continue;
+      }
       if (
         !r.writable(a, SUBJECT) ||
         roleRest(r, a) ||
@@ -873,18 +899,7 @@ export class SubjectCoordinator {
         );
         continue;
       }
-      if (this.lifeAvailable(a) && !r.faults.has("gaia-life:" + a.id)) {
-        const candidate = r.gaiaLife.next(a);
-        if (candidate && this.lifeHasPriority(a)) {
-          r.trackJob(
-            r.wake(a.id, SUBJECT, {
-              reasons: [{ reason: "gaia-life", candidateId: candidate.id }],
-            }),
-            a.id,
-          );
-          continue;
-        }
-      }
+      if (this.dispatchLife(a)) continue;
       if (!s.nextCheckAt) {
         m.setState(SUBJECT, { ...s, nextCheckAt: now + a.subject.intervalMs });
         continue;

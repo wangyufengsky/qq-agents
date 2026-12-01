@@ -53,6 +53,7 @@ export function conversationExchange(
           await imageInput.beforeSubmit();
           runtime.assertActive(ctx);
           if (
+            !runtime.subject.lifeHasPriority(runtime.agent(ctx.agentId), ctx) ||
             !runtime.gaiaLife.current(
               runtime.agent(ctx.agentId),
               ctx.gaiaLifeId,

@@ -733,7 +733,10 @@ export class Runtime {
     )
       codes.push("BACKEND_UNAVAILABLE");
     if (conversation === SUBJECT) {
-      if (!codes.length && !this.subject.internalAllowed(a))
+      if (
+        !codes.length &&
+        !this.subject.internalAllowed(a, Boolean(ctx?.gaiaLifeId))
+      )
         codes.push("SUBJECT_NOT_ALLOWED");
       return codes;
     }
