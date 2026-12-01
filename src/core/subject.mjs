@@ -255,32 +255,42 @@ export class SubjectCoordinator {
       (state.nextCheckNote && state.nextCheckAt > now)
     )
       return false;
+    if (!r.transports.get(a.connectionId)?.connected) return true;
     const budget = state.gaiaLifeBudget;
     const since =
       activeContext?.gaiaLifeId && activeContext.gaiaLifeId === budget?.id
         ? (budget.incomingSeq ?? null)
         : null;
-    // Ready QQ batches always go first. During admission, a newly queued
-    // inbound message also outranks Life while inside its normal debounce window.
+    const { batchWindowMs, batchMaxMs } = a.behavior;
+    // Use the QQ batch's own debounce limit. A rhythm or rate-limit delay
+    // beyond that limit can wait, unless new input arrived during reservation.
     const waiting = mem.db
       .prepare(
-        `SELECT conversation FROM runtime WHERE agent_id=:agent
-      AND (conversation LIKE 'group:%' OR conversation LIKE 'private:%')
-      AND json_array_length(value,'$.pendingWakes')>0
-      AND (COALESCE(json_extract(value,'$.wakeDueAt'),0)<=:now OR EXISTS (
-        SELECT 1 FROM json_each(runtime.value,'$.pendingWakes') AS wake
-        WHERE json_extract(wake.value,'$.seq')>:since
+        `WITH batches AS (
+        SELECT conversation,value,
+          COALESCE(json_extract(value,'$.wakeDueAt'),0) AS due,
+          json_extract(value,'$.wakeBatchAt')+:batchLimit AS normalDeadline
+        FROM runtime WHERE agent_id=:agent
+          AND (conversation LIKE 'group:%' OR conversation LIKE 'private:%')
+          AND json_array_length(value,'$.pendingWakes')>0
+      )
+      SELECT conversation FROM batches
+      WHERE due<=:now OR ((due<=normalDeadline OR :since IS NOT NULL) AND EXISTS (
+        SELECT 1 FROM json_each(batches.value,'$.pendingWakes') AS wake
+        WHERE json_extract(wake.value,'$.seq')>0
+          AND (due<=normalDeadline OR json_extract(wake.value,'$.seq')>:since)
           AND json_extract(wake.value,'$.taskRunId') IS NULL
           AND json_extract(wake.value,'$.intentId') IS NULL
           AND json_extract(wake.value,'$.recall') IS NULL
       ))`,
       )
-      .all({ agent: a.id, now, since });
-    return !waiting.some(
-      ({ conversation }) =>
-        r.writable(a, conversation) &&
-        r.transports.get(a.connectionId)?.connected,
-    );
+      .all({
+        agent: a.id,
+        now,
+        since,
+        batchLimit: Math.max(batchWindowMs, batchMaxMs),
+      });
+    return !waiting.some(({ conversation }) => r.writable(a, conversation));
   }
   dispatchLife(a) {
     const r = this.runtime;
