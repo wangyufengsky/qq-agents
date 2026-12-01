@@ -58,7 +58,7 @@ export function cognitionEvidenceLineage(sources, refs, { allowRoot } = {}) {
  * @param {EvidenceRef[]} proposed
  * @param {boolean} personal
  * @param {string} [speaker] Managed speaker reporting their own preference.
- * @returns {"independent"|"same"|"unknown"}
+ * @returns {"independent"|"baseline"|"same"|"unknown"}
  */
 export function cognitionSupport(
   reader,
@@ -107,8 +107,7 @@ export function cognitionSupport(
       continue;
     }
     if (origin.roots.some((root) => !known.has(root.id))) {
-      if (!previous.length || comparable) return "independent";
-      unknown = true;
+      return !previous.length || comparable ? "independent" : "baseline";
     }
   }
   return unknown ? "unknown" : "same";
