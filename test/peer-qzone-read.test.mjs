@@ -276,7 +276,26 @@ test("failure classes stay sanitized and a successful empty result is distinct",
   const result = await read(f);
   assert.deepEqual(result.posts, []);
   assert(result.source.recordId);
-  assert(f.ctx.privateRead.has("peer-qzone:" + person));
+  assert(!f.ctx.privateRead.has("peer-qzone:" + person));
+  assert(!f.ctx.privateRead.has(result.source.recordId));
+  const groupCtx = context(f.runtime, "agent-0", group);
+  await read(f, { userId: person }, groupCtx);
+  for (const turn of [groupCtx, context(f.runtime, "agent-0", group)]) {
+    f.runtime.assertDisclosure(turn);
+    assert.equal(
+      f.runtime.authorizeExternal(turn, {
+        tool: "web_fetch",
+        args: { url: "https://example.com/" },
+      }).basis,
+      "no-protected-source",
+    );
+  }
+  groupCtx.privateRead.add("peer-qzone:" + person);
+  await read(f, { userId: person }, groupCtx);
+  assert.throws(
+    () => f.runtime.assertDisclosure(groupCtx),
+    /REQUIRES_DISCLOSURE_GRANT/,
+  );
 });
 
 test("the core projects transport rows before returning or archiving and rejects invalid rows without taint", async (t) => {
