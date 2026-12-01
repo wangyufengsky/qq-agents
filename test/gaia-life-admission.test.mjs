@@ -3,16 +3,34 @@ import test from "node:test";
 import { beginRoleRest } from "../src/core/role-rest.mjs";
 import { GaiaLife } from "../src/gaia/life.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
-import { config, fixture, settle } from "./helpers.mjs";
+import { config, fixture, raw, settle } from "./helpers.mjs";
 
 const id = "agent-0";
 const qq = "group:20000";
 const subject = "@subject";
+const mention = (messageId) =>
+  raw(messageId, {
+    message: [
+      { type: "at", data: { qq: "10000" } },
+      { type: "text", data: { text: "现在聊聊" } },
+    ],
+  });
 
-function setup(t, run = async () => {}) {
+function setup(t, run = async () => {}, { lateReply = false } = {}) {
   const cfg = config(1);
   cfg.gaia = { enabled: true, avatarRoles: [id], lifeEnabled: true };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
+  cfg.agents[0].behavior.batchWindowMs = 2000;
+  cfg.agents[0].behavior.batchMaxMs = 5000;
+  if (lateReply) {
+    cfg.agents[0].behavior.rhythm = {
+      ...cfg.agents[0].behavior.rhythm,
+      enabled: true,
+      timezone: "UTC",
+      sleep: { start: "02:00", end: "07:00" },
+      lateReply: { probability: 1, minMs: 60_000, maxMs: 60_000 },
+    };
+  }
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].subject.inboxEnabled = true;
   cfg.agents[0].subject.offlineReview = false;
@@ -61,8 +79,8 @@ test("an eligible world wake reaches the existing subject while QQ is offline", 
   );
 });
 
-test("an ordinary reply opportunity that arrives before native submission outranks a reserved life candidate", async (t) => {
-  const f = setup(t);
+test("an inbound message coalesced after reservation outranks Life even if its batch is delayed", async (t) => {
+  const f = setup(t, undefined, { lateReply: true });
   f.advance(1000);
   const candidateId = f.offer();
   assert.ok(candidateId);
@@ -71,14 +89,19 @@ test("an ordinary reply opportunity that arrives before native submission outran
     checks: [100],
     nextCheckAt: 101,
   });
+  await f.runtime.ingest(f.agent.connectionId, raw(1));
+  const previousWake = f.memory.state(qq).pendingWakes[0];
+  assert.equal(previousWake.reason, "message");
+  assert(f.memory.state(qq).wakeDueAt > f.runtime.now() + 50_000);
   let submitted = false;
   let fenced = false;
   f.runtime.backends.get(id).run = async (params) => {
-    f.memory.setState(qq, {
-      ...f.memory.state(qq),
-      pendingWakes: [{ reason: "mention", seq: 1 }],
-      wakeDueAt: f.runtime.now(),
-    });
+    await f.runtime.ingest(f.agent.connectionId, raw(2));
+    const pending = f.memory.state(qq);
+    assert.equal(pending.pendingWakes.length, 1);
+    assert.equal(pending.pendingWakes[0].reason, "message");
+    assert(pending.pendingWakes[0].seq > previousWake.seq);
+    assert(pending.wakeDueAt > f.runtime.now() + 50_000);
     try {
       await params.beforeInputSubmitted();
       submitted = true;
@@ -98,6 +121,56 @@ test("an ordinary reply opportunity that arrives before native submission outran
   assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.ok(f.state().queue.some(({ status }) => status === "pending"));
   assert.ok(!f.state().queue.some(({ status }) => status === "presented"));
+});
+
+test("QQ input still in normal debounce takes priority before Life reserves budget", async (t) => {
+  let calls = 0;
+  const f = setup(t, () => {
+    calls++;
+  });
+  f.advance(1000);
+  await f.runtime.ingest(f.agent.connectionId, mention(1));
+  const queued = f.memory.state(qq);
+  assert.equal(queued.pendingWakes[0].reason, "mention");
+  assert.equal(queued.wakeDueAt, f.runtime.now() + 2000);
+  const candidateId = f.offer();
+  assert.ok(candidateId);
+  await f.runtime.runTurn(id, subject, {
+    reasons: [{ reason: "gaia-life", candidateId }],
+  });
+  assert.equal(calls, 0);
+  assert.equal(
+    f.state().queue.find(({ id }) => id === candidateId).status,
+    "pending",
+  );
+  assert.deepEqual(f.memory.state(subject).checks ?? [], []);
+});
+
+test("an older rhythm-delayed QQ batch alone does not block world input", async (t) => {
+  let calls = 0;
+  const f = setup(
+    t,
+    () => {
+      calls++;
+    },
+    { lateReply: true },
+  );
+  f.advance(1000);
+  await f.runtime.ingest(f.agent.connectionId, raw(1));
+  f.advance(10_000);
+  const deferred = f.memory.state(qq);
+  assert.equal(deferred.wakeDueAt, deferred.rhythmLateUntil);
+  assert(deferred.wakeDueAt > f.runtime.now() + 40_000);
+  const candidateId = f.offer();
+  await f.runtime.runTurn(id, subject, {
+    reasons: [{ reason: "gaia-life", candidateId }],
+  });
+  assert.equal(calls, 1);
+  assert.equal(
+    f.state().queue.find(({ id }) => id === candidateId).status,
+    "presented",
+  );
+  assert.equal(f.memory.state(qq).pendingWakes.length, 1);
 });
 
 test("role-selected rest defers life candidates without waking early", async (t) => {
