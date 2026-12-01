@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sessionSignature } from "../src/backends/session-contract.mjs";
 import { beginDesktopContext } from "../src/home/desktop-context.mjs";
+import { assertRoomItemShareable } from "../src/core/social-protection.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { dreamFictionLabel } from "../src/dream/story.mjs";
 import { config, fixture } from "./helpers.mjs";
@@ -386,10 +387,22 @@ test("the subject can publish its original room text after reading its own ficti
     true,
   );
   const later = f.runtime.makeContext(role, subject);
-  assert.equal((await publish(later, "room-after")).itemRevision, 2);
+  const published = await publish(later, "room-after");
+  assert.equal(published.itemRevision, 2);
+  const selected = {
+    hostGeneration: f.runtime.home.generation(role),
+    slot: "tagline",
+    itemRevision: published.itemRevision,
+    itemId: published.itemId,
+  };
+  assertRoomItemShareable(f.runtime, later, selected);
   assert(later.privateRead.has("story:room-fiction"));
   f.store.db
     .prepare("DELETE FROM imaginative_dreams WHERE dream_id=?")
     .run("room-fiction");
+  assert.throws(
+    () => assertRoomItemShareable(f.runtime, later, selected),
+    /SOCIAL_SOURCE_DENIED/,
+  );
   await assert.rejects(publish(later, "room-deleted"), /HOME_SOURCE_DENIED/);
 });

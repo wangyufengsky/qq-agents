@@ -740,7 +740,7 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
     )
       throw Error("SOCIAL_SOURCE_DENIED");
     proofContext.privateRead = new Set(evidence);
-    runtime.home.rooms.shareable(proofContext);
+    runtime.home.rooms.shareable(proofContext, true);
     runtime.assertSafeOutput(
       proofContext,
       JSON.stringify({ title: item.title, body: item.body }),
