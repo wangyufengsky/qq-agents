@@ -56,16 +56,44 @@ export class TurnRunner {
     if (!release) return { status: "queued" };
     const qq = this.runtime.desktopVisits?.claimQq(agentId, conversation);
     let completed = false;
+    const lifeAdmission = {};
     try {
       if (qq?.drained) await qq.drained;
       const result = await this.runOrdinaryTurn(agentId, conversation, {
         reasons,
         timingId,
+        lifeAdmission,
       });
       completed = result?.status === "completed-no-send";
       if (!result) this.runtime.messageTiming?.finish(timingId, "skipped");
       return result;
     } catch (error) {
+      if (lifeAdmission.id) {
+        try {
+          this.runtime.subject.finishLife(
+            agentId,
+            lifeAdmission.id,
+            lifeAdmission.ctx?.turnId ?? lifeAdmission.id,
+            "not-submitted",
+          );
+        } catch (cause) {
+          this.runtime.diagnostics.report(
+            Error("GAIA_LIFE_UNAVAILABLE", { cause }),
+            { component: "gaia-life", agentId },
+          );
+        } finally {
+          const ctx = lifeAdmission.ctx;
+          if (ctx) {
+            this.runtime.capabilities.delete(ctx.token);
+            const runKey = agentId + "|" + conversation;
+            if (this.runtime.running.get(runKey) === ctx) {
+              this.runtime.running.delete(runKey);
+              this.runtime.conversations.timing?.release(agentId, conversation);
+            }
+            lifeAdmission.resolveDone?.();
+          }
+        }
+      }
       this.runtime.messageTiming?.finish(timingId, "failed");
       throw error;
     } finally {
@@ -78,7 +106,7 @@ export class TurnRunner {
   async runOrdinaryTurn(
     agentId,
     conversation,
-    { reasons = [], timingId } = {},
+    { reasons = [], timingId, lifeAdmission } = {},
   ) {
     const runtime = this.runtime;
     if (runtime.closed) throw Error("RUNTIME_CLOSING");
@@ -128,6 +156,7 @@ export class TurnRunner {
     if (lifeReason) {
       lifeCandidate = runtime.subject.beginLife(a, lifeReason.candidateId);
       if (!lifeCandidate) return;
+      lifeAdmission.id = lifeCandidate.id;
       reasons = [
         {
           reason: "gaia-life",
@@ -148,7 +177,10 @@ export class TurnRunner {
     ctx.memoryOnlyWake =
       ctx.recallWakes.length > 0 && ctx.recallWakes.length === reasons.length;
     ctx.freshSubject = freshSubject;
-    if (lifeCandidate) ctx.gaiaLifeId = lifeCandidate.id;
+    if (lifeCandidate) {
+      ctx.gaiaLifeId = lifeCandidate.id;
+      lifeAdmission.ctx = ctx;
+    }
     if (conversation === SUBJECT)
       ctx.subjectChecklist = createSubjectChecklist(reasons);
     ctx.messageTimingId = timingId;
@@ -156,6 +188,7 @@ export class TurnRunner {
     ctx.done = new Promise((resolve) => {
       resolveDone = resolve;
     });
+    if (lifeCandidate) lifeAdmission.resolveDone = resolveDone;
     runtime.conversations.begin(ctx);
     runtime.subject.begin(ctx, reasons);
     ctx.scheduleRunId = reasons
@@ -188,6 +221,9 @@ export class TurnRunner {
     }, a.behavior.turnTimeoutMs);
     let outcome = "completed-no-send",
       backend;
+    // Once the normal turn finalizer owns the reservation, the outer handler
+    // must not infer that a backend error means input was never submitted.
+    if (lifeCandidate) lifeAdmission.id = undefined;
     try {
       backend = runtime.backendConnections.adapter(a);
       const tools = toolSpecs(ctx.allowedTools);
@@ -346,7 +382,7 @@ export class TurnRunner {
     } finally {
       try {
         if (ctx.gaiaLifeId)
-          runtime.gaiaLife.finish(
+          runtime.subject.finishLife(
             agentId,
             ctx.gaiaLifeId,
             ctx.turnId,
