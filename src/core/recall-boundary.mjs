@@ -1,5 +1,5 @@
 import {
-  currentSocietyFact,
+  confirmedSocietyFact,
   societyFact,
   isWorldExperience,
   canRecallWorldExperience,
@@ -92,7 +92,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     if (!societySourcesCurrent.has(id)) {
       const stored = prepared(
         runtime.memory.db,
-        "SELECT payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND json_type(payload,'$.societyFact')='object'",
+        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND json_type(payload,'$.societyFact')='object'",
       ).get(ctx.agentId, id);
       if (!stored) societySourcesCurrent.set(id, true);
       else {
@@ -100,8 +100,15 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         const fact = societyFact(value.societyFact);
         societySourcesCurrent.set(
           id,
-          !!fact &&
-            currentSocietyFact(runtime, ctx.agentId, value.worldId, fact),
+          isWorldExperience(stored) &&
+            !!fact &&
+            confirmedSocietyFact(
+              runtime,
+              ctx.agentId,
+              value.worldId,
+              fact,
+              value.observedAvatarId,
+            ),
         );
       }
     }

@@ -80,6 +80,21 @@ export function societyFact(input) {
   };
 }
 
+/** @param {SocietyFact|undefined} current @param {SocietyFact} seen */
+function sameEvidence(current, seen) {
+  return (
+    current?.seq === seen.seq &&
+    current.rootSeq === seen.rootSeq &&
+    current.type === seen.type &&
+    current.atMs === seen.atMs &&
+    current.causeSeq === seen.causeSeq &&
+    (current.relation === seen.relation ||
+      (seen.relation === "public" && current.relation === "participant")) &&
+    current.placeId === seen.placeId &&
+    current.entityId === seen.entityId
+  );
+}
+
 /** @param {any} runtime @param {string} agentId @param {unknown} worldId @param {SocietyFact} seen */
 export function currentSocietyFact(runtime, agentId, worldId, seen) {
   try {
@@ -91,20 +106,57 @@ export function currentSocietyFact(runtime, agentId, worldId, seen) {
     )
       return false;
     const result = runtime.gaia.societyEventsFor(agentId, seen.seq - 1, 1);
-    const current = societyFact(result.events[0]);
-    return (
-      current?.seq === seen.seq &&
-      current.rootSeq === seen.rootSeq &&
-      current.type === seen.type &&
-      current.atMs === seen.atMs &&
-      current.causeSeq === seen.causeSeq &&
-      (current.relation === seen.relation ||
-        (seen.relation === "public" && current.relation === "participant")) &&
-      current.placeId === seen.placeId &&
-      current.entityId === seen.entityId
-    );
+    return sameEvidence(societyFact(result.events[0]), seen);
   } catch {
     // An inaccessible, withdrawn or inoperative authority cannot prove a visible fact.
+    return false;
+  }
+}
+
+/** An observed public fact remains part of the resident's history when they
+ * leave the location. Later ownership changes and source restrictions still
+ * matter. First delivery must continue to use currentSocietyFact.
+ * @param {any} runtime @param {string} agentId @param {unknown} worldId
+ * @param {SocietyFact} seen @param {unknown} observedAvatarId
+ */
+export function confirmedSocietyFact(
+  runtime,
+  agentId,
+  worldId,
+  seen,
+  observedAvatarId,
+) {
+  if (
+    seen.relation !== "public" ||
+    !seen.placeId ||
+    typeof observedAvatarId !== "string" ||
+    seen.type.startsWith("creation.subworld.")
+  )
+    return currentSocietyFact(runtime, agentId, worldId, seen);
+
+  try {
+    const world = runtime.gaia?.boundWorld(agentId);
+    if (
+      !world ||
+      typeof worldId !== "string" ||
+      world.db.prepare("SELECT id FROM world").get()?.id !== worldId
+    )
+      return false;
+    const current = world.db
+      .prepare(
+        `
+      SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
+        a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
+        'public' AS relation
+      FROM events e JOIN society_event_audiences a ON a.seq=e.seq
+      JOIN places p ON p.id=a.public_place AND p.access='public'
+      JOIN avatars v ON v.agent_id=? AND v.entity_id=?
+      WHERE e.seq=?
+    `,
+      )
+      .get(agentId, observedAvatarId, seen.seq);
+    return sameEvidence(societyFact(current), seen);
+  } catch {
     return false;
   }
 }
