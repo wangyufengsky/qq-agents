@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validateConfig } from "../src/core/config.mjs";
+import { commitConfig } from "../src/core/config-updates.mjs";
 import { cognitionSupport } from "../src/dream/lineage.mjs";
 import { dreamLag } from "../src/dream/scheduler.mjs";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
@@ -133,7 +134,7 @@ test("real Memory Agent can recall the role's confirmed world experiences by exp
     provider: "fixture",
     model: "fixture-fast",
   });
-  let expected, returned;
+  let expected, protectedId, returned;
   const f = setup(t, {
     cfg: validateConfig(cfg),
     async run(p) {
@@ -150,6 +151,9 @@ test("real Memory Agent can recall the role's confirmed world experiences by exp
       });
       assert.equal(hits.items[0].id, expected);
       assert.equal(hits.items[0].sourceKind, "world-experience");
+      assert(!hits.items.some(({ id }) => id === protectedId));
+      const read = await p.callTool("memory_read", { id: expected });
+      assert.match(JSON.parse(read.chunk).body, /plant/);
       await p.callTool("functional_agent_result", {
         evidenceIds: [expected],
         contribution: "回想起自己在模拟世界看到的植物。",
@@ -158,27 +162,84 @@ test("real Memory Agent can recall the role's confirmed world experiences by exp
   });
   await f.runtime.callTool(context(f.runtime), "gaia_observe", {});
   expected = experienceIds(f.store, subject)[0].id;
-  await f.runtime.ingest(
-    "qq-0",
-    raw(1, {
-      message: [
-        { type: "text", data: { text: "回想你在模拟花园看到的 plant" } },
-      ],
-    }),
-  );
-  const input = f.store.db
-    .prepare("SELECT seq FROM events WHERE agent_id=? AND message_id='1'")
-    .get(subject);
-  assert.ok(input);
-  await f.runtime.runTurn(subject, "group:20000", {
-    reasons: [{ reason: "mention", seq: input.seq }],
-  });
-  assert.ok(
-    returned,
-    "the dialogue receives the independently reviewed result",
-  );
-  assert.match(JSON.stringify(returned), /world-experience/);
-  assert.match(JSON.stringify(returned), new RegExp(expected));
+  protectedId = f.store.bind(subject).append({
+    kind: "gaia.experience",
+    origin: "gaia",
+    conversation: "@gaia",
+    direction: "internal",
+    status: "observed",
+    dedupe: "protected-world-fixture",
+    body: "plant synthetic protected source",
+    payload: { protectedOperations: true },
+  }).id;
+  for (const [index, stage] of ["active", "disabled", "unbound"].entries()) {
+    if (stage !== "active") {
+      const next = structuredClone(f.runtime.config);
+      next.gaia.enabled = stage !== "disabled";
+      next.gaia.avatarRoles = stage === "unbound" ? [other] : [subject, other];
+      await commitConfig(f.runtime, next, f.configStore.revision);
+      assert.equal(f.runtime.gaia.boundWorld(subject), undefined);
+    }
+    const owner = context(f.runtime, subject, "@subject");
+    const ordinary = await f.runtime.callTool(owner, "memory_search", {
+      query: "plant",
+      conversation: "@gaia",
+    });
+    assert(
+      ordinary.items.some(({ id }) => id === expected),
+      stage,
+    );
+    const ownRead = await f.runtime.callTool(owner, "memory_read", {
+      id: expected,
+    });
+    assert.match(JSON.parse(ownRead.chunk).body, /plant/);
+    const peer = await f.runtime.callTool(
+      context(f.runtime, other),
+      "memory_search",
+      {
+        query: "plant",
+        conversation: "@gaia",
+      },
+    );
+    assert(!peer.items.some(({ id }) => id === expected));
+    if (stage !== "active") {
+      await assert.rejects(
+        f.runtime.callTool(owner, "gaia_observe", {}),
+        /TOOL_DISABLED/,
+      );
+      assert(
+        (
+          await f.runtime.callTool(owner, "diary_write", {
+            title: "日常",
+            body: "我重新读到了自己的花园经历。",
+          })
+        ).id,
+      );
+    }
+    const messageId = index + 1;
+    await f.runtime.ingest(
+      "qq-0",
+      raw(messageId, {
+        message: [
+          { type: "text", data: { text: "回想你在模拟花园看到的 plant" } },
+        ],
+      }),
+    );
+    const input = f.store.db
+      .prepare("SELECT seq FROM events WHERE agent_id=? AND message_id=?")
+      .get(subject, String(messageId));
+    assert.ok(input);
+    returned = undefined;
+    await f.runtime.runTurn(subject, "group:20000", {
+      reasons: [{ reason: "mention", seq: input.seq }],
+    });
+    assert.ok(
+      returned,
+      "the dialogue receives the independently reviewed result: " + stage,
+    );
+    assert.match(JSON.stringify(returned), /world-experience/, stage);
+    assert.match(JSON.stringify(returned), new RegExp(expected), stage);
+  }
 });
 
 test("the subject can revise a private world intention, verify action feedback, export it, and leave it abandoned", async (t) => {

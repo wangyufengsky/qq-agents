@@ -6,12 +6,22 @@ import {
   subjectGardenGifts,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-function setup(t, configure = () => {}) {
+function setup(t, configure = () => {}, enableGaia = false) {
   const cfg = config(2);
+  if (enableGaia) {
+    cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+    for (const role of cfg.agents) {
+      role.home.enabled = true;
+      role.subject.enabled = true;
+      role.subject.offlineReview = true;
+      role.tools.push(...GAIA_TOOLS, "garden_read");
+    }
+  }
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].subject.offlineReview = true;
   const { runtime, store } = fixture(t, { cfg });
@@ -149,14 +159,18 @@ test("a real role uses the existing admission, request ledger and plot ownership
   );
 });
 
-test("a current flower can be grown, harvested, made into a gift, and displayed from its one inventory", (t) => {
-  const { runtime, advance } = setup(t, (settings) => {
-    settings.crops["morning-glory"].hours = 4;
-    settings.baseQuality = 100;
-    settings.turnLimit = 12;
-    settings.giftBudgets = { total: 200, roles: { "agent-0": 200 } };
-    settings.giftBudgetGenerations = { ...settings.roles };
-  });
+test("a current flower can be grown, harvested, made into a gift, and displayed from its one inventory", async (t) => {
+  const { runtime, advance } = setup(
+    t,
+    (settings) => {
+      settings.crops["morning-glory"].hours = 4;
+      settings.baseQuality = 100;
+      settings.turnLimit = 12;
+      settings.giftBudgets = { total: 200, roles: { "agent-0": 200 } };
+      settings.giftBudgetGenerations = { ...settings.roles };
+    },
+    true,
+  );
   const cropId = "morning-glory";
   const price =
     runtime.home.garden.requireState().settings.crops[cropId].seedPrice;
@@ -184,11 +198,46 @@ test("a current flower can be grown, harvested, made into a gift, and displayed 
     { kind: "harvest", plot: 1, plantId: sow.plantId },
     gardener,
   );
+  const readFor = async (agentId, conversation = "@subject") => {
+    const ctx = context(runtime, agentId, conversation);
+    ctx.turnId = "fixture-gardening-read";
+    const key = agentId + "|" + conversation;
+    runtime.running.set(key, ctx);
+    t.after(() => runtime.running.delete(key));
+    const view = await runtime.callTool(ctx, "gaia_observe", {});
+    const service = view.services.find(({ id }) => id === "service:garden");
+    assert.ok(service?.operations.some(({ tool }) => tool === "garden_read"));
+    assert.ok(view.entities.some(({ kind }) => kind === "garden-plot"));
+    assert.equal(view.stock, undefined);
+    assert.equal(view.balance, undefined);
+    return runtime.callTool(ctx, "gaia_act", {
+      action: "use-service",
+      target: service.id,
+      operation: "garden_read",
+      expectedVersion: service.version,
+      parameters: {},
+      requestId:
+        "gaia-garden-stock-" +
+        agentId +
+        "-" +
+        (conversation === "@subject" ? "subject" : "chat"),
+    });
+  };
+  const authorized = await readFor(gardener.id);
+  const committed = habitatGardenProjection(runtime, gardener.id);
+  assert.equal(authorized.balance, committed.balance);
+  assert.deepEqual(authorized.stock, committed.stock);
   assert.ok(
-    habitatGardenProjection(runtime, gardener.id).stock.harvests.some(
-      ({ id }) => id === harvest.harvestId,
-    ),
+    authorized.stock.harvests.some(({ id }) => id === harvest.harvestId),
   );
+  const ordinary = await readFor(recipient.id);
+  assert.equal(ordinary.initialized, true);
+  assert.equal(ordinary.balance, undefined);
+  assert.equal(ordinary.stock, undefined);
+  const inChat = await readFor(gardener.id, "group:20000");
+  assert.equal(inChat.initialized, true);
+  assert.equal(inChat.balance, undefined);
+  assert.equal(inChat.stock, undefined);
   const crafted = action(
     runtime,
     "flower-crafting",
