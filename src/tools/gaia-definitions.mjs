@@ -1,5 +1,7 @@
 // @ts-check
 import { z } from "zod";
+import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
+import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import { HABITAT_OPERATIONS } from "../gaia/habitat-operations.mjs";
@@ -24,11 +26,11 @@ const actionFields = { requestId, target };
 
 export const gaiaDefinitions = {
   gaia_observe: [
-    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
+    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。已安装包的制作和公共建设选项在 creation。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
     z.object({}).strict(),
   ],
   gaia_act: [
-    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本；主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。",
+    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本；主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。制作请用 creation 里的材料、配方和物品草稿。item.craft 可提供原创 name（最多 60 字符）和 description（最多 240 字符），它们可能随作品公开或赠送。作品文字仅作为内容展示，请勿加入私密或受保护材料。公共空间用 construct.propose / construct.vote / construct.withdraw；建成后在场地内用 construct.activity 开启包规定的活动。game_view 通过 use-service 只读原有会话棋局，externalReceipt 区分 unknown 和 confirmed；过期回执不附旧棋盘，重试未确认状态沿用原 requestId。",
     z.discriminatedUnion("action", [
       z
         .object({ ...actionFields, action: z.literal("move"), expectedVersion })
@@ -60,6 +62,8 @@ export const gaiaDefinitions = {
         .strict(),
       societyVisitActionSchema,
       societyCommandSchema,
+      creationCommandSchema,
+      creationSceneCommandSchema,
     ]),
   ],
   gaia_action_status: [

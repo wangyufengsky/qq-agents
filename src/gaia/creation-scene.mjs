@@ -1,0 +1,473 @@
+// @ts-check
+import { createHash } from "node:crypto";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { activityAction } from "./society-activities.mjs";
+import {
+  deny,
+  expected,
+  fact,
+  isRejection,
+  local,
+  outputId,
+  requireActor,
+  state,
+} from "./society-state.mjs";
+import { listWorldPacks } from "./world-packs.mjs";
+import { creationSceneCommandSchema } from "./creation-scene-protocol.mjs";
+
+/** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
+/** @typedef {import("zod").infer<typeof creationSceneCommandSchema>} Command */
+/** @typedef {{id:string,label:string,entry:string}} Space */
+/** @typedef {{id:string,label:string,spaceId:string,kind:"gathering"|"care-circle",capacity:number,durationMs:number}} Activity */
+/** @typedef {{id:string,version:number,digest:string,status:string,manifest:{spaces?:Space[],activities?:Activity[]}}} Pack */
+/** @typedef {{id:string,pack_id:string,pack_version:number,space_key:string,pack_digest:string,place_id:string,proposer:string,due_ms:number,status:string,version:number,root_seq:number}} Proposal */
+/** @typedef {ReturnType<typeof state> & {world:WorldKernel,actor:ReturnType<typeof requireActor>,eligible:Set<string>,requestId:string}} Context */
+
+/** @param {WorldKernel} world */
+function activePacks(world) {
+  return /** @type {Pack[]} */ (listWorldPacks(world)).filter(
+    ({ status }) => status === "installed",
+  );
+}
+
+/** @param {WorldKernel} world @param {string} packId @param {number} version */
+const packFor = (world, packId, version) =>
+  activePacks(world).find(
+    (pack) => pack.id === packId && pack.version === version,
+  );
+
+/** @param {Pick<Pack,"id"|"version">} pack @param {string} key */
+function placeKey(pack, key) {
+  return (
+    "pack-space:" +
+    createHash("sha256")
+      .update(JSON.stringify([pack.id, pack.version, key]))
+      .digest("hex")
+      .slice(0, 32)
+  );
+}
+
+/** @param {WorldKernel} world @param {string} placeId */
+export function creationPlaceLabel(world, placeId) {
+  const row = world.db
+    .prepare("SELECT label FROM creation_spaces WHERE place_id=?")
+    .get(placeId);
+  return row ? String(row.label) : undefined;
+}
+
+/** @param {Context} ctx @param {Extract<Command,{action:"construct.propose"}>} args */
+function propose(ctx, args) {
+  const pack = packFor(ctx.world, args.packId, args.version);
+  const space = pack?.manifest.spaces?.find(({ id }) => id === args.spaceId);
+  if (!space || !pack) return deny();
+  local(ctx, space.entry);
+  const { db, actor, now } = ctx;
+  if (
+    db
+      .prepare("SELECT 1 FROM creation_spaces WHERE place_id=?")
+      .get(placeKey(pack, space.id)) ||
+    db
+      .prepare(
+        "SELECT 1 FROM creation_space_proposals WHERE pack_id=? AND pack_version=? AND space_key=? AND status='open'",
+      )
+      .get(pack.id, pack.version, space.id)
+  )
+    return deny("GAIA_SOCIETY_CONFLICT");
+  const candidates = /** @type {{id:string,avatar:string}[]} */ (
+    db
+      .prepare(
+        `
+    SELECT a.agent_id AS id,a.entity_id AS avatar FROM avatars a
+    JOIN entities e ON a.entity_id=e.id WHERE e.place_id=? ORDER BY a.entity_id
+  `,
+      )
+      .all(actor.place)
+  ).filter(({ id }) => ctx.eligible.has(id));
+  if (!candidates.some(({ avatar }) => avatar === actor.avatar)) return deny();
+  const id = outputId("build");
+  const eventSeq = fact(ctx, "creation.space.proposed", {
+    target: id,
+    members: [actor.avatar],
+    publicPlace: actor.place,
+    payload: { label: space.label },
+  });
+  db.prepare(
+    "INSERT INTO creation_space_proposals VALUES(?,?,?,?,?,?,?,'open',?,1,?)",
+  ).run(
+    id,
+    pack.id,
+    pack.version,
+    space.id,
+    pack.digest,
+    space.entry,
+    actor.avatar,
+    now + args.durationMs,
+    eventSeq,
+  );
+  const register = db.prepare(
+    "INSERT INTO creation_space_electors(proposal,avatar) VALUES(?,?)",
+  );
+  for (const { avatar } of candidates) register.run(id, avatar);
+  return { target: id, eventSeq, version: 1 };
+}
+
+/** @param {Context} ctx @param {Proposal} row */
+function build(ctx, row) {
+  const pack = packFor(ctx.world, row.pack_id, row.pack_version);
+  const space = pack?.manifest.spaces?.find(({ id }) => id === row.space_key);
+  if (
+    !pack ||
+    !space ||
+    pack.digest !== row.pack_digest ||
+    space.entry !== row.place_id
+  )
+    return undefined;
+  const id = placeKey(pack, space.id);
+  if (ctx.db.prepare("SELECT 1 FROM places WHERE id=?").get(id))
+    return undefined;
+  const voters = ctx.db
+    .prepare(
+      "SELECT avatar FROM creation_space_electors WHERE proposal=? AND vote IS NOT NULL",
+    )
+    .all(row.id)
+    .map(({ avatar }) => String(avatar));
+  const eventSeq = fact(ctx, "creation.space.built", {
+    target: id,
+    root: row.root_seq,
+    members: [row.proposer, ...voters],
+    publicPlace: row.place_id,
+    payload: { label: space.label },
+  });
+  ctx.db.prepare("INSERT INTO places(id,access) VALUES(?,'public')").run(id);
+  ctx.db
+    .prepare("INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)")
+    .run(row.place_id, id, id, row.place_id);
+  ctx.db
+    .prepare("INSERT INTO creation_spaces VALUES(?,?,?,?,?,?,?,?)")
+    .run(
+      id,
+      pack.id,
+      pack.version,
+      space.id,
+      pack.digest,
+      space.label,
+      row.place_id,
+      eventSeq,
+    );
+  return { id, eventSeq };
+}
+
+/** @param {Context} ctx @param {Extract<Command,{action:"construct.vote"|"construct.withdraw"}>} args */
+function decide(ctx, args) {
+  const { db, actor, now } = ctx;
+  const row = /** @type {Proposal|undefined} */ (
+    db
+      .prepare("SELECT * FROM creation_space_proposals WHERE id=?")
+      .get(args.target)
+  );
+  if (!row || row.status !== "open" || row.due_ms <= now) return deny();
+  local(ctx, row.place_id);
+  expected(row, args.expectedVersion);
+  let result = "withdrawn";
+  /** @type {{id:string,eventSeq:number}|undefined} */
+  let built;
+  if (args.action === "construct.withdraw") {
+    if (row.proposer !== actor.avatar) return deny();
+  } else {
+    if (
+      !db
+        .prepare(
+          "UPDATE creation_space_electors SET vote=? WHERE proposal=? AND avatar=? AND vote IS NULL",
+        )
+        .run(args.vote, row.id, actor.avatar).changes
+    )
+      return deny("GAIA_SOCIETY_CONFLICT");
+    const votes = db
+      .prepare(
+        `SELECT count(*) AS total,
+      count(CASE WHEN vote='yes' THEN 1 END) AS yes,
+      count(CASE WHEN vote='no' THEN 1 END) AS no
+      FROM creation_space_electors WHERE proposal=?`,
+      )
+      .get(row.id);
+    const threshold = Math.floor(Number(votes?.total) / 2) + 1;
+    result = "open";
+    if (Number(votes?.yes) >= threshold) {
+      built = build(ctx, row);
+      result = built ? "adopted" : "conflicted";
+    } else if (Number(votes?.total) - Number(votes?.no) < threshold)
+      result = "rejected";
+  }
+  db.prepare(
+    "UPDATE creation_space_proposals SET status=?,version=version+1 WHERE id=?",
+  ).run(result, row.id);
+  const eventSeq =
+    built?.eventSeq ??
+    fact(ctx, "creation.space." + (result === "open" ? "voted" : result), {
+      target: row.id,
+      root: row.root_seq,
+      members: [actor.avatar, row.proposer],
+      publicPlace: row.place_id,
+    });
+  return {
+    target: row.id,
+    eventSeq,
+    version: row.version + 1,
+    result,
+    ...(built && { placeId: built.id }),
+  };
+}
+
+/** @param {Context} ctx @param {Extract<Command,{action:"construct.activity"}>} args */
+function startActivity(ctx, args) {
+  const pack = packFor(ctx.world, args.packId, args.version);
+  const activity = pack?.manifest.activities?.find(
+    ({ id }) => id === args.activityId,
+  );
+  if (!activity || !pack) return deny();
+  const place = placeKey(pack, activity.spaceId);
+  local(ctx, place);
+  if (
+    !ctx.db
+      .prepare(
+        "SELECT 1 FROM creation_spaces WHERE place_id=? AND pack_digest=?",
+      )
+      .get(place, pack.digest)
+  )
+    return deny();
+  const result = activityAction(ctx, {
+    action: "activity.create",
+    requestId: args.requestId,
+    kind: activity.kind,
+    access: "public",
+    capacity: activity.capacity,
+    durationMs: activity.durationMs,
+  });
+  ctx.db
+    .prepare("INSERT INTO creation_activity_origins VALUES(?,?,?,?,?)")
+    .run(result.target, pack.id, pack.version, activity.id, pack.digest);
+  return result;
+}
+
+/** @param {ReturnType<typeof state>} ctx */
+function expire(ctx) {
+  if (ctx.paused) return;
+  const rows = /** @type {Proposal[]} */ (
+    ctx.db
+      .prepare(
+        "SELECT * FROM creation_space_proposals WHERE status='open' AND due_ms<=? ORDER BY due_ms,id",
+      )
+      .all(ctx.now)
+  );
+  for (const row of rows) {
+    ctx.db
+      .prepare(
+        "UPDATE creation_space_proposals SET status='expired',version=version+1 WHERE id=?",
+      )
+      .run(row.id);
+    fact(ctx, "creation.space.expired", {
+      target: row.id,
+      root: row.root_seq,
+      members: [row.proposer],
+      publicPlace: row.place_id,
+    });
+  }
+}
+
+/** @param {WorldKernel} world */
+export function tickCreationScenes(world) {
+  return withImmediateTransaction(world.db, () => expire(state(world)));
+}
+
+/** @param {WorldKernel} world @param {string} agentId @param {unknown} input @param {string[]} eligibleIds */
+export function creationSceneAct(world, agentId, input, eligibleIds) {
+  const args = creationSceneCommandSchema.parse(input);
+  const digest = createHash("sha256")
+    .update(JSON.stringify(args))
+    .digest("hex");
+  return withImmediateTransaction(world.db, () => {
+    const current = state(world);
+    const { db, now, worldId } = current;
+    const actor = requireActor(db, agentId);
+    const existing = db
+      .prepare(
+        "SELECT digest,result FROM avatar_receipts WHERE avatar_id=? AND request_id=?",
+      )
+      .get(actor.avatar, args.requestId);
+    if (existing) {
+      if (existing.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+      return JSON.parse(String(existing.result));
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM habitat_requests WHERE avatar_id=? AND request_id=?",
+        )
+        .get(actor.avatar, args.requestId)
+    )
+      throw Error("GAIA_REQUEST_CONFLICT");
+    if (current.paused) throw Error("PAUSED");
+    const eligible = new Set(eligibleIds);
+    if (!eligible.has(agentId)) throw Error("GAIA_TARGET_UNAVAILABLE");
+    expire(current);
+    const ctx = {
+      ...current,
+      world,
+      actor,
+      eligible,
+      requestId: args.requestId,
+    };
+    const receipt = {
+      worldId,
+      requestId: args.requestId,
+      action: args.action,
+      logicalMs: now,
+      domain: "creation-scene",
+    };
+    db.exec("SAVEPOINT creation_scene");
+    let result;
+    try {
+      result = {
+        ...receipt,
+        status: "succeeded",
+        ...(args.action === "construct.propose"
+          ? propose(ctx, args)
+          : args.action === "construct.activity"
+            ? startActivity(ctx, args)
+            : decide(ctx, args)),
+      };
+    } catch (error) {
+      if (!isRejection(error)) throw error;
+      db.exec("ROLLBACK TO creation_scene");
+      result = {
+        ...receipt,
+        status: "rejected",
+        reason: /** @type {Error} */ (error).message,
+      };
+    }
+    db.exec("RELEASE creation_scene");
+    db.prepare("INSERT INTO avatar_receipts VALUES(?,?,?,?)").run(
+      actor.avatar,
+      args.requestId,
+      digest,
+      JSON.stringify(result),
+    );
+    return result;
+  });
+}
+
+/** @param {WorldKernel} world @param {string} agentId @param {string} requestId */
+export function creationSceneStatus(world, agentId, requestId) {
+  const { avatar } = requireActor(world.db, agentId);
+  const found = world.db
+    .prepare(
+      "SELECT result FROM avatar_receipts WHERE avatar_id=? AND request_id=?",
+    )
+    .get(avatar, requestId);
+  if (!found) return undefined;
+  const result = JSON.parse(String(found.result));
+  if (result.domain !== "creation-scene") return undefined;
+  if (
+    result.eventSeq &&
+    !world.db
+      .prepare("SELECT 1 FROM society_event_members WHERE seq=? AND avatar=?")
+      .get(result.eventSeq, avatar)
+  )
+    throw Error("GAIA_ACTION_NOT_FOUND");
+  return result;
+}
+
+/** @param {WorldKernel} world @param {string} agentId */
+export function creationScenesView(world, agentId) {
+  const ctx = state(world);
+  const actor = requireActor(world.db, agentId);
+  const proposals =
+    /** @type {(Proposal & {ownVote:string|null,eligible:number})[]} */ (
+      ctx.db
+        .prepare(
+          `
+    SELECT p.*,e.vote AS ownVote,e.avatar IS NOT NULL AS eligible
+    FROM creation_space_proposals p LEFT JOIN creation_space_electors e ON e.proposal=p.id AND e.avatar=?
+    WHERE p.place_id=? ORDER BY p.rowid DESC LIMIT 16
+  `,
+        )
+        .all(actor.avatar, actor.place)
+    ).map((p) => ({
+      id: p.id,
+      packId: p.pack_id,
+      version: p.version,
+      packVersion: p.pack_version,
+      spaceId: p.space_key,
+      status: p.status,
+      dueMs: p.due_ms,
+      rootSeq: p.root_seq,
+      own: p.proposer === actor.avatar,
+      canVote: Boolean(p.eligible) && p.ownVote === null,
+      ownVote: p.ownVote,
+    }));
+  const active = activePacks(world);
+  const spaces = active.flatMap((pack) =>
+    (pack.manifest.spaces ?? [])
+      .filter(
+        ({ entry, id }) =>
+          entry === actor.place &&
+          !ctx.db
+            .prepare("SELECT 1 FROM places WHERE id=?")
+            .get(placeKey(pack, id)) &&
+          !proposals.some(
+            (p) =>
+              p.status === "open" &&
+              p.dueMs > ctx.now &&
+              p.packId === pack.id &&
+              p.packVersion === pack.version &&
+              p.spaceId === id,
+          ),
+      )
+      .map((space) => ({ ...space, packId: pack.id, version: pack.version })),
+  );
+  const activities = active.flatMap((pack) =>
+    (pack.manifest.activities ?? [])
+      .filter((entry) => placeKey(pack, entry.spaceId) === actor.place)
+      .map((entry) => ({ ...entry, packId: pack.id, version: pack.version })),
+  );
+  const live = proposals.filter(
+    (p) => p.status === "open" && p.dueMs > ctx.now,
+  );
+  const availableActions = ctx.paused
+    ? []
+    : [
+        ...spaces.map(({ packId, version, id }) => ({
+          action: "construct.propose",
+          packId,
+          version,
+          spaceId: id,
+          durationMs: 300_000,
+        })),
+        ...activities.map(({ packId, version, id }) => ({
+          action: "construct.activity",
+          packId,
+          version,
+          activityId: id,
+        })),
+        ...live.flatMap((proposal) => [
+          ...(proposal.canVote
+            ? ["yes", "no"].map((vote) => ({
+                action: "construct.vote",
+                target: proposal.id,
+                expectedVersion: proposal.version,
+                vote,
+              }))
+            : []),
+          ...(proposal.own
+            ? [
+                {
+                  action: "construct.withdraw",
+                  target: proposal.id,
+                  expectedVersion: proposal.version,
+                },
+              ]
+            : []),
+        ]),
+      ];
+  return { proposals, spaces, activities, availableActions };
+}

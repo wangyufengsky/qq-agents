@@ -115,7 +115,10 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
         return { ...prior, status: args.status };
       if (args.operation === "link-action") {
         runtime.assertSafeOutput(ctx, args.requestId);
-        const receipt = world.actionStatus(ctx.agentId, args.requestId);
+        const receipt =
+          runtime.gaia.creationStatus(ctx.agentId, args.requestId) ??
+          runtime.gaia.societyStatus(ctx.agentId, args.requestId) ??
+          world.actionStatus(ctx.agentId, args.requestId);
         if (receipt.worldId !== worldId) throw Error("GAIA_TARGET_UNAVAILABLE");
         const { requestId, status, activityId, eventSeq } = receipt;
         return {

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { downgradeWorldSchemaForTest } from "./fixtures/gaia-schema.mjs";
 import { Worker } from "node:worker_threads";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
@@ -403,16 +404,10 @@ test("Society upgrades preexisting v3 tables without losing world identity or na
     expectedVersion: 1,
   });
   const worldId = f.world.status().worldId;
-  f.world.db
-    .exec(`DROP TABLE society_event_members; DROP TABLE society_event_audiences;
-    DROP TABLE society_electors; DROP TABLE society_proposals;
-    DROP TABLE society_gifts; DROP TABLE society_item_uses; DROP TABLE society_items;
-    DROP TABLE society_contributions; DROP TABLE society_activity_invites;
-    DROP TABLE society_activity_members; DROP TABLE society_activities;
-    DELETE FROM entities WHERE kind='society-item'; PRAGMA user_version=3;`);
+  downgradeWorldSchemaForTest(f.world.db, 3);
   f.restart();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 4);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 5);
   assert.deepEqual(f.world.actionStatus(owner, native.requestId), native);
   societyTick(f.world);
   assert.equal(f.view(guest).items[0].id, bench);

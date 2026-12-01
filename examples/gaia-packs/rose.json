@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "packId": "rose-garden",
+  "version": 1,
+  "label": "玫瑰与花坛",
+  "materials": [
+    {
+      "id": "garden-clipping",
+      "count": 1
+    }
+  ],
+  "items": [
+    {
+      "id": "rose",
+      "label": "玫瑰",
+      "plant": {
+        "initial": "bud",
+        "harvestStage": "bloom"
+      }
+    }
+  ],
+  "recipes": [
+    {
+      "id": "rose",
+      "label": "准备一株玫瑰",
+      "itemId": "rose",
+      "materials": [
+        {
+          "id": "garden-clipping",
+          "count": 1
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "water-bud",
+      "itemId": "rose",
+      "trigger": "water",
+      "from": "bud",
+      "to": "bloom",
+      "delayMs": 1000
+    }
+  ],
+  "spaces": [
+    {
+      "id": "rose-pavilion",
+      "label": "玫瑰花亭",
+      "entry": "garden"
+    }
+  ],
+  "activities": [
+    {
+      "id": "garden-gathering",
+      "label": "花亭交流会",
+      "spaceId": "rose-pavilion",
+      "kind": "gathering",
+      "capacity": 4,
+      "durationMs": 300000
+    }
+  ]
+}

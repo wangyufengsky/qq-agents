@@ -1,8 +1,11 @@
 // @ts-check
 import {
   currentWorldExperience,
+  offerSocietyHistory,
   offerWorldExperience,
 } from "../gaia/experience.mjs";
+import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
+import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import { gaiaToolAvailable } from "./gaia-definitions.mjs";
@@ -36,19 +39,54 @@ export function gaiaTool(runtime, ctx, name, args) {
     typeof args === "object" &&
     "action" in args &&
     args.action === "use-service"
-  )
-    return runtime.gaia.useService(ctx, args);
+  ) {
+    const result = runtime.gaia.useService(ctx, args);
+    return "operation" in args && args.operation === "game_view"
+      ? stageExternalOutput(runtime, ctx, result, available)
+      : result;
+  }
   if (name === "gaia_act") {
+    const build = creationSceneCommandSchema.safeParse(args);
+    if (build.success)
+      return sourcedOutput(
+        runtime,
+        ctx,
+        name,
+        runtime.gaia.creationActFor(ctx.agentId, build.data, true),
+        available,
+        (requestId) => runtime.gaia.creationStatus(ctx.agentId, requestId),
+      );
+    const craft = creationCommandSchema.safeParse(args);
+    if (craft.success) {
+      const command = craft.data;
+      if (
+        command.action === "item.craft" &&
+        (command.name || command.description)
+      ) {
+        runtime.home.rooms.shareable(ctx);
+        for (const text of [command.name, command.description])
+          if (text) runtime.assertSafeOutput(ctx, text);
+      }
+      return sourcedOutput(
+        runtime,
+        ctx,
+        name,
+        runtime.gaia.creationActFor(ctx.agentId, craft.data),
+        available,
+        (requestId) => runtime.gaia.creationStatus(ctx.agentId, requestId),
+      );
+    }
     const visit = societyVisitActionSchema.safeParse(args);
     if (visit.success) return runtime.gaia.processSocietyVisit(ctx, visit.data);
     const social = societyCommandSchema.safeParse(args);
     if (social.success)
-      return societyOutput(
+      return sourcedOutput(
         runtime,
         ctx,
         name,
         runtime.gaia.societyActFor(ctx.agentId, social.data),
         available,
+        (requestId) => runtime.gaia.societyStatus(ctx.agentId, requestId),
       );
   }
   if (name === "gaia_observe") {
@@ -75,8 +113,18 @@ export function gaiaTool(runtime, ctx, name, args) {
     const { requestId } = /** @type {{requestId:string}} */ (args);
     const source = runtime.gaia.serviceStatus(ctx, requestId);
     if (source) return source;
+    const outside = runtime.gaia.externalStatus(ctx, requestId);
+    if (outside) return outside;
+    const created = runtime.gaia.creationStatus(ctx.agentId, requestId);
+    if (created)
+      return sourcedOutput(runtime, ctx, name, created, available, (id) =>
+        runtime.gaia.creationStatus(ctx.agentId, id),
+      );
     const social = runtime.gaia.societyStatus(ctx.agentId, requestId);
-    if (social) return societyOutput(runtime, ctx, name, social, available);
+    if (social)
+      return sourcedOutput(runtime, ctx, name, social, available, (id) =>
+        runtime.gaia.societyStatus(ctx.agentId, id),
+      );
   }
   const projection =
     name === "gaia_act"
@@ -95,8 +143,8 @@ export function gaiaTool(runtime, ctx, name, args) {
 }
 
 /** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string}} ctx
- * @param {string} name @param {{requestId:string,eventSeq?:number}} result @param {()=>boolean} available */
-function societyOutput(runtime, ctx, name, result, available) {
+ * @param {string} name @param {{requestId:string,eventSeq?:number}} result @param {()=>boolean} available @param {(requestId:string)=>unknown} status */
+function sourcedOutput(runtime, ctx, name, result, available, status) {
   const societyFact =
     typeof result.eventSeq === "number"
       ? runtime.gaia.societyEventsFor(ctx.agentId, result.eventSeq - 1, 1)
@@ -106,12 +154,50 @@ function societyOutput(runtime, ctx, name, result, available) {
   return offerWorldExperience(runtime, ctx, name, projection, () => {
     try {
       runtime.assertActive(ctx);
-      return (
-        available() &&
-        Boolean(runtime.gaia.societyStatus(ctx.agentId, result.requestId))
-      );
+      return available() && Boolean(status(result.requestId));
     } catch {
       return false;
     }
   });
+}
+
+/** @param {import("../core/runtime.mjs").Runtime} runtime
+ * @param {{agentId:string,conversation:string}} ctx @param {any} result
+ * @param {()=>boolean} available */
+function stageExternalOutput(runtime, ctx, result, available) {
+  const receipt = result.externalReceipt;
+  if (
+    !receipt ||
+    receipt.status !== "confirmed" ||
+    receipt.stale ||
+    !Object.hasOwn(result, "roomId")
+  )
+    return result;
+  const fact = runtime.gaia.societyEventsFor(
+    ctx.agentId,
+    receipt.eventSeq - 1,
+    1,
+  ).events[0];
+  if (!fact) return { externalReceipt: receipt };
+  return offerSocietyHistory(
+    runtime,
+    ctx,
+    {
+      ...result,
+      worldId: receipt.worldId,
+      logicalMs: receipt.logicalMs,
+      events: [fact],
+    },
+    () => {
+      try {
+        runtime.assertActive(ctx);
+        return (
+          available() &&
+          runtime.gaia.externalStatus(ctx, receipt.requestId)?.stale === false
+        );
+      } catch {
+        return false;
+      }
+    },
+  );
 }

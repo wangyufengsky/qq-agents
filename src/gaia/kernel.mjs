@@ -283,6 +283,7 @@ export class WorldKernel {
             (event) =>
               typeof event.type === "string" &&
               !event.type.startsWith("society.") &&
+              !event.type.startsWith("creation.") &&
               event.placeId === view.place.id &&
               (event.entityId === null ||
                 visible.has(/** @type {string} */ (event.entityId))),

@@ -84,10 +84,9 @@ function service(id, kind, label, revision, available, runtime, agentId, ctx) {
 
 export function projectHabitat(runtime, agentId, view, ctx) {
   const placeId = view.place.id;
-  const privateOwner =
-    placeId === "garden" || placeId === "hall" || placeId === "living"
-      ? undefined
-      : (view.place.visit?.ownerAgentId ?? agentId);
+  const privateOwner = placeId.startsWith("room:")
+    ? (view.place.visit?.ownerAgentId ?? agentId)
+    : undefined;
   const entityLabel = (entity) =>
     entity.kind === "garden-plot"
       ? "地块 " + entity.state.plot
@@ -129,7 +128,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
         gardenOperations,
       );
     }
-  } else {
+  } else if (placeId === "hall" || placeId === "living" || privateOwner) {
     const type = placeId === "hall" || placeId === "living" ? placeId : "room";
     const scene = runtime.home.habitatScene(type, {
       ...(type === "room" && {
@@ -220,10 +219,8 @@ export function useHabitatService(runtime, ctx, args) {
   if (name === "game_view") {
     if (service.version !== args.expectedVersion)
       throw Error("GAIA_VERSION_CONFLICT");
-    return runtime.games.view(
-      ctx,
-      gameDefinitions.game_view[1].parse(parameters),
-    );
+    const { roomId } = gameDefinitions.game_view[1].parse(parameters);
+    return runtime.gaia.readGame(ctx, args.requestId, roomId);
   }
   if (name === "room_scene_read") {
     if (Object.hasOwn(parameters, "type")) throw Error("GAIA_ACTION_INVALID");

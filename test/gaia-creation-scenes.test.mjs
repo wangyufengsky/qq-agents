@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { installWorldPack, retireWorldPack } from "../src/gaia/world-packs.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
+import { config, context, fixture } from "./helpers.mjs";
+
+const manifestFile = new URL(
+  "../examples/gaia-packs/rose.json",
+  import.meta.url,
+);
+
+test("a voted pack space appears as its own public scene and hosts the fixed activity", async (t) => {
+  const cfg = config(3);
+  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  for (const role of cfg.agents) {
+    role.home.enabled = true;
+    role.tools.push(...GAIA_TOOLS);
+  }
+  const { runtime } = fixture(t, { cfg });
+  runtime.clock = () => new Date(1000);
+  runtime.initializeRuntime();
+  const roles = cfg.agents.map(({ id }) => context(runtime, id));
+  const [builder, neighbor] = roles;
+  const world = runtime.gaia.boundWorld(builder.agentId);
+  const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+  manifest.spaces = [{ id: "reading-porch", label: "阅读廊", entry: "garden" }];
+  manifest.activities = [
+    {
+      id: "porch-gathering",
+      label: "廊下聚会",
+      spaceId: "reading-porch",
+      kind: "gathering",
+      capacity: 3,
+      durationMs: 3000,
+    },
+  ];
+  installWorldPack(world, manifest);
+  const view = (ctx) => runtime.callTool(ctx, "gaia_observe", {});
+  const invoke = async (ctx, action, requestId, match = () => true) => {
+    const affordance = (await view(ctx)).availableActions.find(
+      (x) => x.action === action && match(x),
+    );
+    assert.ok(affordance, action);
+    const result = await runtime.callTool(ctx, "gaia_act", {
+      ...affordance,
+      requestId,
+    });
+    assert.equal(result.status, "succeeded", JSON.stringify(result));
+    return result;
+  };
+  const pending = await invoke(builder, "construct.propose", "propose-porch");
+  assert(
+    !runtime.gaia
+      .observeFor(builder.agentId)
+      .exits.some(({ label }) => label === "阅读廊"),
+  );
+  const vote = ({ target, vote }) =>
+    target === pending.target && vote === "yes";
+  await invoke(builder, "construct.vote", "builder-yes", vote);
+  const accepted = await invoke(
+    neighbor,
+    "construct.vote",
+    "neighbor-yes",
+    vote,
+  );
+  assert.equal(accepted.result, "adopted");
+  assert.equal(accepted.societyFact.rootSeq, pending.eventSeq);
+  const place = accepted.placeId;
+  const entrance = (await view(builder)).exits.find(({ id }) => id === place);
+  assert.equal(entrance.label, "阅读廊");
+
+  await invoke(
+    builder,
+    "move",
+    "enter-porch",
+    ({ target }) => target === place,
+  );
+  const local = await view(builder);
+  assert.equal(local.place.label, "阅读廊");
+  assert.equal(local.place.ownerAgentId, undefined);
+  assert.equal(
+    local.entities.filter(({ kind }) => kind === "furniture").length,
+    0,
+  );
+  assert(!local.services.some(({ id }) => id === "service:layout"));
+  const ran = await invoke(builder, "construct.activity", "gathering-porch");
+  assert.ok(
+    (await view(builder)).society.activities.some(
+      ({ id }) => id === ran.target,
+    ),
+  );
+  const origin = world.db
+    .prepare(
+      "SELECT pack_id,pack_version,activity_key FROM creation_activity_origins WHERE activity_id=?",
+    )
+    .get(ran.target);
+  assert.equal(origin.pack_id, manifest.packId);
+  assert.equal(origin.pack_version, manifest.version);
+  assert.equal(origin.activity_key, "porch-gathering");
+  retireWorldPack(world, manifest.packId, manifest.version);
+  const retired = await view(builder);
+  assert.equal(retired.place.label, "阅读廊");
+  assert(
+    !retired.availableActions.some(
+      ({ action }) => action === "construct.activity",
+    ),
+  );
+  assert(retired.society.activities.some(({ id }) => id === ran.target));
+});
+
+test("one pack plant shares the actual garden and its displayed flower never leaks to another room", async (t) => {
+  const cfg = config(2);
+  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  for (const role of cfg.agents) role.tools.push(...GAIA_TOOLS);
+  const { runtime } = fixture(t, { cfg });
+  let now = 1000;
+  runtime.clock = () => new Date(now);
+  runtime.initializeRuntime();
+  runtime.home.garden.initialize(now, defaultGardenSettings());
+  const owner = context(runtime, "agent-0");
+  const peer = context(runtime, "agent-1");
+  const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+  installWorldPack(runtime.gaia.boundWorld(owner.agentId), manifest);
+  const current = (ctx) => runtime.gaia.observeFor(ctx.agentId, ctx);
+  const invoke = async (ctx, action, requestId, predicate = () => true) => {
+    const draft = current(ctx).availableActions.find(
+      (entry) => entry.action === action && predicate(entry),
+    );
+    assert.ok(draft, action);
+    const result = await runtime.callTool(ctx, "gaia_act", {
+      ...draft,
+      requestId,
+    });
+    assert.equal(result.status, "succeeded", JSON.stringify(result));
+    return result;
+  };
+  await invoke(owner, "materials.claim", "garden-claim");
+  const recipe = current(owner).availableActions.find(
+    ({ action }) => action === "item.craft",
+  );
+  const draft = {
+    ...recipe,
+    requestId: "garden-craft",
+    name: "留给春天的纪念物",
+    description: "纪念一起照料庭院的第一个早晨。",
+  };
+  assert.ok(recipe);
+  for (const marker of ["operations:fixture", "context:group:20000"]) {
+    const privateContext = context(runtime, owner.agentId);
+    privateContext.privateRead.add(marker);
+    await assert.rejects(runtime.callTool(privateContext, "gaia_act", draft), {
+      message: "HOME_SOURCE_DENIED",
+    });
+    assert.ok(await runtime.callTool(privateContext, "gaia_observe", {}));
+  }
+  await assert.rejects(
+    Promise.resolve().then(() =>
+      runtime.callTool(owner, "gaia_act", {
+        ...draft,
+        description: "长".repeat(241),
+      }),
+    ),
+  );
+  assert.deepEqual(current(owner).creation.items, []);
+  const crafted = await runtime.callTool(owner, "gaia_act", draft);
+  assert.equal(crafted.status, "succeeded", JSON.stringify(crafted));
+  const attribution = current(owner).avatar.id;
+  const checkWork = (item) => {
+    assert.equal(item.label, draft.name);
+    assert.equal(item.description, draft.description);
+    assert.equal(item.creatorAvatarId, attribution);
+  };
+  checkWork(
+    current(owner).creation.items.find(({ id }) => id === crafted.target),
+  );
+  const replay = await runtime.callTool(owner, "gaia_act", draft);
+  assert.equal(replay.target, crafted.target);
+  assert.equal(replay.eventSeq, crafted.eventSeq);
+  await assert.rejects(
+    runtime.callTool(owner, "gaia_act", {
+      ...draft,
+      name: "同一标识不可换作品",
+    }),
+    { message: "GAIA_REQUEST_CONFLICT" },
+  );
+  assert(!current(owner).entities.some(({ id }) => id === crafted.target));
+  const planted = await invoke(owner, "item.plant", "garden-plant");
+  assert.equal(crafted.target, planted.target);
+  for (const actor of [owner, peer]) {
+    const local = current(actor);
+    assert(local.entities.some(({ kind }) => kind === "garden-plot"));
+    checkWork(local.entities.find(({ id }) => id === planted.target));
+    assert(!local.entities.some(({ id }) => id === "plant"));
+  }
+  await invoke(peer, "item.water", "garden-water");
+  now += 60_000;
+  runtime.syncGaia();
+  const harvested = await invoke(owner, "item.harvest", "garden-harvest");
+  await invoke(
+    owner,
+    "move",
+    "display-hall",
+    ({ target }) => target === "hall",
+  );
+  await invoke(owner, "move", "display-room", ({ target }) =>
+    target.startsWith("room:"),
+  );
+  const display = await invoke(owner, "item.display", "display-flower");
+  assert.equal(display.target, harvested.target);
+  assert(current(owner).entities.some(({ id }) => id === display.target));
+  assert(!current(peer).entities.some(({ id }) => id === display.target));
+
+  await invoke(owner, "move", "gift-hall", ({ target }) => target === "hall");
+  await invoke(
+    owner,
+    "move",
+    "gift-garden",
+    ({ target }) => target === "garden",
+  );
+  const gift = await invoke(
+    owner,
+    "item.offer",
+    "offer-original",
+    (entry) =>
+      entry.target === display.target && entry.recipient === peer.agentId,
+  );
+  await invoke(
+    peer,
+    "item.respond",
+    "accept-original",
+    (entry) => entry.target === gift.target && entry.decision === "accept",
+  );
+  const received = current(peer).creation.items.find(
+    ({ id }) => id === display.target,
+  );
+  assert.equal(received.owned, true);
+  checkWork(received);
+  assert(
+    !current(owner).creation.items.some(({ id }) => id === display.target),
+  );
+  await invoke(
+    peer,
+    "item.place",
+    "place-original",
+    (entry) => entry.target === display.target && entry.placement === "public",
+  );
+  checkWork(current(owner).entities.find(({ id }) => id === display.target));
+  await invoke(
+    peer,
+    "item.place",
+    "store-original",
+    (entry) => entry.target === display.target && entry.placement === "stored",
+  );
+  assert(!current(owner).entities.some(({ id }) => id === display.target));
+});
