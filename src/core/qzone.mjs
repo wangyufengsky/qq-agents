@@ -1,6 +1,6 @@
 // @ts-check
 import { assertMessageAccount } from "../memory/message-ids.mjs";
-import { SUBJECT } from "./lifecycle.mjs";
+import { SUBJECT } from "./conversation-names.mjs";
 import { inSilence } from "./config.mjs";
 import { profileConversation } from "./profile.mjs";
 

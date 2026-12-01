@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
+import {
+  boardOperations,
+  gameOperations,
+  gardenOperations,
+  sceneOperations,
+} from "./habitat-operations.mjs";
 import { gameDefinitions } from "../games/framework/tools.mjs";
 import {
   authoritativeHabitatReceipt,
@@ -14,26 +20,6 @@ const labels = {
   hall: "走廊",
   living: "客厅",
 };
-const sceneOperations = {
-  room_scene_read: "查看场景布局",
-  room_scene_patch: "布置自己的房间",
-  room_scene_undo: "恢复自己的房间布局",
-};
-const gardenOperations = { garden_read: "查看花园", garden_act: "经营花园" };
-const boardOperations = {
-  board_read: "读取客厅留言板",
-  board_post: "发帖",
-  board_comment: "回复留言",
-};
-const gameOperations = { game_view: "查看当前 QQ 会话关联的棋局" };
-
-export const HABITAT_OPERATIONS = Object.freeze([
-  ...Object.keys(sceneOperations),
-  ...Object.keys(gardenOperations),
-  ...Object.keys(boardOperations),
-  ...Object.keys(gameOperations),
-]);
-
 const placeLabel = (id) => labels[id] || "自己的房间";
 const nativeLabel = ({ kind }) => (kind === "plant" ? "测试植物" : "测试花盆");
 

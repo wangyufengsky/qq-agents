@@ -2,7 +2,7 @@
 import { dreamReadDefinitions } from "./dream.mjs";
 import { z } from "zod";
 import { functionalResultSchemaConditions } from "./functional-result.mjs";
-import { registry } from "./registry.mjs";
+import { definitions } from "./definitions.mjs";
 import {
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_BODY_CONTROL,
@@ -45,16 +45,15 @@ export function toolSpecs(
   } = {},
 ) {
   return enabled
-    .filter((n) => Object.hasOwn(registry, n))
+    .filter((n) => Object.hasOwn(definitions, n))
     .map((name) => {
       const special =
         dream &&
         dreamReadDefinitions[
           /** @type {keyof typeof dreamReadDefinitions} */ (name)
         ];
-      const { description, schema } = special
-        ? { description: special[0], schema: special[1] }
-        : registry[name];
+      const [description, schema] =
+        special || definitions[/** @type {keyof typeof definitions} */ (name)];
       const nativeControl = name === DESKTOP_NATIVE_CONTROL;
       const browserControl = name === DESKTOP_BROWSER_CONTROL;
       const scopedSchema = desktopUnified

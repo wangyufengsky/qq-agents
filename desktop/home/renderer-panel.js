@@ -19,7 +19,7 @@ import { bindUnifiedGrants } from "./renderer-panelgrants.js";
 import { bindBrowserControl } from "./renderer-panelbrowser.js";
 import { bindPanelSheet } from "./renderer-panelsheet.js";
 import { bindWindowTask } from "./renderer-paneltask.js";
-import { openHabitat } from "../../public/home-space/habitat.mjs";
+import { openHabitat } from "../../public/home-space/habitat.js";
 import { bindGarden } from "./renderer-garden.js";
 import { bindPersonal } from "./renderer-personal.js";
 

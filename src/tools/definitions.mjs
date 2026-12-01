@@ -39,7 +39,7 @@ import {
 } from "../home/desktop-decision.mjs";
 import { qqSegmentsSchema } from "./qq-message.mjs";
 import { legacyDefinitions } from "./legacy.mjs";
-import { gaiaDefinitions } from "./gaia.mjs";
+import { gaiaDefinitions } from "./gaia-definitions.mjs";
 import { gardenDefinitions } from "./garden.mjs";
 import { homeDefinitions } from "./home.mjs";
 import { socialDefinitions } from "./home-social.mjs";

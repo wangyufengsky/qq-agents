@@ -30,6 +30,7 @@ export function desktopResourcePath(value, source) {
       "/public/home-preview/assets/door.webp",
       "/public/home-preview/assets/room-board.webp",
       "/public/home-space/paper-nest-hand-v1.530.woff2",
+      "/public/home-space/habitat.js",
     ].includes(path)
   )
     return join(source, "../..", path);

@@ -2,7 +2,12 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { habitatVisitGrants, withHabitatVisitGrant } from "./habitat-visit.mjs";
-import { projectHabitat } from "./habitat.mjs";
+import {
+  habitatActionStatus,
+  habitatStillVisible,
+  projectHabitat,
+  useHabitatService,
+} from "./habitat.mjs";
 import { WorldKernel } from "./kernel.mjs";
 
 export class GaiaHost {
@@ -168,6 +173,21 @@ export class GaiaHost {
       }
     }
     return world.act(agentId, request);
+  }
+
+  /** @param {any} ctx @param {ReturnType<GaiaHost["observeFor"]>} prior */
+  sameLocalVisibility(ctx, prior) {
+    return habitatStillVisible(this.observeFor(ctx.agentId, ctx), prior);
+  }
+
+  /** @param {any} ctx @param {unknown} args */
+  useService(ctx, args) {
+    return useHabitatService(this.runtime, ctx, args);
+  }
+
+  /** @param {any} ctx @param {string} requestId */
+  serviceStatus(ctx, requestId) {
+    return habitatActionStatus(this.runtime, ctx, requestId);
   }
 
   close() {

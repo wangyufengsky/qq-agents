@@ -1,4 +1,4 @@
-import { openHabitat } from "./habitat.mjs";
+import { openHabitat } from "./habitat.js";
 import { createSocialView } from "./social.mjs";
 import { decorateSceneObject } from "./scene-decoration.mjs";
 import { catalog } from "../home-preview/catalog.mjs";
