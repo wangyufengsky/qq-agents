@@ -1,5 +1,7 @@
 // @ts-check
 import { z } from "zod";
+import { societyCommandSchema } from "../gaia/society-protocol.mjs";
+import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import { HABITAT_OPERATIONS } from "../gaia/habitat-operations.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { GAIA_TOOLS } from "./names.mjs";
@@ -22,11 +24,11 @@ const actionFields = { requestId, target };
 
 export const gaiaDefinitions = {
   gaia_observe: [
-    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
+    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
     z.object({}).strict(),
   ],
   gaia_act: [
-    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。",
+    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本；主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。",
     z.discriminatedUnion("action", [
       z
         .object({ ...actionFields, action: z.literal("move"), expectedVersion })
@@ -56,10 +58,12 @@ export const gaiaDefinitions = {
           parameters: z.record(z.string(), z.unknown()),
         })
         .strict(),
+      societyVisitActionSchema,
+      societyCommandSchema,
     ]),
   ],
   gaia_action_status: [
-    "用原 requestId 查询自己的模拟世界行动。running 等待结束；completed 已完成；canceled、interrupted、rejected 按各自回执处理。查询不重复执行行动。场所服务的写操作返回源确认；unknown 表示未确认，可在原地点沿用原请求再查或重试。",
+    "用原 requestId 查询自己的模拟世界行动。running 等待结束；completed 已完成；canceled、interrupted、rejected 按各自回执处理。查询不重复执行行动。社会行动只查询本人仍可查看的回执。场所服务的写操作返回源确认；unknown 表示未确认，可在原地点沿用原请求再查或重试。",
     z.object({ requestId }).strict(),
   ],
 };

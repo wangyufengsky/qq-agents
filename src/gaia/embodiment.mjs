@@ -258,7 +258,7 @@ export class Embodiment {
     return /** @type {EntityRow[]} */ (
       this.db
         .prepare(
-          "SELECT entities.id,kind,version,state FROM entities JOIN places ON place_id=places.id WHERE place_id=? AND kind!='avatar' AND (access='public' OR (access='private' AND places.owner=?)) AND (? IS NULL OR entities.id=?) ORDER BY entities.id",
+          "SELECT entities.id,kind,version,state FROM entities JOIN places ON place_id=places.id WHERE place_id=? AND kind NOT IN ('avatar','society-item') AND (access='public' OR (access='private' AND places.owner=?)) AND (? IS NULL OR entities.id=?) ORDER BY entities.id",
         )
         .all(avatar.place_id, agentId, target, target)
     );
@@ -401,7 +401,9 @@ export class Embodiment {
     const avatar = this.requireAvatar(agentId);
     const existing = this.#receipt(avatar, requestId);
     if (!existing) throw Error("GAIA_ACTION_NOT_FOUND");
-    const result = /** @type {Receipt} */ (JSON.parse(existing.result));
+    const stored = JSON.parse(existing.result);
+    if (stored.domain === "society") throw Error("GAIA_ACTION_NOT_FOUND");
+    const result = /** @type {Receipt} */ (stored);
     if (result.status !== "running" || !result.activityId) return result;
     const activity = /** @type {Activity|undefined} */ (
       this.db
