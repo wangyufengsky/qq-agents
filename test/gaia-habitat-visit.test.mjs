@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import {
+  habitatVisitGrants,
+  withHabitatVisitGrant,
+} from "../src/gaia/habitat-visit.mjs";
+import { SOCIAL_ADMIN_PRINCIPAL } from "../src/home/social-policy.mjs";
+import { config, fixture } from "./helpers.mjs";
+
+function setup(t) {
+  const cfg = config();
+  cfg.homeSocial.enabled = true;
+  for (const agent of cfg.agents) {
+    agent.home.enabled = true;
+    agent.home.social.enabled = true;
+    agent.subject.enabled = true;
+  }
+  const f = fixture(t, { cfg });
+  const home = f.runtime.home,
+    social = home.social,
+    db = f.store.db;
+  const guestId = "agent-1",
+    ownerId = "agent-0";
+  const guest = social.identity(guestId).generation,
+    owner = social.identity(ownerId).generation;
+  const visitId = randomUUID(),
+    invitationId = randomUUID();
+  const now = f.runtime.now(),
+    expires = now + 86400000;
+  db.prepare(
+    `INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at)
+    VALUES(?,?,?,?,?,?,?,?, '[]','{}','accepted',1,?,?)`,
+  ).run(
+    invitationId,
+    ownerId,
+    owner,
+    guestId,
+    guest,
+    owner,
+    guest,
+    "room:" + owner,
+    now,
+    expires,
+  );
+  db.prepare(
+    `INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
+    VALUES(?,?,?,?,?,?,?,?,'active',1,?,?)`,
+  ).run(
+    visitId,
+    invitationId,
+    ownerId,
+    owner,
+    guestId,
+    guest,
+    "room:" + owner,
+    "synthetic-pair",
+    now,
+    expires,
+  );
+  db.prepare(
+    `INSERT INTO home_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,policy_revision,expires_at)
+    VALUES(?,?,?,?,?,'["layout"]',1,?)`,
+  ).run(visitId, invitationId, "room:" + owner, owner, guest, expires);
+  function terminate() {
+    return social.moderate(SOCIAL_ADMIN_PRINCIPAL, {
+      requestId: randomUUID(),
+      policyRevision: social.policy().revision,
+      action: "terminate-visit",
+      targetId: visitId,
+      expectedRevision: 1,
+    });
+  }
+  return {
+    ...f,
+    home,
+    social,
+    guestId,
+    ownerId,
+    guest,
+    owner,
+    visitId,
+    terminate,
+  };
+}
+
+const enter = (f, call, requestId = "synthetic-admission") =>
+  withHabitatVisitGrant(
+    f.runtime,
+    f.guestId,
+    f.visitId,
+    f.ownerId,
+    call,
+    requestId,
+  );
+
+test("Habitat admits the current visit and serializes it before a later revocation", (t) => {
+  const f = setup(t);
+  const [grant] = habitatVisitGrants(f.runtime, f.guestId);
+  assert.equal(grant.ownerGeneration, f.owner);
+  assert.equal(grant.guestGeneration, f.guest);
+  assert.deepEqual(habitatVisitGrants(f.runtime, f.ownerId), []);
+  const contender = new DatabaseSync(f.store.file);
+  try {
+    assert.deepEqual(
+      enter(f, (current) => {
+        assert.equal(f.store.db.isTransaction, true);
+        assert.throws(() => contender.exec("BEGIN IMMEDIATE"), /locked/);
+        return current;
+      }),
+      grant,
+    );
+  } finally {
+    contender.close();
+  }
+  assert.equal(
+    enter(f, ({ visitId }) => visitId),
+    f.visitId,
+  );
+  assert.equal(
+    f.store.db
+      .prepare("SELECT count(*) n FROM habitat_visit_authorizations")
+      .get().n,
+    1,
+  );
+  assert.equal(
+    f.home.habitatScene("room", {
+      ownerAgentId: f.ownerId,
+      viewerAgentId: f.guestId,
+      visitId: f.visitId,
+    }).identityGeneration,
+    f.owner,
+  );
+  f.terminate();
+  assert.deepEqual(habitatVisitGrants(f.runtime, f.guestId), []);
+  assert.throws(
+    () =>
+      f.home.habitatScene("room", {
+        ownerAgentId: f.ownerId,
+        viewerAgentId: f.guestId,
+        visitId: f.visitId,
+      }),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+});
+
+test("Habitat does not call Gaia when revocation wins the gate lock", (t) => {
+  const f = setup(t);
+  f.terminate();
+  assert.throws(
+    () => enter(f, () => assert.fail("revoked visit reached Gaia")),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  assert.equal(
+    f.store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='habitat_visit_authorizations'",
+      )
+      .get(),
+    undefined,
+  );
+});
+
+test("Habitat rejects a layout visit after the guest identity is recreated", async (t) => {
+  const f = setup(t);
+  const before = structuredClone(f.runtime.config);
+  const smaller = structuredClone(before);
+  smaller.agents = smaller.agents.filter(({ id }) => id !== f.guestId);
+  await f.runtime.changeConfig(smaller, f.configStore.revision);
+  await f.runtime.changeConfig(before, f.configStore.revision);
+  assert.notEqual(f.social.identity(f.guestId).generation, f.guest);
+  assert.deepEqual(habitatVisitGrants(f.runtime, f.guestId), []);
+  assert.throws(
+    () => enter(f, () => assert.fail("obsolete visit reached Gaia")),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+});
+
+test("a real layout visit grants Gaia entry and revocation ejects the resident", (t) => {
+  const f = setup(t);
+  f.runtime.config.gaia = {
+    enabled: true,
+    avatarRoles: [f.ownerId, f.guestId],
+  };
+  f.runtime.syncGaia();
+  const owner = f.runtime.gaia.observeFor(f.ownerId);
+  const guest = f.runtime.gaia.observeFor(f.guestId);
+  assert.ok(owner.avatar.id !== guest.avatar.id);
+  const move = (agentId, target, requestId) => {
+    const view = f.runtime.gaia.observeFor(agentId);
+    const affordance = view.availableActions.find(
+      ({ action, target: q }) => action === "move" && target === q,
+    );
+    assert.ok(affordance, target);
+    assert.equal(
+      f.runtime.gaia.actFor(agentId, { ...affordance, requestId }).status,
+      "succeeded",
+    );
+  };
+  move(f.ownerId, "hall", "owner-hall");
+  const hall = f.runtime.gaia.observeFor(f.ownerId);
+  const room = hall.exits.find(({ id }) => id.startsWith("room:")).id;
+  move(f.guestId, "hall", "guest-hall");
+  move(f.guestId, room, "guest-visit");
+  const shown = f.runtime.gaia.observeFor(f.guestId);
+  assert.equal(shown.place.id, room);
+  assert.equal(shown.place.ownerAgentId, f.ownerId);
+  assert.equal(shown.place.visited, true);
+  assert(shown.entities.some(({ kind }) => kind === "furniture"));
+  assert.deepEqual(shown.services, []);
+  f.terminate();
+  assert.throws(
+    () => f.runtime.gaia.observeFor(f.guestId),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  f.runtime.syncGaia();
+  const after = f.runtime.gaia.observeFor(f.guestId);
+  assert.equal(after.place.id, "hall");
+  assert(!after.exits.some(({ id }) => id === room));
+});

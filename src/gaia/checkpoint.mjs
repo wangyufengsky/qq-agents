@@ -7,6 +7,11 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { backupDatabase } from "../memory/backup.mjs";
+import {
+  sharedLayoutMigration,
+  sharedLayoutPairMatches,
+  sharedLayoutTarget,
+} from "./habitat-layout.mjs";
 
 const worldFile = "gaia.sqlite";
 const memoryFile = "memory.sqlite";
@@ -84,7 +89,7 @@ function checkExperienceCut(db, world) {
 /**
  * @param {string} file
  * @param {"world"|"memory"} kind
- * @param {{worldId:unknown,descriptor:{eventSeq:number}}} [world]
+ * @param {{worldId:unknown,descriptor:{eventSeq:number},layoutTarget:ReturnType<typeof sharedLayoutTarget>}} [world]
  */
 async function describe(file, kind, world) {
   const bytes = plainFile(file).size;
@@ -99,7 +104,7 @@ async function describe(file, kind, world) {
     const eventSeq = Number(
       db.prepare("SELECT coalesce(max(seq),0) AS seq FROM events").get()?.seq,
     );
-    let worldId;
+    let worldId, layoutTarget;
     if (kind === "world") {
       if (
         db.prepare("PRAGMA application_id").get()?.application_id !==
@@ -109,16 +114,28 @@ async function describe(file, kind, world) {
       const rows = db.prepare("SELECT id FROM world LIMIT 2").all();
       if (rows.length !== 1) throw invalid();
       worldId = rows[0].id;
+      layoutTarget = sharedLayoutTarget(db);
     } else {
       // A memory store has role-bound events. A world or an arbitrary SQLite
       // database with an events table is not a valid substitute.
       db.prepare(
         "SELECT agent_id,dedupe,conversation,payload FROM events LIMIT 0",
       );
-      if (world) checkExperienceCut(db, world);
+      if (world) {
+        checkExperienceCut(db, world);
+        if (
+          !sharedLayoutPairMatches(
+            sharedLayoutMigration(db),
+            world.layoutTarget,
+            world.worldId,
+          )
+        )
+          throw invalid();
+      }
     }
     return {
       worldId,
+      layoutTarget,
       descriptor: { bytes, sha256, schemaVersion: version, eventSeq },
     };
   } catch (error) {

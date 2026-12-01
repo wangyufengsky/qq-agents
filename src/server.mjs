@@ -10,6 +10,11 @@ import { deriveRelayToken } from "./core/relay-auth.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./backends/tool-output.mjs";
 import { disabledMessageTimingSnapshot } from "./core/message-timing.mjs";
 import { operatorGardenJournal } from "./home/garden-journal-console.mjs";
+import {
+  desktopHabitatView,
+  habitatClientView,
+  habitatResidents,
+} from "./gaia/client-view.mjs";
 import { desktopGarden } from "./home/desktop-garden.mjs";
 import { isGardenArtResource } from "../public/garden-art/art.js";
 import { adminGardenView, adminGardenWrite } from "./home/garden-console.mjs";
@@ -455,6 +460,7 @@ export function createServer({
         return send(state);
       }
       if (
+        url.pathname === "/api/desktop-home/habitat" ||
         url.pathname === "/api/desktop-home/garden" ||
         url.pathname === "/api/desktop-home/status-card" ||
         url.pathname === "/api/desktop-home/observation-review" ||
@@ -482,6 +488,8 @@ export function createServer({
           return send(
             await runtime.desktopVisits.sharedImage(await readBody(2048)),
           );
+        if (url.pathname.endsWith("/habitat"))
+          return send(desktopHabitatView(runtime, await readBody(1024)));
         if (url.pathname.endsWith("/garden"))
           return send(await desktopGarden(runtime, await readBody(8192)));
         if (url.pathname.endsWith("/status-card"))
@@ -908,7 +916,14 @@ export function createServer({
         }
       }
       if (url.pathname === "/api/home/overview" && req.method === "GET")
-        return send(runtime.home.overview());
+        return send({
+          ...runtime.home.overview(),
+          habitatResidents: habitatResidents(runtime),
+        });
+      if (url.pathname === "/api/home/habitat" && req.method === "GET")
+        return send(
+          habitatClientView(runtime, url.searchParams.get("agentId")),
+        );
       if (url.pathname === "/api/home/content" && req.method === "GET")
         return send(
           runtime.home.rooms.display(url.searchParams.get("agentId")),

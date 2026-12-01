@@ -1,7 +1,7 @@
 // @ts-check
 import { assertMessageAccount } from "../memory/message-ids.mjs";
 import { taintMedia } from "../tools/legacy.mjs";
-import { SUBJECT } from "./lifecycle.mjs";
+import { SUBJECT } from "./conversation-names.mjs";
 import { inSilence } from "./config.mjs";
 
 const AVATAR_MAX_BYTES = 5 * 1024 * 1024;

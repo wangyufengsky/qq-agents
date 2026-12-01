@@ -7,9 +7,10 @@ export const CARE_RULE = "activity.care@1";
 
 /** @typedef {import("node:sqlite").DatabaseSync} DatabaseSync */
 /** @typedef {import("./fixture.mjs").Due} Due */
-/** @typedef {{entityId?:string,causeSeq?:number,requestId?:string,rule?:string,payload?:Record<string,unknown>}} EventFields */
+/** @typedef {{entityId?:string,placeId?:string,causeSeq?:number,requestId?:string,rule?:string,payload?:Record<string,unknown>}} EventFields */
 /** @typedef {{id:string,logical_ms:number}} World */
-/** @typedef {{id:string,place_id:string,version:number,room_id:string}} Avatar */
+/** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_id:string|null}} Avatar */
+/** @typedef {{visitId:string,ownerAgentId:string,ownerGeneration:string,guestAgentId:string,guestGeneration:string,grantRevision:number}} VisitGrant */
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
 /** @typedef {{requestId:string,action:"move"|"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
@@ -98,7 +99,7 @@ export class Embodiment {
     return /** @type {Avatar|undefined} */ (
       this.db
         .prepare(
-          "SELECT entities.id,place_id,version,room_id FROM avatars JOIN entities ON entity_id=entities.id WHERE agent_id=?",
+          "SELECT entities.id,place_id,version,room_id,generation,visit_id FROM avatars JOIN entities ON entity_id=entities.id WHERE agent_id=?",
         )
         .get(agentId)
     );
@@ -111,20 +112,32 @@ export class Embodiment {
     return avatar;
   }
 
-  /** @param {World} world @param {string} agentId */
-  bind(world, agentId) {
+  /** @param {World} world @param {string} agentId @param {string} [generation] */
+  bind(world, agentId, generation) {
     let avatar = this.#avatar(agentId);
+    if (avatar && generation && avatar.generation !== generation) {
+      if (avatar.generation === null) {
+        // Phase II identities did not record a home generation. Adopt a
+        // legacy binding only from its public starting position.
+        this.#adopt(world, avatar, generation);
+        avatar = this.requireAvatar(agentId);
+      } else {
+        this.#retire(world, avatar);
+        avatar = undefined;
+      }
+    }
     if (!avatar) {
       const id = `avatar:${randomUUID()}`;
       const roomId = `room:${randomUUID()}`;
       this.db
         .prepare("INSERT INTO places(id,access,owner) VALUES(?,'private',?)")
         .run(roomId, agentId);
+      const hub = this.db.prepare("SELECT 1 FROM places WHERE id='hall'").get()
+        ? "hall"
+        : "garden";
       this.db
-        .prepare(
-          "INSERT INTO connections(from_id,to_id) VALUES('garden',?),(?,'garden')",
-        )
-        .run(roomId, roomId);
+        .prepare("INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)")
+        .run(hub, roomId, roomId, hub);
       this.db
         .prepare(
           "INSERT INTO entities(id,place_id,kind,version,state,owner,container_id) VALUES(?,'garden','avatar',1,'{}',?,NULL)",
@@ -132,9 +145,9 @@ export class Embodiment {
         .run(id, agentId);
       this.db
         .prepare(
-          "INSERT INTO avatars(agent_id,entity_id,room_id) VALUES(?,?,?)",
+          "INSERT INTO avatars(agent_id,entity_id,room_id,generation) VALUES(?,?,?,?)",
         )
-        .run(agentId, id, roomId);
+        .run(agentId, id, roomId, generation ?? null);
       this.hooks.event(world.logical_ms, "avatar.bound", { entityId: id });
       avatar = this.requireAvatar(agentId);
     }
@@ -146,15 +159,98 @@ export class Embodiment {
     };
   }
 
-  /** @param {Avatar} avatar @param {string} agentId */
-  #exits(avatar, agentId) {
-    return /** @type {{id:string}[]} */ (
+  /** @param {World} world @param {Avatar} avatar @param {string} generation */
+  #adopt(world, avatar, generation) {
+    if (avatar.place_id !== "garden") this.#relocate(world, avatar, "garden");
+    this.db
+      .prepare("UPDATE avatars SET generation=? WHERE entity_id=?")
+      .run(generation, avatar.id);
+  }
+
+  /** @param {World} world @param {Avatar} avatar */
+  #retire(world, avatar) {
+    this.#relocate(world, avatar, "hall");
+    const retired = "retired:" + avatar.id;
+    this.db
+      .prepare("UPDATE avatars SET agent_id=? WHERE entity_id=?")
+      .run(retired, avatar.id);
+    this.db
+      .prepare("UPDATE entities SET owner=? WHERE id=?")
+      .run(retired, avatar.id);
+    this.db
+      .prepare("UPDATE places SET owner=? WHERE id=?")
+      .run(retired, avatar.room_id);
+  }
+
+  /** @param {World} world @param {Avatar} avatar @param {string} placeId */
+  #relocate(world, avatar, placeId) {
+    const activity = this.#ownActivity(avatar.id);
+    if (activity) this.#finish(activity, "interrupted", world.logical_ms, {});
+    this.db
+      .prepare("UPDATE avatars SET visit_id=NULL WHERE entity_id=?")
+      .run(avatar.id);
+    if (avatar.place_id === placeId) return;
+    this.db
+      .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
+      .run(placeId, avatar.id);
+    this.hooks.event(world.logical_ms, "avatar.relocated", {
+      entityId: avatar.id,
+      payload: { from: avatar.place_id, to: placeId },
+    });
+  }
+
+  /** @param {string} placeId */
+  privateRoom(placeId) {
+    return /** @type {{ownerAgentId:string,ownerGeneration:string | null}|undefined} */ (
       this.db
         .prepare(
-          "SELECT places.id FROM connections JOIN places ON to_id=places.id WHERE from_id=? AND (access='public' OR (access='private' AND owner=?)) ORDER BY places.id",
+          "SELECT agent_id AS ownerAgentId,generation AS ownerGeneration FROM avatars WHERE room_id=?",
         )
-        .all(avatar.place_id, agentId)
-    ).map(({ id }) => ({ id }));
+        .get(placeId)
+    );
+  }
+
+  /** @param {Avatar} avatar @param {string} agentId @param {string} placeId @param {VisitGrant[]} visits @param {string|null} [seated] */
+  #grant(avatar, agentId, placeId, visits, seated) {
+    const room = this.privateRoom(placeId);
+    return (
+      room &&
+      visits.find(
+        (grant) =>
+          grant.ownerAgentId === room.ownerAgentId &&
+          grant.ownerGeneration === room.ownerGeneration &&
+          grant.guestAgentId === agentId &&
+          grant.guestGeneration === avatar.generation &&
+          (seated === undefined || grant.visitId === seated),
+      )
+    );
+  }
+
+  /** @param {World} world @param {string} agentId @param {VisitGrant[]} visits */
+  reconcileVisit(world, agentId, visits) {
+    const avatar = this.requireAvatar(agentId);
+    if (
+      avatar.visit_id &&
+      !this.#grant(avatar, agentId, avatar.place_id, visits, avatar.visit_id)
+    )
+      this.#relocate(world, avatar, "hall");
+  }
+
+  /** @param {Avatar} avatar @param {string} agentId @param {VisitGrant[]} visits */
+  #exits(avatar, agentId, visits) {
+    return /** @type {{id:string,access:string,owner:string|null}[]} */ (
+      this.db
+        .prepare(
+          "SELECT places.id,places.access,places.owner FROM connections JOIN places ON to_id=places.id WHERE from_id=? ORDER BY places.id",
+        )
+        .all(avatar.place_id)
+    ).flatMap(({ id, access, owner }) =>
+      access === "public" ||
+      (access === "private" &&
+        (owner === agentId || this.#grant(avatar, agentId, id, visits)))
+        ? [{ id }]
+        : [],
+    );
   }
 
   /** @param {Avatar} avatar @param {string} agentId @param {string|null} [target] */
@@ -188,16 +284,19 @@ export class Embodiment {
       .get(target);
   }
 
-  /** @param {World} world @param {string} agentId */
-  observe(world, agentId) {
+  /** @param {World} world @param {string} agentId @param {VisitGrant[]} visits */
+  observe(world, agentId, visits) {
     const avatar = this.requireAvatar(agentId);
     const readable = this.db
       .prepare(
         "SELECT 1 FROM places WHERE id=? AND (access='public' OR (access='private' AND owner=?))",
       )
       .get(avatar.place_id, agentId);
-    if (!readable) throw Error("GAIA_TARGET_UNAVAILABLE");
-    const exits = this.#exits(avatar, agentId);
+    const visit = readable
+      ? undefined
+      : this.#grant(avatar, agentId, avatar.place_id, visits, avatar.visit_id);
+    if (!readable && !visit) throw Error("GAIA_TARGET_UNAVAILABLE");
+    const exits = this.#exits(avatar, agentId, visits);
     const entities = this.#visibleEntities(avatar, agentId);
     const activity = this.#ownActivity(avatar.id);
     /** @type {Affordance[]} */
@@ -230,10 +329,10 @@ export class Embodiment {
     // Only public entity results or this resident's own avatar facts are
     // referenced. A sequence number is a pointer, never a global read grant.
     const latest = this.db.prepare(
-      "SELECT seq,type,at_ms AS atMs FROM events WHERE entity_id=? ORDER BY seq DESC LIMIT 1",
+      "SELECT seq,type,at_ms AS atMs FROM events WHERE place_id=? AND entity_id=? ORDER BY seq DESC LIMIT 1",
     );
     const facts = [avatar.id, ...entities.map(({ id }) => id)].flatMap((id) => {
-      const row = latest.get(id);
+      const row = latest.get(avatar.place_id, id);
       return row
         ? [/** @type {{seq:number,type:string,atMs:number}} */ ({ ...row })]
         : [];
@@ -245,7 +344,12 @@ export class Embodiment {
         placeId: avatar.place_id,
         version: avatar.version,
       },
-      place: { id: avatar.place_id },
+      place: {
+        id: avatar.place_id,
+        ...(visit && {
+          visit: { id: visit.visitId, ownerAgentId: visit.ownerAgentId },
+        }),
+      },
       exits,
       entities: entities.map(({ id, kind, version, state }) => ({
         id,
@@ -320,9 +424,9 @@ export class Embodiment {
     };
   }
 
-  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {string} digest */
-  act(world, agentId, avatar, action, digest) {
-    const state = this.#execute(world, agentId, avatar, action);
+  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {string} digest @param {VisitGrant[]} visits */
+  act(world, agentId, avatar, action, digest, visits) {
+    const state = this.#execute(world, agentId, avatar, action, visits);
     const result = {
       worldId: world.id,
       requestId: action.requestId,
@@ -338,10 +442,10 @@ export class Embodiment {
     return result;
   }
 
-  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action
+  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {VisitGrant[]} visits
    * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId">}
    */
-  #execute(world, agentId, avatar, action) {
+  #execute(world, agentId, avatar, action, visits) {
     /** @param {string} reason @returns {{status:"rejected",reason:string}} */
     const reject = (reason) => ({ status: "rejected", reason });
     const at = world.logical_ms;
@@ -353,7 +457,7 @@ export class Embodiment {
       return { status: "canceled", eventSeq, activityId: activity.id };
     }
     if (action.action === "move") {
-      if (!this.#exits(avatar, agentId).some(({ id }) => id === target))
+      if (!this.#exits(avatar, agentId, visits).some(({ id }) => id === target))
         return reject("GAIA_TARGET_UNAVAILABLE");
       if (activity) return reject("GAIA_ACTIVITY_BUSY");
       if (avatar.version !== action.expectedVersion)
@@ -361,6 +465,10 @@ export class Embodiment {
       this.db
         .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
         .run(target, avatar.id);
+      const grant = this.#grant(avatar, agentId, target, visits);
+      this.db
+        .prepare("UPDATE avatars SET visit_id=? WHERE entity_id=?")
+        .run(grant?.visitId ?? null, avatar.id);
       const eventSeq = this.hooks.event(at, "avatar.moved", {
         entityId: avatar.id,
         requestId,
@@ -445,6 +553,7 @@ export class Embodiment {
   #finish(activity, status, at, fields) {
     const eventSeq = this.hooks.event(at, `activity.${status}`, {
       entityId: activity.avatar_id,
+      placeId: activity.place_id,
       causeSeq: activity.started_event_seq,
       ...fields,
       payload: { activityId: activity.id },

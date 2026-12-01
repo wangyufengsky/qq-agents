@@ -19,6 +19,7 @@ import { bindUnifiedGrants } from "./renderer-panelgrants.js";
 import { bindBrowserControl } from "./renderer-panelbrowser.js";
 import { bindPanelSheet } from "./renderer-panelsheet.js";
 import { bindWindowTask } from "./renderer-paneltask.js";
+import { openHabitat } from "../../public/home-space/habitat.js";
 import { bindGarden } from "./renderer-garden.js";
 import { bindPersonal } from "./renderer-personal.js";
 
@@ -83,6 +84,9 @@ export function panel(root) {
   const gardenPanel = select("#garden-panel"),
     gardenTab = select('[data-tab="garden"]');
   const garden = bindGarden(gardenPanel, () => room);
+  const habitatPanel = select("#habitat-panel"),
+    habitatTab = select('[data-tab="habitat"]');
+  let closeHabitat;
   let lastRoster;
   const announcedBodyFeedback = new Map();
   const clock = new Intl.DateTimeFormat("zh-CN", {
@@ -214,11 +218,27 @@ export function panel(root) {
   function switchSection(section, report = false) {
     if (section === "observation" && observationTab.hidden) return;
     if (section === "garden" && gardenTab.hidden) return;
-    if (!["chat", "visits", "observation", "garden"].includes(section)) return;
+    if (section === "habitat" && habitatTab.hidden) return;
+    if (
+      !["chat", "visits", "observation", "garden", "habitat"].includes(section)
+    )
+      return;
     if (report) window.nest.setSection?.(section);
     select("#visits").hidden = section !== "visits";
     select("#chat").hidden = section !== "chat";
     observationResults.hidden = section !== "observation";
+    closeHabitat?.();
+    habitatPanel.hidden = section !== "habitat";
+    if (section === "habitat") {
+      closeSettings();
+      const epoch = room.roomEpoch;
+      closeHabitat = openHabitat(habitatPanel, {
+        residents: room.habitatResidents,
+        read: (id) => window.nest.habitat(epoch, id),
+        current: () =>
+          !habitatPanel.hidden && room?.roomEpoch === epoch && room.connected,
+      });
+    }
     gardenPanel.hidden = section !== "garden";
     if (section === "garden") {
       closeSettings();
@@ -253,7 +273,15 @@ export function panel(root) {
       clearWindowGrant();
     }
     if (room?.roomEpoch !== next.roomEpoch || !next.connected) garden.clear();
+    const habitatChanged =
+      next.roomEpoch !== room?.roomEpoch ||
+      JSON.stringify(next.habitatResidents) !==
+        JSON.stringify(room?.habitatResidents);
     room = next;
+    habitatTab.hidden =
+      !room.framework || !room.connected || !room.habitatResidents?.length;
+    if (!habitatPanel.hidden && (habitatChanged || habitatTab.hidden))
+      switchSection(habitatTab.hidden ? "visits" : "habitat", true);
     gardenTab.hidden =
       !room.framework || !room.connected || !window.nest.garden;
     if (gardenTab.hidden && !gardenPanel.hidden) switchSection("visits", true);

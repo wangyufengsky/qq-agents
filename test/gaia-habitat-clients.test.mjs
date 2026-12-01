@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { desktopToken } from "../src/home/desktop-auth.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { createServer } from "../src/server.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
+import { config, context, fixture } from "./helpers.mjs";
+
+test("Web and desktop read the same committed resident and room without generating personal experiences", async (t) => {
+  const cfg = config(2);
+  cfg.desktopHome.enabled = true;
+  cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  cfg.agents[0].tools.push(...GAIA_TOOLS);
+  const { runtime, store } = fixture(t, { cfg });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  runtime.syncGaia();
+  const garden = defaultGardenSettings();
+  garden.roles = { "agent-0": runtime.home.generation("agent-0") };
+  runtime.home.garden.initialize(runtime.now(), garden);
+  const token = randomUUID(),
+    client = randomUUID();
+  const server = createServer({ runtime, token, allowLive: true });
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + (await server.listen());
+  const read = async (url, options) => {
+    const response = await fetch(origin + url, options);
+    return { status: response.status, value: await response.json() };
+  };
+  const web = (id) =>
+    read("/api/home/habitat?agentId=" + id, {
+      headers: { "x-admin-token": token },
+    });
+  const post = (path, body, credential = desktopToken(token)) =>
+    read("/api/desktop-home/" + path, {
+      method: "POST",
+      headers: {
+        "x-desktop-home-token": credential,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ client, ...body }),
+    });
+  const connected = await post("client", { action: "sync", data: false });
+  const { roomEpoch } = connected.value.room;
+  const desk = () => post("habitat", { roomEpoch, agentId: "agent-0" });
+  const before = await web("agent-0");
+  assert.equal(before.value.view.place.id, "garden");
+  assert.ok(
+    before.value.view.entities.some(({ kind }) => kind === "garden-plot"),
+  );
+  assert.equal(before.value.view.balance, undefined);
+  assert.equal(before.value.view.stock, undefined);
+  const service = before.value.view.services.find(
+    ({ id }) => id === "service:garden",
+  );
+  assert.deepEqual(
+    service.operations.map(({ tool }) => tool),
+    ["garden_read"],
+  );
+  assert.deepEqual((await desk()).value, before.value);
+  assert.deepEqual((await web("agent-1")).value, { available: false });
+  assert.equal((await read("/api/home/habitat?agentId=agent-0")).status, 401);
+  assert.equal(
+    (await post("habitat", { roomEpoch, agentId: "agent-0" }, "invalid"))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await post("habitat", { roomEpoch: randomUUID(), agentId: "agent-0" }))
+      .value.error,
+    "DESKTOP_VISIT_UNAVAILABLE",
+  );
+  assert.equal(
+    store.db
+      .prepare("SELECT count(*) AS n FROM events WHERE kind='gaia.experience'")
+      .get().n,
+    0,
+  );
+  const ctx = context(runtime);
+  const move = async (target, requestId) => {
+    const view = (await web("agent-0")).value.view;
+    const opportunity = view.availableActions.find(
+      (item) => item.action === "move" && item.target === target,
+    );
+    assert.ok(opportunity);
+    const result = await runtime.callTool(ctx, "gaia_act", {
+      ...opportunity,
+      requestId,
+    });
+    assert.equal(result.status, "succeeded");
+  };
+  await move("hall", "to-hall");
+  await move("living", "to-living");
+  const left = (await web("agent-0")).value;
+  assert.equal(left.view.place.label, "客厅");
+  assert.ok(
+    left.view.entities.some(
+      (item) => item.kind === "furniture" && typeof item.revision === "number",
+    ),
+  );
+  assert.deepEqual((await desk()).value, left);
+});

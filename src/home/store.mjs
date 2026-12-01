@@ -42,14 +42,16 @@ export class HomeStore {
       ? { layoutRevision: row.revision, layout: JSON.parse(row.layout) }
       : { layoutRevision: 0, layout: structuredClone(fallback) };
   }
-  /** @param {string} key @param {any} input @param {any} fallback @param {(layout:any)=>any} validate @param {number} now */
-  commit(key, input, fallback, validate, now) {
+  /** @param {string} key @param {any} input @param {any} fallback @param {(layout:any)=>any} validate @param {number} now
+   * @param {{beforeWrite?:()=>void,afterWrite?:(key:string,data:z.infer<typeof request>,result:{layoutRevision:number,layout:any})=>void}} [options] */
+  commit(key, input, fallback, validate, now, options) {
     const data = request.parse(input),
       digest = createHash("sha256")
         .update(JSON.stringify(canonical(data)))
         .digest("hex");
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      options?.beforeWrite?.();
       const prior = this.db
         .prepare(
           "SELECT digest,result FROM home_operations WHERE scene_key=? AND request_id=?",
@@ -96,6 +98,7 @@ export class HomeStore {
           "INSERT INTO home_operations(scene_key,request_id,digest,result) VALUES(?,?,?,?)",
         )
         .run(key, data.requestId, digest, JSON.stringify(result));
+      options?.afterWrite?.(key, data, result);
       this.db.exec("COMMIT");
       return result;
     } catch (error) {

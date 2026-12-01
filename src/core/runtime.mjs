@@ -16,7 +16,7 @@ import {
 } from "../home/desktop-decision.mjs";
 import { DESKTOP_VISIT_TOOL } from "../home/desktop-visits.mjs";
 import { DESKTOP_INVITATION_TOOL } from "../home/desktop-invitations.mjs";
-import { gardenPauseReason } from "../home/garden-console.mjs";
+import { advanceHabitatGarden } from "../gaia/habitat-garden.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
 import { gardenPublicScope, gardenToolNames } from "../tools/garden.mjs";
 import { HOME_TOOLS } from "../home/policy.mjs";
@@ -291,10 +291,7 @@ export class Runtime {
   }
   syncGardenClock() {
     try {
-      this.home.garden.syncClock(
-        this.now(),
-        !this.closed && !gardenPauseReason(this),
-      );
+      advanceHabitatGarden(this);
     } catch (error) {
       // A failed checkpoint is retried on the next tick, even while paused.
       // Keep the scheduler and pause controls available in the meantime.
@@ -308,11 +305,14 @@ export class Runtime {
     } catch (error) {
       this.faults.set("gaia", "GAIA_HOST_UNAVAILABLE");
       this.diagnostics.report(error, { component: "gaia" });
+    } finally {
+      // The legacy calendar retains its active-time policy and can settle
+      // even when the optional Gaia database is disabled or unavailable.
+      this.syncGardenClock();
     }
   }
   tick() {
     if (this.closed) return;
-    this.syncGardenClock();
     this.syncGaia();
     this.messageTiming?.sweep();
     try {
