@@ -275,9 +275,15 @@ test("a lost pinned dependency blocks its own rule until the original content is
     version: 1,
   };
   const { digest } = verifyWorldPack(dependency);
+  const peer = { ...dependency, packId: "garden-tools" };
+  const peerPin = {
+    packId: peer.packId,
+    version: 1,
+    digest: installWorldPack(f.world, peer).digest,
+  };
   const requiring = {
     ...manifest,
-    requires: [{ packId: dependency.packId, version: 1, digest }],
+    requires: [{ packId: dependency.packId, version: 1, digest }, peerPin],
   };
   assert.throws(
     () => installWorldPack(f.world, requiring),
@@ -310,6 +316,10 @@ test("a lost pinned dependency blocks its own rule until the original content is
       .prepare("SELECT blocked FROM pack_due WHERE entity_id=?")
       .get(flower.target).blocked,
     1,
+  );
+  assert.throws(
+    () => retireWorldPack(f.world, peer.packId, 1),
+    /GAIA_PACK_CONFLICT/,
   );
   const broken = f.view(owner);
   assert.equal(

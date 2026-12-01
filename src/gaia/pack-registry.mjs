@@ -243,13 +243,14 @@ export function retireWorldPack(world, packId, version) {
     const existing = packRecord(world.db, packId, version);
     if (!existing) throw Error("GAIA_PACK_UNAVAILABLE");
     if (
-      listWorldPacks(world).some(
-        (pack) =>
-          pack.status === "installed" &&
-          pack.manifest.requires?.some(
+      world.db
+        .prepare("SELECT * FROM world_packs WHERE status='installed'")
+        .all()
+        .some((row) =>
+          readRecord(row).manifest.requires?.some(
             (dep) => dep.packId === packId && dep.version === version,
           ),
-      )
+        )
     )
       throw Error("GAIA_PACK_CONFLICT");
     world.db
