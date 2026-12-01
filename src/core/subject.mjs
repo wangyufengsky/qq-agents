@@ -291,16 +291,18 @@ export class SubjectCoordinator {
     if (!this.lifeHasPriority(a)) return;
     const r = this.runtime,
       mem = this.memory(a.id);
-    const candidate = r.gaiaLife.begin(a, id);
-    if (!candidate) return;
-    const state = mem.state(SUBJECT),
-      now = r.now();
-    mem.setState(SUBJECT, {
-      ...state,
-      checks: [...checksWithinDay(state, now), now],
-      nextCheckAt: Math.max(state.nextCheckAt || 0, now + a.subject.intervalMs),
+    return r.gaiaLife.begin(a, id, () => {
+      const state = mem.state(SUBJECT),
+        now = r.now();
+      mem.setState(SUBJECT, {
+        ...state,
+        checks: [...checksWithinDay(state, now), now],
+        nextCheckAt: Math.max(
+          state.nextCheckAt || 0,
+          now + a.subject.intervalMs,
+        ),
+      });
     });
-    return candidate;
   }
   beginOpportunity(a) {
     const m = this.memory(a.id),
