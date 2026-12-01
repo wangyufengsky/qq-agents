@@ -1,6 +1,6 @@
 # Project Gaia 世界运行框架
 
-本路线以 [v0.2 设计纲领](gaia-manifesto-v0.2.md) 为依据。源码审计基线为 0.6.0（a948adc）。正式实施范围与验收跟踪在 [#453](https://github.com/wangyufengsky/qq-agents/issues/453)。[认知和基础设施审计](gaia-psyche-audit.md)与[既有场景审计](gaia-habitat-audit.md)记录状态源、证据和迁移约束。
+本路线以 [v0.2 设计纲领](gaia-manifesto-v0.2.md) 为依据。源码审计基线为 0.6.0（a948adc）。Genesis 实施记录见 [#453](https://github.com/wangyufengsky/qq-agents/issues/453)，后续五个阶段和最终验收由 [#456](https://github.com/wangyufengsky/qq-agents/issues/456) 跟踪。[认知和基础设施审计](gaia-psyche-audit.md)与[既有场景审计](gaia-habitat-audit.md)记录状态源、证据和迁移约束。
 
 ## 状态权威与依赖
 
@@ -53,4 +53,4 @@ flowchart LR
 
 ## 架构复核结论
 
-跨阶段复核选定单一事实权威、事务内游标和按需适配。恢复备份到新目录只用于独立核查；运营切换时须先关闭原写者。II 起消费者不得在分叉历史上沿用旧序号。恢复须配套恢复所有消费者的一致切点，或先让旧游标失效、引入历史世代并重对账。选择并演练一种方案是开放真实消费者的前置条件。
+跨阶段复核选定单一事实权威、事务内游标和按需适配。恢复备份到新目录只用于独立核查；运营切换时须先关闭原写者。II 起消费者不得在分叉历史上沿用旧序号。恢复须配套恢复所有消费者的一致切点，或先让旧游标失效、引入历史世代并重对账。当前实现采用同一停写切点的世界库与记忆库在线快照，恢复时验证世界标识、事件水位、文件摘要和共享布局迁移标记。运行步骤见[配对恢复](../GAIA-RECOVERY.md)，跨阶段演练见[五阶段验收](../history/gaia-harness.md)。
