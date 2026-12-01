@@ -152,7 +152,7 @@ export class HomeIntents {
           args.proposal.operations,
         );
       } else if (args.proposal.kind === "room_publish") {
-        rooms.shareable(ctx);
+        rooms.shareable(ctx, true);
         if (!a.home.publishing) throw Error("HOME_PUBLISH_DISABLED");
         r.assertSafeOutput(ctx, JSON.stringify(args.proposal));
       }

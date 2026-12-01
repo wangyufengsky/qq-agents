@@ -225,7 +225,7 @@ async function renderDreams() {
     selectedButton = previous === button ? undefined : button;
     if (!selectedButton) return;
     const path = "/api/dreams/cognitions/" + encodeURIComponent(row.id);
-    const data = await api(path + "/revisions?" + roleQuery);
+    const data = await api(path + "/revisions?influencePreview=0&" + roleQuery);
     if (!active() || selectedButton !== button) return;
     button.setAttribute("aria-expanded", "true");
     const target = button.nextElementSibling;
@@ -312,13 +312,77 @@ async function renderDreams() {
           );
           const current = version.version === data.cognition.version;
           return `<div class="record"><strong>${current ? "当前版本" : "历史版本"} v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot?.content ?? "")}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${snapshot?.scope_id ? `作用域：${esc(snapshot.scope_id)} · ` : ""}${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
-          ${version.influences?.length ? `<details><summary>后续记录</summary>${version.influences.map((edge) => `<p>${esc(edge.type === "awakening" ? "直接生成的醒来摘要" : { context: "读到这版认知后写下", direct: "日记直接引用了上游记录", response: "明确回复了上游消息" }[edge.relation])} · ${esc(edge.id)}${edge.revision ? " v" + esc(edge.revision) : ""}${edge.via ? " ← " + esc(edge.via) : ""}</p>`).join("")}</details>` : ""}
+          ${snapshot ? `<div><div data-dream-influence-list></div><button type="button" class="ghost" data-dream-influences="${esc(version.version)}">查看后续记录</button></div>` : ""}
           ${lineageMarkup(version.evidenceLineage, sources, version.version)}
           ${data.evidence.map((source, index) => (source.cognition_version === version.version ? sourceMarkup(source, index) : "")).join("")}
           ${!current ? `<button type="button" data-dream-rollback="${version.version}">回滚到此版本</button>` : ""}</div>`;
         })
         .join("")}
       <div id="dream-evidence"></div><button type="button" id="dream-delete">彻底删除认知</button>`;
+    target.querySelectorAll("[data-dream-influences]").forEach((more) => {
+      const list = more.previousElementSibling;
+      let cursor;
+      more.onclick = () =>
+        action(async () => {
+          if (more.disabled) return;
+          more.disabled = true;
+          let token = cursor;
+          try {
+            let page;
+            do {
+              if (!active() || !target.contains(more)) return;
+              const query = new URLSearchParams({
+                agentId,
+                version: more.dataset.dreamInfluences,
+              });
+              if (token) query.set("cursor", token);
+              page = await api(path + "/influences?" + query);
+              if (!active() || !target.contains(more)) return;
+              token = page.pending;
+              if (token)
+                await new Promise((resolve) => setTimeout(resolve, 80));
+            } while (token);
+            for (const edge of page.items) {
+              const relation =
+                edge.type === "awakening"
+                  ? "直接生成的醒来摘要"
+                  : {
+                      context: "读到这版认知后写下",
+                      direct: "日记直接引用了上游记录",
+                      response: "明确回复了上游消息",
+                    }[edge.relation];
+              list.insertAdjacentHTML(
+                "beforeend",
+                `<p>${esc(relation)} · ${esc(edge.id)}${edge.revision ? " v" + esc(edge.revision) : ""}${edge.via ? " ← " + esc(edge.via) : ""}</p>`,
+              );
+            }
+            cursor = page.nextCursor;
+            if (cursor) more.textContent = "查看更多后续记录";
+            else {
+              more.hidden = true;
+              const status = list.childElementCount
+                ? "已到末页"
+                : "暂无可见的后续记录";
+              list.insertAdjacentHTML(
+                "beforeend",
+                `<p class="hint">${status}</p>`,
+              );
+            }
+          } catch (error) {
+            if (
+              error.code === "INVALID_CURSOR" ||
+              error.code === "RECORD_NOT_FOUND"
+            ) {
+              cursor = undefined;
+              list.replaceChildren();
+              more.textContent = "重新查看后续记录";
+            }
+            throw error;
+          } finally {
+            more.disabled = false;
+          }
+        });
+    });
     bindPersonCards(target, agentId);
     target.scrollIntoView({ block: "nearest" });
     const openSource = (button, source) =>
