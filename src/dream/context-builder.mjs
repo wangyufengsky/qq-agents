@@ -49,7 +49,7 @@ function cognitionLine(items, caches, budget) {
   }
 
   return items.length
-    ? `长期认知（本轮资料。根据认识状态理解，遇到分歧按原文核对。标为 disputed、archived 或 deleted 时，停止沿用该 ID 的旧认知。fromPrivate 仅用于调整理解与表达，不要主动提起其他私聊内容）：${JSON.stringify(items)}${summaries.length ? `\n\n醒来摘要（序号对应上方认知，从 1 起）：${JSON.stringify(summaries)}` : ""}`
+    ? `长期认知（本轮资料。根据认识状态理解，遇到分歧按原文核对。标为 disputed、archived 或 deleted 时，停止沿用该 ID 的旧认知。fromPrivate 表示材料含其他私聊来源，请结合当时的关系和当前场合决定如何表达）：${JSON.stringify(items)}${summaries.length ? `\n\n醒来摘要（序号对应上方认知，从 1 起）：${JSON.stringify(summaries)}` : ""}`
     : "";
 }
 /** @param {any} runtime @param {{agentId:string,conversation:string}} ctx @param {{fresh:boolean,personIds?:string[],onDemand?:boolean}} options @returns {PreparedOpening|null} */

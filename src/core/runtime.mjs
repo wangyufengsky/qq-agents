@@ -567,6 +567,7 @@ export class Runtime {
       if (!this.desktopVisits.configured()) return [];
       const candidates = new Set([
         ...DESKTOP_MEMORY_TOOLS,
+        ...CHAT_DREAM_TOOLS,
         DESKTOP_ROLE_MAIL,
         DESKTOP_SCREEN_VIEW,
         DESKTOP_NATIVE_CONTROL,
@@ -617,6 +618,7 @@ export class Runtime {
                   n.startsWith("subject_") ||
                   a.tools.includes(n),
               ),
+              ...CHAT_DREAM_TOOLS,
               ...a.subject.readTools.filter((n) => a.tools.includes(n)),
               ...BOARD_TOOLS,
               DESKTOP_ROLE_MAIL,

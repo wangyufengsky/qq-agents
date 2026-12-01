@@ -1864,9 +1864,9 @@ test("chat and delegated lookup find real stored dreams with their source and fi
       .items[0].id,
   );
   const other = f.runtime.makeContext("agent-0", "group:20001");
-  await assert.rejects(
-    f.runtime.callTool(other, "dream_read", { id: dreamIds[0] }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
+  assert.equal(
+    (await f.runtime.callTool(other, "dream_read", { id: dreamIds[0] })).id,
+    dreamIds[0],
   );
   const input = await f.add(2, "上次图书馆的事你还记得吗？");
   const turn = await f.turn(input);
@@ -1884,7 +1884,7 @@ test("chat and delegated lookup find real stored dreams with their source and fi
   );
   await assert.rejects(
     f.runtime.callTool(ctx, "dream_read", { id: dreamIds[0] }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
+    /DREAM_REFERENCE_UNAVAILABLE/,
   );
 });
 
@@ -2051,6 +2051,6 @@ test("a correction is usable in the same chat and later recall delivers the revi
   assert.equal(afterRecall.currentId, undefined);
   await assert.rejects(
     f.runtime.callTool(ctx, "dream_read", { id: currentRef }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
+    /DREAM_REFERENCE_UNAVAILABLE/,
   );
 });
