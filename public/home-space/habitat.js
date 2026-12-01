@@ -1,3 +1,118 @@
+const communityNames = {
+  gathering: "邻里聚会",
+  "care-circle": "共同照料",
+  bench: "长椅",
+  table: "共用桌",
+  open: "征集中",
+  active: "进行中",
+  adopted: "已采纳",
+  rejected: "未采纳",
+  conflicted: "设施已变化",
+  withdrawn: "已撤回",
+  expired: "已到期",
+  activity: "活动",
+  proposal: "提案",
+  item: "物品",
+  created: "发起",
+  invited: "邀请",
+  joined: "加入",
+  started: "开始",
+  left: "离开",
+  contributed: "参与协作",
+  completed: "完成",
+  voted: "投票",
+  claimed: "开始使用",
+  released: "结束使用",
+  offered: "提出赠送",
+  accepted: "接受",
+  declined: "婉拒",
+  cancelled: "取消",
+  placed: "放置",
+  stored: "收起",
+};
+
+function communityName(key) {
+  return Object.hasOwn(communityNames, key) ? communityNames[key] : key;
+}
+
+function showCommunity(view, element, content) {
+  const community = view.society;
+  if (!community) return;
+
+  function section(title, rows) {
+    if (!rows.length) return;
+    const list = element("ul");
+    for (const row of rows) list.append(element("li", row));
+    content.append(element("h4", title), list);
+  }
+  section(
+    "同在这里的居民",
+    view.residents.map((peer) => peer.name),
+  );
+  section(
+    "场内活动",
+    community.activities.map(
+      (activity) =>
+        communityName(activity.kind) +
+        " · " +
+        communityName(activity.status) +
+        " · " +
+        activity.occupied +
+        "/" +
+        activity.capacity +
+        " 人" +
+        (activity.joined ? " · 已参加" : ""),
+    ),
+  );
+  section(
+    "共用物品",
+    community.items
+      .filter((item) => item.placement === "public")
+      .map(
+        (item) =>
+          communityName(item.kind) +
+          " · 使用中 " +
+          item.occupied +
+          "/" +
+          item.useLimit,
+      ),
+  );
+  section(
+    "社区提案",
+    community.proposals.map(
+      (proposal) =>
+        "设施使用名额 " +
+        proposal.useLimit +
+        " · " +
+        communityName(proposal.status) +
+        " · " +
+        proposal.yes +
+        " 票赞成、" +
+        proposal.no +
+        " 票反对",
+    ),
+  );
+  section(
+    "近期共同事实",
+    community.history.map((event) => {
+      const [, subject, verb] = event.type.split(".");
+      const relation =
+        event.relation === "participant" ? "本人参与" : "当地公开";
+      return (
+        "#" +
+        event.seq +
+        " " +
+        communityName(subject) +
+        " · " +
+        communityName(verb) +
+        "（" +
+        relation +
+        "）"
+      );
+    }),
+  );
+}
+
 // Web and desktop use the same renderer for a resident's actual world position.
 export function openHabitat(root, { residents, read, current, visit }) {
   const doc = root.ownerDocument;
@@ -55,6 +170,7 @@ export function openHabitat(root, { residents, read, current, visit }) {
       content.append(
         list.childElementCount ? list : element("p", "这里暂时没有可见物件。"),
       );
+      showCommunity(view, element, content);
       if (visit) {
         const open = element("button", "打开所在场景");
         open.type = "button";

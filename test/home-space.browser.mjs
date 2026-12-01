@@ -96,6 +96,13 @@ try {
         .locator('#reader-content [data-entity-id="plant"]')
         .isVisible()),
   );
+  check(
+    "world inspector renders local shared facilities",
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: "长椅 · 使用中 0/2" })
+      .isVisible(),
+  );
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await page.getByRole("heading", { name: "花园", exact: true }).waitFor();
   await page.click("#close-reader");
