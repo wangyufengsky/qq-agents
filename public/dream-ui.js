@@ -91,6 +91,12 @@ async function renderDreams() {
   const active = () =>
     tab === "dreams" && roleId === agentId && content.contains(form);
   const form = $("#dream-filters");
+  const saved = globalThis.history?.state?.dreamList;
+  if (saved?.agentId === agentId)
+    for (const [name, value] of Object.entries(saved.filters)) {
+      const field = form.elements.namedItem(name);
+      if (field) field.value = value;
+    }
   const roleQuery = new URLSearchParams({ agentId });
   const pageSize = 5;
   let currentOffset = 0;
@@ -183,6 +189,18 @@ async function renderDreams() {
     const pages = Math.max(1, Math.ceil(data.total / pageSize));
     if (offset >= pages * pageSize) return list((pages - 1) * pageSize);
     currentOffset = offset;
+    if (globalThis.history)
+      history.replaceState(
+        {
+          ...history.state,
+          dreamList: {
+            agentId,
+            offset,
+            filters: Object.fromEntries(appliedFilters),
+          },
+        },
+        "",
+      );
     selectedButton = undefined;
     $("#dream-count").textContent = `${data.total} 条`;
     const target = $("#dream-list");
@@ -472,5 +490,10 @@ async function renderDreams() {
     appliedFilters = new URLSearchParams(new FormData(form));
     action(() => list());
   };
-  await Promise.all([overview(), list(), stories(), runs()]);
+  await Promise.all([
+    overview(),
+    list(saved?.agentId === agentId ? saved.offset : 0),
+    stories(),
+    runs(),
+  ]);
 }

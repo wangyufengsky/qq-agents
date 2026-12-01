@@ -91,20 +91,29 @@ function toolCallsMarkup(calls) {
   return `<details class="mind-tools"><summary>工具 ${shown.length} 次${failed ? `<span class="mind-failed">${failed} 次失败</span>` : ""}</summary><div class="mind-chips">${chips}</div></details>`;
 }
 const subjectDidTone = { "reached-out": "ok", rested: "off" };
-function subjectLogMarkup(subject) {
-  const s = subject.stats24h || {};
-  const header = `<p class="mind-lead">最近 24 小时：空闲时间 ${s.turns || 0} 次，其中有实际行动 ${s.active || 0} 次，留下日志 ${s.logged || 0} 次，共调用工具 ${s.toolCalls || 0} 次${s.traced < s.turns ? `（${s.turns - s.traced} 次为升级前回合，未记录工具调用）` : ""}。</p>`;
-  const items = (subject.logs || [])
+function subjectLogItems(logs) {
+  return logs
     .map((l) => {
       // The server attaches the tools of the turn the log was written in,
       // once that turn has ended.
       return `<article class="mind-row"><div class="mind-row-head">${mindTag(subjectDid[l.did] || l.did, subjectDidTone[l.did] || "wait")}${l.restReason ? `<span class="mind-sub">${esc(restReasons[l.restReason] || l.restReason)}</span>` : ""}${l.protected ? mindTag("含受保护资料", "warn") : ""}${mindAt(l.at)}</div>${mindClip(l.summary, 3)}${l.found.length ? mindClip("发现：" + l.found.join("；"), 1) : ""}${l.next ? mindClip("下次想做：" + l.next, 1) : ""}${"toolCalls" in l ? toolCallsMarkup(l.toolCalls) : ""}</article>`;
     })
     .join("");
+}
+function subjectLogMarkup(subject) {
+  const s = subject.stats24h || {};
+  const header = `<p class="mind-lead">最近 24 小时：空闲时间 ${s.turns || 0} 次，其中有实际行动 ${s.active || 0} 次，留下日志 ${s.logged || 0} 次，共调用工具 ${s.toolCalls || 0} 次${s.traced < s.turns ? `（${s.turns - s.traced} 次为升级前回合，未记录工具调用）` : ""}。</p>`;
+  const items = subjectLogItems((subject.logs || []).slice(0, 5));
   return mindFold(
     "subject-log",
     "空闲时间日志",
-    `${header}${items ? `<div class="mind-list">${items}</div>` : '<p class="hint">还没有日志。升级后，每次空闲时间结束都会在这里记一笔。</p>'}`,
+    `${header}<form id="subject-search" class="atlas-reader-tools"><label>关键词<input type="search" name="query" maxlength="500" placeholder="日志、发现或下次计划"></label><label>行动<select name="did"><option value="">全部</option>${Object.entries(
+      subjectDid,
+    )
+      .map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`)
+      .join(
+        "",
+      )}</select></label><label>每页<select name="limit"><option>5</option><option>10</option><option>20</option></select></label><button>筛选</button></form><div id="subject-page">${items ? `<div class="mind-list">${items}</div>` : '<p class="hint">还没有日志。升级后，每次空闲时间结束都会在这里记一笔。</p>'}</div><div class="atlas-reader-tools" id="subject-paging"></div>`,
     {
       open: true,
       summary: esc(
@@ -209,7 +218,135 @@ function selfMarkup(a, data) {
 // stand, then the settings. Both of the latter fold, their state on the
 // title line.
 function subjectMarkup(a, data) {
-  return `${subjectLogMarkup(data.subject)}${subjectStatusMarkup(data.subject)}${subjectFormMarkup(a)}`;
+  return `${subjectLogMarkup(data.subject)}${subjectNotebook(a, data.subject)}${subjectStatusMarkup(data.subject)}${subjectFormMarkup(a)}`;
+}
+const proposalLabels = {
+  contact: "联系",
+  "outbound-contact": "主动联系",
+  reminder: "提醒",
+  handoff: "接力",
+  focus: "专注",
+  rest: "休息",
+  reflection: "相处回顾",
+  room: "小窝",
+  visit: "串门",
+  garden: "花园",
+};
+function inboxRows(rows) {
+  return rows
+    .map(
+      (i) =>
+        `<article class="mind-row"><strong>${esc(proposalLabels[i.kind] || i.kind)}</strong> · ${esc({ pending: "待处理", accepted: "已采纳", dismissed: "已放下", deferred: "已延后" }[i.status] || i.status)}${mindClip(i.summary, 2)}<small>${esc(conversationLabel(i.source))} · ${mindClock(i.createdAt)}</small></article>`,
+    )
+    .join("");
+}
+function subjectNotebook(a, s) {
+  const inbox = s.inbox || [],
+    pageSize = 5;
+  const proposal = `<div class="atlas-reader-tools"><label>提议状态<select id="inbox-filter"><option value="">全部</option><option value="pending">待处理</option><option value="deferred">已延后</option><option value="accepted">已采纳</option><option value="dismissed">已放下</option></select></label></div><p class="hint">会话提议与等待主人格审阅的主动联系。</p><div id="subject-inbox-list">${inboxRows(inbox.slice(0, pageSize)) || '<p class="hint">暂无提议。</p>'}</div>`;
+  const rhythm = [
+    s.rest
+      ? s.rest.until
+        ? "休息至 " + mindTime(s.rest.until)
+        : "本轮结束后休息"
+      : "当前未自主休息",
+    s.focus ? "正在专注：" + esc(s.focus.note) : "当前未设置专注",
+    s.nextCheckNote ? "下次唤醒备忘：" + esc(s.nextCheckNote) : "",
+  ].filter(Boolean);
+  return (
+    mindFold(
+      "subject-inbox",
+      "提议收件箱",
+      proposal +
+        (inbox.length > 0
+          ? `<div class="atlas-reader-tools"><button id="inbox-prev">上一页</button><span id="inbox-count"></span><button id="inbox-next">下一页</button></div>`
+          : ""),
+      { summary: inbox.length + " 条提议" },
+    ) +
+    mindFold(
+      "subject-rhythm",
+      "专注、休息与唤醒",
+      rhythm.map((r) => "<p>" + r + "</p>").join(""),
+      { summary: rhythm[0] },
+    ) +
+    `<div class="atlas-reader-tools">${["diary", "projects", "intents", "sessions"].map((p) => `<a href="/?view=${p}&amp;agentId=${encodeURIComponent(a.id)}" data-role-destination="${p}">${pageLabels[p]} ↗</a>`).join("")}<a data-role-destination="transcripts" data-transcript-filter="subject" href="/?view=transcripts&amp;scope=subject&amp;agentId=${encodeURIComponent(a.id)}">主人格会话 ↗</a></div>`
+  );
+}
+let subjectReadSequence = 0;
+function bindSubjectNotebook(a, s) {
+  const form = $("#subject-search");
+  if (!form?.elements) return;
+  const state = history.state?.subjectList || {
+    query: "",
+    did: "",
+    limit: 5,
+    offset: 0,
+  };
+  for (const k of ["query", "did", "limit"]) form.elements[k].value = state[k];
+  const save = () =>
+    history.replaceState({ ...history.state, subjectList: { ...state } }, "");
+  async function show(offset) {
+    const seq = ++subjectReadSequence;
+    const q = new URLSearchParams({ agentId: a.id, ...state, offset });
+    const page = await api("/api/subject/logs?" + q);
+    if (seq !== subjectReadSequence || form !== $("#subject-search")) return;
+    if (offset && !page.logs.length) return show(0);
+    state.offset = offset;
+    save();
+    $("#subject-page").innerHTML =
+      subjectLogItems(page.logs) || '<p class="hint">没有匹配的日志。</p>';
+    $("#subject-paging").innerHTML =
+      `<button id="subject-prev" ${offset ? "" : "disabled"}>上一页</button><span>第 ${Math.floor(offset / state.limit) + 1} 页</span><button id="subject-next" ${page.hasMore ? "" : "disabled"}>下一页</button>`;
+    $("#subject-prev").onclick = () =>
+      action(() => show(Math.max(0, offset - state.limit)));
+    $("#subject-next").onclick = () => action(() => show(offset + state.limit));
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    state.query = form.elements.query.value.trim();
+    state.did = form.elements.did.value;
+    state.limit = Number(form.elements.limit.value);
+    action(() => show(0));
+  };
+  form.elements.limit.onchange = () => form.requestSubmit();
+  action(() => show(state.offset));
+  const inbox = s.inbox || [];
+  if (!inbox.length) return;
+  const filter = $("#inbox-filter"),
+    saved = history.state?.inboxView;
+  filter.value = saved?.status || "";
+  let idx = saved?.offset || 0;
+  const draw = () => {
+    const rows = inbox.filter(
+      (i) => !filter.value || i.status === filter.value,
+    );
+    if (idx >= rows.length) idx = 0;
+    $("#subject-inbox-list").innerHTML =
+      inboxRows(rows.slice(idx, idx + 5)) ||
+      '<p class="hint">没有符合条件的提议。</p>';
+    $("#inbox-count").textContent = rows.length
+      ? `第 ${idx / 5 + 1} / ${Math.ceil(rows.length / 5)} 页`
+      : "0 条";
+    $("#inbox-prev").disabled = !idx;
+    $("#inbox-next").disabled = idx + 5 >= rows.length;
+    history.replaceState(
+      { ...history.state, inboxView: { offset: idx, status: filter.value } },
+      "",
+    );
+  };
+  filter.onchange = () => {
+    idx = 0;
+    draw();
+  };
+  $("#inbox-prev").onclick = () => {
+    idx -= 5;
+    draw();
+  };
+  $("#inbox-next").onclick = () => {
+    idx += 5;
+    draw();
+  };
+  draw();
 }
 function subjectStatusMarkup(subject) {
   const checkStatus = subject.checkStatus,
@@ -533,6 +670,7 @@ async function renderMind() {
   } else if (view === "subject") {
     body.innerHTML = subjectMarkup(a, data);
     bindSubject(a);
+    bindSubjectNotebook(a, data.subject);
     fillIds(body, a.id);
   } else if (view === "intents") {
     body.innerHTML = intentsMarkup(data);

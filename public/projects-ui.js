@@ -70,7 +70,18 @@ function creativeIntentionsMarkup(page, offset) {
       .join("") || '<p class="hint">还没有记录创作意愿。</p>'
   }</div>${offset || page.nextOffset !== null ? `<div class="toolbar"><span>${page.total} 条意愿</span><button type="button" data-intention-prev ${offset ? "" : "disabled"}>上一页意愿</button><button type="button" data-intention-next ${page.nextOffset === null ? "disabled" : ""}>下一页意愿</button></div>` : ""}`;
 }
-async function renderProjects(offset = 0, intentionsOffset = 0) {
+async function renderProjects(offset, intentionsOffset) {
+  const saved = globalThis.history?.state?.projectsList;
+  if (offset === undefined) {
+    const previous = saved?.agentId === projectAgentId ? saved : null;
+    offset = previous?.offset || 0;
+    intentionsOffset = previous?.intentionsOffset || 0;
+    projectFilters = previous?.filters || {
+      kind: "all",
+      status: "all",
+      query: "",
+    };
+  }
   const agentId = projectAgentId,
     ticket = ++projectRequest;
   const active = () =>
@@ -111,6 +122,19 @@ async function renderProjects(offset = 0, intentionsOffset = 0) {
       ).catch(() => null),
     ]);
     if (!active()) return;
+    if (globalThis.history)
+      history.replaceState(
+        {
+          ...history.state,
+          projectsList: {
+            agentId,
+            offset,
+            intentionsOffset,
+            filters: projectFilters,
+          },
+        },
+        "",
+      );
     root.innerHTML = `<section class="card"><div class="project-head"><h2>项目与活动</h2><span class="hint">个人项目 ${data.counts.personal} · 共同活动 ${data.counts.shared}</span></div><section class="project-intentions" aria-labelledby="creative-intentions-title"><h3 id="creative-intentions-title">创作意愿</h3>${creativeIntentionsMarkup(intentions, intentionsOffset)}</section><form id="project-filter" class="toolbar">${select(
       "kind",
       "类型",

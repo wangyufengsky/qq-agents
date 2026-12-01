@@ -670,6 +670,11 @@ class AgentMemory {
     ) {
       const dw = ["agent_id=?"],
         da = [this.agentId];
+      // Console diary sources refer to the recorded writing scene, even after a revision.
+      if (q.diarySource) {
+        dw.push("json_extract(metadata,'$.writtenIn.conversation')=?");
+        da.push(text(q.diarySource, 200));
+      }
       for (const t of terms) {
         dw.push("(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')");
         da.push(t, t);

@@ -42,6 +42,12 @@ async function render(f, tab = "subject") {
     input: () => "",
     area: () => "",
     // Shared parts from app.js; mind-pages.test.mjs renders the real ones.
+    pageLabels: {
+      diary: "日记",
+      projects: "项目",
+      intents: "意图",
+      sessions: "会话",
+    },
     fold: (id, title, body) =>
       `<details data-fold="${id}">${title}${body}</details>`,
     ids: () => "",

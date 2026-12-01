@@ -16,6 +16,9 @@ import { adminGardenView, adminGardenWrite } from "./home/garden-console.mjs";
 import { homeModeration } from "./tools/home.mjs";
 import { containsCredential } from "./core/secrets.mjs";
 import { storyAdmin, storyInput } from "./home/story-circle.mjs";
+import { contactItems } from "./core/subject-inbox-sources.mjs";
+import { residentArt } from "./home/desktop-host.mjs";
+import { roleRest, subjectInboxEnabled } from "./core/role-rest.mjs";
 import { serveHomePreview } from "./home/static.mjs";
 import { withInteraction } from "./core/closeness.mjs";
 import { readFileText } from "./tools/file-text.mjs";
@@ -68,12 +71,34 @@ const packageVersion = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version;
 // Free-time log and 24-hour activity for the console; no message bodies.
-function subjectActivity(m, agentId, now) {
+function subjectLogs(
+  m,
+  agentId,
+  { query = "", did = "", offset = 0, limit = 20 } = {},
+) {
+  const filters = [
+    "agent_id=?",
+    "conversation='@subject'",
+    "kind='subject.log'",
+  ];
+  const args = [agentId];
+  if (did) {
+    filters.push("json_extract(payload,'$.did')=?");
+    args.push(did);
+  }
+  if (query) {
+    filters.push(
+      "instr(lower(coalesce(json_extract(payload,'$.summary'),'') || ' ' || coalesce(json_extract(payload,'$.next'),'') || ' ' || coalesce(json_extract(payload,'$.found'),'') ),lower(?))>0",
+    );
+    args.push(query);
+  }
+  const where = filters.join(" AND ");
+
   const logs = m.db
     .prepare(
-      "SELECT id,observed_at AS at,payload FROM events WHERE agent_id=? AND conversation='@subject' AND kind='subject.log' ORDER BY seq DESC LIMIT 20",
+      `SELECT id,observed_at AS at,payload FROM events WHERE ${where} ORDER BY seq DESC LIMIT ? OFFSET ?`,
     )
-    .all(agentId)
+    .all(...args, limit + 1, offset)
     .map((row) => {
       const p = JSON.parse(row.payload);
       return {
@@ -111,6 +136,9 @@ function subjectActivity(m, agentId, now) {
     if (turn && turn.status !== "running")
       log.toolCalls = Array.isArray(turn.toolCalls) ? turn.toolCalls : null;
   }
+  return { logs: logs.slice(0, limit), hasMore: logs.length > limit };
+}
+function subjectActivity(m, agentId, now) {
   const turns = m.db
     .prepare(
       "SELECT value FROM model_turns WHERE agent_id=? AND json_extract(value,'$.conversation')='@subject' AND json_extract(value,'$.startedAt')>?",
@@ -121,7 +149,7 @@ function subjectActivity(m, agentId, now) {
   const work = (t) =>
     (t.toolCalls || []).filter((c) => c.name !== "subject_log").length;
   return {
-    logs,
+    ...subjectLogs(m, agentId),
     stats24h: {
       turns: turns.length,
       active: turns.filter((t) => work(t) > 0).length,
@@ -131,6 +159,36 @@ function subjectActivity(m, agentId, now) {
       toolCalls: turns.reduce((n, t) => n + work(t), 0),
       traced: turns.filter((t) => Array.isArray(t.toolCalls)).length,
     },
+  };
+}
+function subjectConsoleState(runtime, a) {
+  if (!subjectInboxEnabled(a)) return { inbox: [], rest: null, focus: null };
+  const inbox = runtime.subjectInbox;
+  const state = inbox.state(a.id);
+  // Project only the list fields the console renders; viewing does not consume a proposal.
+  const rows = new Map(
+    (state.items || [])
+      .filter((i) => inbox.sourceAllowed(a, i.source, i.desktopUnified))
+      .map((i) => [i.id, i]),
+  );
+  for (const item of contactItems(runtime, a, runtime.now()))
+    rows.set(item.id, item);
+  return {
+    rest: roleRest(runtime, a),
+    focus: inbox.focus(a),
+    inbox: [...rows.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((i) => ({
+        kind: i.proposal.kind,
+        summary: i.proposal.note || i.proposal.topic || i.proposal.reason || "",
+        source: i.source,
+        status:
+          i.decision === "defer" && i.status === "pending"
+            ? "deferred"
+            : i.status,
+        createdAt: i.createdAt,
+        reviewAt: i.reviewAt,
+      })),
   };
 }
 const fileRecoveryRequest = z
@@ -271,6 +329,11 @@ export function createServer({
           [
             "/",
             "/app.js",
+            "/role-atlas.css",
+            "/role-atlas.js",
+            "/role-art/fish.webp",
+            "/role-art/dragon.webp",
+            "/role-art/cat.webp",
             "/visits-ui.js",
             "/parity.js",
             "/agent-form.js",
@@ -1179,6 +1242,23 @@ export function createServer({
           ),
         );
       }
+      if (req.method === "GET" && url.pathname === "/api/subject/logs") {
+        const a = runtime.agent(url.searchParams.get("agentId"));
+        const params = z
+          .object({
+            query: z.string().max(500).default(""),
+            did: z.string().max(32).default(""),
+            offset: z.coerce
+              .number()
+              .int()
+              .nonnegative()
+              .max(Number.MAX_SAFE_INTEGER)
+              .default(0),
+            limit: z.coerce.number().int().min(1).max(50).default(5),
+          })
+          .parse(Object.fromEntries(url.searchParams));
+        return send(subjectLogs(runtime.memory.bind(a.id), a.id, params));
+      }
       if (req.method === "GET" && url.pathname === "/api/mind") {
         const a = runtime.agent(url.searchParams.get("agentId")),
           m = runtime.memory.bind(a.id);
@@ -1284,6 +1364,7 @@ export function createServer({
           subject: {
             ...m.state("@subject"),
             ...subjectActivity(m, a.id, runtime.now()),
+            ...subjectConsoleState(runtime, a),
             pendingActivities: runtime.subject.pendingActivities(a.id),
             checkStatus: runtime.subject.checkStatus(a),
             turns: m.db
@@ -1420,9 +1501,15 @@ export function createServer({
       }
       if (req.method === "GET" && url.pathname === "/api/home")
         return send({
-          agents: runtime.config.agents.map((a) =>
-            homeSummary(runtime.memory, a.id, { now: runtime.now() }),
-          ),
+          agents: runtime.config.agents.map((a) => {
+            const backend = runtime.config.backends.find(
+              (b) => b.id === a.backendId,
+            );
+            return {
+              ...homeSummary(runtime.memory, a.id, { now: runtime.now() }),
+              portrait: backend ? residentArt(a, backend)?.id : null,
+            };
+          }),
         });
       if (req.method === "GET" && url.pathname === "/api/session-transcripts") {
         const agent = runtime.agent(url.searchParams.get("agentId"));

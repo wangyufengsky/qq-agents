@@ -28,27 +28,20 @@ let token = sessionStorage.getItem("qq-unified-token") || "",
     initialRecordPage?.get("view") === "memory" &&
     initialRecordPage.get("type") === "diary"
       ? "diary"
-      : [
-            "memory",
-            "diary",
-            "visits",
-            "transcripts",
-            "garden",
-            "dreams",
-          ].includes(initialRecordPage?.get("view"))
-        ? initialRecordPage.get("view")
-        : "overview",
+      : initialRecordPage?.get("view") || "overview",
   editing,
   errorFilter = "",
   globalPausePending = false;
 const titles = {
+  atlas: ["角色图谱", "从角色的外在、内心和最近经历进入各个模块。"],
+  appearance: ["外在", "角色的固定外形与身份。"],
   apps: ["浏览与分享", "按主体配置平台浏览，查看真实来源和分享决定。"],
   mind: ["Self", "身份锚点、当前 self、成长候选与版本历史。"],
   mood: ["心情", "角色自己记下的当前心情、强度变化和每一次变化的原因。"],
   people: ["人物卡", "角色对每个人的称呼、关系与印象，以及每一版的改动。"],
   dreams: ["梦境", "查看各个角色在梦里整理的认知与写下的故事。"],
   projects: ["项目与活动", "持续推进的事情、共同原稿与作品历史。"],
-  subject: ["空闲时间", "空闲时间的检查状态、日志，以及检查与联系的设置。"],
+  subject: ["主人格", "空闲时间的检查状态、日志，以及检查与联系的设置。"],
   intents: ["主动联系", "空闲时间里想主动找人留下的意图，以及最后的结果。"],
   transcripts: ["会话", "查看本机保留的 QQ 聊天、桌面小窝和主人格会话。"],
   sessions: [
@@ -312,7 +305,10 @@ document.querySelectorAll("nav button").forEach(
   (b) =>
     (b.onclick = () => {
       const section = b.dataset.section;
-      tab = lastPage[section] || sections[section].pages[0];
+      tab =
+        section === "role"
+          ? "atlas"
+          : lastPage[section] || sections[section].pages[0];
       render();
     }),
 );
@@ -359,6 +355,10 @@ function loadHome() {
   api("/api/home")
     .then((data) => {
       homeData = data;
+      if (tab === "atlas") {
+        renderAtlas();
+        return;
+      }
       const box = $("#home-roles");
       if (tab !== "overview" || !box) return;
       box.innerHTML = homeRolesMarkup();
@@ -366,7 +366,13 @@ function loadHome() {
       const totals = $("#home-totals");
       if (totals) totals.innerHTML = homeTotals();
     })
-    .catch(() => (homeFetchedAt = 0));
+    .catch(() => {
+      homeFetchedAt = 0;
+      if (tab === "atlas" && !homeData) {
+        const text = $("#content .home-latest-text");
+        if (text) text.textContent = "最近动态暂时无法读取";
+      }
+    });
 }
 const clipText = (s, n) => (!s ? "" : s.length > n ? s.slice(0, n) + "…" : s);
 // Last character tells roles apart when names share a prefix (大肥鱼 / 大肥龙).
@@ -444,6 +450,14 @@ function homePulse(h) {
 // Every part of the card keeps its size: one line for the state, one for the
 // mood, two for the latest words, then the day's bars and numbers. A long
 // line is cut, never wrapped, so the card does not grow or shrink.
+function homeLatest(h) {
+  const place = (l) =>
+    l.kind === "subject"
+      ? "空闲时间" + (l.did ? " · " + (homeDid[l.did] || l.did) : "")
+      : l.conversation.replace(/^group:/, "群 ").replace(/^private:/, "私聊 ");
+  const l = h?.latest;
+  return `<div class="home-latest"><span class="home-latest-meta">${l ? `最近 · ${homeTime(l.startedAt)} · ${esc(place(l))}` : "最近"}</span><p class="home-latest-text${l?.text ? "" : " is-empty"}"${l?.text ? ` title="${esc(l.text)}"` : ""}>${l ? esc(l.text || "这一回合没有留下文字") : homeData ? "还没有动态" : "读取中…"}</p></div>`;
+}
 function homeRoleCard(a) {
   const s = status.agents.find((x) => x.id === a.id),
     h = homeData?.agents?.find((x) => x.agentId === a.id),
@@ -459,12 +473,6 @@ function homeRoleCard(a) {
     s?.recallHealth &&
     status.backends?.find((host) => host.id === s.recallHealth.backendId);
   if (recallHost?.state === "disconnected") sub += " · 记忆查证不可用";
-  const place = (l) =>
-    l.kind === "subject"
-      ? "空闲时间" + (l.did ? " · " + (homeDid[l.did] || l.did) : "")
-      : l.conversation.replace(/^group:/, "群 ").replace(/^private:/, "私聊 ");
-  const l = h?.latest;
-  const latest = `<div class="home-latest"><span class="home-latest-meta">${l ? `最近 · ${homeTime(l.startedAt)} · ${esc(place(l))}` : "最近"}</span><p class="home-latest-text${l?.text ? "" : " is-empty"}"${l?.text ? ` title="${esc(l.text)}"` : ""}>${l ? esc(l.text || "这一回合没有留下文字") : homeData ? "还没有动态" : "读取中…"}</p></div>`;
   const d = h?.last24h;
   const cell = (value, label) =>
     `<div><dt>${label}</dt><dd>${value}</dd></div>`;
@@ -480,7 +488,7 @@ function homeRoleCard(a) {
     h?.nextFreeTimeAt && a.subject?.enabled
       ? `下次空闲时间 ${homeTime(h.nextFreeTimeAt)} · ${homeIn(h.nextFreeTimeAt)}`
       : "最近 24 小时";
-  return `<article class="card home-role hue-${homeHue(a)}"><header class="home-role-head"><span class="avatar home-avatar">${esc(avatarChar(a.name))}${can ? '<i class="home-online" aria-hidden="true"></i>' : ""}</span><div class="home-who"><h3>${esc(a.name)}</h3><span class="home-sub${can ? "" : " is-blocked"}" title="${esc(sub)}">${esc(sub)}</span></div>${tag(can ? "可以发言" : a.paused ? "已暂停" : "暂不发言", can ? "live" : a.paused ? "off" : "warn")}</header>${homeMood(a, h)}${latest}${homePulse(h)}${stats}<footer class="home-role-foot"><span class="hint">${next}</span><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
+  return `<article class="card home-role hue-${homeHue(a)}"><header class="home-role-head"><span class="avatar home-avatar">${esc(avatarChar(a.name))}${can ? '<i class="home-online" aria-hidden="true"></i>' : ""}</span><div class="home-who"><h3><a class="atlas-action" data-role-destination="atlas" data-agent="${esc(a.id)}" href="/?view=atlas&amp;agentId=${encodeURIComponent(a.id)}">${esc(a.name)}</a></h3><span class="home-sub${can ? "" : " is-blocked"}" title="${esc(sub)}">${esc(sub)}</span></div>${tag(can ? "可以发言" : a.paused ? "已暂停" : "暂不发言", can ? "live" : a.paused ? "off" : "warn")}</header>${homeMood(a, h)}${homeLatest(h)}${homePulse(h)}${stats}<footer class="home-role-foot"><span class="hint">${next}</span><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
 }
 // The top of the home page: a greeting, the state of things in one sentence
 // and the last day in numbers.
@@ -566,6 +574,8 @@ const sections = {
   dreams: { pages: ["dreams"] },
   role: {
     pages: [
+      "atlas",
+      "appearance",
       "activity",
       "agents",
       "mind",
@@ -590,12 +600,14 @@ const sections = {
   system: { pages: ["operations", "updates", "settings"] },
 };
 const pageLabels = {
+  atlas: "角色图谱",
+  appearance: "外在",
   activity: "动态",
   agents: "设置",
   mind: "Self",
   mood: "心情",
   people: "人物卡",
-  subject: "空闲时间",
+  subject: "主人格",
   dreams: "梦境",
   projects: "项目与活动",
   intents: "主动联系",
@@ -615,6 +627,68 @@ const pageLabels = {
   garden: "花园",
 };
 const lastPage = {};
+const validPage = (p) =>
+  Object.values(sections).some((s) => s.pages.includes(p));
+if (!validPage(tab)) tab = "overview";
+let currentLocationKey, requestedTranscriptFilter;
+function syncConsoleLocation(section) {
+  if (!globalThis.history || !config) return;
+  const scoped = ["role", "dreams", "transcripts"].includes(section);
+  const agent = scoped ? roleId : null;
+  const key = JSON.stringify([tab, agent]);
+  if (key === currentLocationKey) return;
+  const url = new URL(location.href);
+  if (currentLocationKey !== undefined) url.search = "";
+  if (tab === "overview") url.searchParams.delete("view");
+  else url.searchParams.set("view", tab);
+  if (tab === "transcripts" && requestedTranscriptFilter)
+    url.searchParams.set("scope", requestedTranscriptFilter);
+  requestedTranscriptFilter = undefined;
+  if (agent) url.searchParams.set("agentId", agent);
+  else url.searchParams.delete("agentId");
+  if (currentLocationKey === undefined)
+    history.replaceState({ ...history.state, consolePage: true }, "", url);
+  else {
+    history.replaceState({ ...history.state, scroll: globalThis.scrollY }, "");
+    history.pushState({ consolePage: true, fromConsole: true }, "", url);
+    globalThis.scrollTo(0, 0);
+  }
+  currentLocationKey = key;
+}
+globalThis.addEventListener?.("popstate", () => {
+  if (!config) return;
+  const q = new URLSearchParams(location.search);
+  const page = q.get("view");
+  tab =
+    page === "memory" && q.get("type") === "diary"
+      ? "diary"
+      : validPage(page)
+        ? page
+        : "overview";
+  roleId = q.get("agentId") || roleId;
+  if ($("#editor").open) $("#editor").close();
+  currentLocationKey = undefined;
+  render();
+  globalThis.scrollTo(0, history.state?.scroll || 0);
+});
+document.addEventListener?.("click", (e) => {
+  const a = e.target.closest?.("[data-role-destination]");
+  if (
+    !a ||
+    e.defaultPrevented ||
+    e.button !== 0 ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    e.shiftKey
+  )
+    return;
+  e.preventDefault();
+  roleId = a.dataset.agent || roleId;
+  requestedTranscriptFilter = a.dataset.transcriptFilter;
+  tab = a.dataset.roleDestination;
+  render();
+});
 let roleId = initialRecordPage?.get("agentId") || undefined;
 const sectionOf = (page) =>
   Object.keys(sections).find((s) => sections[s].pages.includes(page)) || "home";
@@ -666,10 +740,33 @@ function renderSectionBar(section) {
     section !== "system"
       ? `<div class="role-pick" role="${dreamTabs ? "tablist" : "group"}" aria-label="选择角色">${roleButtons}${section === "role" ? `<button type="button" class="ghost" data-role-add>${icon("plus", "sm")}添加角色</button>` : ""}</div>${section === "role" ? (role ? blockersMarkup(status.agents.find((s) => s.id === role.id)) : '<p class="hint">还没有角色。</p>') : ""}`
       : "";
+  const context =
+    role ||
+    (["dreams", "transcripts"].includes(section) && find("agents", roleId));
+  const trail =
+    context && tab !== "atlas"
+      ? `<div class="atlas-trail"><button type="button" class="ghost" data-atlas-back>← 返回</button><a data-role-destination="atlas" href="/?view=atlas&amp;agentId=${encodeURIComponent(roleId)}">${esc(context.name)}的图谱</a><span>/</span><strong>${esc(pageLabels[tab])}</strong></div>`
+      : "";
+  const menu = `<div class="sub-tabs" role="tablist">${sections[section].pages.map((p) => `<button type="button" role="tab" data-page="${p}" aria-selected="${p === tab}" class="${p === tab ? "active" : ""}">${pageLabels[p]}</button>`).join("")}</div>`;
   bar.innerHTML =
-    sections[section].pages.length === 1
-      ? picker
-      : `${picker}<div class="sub-tabs" role="tablist">${sections[section].pages.map((p) => `<button type="button" role="tab" data-page="${p}" aria-selected="${p === tab}" class="${p === tab ? "active" : ""}">${pageLabels[p]}</button>`).join("")}</div>`;
+    picker +
+    trail +
+    (section === "role"
+      ? tab === "atlas"
+        ? ""
+        : `<details class="atlas-all"><summary>全部角色模块</summary>${menu}</details>`
+      : section === "system"
+        ? menu
+        : "");
+  const back = bar.querySelector?.("[data-atlas-back]");
+  if (back)
+    back.onclick = () => {
+      if (globalThis.history?.state?.fromConsole) history.back();
+      else {
+        tab = "atlas";
+        render();
+      }
+    };
   bar.hidden = false;
   const roleElements = Array.from(bar.querySelectorAll?.("[data-role]") || []);
   roleElements.forEach((button, index) => {
@@ -726,6 +823,7 @@ function render() {
   lastPage[section] = tab;
   if (tab !== "overview") homeShown = false;
   if (["role", "transcripts", "dreams"].includes(section) && config) syncRole();
+  syncConsoleLocation(section);
   const role = section === "role" && config && find("agents", roleId);
   const [pageTitle, subtitle] = titles[tab];
   const title = role ? `${role.name} · ${pageLabels[tab]}` : pageTitle;
@@ -752,6 +850,19 @@ function render() {
   const content = $("#content");
   if (!config) return;
   renderSectionBar(section);
+  if (tab === "atlas") {
+    renderAtlas();
+    loadHome();
+    return;
+  }
+  if (tab === "appearance") {
+    const a = find("agents", roleId);
+    content.innerHTML = a
+      ? `<section class="card"><h2>${esc(a.name)}的外形</h2><p class="atlas-description">${esc(a.appearance || "尚未填写固定外形。")}</p><div class="card-actions"><button data-do="edit-agent" data-id="${esc(a.id)}">配置角色外形</button></div></section>`
+      : '<p class="card empty">还没有角色。</p>';
+    bindOperations(content);
+    return;
+  }
   if (tab === "garden") {
     renderGarden();
     return;
@@ -2436,8 +2547,23 @@ async function readConversation(args) {
 function renderMemory(content) {
   const agentId = roleId || config.agents[0]?.id;
   const recordType = tab === "diary" ? "diary" : "event";
-  content.innerHTML = `<section class="card mem-search"><label class="mem-agent">角色<select id="memory-agent">${config.agents.map((a) => `<option value="${esc(a.id)}" ${a.id === agentId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label><div class="mem-bar"><label class="mem-query">关键词<input id="memory-query" type="search" placeholder="约定、上次、某件事…"></label><input id="memory-type" type="hidden" value="${recordType}"><label>人物<input id="memory-person" list="memory-people" inputmode="numeric" autocomplete="off" placeholder="QQ 号或从列表选"><datalist id="memory-people"></datalist></label><label>来源<select id="memory-source"><option value="">全部来源</option></select></label><label id="memory-source-manual-field" hidden>手动来源<input id="memory-source-manual" placeholder="group:10000 或 private:10000"></label><div class="mem-go"><button class="primary" id="search-memory">搜索</button><button class="ghost" id="export-memory">导出</button></div></div><div class="mem-source" id="memory-source-bar" hidden><p class="hint" id="memory-source-state"></p><div class="card-actions"><button id="reset-session">重置此来源模型上下文</button><button id="pause-conversation">暂停此来源</button><button id="resume-conversation">解除此来源暂停 / 静默</button></div></div></section><section class="card mem-results"><div class="mem-results-head"><strong id="memory-results-head">${recordType === "diary" ? "最近的日记" : "最近的记忆"}</strong><span class="hint">${recordType === "diary" ? "日记是角色自己的记录和理解；可阅读全文、切换修订版本。" : "原始消息是“某人说过的话”，不自动等同于已核实事实；旧笔记标注 legacy 来源。"}</span></div><div id="memory-results" class="empty">读取中…</div></section>${fold("memory-conversations", "会话状态", '<p class="hint">按会话单独暂停只影响此角色在该来源的参与；角色暂停和全局暂停仍独立生效。</p><div id="memory-conversations">读取中…</div>', { summary: '<span id="memory-conversations-summary">读取中…</span>' })}`;
+  content.innerHTML = `<section class="card mem-search"><label class="mem-agent">角色<select id="memory-agent">${config.agents.map((a) => `<option value="${esc(a.id)}" ${a.id === agentId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label><div class="mem-bar"><label class="mem-query">关键词<input id="memory-query" type="search" placeholder="约定、上次、某件事…"></label><input id="memory-type" type="hidden" value="${recordType}"><label>人物<input id="memory-person" list="memory-people" inputmode="numeric" autocomplete="off" placeholder="QQ 号或从列表选"><datalist id="memory-people"></datalist></label><label>来源<select id="memory-source"><option value="">全部来源</option></select></label><label id="memory-source-manual-field" hidden>手动来源<input id="memory-source-manual" placeholder="group:10000 或 private:10000"></label><div class="mem-go"><button class="primary" id="search-memory">搜索</button><button class="ghost" id="export-memory">导出</button></div></div><div class="mem-source" id="memory-source-bar" hidden><p class="hint" id="memory-source-state"></p><div class="card-actions"><button id="reset-session">重置此来源模型上下文</button><button id="pause-conversation">暂停此来源</button><button id="resume-conversation">解除此来源暂停 / 静默</button></div></div></section><section class="card mem-results"><div class="mem-results-head"><strong id="memory-results-head">${recordType === "diary" ? "最近的日记" : "最近的记忆"}</strong><span class="hint">${recordType === "diary" ? "日记是角色自己的记录和理解；可阅读全文、切换修订版本。" : "原始消息是“某人说过的话”，不自动等同于已核实事实；旧笔记标注 legacy 来源。"}</span></div><div id="memory-results" class="empty">读取中…</div><div class="atlas-reader-tools"><label>每页<select id="memory-page-size"><option>5</option><option>10</option><option>20</option></select></label><button id="memory-prev" disabled>上一页</button><span id="memory-page-number" role="status"></span><button id="memory-next" disabled>下一页</button></div></section>${fold("memory-conversations", "会话状态", '<p class="hint">按会话单独暂停只影响此角色在该来源的参与；角色暂停和全局暂停仍独立生效。</p><div id="memory-conversations">读取中…</div>', { summary: '<span id="memory-conversations-summary">读取中…</span>' })}`;
+  const saved = globalThis.history?.state?.memoryList;
   $("#memory-type").value = recordType;
+  if (saved?.agentId === agentId && saved.tab === tab) {
+    $("#memory-query").value = saved.query;
+    $("#memory-person").value = saved.person;
+    if (saved.source) {
+      const pick = $("#memory-source");
+      pick.insertAdjacentHTML(
+        "beforeend",
+        `<option value="${esc(saved.source)}">${esc(saved.source)}</option>`,
+      );
+      pick.value = saved.source;
+      $("#memory-source-manual").value = saved.manual;
+    }
+    $("#memory-page-size").value = String(saved.size);
+  }
   $("#memory-agent").onchange = () => {
     roleId = $("#memory-agent").value;
     render();
@@ -2474,7 +2600,10 @@ function renderMemory(content) {
       )
       .join("");
   });
-  searchMemory();
+  if (saved?.agentId === agentId && saved.tab === tab)
+    searchMemory(saved.pages, saved.index);
+  else searchMemory();
+  $("#memory-page-size").onchange = () => searchMemory();
   $("#search-memory").onclick = () => searchMemory();
   $("#export-memory").onclick = () =>
     action(async () => {
@@ -2554,7 +2683,7 @@ function renderSourceState() {
     ? `${conversationLabel(conversation)}：${conversationStateText(known)}`
     : "选择来源后可暂停、解除暂停或重置其模型上下文。";
   const bar = $("#memory-source-bar");
-  if (bar) bar.hidden = !conversation;
+  if (bar) bar.hidden = !/^(group|private):\d+$/.test(conversation);
 }
 async function loadConversations() {
   const agentId = $("#memory-agent").value,
@@ -2582,7 +2711,7 @@ async function loadConversations() {
     .sort((x, y) => x.conversation.localeCompare(y.conversation));
   const pick = $("#memory-source"),
     previous = pick.value;
-  pick.innerHTML = `<option value="">全部来源</option>${memoryConversations.map((c) => `<option value="${esc(c.conversation)}">${esc(conversationLabel(c.conversation))} · ${esc(conversationStateText(c))}</option>`).join("")}<option value="manual">手动输入…</option>`;
+  pick.innerHTML = `<option value="">全部来源</option>${tab === "diary" ? '<option value="@subject">主人格空闲时间</option><option value="@desktop">桌面小窝</option>' : ""}${memoryConversations.map((c) => `<option value="${esc(c.conversation)}">${esc(conversationLabel(c.conversation))} · ${esc(conversationStateText(c))}</option>`).join("")}<option value="manual">手动输入…</option>`;
   pick.value = [...pick.options].some((o) => o.value === previous)
     ? previous
     : "";
@@ -2646,7 +2775,7 @@ const memoryTypeNames = {
   event: "经历档案",
   diary: "个人日记",
 };
-async function searchMemory(cursor = null) {
+async function searchMemory(pages = [null], index = 0) {
   const request = ++memorySearchRequest;
   await action(async () => {
     // Results belong to the role searched, even if the picker changes later.
@@ -2656,9 +2785,14 @@ async function searchMemory(cursor = null) {
       query: $("#memory-query").value,
       type: $("#memory-type").value,
     });
+    const size = Number($("#memory-page-size").value) || 5;
+    q.set("limit", String(size));
+    const cursor = pages[index];
     if (cursor) q.set("cursor", JSON.stringify(cursor));
     if ($("#memory-person").value) q.set("person", $("#memory-person").value);
-    if (memorySource()) q.set("conversation", memorySource());
+    const sourceParam =
+      q.get("type") === "diary" ? "diarySource" : "conversation";
+    if (memorySource()) q.set(sourceParam, memorySource());
     const result = await api("/api/memory?" + q);
     // A newer search (another role, another query) owns the list now.
     if (
@@ -2672,7 +2806,7 @@ async function searchMemory(cursor = null) {
     const asked = [
       q.get("query").trim(),
       q.get("person") && "QQ " + q.get("person"),
-      q.get("conversation") && conversationLabel(q.get("conversation")),
+      q.get(sourceParam) && conversationLabel(q.get(sourceParam)),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -2705,13 +2839,37 @@ async function searchMemory(cursor = null) {
       .forEach((b) => (b.onclick = () => readRelated(b.dataset.related)));
     // The card opens under the role searched, not the one selected above.
     bindPersonCards(node, agentId);
-    if (result.nextCursor) {
-      const b = document.createElement("button");
-      b.className = "mem-more";
-      b.textContent = "下一页";
-      b.onclick = () => searchMemory(result.nextCursor);
-      node.append(b);
-    }
+    const previous = $("#memory-prev"),
+      next = $("#memory-next");
+    previous.disabled = index === 0;
+    next.disabled = !result.nextCursor;
+    $("#memory-page-number").textContent = `第 ${index + 1} 页`;
+    const saved = {
+      agentId,
+      tab,
+      query: q.get("query"),
+      person: q.get("person") || "",
+      source: $("#memory-source").value,
+      manual: $("#memory-source-manual").value,
+      size,
+      pages,
+      index,
+    };
+    if (globalThis.history)
+      history.replaceState({ ...history.state, memoryList: saved }, "");
+    // A changed search starts with a fresh cursor, even if a paging button was pressed.
+    const move = (newPages, i) => {
+      if (
+        $("#memory-query").value !== saved.query ||
+        $("#memory-person").value !== saved.person ||
+        memorySource() !== (q.get(sourceParam) || "")
+      )
+        return searchMemory();
+      return searchMemory(newPages, i);
+    };
+    previous.onclick = () => move(pages, index - 1);
+    next.onclick = () =>
+      move([...pages.slice(0, index + 1), result.nextCursor], index + 1);
   });
 }
 let memoryReaderRequest = 0;
@@ -2817,6 +2975,7 @@ function download(value, name) {
 }
 if (token) action(load);
 setInterval(() => {
+  if (config && tab === "atlas") loadHome();
   if (
     config &&
     ["overview", "agents", "links"].includes(tab) &&
