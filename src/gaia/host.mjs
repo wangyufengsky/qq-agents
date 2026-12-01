@@ -130,8 +130,8 @@ export class GaiaHost {
     }
   }
 
-  /** @param {string} agentId @param {any} [ctx] */
-  observeFor(agentId, ctx) {
+  /** @param {string} agentId @param {any} [ctx] @param {string} [itemAfter] */
+  observeFor(agentId, ctx, itemAfter) {
     return this.#readWithVisits(agentId, (world, visits) =>
       world.observeWith(
         agentId,
@@ -142,6 +142,7 @@ export class GaiaHost {
             agentId,
             projectHabitat(this.runtime, agentId, view, ctx),
             ctx,
+            itemAfter,
           ),
         visits,
       ),
@@ -253,7 +254,11 @@ export class GaiaHost {
 
   /** @param {any} ctx @param {ReturnType<GaiaHost["observeFor"]>} prior */
   sameLocalVisibility(ctx, prior) {
-    const current = this.observeFor(ctx.agentId, ctx);
+    const current = this.observeFor(
+      ctx.agentId,
+      ctx,
+      prior.society.itemPage.after ?? undefined,
+    );
     return (
       habitatStillVisible(current, prior) &&
       societySnapshotStillVisible(current, prior)

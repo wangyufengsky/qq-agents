@@ -44,13 +44,24 @@ function residentsHere(runtime, world, agentId, place) {
 /** @param {any} runtime @param {WorldKernel} world @param {string} agentId
  * @template T
  * @param {T & {place:{id:string,ownerAgentId?:string},observationId:string,availableActions:unknown[]}} base @param {any} [ctx]
+ * @param {string} [itemAfter]
  */
-export function projectSocietyRole(runtime, world, agentId, base, ctx) {
+export function projectSocietyRole(
+  runtime,
+  world,
+  agentId,
+  base,
+  ctx,
+  itemAfter,
+) {
   const residents = residentsHere(runtime, world, agentId, base.place);
   const eligibleAgentIds = runtime.config.gaia.avatarRoles.filter(
     (/** @type {string} */ id) => runtime.gaia.boundWorld(id) === world,
   );
-  const society = societyView(world, agentId, base, { eligibleAgentIds });
+  const society = societyView(world, agentId, base, {
+    eligibleAgentIds,
+    itemAfter,
+  });
   const visits = ctx ? societyVisitAffordances(runtime, ctx) : [];
   const availableActions = [
     ...base.availableActions,

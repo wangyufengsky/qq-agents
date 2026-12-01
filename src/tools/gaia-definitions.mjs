@@ -1,6 +1,9 @@
 // @ts-check
 import { z } from "zod";
-import { societyCommandSchema } from "../gaia/society-protocol.mjs";
+import {
+  societyCommandSchema,
+  societyItemCursor,
+} from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import { HABITAT_OPERATIONS } from "../gaia/habitat-operations.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
@@ -32,10 +35,16 @@ export const habitatCommandSchema = z
   })
   .strict();
 
+export const gaiaObservationSchema = z.strictObject({
+  itemAfter: societyItemCursor
+    .optional()
+    .describe("上一页 society.itemPage.nextAfter。首次观察或重新查找时省略。"),
+});
+
 export const gaiaDefinitions = {
   gaia_observe: [
-    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
-    z.object({}).strict(),
+    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
+    gaiaObservationSchema,
   ],
   gaia_act: [
     "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本。来赠 canAccept 为 false 时，按可供性决定是否婉拒。主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。",

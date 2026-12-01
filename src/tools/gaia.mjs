@@ -6,6 +6,7 @@ import {
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import {
+  gaiaObservationSchema,
   gaiaToolAvailable,
   habitatCommandSchema,
 } from "./gaia-definitions.mjs";
@@ -55,7 +56,8 @@ export function gaiaTool(runtime, ctx, name, args) {
       );
   }
   if (name === "gaia_observe") {
-    const view = runtime.gaia.observeFor(ctx.agentId, ctx);
+    const { itemAfter } = gaiaObservationSchema.parse(args);
+    const view = runtime.gaia.observeFor(ctx.agentId, ctx, itemAfter);
     return offerWorldExperience(runtime, ctx, name, view, () => {
       try {
         runtime.assertActive(ctx);

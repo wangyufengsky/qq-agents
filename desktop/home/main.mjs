@@ -1406,12 +1406,16 @@ function permissionPanel(event, roomEpoch) {
   );
 }
 
-ipc.handle("room:habitat", async (event, roomEpoch, agentId) => {
+ipc.handle("room:habitat", async (event, roomEpoch, agentId, itemAfter) => {
   const current = () =>
     permissionPanel(event, roomEpoch) &&
     entries.get("panel")?.section === "habitat";
   if (!current()) return false;
-  const response = await framework.personal("habitat", { roomEpoch, agentId });
+  const response = await framework.personal("habitat", {
+    roomEpoch,
+    agentId,
+    itemAfter,
+  });
   return current() ? response : false;
 });
 

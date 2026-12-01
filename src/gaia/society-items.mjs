@@ -316,8 +316,11 @@ export function itemAction(ctx, args) {
   return { target: item.id, eventSeq, version: revision(db, item) };
 }
 
-/** @param {import("./society-state.mjs").Context} ctx */
-export function itemsView(ctx) {
+const itemPageSize = 12;
+const pinnedItemLimit = 8;
+
+/** @param {import("./society-state.mjs").Context} ctx @param {string} [itemAfter] */
+export function itemsView(ctx, itemAfter) {
   const { db, actor, now } = ctx;
   const readableOrigin = db.prepare(
     `SELECT 1 FROM society_event_audiences AS fact WHERE fact.seq=?
@@ -325,14 +328,48 @@ export function itemsView(ctx) {
       SELECT 1 FROM society_event_members AS member WHERE member.seq=fact.seq AND member.avatar=?
     ))`,
   );
-  const items = db
+  const itemRows = db
     .prepare(
-      `SELECT i.*,e.version,e.place_id FROM society_items i JOIN entities e ON e.id=i.id
-    WHERE (i.placement='public' AND e.place_id=? AND ?) OR i.owner=?
-    ORDER BY i.id LIMIT 48`,
+      `WITH pinned AS (
+        SELECT i.id FROM society_items i JOIN entities e ON e.id=i.id
+        WHERE :public AND i.placement='public' AND e.place_id=:place AND (
+          (i.owner IS NULL AND i.portable=0 AND i.item_type IN ('bench','table')) OR EXISTS (
+            SELECT 1 FROM society_item_uses u WHERE u.item=i.id AND u.avatar=:avatar AND u.due_ms>:now
+          )
+        )
+        ORDER BY (i.owner IS NULL AND i.portable=0) DESC, i.id LIMIT :pinnedLimit
+      ), visible_page AS (
+        SELECT i.id FROM society_items i JOIN entities e ON e.id=i.id
+        WHERE i.id>:after AND ((:public AND i.placement='public' AND e.place_id=:place) OR i.owner=:avatar)
+          AND NOT EXISTS (SELECT 1 FROM pinned WHERE pinned.id=i.id)
+        ORDER BY i.id LIMIT :pageLimit
+      ), selected AS (
+        SELECT id,1 AS pinned FROM pinned
+        UNION ALL SELECT id,0 FROM visible_page
+      )
+      SELECT i.*,e.version,e.place_id,s.pinned FROM selected s
+      JOIN society_items i ON i.id=s.id JOIN entities e ON e.id=s.id
+      ORDER BY s.pinned DESC,i.id`,
     )
-    .all(actor.place, Number(actor.publicPlace), actor.avatar)
-    .map((/** @type {any} */ i) => {
+    .all({
+      place: actor.place,
+      public: Number(actor.publicPlace),
+      avatar: actor.avatar,
+      now,
+      after: itemAfter ?? "",
+      pinnedLimit: pinnedItemLimit,
+      pageLimit: itemPageSize + 1,
+    });
+  const unpinned = itemRows.filter(
+    (/** @type {{pinned:number}} */ row) => !row.pinned,
+  );
+  const extra = unpinned.length > itemPageSize;
+  const itemPage = {
+    after: itemAfter ?? null,
+    nextAfter: extra ? String(unpinned[itemPageSize - 1].id) : null,
+  };
+  const items = (extra ? itemRows.slice(0, -1) : itemRows).map(
+    (/** @type {any} */ i) => {
       const holders = uses(ctx, i);
       return {
         id: i.id,
@@ -357,7 +394,8 @@ export function itemsView(ctx) {
             : null,
         reserved: i.owner === actor.avatar && Boolean(pending(db, i.id)),
       };
-    });
+    },
+  );
   const gifts = db
     .prepare(
       `SELECT g.id,g.version,g.status,g.due_ms AS dueMs,g.sender,s.item_type AS kind
@@ -381,7 +419,7 @@ export function itemsView(ctx) {
           giftSenderEligible(ctx, sender),
       }),
     );
-  return { items, gifts };
+  return { items, gifts, itemPage };
 }
 
 /** @param {import("./society-state.mjs").State} ctx @param {any} row @param {string} status */
