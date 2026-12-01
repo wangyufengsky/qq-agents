@@ -998,6 +998,16 @@ export class Runtime {
       (e.direction === "out" || e.senderId === c.accountId);
     // The gateway may echo our own send before its HTTP receipt lands; let that delivery finish first.
     if (ownEcho) await this.sendChains.get(connectionId)?.catch(() => {});
+    // Record a managed speaker only when the account identifies a single role at intake.
+    const speakerRoles =
+      e.kind === "message.received"
+        ? this.config.agents.filter(
+            (role) =>
+              this.connection(role.connectionId).accountId === e.senderId,
+          )
+        : [];
+    const speakerAgentId =
+      speakerRoles.length === 1 ? speakerRoles[0].id : undefined;
     const results = [];
     for (const a of this.config.agents.filter(
       (a) => a.connectionId === connectionId,
@@ -1078,6 +1088,7 @@ export class Runtime {
             : {
                 trustedInput: true,
                 messageNamespace: c.messageIdNamespace || "onebot",
+                ...(speakerAgentId && { speakerAgentId }),
                 segments: e.segments,
                 raw: e.raw,
                 ...(e.reaction ? { reaction: e.reaction } : {}),

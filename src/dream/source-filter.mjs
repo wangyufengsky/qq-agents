@@ -11,7 +11,7 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 /** @typedef {{remaining:number, incomplete:boolean, external?:boolean, speaker?:string, roots:Map<string, SourceRef>}} LineageTrace */
 /** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{entryId:string,postId:string}|{unavailable:true}} BoardRestatement */
-/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
+/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
 
 export const allDreamSources = {
   events: Number.MAX_SAFE_INTEGER,
@@ -222,6 +222,13 @@ export function dreamSources(runtime, ctx, limits) {
         direction: row.direction,
         kind: row.kind,
         senderId: row.sender_id,
+        ...(payload.trustedInput && typeof payload.speakerAgentId === "string"
+          ? { speakerAgentId: payload.speakerAgentId }
+          : row.conversation === "@desktop" &&
+              row.connection_id === "@desktop" &&
+              row.sender_id?.startsWith("desktop:agent:")
+            ? { speakerAgentId: row.sender_id.slice("desktop:agent:".length) }
+            : {}),
       };
     } else if (partition === "board") {
       if (!runtime.config?.board?.enabled) return null;
@@ -506,6 +513,7 @@ export function visibleSource(source, maxChars = 1600) {
     direction,
     kind,
     senderId,
+    speakerAgentId,
     board,
   } = source;
   return {
@@ -518,6 +526,7 @@ export function visibleSource(source, maxChars = 1600) {
     direction,
     kind,
     senderId,
+    ...(speakerAgentId && { speakerAgentId }),
     ...(board && { board }),
     text: text.slice(0, maxChars),
     truncated: text.length > maxChars,
