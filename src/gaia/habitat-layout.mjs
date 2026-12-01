@@ -165,11 +165,16 @@ function replaceRows(db, rows) {
 
 /** @param {DatabaseSync} db @param {string} type @param {Record<string,unknown>} payload */
 function appendFact(db, type, payload) {
-  db.prepare("INSERT INTO events(at_ms,type,payload) VALUES(?,?,?)").run(
-    worldState(db).logical_ms,
-    type,
-    JSON.stringify(payload),
-  );
+  const scene = typeof payload.sceneKey === "string" ? payload.sceneKey : "";
+  const place =
+    scene === "shared:hall"
+      ? "hall"
+      : scene === "shared:living"
+        ? "living"
+        : null;
+  db.prepare(
+    "INSERT INTO events(at_ms,type,payload,place_id) VALUES(?,?,?,(SELECT id FROM places WHERE id=?))",
+  ).run(worldState(db).logical_ms, type, JSON.stringify(payload), place);
 }
 
 /**

@@ -1,0 +1,337 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { commitConfig } from "../src/core/config-updates.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
+import { config, context, fixture } from "./helpers.mjs";
+
+function setup(t) {
+  const cfg = config(2);
+  cfg.gaia = { enabled: true, avatarRoles: ["agent-0", "agent-1"] };
+  cfg.board.enabled = true;
+  for (const role of cfg.agents) {
+    role.home.enabled = true;
+    role.subject.enabled = true;
+    role.subject.offlineReview = true;
+    role.tools.push(...GAIA_TOOLS);
+  }
+  const f = fixture(t, { cfg });
+  f.runtime.clock = () => new Date(100);
+  f.runtime.initializeRuntime();
+  return f;
+}
+
+const actor = (runtime, agentId = "agent-0", conversation = "group:20000") => {
+  const ctx = context(runtime, agentId, conversation);
+  ctx.turnId = "fixture-gaia-route-" + agentId;
+  return ctx;
+};
+
+async function move(runtime, ctx, target, requestId) {
+  const view = await runtime.callTool(ctx, "gaia_observe", {});
+  const chosen = view.availableActions.find(
+    (action) => action.action === "move" && action.target === target,
+  );
+  assert.ok(chosen, target);
+  const result = await runtime.callTool(ctx, "gaia_act", {
+    ...chosen,
+    requestId,
+  });
+  assert.equal(result.status, "succeeded");
+}
+
+function source(runtime, ctx, target, operation, parameters, requestId) {
+  const service = runtime.gaia
+    .observeFor(ctx.agentId, ctx)
+    .services.find(({ id }) => id === target);
+  const expectedVersion = service?.version ?? 1;
+  return {
+    action: "use-service",
+    target,
+    operation,
+    parameters,
+    requestId,
+    expectedVersion,
+  };
+}
+
+test("the connected community enforces room generations and checks occurrence locality", async (t) => {
+  const { runtime, configStore } = setup(t);
+  const host = actor(runtime);
+  const guest = actor(runtime, "agent-1");
+  assert.equal(runtime.gaia.observeFor(host.agentId).place.id, "garden");
+  assert.deepEqual(
+    runtime.gaia.observeFor(host.agentId).exits.map(({ id }) => id),
+    ["hall"],
+  );
+  await move(runtime, host, "hall", "host-hall");
+  await move(runtime, guest, "hall", "guest-hall");
+  const hall = runtime.gaia.observeFor(host.agentId);
+  const ownerRoom = hall.exits.find(({ id }) => id.startsWith("room:")).id;
+  assert.ok(hall.entities.some(({ kind }) => kind === "furniture"));
+  assert.ok(
+    !runtime.gaia
+      .observeFor(guest.agentId)
+      .exits.some(({ id }) => id === ownerRoom),
+  );
+  assert.equal(
+    (
+      await runtime.callTool(guest, "gaia_act", {
+        action: "move",
+        target: ownerRoom,
+        expectedVersion: runtime.gaia.observeFor(guest.agentId).avatar.version,
+        requestId: "uninvited",
+      })
+    ).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  await move(runtime, host, ownerRoom, "host-enter-room");
+  const privateView = runtime.gaia.observeFor(host.agentId);
+  assert.equal(privateView.place.ownerAgentId, host.agentId);
+  assert.equal(
+    privateView.place.label,
+    runtime.agent(host.agentId).name + "的房间",
+  );
+  const facts = runtime.gaia.visibleEventsFor(host.agentId);
+  assert(
+    facts.events.some(
+      ({ type, placeId }) => type === "avatar.moved" && placeId === ownerRoom,
+    ),
+  );
+  assert(facts.events.every(({ placeId }) => placeId === ownerRoom));
+  assert(
+    !runtime.gaia
+      .visibleEventsFor(guest.agentId)
+      .events.some(({ placeId }) => placeId === ownerRoom),
+  );
+
+  const originalConfig = structuredClone(runtime.config);
+  const removing = structuredClone(originalConfig);
+  removing.agents = removing.agents.filter(({ id }) => id !== host.agentId);
+  removing.gaia.avatarRoles = [guest.agentId];
+  await commitConfig(runtime, removing, configStore.revision);
+  runtime.syncGaia();
+  await commitConfig(runtime, originalConfig, configStore.revision);
+  runtime.syncGaia();
+  const rebound = runtime.gaia.observeFor(host.agentId);
+  assert.equal(rebound.place.id, "garden");
+  assert.notEqual(rebound.avatar.id, privateView.avatar.id);
+  assert(!rebound.exits.some(({ id }) => id === ownerRoom));
+});
+
+test("role board routing writes the real ledger and reconciles independent request keys after reopening", async (t) => {
+  const { runtime, store } = setup(t);
+  const contexts = [actor(runtime), actor(runtime, "agent-1")];
+  for (const ctx of contexts) {
+    const params = source(
+      runtime,
+      ctx,
+      "service:board",
+      "board_post",
+      { title: "同一编号", body: "合成留言" },
+      "board-key",
+    );
+    await assert.rejects(
+      runtime.callTool(ctx, "gaia_act", params),
+      /GAIA_TARGET_UNAVAILABLE/,
+    );
+    await move(runtime, ctx, "hall", "to-hall");
+    await move(runtime, ctx, "living", "to-living");
+    await runtime.callTool(ctx, "gaia_act", params);
+    await runtime.callTool(ctx, "gaia_act", params);
+  }
+  const rows = store.db
+    .prepare("SELECT author_id, request_id FROM board_entries ORDER BY seq")
+    .all();
+  assert.deepEqual(
+    rows.map(({ author_id }) => author_id),
+    ["agent-0", "agent-1"],
+  );
+  assert.notEqual(rows[0].request_id, rows[1].request_id);
+  runtime.gaia.close();
+  runtime.syncGaia();
+  for (const ctx of contexts) {
+    const status = await runtime.callTool(ctx, "gaia_action_status", {
+      requestId: "board-key",
+    });
+    assert.equal(status.status, "succeeded");
+    assert.equal(status.operation, "board_post");
+  }
+  await move(runtime, contexts[0], "hall", "after-post");
+  await assert.rejects(
+    runtime.callTool(contexts[0], "gaia_action_status", {
+      requestId: "board-key",
+    }),
+    /GAIA_ACTION_NOT_FOUND/,
+  );
+});
+
+test("the actual garden replaces sample entities and a resident's action reaches the original stock ledger", async (t) => {
+  const { runtime, store } = setup(t);
+  const settings = defaultGardenSettings();
+  settings.roles = { "agent-0": runtime.home.generation("agent-0") };
+  const garden = runtime.home.garden;
+  garden.initialize(runtime.now(), settings);
+  runtime.syncGardenClock();
+  const owner = actor(runtime, "agent-0", "@subject");
+  const peer = actor(runtime, "agent-1", "@subject");
+  runtime.running.set(owner.agentId + "|" + owner.conversation, owner);
+  t.after(() =>
+    runtime.running.delete(owner.agentId + "|" + owner.conversation),
+  );
+  const view = runtime.gaia.observeFor(owner.agentId);
+  assert.ok(view.entities.some(({ kind }) => kind === "garden-plot"));
+  assert.ok(!view.entities.some(({ id }) => id === "plant"));
+  assert.ok(
+    !view.availableActions.some(({ action }) => action === "start-care"),
+  );
+  await assert.rejects(
+    runtime.callTool(owner, "gaia_act", {
+      requestId: "fixture-forgery",
+      action: "set-moisture",
+      target: "plant",
+      expectedVersion: 1,
+      moist: false,
+    }),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  const parameters = {
+    kind: "buy_seed",
+    args: { cropId: "sunflower", quantity: 1, price: 60 },
+  };
+  const req = source(
+    runtime,
+    owner,
+    "service:garden",
+    "garden_act",
+    parameters,
+    "buy-seed-key",
+  );
+  await assert.rejects(
+    runtime.callTool(peer, "gaia_act", req),
+    /GARDEN_ROLE_UNAVAILABLE|GAIA_TARGET_UNAVAILABLE/,
+  );
+  await runtime.callTool(owner, "gaia_act", req);
+  await runtime.callTool(owner, "gaia_act", req);
+  const row = store.db
+    .prepare(
+      "SELECT count(*) AS n FROM garden_actions WHERE actor_kind='agent' AND actor_id='agent-0'",
+    )
+    .get();
+  assert.equal(row.n, 1);
+  assert.equal(
+    (
+      await runtime.callTool(owner, "gaia_action_status", {
+        requestId: req.requestId,
+      })
+    ).status,
+    "succeeded",
+  );
+});
+
+test("an owner patches the actual layout using the local scene affordance", async (t) => {
+  const { runtime } = setup(t);
+  const ctx = actor(runtime, "agent-0", "@subject");
+  await move(runtime, ctx, "hall", "owner-hall");
+  const privateRoom = runtime.gaia
+    .observeFor(ctx.agentId)
+    .exits.find(({ id }) => id.startsWith("room:")).id;
+  await move(runtime, ctx, privateRoom, "owner-room");
+  const read = source(
+    runtime,
+    ctx,
+    "service:layout",
+    "room_scene_read",
+    {},
+    "layout-read",
+  );
+  const before = await runtime.callTool(ctx, "gaia_act", read);
+  const patch = source(
+    runtime,
+    ctx,
+    "service:layout",
+    "room_scene_patch",
+    {
+      identityGeneration: before.identityGeneration,
+      operations: [{ action: "palette", palette: "blue" }],
+    },
+    "layout-write",
+  );
+  const receipt = await runtime.callTool(ctx, "gaia_act", patch);
+  assert.equal(receipt.committed, true);
+  assert.equal(
+    runtime.home.habitatScene("room", { ownerAgentId: ctx.agentId }).layout
+      .palette,
+    "blue",
+  );
+  const replay = await runtime.callTool(ctx, "gaia_act", patch);
+  assert.equal(replay.operationId, receipt.operationId);
+  assert.equal(replay.layoutRevision, receipt.layoutRevision);
+  assert.equal(replay.replayed, true);
+  assert.equal(
+    (
+      await runtime.callTool(ctx, "gaia_action_status", {
+        requestId: patch.requestId,
+      })
+    ).status,
+    "succeeded",
+  );
+});
+
+test("an uncommitted source action stays unknown across a world reopen and retries only the original request", async (t) => {
+  const { runtime, store } = setup(t);
+  const ctx = actor(runtime);
+  await move(runtime, ctx, "hall", "retry-hall");
+  await move(runtime, ctx, "living", "retry-living");
+  const parameters = { title: "待确认", body: "合成恢复例" };
+  const req = source(
+    runtime,
+    ctx,
+    "service:board",
+    "board_post",
+    parameters,
+    "reopen-board",
+  );
+  store.db.exec(
+    "CREATE TRIGGER interrupt_post BEFORE INSERT ON board_entries BEGIN SELECT RAISE(ABORT, 'synthetic board write failure'); END;",
+  );
+  await assert.rejects(
+    runtime.callTool(ctx, "gaia_act", req),
+    /synthetic board write failure/,
+  );
+  runtime.gaia.close();
+  runtime.syncGaia();
+  assert.equal(
+    (
+      await runtime.callTool(ctx, "gaia_action_status", {
+        requestId: req.requestId,
+      })
+    ).status,
+    "unknown",
+  );
+  await assert.rejects(
+    runtime.callTool(ctx, "gaia_act", {
+      ...req,
+      parameters: { ...parameters, title: "改写" },
+    }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+  store.db.exec("DROP TRIGGER interrupt_post");
+  await runtime.callTool(ctx, "gaia_act", req);
+  assert.equal(
+    (
+      await runtime.callTool(ctx, "gaia_action_status", {
+        requestId: req.requestId,
+      })
+    ).status,
+    "succeeded",
+  );
+  assert.equal(
+    store.db
+      .prepare(
+        "SELECT count(*) AS n FROM board_entries WHERE author_id='agent-0'",
+      )
+      .get().n,
+    1,
+  );
+});

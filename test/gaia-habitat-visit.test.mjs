@@ -176,3 +176,46 @@ test("Habitat rejects a layout visit after the guest identity is recreated", asy
     /GAIA_TARGET_UNAVAILABLE/,
   );
 });
+
+test("a real layout visit grants Gaia entry and revocation ejects the resident", (t) => {
+  const f = setup(t);
+  f.runtime.config.gaia = {
+    enabled: true,
+    avatarRoles: [f.ownerId, f.guestId],
+  };
+  f.runtime.syncGaia();
+  const owner = f.runtime.gaia.observeFor(f.ownerId);
+  const guest = f.runtime.gaia.observeFor(f.guestId);
+  assert.ok(owner.avatar.id !== guest.avatar.id);
+  const move = (agentId, target, requestId) => {
+    const view = f.runtime.gaia.observeFor(agentId);
+    const affordance = view.availableActions.find(
+      ({ action, target: q }) => action === "move" && target === q,
+    );
+    assert.ok(affordance, target);
+    assert.equal(
+      f.runtime.gaia.actFor(agentId, { ...affordance, requestId }).status,
+      "succeeded",
+    );
+  };
+  move(f.ownerId, "hall", "owner-hall");
+  const hall = f.runtime.gaia.observeFor(f.ownerId);
+  const room = hall.exits.find(({ id }) => id.startsWith("room:")).id;
+  move(f.guestId, "hall", "guest-hall");
+  move(f.guestId, room, "guest-visit");
+  const shown = f.runtime.gaia.observeFor(f.guestId);
+  assert.equal(shown.place.id, room);
+  assert.equal(shown.place.ownerAgentId, f.ownerId);
+  assert.equal(shown.place.visited, true);
+  assert(shown.entities.some(({ kind }) => kind === "furniture"));
+  assert.deepEqual(shown.services, []);
+  f.terminate();
+  assert.throws(
+    () => f.runtime.gaia.observeFor(f.guestId),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  f.runtime.syncGaia();
+  const after = f.runtime.gaia.observeFor(f.guestId);
+  assert.equal(after.place.id, "hall");
+  assert(!after.exits.some(({ id }) => id === room));
+});

@@ -292,17 +292,20 @@ test("version-one worlds upgrade in place without changing Genesis state and rec
   f.close(f.world);
   const legacy = new DatabaseSync(f.file);
   legacy.exec(
-    "DROP TABLE avatar_receipts; DROP TABLE activities; DROP TABLE avatars; PRAGMA user_version=1",
+    "DROP TABLE habitat_requests; DROP TABLE avatar_receipts; DROP TABLE activities; DROP TABLE avatars; DROP INDEX place_entity_events; ALTER TABLE events DROP COLUMN place_id; PRAGMA user_version=1",
   );
   legacy.close();
 
   const upgraded = f.open();
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    2,
+    3,
   );
   assert.deepEqual(upgraded.status(), prior.status);
-  assert.deepEqual(upgraded.events(), prior.events);
+  assert.deepEqual(
+    upgraded.events(),
+    prior.events.map(({ placeId: _placeId, ...event }) => event),
+  );
   assert.deepEqual(
     upgraded.command("admin", {
       type: "set-moisture",
