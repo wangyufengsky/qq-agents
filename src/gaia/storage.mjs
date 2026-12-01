@@ -3,9 +3,10 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { societySchema } from "./society-state.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 3;
+const schemaVersion = 4;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -78,7 +79,8 @@ function identity(db) {
 function check(info, create) {
   if (
     info.application === applicationId &&
-    (info.version === 1 || info.version === 2 || info.version === schemaVersion)
+    info.version >= 1 &&
+    info.version <= schemaVersion
   )
     return;
   if (create && info.application === 0 && info.version === 0 && !info.populated)
@@ -117,7 +119,8 @@ export function openWorldDatabase(file, { create = false } = {}) {
         if (info.version < 2) db.exec(embodimentSchema);
         // Prior snapshots have no reliable occurrence location. Keep their
         // administrator history but leave them out of resident projections.
-        db.exec(`ALTER TABLE events ADD COLUMN place_id TEXT REFERENCES places;
+        if (info.version < 3)
+          db.exec(`ALTER TABLE events ADD COLUMN place_id TEXT REFERENCES places;
           CREATE INDEX place_entity_events ON events(place_id,entity_id,seq);
           ALTER TABLE avatars ADD COLUMN generation TEXT;
           ALTER TABLE avatars ADD COLUMN visit_id TEXT;
@@ -128,6 +131,7 @@ export function openWorldDatabase(file, { create = false } = {}) {
             generation TEXT NOT NULL, source_key TEXT NOT NULL,
             PRIMARY KEY(avatar_id,request_id)
           )`);
+        if (info.version < 4) db.exec(societySchema);
         db.exec(
           `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
         );
