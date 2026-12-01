@@ -92,6 +92,20 @@ export function sourceClass(runtime, ctx, id) {
   }
   return "unknown-legacy";
 }
+// Only a verified story belonging to this role is an authored fiction receipt.
+// Unknown handles and the other records in the input keep their own policy.
+export function ownedStoryReceipt(runtime, ctx, id) {
+  return (
+    id.startsWith("story:") &&
+    Boolean(
+      runtime.memory.db
+        .prepare(
+          "SELECT 1 FROM imaginative_dreams WHERE agent_id=? AND dream_id=? AND fictional=1",
+        )
+        .get(ctx.agentId, id.slice(6)),
+    )
+  );
+}
 export function sourceCounts(runtime, ctx) {
   const counts = {};
   for (const id of ctx.privateRead) {
@@ -339,7 +353,11 @@ export function authorizeExternal(
           : "configured-url",
     };
   const records = [...ctx.privateRead]
-    .filter((id) => sourceClass(runtime, ctx, id) !== "public-platform")
+    .filter(
+      (id) =>
+        !ownedStoryReceipt(runtime, ctx, id) &&
+        sourceClass(runtime, ctx, id) !== "public-platform",
+    )
     .sort();
   // This is a persistent administrator grant for ordinary queries/reads, not
   // a deletion of provenance or permission to disclose operations/media bytes.

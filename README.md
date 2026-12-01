@@ -90,6 +90,8 @@ npm start
 | 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) |
 | 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                              |
 
+角色设计与验收见[主人格与角色自主性契约](docs/PERSONHOOD-CONTRACT.md)，分阶段工作见 [Project Psyche 优化路线](docs/plans/project-psyche-autonomy.md)。
+
 ## 术语表
 
 - **角色**由稳定的 `agentId` 标识，拥有自己的经历、日记和权限。**QQ 账号连接**（`connectionId`）对应网关登录，**AI 后端**（`backendId`）对应处理回合的模型入口。

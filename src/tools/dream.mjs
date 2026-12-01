@@ -21,7 +21,7 @@ const offset = z.number().int().min(0).optional();
 const maxChars = z.number().int().min(1).max(8000).optional();
 export const dreamDefinitions = {
   dream_search: [
-    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。仅返回当前会话可读的短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。",
+    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。可以跨群、私聊、桌面和空闲回合回看自己的经历，fromPrivate 表示材料含私聊来源。受委派的记忆查询按其任务范围返回短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。只读自己的虚构故事后，可以继续使用已获准的其他工具。",
     z.strictObject({
       query: z.string().trim().min(1).max(160).optional(),
       kind: z.enum(["cognition", "story"]).optional(),
@@ -30,7 +30,7 @@ export const dreamDefinitions = {
     }),
   ],
   dream_read: [
-    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。historical=true 表示旧版本，引用时注明当时的看法；有 currentId 时，用它再调用 dream_read 读取当前认知和修订理由。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
+    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。historical=true 表示旧版本，引用时注明当时的看法；有 currentId 时，用它再调用 dream_read 读取当前认知和修订理由。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。普通认知可跨场景展开，scopeId 和 fromPrivate 提示来源。查不到该版本时可重新搜索。",
     z.strictObject({ id, lineageOffset: offset }),
   ],
   [DREAM_STORY]: [
@@ -88,7 +88,7 @@ export function dreamTool(runtime, ctx, name, args) {
             lineageOffset: args.lineageOffset ?? 0,
           });
     const result = read();
-    if (!result) throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    if (!result) throw Error("DREAM_REFERENCE_UNAVAILABLE");
     const commit = () => {
       const dreams = "items" in result ? result.items : [result];
       if (ctx.runtimeKind !== "functional-agent")
@@ -123,7 +123,7 @@ export function dreamTool(runtime, ctx, name, args) {
         expected: result,
         current: () => {
           if (!isDeepStrictEqual(result, read()))
-            throw Error("RECALL_SOURCE_NOT_ALLOWED");
+            throw Error("DREAM_REFERENCE_UNAVAILABLE");
           return true;
         },
         commit,

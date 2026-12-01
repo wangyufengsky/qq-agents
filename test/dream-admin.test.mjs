@@ -513,7 +513,7 @@ test("version details group diary citations by their shared event and update aft
     .prepare("DELETE FROM events WHERE agent_id=? AND id=?")
     .run(role, event.id);
   const after = await history();
-  await assert.rejects(readDream(), /RECALL_SOURCE_NOT_ALLOWED/);
+  await assert.rejects(readDream(), /DREAM_REFERENCE_UNAVAILABLE/);
   assert.equal(after.cognition.status, "disputed");
   assert.doesNotMatch(JSON.stringify(after), /待撤回的原话|后来修订的标题/);
   assert.ok(!JSON.stringify(after).includes(event.id));
