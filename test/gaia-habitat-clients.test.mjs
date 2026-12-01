@@ -54,6 +54,13 @@ test("Web and desktop read the same committed resident and room without generati
   );
   assert.equal(before.value.view.balance, undefined);
   assert.equal(before.value.view.stock, undefined);
+  const service = before.value.view.services.find(
+    ({ id }) => id === "service:garden",
+  );
+  assert.deepEqual(
+    service.operations.map(({ tool }) => tool),
+    ["garden_read"],
+  );
   assert.deepEqual((await desk()).value, before.value);
   const itemAfter = "item:continue";
   const continued = await web("agent-0", itemAfter);
