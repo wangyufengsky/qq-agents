@@ -413,6 +413,43 @@ test("deep review selects visible conflict, uncertain provenance and repeated in
       .sort(),
     ["证据冲突", "反复强化", "血缘不明"].sort(),
   );
+  const link = f.store.db.prepare(
+    "INSERT INTO cognition_links VALUES(?,?,?,'contradicts','global',?)",
+  );
+  link.run("agent-0", rows[1].id, rows[2].id, new Date().toISOString());
+  assert(
+    read()
+      .find((r) => r.id === rows[1].id)
+      .reasons.includes("证据冲突"),
+  );
+  const archived = f.store.db.prepare(
+    "UPDATE cognitions SET status=? WHERE id=?",
+  );
+  archived.run("archived", rows[2].id);
+  assert(
+    !read()
+      .find((r) => r.id === rows[1].id)
+      .reasons.includes("证据冲突"),
+  );
+  archived.run("active", rows[2].id);
+  const original = f.store.db
+    .prepare("SELECT metadata FROM diary_revisions WHERE id=? AND revision=1")
+    .get(diary.id).metadata;
+  const metadata = f.store.db.prepare(
+    "UPDATE diary_revisions SET metadata=? WHERE id=? AND revision=1",
+  );
+  metadata.run(
+    JSON.stringify({ ...JSON.parse(original), protectedOperations: true }),
+    diary.id,
+  );
+  const visible = read().find((r) => r.id === rows[1].id);
+  assert(visible.reasons.includes("反复强化"));
+  assert(!visible.reasons.includes("证据冲突"));
+  metadata.run(original, diary.id);
+
+  f.store.db
+    .prepare("DELETE FROM cognition_links WHERE from_id=? AND to_id=?")
+    .run(rows[1].id, rows[2].id);
   f.runtime.agent("agent-0").dream.cognitive.maxOpsPerRun = 1;
   assert.deepEqual(
     read().map((x) => x.reasons[0]),
