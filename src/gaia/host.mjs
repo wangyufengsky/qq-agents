@@ -180,7 +180,7 @@ export class GaiaHost {
     return habitatStillVisible(this.observeFor(ctx.agentId, ctx), prior);
   }
 
-  /** @param {any} ctx @param {unknown} args */
+  /** @param {any} ctx @param {Parameters<typeof useHabitatService>[2]} args */
   useService(ctx, args) {
     return useHabitatService(this.runtime, ctx, args);
   }

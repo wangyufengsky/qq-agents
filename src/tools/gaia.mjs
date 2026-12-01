@@ -3,7 +3,10 @@ import {
   currentWorldExperience,
   offerWorldExperience,
 } from "../gaia/experience.mjs";
-import { gaiaToolAvailable } from "./gaia-definitions.mjs";
+import {
+  gaiaToolAvailable,
+  habitatCommandSchema,
+} from "./gaia-definitions.mjs";
 
 /** @typedef {import("zod").infer<typeof import("../core/config.mjs").configSchema>} Config */
 /** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean}} ctx @param {string} name @param {unknown} args */
@@ -35,7 +38,7 @@ export function gaiaTool(runtime, ctx, name, args) {
     "action" in args &&
     args.action === "use-service"
   )
-    return runtime.gaia.useService(ctx, args);
+    return runtime.gaia.useService(ctx, habitatCommandSchema.parse(args));
   if (name === "gaia_observe") {
     const view = runtime.gaia.observeFor(ctx.agentId, ctx);
     return offerWorldExperience(runtime, ctx, name, view, () => {
