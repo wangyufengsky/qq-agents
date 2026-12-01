@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sessionSignature } from "../src/backends/session-contract.mjs";
 import { beginDesktopContext } from "../src/home/desktop-context.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { dreamFictionLabel } from "../src/dream/story.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -353,4 +354,42 @@ test("reading one's fiction keeps unrelated tools available and preserves other 
     () => f.runtime.authorizeExternal(later, query),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
+});
+
+test("the subject can publish its original room text after reading its own fiction", async (t) => {
+  const cfg = enabled();
+  cfg.agents[0].home = { enabled: true, publishing: true };
+  const f = fixture(t, { cfg });
+  insertStory(f, "room-fiction");
+  const publish = async (ctx, requestId) => {
+    const room = await f.runtime.callTool(ctx, "room_read", {});
+    return f.runtime.callTool(ctx, "room_publish", {
+      identityGeneration: room.identityGeneration,
+      expectedItemRevision: room.items.find((item) => item.slot === "tagline")
+        .itemRevision,
+      slot: "tagline",
+      source: "original-text",
+      title: "问候",
+      body: "今天想种花。",
+      requestId,
+    });
+  };
+  const ctx = f.runtime.makeContext(role, subject);
+  const [tool] = scopedCatalog(f.runtime, ctx, {
+    names: ["room_publish"],
+  }).tools;
+  assert.match(tool.description, /自己的幻想梦/);
+  assert.equal((await publish(ctx, "room-before")).itemRevision, 1);
+  assert.equal(
+    (await f.runtime.callTool(ctx, "dream_read", { id: "story:room-fiction" }))
+      .fictional,
+    true,
+  );
+  const later = f.runtime.makeContext(role, subject);
+  assert.equal((await publish(later, "room-after")).itemRevision, 2);
+  assert(later.privateRead.has("story:room-fiction"));
+  f.store.db
+    .prepare("DELETE FROM imaginative_dreams WHERE dream_id=?")
+    .run("room-fiction");
+  await assert.rejects(publish(later, "room-deleted"), /HOME_SOURCE_DENIED/);
 });
