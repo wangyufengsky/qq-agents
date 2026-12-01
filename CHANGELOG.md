@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### Project Gaia Phase II 化身与角色经历
+### Project Gaia Phase II 化身与角色经历（[#457](https://github.com/wangyufengsky/qq-agents/pull/457)）
 
 角色可在 QQ、主人格与统一桌面的现有授权内观察模拟世界、移动、操作植物、开始和取消持续活动。世界保存化身位置、对象版本和原请求回执；角色看到完整结果后可将经历归档到自己的记忆。新增世界和主记忆库的成套备份与恢复。旧配置默认关闭，首次打开既有 Genesis 世界时自动升级世界库。
 
