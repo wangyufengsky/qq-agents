@@ -2,14 +2,14 @@
 
 本路线落实[主人格与角色自主性契约](../PERSONHOOD-CONTRACT.md)。各阶段从已合并的主线交付，序号是实施顺序。下面的“基线”均来自 #434 的源码或隔离环境，不能据此推断实际角色遇到问题的频率。
 
-| 阶段 | 优化目标                                              | 对应审查项                      | 功能 PR                                                                                                                                                                               |
-| ---- | ----------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 一   | 同一角色在 QQ、桌面和主人格主动查找自己的普通经历与梦 | 跨场景可用性，并为③打基础       | [#436](https://github.com/wangyufengsky/qq-agents/pull/436)                                                                                                                           |
-| 二   | 将阅读回执与动作授权分开，消除读后对无关工具的限制    | 幻想梦、联网、QQ 空间与共享写入 | [#437](https://github.com/wangyufengsky/qq-agents/pull/437)、[#443](https://github.com/wangyufengsky/qq-agents/pull/443)                                                              |
-| 三   | 认知接纳新证据，公允处理同伴的见闻与转述              | ①桌面转述、②历史身份、③新证据   | [#438](https://github.com/wangyufengsky/qq-agents/pull/438)、[#440](https://github.com/wangyufengsky/qq-agents/pull/440)、[#444](https://github.com/wangyufengsky/qq-agents/pull/444) |
-| 四   | 让晚到回忆记到实际接收回合                            | ④回忆回执                       | [#439](https://github.com/wangyufengsky/qq-agents/pull/439)                                                                                                                           |
-| 五   | 深睡能核对当时的日记，把机会留给仍有效的分歧          | ⑤版本、⑥归档冲突                | [#441](https://github.com/wangyufengsky/qq-agents/pull/441)、[#442](https://github.com/wangyufengsky/qq-agents/pull/442)                                                              |
-| 六   | 管理台较早的可见影响记录                              | ⑦管理端历史浏览                 | [#448](https://github.com/wangyufengsky/qq-agents/pull/448)                                                                                                                           |
+| 阶段 | 优化目标                                              | 对应审查项                      | 功能 PR                                                                                                                                                                                                                                            |
+| ---- | ----------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 一   | 同一角色在 QQ、桌面和主人格主动查找自己的普通经历与梦 | 跨场景可用性，并为③打基础       | [#436](https://github.com/wangyufengsky/qq-agents/pull/436)                                                                                                                                                                                        |
+| 二   | 将阅读回执与动作授权分开，消除读后对无关工具的限制    | 幻想梦、联网、QQ 空间与共享写入 | [#437](https://github.com/wangyufengsky/qq-agents/pull/437)、[#443](https://github.com/wangyufengsky/qq-agents/pull/443)、[#446](https://github.com/wangyufengsky/qq-agents/pull/446)、[#447](https://github.com/wangyufengsky/qq-agents/pull/447) |
+| 三   | 认知接纳新证据，公允处理同伴的见闻与转述              | ①桌面转述、②历史身份、③新证据   | [#438](https://github.com/wangyufengsky/qq-agents/pull/438)、[#440](https://github.com/wangyufengsky/qq-agents/pull/440)、[#444](https://github.com/wangyufengsky/qq-agents/pull/444)                                                              |
+| 四   | 让晚到回忆记到实际接收回合                            | ④回忆回执                       | [#439](https://github.com/wangyufengsky/qq-agents/pull/439)                                                                                                                                                                                        |
+| 五   | 深睡能核对当时的日记，把机会留给仍有效的分歧          | ⑤版本、⑥归档冲突                | [#441](https://github.com/wangyufengsky/qq-agents/pull/441)、[#442](https://github.com/wangyufengsky/qq-agents/pull/442)                                                                                                                           |
+| 六   | 管理台较早的可见影响记录                              | ⑦管理端历史浏览                 | [#448](https://github.com/wangyufengsky/qq-agents/pull/448)                                                                                                                                                                                        |
 
 ### 审查意见的取舍
 
@@ -36,6 +36,8 @@
 在相同配置、相同目标和相同动作下做读前、读后及下一回合对照。用假网关和模拟网页验证普通回复、已授权网页读取、签名、说说和共享写入；核对涉及受限原文或附件的实际披露。对原本关闭的能力、暂停和其他角色的记录保留相应覆盖。比较工具对模型的实际说明与回执。
 
 补充验收发现，读过自己关于 A 群水彩活动的认知后，原本能成功的“春天到了”签名也会被拦；公开说说会进入审批。单独跟踪认知里展示的来源编号，并在发布文字时核对认知的实际来源。角色单独打开原文、读取混合或受限来源时，保留对应的授权判断。
+
+读自己的幻想梦之后，小窝原创门牌、介绍和作品仍能发布。回想普通群聊认知之后，已开启的网页读取仍可使用。两种情形都在原工具入口核对，沿用既有设置。
 
 ### 三 · 让角色根据材料改变看法
 
