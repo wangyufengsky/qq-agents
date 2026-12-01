@@ -92,6 +92,7 @@ export function deepReviewCandidates(runtime, agentId, limits) {
           ref.source_revision || undefined,
           !personal,
           speaker,
+          ref.relation,
         );
         return !t || t.incomplete || !t.roots.length;
       })

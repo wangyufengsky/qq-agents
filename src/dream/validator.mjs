@@ -35,6 +35,14 @@ const target = {
   expectedVersion: z.number().int().min(1),
   reason: requiredText,
 };
+const testimony = z
+  .array(
+    z.strictObject({
+      id: requiredText,
+      kind: z.enum(["firsthand", "hearsay"]),
+    }),
+  )
+  .optional();
 const adjustment = {
   ...target,
   evidenceIds: change.evidenceIds,
@@ -75,10 +83,11 @@ export const cognitionPatch = z.strictObject({
         ]),
       }),
       z.strictObject({ op: z.literal("ARCHIVE"), ...target }),
-      z.strictObject({ op: z.literal("REINFORCE"), ...adjustment }),
+      z.strictObject({ op: z.literal("REINFORCE"), testimony, ...adjustment }),
       z.strictObject({ op: z.literal("WEAKEN"), ...adjustment }),
       z.strictObject({
         op: z.literal("UPDATE"),
+        testimony,
         targetId: requiredText,
         expectedVersion: z.number().int().min(1),
         importance: score.optional(),
