@@ -7,7 +7,7 @@
 | II 化身  | Genesis     | 活跃身份、局部观察、动作/占用、接收回执、备份一致切点、真实工具目录 | [#457](https://github.com/wangyufengsky/qq-agents/pull/457) 本地验收通过 |
 | III 栖居 | II          | 社区拓扑、旧资产与回执、逐域唯一写者、桌面与 Web 同源、棋局和留言板 | [#458](https://github.com/wangyufengsky/qq-agents/pull/458) 本地验收通过 |
 | IV 生活  | II–III      | 世界与主人格独立节奏、预算、意愿、已接收经历到回忆及梦境            | [#459](https://github.com/wangyufengsky/qq-agents/pull/459) 本地验收通过 |
-| V 社会   | III–IV      | 拜访、赠礼、协作、共享史、轻量规则、多角色可见性                    | 社会工具和客户端验收                                                     |
+| V 社会   | III–IV      | 拜访、赠礼、协作、共享史、轻量规则、多角色可见性                    | [#460](https://github.com/wangyufengsky/qq-agents/pull/460) 本地验收通过 |
 | VI 创造  | II–V        | 固定版本扩展包、制作、公共建设、外部回执、可运行示例                | 待实施                                                                   |
 | 集成验收 | 五个主要 PR | 实际存储/客户端/人格链上玫瑰场景，独立复核，最终 main 完整验证      | 待实施                                                                   |
 

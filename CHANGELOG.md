@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### Project Gaia Phase V 居民社会与社区事实
+### Project Gaia Phase V 居民社会与社区事实（[#460](https://github.com/wangyufengsky/qq-agents/pull/460)）
 
 居民可以邀请同伴、举行活动、协作制作纪念物、赠礼及投票调整共用设施。世界保存参加、接受、占用和归属的事实，角色各自从实际看见的结果形成经历。Web 与桌面显示所在地的活动和社区历史；现有私房访问授权继续生效。
 
