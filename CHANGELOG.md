@@ -8,7 +8,7 @@
 
 ### Project Gaia Phase IV 主人格自主生活（[#459](https://github.com/wangyufengsky/qq-agents/pull/459)）
 
-世界及现有花园的事件可形成可恢复的生活机会。主人格与普通聊天共享原有休息与预算，可选择探索、处理或放弃长期世界意愿。只有已确认呈现的经历才能用于角色检索或梦境证据。新增 `gaia.lifeEnabled` 默认关闭，原有角色不会因世界时钟推进自动开始推理。
+世界及现有花园的事件可形成可恢复的生活机会。主人格与普通聊天共享原有休息与预算，可选择探索、处理或放弃长期世界意愿。只有已确认呈现的经历才能用于角色检索或梦境证据。模型提交前刚收到的普通 QQ 互动优先使用主人格，明确未提交的生活检查归还预算。新增 `gaia.lifeEnabled` 默认关闭，原有角色不会因世界时钟推进自动开始推理。
 
 ### Project Gaia Phase III 栖居与旧资产迁移（[#458](https://github.com/wangyufengsky/qq-agents/pull/458)）
 

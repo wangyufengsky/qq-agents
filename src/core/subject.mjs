@@ -255,14 +255,27 @@ export class SubjectCoordinator {
       (state.nextCheckNote && state.nextCheckAt > now)
     )
       return false;
-    // Incoming conversations go first, including a ready batch not yet flushed.
+    const budget = state.gaiaLifeBudget;
+    const since =
+      activeContext?.gaiaLifeId && activeContext.gaiaLifeId === budget?.id
+        ? (budget.incomingSeq ?? null)
+        : null;
+    // Ready QQ batches always go first. During admission, a newly queued
+    // inbound message also outranks Life while inside its normal debounce window.
     const waiting = mem.db
       .prepare(
-        `SELECT conversation FROM runtime WHERE agent_id=?
+        `SELECT conversation FROM runtime WHERE agent_id=:agent
       AND (conversation LIKE 'group:%' OR conversation LIKE 'private:%')
-      AND json_array_length(value,'$.pendingWakes')>0 AND COALESCE(json_extract(value,'$.wakeDueAt'),0)<=?`,
+      AND json_array_length(value,'$.pendingWakes')>0
+      AND (COALESCE(json_extract(value,'$.wakeDueAt'),0)<=:now OR EXISTS (
+        SELECT 1 FROM json_each(runtime.value,'$.pendingWakes') AS wake
+        WHERE json_extract(wake.value,'$.seq')>:since
+          AND json_extract(wake.value,'$.taskRunId') IS NULL
+          AND json_extract(wake.value,'$.intentId') IS NULL
+          AND json_extract(wake.value,'$.recall') IS NULL
+      ))`,
       )
-      .all(a.id, now);
+      .all({ agent: a.id, now, since });
     return !waiting.some(
       ({ conversation }) =>
         r.writable(a, conversation) &&
@@ -305,6 +318,7 @@ export class SubjectCoordinator {
         gaiaLifeBudget: {
           id,
           checkAt: now,
+          incomingSeq: state.lastActivitySeq || 0,
           nextCheckAt,
           priorNextCheckAt: state.nextCheckAt,
         },
