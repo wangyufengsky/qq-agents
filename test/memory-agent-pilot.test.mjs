@@ -2054,3 +2054,98 @@ test("a correction is usable in the same chat and later recall delivers the revi
     /DREAM_REFERENCE_UNAVAILABLE/,
   );
 });
+
+test("queued cognition belongs to the receiving model input and the lookup audit to the original turn", async (t) => {
+  const cfg = pilotConfig(),
+    role = cfg.agents[0];
+  role.dream.enabled = true;
+  role.tools.push("qq_draft");
+  const release = Promise.withResolvers();
+  let old,
+    ref,
+    sourceTurn,
+    diary,
+    sent,
+    followups = 0;
+  const f = setup(
+    t,
+    async (p) => {
+      if (p.dream)
+        return p.callTool("dream_cognition_submit", {
+          schemaVersion: 1,
+          awakeningSummary: "",
+          noChangesReason: null,
+          operations: [
+            {
+              op: "ADD",
+              scopeId: group,
+              category: "reflection",
+              subjectKey: "club:location",
+              content: "读书会约在东门。",
+              epistemicStatus: "reported",
+              evidenceIds: [old.id],
+              importance: 0.6,
+              confidence: 0.6,
+              reason: "上次的约定。",
+            },
+          ],
+        });
+      if (p.modelSelection) {
+        await release.promise;
+        await p.callTool("dream_read", { id: ref });
+        return p.callTool("functional_agent_result", {
+          evidenceIds: [ref],
+          contribution,
+        });
+      }
+      if (!sourceTurn) {
+        sourceTurn = [...f.runtime.running.values()][0].turnId;
+        return;
+      }
+      followups++;
+      assert.match(p.prompt, /记忆消息/);
+      diary = await p.callTool("diary_write", {
+        title: "收到回忆",
+        body: "想起了约定。",
+      });
+      sent = await fixtureReply(p, "queued-cognition", "读书会约在东门。");
+    },
+    cfg,
+  );
+  old = await f.add(1, "读书会约在东门。", 20000, 30000, 1799900000);
+  assert.equal((await f.runtime.dreams.run(role.id)).status, "COMMITTED");
+  const cognition = f.store.db
+    .prepare("SELECT id FROM cognitions WHERE agent_id=?")
+    .get(role.id);
+  ref = "cognition:" + cognition.id + ":1";
+  const cue = await f.add(2, "上次读书会在哪个门？");
+  try {
+    await f.turn(cue);
+  } finally {
+    release.resolve();
+  }
+  while (f.runtime.work.size) await Promise.allSettled([...f.runtime.work]);
+  assert.equal(followups, 1);
+  assert.equal(sent.status, "sent");
+  assert.equal(
+    f.memory.identity.get("model_turns", sourceTurn).memoryRecall.opening
+      .presentedAtStage,
+    "queue",
+  );
+  const rows = f.store.db
+    .prepare(
+      "SELECT record_type,record_id FROM cognition_influences WHERE agent_id=? AND cognition_id=?",
+    )
+    .all(role.id, cognition.id);
+  assert(
+    rows.some(
+      (row) => row.record_type === "diary" && row.record_id === diary.id,
+    ),
+  );
+  assert(
+    rows.some(
+      (row) =>
+        row.record_type === "delivery" && row.record_id === sent.requestId,
+    ),
+  );
+});
