@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { projectCreationRole } from "../src/gaia/creation-role.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
   creationAct,
@@ -320,6 +321,86 @@ test("Transferring a displayed work clears its display until an owner chooses to
       )
       .map(({ seq }) => seq),
     [firstDisplay.eventSeq, finalDisplay.eventSeq],
+  );
+});
+
+test("A Society page enriches old-capped works while retaining local entities", (t) => {
+  const f = fixture(t);
+  ok(f.act(helper, "materials.claim", pack));
+  const localSeed = ok(
+    f.act(helper, "item.craft", { ...pack, recipeId: "rose" }),
+  );
+  const local = ok(f.act(helper, "item.plant", dto(localSeed)));
+  ok(f.act(owner, "materials.claim", pack));
+  const later = ok(
+    f.act(owner, "item.craft", {
+      ...pack,
+      recipeId: "rose",
+      name: "Late inventory rose",
+      description: "A named work",
+    }),
+  );
+  ok(f.act(outsider, "materials.claim", pack));
+  const hidden = ok(
+    f.act(outsider, "item.craft", { ...pack, recipeId: "rose" }),
+  );
+  const { db } = f.world;
+  const entity =
+    db.prepare(`INSERT INTO entities(id,place_id,kind,version,state,owner)
+    SELECT ?,place_id,kind,version,state,owner FROM entities WHERE id=?`);
+  const society = db.prepare(`INSERT INTO society_items
+    SELECT ?,owner,placement,item_type,use_limit,portable,origin_seq FROM society_items WHERE id=?`);
+  const creation = db.prepare(`INSERT INTO pack_objects
+    SELECT ?,pack_id,pack_version,digest,item_key,stage,lifecycle,display_avatar,root_seq
+    FROM pack_objects WHERE entity_id=?`);
+  for (let n = 0; n < 65; n++) {
+    const id = "early-work-" + n;
+    entity.run(id, later.target);
+    society.run(id, later.target);
+    creation.run(id, later.target);
+  }
+  assert.equal(f.view(owner).items.length, 64);
+  assert.equal(
+    f.view(owner).items.some(({ id }) => id === later.target),
+    false,
+  );
+  const before = f.world.observe(owner);
+  const base = {
+    ...before,
+    place: { ...before.place, label: before.place.id },
+    exits: before.exits.map(({ id }) => ({ id, label: id })),
+    society: {
+      items: [later.target, hidden.target].map((id) => ({ id })),
+      itemPage: { after: "early-work-64" },
+    },
+  };
+  const page = projectCreationRole(f.world, owner, base);
+  const work = page.creation.items.find(({ id }) => id === later.target);
+  assert.equal(work.label, "Late inventory rose");
+  assert.equal(work.description, "A named work");
+  assert.equal(work.state.lifecycle, "crafted");
+  assert.equal(
+    page.creation.items.some(({ id }) => id === hidden.target),
+    false,
+  );
+  assert.equal(
+    page.entities.some(({ id }) => id === later.target),
+    false,
+  );
+  assert.equal(
+    page.entities.some(({ id }) => id === local.target),
+    true,
+  );
+  assert.equal(page.creation.items.length, 2);
+  const draft = page.availableActions.find(
+    ({ action, target }) => action === "item.plant" && target === later.target,
+  );
+  assert.equal(draft.expectedVersion, work.version);
+  ok(
+    f.act(owner, draft.action, {
+      target: draft.target,
+      expectedVersion: draft.expectedVersion,
+    }),
   );
 });
 

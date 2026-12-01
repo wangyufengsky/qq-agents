@@ -7,11 +7,14 @@ import { creationPlaceLabel, creationScenesView } from "./creation-scene.mjs";
 
 /** @template {object} T
  * @param {WorldKernel} world @param {string} agentId
- * @param {T & {place:{id:string,label:string},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[]}} base
+ * @param {T & {place:{id:string,label:string},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[],society?:{items:{id:string}[],itemPage?:{after:string|null}}}} base
  */
 export function projectCreationRole(world, agentId, base) {
   const scenes = creationScenesView(world, agentId);
-  const content = creationView(world, agentId);
+  const itemIds = base.society?.itemPage
+    ? base.society.items.map(({ id }) => id)
+    : undefined;
+  const content = creationView(world, agentId, { itemIds });
   const creation = { ...content, scenes };
   return {
     ...base,

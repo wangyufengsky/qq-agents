@@ -535,24 +535,73 @@ function read(db, callback) {
   }
 }
 
-/** @param {World} world @param {string} agentId */
-export function creationView(world, agentId) {
+const creationItemLimit = 64;
+const societyPageLimit = 20;
+const readableItem =
+  "(i.owner=? OR ((o.lifecycle='planted' OR i.placement='public') AND e.place_id=? AND ?))";
+
+/**
+ * Keep the local scene present even when its visible works fall outside the
+ * inventory page. Validate the audience again against the current owner/place.
+ * @param {Db} db @param {import("./society-state.mjs").Actor} actor
+ * @param {readonly string[]} [itemIds]
+ * @returns {Item[]}
+ */
+function creationItems(db, actor, itemIds) {
+  const audience = [actor.avatar, actor.place, actor.publicPlace];
+  if (!itemIds)
+    return /** @type {Item[]} */ (
+      db
+        .prepare(records + ` WHERE ${readableItem} ORDER BY e.id LIMIT ?`)
+        .all(...audience, creationItemLimit)
+    );
+
+  const selected = JSON.stringify(
+    [...new Set(itemIds)].slice(0, societyPageLimit),
+  );
+  return /** @type {Item[]} */ (
+    db
+      .prepare(
+        records +
+          `
+    WHERE ${readableItem} AND (
+      e.id IN (SELECT value FROM json_each(?)) OR
+      (
+        e.place_id=? AND (
+          (? AND (o.lifecycle='planted' OR i.placement='public')) OR
+          (?=1 AND i.owner=? AND o.display_avatar=? AND i.placement='stored')
+        )
+      )
+    )
+    ORDER BY (e.id IN (SELECT value FROM json_each(?))) DESC, e.id LIMIT ?
+  `,
+      )
+      .all(
+        ...audience,
+        selected,
+        actor.place,
+        actor.publicPlace,
+        Number(actor.place === actor.room),
+        actor.avatar,
+        actor.avatar,
+        selected,
+        creationItemLimit,
+      )
+  );
+}
+
+/**
+ * @param {World} world @param {string} agentId
+ * @param {{itemIds?:readonly string[]}} [selection]
+ */
+export function creationView(world, agentId, selection) {
   return read(world.db, () => {
     const current = state(world);
     const { db } = current;
     const actor = requireActor(db, agentId);
     const ctx = { ...current, actor };
     const packs = listWorldPacks(world);
-    const rows = /** @type {Item[]} */ (
-      db
-        .prepare(
-          records +
-            `
-      WHERE i.owner=? OR ((o.lifecycle='planted' OR i.placement='public') AND e.place_id=? AND ?)
-      ORDER BY e.id LIMIT 64`,
-        )
-        .all(actor.avatar, actor.place, actor.publicPlace)
-    );
+    const rows = creationItems(db, actor, selection?.itemIds);
     const objects = rows.flatMap((row) => {
       const pack = packs.find(
         ({ id, version, digest }) =>
@@ -565,6 +614,15 @@ export function creationView(world, agentId) {
       if (pack.status === "unavailable") object.actions = [];
       return [object];
     });
+    const itemActions = objects.flatMap(({ actions }) => actions);
+    const catalog = current.paused ? [] : catalogDrafts(ctx, packs);
+    const inPage = new Set(selection?.itemIds);
+    const selectedActions = itemActions.filter(({ target }) =>
+      inPage.has(target),
+    );
+    const localActions = itemActions.filter(
+      ({ target }) => !inPage.has(target),
+    );
     return {
       packs: packs.map(({ id, version, status, manifest }) => ({
         id,
@@ -604,10 +662,10 @@ export function creationView(world, agentId) {
         ),
       availableActions: current.paused
         ? []
-        : [
-            ...catalogDrafts(ctx, packs),
-            ...objects.flatMap(({ actions }) => actions),
-          ].slice(0, 64),
+        : [...selectedActions, ...catalog, ...localActions].slice(
+            0,
+            creationItemLimit,
+          ),
     };
   });
 }
