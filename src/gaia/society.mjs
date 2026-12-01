@@ -214,7 +214,10 @@ function drafts(
   { activities, invitations, items, gifts, proposals },
   eligible,
 ) {
+  /** @type {Record<string,unknown>[]} */
   const out = [];
+  /** @type {Record<string,unknown>[]} */
+  const itemActions = [];
   const neighbors = ctx.actor.publicPlace
     ? ctx.db
         .prepare(
@@ -229,7 +232,13 @@ function drafts(
     : [];
   /** @param {string} action @param {{id:string,version:number}} entry @param {Record<string,unknown>} [parameters] */
   const add = (action, entry, parameters) =>
-    out.push({
+    (action === "item.claim" ||
+    action === "item.release" ||
+    action === "item.place" ||
+    action === "proposal.create"
+      ? itemActions
+      : out
+    ).push({
       action,
       target: entry.id,
       expectedVersion: entry.version,
@@ -337,15 +346,15 @@ function drafts(
       for (const vote of ["yes", "no"]) add("proposal.vote", entry, { vote });
     if (entry.own) add("proposal.withdraw", entry);
   }
-  return out.slice(0, 64);
+  return [...itemActions, ...out].slice(0, 64);
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],gameRoomIds?:string[]}} [options] */
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[]}} [options] */
 export function societyView(
   world,
   agentId,
   view,
-  { eligibleAgentIds, gameRoomIds = [] } = {},
+  { eligibleAgentIds, itemAfter, gameRoomIds = [] } = {},
 ) {
   return read(world.db, () => {
     const current = state(world);
@@ -363,7 +372,7 @@ export function societyView(
     };
     const result = {
       ...activityView(ctx),
-      ...itemsView(ctx),
+      ...itemsView(ctx, itemAfter),
       proposals: proposalsView(ctx),
       history: recentFacts(ctx, gameRoomIds),
     };

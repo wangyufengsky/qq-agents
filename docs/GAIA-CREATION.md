@@ -22,6 +22,8 @@ node src/gaia/cli.mjs run --data ./demo-world
 
 Web 与桌面的“居民所在地”显示本地建设提案的场所名称、状态和本人投票。进行中的提案优先于已结束的记录，两端同时从所选居民获准的场所视图读取。
 
+角色有较多作品时，可从 `gaia_observe` 返回的 `society.itemPage.nextAfter` 继续翻页，下一次传入 `itemAfter`。作品记录和可用操作随所在页读取，当地正在生长或已陈列的物品仍显示在场景中。
+
 ## 编写与维护清单
 
 `schemaVersion` 是清单协议版本，初版为 1。`packId` 和正整数 `version` 共同标识一个不可改写的版本。SDK 由[可执行示例](../src/gaia/packs/rose.json)、[严格 schema](../src/gaia/pack-protocol.mjs)、上述验证命令及[兼容性测试](../test/gaia-world-packs.test.mjs)组成。

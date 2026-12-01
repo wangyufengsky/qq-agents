@@ -18,6 +18,23 @@ import { supportsMessageImages } from "../backends/capabilities.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 
 export const gardenToolNames = ["garden_read", "garden_act"];
+// Management data belongs to an active subject or desktop turn.
+export function gardenManagementTurn(runtime, ctx, agentId) {
+  const subjectTurn = ctx.conversation === "@subject" && !ctx.runtimeKind;
+  const desktopTurn =
+    ctx.desktopUnified &&
+    ctx.runtimeKind === "desktop" &&
+    ctx.conversation === DESKTOP_CONVERSATION &&
+    runtime.desktopVisits.live?.visits.has(agentId);
+  return (
+    (subjectTurn || desktopTurn) &&
+    !ctx.intentOnly &&
+    !ctx.scheduleRunId &&
+    ctx.turnId &&
+    runtime.running.get(agentId + "|" + ctx.conversation) === ctx
+  );
+}
+
 export function gardenPublicScope(conversation) {
   return (
     conversation === "@subject" ||
@@ -164,17 +181,7 @@ export function gardenTool(
       : runtime.assertActive(ctx);
   const garden = runtime.home.garden;
   const subjectTurn = ctx.conversation === "@subject" && !ctx.runtimeKind;
-  const desktopTurn =
-    ctx.desktopUnified &&
-    ctx.runtimeKind === "desktop" &&
-    ctx.conversation === DESKTOP_CONVERSATION &&
-    runtime.desktopVisits.live?.visits.has(role.id);
-  const runningTurn =
-    (subjectTurn || desktopTurn) &&
-    !ctx.intentOnly &&
-    !ctx.scheduleRunId &&
-    ctx.turnId &&
-    runtime.running.get(role.id + "|" + ctx.conversation) === ctx;
+  const runningTurn = gardenManagementTurn(runtime, ctx, role.id);
   const manages =
     runningTurn && garden.allowsRole(role.id, runtime.home.generation(role.id));
   if (name === "garden_read") {

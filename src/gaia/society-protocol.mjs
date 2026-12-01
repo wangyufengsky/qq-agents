@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+export const societyItemCursor = key;
 const agent = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const durationMs = z.number().int().min(1000).max(3_600_000);
 const useLimit = z.number().int().min(1).max(4);

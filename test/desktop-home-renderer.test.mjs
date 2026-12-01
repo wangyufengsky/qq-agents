@@ -2668,7 +2668,7 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
         { id: "b", name: "乙" },
       ],
       current: () => true,
-      read: async (resident) => ({
+      read: async (resident, itemAfter) => ({
         available: true,
         view: {
           ...base,
@@ -2680,6 +2680,10 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
             items: resident === "a" ? [planted, stored] : [displayed],
           },
           society: {
+            itemPage: {
+              nextAfter:
+                resident === "a" && !itemAfter ? "item:next-page" : null,
+            },
             activities: [],
             proposals: [],
             invitations:
@@ -2714,7 +2718,7 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
               resident === "a"
                 ? [
                     {
-                      kind: "memento",
+                      kind: itemAfter ? "table" : "memento",
                       owned: true,
                       placement: "stored",
                       reserved: true,
@@ -2805,7 +2809,18 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
     await panel.getByText("#7 物品 · 已取消（本人参与）").count(),
     1,
   );
-  assert.equal(await panel.getByRole("button").count(), 1);
+  assert.equal(
+    await panel.getByRole("button", { name: "上一页物品" }).isDisabled(),
+    true,
+  );
+  await panel.getByRole("button", { name: "下一页物品" }).click();
+  await panel.getByText("共用桌 · 赠送中").waitFor();
+  assert.equal(
+    await panel.getByRole("button", { name: "下一页物品" }).isDisabled(),
+    true,
+  );
+  await panel.getByRole("button", { name: "上一页物品" }).click();
+  await panel.getByText("纪念物 · 赠送中").waitFor();
   await panel.getByRole("combobox").selectOption("b");
   await panel.getByRole("heading", { name: "乙的房间" }).waitFor();
   assert.equal(await panel.getByText("窗边的花 · 已陈列").count(), 1);

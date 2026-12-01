@@ -161,6 +161,9 @@ export class TurnRunner {
         {
           reason: "gaia-life",
           instruction: lifeCandidate.prompt,
+          ...(lifeCandidate.nextCheckNote && {
+            nextCheckNote: lifeCandidate.nextCheckNote,
+          }),
           intentIds: lifeCandidate.intentIds,
         },
       ];

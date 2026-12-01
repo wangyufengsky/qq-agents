@@ -235,12 +235,13 @@ export function openHabitat(root, { residents, read, current, visit }) {
   controls.append(select, refresh);
   let generation = 0;
   let active = true;
+  const itemPages = [undefined];
   async function draw() {
     const ticket = ++generation,
       resident = select.value;
     content.textContent = "正在读取所在地…";
     try {
-      const result = await read(resident);
+      const result = await read(resident, itemPages.at(-1));
       if (!active || !current() || generation !== ticket) return;
       if (!result?.available) {
         content.textContent = "这位居民的世界当前不可用。";
@@ -268,6 +269,27 @@ export function openHabitat(root, { residents, read, current, visit }) {
         list.childElementCount ? list : element("p", "这里暂时没有可见物件。"),
       );
       showCommunity(view, element, content);
+      const nextAfter = view.society?.itemPage?.nextAfter;
+      if (itemPages.length > 1 || nextAfter) {
+        const pages = element("div");
+        pages.className = "habitat-controls";
+        const previous = element("button", "上一页物品");
+        previous.type = "button";
+        previous.disabled = itemPages.length === 1;
+        previous.onclick = () => {
+          itemPages.pop();
+          void draw();
+        };
+        const next = element("button", "下一页物品");
+        next.type = "button";
+        next.disabled = !nextAfter;
+        next.onclick = () => {
+          itemPages.push(nextAfter);
+          void draw();
+        };
+        pages.append(previous, next);
+        content.append(pages);
+      }
       if (visit) {
         const open = element("button", "打开所在场景");
         open.type = "button";
@@ -284,7 +306,11 @@ export function openHabitat(root, { residents, read, current, visit }) {
         content.textContent = "读取失败，请刷新重试。";
     }
   }
-  select.onchange = refresh.onclick = draw;
+  select.onchange = () => {
+    itemPages.length = 1;
+    void draw();
+  };
+  refresh.onclick = draw;
   void draw();
   return () => {
     active = false;

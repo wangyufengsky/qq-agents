@@ -1,5 +1,6 @@
 // @ts-check
 import { z } from "zod";
+import { societyItemCursor } from "./society-protocol.mjs";
 
 /** @param {any} runtime */
 export function habitatResidents(runtime) {
@@ -17,24 +18,32 @@ export function habitatResidents(runtime) {
 
 /** The operator may inspect a resident's local view. This read never
  * acknowledges tool output on behalf of the resident.
- * @param {any} runtime @param {string|null} agentId */
-export function habitatClientView(runtime, agentId) {
+ * @param {any} runtime @param {string|null} agentId @param {string} [itemAfter] */
+export function habitatClientView(runtime, agentId, itemAfter) {
   if (
     !habitatResidents(runtime).some(
       (/** @type {{id:string}} */ role) => role.id === agentId,
     )
   )
     return { available: false };
-  return { available: true, view: runtime.gaia.observeFor(agentId) };
+  return {
+    available: true,
+    view: runtime.gaia.observeFor(
+      agentId,
+      undefined,
+      societyItemCursor.optional().parse(itemAfter),
+    ),
+  };
 }
 
 /** @param {any} runtime @param {unknown} input */
 export function desktopHabitatView(runtime, input) {
-  const { client, roomEpoch, agentId } = z
+  const { client, roomEpoch, agentId, itemAfter } = z
     .strictObject({
       client: z.uuid(),
       roomEpoch: z.uuid(),
       agentId: z.string().min(1).max(64),
+      itemAfter: societyItemCursor.optional(),
     })
     .parse(input);
   const host = runtime.desktopVisits;
@@ -44,5 +53,5 @@ export function desktopHabitatView(runtime, input) {
     host.live?.room.epoch !== roomEpoch
   )
     throw Error("DESKTOP_VISIT_UNAVAILABLE");
-  return habitatClientView(runtime, agentId);
+  return habitatClientView(runtime, agentId, itemAfter);
 }

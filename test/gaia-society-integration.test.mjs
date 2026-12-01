@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { requireActor, state } from "../src/gaia/society-state.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -265,4 +268,109 @@ test("the host world loop expires an open public activity without a model turn",
         type === "society.activity.expired" && rootSeq === opened.eventSeq,
     ),
   );
+});
+
+test("role observation paginates more than 48 items while retaining the local facility and current lease", async (t) => {
+  const {
+    runtime,
+    ctx: [owner, outsider],
+  } = setup(t);
+  const world = runtime.gaia.boundWorld(owner.agentId);
+  const worldState = state(world);
+  withImmediateTransaction(world.db, () => {
+    const holder = requireActor(world.db, owner.agentId);
+    for (let index = 0; index < 51; index++)
+      createSocietyItem(worldState, {
+        id: "item:memento-" + String(index).padStart(2, "0"),
+        owner: holder,
+        itemType: "memento",
+      });
+    createSocietyItem(worldState, {
+      id: "item:public-late",
+      place: "garden",
+      itemType: "memento",
+    });
+    createSocietyItem(worldState, {
+      id: "item:outsider",
+      owner: requireActor(world.db, outsider.agentId),
+      itemType: "memento",
+    });
+  });
+
+  const facility = "society:bench:garden";
+  const start = await observe(runtime, owner);
+  const bench = choose(
+    start,
+    "item.claim",
+    ({ target }) => target === facility,
+  );
+  assert.equal(
+    (await act(runtime, owner, { ...bench, requestId: "page-claim-bench" }))
+      .status,
+    "succeeded",
+  );
+  const seen = new Set();
+  let itemAfter;
+  let last;
+  do {
+    last = await runtime.callTool(
+      owner,
+      "gaia_observe",
+      itemAfter ? { itemAfter } : {},
+    );
+    assert(last.society.items.length <= 20);
+    assert.equal(last.society.itemPage.after, itemAfter ?? null);
+    assert(choose(last, "item.release", ({ target }) => target === facility));
+    for (const item of last.society.items) {
+      if (item.id === facility) continue;
+      assert(!seen.has(item.id));
+      seen.add(item.id);
+    }
+    itemAfter = last.society.itemPage.nextAfter;
+  } while (itemAfter);
+  assert.equal(seen.size, 52);
+  assert(!seen.has("item:outsider"));
+  const privateLast = choose(
+    last,
+    "item.place",
+    ({ target }) => target === "item:memento-50",
+  );
+  assert.equal(
+    (
+      await act(runtime, owner, {
+        ...privateLast,
+        requestId: "page-place-late",
+      })
+    ).status,
+    "succeeded",
+  );
+  const use = choose(
+    last,
+    "item.claim",
+    ({ target }) => target === "item:public-late",
+  );
+  const claimed = await act(runtime, owner, {
+    ...use,
+    requestId: "page-claim-late",
+  });
+  assert.equal(claimed.status, "succeeded");
+  assert.deepEqual(
+    await act(runtime, owner, { ...use, requestId: "page-claim-late" }),
+    claimed,
+  );
+  const again = await observe(runtime, owner);
+  const release = choose(
+    again,
+    "item.release",
+    ({ target }) => target === "item:public-late",
+  );
+  assert.equal(
+    (await act(runtime, owner, { ...release, requestId: "page-release-late" }))
+      .status,
+    "succeeded",
+  );
+  const other = await runtime.callTool(outsider, "gaia_observe", {
+    itemAfter: "item:memento-47",
+  });
+  assert(!other.society.items.some(({ id }) => id === "item:memento-48"));
 });

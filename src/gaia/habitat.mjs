@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
+import { gardenManagementTurn } from "../tools/garden.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import {
   boardOperations,
@@ -131,6 +132,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
   };
 
   if (placeId === "garden") {
+    // Scene observations are public. Management stock is read via the service.
     const garden = habitatGardenProjection(runtime);
     if (garden.initialized) {
       // The validation plant is a separate fixture, not a second garden plot.
@@ -262,7 +264,10 @@ export function useHabitatService(runtime, ctx, args) {
     if (Object.keys(parameters).length) throw Error("GAIA_ACTION_INVALID");
     if (service.version !== args.expectedVersion)
       throw Error("GAIA_VERSION_CONFLICT");
-    return habitatGardenProjection(runtime);
+    return habitatGardenProjection(
+      runtime,
+      gardenManagementTurn(runtime, ctx, ctx.agentId) ? ctx.agentId : undefined,
+    );
   }
   if (name.endsWith("_read")) {
     if (service.version !== args.expectedVersion)

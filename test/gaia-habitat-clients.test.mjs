@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { createServer } from "../src/server.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
@@ -15,6 +16,9 @@ test("Web and desktop read the same committed resident and room without generati
   runtime.clock = () => new Date(100);
   runtime.initializeRuntime();
   runtime.syncGaia();
+  const garden = defaultGardenSettings();
+  garden.roles = { "agent-0": runtime.home.generation("agent-0") };
+  runtime.home.garden.initialize(runtime.now(), garden);
   const token = randomUUID(),
     client = randomUUID();
   const server = createServer({ runtime, token, allowLive: true });
@@ -24,10 +28,13 @@ test("Web and desktop read the same committed resident and room without generati
     const response = await fetch(origin + url, options);
     return { status: response.status, value: await response.json() };
   };
-  const web = (id) =>
-    read("/api/home/habitat?agentId=" + id, {
+  const web = (agentId, itemAfter) => {
+    const params = new URLSearchParams({ agentId });
+    if (itemAfter) params.set("itemAfter", itemAfter);
+    return read("/api/home/habitat?" + params, {
       headers: { "x-admin-token": token },
     });
+  };
   const post = (path, body, credential = desktopToken(token)) =>
     read("/api/desktop-home/" + path, {
       method: "POST",
@@ -42,7 +49,20 @@ test("Web and desktop read the same committed resident and room without generati
   const desk = () => post("habitat", { roomEpoch, agentId: "agent-0" });
   const before = await web("agent-0");
   assert.equal(before.value.view.place.id, "garden");
+  assert.ok(
+    before.value.view.entities.some(({ kind }) => kind === "garden-plot"),
+  );
+  assert.equal(before.value.view.balance, undefined);
+  assert.equal(before.value.view.stock, undefined);
   assert.deepEqual((await desk()).value, before.value);
+  const itemAfter = "item:continue";
+  const continued = await web("agent-0", itemAfter);
+  assert.equal(continued.value.view.society.itemPage.after, itemAfter);
+  assert.deepEqual(
+    (await post("habitat", { roomEpoch, agentId: "agent-0", itemAfter })).value,
+    continued.value,
+  );
+
   assert.deepEqual((await web("agent-1")).value, { available: false });
   assert.equal((await read("/api/home/habitat?agentId=agent-0")).status, 401);
   assert.equal(

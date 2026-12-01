@@ -234,7 +234,7 @@ export function panel(root) {
       const epoch = room.roomEpoch;
       closeHabitat = openHabitat(habitatPanel, {
         residents: room.habitatResidents,
-        read: (id) => window.nest.habitat(epoch, id),
+        read: (id, itemAfter) => window.nest.habitat(epoch, id, itemAfter),
         current: () =>
           !habitatPanel.hidden && room?.roomEpoch === epoch && room.connected,
       });
