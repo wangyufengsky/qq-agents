@@ -16,6 +16,9 @@ test
 examples
 scripts/*
 !scripts/framework-build.mjs
+!scripts/gaia-packs.mjs
+!scripts/gaia-backup.mjs
+!scripts/gaia-layout-migrate.mjs
 !scripts/napcat-container.sh
 *.log
 *.sqlite*

@@ -107,6 +107,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
               value.worldId,
               fact,
               value.observedAvatarId,
+              publicOnly ? undefined : ctx,
             ),
         );
       }

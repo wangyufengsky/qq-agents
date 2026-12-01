@@ -4,9 +4,11 @@ import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { societySchema } from "./society-state.mjs";
+import { creationExtensionSchema } from "./creation-extension-schema.mjs";
+import { packSchema } from "./pack-storage.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 4;
+const schemaVersion = 5;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -132,6 +134,7 @@ export function openWorldDatabase(file, { create = false } = {}) {
             PRIMARY KEY(avatar_id,request_id)
           )`);
         if (info.version < 4) db.exec(societySchema);
+        if (info.version < 5) db.exec(packSchema + creationExtensionSchema);
         db.exec(
           `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
         );

@@ -60,7 +60,7 @@ async function run(world) {
           if (backoff > 1000) output({ event: "recovered" });
           backoff = 1000;
         }
-        const nextCatchingUp = result.backlogMs > 0;
+        const nextCatchingUp = result.backlogged || result.backlogMs > 0;
         if (result.processed > 0 || nextCatchingUp !== catchingUp)
           output({ event: "advanced", ...result });
         catchingUp = nextCatchingUp;

@@ -14,6 +14,9 @@ import {
 } from "./fixture.mjs";
 import { CARE_RULE, Embodiment, normalizeAction } from "./embodiment.mjs";
 import { openWorldDatabase } from "./storage.mjs";
+import { ensureFacilities } from "./society-items.mjs";
+import { state } from "./society-state.mjs";
+import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 
 const MAX_BATCH = 1000;
 const MAX_EVENT_PAGE = 1000;
@@ -140,6 +143,7 @@ export class WorldKernel {
         INSERT OR IGNORE INTO connections(from_id,to_id) SELECT 'hall',room_id FROM avatars;
         INSERT OR IGNORE INTO connections(from_id,to_id) SELECT room_id,'hall' FROM avatars;
       `);
+      ensureFacilities(state(this));
     });
   }
 
@@ -283,6 +287,7 @@ export class WorldKernel {
             (event) =>
               typeof event.type === "string" &&
               !event.type.startsWith("society.") &&
+              !event.type.startsWith("creation.") &&
               event.placeId === view.place.id &&
               (event.entityId === null ||
                 visible.has(/** @type {string} */ (event.entityId))),
@@ -305,12 +310,13 @@ export class WorldKernel {
   advance() {
     return withImmediateTransaction(this.db, () => {
       const world = this.#sampleClock(this.#world());
-      const processed = this.#advanceRules(world);
+      const { processed, backlogged } = this.#advanceRules(world);
       return {
         logicalMs: world.logical_ms,
         targetMs: world.target_ms,
         backlogMs: world.target_ms - world.logical_ms,
         processed,
+        backlogged,
         paused: Boolean(world.paused),
       };
     });
@@ -377,6 +383,9 @@ export class WorldKernel {
       wallHighMs: world.wall_high_ms,
       paused: Boolean(world.paused),
       backlogMs: world.target_ms - world.logical_ms,
+      backlogged: Boolean(
+        nextWorldDeadline(this.db)(world.logical_ms, world.target_ms),
+      ),
       ruleVersion: world.rule_version,
       places: this.db
         .prepare("SELECT id,access,owner FROM places ORDER BY id")
@@ -418,28 +427,52 @@ export class WorldKernel {
 
   /** @param {WorldRow} world */
   #advanceRules(world) {
-    if (world.paused) return 0;
+    const next = nextWorldDeadline(this.db);
+    let due = next(world.logical_ms, world.target_ms);
+    if (world.paused) return { processed: 0, backlogged: Boolean(due) };
     if (world.rule_version !== RULE_VERSION)
       throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
-    const nextDue = this.db.prepare(
-      "SELECT * FROM scheduled_rules WHERE due_ms<=? ORDER BY due_ms,id LIMIT 1",
-    );
-    let due = /** @type {DueRow|undefined} */ (nextDue.get(world.target_ms));
     let processed = 0;
     let settledAt = world.logical_ms;
     while (due && processed < this.batchSize) {
-      this.#executeRule(due, settledAt);
-      settledAt = due.due_ms;
-      due = /** @type {DueRow|undefined} */ (nextDue.get(world.target_ms));
+      if (due.kind === "native") {
+        const native = /** @type {DueRow} */ (
+          this.db
+            .prepare("SELECT * FROM scheduled_rules WHERE id=?")
+            .get(due.id)
+        );
+        this.#executeRule(native, settledAt);
+      } else {
+        // A world created by an older runner can contain a late extension
+        // deadline. Recover it without backdating a newly committed event.
+        settleWorldDeadline(
+          {
+            db: this.db,
+            worldId: world.id,
+            now: Math.max(settledAt, due.dueMs),
+            paused: false,
+          },
+          due.kind,
+          due.id,
+        );
+      }
+      settledAt = Math.max(settledAt, due.dueMs);
+      due = next(settledAt, world.target_ms);
       processed++;
     }
-    // Publish only the horizon actually settled. The persisted target survives
-    // until the next batch can account for every remaining deadline.
+    // A timestamp can span batches, so the explicit backlog marker accompanies
+    // the time difference even when logical and target share that timestamp.
     world.logical_ms = due ? settledAt : world.target_ms;
     this.db
       .prepare("UPDATE world SET logical_ms=? WHERE id=?")
       .run(world.logical_ms, world.id);
-    return processed;
+    return { processed, backlogged: Boolean(due) };
+  }
+
+  /** Inside an action's writer transaction, after its idempotency lookup. */
+  settleActionTime() {
+    if (!this.db.isTransaction) throw Error("GAIA_RULE_STATE_INVALID");
+    return this.#settleBeforeMutation(this.#sampleClock(this.#world()));
   }
 
   /** @param {WorldRow} world @param {string} type @param {string} requestId */
@@ -464,11 +497,8 @@ export class WorldKernel {
   #settleBeforeMutation(world) {
     if (world.rule_version !== RULE_VERSION)
       throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
-    this.#advanceRules(world);
-    const overdue = this.db
-      .prepare("SELECT 1 FROM scheduled_rules WHERE due_ms<=? LIMIT 1")
-      .get(world.target_ms);
-    return !overdue && world.logical_ms === world.target_ms;
+    const { backlogged } = this.#advanceRules(world);
+    return !backlogged && world.logical_ms === world.target_ms;
   }
 
   /** @param {WorldRow} world @param {FixtureCommand & {requestId:string}} command */

@@ -103,10 +103,9 @@ function service(id, kind, label, revision, available, runtime, agentId, ctx) {
 /** @param {Runtime} runtime @param {string} agentId @param {LocalView} view @param {any} [ctx] */
 export function projectHabitat(runtime, agentId, view, ctx) {
   const placeId = view.place.id;
-  const privateOwner =
-    placeId === "garden" || placeId === "hall" || placeId === "living"
-      ? undefined
-      : (view.place.visit?.ownerAgentId ?? agentId);
+  const privateOwner = placeId.startsWith("room:")
+    ? (view.place.visit?.ownerAgentId ?? agentId)
+    : undefined;
   /** @param {{kind:string,state:{plot:string|number}}} entity */
   const entityLabel = (entity) =>
     entity.kind === "garden-plot"
@@ -162,7 +161,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
         gardenOperations,
       );
     }
-  } else {
+  } else if (placeId === "hall" || placeId === "living" || privateOwner) {
     const type = placeId === "hall" || placeId === "living" ? placeId : "room";
     /** @type {{layoutRevision:number,objects:{id:string,name:string,hidden?:boolean,asset:string,instanceId:string}[]}|undefined} */
     const scene = runtime.home.habitatScene(type, {
@@ -256,12 +255,11 @@ export function useHabitatService(runtime, ctx, args) {
   if (name === "game_view") {
     if (service.version !== args.expectedVersion)
       throw Error("GAIA_VERSION_CONFLICT");
-    return runtime.games.view(
-      ctx,
+    const { roomId } =
       /** @type {import("zod").ZodObject<{roomId:import("zod").ZodUUID}>} */ (
         gameDefinitions.game_view[1]
-      ).parse(parameters),
-    );
+      ).parse(parameters);
+    return runtime.gaia.readGame(ctx, args.requestId, roomId);
   }
   if (name === "room_scene_read") {
     if (Object.hasOwn(parameters, "type")) throw Error("GAIA_ACTION_INVALID");

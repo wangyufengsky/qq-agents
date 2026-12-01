@@ -12,13 +12,20 @@ import {
   societyActionStatus,
   societyAct,
   societyEventsFor,
-  societyTick,
 } from "./society.mjs";
 import {
   projectSocietyRole,
   societySnapshotStillVisible,
 } from "./society-role.mjs";
 import { queueSocietyVisit } from "./society-visits.mjs";
+import { creationAct, creationActionStatus } from "./world-packs.mjs";
+import { creationSceneAct, creationSceneStatus } from "./creation-scene.mjs";
+import { projectCreationRole, creationStillVisible } from "./creation-role.mjs";
+import {
+  scopeGameFacts,
+  gameSubworldStatus,
+  readGameSubworld,
+} from "./subworld-game.mjs";
 import { WorldKernel } from "./kernel.mjs";
 
 export class GaiaHost {
@@ -82,7 +89,6 @@ export class GaiaHost {
       }
     }
     world.advance();
-    societyTick(world);
   }
 
   /** @param {string} agentId */
@@ -136,13 +142,17 @@ export class GaiaHost {
       world.observeWith(
         agentId,
         (view) =>
-          projectSocietyRole(
-            this.runtime,
+          projectCreationRole(
             world,
             agentId,
-            projectHabitat(this.runtime, agentId, view, ctx),
-            ctx,
-            itemAfter,
+            projectSocietyRole(
+              this.runtime,
+              world,
+              agentId,
+              projectHabitat(this.runtime, agentId, view, ctx),
+              ctx,
+              itemAfter,
+            ),
           ),
         visits,
       ),
@@ -162,7 +172,7 @@ export class GaiaHost {
             (/** @type {{id:string}} */ { id }) => id,
           ),
         (native) => {
-          const social = societyEventsFor(world, agentId, after, limit);
+          const social = this.#societyPage(world, agentId, after, limit);
           const events = new Map(
             native.events.map((event) => [event.seq, event]),
           );
@@ -178,12 +188,21 @@ export class GaiaHost {
     );
   }
 
-  /** @param {string} agentId @param {number} [after] @param {number} [limit] */
-  societyEventsFor(agentId, after = 0, limit = 100) {
+  /** @param {WorldKernel} world @param {string} agentId @param {number} after @param {number} limit @param {{agentId:string,conversation:string}} [ctx] */
+  #societyPage(world, agentId, after, limit, ctx) {
+    const page = societyEventsFor(world, agentId, after, limit);
+    return {
+      ...page,
+      events: scopeGameFacts(this.runtime, world, agentId, page.events, ctx),
+    };
+  }
+
+  /** @param {string} agentId @param {number} [after] @param {number} [limit] @param {{agentId:string,conversation:string}} [ctx] */
+  societyEventsFor(agentId, after = 0, limit = 100, ctx) {
     return this.#readWithVisits(agentId, (world, visits) =>
       world.observeWith(
         agentId,
-        () => societyEventsFor(world, agentId, after, limit),
+        () => this.#societyPage(world, agentId, after, limit, ctx),
         visits,
       ),
     );
@@ -261,8 +280,55 @@ export class GaiaHost {
     );
     return (
       habitatStillVisible(current, prior) &&
-      societySnapshotStillVisible(current, prior)
+      societySnapshotStillVisible(current, prior) &&
+      creationStillVisible(current, prior)
     );
+  }
+
+  /** @param {string} agentId @param {unknown} input @param {boolean} [scene] */
+  creationActFor(agentId, input, scene = false) {
+    this.worldFor(agentId);
+    return this.#readWithVisits(agentId, (world, visits) => {
+      world.observeWith(agentId, () => undefined, visits);
+      return scene
+        ? creationSceneAct(
+            world,
+            agentId,
+            input,
+            this.#roles().filter((id) => this.boundWorld(id) === world),
+          )
+        : creationAct(world, agentId, input);
+    });
+  }
+
+  /** @param {string} agentId @param {string} requestId */
+  creationStatus(agentId, requestId) {
+    return this.#readWithVisits(agentId, (world, visits) =>
+      world.observeWith(
+        agentId,
+        () =>
+          creationSceneStatus(world, agentId, requestId) ??
+          creationActionStatus(world, agentId, requestId),
+        visits,
+      ),
+    );
+  }
+
+  /** @param {any} ctx @param {string} requestId @param {string} roomId */
+  readGame(ctx, requestId, roomId) {
+    return readGameSubworld(
+      this.runtime,
+      ctx,
+      this.worldFor(ctx.agentId),
+      requestId,
+      roomId,
+    );
+  }
+
+  /** @param {any} ctx @param {string} requestId */
+  externalStatus(ctx, requestId) {
+    const world = this.boundWorld(ctx.agentId);
+    return world && gameSubworldStatus(this.runtime, ctx, world, requestId);
   }
 
   /** @param {any} ctx @param {Parameters<typeof useHabitatService>[2]} args */

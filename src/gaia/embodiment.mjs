@@ -402,7 +402,7 @@ export class Embodiment {
     const existing = this.#receipt(avatar, requestId);
     if (!existing) throw Error("GAIA_ACTION_NOT_FOUND");
     const stored = JSON.parse(existing.result);
-    if (stored.domain === "society") throw Error("GAIA_ACTION_NOT_FOUND");
+    if (stored.domain !== undefined) throw Error("GAIA_ACTION_NOT_FOUND");
     const result = /** @type {Receipt} */ (stored);
     if (result.status !== "running" || !result.activityId) return result;
     const activity = /** @type {Activity|undefined} */ (

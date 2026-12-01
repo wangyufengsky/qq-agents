@@ -142,7 +142,9 @@ export function offerSocietyHistory(
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current */
 export function offerWorldExperience(runtime, ctx, tool, projection, current) {
   const socialAction =
-    projection.domain === "society" && projection.eventSeq !== undefined;
+    ["society", "creation", "creation-scene", "subworld"].includes(
+      projection.domain,
+    ) && projection.eventSeq !== undefined;
   const facts =
     tool === "gaia_observe"
       ? societyFacts(projection.society?.history)
@@ -182,7 +184,7 @@ function stageExperiences(
       return (
         current() &&
         facts.every((fact) =>
-          currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact),
+          currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact, ctx),
         )
       );
     } catch {

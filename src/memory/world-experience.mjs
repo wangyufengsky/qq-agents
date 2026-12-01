@@ -94,12 +94,16 @@ function sameEvidence(current, seen) {
     (current.relation === seen.relation ||
       (seen.relation === "public" && current.relation === "participant")) &&
     current.placeId === seen.placeId &&
-    current.entityId === seen.entityId
+    (current.entityId === seen.entityId ||
+      // Earlier confirmed subworld receipts stored a source key that is now withheld.
+      (current.type === "creation.subworld.observed" &&
+        current.entityId === undefined))
   );
 }
 
-/** @param {any} runtime @param {string} agentId @param {unknown} worldId @param {SocietyFact} seen */
-export function currentSocietyFact(runtime, agentId, worldId, seen) {
+/** @param {any} runtime @param {string} agentId @param {unknown} worldId @param {SocietyFact} seen
+ * @param {{agentId:string,conversation:string}} [ctx] */
+export function currentSocietyFact(runtime, agentId, worldId, seen, ctx) {
   try {
     const world = runtime.gaia?.boundWorld(agentId);
     if (
@@ -108,7 +112,7 @@ export function currentSocietyFact(runtime, agentId, worldId, seen) {
       world.db.prepare("SELECT id FROM world").get()?.id !== worldId
     )
       return false;
-    const result = runtime.gaia.societyEventsFor(agentId, seen.seq - 1, 1);
+    const result = runtime.gaia.societyEventsFor(agentId, seen.seq - 1, 1, ctx);
     return sameEvidence(societyFact(result.events[0]), seen);
   } catch {
     // An inaccessible, withdrawn or inoperative authority cannot prove a visible fact.
@@ -120,7 +124,7 @@ export function currentSocietyFact(runtime, agentId, worldId, seen) {
  * leave the location. Later ownership changes and source restrictions still
  * matter. First delivery must continue to use currentSocietyFact.
  * @param {any} runtime @param {string} agentId @param {unknown} worldId
- * @param {SocietyFact} seen @param {unknown} observedAvatarId
+ * @param {SocietyFact} seen @param {unknown} observedAvatarId @param {any} [ctx]
  */
 export function confirmedSocietyFact(
   runtime,
@@ -128,6 +132,7 @@ export function confirmedSocietyFact(
   worldId,
   seen,
   observedAvatarId,
+  ctx,
 ) {
   if (
     seen.relation !== "public" ||
@@ -135,7 +140,7 @@ export function confirmedSocietyFact(
     typeof observedAvatarId !== "string" ||
     seen.type.startsWith("creation.subworld.")
   )
-    return currentSocietyFact(runtime, agentId, worldId, seen);
+    return currentSocietyFact(runtime, agentId, worldId, seen, ctx);
 
   try {
     const world = runtime.gaia?.boundWorld(agentId);

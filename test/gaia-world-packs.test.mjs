@@ -1,0 +1,638 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { projectCreationRole } from "../src/gaia/creation-role.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import {
+  creationAct,
+  creationView,
+  installWorldPack,
+  listWorldPacks,
+  retireWorldPack,
+  verifyWorldPack,
+} from "../src/gaia/world-packs.mjs";
+import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
+import { downgradeWorldSchemaForTest } from "./fixtures/gaia-schema.mjs";
+
+const manifest = JSON.parse(
+  readFileSync(new URL("../src/gaia/packs/rose.json", import.meta.url), "utf8"),
+);
+const owner = "agent-owner";
+const helper = "agent-helper";
+const outsider = "agent-outsider";
+
+function fixture(t, { install = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "gaia-pack-rule-"));
+  const file = join(dir, "gaia.sqlite");
+  let time = 1000;
+  const open = (create) => new WorldKernel(file, { clock: () => time, create });
+  let world = open(true);
+  world.initialize();
+  world.setupCommunity();
+  for (const role of [owner, helper, outsider])
+    world.bindAvatar(role, "fixture-" + role);
+  if (install) installWorldPack(world, manifest);
+  t.after(() => {
+    world.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+  return {
+    dir,
+    jump(ms) {
+      time += ms;
+    },
+    get world() {
+      return world;
+    },
+    reopen() {
+      world.close();
+      world = open(false);
+    },
+    time(ms) {
+      time += ms;
+      return world.advance();
+    },
+    act(role, action, parameters) {
+      return creationAct(world, role, {
+        action,
+        requestId: randomUUID(),
+        ...parameters,
+      });
+    },
+    view(role) {
+      return creationView(world, role);
+    },
+  };
+}
+
+const pack = { packId: manifest.packId, version: 1 };
+const ok = (result) => {
+  assert.equal(result.status, "succeeded", result.reason);
+  return result;
+};
+const bad = (result, reason) => {
+  assert.equal(result.status, "rejected");
+  assert.equal(result.reason, reason);
+};
+const dto = (result) => ({
+  target: result.target,
+  expectedVersion: result.version,
+});
+
+function plant(f) {
+  ok(f.act(owner, "materials.claim", pack));
+  const made = ok(f.act(owner, "item.craft", { ...pack, recipeId: "rose" }));
+  return ok(f.act(owner, "item.plant", dto(made)));
+}
+
+test("Pack verification is deterministic and rejects code, missing references and cycles", () => {
+  const valid = verifyWorldPack(manifest);
+  assert.equal(
+    verifyWorldPack(JSON.parse(JSON.stringify(manifest))).digest,
+    valid.digest,
+  );
+  assert.throws(
+    () => verifyWorldPack({ ...manifest, script: "new Function('')" }),
+    /GAIA_PACK_INVALID/,
+  );
+  assert.throws(
+    () =>
+      verifyWorldPack({
+        ...manifest,
+        rules: [{ ...manifest.rules[0], to: "bud" }],
+      }),
+    /GAIA_PACK_INVALID/,
+  );
+  assert.throws(
+    () =>
+      verifyWorldPack({
+        ...manifest,
+        recipes: [{ ...manifest.recipes[0], itemId: "missing" }],
+      }),
+    /GAIA_PACK_INVALID/,
+  );
+  assert.throws(
+    () =>
+      verifyWorldPack({
+        ...manifest,
+        activities: [
+          {
+            id: "bad",
+            label: "Bad reference",
+            spaceId: "missing",
+            kind: "gathering",
+            capacity: 2,
+            durationMs: 1000,
+          },
+        ],
+      }),
+    /GAIA_PACK_INVALID/,
+  );
+});
+
+test("Pack recipes debit material atomically, and request replay does not duplicate items", (t) => {
+  const f = fixture(t, { install: false });
+  const varied = structuredClone(manifest);
+  varied.materials.push({ id: "ribbon", count: 1 });
+  varied.recipes.unshift({
+    id: "ribbon-only",
+    label: "缎带",
+    itemId: "rose",
+    materials: [{ id: "ribbon", count: 1 }],
+  });
+  varied.recipes[1].materials.push({ id: "ribbon", count: 1 });
+  installWorldPack(f.world, varied);
+  const claim = { action: "materials.claim", requestId: randomUUID(), ...pack };
+  const first = ok(creationAct(f.world, owner, claim));
+  assert.deepEqual(creationAct(f.world, owner, claim), first);
+  bad(f.act(owner, "materials.claim", pack), "GAIA_PACK_CONFLICT");
+  const request = {
+    action: "item.craft",
+    requestId: randomUUID(),
+    ...pack,
+    recipeId: "ribbon-only",
+  };
+  const minted = ok(creationAct(f.world, owner, request));
+  assert.deepEqual(creationAct(f.world, owner, request), minted);
+  bad(
+    f.act(owner, "item.craft", { ...pack, recipeId: "rose" }),
+    "GAIA_PACK_MATERIALS",
+  );
+  assert.equal(f.view(owner).items.length, 1);
+  assert.equal(
+    f.view(owner).materials.find(({ id }) => id === "garden-clipping").quantity,
+    1,
+  );
+  assert.equal(f.view(helper).items.length, 0);
+});
+
+test("Pack growth pins version, identity, causal root and ownership across retirement and restart", (t) => {
+  const f = fixture(t);
+  const planted = plant(f);
+  assert.ok(f.view(helper).entities.some(({ id }) => id === planted.target));
+  const watered = ok(f.act(helper, "item.water", dto(planted)));
+  bad(f.act(outsider, "item.water", dto(watered)), "GAIA_TARGET_UNAVAILABLE");
+  retireWorldPack(f.world, manifest.packId, 1);
+  assert.throws(
+    () => installWorldPack(f.world, { ...manifest, label: "更改同版" }),
+    /GAIA_PACK_CONFLICT/,
+  );
+  installWorldPack(f.world, {
+    ...manifest,
+    version: 2,
+    rules: [{ ...manifest.rules[0], delayMs: 2000 }],
+  });
+  assert.deepEqual(
+    listWorldPacks(f.world).map(({ version, status }) => [version, status]),
+    [
+      [1, "retired"],
+      [2, "installed"],
+    ],
+  );
+  bad(f.act(helper, "materials.claim", pack), "GAIA_PACK_UNAVAILABLE");
+  f.reopen();
+  assert.equal(f.time(999).processed, 0);
+  assert.equal(f.view(helper).entities[0].state.stage, "bud");
+  assert.equal(f.time(1).processed, 2);
+  const flower = f
+    .view(helper)
+    .entities.find(({ id }) => id === planted.target);
+  const page = societyEventsFor(f.world, helper, watered.eventSeq - 1);
+  const wateredFact = page.events.find(
+    ({ type }) => type === "creation.item.watered",
+  );
+  const bloomedFact = page.events.find(
+    ({ type }) => type === "creation.item.bloomed",
+  );
+  assert.equal(wateredFact.entityId, planted.target);
+  assert.equal(bloomedFact.rootSeq, planted.eventSeq);
+  assert.equal(bloomedFact.causeSeq, watered.eventSeq);
+  assert.equal(bloomedFact.atMs, 1000);
+  assert.equal(flower.state.stage, "bloom");
+  const harvest = { target: flower.id, expectedVersion: flower.version };
+  bad(f.act(helper, "item.harvest", harvest), "GAIA_TARGET_UNAVAILABLE");
+  const picked = ok(f.act(owner, "item.harvest", harvest));
+  const gift = ok(
+    societyAct(f.world, owner, {
+      requestId: randomUUID(),
+      action: "item.offer",
+      ...dto(picked),
+      recipient: helper,
+    }),
+  );
+  ok(
+    societyAct(f.world, helper, {
+      requestId: randomUUID(),
+      action: "item.respond",
+      ...dto(gift),
+      decision: "accept",
+    }),
+  );
+  assert.ok(f.view(helper).items.some(({ id }) => id === planted.target));
+  assert.equal(
+    f.view(owner).items.some(({ id }) => id === planted.target),
+    false,
+  );
+});
+
+test("Transferring a displayed work clears its display until an owner chooses to display it again", (t) => {
+  const f = fixture(t);
+  const move = (role, target) =>
+    ok(
+      f.world.act(role, {
+        requestId: randomUUID(),
+        action: "move",
+        target,
+        expectedVersion: f.world.observe(role).avatar.version,
+      }),
+    );
+  const privateRoom = (role) =>
+    f.world.db.prepare("SELECT room_id FROM avatars WHERE agent_id=?").get(role)
+      .room_id;
+  const firstRoom = privateRoom(owner);
+  const secondRoom = privateRoom(helper);
+  ok(f.act(owner, "materials.claim", pack));
+  const work = ok(f.act(owner, "item.craft", { ...pack, recipeId: "rose" }));
+  const item = (role) =>
+    f.view(role).items.find(({ id }) => id === work.target);
+  const display = (role) =>
+    ok(
+      f.act(role, "item.display", {
+        target: work.target,
+        expectedVersion: item(role).version,
+      }),
+    );
+  const handoff = (sender, recipient, decision) => {
+    const offer = ok(
+      societyAct(f.world, sender, {
+        action: "item.offer",
+        requestId: randomUUID(),
+        target: work.target,
+        expectedVersion: item(sender).version,
+        recipient,
+      }),
+    );
+    return ok(
+      societyAct(f.world, recipient, {
+        action: "item.respond",
+        requestId: randomUUID(),
+        ...dto(offer),
+        decision,
+      }),
+    );
+  };
+  for (const role of [owner, helper]) {
+    if (f.world.observe(role).place.id !== "hall") move(role, "hall");
+  }
+  move(owner, firstRoom);
+  const firstDisplay = display(owner);
+  move(owner, "hall");
+  handoff(owner, helper, "decline");
+  move(owner, firstRoom);
+  assert.equal(item(owner).state.displayed, true);
+  move(owner, "hall");
+  handoff(owner, helper, "accept");
+  move(helper, secondRoom);
+  assert.equal(item(helper).state.displayed, false);
+  move(helper, "hall");
+  handoff(helper, owner, "accept");
+  f.reopen();
+  move(owner, firstRoom);
+  assert.equal(item(owner).state.displayed, false);
+  assert.equal(
+    f.view(owner).entities.some(({ id }) => id === work.target),
+    false,
+  );
+  const finalDisplay = display(owner);
+  assert.equal(item(owner).state.displayed, true);
+  assert.deepEqual(
+    f.world
+      .events(firstDisplay.eventSeq - 1)
+      .filter(
+        ({ type, entityId }) =>
+          type === "creation.item.displayed" && entityId === work.target,
+      )
+      .map(({ seq }) => seq),
+    [firstDisplay.eventSeq, finalDisplay.eventSeq],
+  );
+});
+
+test("A Society page enriches old-capped works while retaining local entities", (t) => {
+  const f = fixture(t);
+  ok(f.act(helper, "materials.claim", pack));
+  const localSeed = ok(
+    f.act(helper, "item.craft", { ...pack, recipeId: "rose" }),
+  );
+  const local = ok(f.act(helper, "item.plant", dto(localSeed)));
+  ok(f.act(owner, "materials.claim", pack));
+  const later = ok(
+    f.act(owner, "item.craft", {
+      ...pack,
+      recipeId: "rose",
+      name: "Late inventory rose",
+      description: "A named work",
+    }),
+  );
+  ok(f.act(outsider, "materials.claim", pack));
+  const hidden = ok(
+    f.act(outsider, "item.craft", { ...pack, recipeId: "rose" }),
+  );
+  const { db } = f.world;
+  const entity =
+    db.prepare(`INSERT INTO entities(id,place_id,kind,version,state,owner)
+    SELECT ?,place_id,kind,version,state,owner FROM entities WHERE id=?`);
+  const society = db.prepare(`INSERT INTO society_items
+    SELECT ?,owner,placement,item_type,use_limit,portable,origin_seq FROM society_items WHERE id=?`);
+  const creation = db.prepare(`INSERT INTO pack_objects
+    SELECT ?,pack_id,pack_version,digest,item_key,stage,lifecycle,display_avatar,root_seq
+    FROM pack_objects WHERE entity_id=?`);
+  for (let n = 0; n < 65; n++) {
+    const id = "early-work-" + n;
+    entity.run(id, later.target);
+    society.run(id, later.target);
+    creation.run(id, later.target);
+  }
+  assert.equal(f.view(owner).items.length, 64);
+  assert.equal(
+    f.view(owner).items.some(({ id }) => id === later.target),
+    false,
+  );
+  const before = f.world.observe(owner);
+  const base = {
+    ...before,
+    place: { ...before.place, label: before.place.id },
+    exits: before.exits.map(({ id }) => ({ id, label: id })),
+    society: {
+      items: [later.target, hidden.target].map((id) => ({ id })),
+      itemPage: { after: "early-work-64" },
+    },
+  };
+  const page = projectCreationRole(f.world, owner, base);
+  const work = page.creation.items.find(({ id }) => id === later.target);
+  assert.equal(work.label, "Late inventory rose");
+  assert.equal(work.description, "A named work");
+  assert.equal(work.state.lifecycle, "crafted");
+  assert.equal(
+    page.creation.items.some(({ id }) => id === hidden.target),
+    false,
+  );
+  assert.equal(
+    page.entities.some(({ id }) => id === later.target),
+    false,
+  );
+  assert.equal(
+    page.entities.some(({ id }) => id === local.target),
+    true,
+  );
+  assert.equal(page.creation.items.length, 2);
+  const draft = page.availableActions.find(
+    ({ action, target }) => action === "item.plant" && target === later.target,
+  );
+  assert.equal(draft.expectedVersion, work.version);
+  ok(
+    f.act(owner, draft.action, {
+      target: draft.target,
+      expectedVersion: draft.expectedVersion,
+    }),
+  );
+});
+
+test("Pack v5 migration keeps the world and existing Society tables intact", (t) => {
+  const f = fixture(t, { install: false });
+  const worldId = f.world.status().worldId;
+  const preexisting = societyAct(f.world, owner, {
+    requestId: "fixture-old-society",
+    action: "activity.create",
+    kind: "gathering",
+    access: "public",
+    capacity: 2,
+    durationMs: 1000,
+  });
+  downgradeWorldSchemaForTest(f.world.db, 4);
+  f.reopen();
+  assert.equal(f.world.status().worldId, worldId);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(
+    societyEventsFor(f.world, owner, preexisting.eventSeq - 1, 1).events[0].seq,
+    preexisting.eventSeq,
+  );
+  assert.deepEqual(listWorldPacks(f.world), []);
+});
+
+test("a lost pinned dependency blocks its own rule until the original content is restored", (t) => {
+  const f = fixture(t, { install: false });
+  const dependency = {
+    schemaVersion: 1,
+    packId: "garden-library",
+    label: "园艺册",
+    version: 1,
+  };
+  const { digest } = verifyWorldPack(dependency);
+  const peer = { ...dependency, packId: "garden-tools" };
+  const peerPin = {
+    packId: peer.packId,
+    version: 1,
+    digest: installWorldPack(f.world, peer).digest,
+  };
+  const requiring = {
+    ...manifest,
+    requires: [{ packId: dependency.packId, version: 1, digest }, peerPin],
+  };
+  assert.throws(
+    () => installWorldPack(f.world, requiring),
+    /GAIA_PACK_UNAVAILABLE/,
+  );
+  installWorldPack(f.world, dependency);
+  assert.throws(
+    () =>
+      installWorldPack(f.world, {
+        ...requiring,
+        requires: [
+          { packId: dependency.packId, version: 1, digest: "f".repeat(64) },
+        ],
+      }),
+    /GAIA_PACK_UNAVAILABLE/,
+  );
+  installWorldPack(f.world, requiring);
+  assert.throws(
+    () => retireWorldPack(f.world, dependency.packId, 1),
+    /GAIA_PACK_CONFLICT/,
+  );
+  const flower = plant(f);
+  ok(f.act(helper, "item.water", dto(flower)));
+  f.world.db
+    .prepare("DELETE FROM world_packs WHERE pack_id=?")
+    .run(dependency.packId);
+  f.time(2000);
+  assert.equal(
+    f.world.db
+      .prepare("SELECT blocked FROM pack_due WHERE entity_id=?")
+      .get(flower.target).blocked,
+    1,
+  );
+  assert.throws(
+    () => retireWorldPack(f.world, peer.packId, 1),
+    /GAIA_PACK_CONFLICT/,
+  );
+  const broken = f.view(owner);
+  assert.equal(
+    broken.packs.find((p) => p.id === manifest.packId).status,
+    "unavailable",
+  );
+  assert.ok(
+    !broken.availableActions.some((row) => row.target === flower.target),
+  );
+  const unrelated = { ...dependency, packId: "independent" };
+  assert.equal(installWorldPack(f.world, unrelated).status, "installed");
+  f.reopen();
+  installWorldPack(f.world, dependency);
+  f.time(1);
+  assert.equal(
+    f.world.db
+      .prepare("SELECT stage FROM pack_objects WHERE entity_id=?")
+      .get(flower.target).stage,
+    "bloom",
+  );
+  assert.equal(
+    f.world.db
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE type='creation.item.bloomed' AND entity_id=?",
+      )
+      .get(flower.target).n,
+    1,
+  );
+});
+
+test("The standalone world runner resumes one bounded ordered batch across native and extension deadlines", async (t) => {
+  const f = fixture(t);
+  for (let index = 0; index < 33; index++) {
+    const role = "grower-" + index;
+    f.world.bindAvatar(role, "generation-" + role);
+    ok(f.act(role, "materials.claim", pack));
+    const crafted = ok(
+      f.act(role, "item.craft", { ...pack, recipeId: "rose" }),
+    );
+    const planted = ok(f.act(role, "item.plant", dto(crafted)));
+    ok(f.act(role, "item.water", dto(planted)));
+  }
+  const request = {
+    requestId: "during-catchup",
+    action: "materials.claim",
+    ...pack,
+  };
+  f.jump(1000);
+  assert.throws(
+    () => creationAct(f.world, owner, request),
+    /GAIA_BACKLOG_PENDING/,
+  );
+  assert.equal(f.world.status().targetMs, 1000);
+  assert.equal(f.world.status().logicalMs, 1000);
+  assert.equal(f.world.status().backlogged, true);
+  assert.equal(
+    f.world.db
+      .prepare("SELECT count(*) AS n FROM avatar_receipts WHERE request_id=?")
+      .get(request.requestId).n,
+    0,
+  );
+  assert.equal(
+    f.world.db.prepare("SELECT count(*) AS n FROM pack_due").get().n,
+    2,
+  );
+  f.reopen();
+  assert.equal(f.world.status().backlogged, true);
+
+  const runner = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/gaia/cli.mjs", import.meta.url)),
+      "run",
+      "--data",
+      f.dir,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 },
+  );
+  const closed = once(runner, "close");
+  t.after(() => runner.kill());
+  const lines = createInterface({ input: runner.stdout });
+  let advanced = false;
+  try {
+    for await (const line of lines) {
+      const result = JSON.parse(line);
+      if (result.event !== "advanced") continue;
+      assert.equal(result.processed, 3);
+      assert.equal(result.backlogged, false);
+      assert.equal(result.backlogMs, 0);
+      advanced = true;
+      break;
+    }
+  } finally {
+    runner.kill();
+    const [code] = await closed;
+    if (process.platform !== "win32") assert.equal(code, 0);
+  }
+  assert.equal(advanced, true);
+  const rows = f.world.db
+    .prepare(
+      "SELECT at_ms,type,entity_id FROM events WHERE type IN ('plant.grew','creation.item.bloomed') ORDER BY seq",
+    )
+    .all();
+  assert.equal(rows.length, 35);
+  assert.equal(
+    rows.filter(({ type }) => type === "creation.item.bloomed").length,
+    33,
+  );
+  assert.equal(
+    new Set(
+      rows
+        .filter(({ type }) => type === "creation.item.bloomed")
+        .map(({ entity_id }) => entity_id),
+    ).size,
+    33,
+  );
+  assert.deepEqual(
+    rows.map(({ at_ms }) => at_ms),
+    [...Array(34).fill(1000), 2000],
+  );
+  assert.equal(f.world.status().backlogged, false);
+  assert.equal(
+    ok(creationAct(f.world, owner, request)).requestId,
+    request.requestId,
+  );
+});
+
+test("An extension rule write failure rolls back native work and the clock in the same batch", (t) => {
+  const f = fixture(t);
+  const planted = plant(f);
+  ok(f.act(helper, "item.water", dto(planted)));
+  const before = f.world.status();
+  const events = f.world.events();
+  f.world.db.exec(`
+    CREATE TRIGGER fail_bloom BEFORE INSERT ON events
+    WHEN NEW.type='creation.item.bloomed'
+    BEGIN SELECT RAISE(ABORT,'injected bloom failure'); END
+  `);
+  f.jump(1000);
+  assert.throws(() => f.world.advance(), /injected bloom failure/);
+  assert.deepEqual(f.world.status(), before);
+  assert.deepEqual(f.world.events(), events);
+  f.world.db.exec("DROP TRIGGER fail_bloom");
+  f.reopen();
+  assert.equal(f.world.advance().processed, 2);
+  assert.deepEqual(
+    f.world
+      .events()
+      .slice(-2)
+      .map(({ type, atMs }) => ({ type, atMs })),
+    [
+      { type: "plant.grew", atMs: 1000 },
+      { type: "creation.item.bloomed", atMs: 1000 },
+    ],
+  );
+});

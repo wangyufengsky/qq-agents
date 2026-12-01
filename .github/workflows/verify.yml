@@ -130,6 +130,8 @@ jobs:
             -H "x-admin-token: $token" http://127.0.0.1:3210/api/status \
             | grep -q '"mode":"isolated"'
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: 192.0.2.1:3210' http://127.0.0.1:3210/api/status)" = 403
+      - name: Verify the bundled offline world pack
+        run: docker exec qq-agents-ci node scripts/gaia-packs.mjs verify --manifest src/gaia/packs/rose.json
       - if: failure()
         run: docker logs qq-agents-ci
       - name: Build and start the pinned NapCat gateway with an empty profile

@@ -2649,6 +2649,24 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
       entities: [],
       services: [],
     };
+    const planted = {
+      id: "planted",
+      kind: "created-item",
+      label: "<b>春天的花</b>",
+      state: { lifecycle: "planted", stage: "bud", displayed: false },
+    };
+    const stored = {
+      id: "stored-work",
+      kind: "created-item",
+      label: "留在收藏里",
+      state: { lifecycle: "crafted", stage: "bud", displayed: false },
+    };
+    const displayed = {
+      id: "displayed",
+      kind: "created-item",
+      label: "窗边的花",
+      state: { lifecycle: "harvested", stage: "bloom", displayed: true },
+    };
     openHabitat(root, {
       residents: [
         { id: "a", name: "甲" },
@@ -2659,6 +2677,13 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
         available: true,
         view: {
           ...base,
+          ...(resident === "b" && {
+            place: { id: "room:b", label: "乙的房间" },
+          }),
+          entities: resident === "a" ? [planted] : [displayed],
+          creation: {
+            items: resident === "a" ? [planted, stored] : [displayed],
+          },
           society: {
             itemPage: {
               nextAfter:
@@ -2674,7 +2699,8 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
               resident === "a"
                 ? [
                     {
-                      kind: "memento",
+                      kind: "rose",
+                      label: "<img src=x> 赠来的花",
                       outgoing: false,
                       status: "pending",
                       canAccept: false,
@@ -2703,14 +2729,47 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
                       reserved: true,
                     },
                     {
+                      id: "table",
                       kind: "table",
                       owned: false,
                       placement: "public",
+                      placeId: "garden",
                       occupied: 1,
                       useLimit: 2,
                     },
+                    {
+                      id: "memento-public",
+                      kind: "memento",
+                      owned: false,
+                      placement: "public",
+                      placeId: "garden",
+                      occupied: 0,
+                      useLimit: 0,
+                    },
+                    {
+                      id: "planted",
+                      kind: "rose",
+                      owned: true,
+                      placement: "public",
+                      placeId: "garden",
+                      occupied: 0,
+                      useLimit: 0,
+                    },
+                    {
+                      id: "stored-work",
+                      kind: "rose",
+                      owned: true,
+                      placement: "stored",
+                    },
                   ]
-                : [],
+                : [
+                    {
+                      id: "displayed",
+                      kind: "rose",
+                      owned: true,
+                      placement: "stored",
+                    },
+                  ],
             history:
               resident === "a"
                 ? [
@@ -2730,7 +2789,10 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   await panel.getByText("收到的活动邀请").waitFor();
   assert.equal(await panel.getByText("共同照料 · 到场后可接受").count(), 1);
   assert.equal(await panel.getByText("收到的礼物").count(), 1);
-  assert.equal(await panel.getByText("纪念物 · 暂不可接受，可婉拒").count(), 1);
+  assert.equal(
+    await panel.getByText("<img src=x> 赠来的花 · 暂不可接受，可婉拒").count(),
+    1,
+  );
   assert.equal(
     await panel.getByText("纪念物 · 婉拒", { exact: true }).count(),
     1,
@@ -2739,6 +2801,15 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   assert.equal(await panel.getByText("拥有的物品").count(), 1);
   assert.equal(await panel.getByText("纪念物 · 赠送中").count(), 1);
   assert.equal(await panel.getByText("共用桌 · 使用中 1/2").count(), 1);
+  assert.equal(await panel.getByText("纪念物 · 公开放置").count(), 1);
+  assert.equal(
+    await panel.getByText("<b>春天的花</b> · 已种植 · 花苞").count(),
+    1,
+  );
+  assert.equal(await panel.getByText("留在收藏里 · 已收起").count(), 1);
+  assert.equal(await panel.getByText(/使用中 0\/0/).count(), 0);
+  assert.equal(await panel.locator("b, img").count(), 0);
+
   assert.equal(
     await panel.getByText("#7 物品 · 已取消（本人参与）").count(),
     1,
@@ -2756,7 +2827,12 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   await panel.getByRole("button", { name: "上一页物品" }).click();
   await panel.getByText("纪念物 · 赠送中").waitFor();
   await panel.getByRole("combobox").selectOption("b");
-  await panel.getByRole("heading", { name: "花园" }).waitFor();
+  await panel.getByRole("heading", { name: "乙的房间" }).waitFor();
+  assert.equal(await panel.getByText("窗边的花 · 已陈列").count(), 1);
+  assert.equal(
+    await panel.getByText(/春天的花|留在收藏里|赠来的花/).count(),
+    0,
+  );
   for (const title of [
     "收到的活动邀请",
     "收到的礼物",

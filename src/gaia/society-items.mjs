@@ -160,6 +160,9 @@ function settleGift(ctx, gift, status, recipient) {
       recipient.room,
       item.id,
     );
+    db.prepare(
+      "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
+    ).run(item.id);
   }
   revision(db, item);
   db.prepare(
@@ -212,42 +215,31 @@ function respond(ctx, args) {
   return settleGift(ctx, gift, status, accepted ? ctx.actor : null);
 }
 
-/** @param {import("./society-state.mjs").State} ctx */
-export function expireItems(ctx) {
+/** @param {import("./society-state.mjs").State} ctx @param {string} id */
+export function expireGift(ctx, id) {
+  const row = ctx.db.prepare("SELECT * FROM society_gifts WHERE id=?").get(id);
+  settleGift(ctx, row, "expired");
+}
+
+/** @param {import("./society-state.mjs").State} ctx @param {string} id */
+export function expireItemUse(ctx, id) {
   const { db } = ctx;
-  const expired = db
-    .prepare(
-      "SELECT * FROM society_gifts WHERE status='pending' AND due_ms<=? ORDER BY due_ms,id LIMIT 32",
-    )
-    .all(ctx.now);
-  for (const gift of expired) settleGift(ctx, gift, "expired");
-  const releases = db
-    .prepare(
-      `DELETE FROM society_item_uses WHERE rowid IN (
-    SELECT u.rowid FROM society_item_uses u JOIN entities holder ON holder.id=u.avatar
-    JOIN avatars a ON a.entity_id=u.avatar JOIN entities e ON e.id=u.item
-    WHERE u.due_ms<=? OR holder.place_id<>e.place_id OR a.agent_id LIKE 'retired:%'
-    ORDER BY u.due_ms,u.rowid LIMIT 64
-  ) RETURNING item,avatar`,
-    )
-    .all(ctx.now);
-  const byItem = new Map();
-  for (const { item, avatar } of releases) {
-    const holders = byItem.get(item) ?? [];
-    holders.push(avatar);
-    byItem.set(item, holders);
-  }
-  for (const [id, members] of byItem) {
-    const item = itemRow(db, id);
-    revision(db, item);
-    fact(ctx, "society.item.use-ended", {
-      target: id,
-      members,
-      root: item.origin_seq,
-      publicPlace: item.placement === "public" ? item.place_id : null,
-    });
-  }
-  return expired.length + releases.length;
+  const release = /** @type {{item:string,avatar:string}|undefined} */ (
+    db
+      .prepare(
+        "DELETE FROM society_item_uses WHERE rowid=? RETURNING item,avatar",
+      )
+      .get(id)
+  );
+  if (!release) throw Error("GAIA_RULE_STATE_INVALID");
+  const item = itemRow(db, release.item);
+  revision(db, item);
+  fact(ctx, "society.item.use-ended", {
+    target: item.id,
+    members: [release.avatar],
+    root: item.origin_seq,
+    publicPlace: item.placement === "public" ? item.place_id : null,
+  });
 }
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
@@ -398,20 +390,25 @@ export function itemsView(ctx, itemAfter) {
   );
   const gifts = db
     .prepare(
-      `SELECT g.id,g.version,g.status,g.due_ms AS dueMs,g.sender,s.item_type AS kind
+      `SELECT g.id,g.version,g.status,g.due_ms AS dueMs,g.sender,s.item_type AS kind,
+      CASE WHEN p.entity_id IS NOT NULL THEN json_extract(e.state,'$.work.name') END AS label
     FROM society_gifts g JOIN society_items s ON s.id=g.item
+    JOIN entities e ON e.id=g.item
+    LEFT JOIN pack_objects p ON p.entity_id=g.item
     WHERE (sender=? OR recipient=?) AND (g.status<>'pending' OR g.due_ms>?)
     ORDER BY g.rowid DESC LIMIT 24`,
     )
     .all(actor.avatar, actor.avatar, now)
     .map(
       (
-        /** @type {{id:string,version:number,status:string,dueMs:number,sender:string,kind:string}} */ {
+        /** @type {{id:string,version:number,status:string,dueMs:number,sender:string,kind:string,label:string|null}} */ {
           sender,
+          label,
           ...gift
         },
       ) => ({
         ...gift,
+        ...(label && { label }),
         outgoing: sender === actor.avatar,
         canAccept:
           gift.status === "pending" &&
@@ -564,21 +561,17 @@ export function proposalAction(ctx, args) {
   return { target: row.id, eventSeq, version: row.version + 1, result: status };
 }
 
-/** @param {import("./society-state.mjs").State} ctx */
-export function expireProposals(ctx) {
-  const { db } = ctx;
-  const expired = db
+/** @param {import("./society-state.mjs").State} ctx @param {string} id */
+export function expireProposal(ctx, id) {
+  const row = ctx.db
+    .prepare("SELECT * FROM society_proposals WHERE id=?")
+    .get(id);
+  ctx.db
     .prepare(
-      "SELECT * FROM society_proposals WHERE status='open' AND due_ms<=? ORDER BY due_ms,id LIMIT 32",
-    )
-    .all(ctx.now);
-  for (const row of expired) {
-    db.prepare(
       "UPDATE society_proposals SET status='expired',version=version+1 WHERE id=?",
-    ).run(row.id);
-    proposalFact(ctx, row, "expired");
-  }
-  return expired.length;
+    )
+    .run(id);
+  proposalFact(ctx, row, "expired");
 }
 
 /** @param {import("./society-state.mjs").Context} ctx */

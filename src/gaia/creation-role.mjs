@@ -1,0 +1,67 @@
+// @ts-check
+import { createHash } from "node:crypto";
+import { creationView } from "./world-packs.mjs";
+import { creationPlaceLabel, creationScenesView } from "./creation-scene.mjs";
+
+/** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
+
+/** @template {object} T
+ * @param {WorldKernel} world @param {string} agentId
+ * @param {T & {place:{id:string,label:string},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[],society?:{items:{id:string}[],itemPage?:{after:string|null}}}} base
+ */
+export function projectCreationRole(world, agentId, base) {
+  const scenes = creationScenesView(world, agentId);
+  const itemIds = base.society?.itemPage
+    ? base.society.items.map(({ id }) => id)
+    : undefined;
+  const content = creationView(world, agentId, { itemIds });
+  const creation = { ...content, scenes };
+  return {
+    ...base,
+    place: {
+      ...base.place,
+      label: creationPlaceLabel(world, base.place.id) ?? base.place.label,
+    },
+    exits: base.exits.map((exit) => ({
+      ...exit,
+      label: creationPlaceLabel(world, exit.id) ?? exit.label,
+    })),
+    creation,
+    entities: [
+      ...base.entities,
+      ...content.entities.map((entry) => ({
+        ...entry,
+        revision: entry.version,
+      })),
+    ],
+    availableActions: [
+      ...base.availableActions,
+      ...(content.availableActions ?? []),
+      ...scenes.availableActions,
+    ],
+    observationId: createHash("sha256")
+      .update(JSON.stringify([base.observationId, creation]))
+      .digest("hex"),
+  };
+}
+
+/** @param {ReturnType<typeof projectCreationRole>} current @param {ReturnType<typeof projectCreationRole>} prior */
+export function creationStillVisible(current, prior) {
+  const check = (
+    /** @type {{id:string}[]|undefined} */ live,
+    /** @type {{id:string}[]|undefined} */ seen,
+  ) => {
+    const present = new Set((live ?? []).map(({ id }) => id));
+    return (seen ?? []).every(({ id }) => present.has(id));
+  };
+  return (
+    check(current.creation.scenes.spaces, prior.creation.scenes.spaces) &&
+    check(
+      current.creation.scenes.activities,
+      prior.creation.scenes.activities,
+    ) &&
+    check(current.creation.scenes.proposals, prior.creation.scenes.proposals) &&
+    check(current.creation.items, prior.creation.items) &&
+    check(current.creation.entities, prior.creation.entities)
+  );
+}

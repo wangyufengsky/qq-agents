@@ -13,6 +13,17 @@ import { createSocietyItem } from "./society-items.mjs";
 const live = (activity, now) =>
   ["open", "active"].includes(activity.status) && activity.due_ms > now;
 
+/** @param {import("./society-state.mjs").State} ctx @param {string} place */
+export function activityPlaceOccupied(ctx, place) {
+  return Boolean(
+    ctx.db
+      .prepare(
+        "SELECT 1 FROM society_activities WHERE place_id=? AND status IN ('open','active') AND due_ms>?",
+      )
+      .get(place, ctx.now),
+  );
+}
+
 /** @param {any} db @param {string} id */
 function activityRow(db, id) {
   return db.prepare("SELECT * FROM society_activities WHERE id=?").get(id);
@@ -98,14 +109,16 @@ function addMember(ctx, activity) {
 function create(ctx, { kind, access, capacity, durationMs }) {
   local(ctx, ctx.actor.place);
   const { db } = ctx;
-  if (
-    db
-      .prepare(
-        "SELECT 1 FROM society_activities WHERE place_id=? AND status IN ('open','active')",
-      )
-      .get(ctx.actor.place)
-  )
+  if (activityPlaceOccupied(ctx, ctx.actor.place))
     deny("GAIA_SOCIETY_CONFLICT");
+  // Clear a due activity at this place inside the same write before the unique
+  // occupancy constraint arbitrates the new activity.
+  const due = db
+    .prepare(
+      "SELECT * FROM society_activities WHERE place_id=? AND status IN ('open','active') AND due_ms<=?",
+    )
+    .get(ctx.actor.place, ctx.now);
+  if (due) end(ctx, due, "expired");
   const target = outputId("activity");
   const eventSeq = fact(ctx, "society.activity.created", {
     target,
@@ -275,15 +288,12 @@ function end(ctx, activity, status) {
   };
 }
 
-/** @param {import("./society-state.mjs").State} ctx */
-export function expireActivities(ctx) {
-  const rows = ctx.db
-    .prepare(
-      "SELECT * FROM society_activities WHERE due_ms<=? AND status IN ('open','active') ORDER BY due_ms,id LIMIT 32",
-    )
-    .all(ctx.now);
-  for (const activity of rows) end(ctx, activity, "expired");
-  return rows.length;
+/** @param {import("./society-state.mjs").State} ctx @param {string} id */
+export function expireActivity(ctx, id) {
+  const row = ctx.db
+    .prepare("SELECT * FROM society_activities WHERE id=?")
+    .get(id);
+  end(ctx, row, "expired");
 }
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
