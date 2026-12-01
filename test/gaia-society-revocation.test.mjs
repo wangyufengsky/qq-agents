@@ -120,6 +120,32 @@ test("removing a pending gift donor from current Gaia eligibility prevents owner
     recipient: b,
   });
   assert.equal(gift.status, "succeeded");
+  const giftDrafts = (eligibleAgentIds) => {
+    const view = societyView(f.world, b, f.world.observe(b), {
+      eligibleAgentIds,
+    });
+    return {
+      gift: view.gifts.find(({ id }) => id === gift.target),
+      decisions: view.availableActions
+        .filter(
+          ({ action, target }) =>
+            action === "item.respond" && target === gift.target,
+        )
+        .map(({ decision }) => decision),
+    };
+  };
+  const before = giftDrafts([a, b, c]);
+  assert.equal(before.gift.canAccept, true);
+  assert.deepEqual(before.decisions, ["accept", "decline"]);
+  const revoked = giftDrafts([b, c]);
+  assert.equal(revoked.gift.canAccept, false);
+  assert.deepEqual(revoked.decisions, ["decline"]);
+  assert.equal(
+    societyView(f.world, c, f.world.observe(c), {
+      eligibleAgentIds: [b, c],
+    }).gifts.some(({ id }) => id === gift.target),
+    false,
+  );
   const stopped = f.act(
     b,
     "item.respond",
@@ -136,4 +162,14 @@ test("removing a pending gift donor from current Gaia eligibility prevents owner
       .get(gift.target).status,
     "pending",
   );
+  const declined = f.act(
+    b,
+    "item.respond",
+    { target: gift.target, expectedVersion: gift.version, decision: "decline" },
+    [b, c],
+  );
+  assert.equal(declined.status, "succeeded");
+  assert.equal(giftDrafts([b, c]).gift.status, "declined");
+  assert.equal(f.item(a, item.id).reserved, false);
+  assert.equal(f.item(a, item.id).owned, true);
 });

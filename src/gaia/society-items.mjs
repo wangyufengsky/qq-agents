@@ -173,6 +173,19 @@ function settleGift(ctx, gift, status, recipient) {
   return { target: gift.id, eventSeq, version: gift.version + 1 };
 }
 
+/** @param {import("./society-state.mjs").Context} ctx @param {string} avatar */
+function giftSenderEligible(ctx, avatar) {
+  const sender = ctx.db
+    .prepare(
+      "SELECT agent_id AS id FROM avatars WHERE entity_id=? AND agent_id NOT LIKE 'retired:%'",
+    )
+    .get(avatar);
+  return (
+    typeof sender?.id === "string" &&
+    (!ctx.eligible || ctx.eligible.has(sender.id))
+  );
+}
+
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function respond(ctx, args) {
   const avatar = ctx.actor.avatar;
@@ -190,14 +203,7 @@ function respond(ctx, args) {
     deny();
   expected(gift, args.expectedVersion);
   const accepted = args.decision === "accept";
-  if (accepted) {
-    const sender = ctx.db
-      .prepare(
-        "SELECT agent_id AS id FROM avatars WHERE entity_id=? AND agent_id NOT LIKE 'retired:%'",
-      )
-      .get(gift.sender);
-    if (!sender || (ctx.eligible && !ctx.eligible.has(sender.id))) deny();
-  }
+  if (accepted && !giftSenderEligible(ctx, gift.sender)) deny();
   const status = accepted
     ? "accepted"
     : args.decision === "decline"
@@ -369,6 +375,10 @@ export function itemsView(ctx) {
       ) => ({
         ...gift,
         outgoing: sender === actor.avatar,
+        canAccept:
+          gift.status === "pending" &&
+          sender !== actor.avatar &&
+          giftSenderEligible(ctx, sender),
       }),
     );
   return { items, gifts };

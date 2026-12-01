@@ -38,7 +38,7 @@ export const gaiaDefinitions = {
     z.object({}).strict(),
   ],
   gaia_act: [
-    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本；主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。",
+    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本。来赠 canAccept 为 false 时，按可供性决定是否婉拒。主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。",
     z.discriminatedUnion("action", [
       z
         .object({ ...actionFields, action: z.literal("move"), expectedVersion })
