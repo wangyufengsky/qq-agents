@@ -8,7 +8,7 @@ import {
   defaultAgentCapabilities,
 } from "../src/core/default-config.mjs";
 import { TOOL_NAMES } from "../src/tools/specs.mjs";
-import { CREATIVE_INTENTION } from "../src/tools/names.mjs";
+import { CREATIVE_INTENTION, GAIA_INTENTION } from "../src/tools/names.mjs";
 import { APP_NAMES } from "../src/apps/urls.mjs";
 import { config, fixture, context } from "./helpers.mjs";
 
@@ -20,6 +20,7 @@ const defaultTools = TOOL_NAMES.filter(
       "garden_act",
       "story_circle",
       CREATIVE_INTENTION,
+      GAIA_INTENTION,
     ].includes(name),
 );
 
@@ -31,6 +32,7 @@ test("new roles enable standard tools while retaining setup requirements and exp
       agent.tools.includes("project") && agent.tools.includes("projects"),
     );
     assert.ok(!agent.tools.includes(CREATIVE_INTENTION));
+    assert.ok(!agent.tools.includes(GAIA_INTENTION));
     for (const name of [
       "apps",
       "files",

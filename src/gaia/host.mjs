@@ -340,7 +340,7 @@ export class GaiaHost {
     return world && gameSubworldStatus(this.runtime, ctx, world, requestId);
   }
 
-  /** @param {any} ctx @param {unknown} args */
+  /** @param {any} ctx @param {Parameters<typeof useHabitatService>[2]} args */
   useService(ctx, args) {
     return useHabitatService(this.runtime, ctx, args);
   }

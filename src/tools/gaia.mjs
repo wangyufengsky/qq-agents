@@ -8,7 +8,10 @@ import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs"
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
-import { gaiaToolAvailable } from "./gaia-definitions.mjs";
+import {
+  gaiaToolAvailable,
+  habitatCommandSchema,
+} from "./gaia-definitions.mjs";
 
 /** @typedef {import("zod").infer<typeof import("../core/config.mjs").configSchema>} Config */
 /** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean}} ctx @param {string} name @param {unknown} args */
@@ -40,8 +43,9 @@ export function gaiaTool(runtime, ctx, name, args) {
     "action" in args &&
     args.action === "use-service"
   ) {
-    const result = runtime.gaia.useService(ctx, args);
-    return "operation" in args && args.operation === "game_view"
+    const command = habitatCommandSchema.parse(args);
+    const result = runtime.gaia.useService(ctx, command);
+    return command.operation === "game_view"
       ? stageExternalOutput(runtime, ctx, result, available)
       : result;
   }

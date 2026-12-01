@@ -24,6 +24,16 @@ const expectedVersion = z
   .describe("可供性给出的当前版本。移动用化身版本，照料和改水分用对象版本。");
 const actionFields = { requestId, target };
 
+export const habitatCommandSchema = z
+  .object({
+    ...actionFields,
+    action: z.literal("use-service"),
+    expectedVersion,
+    operation: z.enum(HABITAT_OPERATIONS),
+    parameters: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
 export const gaiaDefinitions = {
   gaia_observe: [
     "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。已安装包的制作和公共建设选项在 creation。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
@@ -51,15 +61,7 @@ export const gaiaDefinitions = {
         })
         .strict(),
       z.object({ ...actionFields, action: z.literal("cancel") }).strict(),
-      z
-        .object({
-          ...actionFields,
-          action: z.literal("use-service"),
-          expectedVersion,
-          operation: z.enum(HABITAT_OPERATIONS),
-          parameters: z.record(z.string(), z.unknown()),
-        })
-        .strict(),
+      habitatCommandSchema,
       societyVisitActionSchema,
       societyCommandSchema,
       creationCommandSchema,
