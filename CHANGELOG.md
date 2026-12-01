@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 明确主人格自主性契约与 Project Psyche 优化路线
+### 明确主人格自主性契约与 Project Psyche 优化路线（[#435](https://github.com/wangyufengsky/qq-agents/pull/435)）
 
 - 记录普通经历跨场景可用、角色自主判断和按具体动作授权的设计原则，列出分阶段改动与可复跑的验收。此条为设计文档，当前服务行为和数据格式沿用原版。
 
