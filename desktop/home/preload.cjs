@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld("nest", {
   personal: (action, data) => ipcRenderer.invoke("room:personal", action, data),
   onPersonal: (listener) =>
     ipcRenderer.on("room:personal", (_event, value) => listener(value)),
+  habitat: (roomEpoch, agentId) =>
+    ipcRenderer.invoke("room:habitat", roomEpoch, agentId),
   garden: (roomEpoch, action, journal) =>
     ipcRenderer.invoke("room:garden", roomEpoch, action, journal),
   get: () => ipcRenderer.invoke("room:get"),

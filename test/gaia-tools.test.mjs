@@ -88,8 +88,8 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
   assert.equal(discovery.isError, false);
   assert.deepEqual(discovery.value.tools, toolSpecs(GAIA_TOOLS));
   assert(
-    discovery.value.tools[1].inputSchema.oneOf?.length === 4 ||
-      discovery.value.tools[1].inputSchema.anyOf?.length === 4,
+    discovery.value.tools[1].inputSchema.oneOf?.length === 5 ||
+      discovery.value.tools[1].inputSchema.anyOf?.length === 5,
   );
   assert(GAIA_TOOLS.every((name) => TOOL_NAMES.includes(name)));
 

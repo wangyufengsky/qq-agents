@@ -9,12 +9,20 @@ import {
 import { HomeSocialService } from "./social-service.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
+import { dirname, join } from "node:path";
+import { withSharedLayoutAuthority } from "../gaia/habitat-layout.mjs";
+import { assertHabitatVisitGrant } from "../gaia/habitat-visit.mjs";
 import { StoryCircle } from "./story-circle.mjs";
 import { recordGardenObservation } from "./garden-console.mjs";
 import { GardenService } from "./garden-service.mjs";
 import { GardenDelegations } from "./garden-delegations.mjs";
 import { HomeStore } from "./store.mjs";
-import { defaultLayout, validateLayout, homeTemplate } from "./layout.mjs";
+import {
+  defaultLayout,
+  describeHomeScene,
+  validateLayout,
+  homeTemplate,
+} from "./layout.mjs";
 export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
@@ -138,7 +146,12 @@ export class HomeService {
   /** @param {string} type @param {string} [agentId] */
   read(type, agentId) {
     const key = this.target(type, agentId),
-      result = this.store.read(key, defaultLayout(type));
+      result =
+        type === "room"
+          ? this.store.read(key, defaultLayout(type))
+          : this.withSharedLayout((store) =>
+              store.read(key, defaultLayout(type)),
+            );
     result.layout = this.visibleLayout(result.layout, type);
     return {
       ...result,
@@ -151,6 +164,56 @@ export class HomeService {
           : 0,
       rosterRevision: this.rosterRevision(),
       capabilities: { read: true, write: type !== "room", publish: false },
+    };
+  }
+  /** @template T @param {(store:HomeStore,options?:Parameters<HomeStore["commit"]>[5])=>T} use */
+  withSharedLayout(use) {
+    return withSharedLayoutAuthority(
+      this.runtime.memory.db,
+      () => join(dirname(this.runtime.configStore.file), "gaia", "gaia.sqlite"),
+      use,
+    );
+  }
+  /**
+   * Callers derive the viewer from a trusted role context. An absent viewer
+   * denotes the administrator. A different resident requires a live layout grant.
+   * @param {string} type
+   * @param {{ownerAgentId?:string,viewerAgentId?:string,visitId?:string}} [audience]
+   */
+  habitatScene(type, { ownerAgentId, viewerAgentId, visitId } = {}) {
+    if (
+      type === "room" &&
+      viewerAgentId !== undefined &&
+      viewerAgentId !== ownerAgentId
+    ) {
+      if (!ownerAgentId || !visitId) throw Error("AUDIENCE_DENIED");
+      assertHabitatVisitGrant(
+        this.runtime,
+        viewerAgentId,
+        visitId,
+        ownerAgentId,
+      );
+    }
+    const view = this.read(type, ownerAgentId);
+    const sceneId = "home:" + this.target(type, ownerAgentId);
+    const template = homeTemplate(type, type === "hall" ? this.ids() : []);
+    const objects = describeHomeScene(view.layout, template).objects.map(
+      ({ id, ...object }) => ({
+        ...object,
+        id: sceneId + ":object:" + id,
+        instanceId: id,
+      }),
+    );
+    return {
+      ...view,
+      capabilities: {
+        ...view.capabilities,
+        write: viewerAgentId === undefined && view.capabilities.write,
+      },
+      sceneId,
+      kind: type,
+      template,
+      objects,
     };
   }
   /** Removed residents must not block restoration of the remaining public space.
@@ -178,17 +241,20 @@ export class HomeService {
       throw Error("HOME_ROSTER_CONFLICT");
     const key = this.target(type);
     return {
-      ...this.store.commit(
-        key,
-        data,
-        defaultLayout(type),
-        (v) =>
-          validateLayout(
-            data.undoRevision === undefined ? v : this.visibleLayout(v, type),
-            type,
-            this.ids(),
-          ),
-        this.runtime.now(),
+      ...this.withSharedLayout((store, options) =>
+        store.commit(
+          key,
+          data,
+          defaultLayout(type),
+          (v) =>
+            validateLayout(
+              data.undoRevision === undefined ? v : this.visibleLayout(v, type),
+              type,
+              this.ids(),
+            ),
+          this.runtime.now(),
+          options,
+        ),
       ),
       rosterRevision: this.rosterRevision(),
     };

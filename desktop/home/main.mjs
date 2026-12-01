@@ -1406,6 +1406,15 @@ function permissionPanel(event, roomEpoch) {
   );
 }
 
+ipc.handle("room:habitat", async (event, roomEpoch, agentId) => {
+  const current = () =>
+    permissionPanel(event, roomEpoch) &&
+    entries.get("panel")?.section === "habitat";
+  if (!current()) return false;
+  const response = await framework.personal("habitat", { roomEpoch, agentId });
+  return current() ? response : false;
+});
+
 ipc.handle("room:garden", async (event, roomEpoch, action, journal) => {
   if (
     !permissionPanel(event, roomEpoch) ||

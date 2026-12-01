@@ -234,7 +234,7 @@ export function registerActionIpc({
     if (action === "section") {
       if (
         event.senderFrame === entry.win.webContents.mainFrame &&
-        ["chat", "visits", "observation", "garden"].includes(data)
+        ["chat", "visits", "observation", "garden", "habitat"].includes(data)
       )
         entry.section = data;
       return;

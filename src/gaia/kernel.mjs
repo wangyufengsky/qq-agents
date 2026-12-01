@@ -127,30 +127,80 @@ export class WorldKernel {
     });
   }
 
+  setupCommunity() {
+    return withImmediateTransaction(this.db, () => {
+      this.#world();
+      this.db.exec(`
+        INSERT OR IGNORE INTO places(id,access) VALUES('hall','public'),('living','public');
+        INSERT OR IGNORE INTO connections(from_id,to_id) VALUES
+          ('garden','hall'),('hall','garden'),('hall','living'),('living','hall');
+        DELETE FROM connections WHERE
+          (from_id='garden' AND to_id IN (SELECT room_id FROM avatars UNION SELECT 'room'))
+          OR (to_id='garden' AND from_id IN (SELECT room_id FROM avatars UNION SELECT 'room'));
+        INSERT OR IGNORE INTO connections(from_id,to_id) SELECT 'hall',room_id FROM avatars;
+        INSERT OR IGNORE INTO connections(from_id,to_id) SELECT room_id,'hall' FROM avatars;
+      `);
+    });
+  }
+
   status() {
     return this.#withSnapshot(() => this.#snapshot());
   }
 
-  /** Host provisioning only. Model input never supplies agentId. @param {string} agentId */
-  bindAvatar(agentId) {
+  /** Host provisioning only. Model input never supplies agentId. @param {string} agentId @param {string} [generation] */
+  bindAvatar(agentId, generation) {
     return withImmediateTransaction(this.db, () =>
-      this.#embodiment.bind(this.#world(), agentId),
+      this.#embodiment.bind(this.#world(), agentId, generation),
+    );
+  }
+
+  /** @param {string} placeId */
+  privateRoom(placeId) {
+    return this.#embodiment.privateRoom(placeId);
+  }
+
+  /** @param {string} agentId */
+  currentVisit(agentId) {
+    return this.#embodiment.requireAvatar(agentId).visit_id;
+  }
+
+  /** @param {string} agentId @param {import("./embodiment.mjs").VisitGrant[]} visits */
+  reconcileVisit(agentId, visits) {
+    return withImmediateTransaction(this.db, () =>
+      this.#embodiment.reconcileVisit(this.#world(), agentId, visits),
     );
   }
 
   /** @param {string} agentId */
   observe(agentId) {
+    return this.observeWith(agentId, (view) => view);
+  }
+
+  /** @template T
+   * @param {string} agentId
+   * @param {(view: ReturnType<Embodiment["observe"]>)=>T} project
+   * @param {import("./embodiment.mjs").VisitGrant[]} [visits]
+   */
+  observeWith(agentId, project, visits = []) {
     return this.#withSnapshot(() =>
-      this.#embodiment.observe(this.#world(), agentId),
+      project(this.#embodiment.observe(this.#world(), agentId, visits)),
     );
   }
 
-  /** @param {string} agentId @param {unknown} request */
-  act(agentId, request) {
+  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]} [visits] */
+  act(agentId, request, visits = []) {
     const action = normalizeAction(request);
     const result = withImmediateTransaction(this.db, () => {
       const world = this.#world();
       const avatar = this.#embodiment.requireAvatar(agentId);
+      if (
+        this.db
+          .prepare(
+            "SELECT 1 FROM habitat_requests WHERE avatar_id=? AND request_id=?",
+          )
+          .get(avatar.id, action.requestId)
+      )
+        throw Error("GAIA_REQUEST_CONFLICT");
       const replay = this.#embodiment.replay(avatar, action);
       if (replay.result) return replay.result;
       this.#sampleClock(world);
@@ -161,6 +211,7 @@ export class WorldKernel {
         avatar,
         action,
         replay.digest,
+        visits,
       );
     });
     if (!result) throw Error("GAIA_BACKLOG_PENDING");
@@ -207,11 +258,43 @@ export class WorldKernel {
         atMs: row.at_ms,
         type: row.type,
         entityId: row.entity_id,
+        ...(row.place_id !== null && { placeId: row.place_id }),
         causeSeq: row.cause_seq,
         requestId: row.request_id,
         rule: row.rule,
         payload: JSON.parse(/** @type {string} */ (row.payload)),
       }));
+  }
+
+  /** @param {string} agentId @param {number} after @param {number} limit
+   * @param {import("./embodiment.mjs").VisitGrant[]} visits
+   * @param {(view:ReturnType<Embodiment["observe"]>)=>string[]} selectEntities
+   */
+  visibleEvents(agentId, after, limit, visits, selectEntities) {
+    return this.observeWith(
+      agentId,
+      (view) => {
+        const visible = new Set([view.avatar.id, ...selectEntities(view)]);
+        const pages = this.events(after, limit);
+        const events = pages
+          .filter(
+            (event) =>
+              event.placeId === view.place.id &&
+              (event.entityId === null ||
+                visible.has(/** @type {string} */ (event.entityId))),
+          )
+          .map(({ seq, atMs, type, entityId, placeId, causeSeq }) => ({
+            seq,
+            atMs,
+            type,
+            entityId,
+            placeId,
+            causeSeq,
+          }));
+        return { events, nextAfter: pages.at(-1)?.seq ?? after };
+      },
+      visits,
+    );
   }
 
   advance() {
@@ -499,13 +582,14 @@ export class WorldKernel {
   }
 
   /** @param {number} atMs @param {string} type
-   * @param {{entityId?:string|null,causeSeq?:number|null,requestId?:string|null,rule?:string|null,payload?:Record<string,unknown>}} [event]
+   * @param {{entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,rule?:string|null,payload?:Record<string,unknown>}} [event]
    */
   #event(
     atMs,
     type,
     {
       entityId = null,
+      placeId = null,
       causeSeq = null,
       requestId = null,
       rule = null,
@@ -514,11 +598,13 @@ export class WorldKernel {
   ) {
     const row = this.db
       .prepare(
-        "INSERT INTO events(at_ms,type,entity_id,cause_seq,request_id,rule,payload) VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO events(at_ms,type,entity_id,place_id,cause_seq,request_id,rule,payload) VALUES(?,?,?,COALESCE(?,(SELECT place_id FROM entities WHERE id=?)),?,?,?,?)",
       )
       .run(
         atMs,
         type,
+        entityId,
+        placeId,
         entityId,
         causeSeq,
         requestId,

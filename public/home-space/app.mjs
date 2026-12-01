@@ -1,3 +1,4 @@
+import { openHabitat } from "./habitat.mjs";
 import { createSocialView } from "./social.mjs";
 import { decorateSceneObject } from "./scene-decoration.mjs";
 import { catalog } from "../home-preview/catalog.mjs";
@@ -131,6 +132,7 @@ function clearView(message = "登录或连接需要重新验证。") {
   pending = null;
   dirty = false;
   blocked = false;
+  closeHabitat?.();
   clearTimeout(contentTimer);
   contentTicket++;
   socialView?.close();
@@ -554,6 +556,7 @@ async function refresh(animate = false) {
     const info = await api("/api/home/overview");
     if (request !== ticket) return;
     overview = info;
+    $("habitat-open").hidden = !info.habitatResidents?.length;
     const nextRoute = parseRoute(),
       next =
         nextRoute.type === "study"
@@ -1314,7 +1317,9 @@ function legacyDesktopPermissions(form, current, policy) {
   };
 }
 
+let closeHabitat;
 function openReader(action) {
+  closeHabitat?.();
   if (!overview || !envelope || $("stage").inert) return;
   $("reader").dataset.kind = action;
   const dialog = $("reader");
@@ -1345,6 +1350,7 @@ function openReader(action) {
     }
   }
   $("reader-title").textContent = {
+    habitat: "居民所在地",
     board: "客厅留言板",
     guide: "参观小册",
     intro: "介绍卡",
@@ -1354,6 +1360,22 @@ function openReader(action) {
     desktop: "桌面小窝设置",
     letters: `${name(route.agentId)}的信件`,
   }[action];
+  if (action === "habitat") {
+    if (!dialog.open) dialog.showModal();
+    closeHabitat = openHabitat($("reader-content"), {
+      residents: overview.habitatResidents || [],
+      read: (id) => api("/api/home/habitat?agentId=" + encodeURIComponent(id)),
+      current: () => dialog.open && readerAction === action && !!overview,
+      visit: (place, id) => {
+        dialog.close();
+        if (place === "garden") location.assign("/?view=garden");
+        else if (place.startsWith("room:"))
+          location.hash = "room/" + encodeURIComponent(id);
+        else location.hash = place;
+      },
+    });
+    return;
+  }
   if (action === "desktop") {
     if (!dialog.open) dialog.showModal();
     void desktopSettings($("reader-content"), contentTicket);
@@ -1417,6 +1439,8 @@ function openReader(action) {
   if (!dialog.open) dialog.showModal();
 }
 $("reader").addEventListener("close", () => {
+  closeHabitat?.();
+  closeHabitat = undefined;
   clearTimeout(contentTimer);
   contentTicket++;
   socialView?.close();
@@ -1557,7 +1581,12 @@ setInterval(async () => {
     }
     const presentationChanged =
       JSON.stringify(info) !== JSON.stringify(overview);
+    const residentsChanged =
+      JSON.stringify(info.habitatResidents) !==
+      JSON.stringify(overview.habitatResidents);
     overview = info;
+    $("habitat-open").hidden = !info.habitatResidents?.length;
+    if (residentsChanged && readerAction === "habitat") openReader("habitat");
     if (["intro", "works", "gifts"].includes(readerAction)) await loadContent();
     if (currentTicket !== ticket) return;
     if (presentationChanged) {
@@ -1599,6 +1628,10 @@ $("desktop-open").onclick = () => {
   openReader("desktop");
 };
 
+$("habitat-open").onclick = () => {
+  $("menu").close();
+  openReader("habitat");
+};
 $("social-open").onclick = () => {
   $("menu").close();
   openReader("social");

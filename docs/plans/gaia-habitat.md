@@ -1,6 +1,6 @@
 # Project Gaia Phase III · Habitat 栖居
 
-状态为后续阶段设计。依赖 Genesis 的命令、回执、逻辑时间与事件游标，以及 Embodiment 的居民身份、在场和局部感知。现有实现及可执行回归入口见[世界模块审计](gaia-habitat-audit.md)。
+运行入口见[栖居使用指南](../GAIA-HABITAT.md)。依赖 Genesis 的命令、回执、逻辑时间与事件游标，以及 Embodiment 的居民身份、在场和局部感知。现有实现及可执行回归入口见[世界模块审计](gaia-habitat-audit.md)。
 
 ## 1. 阶段目标与边界
 
