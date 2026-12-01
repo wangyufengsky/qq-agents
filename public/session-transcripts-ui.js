@@ -137,7 +137,9 @@ function transcriptCatalogMarkup(sessions, selection, query) {
 
 function renderTranscripts() {
   const scope = new URLSearchParams(location.search).get("scope");
-  if (Object.hasOwn(transcriptScopeLabels, scope)) transcriptScope = scope;
+  transcriptScope = Object.hasOwn(transcriptScopeLabels, scope)
+    ? scope
+    : "chat";
   const content = $("#content");
   const agentId = roleId;
   if (!agentId) {

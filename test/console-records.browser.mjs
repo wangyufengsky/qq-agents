@@ -231,6 +231,24 @@ try {
       document.querySelector("#memory-page-number")?.textContent === "第 2 页",
   );
   assert.equal(await page.locator("#memory-source").inputValue(), "@subject");
+  await page.goto(base + "/?view=transcripts&agentId=agent-0");
+  await page
+    .locator('[data-transcript-scope="chat"][aria-pressed="true"]')
+    .waitFor();
+  await page.locator(".atlas-trail [data-role-destination=atlas]").click();
+  await page.locator('.atlas-map [data-role-destination="subject"]').click();
+  await page.getByRole("link", { name: "主人格会话 ↗" }).click();
+  await page
+    .locator('[data-transcript-scope="subject"][aria-pressed="true"]')
+    .waitFor();
+  await page.goBack();
+  await page.locator("#subject-search").waitFor();
+  await page.goBack();
+  await page.locator(".atlas-portrait").waitFor();
+  await page.goBack();
+  await page
+    .locator('[data-transcript-scope="chat"][aria-pressed="true"]')
+    .waitFor({ timeout: 4000 });
   assert.deepEqual(errors, []);
   await context.close();
   console.log(
