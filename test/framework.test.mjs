@@ -246,6 +246,50 @@ test("build identity includes vendor assets and a source checkout always prefers
   assert.equal(new FrameworkKnowledge(s).version.modified, true);
 });
 
+test("a failed worktree status preserves the checkout commit and blocks a build manifest", (t) => {
+  const root = temp(t);
+  for (const file of [
+    "scripts/framework-build.mjs",
+    "src/core/framework-knowledge.mjs",
+  ]) {
+    const copy = path.join(root, file);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(new URL("../" + file, import.meta.url), copy);
+  }
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git("init");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
+  const head = git("rev-parse", "HEAD");
+  // Only status reads the index. HEAD is still verifiable in this checkout.
+  fs.writeFileSync(path.join(root, ".git/index"), "invalid");
+  const version = new FrameworkKnowledge({ root }).version;
+  assert.equal(version.commit, head);
+  assert.equal(version.modified, null);
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        [path.join(root, "scripts/framework-build.mjs"), "--commit", head],
+        { stdio: "pipe" },
+      ),
+    /FRAMEWORK_BUILD_REQUIRES_CLEAN_COMMIT/,
+  );
+  assert.equal(fs.existsSync(path.join(root, "framework-build.json")), false);
+});
+
 test("an unreadable source repository cannot silently fall back to an old build manifest", (t) => {
   const s = source(t);
   fs.writeFileSync(path.join(s.root, ".git"), "gitdir: missing-repository\n");

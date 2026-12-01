@@ -72,11 +72,13 @@ export function gitVersion(root) {
     }
     const commit = run(["rev-parse", "HEAD"]);
     if (!commitPattern.test(commit)) return null;
-    return {
-      commit,
-      modified: !!run(["status", "--porcelain", "--untracked-files=normal"]),
-      provenance: "git",
-    };
+    let modified = null;
+    try {
+      modified = !!run(["status", "--porcelain", "--untracked-files=normal"]);
+    } catch {
+      // A failed index scan cannot invalidate a HEAD already read from this checkout.
+    }
+    return { commit, modified, provenance: "git" };
   } catch {
     return null;
   }
