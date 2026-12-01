@@ -84,7 +84,7 @@ export async function dreamLag(runtime, agentId, minimum = Infinity) {
     WHERE e.agent_id=? AND e.conversation='@gaia' AND e.seq<=?
       AND e.kind='gaia.experience' AND e.origin='gaia' AND e.status='observed'
       AND json_extract(e.payload,'$.worldId')=?
-      AND (json_extract(e.payload,'$.eventSeq')=? OR EXISTS (
+      AND (json_extract(e.payload,'$.eventSeq')=? OR json_extract(e.payload,'$.societyFact.rootSeq')=? OR EXISTS (
         SELECT 1 FROM json_each(e.payload,'$.facts') AS fact
         WHERE CASE WHEN fact.type='object' THEN json_extract(fact.value,'$.seq') END=?
       ))
@@ -109,6 +109,7 @@ export async function dreamLag(runtime, agentId, minimum = Infinity) {
               agentId,
               starts.events,
               worldId,
+              Number(seq),
               Number(seq),
               Number(seq),
             );

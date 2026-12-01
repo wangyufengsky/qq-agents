@@ -1,4 +1,5 @@
 // @ts-check
+import { societyFact } from "../memory/world-experience.mjs";
 import { randomUUID } from "node:crypto";
 import { matchingWorldIntentions } from "../memory/world-intentions.mjs";
 
@@ -32,7 +33,20 @@ const gardenTypes = new Set([
 ]);
 const quietGardenTypes = new Set(["harvest", "water", "planted"]);
 
+const societyTypes = new Set([
+  "society.activity.invited",
+  "society.activity.completed",
+  "society.item.offered",
+  "society.item.accepted",
+  "society.item.declined",
+  "society.proposal.adopted",
+  "society.proposal.rejected",
+  "society.proposal.conflicted",
+]);
+
 const prompts = {
+  society:
+    "社区出现一项相关变化。你可以自行查看获准的社区历史、继续计划或选择休息。",
   activity: "你的世界活动有了结算。可以查看世界、继续计划或选择休息。",
   local: "附近的世界有了变化。可以观察当前地点、继续计划或选择休息。",
   intent: "你的一项世界意愿遇到了相关变化。可以重读意愿并自行选择下一步。",
@@ -43,8 +57,8 @@ const prompts = {
 /** @typedef {{id:string}} Agent */
 /** @typedef {{world:{db:Db},worldId:string,generation:string,memory:Memory}} Scope */
 /** @typedef {{place:{id:string},avatar:{id:string},entities:{id:string}[]}} View */
-/** @typedef {{source:"world"|"garden",seq:number,type:string}} Ref */
-/** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null}} Source */
+/** @typedef {{source:"world"|"garden",seq:number,type:string,rootSeq?:number}} Ref */
+/** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null,rootSeq?:number,relation?:"public"|"participant"}} Source */
 /** @typedef {{key:string,priority:number,prompt:keyof typeof prompts,intentIds:string[]}} Relevance */
 /** @typedef {{id:string,key:string,source:Ref,priority:number,readyAt:number,expiresAt:number,attempts:number,status:"pending"|"reserved"|"unknown"|"presented",intentIds?:string[],turnId?:string,settledAt?:number}} Candidate */
 /** @typedef {{worldId:string,generation:string,worldSeq:number,gardenSeq:number,epoch:string,nextAt:number,queue:Candidate[]}} Queue */
@@ -109,6 +123,16 @@ function trim(state, now) {
 
 /** @param {Queue} state @param {Ref} source @param {Relevance} relevance @param {number} now */
 function enqueue(state, source, relevance, now) {
+  if (
+    source.rootSeq !== undefined &&
+    state.queue.some(
+      (item) =>
+        item.key === relevance.key &&
+        (item.status === "reserved" ||
+          (item.settledAt ?? 0) > now - ACK_WINDOW),
+    )
+  )
+    return;
   const prior = state.queue.find(
     (item) => item.expiresAt > now && item.key === relevance.key,
   );
@@ -180,7 +204,11 @@ export class GaiaLife {
       ordinary,
       entityId = event.entityId ?? null,
       activityId;
-    if (source === "world") {
+    const society = source === "world" && event.relation !== undefined;
+    if (society) {
+      own = event.relation === "participant";
+      ordinary = societyTypes.has(type);
+    } else if (source === "world") {
       const activity = activityTypes.has(type);
       const visible = view.entities.some(({ id }) => id === entityId);
       own = activity && entityId === view.avatar.id;
@@ -226,18 +254,21 @@ export class GaiaLife {
     }).map(({ id }) => id);
     if (!ordinary && !intentIds.length) return undefined;
     return {
-      key:
-        source +
-        ":" +
-        (activityId ??
-          (activityTypes.has(type) ? event.causeSeq : entityId) ??
-          type),
+      key: society
+        ? `society:${event.rootSeq}:${type}`
+        : source +
+          ":" +
+          (activityId ??
+            (activityTypes.has(type) ? event.causeSeq : entityId) ??
+            type),
       priority: (intentIds.length ? 20 : 0) + (own ? 10 : 1),
       prompt: intentIds.length
         ? "intent"
-        : own && source === "world"
-          ? "activity"
-          : "local",
+        : society
+          ? "society"
+          : own && source === "world"
+            ? "activity"
+            : "local",
       intentIds,
     };
   }
@@ -261,7 +292,21 @@ export class GaiaLife {
     )
       return undefined;
     try {
-      if (item.source.source === "world") {
+      let event;
+      if (item.source.rootSeq !== undefined) {
+        const { events } = this.runtime.gaia.societyEventsFor(
+          agent.id,
+          item.source.seq - 1,
+          1,
+        );
+        event = societyFact(events[0]);
+        if (
+          event?.seq !== item.source.seq ||
+          event.rootSeq !== item.source.rootSeq ||
+          event.type !== item.source.type
+        )
+          return undefined;
+      } else if (item.source.source === "world") {
         const { events } = this.runtime.gaia.visibleEventsFor(
           agent.id,
           item.source.seq - 1,
@@ -269,7 +314,7 @@ export class GaiaLife {
         );
         if (events[0]?.seq !== item.source.seq) return undefined;
       }
-      const event = sourceFact(scope, item.source);
+      event ??= sourceFact(scope, item.source);
       if (!event) return undefined;
       return this.#relevance(
         scope,
@@ -332,7 +377,12 @@ export class GaiaLife {
       // The source may carry private payload. Supplement only already
       // visible facts, and retain only event keys in the delivery queue.
       const world = /** @type {Source[]} */ (visible.events).flatMap(
-        ({ seq, type }) => {
+        /** @returns {Source[]} */ (projection) => {
+          if (projection.relation !== undefined) {
+            const safe = societyFact(projection);
+            return safe ? [safe] : [];
+          }
+          const { seq, type } = projection;
           const event = sourceFact(scope, { source: "world", seq, type });
           return event ? [event] : [];
         },
@@ -352,7 +402,14 @@ export class GaiaLife {
             if (relevance)
               enqueue(
                 state,
-                { source, seq: event.seq, type: event.type },
+                {
+                  source,
+                  seq: event.seq,
+                  type: event.type,
+                  ...(event.rootSeq !== undefined && {
+                    rootSeq: event.rootSeq,
+                  }),
+                },
                 relevance,
                 now,
               );

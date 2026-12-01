@@ -1,4 +1,8 @@
 // @ts-check
+import {
+  currentSocietyFact,
+  societyFact,
+} from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
 import { createHash } from "node:crypto";
 
@@ -55,9 +59,13 @@ function experience(tool, view) {
         kind: entity.kind,
         version: entity.version,
       };
-      if (entity.kind !== "plant") return result;
+      if (entity.kind !== "plant" && entity.kind !== "garden-plant")
+        return result;
       return {
         ...result,
+        ...(typeof entity.state.cropId === "string" && {
+          cropId: entity.state.cropId,
+        }),
         stage: entity.state.stage,
         moist: entity.state.moist,
       };
@@ -69,7 +77,7 @@ function experience(tool, view) {
     }));
     return {
       key: ["observation", view.observationId],
-      body: `在世界地点 ${view.place.id} 看见：${objects.map((/** @type {any} */ e) => [e.id, e.stage, typeof e.moist === "boolean" ? (e.moist ? "湿润" : "干燥") : null].filter(Boolean).join(" ")).join("、") || "没有可见物件"}。`,
+      body: `在世界地点 ${view.place.id} 看见：${objects.map((/** @type {any} */ e) => [e.id, e.cropId, e.stage, typeof e.moist === "boolean" ? (e.moist ? "湿润" : "干燥") : null].filter(Boolean).join(" ")).join("、") || "没有可见物件"}。`,
       payload: {
         observationId: view.observationId,
         placeId: view.place.id,
@@ -92,43 +100,129 @@ function experience(tool, view) {
   };
 }
 
+/** @typedef {import("../memory/world-experience.mjs").SocietyFact} SocietyFact */
+
+/** @param {unknown} value @returns {SocietyFact[]} */
+function societyFacts(value) {
+  return Array.isArray(value)
+    ? value.flatMap((row) => {
+        const fact = societyFact(row);
+        return fact ? [fact] : [];
+      })
+    : [];
+}
+
+/** @param {SocietyFact} fact */
+function societyExperience(fact) {
+  return {
+    key: ["society", fact.seq],
+    body: `在模拟世界的社区历史中${fact.relation === "participant" ? "确认自己参与的事实" : "看到公共事实"}：${fact.type}。`,
+    payload: { societyFact: fact, eventSeq: fact.seq },
+  };
+}
+
+/** @param {any} runtime @param {any} ctx @param {{worldId:string,logicalMs?:number,events:unknown[]}} projection @param {()=>boolean} current */
+export function offerSocietyHistory(
+  runtime,
+  ctx,
+  projection,
+  current = () => true,
+) {
+  return stageExperiences(
+    runtime,
+    ctx,
+    "gaia_history",
+    projection,
+    current,
+    societyFacts(projection.events),
+    [],
+  );
+}
+
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current */
 export function offerWorldExperience(runtime, ctx, tool, projection, current) {
+  const socialAction =
+    projection.domain === "society" && projection.eventSeq !== undefined;
+  const facts =
+    tool === "gaia_observe"
+      ? societyFacts(projection.society?.history)
+      : socialAction
+        ? societyFacts([projection.societyFact])
+        : [];
+  // A society receipt and a later history read name the exact same fact.
+  // Do not create a second generic receipt root for that event.
+  return stageExperiences(
+    runtime,
+    ctx,
+    tool,
+    projection,
+    current,
+    facts,
+    socialAction ? [] : [experience(tool, projection)],
+  );
+}
+
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
+ * @param {SocietyFact[]} facts @param {{key:unknown[],body:string,payload:Record<string,unknown>}[]} entries
+ */
+function stageExperiences(
+  runtime,
+  ctx,
+  tool,
+  projection,
+  current,
+  facts,
+  entries,
+) {
   const expected = structuredClone(projection);
+  const history = facts.map(societyExperience);
+  const authorized = () => {
+    try {
+      runtime.assertActive(ctx);
+      return (
+        current() &&
+        facts.every((fact) =>
+          currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact),
+        )
+      );
+    } catch {
+      return false;
+    }
+  };
   runtime.stageToolOutput(ctx, projection, [
     {
       value: projection,
       expected,
-      current,
+      current: authorized,
       commit() {
-        if (!current()) return false;
-        const entry = experience(tool, expected);
-        const digest = createHash("sha256")
-          .update(JSON.stringify([expected.worldId, ...entry.key]))
-          .digest("hex");
-        // The memory event is itself the durable confirmation. No second table
-        // or cross-database write must succeed to turn a receipt into history.
+        if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         const now = runtime.now();
         memory.store.transaction(() => {
-          memory.append({
-            dedupe: "gaia-experience:" + digest,
-            kind: "gaia.experience",
-            direction: "internal",
-            origin: "gaia",
-            status: "observed",
-            conversation: "@gaia",
-            connectionId: runtime.agent(ctx.agentId).connectionId,
-            observedAt: new Date(now).toISOString(),
-            body: entry.body,
-            payload: {
-              worldId: expected.worldId,
-              logicalMs: expected.logicalMs,
-              tool,
-              ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
-              ...entry.payload,
-            },
-          });
+          const connectionId = runtime.agent(ctx.agentId).connectionId;
+          for (const entry of [...entries, ...history]) {
+            const digest = createHash("sha256")
+              .update(JSON.stringify([expected.worldId, ...entry.key]))
+              .digest("hex");
+            memory.append({
+              dedupe: "gaia-experience:" + digest,
+              kind: "gaia.experience",
+              direction: "internal",
+              origin: "gaia",
+              status: "observed",
+              conversation: "@gaia",
+              connectionId,
+              observedAt: new Date(now).toISOString(),
+              body: entry.body,
+              payload: {
+                worldId: expected.worldId,
+                logicalMs: expected.logicalMs,
+                tool,
+                ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
+                ...entry.payload,
+              },
+            });
+          }
           if (tool === "gaia_act" || tool === "gaia_action_status") {
             const { requestId, status, eventSeq, activityId } = expected;
             recordWorldIntentionFeedback(
