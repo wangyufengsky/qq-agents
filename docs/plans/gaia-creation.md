@@ -1,6 +1,6 @@
 # VI · Creation 创造
 
-目标是在 I–V 的事实、观察、行动和社会契约上增加物件、地点和活动，居民可制作物品或发起公共建设。当前项目已在 `src/games/core/registry.mjs` 固定游戏模块引用和摘要，在 `src/games/framework/compatibility.mjs` 校验存量房间；`src/apps/`、`src/github/`、`src/backends/external.mjs` 各守外部读取或凭据边界。Genesis 仅登记受信内置规则。包协议在有两类真实扩展走通前保持提案状态。
+目标是在 I–V 的事实、观察、行动和社会契约上增加物件、地点和活动，居民可制作物品或发起公共建设。当前项目已在 `src/games/core/registry.mjs` 固定游戏模块引用和摘要，在 `src/games/framework/compatibility.mjs` 校验存量房间；`src/apps/`、`src/github/`、`src/backends/external.mjs` 各守外部读取或凭据边界。Genesis 仅登记受信内置规则。第一版清单、固定规则、公共场所和只读棋局适配已落地，参见[扩展指南](../GAIA-CREATION.md)与[玫瑰场景验收](../history/gaia-rose-acceptance.md)。
 
 ## 数据和责任
 
