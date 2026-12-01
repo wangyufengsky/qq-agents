@@ -1,4 +1,5 @@
 // @ts-check
+import { deepReviewCandidates, recordReview } from "./review.mjs";
 import { sampleStoryMaterial } from "./story.mjs";
 import { randomUUID } from "node:crypto";
 import { prepared } from "../core/recall-boundary.mjs";
@@ -15,7 +16,7 @@ import { parsePatch, validateEvidence } from "./validator.mjs";
 
 /** @typedef {import("./source-filter.mjs").Watermarks} Watermarks */
 /** @typedef {import("./source-filter.mjs").DreamSource} Source */
-/** @typedef {{runId:string,agentId:string,cursorStart:Watermarks,cursorEnd:Watermarks,snapshotVersion:number,items:Source[]}} Snapshot */
+/** @typedef {{runId:string,agentId:string,cursorStart:Watermarks,cursorEnd:Watermarks,snapshotVersion:number,review?:import("./review.mjs").Review[],items:Source[]}} Snapshot */
 /** @typedef {{id:string,agent_id:string,scope_id:string,category:string,subject_key:string,content:string,epistemic_status:string,importance:number,confidence:number,status:string,version:number,from_private:number,source_scopes_json:string,merged_into:string|null,valid_from:string,valid_to:string|null,created_at:string,updated_at:string}} Cognition */
 /** @typedef {{runtime:any,agentId:string,conversation:string}} Scope */
 /** @typedef {import("node:sqlite").DatabaseSync} Database */
@@ -147,6 +148,9 @@ export function startDream(
       cursorStart: starts,
       cursorEnd: mode === "imaginative" ? allDreamSources : cursorEnd,
       snapshotVersion: version,
+      ...(mode === "deep" && {
+        review: deepReviewCandidates(runtime, agentId, cursorEnd),
+      }),
       items: items.sort(
         (a, b) =>
           Number(b.type === "correction") - Number(a.type === "correction"),
@@ -397,22 +401,7 @@ export function planDreamPatch(runtime, snapshot, input, access) {
           "SELECT DISTINCT source_id,source_revision,source_type FROM cognition_evidence WHERE agent_id=? AND cognition_id=?",
         ).all(agentId, before.id)
       );
-      const personal =
-        category === "reflection" &&
-        status === "subjective" &&
-        before.epistemic_status === "subjective" &&
-        !before.subject_key.startsWith("user:") &&
-        Boolean(
-          prepared(
-            db,
-            `SELECT 1 FROM cognition_revisions WHERE agent_id=? AND cognition_id=? AND version=1
-          AND json_extract(after_json,'$.epistemic_status')='subjective'`,
-          ).get(agentId, before.id),
-        );
-      const speaker =
-        category === "preference"
-          ? /^user:(\d+):/.exec(before.subject_key)?.[1]
-          : undefined;
+      const { personal, speaker } = cognitionPerspective(db, before, status);
       const support = cognitionSupport(
         reader,
         previous,
@@ -486,6 +475,27 @@ export function planDreamPatch(runtime, snapshot, input, access) {
     });
   }
   return { changes, links, time };
+}
+
+/** @param {Database} db @param {Cognition} row @param {string} [status] */
+export function cognitionPerspective(db, row, status = row.epistemic_status) {
+  const personal =
+    row.category === "reflection" &&
+    status === "subjective" &&
+    row.epistemic_status === "subjective" &&
+    !row.subject_key.startsWith("user:") &&
+    Boolean(
+      prepared(
+        db,
+        `SELECT 1 FROM cognition_revisions WHERE agent_id=? AND cognition_id=? AND version=1
+          AND json_extract(after_json,'$.epistemic_status')='subjective'`,
+      ).get(row.agent_id, row.id),
+    );
+  const speaker =
+    row.category === "preference"
+      ? /^user:(\d+):/.exec(row.subject_key)?.[1]
+      : undefined;
+  return { personal, speaker };
 }
 
 /** @param {Evidence} source */
@@ -667,6 +677,8 @@ export function commitDream(runtime, snapshot, input, access) {
           .changes,
       );
     const version = snapshotVersion + Number(changesCount > 0);
+    if (snapshot.review)
+      recordReview(store.bind(agentId), snapshot.review, runtime.now());
     if (changesCount) rebuildAwakening(runtime, agentId, version, time);
     for (const partition of SOURCE_PARTITIONS)
       prepared(

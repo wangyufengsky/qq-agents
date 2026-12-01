@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import { roleRest, roleTurnBusy } from "../core/role-rest.mjs";
 import { rhythmStatus } from "../core/rhythm.mjs";
 import { prepared } from "../core/recall-boundary.mjs";
+import { deepReviewCandidates } from "./review.mjs";
 import { checkpoint } from "./store.mjs";
 import {
   dreamSources,
@@ -156,6 +157,8 @@ export class DreamScheduler {
     this.started = runtime.now();
     this.next = this.started;
     this.scanning = false;
+    /** @type {Map<string,{version:number,time:number}>} */
+    this.noReview = new Map();
     /** @type {Map<string,number>} */
     this.lastActivity = new Map();
   }
@@ -195,6 +198,20 @@ export class DreamScheduler {
           this.scanning = false;
         }),
     );
+  }
+
+  /** @param {string} agentId @param {number} now */
+  needsReview(agentId, now) {
+    const cp = checkpoint(this.runtime.memory.db, agentId);
+    const previous = this.noReview.get(agentId);
+    if (previous?.version === cp.version && now - previous.time < 60 * minute)
+      return false;
+    if (deepReviewCandidates(this.runtime, agentId, cp.starts).length)
+      return true;
+    // A sleeping role with no eligible material should not retrace the same
+    // diaries on every one-minute scheduler tick.
+    this.noReview.set(agentId, { version: cp.version, time: now });
+    return false;
   }
 
   /** @param {any} role */
@@ -256,7 +273,11 @@ export class DreamScheduler {
         deep &&
         (!sleeping || stillSleeping) &&
         lag &&
-        (lag.events || lag.diaries || lag.corrections || lag.board)
+        (lag.events ||
+          lag.diaries ||
+          lag.corrections ||
+          lag.board ||
+          this.needsReview(role.id, now))
       ) {
         void runtime.dreams
           .run(role.id, {
