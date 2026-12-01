@@ -1,3 +1,4 @@
+import { groupCognitionReferences } from "../dream/library.mjs";
 import {
   assertNoSocialDisclosure,
   parseSocialMarker,
@@ -105,6 +106,21 @@ export function ownedStoryReceipt(runtime, ctx, id) {
         .get(ctx.agentId, id.slice(6)),
     )
   );
+}
+// Cache only within one authorization decision: sources and direct reads can change between calls.
+export function groupCognitionCitationCheck(runtime, ctx) {
+  const groups = new Map();
+  return (id) => {
+    const refs = ctx.privateRead.cognitionCitations?.get(id);
+    return (
+      !!refs?.length &&
+      refs.every((ref) => {
+        if (!groups.has(ref))
+          groups.set(ref, groupCognitionReferences(runtime, ctx, ref));
+        return groups.get(ref)?.has(id);
+      })
+    );
+  };
 }
 export function sourceCounts(runtime, ctx) {
   const counts = {};
@@ -292,7 +308,13 @@ export function authorizeExternal(
   runtime,
   ctx,
   request,
-  { requestEventId, fixed = false, privateRepository, matchesHumanInput } = {},
+  {
+    requestEventId,
+    fixed = false,
+    privateRepository,
+    matchesHumanInput,
+    publicWebRead = false,
+  } = {},
 ) {
   runtime.assertActive(ctx);
   assertNoSocialDisclosure(runtime, ctx);
@@ -352,10 +374,15 @@ export function authorizeExternal(
           ? "human-input"
           : "configured-url",
     };
+  const citationOnly =
+    publicWebRead &&
+    request.tool === "web_fetch" &&
+    groupCognitionCitationCheck(runtime, ctx);
   const records = [...ctx.privateRead]
     .filter(
       (id) =>
         !ownedStoryReceipt(runtime, ctx, id) &&
+        !(citationOnly && citationOnly(id)) &&
         sourceClass(runtime, ctx, id) !== "public-platform",
     )
     .sort();
