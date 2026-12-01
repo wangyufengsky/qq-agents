@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
 import {
@@ -11,8 +13,14 @@ import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-function setup(t, configure = () => {}, enableGaia = false) {
+function setup(
+  t,
+  configure = () => {},
+  enableGaia = false,
+  enableDesktop = false,
+) {
   const cfg = config(2);
+  cfg.desktopHome.enabled = enableDesktop;
   if (enableGaia) {
     cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
     for (const role of cfg.agents) {
@@ -288,4 +296,125 @@ test("a standalone Gaia pause does not alter the legacy garden's active time", (
   runtime.syncGaia();
   assert.equal(world.status().logicalMs, paused.logicalMs);
   assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+});
+
+function registerGardenTurn(t, runtime, ctx) {
+  const key = ctx.agentId + "|" + ctx.conversation;
+  ctx.turnId = randomUUID();
+  runtime.running.set(key, ctx);
+  t.after(() => runtime.running.delete(key));
+  return ctx;
+}
+
+async function observeGardenService(runtime, ctx) {
+  const view = await runtime.callTool(ctx, "gaia_observe", {});
+  const service = view.services.find(({ id }) => id === "service:garden");
+  assert.ok(service?.operations.some(({ tool }) => tool === "garden_read"));
+  return service;
+}
+
+function useGardenService(runtime, ctx, service, operation, parameters = {}) {
+  return runtime.callTool(ctx, "gaia_act", {
+    requestId: randomUUID(),
+    action: "use-service",
+    target: service.id,
+    expectedVersion: service.version,
+    operation,
+    parameters,
+  });
+}
+
+test("an authorized garden manager's QQ chat observes public data and keeps the separate watering delegation entry", async (t) => {
+  const { runtime } = setup(t, undefined, true);
+  const subject = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, gardener.id, "@subject"),
+  );
+  const subjectService = await observeGardenService(runtime, subject);
+  assert(subjectService.operations.some(({ tool }) => tool === "garden_act"));
+  assert(
+    (await useGardenService(runtime, subject, subjectService, "garden_read"))
+      .stock,
+  );
+  const action = {
+    kind: "set_board_note",
+    args: { scope: "garden", text: "主人格园艺" },
+  };
+  await useGardenService(
+    runtime,
+    subject,
+    subjectService,
+    "garden_act",
+    action,
+  );
+
+  const ctx = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, gardener.id, "private:30000"),
+  );
+  const service = await observeGardenService(runtime, ctx);
+  assert(!service.operations.some(({ tool }) => tool === "garden_act"));
+  assert(
+    runtime
+      .toolsForContext(runtime.agent(gardener.id), ctx)
+      .includes("garden_act"),
+  );
+  const read = await useGardenService(runtime, ctx, service, "garden_read");
+  assert.equal(read.stock, undefined);
+  assert.equal(read.balance, undefined);
+  for (const parameters of [
+    action,
+    { kind: "delegate_water", args: { eventId: randomUUID() } },
+  ])
+    await assert.rejects(
+      useGardenService(runtime, ctx, service, "garden_act", parameters),
+      {
+        message: "GAIA_TARGET_UNAVAILABLE",
+      },
+    );
+});
+
+test("an attended desktop turn loses Gaia gardening access when the active visit ends", async (t) => {
+  const { runtime } = setup(t, undefined, true, true);
+  runtime.desktopVisits.command({ client: randomUUID(), action: "sync" });
+  const live = runtime.desktopVisits.live;
+  assert(live);
+  live.room.members[gardener.id] = "here";
+  live.visits.set(gardener.id, {});
+  const ctx = registerGardenTurn(
+    t,
+    runtime,
+    runtime.makeContext(gardener.id, DESKTOP_CONVERSATION, {
+      controller: new AbortController(),
+      assertCurrent() {},
+      decide() {},
+      unified: true,
+      kind: "activity",
+    }),
+  );
+  ctx.backendInputEpoch = ctx.inputEpoch;
+  const attended = await observeGardenService(runtime, ctx);
+  assert(attended.operations.some(({ tool }) => tool === "garden_act"));
+  assert((await useGardenService(runtime, ctx, attended, "garden_read")).stock);
+  const action = {
+    kind: "set_board_note",
+    args: { scope: "garden", text: "桌面园艺" },
+  };
+  await useGardenService(runtime, ctx, attended, "garden_act", action);
+
+  live.visits.delete(gardener.id);
+  const departed = await observeGardenService(runtime, ctx);
+  assert(!departed.operations.some(({ tool }) => tool === "garden_act"));
+  assert.equal(
+    (await useGardenService(runtime, ctx, departed, "garden_read")).stock,
+    undefined,
+  );
+  await assert.rejects(
+    useGardenService(runtime, ctx, attended, "garden_act", action),
+    {
+      message: "GAIA_TARGET_UNAVAILABLE",
+    },
+  );
 });
