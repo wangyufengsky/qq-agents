@@ -15,6 +15,7 @@ import {
 } from "./society-items.mjs";
 import { societyCommandSchema } from "./society-protocol.mjs";
 import { isRejection, requireActor, state } from "./society-state.mjs";
+import { gameObserved } from "./subworld-game.mjs";
 
 export { societyCommandSchema };
 
@@ -181,20 +182,28 @@ export function societyEventsFor(world, agentId, after = 0, limit = 100) {
   });
 }
 
-/** @param {import("./society-state.mjs").Context} ctx */
-function recentFacts(ctx) {
+/** @param {import("./society-state.mjs").Context} ctx @param {string[]} gameRoomIds */
+function recentFacts(ctx, gameRoomIds) {
   const { db, actor } = ctx;
   const page = db
     .prepare(
       `WITH page AS (
     SELECT e.seq,e.at_ms,e.type,e.cause_seq FROM society_event_audiences a JOIN events e ON e.seq=a.seq
     LEFT JOIN society_event_members m ON m.seq=a.seq AND m.avatar=:avatar
-    WHERE m.avatar IS NOT NULL OR a.public_place=:place ORDER BY e.seq DESC LIMIT 24
+    WHERE (m.avatar IS NOT NULL OR a.public_place=:place)
+      AND (e.type<>:gameType OR (:gameRooms<>'[]' AND EXISTS (
+        SELECT 1 FROM creation_external_facts source
+        WHERE source.event_seq=e.seq
+          AND source.room_id IN (SELECT value FROM json_each(:gameRooms))
+      )))
+    ORDER BY e.seq DESC LIMIT 24
   ) ${facts} ORDER BY e.seq DESC`,
     )
     .all({
       ":avatar": actor.avatar,
       ":place": actor.publicPlace ? actor.place : null,
+      ":gameType": gameObserved,
+      ":gameRooms": JSON.stringify(gameRoomIds),
     });
   return projectFacts(page, actor);
 }
@@ -329,8 +338,13 @@ function drafts(
   return out.slice(0, 64);
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[]}} [options] */
-export function societyView(world, agentId, view, { eligibleAgentIds } = {}) {
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],gameRoomIds?:string[]}} [options] */
+export function societyView(
+  world,
+  agentId,
+  view,
+  { eligibleAgentIds, gameRoomIds = [] } = {},
+) {
   return read(world.db, () => {
     const current = state(world);
     const actor = requireActor(current.db, agentId);
@@ -345,7 +359,7 @@ export function societyView(world, agentId, view, { eligibleAgentIds } = {}) {
       ...activityView(ctx),
       ...itemsView(ctx),
       proposals: proposalsView(ctx),
-      history: recentFacts(ctx),
+      history: recentFacts(ctx, gameRoomIds),
     };
     return {
       ...result,

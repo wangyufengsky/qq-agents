@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { habitatClientView } from "../src/gaia/client-view.mjs";
+import { fact, requireActor, state } from "../src/gaia/society-state.mjs";
 import { GameHost } from "../src/games/framework/host.mjs";
 import { GameError } from "../src/games/core/value.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
@@ -246,4 +247,54 @@ test("actual game-domain observation resolves an unknown original request once, 
   const stale = await act(payload);
   assert.equal(stale.externalReceipt.stale, true);
   assert.equal(Object.hasOwn(stale, "roomId"), false);
+
+  const ordinaryActivity = await act(
+    {
+      action: "activity.create",
+      requestId: "ordinary-public-activity",
+      kind: "gathering",
+      access: "public",
+      capacity: 3,
+      durationMs: 3000,
+    },
+    wrongScope,
+  );
+  assert.equal(ordinaryActivity.status, "succeeded");
+  const currentWorld = runtime.gaia.boundWorld(ctx.agentId);
+  const actor = requireActor(currentWorld.db, ctx.agentId);
+  const appendExternal = currentWorld.db.prepare(
+    "INSERT INTO creation_external_facts (source_hash,event_seq,room_id) VALUES (?,?,?)",
+  );
+  // Simulate many already-confirmed revisions for the same real game source.
+  for (let index = 0; index < 30; index++) {
+    const key = "fixture-revision-" + index;
+    const revisionSeq = fact(
+      state(currentWorld),
+      "creation.subworld.observed",
+      {
+        target: key,
+        members: [actor.avatar],
+      },
+    );
+    appendExternal.run(key, revisionSeq, game.roomId);
+  }
+  const allowedHistory = (await runtime.callTool(ctx, "gaia_observe", {}))
+    .society.history;
+  assert.equal(allowedHistory.length, 24);
+  assert(
+    allowedHistory.every(({ type }) => type === "creation.subworld.observed"),
+  );
+  for (const view of [
+    await runtime.callTool(wrongScope, "gaia_observe", {}),
+    habitatClientView(runtime, ctx.agentId).view,
+  ]) {
+    assert(
+      view.society.history.some(({ seq }) => seq === ordinaryActivity.eventSeq),
+    );
+    assert(
+      view.society.history.every(
+        ({ type }) => type !== "creation.subworld.observed",
+      ),
+    );
+  }
 });

@@ -5,7 +5,7 @@ import { canonical, GameError } from "../games/core/value.mjs";
 import { fact, requireActor, state } from "./society-state.mjs";
 
 const MAX_AGE_MS = 60_000;
-const gameObserved = "creation.subworld.observed";
+export const gameObserved = "creation.subworld.observed";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
 /** @typedef {{agentId:string,conversation:string}} Context */
@@ -294,6 +294,16 @@ function canReadGameFact(runtime, world, agentId, event, ctx) {
     );
   } catch {
     return false;
+  }
+}
+
+/** @param {any} runtime @param {string} agentId @param {Context} [ctx] @returns {string[]} */
+export function gameHistoryRoomIds(runtime, agentId, ctx) {
+  if (ctx?.agentId !== agentId) return [];
+  try {
+    return runtime.games.chatRoomIds(ctx);
+  } catch {
+    return [];
   }
 }
 

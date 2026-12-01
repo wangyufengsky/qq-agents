@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { habitatVisitGrants } from "./habitat-visit.mjs";
-import { scopeGameFacts } from "./subworld-game.mjs";
+import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
 import { societyView } from "./society.mjs";
 import { societyVisitAffordances } from "./society-visits.mjs";
 
@@ -51,7 +51,10 @@ export function projectSocietyRole(runtime, world, agentId, base, ctx) {
   const eligibleAgentIds = runtime.config.gaia.avatarRoles.filter(
     (/** @type {string} */ id) => runtime.gaia.boundWorld(id) === world,
   );
-  const projected = societyView(world, agentId, base, { eligibleAgentIds });
+  const projected = societyView(world, agentId, base, {
+    eligibleAgentIds,
+    gameRoomIds: gameHistoryRoomIds(runtime, agentId, ctx),
+  });
   const society = {
     ...projected,
     history: scopeGameFacts(runtime, world, agentId, projected.history, ctx),

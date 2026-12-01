@@ -687,6 +687,21 @@ export class GameHost {
     if (reason) fail(reason, 403);
     return source;
   }
+  /** @param {any} ctx @returns {string[]} */
+  chatRoomIds(ctx) {
+    if (!this.kernel || !this.policy.enabled || this.closed) return [];
+    const agent = this.runtime.assertActive(ctx);
+    const rooms = this.kernel.store.db
+      .prepare(
+        `SELECT source.id,source.data FROM game_host_rooms source JOIN game_rooms room ON room.id=source.id
+      WHERE json_extract(source.data,'$.agentId')=? AND json_extract(source.data,'$.conversation')=?`,
+      )
+      .all(agent.id, ctx.conversation);
+    return rooms.flatMap(
+      (/** @type {{id:string,data:string}} */ { id, data }) =>
+        this.permission(JSON.parse(data), ctx) ? [] : [id],
+    );
+  }
   /** @param {any} ctx @param {any} args */
   view(ctx, args) {
     this.chatAccess(ctx, args.roomId);
