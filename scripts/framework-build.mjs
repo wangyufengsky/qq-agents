@@ -10,7 +10,7 @@ const git = gitVersion(root);
 const commit = index >= 0 ? process.argv[index + 1] : git?.commit;
 if (
   !/^[a-f0-9]{40}$/.test(commit || "") ||
-  (git && (git.modified || git.commit !== commit))
+  (git && (git.modified !== false || git.commit !== commit))
 )
   throw Error("FRAMEWORK_BUILD_REQUIRES_CLEAN_COMMIT");
 const buildDigest = frameworkBuildDigest(root);
