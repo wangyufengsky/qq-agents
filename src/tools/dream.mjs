@@ -21,7 +21,7 @@ const offset = z.number().int().min(0).optional();
 const maxChars = z.number().int().min(1).max(8000).optional();
 export const dreamDefinitions = {
   dream_search: [
-    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。仅返回当前会话可读的短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。",
+    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。可以跨群、私聊、桌面和空闲回合回看自己的经历，fromPrivate 表示材料含私聊来源。受委派的记忆查询按其任务范围返回短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。只读自己的虚构故事后，可以继续使用已获准的其他工具。",
     z.strictObject({
       query: z.string().trim().min(1).max(160).optional(),
       kind: z.enum(["cognition", "story"]).optional(),
@@ -30,7 +30,7 @@ export const dreamDefinitions = {
     }),
   ],
   dream_read: [
-    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。historical=true 表示旧版本，引用时注明当时的看法；有 currentId 时，用它再调用 dream_read 读取当前认知和修订理由。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。来源失效或超出当前会话范围时无法读取。",
+    "展开 dream_search 返回的完整 id。认知返回所选版本、当前版本、当时的理由和直接证据 ID。historical=true 表示旧版本，引用时注明当时的看法；有 currentId 时，用它再调用 dream_read 读取当前认知和修订理由。evidenceLineage 按可核验的共同根分组，保留引用的日记修订，列出有多个根、来源部分确认或尚未确认的证据。根分开也需判断是否独立。用 nextLineageOffset 填入 lineageOffset 续查，不同页同一根 ID 代表同源。幻想梦返回标明虚构的故事原文与感想。普通认知可跨场景展开，scopeId 和 fromPrivate 提示来源。查不到该版本时可重新搜索。",
     z.strictObject({ id, lineageOffset: offset }),
   ],
   [DREAM_STORY]: [
@@ -50,7 +50,7 @@ export const dreamDefinitions = {
     }),
   ],
   [DREAM_SUBMIT]: [
-    "提交本次认知巩固补丁，支持 ADD、UPDATE、MERGE、LINK、ARCHIVE、REINFORCE、WEAKEN。REINFORCE 和 WEAKEN 可请求微调分数，每次最多 0.2。UPDATE 和 REINFORCE 提高外部事实或他人偏好的 confidence 都需要可确认的新独立来源，每次最多 0.2。同源、未知和部分可追溯材料可以用于 UPDATE 重新解释或缩小范围、降低 confidence。importance 表示召回优先级，可单独调整。自身体验和兴趣用 reflection + subjective，可引用新的亲历日记。冲突可用 WEAKEN 标记争议。自身发言与引用它的日记不能作为推断正确的新印证，同伴自述偏好可按本人主题核对。仅引用实际展示过的本轮安全证据，日记按展示的修订绑定，留言板帖子和评论分别引用各自的 id；reason 说明本次认识为何形成或改变。旧纠正被替代后可依据新证据为同一主题 ADD 新认知；无变更时传空 operations 及非空 noChangesReason。校验失败可在本轮修正。accepted 表示当前提议通过校验，框架会在模型回合正常结束后复查来源和版本并原子提交。",
+    "提交本次认知巩固补丁，支持 ADD、UPDATE、MERGE、LINK、ARCHIVE、REINFORCE、WEAKEN。REINFORCE 和 WEAKEN 可请求微调分数，每次最多 0.2。UPDATE 和 REINFORCE 提高外部事实或他人偏好的 confidence 都需要可确认的新独立来源，每次最多 0.2。旧印象缺少可比较的出处时，REINFORCE 会保留第一份可核实的独立材料，确信度维持原值。后续不同的新来源可以强化。同源、未知和部分可追溯材料可以用于 UPDATE 重新解释或缩小范围、降低 confidence。importance 表示召回优先级，可单独调整。自身体验和兴趣用 reflection + subjective，可引用新的亲历日记。冲突可用 WEAKEN 标记争议。自身发言与引用它的日记不能作为推断正确的新印证，同伴自述偏好可按本人主题核对。仅引用实际展示过的本轮安全证据，日记按展示的修订绑定，留言板帖子和评论分别引用各自的 id；reason 说明本次认识为何形成或改变。旧纠正被替代后可依据新证据为同一主题 ADD 新认知；无变更时传空 operations 及非空 noChangesReason。校验失败可在本轮修正。accepted 表示当前提议通过校验，框架会在模型回合正常结束后复查来源和版本并原子提交。",
     cognitionPatch,
   ],
 };
@@ -88,7 +88,7 @@ export function dreamTool(runtime, ctx, name, args) {
             lineageOffset: args.lineageOffset ?? 0,
           });
     const result = read();
-    if (!result) throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    if (!result) throw Error("DREAM_REFERENCE_UNAVAILABLE");
     const commit = () => {
       const dreams = "items" in result ? result.items : [result];
       if (ctx.runtimeKind !== "functional-agent")
@@ -123,7 +123,7 @@ export function dreamTool(runtime, ctx, name, args) {
         expected: result,
         current: () => {
           if (!isDeepStrictEqual(result, read()))
-            throw Error("RECALL_SOURCE_NOT_ALLOWED");
+            throw Error("DREAM_REFERENCE_UNAVAILABLE");
           return true;
         },
         commit,

@@ -308,3 +308,49 @@ test("subject wake uses the latest successful cognition and omits stale or prote
   await f.runtime.wake(role, subject);
   assert.doesNotMatch(received, /recentDream|喜欢听夜间钢琴/);
 });
+
+test("reading one's fiction keeps unrelated tools available and preserves other sources", async (t) => {
+  const cfg = enabled(),
+    a = cfg.agents[0];
+  a.ownerIds = ["30000"];
+  a.behavior.actions.profile = true;
+  a.behavior.actions.qzone = true;
+  a.tools.push("qq_profile_update", "qzone_post", "web_fetch");
+  const f = fixture(t, { cfg }),
+    scope = "private:30000";
+  insertStory(f, "story-fixture");
+  const gateway = f.runtime.transports.get(a.connectionId);
+  gateway.updateProfile = gateway.qzonePost = async () => ({ confirmed: true });
+  const ctx = f.runtime.makeContext(role, scope);
+  assert.equal(
+    (await f.runtime.callTool(ctx, "dream_read", { id: "story:story-fixture" }))
+      .fictional,
+    true,
+  );
+  const later = f.runtime.makeContext(role, scope);
+  assert(later.privateRead.has("story:story-fixture"));
+  const query = { tool: "web_fetch", args: { url: "https://example.com/" } };
+  assert.equal(
+    f.runtime.authorizeExternal(later, query).basis,
+    "no-protected-source",
+  );
+  assert.equal(
+    (
+      await f.runtime.callTool(later, "qq_profile_update", {
+        requestId: "story-signature",
+        signature: "春天到了",
+      })
+    ).status,
+    "sent",
+  );
+  const posted = await f.runtime.callTool(later, "qzone_post", {
+    requestId: "story-post",
+    content: "春天到了",
+  });
+  assert.equal(posted.status, "sent");
+  later.privateRead.add("operations:fixture");
+  assert.throws(
+    () => f.runtime.authorizeExternal(later, query),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+});

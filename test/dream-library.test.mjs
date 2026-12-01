@@ -17,8 +17,11 @@ import { config, fixture, raw, sendReviewed } from "./helpers.mjs";
 
 test("chat dream reads show a common root and keep the exact diary citations", async (t) => {
   const cfg = config(2);
+  cfg.desktopHome.enabled = true;
   const role = cfg.agents[0];
   role.dream.enabled = true;
+  role.subject.enabled = true;
+  role.subject.offlineReview = true;
   role.wake.participation = 0;
   cfg.agents[1].dream.enabled = true;
   let diaryIds;
@@ -205,18 +208,51 @@ test("chat dream reads show a common root and keep the exact diary citations", a
       (edge) => edge.via === sent.recordId || edge.id === sent.recordId,
     ),
   );
-  for (const [agentId, conversation] of [
-    [role.id, "group:20001"],
-    ["agent-1", "group:20000"],
-  ])
-    await assert.rejects(
-      runtime.callTool(
-        runtime.makeContext(agentId, conversation),
-        "dream_read",
-        { id },
-      ),
-      /RECALL_SOURCE_NOT_ALLOWED/,
+  for (const conversation of [
+    "group:20001",
+    "private:30000",
+    "@desktop",
+    "@subject",
+  ]) {
+    const other = runtime.makeContext(
+      role.id,
+      conversation,
+      conversation === "@desktop"
+        ? { controller: new AbortController(), assertCurrent() {}, decide() {} }
+        : undefined,
     );
+    assert.deepEqual(
+      scopedCatalog(runtime, other, {
+        names: ["dream_search", "dream_read"],
+      }).tools.map((t) => t.name),
+      ["dream_search", "dream_read"],
+    );
+    const found = await runtime.callTool(other, "dream_search", {
+      query: "展板",
+    });
+    assert.equal(found.items[0].id, id);
+    assert.equal(
+      (await runtime.callTool(other, "dream_read", { id })).scopeId,
+      "group:20000",
+    );
+    assert.equal(other.replyBatchSends, 0);
+  }
+  const desktop = runtime.makeContext(role.id, "@desktop", {
+    controller: new AbortController(),
+    assertCurrent() {},
+    decide() {},
+    unified: true,
+    kind: "chat",
+  });
+  assert.equal((await runtime.callTool(desktop, "dream_read", { id })).id, id);
+  await assert.rejects(
+    runtime.callTool(
+      runtime.makeContext("agent-1", "group:20000"),
+      "dream_read",
+      { id },
+    ),
+    /DREAM_REFERENCE_UNAVAILABLE/,
+  );
 
   await runtime.ingest(
     "qq-0",
@@ -224,7 +260,7 @@ test("chat dream reads show a common root and keep the exact diary citations", a
   );
   await assert.rejects(
     runtime.callTool(ctx, "dream_read", { id }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
+    /DREAM_REFERENCE_UNAVAILABLE/,
   );
   assert.deepEqual(await history(), []);
   remove.run(role.id, original.id);

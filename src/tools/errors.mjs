@@ -255,6 +255,8 @@ function safeFailure(error) {
       "This context has read protected repository or operations material. Arbitrary queries, board names, QQ cards and sharing remain restricted. Check app_capabilities.fixedPublicReads: fixed recommend/hot/following/ranking feeds without board and their returned platform recordId reads can still work without sending recalled text. Do not retry the rejected action or assume the next chat message clears protection.",
     SUBJECT_EXTERNAL_TOOL_NOT_READ_ALLOWED:
       "The supplied serverId/tool pair is outside subject.externalReads. Use external_tools to inspect subjectReadAllowlist and callFormat; external_tool requires serverId, tool and arguments. This rejection does not mean every external read is disabled.",
+    DREAM_REFERENCE_UNAVAILABLE:
+      "This dream or revision is unavailable. Use dream_search to find a currently readable version in your own library.",
     RECALL_SOURCE_NOT_ALLOWED:
       "This protected record was not read in this conversation. Use ordinary conversation records instead. Only isolated protected work tasks may recall protected records; do not retry another representation of the same source.",
     PRIVATE_RECOLLECTION_REQUIRES_DISCLOSURE_GRANT:

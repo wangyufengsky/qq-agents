@@ -412,13 +412,13 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       if (support !== "independent") {
         confidence = before.confidence;
         if (op.op === "REINFORCE") {
-          noNewSupport = true;
+          noNewSupport = support !== "baseline";
           importance = adjust(
             op.importance ?? before.importance,
             before.importance,
             1,
           );
-          if (importance === before.importance) continue;
+          if (noNewSupport && importance === before.importance) continue;
         }
       } else if (op.op === "UPDATE") {
         confidence = adjust(confidence, before.confidence, 1);
