@@ -1,7 +1,11 @@
 import { reviewStillVisible } from "../dream/review.mjs";
 import { storyMaterial } from "../dream/story.mjs";
 import { commitCognitionContext } from "./chat-context.mjs";
-import { dreamSources, visibleSource } from "../dream/source-filter.mjs";
+import {
+  dreamSources,
+  recordDreamSources,
+  visibleSource,
+} from "../dream/source-filter.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import { functionalResultInstructions } from "../tools/functional-result.mjs";
 import {
@@ -169,10 +173,7 @@ const contracts = Object.freeze({
         onInputSubmitted: () => {
           runtime.assertActive(ctx);
           ctx.backendInputEpoch = ctx.inputEpoch;
-          for (const item of snapshot.items) {
-            ctx.privateRead.add(item.id);
-            ctx.fingerprints.set(item.id, item.fingerprint);
-          }
+          recordDreamSources(ctx, snapshot.items);
         },
         callTool: (name, args) => runtime.callFunctionalTool(ctx, name, args),
         ...toolOutputReceipts(runtime, ctx),

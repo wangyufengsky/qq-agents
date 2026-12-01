@@ -1,3 +1,4 @@
+import { recordCognitionCitation } from "./disclosure-reads.mjs";
 import { createHash } from "node:crypto";
 import {
   isDreamReference,
@@ -632,8 +633,13 @@ function shortlist(runtime, ctx, cues, { cue, query }, beforeSeq) {
     .map(({ score: _score, seq: _seq, ...candidate }) => candidate);
 }
 
-function record(runtime, ctx, route, details) {
-  const sourceTurnId = ctx.recallSourceTurnId ?? ctx.turnId;
+function record(
+  runtime,
+  ctx,
+  route,
+  details,
+  sourceTurnId = ctx.recallSourceTurnId ?? ctx.turnId,
+) {
   if (!runtime.stopped && sourceTurnId)
     recordMemoryRecall(
       runtime.memory.bind(ctx.agentId),
@@ -644,9 +650,17 @@ function record(runtime, ctx, route, details) {
     );
 }
 
-function presented(runtime, ctx, route, rows, contribution, stage = route) {
+function presented(
+  runtime,
+  ctx,
+  route,
+  rows,
+  contribution,
+  stage = route,
+  sourceTurnId,
+) {
   if (rows.length) {
-    if (route === "opening" && ctx.openingLookup) {
+    if (route === "opening" && !sourceTurnId && ctx.openingLookup) {
       ctx.openingLookup.delivered = true;
       if (ctx.openingLookup.queued)
         removeQueuedRecall(
@@ -661,8 +675,9 @@ function presented(runtime, ctx, route, rows, contribution, stage = route) {
       ...(row.scene?.messages || []),
     ]);
     for (const { id, corrects, evidenceIds } of sources) {
-      for (const sourceId of evidenceIds ?? []) ctx.privateRead.add(sourceId);
-      ctx.privateRead.add(id);
+      for (const sourceId of evidenceIds ?? [])
+        recordCognitionCitation(ctx.privateRead, sourceId, id);
+      recordCognitionCitation(ctx.privateRead, id, id);
       if (corrects) ctx.privateRead.add(corrects);
     }
     ctx.persistTaint?.();
@@ -672,11 +687,17 @@ function presented(runtime, ctx, route, rows, contribution, stage = route) {
       sources,
     );
   }
-  record(runtime, ctx, route, {
-    presented: rows.length,
-    ...(rows.length && { presentedAtStage: stage }),
-    contribution: contribution || null,
-  });
+  record(
+    runtime,
+    ctx,
+    route,
+    {
+      presented: rows.length,
+      ...(rows.length && { presentedAtStage: stage }),
+      contribution: contribution || null,
+    },
+    sourceTurnId,
+  );
 }
 
 export function captureRecallOpening(
@@ -1265,11 +1286,12 @@ export function waitingRecall(runtime, ctx) {
 export function receiveRecallMessage(runtime, ctx, packet, material) {
   presented(
     runtime,
-    { ...ctx, openingLookup: undefined, turnId: packet.turnId },
+    ctx,
     "opening",
     material.evidence,
     material.contribution,
     "queue",
+    packet.turnId,
   );
 }
 

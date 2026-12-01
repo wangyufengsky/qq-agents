@@ -1,7 +1,11 @@
-import { dreamSources } from "../src/dream/source-filter.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import {
+  DesktopArchive,
+  initializeDesktopArchive,
+} from "../src/home/desktop-archive.mjs";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { DREAM_TABLES } from "../src/dream/schema.mjs";
 import {
   startDream,
@@ -850,6 +854,7 @@ test("a role's assertions and another managed role's hearsay do not corroborate 
   apply(reinforce("user:30000:tea", quoted));
   const report = append(mem, "peer-comment", {
     senderId: peer,
+    payload: { trustedInput: true, speakerAgentId: "agent-1" },
     body: "我猜对方喜欢茶；我自己喜欢蓝色。",
   });
   apply(reinforce("user:30000:tea", report), reinforce(pref, report));
@@ -979,4 +984,172 @@ test("a first traceable confirmation anchors an old impression without raising i
       )
       .get(current().id, current().version, first.id),
   );
+});
+
+for (const speaker of ["qq-peer", "desktop-peer", "human"]) {
+  test(speaker + " can report a firsthand event or repeat a guess", (t) => {
+    const { runtime, store } = fixture(t),
+      memory = store.bind(role);
+    const apply = (op) => {
+      const { snapshot } = startDream(runtime, role, options);
+      return commitDream(runtime, snapshot, patch(op), access(snapshot));
+    };
+    const get = () =>
+      store.db.prepare("SELECT * FROM cognitions WHERE agent_id=?").get(role);
+    const first = append(memory, "original");
+    apply({ ...add([first.id]), scopeId: "global", confidence: 0.4 });
+    initializeDesktopArchive(store.db);
+    const desktop = new DesktopArchive(store);
+    function receive(key, text) {
+      if (speaker === "desktop-peer") {
+        const { messageId } = desktop.publish({
+          actor: "agent-1",
+          speakerType: "agent",
+          speaker: "同伴",
+          text,
+          now: runtime.now(),
+          present: [role, "agent-1"],
+          identities: { "agent-1": "10001" },
+          targets: [],
+        });
+        return store.db
+          .prepare("SELECT id FROM events WHERE agent_id=? AND message_id=?")
+          .get(role, messageId);
+      }
+      return append(memory, key, {
+        body: text,
+        ...(speaker === "qq-peer" && {
+          senderId: "10001",
+          payload: { trustedInput: true, speakerAgentId: "agent-1" },
+        }),
+      });
+    }
+    function propose(id, kind) {
+      const current = get();
+      return {
+        op: "REINFORCE",
+        targetId: current.id,
+        expectedVersion: current.version,
+        evidenceIds: [id],
+        ...(kind && { testimony: [{ id, kind }] }),
+        reason: "核对原话。",
+      };
+    }
+    for (let i = 0; i < 3; i++) {
+      const guess = receive("guess-" + i, "我也猜在周六。");
+      apply(propose(guess.id, speaker === "human" ? "hearsay" : undefined));
+      assert.equal(get().confidence, 0.4);
+    }
+    const witness = receive("witness", "我到现场看过，海报写着周六。");
+    apply(propose(witness.id, "firsthand"));
+    assert.equal(get().confidence, 0.5);
+    assert.equal(
+      store.db
+        .prepare(
+          "SELECT relation FROM cognition_evidence WHERE cognition_version=2 AND source_id=?",
+        )
+        .get(witness.id).relation,
+      "firsthand",
+    );
+    const echo = memory.diaryWrite({
+      title: "重复记录",
+      body: "我又记了一次。",
+      evidence: [witness.id],
+    });
+    apply(propose(echo.id, "firsthand"));
+    assert.equal(get().version, 2);
+    rollbackCognition(runtime, role, get().id, {
+      version: 1,
+      expectedVersion: 2,
+    });
+    assert.equal(get().confidence, 0.4);
+  });
+}
+
+test("a peer report keeps its archived interpretation when only the receiver is restored", (t) => {
+  const { runtime, store } = fixture(t);
+  const own = store.bind(role);
+  const frozen = append(own, "frozen-speaker", {
+    senderId: "10001",
+    payload: { trustedInput: true, speakerAgentId: "agent-1" },
+  });
+  const legacy = append(own, "old-identity", { senderId: "10001" });
+  function evaluate(rt) {
+    const reader = dreamSources(
+      rt,
+      { agentId: role, conversation: group },
+      allDreamSources,
+    );
+    const trace = (id, kind) => {
+      const result = reader.readLineage(id, undefined, true, "", kind);
+      return {
+        roots: result.roots.map((r) => r.id),
+        incomplete: result.incomplete,
+      };
+    };
+    return [trace(frozen.id), trace(frozen.id, "firsthand"), trace(legacy.id)];
+  }
+  const before = evaluate(runtime);
+  assert.deepEqual(before[0], { roots: [], incomplete: true });
+  assert.deepEqual(before[1], { roots: [frozen.id], incomplete: false });
+  const restored = new MemoryStore(":memory:");
+  try {
+    restoreExport(restored.bind(role), own.export());
+    const receiver = {
+      ...runtime,
+      config: { ...runtime.config, agents: [runtime.agent(role)] },
+      memory: restored,
+      agent: runtime.agent.bind(runtime),
+    };
+    assert.deepEqual(evaluate(receiver), before);
+  } finally {
+    restored.close();
+  }
+});
+
+test("the dream tool exposes and accepts the reading of the speaker's original words", async (t) => {
+  let initial, witness, submitted;
+  const f = fixture(t, {
+    run: async ({ tools, callTool }) => {
+      const spec = tools.find((tool) => tool.name === "dream_cognition_submit");
+      assert.match(spec.description, /firsthand.*hearsay/);
+      assert.match(JSON.stringify(spec.inputSchema), /"testimony"/);
+      if (!witness)
+        return callTool(
+          "dream_cognition_submit",
+          patch({ ...add([initial.id]), confidence: 0.4 }),
+        );
+      const page = await callTool("memory_read", { id: witness.id });
+      assert.match(page.text, /我在现场/);
+      const [previous] = (
+        await callTool("dream_cognition_list", { query: "茶" })
+      ).items;
+      submitted = await callTool(
+        "dream_cognition_submit",
+        patch({
+          op: "REINFORCE",
+          targetId: previous.id,
+          expectedVersion: previous.version,
+          evidenceIds: [page.id],
+          testimony: [{ id: page.id, kind: "firsthand" }],
+          reason: "同伴在现场听到了本人的回答。",
+        }),
+      );
+    },
+  });
+  f.runtime.agent(role).dream.enabled = true;
+  const mem = f.store.bind(role);
+  initial = append(mem, "initial-report");
+  assert.equal((await f.runtime.dreams.run(role)).status, "COMMITTED");
+  witness = append(mem, "seen-at-meeting", {
+    senderId: "10001",
+    body: "我在现场听到他亲口说喜欢茶。",
+    payload: { trustedInput: true, speakerAgentId: "agent-1" },
+  });
+  assert.equal((await f.runtime.dreams.run(role)).status, "COMMITTED");
+  assert.equal(submitted.status, "accepted");
+  const row = f.store.db
+    .prepare("SELECT confidence,version FROM cognitions WHERE agent_id=?")
+    .get(role);
+  assert.deepEqual([row.confidence, row.version], [0.5, 2]);
 });

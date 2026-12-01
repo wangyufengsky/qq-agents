@@ -82,7 +82,10 @@ export async function updateProfile(runtime, ctx, args) {
   }
   // Everyone who can see the account sees its profile, so recollections from
   // other chats need the same grant as an external call.
-  runtime.assertDisclosure(ctx, { external: true });
+  runtime.assertDisclosure(ctx, {
+    external: true,
+    groupCognitionText: field === "signature",
+  });
   const actionBudget = {
     kind: "profile",
     maxPerDay: a.behavior.actions.profileMaxPerDay,
@@ -97,6 +100,11 @@ export async function updateProfile(runtime, ctx, args) {
       action: true,
       actionBudget,
       validate: () => {
+        if (field === "signature")
+          runtime.assertDisclosure(ctx, {
+            external: true,
+            groupCognitionText: true,
+          });
         actionBudget.maxPerDay = active(
           runtime,
           ctx,

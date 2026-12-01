@@ -126,6 +126,68 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
   };
 }
 
+/** Recheck the exact revision and all sources before a public text action.
+ * An independently read event remains a direct source on the calling context.
+ * @param {any} runtime @param {any} ctx @param {string} ref
+ */
+export function groupCognitionReferences(runtime, ctx, ref) {
+  const [kind, key, version] = ref.split(":");
+  if (
+    kind !== "cognition" ||
+    !key ||
+    !Number.isSafeInteger(Number(version)) ||
+    ref !== `cognition:${key}:${Number(version)}`
+  )
+    return null;
+  const sources = dreamSources(runtime, ctx, allDreamSources);
+  const selected = readableCognitionVersion(
+    runtime.memory.db,
+    ctx.agentId,
+    null,
+    key,
+    Number(version),
+    sources.read,
+  );
+  if (!selected || selected.row.from_private) return null;
+  const group = (/** @type {string} */ scope) => /^group:\d+$/.test(scope);
+  const scopes = JSON.parse(selected.row.source_scopes_json);
+  if (
+    !scopes.length ||
+    !scopes.every(group) ||
+    (selected.row.scope_id !== "global" && !group(selected.row.scope_id))
+  )
+    return null;
+
+  const references = new Set([ref]);
+  for (const item of storedEvidence(runtime.memory.db, selected.row)) {
+    const trace = sources.readLineage(
+      item.source_id,
+      item.source_revision || undefined,
+    );
+    if (
+      !trace ||
+      trace.incomplete ||
+      !trace.roots.length ||
+      !trace.source.sourceScopes.length ||
+      !trace.source.sourceScopes.every(group)
+    )
+      return null;
+    for (const root of trace.roots) {
+      const event = root.type === "event" && sources.read(root.id);
+      if (
+        !event ||
+        !group(event.scopeId) ||
+        !event.sourceScopes.every(group) ||
+        !["message.received", "message.sent"].includes(event.kind || "")
+      )
+        return null;
+      references.add(root.id);
+    }
+    references.add(item.source_id);
+  }
+  return references;
+}
+
 /**
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {string} agentId
