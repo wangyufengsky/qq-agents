@@ -28,7 +28,7 @@ export const homeDefinitions = {
       .strict(),
   ],
   room_intent_submit: [
-    "向自己的 @subject 主人格递交一项小窝提议，启用统一会话提议时会安排主人格查看；由主人格决定是否执行。家具提议不带正文；文字提议不得包含聊天或受保护来源。先 room_read 取得身份代次。同一 requestId 只递交一次。",
+    "向自己的 @subject 主人格递交一项小窝提议，启用统一会话提议时会安排主人格查看；由主人格决定是否执行。家具提议不带正文；读过自己的幻想梦后仍可递交原创文字提议。文字提议不得包含聊天或受保护来源。先 room_read 取得身份代次。同一 requestId 只递交一次。",
     z
       .object({
         ...base,
@@ -112,7 +112,7 @@ export const homeDefinitions = {
     z.object({ ...scene, undoRevision: homeRevision }).strict(),
   ],
   room_publish: [
-    "主人格明确发布自己愿意展示的原创文字到 tagline、intro 或三个 work 槽位；tagline 正文最多80字符，仅实例管理员和自己的会话可见，不发 QQ。先 room_read 取得当前版本；不贴私人聊天、他人资料、凭据或受保护工作，不接受文件引用。修改原稿不自动更新展示。管理员隐藏的槽位不能重发绕过。",
+    "主人格明确发布自己愿意展示的原创文字到 tagline、intro 或三个 work 槽位；tagline 正文最多80字符，仅实例管理员和自己的会话可见，不发 QQ。先 room_read 取得当前版本；不贴私人聊天、他人资料、凭据或受保护工作，不接受文件引用。读过自己的幻想梦后仍可发布原创文字。修改原稿不自动更新展示。管理员隐藏的槽位不能重发绕过。",
     z
       .object({
         ...item,
