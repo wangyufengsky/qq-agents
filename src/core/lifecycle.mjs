@@ -74,7 +74,8 @@ import {
   upgradeSessionReference,
   recoverSessions,
 } from "./session-records.mjs";
-export const SUBJECT = "@subject";
+import { SUBJECT } from "./conversation-names.mjs";
+export { SUBJECT } from "./conversation-names.mjs";
 // The initial prompt gives each record once. Sources already in the new
 // messages or the free-time logs, intents already in the handoff, and timed
 // tasks in the coming-up list are not repeated elsewhere.

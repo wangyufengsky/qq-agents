@@ -17,6 +17,7 @@
     "src/core/group-read.mjs",
     "src/tools/group-read.mjs",
     "src/tools/gaia.mjs",
+    "src/tools/gaia-definitions.mjs",
     "src/tools/web-text.mjs",
     "src/transport/group-read.mjs",
     "src/core/board.mjs",

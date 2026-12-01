@@ -1,5 +1,5 @@
 import { gaiaIntentionAvailable } from "./gaia-intention.mjs";
-import { gaiaToolAvailable } from "./gaia.mjs";
+import { gaiaToolAvailable } from "./gaia-definitions.mjs";
 import { gardenPublicScope } from "./garden.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";

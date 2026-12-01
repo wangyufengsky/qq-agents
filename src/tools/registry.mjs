@@ -36,7 +36,8 @@ import {
   gaiaIntentionDefinitions,
   gaiaIntentionTool,
 } from "./gaia-intention.mjs";
-import { gaiaDefinitions, gaiaTool } from "./gaia.mjs";
+import { gaiaDefinitions } from "./gaia-definitions.mjs";
+import { gaiaTool } from "./gaia.mjs";
 import { gardenDefinitions, gardenTool } from "./garden.mjs";
 import { homeDefinitions, homeTool } from "./home.mjs";
 import { socialDefinitions, socialTool } from "./home-social.mjs";

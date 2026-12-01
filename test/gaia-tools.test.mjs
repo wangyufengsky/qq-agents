@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -201,5 +202,23 @@ test("configured host advances the isolated world while roles are paused and reo
     );
   } finally {
     reopened.close();
+  }
+});
+
+test("Gaia definitions initialize regardless of the fresh-process import entry point", () => {
+  for (const file of [
+    "../src/cli/setup.mjs",
+    "../src/cli/doctor.mjs",
+    "../src/tools/definitions.mjs",
+    "../src/tools/registry.mjs",
+    "../src/tools/gaia.mjs",
+    "../src/gaia/habitat.mjs",
+  ]) {
+    const entry = new URL(file, import.meta.url).href;
+    execFileSync(
+      process.execPath,
+      ["--input-type=module", "--eval", "await import(process.argv[1])", entry],
+      { timeout: 20_000, stdio: "pipe" },
+    );
   }
 });

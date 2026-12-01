@@ -27,8 +27,8 @@ export function serveHomePreview(req, res, pathname) {
     ["/home-space/stories.css", ["stories.css", "text/css; charset=utf-8"]],
     ["/home-space/story-header.webp", ["story-header.webp", "image/webp"]],
     [
-      "/home-space/habitat.mjs",
-      ["habitat.mjs", "text/javascript; charset=utf-8"],
+      "/home-space/habitat.js",
+      ["habitat.js", "text/javascript; charset=utf-8"],
     ],
     ["/home-space/app.mjs", ["app.mjs", "text/javascript; charset=utf-8"]],
     ["/home-space/book.mjs", ["book.mjs", "text/javascript; charset=utf-8"]],
