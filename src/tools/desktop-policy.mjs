@@ -4,12 +4,14 @@ import { videoVision } from "../video/policy.mjs";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
 import {
   DESKTOP_BROWSER_CONTROL,
+  GAIA_TOOLS,
   DESKTOP_BODY_CONTROL,
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
 } from "./names.mjs";
 
 const desktopToolNames = new Set([
+  ...GAIA_TOOLS,
   DESKTOP_BODY_CONTROL,
   DESKTOP_SCREEN_VIEW,
   DESKTOP_NATIVE_CONTROL,

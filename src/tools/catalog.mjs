@@ -1,3 +1,4 @@
+import { gaiaToolAvailable } from "./gaia.mjs";
 import { gardenPublicScope } from "./garden.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
@@ -32,6 +33,7 @@ import {
   DREAM_LIST,
   DREAM_SUBMIT,
   TOOL_NAMES,
+  GAIA_TOOLS,
 } from "./names.mjs";
 import { memoryRecallPolicy } from "../core/functional-agents.mjs";
 import { toolSpecs } from "./specs.mjs";
@@ -192,6 +194,8 @@ export const DESKTOP_SESSION_TOOLS = Object.freeze(
 );
 
 export function desktopSessionToolAuthorized(agent, name, config) {
+  if (GAIA_TOOLS.includes(name))
+    return gaiaToolAvailable(agent, name, DESKTOP_CONVERSATION, config, true);
   if (name === DESKTOP_SCREEN_VIEW) {
     const backend = config.backends.find(({ id }) => id === agent.backendId);
     return Boolean(backend && supportsMessageImages(backend));
@@ -226,6 +230,8 @@ export function toolAvailable(
   config,
   unifiedDesktop = false,
 ) {
+  if (GAIA_TOOLS.includes(name))
+    return gaiaToolAvailable(agent, name, conversation, config, unifiedDesktop);
   if (CHAT_DREAM_TOOLS.includes(name))
     return (
       agent.dream?.enabled &&

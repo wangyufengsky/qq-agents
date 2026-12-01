@@ -244,6 +244,7 @@ export function configImpact(before, after) {
     privateLikeGroups: _privateLikeGroups,
     peerLimit: _peerLimit,
     homeSocial: _homeSocial,
+    gaia: _gaia,
     desktopHome: _desktopHome,
     ...oldGlobal
   } = before;
@@ -257,6 +258,7 @@ export function configImpact(before, after) {
     privateLikeGroups: _newPrivateLikeGroups,
     peerLimit: _newPeerLimit,
     homeSocial: _newHomeSocial,
+    gaia: _newGaia,
     desktopHome: _newDesktopHome,
     ...newGlobal
   } = after;

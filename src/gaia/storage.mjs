@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 1;
+const schemaVersion = 2;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -37,6 +37,30 @@ CREATE INDEX scheduled_rules_due ON scheduled_rules(due_ms,id);
 CREATE TABLE receipts (request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL);
 `;
 
+// Role references are local to this world. A role's action IDs are separate
+// from every other role and the existing administrator command ledger.
+const embodimentSchema = `
+CREATE TABLE avatars (
+  agent_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL UNIQUE REFERENCES entities,
+  room_id TEXT NOT NULL UNIQUE REFERENCES places
+);
+CREATE TABLE activities (
+  id TEXT PRIMARY KEY, avatar_id TEXT NOT NULL REFERENCES avatars(entity_id),
+  target_id TEXT NOT NULL REFERENCES entities, place_id TEXT NOT NULL REFERENCES places,
+  started_at_ms INTEGER NOT NULL, due_at_ms INTEGER NOT NULL,
+  started_event_seq INTEGER NOT NULL REFERENCES events,
+  terminal_event_seq INTEGER REFERENCES events,
+  status TEXT NOT NULL CHECK(status IN ('running','completed','canceled','interrupted'))
+);
+CREATE UNIQUE INDEX activity_avatar_busy ON activities(avatar_id) WHERE status='running';
+CREATE UNIQUE INDEX activity_target_busy ON activities(target_id) WHERE status='running';
+CREATE TABLE avatar_receipts (
+  avatar_id TEXT NOT NULL REFERENCES avatars(entity_id), request_id TEXT NOT NULL,
+  digest TEXT NOT NULL, result TEXT NOT NULL,
+  PRIMARY KEY(avatar_id,request_id)
+);
+`;
+
 /** @param {DatabaseSync} db */
 function identity(db) {
   // A competing initializer can commit all three markers between statements.
@@ -52,7 +76,10 @@ function identity(db) {
 
 /** @param {ReturnType<typeof identity>} info @param {boolean} create */
 function check(info, create) {
-  if (info.application === applicationId && info.version === schemaVersion)
+  if (
+    info.application === applicationId &&
+    (info.version === 1 || info.version === schemaVersion)
+  )
     return;
   if (create && info.application === 0 && info.version === 0 && !info.populated)
     return;
@@ -81,12 +108,13 @@ export function openWorldDatabase(file, { create = false } = {}) {
     db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
     check(identity(db), create);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
-    if (create) {
+    if (identity(db).version !== schemaVersion) {
       withImmediateTransaction(db, () => {
         const info = identity(db);
-        check(info, true);
-        if (info.application === applicationId) return;
-        db.exec(schema);
+        check(info, create);
+        if (info.version === schemaVersion) return;
+        if (info.version === 0) db.exec(schema);
+        db.exec(embodimentSchema);
         db.exec(
           `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
         );

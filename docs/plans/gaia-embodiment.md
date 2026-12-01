@@ -1,6 +1,6 @@
 # Project Gaia Phase II · 化身
 
-状态：详细设计，待 Phase I 验收后实施。
+实施以[角色使用指南](../GAIA-EMBODIMENT.md)和[阶段交付记录](gaia-delivery.md)为准。当前实现返回单个地点的完整观察。观察标识绑定可见内容与逻辑时刻；管理员全局分页游标仅供原 CLI 使用。
 
 ## 目标、现状与范围
 

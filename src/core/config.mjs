@@ -269,6 +269,17 @@ export const configSchema = z
     mode: z.enum(["isolated", "live"]).default("isolated"),
     port: z.number().int().min(0).max(65535).default(3210),
     games: gamePolicy,
+    gaia: z
+      .object({
+        enabled: z.boolean().default(false),
+        avatarRoles: z
+          .array(id)
+          .max(64)
+          .default([])
+          .refine((ids) => new Set(ids).size === ids.length),
+      })
+      .strict()
+      .prefault({}),
     homeSocial: homeSocialPolicySchema,
     desktopHome: desktopHomePolicy,
     board: z

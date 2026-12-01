@@ -12,6 +12,7 @@ import {
   fixtureChange,
   normalizeFixtureCommand,
 } from "./fixture.mjs";
+import { CARE_RULE, Embodiment, normalizeAction } from "./embodiment.mjs";
 import { openWorldDatabase } from "./storage.mjs";
 
 const MAX_BATCH = 1000;
@@ -61,6 +62,8 @@ function normalizeCommand(input) {
 }
 
 export class WorldKernel {
+  #embodiment;
+
   /** @param {string} file */
   constructor(file, { clock = Date.now, batchSize = 32, create = false } = {}) {
     if (
@@ -73,6 +76,16 @@ export class WorldKernel {
     this.db = openWorldDatabase(file, { create });
     this.clock = clock;
     this.batchSize = batchSize;
+    this.#embodiment = new Embodiment(this.db, {
+      event: (at, type, fields) => this.#event(at, type, fields),
+      schedule: (due, causeSeq) => this.#schedule(due, causeSeq),
+      setMoisture: (at, target, moist, fields) =>
+        this.#changeMoisture(
+          at,
+          { type: "set-moisture", target, moist },
+          fields,
+        ).eventSeq,
+    });
   }
 
   close() {
@@ -115,9 +128,60 @@ export class WorldKernel {
   }
 
   status() {
+    return this.#withSnapshot(() => this.#snapshot());
+  }
+
+  /** Host provisioning only. Model input never supplies agentId. @param {string} agentId */
+  bindAvatar(agentId) {
+    return withImmediateTransaction(this.db, () =>
+      this.#embodiment.bind(this.#world(), agentId),
+    );
+  }
+
+  /** @param {string} agentId */
+  observe(agentId) {
+    return this.#withSnapshot(() =>
+      this.#embodiment.observe(this.#world(), agentId),
+    );
+  }
+
+  /** @param {string} agentId @param {unknown} request */
+  act(agentId, request) {
+    const action = normalizeAction(request);
+    const result = withImmediateTransaction(this.db, () => {
+      const world = this.#world();
+      const avatar = this.#embodiment.requireAvatar(agentId);
+      const replay = this.#embodiment.replay(avatar, action);
+      if (replay.result) return replay.result;
+      this.#sampleClock(world);
+      if (!this.#settleBeforeMutation(world)) return null;
+      return this.#embodiment.act(
+        world,
+        agentId,
+        avatar,
+        action,
+        replay.digest,
+      );
+    });
+    if (!result) throw Error("GAIA_BACKLOG_PENDING");
+    return result;
+  }
+
+  /** @param {string} agentId @param {string} requestId */
+  actionStatus(agentId, requestId) {
+    return this.#withSnapshot(() =>
+      this.#embodiment.actionStatus(this.#world(), agentId, requestId),
+    );
+  }
+
+  /**
+   * Keep the read-only projection on one committed version across tables.
+   * @template T @param {()=>T} read @returns {T}
+   */
+  #withSnapshot(read) {
     this.db.exec("BEGIN");
     try {
-      const result = this.#snapshot();
+      const result = read();
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
@@ -308,20 +372,37 @@ export class WorldKernel {
     };
   }
 
-  /** @param {WorldRow} world @param {FixtureCommand & {requestId:string}} command */
-  #applyEntityCommand(world, command) {
+  /** @param {WorldRow} world */
+  #settleBeforeMutation(world) {
     if (world.rule_version !== RULE_VERSION)
       throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
     this.#advanceRules(world);
     const overdue = this.db
       .prepare("SELECT 1 FROM scheduled_rules WHERE due_ms<=? LIMIT 1")
       .get(world.target_ms);
-    if (overdue || world.logical_ms < world.target_ms)
+    return !overdue && world.logical_ms === world.target_ms;
+  }
+
+  /** @param {WorldRow} world @param {FixtureCommand & {requestId:string}} command */
+  #applyEntityCommand(world, command) {
+    if (!this.#settleBeforeMutation(world))
       return { error: "GAIA_BACKLOG_PENDING" };
     const entity = this.#entity(command.target);
     if (command.expectedVersion !== entity.version)
       return { error: "GAIA_VERSION_CONFLICT" };
-    const change = fixtureChange(command, entity, world.logical_ms);
+    if (this.#embodiment.targetBusy(entity.id))
+      return { error: "GAIA_ACTIVITY_BUSY" };
+    return this.#changeMoisture(world.logical_ms, command, {
+      requestId: command.requestId,
+    });
+  }
+
+  /** @param {number} at @param {Pick<FixtureCommand,"type"|"target"|"moist">} command
+   * @param {import("./embodiment.mjs").EventFields} fields
+   */
+  #changeMoisture(at, command, fields) {
+    const entity = this.#entity(command.target);
+    const change = fixtureChange(command, entity, at);
     const entityVersion = this.#writeEntity(entity, change.state);
     const related =
       change.relatedDueId === undefined
@@ -334,13 +415,14 @@ export class WorldKernel {
         "SELECT seq FROM events WHERE entity_id=? ORDER BY seq DESC LIMIT 1",
       )
       .get(entity.id);
-    const eventSeq = this.#event(world.logical_ms, change.type, {
+    const eventSeq = this.#event(at, change.type, {
+      ...fields,
       entityId: entity.id,
       causeSeq:
+        fields.causeSeq ??
         /** @type {number|undefined} */ (last?.seq ?? related?.cause_seq) ??
         null,
-      requestId: command.requestId,
-      payload: { ...change.payload, entityVersion },
+      payload: { ...change.payload, ...fields.payload, entityVersion },
     });
     // A changed precondition gets its own link without rescheduling the deadline.
     if (related && change.rebindCause && change.relatedDueId)
@@ -386,9 +468,18 @@ export class WorldKernel {
 
   /** @param {DueRow} due @param {number} logicalMs */
   #executeRule(due, logicalMs) {
+    if (due.due_ms < logicalMs) throw Error("GAIA_RULE_STATE_INVALID");
+    if (due.rule === CARE_RULE) {
+      this.#embodiment.complete(
+        due.id,
+        due.entity_id,
+        due.due_ms,
+        due.cause_seq,
+      );
+      return;
+    }
     const evaluate = RULES.get(due.rule);
     if (!evaluate) throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
-    if (due.due_ms < logicalMs) throw Error("GAIA_RULE_STATE_INVALID");
     const entity = this.#entity(due.entity_id);
     const result = evaluate(entity, due.due_ms);
     this.db.prepare("DELETE FROM scheduled_rules WHERE id=?").run(due.id);
