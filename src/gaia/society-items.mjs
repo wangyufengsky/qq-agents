@@ -160,6 +160,9 @@ function settleGift(ctx, gift, status, recipient) {
       recipient.room,
       item.id,
     );
+    db.prepare(
+      "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
+    ).run(item.id);
   }
   revision(db, item);
   db.prepare(

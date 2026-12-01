@@ -57,7 +57,7 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
     "propose-porch",
     ({ spaceId }) => spaceId === "reading-porch",
   );
-  // Real newer proposals push the still-open porch out of the display limit.
+  // Recent closed proposals should never displace a pending vote.
   for (let index = 0; index < 16; index++) {
     const practice = await invoke(
       builder,
@@ -71,6 +71,29 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
       "withdraw-practice-" + index,
       ({ target }) => target === practice.target,
     );
+  }
+  const recent = (await view(neighbor)).creation.scenes.proposals;
+  assert.equal(recent.length, 16);
+  assert.equal(recent[0].id, pending.target);
+  assert.equal(recent[0].label, "阅读廊");
+  assert.equal(recent[0].canVote, true);
+  assert(recent.slice(1).every((p) => p.status === "withdrawn" && !p.canVote));
+  // The bounded view can still fill with newer live proposals from other packs.
+  for (let batch = 0; batch < 2; batch++) {
+    const spaces = Array.from({ length: 8 }, (_, index) => ({
+      id: "porch-" + index,
+      label: "共建廊 " + index,
+      entry: "garden",
+    }));
+    const packId = "neighborhood-" + batch;
+    installWorldPack(world, { ...manifest, packId, spaces, activities: [] });
+    for (const { id } of spaces)
+      await invoke(
+        builder,
+        "construct.propose",
+        packId + "-" + id,
+        (draft) => draft.packId === packId && draft.spaceId === id,
+      );
   }
   const current = await view(builder);
   assert.equal(current.creation.scenes.proposals.length, 16);

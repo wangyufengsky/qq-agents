@@ -381,18 +381,20 @@ export function creationScenesView(world, agentId) {
   const ctx = state(world);
   const actor = requireActor(world.db, agentId);
   const proposals =
-    /** @type {(Proposal & {ownVote:string|null,eligible:number})[]} */ (
+    /** @type {(Proposal & {label:string,ownVote:string|null,eligible:number})[]} */ (
       ctx.db
         .prepare(
           `
-    SELECT p.*,e.vote AS ownVote,e.avatar IS NOT NULL AS eligible
-    FROM creation_space_proposals p LEFT JOIN creation_space_electors e ON e.proposal=p.id AND e.avatar=?
-    WHERE p.place_id=? ORDER BY p.rowid DESC LIMIT 16
+    SELECT p.*,json_extract(source.payload,'$.label') AS label,e.vote AS ownVote,e.avatar IS NOT NULL AS eligible
+    FROM creation_space_proposals p JOIN events source ON source.seq=p.root_seq
+    LEFT JOIN creation_space_electors e ON e.proposal=p.id AND e.avatar=?
+    WHERE p.place_id=? ORDER BY (p.status='open' AND p.due_ms>?) DESC,p.rowid DESC LIMIT 16
   `,
         )
-        .all(actor.avatar, actor.place)
+        .all(actor.avatar, actor.place, ctx.now)
     ).map((p) => ({
       id: p.id,
+      label: p.label,
       packId: p.pack_id,
       version: p.version,
       packVersion: p.pack_version,
@@ -401,7 +403,12 @@ export function creationScenesView(world, agentId) {
       dueMs: p.due_ms,
       rootSeq: p.root_seq,
       own: p.proposer === actor.avatar,
-      canVote: Boolean(p.eligible) && p.ownVote === null,
+      canVote:
+        !ctx.paused &&
+        p.status === "open" &&
+        p.due_ms > ctx.now &&
+        Boolean(p.eligible) &&
+        p.ownVote === null,
       ownVote: p.ownVote,
     }));
   const active = activePacks(world);

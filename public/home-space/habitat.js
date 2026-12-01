@@ -12,6 +12,19 @@ const communityNames = {
   expired: "已到期",
   activity: "活动",
   proposal: "提案",
+  space: "场所",
+  materials: "材料",
+  proposed: "提议建设",
+  built: "建成",
+  crafted: "制作",
+  planted: "种植",
+  watered: "浇水",
+  grew: "生长",
+  bloomed: "开花",
+  harvested: "采收",
+  displayed: "陈列",
+  bud: "花苞",
+  bloom: "盛放",
   item: "物品",
   created: "发起",
   invited: "邀请",
@@ -93,6 +106,20 @@ function showCommunity(view, element, content) {
     ),
   );
   section(
+    "场所建设提案",
+    (view.creation?.scenes.proposals ?? []).map(
+      (proposal) =>
+        proposal.label +
+        " · " +
+        communityName(proposal.status) +
+        (proposal.ownVote === "yes"
+          ? " · 本人已赞成"
+          : proposal.ownVote === "no"
+            ? " · 本人已反对"
+            : ""),
+    ),
+  );
+  section(
     "近期共同事实",
     community.history.map((event) => {
       const [, subject, verb] = event.type.split(".");
@@ -104,7 +131,9 @@ function showCommunity(view, element, content) {
         " " +
         communityName(subject) +
         " · " +
-        communityName(verb) +
+        (subject === "materials" && verb === "claimed"
+          ? "领取"
+          : communityName(verb)) +
         "（" +
         relation +
         "）"
@@ -164,7 +193,9 @@ export function openHabitat(root, { residents, read, current, visit }) {
         const row = element("li");
         row.dataset.entityId = item.id;
         const detail = item.state?.stageLabel || item.state?.stage;
-        row.textContent = detail ? label + " · " + detail : label;
+        row.textContent = detail
+          ? label + " · " + communityName(detail)
+          : label;
         list.append(row);
       }
       content.append(

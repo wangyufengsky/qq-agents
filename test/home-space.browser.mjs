@@ -4,7 +4,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
-import { fixture, config } from "./helpers.mjs";
+import { fixture, config, context } from "./helpers.mjs";
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { createServer } from "../src/server.mjs";
 if (!process.env.CHROME_PATH) throw Error("CHROME_PATH_REQUIRED");
 const output =
@@ -16,9 +18,29 @@ const cleanup = [],
 cfg.agents[1].paused = true;
 cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
 cfg.desktopHome.activityRoles = ["agent-0"];
+cfg.agents[0].tools.push(...GAIA_TOOLS);
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
 f.runtime.transports.get("qq-2").connected = false;
 f.runtime.syncGaia();
+const world = f.runtime.gaia.worldFor("agent-0");
+const manifest = JSON.parse(
+  await fs.readFile(
+    new URL("../src/gaia/packs/rose.json", import.meta.url),
+    "utf8",
+  ),
+);
+installWorldPack(world, manifest);
+const resident = context(f.runtime);
+const scene = await f.runtime.callTool(resident, "gaia_observe", {});
+const propose = scene.availableActions.find(
+  (draft) => draft.action === "construct.propose",
+);
+assert.ok(propose);
+const petition = await f.runtime.callTool(resident, "gaia_act", {
+  ...propose,
+  requestId: "inspect-pavilion",
+});
+assert.equal(petition.status, "succeeded");
 const token = "test-admin-token-placeholder",
   app = createServer({ runtime: f.runtime, token, allowLive: true });
 const base = `http://127.0.0.1:${await app.listen()}`;
@@ -105,6 +127,13 @@ try {
   );
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await page.getByRole("heading", { name: "花园", exact: true }).waitFor();
+  check(
+    "shared world renderer shows the committed building proposal by its pack label",
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: "玫瑰花亭 · 征集中" })
+      .isVisible(),
+  );
   await page.click("#close-reader");
   await page.click("#menu-toggle");
   await page.click("#desktop-open");

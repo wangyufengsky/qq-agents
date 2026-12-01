@@ -241,6 +241,88 @@ test("Pack growth pins version, identity, causal root and ownership across retir
   );
 });
 
+test("Transferring a displayed work clears its display until an owner chooses to display it again", (t) => {
+  const f = fixture(t);
+  const move = (role, target) =>
+    ok(
+      f.world.act(role, {
+        requestId: randomUUID(),
+        action: "move",
+        target,
+        expectedVersion: f.world.observe(role).avatar.version,
+      }),
+    );
+  const privateRoom = (role) =>
+    f.world.db.prepare("SELECT room_id FROM avatars WHERE agent_id=?").get(role)
+      .room_id;
+  const firstRoom = privateRoom(owner);
+  const secondRoom = privateRoom(helper);
+  ok(f.act(owner, "materials.claim", pack));
+  const work = ok(f.act(owner, "item.craft", { ...pack, recipeId: "rose" }));
+  const item = (role) =>
+    f.view(role).items.find(({ id }) => id === work.target);
+  const display = (role) =>
+    ok(
+      f.act(role, "item.display", {
+        target: work.target,
+        expectedVersion: item(role).version,
+      }),
+    );
+  const handoff = (sender, recipient, decision) => {
+    const offer = ok(
+      societyAct(f.world, sender, {
+        action: "item.offer",
+        requestId: randomUUID(),
+        target: work.target,
+        expectedVersion: item(sender).version,
+        recipient,
+      }),
+    );
+    return ok(
+      societyAct(f.world, recipient, {
+        action: "item.respond",
+        requestId: randomUUID(),
+        ...dto(offer),
+        decision,
+      }),
+    );
+  };
+  for (const role of [owner, helper]) {
+    if (f.world.observe(role).place.id !== "hall") move(role, "hall");
+  }
+  move(owner, firstRoom);
+  const firstDisplay = display(owner);
+  move(owner, "hall");
+  handoff(owner, helper, "decline");
+  move(owner, firstRoom);
+  assert.equal(item(owner).state.displayed, true);
+  move(owner, "hall");
+  handoff(owner, helper, "accept");
+  move(helper, secondRoom);
+  assert.equal(item(helper).state.displayed, false);
+  move(helper, "hall");
+  handoff(helper, owner, "accept");
+  f.reopen();
+  move(owner, firstRoom);
+  assert.equal(item(owner).state.displayed, false);
+  assert.equal(
+    f.view(owner).entities.some(({ id }) => id === work.target),
+    false,
+  );
+  const finalDisplay = display(owner);
+  assert.equal(item(owner).state.displayed, true);
+  assert.deepEqual(
+    f.world
+      .events(firstDisplay.eventSeq - 1)
+      .filter(
+        ({ type, entityId }) =>
+          type === "creation.item.displayed" && entityId === work.target,
+      )
+      .map(({ seq }) => seq),
+    [firstDisplay.eventSeq, finalDisplay.eventSeq],
+  );
+});
+
 test("Pack v5 migration keeps the world and existing Society tables intact", (t) => {
   const f = fixture(t, { install: false });
   const worldId = f.world.status().worldId;
