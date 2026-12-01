@@ -16,7 +16,7 @@ async function prepare(t, { privateSource = false, globalScope = false } = {}) {
   role.wake.participation = 0;
   role.behavior.actions.profile = true;
   role.behavior.actions.qzone = true;
-  role.tools.push("qq_profile_update", "qzone_post");
+  role.tools.push("qq_profile_update", "qzone_post", "web_fetch");
   let source;
   const { runtime, store } = fixture(t, {
     cfg,
@@ -109,14 +109,33 @@ test("a group cognition keeps an authorized signature and post available in this
     }),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
-  assert.throws(
-    () =>
-      f.runtime.authorizeExternal(later, {
-        tool: "web_fetch",
-        args: { url: "https://example.org/" },
-      }),
+});
+
+test("a public weather read works before and after a group cognition, including the next turn", async (t) => {
+  const f = await prepare(t);
+  const ctx = f.context();
+  const urls = [];
+  f.runtime.fetchPublicPage = async (url) => {
+    urls.push(url);
+    return { body: "晴" };
+  };
+  const fetch = (turn) =>
+    f.runtime.callTool(turn, "web_fetch", {
+      url: "https://example.org/weather",
+    });
+  await fetch(ctx);
+  await f.runtime.callTool(ctx, "dream_read", { id: f.ref });
+  await fetch(ctx);
+  await fetch(f.context());
+  assert.equal(urls.length, 3);
+  const tool = scopedCatalog(f.runtime, ctx, { names: ["web_fetch"] }).tools[0];
+  assert.match(tool.description, /普通群聊认知/);
+  await f.runtime.callTool(ctx, "memory_read", { id: f.source });
+  await assert.rejects(
+    fetch(f.context()),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
+  assert.equal(urls.length, 3);
 });
 
 test("opening the raw group event before or after seeing its cognition keeps the original disclosure decision", async (t) => {
@@ -158,6 +177,12 @@ test("private cognitions, withdrawn group sources and older unclassified read re
       mem.setState(ctx.conversation, state);
     }
     const later = f.context();
+    await assert.rejects(
+      f.runtime.callTool(later, "web_fetch", {
+        url: "https://example.org/weather",
+      }),
+      /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    );
     await assert.rejects(
       f.signature(later, "restricted-signature"),
       /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,

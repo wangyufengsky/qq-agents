@@ -57,7 +57,6 @@ import { observeInput } from "./input-progress.mjs";
 import { AppCursors } from "../apps/cursors.mjs";
 import { Diagnostics } from "./diagnostics.mjs";
 import { DisclosureReads } from "./disclosure-reads.mjs";
-import { groupCognitionReferences } from "../dream/library.mjs";
 import { GeneratedImages } from "./generated-images.mjs";
 import { resolveFunctionalAgent } from "./functional-agents.mjs";
 import { FunctionalDelegation } from "./functional-delegation.mjs";
@@ -79,6 +78,7 @@ import { BackendConnections } from "./backend-connections.mjs";
 import { backendCapabilities } from "../backends/capabilities.mjs";
 import { ConnectionRecovery } from "./connection-recovery.mjs";
 import {
+  groupCognitionCitationCheck,
   ownedStoryReceipt,
   authorizeExternal,
   grantExternal,
@@ -1714,22 +1714,13 @@ export class Runtime {
     for (const id of peerQzoneSources(this, ctx))
       ctx.privateRead.add(peerQzoneMarker(id));
     ctx.persistTaint?.();
-    const groups = new Map();
-    const citationOnly = (id) => {
-      const refs =
-        groupCognitionText && ctx.privateRead.cognitionCitations?.get(id);
-      if (!refs) return false;
-      return refs.every((ref) => {
-        if (!groups.has(ref))
-          groups.set(ref, groupCognitionReferences(this, ctx, ref));
-        return groups.get(ref)?.has(id);
-      });
-    };
+    const citationOnly =
+      groupCognitionText && groupCognitionCitationCheck(this, ctx);
     const ids = [...ctx.privateRead].filter(
       (id) =>
         !ctx.grants.has(id) &&
         !ownedStoryReceipt(this, ctx, id) &&
-        !citationOnly(id) &&
+        !(citationOnly && citationOnly(id)) &&
         (external ||
           /^(operations|operations-result):/.test(id) ||
           (id.startsWith("peer-qzone:") &&
