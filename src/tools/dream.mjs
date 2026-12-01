@@ -21,7 +21,7 @@ const offset = z.number().int().min(0).optional();
 const maxChars = z.number().int().min(1).max(8000).optional();
 export const dreamDefinitions = {
   dream_search: [
-    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。可以跨群、私聊、桌面和空闲回合回看自己的经历，fromPrivate 表示材料含私聊来源。受委派的记忆查询按其任务范围返回短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。",
+    "搜索自己的认知梦和幻想梦。query 填关键词，省略时按时间浏览，kind 可选 cognition 或 story。可以跨群、私聊、桌面和空闲回合回看自己的经历，fromPrivate 表示材料含私聊来源。受委派的记忆查询按其任务范围返回短摘要，用 nextOffset 续页，用 dream_read 展开。认知是当时的看法，幻想故事始终为虚构。只读自己的虚构故事后，可以继续使用已获准的其他工具。",
     z.strictObject({
       query: z.string().trim().min(1).max(160).optional(),
       kind: z.enum(["cognition", "story"]).optional(),

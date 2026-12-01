@@ -77,6 +77,7 @@ import { BackendConnections } from "./backend-connections.mjs";
 import { backendCapabilities } from "../backends/capabilities.mjs";
 import { ConnectionRecovery } from "./connection-recovery.mjs";
 import {
+  ownedStoryReceipt,
   authorizeExternal,
   grantExternal,
   sourceClass,
@@ -1695,6 +1696,7 @@ export class Runtime {
     const ids = [...ctx.privateRead].filter(
       (id) =>
         !ctx.grants.has(id) &&
+        !ownedStoryReceipt(this, ctx, id) &&
         (external ||
           /^(operations|operations-result):/.test(id) ||
           (id.startsWith("peer-qzone:") &&
