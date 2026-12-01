@@ -6,11 +6,13 @@
 
 ## 未发布
 
-## 0.6.0（2026-12-01）
+## 0.6.0（2026-12-02）
 
 ### 发布 Project Psyche 0.6.0（[#452](https://github.com/wangyufengsky/qq-agents/pull/452)）
 
 归档自 0.5.12 以来的角色图谱、梦境、认知修订、聊天交接与花园更新，同步应用和锁文件版本。从 0.5.12 升级时主 SQLite 自动升至 Schema 12。请先备份配置和数据库，回退时使用升级前的配套备份。
+
+Windows 完整验证的作业时限从 35 分钟延长至 45 分钟，给较慢运行器留足完成文件系统测试的时间。各项测试和单项超时照常执行。
 
 ### Project Psyche 角色图谱与主人格管理页（[#450](https://github.com/wangyufengsky/qq-agents/pull/450)）
 
