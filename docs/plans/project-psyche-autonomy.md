@@ -9,7 +9,7 @@
 | 三   | 认知接纳新证据，公允处理同伴的见闻与转述              | ①桌面转述、②历史身份、③新证据   | [#438](https://github.com/wangyufengsky/qq-agents/pull/438)、[#440](https://github.com/wangyufengsky/qq-agents/pull/440)、[#444](https://github.com/wangyufengsky/qq-agents/pull/444) |
 | 四   | 让晚到回忆记到实际接收回合                            | ④回忆回执                       | [#439](https://github.com/wangyufengsky/qq-agents/pull/439)                                                                                                                           |
 | 五   | 深睡能核对当时的日记，把机会留给仍有效的分歧          | ⑤版本、⑥归档冲突                | [#441](https://github.com/wangyufengsky/qq-agents/pull/441)、[#442](https://github.com/wangyufengsky/qq-agents/pull/442)                                                              |
-| 六   | 管理台较早的可见影响记录                              | ⑦管理端历史浏览                 | 管理台按认知版本续查                                                                                                                                                                  |
+| 六   | 管理台较早的可见影响记录                              | ⑦管理端历史浏览                 | [#448](https://github.com/wangyufengsky/qq-agents/pull/448)                                                                                                                           |
 
 ### 审查意见的取舍
 
