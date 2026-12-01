@@ -37,6 +37,7 @@ import {
   peerQzoneContext,
 } from "./peer-qzone-protection.mjs";
 import { ownsReactionTarget } from "./reactions.mjs";
+import { GaiaHost } from "../gaia/host.mjs";
 import { GameHost, sensitiveGameMessage } from "../games/framework/host.mjs";
 import { ProtectedWork, isWorkScope } from "./protected-work.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -61,6 +62,7 @@ import { GeneratedImages } from "./generated-images.mjs";
 import { resolveFunctionalAgent } from "./functional-agents.mjs";
 import { FunctionalDelegation } from "./functional-delegation.mjs";
 import {
+  GAIA_TOOLS,
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_DECISION,
   DESKTOP_HISTORY,
@@ -207,6 +209,7 @@ export class Runtime {
     this.subjectInbox = new SubjectInbox(this);
     this.transcripts = new VoiceTranscription(this);
     this.games = new GameHost(this);
+    this.gaia = new GaiaHost(this);
     this.protectedWork = new ProtectedWork(this);
     this.protectedWork.recover();
     for (const a of this.config.agents) {
@@ -267,6 +270,7 @@ export class Runtime {
     } catch (error) {
       this.diagnostics.report(error, { component: "runtime" });
     }
+    this.syncGaia();
     this.runtimeInitialized = true;
     return { initialized: true };
   }
@@ -297,9 +301,19 @@ export class Runtime {
       this.diagnostics.report(error, { component: "runtime" });
     }
   }
+  syncGaia() {
+    try {
+      this.gaia.tick();
+      this.faults.delete("gaia");
+    } catch (error) {
+      this.faults.set("gaia", "GAIA_HOST_UNAVAILABLE");
+      this.diagnostics.report(error, { component: "gaia" });
+    }
+  }
   tick() {
     if (this.closed) return;
     this.syncGardenClock();
+    this.syncGaia();
     this.messageTiming?.sweep();
     try {
       this.games.tick();
@@ -629,6 +643,7 @@ export class Runtime {
                   a.tools.includes(n),
               ),
               ...CHAT_DREAM_TOOLS,
+              ...GAIA_TOOLS,
               ...a.subject.readTools.filter((n) => a.tools.includes(n)),
               ...BOARD_TOOLS,
               DESKTOP_ROLE_MAIL,
@@ -1868,6 +1883,7 @@ export class Runtime {
     this.retiredResources.clear();
     await cleanup(() => this.lifecycle?.close());
     await cleanup(() => this.games.close());
+    await cleanup(() => this.gaia.close());
     this.stopped = true;
     return { ok: failures === 0, failures };
   }

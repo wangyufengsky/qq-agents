@@ -17,6 +17,10 @@
     "retentionDays": 30,
     "resourceBudget": null
   },
+  "gaia": {
+    "enabled": false,
+    "avatarRoles": []
+  },
   "desktopHome": {
     "enabled": false,
     "toolRoles": [],

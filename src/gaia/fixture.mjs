@@ -82,7 +82,7 @@ function plantState(entity) {
   return { stage, moist };
 }
 
-/** @param {FixtureCommand} command @param {Entity} entity @param {number} atMs */
+/** @param {Pick<FixtureCommand,"moist">} command @param {Entity} entity @param {number} atMs */
 export function fixtureChange(command, entity, atMs) {
   const before = plantState(entity);
   const { moist } = command;
