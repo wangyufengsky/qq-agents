@@ -356,3 +356,109 @@ test("a real shared activity creates role-scoped life opportunities and confirms
     0,
   );
 });
+
+test("a confirmed public experience survives a move, while new delivery and withdrawn history remain restricted", async (t) => {
+  const { runtime, store } = fixture(t, { cfg: configuration() });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  const owner = context(runtime, first),
+    observer = context(runtime, bystander);
+  const world = runtime.gaia.boundWorld(bystander);
+  const published = await runtime.callTool(owner, "gaia_act", {
+    action: "activity.create",
+    requestId: "create-public-evidence",
+    kind: "gathering",
+    access: "public",
+    capacity: 2,
+    durationMs: 3000,
+  });
+  assert.equal(published.status, "succeeded");
+  const original = await runtime.callTool(observer, "gaia_observe", {});
+  assert.ok(
+    original.society.history.some(
+      ({ seq, relation }) =>
+        seq === published.eventSeq && relation === "public",
+    ),
+  );
+  const observed = historyRows(store, bystander).find(
+    ({ societyFact }) => societyFact.seq === published.eventSeq,
+  );
+  assert.equal(observed.observedAvatarId, original.avatar.id);
+  assert.ok(
+    await runtime.callTool(observer, "memory_read", { id: observed.id }),
+  );
+
+  const started = await runtime.callTool(owner, "gaia_act", {
+    action: "activity.start",
+    requestId: "start-separate-public-evidence",
+    target: published.target,
+    expectedVersion: published.version,
+  });
+  assert.equal(started.status, "succeeded");
+  const prepared = await runtime.callModelTool(
+    observer,
+    "gaia_observe",
+    {},
+    { deferInput: true },
+  );
+  const delivery = await finalize(runtime, observer, prepared);
+  assert.ok(delivery.receipt);
+  assert.ok(
+    historyRows(store, bystander).every(
+      ({ societyFact }) => societyFact.seq !== started.eventSeq,
+    ),
+  );
+
+  const move = original.availableActions.find(
+    ({ action, target }) => action === "move" && target === "hall",
+  );
+  assert.equal(
+    (
+      await runtime.callTool(observer, "gaia_act", {
+        ...move,
+        requestId: "leave-public-place",
+      })
+    ).status,
+    "succeeded",
+  );
+  assert.equal(
+    runtime.commitToolOutput(observer, delivery.receipt, delivery.wire),
+    false,
+  );
+  const elsewhere = await runtime.callTool(observer, "gaia_observe", {});
+  assert.ok(
+    elsewhere.society.history.every(({ seq }) => seq !== started.eventSeq),
+  );
+  assert.ok(
+    historyRows(store, bystander).every(
+      ({ societyFact }) => societyFact.seq !== started.eventSeq,
+    ),
+  );
+
+  const later = context(runtime, bystander, "group:20001");
+  assert.ok(await runtime.callTool(later, "memory_read", { id: observed.id }));
+  const dream = () =>
+    dreamSources(
+      runtime,
+      { agentId: bystander, conversation: "@dream" },
+      allDreamSources,
+    );
+  assert.ok(dream().readLineage(observed.id));
+  assert.ok(
+    (
+      await runtime.callTool(later, "diary_write", {
+        title: "走廊",
+        body: "今天在走廊写了日记。",
+      })
+    ).id,
+  );
+
+  world.db
+    .prepare("UPDATE places SET access='private',owner=? WHERE id='garden'")
+    .run(first);
+  await assert.rejects(
+    runtime.callTool(later, "memory_read", { id: observed.id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(dream().readLineage(observed.id), null);
+});

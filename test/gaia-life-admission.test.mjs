@@ -66,6 +66,11 @@ test("an ordinary reply opportunity that arrives before native submission outran
   f.advance(1000);
   const candidateId = f.offer();
   assert.ok(candidateId);
+  f.memory.setState(subject, {
+    ...f.memory.state(subject),
+    checks: [100],
+    nextCheckAt: 101,
+  });
   let submitted = false;
   let fenced = false;
   f.runtime.backends.get(id).run = async (params) => {
@@ -88,6 +93,9 @@ test("an ordinary reply opportunity that arrives before native submission outran
   });
   assert.equal(fenced, true);
   assert.equal(submitted, false);
+  assert.deepEqual(f.memory.state(subject).checks, [100]);
+  assert.equal(f.memory.state(subject).nextCheckAt, 101);
+  assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.ok(f.state().queue.some(({ status }) => status === "pending"));
   assert.ok(!f.state().queue.some(({ status }) => status === "presented"));
 });
@@ -125,6 +133,8 @@ test("uncertain provider submission survives a Life restart without repeat deliv
     reasons: [{ reason: "gaia-life", candidateId }],
   });
   assert.equal(entered, 1);
+  assert.equal(f.memory.state(subject).checks.length, 1);
+  assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.equal(
     f.state().queue.find(({ id }) => id === candidateId)?.status,
     "unknown",
@@ -156,4 +166,34 @@ test("a failed inference budget write rolls back the world opportunity reservati
     candidateId,
   );
   assert.equal(f.memory.state(subject).checks.length, 1);
+});
+
+test("Life refunds and requeues a known reservation when context creation fails", async (t) => {
+  const f = setup(t);
+  f.advance(1000);
+  const candidateId = f.offer();
+  assert.ok(candidateId);
+  const original = f.runtime.makeContext.bind(f.runtime);
+  f.runtime.makeContext = () => {
+    throw Error("synthetic context preparation failure");
+  };
+  await assert.rejects(
+    f.runtime.runTurn(id, subject, {
+      reasons: [{ reason: "gaia-life", candidateId }],
+    }),
+    /synthetic context preparation failure/,
+  );
+  f.runtime.makeContext = original;
+  assert.deepEqual(f.memory.state(subject).checks, []);
+  assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
+  assert.equal(
+    f.state().queue.some(({ status }) => status === "reserved"),
+    false,
+  );
+  assert.equal(f.offer(), undefined);
+  f.advance(30_000);
+  const retry = f.offer();
+  assert.ok(retry);
+  assert.notEqual(retry, candidateId);
+  assert.equal(f.runtime.subjectExecution.busy(id), false);
 });

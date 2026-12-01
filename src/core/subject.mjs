@@ -294,15 +294,50 @@ export class SubjectCoordinator {
     return r.gaiaLife.begin(a, id, () => {
       const state = mem.state(SUBJECT),
         now = r.now();
+      const nextCheckAt = Math.max(
+        state.nextCheckAt || 0,
+        now + a.subject.intervalMs,
+      );
       mem.setState(SUBJECT, {
         ...state,
         checks: [...checksWithinDay(state, now), now],
-        nextCheckAt: Math.max(
-          state.nextCheckAt || 0,
-          now + a.subject.intervalMs,
-        ),
+        nextCheckAt,
+        gaiaLifeBudget: {
+          id,
+          checkAt: now,
+          nextCheckAt,
+          priorNextCheckAt: state.nextCheckAt,
+        },
       });
     });
+  }
+  submitLife(agentId, id, turnId) {
+    return this.runtime.gaiaLife.submitted(agentId, id, turnId, () =>
+      this.settleLifeBudget(agentId, id, false),
+    );
+  }
+  finishLife(agentId, id, turnId, outcome) {
+    return this.runtime.gaiaLife.finish(agentId, id, turnId, outcome, () =>
+      this.settleLifeBudget(agentId, id, outcome === "not-submitted"),
+    );
+  }
+  settleLifeBudget(agentId, id, refund) {
+    // Called inside the queue's settlement transaction. If the backend may
+    // have received input, its check remains charged even across restart.
+    const memory = this.memory(agentId);
+    const { gaiaLifeBudget: budget, ...state } = memory.state(SUBJECT);
+    if (budget?.id !== id) return;
+    if (refund) {
+      const checks = [...(state.checks || [])];
+      const index = checks.lastIndexOf(budget.checkAt);
+      if (index !== -1) checks.splice(index, 1);
+      state.checks = checks;
+      if (state.nextCheckAt === budget.nextCheckAt) {
+        if (budget.priorNextCheckAt === undefined) delete state.nextCheckAt;
+        else state.nextCheckAt = budget.priorNextCheckAt;
+      }
+    }
+    memory.setState(SUBJECT, state);
   }
   beginOpportunity(a) {
     const m = this.memory(a.id),

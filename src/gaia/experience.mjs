@@ -200,6 +200,14 @@ function stageExperiences(
         if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         const now = runtime.now();
+        const observedAvatarId = facts.some(
+          ({ relation }) => relation === "public",
+        )
+          ? runtime.gaia
+              .boundWorld(ctx.agentId)
+              ?.db.prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
+              .get(ctx.agentId)?.entity_id
+          : undefined;
         memory.store.transaction(() => {
           const connectionId = runtime.agent(ctx.agentId).connectionId;
           for (const entry of [...entries, ...history]) {
@@ -222,6 +230,10 @@ function stageExperiences(
                 tool,
                 ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
                 ...entry.payload,
+                ...(entry.payload.societyFact &&
+                typeof observedAvatarId === "string"
+                  ? { observedAvatarId }
+                  : {}),
               },
             });
           }
