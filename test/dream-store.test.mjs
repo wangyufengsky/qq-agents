@@ -666,7 +666,7 @@ test("repeated derivations do not inflate confidence or create revisions while o
   assert.equal(current().version, initial.version + 1);
 });
 
-test("reinforcement keeps existing handling for fresh roots, new unknown sources and subjective experiences", (t) => {
+test("fresh roots and subjective experiences strengthen while unknown and partial external sources do not", (t) => {
   const { runtime, store } = fixture(t);
   const memory = store.bind(role);
   const run = (...operations) => {
@@ -750,7 +750,20 @@ test("reinforcement keeps existing handling for fresh roots, new unknown sources
     { conversation: group },
   );
   run(reinforce("user:30000:tea", [unknown.id]));
-  assert.ok(current("user:30000:tea").confidence > confidence);
+  assert.equal(current("user:30000:tea").confidence, confidence);
+  const other = append(memory, "another possible root");
+  const partial = memory.diaryWrite(
+    { title: "部分可追溯", body: "重新整理材料。", evidence: [other.id] },
+    "ai-diary",
+    { conversation: group },
+  );
+  store.db
+    .prepare(
+      "UPDATE diary_revisions SET metadata=json_insert(metadata,'$.evidence[#]','context:group:20000') WHERE id=?",
+    )
+    .run(partial.id);
+  run(reinforce("user:30000:tea", [partial.id]));
+  assert.equal(current("user:30000:tea").confidence, confidence);
 });
 
 test("an update may revise a claim using evidence with the same confirmed root", (t) => {
@@ -781,6 +794,7 @@ test("an update may revise a claim using evidence with the same confirmed root",
       expectedVersion: initial.version,
       evidenceIds: [sameRoot.id],
       content: "用户曾表示当天有点忙。",
+      confidence: 1,
       epistemicStatus: "reported",
       reason,
     }).changesCount,

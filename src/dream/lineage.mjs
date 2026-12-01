@@ -49,3 +49,51 @@ export function cognitionEvidenceLineage(sources, refs, { allowRoot } = {}) {
   }
   return { groups: [...groups.values()], unresolved, mixed, partial };
 }
+
+/**
+ * Compare frozen references in the role's snapshot. A separate, fully traced
+ * citation can establish support even when another citation is incomplete.
+ * @param {ReturnType<typeof import("./source-filter.mjs").dreamSources>} reader
+ * @param {EvidenceRef[]} previous
+ * @param {EvidenceRef[]} proposed
+ * @param {boolean} personal
+ * @returns {"independent"|"same"|"unknown"}
+ */
+export function cognitionSupport(reader, previous, proposed, personal) {
+  const key = (/** @type {EvidenceRef} */ ref) =>
+    JSON.stringify([ref.source_id, ref.source_revision ?? 0]);
+  const used = new Set(previous.map(key));
+  const fresh = proposed.filter((ref) => !used.has(key(ref)));
+  if (!fresh.length) return "same";
+  // A new first-person diary can record another experience of the same activity.
+  if (personal && fresh.some((ref) => ref.source_type === "diary"))
+    return "independent";
+  const known = new Set();
+  let comparable = false;
+  for (const ref of previous) {
+    if (ref.source_type === "diary" && !ref.source_revision) continue;
+    const origin = reader.readLineage(
+      ref.source_id,
+      ref.source_revision || undefined,
+    );
+    if (!origin) continue;
+    comparable ||= !origin.incomplete && origin.roots.length > 0;
+    for (const root of origin.roots) known.add(root.id);
+  }
+  let unknown = false;
+  for (const ref of fresh) {
+    const origin = reader.readLineage(
+      ref.source_id,
+      ref.source_revision || undefined,
+    );
+    if (!origin || origin.incomplete || !origin.roots.length) {
+      unknown = true;
+      continue;
+    }
+    if (origin.roots.some((root) => !known.has(root.id))) {
+      if (!previous.length || comparable) return "independent";
+      unknown = true;
+    }
+  }
+  return unknown ? "unknown" : "same";
+}

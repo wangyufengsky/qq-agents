@@ -10,7 +10,7 @@ import {
   cognitivePartitions,
   allDreamSources,
 } from "./source-filter.mjs";
-import { cognitionEvidenceLineage } from "./lineage.mjs";
+import { cognitionSupport } from "./lineage.mjs";
 import { parsePatch, validateEvidence } from "./validator.mjs";
 
 /** @typedef {import("./source-filter.mjs").Watermarks} Watermarks */
@@ -378,25 +378,43 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       0;
     let noNewSupport = false;
     if (before && (op.op === "REINFORCE" || op.op === "WEAKEN")) {
-      const direction = op.op === "REINFORCE" ? 1 : -1;
       if (!visibleCognitionEvidence(db, before, read))
         throw Error("RECALL_SOURCE_NOT_ALLOWED");
-      noNewSupport =
-        op.op === "REINFORCE" &&
-        before.epistemic_status !== "subjective" &&
-        lacksNewCognitionSupport(reader, storedEvidence(db, before), cited);
-      if (noNewSupport) {
-        // Repetition and unverified restatements do not raise confidence or priority.
-        importance = adjust(
-          op.importance ?? before.importance,
-          before.importance,
-          direction,
-        );
+      const direction = op.op === "REINFORCE" ? 1 : -1;
+      importance = adjust(op.importance, before.importance, direction);
+      confidence = adjust(op.confidence, before.confidence, direction);
+    }
+    if (
+      before &&
+      (op.op === "REINFORCE" ||
+        (op.op === "UPDATE" && confidence > before.confidence))
+    ) {
+      // UPDATE can replace direct citations. Consult all surviving revisions so
+      // alternating between two old roots cannot repeatedly buy confidence.
+      const previous = /** @type {Evidence[]} */ (
+        prepared(
+          db,
+          "SELECT DISTINCT source_id,source_revision,source_type FROM cognition_evidence WHERE agent_id=? AND cognition_id=?",
+        ).all(agentId, before.id)
+      );
+      const personal =
+        category === "reflection" &&
+        status === "subjective" &&
+        before.epistemic_status === "subjective";
+      const support = cognitionSupport(reader, previous, cited, personal);
+      if (support !== "independent") {
         confidence = before.confidence;
-        if (importance === before.importance) continue;
-      } else {
-        importance = adjust(op.importance, before.importance, direction);
-        confidence = adjust(op.confidence, before.confidence, direction);
+        if (op.op === "REINFORCE") {
+          noNewSupport = true;
+          importance = adjust(
+            op.importance ?? before.importance,
+            before.importance,
+            1,
+          );
+          if (importance === before.importance) continue;
+        }
+      } else if (op.op === "UPDATE") {
+        confidence = adjust(confidence, before.confidence, 1);
       }
     }
     /** @type {Cognition} */
@@ -455,47 +473,6 @@ export function planDreamPatch(runtime, snapshot, input, access) {
 /** @param {Evidence} source */
 function evidenceKey(source) {
   return JSON.stringify([source.source_id, source.source_revision]);
-}
-
-/** @param {ReturnType<typeof dreamSources>} reader @param {Evidence[]} previous @param {Evidence[]} proposed */
-function lacksNewCognitionSupport(reader, previous, proposed) {
-  const existed = new Set(previous.map(evidenceKey));
-  const newlyCited = proposed.filter(
-    (source) => !existed.has(evidenceKey(source)),
-  );
-  if (!newlyCited.length) return true;
-
-  const candidate = cognitionEvidenceLineage(reader, newlyCited);
-  // A role may read a restatement without being able to verify its original.
-  // Lack of access to that root cannot turn the restatement into new support.
-  if (
-    candidate.partial.length ||
-    candidate.unresolved.some(
-      ({ id, type }) => type !== "board" || !reader.isBoardRestatement(id),
-    )
-  )
-    return false;
-  const confirmed = candidate.groups.reduce(
-    (count, group) => count + group.evidence.length,
-    candidate.mixed.length,
-  );
-  if (confirmed + candidate.unresolved.length !== newlyCited.length)
-    return false;
-  if (!confirmed) return true;
-
-  const current = cognitionEvidenceLineage(reader, previous);
-  const roots = new Set([
-    ...current.groups.map(({ root }) => root.id),
-    ...[...current.mixed, ...current.partial].flatMap(({ roots }) =>
-      roots.map(({ id }) => id),
-    ),
-  ]);
-  return (
-    candidate.groups.every(({ root }) => roots.has(root.id)) &&
-    candidate.mixed.every(({ roots: group }) =>
-      group.every(({ id }) => roots.has(id)),
-    )
-  );
 }
 
 /** @param {Cognition} a @param {Cognition} b */

@@ -401,16 +401,6 @@ export function dreamSources(runtime, ctx, limits) {
   return {
     /** @param {string} id @param {number} [revision] */
     read: (id, revision) => read(id, revision),
-    /** @param {string} id */
-    isBoardRestatement: (id) => {
-      const row = get("board", id);
-      return !!(
-        runtime.config?.board?.enabled &&
-        row &&
-        row.seq <= limits.board &&
-        boardRestatement(id)
-      );
-    },
     /** @param {string} id @param {number} [revision] */
     readLineage(id, revision) {
       /** @type {LineageTrace} */
