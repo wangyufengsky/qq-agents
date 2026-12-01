@@ -1364,7 +1364,11 @@ function openReader(action) {
     if (!dialog.open) dialog.showModal();
     closeHabitat = openHabitat($("reader-content"), {
       residents: overview.habitatResidents || [],
-      read: (id) => api("/api/home/habitat?agentId=" + encodeURIComponent(id)),
+      read: (id, itemAfter) => {
+        const params = new URLSearchParams({ agentId: id });
+        if (itemAfter) params.set("itemAfter", itemAfter);
+        return api("/api/home/habitat?" + params);
+      },
       current: () => dialog.open && readerAction === action && !!overview,
       visit: (place, id) => {
         dialog.close();

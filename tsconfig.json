@@ -19,6 +19,7 @@
     "src/tools/gaia.mjs",
     "src/tools/gaia-definitions.mjs",
     "src/tools/gaia-intention.mjs",
+    "src/tools/gaia-social-visits.mjs",
     "src/memory/world-experience.mjs",
     "src/memory/world-intentions.mjs",
     "src/tools/web-text.mjs",

@@ -1,0 +1,395 @@
+// @ts-check
+import { createHash } from "node:crypto";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import {
+  activityAction,
+  activityView,
+  expireActivities,
+} from "./society-activities.mjs";
+import {
+  ensureFacilities,
+  expireItems,
+  expireProposals,
+  itemAction,
+  itemsView,
+  proposalAction,
+  proposalsView,
+} from "./society-items.mjs";
+import { societyCommandSchema } from "./society-protocol.mjs";
+import { isRejection, requireActor, state } from "./society-state.mjs";
+
+export { societyCommandSchema };
+
+/** @template T @param {import("node:sqlite").DatabaseSync} db @param {()=>T} query @returns {T} */
+function read(db, query) {
+  if (db.isTransaction) return query();
+  db.exec("BEGIN");
+  try {
+    const result = query();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** @param {import("./society-state.mjs").State} ctx */
+function expire(ctx) {
+  return expireActivities(ctx) + expireItems(ctx) + expireProposals(ctx);
+}
+
+/** @param {{db:import("node:sqlite").DatabaseSync}} world */
+export function societyTick(world) {
+  return withImmediateTransaction(world.db, () => {
+    const ctx = state(world);
+    ensureFacilities(ctx);
+    return ctx.paused ? 0 : expire(ctx);
+  });
+}
+
+/** @param {import("./society-state.mjs").Context} ctx @param {any} args */
+function apply(ctx, args) {
+  if (args.action.startsWith("activity.")) return activityAction(ctx, args);
+  if (args.action.startsWith("item.")) return itemAction(ctx, args);
+  return proposalAction(ctx, args);
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar @param {string} requestId */
+function priorReceipt(db, avatar, requestId) {
+  return db
+    .prepare(
+      "SELECT digest,result FROM avatar_receipts WHERE avatar_id=? AND request_id=?",
+    )
+    .get(avatar, requestId);
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar @param {any} result */
+function visibleReceipt(db, avatar, result) {
+  if (
+    result.eventSeq &&
+    !db
+      .prepare("SELECT 1 FROM society_event_members WHERE seq=? AND avatar=?")
+      .get(result.eventSeq, avatar)
+  )
+    throw Error("GAIA_ACTION_NOT_FOUND");
+  return result;
+}
+
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {string} requestId */
+export function societyActionStatus(world, agentId, requestId) {
+  return read(world.db, () => {
+    const avatar = requireActor(world.db, agentId).avatar;
+    const prior = priorReceipt(world.db, avatar, requestId);
+    if (!prior) return undefined;
+    const result = JSON.parse(String(prior.result));
+    return result.domain === "society"
+      ? visibleReceipt(world.db, avatar, result)
+      : undefined;
+  });
+}
+
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[]}} [options] */
+export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
+  const parsed = societyCommandSchema.safeParse(input);
+  if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
+  const args = parsed.data;
+  const digest = createHash("sha256")
+    .update(JSON.stringify(args))
+    .digest("hex");
+  return withImmediateTransaction(world.db, () => {
+    const current = state(world);
+    const { db, worldId, now } = current;
+    const actor = requireActor(db, agentId);
+    const eligible = eligibleAgentIds ? new Set(eligibleAgentIds) : null;
+    if (eligible && !eligible.has(agentId))
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+    const prior = priorReceipt(db, actor.avatar, args.requestId);
+    if (prior) {
+      if (prior.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+      return visibleReceipt(db, actor.avatar, JSON.parse(String(prior.result)));
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM habitat_requests WHERE avatar_id=? AND request_id=?",
+        )
+        .get(actor.avatar, args.requestId)
+    )
+      throw Error("GAIA_REQUEST_CONFLICT");
+    if (current.paused) throw Error("PAUSED");
+    const ctx = { ...current, actor, eligible, requestId: args.requestId };
+    ensureFacilities(ctx);
+    expire(current);
+    const receipt = {
+      worldId,
+      requestId: args.requestId,
+      action: args.action,
+      domain: "society",
+      logicalMs: now,
+    };
+    db.exec("SAVEPOINT society_command");
+    let result;
+    try {
+      result = { ...receipt, status: "succeeded", ...apply(ctx, args) };
+    } catch (error) {
+      if (!isRejection(error)) throw error;
+      db.exec("ROLLBACK TO society_command");
+      result = { ...receipt, status: "rejected", reason: error.message };
+    }
+    db.exec("RELEASE society_command");
+    db.prepare(
+      "INSERT INTO avatar_receipts(avatar_id,request_id,digest,result) VALUES(?,?,?,?)",
+    ).run(actor.avatar, args.requestId, digest, JSON.stringify(result));
+    return result;
+  });
+}
+
+const facts = `
+  SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,a.public_place AS placeId,e.cause_seq AS causeSeq,
+    a.root_seq AS rootSeq, m.avatar IS NOT NULL AS participant
+  FROM page e
+  LEFT JOIN society_event_audiences a ON a.seq=e.seq
+  LEFT JOIN society_event_members m ON m.seq=a.seq AND m.avatar=:avatar
+`;
+
+/** @param {any[]} rows @param {import("./society-state.mjs").Actor} actor */
+function projectFacts(rows, actor) {
+  return rows
+    .filter(
+      ({ rootSeq, participant, placeId }) =>
+        rootSeq !== null &&
+        (participant || (actor.publicPlace && placeId === actor.place)),
+    )
+    .map(({ participant, ...event }) => ({
+      ...event,
+      relation: participant ? "participant" : "public",
+    }));
+}
+
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {number} [after] @param {number} [limit] */
+export function societyEventsFor(world, agentId, after = 0, limit = 100) {
+  if (
+    !Number.isSafeInteger(after) ||
+    after < 0 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 1000
+  )
+    throw Error("GAIA_EVENT_PAGE_INVALID");
+  const { db } = world;
+  return read(db, () => {
+    const actor = requireActor(db, agentId);
+    const page = db
+      .prepare(
+        `WITH page AS (
+      SELECT seq,at_ms,type,cause_seq FROM events WHERE seq>:after ORDER BY seq LIMIT :limit
+    ) ${facts} ORDER BY e.seq`,
+      )
+      .all({ ":after": after, ":limit": limit, ":avatar": actor.avatar });
+    return {
+      events: projectFacts(page, actor),
+      nextAfter: page.at(-1)?.seq ?? after,
+    };
+  });
+}
+
+/** @param {import("./society-state.mjs").Context} ctx */
+function recentFacts(ctx) {
+  const { db, actor } = ctx;
+  const page = db
+    .prepare(
+      `WITH page AS (
+    SELECT e.seq,e.at_ms,e.type,e.cause_seq FROM society_event_audiences a JOIN events e ON e.seq=a.seq
+    LEFT JOIN society_event_members m ON m.seq=a.seq AND m.avatar=:avatar
+    WHERE m.avatar IS NOT NULL OR a.public_place=:place ORDER BY e.seq DESC LIMIT 24
+  ) ${facts} ORDER BY e.seq DESC`,
+    )
+    .all({
+      ":avatar": actor.avatar,
+      ":place": actor.publicPlace ? actor.place : null,
+    });
+  return projectFacts(page, actor);
+}
+
+/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>}} view @param {string[]} [eligible] */
+function drafts(
+  ctx,
+  { activities, invitations, items, gifts, proposals },
+  eligible,
+) {
+  /** @type {Record<string,unknown>[]} */
+  const out = [];
+  /** @type {Record<string,unknown>[]} */
+  const itemActions = [];
+  const neighbors = ctx.actor.publicPlace
+    ? ctx.db
+        .prepare(
+          `SELECT a.agent_id AS id FROM avatars a JOIN entities e ON e.id=a.entity_id
+        WHERE e.place_id=? AND a.entity_id<>? AND a.agent_id NOT LIKE 'retired:%' ORDER BY a.agent_id`,
+        )
+        .all(ctx.actor.place, ctx.actor.avatar)
+        .filter(
+          (/** @type {{id:string}} */ { id }) =>
+            !eligible || eligible.includes(id),
+        )
+    : [];
+  /** @param {string} action @param {{id:string,version:number}} entry @param {Record<string,unknown>} [parameters] */
+  const add = (action, entry, parameters) =>
+    (action === "item.claim" ||
+    action === "item.release" ||
+    action === "item.place" ||
+    action === "proposal.create"
+      ? itemActions
+      : out
+    ).push({
+      action,
+      target: entry.id,
+      expectedVersion: entry.version,
+      ...parameters,
+    });
+  const currentPlaceTaken = ctx.db
+    .prepare(
+      "SELECT 1 FROM society_activities WHERE place_id=? AND status IN ('open','active') AND due_ms>?",
+    )
+    .get(ctx.actor.place, ctx.now);
+  if (ctx.actor.publicPlace && !currentPlaceTaken)
+    out.push({
+      action: "activity.create",
+      kind: "gathering",
+      access: "public",
+      capacity: 4,
+      durationMs: 300_000,
+    });
+  for (const activity of activities) {
+    if (activity.owner) {
+      add(
+        activity.status === "open" ? "activity.start" : "activity.end",
+        activity,
+      );
+      for (const { id: recipient } of neighbors) {
+        if (
+          !ctx.db
+            .prepare(
+              `SELECT 1 FROM avatars a WHERE a.agent_id=? AND
+          (EXISTS(SELECT 1 FROM society_activity_members m WHERE m.activity=? AND m.avatar=a.entity_id AND m.status='joined')
+          OR EXISTS(SELECT 1 FROM society_activity_invites i WHERE i.activity=? AND i.recipient=a.entity_id))`,
+            )
+            .get(recipient, activity.id, activity.id)
+        )
+          add("activity.invite", activity, { recipient });
+      }
+    } else if (activity.joined) {
+      add("activity.leave", activity);
+    } else if (
+      activity.access === "public" &&
+      activity.occupied < activity.capacity &&
+      !invitations.some(
+        (/** @type {{activityId:string}} */ { activityId }) =>
+          activityId === activity.id,
+      )
+    ) {
+      add("activity.join", activity);
+    }
+    if (activity.joined && activity.status === "active") {
+      const used = new Set(
+        ctx.db
+          .prepare(
+            "SELECT contribution FROM society_contributions WHERE activity=? AND avatar=?",
+          )
+          .all(activity.id, ctx.actor.avatar)
+          .map(
+            (/** @type {{contribution:string}} */ { contribution }) =>
+              contribution,
+          ),
+      );
+      for (const contribution of ["prepare", "tend", "reflect"])
+        if (!used.has(contribution))
+          add("activity.contribute", activity, { contribution });
+    }
+  }
+  for (const entry of invitations) {
+    if (entry.canAccept) add("activity.respond", entry, { decision: "accept" });
+    add("activity.respond", entry, { decision: "decline" });
+  }
+  for (const entry of items) {
+    const here =
+      entry.placement === "public" &&
+      entry.placeId === ctx.actor.place &&
+      ctx.actor.publicPlace;
+    if (here && entry.using) add("item.release", entry);
+    if (here && !entry.using && entry.occupied < entry.useLimit)
+      add("item.claim", entry);
+    if (here && !entry.owned && ["table", "bench"].includes(entry.kind))
+      add("proposal.create", entry, {
+        useLimit: entry.useLimit < 4 ? entry.useLimit + 1 : 3,
+        durationMs: 300_000,
+      });
+    if (
+      !entry.owned ||
+      !entry.portable ||
+      entry.reserved ||
+      !ctx.actor.publicPlace
+    )
+      continue;
+    if (entry.placement === "stored") {
+      add("item.place", entry, { placement: "public" });
+      for (const { id: recipient } of neighbors)
+        add("item.offer", entry, { recipient });
+    } else if (here && entry.occupied === 0)
+      add("item.place", entry, { placement: "stored" });
+  }
+  for (const entry of gifts.filter(
+    (/** @type {{status:string}} */ { status }) => status === "pending",
+  )) {
+    if (entry.canAccept) add("item.respond", entry, { decision: "accept" });
+    add("item.respond", entry, {
+      decision: entry.outgoing ? "cancel" : "decline",
+    });
+  }
+  for (const entry of proposals.filter(
+    (/** @type {{status:string,dueMs:number}} */ { status, dueMs }) =>
+      status === "open" && dueMs > ctx.now,
+  )) {
+    if (entry.eligibleToVote && entry.ownVote === null)
+      for (const vote of ["yes", "no"]) add("proposal.vote", entry, { vote });
+    if (entry.own) add("proposal.withdraw", entry);
+  }
+  return [...itemActions, ...out].slice(0, 64);
+}
+
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string}} [options] */
+export function societyView(
+  world,
+  agentId,
+  view,
+  { eligibleAgentIds, itemAfter } = {},
+) {
+  return read(world.db, () => {
+    const current = state(world);
+    const actor = requireActor(current.db, agentId);
+    if (
+      view &&
+      ((view.avatar && view.avatar.id !== actor.avatar) ||
+        view.place.id !== actor.place)
+    )
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+    const ctx = {
+      ...current,
+      actor,
+      eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
+    };
+    const result = {
+      ...activityView(ctx),
+      ...itemsView(ctx, itemAfter),
+      proposals: proposalsView(ctx),
+      history: recentFacts(ctx),
+    };
+    return {
+      ...result,
+      availableActions: current.paused
+        ? []
+        : drafts(ctx, result, eligibleAgentIds),
+    };
+  });
+}

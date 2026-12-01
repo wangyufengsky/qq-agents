@@ -8,6 +8,17 @@ import {
   projectHabitat,
   useHabitatService,
 } from "./habitat.mjs";
+import {
+  societyActionStatus,
+  societyAct,
+  societyEventsFor,
+  societyTick,
+} from "./society.mjs";
+import {
+  projectSocietyRole,
+  societySnapshotStillVisible,
+} from "./society-role.mjs";
+import { queueSocietyVisit } from "./society-visits.mjs";
 import { WorldKernel } from "./kernel.mjs";
 
 export class GaiaHost {
@@ -71,6 +82,7 @@ export class GaiaHost {
       }
     }
     world.advance();
+    societyTick(world);
   }
 
   /** @param {string} agentId */
@@ -118,12 +130,20 @@ export class GaiaHost {
     }
   }
 
-  /** @param {string} agentId @param {any} [ctx] */
-  observeFor(agentId, ctx) {
+  /** @param {string} agentId @param {any} [ctx] @param {string} [itemAfter] */
+  observeFor(agentId, ctx, itemAfter) {
     return this.#readWithVisits(agentId, (world, visits) =>
       world.observeWith(
         agentId,
-        (view) => projectHabitat(this.runtime, agentId, view, ctx),
+        (view) =>
+          projectSocietyRole(
+            this.runtime,
+            world,
+            agentId,
+            projectHabitat(this.runtime, agentId, view, ctx),
+            ctx,
+            itemAfter,
+          ),
         visits,
       ),
     );
@@ -132,12 +152,69 @@ export class GaiaHost {
   /** @param {string} agentId @param {number} [after] @param {number} [limit] */
   visibleEventsFor(agentId, after = 0, limit = 100) {
     return this.#readWithVisits(agentId, (world, visits) =>
-      world.visibleEvents(agentId, after, limit, visits, (view) =>
-        projectHabitat(this.runtime, agentId, view).entities.map(
-          (/** @type {{id:string}} */ { id }) => id,
-        ),
+      world.visibleEvents(
+        agentId,
+        after,
+        limit,
+        visits,
+        (view) =>
+          projectHabitat(this.runtime, agentId, view).entities.map(
+            (/** @type {{id:string}} */ { id }) => id,
+          ),
+        (native) => {
+          const social = societyEventsFor(world, agentId, after, limit);
+          const events = new Map(
+            native.events.map((event) => [event.seq, event]),
+          );
+          for (const event of social.events) {
+            if (event.seq <= native.nextAfter) events.set(event.seq, event);
+          }
+          return {
+            events: [...events.values()].sort((a, b) => a.seq - b.seq),
+            nextAfter: native.nextAfter,
+          };
+        },
       ),
     );
+  }
+
+  /** @param {string} agentId @param {number} [after] @param {number} [limit] */
+  societyEventsFor(agentId, after = 0, limit = 100) {
+    return this.#readWithVisits(agentId, (world, visits) =>
+      world.observeWith(
+        agentId,
+        () => societyEventsFor(world, agentId, after, limit),
+        visits,
+      ),
+    );
+  }
+
+  /** @param {string} agentId @param {unknown} input */
+  societyActFor(agentId, input) {
+    this.worldFor(agentId);
+    return this.#readWithVisits(agentId, (world, visits) => {
+      const eligibleAgentIds = this.#roles().filter(
+        (id) => this.boundWorld(id) === world,
+      );
+      world.observeWith(agentId, () => undefined, visits);
+      return societyAct(world, agentId, input, { eligibleAgentIds });
+    });
+  }
+
+  /** @param {string} agentId @param {string} requestId */
+  societyStatus(agentId, requestId) {
+    return this.#readWithVisits(agentId, (world, visits) =>
+      world.observeWith(
+        agentId,
+        () => societyActionStatus(world, agentId, requestId),
+        visits,
+      ),
+    );
+  }
+
+  /** @param {any} ctx @param {{requestId:string,targetKind:"compose"|"invitation"|"visit",target:string}} args */
+  processSocietyVisit(ctx, args) {
+    return queueSocietyVisit(this.runtime, ctx, args);
   }
 
   /** @param {string} agentId @param {unknown} request */
@@ -177,7 +254,15 @@ export class GaiaHost {
 
   /** @param {any} ctx @param {ReturnType<GaiaHost["observeFor"]>} prior */
   sameLocalVisibility(ctx, prior) {
-    return habitatStillVisible(this.observeFor(ctx.agentId, ctx), prior);
+    const current = this.observeFor(
+      ctx.agentId,
+      ctx,
+      prior.society.itemPage.after ?? undefined,
+    );
+    return (
+      habitatStillVisible(current, prior) &&
+      societySnapshotStillVisible(current, prior)
+    );
   }
 
   /** @param {any} ctx @param {Parameters<typeof useHabitatService>[2]} args */

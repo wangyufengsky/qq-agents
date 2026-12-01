@@ -28,10 +28,13 @@ test("Web and desktop read the same committed resident and room without generati
     const response = await fetch(origin + url, options);
     return { status: response.status, value: await response.json() };
   };
-  const web = (id) =>
-    read("/api/home/habitat?agentId=" + id, {
+  const web = (agentId, itemAfter) => {
+    const params = new URLSearchParams({ agentId });
+    if (itemAfter) params.set("itemAfter", itemAfter);
+    return read("/api/home/habitat?" + params, {
       headers: { "x-admin-token": token },
     });
+  };
   const post = (path, body, credential = desktopToken(token)) =>
     read("/api/desktop-home/" + path, {
       method: "POST",
@@ -59,6 +62,14 @@ test("Web and desktop read the same committed resident and room without generati
     ["garden_read"],
   );
   assert.deepEqual((await desk()).value, before.value);
+  const itemAfter = "item:continue";
+  const continued = await web("agent-0", itemAfter);
+  assert.equal(continued.value.view.society.itemPage.after, itemAfter);
+  assert.deepEqual(
+    (await post("habitat", { roomEpoch, agentId: "agent-0", itemAfter })).value,
+    continued.value,
+  );
+
   assert.deepEqual((await web("agent-1")).value, { available: false });
   assert.equal((await read("/api/home/habitat?agentId=agent-0")).status, 401);
   assert.equal(

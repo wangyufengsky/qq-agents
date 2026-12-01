@@ -20,6 +20,9 @@ export function worldExperienceRoots(payload) {
   const { worldId, facts, eventSeq, status } = payload ?? {};
   if (typeof worldId !== "string" || !/^[a-f0-9-]{36}$/i.test(worldId))
     return [];
+  const social = societyFact(payload?.societyFact);
+  if (social && positiveSequence(social.rootSeq))
+    return [`gaia:${worldId}:${social.rootSeq}`];
   if (status === "rejected") return [];
   /** @type {unknown[]} */
   const refs = [eventSeq];
@@ -45,4 +48,118 @@ export function hasWorldExperience(memory) {
       )
       .get(memory.agentId),
   );
+}
+
+/** @param {unknown} value */
+function positiveSequence(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** @typedef {{seq:number,rootSeq:number,atMs:number,type:string,relation:"public"|"participant",entityId?:string,placeId?:string,causeSeq?:number}} SocietyFact */
+
+/** @param {any} input @returns {SocietyFact|undefined} */
+export function societyFact(input) {
+  if (
+    !input ||
+    !positiveSequence(input.seq) ||
+    !positiveSequence(input.rootSeq) ||
+    input.rootSeq > input.seq ||
+    (input.relation !== "public" && input.relation !== "participant") ||
+    !Number.isSafeInteger(input.atMs) ||
+    input.atMs < 0 ||
+    typeof input.type !== "string" ||
+    !/^[a-z][a-z0-9_.-]{1,79}$/.test(input.type)
+  )
+    return undefined;
+  return {
+    seq: input.seq,
+    rootSeq: input.rootSeq,
+    atMs: input.atMs,
+    type: input.type,
+    relation: input.relation,
+    ...(typeof input.entityId === "string" && { entityId: input.entityId }),
+    ...(typeof input.placeId === "string" && { placeId: input.placeId }),
+    ...(positiveSequence(input.causeSeq) && { causeSeq: input.causeSeq }),
+  };
+}
+
+/** @param {SocietyFact|undefined} current @param {SocietyFact} seen */
+function sameEvidence(current, seen) {
+  return (
+    current?.seq === seen.seq &&
+    current.rootSeq === seen.rootSeq &&
+    current.type === seen.type &&
+    current.atMs === seen.atMs &&
+    current.causeSeq === seen.causeSeq &&
+    (current.relation === seen.relation ||
+      (seen.relation === "public" && current.relation === "participant")) &&
+    current.placeId === seen.placeId &&
+    current.entityId === seen.entityId
+  );
+}
+
+/** @param {any} runtime @param {string} agentId @param {unknown} worldId @param {SocietyFact} seen */
+export function currentSocietyFact(runtime, agentId, worldId, seen) {
+  try {
+    const world = runtime.gaia?.boundWorld(agentId);
+    if (
+      !world ||
+      typeof worldId !== "string" ||
+      world.db.prepare("SELECT id FROM world").get()?.id !== worldId
+    )
+      return false;
+    const result = runtime.gaia.societyEventsFor(agentId, seen.seq - 1, 1);
+    return sameEvidence(societyFact(result.events[0]), seen);
+  } catch {
+    // An inaccessible, withdrawn or inoperative authority cannot prove a visible fact.
+    return false;
+  }
+}
+
+/** An observed public fact remains part of the resident's history when they
+ * leave the location. Later ownership changes and source restrictions still
+ * matter. First delivery must continue to use currentSocietyFact.
+ * @param {any} runtime @param {string} agentId @param {unknown} worldId
+ * @param {SocietyFact} seen @param {unknown} observedAvatarId
+ */
+export function confirmedSocietyFact(
+  runtime,
+  agentId,
+  worldId,
+  seen,
+  observedAvatarId,
+) {
+  if (
+    seen.relation !== "public" ||
+    !seen.placeId ||
+    typeof observedAvatarId !== "string" ||
+    seen.type.startsWith("creation.subworld.")
+  )
+    return currentSocietyFact(runtime, agentId, worldId, seen);
+
+  try {
+    const world = runtime.gaia?.boundWorld(agentId);
+    if (
+      !world ||
+      typeof worldId !== "string" ||
+      world.db.prepare("SELECT id FROM world").get()?.id !== worldId
+    )
+      return false;
+    const current = world.db
+      .prepare(
+        `
+      SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
+        a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
+        'public' AS relation
+      FROM events e JOIN society_event_audiences a ON a.seq=e.seq
+      JOIN places p ON p.id=a.public_place AND p.access='public'
+      JOIN avatars v ON v.agent_id=? AND v.entity_id=?
+      WHERE e.seq=?
+    `,
+      )
+      .get(agentId, observedAvatarId, seen.seq);
+    return sameEvidence(societyFact(current), seen);
+  } catch {
+    return false;
+  }
 }

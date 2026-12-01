@@ -83,21 +83,21 @@ test("Gaia checkpoint CLI preserves world and confirmed role experience in a new
   const f = fixture(t);
   f.kernel.bindAvatar("agent-a");
   const view = f.kernel.observe("agent-a");
+  const ctx = { agentId: "agent-a" };
   const runtime = {
     memory: f.store,
     now: () => 100,
     agent: () => ({ connectionId: "bridge-placeholder" }),
-    stageToolOutput(_ctx, _value, [stage]) {
+    assertActive(active) {
+      assert.equal(active, ctx);
+    },
+    stageToolOutput(active, _value, [stage]) {
+      assert.equal(active, ctx);
+      assert.equal(stage.current(), true);
       assert.equal(stage.commit(), true);
     },
   };
-  offerWorldExperience(
-    runtime,
-    { agentId: "agent-a" },
-    "gaia_observe",
-    view,
-    () => true,
-  );
+  offerWorldExperience(runtime, ctx, "gaia_observe", view, () => true);
   const checkpoint = f.file("checkpoint");
   const restored = f.file("restored");
   const original = f.store.db

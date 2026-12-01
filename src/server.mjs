@@ -922,7 +922,11 @@ export function createServer({
         });
       if (url.pathname === "/api/home/habitat" && req.method === "GET")
         return send(
-          habitatClientView(runtime, url.searchParams.get("agentId")),
+          habitatClientView(
+            runtime,
+            url.searchParams.get("agentId"),
+            url.searchParams.get("itemAfter") ?? undefined,
+          ),
         );
       if (url.pathname === "/api/home/content" && req.method === "GET")
         return send(

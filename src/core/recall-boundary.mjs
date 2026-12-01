@@ -1,4 +1,8 @@
-import { isWorldExperience } from "../memory/world-experience.mjs";
+import {
+  confirmedSocietyFact,
+  societyFact,
+  isWorldExperience,
+} from "../memory/world-experience.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import {
@@ -82,6 +86,33 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     if (!classes.has(id)) classes.set(id, sourceClass(runtime, ctx, id));
     return ["operations", "private-repository"].includes(classes.get(id));
   }
+  const societySourcesCurrent = new Map();
+  function hiddenSocietySource(id) {
+    if (!societySourcesCurrent.has(id)) {
+      const stored = prepared(
+        runtime.memory.db,
+        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND json_type(payload,'$.societyFact')='object'",
+      ).get(ctx.agentId, id);
+      if (!stored) societySourcesCurrent.set(id, true);
+      else {
+        const value = JSON.parse(stored.payload);
+        const fact = societyFact(value.societyFact);
+        societySourcesCurrent.set(
+          id,
+          isWorldExperience(stored) &&
+            !!fact &&
+            confirmedSocietyFact(
+              runtime,
+              ctx.agentId,
+              value.worldId,
+              fact,
+              value.observedAvatarId,
+            ),
+        );
+      }
+    }
+    return !societySourcesCurrent.get(id);
+  }
   function allowed(row) {
     if (
       row?.reminder &&
@@ -134,6 +165,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         s.recordId,
       ]),
     ].filter((id) => typeof id === "string");
+    if (ids.some(hiddenSocietySource)) return false;
     const values = [
       row,
       row?.metadata,

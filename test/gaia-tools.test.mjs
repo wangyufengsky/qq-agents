@@ -88,10 +88,10 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
   const discovery = await request(qa, "/agent/catalog", { names: GAIA_TOOLS });
   assert.equal(discovery.isError, false);
   assert.deepEqual(discovery.value.tools, toolSpecs(GAIA_TOOLS));
-  assert(
-    discovery.value.tools[1].inputSchema.oneOf?.length === 5 ||
-      discovery.value.tools[1].inputSchema.anyOf?.length === 5,
-  );
+  const actionSchema = discovery.value.tools[1].inputSchema;
+  assert.match(JSON.stringify(actionSchema), /"const":"use-service"/);
+  assert.match(JSON.stringify(actionSchema), /"const":"activity.create"/);
+  assert.match(JSON.stringify(actionSchema), /"const":"process-visit"/);
   assert(GAIA_TOOLS.every((name) => TOOL_NAMES.includes(name)));
 
   const { value: a } = await call(qa, "gaia_observe", {});

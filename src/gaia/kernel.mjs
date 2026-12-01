@@ -268,9 +268,11 @@ export class WorldKernel {
 
   /** @param {string} agentId @param {number} after @param {number} limit
    * @param {import("./embodiment.mjs").VisitGrant[]} visits
+   * @template T
    * @param {(view:ReturnType<Embodiment["observe"]>)=>string[]} selectEntities
+   * @param {(page:{events:any[],nextAfter:number},view:ReturnType<Embodiment["observe"]>)=>T} [projectPage]
    */
-  visibleEvents(agentId, after, limit, visits, selectEntities) {
+  visibleEvents(agentId, after, limit, visits, selectEntities, projectPage) {
     return this.observeWith(
       agentId,
       (view) => {
@@ -279,6 +281,8 @@ export class WorldKernel {
         const events = pages
           .filter(
             (event) =>
+              typeof event.type === "string" &&
+              !event.type.startsWith("society.") &&
               event.placeId === view.place.id &&
               (event.entityId === null ||
                 visible.has(/** @type {string} */ (event.entityId))),
@@ -291,7 +295,8 @@ export class WorldKernel {
             placeId,
             causeSeq,
           }));
-        return { events, nextAfter: pages.at(-1)?.seq ?? after };
+        const page = { events, nextAfter: Number(pages.at(-1)?.seq ?? after) };
+        return projectPage ? projectPage(page, view) : page;
       },
       visits,
     );

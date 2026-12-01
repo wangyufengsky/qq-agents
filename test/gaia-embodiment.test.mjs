@@ -292,14 +292,19 @@ test("version-one worlds upgrade in place without changing Genesis state and rec
   f.close(f.world);
   const legacy = new DatabaseSync(f.file);
   legacy.exec(
-    "DROP TABLE habitat_requests; DROP TABLE avatar_receipts; DROP TABLE activities; DROP TABLE avatars; DROP INDEX place_entity_events; ALTER TABLE events DROP COLUMN place_id; PRAGMA user_version=1",
+    `DROP TABLE society_event_members; DROP TABLE society_event_audiences;
+    DROP TABLE society_electors; DROP TABLE society_proposals; DROP TABLE society_gifts;
+    DROP TABLE society_item_uses; DROP TABLE society_items; DROP TABLE society_contributions;
+    DROP TABLE society_activity_invites; DROP TABLE society_activity_members; DROP TABLE society_activities;
+    DROP TABLE habitat_requests; DROP TABLE avatar_receipts; DROP TABLE activities; DROP TABLE avatars;
+    DROP INDEX place_entity_events; ALTER TABLE events DROP COLUMN place_id; PRAGMA user_version=1`,
   );
   legacy.close();
 
   const upgraded = f.open();
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    3,
+    4,
   );
   assert.deepEqual(upgraded.status(), prior.status);
   assert.deepEqual(

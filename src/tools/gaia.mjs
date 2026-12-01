@@ -3,7 +3,10 @@ import {
   currentWorldExperience,
   offerWorldExperience,
 } from "../gaia/experience.mjs";
+import { societyCommandSchema } from "../gaia/society-protocol.mjs";
+import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import {
+  gaiaObservationSchema,
   gaiaToolAvailable,
   habitatCommandSchema,
 } from "./gaia-definitions.mjs";
@@ -39,8 +42,22 @@ export function gaiaTool(runtime, ctx, name, args) {
     args.action === "use-service"
   )
     return runtime.gaia.useService(ctx, habitatCommandSchema.parse(args));
+  if (name === "gaia_act") {
+    const visit = societyVisitActionSchema.safeParse(args);
+    if (visit.success) return runtime.gaia.processSocietyVisit(ctx, visit.data);
+    const social = societyCommandSchema.safeParse(args);
+    if (social.success)
+      return societyOutput(
+        runtime,
+        ctx,
+        name,
+        runtime.gaia.societyActFor(ctx.agentId, social.data),
+        available,
+      );
+  }
   if (name === "gaia_observe") {
-    const view = runtime.gaia.observeFor(ctx.agentId, ctx);
+    const { itemAfter } = gaiaObservationSchema.parse(args);
+    const view = runtime.gaia.observeFor(ctx.agentId, ctx, itemAfter);
     return offerWorldExperience(runtime, ctx, name, view, () => {
       try {
         runtime.assertActive(ctx);
@@ -63,6 +80,8 @@ export function gaiaTool(runtime, ctx, name, args) {
     const { requestId } = /** @type {{requestId:string}} */ (args);
     const source = runtime.gaia.serviceStatus(ctx, requestId);
     if (source) return source;
+    const social = runtime.gaia.societyStatus(ctx.agentId, requestId);
+    if (social) return societyOutput(runtime, ctx, name, social, available);
   }
   const projection =
     name === "gaia_act"
@@ -78,4 +97,26 @@ export function gaiaTool(runtime, ctx, name, args) {
     projection,
     () => available() && currentWorldExperience(runtime, ctx, name, projection),
   );
+}
+
+/** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string}} ctx
+ * @param {string} name @param {{requestId:string,eventSeq?:number}} result @param {()=>boolean} available */
+function societyOutput(runtime, ctx, name, result, available) {
+  const societyFact =
+    typeof result.eventSeq === "number"
+      ? runtime.gaia.societyEventsFor(ctx.agentId, result.eventSeq - 1, 1)
+          .events[0]
+      : undefined;
+  const projection = societyFact ? { ...result, societyFact } : result;
+  return offerWorldExperience(runtime, ctx, name, projection, () => {
+    try {
+      runtime.assertActive(ctx);
+      return (
+        available() &&
+        Boolean(runtime.gaia.societyStatus(ctx.agentId, result.requestId))
+      );
+    } catch {
+      return false;
+    }
+  });
 }
