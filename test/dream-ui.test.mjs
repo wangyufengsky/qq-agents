@@ -24,6 +24,10 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   const influenceList = {
     html: "",
     childElementCount: 0,
+    replaceChildren() {
+      this.html = "";
+      this.childElementCount = 0;
+    },
     insertAdjacentHTML(_, html) {
       this.html += html;
       this.childElementCount++;
@@ -34,6 +38,7 @@ test("a completed cognitive run refreshes the selected page and filters", async 
     previousElementSibling: influenceList,
   };
   const influenceCursors = [];
+  let simulateExpired = true;
   const buttons = {
     "[data-dream-influences]": [influenceButton],
     "[data-dream-common-root]": roots,
@@ -93,6 +98,12 @@ test("a completed cognitive run refreshes the selected page and filters", async 
           nextCursor: "next",
         };
       assert.equal(cursor, "next");
+      if (simulateExpired) {
+        simulateExpired = false;
+        throw Object.assign(Error("INVALID_CURSOR（关联 ID：fixture）"), {
+          code: "INVALID_CURSOR",
+        });
+      }
       return {
         items: [
           {
@@ -318,6 +329,10 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   await influenceButton.onclick();
   assert.match(influenceList.html, /old-diary v1/);
   assert.equal(influenceButton.textContent, "查看更多后续记录");
+  await assert.rejects(influenceButton.onclick(), /INVALID_CURSOR/);
+  assert.equal(influenceList.html, "");
+  assert.equal(influenceButton.textContent, "重新查看后续记录");
+  await influenceButton.onclick();
   await influenceButton.onclick();
   assert.match(
     influenceList.html,
@@ -325,7 +340,14 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   );
   assert.match(influenceList.html, /已到末页/);
   assert.equal(influenceButton.hidden, true);
-  assert.deepEqual(influenceCursors, [null, "busy", "next"]);
+  assert.deepEqual(influenceCursors, [
+    null,
+    "busy",
+    "next",
+    null,
+    "busy",
+    "next",
+  ]);
   await boardButton.onclick();
   assert.match(get("#dream-evidence").innerHTML, /具体评论原文/);
   await correctionButton.onclick();
