@@ -464,8 +464,8 @@ export class GardenService {
     return view;
   }
 
-  /** @param {number} now */
-  observe(now) {
+  /** Read one committed ecological snapshot without time projection or rewards. */
+  committedEcology() {
     const state = this.requireState();
     const current = this.calendar.latest();
     if (!current) throw Error("GARDEN_NOT_INITIALIZED");
@@ -486,9 +486,15 @@ export class GardenService {
       ...entry,
       plant: entry.plant && this.journal.settledPlant(entry.plant),
     }));
+    return { state, current: { ...current, effectiveWeather } };
+  }
+
+  /** @param {number} now */
+  observe(now) {
+    const { state, current } = this.committedEcology();
     return this.snapshotView(
       state,
-      { ...current, effectiveWeather },
+      current,
       this.enabled && this.clock.running(now),
     );
   }
