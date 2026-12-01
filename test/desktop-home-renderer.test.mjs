@@ -2619,3 +2619,129 @@ test("owner drags lift immediately, loop aloft, and land only on release", async
     await page.close();
   }
 });
+
+test("the shared Habitat renderer shows only the selected resident's Society lists", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(pageUrl(""));
+  await page.evaluate(async () => {
+    const { openHabitat } = await import("/public/home-space/habitat.js");
+    const root = document.createElement("section");
+    root.id = "society-renderer-test";
+    document.body.append(root);
+    const base = {
+      place: { id: "garden", label: "花园" },
+      exits: [],
+      residents: [],
+      entities: [],
+      services: [],
+    };
+    openHabitat(root, {
+      residents: [
+        { id: "a", name: "甲" },
+        { id: "b", name: "乙" },
+      ],
+      current: () => true,
+      read: async (resident) => ({
+        available: true,
+        view: {
+          ...base,
+          society: {
+            activities: [],
+            proposals: [],
+            invitations:
+              resident === "a"
+                ? [{ kind: "care-circle", canAccept: false }]
+                : [],
+            gifts:
+              resident === "a"
+                ? [
+                    {
+                      kind: "memento",
+                      outgoing: false,
+                      status: "pending",
+                      canAccept: false,
+                    },
+                    {
+                      kind: "memento",
+                      outgoing: false,
+                      status: "declined",
+                      canAccept: false,
+                    },
+                    {
+                      kind: "outgoing-only",
+                      outgoing: true,
+                      status: "pending",
+                      canAccept: false,
+                    },
+                  ]
+                : [],
+            items:
+              resident === "a"
+                ? [
+                    {
+                      kind: "memento",
+                      owned: true,
+                      placement: "stored",
+                      reserved: true,
+                    },
+                    {
+                      kind: "table",
+                      owned: false,
+                      placement: "public",
+                      occupied: 1,
+                      useLimit: 2,
+                    },
+                  ]
+                : [],
+            history:
+              resident === "a"
+                ? [
+                    {
+                      seq: 7,
+                      type: "society.item.canceled",
+                      relation: "participant",
+                    },
+                  ]
+                : [],
+          },
+        },
+      }),
+    });
+  });
+  const panel = page.locator("#society-renderer-test");
+  await panel.getByText("收到的活动邀请").waitFor();
+  assert.equal(await panel.getByText("共同照料 · 到场后可接受").count(), 1);
+  assert.equal(await panel.getByText("收到的礼物").count(), 1);
+  assert.equal(await panel.getByText("纪念物 · 暂不可接受，可婉拒").count(), 1);
+  assert.equal(
+    await panel.getByText("纪念物 · 婉拒", { exact: true }).count(),
+    1,
+  );
+  assert.equal(await panel.getByText("outgoing-only").count(), 0);
+  assert.equal(await panel.getByText("拥有的物品").count(), 1);
+  assert.equal(await panel.getByText("纪念物 · 赠送中").count(), 1);
+  assert.equal(await panel.getByText("共用桌 · 使用中 1/2").count(), 1);
+  assert.equal(
+    await panel.getByText("#7 物品 · 已取消（本人参与）").count(),
+    1,
+  );
+  assert.equal(await panel.getByRole("button").count(), 1);
+  await panel.getByRole("combobox").selectOption("b");
+  await panel.getByRole("heading", { name: "花园" }).waitFor();
+  for (const title of [
+    "收到的活动邀请",
+    "收到的礼物",
+    "拥有的物品",
+    "近期共同事实",
+  ])
+    assert.equal(await panel.getByText(title).count(), 0);
+});

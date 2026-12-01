@@ -3,6 +3,8 @@ const communityNames = {
   "care-circle": "共同照料",
   bench: "长椅",
   table: "共用桌",
+  memento: "纪念物",
+  pending: "待回应",
   open: "征集中",
   active: "进行中",
   adopted: "已采纳",
@@ -39,7 +41,9 @@ const communityNames = {
   offered: "提出赠送",
   accepted: "接受",
   declined: "婉拒",
-  cancelled: "取消",
+  canceled: "已取消",
+  cancelled: "已取消",
+  "use-ended": "结束使用",
   placed: "放置",
   stored: "收起",
 };
@@ -76,6 +80,43 @@ function showCommunity(view, element, content) {
         " 人" +
         (activity.joined ? " · 已参加" : ""),
     ),
+  );
+  section(
+    "收到的活动邀请",
+    community.invitations.map(
+      (entry) =>
+        communityName(entry.kind) +
+        " · " +
+        (entry.canAccept ? "待回应" : "到场后可接受"),
+    ),
+  );
+  section(
+    "收到的礼物",
+    community.gifts
+      .filter((gift) => !gift.outgoing)
+      .map(
+        (gift) =>
+          communityName(gift.kind) +
+          " · " +
+          (gift.status === "pending" && !gift.canAccept
+            ? "暂不可接受，可婉拒"
+            : communityName(gift.status)),
+      ),
+  );
+  section(
+    "拥有的物品",
+    community.items
+      .filter((item) => item.owned)
+      .map(
+        (item) =>
+          communityName(item.kind) +
+          " · " +
+          (item.reserved
+            ? "赠送中"
+            : item.placement === "public"
+              ? "公开放置"
+              : "已收起"),
+      ),
   );
   section(
     "共用物品",

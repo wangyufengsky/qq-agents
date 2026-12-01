@@ -324,8 +324,10 @@ function drafts(
   for (const entry of gifts.filter(
     (/** @type {{status:string}} */ { status }) => status === "pending",
   )) {
-    for (const decision of entry.outgoing ? ["cancel"] : ["accept", "decline"])
-      add("item.respond", entry, { decision });
+    if (entry.canAccept) add("item.respond", entry, { decision: "accept" });
+    add("item.respond", entry, {
+      decision: entry.outgoing ? "cancel" : "decline",
+    });
   }
   for (const entry of proposals.filter(
     (/** @type {{status:string,dueMs:number}} */ { status, dueMs }) =>
@@ -354,7 +356,11 @@ export function societyView(
         view.place.id !== actor.place)
     )
       throw Error("GAIA_TARGET_UNAVAILABLE");
-    const ctx = { ...current, actor };
+    const ctx = {
+      ...current,
+      actor,
+      eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
+    };
     const result = {
       ...activityView(ctx),
       ...itemsView(ctx),
