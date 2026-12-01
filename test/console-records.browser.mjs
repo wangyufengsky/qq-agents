@@ -90,6 +90,10 @@ memory.append({
   occurredAt: new Date().toISOString(),
   observedAt: new Date().toISOString(),
 });
+for (let i = 0; i < 7; i++)
+  memory.diaryWrite({ title: "归档试写 " + i, body: "合成正文" }, "ai-diary", {
+    conversation: "@subject",
+  });
 memory.diaryWrite({ title: "只出现在日记页的合成标题", body: "合成日记全文" });
 const app = createServer({
   runtime: f.runtime,
@@ -124,6 +128,7 @@ try {
   );
   for (const name of ["memory", "diary", "visits"])
     assert.equal(await page.locator(`[data-page="${name}"]`).count(), 1);
+  await page.locator(".atlas-all summary").click();
   await page.locator('[data-page="diary"]').click();
   await page
     .locator("#memory-results")
@@ -149,6 +154,7 @@ try {
     false,
     "RECORD_MENUS_MOBILE_OVERFLOW",
   );
+  await page.locator(".atlas-all summary").click();
   await page.locator('[data-page="visits"]').click();
   await page.locator(`[data-letter-id="${firstVisit}"]`).waitFor();
   assert.equal(await page.locator("[data-letter-id]").count(), 2);
@@ -177,11 +183,72 @@ try {
     "VISITS_MOBILE_OVERFLOW",
   );
   await page.goto(base + "/?view=diary&agentId=agent-1");
-  await page.locator('[data-page="diary"][aria-selected="true"]').waitFor();
+  await page
+    .locator('[data-page="diary"][aria-selected="true"]')
+    .waitFor({ state: "attached" });
   assert.match(
     await page.locator('[data-role="agent-1"]').getAttribute("class"),
     /primary/,
   );
+  await page.goto(base + "/?view=atlas&agentId=agent-0");
+  await page.locator(".atlas-portrait img").waitFor();
+  assert.equal(
+    await page.locator(".atlas-recent .home-latest-meta").textContent(),
+    "最近",
+  );
+  await page.locator('.atlas-map [data-role-destination="subject"]').click();
+  await page
+    .locator("#subject-paging button")
+    .first()
+    .waitFor({ state: "attached" });
+  await page.getByRole("link", { name: "主人格会话 ↗" }).click();
+  await page
+    .locator('[data-transcript-scope="subject"][aria-pressed="true"]')
+    .waitFor();
+  await page.locator("[data-atlas-back]").click();
+  await page.locator("#subject-search").waitFor();
+  await page.locator("[data-atlas-back]").click();
+  await page.locator('.atlas-map [data-role-destination="diary"]').click();
+  await page.locator("#memory-source").selectOption("@subject");
+  await page.locator("#search-memory").click();
+  await page.locator("#memory-next:enabled").waitFor();
+  await page.locator("#memory-next").click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#memory-page-number")?.textContent === "第 2 页",
+  );
+  assert.equal(await page.locator(".mem-record").count(), 2);
+  await page.locator('.atlas-trail [data-role-destination="atlas"]').click();
+  await page.goBack();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#memory-page-number")?.textContent === "第 2 页",
+  );
+  assert.equal(await page.locator("#memory-source").inputValue(), "@subject");
+  await page.reload();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#memory-page-number")?.textContent === "第 2 页",
+  );
+  assert.equal(await page.locator("#memory-source").inputValue(), "@subject");
+  await page.goto(base + "/?view=transcripts&agentId=agent-0");
+  await page
+    .locator('[data-transcript-scope="chat"][aria-pressed="true"]')
+    .waitFor();
+  await page.locator(".atlas-trail [data-role-destination=atlas]").click();
+  await page.locator('.atlas-map [data-role-destination="subject"]').click();
+  await page.getByRole("link", { name: "主人格会话 ↗" }).click();
+  await page
+    .locator('[data-transcript-scope="subject"][aria-pressed="true"]')
+    .waitFor();
+  await page.goBack();
+  await page.locator("#subject-search").waitFor();
+  await page.goBack();
+  await page.locator(".atlas-portrait").waitFor();
+  await page.goBack();
+  await page
+    .locator('[data-transcript-scope="chat"][aria-pressed="true"]')
+    .waitFor({ timeout: 4000 });
   assert.deepEqual(errors, []);
   await context.close();
   console.log(

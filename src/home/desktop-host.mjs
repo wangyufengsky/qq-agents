@@ -244,7 +244,7 @@ const CLIENT_LEASE = 15_000;
 const ACTIVITY_VISIBILITY_LEASE = 2_500;
 const defaultArt = { dsh: "fish", codex: "dragon", antigravity: "cat" };
 
-function residentArt(agent, backend) {
+export function residentArt(agent, backend) {
   const { model, provider } = roleBackendConfig(agent, backend);
   const family = [model, provider]
     .map((value) =>

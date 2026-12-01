@@ -2,7 +2,10 @@
 let activityAgentId,
   activityFilter = "all",
   activityItems = [],
-  activityNext = null;
+  activityNext = null,
+  activityRequest = 0,
+  activityOffsets = [null],
+  activityIndex = 0;
 const activityFilters = [
   ["all", "全部"],
   ["subject", "空闲时间"],
@@ -417,13 +420,23 @@ function activityList() {
   list.innerHTML =
     activityItems.map(activityEntry).join("") ||
     '<p class="hint">这个范围里还没有动态。角色在聊天中回复或进入空闲时间后会出现在这里。</p>';
-  if (activityNext)
-    list.insertAdjacentHTML(
-      "beforeend",
-      '<button id="activity-more">加载更早的动态</button>',
-    );
-  const more = $("#activity-more");
-  if (more) more.onclick = () => action(() => loadActivity(true));
+  list.insertAdjacentHTML(
+    "beforeend",
+    `<div class="atlas-reader-tools"><button id="activity-prev" ${activityIndex ? "" : "disabled"}>上一页</button><span>第 ${activityIndex + 1} 页</span><button id="activity-more" ${activityNext ? "" : "disabled"}>下一页</button></div>`,
+  );
+  const more = $("#activity-more"),
+    prev = $("#activity-prev");
+  if (more)
+    more.onclick = () =>
+      action(() =>
+        loadActivity(
+          [...activityOffsets.slice(0, activityIndex + 1), activityNext],
+          activityIndex + 1,
+        ),
+      );
+  if (prev)
+    prev.onclick = () =>
+      action(() => loadActivity(activityOffsets, activityIndex - 1));
   // The list always shows the selected role's entries (loadActivity checks).
   const agentId = activityAgentId;
   list
@@ -442,19 +455,28 @@ function activityList() {
   );
   bindPersonCards(list, agentId);
 }
-async function loadActivity(append = false) {
+async function loadActivity(offsets = [null], index = 0) {
+  const request = ++activityRequest;
   const agentId = activityAgentId,
     filter = activityFilter;
   const query = new URLSearchParams({ agentId, filter });
-  if (append && activityNext) query.set("before", String(activityNext));
+  if (offsets[index]) query.set("before", String(offsets[index]));
   const page = await api("/api/activity?" + query);
   if (
+    request !== activityRequest ||
     tab !== "activity" ||
     agentId !== activityAgentId ||
     filter !== activityFilter
   )
     return;
-  activityItems = append ? [...activityItems, ...page.items] : page.items;
+  activityOffsets = offsets;
+  activityIndex = index;
+  activityItems = page.items;
+  if (globalThis.history)
+    history.replaceState(
+      { ...history.state, activityList: { agentId, filter, offsets, index } },
+      "",
+    );
   activityNext = page.nextBefore;
   activityList();
 }
@@ -465,6 +487,8 @@ function renderActivity() {
     $("#content").innerHTML = '<div class="card">请先添加角色。</div>';
     return;
   }
+  const saved = globalThis.history?.state?.activityList;
+  if (saved?.agentId === activityAgentId) activityFilter = saved.filter;
   // A slim bar over the list: what to show and a refresh; the explanation
   // sits under the list instead of above it.
   $("#content").innerHTML =
@@ -478,9 +502,15 @@ function renderActivity() {
     (b) =>
       (b.onclick = () => {
         activityFilter = b.dataset.activityFilter;
+        if (globalThis.history)
+          history.replaceState({ ...history.state, activityList: null }, "");
         renderActivity();
       }),
   );
   $("#activity-refresh").onclick = () => action(() => loadActivity());
-  action(() => loadActivity());
+  action(() =>
+    saved?.agentId === activityAgentId
+      ? loadActivity(saved.offsets, saved.index)
+      : loadActivity(),
+  );
 }

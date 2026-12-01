@@ -142,7 +142,7 @@ function section(html, id) {
 function formFields(html) {
   const form = html.slice(
     html.indexOf('<form id="subject-form"'),
-    html.indexOf("</form>"),
+    html.indexOf("</form>", html.indexOf('<form id="subject-form"')),
   );
   const fields = new Map();
   for (const [tag] of form.matchAll(/<input\b[^>]*>/g)) {
@@ -340,7 +340,23 @@ test("every log on the page shows its own turn's tools, however many turns came 
   assert.equal(logOf(1).toolCalls, null);
   assert.equal("toolCalls" in logOf(12), false);
 
-  const html = await consolePage(f).show("subject"),
+  const page = consolePage(f);
+  const newest = await page.show("subject");
+  const older = await (
+    await f.request("/api/subject/logs?agentId=agent-0&limit=5&offset=10")
+  ).json();
+  assert.equal(older.hasMore, false);
+  assert.equal(older.logs.length, 3);
+  const other = await (
+    await f.request("/api/subject/logs?agentId=agent-1&limit=5&offset=0")
+  ).json();
+  assert.equal(other.logs.length, 0);
+  const html =
+      newest +
+      vm.runInContext(
+        `subjectLogItems(${JSON.stringify(older.logs)})`,
+        page.sandbox,
+      ),
     entry = (k) =>
       html.slice(html.indexOf(`>第 ${k} 次<`)).split("</article>")[0];
   // The oldest log is past the ten latest turns and still shows its failure.

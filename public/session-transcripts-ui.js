@@ -4,15 +4,7 @@ const transcriptScopeLabels = {
   desktop: "桌面小窝",
   subject: "主人格",
 };
-const transcriptInitialScope = new URLSearchParams(location.search).get(
-  "scope",
-);
-let transcriptScope = Object.hasOwn(
-  transcriptScopeLabels,
-  transcriptInitialScope,
-)
-  ? transcriptInitialScope
-  : "chat";
+let transcriptScope = "chat";
 const transcriptBackends = {
   codex: "Codex",
   antigravity: "Antigravity",
@@ -144,6 +136,10 @@ function transcriptCatalogMarkup(sessions, selection, query) {
 }
 
 function renderTranscripts() {
+  const scope = new URLSearchParams(location.search).get("scope");
+  transcriptScope = Object.hasOwn(transcriptScopeLabels, scope)
+    ? scope
+    : "chat";
   const content = $("#content");
   const agentId = roleId;
   if (!agentId) {
@@ -332,6 +328,11 @@ function renderTranscripts() {
       const scope = button.dataset.transcriptScope;
       if (scope === transcriptScope) return;
       transcriptScope = scope;
+      if (globalThis.history) {
+        const url = new URL(location.href);
+        url.searchParams.set("scope", scope);
+        history.replaceState(history.state, "", url);
+      }
       for (const option of scopeButtons)
         option.setAttribute("aria-pressed", String(option === button));
       search.value = "";
