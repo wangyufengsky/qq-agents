@@ -8,6 +8,7 @@ import {
   SOURCES,
   dreamSources,
   sourceRoleColumn,
+  readDreamEvidence,
   cognitivePartitions,
   allDreamSources,
 } from "./source-filter.mjs";
@@ -351,7 +352,7 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       },
       scope,
       category,
-      read,
+      (id) => readDreamEvidence(read, id),
       access.privateRead,
       access.fingerprints,
     );

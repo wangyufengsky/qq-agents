@@ -147,3 +147,5 @@ schema 3 保留 schema 2 引入的 FTS5 trigram，只缩小至少三个 Unicode 
 时间展开的 markReadEligible=false、readThroughSeq=null，与普通 conversation/afterSeq 的账本游标分开。工具仍只记录真正展示的消息，零散读取不能越过未见缺口。前后文不是同一话题或因果关系；远距离明确回复/撤回使用 memory_related，长原文继续使用 memory_read。
 
 做认知梦时，可在 UPDATE 或 REINFORCE 的 `testimony` 中为已读入站发言填入 `{id, kind}`。说话人报告自己亲历时用 `firsthand`，猜测和传话用 `hearsay`。这一判读随认知修订保留，仍可回滚和核对原话。明确的转述关系沿原始记录去重；日记、自己的发言与其他未被引用的消息不因这项判读变成新见证。
+
+深睡复审候选给出的日记证据 ID 指向具体修订。认知梦内用 `memory_read` 打开候选 ID，可将回执中的 `evidenceId` 用于提交。普通日记 ID 读取当前版。比较同一篇日记的两个版本时，分别引用各自的回执即可。

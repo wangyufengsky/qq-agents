@@ -16,6 +16,9 @@ import {
   isDreamKind,
 } from "../tools/names.mjs";
 import {
+  dreamEvidenceId,
+  readDreamEvidence,
+  recordDreamSources,
   cognitivePartitions,
   dreamSources,
   visibleSource,
@@ -448,11 +451,12 @@ export class DreamRunner {
       return result;
     }
 
-    /** @param {Source[]} records @param {object} result */
-    const present = (records, result) => {
+    /** @param {Source[]} records @param {object} result @param {boolean} [pinned] */
+    const present = (records, result, pinned = false) => {
       /** @param {Source} item */
       const current = (item) =>
-        item.fingerprint === sources.read(item.id)?.fingerprint;
+        item.fingerprint ===
+        sources.read(item.id, pinned ? item.revision : undefined)?.fingerprint;
       runtime.stageToolOutput(ctx, result, [
         {
           value: result,
@@ -461,14 +465,14 @@ export class DreamRunner {
             runtime.assertActive(ctx);
             return records.every(current);
           },
-          commit: () => recordDreamSources(ctx, records),
+          commit: () => recordDreamSources(ctx, records, pinned),
         },
       ]);
       return result;
     };
     /** @param {string} id */
     const read = (id) => {
-      const item = sources.read(id);
+      const item = readDreamEvidence(sources.read, id);
       if (!item)
         throw Error(
           item === null
@@ -481,13 +485,17 @@ export class DreamRunner {
       const item = read(args.id);
       const offset = args.offset ?? 0,
         end = offset + (args.maxChars ?? 1600);
-      return present(end > offset && offset < item.text.length ? [item] : [], {
-        ...visibleSource(item, 0),
-        text: item.text.slice(offset, end),
-        offset,
-        truncated: end < item.text.length,
-        nextOffset: end < item.text.length ? end : null,
-      });
+      return present(
+        end > offset && offset < item.text.length ? [item] : [],
+        {
+          ...visibleSource(item, 0),
+          text: item.text.slice(offset, end),
+          offset,
+          truncated: end < item.text.length,
+          nextOffset: end < item.text.length ? end : null,
+        },
+        args.id !== item.id,
+      );
     }
     if (name === "memory_related") {
       const source = read(args.id);
@@ -643,7 +651,9 @@ function reviewCognition(db, sources, row) {
   const refs = storedEvidence(db, row);
   const result = {
     reason: String(revision?.reason ?? "").slice(0, 300),
-    evidenceIds: refs.slice(0, 8).map(({ source_id }) => source_id),
+    evidenceIds: refs
+      .slice(0, 8)
+      .map((ref) => dreamEvidenceId(ref.source_id, ref.source_revision)),
   };
   const { groups, mixed, partial } = cognitionEvidenceLineage(
     sources,
@@ -666,12 +676,4 @@ function reviewCognition(db, sources, row) {
       return source ? [{ id, text: source.text.slice(0, 200) }] : [];
     }),
   };
-}
-
-/** @param {{privateRead:Set<string>,fingerprints:Map<string,string>}} ctx @param {Source[]} records */
-export function recordDreamSources(ctx, records) {
-  for (const item of records) {
-    ctx.privateRead.add(item.id);
-    ctx.fingerprints.set(item.id, item.fingerprint);
-  }
 }
