@@ -424,6 +424,8 @@ export class DreamRunner {
             subjectKey: row.subject_key,
             content: row.content,
             epistemicStatus: row.epistemic_status,
+            confidence: row.confidence,
+            importance: row.importance,
             status: row.status,
             fromPrivate: !!row.from_private,
             ...(detailed && reviewCognition(db, sources, row)),

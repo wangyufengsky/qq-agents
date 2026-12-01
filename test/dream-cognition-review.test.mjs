@@ -102,6 +102,8 @@ for (const mode of ["nap", "deep"])
         const [previous] = review.items;
         assert.equal(previous.content, oldBelief);
         assert.equal(previous.reason, priorReason);
+        assert.equal(previous.confidence, 0.7);
+        assert.equal(previous.importance, 0.5);
         assert.deepEqual(previous.evidenceIds, [diary.id]);
         assert.deepEqual(previous.originals, [
           {

@@ -38,7 +38,7 @@ export const dreamDefinitions = {
     storyPatch,
   ],
   [DREAM_LIST]: [
-    "查找本角色已有的长期认知，返回认知 ID 和版本。correctionId 填本轮明确纠正的 ID，优先查直接关联的当前认知，默认包括有争议项。也可省略 correctionId 并用具体主题关键词补查。按关联或关键词查阅时附上当时的理由、证据 ID 和可读原话摘录，每页最多六条。提交要使用摘录中的原话时先用 memory_read 打开；用 nextOffset 续页。",
+    "查找本角色已有的长期认知，返回认知 ID 和版本。correctionId 填本轮明确纠正的 ID，优先查直接关联的当前认知，默认包括有争议项。也可省略 correctionId 并用具体主题关键词补查。按关联或关键词查阅时附上当时的理由、证据 ID 和可读原话摘录，每页最多六条。提交要使用摘录中的原话时先用 memory_read 打开；用 nextOffset 续页。confidence 表示所列判断的确信度，importance 表示召回优先级。",
     z.strictObject({
       correctionId: id.optional(),
       scopeId: scopeId.optional(),
