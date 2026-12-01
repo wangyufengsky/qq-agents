@@ -132,10 +132,10 @@ test("two roles can trace a shared invitation and keep their own evidence and ju
     (await read(a, aPrivate, privateChat)).body,
     "我还想先画一张旧窗台。",
   );
-  await assert.rejects(read(a, aPrivate), /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal((await read(a, aPrivate)).fromPrivate, true);
   await assert.rejects(
     read(b, aPrivate, privateChat),
-    /RECALL_SOURCE_NOT_ALLOWED/,
+    /DREAM_REFERENCE_UNAVAILABLE/,
   );
   assert.equal(
     (
@@ -226,8 +226,8 @@ test("two roles can trace a shared invitation and keep their own evidence and ju
   assert.equal((await openRoot(b, bShared, invite.id)).status, 404);
   const withdrawnThread = await call(b, "board_read", { postId: restated.id });
   assert.deepEqual(withdrawnThread.post.restatement, { unavailable: true });
-  await assert.rejects(read(a, aShared), /RECALL_SOURCE_NOT_ALLOWED/);
-  await assert.rejects(read(b, bShared), /RECALL_SOURCE_NOT_ALLOWED/);
+  await assert.rejects(read(a, aShared), /DREAM_REFERENCE_UNAVAILABLE/);
+  await assert.rejects(read(b, bShared), /DREAM_REFERENCE_UNAVAILABLE/);
   const remaining = await read(b, heard);
   assert.deepEqual(remaining.evidenceLineage.unresolved, [boardRef(restated)]);
   assert.ok(!JSON.stringify(remaining).includes(invite.id));

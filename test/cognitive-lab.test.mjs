@@ -22,7 +22,7 @@ test("Cognitive Lab persists justified revisions and resists recursive corrobora
     personal: 0.5,
     withdrawal: {
       initiallyVisible: true,
-      denial: "RECALL_SOURCE_NOT_ALLOWED",
+      denial: "DREAM_REFERENCE_UNAVAILABLE",
       status: "disputed",
       remainingText: 0,
     },

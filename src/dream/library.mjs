@@ -37,7 +37,13 @@ export function rememberChatDreams(runtime, ctx, entries) {
 export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
   const role = runtime.agent(ctx.agentId);
   const scope = sourceScope(ctx.conversation);
-  if (!role.dream?.enabled || scope === "global") return null;
+  if (
+    !role.dream?.enabled ||
+    (scope === "global" && ctx.conversation !== "@subject")
+  )
+    return null;
+  // Delegated recall has a narrower assignment than the role that requested it.
+  const assignedScope = ctx.runtimeKind === "functional-agent" ? scope : null;
   const db = runtime.memory.db;
   const [kind, key, version] = id.split(":");
   if (!key) return null;
@@ -75,7 +81,7 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
   const selected = readableCognitionVersion(
     db,
     role.id,
-    scope,
+    assignedScope,
     key,
     Number(version),
     sources.read,
@@ -91,7 +97,7 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
     readableCognitionVersion(
       db,
       role.id,
-      scope,
+      assignedScope,
       key,
       Number(item.latest),
       sources.read,
@@ -107,6 +113,8 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
       historical,
       ...(currentReadable && { currentId: latestId }),
     }),
+    scopeId: row.scope_id,
+    fromPrivate: Boolean(row.from_private),
     title: String(row.subject_key),
     body: String(row.content),
     reason: String(item.reason),
@@ -121,7 +129,7 @@ export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
 /**
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {string} agentId
- * @param {string} scope
+ * @param {string|null} scope
  * @param {string} id
  * @param {number} version
  * @param {ReturnType<typeof dreamSources>["read"]} read
@@ -135,14 +143,15 @@ function readableCognitionVersion(db, agentId, scope, id, version, read) {
   const row = /** @type {import("./store.mjs").Cognition|null} */ (
     JSON.parse(String(item.after_json))
   );
-  if (!row || (row.scope_id !== "global" && row.scope_id !== scope))
+  if (!row || (scope && row.scope_id !== "global" && row.scope_id !== scope))
     return null;
   const evidenceIds = visibleCognitionEvidence(db, row, read);
   if (
     !evidenceIds ||
-    JSON.parse(row.source_scopes_json).some(
-      (/** @type {string} */ s) => s !== "global" && s !== scope,
-    )
+    (scope &&
+      JSON.parse(row.source_scopes_json).some(
+        (/** @type {string} */ s) => s !== "global" && s !== scope,
+      ))
   )
     return null;
   return { item, row, evidenceIds };
@@ -190,11 +199,14 @@ export function searchChatDreams(
   const role = runtime.agent(ctx.agentId);
   const scope = sourceScope(ctx.conversation);
   const entries = [];
-  if (role.dream?.enabled && scope !== "global") {
+  if (
+    role.dream?.enabled &&
+    (scope !== "global" || ctx.conversation === "@subject")
+  ) {
     const queries = [];
     if (kind !== "story" && role.dream.cognitive?.enabled)
       queries.push(
-        `SELECT 'cognition:'||id||':'||version AS ref, updated_at AS time, subject_key||' '||content AS text FROM cognitions WHERE agent_id=$role AND scope_id IN ('global',$scope) AND status='active'`,
+        `SELECT 'cognition:'||id||':'||version AS ref, updated_at AS time, subject_key||' '||content AS text FROM cognitions WHERE agent_id=$role AND status='active'`,
       );
     if (kind !== "cognition" && role.dream.imaginative?.enabled)
       queries.push(
@@ -205,7 +217,6 @@ export function searchChatDreams(
       const params = {
         $role: role.id,
         $terms: JSON.stringify(terms),
-        ...(queries[0].includes("$scope") && { $scope: scope }),
       };
       let skipped = 0;
       for (const row of prepared(runtime.memory.db, sql).iterate(params)) {
@@ -218,6 +229,10 @@ export function searchChatDreams(
           body: dream.body.slice(0, 180),
           time: dream.time,
           evidenceIds: dream.evidenceIds,
+          ...("scopeId" in dream && {
+            scopeId: dream.scopeId,
+            fromPrivate: dream.fromPrivate,
+          }),
           ...(dream.fictional && { fictional: true, label: dream.label }),
         });
         if (entries.length > limit) break;
