@@ -236,18 +236,34 @@ export function openHabitat(root, { residents, read, current, visit }) {
   let generation = 0;
   let active = true;
   const itemPages = [undefined];
+  let shown;
   async function draw() {
     const ticket = ++generation,
-      resident = select.value;
+      resident = select.value,
+      after = itemPages.at(-1);
+    const drawing = () =>
+      active && current() && generation === ticket && select.value === resident;
     content.textContent = "正在读取所在地…";
     try {
-      const result = await read(resident, itemPages.at(-1));
-      if (!active || !current() || generation !== ticket) return;
+      let result = await read(resident, after);
+      if (!drawing()) return;
+      if (
+        after &&
+        result?.available &&
+        (shown?.resident !== resident ||
+          shown.worldId !== result.view.worldId ||
+          shown.placeId !== result.view.place.id)
+      ) {
+        itemPages.length = 1;
+        result = await read(resident);
+        if (!drawing()) return;
+      }
       if (!result?.available) {
         content.textContent = "这位居民的世界当前不可用。";
         return;
       }
       const { view } = result;
+      shown = { resident, worldId: view.worldId, placeId: view.place.id };
       content.replaceChildren(element("h3", view.place.label || view.place.id));
       const exits = view.exits.map((item) => item.label || item.id);
       if (exits.length)
@@ -302,8 +318,7 @@ export function openHabitat(root, { residents, read, current, visit }) {
           content.append(open);
       }
     } catch {
-      if (active && current() && generation === ticket)
-        content.textContent = "读取失败，请刷新重试。";
+      if (drawing()) content.textContent = "读取失败，请刷新重试。";
     }
   }
   select.onchange = () => {

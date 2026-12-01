@@ -36,7 +36,12 @@ const nativeLabel = ({ kind }) => (kind === "plant" ? "测试植物" : "测试�
 function hasTool(runtime, ctx, agentId, tool) {
   if (
     tool === "garden_act" &&
-    !runtime.home.garden.allowsRole(agentId, runtime.home.generation(agentId))
+    (!ctx ||
+      !gardenManagementTurn(runtime, ctx, agentId) ||
+      !runtime.home.garden.allowsRole(
+        agentId,
+        runtime.home.generation(agentId),
+      ))
   )
     return false;
   if (!ctx) return true;

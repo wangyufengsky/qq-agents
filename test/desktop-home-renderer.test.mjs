@@ -7,6 +7,11 @@ import { desktopResourcePath } from "../desktop/home/resource-protocol.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { habitatClientView } from "../src/gaia/client-view.mjs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { requireActor, state } from "../src/gaia/society-state.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
+import { config, context, fixture } from "./helpers.mjs";
 
 const source = fileURLToPath(new URL("../desktop/home/", import.meta.url));
 const server = createServer(async (request, response) => {
@@ -2835,4 +2840,130 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
     "近期共同事实",
   ])
     assert.equal(await panel.getByText(title).count(), 0);
+});
+
+test("the shared Habitat renderer starts at the new location and drops a stale resident refresh", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const cfg = config(2);
+  const [first, second] = cfg.agents.map(({ id }) => id);
+  cfg.gaia = { enabled: true, avatarRoles: [first, second] };
+  cfg.agents[0].tools.push(...GAIA_TOOLS);
+  const { runtime } = fixture(t, { cfg });
+  runtime.initializeRuntime();
+  const actor = context(runtime, first);
+  const world = runtime.gaia.boundWorld(first);
+  const owner = requireActor(world.db, first);
+  for (let i = 0; i < 13; i++) {
+    createSocietyItem(state(world), {
+      id: "item:z-" + String(i).padStart(2, "0"),
+      itemType: "memento",
+      owner,
+    });
+  }
+  createSocietyItem(state(world), {
+    id: "item:a-living",
+    itemType: "memento",
+    place: "living",
+  });
+
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const requests = [];
+  let slow;
+  await page.exposeFunction("readFixtureHabitat", async (agentId, after) => {
+    const snapshot = habitatClientView(runtime, agentId, after);
+    requests.push([agentId, snapshot.view.place.id, after ?? null]);
+    if (slow && agentId === first) {
+      const gate = slow;
+      slow = undefined;
+      gate.started();
+      await gate.release;
+    }
+    return snapshot;
+  });
+  await page.goto(pageUrl(""));
+  await page.evaluate(
+    async (residents) => {
+      const { openHabitat } = await import("/public/home-space/habitat.js");
+      const root = document.createElement("section");
+      root.id = "moving-habitat";
+      document.body.append(root);
+      openHabitat(root, {
+        residents,
+        current: () => true,
+        read: async (agentId, after) => {
+          const snapshot = await window.readFixtureHabitat(agentId, after);
+          window.completedFixtureHabitatReads =
+            (window.completedFixtureHabitatReads || 0) + 1;
+          return snapshot;
+        },
+      });
+    },
+    cfg.agents.map(({ id, name }) => ({ id, name })),
+  );
+
+  const panel = page.locator("#moving-habitat");
+  const next = panel.getByRole("button", { name: "下一页物品" });
+  const previous = panel.getByRole("button", { name: "上一页物品" });
+  const refresh = panel.getByRole("button", { name: "刷新" });
+  await next.click();
+  await previous.click();
+  await next.click();
+  const cursor = requests[1][2];
+  assert.ok(cursor);
+  for (const target of ["hall", "living"]) {
+    const current = await runtime.callTool(actor, "gaia_observe", {});
+    const move = current.availableActions.find(
+      (draft) => draft.action === "move" && draft.target === target,
+    );
+    assert.equal(
+      (
+        await runtime.callTool(actor, "gaia_act", {
+          ...move,
+          requestId: "renderer-move-" + target,
+        })
+      ).status,
+      "succeeded",
+    );
+  }
+  await refresh.click();
+  await panel.getByText("纪念物 · 使用中 0/2").waitFor({ timeout: 5000 });
+  assert.deepEqual(requests.slice(-2), [
+    [first, "living", cursor],
+    [first, "living", null],
+  ]);
+  assert.equal(await previous.isDisabled(), true);
+  await next.click();
+  await previous.click();
+  await panel.getByText("纪念物 · 使用中 0/2").waitFor();
+
+  const pending = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  slow = { started: pending.resolve, release: gate.promise };
+  await refresh.click();
+  await pending.promise;
+  await panel.getByRole("combobox").selectOption(second);
+  const garden = habitatClientView(runtime, second).view.place.label;
+  await panel.getByRole("heading", { name: garden, exact: true }).waitFor();
+  const completed = await page.evaluate(
+    () => window.completedFixtureHabitatReads,
+  );
+  gate.resolve();
+  await page.waitForFunction(
+    (previous) => window.completedFixtureHabitatReads > previous,
+    completed,
+  );
+  assert.equal(
+    await panel.getByRole("heading", { name: garden, exact: true }).count(),
+    1,
+  );
+  assert.deepEqual(requests.at(-1), [second, "garden", null]);
 });
