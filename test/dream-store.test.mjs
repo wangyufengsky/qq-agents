@@ -65,7 +65,7 @@ const append = (memory, dedupe, other = {}) =>
     ...other,
   });
 
-test("schema 8 opens as schema 11 and all eight tables are role-exportable", (t) => {
+test("schema 8 opens as schema 12 and all dream tables are role-exportable", (t) => {
   const file = path.join(temp(t), "memory.sqlite");
   const old = new MemoryStore(file);
   const source = append(old.bind(role), "history");
@@ -78,7 +78,7 @@ test("schema 8 opens as schema 11 and all eight tables are role-exportable", (t)
   t.after(() => upgraded.close());
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    11,
+    12,
   );
   assert.equal(
     upgraded.db.prepare("SELECT id FROM events").get().id,
@@ -810,4 +810,110 @@ test("an update may revise a claim using evidence with the same confirmed root",
       .get().reason,
     reason,
   );
+});
+
+test("a role's assertions and another managed role's hearsay do not corroborate a third-party claim", (t) => {
+  const { runtime, store } = fixture(t);
+  const mem = store.bind(role),
+    peer = runtime.connection(runtime.agent("agent-1").connectionId).accountId;
+  const initial = append(mem, "original");
+  const apply = (...ops) => {
+    const { snapshot } = startDream(runtime, role, options);
+    return commitDream(runtime, snapshot, patch(...ops), access(snapshot));
+  };
+  const pref = "user:" + peer + ":colour";
+  apply(
+    { ...add([initial.id]), confidence: 0.4 },
+    { ...add([initial.id]), subjectKey: pref, confidence: 0.4 },
+  );
+  const read = (key) =>
+    store.db.prepare("SELECT * FROM cognitions WHERE subject_key=?").get(key);
+  const reinforce = (key, source) => ({
+    op: "REINFORCE",
+    targetId: read(key).id,
+    expectedVersion: read(key).version,
+    evidenceIds: [source.id],
+    reason: "核对此次说法。",
+  });
+  const sent = append(mem, "self-sent", {
+    kind: "message.sent",
+    direction: "out",
+    status: "confirmed",
+    body: "我猜用户喜欢茶。",
+  });
+  const quoted = mem.diaryWrite(
+    { title: "引用", body: "我又提到这个推测。", evidence: [sent.id] },
+    "ai-diary",
+    { conversation: group },
+  );
+  apply(reinforce("user:30000:tea", quoted));
+  const report = append(mem, "peer-comment", {
+    senderId: peer,
+    body: "我猜对方喜欢茶；我自己喜欢蓝色。",
+  });
+  apply(reinforce("user:30000:tea", report), reinforce(pref, report));
+  assert.equal(read("user:30000:tea").confidence, 0.4);
+  assert.equal(read("user:30000:tea").version, 1);
+  assert.equal(read(pref).confidence, 0.5);
+});
+
+test("rewriting the same personal diary or relabelling an external inference does not create an experience", (t) => {
+  const { runtime, store } = fixture(t);
+  const mem = store.bind(role);
+  const diary = (body) =>
+    mem.diaryWrite({ title: "随记", body }, "ai-diary", {
+      conversation: group,
+    });
+  const first = diary("看展时我有点紧张。");
+  const initial = append(mem, "guess");
+  const apply = (...ops) => {
+    const { snapshot } = startDream(runtime, role, options);
+    return commitDream(runtime, snapshot, patch(...ops), access(snapshot));
+  };
+  const read = (key) =>
+    store.db.prepare("SELECT * FROM cognitions WHERE subject_key=?").get(key);
+  apply(
+    {
+      ...add([first.id]),
+      category: "reflection",
+      subjectKey: "self:museum",
+      epistemicStatus: "subjective",
+      content: "看展令我紧张。",
+      confidence: 0.4,
+    },
+    {
+      ...add([initial.id]),
+      category: "reflection",
+      subjectKey: "impression:weather",
+      epistemicStatus: "inferred",
+      content: "我推断下雨了。",
+      confidence: 0.4,
+    },
+  );
+  mem.diaryRevise({
+    id: first.id,
+    expectedRevision: 1,
+    title: "修正错字",
+    body: "看展时我有些紧张。",
+  });
+  const op = (key, ref, more = {}) => ({
+    op: "REINFORCE",
+    targetId: read(key).id,
+    expectedVersion: read(key).version,
+    evidenceIds: [ref.id],
+    reason: "再次核对。",
+    ...more,
+  });
+  apply(op("self:museum", first));
+  const restatement = diary("我仍然觉得下雨了。");
+  apply(
+    op("impression:weather", restatement, {
+      op: "UPDATE",
+      content: "我觉得外面下雨了。",
+      epistemicStatus: "subjective",
+    }),
+  );
+  apply(op("impression:weather", diary("我又想起昨天的天气。")));
+  assert.equal(read("self:museum").confidence, 0.4);
+  assert.equal(read("impression:weather").confidence, 0.4);
 });

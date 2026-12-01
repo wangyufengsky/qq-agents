@@ -140,6 +140,7 @@ function awakeningMaterial(runtime, ctx) {
   const { read } = dreamSources(runtime, ctx, allDreamSources);
   /** @type {AwakeningSummary[]} */
   const summaries = [];
+  const cognitionRefs = [];
   /** @type {Map<string,string>} */
   const evidence = new Map();
   for (const row of rows) {
@@ -188,10 +189,18 @@ function awakeningMaterial(runtime, ctx) {
       summary: row.summary,
       ...(fromPrivate && { fromPrivate: true }),
     });
+    cognitionRefs.push(
+      ...refs.map(({ id, version }) => `cognition:${id}:${version}`),
+    );
     remaining -= row.summary.length;
   }
   return summaries.length
-    ? { summaries, evidence: [...evidence], runId: rows[0].run_id }
+    ? {
+        summaries,
+        cognitionRefs,
+        evidence: [...evidence],
+        runId: rows[0].run_id,
+      }
     : null;
 }
 
@@ -225,6 +234,7 @@ export function subjectDreamOpening(runtime, ctx) {
       const fictional = story?.refresh();
       return {
         line: render(checked, fictional),
+        cognitionRefs: checked?.cognitionRefs ?? [],
         evidenceIds: checked?.evidence.map(([id]) => id) ?? [],
         commitDream: () => story?.commit(!!fictional),
       };

@@ -1,4 +1,5 @@
 // @ts-check
+import { receiveCognitions } from "./influence.mjs";
 import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 import {
   allDreamSources,
@@ -18,6 +19,10 @@ export function rememberChatDreams(runtime, ctx, entries) {
     entry.id.startsWith("cognition:"),
   );
   if (!cognitions.length) return;
+  receiveCognitions(
+    ctx,
+    cognitions.map((entry) => entry.id),
+  );
   const memory = runtime.memory.bind(ctx.agentId),
     state = memory.state(ctx.conversation);
   const shown = { ...state.cognitionsShown };

@@ -32,6 +32,17 @@ export function initializeDreamPurge(db) {
     WHERE e.source_type='board' AND (e.source_id=OLD.id OR e.source_id IN (
       SELECT id FROM board_entries WHERE post_id=OLD.id));`;
   db.exec(`
+    CREATE TRIGGER IF NOT EXISTS cognition_influence_diary_delete AFTER DELETE ON diary_revisions BEGIN
+      DELETE FROM cognition_influences WHERE record_type='diary' AND record_id=OLD.id AND record_revision=OLD.revision;
+    END;
+    CREATE TRIGGER IF NOT EXISTS cognition_influence_delivery_delete AFTER DELETE ON deliveries BEGIN
+      DELETE FROM cognition_influences WHERE agent_id=OLD.agent_id AND record_type='delivery' AND record_id=OLD.request_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS cognition_influence_event_delete AFTER DELETE ON events
+    WHEN OLD.kind='message.sent' OR OLD.kind='action.confirmed' BEGIN
+      DELETE FROM cognition_influences WHERE agent_id=OLD.agent_id AND record_type='delivery' AND record_id=json_extract(OLD.payload,'$.requestId');
+    END;
+
     ${dreamEventParents};
     CREATE VIEW IF NOT EXISTS dream_source_dependencies(
       agent_id,source_id,parent_id,used_at,until_at,seq,until_seq,revision,parent_revision

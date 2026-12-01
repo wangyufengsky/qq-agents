@@ -1,6 +1,6 @@
 // @ts-check
 
-export const DREAM_SCHEMA_VERSION = 11;
+export const DREAM_SCHEMA_VERSION = 12;
 export const DREAM_TABLES = [
   "cognitions",
   "cognition_evidence",
@@ -10,6 +10,7 @@ export const DREAM_TABLES = [
   "dream_checkpoints",
   "imaginative_dreams",
   "awakening_contexts",
+  "cognition_influences",
 ];
 
 /** @param {import("node:sqlite").DatabaseSync} db */
@@ -83,6 +84,13 @@ export function initializeDreamTables(db) {
     );
 
 
+    CREATE TABLE IF NOT EXISTS cognition_influences (
+      agent_id TEXT NOT NULL,cognition_id TEXT NOT NULL,cognition_version INTEGER NOT NULL,
+      record_type TEXT NOT NULL CHECK(record_type IN ('diary','delivery')),record_id TEXT NOT NULL,record_revision INTEGER NOT NULL,
+      PRIMARY KEY(agent_id,cognition_id,cognition_version,record_type,record_id,record_revision),
+      FOREIGN KEY(agent_id,cognition_id,cognition_version) REFERENCES cognition_revisions(agent_id,cognition_id,version) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS cognition_influences_record ON cognition_influences(agent_id,record_type,record_id);
     CREATE TABLE IF NOT EXISTS dream_runs (
       run_id TEXT PRIMARY KEY,
       agent_id TEXT NOT NULL,

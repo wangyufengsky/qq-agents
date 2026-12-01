@@ -1,3 +1,4 @@
+import { recordCognitionContext } from "../dream/influence.mjs";
 import { chatText, chatDisplayFields } from "./chat-word-mask.mjs";
 import { initializeDreamPurge, reconcileDreamPurges } from "../dream/purge.mjs";
 import {
@@ -948,6 +949,7 @@ class AgentMemory {
     protectedRepositories = [],
     protectedPeerQzoneTargets = [],
     protectedSocialSources = [],
+    cognitionRefs = [],
   ) {
     text(title, 300);
     text(body, 32000);
@@ -987,6 +989,7 @@ class AgentMemory {
           "INSERT INTO diary_revisions(id,revision,title,body,metadata,written_at) VALUES(?,?,?,?,?,?)",
         )
         .run(id, 1, title, body, json(metadata), time);
+      recordCognitionContext(this, cognitionRefs, "diary", id, 1);
       return { id, revision: 1 };
     });
   }
@@ -1146,6 +1149,7 @@ class AgentMemory {
     protectedRepositories = [],
     protectedPeerQzoneTargets = [],
     protectedSocialSources = [],
+    cognitionRefs = [],
   ) {
     text(title, 300);
     text(body, 32000);
@@ -1186,6 +1190,7 @@ class AgentMemory {
           "INSERT INTO diary_revisions(id,revision,title,body,metadata,written_at) VALUES(?,?,?,?,?,?)",
         )
         .run(id, revision, title, body, json(metadata), time);
+      recordCognitionContext(this, cognitionRefs, "diary", id, revision);
       return { id, revision };
     });
   }

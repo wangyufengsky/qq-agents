@@ -306,7 +306,7 @@ test("reopening an existing schema 9 installs diary deletion and sanitizes old d
   t.after(() => reopened.close());
   assert.equal(
     reopened.db.prepare("PRAGMA user_version").get().user_version,
-    11,
+    12,
   );
   assert.doesNotMatch(
     JSON.stringify(reopened.bind(role).export().tables.cognition_revisions),

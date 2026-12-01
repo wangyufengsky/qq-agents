@@ -1,3 +1,7 @@
+import {
+  contextCognitions,
+  recordCognitionContext,
+} from "../dream/influence.mjs";
 import { createHash } from "node:crypto";
 import { deliveryContentKey } from "../transport/delivery-content.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
@@ -559,6 +563,13 @@ export class DeliveryService {
       );
       inputReview = this.review(ctx, operation, checked);
       mem.reserveDelivery(requestId, ctx.conversation, intent);
+      recordCognitionContext(
+        mem,
+        contextCognitions(ctx),
+        "delivery",
+        requestId,
+        0,
+      );
       mem.setState(ctx.conversation, {
         ...state,
         sendTimes,
