@@ -447,18 +447,18 @@ export class GaiaLife {
     );
   }
 
-  /** @param {string} agentId @param {string} id @param {string} turnId */
-  submitted(agentId, id, turnId) {
-    return this.#settle(agentId, id, turnId, true, "unknown");
+  /** @param {string} agentId @param {string} id @param {string} turnId @param {()=>void} [settleBudget] */
+  submitted(agentId, id, turnId, settleBudget) {
+    return this.#settle(agentId, id, turnId, true, "unknown", settleBudget);
   }
 
-  /** @param {string} agentId @param {string} id @param {string} turnId @param {"not-submitted"|"unknown"} state */
-  finish(agentId, id, turnId, state) {
-    return this.#settle(agentId, id, turnId, false, state);
+  /** @param {string} agentId @param {string} id @param {string} turnId @param {"not-submitted"|"unknown"} state @param {()=>void} [settleBudget] */
+  finish(agentId, id, turnId, state, settleBudget) {
+    return this.#settle(agentId, id, turnId, false, state, settleBudget);
   }
 
-  /** @param {string} agentId @param {string} id @param {string} turnId @param {boolean} ack @param {"not-submitted"|"unknown"} outcome */
-  #settle(agentId, id, turnId, ack, outcome) {
+  /** @param {string} agentId @param {string} id @param {string} turnId @param {boolean} ack @param {"not-submitted"|"unknown"} outcome @param {()=>void} [settleBudget] */
+  #settle(agentId, id, turnId, ack, outcome, settleBudget) {
     const r = this.runtime,
       memory = r.memory.bind(agentId),
       now = r.now();
@@ -490,6 +490,7 @@ export class GaiaLife {
         }
       }
       trim(state, now);
+      settleBudget?.();
       memory.setState(STORE, state);
       return true;
     });

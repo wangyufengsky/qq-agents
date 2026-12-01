@@ -99,7 +99,7 @@ export function conversationExchange(
     onInputSubmitted: () => {
       if (runtime.stopped || ctx.controller.signal.aborted) return;
       if (ctx.gaiaLifeId)
-        runtime.gaiaLife.submitted(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
+        runtime.subject.submitLife(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
       runtime.contexts.commitOpening(ctx);
       commitCognitionContext(memory, ctx, submittedCognition);
       submittedCognition = null;
