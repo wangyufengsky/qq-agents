@@ -1,3 +1,4 @@
+// @ts-check
 export const sceneOperations = {
   room_scene_read: "查看场景布局",
   room_scene_patch: "布置自己的房间",

@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from "node:crypto";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
@@ -15,14 +16,22 @@ import {
 } from "./habitat-requests.mjs";
 import { desktopSessionToolAuthorized } from "../tools/catalog.mjs";
 
+/** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
+/** @typedef {ReturnType<import("./embodiment.mjs").Embodiment["observe"]>} LocalView */
+/** @typedef {NonNullable<ReturnType<typeof service>>} Service */
+/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[]}} HabitatView */
+/** @type {Record<string,string>} */
 const labels = {
   garden: "花园",
   hall: "走廊",
   living: "客厅",
 };
+/** @param {string} id */
 const placeLabel = (id) => labels[id] || "自己的房间";
+/** @param {{kind:string}} entity */
 const nativeLabel = ({ kind }) => (kind === "plant" ? "测试植物" : "测试花盆");
 
+/** @param {Runtime} runtime @param {any} ctx @param {string} agentId @param {string} tool */
 function hasTool(runtime, ctx, agentId, tool) {
   if (
     tool === "garden_act" &&
@@ -31,6 +40,7 @@ function hasTool(runtime, ctx, agentId, tool) {
     return false;
   if (!ctx) return true;
   const agent = runtime.agent(agentId);
+  /** @type {string[]} */
   const current = runtime.toolsForContext(agent, ctx);
   if (tool === "game_view") {
     return current.some(
@@ -47,6 +57,7 @@ function hasTool(runtime, ctx, agentId, tool) {
   );
 }
 
+/** @param {string} tool */
 function operationSchema(tool) {
   const schema = toolSpecs([tool])[0].inputSchema;
   const supplied = ["requestId", "expectedLayoutRevision"];
@@ -62,6 +73,7 @@ function operationSchema(tool) {
   return schema;
 }
 
+/** @param {string} id @param {string} kind @param {string} label @param {number} revision @param {Record<string,string>} available @param {Runtime} runtime @param {string} agentId @param {any} ctx */
 function service(id, kind, label, revision, available, runtime, agentId, ctx) {
   const operations = Object.entries(available).flatMap(([tool, label]) => {
     if (!hasTool(runtime, ctx, agentId, tool)) return [];
@@ -82,26 +94,40 @@ function service(id, kind, label, revision, available, runtime, agentId, ctx) {
   };
 }
 
+/** @param {Runtime} runtime @param {string} agentId @param {LocalView} view @param {any} [ctx] */
 export function projectHabitat(runtime, agentId, view, ctx) {
   const placeId = view.place.id;
   const privateOwner =
     placeId === "garden" || placeId === "hall" || placeId === "living"
       ? undefined
       : (view.place.visit?.ownerAgentId ?? agentId);
+  /** @param {{kind:string,state:{plot:string|number}}} entity */
   const entityLabel = (entity) =>
     entity.kind === "garden-plot"
       ? "地块 " + entity.state.plot
       : "花园植物 " + entity.state.plot;
+  /** @type {{id:string,kind:string,label:string,version:number,revision:number,state:Record<string,unknown>}[]} */
   let entities = view.entities.map((entry) => ({
     ...entry,
     label: nativeLabel(entry),
     revision: entry.version,
   }));
+  /** @type {Service[]} */
   const services = [];
   let availableActions = view.availableActions;
   let facts = view.facts;
-  const add = (...args) => {
-    const card = service(...args, runtime, agentId, ctx);
+  /** @param {string} id @param {string} kind @param {string} label @param {number} revision @param {Record<string,string>} operations */
+  const add = (id, kind, label, revision, operations) => {
+    const card = service(
+      id,
+      kind,
+      label,
+      revision,
+      operations,
+      runtime,
+      agentId,
+      ctx,
+    );
     if (card) services.push(card);
   };
 
@@ -131,6 +157,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     }
   } else {
     const type = placeId === "hall" || placeId === "living" ? placeId : "room";
+    /** @type {{layoutRevision:number,objects:{id:string,name:string,hidden?:boolean,asset:string,instanceId:string}[]}|undefined} */
     const scene = runtime.home.habitatScene(type, {
       ...(type === "room" && {
         ownerAgentId: view.place.visit?.ownerAgentId ?? agentId,
@@ -203,8 +230,10 @@ export function projectHabitat(runtime, agentId, view, ctx) {
   };
 }
 
+/** @param {Runtime} runtime @param {any} ctx @param {Parameters<typeof reserveHabitatSource>[2]} args */
 export function useHabitatService(runtime, ctx, args) {
   runtime.assertActive(ctx);
+  /** @type {ReturnType<typeof projectHabitat>} */
   const snapshot = runtime.gaia.observeFor(ctx.agentId, ctx);
   const service = snapshot.services.find(({ id }) => id === args.target);
   if (
@@ -222,7 +251,9 @@ export function useHabitatService(runtime, ctx, args) {
       throw Error("GAIA_VERSION_CONFLICT");
     return runtime.games.view(
       ctx,
-      gameDefinitions.game_view[1].parse(parameters),
+      /** @type {import("zod").ZodObject<{roomId:import("zod").ZodUUID}>} */ (
+        gameDefinitions.game_view[1]
+      ).parse(parameters),
     );
   }
   if (name === "room_scene_read") {
@@ -252,7 +283,7 @@ export function useHabitatService(runtime, ctx, args) {
       parameters.kind.startsWith("delegate_")
     )
       throw Error("GAIA_ACTION_INVALID");
-    const world = runtime.gaia.boundWorld(ctx.agentId);
+    const world = runtime.gaia.worldFor(ctx.agentId);
     parameters.requestId =
       parameters.dryRun === true && name === "room_scene_patch"
         ? "gaia_preview"
@@ -267,10 +298,12 @@ export function useHabitatService(runtime, ctx, args) {
   return runtime.executeTool(ctx, name, parameters);
 }
 
+/** @param {Runtime} runtime @param {any} ctx @param {string} requestId */
 export function habitatActionStatus(runtime, ctx, requestId) {
-  const world = runtime.gaia.boundWorld(ctx.agentId);
+  const world = runtime.gaia.worldFor(ctx.agentId);
   const request = habitatSourceRequest(world, ctx.agentId, requestId);
   if (!request) return undefined;
+  /** @type {ReturnType<typeof projectHabitat>} */
   const view = runtime.gaia.observeFor(ctx.agentId, ctx);
   const service = view.services.find(({ id }) => id === request.target);
   if (
@@ -291,6 +324,7 @@ export function habitatActionStatus(runtime, ctx, requestId) {
   };
 }
 
+/** @param {HabitatView} current @param {HabitatView} prior */
 export function habitatStillVisible(current, prior) {
   if (current.worldId !== prior.worldId || current.place.id !== prior.place.id)
     return false;
