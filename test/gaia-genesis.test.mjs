@@ -17,9 +17,11 @@ import { WorldKernel } from "../src/gaia/kernel.mjs";
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../src/gaia/cli.mjs", import.meta.url));
 const backup = fileURLToPath(new URL("../scripts/backup.mjs", import.meta.url));
-const disabled = fileURLToPath(
-  new URL("./fixtures/gaia-disabled-integrations.mjs", import.meta.url),
-);
+// --import resolves an ESM specifier, including when the checkout is on a Windows drive.
+const disabled = new URL(
+  "./fixtures/gaia-disabled-integrations.mjs",
+  import.meta.url,
+).href;
 const commandWorker = fileURLToPath(
   new URL("./fixtures/gaia-command-worker.mjs", import.meta.url),
 );
