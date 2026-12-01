@@ -21,7 +21,26 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   const roots = Array.from({ length: 5 }, (_, index) => ({
     dataset: { dreamCommonRoot: String(index) },
   }));
+  const influenceList = {
+    html: "",
+    childElementCount: 0,
+    replaceChildren() {
+      this.html = "";
+      this.childElementCount = 0;
+    },
+    insertAdjacentHTML(_, html) {
+      this.html += html;
+      this.childElementCount++;
+    },
+  };
+  const influenceButton = {
+    dataset: { dreamInfluences: "2" },
+    previousElementSibling: influenceList,
+  };
+  const influenceCursors = [];
+  let simulateExpired = true;
   const buttons = {
+    "[data-dream-influences]": [influenceButton],
     "[data-dream-common-root]": roots,
     "[data-dream-run]": [button],
     "[data-dream-detail]": [detail],
@@ -60,6 +79,43 @@ test("a completed cognitive run refreshes the selected page and filters", async 
         limit: 6,
         lag: {},
       };
+    if (url.includes("/influences?")) {
+      const query = new URL(url, "http://localhost").searchParams;
+      assert.equal(query.get("version"), "2");
+      const cursor = query.get("cursor");
+      influenceCursors.push(cursor);
+      if (!cursor) return { pending: "busy" };
+      if (cursor === "busy")
+        return {
+          items: [
+            {
+              id: "old-diary",
+              revision: 1,
+              type: "diary",
+              relation: "context",
+            },
+          ],
+          nextCursor: "next",
+        };
+      assert.equal(cursor, "next");
+      if (simulateExpired) {
+        simulateExpired = false;
+        throw Object.assign(Error("INVALID_CURSOR（关联 ID：fixture）"), {
+          code: "INVALID_CURSOR",
+        });
+      }
+      return {
+        items: [
+          {
+            id: "reply-record",
+            type: "event",
+            relation: "response",
+            via: "sent-record",
+          },
+        ],
+        nextCursor: null,
+      };
+    }
     if (url.includes("/evidence-root?")) {
       const params = new URL(url, "http://localhost").searchParams;
       rootRequests.push([...params]);
@@ -198,6 +254,7 @@ test("a completed cognitive run refreshes the selected page and filters", async 
       `<details data-fold="${id}"><summary>${title}</summary>${body}</details>`,
     readMemory: (id, options) =>
       reads.push([id, options.agentId, options.revision]),
+    setTimeout,
     URLSearchParams,
     FormData: class extends Map {
       constructor() {
@@ -268,6 +325,29 @@ test("a completed cognitive run refreshes the selected page and filters", async 
   ])
     assert.ok(markup.includes(expected), expected);
   assert.deepEqual(cards, [[get("detail-slot"), "agent-0"]]);
+  assert.match(markup, /查看后续记录/);
+  await influenceButton.onclick();
+  assert.match(influenceList.html, /old-diary v1/);
+  assert.equal(influenceButton.textContent, "查看更多后续记录");
+  await assert.rejects(influenceButton.onclick(), /INVALID_CURSOR/);
+  assert.equal(influenceList.html, "");
+  assert.equal(influenceButton.textContent, "重新查看后续记录");
+  await influenceButton.onclick();
+  await influenceButton.onclick();
+  assert.match(
+    influenceList.html,
+    /明确回复了上游消息.*reply-record.*sent-record/,
+  );
+  assert.match(influenceList.html, /已到末页/);
+  assert.equal(influenceButton.hidden, true);
+  assert.deepEqual(influenceCursors, [
+    null,
+    "busy",
+    "next",
+    null,
+    "busy",
+    "next",
+  ]);
   await boardButton.onclick();
   assert.match(get("#dream-evidence").innerHTML, /具体评论原文/);
   await correctionButton.onclick();

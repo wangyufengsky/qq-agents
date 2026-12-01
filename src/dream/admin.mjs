@@ -1,5 +1,5 @@
 // @ts-check
-import { cognitionInfluences } from "./influence.mjs";
+import { cognitionInfluences, influencePage } from "./influence.mjs";
 import { z } from "zod";
 import { prepared } from "../core/recall-boundary.mjs";
 import { dreamAgentProfile } from "../core/functional-agents.mjs";
@@ -110,7 +110,7 @@ export async function dreamAdmin(runtime, method, url, readBody) {
   });
   const agentFromQuery = () => runtime.agent(roleId.parse(params.agentId));
   const revisionPath =
-    /^\/api\/dreams\/cognitions\/([a-z0-9-]+)\/(revisions|rollback|evidence-root)$/.exec(
+    /^\/api\/dreams\/cognitions\/([a-z0-9-]+)\/(revisions|rollback|evidence-root|influences)$/.exec(
       path,
     );
   const deletePath = /^\/api\/dreams\/cognitions\/([a-z0-9-]+)$/.exec(path);
@@ -227,6 +227,32 @@ export async function dreamAdmin(runtime, method, url, readBody) {
         title: source.board?.title,
       });
     }
+    if (method === "GET" && revisionPath?.[2] === "influences") {
+      const agent = agentFromQuery();
+      const query = z
+        .object({
+          version: z.coerce.number().int().positive(),
+          limit: z.coerce.number().int().min(1).max(40).default(20),
+          cursor: z.string().uuid().optional(),
+        })
+        .parse(params);
+      const revision = prepared(
+        db,
+        "SELECT after_json FROM cognition_revisions WHERE agent_id=? AND cognition_id=? AND version=?",
+      ).get(agent.id, revisionPath[1], query.version);
+      const snapshot = revision && JSON.parse(String(revision.after_json));
+      const reader = sourceReader(agent.id);
+      if (!snapshot || !visibleCognitionEvidence(db, snapshot, reader.read))
+        return send({ error: "RECORD_NOT_FOUND" }, 404);
+      const page = influencePage(
+        runtime.memory.bind(agent.id),
+        snapshot,
+        () => sourceReader(agent.id),
+        query.limit,
+        query.cursor,
+      );
+      return send(page, page.pending ? 202 : 200);
+    }
     if (method === "GET" && revisionPath?.[2] === "revisions") {
       const agent = agentFromQuery(),
         id = revisionPath[1];
@@ -267,7 +293,9 @@ export async function dreamAdmin(runtime, method, url, readBody) {
           ...row,
           ...(personId && { personId }),
           influences:
-            snapshot && visibleCognitionEvidence(db, snapshot, reader.read)
+            params.influencePreview !== "0" &&
+            snapshot &&
+            visibleCognitionEvidence(db, snapshot, reader.read)
               ? cognitionInfluences(memory, snapshot, reader)
               : [],
           evidenceLineage: cognitionEvidenceLineage(
@@ -355,6 +383,8 @@ export async function dreamAdmin(runtime, method, url, readBody) {
     }
     return send({ error: "NOT_FOUND" }, 404);
   } catch (error) {
+    if (error instanceof Error && error.message === "INVALID_CURSOR")
+      return send({ error: "INVALID_CURSOR" }, 400);
     if (error instanceof Error && conflicts.has(error.message))
       return send({ error: error.message }, 409);
     throw error;

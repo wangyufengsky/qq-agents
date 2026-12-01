@@ -505,6 +505,7 @@ async function handle_web_fetch(runtime, ctx, args, name) {
     name === "external_tool" ? externalArguments(runtime, ctx, args) : null;
   runtime.authorizeExternal(ctx, request, {
     requestEventId: args.requestEventId,
+    publicWebRead: name === "web_fetch",
   });
   if (name === "web_fetch") {
     // The download limit is separate from the page window, so offset pages
