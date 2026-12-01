@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { dreamAdmin } from "../src/dream/admin.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
-import { config, fixture, raw } from "./helpers.mjs";
+import {
+  contextCognitions,
+  cognitionInfluences,
+} from "../src/dream/influence.mjs";
+import { dreamSources, allDreamSources } from "../src/dream/source-filter.mjs";
+import { restoreExport } from "../src/memory/migrate.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { config, fixture, raw, sendReviewed } from "./helpers.mjs";
 
 test("chat dream reads show a common root and keep the exact diary citations", async (t) => {
   const cfg = config(2);
@@ -97,6 +105,102 @@ test("chat dream reads show a common root and keep the exact diary citations", a
   );
   assert.equal(ctx.privateRead.has(original.id), true);
 
+  assert.deepEqual(contextCognitions(ctx), [id]);
+  const contextual = await runtime.callTool(ctx, "diary_write", {
+    title: "读后看法",
+    body: "读后整理。",
+  });
+  const explicitlyCited = memory.diaryWrite({
+    title: "引用日记",
+    body: "引用了这次整理。",
+    evidence: [contextual.id],
+  });
+  const [, key] = id.split(":");
+  const row = store.db.prepare("SELECT * FROM cognitions WHERE id=?").get(key);
+  const reader = dreamSources(runtime, ctx, allDreamSources);
+  const influences = () => cognitionInfluences(memory, row, reader);
+  assert.deepEqual(influences(), [
+    { relation: "direct", type: "awakening", id: "group:20000" },
+    { relation: "context", id: contextual.id, type: "diary", revision: 1 },
+    {
+      relation: "direct",
+      via: contextual.id,
+      id: explicitlyCited.id,
+      type: "diary",
+      revision: 1,
+    },
+  ]);
+  await runtime.callTool(ctx, "memory_read", { id: original.id });
+  const sent = await sendReviewed(
+    (args) => runtime.callTool(ctx, "qq_send", args),
+    { text: "我记得明天试装。", requestId: "fixture-influence" },
+    (args) => runtime.callTool(ctx, "qq_draft", args),
+  );
+  assert.equal(sent.status, "sent");
+  await runtime.ingest(
+    "qq-0",
+    raw(3, {
+      message: [
+        { type: "reply", data: { id: sent.messageId } },
+        { type: "text", data: { text: "只是一种猜测。" } },
+      ],
+    }),
+  );
+  assert.ok(
+    influences().some(
+      (edge) => edge.relation === "response" && edge.via === sent.recordId,
+    ),
+  );
+  const history = async () =>
+    (
+      await dreamAdmin(
+        runtime,
+        "GET",
+        new URL(
+          `http://localhost/api/dreams/cognitions/${key}/revisions?agentId=${role.id}`,
+        ),
+        async () => ({}),
+      )
+    ).result.items[0].influences;
+  assert.deepEqual(await history(), influences());
+  const restored = new MemoryStore(":memory:");
+  try {
+    restoreExport(restored.bind(role.id), memory.export());
+    assert.deepEqual(
+      cognitionInfluences(
+        restored.bind(role.id),
+        row,
+        dreamSources(
+          { ...runtime, memory: restored, agent: runtime.agent.bind(runtime) },
+          ctx,
+          allDreamSources,
+        ),
+      ),
+      influences(),
+    );
+  } finally {
+    restored.close();
+  }
+  const quoted = memory.diaryWrite({
+    title: "抄录发言",
+    body: "我重复了一次。",
+    evidence: [sent.recordId],
+  });
+  assert.ok(
+    reader
+      .readLineage(quoted.id, 1)
+      .roots.some((root) => root.id === sent.recordId),
+  );
+  assert.deepEqual(reader.readLineage(quoted.id, 1, true).roots, []);
+  const remove = store.db.prepare(
+    "DELETE FROM events WHERE agent_id=? AND id=?",
+  );
+  remove.run(role.id, sent.recordId);
+  assert.ok(
+    !influences().some(
+      (edge) => edge.via === sent.recordId || edge.id === sent.recordId,
+    ),
+  );
   for (const [agentId, conversation] of [
     [role.id, "group:20001"],
     ["agent-1", "group:20000"],
@@ -117,5 +221,15 @@ test("chat dream reads show a common root and keep the exact diary citations", a
   await assert.rejects(
     runtime.callTool(ctx, "dream_read", { id }),
     /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.deepEqual(await history(), []);
+  remove.run(role.id, original.id);
+  assert.equal(
+    store.db
+      .prepare(
+        "SELECT count(*) AS n FROM cognition_influences WHERE agent_id=? AND cognition_id=? AND cognition_version=1",
+      )
+      .get(role.id, key).n,
+    0,
   );
 });

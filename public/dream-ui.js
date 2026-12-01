@@ -312,6 +312,7 @@ async function renderDreams() {
           );
           const current = version.version === data.cognition.version;
           return `<div class="record"><strong>${current ? "当前版本" : "历史版本"} v${version.version} · ${esc(version.op)}</strong><p>${esc(snapshot?.content ?? "")}</p><p>认知变化的理由：${esc(version.reason)}</p><p class="hint">${snapshot?.scope_id ? `作用域：${esc(snapshot.scope_id)} · ` : ""}${esc(version.created_at)}</p>${version.personId ? `<p>认知涉及：${person(version.personId)}</p>` : ""}
+          ${version.influences?.length ? `<details><summary>后续记录</summary>${version.influences.map((edge) => `<p>${esc(edge.type === "awakening" ? "直接生成的醒来摘要" : { context: "读到这版认知后写下", direct: "日记直接引用了上游记录", response: "明确回复了上游消息" }[edge.relation])} · ${esc(edge.id)}${edge.revision ? " v" + esc(edge.revision) : ""}${edge.via ? " ← " + esc(edge.via) : ""}</p>`).join("")}</details>` : ""}
           ${lineageMarkup(version.evidenceLineage, sources, version.version)}
           ${data.evidence.map((source, index) => (source.cognition_version === version.version ? sourceMarkup(source, index) : "")).join("")}
           ${!current ? `<button type="button" data-dream-rollback="${version.version}">回滚到此版本</button>` : ""}</div>`;

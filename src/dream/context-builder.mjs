@@ -1,4 +1,5 @@
 // @ts-check
+import { receiveCognitions } from "./influence.mjs";
 import { prepared } from "../core/recall-boundary.mjs";
 import { visibleCognitionEvidence } from "./store.mjs";
 import {
@@ -9,7 +10,7 @@ import {
 import { storyOpening } from "./consumption.mjs";
 
 /** @typedef {import("./store.mjs").Cognition} Cognition */
-/** @typedef {{shown?:Record<string,number>,line:string,evidenceIds:string[],commitDream?:()=>void}} Opening */
+/** @typedef {{cognitionRefs?:string[],shown?:Record<string,number>,line:string,evidenceIds:string[],commitDream?:()=>void}} Opening */
 /** @typedef {{line:string,refresh:() => Opening}} PreparedOpening */
 
 /** @typedef {{id:string,version:number,content?:string,status?:string,fromPrivate?:boolean}} OpeningItem */
@@ -244,6 +245,9 @@ function cognitionOpening(
         }
       return {
         shown: currentShown,
+        cognitionRefs: items
+          .filter((item) => !item.status)
+          .map((item) => `cognition:${item.id}:${item.version}`),
         evidenceIds: [...evidenceIds],
         line: cognitionLine(
           items,
@@ -293,7 +297,7 @@ export function cognitionContext(runtime, ctx, options) {
   };
 }
 
-/** @param {any} memory @param {{conversation:string,turnId:string,privateRead:Set<string>,persistTaint?:()=>void}} ctx @param {Opening|null} opening */
+/** @param {any} memory @param {{conversation:string,turnId:string,inputEpoch?:unknown,privateRead:Set<string>,persistTaint?:()=>void}} ctx @param {Opening|null} opening */
 export function commitCognitionContext(memory, ctx, opening) {
   if (!opening) return;
   const state = memory.state(ctx.conversation);
@@ -303,6 +307,7 @@ export function commitCognitionContext(memory, ctx, opening) {
       ...state,
       cognitionsShown: opening.shown,
     });
+  receiveCognitions(ctx, opening.cognitionRefs ?? []);
   opening.commitDream?.();
   for (const id of opening.evidenceIds) ctx.privateRead.add(id);
   if (opening.evidenceIds.length) ctx.persistTaint?.();

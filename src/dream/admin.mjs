@@ -1,9 +1,11 @@
 // @ts-check
+import { cognitionInfluences } from "./influence.mjs";
 import { z } from "zod";
 import { prepared } from "../core/recall-boundary.mjs";
 import { dreamAgentProfile } from "../core/functional-agents.mjs";
 import { dreamDaily, dreamLag, dreamPaused } from "./scheduler.mjs";
 import {
+  visibleCognitionEvidence,
   deleteCognition,
   cognitionHistoryPage,
   rollbackCognition,
@@ -264,6 +266,10 @@ export async function dreamAdmin(runtime, method, url, readBody) {
         return {
           ...row,
           ...(personId && { personId }),
+          influences:
+            snapshot && visibleCognitionEvidence(db, snapshot, reader.read)
+              ? cognitionInfluences(memory, snapshot, reader)
+              : [],
           evidenceLineage: cognitionEvidenceLineage(
             reader,
             evidenceByVersion.get(row.version) ?? [],

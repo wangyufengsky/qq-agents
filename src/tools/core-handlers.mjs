@@ -1,3 +1,4 @@
+import { contextCognitions } from "../dream/influence.mjs";
 import { noteChecklistRead } from "../core/subject-checklist.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import { mediaLease } from "./media-lease.mjs";
@@ -299,6 +300,7 @@ async function handle_diary_write(runtime, ctx, args, name) {
         privateGithubSources(ctx, runtime),
         peerQzoneSources(runtime, ctx),
         socialSources(runtime, ctx),
+        contextCognitions(ctx),
       )
     : mem.diaryRevise(
         args,
@@ -306,6 +308,7 @@ async function handle_diary_write(runtime, ctx, args, name) {
         privateGithubSources(ctx, runtime),
         peerQzoneSources(runtime, ctx),
         socialSources(runtime, ctx),
+        contextCognitions(ctx),
       );
 }
 async function handle_qq_send(runtime, ctx, args, name) {

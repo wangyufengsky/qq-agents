@@ -57,16 +57,30 @@ export function cognitionEvidenceLineage(sources, refs, { allowRoot } = {}) {
  * @param {EvidenceRef[]} previous
  * @param {EvidenceRef[]} proposed
  * @param {boolean} personal
+ * @param {string} [speaker] Managed speaker reporting their own preference.
  * @returns {"independent"|"same"|"unknown"}
  */
-export function cognitionSupport(reader, previous, proposed, personal) {
+export function cognitionSupport(
+  reader,
+  previous,
+  proposed,
+  personal,
+  speaker = "",
+) {
   const key = (/** @type {EvidenceRef} */ ref) =>
     JSON.stringify([ref.source_id, ref.source_revision ?? 0]);
   const used = new Set(previous.map(key));
   const fresh = proposed.filter((ref) => !used.has(key(ref)));
   if (!fresh.length) return "same";
   // A new first-person diary can record another experience of the same activity.
-  if (personal && fresh.some((ref) => ref.source_type === "diary"))
+  if (
+    personal &&
+    fresh.some(
+      (ref) =>
+        ref.source_type === "diary" &&
+        !previous.some((prior) => prior.source_id === ref.source_id),
+    )
+  )
     return "independent";
   const known = new Set();
   let comparable = false;
@@ -85,6 +99,8 @@ export function cognitionSupport(reader, previous, proposed, personal) {
     const origin = reader.readLineage(
       ref.source_id,
       ref.source_revision || undefined,
+      !personal,
+      speaker,
     );
     if (!origin || origin.incomplete || !origin.roots.length) {
       unknown = true;

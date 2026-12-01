@@ -400,8 +400,26 @@ export function planDreamPatch(runtime, snapshot, input, access) {
       const personal =
         category === "reflection" &&
         status === "subjective" &&
-        before.epistemic_status === "subjective";
-      const support = cognitionSupport(reader, previous, cited, personal);
+        before.epistemic_status === "subjective" &&
+        !before.subject_key.startsWith("user:") &&
+        Boolean(
+          prepared(
+            db,
+            `SELECT 1 FROM cognition_revisions WHERE agent_id=? AND cognition_id=? AND version=1
+          AND json_extract(after_json,'$.epistemic_status')='subjective'`,
+          ).get(agentId, before.id),
+        );
+      const speaker =
+        category === "preference"
+          ? /^user:(\d+):/.exec(before.subject_key)?.[1]
+          : undefined;
+      const support = cognitionSupport(
+        reader,
+        previous,
+        cited,
+        personal,
+        speaker,
+      );
       if (support !== "independent") {
         confidence = before.confidence;
         if (op.op === "REINFORCE") {

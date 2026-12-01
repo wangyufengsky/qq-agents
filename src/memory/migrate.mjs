@@ -321,6 +321,24 @@ export function restoreExport(memory, data) {
           )
             throw Error("EXPORT_INTEGRITY_FAILED");
         }
+        if (table === "cognition_influences") {
+          // A portable edge cannot adopt a diary or request belonging to another role.
+          const target =
+            row.record_type === "diary"
+              ? memory.db
+                  .prepare(
+                    "SELECT 1 FROM diaries d JOIN diary_revisions r ON d.id=r.id WHERE d.agent_id=? AND r.id=? AND r.revision=?",
+                  )
+                  .get(memory.agentId, row.record_id, row.record_revision)
+              : row.record_type === "delivery" &&
+                row.record_revision === 0 &&
+                memory.db
+                  .prepare(
+                    "SELECT 1 FROM deliveries WHERE agent_id=? AND request_id=?",
+                  )
+                  .get(memory.agentId, row.record_id);
+          if (!target) throw Error("EXPORT_INTEGRITY_FAILED");
+        }
         if (table === "dream_checkpoints") {
           if (row.source_partition === "events") {
             row.last_event_seq = remapBoundary(row.last_event_seq);
