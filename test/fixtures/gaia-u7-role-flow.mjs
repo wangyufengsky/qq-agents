@@ -143,6 +143,93 @@ export async function continueMigratedResidents(root, old, worldId) {
       2,
     );
 
+    assert.equal(
+      runtime.gaiaLife.submitted(
+        owner.agentId,
+        opportunity.id,
+        "u7-model-fixture",
+      ),
+      true,
+    );
+    const { plot, plantId, cropId, intentionId: flowerIntention } = old.flower;
+    const oldPlant = runtime.home.garden.requireState().plots[plot - 1].plant;
+    assert.equal(oldPlant.id, plantId);
+    assert.equal(oldPlant.status, "growing");
+    assert.equal(oldPlant.cropId, cropId);
+    wall += 3 * 60 * 60 * 1000;
+    runtime.syncGaia();
+    assert.equal(
+      runtime.home.garden.requireState().plots[plot - 1].plant.status,
+      "mature",
+    );
+    runtime.gaiaLife.tick(ownerRole);
+    const flowering = runtime.gaiaLife.next(ownerRole);
+    assert.ok(flowering);
+    const bloom = runtime.gaiaLife.begin(ownerRole, flowering.id);
+    assert.ok(bloom.intentIds.includes(flowerIntention));
+    assert.equal(bloom.sourceRefs[0].type, "garden.fact");
+    let requestSequence = 0;
+    const gardenTool = async (actor, method, args) => {
+      const turn = runtime.makeContext(actor.agentId, "@subject");
+      turn.turnId = "u7-garden-" + requestSequence++;
+      const scope = turn.agentId + "|" + turn.conversation;
+      runtime.running.set(scope, turn);
+      try {
+        return await runtime.callTool(turn, method, args);
+      } finally {
+        runtime.running.delete(scope);
+      }
+    };
+    const gardenAct = (actor, requestId, kind, args) =>
+      gardenTool(actor, "garden_act", { requestId, kind, args });
+    const harvest = await gardenAct(owner, "u7-legacy-harvest", "harvest", {
+      plot,
+      plantId,
+    });
+    assert.ok(harvest.harvestId);
+    const pressed = await gardenAct(owner, "u7-legacy-craft", "craft_gift", {
+      recipeId: "craft-pressed-flower",
+      harvestIds: [harvest.harvestId],
+      price: 10,
+    });
+    assert.ok(pressed.itemId);
+    const passed = await gardenAct(owner, "u7-legacy-send", "send_gift", {
+      itemId: pressed.itemId,
+      recipient: { kind: "agent", id: peer.agentId },
+    });
+    assert.ok(passed.transferId);
+    const evidenceSql = memory.db.prepare(
+      "SELECT id FROM events WHERE agent_id=? AND json_extract(payload,'$.propertyGift.id')=?",
+    );
+    assert.deepEqual(evidenceSql.all(peer.agentId, passed.transferId), []);
+    const giftShelf = await gardenTool(peer, "garden_read", { view: "gifts" });
+    const received = giftShelf.personalGifts.received.find(
+      ({ id }) => id === passed.transferId,
+    );
+    assert.ok(received);
+    const [giftEvidence] = evidenceSql.all(peer.agentId, passed.transferId);
+    assert.ok(giftEvidence);
+    const legacyDream = dreamSources(
+      runtime,
+      { agentId: peer.agentId, conversation: "@dream" },
+      allDreamSources,
+    );
+    assert.ok(legacyDream.readLineage(giftEvidence.id));
+    const oldGiftMemory = await runtime.callTool(peer, "memory_search", {
+      conversation: "@gaia",
+      query: received.name,
+      kind: "gaia.experience",
+    });
+    assert.ok(oldGiftMemory.items.some(({ id }) => id === giftEvidence.id));
+    const display = await gardenAct(peer, "u7-legacy-display", "display_gift", {
+      itemId: pressed.itemId,
+      slot: 1,
+    });
+    assert.equal(display.itemId, pressed.itemId);
+    const shelf = runtime.home.rooms.display(peer.agentId).giftShelf;
+    assert.equal(shelf[0].giftId, "craft-pressed-flower");
+    assert.equal(shelf[0].craftMeta.ingredients[0].plantId, plantId);
+
     installWorldPack(
       world,
       JSON.parse(
@@ -218,7 +305,11 @@ export async function continueMigratedResidents(root, old, worldId) {
     );
     assert.ok(recalled.items.some(({ id }) => sources.readLineage(id)));
     assert.equal(runtime.transports.size, 0);
-    return { giftId: gift.target, activityId: created.target };
+    return {
+      giftId: gift.target,
+      activityId: created.target,
+      legacyGift: passed.transferId,
+    };
   } finally {
     await runtime?.close();
     memory.close();

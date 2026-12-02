@@ -156,7 +156,8 @@ for (const paired of [false, true]) {
       for (const connection of config.connections) connection.enabled = false;
       for (const agent of config.agents) {
         agent.paused = true;
-        if (paired) agent.tools.push(...GAIA_TOOLS);
+        if (paired)
+          agent.tools.push(...GAIA_TOOLS, "garden_read", "garden_act");
       }
       config.globalPaused = true;
       config.desktopHome.enabled = true;
@@ -230,7 +231,7 @@ for (const paired of [false, true]) {
         assert.equal(fs.existsSync(path.join(data, "memory.sqlite")), false);
         assert.equal(fs.existsSync(path.join(data, "gaia")), false);
       };
-      const checkClients = async ({ call }) => {
+      const checkClients = async ({ call }, afterGift = false) => {
         await call("/api/pause", { body: { paused: false } });
         const client = randomUUID();
         const { value } = await call("/api/desktop-home/client", {
@@ -258,6 +259,15 @@ for (const paired of [false, true]) {
           ).status,
           401,
         );
+        if (afterGift) {
+          const receiver = (await call("/api/home/content?agentId=agent-1"))
+            .value;
+          assert.equal(receiver.giftShelf[0].giftId, "craft-pressed-flower");
+          assert.equal(
+            receiver.giftShelf[0].craftMeta.ingredients[0].plantId,
+            old.flower.plantId,
+          );
+        }
         await call("/api/desktop-home/client", {
           desktop: true,
           body: { client, action: "disconnect" },
@@ -286,7 +296,7 @@ for (const paired of [false, true]) {
         (await continueMigratedResidents(worldRoot, old, cut.worldId));
       const priorSequence = table("SELECT max(seq) AS seq FROM events")[0].seq;
       const second = await startBridge(t, data);
-      await checkClients(second);
+      await checkClients(second, Boolean(continuity));
       assert.equal(await second.stop(), 0);
       verifySourcesRetired();
       assert.equal(table("SELECT id FROM world")[0].id, cut.worldId);
@@ -308,11 +318,18 @@ for (const paired of [false, true]) {
         old.social.messageId,
       );
       if (continuity) {
-        const gifts = table(
-          "SELECT status FROM society_gifts WHERE id=?",
-          continuity.giftId,
-        );
-        assert.equal(gifts[0].status, "delivered");
+        for (const [id, source] of [
+          [continuity.giftId, "gaia"],
+          [continuity.legacyGift, "garden"],
+        ]) {
+          const gifts = table(
+            "SELECT source,delivery_live FROM property_transfers WHERE id=?",
+            id,
+          );
+          assert.equal(gifts.length, 1);
+          assert.equal(gifts[0].source, source);
+          assert.equal(gifts[0].delivery_live, 1);
+        }
         const members = table(
           "SELECT count(*) AS count FROM society_activity_members WHERE activity=? AND status='joined'",
           continuity.activityId,

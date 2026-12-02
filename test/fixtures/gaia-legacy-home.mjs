@@ -40,6 +40,8 @@ export async function createLegacyHomeFixture({
     { SocialStore },
     { storyInput, storyAdmin },
     { createWorldIntention },
+    { defaultGardenSettings },
+    { performGardenAction },
   ] = await Promise.all([
     load("src/core/config.mjs"),
     load("src/memory/store.mjs"),
@@ -50,6 +52,8 @@ export async function createLegacyHomeFixture({
     load("src/home/social-store.mjs"),
     load("src/home/story-circle.mjs"),
     load("src/memory/world-intentions.mjs"),
+    load("src/home/garden-rules.mjs"),
+    load("src/home/garden-console.mjs"),
   ]);
   const settings = config(agentCount);
   settings.board.enabled = true;
@@ -106,6 +110,59 @@ export async function createLegacyHomeFixture({
     const first = await call(owner, "room_read");
     const generation = first.identityGeneration;
     const guestGeneration = runtime.home.generation(guest.agentId);
+    let flower;
+    if (paired) {
+      const garden = runtime.home.garden;
+      const policy = defaultGardenSettings();
+      policy.roles = {
+        [owner.agentId]: generation,
+        [guest.agentId]: guestGeneration,
+      };
+      policy.giftBudgets = { total: 30, roles: { [owner.agentId]: 20 } };
+      policy.giftBudgetGenerations = { [owner.agentId]: generation };
+      policy.turnLimit = 20;
+      policy.events.rate = 0;
+      policy.weather.fallback = "sun";
+      for (const preset of Object.values(policy.weather.entries))
+        preset.weight = 0;
+      policy.crops.sunflower.hours = 2;
+      policy.crops.sunflower.dailyWater = 0;
+      garden.initialize(wallMs, policy);
+      garden.syncClock(wallMs, true);
+      const actor = { kind: "admin", id: "administrator" };
+      const act = (requestId, action) =>
+        performGardenAction(runtime, actor, { requestId, action });
+      const plot = 1;
+      const cropId = "sunflower";
+      const { plantId } = act("legacy-flower-planted", {
+        kind: "plant",
+        plot,
+        cropId,
+        buyPrice: policy.crops[cropId].seedPrice,
+      });
+      const care = act("legacy-flower-water", { kind: "water", plot, plantId });
+      act("legacy-flower-fertilizer-stock", {
+        kind: "buy_fertilizer",
+        quantity: 1,
+        price: policy.fertilizerPrice,
+      });
+      act("legacy-flower-fed", { kind: "fertilize", plot, plantId });
+      const plotState = garden.requireState().plots[plot - 1].plant;
+      assert.equal(plotState.id, plantId);
+      assert.equal(plotState.status, "growing");
+      assert.equal(care.plantId, plantId);
+      const careIntention = createWorldIntention(
+        memory.bind(owner.agentId),
+        runtime.gaia.boundWorld(owner.agentId).status().worldId,
+        {
+          goal: "等同一株花成熟时回来看",
+          eventType: "mature",
+          entityId: "garden-plant:" + plantId,
+        },
+        wallMs,
+      );
+      flower = { plot, cropId, plantId, intentionId: careIntention.id };
+    }
     const intro = await call(owner, "room_publish", {
       identityGeneration: generation,
       slot: "intro",
@@ -252,6 +309,7 @@ export async function createLegacyHomeFixture({
       paired,
       wallMs,
       intentionId: intention?.id,
+      flower,
       generations: { owner: generation, guest: guestGeneration },
       intro: {
         requestId: "legacy-room-intro",
