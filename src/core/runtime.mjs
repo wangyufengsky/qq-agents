@@ -271,8 +271,8 @@ export class Runtime {
     } catch (error) {
       this.diagnostics.report(error, { component: "runtime" });
     }
-    this.syncGaia();
     this.runtimeInitialized = true;
+    this.syncGaia();
     return { initialized: true };
   }
   startTimers() {
@@ -301,10 +301,19 @@ export class Runtime {
   }
   syncGaia() {
     try {
-      if (!this.habitatRuntimeReady && this.homeSocial) {
+      if (!this.habitatStorageReady && this.homeSocial) {
         // Bind the calendar before admitting the offline parent interval.
         this.home.garden.syncClock(this.now(), false, false);
         this.home.syncAgents();
+        this.habitatStorageReady = true;
+      }
+      if (
+        this.runtimeInitialized &&
+        !this.habitatRuntimeReady &&
+        this.homeSocial
+      ) {
+        // Configuration refreshes can open storage, but only the owning process
+        // startup retires in-flight work left by a previous process.
         this.homeSocial.store.interruptRuntime(randomUUID());
         this.habitatRuntimeReady = true;
       }
