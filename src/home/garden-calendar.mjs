@@ -28,11 +28,13 @@ export class GardenCalendar {
    * @param {(now:number, actor:import("./garden-service.mjs").Actor,action:string,state:State,delta:number)=>void} changeBalance
    * @param {import("./garden-journal.mjs").GardenJournal} journal
    * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
+   * @param {(state:State,clock:number)=>void} closeDays
    */
-  constructor(db, changeBalance, journal, residents) {
+  constructor(db, changeBalance, journal, residents, closeDays) {
     this.db = db;
     this.neighbors = new GardenNeighbors(db);
     this.journal = journal;
+    this.closeDays = closeDays;
     this.events = new GardenEvents(db, changeBalance, journal, residents);
   }
 
@@ -422,15 +424,7 @@ export class GardenCalendar {
           idStreak: next.id === weather.id ? current.idStreak + 1 : 1,
         });
       }
-      this.db
-        .prepare(
-          "UPDATE garden_state SET plots=?,clock=MAX(clock,?),balance=? WHERE id=1",
-        )
-        .run(
-          JSON.stringify(state.plots),
-          (current.day - 1) * DAY,
-          state.balance,
-        );
+      this.closeDays(state, (current.day - 1) * DAY);
     }
     const effectiveWeather = this.project(state, current, elapsed, now);
     this.settleNeighbors(state, current, elapsed, now);

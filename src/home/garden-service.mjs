@@ -27,7 +27,7 @@ import {
 } from "./garden-facilities.mjs";
 import { GardenClock } from "./garden-clock.mjs";
 import { GardenCalendar } from "./garden-calendar.mjs";
-import { defaultWeather } from "./garden-weather.mjs";
+import { LegacyGardenState } from "./garden-state-port.mjs";
 import { memoryPresets } from "./garden-memory-rules.mjs";
 import { tablePresets } from "./garden-table-rules.mjs";
 import { explorerPresets } from "./garden-explorer-rules.mjs";
@@ -177,7 +177,8 @@ export function parseGardenAction(input) {
 export class GardenService {
   /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store
    * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource]
-   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} [residents] */
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} [residents]
+   * @param {Pick<LegacyGardenState, Exclude<keyof LegacyGardenState,"db">>} [statePort] */
   constructor(
     store,
     clockSource,
@@ -191,7 +192,9 @@ export class GardenService {
           agentId: String(agent_id),
           generation: String(generation),
         })),
+    statePort = new LegacyGardenState(store.db),
   ) {
+    this.statePort = statePort;
     this.store = store;
     this.db = store.db;
     this.gifts = new GardenGifts(this.db);
@@ -202,6 +205,7 @@ export class GardenService {
       this.changeBalance.bind(this),
       this.journal,
       residents,
+      this.statePort.closeDays.bind(this.statePort),
     );
     if (!this.db.prepare("SELECT 1 FROM garden_story_presets WHERE id=1").get())
       store.transaction(() => {
@@ -209,20 +213,13 @@ export class GardenService {
           .prepare("INSERT OR IGNORE INTO garden_story_presets VALUES (1)")
           .run();
         if (!changes) return;
-        const row = this.db
-          .prepare("SELECT settings FROM garden_state WHERE id=1")
-          .get();
-        if (row) {
-          const saved = JSON.parse(String(row.settings));
+        const saved = this.statePort.settings();
+        if (saved) {
           saved.events = withStoryEvents(
             saved.events ?? legacyEvents,
             withExpandedCrops(saved.crops),
           );
-          this.db
-            .prepare(
-              "UPDATE garden_state SET settings=?,settings_revision=settings_revision+1 WHERE id=1",
-            )
-            .run(JSON.stringify(saved));
+          this.statePort.expandSettings(saved);
         }
       });
     // Each edition is added once so that later restarts respect the gardener's edits.
@@ -244,11 +241,8 @@ export class GardenService {
             .run(edition).changes
         )
           return;
-        const row = this.db
-          .prepare("SELECT settings FROM garden_state WHERE id=1")
-          .get();
-        if (!row) return;
-        const saved = JSON.parse(String(row.settings));
+        const saved = this.statePort.settings();
+        if (!saved) return;
         const pool = saved.events ?? structuredClone(legacyEvents);
         const missing = Object.entries(presets).filter(
           ([id]) => !Object.hasOwn(pool.entries, id),
@@ -258,11 +252,7 @@ export class GardenService {
           ...pool,
           entries: { ...pool.entries, ...Object.fromEntries(missing) },
         };
-        this.db
-          .prepare(
-            "UPDATE garden_state SET settings=?,settings_revision=settings_revision+1 WHERE id=1",
-          )
-          .run(JSON.stringify(saved));
+        this.statePort.expandSettings(saved);
       });
     }
     const state = this.load();
@@ -282,31 +272,8 @@ export class GardenService {
     this.enabled = state?.settings.enabled ?? false;
   }
 
-  /** @returns {State | undefined} */
   load() {
-    const row = this.db.prepare("SELECT * FROM garden_state WHERE id=1").get();
-    if (!row) return;
-    const saved = JSON.parse(String(row.settings));
-    return {
-      clock: Number(row.clock),
-      revision: Number(row.revision),
-      settingsRevision: Number(row.settings_revision),
-      settings: {
-        roles: {},
-        giftBudgets: { total: 0, roles: {} },
-        giftBudgetGenerations: {},
-        delegationHours: 24,
-        weather: defaultWeather,
-        events: legacyEvents,
-        careMode: "classic",
-        ...saved,
-        crops: withExpandedCrops(saved.crops),
-      },
-      balance: Number(row.balance),
-      plots: JSON.parse(String(row.plots)),
-      seeds: JSON.parse(String(row.seeds)),
-      fertilizer: Number(row.fertilizer),
-    };
+    return this.statePort.load();
   }
 
   /** @param {number} now @param {unknown} settings */
@@ -320,15 +287,13 @@ export class GardenService {
         sheltered: false,
         plant: null,
       }));
-      this.db
-        .prepare("INSERT INTO garden_state VALUES(1,0,0,0,?,?,?,'{}',0)")
-        .run(JSON.stringify(data), data.initialBalance, JSON.stringify(plots));
+      this.statePort.initialize(data, plots);
       const state = this.requireState();
       this.journal.initialize(state, false);
       this.catalog.initialize(state, now);
       this.calendar.initialize(state);
       unlockGardenRumor(this.db, this.journal, "initial", 1, now);
-      this.recordLedger(
+      this.statePort.recordLedger(
         now,
         { kind: "admin", id: "system" },
         "initialize",
@@ -348,19 +313,12 @@ export class GardenService {
   }
 
   initialized() {
-    return Boolean(
-      this.db.prepare("SELECT 1 FROM garden_state WHERE id=1").get(),
-    );
+    return this.statePort.initialized();
   }
 
   /** @param {string} roleId @param {string} generation */
   allowsRole(roleId, generation) {
-    const row = this.db
-      .prepare(
-        "SELECT value FROM garden_state,json_each(settings,'$.roles') WHERE garden_state.id=1 AND key=?",
-      )
-      .get(roleId);
-    return row?.value === generation;
+    return this.statePort.allowsRole(roleId, generation);
   }
 
   /** @param {string} roleId @param {string} turnId */
@@ -412,9 +370,7 @@ export class GardenService {
       const state = this.requireState();
       const elapsed = Math.max(state.clock, this.clock.elapsed);
       this.calendar.advance(state, elapsed, now);
-      this.db
-        .prepare("UPDATE garden_state SET clock=MAX(clock,?) WHERE id=1")
-        .run(elapsed);
+      this.statePort.checkpoint(state, elapsed);
     });
     this.savedClock = this.clock.elapsed;
   }
@@ -459,15 +415,7 @@ export class GardenService {
           this.journal.updatePlant(plant);
         }
       }
-      this.db
-        .prepare(
-          "UPDATE garden_state SET clock=MAX(clock,?),settings_revision=settings_revision+1,settings=?,plots=? WHERE id=1",
-        )
-        .run(
-          current.clock,
-          JSON.stringify(next),
-          JSON.stringify(current.plots),
-        );
+      this.statePort.configure(current, next);
       return { settings: next, point };
     });
     this.clock.setRunning(now, this.runtimeActive && settings.enabled, point);
@@ -506,10 +454,7 @@ export class GardenService {
       // Keep archived changes and their clock in one commit. An uneventful read
       // still leaves the last durable checkpoint alone.
       const durable = before === changes.get()?.count ? storedClock : elapsed;
-      if (durable > storedClock)
-        this.db
-          .prepare("UPDATE garden_state SET clock=MAX(clock,?) WHERE id=1")
-          .run(durable);
+      if (durable > storedClock) this.statePort.checkpoint(state, durable);
       return {
         view: this.snapshotView(state, current, running, claimed),
         durable,
@@ -884,17 +829,7 @@ export class GardenService {
           /** @type {{giftId:string,cropId:string,quantity:number}} */ (result),
         );
       }
-      this.db
-        .prepare(
-          "UPDATE garden_state SET clock=?,revision=revision+1,balance=?,plots=?,seeds=?,fertilizer=? WHERE id=1",
-        )
-        .run(
-          state.clock,
-          state.balance,
-          JSON.stringify(state.plots),
-          JSON.stringify(state.seeds),
-          state.fertilizer,
-        );
+      this.statePort.commitAction(state);
       const receipt = {
         action: action.kind,
         revision: state.revision + 1,
@@ -1389,16 +1324,7 @@ export class GardenService {
     const balance = state.balance + delta;
     if (balance < 0) throw Error("GARDEN_BALANCE_LOW");
     if (!Number.isSafeInteger(balance)) throw Error("GARDEN_BALANCE_OVERFLOW");
-    this.recordLedger(now, actor, action, delta, balance);
+    this.statePort.recordLedger(now, actor, action, delta, balance);
     state.balance = balance;
-  }
-
-  /** @param {number} now @param {Actor} actor @param {string} action @param {number} delta @param {number} balance */
-  recordLedger(now, actor, action, delta, balance) {
-    this.db
-      .prepare(
-        "INSERT INTO garden_ledger(at,actor_kind,actor_id,action,delta,balance) VALUES(?,?,?,?,?,?)",
-      )
-      .run(now, actor.kind, actor.id, action, delta, balance);
   }
 }

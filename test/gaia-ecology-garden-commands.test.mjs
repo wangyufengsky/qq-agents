@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
+import { sowCultivatedPlant } from "../src/gaia/ecology-care.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
   importCultivatedCutpoint,
@@ -18,7 +20,10 @@ import {
   readGardenEconomy,
 } from "../src/gaia/property-economy.mjs";
 import { readCultivatedPlots } from "../src/gaia/ecology-plot-store.mjs";
-import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import {
+  defaultGardenSettings,
+  gardenPlantRules,
+} from "../src/home/garden-rules.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
@@ -111,5 +116,75 @@ test("an old garden command shape plants and waters the authoritative object wit
   assert.equal(
     old.db.prepare("SELECT total_changes() AS n").get().n,
     originalChanges,
+  );
+});
+
+test("the Gaia garden state port writes entity, weather and Property state under one owner", (t) => {
+  const world = new WorldKernel(":memory:", { create: true, clock: () => 0 });
+  t.after(() => world.close());
+  world.initialize();
+  const { db } = world;
+  const owner = { kind: "admin", id: "administrator" };
+  const settings = defaultGardenSettings();
+  settings.weather = fixedWeather();
+  const garden = new CultivatedGardenState(db);
+  withImmediateTransaction(db, () => {
+    db.exec(gardenEconomySchema);
+    garden.initialize(
+      settings,
+      Array.from({ length: 9 }, (_, i) => ({
+        id: i + 1,
+        sheltered: false,
+        plant: null,
+      })),
+    );
+    garden.recordLedger(
+      0,
+      owner,
+      "initialize",
+      settings.initialBalance,
+      settings.initialBalance,
+    );
+  });
+  const initial = garden.load();
+  assert.equal(initial.balance, settings.initialBalance);
+  assert.equal(initial.plots.length, 9);
+  const plant = sowCultivatedPlant({
+    cropId: "clover",
+    crop: settings.crops.clover,
+    actorId: owner.id,
+    at: 0,
+    activeMs: 0,
+    rules: gardenPlantRules(settings),
+  });
+  const edited = structuredClone(initial);
+  edited.plots[0].plant = plant;
+  edited.seeds.clover = 3;
+  edited.fertilizer = 1;
+  assert.throws(
+    () =>
+      withImmediateTransaction(db, () => {
+        garden.recordLedger(
+          10,
+          owner,
+          "buy_seed",
+          -10,
+          settings.initialBalance - 10,
+        );
+        garden.commitAction(edited);
+        throw Error("fixture-state-failure");
+      }),
+    /fixture-state-failure/u,
+  );
+  assert.deepEqual(garden.load(), initial);
+  withImmediateTransaction(db, () => garden.commitAction(edited));
+  const updated = garden.load();
+  assert.equal(updated.plots[0].plant.id, plant.id);
+  assert.equal(updated.seeds.clover, 3);
+  assert.equal(updated.fertilizer, 1);
+  assert.equal(updated.revision, initial.revision + 1);
+  assert.equal(
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='garden_state'").get(),
+    undefined,
   );
 });
