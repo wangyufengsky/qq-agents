@@ -13,7 +13,7 @@ import {
 } from "../src/home/garden-console.mjs";
 import { gardenGiftSources } from "../src/home/garden-gift-sources.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { withExport } from "../src/memory/export.mjs";
@@ -28,9 +28,9 @@ function fixture(t, options = {}) {
   const store = new LegacyGardenMemory(options.file ?? ":memory:");
   t.after(() => store.close());
   store.db.exec(
-    "CREATE TABLE home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL)",
   );
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   const people = [
     { ...cat, name: "猫猫", generation: randomUUID() },
     { ...rabbit, name: "兔兔", generation: randomUUID() },
@@ -336,7 +336,7 @@ test("backup restores private shelf, budget and replay, while an identity replac
   await backupDatabase(file, copy);
   const restored = new LegacyGardenMemory(copy);
   t.after(() => restored.close());
-  const garden = new GardenService(restored);
+  const garden = new LegacyGardenService(restored);
   const asRabbit = f.people[1];
   assert.equal(
     garden.gifts.budget(1, f.owner(rabbit), garden.requireState()).used,

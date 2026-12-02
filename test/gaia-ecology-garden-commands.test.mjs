@@ -28,7 +28,7 @@ import {
   defaultGardenSettings,
   gardenPlantRules,
 } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
@@ -46,7 +46,7 @@ test("an old garden command shape plants and waters the authoritative object wit
     generation: randomUUID(),
     turnId: "fixture-turn",
   };
-  const legacy = new GardenService(old);
+  const legacy = new LegacyGardenService(old);
   const settings = defaultGardenSettings();
   settings.roles = { [owner.id]: owner.generation };
   settings.weather = fixedWeather();

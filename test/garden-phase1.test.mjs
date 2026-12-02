@@ -8,7 +8,6 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -29,9 +28,12 @@ function setup(t, settings, run) {
   const [role, other] = cfg.agents;
   role.subject.enabled = true;
   role.subject.maxToolCallsPerTurn = 20;
-  const { runtime, store } = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
   const garden = runtime.home.garden;
   settings.roles = { [role.id]: runtime.home.generation(role.id) };
   garden.initialize(now, settings);
@@ -150,7 +152,7 @@ test("rumors unlock on successful merchant transactions, visitor claims and five
   assert.ok(
     f.store.db
       .prepare(
-        "SELECT 1 FROM garden_rumors WHERE source='calendar' AND unlocked_day=6",
+        "SELECT 1 FROM ecology_garden_rumors WHERE source='calendar' AND unlocked_day=6",
       )
       .get(),
   );
@@ -447,7 +449,7 @@ test("discovered crops stay known after all stock is sold and the garden reopens
     });
   assert.deepEqual(f.overview().inventory.harvests, []);
   f.garden.syncClock(f.runtime.now(), false);
-  f.runtime.home.garden = new GardenService(f.store);
+  f.runtime.gaia.close();
   assert.equal(known("sunberry"), true);
   assert.equal(known("four_leaf_clover"), true);
   assert.equal(known("mistbell"), false);

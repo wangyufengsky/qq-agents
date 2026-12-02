@@ -8,7 +8,6 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -18,9 +17,8 @@ function setup(t, eventId, weather = "cloud") {
   const cfg = config(3);
   cfg.desktopHome.enabled = true;
   for (const role of cfg.agents) role.subject.enabled = true;
-  const { runtime, store } = fixture(t, { cfg });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, { cfg, clock: () => new Date(now) });
   let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.turnLimit = 20;
@@ -86,9 +84,9 @@ function setup(t, eventId, weather = "cloud") {
       return act({ kind: "harvest", plot, plantId });
     },
     lot(id) {
-      return store.db
+      return garden.db
         .prepare(
-          "SELECT crop_id, plant_id, quantity, harvest_meta FROM garden_harvests WHERE id=?",
+          "SELECT crop_id, plant_id, quantity, harvest_meta FROM property_garden_harvests WHERE id=?",
         )
         .get(id);
     },
@@ -98,7 +96,8 @@ function setup(t, eventId, weather = "cloud") {
     },
     reopen() {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
   };

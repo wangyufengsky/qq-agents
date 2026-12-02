@@ -1,9 +1,12 @@
 // @ts-check
-import { initializeGardenRuleTables } from "../gaia/ecology-rule-schema.mjs";
-import { initializeGiftTables } from "./garden-items.mjs";
+import { initializeGardenRuleTables } from "../../src/gaia/ecology-rule-schema.mjs";
+import { initializeGiftTables } from "../../src/home/garden-items.mjs";
 /** @param {import("node:sqlite").DatabaseSync} db */
 export function initializeGardenTables(db) {
   initializeGiftTables(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS home_identities (
+    agent_id TEXT PRIMARY KEY, generation TEXT NOT NULL, active INTEGER NOT NULL
+  )`);
   db.exec(`
     CREATE TABLE IF NOT EXISTS garden_history_start (
       id INTEGER PRIMARY KEY CHECK (id=1),

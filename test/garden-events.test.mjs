@@ -6,7 +6,7 @@ import test from "node:test";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { gardenPublicSnapshot } from "../src/home/garden-public.mjs";
 import {
   adminGardenView,
@@ -41,7 +41,7 @@ function rules(kind, patches = {}) {
 function setup(t, settings) {
   const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   let now = 0;
   garden.initialize(now, settings);
   garden.syncClock(now, true);
@@ -396,7 +396,7 @@ for (const speed of [1, 4]) {
     await backupDatabase(f.store.file, copy);
     const restored = new LegacyGardenMemory(copy);
     t.after(() => restored.close());
-    const reopened = new GardenService(restored);
+    const reopened = new LegacyGardenService(restored);
     const paused = reopened.read(now);
     assert.equal(paused.running, false);
     assert.equal(paused.settings.speed, speed);
@@ -805,7 +805,7 @@ test("backup retains unopened bag order, frozen crop rules and one reproducible 
   const file = path.join(root, "portable-garden.sqlite");
   const original = new LegacyGardenMemory(file);
   t.after(() => original.close());
-  const garden = new GardenService(original);
+  const garden = new LegacyGardenService(original);
   const settings = rules("mystery-seed-bag");
   const boughtAt = 5 * DAY;
   garden.initialize(0, settings);
@@ -823,7 +823,7 @@ test("backup retains unopened bag order, frozen crop rules and one reproducible 
   await backupDatabase(file, copy);
   const restored = new LegacyGardenMemory(copy);
   t.after(() => restored.close());
-  const reopened = new GardenService(restored);
+  const reopened = new LegacyGardenService(restored);
   reopened.syncClock(boughtAt, true);
   assert.equal(reopened.act(boughtAt, admin, receipt).replayed, true);
   const open = (g, plot) =>
@@ -869,7 +869,7 @@ test("legacy saves without an events setting retain the legacy pool alongside st
     )
     .run();
   f.store.db.prepare("DELETE FROM garden_story_presets").run();
-  const reopened = new GardenService(f.store);
+  const reopened = new LegacyGardenService(f.store);
   const state = reopened.read(0);
   assert.deepEqual(Object.keys(state.settings.events.entries).slice(0, 3), [
     "merchant",
@@ -941,7 +941,7 @@ test("configured and default gift shelves can open with all of a merchant's seed
         })),
       );
     else assert.ok(event.giftOffers.length >= 3);
-    assert.deepEqual(new GardenService(f.store).read(0).event, event);
+    assert.deepEqual(new LegacyGardenService(f.store).read(0).event, event);
   }
 });
 
@@ -968,7 +968,7 @@ test("restart retains day-start blessing, a claimed sketch, and the frozen forec
   meteor.act({ kind: "plant", plot: 1, cropId: "radish", buyPrice: 30 });
   meteor.advance(DAY);
   const expected = meteor.read();
-  const meteorReopened = new GardenService(meteor.store).read(DAY);
+  const meteorReopened = new LegacyGardenService(meteor.store).read(DAY);
   assert.equal(meteorReopened.plots[0].plant.quality, "fine");
   assert.deepEqual(meteorReopened.event, expected.event);
 
@@ -979,7 +979,7 @@ test("restart retains day-start blessing, a claimed sketch, and the frozen forec
   const action = { kind: "resolve_event", eventId: sketch.read().event.id };
   const requestId = randomUUID();
   sketch.act(action, admin, requestId);
-  const sketchReopened = new GardenService(sketch.store);
+  const sketchReopened = new LegacyGardenService(sketch.store);
   sketchReopened.syncClock(0, true);
   assert.equal(
     sketchReopened.act(0, admin, { action, requestId }).replayed,
@@ -999,7 +999,7 @@ test("restart retains day-start blessing, a claimed sketch, and the frozen forec
   flip.configure((cfg) => {
     cfg.weather.entries.sun.demand = 10;
   });
-  const flipReopened = new GardenService(flip.store);
+  const flipReopened = new LegacyGardenService(flip.store);
   flipReopened.syncClock(11 * HOUR, true);
   flipReopened.syncClock(12 * HOUR, true);
   const after = flipReopened.read(12 * HOUR);

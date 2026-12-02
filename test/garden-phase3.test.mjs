@@ -9,7 +9,7 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { initializeGardenTables } from "../src/home/garden-schema.mjs";
+import { initializeGardenTables } from "./fixtures/legacy-garden-schema.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
@@ -22,9 +22,12 @@ function setup(t, { run, budget = 40 } = {}) {
     role.subject.enabled = true;
     role.subject.maxToolCallsPerTurn = 20;
   }
-  const { runtime, store } = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
   const garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.turnLimit = 30;
@@ -59,7 +62,7 @@ function setup(t, { run, budget = 40 } = {}) {
     const id = randomUUID();
     store.db
       .prepare(
-        "INSERT INTO garden_harvests(id,crop_id,planted_by,quality,quantity,harvested_at) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO property_garden_harvests(id,crop_id,planted_by,quality,quantity,harvested_at) VALUES(?,?,?,?,?,?)",
       )
       .run(id, cropId, "administrator", quality, quantity, now);
     return id;
@@ -178,7 +181,7 @@ test("raw ingredient provenance survives a direct transfer, and every side effec
     note: "不要公开的果酱纸条",
   };
   f.store.db
-    .exec(`CREATE TRIGGER fixture_break_receipt BEFORE INSERT ON garden_actions
+    .exec(`CREATE TRIGGER fixture_break_receipt BEFORE INSERT ON property_garden_actions
     WHEN NEW.action='craft_gift' BEGIN SELECT RAISE(ABORT,'fixture receipt failure'); END`);
   assert.throws(
     () => f.act(action, crafter, requestId),
@@ -266,7 +269,7 @@ test("old-column migration retains sparse attribution and a displayed craft cann
   const f = setup(t);
   const [crafter, recipient, outsider] = f.actors;
   f.store.db.exec(
-    "ALTER TABLE garden_harvests DROP COLUMN plant_id; ALTER TABLE garden_items DROP COLUMN craft_meta",
+    "ALTER TABLE property_garden_harvests DROP COLUMN plant_id; ALTER TABLE garden_items DROP COLUMN craft_meta",
   );
   const harvestId = f.lot("mint", "fine");
   f.store.transaction(() => initializeGardenTables(f.store.db));

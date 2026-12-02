@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { initializeGardenTables } from "../src/home/garden-schema.mjs";
+import { initializeGardenTables } from "./fixtures/legacy-garden-schema.mjs";
 import {
   importGardenAuxiliary,
   reconcileGardenAuxiliary,

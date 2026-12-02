@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import {
   adminGardenView,
@@ -14,10 +13,13 @@ const admin = { kind: "admin", id: "administrator" };
 export function setupGardenStory(t, id, run) {
   const cfg = config(2);
   for (const role of cfg.agents) role.subject.enabled = true;
-  const { runtime, store } = fixture(t, { cfg, run });
-  let garden = runtime.home.garden;
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
+  let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.turnLimit = 30;
@@ -93,7 +95,8 @@ export function setupGardenStory(t, id, run) {
       act({ kind: "harvest", plot, plantId }).harvestId,
     reopen: () => {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
     switchTo: (id) => {

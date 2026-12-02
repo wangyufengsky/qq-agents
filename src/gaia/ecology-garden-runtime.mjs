@@ -61,7 +61,6 @@ export function createCultivatedGardenService(world) {
     const journal = new WorldGardenJournal(db);
     return new GardenService(
       store,
-      undefined,
       () => activeHabitatGardenResidents(db),
       new CultivatedGardenState(db),
       new CultivatedGardenClimate(db),

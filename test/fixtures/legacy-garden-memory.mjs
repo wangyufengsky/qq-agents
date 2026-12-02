@@ -1,5 +1,5 @@
 import { MemoryStore } from "../../src/memory/store.mjs";
-import { initializeGardenTables } from "../../src/home/garden-schema.mjs";
+import { initializeGardenTables } from "./legacy-garden-schema.mjs";
 
 /** Frozen pre-cutover fixture for lossless migration and rule compatibility. */
 export class LegacyGardenMemory extends MemoryStore {

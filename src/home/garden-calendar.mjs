@@ -5,7 +5,7 @@ import { gardenPlantRef, recordEchoBloom } from "./garden-journal.mjs";
 import { GardenEvents } from "./garden-events.mjs";
 import { settleGardenRumors } from "./garden-companion.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
-import { LegacyGardenClimate } from "./garden-climate-port.mjs";
+
 import {
   adjustPlantQuality,
   closePlantDay,
@@ -31,7 +31,7 @@ export class GardenCalendar {
    * @param {(state:State,clock:number)=>void} closeDays
    * @param {()=>number} readClock
    * @param {(state:State,clock?:number)=>void} recordStock
-   * @param {Pick<LegacyGardenClimate,Exclude<keyof LegacyGardenClimate,"db">>} [climate]
+   * @param {Pick<import("../gaia/ecology-garden-climate.mjs").CultivatedGardenClimate,Exclude<keyof import("../gaia/ecology-garden-climate.mjs").CultivatedGardenClimate,"db">>} climate
    */
   constructor(
     db,
@@ -41,7 +41,7 @@ export class GardenCalendar {
     closeDays,
     readClock,
     recordStock,
-    climate = new LegacyGardenClimate(db),
+    climate,
   ) {
     this.db = db;
     this.climate = climate;

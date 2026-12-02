@@ -6,7 +6,7 @@ import {
   HOUR,
   neighborBuffs,
 } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
@@ -16,7 +16,7 @@ function setup(t, kind, customize = () => {}) {
   const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
   let now = 0;
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather(kind);
   settings.events.rate = 0;
@@ -65,7 +65,7 @@ test("legacy settings and starbell pairs survive expanded crop defaults", (t) =>
   f.db
     .prepare("INSERT INTO garden_neighbor_pairs VALUES(?,?,?,?)")
     .run("legacy:a", 3, 8, 1);
-  const opened = new GardenService(f.store).read(0);
+  const opened = new LegacyGardenService(f.store).read(0);
   assert.equal(opened.balance, state.balance);
   assert.equal(opened.plots[0].plant.id, plantId);
   assert.equal(opened.settings.crops.catnip.name, "自定义猫薄荷");

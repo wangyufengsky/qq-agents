@@ -9,7 +9,6 @@ import {
 } from "../src/home/garden-console.mjs";
 import { operatorGardenJournal } from "../src/home/garden-journal-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -17,10 +16,13 @@ const admin = { kind: "admin", id: "administrator" };
 function setup(t, id, { run, weather = "cloud" } = {}) {
   const cfg = config(2);
   for (const role of cfg.agents) role.subject.enabled = true;
-  const { runtime, store } = fixture(t, { cfg, run });
-  let garden = runtime.home.garden;
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
+  let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.initialBalance = 3000;
   settings.turnLimit = 30;
@@ -101,7 +103,8 @@ function setup(t, id, { run, weather = "cloud" } = {}) {
     },
     reopen() {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
   };
@@ -161,7 +164,7 @@ test("a selected nine-plot photo renders its actual historical plant after the p
   assert.equal(
     JSON.parse(
       f.store.db
-        .prepare("SELECT plots FROM garden_memory_days WHERE day=1")
+        .prepare("SELECT plots FROM ecology_garden_memory_days WHERE day=1")
         .get().plots,
     ).length,
     9,
@@ -383,15 +386,15 @@ test("upgrading an active old garden never invents pre-upgrade snapshots", (t) =
   f.advance(3 * DAY);
   // Recreate an existing save at the migration boundary without any new history rows.
   f.store.db.exec(
-    "DELETE FROM garden_memory_days; DELETE FROM garden_memory_coverage",
+    "DELETE FROM ecology_garden_memory_days; DELETE FROM ecology_garden_memory_coverage",
   );
   f.reopen();
   const first = f.store.db
-    .prepare("SELECT first_day FROM garden_memory_coverage")
+    .prepare("SELECT first_day FROM ecology_garden_memory_coverage")
     .get().first_day;
   assert.equal(first, 4);
   assert.deepEqual(
-    f.store.db.prepare("SELECT day FROM garden_memory_days").all(),
+    f.store.db.prepare("SELECT day FROM ecology_garden_memory_days").all(),
     [],
   );
   assert.equal(
@@ -403,7 +406,7 @@ test("upgrading an active old garden never invents pre-upgrade snapshots", (t) =
   f.advance(DAY);
   assert.deepEqual(
     f.store.db
-      .prepare("SELECT day FROM garden_memory_days")
+      .prepare("SELECT day FROM ecology_garden_memory_days")
       .all()
       .map(({ day }) => day),
     [4],

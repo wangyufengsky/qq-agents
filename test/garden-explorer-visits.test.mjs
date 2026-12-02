@@ -4,7 +4,6 @@ import test from "node:test";
 import { config, fixture } from "./helpers.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import {
   adminGardenView,
   performGardenAction,
@@ -13,10 +12,12 @@ import {
 import { explorerPresets } from "../src/home/garden-explorer-rules.mjs";
 
 function setup(t, story) {
-  const { runtime, store } = fixture(t, { cfg: config(2) });
-  const settings = defaultGardenSettings();
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg: config(2),
+    clock: () => new Date(now),
+  });
+  const settings = defaultGardenSettings();
   settings.turnLimit = 40;
   settings.weather = fixedWeather("cloud");
   settings.events.rate = 1;
@@ -54,7 +55,8 @@ function setup(t, story) {
     },
     reopen() {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
   };
@@ -130,7 +132,7 @@ test("a real harvested pea packet survives midnight and restart, shares one seed
   assert.equal(f.act(giver, leave, requestId).replayed, true);
   assert.equal(
     f.store.db
-      .prepare("SELECT quantity FROM garden_harvests WHERE id=?")
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
       .get(lot.harvestId).quantity,
     lot.quantity - 1,
   );
@@ -186,7 +188,7 @@ test("an existing full 48-entry pool gains this edition once and keeps custom se
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(state.settings));
   f.store.db
-    .prepare("DELETE FROM garden_explorer_editions WHERE edition=1")
+    .prepare("DELETE FROM ecology_garden_explorer_editions WHERE edition=1")
     .run();
   f.reopen();
   const after = f.garden.requireState();
@@ -218,7 +220,7 @@ test("a garden with 78 customized events gains the table edition and its full po
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(state.settings));
   f.store.db
-    .prepare("DELETE FROM garden_explorer_editions WHERE edition=2")
+    .prepare("DELETE FROM ecology_garden_explorer_editions WHERE edition=2")
     .run();
   f.reopen();
   const upgraded = f.garden.requireState();

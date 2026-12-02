@@ -13,7 +13,7 @@ import {
 } from "../src/gaia/ecology-import.mjs";
 import { projectPlant } from "../src/gaia/ecology-cultivated.mjs";
 import { defaultGardenSettings, HOUR } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
@@ -26,7 +26,7 @@ test("a cutpoint captures a partially grown crop without touching the source or 
   });
   world.initialize();
   assert.equal(readCultivatedCutpoint(old.db), null);
-  const garden = new GardenService(old);
+  const garden = new LegacyGardenService(old);
   const settings = defaultGardenSettings();
   settings.speed = 2;
   settings.weather = fixedWeather();
@@ -116,7 +116,7 @@ test("all three kinds settle in one WorldKernel batch, with one rollback and no 
   seedGenesisPlant(world);
   world.setupCommunity();
   world.bindAvatar("agent-a", "generation-a");
-  const garden = new GardenService(old);
+  const garden = new LegacyGardenService(old);
   const settings = defaultGardenSettings();
   settings.crops.clover.hours = 0.01;
   settings.speed = 16;

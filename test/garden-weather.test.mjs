@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { gardenPriorities } from "../src/home/garden-console.mjs";
 import { gardenPublicSnapshot } from "../src/home/garden-public.mjs";
 import {
@@ -25,7 +25,7 @@ function fixture(t, kind = "cloud", edit = () => {}, file = ":memory:") {
 }
 
 function use(store, kind = "cloud", edit = () => {}) {
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   const rules = defaultGardenSettings();
   rules.careMode = "classic";
   rules.weather = fixedWeather(kind);
@@ -277,7 +277,7 @@ test("cross-day configuration preserves the prior revision of days settled by th
   store.close();
   const restarted = new LegacyGardenMemory(file);
   t.after(() => restarted.close());
-  const garden = new GardenService(restarted);
+  const garden = new LegacyGardenService(restarted);
   assert.equal(garden.read(10 * DAY).running, false);
   assert.equal(garden.read(10 * DAY).day, 4);
   assert.deepEqual(
@@ -298,7 +298,7 @@ test("legacy weather starts neutral at the saved clock with no retrospective sto
   store.db
     .exec(`UPDATE garden_state SET settings=json_remove(settings,'$.weather');
     DELETE FROM garden_days; DELETE FROM garden_weather_seed;`);
-  const reopened = new GardenService(store);
+  const reopened = new LegacyGardenService(store);
   const migrated = reopened.read(8 * DAY);
   assert.equal(migrated.day, 4);
   assert.equal(migrated.weather.kind, "cloud");

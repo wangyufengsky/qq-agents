@@ -10,8 +10,8 @@ import {
   waterCultivatedPlant,
 } from "../gaia/ecology-care.mjs";
 import { canonical } from "../backends/session-contract.mjs";
-import { GardenGifts, giftActions, isGiftAction } from "./garden-items.mjs";
-import { GardenJournal, gardenPlantRef } from "./garden-journal.mjs";
+import { giftActions, isGiftAction } from "./garden-items.mjs";
+import { gardenPlantRef } from "./garden-journal.mjs";
 import {
   boardNotes,
   gardenRumors,
@@ -20,20 +20,13 @@ import {
 } from "./garden-companion.mjs";
 import { GardenAlmanac } from "./garden-almanac.mjs";
 import {
-  buildGardenFacility,
   gardenFacilityId,
   gardenForecastHint,
   hasGardenFacility,
   viewGardenFacilities,
 } from "./garden-facilities.mjs";
 import { addGardenHarvest } from "../gaia/property-economy.mjs";
-import { GardenClock } from "./garden-clock.mjs";
 import { GardenCalendar } from "./garden-calendar.mjs";
-import { LegacyGardenState } from "./garden-state-port.mjs";
-import { memoryPresets } from "./garden-memory-rules.mjs";
-import { tablePresets } from "./garden-table-rules.mjs";
-import { explorerPresets } from "./garden-explorer-rules.mjs";
-import { legacyEvents, withStoryEvents } from "./garden-event-rules.mjs";
 import {
   cropId,
   DAY,
@@ -178,45 +171,18 @@ export function parseGardenAction(input) {
 /** Shared garden persistence. Callers bind and authorize the actor before invoking it. */
 export class GardenService {
   /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store
-   * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource]
-   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} [residents]
-   * @param {Pick<LegacyGardenState, Exclude<keyof LegacyGardenState,"db">>} [statePort]
-   * @param {Pick<import("./garden-climate-port.mjs").LegacyGardenClimate,Exclude<keyof import("./garden-climate-port.mjs").LegacyGardenClimate,"db">>} [climate]
-   * @param {{world:import("../gaia/kernel.mjs").WorldKernel,journal:import("./garden-journal.mjs").WorldGardenJournal}} [native] */
-  constructor(
-    store,
-    clockSource,
-    residents = () =>
-      !store.db
-        .prepare(
-          "SELECT 1 FROM sqlite_schema WHERE name='home_identities' AND type='table'",
-        )
-        .get()
-        ? []
-        : store.db
-            .prepare(
-              "SELECT agent_id,generation FROM home_identities WHERE active=1",
-            )
-            .all()
-            .map(({ agent_id, generation }) => ({
-              agentId: String(agent_id),
-              generation: String(generation),
-            })),
-    statePort = new LegacyGardenState(store.db),
-    climate,
-    native,
-  ) {
-    if (
-      native &&
-      (native.world.db !== store.db || native.journal.db !== store.db)
-    )
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
+   * @param {import("../gaia/ecology-garden-state.mjs").CultivatedGardenState} statePort
+   * @param {import("../gaia/ecology-garden-climate.mjs").CultivatedGardenClimate} climate
+   * @param {{world:import("../gaia/kernel.mjs").WorldKernel,journal:import("./garden-journal.mjs").WorldGardenJournal}} native */
+  constructor(store, residents, statePort, climate, native) {
+    if (native.world.db !== store.db || native.journal.db !== store.db)
       throw Error("GAIA_RULE_STATE_INVALID");
     this.native = native;
     this.statePort = statePort;
     this.store = store;
     this.db = store.db;
-    this.gifts = new GardenGifts(this.db);
-    this.journal = native?.journal ?? new GardenJournal(this.db);
+    this.journal = native.journal;
     this.catalog = new GardenAlmanac(this.db, this.journal);
     this.calendar = new GardenCalendar(
       this.db,
@@ -228,81 +194,7 @@ export class GardenService {
       this.statePort.recordStock.bind(this.statePort),
       climate,
     );
-    if (!native) {
-      if (
-        !this.db
-          .prepare(
-            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_story_presets} WHERE id=1`,
-          )
-          .get()
-      )
-        store.transaction(() => {
-          const { changes } = this.db
-            .prepare(
-              `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_story_presets} VALUES (1)`,
-            )
-            .run();
-          if (!changes) return;
-          const saved = this.statePort.settings();
-          if (saved) {
-            saved.events = withStoryEvents(
-              saved.events ?? legacyEvents,
-              withExpandedCrops(saved.crops),
-            );
-            this.statePort.expandSettings(saved);
-          }
-        });
-      // Each edition is added once so that later restarts respect the gardener's edits.
-      const editions = [explorerPresets, tablePresets, memoryPresets];
-      for (const [index, presets] of editions.entries()) {
-        const edition = index + 1;
-        if (
-          this.db
-            .prepare(
-              `SELECT 1 FROM ${gardenRuleTables(this.db).garden_explorer_editions} WHERE edition=?`,
-            )
-            .get(edition)
-        )
-          continue;
-        store.transaction(() => {
-          if (
-            !this.db
-              .prepare(
-                `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_explorer_editions} VALUES (?)`,
-              )
-              .run(edition).changes
-          )
-            return;
-          const saved = this.statePort.settings();
-          if (!saved) return;
-          const pool = saved.events ?? structuredClone(legacyEvents);
-          const missing = Object.entries(presets).filter(
-            ([id]) => !Object.hasOwn(pool.entries, id),
-          );
-          if (!missing.length) return;
-          saved.events = {
-            ...pool,
-            entries: { ...pool.entries, ...Object.fromEntries(missing) },
-          };
-          this.statePort.expandSettings(saved);
-        });
-      }
-    }
-    const state = this.load();
-    if (state && !native)
-      store.transaction(() => {
-        if (!this.calendar.latest()) this.calendar.initialize(state, true);
-        this.journal.initialize(state, true);
-        this.catalog.initialize(state, Date.now());
-      });
-    this.clock = new GardenClock(
-      state?.clock ?? 0,
-      state?.settings.speed ?? 1,
-      clockSource,
-    );
     this.runtimeActive = false;
-    this.savedClock = this.clock.elapsed;
-    this.enabled = state?.settings.enabled ?? false;
   }
 
   load() {
@@ -334,16 +226,6 @@ export class GardenService {
         data.initialBalance,
       );
     });
-    const state = this.requireState();
-    this.enabled = state.settings.enabled;
-    if (!this.native) {
-      this.clock.speed = state.settings.speed;
-      this.clock.setRunning(
-        now,
-        this.runtimeActive && this.enabled,
-        this.clock.source(now, true),
-      );
-    }
     return this.read(now);
   }
 
@@ -375,56 +257,20 @@ export class GardenService {
 
   /** @param {number} now @param {boolean} active @param {boolean} [sample] */
   syncClock(now, active, sample = true) {
-    if (this.native) {
-      try {
-        if (sample) {
-          this.native.world.sampleTime(now);
-          this.native.world.advance(now);
-        }
-      } finally {
-        this.runtimeActive = active;
-      }
-      return;
-    }
-    this.runtimeActive = active;
-    const running = active && this.enabled;
-    let point;
     try {
-      point = this.clock.source(now, sample);
-    } catch (error) {
-      // A failed boundary sample must not reopen the previous active window
-      // when the source is available again.
-      this.clock.setRunning(now, running, null);
-      this.checkpoint(now);
-      throw error;
+      if (sample) {
+        this.native.world.sampleTime(now);
+        this.native.world.advance(now);
+      }
+    } finally {
+      this.runtimeActive = active;
     }
-    this.clock.setRunning(now, running, point);
-    // Bound crash loss during normal operation and flush the final partial interval on pause.
-    if (
-      !running ||
-      !point ||
-      point.paused ||
-      this.clock.elapsed - this.savedClock >= 15_000 * this.clock.speed
-    )
-      this.checkpoint(now);
-  }
-
-  /** @param {number} now */
-  checkpoint(now) {
-    if (this.native || this.clock.elapsed <= this.savedClock) return;
-    this.store.transaction(() => {
-      const state = this.requireState();
-      const elapsed = Math.max(state.clock, this.clock.elapsed);
-      this.calendar.advance(state, elapsed, now);
-      this.statePort.checkpoint(state, elapsed);
-    });
-    this.savedClock = this.clock.elapsed;
   }
 
   /** @param {number} now @param {number} expectedRevision @param {unknown} input @param {"future" | "growing"} [scope] */
   configure(now, expectedRevision, input, scope = "future") {
     const configured = this.store.transaction(() => {
-      if (this.native && !this.native.world.settleActionTime()) return null;
+      if (!this.native.world.settleActionTime()) return null;
       const current = this.requireState();
       const next = gardenSettingsForPool(
         Object.keys(current.settings.events.entries).length,
@@ -448,13 +294,6 @@ export class GardenService {
         )
       )
         throw Error("GARDEN_CROP_ID_REMOVED");
-      const point = this.native ? undefined : this.clock.source(now, true);
-      if (!this.native)
-        this.calendar.advance(
-          current,
-          Math.max(current.clock, this.clock.elapsedAt(now, point)),
-          now,
-        );
       if (next.careMode === "gentle" && scope === "growing") {
         for (const { plant } of current.plots) {
           if (plant?.status !== "growing" || plant.rules.careMode === "gentle")
@@ -464,71 +303,21 @@ export class GardenService {
         }
       }
       this.statePort.configure(current, next);
-      return { settings: next, point };
+      return true;
     });
     if (!configured) throw Error("GAIA_BACKLOG_PENDING");
-    const { settings, point } = configured;
-    if (!this.native) {
-      this.clock.setRunning(now, this.runtimeActive && settings.enabled, point);
-      this.savedClock = this.clock.elapsed;
-      this.clock.speed = settings.speed;
-    }
-    this.enabled = settings.enabled;
     return this.read(now);
   }
 
-  /** @param {number} now @param {boolean} [live] @param {Actor} [visitorActor] */
-  snapshot(now, live = true, visitorActor) {
-    if (this.native) return this.worldSnapshot(now, visitorActor);
-    const read = () => {
-      const state = this.requireState();
-      const changes = this.db.prepare("SELECT total_changes() AS count");
-      const before = changes.get()?.count;
-      const storedClock = state.clock;
-      const point = this.clock.source(now, false);
-      if (live) this.clock.advance(now, point);
-      const elapsed = Math.max(state.clock, this.clock.elapsed);
-      const current = this.calendar.advance(state, elapsed, now);
-      const running = this.enabled && this.clock.running(now, point);
-      const openVisitor =
-        running &&
-        visitorActor &&
-        this.calendar.events.get(current.day)?.status === "open";
-      const claimed =
-        running && visitorActor
-          ? this.calendar.events.claimVisitor(current.day, visitorActor, state)
-          : undefined;
-      if (
-        openVisitor &&
-        claimed?.kind === "visitor" &&
-        claimed.status === "claimed"
-      )
-        unlockGardenRumor(this.db, this.journal, "visitor", current.day, now);
-      // Keep archived changes and their clock in one commit. An uneventful read
-      // still leaves the last durable checkpoint alone.
-      const durable = before === changes.get()?.count ? storedClock : elapsed;
-      if (durable > storedClock) this.statePort.checkpoint(state, durable);
-      return {
-        view: this.snapshotView(state, current, running, claimed),
-        durable,
-      };
-    };
-    if (this.db.isTransaction) return read().view;
-    const { view, durable } = this.store.transaction(read);
-    this.savedClock = Math.max(this.savedClock, durable);
-    return view;
-  }
-
-  /** @param {number} now @param {Actor} [visitorActor] */
-  worldSnapshot(now, visitorActor) {
-    const native = this.native;
-    if (!native) throw Error("GAIA_RULE_STATE_INVALID");
+  /** @param {number} now @param {boolean} [_live] @param {Actor} [visitorActor] */
+  snapshot(now, _live = true, visitorActor) {
+    const { world } = this.native;
     const read = () => {
       const { state, current } = this.committedEcology();
       const running =
         state.settings.enabled &&
         this.runtimeActive &&
-        !native.world.clockState().paused;
+        !world.clockState().paused;
       let claimed;
       if (
         running &&
@@ -585,13 +374,7 @@ export class GardenService {
 
   /** @param {number} now */
   observe(now) {
-    if (this.native) return this.worldSnapshot(now);
-    const { state, current } = this.committedEcology();
-    return this.snapshotView(
-      state,
-      current,
-      this.enabled && this.clock.running(now),
-    );
+    return this.snapshot(now);
   }
 
   /** @param {State} state @param {ReturnType<GardenCalendar["advance"]>} current
@@ -740,19 +523,19 @@ export class GardenService {
     };
   }
 
-  /** @param {number} now @param {Actor} actor @param {unknown} input @param {(action: Action) => void} [validate] @param {(recipient:{kind:"admin"|"agent",id:string},result:{giftId:string,cropId:string,quantity:number})=>void} [onGift]
+  /** @param {number} now @param {Actor} actor @param {unknown} input @param {(action: Action) => void} [validate] @param {(recipient:{kind:"admin"|"agent",id:string},result:{giftId:string,cropId:string,quantity:number})=>void} [_onGift]
    * @param {import("./garden-items.mjs").GiftContext} [giftContext]
-   * @param {(transfer:import("./garden-items.mjs").Transfer)=>void} [onItemTransfer]
-   * @param {(surprise:{kind:string,title:string,detail:string,factId:number})=>string} [onSurprise] */
+   * @param {(transfer:import("./garden-items.mjs").Transfer)=>void} [_onItemTransfer]
+   * @param {(surprise:{kind:string,title:string,detail:string,factId:number})=>string} [_onSurprise] */
   act(
     now,
     actor,
     input,
     validate,
-    onGift,
+    _onGift,
     giftContext,
-    onItemTransfer,
-    onSurprise,
+    _onItemTransfer,
+    _onSurprise,
   ) {
     const { requestId, action } = parseGardenAction(input);
     const owner =
@@ -772,56 +555,37 @@ export class GardenService {
         ),
       )
       .digest("hex");
-    /** @type {import("./garden-clock.mjs").GardenTime|null|undefined} */
-    let settledPoint;
     const write = () => {
       const native = this.native;
       const prior = this.db
         .prepare(
-          `SELECT digest,result${native ? ",actor_generation" : ""} FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind=? AND actor_id=? AND request_id=?`,
+          `SELECT digest,result,actor_generation FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind=? AND actor_id=? AND request_id=?`,
         )
         .get(actor.kind, actor.id, requestId);
       if (prior) {
         if (
           prior.digest !== digest ||
-          (native &&
-            actor.kind === "agent" &&
+          (actor.kind === "agent" &&
             prior.actor_generation !== owner?.generation)
         )
           throw Error("GARDEN_REQUEST_CONFLICT");
         const result = JSON.parse(String(prior.result));
-        for (const surprise of native
-          ? []
-          : (result.surprises ?? [result.surprise])) {
-          if (
-            typeof surprise?.evidenceId === "string" &&
-            !this.db
-              .prepare(
-                `SELECT 1 FROM events WHERE id=? AND agent_id=?
-               AND json_extract(payload,'$.generation')=?`,
-              )
-              .get(
-                surprise.evidenceId,
-                actor.id,
-                giftContext?.owner.generation ?? null,
-              )
-          )
-            throw Error("GARDEN_REQUEST_CONFLICT");
-        }
         return { ...result, replayed: true };
       }
       let state = this.requireState();
       if (
         !state.settings.enabled ||
-        (native
-          ? !this.runtimeActive || native.world.clockState().paused
-          : !this.clock.running(now, this.clock.source(now, false)))
+        !this.runtimeActive ||
+        native.world.clockState().paused
       )
         throw Error("GARDEN_PAUSED");
-      if (native) {
-        if (!native.world.settleActionTime()) return null;
-        state = this.requireState();
-      }
+      if (!native.world.settleActionTime()) return null;
+      state = this.requireState();
+      if (
+        actor.kind === "agent" &&
+        (!owner || state.settings.roles[actor.id] !== owner.generation)
+      )
+        throw Error("GARDEN_ROLE_UNAVAILABLE");
       if (actor.kind === "agent") {
         if (!turnId) throw Error("GARDEN_TURN_REQUIRED");
         if (action.kind === "set_board_note") {
@@ -837,15 +601,6 @@ export class GardenService {
         } else if (this.turnUsed(actor.id, turnId) >= state.settings.turnLimit)
           throw Error("GARDEN_TURN_LIMIT");
       }
-      const point = native ? undefined : this.clock.source(now, true);
-      if (!native) {
-        if (!this.clock.running(now, point)) throw Error("GARDEN_PAUSED");
-        this.calendar.advance(
-          state,
-          Math.max(state.clock, this.clock.elapsedAt(now, point)),
-          now,
-        );
-      }
       validate?.(action);
       const day = Math.floor(state.clock / DAY) + 1;
       const harvested =
@@ -856,28 +611,8 @@ export class GardenService {
           ? gardenPlantRef(/** @type {number} */ (action.plot), harvested)
           : undefined;
       let result;
-      if (isGiftAction(action)) {
-        if (!giftContext) throw Error("GARDEN_ROLE_UNAVAILABLE");
-        result = this.gifts.apply(
-          action,
-          giftContext,
-          Math.floor(state.clock / DAY) + 1,
-          now,
-          state,
-          this.calendar.events,
-          (price) => this.changeBalance(now, actor, action.kind, state, -price),
-          (transfer) => {
-            this.recordGiftHighlight(
-              transfer.recipient,
-              state.clock,
-              transfer.id,
-            );
-            if (!native) onItemTransfer?.(transfer);
-          },
-          action.kind === "craft_gift" &&
-            hasGardenFacility(this.db, "drying_rack"),
-        );
-      } else if (action.kind === "set_board_note") {
+      if (isGiftAction(action)) throw Error("GAIA_ACTION_INVALID");
+      if (action.kind === "set_board_note") {
         const scope =
           action.scope === "garden" ? "garden" : `plot:${action.plot}`;
         result = writeBoardNote(
@@ -897,15 +632,6 @@ export class GardenService {
           owner,
         );
       }
-      if (
-        [
-          "merchant_buy",
-          "merchant_buy_fertilizer",
-          "merchant_sell",
-          "buy_gift",
-        ].includes(action.kind)
-      )
-        unlockGardenRumor(this.db, this.journal, "merchant", day, now);
       const { almanacUnlock, ...resultForReceipt } =
         /** @type {typeof result & {almanacUnlock?:ReturnType<GardenAlmanac["record"]>}} */ (
           result
@@ -922,30 +648,8 @@ export class GardenService {
         .filter(Boolean)
         .map((item) => ({
           ...item,
-          evidenceId: (native ? undefined : onSurprise?.(item)) ?? item.factId,
+          evidenceId: item.factId,
         }));
-      if (
-        action.kind === "gift" &&
-        "giftId" in result &&
-        result.giftId &&
-        "cropId" in result &&
-        result.cropId
-      ) {
-        const recipient = giftContext?.recipient(action.recipient);
-        if (recipient)
-          this.recordGiftHighlight(
-            recipient,
-            state.clock,
-            String(result.giftId),
-          );
-        if (!native)
-          onGift?.(
-            action.recipient,
-            /** @type {{giftId:string,cropId:string,quantity:number}} */ (
-              result
-            ),
-          );
-      }
       this.statePort.commitAction(state);
       const receipt = {
         action: action.kind,
@@ -967,25 +671,14 @@ export class GardenService {
         digest,
         JSON.stringify(receipt),
       ];
-      if (native)
-        this.db
-          .prepare(
-            `
-          INSERT INTO property_garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result,actor_generation)
-          VALUES(?,?,?,?,?,?,?,?,?)
-        `,
-          )
-          .run(...common, owner?.generation ?? null);
-      else
-        this.db
-          .prepare(
-            `
-        INSERT INTO garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result)
-        VALUES(?,?,?,?,?,?,?,?)
+      this.db
+        .prepare(
+          `
+        INSERT INTO property_garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result,actor_generation)
+        VALUES(?,?,?,?,?,?,?,?,?)
       `,
-          )
-          .run(...common);
-      settledPoint = point;
+        )
+        .run(...common, owner?.generation ?? null);
       return { ...receipt, replayed: false };
     };
     // A delegated action and its progress receipt are committed by the same caller.
@@ -993,22 +686,7 @@ export class GardenService {
       ? write()
       : this.store.transaction(write);
     if (!response) throw Error("GAIA_BACKLOG_PENDING");
-    if (!this.native && !response.replayed && !this.db.isTransaction) {
-      this.clock.advance(now, settledPoint);
-      this.savedClock = this.clock.elapsed;
-    }
     return response;
-  }
-
-  /** @param {import("./garden-journal.mjs").Identity} recipient @param {number} clock @param {string} id */
-  recordGiftHighlight(recipient, clock, id) {
-    this.journal.record({
-      type: "private_gift",
-      clock,
-      source: "action",
-      detail: { reader: this.journal.readerKey(recipient) },
-      key: `received:${id}`,
-    });
   }
 
   /** @param {State} state @param {Actor} actor @param {string} requestId @param {Action} action @param {any} result @param {ReturnType<typeof gardenPlantRef>} [harvestedRef] */
@@ -1066,22 +744,9 @@ export class GardenService {
     const rules = state.settings;
     const day = Math.floor(state.clock / DAY) + 1;
     switch (action.kind) {
-      case "build_facility":
-        return buildGardenFacility(
-          this.db,
-          action.facilityId,
-          action.price,
-          day,
-          now,
-          actor,
-          (delta) => this.changeBalance(now, actor, action.kind, state, delta),
-        );
       case "choose_event":
       case "buy_mystery_seed":
-      case "merchant_buy_fertilizer":
       case "resolve_event":
-      case "merchant_buy":
-      case "merchant_sell":
       case "chase_thief":
         return this.calendar.events.perform(
           day,
@@ -1091,27 +756,15 @@ export class GardenService {
           state,
           owner,
         );
-      case "buy_seed": {
-        const crop = this.getCrop(rules, action.cropId);
-        if (!crop.market || !crop.enabled)
-          throw Error("GARDEN_SEED_UNAVAILABLE");
-        const price = crop.seedPrice * action.quantity;
-        if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-        this.changeBalance(now, actor, action.kind, state, -price);
-        state.seeds[action.cropId] =
-          this.seedCount(state, action.cropId) + action.quantity;
-        return { cropId: action.cropId, quantity: action.quantity };
-      }
-      case "buy_fertilizer": {
-        const price = rules.fertilizerPrice * action.quantity;
-        if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-        this.changeBalance(now, actor, action.kind, state, -price);
-        state.fertilizer += action.quantity;
-        return { quantity: action.quantity };
-      }
+      case "build_facility":
+      case "merchant_buy_fertilizer":
+      case "merchant_buy":
+      case "merchant_sell":
+      case "buy_seed":
+      case "buy_fertilizer":
       case "sell":
       case "gift":
-        return this.useHarvest(now, actor, action, state);
+        throw Error("GAIA_ACTION_INVALID");
       default: {
         const entry = state.plots[action.plot - 1];
         if (action.kind === "plant_mystery_seed") {
@@ -1218,38 +871,16 @@ export class GardenService {
             const cropName = state.settings.crops[cropId].name;
             const leafVariants =
               cropId === "perilla" ? Object.keys(perillaVariants) : undefined;
-            if (this.native)
-              addGardenHarvest(this.db, {
-                id: harvestId,
-                cropId,
-                plantedBy: plant.actorId,
-                quality,
-                quantity,
-                harvestedAt: now,
-                plantId: plant.id,
-                harvestMeta: Object.keys(harvestMeta).length
-                  ? harvestMeta
-                  : null,
-              });
-            else
-              this.db
-                .prepare(
-                  `INSERT INTO ${gardenRuleTables(this.db).garden_harvests}
-                (id,crop_id,planted_by,quality,quantity,harvested_at,plant_id,harvest_meta)
-                VALUES(?,?,?,?,?,?,?,?)`,
-                )
-                .run(
-                  harvestId,
-                  cropId,
-                  plant.actorId,
-                  quality,
-                  quantity,
-                  now,
-                  plant.id,
-                  Object.keys(harvestMeta).length
-                    ? JSON.stringify(harvestMeta)
-                    : null,
-                );
+            addGardenHarvest(this.db, {
+              id: harvestId,
+              cropId,
+              plantedBy: plant.actorId,
+              quality,
+              quantity,
+              harvestedAt: now,
+              plantId: plant.id,
+              harvestMeta: Object.keys(harvestMeta).length ? harvestMeta : null,
+            });
             entry.plant = next;
             this.recordCare(
               action.kind,
@@ -1407,66 +1038,6 @@ export class GardenService {
       source: "action",
       detail: { ...detail, actorGeneration: actor.generation },
     });
-  }
-
-  /** @param {number} now @param {Actor} actor @param {Extract<Action, {kind:"sell"|"gift"}>} action @param {State} state */
-  useHarvest(now, actor, action, state) {
-    const harvest = /** @type {Harvest | undefined} */ (
-      this.db
-        .prepare(
-          `SELECT * FROM ${gardenRuleTables(this.db).garden_harvests} WHERE id=?`,
-        )
-        .get(action.harvestId)
-    );
-    if (!harvest || harvest.quantity < action.quantity)
-      throw Error("GARDEN_STOCK_UNAVAILABLE", {
-        cause: {
-          available: harvest?.quantity ?? 0,
-          lastUse: harvest?.last_use ?? null,
-        },
-      });
-    let giftId;
-    if (action.kind === "sell") {
-      const crop = this.getCrop(state.settings, harvest.crop_id);
-      const multiplier =
-        harvest.quality === "perfect"
-          ? state.settings.perfectMultiplier
-          : harvest.quality === "fine"
-            ? state.settings.fineMultiplier
-            : 1;
-      const price = Math.round(crop.salePrice * multiplier * action.quantity);
-      if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-      this.changeBalance(now, actor, "sell", state, price);
-    } else {
-      if (
-        action.recipient.kind === actor.kind &&
-        action.recipient.id === actor.id
-      )
-        throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
-      giftId = randomUUID();
-      this.db
-        .prepare("INSERT INTO garden_gifts VALUES(?,?,?,?,?,?,?,?)")
-        .run(
-          giftId,
-          now,
-          harvest.id,
-          actor.kind,
-          actor.id,
-          action.recipient.kind,
-          action.recipient.id,
-          action.quantity,
-        );
-    }
-    this.db
-      .prepare(
-        `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-?,last_use=? WHERE id=?`,
-      )
-      .run(action.quantity, action.kind, harvest.id);
-    return {
-      harvestId: harvest.id,
-      quantity: action.quantity,
-      ...(giftId && { giftId, cropId: harvest.crop_id }),
-    };
   }
 
   /** @param {number} now @param {Actor} actor @param {string} action @param {State} state @param {number} delta */

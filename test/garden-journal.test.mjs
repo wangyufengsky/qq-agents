@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
@@ -16,7 +16,7 @@ function setup(t, edit = () => {}, file = ":memory:") {
   const store = new LegacyGardenMemory(file);
   t.after(() => store.close());
   const { db } = store;
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.events.rate = 0;
@@ -66,7 +66,7 @@ test("journal settles exact growth milestones and keeps the archived plant after
   });
   act({ kind: "harvest", plot: 1, plantId });
   const replacement = act({ kind: "plant", plot: 1, cropId: "clover" }).plantId;
-  const restarted = new GardenService(store);
+  const restarted = new LegacyGardenService(store);
   assert.equal(restarted.plantHistory({ plot: 1 }).plant.id, replacement);
   const archive = restarted.plantHistory({ plantId });
   assert.equal(archive.plant.status, "harvested");
@@ -169,7 +169,7 @@ test("legacy receipts are imported once without inventing flower or watering tim
   db.exec(
     "DELETE FROM garden_history_start; DELETE FROM garden_plant_archive; DELETE FROM garden_facts",
   );
-  const upgraded = new GardenService(store);
+  const upgraded = new LegacyGardenService(store);
   const history = upgraded.plantHistory({ plantId: legacyPlant });
   assert.equal(history.plant.name, "野生三叶草");
   assert.equal(history.plant.status, "harvested");
@@ -186,7 +186,10 @@ test("legacy receipts are imported once without inventing flower or watering tim
     upgraded.plantHistory({ plantId: activePlant }).plant.snapshot.id,
     activePlant,
   );
-  assert.deepEqual(new GardenService(store).timeline(), upgraded.timeline());
+  assert.deepEqual(
+    new LegacyGardenService(store).timeline(),
+    upgraded.timeline(),
+  );
   assert.ok(garden.initialized());
 });
 
@@ -260,7 +263,7 @@ test("old clock-only checkpoints keep earlier milestone times unknown until evid
     "DELETE FROM garden_history_start; DELETE FROM garden_plant_archive; DELETE FROM garden_facts",
   );
   db.prepare("UPDATE garden_state SET clock=? WHERE id=1").run(20 * HOUR);
-  const upgraded = new GardenService(store);
+  const upgraded = new LegacyGardenService(store);
   assert.equal(upgraded.observe(now()).plots[0].plant.growth, 0);
   upgraded.snapshot(now());
   assert.equal(upgraded.observe(now()).plots[0].plant.growth, 20);
@@ -312,7 +315,7 @@ test("online SQLite backups preserve the history, plant archives and administrat
   assert.equal((await backupDatabase(file, backupFile)).integrity, "ok");
   const restoredStore = new LegacyGardenMemory(backupFile);
   t.after(() => restoredStore.close());
-  const restored = new GardenService(restoredStore);
+  const restored = new LegacyGardenService(restoredStore);
   assert.deepEqual(restored.timeline(), timeline);
   assert.deepEqual(restored.plantHistory({ plantId }), history);
   assert.deepEqual(restored.digest(admin), digest);

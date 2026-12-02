@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
@@ -18,7 +18,7 @@ const LEASE = 15_000;
 function setup(t, update = () => {}) {
   const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.events.rate = 0;
@@ -55,7 +55,7 @@ test("an existing memory database opens without initializing a garden and backup
     legacy.close();
   }
   const store = new LegacyGardenMemory(file);
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   try {
     assert.throws(() => garden.read(0), /GARDEN_NOT_INITIALIZED/);
     assert.equal(
@@ -80,7 +80,7 @@ test("an existing memory database opens without initializing a garden and backup
   }
   const restored = new LegacyGardenMemory(copy);
   try {
-    const garden = new GardenService(restored);
+    const garden = new LegacyGardenService(restored);
     const state = garden.initialize(DAY);
     assert.equal(state.clock, 5000);
     assert.equal(state.running, false);
@@ -376,7 +376,7 @@ test("an interrupted framework reopens at the last durable clock checkpoint", (t
   const file = path.join(root, "memory.sqlite");
   let store = new LegacyGardenMemory(file);
   try {
-    let garden = new GardenService(store);
+    let garden = new LegacyGardenService(store);
     garden.initialize(0);
     garden.syncClock(0, true);
     garden.syncClock(10_000, true);
@@ -385,7 +385,7 @@ test("an interrupted framework reopens at the last durable clock checkpoint", (t
     assert.equal(garden.read(22_000).clock, 22_000);
     store.close();
     store = new LegacyGardenMemory(file);
-    garden = new GardenService(store);
+    garden = new LegacyGardenService(store);
     assert.equal(garden.read(DAY).clock, 20_000);
     garden.syncClock(DAY, true);
     garden.syncClock(DAY + 5000, true);

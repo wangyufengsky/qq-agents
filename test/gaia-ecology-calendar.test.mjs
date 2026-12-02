@@ -11,9 +11,9 @@ import {
   createCultivatedGardenService,
 } from "../src/gaia/ecology-garden-runtime.mjs";
 import { GardenCalendar } from "../src/home/garden-calendar.mjs";
-import { GardenJournal } from "../src/home/garden-journal.mjs";
+import { LegacyGardenJournal } from "./fixtures/legacy-garden-journal.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { initializeGardenTables } from "../src/home/garden-schema.mjs";
+import { initializeGardenTables } from "./fixtures/legacy-garden-schema.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
 test("Gaia settles garden day boundaries in bounded world batches without counting offline or frozen time", (t) => {
@@ -37,7 +37,7 @@ test("Gaia settles garden day boundaries in bounded world batches without counti
   settings.speed = 2;
   settings.events.rate = 0;
   settings.weather = fixedWeather();
-  const journal = new GardenJournal(db);
+  const journal = new LegacyGardenJournal(db);
   const calendar = new GardenCalendar(
     db,
     () => assert.fail("fixture has no priced rule"),

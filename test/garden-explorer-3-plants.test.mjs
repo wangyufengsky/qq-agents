@@ -11,7 +11,6 @@ import {
   gardenPublicSnapshot,
 } from "../src/home/garden-public.mjs";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -20,7 +19,8 @@ const admin = { kind: "admin", id: "administrator" };
 function setup(t) {
   const cfg = config(1);
   for (const role of cfg.agents) role.subject.enabled = true;
-  const { runtime, store } = fixture(t, { cfg });
+  let now = Date.UTC(2026, 0, 1);
+  const { runtime, store } = fixture(t, { cfg, clock: () => new Date(now) });
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.events.rate = 0;
@@ -37,8 +37,6 @@ function setup(t) {
     settings.crops[cropId].hours = 4;
     settings.crops[cropId].dailyWater = 0;
   }
-  let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
   let garden = runtime.home.garden;
   garden.initialize(now, settings);
   garden.syncClock(now, true);
@@ -81,7 +79,8 @@ function setup(t) {
     },
     reopen() {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
   };

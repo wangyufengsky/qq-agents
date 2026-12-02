@@ -7,7 +7,6 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -19,9 +18,12 @@ function setup(t, id, { weather = "cloud", run, customize } = {}) {
     role.subject.enabled = true;
     role.subject.maxToolCallsPerTurn = 20;
   }
-  const { runtime, store } = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
   let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.turnLimit = 30;
@@ -77,7 +79,8 @@ function setup(t, id, { weather = "cloud", run, customize } = {}) {
     reopen: () => {
       garden.syncClock(now, false);
       const record = garden.calendar.events.stories.recordObservation;
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.calendar.events.stories.recordObservation = record;
       garden.syncClock(now, true);
     },
@@ -126,7 +129,7 @@ test("parallel tool choices settle once and a pending cat letter survives reopen
   assert.equal(
     f.store.db
       .prepare(
-        "SELECT count(*) AS n FROM garden_event_followups WHERE status='pending'",
+        "SELECT count(*) AS n FROM ecology_garden_event_followups WHERE status='pending'",
       )
       .get().n,
     1,
@@ -325,7 +328,7 @@ test("a bird grants the administrator only one feather on an undisturbed plot", 
     assert.equal(
       f.store.db
         .prepare(
-          "SELECT status FROM garden_event_followups WHERE trigger_day=3",
+          "SELECT status FROM ecology_garden_event_followups WHERE trigger_day=3",
         )
         .get().status,
       harvestEarly ? "cancelled" : "settled",
