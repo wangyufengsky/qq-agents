@@ -90,7 +90,7 @@ npm start
 | 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) |
 | 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                              |
 
-角色设计与验收见[主人格与角色自主性契约](docs/PERSONHOOD-CONTRACT.md)，分阶段工作见 [Project Psyche 优化路线](docs/plans/project-psyche-autonomy.md)。模拟世界建设见 [Project Gaia 六阶段设计](docs/plans/project-gaia.md)、[六阶段收敛计划](docs/plans/gaia-consolidation.md)、[Genesis 独立运行指南](docs/GAIA-GENESIS.md)、[角色化身](docs/GAIA-EMBODIMENT.md)、[栖居与迁移](docs/GAIA-HABITAT.md)、[自主生活](docs/GAIA-LIFE.md)、[社区活动与赠礼](docs/GAIA-SOCIETY.md)、[世界包与居民创作](docs/GAIA-CREATION.md)、[世界与记忆恢复](docs/GAIA-RECOVERY.md)及[阶段交付记录](docs/plans/gaia-delivery.md)和[六阶段收敛验收](docs/history/gaia-consolidation.md)。
+角色设计与验收见[主人格与角色自主性契约](docs/PERSONHOOD-CONTRACT.md)，分阶段工作见 [Project Psyche 优化路线](docs/plans/project-psyche-autonomy.md)。模拟世界建设见 [Project Gaia 六阶段设计](docs/plans/project-gaia.md)、[六阶段收敛计划](docs/plans/gaia-consolidation.md)、[统一小窝实施记录](docs/plans/gaia-unification.md)、[Genesis 独立运行指南](docs/GAIA-GENESIS.md)、[角色化身](docs/GAIA-EMBODIMENT.md)、[栖居与迁移](docs/GAIA-HABITAT.md)、[自主生活](docs/GAIA-LIFE.md)、[社区活动与赠礼](docs/GAIA-SOCIETY.md)、[世界包与居民创作](docs/GAIA-CREATION.md)、[世界与记忆恢复](docs/GAIA-RECOVERY.md)及[阶段交付记录](docs/plans/gaia-delivery.md)和[六阶段收敛验收](docs/history/gaia-consolidation.md)。
 
 ## 术语表
 
