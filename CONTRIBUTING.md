@@ -25,7 +25,9 @@ npm start
 
 ## 提交前：`npm run verify`
 
-每个 PR 都必须在本机通过 `npm run verify`，CI 在 Ubuntu、macOS 和 Windows 上运行同一条命令。它依次执行：
+每个 PR 都必须在本机通过 `npm run verify`。Ubuntu 和 macOS 运行完整命令。Windows 将同一批测试按文件分给四台 runner，每个分片独立运行，第一片还执行完整的测试前后检查和原生桌面检查。Windows 框架预检通过后才启动分片，分支保护要求四个分片全部成功。
+
+`npm run verify` 依次执行：
 
 | 步骤     | 命令                     | 检查内容                                                                                                                                                      |
 | -------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,6 +38,8 @@ npm start
 | 测试     | `npm test`               | `node --test --test-timeout=120000 test/*.test.mjs`：每个测试最多 2 分钟，挂住时直接报出是哪个测试。测试使用临时目录和本地假网关，不调用模型，不连接真实 QQ。 |
 | 格式     | `npm run format:check`   | Prettier 检查代码、`docs`、`examples`、`README.md`、`.github` 等；用 `npm run format` 自动修正。                                                              |
 | 隐私扫描 | `npm run privacy-scan`   | 扫描受 Git 跟踪的文件中的凭据、本机路径、运行数据文件，以及当前有效的提交作者/提交者邮箱。                                                                    |
+
+排查 CI 时，先到失败作业的 **Annotations** 查看原因。macOS 出现 `not acquired by Runner` 且没有执行步骤，计为 runner 分配失败；出现 `exceeded the maximum execution time` 且已有步骤日志，计为执行超时。同一分支被新提交取消的运行单独统计。Windows 分片日志列出 Node 的分片命令，可在本地复跑相同文件集。
 
 需要真实模型的端到端验收（`npm run acceptance:live`）会消耗模型额度，不属于 `verify`，只在需要时按 [真实后端的本地验收](docs/LOCAL-ACCEPTANCE.md) 单独运行。
 
