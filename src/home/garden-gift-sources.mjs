@@ -1,5 +1,5 @@
-import { gardenPropertyPolicy } from "../gaia/property-garden-actions.mjs";
-import { propertyPrincipalKey } from "../gaia/property-ownership.mjs";
+import { worldEvidenceConnection } from "../dream/board-history.mjs";
+import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 
 export function recordGardenGift(runtime, giver, recipient, gift) {
   if (recipient.kind !== "agent") return;
@@ -48,64 +48,20 @@ export function recordGardenItemGift(runtime, gift) {
 }
 
 export function gardenGiftSources(runtime, agentId) {
-  const world = runtime.gaia?.gardenPropertyWorld();
-  if (world && gardenPropertyPolicy(world.db))
-    return worldGardenGiftSources(runtime, agentId, world.db);
-  if (!runtime.home.garden.initialized()) return [];
-  const memory = runtime.memory.bind(agentId);
-  return memory.db
-    .prepare(
-      `SELECT e.id,e.body,e.occurred_at FROM events e
-       WHERE e.agent_id=? AND e.conversation='@garden'
-       AND e.origin='garden' AND json_extract(e.payload,'$.generation')=?
-       AND (
-         (e.kind='garden.gift' AND EXISTS (
-           SELECT 1 FROM garden_gifts g WHERE g.id=json_extract(e.payload,'$.giftId')
-             AND g.recipient_kind='agent' AND g.recipient_id=e.agent_id
-         )) OR (e.kind='garden.item_gift' AND EXISTS (
-           SELECT 1 FROM garden_item_transfers t
-           WHERE t.id=json_extract(e.payload,'$.transferId')
-             AND t.recipient=json_array('agent',e.agent_id,json_extract(e.payload,'$.generation'))
-         ))
-       ) ORDER BY e.seq DESC LIMIT 12`,
-    )
-    .all(agentId, runtime.home.generation(agentId))
-    .map((row) => ({
-      evidenceId: row.id,
-      text: row.body,
-      at: row.occurred_at,
-    }));
-}
-
-function worldGardenGiftSources(runtime, agentId, world) {
-  const generation = runtime.home.generation(agentId);
-  const owner = propertyPrincipalKey({
-    kind: "agent",
-    id: agentId,
-    generation,
-  });
-  const item = world.prepare(
-    "SELECT 1 FROM property_transfers WHERE id=? AND recipient=? AND source='garden'",
-  );
-  const batch = world.prepare(
-    "SELECT 1 FROM property_garden_batch_transfers WHERE id=? AND recipient_kind='agent' AND recipient_id=?",
-  );
+  const db = runtime.memory.db;
+  const attached = Boolean(worldEvidenceConnection(db));
   const sources = [];
-  const rows = runtime.memory.db
+  const rows = db
     .prepare(
-      `SELECT id,body,occurred_at,kind,payload FROM events
-    WHERE agent_id=? AND conversation='@garden' AND origin='garden'
-    AND json_extract(payload,'$.generation')=? AND kind IN ('garden.gift','garden.item_gift')
-    ORDER BY seq DESC`,
+      `SELECT id,agent_id,body,occurred_at,kind,payload FROM events
+    WHERE agent_id=? AND (
+      (conversation='@garden' AND origin='garden' AND kind IN ('garden.gift','garden.item_gift')) OR
+      (conversation='@gaia' AND origin='gaia' AND kind='gaia.experience' AND json_type(payload,'$.propertyGift')='object')
+    ) ORDER BY seq DESC`,
     )
-    .iterate(agentId, generation);
+    .iterate(agentId);
   for (const row of rows) {
-    const payload = JSON.parse(row.payload);
-    const allowed =
-      row.kind === "garden.gift"
-        ? batch.get(payload.giftId ?? null, agentId)
-        : item.get(payload.transferId ?? null, owner);
-    if (!allowed) continue;
+    if (!giftEvidenceAllowed(db, row, attached)) continue;
     sources.push({ evidenceId: row.id, text: row.body, at: row.occurred_at });
     if (sources.length === 12) break;
   }

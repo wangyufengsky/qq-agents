@@ -219,9 +219,12 @@ export function reconcileLegacyGardenProperty(source, world) {
     `SELECT day,value,json_extract(value,'$.id') AS event_id
     FROM garden_events WHERE json_extract(value,'$.kind')='merchant'`,
   ).map((row) => ({ ...row, value: json(row.value) }));
-  const candidateMerchants = rows(world, "property_garden_merchants").map(
-    (row) => ({ ...row, value: json(row.value) }),
-  );
+  const candidateMerchants = rows(
+    world,
+    "ecology_garden_events",
+    `SELECT day,value,json_extract(value,'$.id') AS event_id
+    FROM ecology_garden_events WHERE json_extract(value,'$.kind')='merchant'`,
+  ).map((row) => ({ ...row, value: json(row.value) }));
   const stock = (/** @type {typeof candidate} */ account) =>
     account
       ? [

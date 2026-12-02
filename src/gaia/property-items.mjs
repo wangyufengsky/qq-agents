@@ -76,13 +76,16 @@ export function transferPropertyOwnership(
   return version + 1;
 }
 
-/** @param {Db} db @param {{id:string,item:string,giver:string,recipient:string,source:string,result:unknown,at:number}} transfer */
+/** @param {Db} db @param {{id:string,item:string,giver:string,recipient:string,source:string,result:unknown,at:number,live?:boolean}} transfer */
 export function recordPropertyTransfer(
   db,
-  { id, item, giver, recipient, source, result, at },
+  { id, item, giver, recipient, source, result, at, live = true },
 ) {
   requireWrite(db);
-  db.prepare("INSERT INTO property_transfers VALUES(?,?,?,?,?,?,?)").run(
+  db.prepare(
+    `INSERT INTO property_transfers(id,item,giver,recipient,source,result,at,delivery_live)
+      VALUES(?,?,?,?,?,?,?,?)`,
+  ).run(
     id,
     item,
     giver,
@@ -90,6 +93,7 @@ export function recordPropertyTransfer(
     source,
     JSON.stringify(result),
     at,
+    Number(live),
   );
 }
 

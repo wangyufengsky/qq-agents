@@ -1,3 +1,4 @@
+import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import fs from "node:fs";
@@ -141,18 +142,7 @@ try {
     initializeWorldEvidence(db);
     attachWorldEvidence(db, evidence.file, evidence.worldId);
     reconcileBoardWithdrawals(db);
-    db.exec(
-      `CREATE TEMP VIEW export_residents AS SELECT agent_id,generation,active FROM gaia_evidence.habitat_residents`,
-    );
-  } else if (workerData.offline && table("home_identities")) {
-    // A stopped legacy installation can still export via its private offline snapshot.
-    db.exec(
-      "CREATE TEMP VIEW export_residents AS SELECT agent_id,generation,active FROM main.home_identities",
-    );
   } else {
-    db.exec(
-      "CREATE TEMP VIEW export_residents(agent_id,generation,active) AS SELECT NULL,NULL,NULL WHERE 0",
-    );
     if (
       db
         .prepare(
@@ -187,12 +177,7 @@ try {
     const from =
       name === "diary_revisions"
         ? "diary_revisions r JOIN diaries d ON d.id=r.id WHERE d.agent_id=?"
-        : name === "events"
-          ? `events r WHERE r.agent_id=? AND (r.kind NOT IN ('garden.item_gift','garden.gift') OR EXISTS (
-            SELECT 1 FROM export_residents h WHERE h.agent_id=r.agent_id AND h.active=1
-            AND h.generation=json_extract(r.payload,'$.generation')
-          ))`
-          : `${name} r WHERE r.agent_id=?`;
+        : `${name} r WHERE r.agent_id=?`;
     // Check encoded column sizes in SQLite before materializing a large row in JS.
     const columns = db
       .prepare(`PRAGMA table_info(${name})`)
@@ -216,6 +201,11 @@ try {
         `SELECT r.* FROM ${from}${name === "events" ? " ORDER BY r.seq" : ["moods", "diary_revisions", "memory_corrections"].includes(name) ? " ORDER BY r.rowid" : ""}`,
       )
       .iterate(agentId)) {
+      if (
+        name === "events" &&
+        !giftEvidenceAllowed(db, original, Boolean(evidence))
+      )
+        continue;
       const row = socialSafeExportRow(
         name,
         name === "dream_checkpoints"

@@ -1,4 +1,6 @@
+import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import {
+  worldEvidenceConnection,
   initializeWorldEvidence,
   reconcileBoardWithdrawals,
 } from "../dream/board-history.mjs";
@@ -1516,6 +1518,10 @@ class AgentMemory {
         )
         .all(this.agentId);
     }
+    const attached = Boolean(worldEvidenceConnection(this.db));
+    tables.events = tables.events.filter((row) =>
+      giftEvidenceAllowed(this.db, row, attached),
+    );
     tables.person_notes = tables.person_notes.map((row) => ({
       ...row,
       value: json(withoutClosenessCache(parse(row.value))),

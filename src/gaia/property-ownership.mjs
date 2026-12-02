@@ -34,6 +34,7 @@ CREATE TABLE property_transfers (
   source TEXT NOT NULL,
   result TEXT NOT NULL,
   at INTEGER NOT NULL,
+  delivery_live INTEGER NOT NULL DEFAULT 0 CHECK(delivery_live IN (0,1)),
   CHECK(giver<>recipient)
 );
 CREATE INDEX property_transfers_recipient ON property_transfers(recipient,at);

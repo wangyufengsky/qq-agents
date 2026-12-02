@@ -184,15 +184,21 @@ export class GardenService {
     store,
     clockSource,
     residents = () =>
-      store.db
+      !store.db
         .prepare(
-          "SELECT agent_id,generation FROM home_identities WHERE active=1",
+          "SELECT 1 FROM sqlite_schema WHERE name='home_identities' AND type='table'",
         )
-        .all()
-        .map(({ agent_id, generation }) => ({
-          agentId: String(agent_id),
-          generation: String(generation),
-        })),
+        .get()
+        ? []
+        : store.db
+            .prepare(
+              "SELECT agent_id,generation FROM home_identities WHERE active=1",
+            )
+            .all()
+            .map(({ agent_id, generation }) => ({
+              agentId: String(agent_id),
+              generation: String(generation),
+            })),
     statePort = new LegacyGardenState(store.db),
     climate,
   ) {
