@@ -1,4 +1,8 @@
 // @ts-check
+import {
+  gardenUsesWorldTables,
+  gardenRuleTables,
+} from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { DAY } from "./garden-rules.mjs";
 
@@ -19,7 +23,9 @@ export function boardNotes(db) {
   /** @type {{garden: ReturnType<typeof noteView>|null, plots: Record<number,ReturnType<typeof noteView>>}} */
   const board = { garden: null, plots: {} };
   for (const row of db
-    .prepare("SELECT * FROM garden_board_notes ORDER BY scope")
+    .prepare(
+      `SELECT * FROM ${gardenRuleTables(db).garden_board_notes} ORDER BY scope`,
+    )
     .all()) {
     const note = noteView(row);
     if (row.scope === "garden") board.garden = note;
@@ -44,13 +50,15 @@ function noteView(row) {
  * @param {{kind:string,id:string,name?:string}} actor @param {number} day @param {number} now */
 export function writeBoardNote(db, scope, text, actor, day, now) {
   if (!text) {
-    db.prepare("DELETE FROM garden_board_notes WHERE scope=?").run(scope);
+    db.prepare(
+      `DELETE FROM ${gardenRuleTables(db).garden_board_notes} WHERE scope=?`,
+    ).run(scope);
     return { scope, note: null };
   }
   const authorName =
     actor.name ?? (actor.kind === "admin" ? "管理员" : actor.id);
   db.prepare(
-    `INSERT INTO garden_board_notes VALUES (?,?,?,?,?,?,?)
+    `INSERT INTO ${gardenRuleTables(db).garden_board_notes} VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(scope) DO UPDATE SET text=excluded.text, author_kind=excluded.author_kind,
     author_id=excluded.author_id, author_name=excluded.author_name,
     day=excluded.day, updated_at=excluded.updated_at`,
@@ -73,7 +81,7 @@ export function gardenRumors(db) {
   return db
     .prepare(
       `SELECT id,text,source,unlocked_day AS day,unlocked_at AS unlockedAt
-    FROM garden_rumors ORDER BY rowid`,
+    FROM ${gardenRuleTables(db).garden_rumors} ORDER BY rowid`,
     )
     .all();
 }
@@ -87,7 +95,11 @@ export function unlockGardenRumor(db, journal, source, day, now) {
   );
   if (!remaining.length || (source === "initial" && heard.length)) return;
   const seed = db
-    .prepare("SELECT seed FROM garden_weather_seed WHERE id=1")
+    .prepare(
+      gardenUsesWorldTables(db)
+        ? "SELECT weather_seed AS seed FROM ecology_garden WHERE id=1"
+        : "SELECT seed FROM garden_weather_seed WHERE id=1",
+    )
     .get()?.seed;
   const draw = createHash("sha256")
     .update(JSON.stringify([seed, day, source, heard.length]))
@@ -99,13 +111,9 @@ export function unlockGardenRumor(db, journal, source, day, now) {
       ? remaining.filter(([id]) => id === "rumor-shelter-rain")
       : remaining;
   const [id, text] = pool[draw % pool.length];
-  db.prepare("INSERT INTO garden_rumors VALUES (?,?,?,?,?)").run(
-    id,
-    text,
-    source,
-    day,
-    now,
-  );
+  db.prepare(
+    `INSERT INTO ${gardenRuleTables(db).garden_rumors} VALUES (?,?,?,?,?)`,
+  ).run(id, text, source, day, now);
   journal.record({
     type: "rumor",
     clock: (day - 1) * DAY,
@@ -132,7 +140,9 @@ export function settleGardenRumors(db, journal, day, now) {
   );
   const bathDay = Number(
     db
-      .prepare("SELECT built_day FROM garden_facilities WHERE id='bird_bath'")
+      .prepare(
+        `SELECT built_day FROM ${gardenRuleTables(db).garden_facilities} WHERE id='bird_bath'`,
+      )
       .get()?.built_day ?? Infinity,
   );
   let last = fromDay;

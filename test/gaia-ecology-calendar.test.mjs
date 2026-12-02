@@ -42,6 +42,7 @@ test("Gaia settles garden day boundaries in bounded world batches without counti
     () => [],
     (state, clock) => garden.closeDays(state, clock),
     () => garden.clock(),
+    (state, clock) => garden.recordStock(state, clock),
     climate,
   );
   withImmediateTransaction(db, () => {

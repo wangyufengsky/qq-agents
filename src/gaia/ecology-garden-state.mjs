@@ -169,6 +169,20 @@ export class CultivatedGardenState {
     if (saved !== balance) throw Error("GAIA_RULE_STATE_INVALID");
   }
 
+  /** @param {State} state @param {number} [clock] */
+  recordStock(state, clock) {
+    this.assertWrite();
+    this.saveStock(state);
+    this.db
+      .prepare(
+        `
+      UPDATE ecology_garden SET elapsed=MAX(elapsed,COALESCE(?,elapsed)),revision=revision+1
+      WHERE id=1
+    `,
+      )
+      .run(clock ?? null);
+  }
+
   /** @param {State} state @param {number} clock */
   checkpoint(state, clock) {
     this.assertWrite();

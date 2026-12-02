@@ -30,6 +30,7 @@ export class GardenCalendar {
    * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
    * @param {(state:State,clock:number)=>void} closeDays
    * @param {()=>number} readClock
+   * @param {(state:State,clock?:number)=>void} recordStock
    * @param {Pick<LegacyGardenClimate,Exclude<keyof LegacyGardenClimate,"db">>} [climate]
    */
   constructor(
@@ -39,11 +40,16 @@ export class GardenCalendar {
     residents,
     closeDays,
     readClock,
+    recordStock,
     climate = new LegacyGardenClimate(db),
   ) {
     this.db = db;
     this.climate = climate;
-    this.neighbors = new GardenNeighbors(db, () => this.climate.seed());
+    this.neighbors = new GardenNeighbors(
+      db,
+      () => this.climate.seed(),
+      recordStock,
+    );
     this.journal = journal;
     this.closeDays = closeDays;
     this.events = new GardenEvents(
@@ -53,6 +59,7 @@ export class GardenCalendar {
       residents,
       climate,
       readClock,
+      recordStock,
     );
   }
 

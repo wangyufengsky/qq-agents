@@ -1,3 +1,4 @@
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { DAY, HOUR } from "./garden-rules.mjs";
 
@@ -13,7 +14,7 @@ const fail = () => {
 function lots(db, state, story) {
   const rows = db
     .prepare(
-      "SELECT id,crop_id,harvest_meta FROM garden_harvests WHERE quantity>0 ORDER BY rowid",
+      `SELECT id,crop_id,harvest_meta FROM ${gardenRuleTables(db).garden_harvests} WHERE quantity>0 ORDER BY rowid`,
     )
     .all();
   return rows
@@ -179,7 +180,7 @@ export function performTableScene(
         !lot ||
         !db
           .prepare(
-            "UPDATE garden_harvests SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND quantity>0",
+            `UPDATE ${gardenRuleTables(db).garden_harvests} SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND quantity>0`,
           )
           .run(lot.id).changes
       )

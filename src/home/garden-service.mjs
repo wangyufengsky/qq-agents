@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -209,12 +210,21 @@ export class GardenService {
       residents,
       this.statePort.closeDays.bind(this.statePort),
       () => this.statePort.clock(),
+      this.statePort.recordStock.bind(this.statePort),
       climate,
     );
-    if (!this.db.prepare("SELECT 1 FROM garden_story_presets WHERE id=1").get())
+    if (
+      !this.db
+        .prepare(
+          `SELECT 1 FROM ${gardenRuleTables(this.db).garden_story_presets} WHERE id=1`,
+        )
+        .get()
+    )
       store.transaction(() => {
         const { changes } = this.db
-          .prepare("INSERT OR IGNORE INTO garden_story_presets VALUES (1)")
+          .prepare(
+            `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_story_presets} VALUES (1)`,
+          )
           .run();
         if (!changes) return;
         const saved = this.statePort.settings();
@@ -232,7 +242,9 @@ export class GardenService {
       const edition = index + 1;
       if (
         this.db
-          .prepare("SELECT 1 FROM garden_explorer_editions WHERE edition=?")
+          .prepare(
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_explorer_editions} WHERE edition=?`,
+          )
           .get(edition)
       )
         continue;
@@ -240,7 +252,7 @@ export class GardenService {
         if (
           !this.db
             .prepare(
-              "INSERT OR IGNORE INTO garden_explorer_editions VALUES (?)",
+              `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_explorer_editions} VALUES (?)`,
             )
             .run(edition).changes
         )
@@ -330,7 +342,7 @@ export class GardenService {
     return Number(
       this.db
         .prepare(
-          "SELECT count(*) AS count FROM garden_actions WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action!='set_board_note'",
+          `SELECT count(*) AS count FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action!='set_board_note'`,
         )
         .get(roleId, turnId)?.count,
     );
@@ -611,8 +623,8 @@ export class GardenService {
     return this.db
       .prepare(
         `SELECT value FROM json_each(?) AS crop
-         WHERE EXISTS (SELECT 1 FROM garden_harvests WHERE crop_id=crop.value)
-            OR EXISTS (SELECT 1 FROM garden_plant_archive WHERE crop_id=crop.value)`,
+         WHERE EXISTS (SELECT 1 FROM ${gardenRuleTables(this.db).garden_harvests} WHERE crop_id=crop.value)
+            OR EXISTS (SELECT 1 FROM ${gardenRuleTables(this.db).garden_plant_archive} WHERE crop_id=crop.value)`,
       )
       .all(JSON.stringify(cropIds))
       .map(({ value }) => String(value));
@@ -624,15 +636,17 @@ export class GardenService {
       ...this.snapshot(now, true, visitorActor),
       harvests: this.db
         .prepare(
-          "SELECT * FROM garden_harvests WHERE quantity>0 ORDER BY rowid",
+          `SELECT * FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 ORDER BY rowid`,
         )
         .all(),
       ledger: this.db
-        .prepare("SELECT * FROM garden_ledger ORDER BY seq DESC LIMIT 50")
+        .prepare(
+          `SELECT * FROM ${gardenRuleTables(this.db).garden_ledger} ORDER BY seq DESC LIMIT 50`,
+        )
         .all(),
       activity: this.db
         .prepare(
-          `SELECT actor_kind,actor_id,action,at,result FROM garden_actions
+          `SELECT actor_kind,actor_id,action,at,result FROM ${gardenRuleTables(this.db).garden_actions}
           WHERE action NOT IN ('buy_gift','craft_gift','send_gift','use_gift','display_gift','withdraw_gift')
           ORDER BY seq DESC LIMIT 50`,
         )
@@ -643,7 +657,7 @@ export class GardenService {
         })),
       gifts: this.db
         .prepare(
-          "SELECT g.*, h.crop_id, h.quality FROM garden_gifts g JOIN garden_harvests h ON h.id=g.harvest_id ORDER BY g.rowid DESC LIMIT 50",
+          `SELECT g.*, h.crop_id, h.quality FROM garden_gifts g JOIN ${gardenRuleTables(this.db).garden_harvests} h ON h.id=g.harvest_id ORDER BY g.rowid DESC LIMIT 50`,
         )
         .all(),
     };
@@ -686,7 +700,7 @@ export class GardenService {
     const write = () => {
       const prior = this.db
         .prepare(
-          "SELECT digest,result FROM garden_actions WHERE actor_kind=? AND actor_id=? AND request_id=?",
+          `SELECT digest,result FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind=? AND actor_id=? AND request_id=?`,
         )
         .get(actor.kind, actor.id, requestId);
       if (prior) {
@@ -720,7 +734,7 @@ export class GardenService {
           const count = Number(
             this.db
               .prepare(
-                `SELECT count(*) AS count FROM garden_actions
+                `SELECT count(*) AS count FROM ${gardenRuleTables(this.db).garden_actions}
             WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action='set_board_note'`,
               )
               .get(actor.id, turnId)?.count,
@@ -846,7 +860,7 @@ export class GardenService {
       };
       this.db
         .prepare(
-          "INSERT INTO garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result) VALUES(?,?,?,?,?,?,?,?)",
+          `INSERT INTO ${gardenRuleTables(this.db).garden_actions}(actor_kind,actor_id,turn_id,request_id,action,at,digest,result) VALUES(?,?,?,?,?,?,?,?)`,
         )
         .run(
           actor.kind,
@@ -889,7 +903,7 @@ export class GardenService {
       const name = this.getCrop(state.settings, result.cropId).name;
       const firstTime = !this.db
         .prepare(
-          `SELECT 1 FROM garden_facts WHERE type='event'
+          `SELECT 1 FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='event'
         AND json_extract(detail,'$.kind')='mystery_seed' AND json_extract(detail,'$.cropId')=?`,
         )
         .get(result.cropId);
@@ -925,7 +939,9 @@ export class GardenService {
       },
     });
     const fact = this.db
-      .prepare("SELECT id FROM garden_facts WHERE unique_key=?")
+      .prepare(
+        `SELECT id FROM ${gardenRuleTables(this.db).garden_facts} WHERE unique_key=?`,
+      )
       .get(key);
     return { ...surprise, factId: Number(fact?.id) };
   }
@@ -1074,14 +1090,14 @@ export class GardenService {
               (hiddenCrop || plant.variant) &&
               !this.db
                 .prepare(
-                  `SELECT 1 FROM garden_facts WHERE type='harvest'
+                  `SELECT 1 FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='harvest'
                AND json_extract(detail,'$.cropId')=? AND json_extract(detail,'$.variant') IS ? LIMIT 1`,
                 )
                 .get(cropId, plant.variant ?? null) &&
               (!hiddenCrop ||
                 !this.db
                   .prepare(
-                    "SELECT 1 FROM garden_harvests WHERE crop_id=? LIMIT 1",
+                    `SELECT 1 FROM ${gardenRuleTables(this.db).garden_harvests} WHERE crop_id=? LIMIT 1`,
                   )
                   .get(cropId));
             const cropName = state.settings.crops[cropId].name;
@@ -1089,7 +1105,7 @@ export class GardenService {
               cropId === "perilla" ? Object.keys(perillaVariants) : undefined;
             this.db
               .prepare(
-                `INSERT INTO garden_harvests
+                `INSERT INTO ${gardenRuleTables(this.db).garden_harvests}
                 (id,crop_id,planted_by,quality,quantity,harvested_at,plant_id,harvest_meta)
                 VALUES(?,?,?,?,?,?,?,?)`,
               )
@@ -1268,7 +1284,9 @@ export class GardenService {
   useHarvest(now, actor, action, state) {
     const harvest = /** @type {Harvest | undefined} */ (
       this.db
-        .prepare("SELECT * FROM garden_harvests WHERE id=?")
+        .prepare(
+          `SELECT * FROM ${gardenRuleTables(this.db).garden_harvests} WHERE id=?`,
+        )
         .get(action.harvestId)
     );
     if (!harvest || harvest.quantity < action.quantity)
@@ -1312,7 +1330,7 @@ export class GardenService {
     }
     this.db
       .prepare(
-        "UPDATE garden_harvests SET quantity=quantity-?,last_use=? WHERE id=?",
+        `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-?,last_use=? WHERE id=?`,
       )
       .run(action.quantity, action.kind, harvest.id);
     return {

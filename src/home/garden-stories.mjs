@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { teaCrops } from "./garden-event-rules.mjs";
 import { DAY } from "./garden-rules.mjs";
@@ -23,12 +24,13 @@ const catGifts = /** @type {const} */ ([
 export class GardenStories {
   /** @param {import("node:sqlite").DatabaseSync} db
    * @param {import("./garden-journal.mjs").GardenJournal} journal
-   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents @param {()=>string} sourceSeed */
-  constructor(db, journal, residents, sourceSeed) {
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents @param {()=>string} sourceSeed @param {(state:State,clock?:number)=>void} recordStock */
+  constructor(db, journal, residents, sourceSeed, recordStock) {
     this.db = db;
     this.journal = journal;
     this.residents = residents;
     this.sourceSeed = sourceSeed;
+    this.recordStock = recordStock;
     this.gifts = new GardenGifts(db);
     /** @type {((owner:Owner, moment:{kind:string,title:string,body:string,key:string},now:number)=>void)|undefined} */
     this.recordObservation = undefined;
@@ -49,7 +51,7 @@ export class GardenStories {
   schedule(eventId, day, kind, owner, payload = {}) {
     this.db
       .prepare(
-        `INSERT OR IGNORE INTO garden_event_followups
+        `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_event_followups}
       (id,source_event_id,trigger_day,kind,actor_kind,actor_id,payload)
       VALUES(?,?,?,?,?,?,?)`,
       )
@@ -68,7 +70,7 @@ export class GardenStories {
   cancel(id, now) {
     this.db
       .prepare(
-        "UPDATE garden_event_followups SET status='cancelled',settled_at=? WHERE id=? AND status='pending'",
+        `UPDATE ${gardenRuleTables(this.db).garden_event_followups} SET status='cancelled',settled_at=? WHERE id=? AND status='pending'`,
       )
       .run(now, id);
   }
@@ -77,7 +79,7 @@ export class GardenStories {
   settle(day, state, now, observe = true) {
     const queue = this.db
       .prepare(
-        "SELECT * FROM garden_event_followups WHERE trigger_day<=? AND status='pending' ORDER BY trigger_day,id",
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_event_followups} WHERE trigger_day<=? AND status='pending' ORDER BY trigger_day,id`,
       )
       .all(day);
     const seed = this.sourceSeed();
@@ -123,11 +125,7 @@ export class GardenStories {
         this.gifts.grantEventItem(admin, "migratory-feather");
       }
       state.revision++;
-      this.db
-        .prepare(
-          "UPDATE garden_state SET seeds=?,fertilizer=?,revision=revision+1 WHERE id=1",
-        )
-        .run(JSON.stringify(state.seeds), state.fertilizer);
+      this.recordStock(state);
       this.journal.record({
         type: "followup",
         clock: (Number(row.trigger_day) - 1) * DAY,
@@ -142,7 +140,7 @@ export class GardenStories {
       });
       this.db
         .prepare(
-          "UPDATE garden_event_followups SET status='settled',settled_at=?,payload=? WHERE id=?",
+          `UPDATE ${gardenRuleTables(this.db).garden_event_followups} SET status='settled',settled_at=?,payload=? WHERE id=?`,
         )
         .run(now, JSON.stringify({ ...payload, title, text }), id);
       if (observe && owner.kind === "agent" && this.active(owner)) {
@@ -164,7 +162,7 @@ export class GardenStories {
   view(day) {
     return this.db
       .prepare(
-        `SELECT id,trigger_day,payload FROM garden_event_followups
+        `SELECT id,trigger_day,payload FROM ${gardenRuleTables(this.db).garden_event_followups}
       WHERE trigger_day<=? AND status='settled' ORDER BY trigger_day DESC,id LIMIT 5`,
       )
       .all(day)
@@ -185,7 +183,7 @@ export class GardenStories {
     return Boolean(
       this.db
         .prepare(
-          `SELECT 1 FROM garden_facts AS fact,json_each(fact.plants) AS plant
+          `SELECT 1 FROM ${gardenRuleTables(this.db).garden_facts} AS fact,json_each(fact.plants) AS plant
       WHERE fact.type='harvest' AND fact.clock>=? AND fact.clock<?
         AND json_extract(plant.value,'$.plantId')=? AND json_extract(plant.value,'$.plot')=? LIMIT 1`,
         )
@@ -198,7 +196,7 @@ export class GardenStories {
     return this.db
       .prepare(
         `SELECT DISTINCT actor_kind AS kind,actor_id AS id,
-        json_extract(detail,'$.actorGeneration') AS generation FROM garden_facts AS fact,json_each(fact.plants) AS plant
+        json_extract(detail,'$.actorGeneration') AS generation FROM ${gardenRuleTables(this.db).garden_facts} AS fact,json_each(fact.plants) AS plant
       WHERE fact.type IN ('planted','water','fertilize') AND actor_id IS NOT NULL
         AND json_extract(plant.value,'$.plantId')=?`,
       )
@@ -212,7 +210,7 @@ export class GardenStories {
       stock ??
       this.db
         .prepare(
-          "SELECT id,crop_id FROM garden_harvests WHERE quantity>0 ORDER BY rowid",
+          `SELECT id,crop_id FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 ORDER BY rowid`,
         )
         .all();
     return event.effect.options.flatMap((/** @type {any} */ option) => {
@@ -273,7 +271,7 @@ export class GardenStories {
     if (choice.harvestId)
       this.db
         .prepare(
-          "UPDATE garden_harvests SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND quantity>0",
+          `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND quantity>0`,
         )
         .run(choice.harvestId);
     if (option?.cost?.kind === "coins") pay(-option.cost.amount);

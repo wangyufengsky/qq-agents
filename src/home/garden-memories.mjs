@@ -1,3 +1,8 @@
+import {
+  gardenEffectItems,
+  gardenEffectLoans,
+} from "../gaia/ecology-garden-effect-assets.mjs";
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { gardenActiveOwnerKeys } from "../gaia/ecology-garden-residents.mjs";
 import { DAY, HOUR } from "./garden-rules.mjs";
 import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
@@ -70,12 +75,14 @@ export class GardenMemories {
     this.journal = journal;
     this.residents = residents;
     this.gifts = new GardenGifts(db);
-    db.prepare("INSERT OR IGNORE INTO garden_memory_coverage VALUES(1,?)").run(
-      Math.max(Math.floor(readClock() / DAY) + 1, latestDay() ?? 1),
-    );
+    db.prepare(
+      `INSERT OR IGNORE INTO ${gardenRuleTables(db).garden_memory_coverage} VALUES(1,?)`,
+    ).run(Math.max(Math.floor(readClock() / DAY) + 1, latestDay() ?? 1));
     this.firstDay = Number(
       db
-        .prepare("SELECT first_day FROM garden_memory_coverage WHERE id=1")
+        .prepare(
+          `SELECT first_day FROM ${gardenRuleTables(db).garden_memory_coverage} WHERE id=1`,
+        )
         .get().first_day,
     );
   }
@@ -84,15 +91,15 @@ export class GardenMemories {
     const memoryLots = this.db
       .prepare(
         `SELECT DISTINCT crop_id || ':' || json_extract(harvest_meta,'$.harvestStage') AS stage
-      FROM garden_harvests WHERE quantity>0 AND crop_id IN ('drift-gourd','paper-moon')`,
+      FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 AND crop_id IN ('drift-gourd','paper-moon')`,
       )
       .all()
       .map(({ stage }) => stage);
     const memoryItems = this.db
       .prepare(
-        `SELECT DISTINCT gift_id FROM garden_items AS item
+        `SELECT DISTINCT gift_id FROM ${gardenEffectItems(this.db)} AS item
       WHERE consumed=0 AND item.owner IN (SELECT value FROM json_each(?))
-      AND NOT EXISTS (SELECT 1 FROM garden_table_loans WHERE item_id=item.id)
+      AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id)
       AND gift_id IN (SELECT value FROM json_each(?))`,
       )
       .all(
@@ -106,12 +113,16 @@ export class GardenMemories {
       memoryItems,
       memoryHasPhotos: Boolean(
         this.db
-          .prepare("SELECT 1 FROM garden_memory_days WHERE day<? LIMIT 1")
+          .prepare(
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_memory_days} WHERE day<? LIMIT 1`,
+          )
           .get(day),
       ),
       memoryGateUsed: Boolean(
         this.db
-          .prepare("SELECT 1 FROM garden_gate_history WHERE season=?")
+          .prepare(
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_gate_history} WHERE season=?`,
+          )
           .get(memorySeason(day)),
       ),
     };
@@ -150,9 +161,9 @@ export class GardenMemories {
   owned(owner, ids) {
     return this.db
       .prepare(
-        `SELECT id,gift_id FROM garden_items AS item WHERE owner=? AND consumed=0
+        `SELECT id,gift_id FROM ${gardenEffectItems(this.db)} AS item WHERE owner=? AND consumed=0
       AND gift_id IN (SELECT value FROM json_each(?))
-      AND NOT EXISTS (SELECT 1 FROM garden_table_loans WHERE item_id=item.id) ORDER BY rowid`,
+      AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id) ORDER BY rowid`,
       )
       .all(gardenOwnerKey(owner), JSON.stringify(ids));
   }
@@ -160,7 +171,7 @@ export class GardenMemories {
   lots(cropId, stage) {
     return this.db
       .prepare(
-        `SELECT id FROM garden_harvests
+        `SELECT id FROM ${gardenRuleTables(this.db).garden_harvests}
       WHERE crop_id=? AND quantity>0 AND json_extract(harvest_meta,'$.harvestStage')=? ORDER BY rowid`,
       )
       .all(cropId, stage);
@@ -170,21 +181,21 @@ export class GardenMemories {
     const lot = this.db
       .prepare(
         `SELECT id,crop_id,quality,plant_id,json_extract(harvest_meta,'$.harvestStage') AS stage
-      FROM garden_harvests WHERE id=? AND quantity>0`,
+      FROM ${gardenRuleTables(this.db).garden_harvests} WHERE id=? AND quantity>0`,
       )
       .get(id);
     if (
       !lot ||
       !this.db
         .prepare(
-          "UPDATE garden_harvests SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND quantity>0",
+          `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND quantity>0`,
         )
         .run(id).changes
     )
       throw Error("GARDEN_EVENT_CHOICE_INVALID");
     const fact = this.db
       .prepare(
-        `SELECT detail FROM garden_facts WHERE type='harvest' AND json_extract(detail,'$.harvestId')=?`,
+        `SELECT detail FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='harvest' AND json_extract(detail,'$.harvestId')=?`,
       )
       .get(id);
     const recorded = fact?.detail ? JSON.parse(fact.detail) : {};
@@ -296,7 +307,9 @@ export class GardenMemories {
       }
       case "gate_display":
         return this.db
-          .prepare("SELECT 1 FROM garden_gate_history WHERE season=?")
+          .prepare(
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_gate_history} WHERE season=?`,
+          )
           .get(memorySeason(day))
           ? []
           : this.owned(owner, gateStyleIds).map(({ id, gift_id }) =>
@@ -354,7 +367,7 @@ export class GardenMemories {
     const rainClock = weatherMarks.find((mark) => mark.rain)?.from ?? null;
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO garden_memory_days VALUES(?,?,?,?,?,?,?,?)",
+        `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_memory_days} VALUES(?,?,?,?,?,?,?,?)`,
       )
       .run(
         day,
@@ -372,7 +385,7 @@ export class GardenMemories {
     if (jar.kind === "rain") {
       const facts = this.db
         .prepare(
-          `SELECT day,weather_marks FROM garden_memory_days
+          `SELECT day,weather_marks FROM ${gardenRuleTables(this.db).garden_memory_days}
         WHERE rain_clock>? AND rain_clock<=? ORDER BY rain_clock LIMIT 3`,
         )
         .all(jar.clock, state.clock)
@@ -387,7 +400,7 @@ export class GardenMemories {
     }
     const facts = this.db
       .prepare(
-        `SELECT fact.id,fact.clock,fact.plants FROM garden_facts AS fact
+        `SELECT fact.id,fact.clock,fact.plants FROM ${gardenRuleTables(this.db).garden_facts} AS fact
       WHERE type='mature' AND fact.id>? AND clock>=? AND clock<=? AND EXISTS (
         SELECT 1 FROM json_each(fact.plants) AS ref WHERE json_extract(ref.value,'$.cropId') IN (SELECT value FROM json_each(?))
           AND fact.unique_key=json_extract(ref.value,'$.plantId') || ':mature')
@@ -453,7 +466,9 @@ export class GardenMemories {
         };
         game.active = true;
         this.db
-          .prepare("INSERT INTO garden_memory_returns VALUES(?,?)")
+          .prepare(
+            `INSERT INTO ${gardenRuleTables(this.db).garden_memory_returns} VALUES(?,?)`,
+          )
           .run(event.id, game.release.dueDay);
         detail = `放走了一只真的浮熟葫芦。预计第 ${game.release.dueDay} 天回来。`;
       } else {
@@ -527,7 +542,9 @@ export class GardenMemories {
         name: gardenGifts[item.gift_id].name,
       };
       this.db
-        .prepare("INSERT INTO garden_gate_history VALUES(?,?,?)")
+        .prepare(
+          `INSERT INTO ${gardenRuleTables(this.db).garden_gate_history} VALUES(?,?,?)`,
+        )
         .run(season, day, JSON.stringify(display));
       detail = `第 ${season} 季门口挂起了${display.name}的样式，原物仍由物主收好。`;
       extra = { season, display };
@@ -553,14 +570,16 @@ export class GardenMemories {
 
   day(day) {
     return this.db
-      .prepare("SELECT * FROM garden_memory_days WHERE day=?")
+      .prepare(
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_memory_days} WHERE day=?`,
+      )
       .get(day);
   }
 
   photos(day) {
     return this.db
       .prepare(
-        "SELECT day,plots FROM garden_memory_days WHERE day<? ORDER BY day DESC LIMIT 8",
+        `SELECT day,plots FROM ${gardenRuleTables(this.db).garden_memory_days} WHERE day<? ORDER BY day DESC LIMIT 8`,
       )
       .all(day);
   }
@@ -609,17 +628,20 @@ export class GardenMemories {
   settle(day) {
     for (const due of this.db
       .prepare(
-        "SELECT id,due_day FROM garden_memory_returns WHERE due_day<=? ORDER BY due_day",
+        `SELECT id,due_day FROM ${gardenRuleTables(this.db).garden_memory_returns} WHERE due_day<=? ORDER BY due_day`,
       )
       .all(day)) {
       const from = Number(due.id.split(":")[0]);
       const event = JSON.parse(
-        this.db.prepare("SELECT value FROM garden_events WHERE day=?").get(from)
-          .value,
+        this.db
+          .prepare(
+            `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day=?`,
+          )
+          .get(from).value,
       );
       const route = this.db
         .prepare(
-          "SELECT day,weather_marks FROM garden_memory_days WHERE day>=? AND day<? ORDER BY day",
+          `SELECT day,weather_marks FROM ${gardenRuleTables(this.db).garden_memory_days} WHERE day>=? AND day<? ORDER BY day`,
         )
         .all(from, due.due_day)
         .map(({ day, weather_marks }) => ({
@@ -634,13 +656,19 @@ export class GardenMemories {
       const text = title + "。" + this.routeText(route);
       event.outcome = { detail: text };
       this.db
-        .prepare("UPDATE garden_events SET value=? WHERE day=?")
+        .prepare(
+          `UPDATE ${gardenRuleTables(this.db).garden_events} SET value=? WHERE day=?`,
+        )
         .run(JSON.stringify(event), from);
       this.db
-        .prepare("DELETE FROM garden_memory_returns WHERE id=?")
+        .prepare(
+          `DELETE FROM ${gardenRuleTables(this.db).garden_memory_returns} WHERE id=?`,
+        )
         .run(due.id);
       this.db
-        .prepare("INSERT INTO garden_memory_followups VALUES(?,?,?,?)")
+        .prepare(
+          `INSERT INTO ${gardenRuleTables(this.db).garden_memory_followups} VALUES(?,?,?,?)`,
+        )
         .run(due.id, due.due_day, title, text);
       this.journal.record({
         type: "followup",
@@ -655,7 +683,7 @@ export class GardenMemories {
   followups(day) {
     return this.db
       .prepare(
-        "SELECT id,day,title,text FROM garden_memory_followups WHERE day<=? ORDER BY day DESC LIMIT 5",
+        `SELECT id,day,title,text FROM ${gardenRuleTables(this.db).garden_memory_followups} WHERE day<=? ORDER BY day DESC LIMIT 5`,
       )
       .all(day)
       .map((row) => ({ ...row, type: "followup" }));
@@ -664,7 +692,7 @@ export class GardenMemories {
   projects(day, state, owner) {
     return this.db
       .prepare(
-        `SELECT value FROM garden_events WHERE day<?
+        `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day<?
       AND json_extract(value,'$.kind')='memory' AND json_extract(value,'$.game.active')=1 ORDER BY day DESC`,
       )
       .all(day)
@@ -681,7 +709,7 @@ export class GardenMemories {
   gateHistory() {
     return this.db
       .prepare(
-        "SELECT season,day,display FROM garden_gate_history ORDER BY season DESC",
+        `SELECT season,day,display FROM ${gardenRuleTables(this.db).garden_gate_history} ORDER BY season DESC`,
       )
       .all()
       .map(({ season, day, display }) => ({

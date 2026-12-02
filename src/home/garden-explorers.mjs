@@ -1,3 +1,4 @@
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { explorerDescription } from "./garden-explorer-rules.mjs";
 import { gardenPlantRef } from "./garden-journal.mjs";
@@ -377,7 +378,9 @@ export class GardenExplorers {
       const start = measure(plant);
       const due = state.clock + DAY;
       this.db
-        .prepare("INSERT INTO garden_explorer_comparisons VALUES (?,?,?,NULL)")
+        .prepare(
+          `INSERT INTO ${gardenRuleTables(this.db).garden_explorer_comparisons} VALUES (?,?,?,NULL)`,
+        )
         .run(
           event.id,
           due,
@@ -423,7 +426,7 @@ export class GardenExplorers {
   due(clock) {
     return this.db
       .prepare(
-        `SELECT id,trigger_clock,payload FROM garden_explorer_comparisons
+        `SELECT id,trigger_clock,payload FROM ${gardenRuleTables(this.db).garden_explorer_comparisons}
       WHERE trigger_clock<=? AND result IS NULL ORDER BY trigger_clock,id`,
       )
       .all(clock);
@@ -434,7 +437,7 @@ export class GardenExplorers {
     const current = state.plots[ref.plot - 1]?.plant;
     const harvested = this.db
       .prepare(
-        `SELECT 1 FROM garden_facts AS fact,json_each(fact.plants) AS plant
+        `SELECT 1 FROM ${gardenRuleTables(this.db).garden_facts} AS fact,json_each(fact.plants) AS plant
       WHERE fact.type='harvest' AND fact.id>? AND fact.clock>=? AND fact.clock<=? AND json_extract(plant.value,'$.plantId')=? LIMIT 1`,
       )
       .get(afterFact, row.trigger_clock - DAY, row.trigger_clock, ref.plantId);
@@ -442,7 +445,9 @@ export class GardenExplorers {
       !harvested &&
       current?.id !== ref.plantId &&
       this.db
-        .prepare("SELECT snapshot FROM garden_plant_archive WHERE plant_id=?")
+        .prepare(
+          `SELECT snapshot FROM ${gardenRuleTables(this.db).garden_plant_archive} WHERE plant_id=?`,
+        )
         .get(ref.plantId);
     const last =
       current?.id === ref.plantId
@@ -452,7 +457,9 @@ export class GardenExplorers {
     const text = `${ref.plot} 号地的${ref.name}，昨天是 ${start} 格，${harvested || current?.id !== ref.plantId ? "留下的末次标记" : "今天同刻"}${end === null ? "无可核对的刻度" : `是 ${end} 格`}。`;
     const title = "影子尺的次日对照";
     this.db
-      .prepare("UPDATE garden_explorer_comparisons SET result=? WHERE id=?")
+      .prepare(
+        `UPDATE ${gardenRuleTables(this.db).garden_explorer_comparisons} SET result=? WHERE id=?`,
+      )
       .run(JSON.stringify({ title, text }), row.id);
     this.journal.record({
       type: "followup",
@@ -467,7 +474,7 @@ export class GardenExplorers {
   followups(clock) {
     return this.db
       .prepare(
-        `SELECT id,trigger_clock,result FROM garden_explorer_comparisons
+        `SELECT id,trigger_clock,result FROM ${gardenRuleTables(this.db).garden_explorer_comparisons}
       WHERE trigger_clock<=? AND result IS NOT NULL ORDER BY trigger_clock DESC LIMIT 5`,
       )
       .all(clock)
@@ -497,14 +504,16 @@ export class GardenExplorers {
   projects(day, state, owner) {
     const packets = this.db
       .prepare(
-        `SELECT value FROM garden_events WHERE day<? AND
+        `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day<? AND
         json_extract(value,'$.effect.story')='door_peas' AND
         json_extract(value,'$.game.packet.taken')=0 ORDER BY day DESC`,
       )
       .all(day)
       .map(({ value }) => JSON.parse(value));
     const prior = this.db
-      .prepare("SELECT value FROM garden_events WHERE day=?")
+      .prepare(
+        `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day=?`,
+      )
       .get(day - 1);
     const boat = prior?.value && JSON.parse(prior.value);
     return [...(this.isBoatActive(boat, state) ? [boat] : []), ...packets].map(

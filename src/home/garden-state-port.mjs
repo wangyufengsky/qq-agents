@@ -90,6 +90,18 @@ export class LegacyGardenState {
     return row?.value === generation;
   }
 
+  /** @param {State} state @param {number} [clock] */
+  recordStock(state, clock) {
+    this.db
+      .prepare(
+        `
+      UPDATE garden_state SET seeds=?,fertilizer=?,clock=MAX(clock,COALESCE(?,clock)),revision=revision+1
+      WHERE id=1
+    `,
+      )
+      .run(JSON.stringify(state.seeds), state.fertilizer, clock ?? null);
+  }
+
   /** @param {State} _state @param {number} clock */
   checkpoint(_state, clock) {
     this.db

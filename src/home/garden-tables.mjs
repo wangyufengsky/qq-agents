@@ -1,3 +1,11 @@
+import {
+  consumeGardenEffectItem,
+  gardenEffectItems,
+  gardenEffectLoans,
+  loanGardenEffectItem,
+  returnGardenEffectItems,
+} from "../gaia/ecology-garden-effect-assets.mjs";
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { gardenActiveOwnerKeys } from "../gaia/ecology-garden-residents.mjs";
 import { DAY, perillaLeafPrint } from "./garden-rules.mjs";
 import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
@@ -54,7 +62,7 @@ export class GardenTables {
   lots() {
     return this.db
       .prepare(
-        "SELECT id,crop_id,quality,plant_id,harvest_meta,json_extract(harvest_meta,'$.harvestStage') AS harvest_stage FROM garden_harvests WHERE quantity>0 ORDER BY rowid",
+        `SELECT id,crop_id,quality,plant_id,harvest_meta,json_extract(harvest_meta,'$.harvestStage') AS harvest_stage FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 ORDER BY rowid`,
       )
       .all();
   }
@@ -63,11 +71,11 @@ export class GardenTables {
     const tableItems = Object.fromEntries(
       this.db
         .prepare(
-          `SELECT gift_id,count(*) AS n FROM garden_items AS item
+          `SELECT gift_id,count(*) AS n FROM ${gardenEffectItems(this.db)} AS item
       WHERE consumed=0 AND gift_id IN ('craft-strawberry-jam','pumpkin-lantern','craft-pumpkin-lantern')
         AND (gift_id<>'craft-strawberry-jam' OR json_extract(craft_meta,'$.recipeId')='craft-strawberry-jam')
         AND item.owner IN (SELECT value FROM json_each(?))
-        AND NOT EXISTS (SELECT 1 FROM garden_table_loans WHERE item_id=item.id)
+        AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id)
       GROUP BY gift_id`,
         )
         .all(gardenActiveOwnerKeys(this.residents))
@@ -76,7 +84,7 @@ export class GardenTables {
     const tableLots = this.db
       .prepare(
         `SELECT DISTINCT crop_id,json_extract(harvest_meta,'$.harvestStage') AS harvest_stage
-      FROM garden_harvests WHERE quantity>0 AND crop_id IN ('sweet-corn','pocket-pumpkin')`,
+      FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 AND crop_id IN ('sweet-corn','pocket-pumpkin')`,
       )
       .all();
     return { tableLots, tableItems };
@@ -86,10 +94,10 @@ export class GardenTables {
     if (!owner) return [];
     return this.db
       .prepare(
-        `SELECT id,craft_meta FROM garden_items AS item
+        `SELECT id,craft_meta FROM ${gardenEffectItems(this.db)} AS item
       WHERE item.owner=? AND gift_id IN (SELECT value FROM json_each(?)) AND consumed=0
         AND (gift_id<>'craft-strawberry-jam' OR json_extract(craft_meta,'$.recipeId')='craft-strawberry-jam')
-        AND NOT EXISTS (SELECT 1 FROM garden_table_loans WHERE item_id=item.id) ORDER BY rowid`,
+        AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id) ORDER BY rowid`,
       )
       .all(gardenOwnerKey(owner), JSON.stringify(giftIds));
   }
@@ -247,7 +255,7 @@ export class GardenTables {
       !lot ||
       !this.db
         .prepare(
-          `UPDATE garden_harvests SET quantity=quantity-1,last_use='choose_event'
+          `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-1,last_use='choose_event'
       WHERE id=? AND quantity>0`,
         )
         .run(id).changes
@@ -255,7 +263,7 @@ export class GardenTables {
       throw Error("GARDEN_EVENT_CHOICE_INVALID");
     const fact = this.db
       .prepare(
-        `SELECT detail FROM garden_facts WHERE type='harvest' AND json_extract(detail,'$.harvestId')=?`,
+        `SELECT detail FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='harvest' AND json_extract(detail,'$.harvestId')=?`,
       )
       .get(id);
     const atHarvest = fact?.detail ? JSON.parse(fact.detail) : {};
@@ -408,15 +416,7 @@ export class GardenTables {
         const jar = this.owned(owner, "craft-strawberry-jam").find(
           ({ id }) => id === choice.itemId,
         );
-        if (
-          !jar ||
-          !this.db
-            .prepare(
-              `UPDATE garden_items SET consumed=1,slot=NULL,description='',public_note=''
-          WHERE id=? AND owner=? AND consumed=0`,
-            )
-            .run(jar.id, gardenOwnerKey(owner)).changes
-        )
+        if (!jar || !consumeGardenEffectItem(this.db, jar.id, owner))
           throw Error("GARDEN_EVENT_CHOICE_INVALID");
         const { ingredients } = JSON.parse(jar.craft_meta);
         const [ingredient] = ingredients ?? [];
@@ -465,9 +465,7 @@ export class GardenTables {
         );
       }
     } else if (story === "window_lamp") {
-      this.db
-        .prepare("INSERT INTO garden_table_loans VALUES(?,?,?)")
-        .run(choice.itemId, event.id, gardenOwnerKey(owner));
+      loanGardenEffectItem(this.db, choice.itemId, event.id, owner);
       this.schedule(event, day + 1, "window_lamp");
       detail = "窗边留亮了一盏南瓜灯。明早会把原灯归还给物主。";
     }
@@ -483,14 +481,16 @@ export class GardenTables {
 
   schedule(event, day, kind) {
     this.db
-      .prepare("INSERT INTO garden_table_followups VALUES(?,?,?,NULL)")
+      .prepare(
+        `INSERT INTO ${gardenRuleTables(this.db).garden_table_followups} VALUES(?,?,?,NULL)`,
+      )
       .run(event.id, day, kind);
   }
 
   projects(day, state, owner) {
     return this.db
       .prepare(
-        `SELECT value FROM garden_events WHERE day<?
+        `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day<?
       AND json_extract(value,'$.kind')='table' AND json_extract(value,'$.game.active')=1 ORDER BY day DESC`,
       )
       .all(day)
@@ -508,14 +508,16 @@ export class GardenTables {
   settle(day) {
     const due = this.db
       .prepare(
-        "SELECT * FROM garden_table_followups WHERE trigger_day<=? AND result IS NULL ORDER BY trigger_day",
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_table_followups} WHERE trigger_day<=? AND result IS NULL ORDER BY trigger_day`,
       )
       .all(day);
     for (const row of due) {
       const sourceDay = Number(row.id.split(":")[0]);
       const event = JSON.parse(
         this.db
-          .prepare("SELECT value FROM garden_events WHERE day=?")
+          .prepare(
+            `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day=?`,
+          )
           .get(sourceDay).value,
       );
       let title, text;
@@ -534,26 +536,20 @@ export class GardenTables {
         event.status = "resolved";
         event.outcome = { detail: text };
         this.db
-          .prepare("UPDATE garden_events SET value=? WHERE day=?")
+          .prepare(
+            `UPDATE ${gardenRuleTables(this.db).garden_events} SET value=? WHERE day=?`,
+          )
           .run(JSON.stringify(event), sourceDay);
       } else {
         title = "窗边的原灯归还";
         text = "南瓜灯照了一夜，原灯已归还，边缘留着淡淡的蛾灰印。";
         const mark = "窗边过夜时留下了一道蛾灰印。";
-        this.db
-          .prepare(
-            `UPDATE garden_items SET
-          event_note=CASE WHEN event_note='' THEN :mark WHEN instr(event_note,:mark)>0 THEN event_note ELSE event_note || ' ' || :mark END,
-          craft_meta=CASE WHEN craft_meta IS NOT NULL THEN json_set(craft_meta,'$.mothMark',json('true')) ELSE NULL END
-          WHERE EXISTS(SELECT 1 FROM garden_table_loans WHERE event_id=:eventId AND item_id=garden_items.id AND owner=garden_items.owner)`,
-          )
-          .run({ ":mark": mark, ":eventId": row.id });
-        this.db
-          .prepare("DELETE FROM garden_table_loans WHERE event_id=?")
-          .run(row.id);
+        returnGardenEffectItems(this.db, row.id, mark);
       }
       this.db
-        .prepare("UPDATE garden_table_followups SET result=? WHERE id=?")
+        .prepare(
+          `UPDATE ${gardenRuleTables(this.db).garden_table_followups} SET result=? WHERE id=?`,
+        )
         .run(JSON.stringify({ title, text }), row.id);
       this.journal.record({
         type: "followup",
@@ -568,7 +564,7 @@ export class GardenTables {
   followups(day) {
     return this.db
       .prepare(
-        `SELECT id,trigger_day,result FROM garden_table_followups
+        `SELECT id,trigger_day,result FROM ${gardenRuleTables(this.db).garden_table_followups}
       WHERE trigger_day<=? AND result IS NOT NULL ORDER BY trigger_day DESC LIMIT 5`,
       )
       .all(day)

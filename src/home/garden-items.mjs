@@ -1,4 +1,6 @@
 // @ts-check
+import { gardenUsesWorldTables } from "../gaia/ecology-rule-tables.mjs";
+import { createGardenProperty } from "../gaia/property-items.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { gardenRecipeId, prepareGardenCraft } from "./garden-craft.mjs";
@@ -198,6 +200,22 @@ export class GardenGifts {
   /** @param {Owner} owner @param {keyof typeof gardenGifts} giftId @param {string} [description] @param {CraftMeta} [craftMeta] */
   grantEventItem(owner, giftId, description = "", craftMeta) {
     const gift = gardenGifts[giftId];
+    if (gardenUsesWorldTables(this.db)) {
+      const itemId = createGardenProperty(this.db, {
+        owner: { ...owner, name: owner.id },
+        giftId,
+        name: gift.name,
+        usable: gift.usable,
+        craftMeta,
+      });
+      if (description)
+        this.db
+          .prepare(
+            "UPDATE property_garden_items SET event_note=? WHERE original_id=?",
+          )
+          .run(description, itemId);
+      return;
+    }
     this.db
       .prepare(
         "INSERT INTO garden_items(id,gift_id,name,usable,owner,event_note,craft_meta) VALUES(?,?,?,?,?,?,?)",

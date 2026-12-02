@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { z } from "zod";
 
 export const gardenFacilityId = z.enum([
@@ -28,7 +29,11 @@ export const gardenFacilityCatalog = {
 /** @param {import("node:sqlite").DatabaseSync} db @param {z.infer<typeof gardenFacilityId>} id */
 export function hasGardenFacility(db, id) {
   return Boolean(
-    db.prepare("SELECT 1 FROM garden_facilities WHERE id=?").get(id),
+    db
+      .prepare(
+        `SELECT 1 FROM ${gardenRuleTables(db).garden_facilities} WHERE id=?`,
+      )
+      .get(id),
   );
 }
 
@@ -36,7 +41,9 @@ export function hasGardenFacility(db, id) {
 export function viewGardenFacilities(db) {
   const built = new Map(
     db
-      .prepare("SELECT id,built_day FROM garden_facilities")
+      .prepare(
+        `SELECT id,built_day FROM ${gardenRuleTables(db).garden_facilities}`,
+      )
       .all()
       .map(({ id, built_day }) => [id, Number(built_day)]),
   );
@@ -55,13 +62,9 @@ export function buildGardenFacility(db, id, price, day, now, actor, pay) {
   const facility = gardenFacilityCatalog[id];
   if (price !== facility.price) throw Error("GARDEN_PRICE_CHANGED");
   pay(-price);
-  db.prepare("INSERT INTO garden_facilities VALUES (?,?,?,?,?)").run(
-    id,
-    day,
-    now,
-    actor.kind,
-    actor.id,
-  );
+  db.prepare(
+    `INSERT INTO ${gardenRuleTables(db).garden_facilities} VALUES (?,?,?,?,?)`,
+  ).run(id, day, now, actor.kind, actor.id);
   return { facilityId: id, name: facility.name, price, builtDay: day };
 }
 
