@@ -815,14 +815,25 @@ test("old garden_act and a Gaia service replay share one committed world economy
   };
   const original = await runtime.callTool(agent, "garden_act", request);
   assert.equal(original.replayed, false);
-  const duplicate = await runtime.callTool(agent, "gaia_act", {
+  const replay = {
     requestId: request.requestId,
     action: "use-service",
     target: service.id,
     operation: "garden_act",
     expectedVersion: service.version,
     parameters: { kind: request.kind, args: request.args },
-  });
+  };
+  await assert.rejects(
+    runtime.callTool(agent, "gaia_act", {
+      ...replay,
+      parameters: {
+        kind: request.kind,
+        args: { quantity: 2, price: request.args.price * 2 },
+      },
+    }),
+    /GARDEN_REQUEST_CONFLICT/,
+  );
+  const duplicate = await runtime.callTool(agent, "gaia_act", replay);
   assert.deepEqual(duplicate, { ...original, replayed: true });
   assert.equal(readGardenEconomy(world.db).fertilizer, base.fertilizer + 1);
   assert.equal(
@@ -844,7 +855,12 @@ test("old garden_act and a Gaia service replay share one committed world economy
   assert.equal(status.status, "succeeded");
   assert.equal(status.source.revision, original.revision);
 
-  const currentService = await observeGardenService(runtime, agent);
+  const noteTurn = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  const currentService = await observeGardenService(runtime, noteTurn);
   const note = {
     requestId: "one-garden-note",
     kind: "set_board_note",
@@ -858,13 +874,13 @@ test("old garden_act and a Gaia service replay share one committed world economy
     expectedVersion: currentService.version,
     parameters: { kind: note.kind, args: note.args },
   };
-  const fromGaia = await runtime.callTool(agent, "gaia_act", noteRequest);
+  const fromGaia = await runtime.callTool(noteTurn, "gaia_act", noteRequest);
   assert.equal(fromGaia.replayed, false);
-  assert.deepEqual(await runtime.callTool(agent, "garden_act", note), {
+  assert.deepEqual(await runtime.callTool(noteTurn, "garden_act", note), {
     ...fromGaia,
     replayed: true,
   });
-  assert.deepEqual(await runtime.callTool(agent, "gaia_act", noteRequest), {
+  assert.deepEqual(await runtime.callTool(noteTurn, "gaia_act", noteRequest), {
     ...fromGaia,
     replayed: true,
   });

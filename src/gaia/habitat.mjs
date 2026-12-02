@@ -318,13 +318,26 @@ export function useHabitatService(runtime, ctx, args) {
         throw Error("GARDEN_ROLE_UNAVAILABLE");
       const generation = runtime.home.generation(ctx.agentId);
       const existing = habitatSourceRequest(world, ctx.agentId, args.requestId);
+      const committedDirectly =
+        !existing &&
+        currentGardenReceipt(world.db, ctx.agentId, args.requestId, generation);
       if (
         service.version !== args.expectedVersion &&
         !existing &&
-        !currentGardenReceipt(world.db, ctx.agentId, args.requestId, generation)
+        !committedDirectly
       )
         throw Error("GAIA_VERSION_CONFLICT");
-      // An existing claim checks the exact original arguments, including its old version.
+      const perform = (/** @type {string} */ requestId) =>
+        performGardenAction(
+          runtime,
+          { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
+          gardenActionInput({ ...parsed, requestId }),
+        );
+      // Validate the digest of a committed direct action before claiming its
+      // service alias. A mismatched retry must not poison the valid request.
+      const previousReceipt = committedDirectly
+        ? perform(args.requestId)
+        : undefined;
       const requestId = reserveHabitatSource(
         world,
         snapshot,
@@ -333,11 +346,7 @@ export function useHabitatService(runtime, ctx, args) {
         generation,
         args.requestId,
       );
-      const receipt = performGardenAction(
-        runtime,
-        { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
-        gardenActionInput({ ...parsed, requestId }),
-      );
+      const receipt = previousReceipt ?? perform(requestId);
       return offerGardenCareExperience(
         runtime,
         ctx,
