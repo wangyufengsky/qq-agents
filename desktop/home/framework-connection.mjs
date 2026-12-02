@@ -2,15 +2,17 @@ import { unwatchFile, watchFile } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const configFile = "config.json";
+import { currentFile, selectedWorldPaths } from "../../src/gaia/generation.mjs";
+
 const tokenFile = "desktop-home-token";
 
 export function createFrameworkConnection(root, listenPort) {
   let cached;
   let pending;
+  let policyFile;
   const files = [
     join(root, tokenFile),
-    ...(listenPort === undefined ? [join(root, configFile)] : []),
+    ...(listenPort === undefined ? [join(root, currentFile)] : []),
   ];
   let watching = false;
   let closed = false;
@@ -33,13 +35,21 @@ export function createFrameworkConnection(root, listenPort) {
       watchFile(file, { interval: 1000, persistent: false }, changed);
   }
 
+  async function configuredPort() {
+    const { config } = selectedWorldPaths(root);
+    if (config !== policyFile) {
+      if (policyFile) unwatchFile(policyFile, changed);
+      policyFile = config;
+      watchFile(config, { interval: 1000, persistent: false }, changed);
+    }
+    const text = await readFile(config, "utf8");
+    return JSON.parse(text).port ?? 3210;
+  }
+
   async function readConnection() {
     try {
       const [port, tokenText] = await Promise.all([
-        listenPort ??
-          readFile(join(root, configFile), "utf8").then(
-            (value) => JSON.parse(value).port ?? 3210,
-          ),
+        listenPort ?? configuredPort(),
         readFile(join(root, tokenFile), "utf8"),
       ]);
       const token = tokenText.trim();
@@ -88,6 +98,7 @@ export function createFrameworkConnection(root, listenPort) {
     close() {
       closed = true;
       if (watching) for (const file of files) unwatchFile(file, changed);
+      if (policyFile) unwatchFile(policyFile, changed);
       invalidate();
     },
   };
