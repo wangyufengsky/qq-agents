@@ -10,6 +10,12 @@ import { waitForDrain } from "../updates/drain.mjs";
 import { SUBJECT } from "./lifecycle.mjs";
 import { BanterCoordinator } from "../../vendor/local-bridge/banter.mjs";
 
+function gaiaResidents({ agents, gaia }) {
+  return new Set(
+    agents.map(({ id }) => id).filter((id) => gaia?.avatarRoles.includes(id)),
+  );
+}
+
 export async function commitConfig(runtime, next, revision) {
   if (runtime.closed) throw Error("RUNTIME_CLOSING");
   if (runtime.configChanging) throw Error("CONFIG_CONFLICT");
@@ -129,8 +135,22 @@ export async function commitConfig(runtime, next, revision) {
       }
       runtime.configDrain = null;
     }
+    const oldResidents = gaiaResidents(before);
+    const nextResidents = gaiaResidents(next);
+    // Joining must not resurrect unfinished work after an interrupted or failed
+    // cleanup of a prior departure, even if the world remained disabled.
+    runtime.gaia.settleDepartures(
+      [...nextResidents].filter((id) => !oldResidents.has(id)),
+    );
     // Commit before revoking permissions; a failed disk write leaves old work usable.
     const saved = runtime.configStore.save(next, revision);
+    try {
+      runtime.gaia.settleDepartures(
+        [...oldResidents].filter((id) => !nextResidents.has(id)),
+      );
+    } catch (cause) {
+      report(cause);
+    }
     setChatBlockedWords(runtime.memory.db, saved.chatBlockedWords);
     runtime.desktopVisits.refresh?.();
     if (groupAdmissionOnly) retainFunctionalConfigVersion(before, saved);
@@ -295,6 +315,7 @@ export async function commitConfig(runtime, next, revision) {
     runtime.configChanging = false;
     runtime.configChangesGroupAdmissionOnly = false;
     settle();
-    runtime.syncGardenClock();
+    if (before.gaia?.enabled || next.gaia?.enabled) runtime.syncGaia();
+    else runtime.syncGardenClock();
   }
 }

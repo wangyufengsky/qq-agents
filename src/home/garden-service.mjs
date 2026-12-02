@@ -168,8 +168,9 @@ export function parseGardenAction(input) {
 
 /** Shared garden persistence. Callers bind and authorize the actor before invoking it. */
 export class GardenService {
-  /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store */
-  constructor(store) {
+  /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store
+   * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource] */
+  constructor(store, clockSource) {
     this.store = store;
     this.db = store.db;
     this.gifts = new GardenGifts(this.db);
@@ -249,7 +250,11 @@ export class GardenService {
         this.journal.initialize(state, true);
         this.catalog.initialize(state, Date.now());
       });
-    this.clock = new GardenClock(state?.clock ?? 0, state?.settings.speed ?? 1);
+    this.clock = new GardenClock(
+      state?.clock ?? 0,
+      state?.settings.speed ?? 1,
+      clockSource,
+    );
     this.runtimeActive = false;
     this.savedClock = this.clock.elapsed;
     this.enabled = state?.settings.enabled ?? false;
@@ -312,7 +317,11 @@ export class GardenService {
     const state = this.requireState();
     this.enabled = state.settings.enabled;
     this.clock.speed = state.settings.speed;
-    this.clock.setRunning(now, this.runtimeActive && this.enabled);
+    this.clock.setRunning(
+      now,
+      this.runtimeActive && this.enabled,
+      this.clock.source(now, true),
+    );
     return this.read(now);
   }
 
@@ -349,14 +358,26 @@ export class GardenService {
     return current;
   }
 
-  /** @param {number} now @param {boolean} active */
-  syncClock(now, active) {
+  /** @param {number} now @param {boolean} active @param {boolean} [sample] */
+  syncClock(now, active, sample = true) {
     this.runtimeActive = active;
     const running = active && this.enabled;
-    this.clock.setRunning(now, running);
+    let point;
+    try {
+      point = this.clock.source(now, sample);
+    } catch (error) {
+      // A failed boundary sample must not reopen the previous active window
+      // when the source is available again.
+      this.clock.setRunning(now, running, null);
+      this.checkpoint(now);
+      throw error;
+    }
+    this.clock.setRunning(now, running, point);
     // Bound crash loss during normal operation and flush the final partial interval on pause.
     if (
       !running ||
+      !point ||
+      point.paused ||
       this.clock.elapsed - this.savedClock >= 15_000 * this.clock.speed
     )
       this.checkpoint(now);
@@ -378,7 +399,7 @@ export class GardenService {
 
   /** @param {number} now @param {number} expectedRevision @param {unknown} input @param {"future" | "growing"} [scope] */
   configure(now, expectedRevision, input, scope = "future") {
-    const settings = this.store.transaction(() => {
+    const { settings, point } = this.store.transaction(() => {
       const current = this.requireState();
       const next = gardenSettingsForPool(
         Object.keys(current.settings.events.entries).length,
@@ -402,9 +423,10 @@ export class GardenService {
         )
       )
         throw Error("GARDEN_CROP_ID_REMOVED");
+      const point = this.clock.source(now, true);
       this.calendar.advance(
         current,
-        Math.max(current.clock, this.clock.elapsedAt(now)),
+        Math.max(current.clock, this.clock.elapsedAt(now, point)),
         now,
       );
       if (next.careMode === "gentle" && scope === "growing") {
@@ -424,9 +446,9 @@ export class GardenService {
           JSON.stringify(next),
           JSON.stringify(current.plots),
         );
-      return next;
+      return { settings: next, point };
     });
-    this.clock.setRunning(now, this.runtimeActive && settings.enabled);
+    this.clock.setRunning(now, this.runtimeActive && settings.enabled, point);
     this.savedClock = this.clock.elapsed;
     this.enabled = settings.enabled;
     this.clock.speed = settings.speed;
@@ -440,10 +462,11 @@ export class GardenService {
       const changes = this.db.prepare("SELECT total_changes() AS count");
       const before = changes.get()?.count;
       const storedClock = state.clock;
-      if (live) this.clock.advance(now);
+      const point = this.clock.source(now, false);
+      if (live) this.clock.advance(now, point);
       const elapsed = Math.max(state.clock, this.clock.elapsed);
       const current = this.calendar.advance(state, elapsed, now);
-      const running = this.enabled && this.clock.running(now);
+      const running = this.enabled && this.clock.running(now, point);
       const openVisitor =
         running &&
         visitorActor &&
@@ -687,6 +710,8 @@ export class GardenService {
         ),
       )
       .digest("hex");
+    /** @type {import("./garden-clock.mjs").GardenTime|null|undefined} */
+    let settledPoint;
     const write = () => {
       const prior = this.db
         .prepare(
@@ -715,7 +740,8 @@ export class GardenService {
         return { ...result, replayed: true };
       }
       const state = this.requireState();
-      if (!state.settings.enabled || !this.clock.running(now))
+      const clockState = this.clock.source(now, false);
+      if (!state.settings.enabled || !this.clock.running(now, clockState))
         throw Error("GARDEN_PAUSED");
       if (actor.kind === "agent") {
         if (!turnId) throw Error("GARDEN_TURN_REQUIRED");
@@ -732,9 +758,11 @@ export class GardenService {
         } else if (this.turnUsed(actor.id, turnId) >= state.settings.turnLimit)
           throw Error("GARDEN_TURN_LIMIT");
       }
+      const point = this.clock.source(now, true);
+      if (!this.clock.running(now, point)) throw Error("GARDEN_PAUSED");
       this.calendar.advance(
         state,
-        Math.max(state.clock, this.clock.elapsedAt(now)),
+        Math.max(state.clock, this.clock.elapsedAt(now, point)),
         now,
       );
       validate?.(action);
@@ -869,13 +897,14 @@ export class GardenService {
           digest,
           JSON.stringify(receipt),
         );
+      settledPoint = point;
       return { ...receipt, replayed: false };
     };
     // A delegated action and its progress receipt are committed by the same caller.
     if (this.db.isTransaction) return write();
     const response = this.store.transaction(write);
     if (!response.replayed) {
-      this.clock.advance(now);
+      this.clock.advance(now, settledPoint);
       this.savedClock = this.clock.elapsed;
     }
     return response;
