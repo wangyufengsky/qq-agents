@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { desktopToken } from "../src/home/desktop-auth.mjs";
+import { createServer } from "../src/server.mjs";
 import {
   performGardenAction,
   subjectGardenView,
@@ -14,6 +16,7 @@ const admin = { kind: "admin", id: "administrator" };
 
 function setup(t, eventId, weather = "cloud") {
   const cfg = config(3);
+  cfg.desktopHome.enabled = true;
   for (const role of cfg.agents) role.subject.enabled = true;
   const { runtime, store } = fixture(t, { cfg });
   let now = Date.UTC(2026, 0, 1);
@@ -44,6 +47,7 @@ function setup(t, eventId, weather = "cloud") {
   const view = (actor = actors[0]) =>
     subjectGardenView(runtime, actor.id, actor.turnId);
   return {
+    runtime,
     actors,
     act,
     view,
@@ -225,6 +229,71 @@ test("mint ice permits a return at a different time and stops only after three c
         f.actors[2],
       ),
     /GARDEN_EVENT_ALREADY_RESOLVED/,
+  );
+});
+
+test("Web and desktop compete for one remaining cup and share the project receipt", async (t) => {
+  const f = setup(t, "melting-mint-ice", "sun");
+  const plot = f.sow(1, "mint");
+  f.advance(8 * HOUR);
+  const { harvestId } = f.harvest(1, plot);
+  f.advance(DAY);
+  const eventId = f.view().event.id;
+  f.choose("freeze_mint", { harvestId });
+  f.choose("sip_mint", { actor: f.actors[0] });
+  f.choose("sip_mint", { actor: f.actors[1] });
+
+  const token = randomUUID();
+  const server = createServer({ runtime: f.runtime, token, allowLive: true });
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + (await server.listen());
+  const client = randomUUID();
+  const post = (path, body, desktop = false) =>
+    fetch(origin + path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        connection: "close",
+        ...(desktop
+          ? { "x-desktop-home-token": desktopToken(token) }
+          : { "x-admin-token": token }),
+      },
+      body: JSON.stringify(body),
+    }).then((reply) => reply.json());
+  const { room } = await post(
+    "/api/desktop-home/client",
+    { client, action: "sync", data: false },
+    true,
+  );
+  const web = (request) => post("/api/home-garden/act", request);
+  const native = (action) =>
+    post(
+      "/api/desktop-home/garden",
+      {
+        client,
+        roomEpoch: room.roomEpoch,
+        action,
+      },
+      true,
+    );
+  const action = { kind: "choose_event", eventId, choiceId: "sip_mint" };
+  const attempts = [
+    { requestId: randomUUID(), action },
+    { requestId: randomUUID(), action },
+  ];
+  const results = await Promise.all([web(attempts[0]), native(attempts[1])]);
+  const winner = results.findIndex(({ receipt }) => receipt);
+  assert.ok(winner >= 0);
+  assert.equal(results[1 - winner].error, "GARDEN_EVENT_ALREADY_RESOLVED");
+  assert.equal(results[winner].garden.event.id, eventId);
+  assert.equal(results[winner].garden.event.status, "resolved");
+  const replay = await (winner === 0 ? native : web)(attempts[winner]);
+  assert.equal(replay.receipt.replayed, true);
+  assert.deepEqual(replay.receipt.outcome, results[winner].receipt.outcome);
+  await post(
+    "/api/desktop-home/client",
+    { client, action: "disconnect" },
+    true,
   );
 });
 

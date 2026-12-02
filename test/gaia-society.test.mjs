@@ -393,9 +393,12 @@ test("Society votes with fixed electorate and resolves competing proposals by it
     );
 });
 
-test("Society writer locks arbitrate two independent connections competing for a last seat", async (t) => {
+test("public join and accepting an invitation compete for the same final activity seat", async (t) => {
   const f = fixture(t);
   const activity = create(f, "public", 1_000);
+  const invite = succeeded(
+    command(f, owner, "activity.invite", activity, { recipient: guest }),
+  );
   const gate = new SharedArrayBuffer(4);
   const workers = [guest, other].map(
     (agent) =>
@@ -406,12 +409,21 @@ test("Society writer locks arbitrate two independent connections competing for a
             file: f.file,
             agent,
             gate,
-            command: {
-              requestId: randomUUID(),
-              action: "activity.join",
-              target: activity.target,
-              expectedVersion: 1,
-            },
+            command:
+              agent === guest
+                ? {
+                    requestId: randomUUID(),
+                    action: "activity.respond",
+                    target: invite.target,
+                    expectedVersion: invite.version,
+                    decision: "accept",
+                  }
+                : {
+                    requestId: randomUUID(),
+                    action: "activity.join",
+                    target: activity.target,
+                    expectedVersion: invite.activityVersion,
+                  },
           },
         },
       ),
@@ -429,8 +441,9 @@ test("Society writer locks arbitrate two independent connections competing for a
       1,
     );
     assert.equal(
-      receipts.filter(({ reason }) => reason === "GAIA_VERSION_CONFLICT")
-        .length,
+      receipts.filter(({ reason }) =>
+        ["GAIA_VERSION_CONFLICT", "GAIA_SOCIETY_CAPACITY"].includes(reason),
+      ).length,
       1,
     );
     assert.equal(f.view(owner).activities[0].occupied, 2);
