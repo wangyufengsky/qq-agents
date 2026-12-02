@@ -8,6 +8,7 @@ import { acquireProcessLock } from "../core/process-lifecycle.mjs";
 import {
   selectedWorldPaths,
   checkWorldStartup,
+  checkMissingPersonalDatabase,
   stateFile,
   retiredWorldFile,
   currentFile,
@@ -25,6 +26,7 @@ function standaloneOwner(dir, database, initialize) {
   if (!fs.existsSync(marker)) {
     if (!initialize || fs.existsSync(database))
       throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+    checkMissingPersonalDatabase(dir, path.join(dir, "config.json"));
     writeState(marker, {
       format: 1,
       phase: "initializing",
@@ -46,10 +48,14 @@ function standaloneOwner(dir, database, initialize) {
   )
     throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
   if (file?.size) {
-    const prior = readWorldDatabase(database, (db) =>
-      db.prepare("SELECT id FROM world").get(),
+    const initializing = record.phase === "initializing";
+    const prior = readWorldDatabase(
+      database,
+      (db, info) =>
+        info.version ? db.prepare("SELECT id FROM world").get() : undefined,
+      { allowEmpty: initializing },
     );
-    if (prior ? prior.id !== record.worldId : !initialize)
+    if (prior ? prior.id !== record.worldId : !initializing)
       throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
   }
   return record;
@@ -71,8 +77,7 @@ export function openOfflineWorld(
   const looksInstalled = (/** @type {string} */ root) =>
     ["config.json", "memory.sqlite", currentFile, "world-generations"].some(
       (name) => fs.existsSync(path.join(root, name)),
-    ) ||
-    (hasLock(root) && !fs.existsSync(path.join(root, standaloneDescriptor)));
+    );
   if (
     (fs.existsSync(path.join(dir, retiredWorldFile)) &&
       !fs.existsSync(path.join(parent, currentFile))) ||
@@ -83,7 +88,8 @@ export function openOfflineWorld(
     throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
   const root = looksInstalled(dir)
     ? dir
-    : path.basename(dir) === "gaia" && looksInstalled(parent)
+    : path.basename(dir) === "gaia" &&
+        (looksInstalled(parent) || hasLock(parent))
       ? parent
       : undefined;
   if (!root && initialize) {
@@ -107,7 +113,7 @@ export function openOfflineWorld(
         ? standaloneOwner(dir, database, initialize)
         : undefined;
     const world = new WorldKernel(database, {
-      create: !root && initialize,
+      create: owner?.phase === "initializing",
       readOnly,
     });
     opened = world;
