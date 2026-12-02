@@ -285,7 +285,7 @@ export class Embodiment {
             'moist',json_extract(entities.state,'$.water')>json_extract(entities.state,'$.rules.lowWater')
           ) ELSE entities.state END AS state
           FROM entities JOIN places ON place_id=places.id
-          WHERE place_id=? AND kind NOT IN ('avatar','society-item')
+          WHERE place_id=? AND kind NOT IN ('avatar','society-item','world-internal')
           AND (kind<>'cultivated-plant' OR container_id IS NOT NULL)
           AND (access='public' OR (access='private' AND places.owner=?))
           AND (? IS NULL OR entities.id=?) ORDER BY entities.id`,

@@ -71,7 +71,10 @@ export class CultivatedGardenState {
   }
 
   clock() {
-    return Number(this.stateRow()?.elapsed ?? 0);
+    return Number(
+      this.db.prepare("SELECT elapsed FROM ecology_garden WHERE id=1").get()
+        ?.elapsed ?? 0,
+    );
   }
 
   initialized() {

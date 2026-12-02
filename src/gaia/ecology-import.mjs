@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { withImportTransaction } from "../core/sqlite-transaction.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { normalizeSavedGardenSettings } from "../home/garden-state-port.mjs";
 import { PLOT_COUNT } from "../home/garden-rules.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -32,7 +34,9 @@ export function readCultivatedCutpoint(old) {
     .get();
   if (!row) return null;
   const elapsed = Number(row.clock);
-  const settings = JSON.parse(String(row.settings));
+  const settings = normalizeSavedGardenSettings(
+    JSON.parse(String(row.settings)),
+  );
   const plots = /** @type {Plot[]} */ (JSON.parse(String(row.plots)));
   if (
     !Number.isFinite(elapsed) ||
@@ -181,4 +185,112 @@ export function importCultivatedCutpoint(world, cutpoint) {
       );
     return { digest, replayed: false };
   });
+}
+
+/**
+ * Compare the frozen source with the candidate by stable plot and plant ID.
+ * A mismatch stays a migration error, rather than treating equal totals as proof.
+ * @param {Db} old @param {Db} world
+ */
+export function reconcileCultivatedCutpoint(old, world) {
+  const source = readCultivatedCutpoint(old);
+  const actualClock = world
+    .prepare("SELECT * FROM ecology_garden WHERE id=1")
+    .get();
+  const expectedPlots = source?.plots ?? [];
+  const plots = world
+    .prepare(
+      `
+    SELECT id,version,state FROM entities
+    WHERE kind='garden-plot' AND place_id='garden' ORDER BY id
+  `,
+    )
+    .all();
+  const plants = world
+    .prepare(
+      `
+    SELECT id,version,state,container_id FROM entities
+    WHERE kind='cultivated-plant' AND place_id='garden' AND container_id IS NOT NULL ORDER BY id
+  `,
+    )
+    .all();
+  const days = world
+    .prepare(
+      `
+    SELECT day,rules_revision,weather,kind_streak,id_streak FROM ecology_garden_days ORDER BY day
+  `,
+    )
+    .all();
+  const differences = [];
+  if (Boolean(source) !== Boolean(actualClock))
+    differences.push("garden-presence");
+  if (source && actualClock) {
+    const {
+      elapsed,
+      revision,
+      settingsRevision,
+      enabled,
+      speed,
+      seed,
+      weatherPool,
+    } = source;
+    const anchors = world
+      .prepare("SELECT target_ms,logical_ms FROM world")
+      .get();
+    if (
+      actualClock.elapsed !== elapsed ||
+      actualClock.revision !== revision ||
+      actualClock.settings_revision !== settingsRevision ||
+      actualClock.enabled !== Number(enabled) ||
+      actualClock.speed !== speed ||
+      actualClock.weather_seed !== seed ||
+      actualClock.world_target !== anchors?.target_ms ||
+      actualClock.world_logical !== anchors?.logical_ms ||
+      !isDeepStrictEqual(
+        JSON.parse(String(actualClock.weather_pool)),
+        weatherPool ?? null,
+      )
+    )
+      differences.push("garden-clock-or-policy");
+  }
+  for (const plot of expectedPlots) {
+    const plotId = "garden-plot:" + plot.id;
+    const targetPlot = plots.find(({ id }) => id === plotId);
+    if (
+      !targetPlot ||
+      targetPlot.version !== 1 ||
+      !isDeepStrictEqual(JSON.parse(String(targetPlot.state)), {
+        plot: plot.id,
+        sheltered: plot.sheltered,
+      })
+    )
+      differences.push("plot:" + plot.id);
+    const targetPlants = plants.filter(
+      ({ container_id }) => container_id === plotId,
+    );
+    if (
+      targetPlants.length !== Number(Boolean(plot.plant)) ||
+      (plot.plant &&
+        (targetPlants[0]?.version !== 1 ||
+          targetPlants[0]?.id !== "garden-plant:" + plot.plant.id ||
+          !isDeepStrictEqual(
+            JSON.parse(String(targetPlants[0]?.state)),
+            plot.plant,
+          )))
+    )
+      differences.push("plot-plant:" + plot.id);
+  }
+  if (plots.length !== expectedPlots.length) differences.push("plot-count");
+  if (plants.length !== expectedPlots.filter(({ plant }) => plant).length)
+    differences.push("plant-count");
+  if (!isDeepStrictEqual(days, source?.days ?? []))
+    differences.push("garden-days");
+  if (differences.length)
+    throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause: { differences } });
+  return {
+    plots: plots.length,
+    plants: plants.length,
+    days: days.length,
+    differences,
+  };
 }

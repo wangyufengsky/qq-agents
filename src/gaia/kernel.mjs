@@ -12,6 +12,11 @@ import { CARE_RULE, Embodiment, normalizeAction } from "./embodiment.mjs";
 import { openWorldDatabase } from "./storage.mjs";
 import { ensureFacilities } from "./society-items.mjs";
 import { state } from "./society-state.mjs";
+import {
+  admitCultivatedTime,
+  CULTIVATED_CALENDAR_JOB,
+  settleCultivatedCalendar,
+} from "./ecology-calendar-queue.mjs";
 import { completeGrowth } from "./ecology-growth.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 
@@ -63,6 +68,8 @@ function normalizeCommand(input) {
 
 export class WorldKernel {
   #embodiment;
+  /** @type {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime|undefined} */
+  #cultivatedCalendar;
 
   /** @param {string} file */
   constructor(file, { clock = Date.now, batchSize = 32, create = false } = {}) {
@@ -86,6 +93,11 @@ export class WorldKernel {
           fields,
         ).eventSeq,
     });
+  }
+
+  /** @param {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime} environment */
+  bindCultivatedCalendar(environment) {
+    this.#cultivatedCalendar = environment;
   }
 
   close() {
@@ -436,6 +448,13 @@ export class WorldKernel {
         .prepare("UPDATE world SET wall_high_ms=?,target_ms=? WHERE id=?")
         .run(wallHighMs, targetMs, world.id);
     Object.assign(world, { wall_high_ms: wallHighMs, target_ms: targetMs });
+    if (this.#cultivatedCalendar)
+      admitCultivatedTime(this.db, {
+        targetMs,
+        logicalMs: world.logical_ms,
+        running: this.#cultivatedCalendar.running(),
+        wallMs: wallHighMs,
+      });
     return world;
   }
 
@@ -456,6 +475,16 @@ export class WorldKernel {
             .get(due.id)
         );
         this.#executeRule(native, settledAt);
+      } else if (
+        due.kind === "cultivated" &&
+        due.id === CULTIVATED_CALENDAR_JOB
+      ) {
+        if (!this.#cultivatedCalendar) throw Error("GAIA_RULE_STATE_INVALID");
+        settleCultivatedCalendar(
+          this.db,
+          due.dueMs,
+          this.#cultivatedCalendar.settle,
+        );
       } else {
         // A world created by an older runner can contain a late extension
         // deadline. Recover it without backdating a newly committed event.

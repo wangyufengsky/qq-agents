@@ -9,6 +9,7 @@ import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
   importCultivatedCutpoint,
   readCultivatedCutpoint,
+  reconcileCultivatedCutpoint,
 } from "../src/gaia/ecology-import.mjs";
 import { projectPlant } from "../src/gaia/ecology-cultivated.mjs";
 import { defaultGardenSettings, HOUR } from "../src/home/garden-rules.mjs";
@@ -85,6 +86,21 @@ test("a cutpoint captures a partially grown crop without touching the source or 
       .prepare("SELECT 1 FROM sqlite_schema WHERE name='garden_state'")
       .get(),
     undefined,
+  );
+  assert.deepEqual(reconcileCultivatedCutpoint(old.db, world.db), {
+    plots: 9,
+    plants: 1,
+    days: cutpoint.days.length,
+    differences: [],
+  });
+  world.db
+    .prepare(
+      "UPDATE entities SET state=json_set(state, '$.water', 2) WHERE id=?",
+    )
+    .run("garden-plant:" + planted.plantId);
+  assert.throws(
+    () => reconcileCultivatedCutpoint(old.db, world.db),
+    /GAIA_HABITAT_MIGRATION_CONFLICT/u,
   );
 });
 
