@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS history_garden_facts (
  event_seq INTEGER UNIQUE REFERENCES events(seq)
 );
 CREATE INDEX IF NOT EXISTS history_garden_type_clock ON history_garden_facts(type,clock,id);
+CREATE TABLE IF NOT EXISTS history_garden_cut (id INTEGER PRIMARY KEY CHECK(id=1), last_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history_garden_start (
  id INTEGER PRIMARY KEY CHECK(id=1), clock REAL NOT NULL, legacy INTEGER NOT NULL
 );
@@ -73,6 +74,20 @@ export function importGardenHistory(memory, world) {
         throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
       count += objects;
     }
+    const head =
+      world
+        .prepare("SELECT coalesce(max(id),0) AS id FROM history_garden_facts")
+        .get()?.id ?? 0;
+    world
+      .prepare(
+        "INSERT INTO history_garden_cut VALUES(1,?) ON CONFLICT(id) DO NOTHING",
+      )
+      .run(head);
+    if (
+      world.prepare("SELECT last_id FROM history_garden_cut WHERE id=1").get()
+        ?.last_id !== head
+    )
+      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
     return count;
   });
 }
