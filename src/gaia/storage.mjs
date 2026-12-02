@@ -98,13 +98,16 @@ function check(info, create) {
 /**
  * Historical evidence can consult an existing authority without initializing,
  * migrating or starting its world.
- * @template T @param {string} file @param {(db:DatabaseSync)=>T} read
+ * Only the owner of a reserved initialization may inspect an empty database.
+ * @template T @param {string} file @param {(db:DatabaseSync,info:ReturnType<typeof identity>)=>T} read
+ * @param {{allowEmpty?:boolean}} [options]
  */
-export function readWorldDatabase(file, read) {
+export function readWorldDatabase(file, read, { allowEmpty = false } = {}) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    check(identity(db), false);
-    return read(db);
+    const info = identity(db);
+    check(info, allowEmpty);
+    return read(db, info);
   } finally {
     db.close();
   }
