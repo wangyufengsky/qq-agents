@@ -90,6 +90,21 @@ function check(info, create) {
   throw Error("GAIA_DATABASE_INCOMPATIBLE");
 }
 
+/**
+ * Historical evidence can consult an existing authority without initializing,
+ * migrating or starting its world.
+ * @template T @param {string} file @param {(db:DatabaseSync)=>T} read
+ */
+export function readWorldDatabase(file, read) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    check(identity(db), false);
+    return read(db);
+  } finally {
+    db.close();
+  }
+}
+
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
  * @param {string} file @param {{create?:boolean}} [options]
  */

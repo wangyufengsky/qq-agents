@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { mediaLease } from "./media-lease.mjs";
+import { offerGardenCareExperience } from "../gaia/experience.mjs";
 import {
   gardenPauseReason,
   performGardenAction,
@@ -14,8 +15,23 @@ import {
   renderGardenSnapshot,
 } from "../home/garden-public.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
+import { parseGardenAction } from "../home/garden-service.mjs";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
+
+/** @param {{requestId:string,kind:string,args:Record<string,unknown>}} input */
+function gardenActionInput(input) {
+  if (Object.hasOwn(input.args, "kind")) throw Error("INVALID_REQUEST");
+  return {
+    requestId: input.requestId,
+    action: { ...input.args, kind: input.kind },
+  };
+}
+
+/** @param {{requestId:string,kind:string,args:Record<string,unknown>}} input */
+export function validateGardenActionInput(input) {
+  parseGardenAction(gardenActionInput(input));
+}
 
 export const gardenToolNames = ["garden_read", "garden_act"];
 // Management data belongs to an active subject or desktop turn.
@@ -78,7 +94,7 @@ export const gardenDefinitions = {
     }),
   ],
   garden_act: [
-    '在获准的主人格或桌面回合经营花园，或处理管理员私聊的浇水委托。管理员私聊明确委托时用 {"requestId":"water-001","kind":"delegate_water","args":{"eventId":"来信记录ID"}}，可在 args 加 plot。eventId 填本轮已展示的原始来信记录 ID，省略 plot 表示给当前缺水的地浇水。以下动作名填 kind，括号内字段放入 args。用 delegate_status/delegate_cancel（delegationId）回查或应明确要求撤回。主人格看到 garden-watering 收件后，用 delegate_step/delegate_dismiss={delegationId} 处理或放下。每步最多浇一块地，续作使用新 requestId。桌面小窝关闭时，获准经营的主人格也可以直接经营。每次一个动作，用 garden_read 查看当前地块与价格。kind=plant，args={plot,cropId,buyPrice?}，buyPrice 为缺种时同笔购买的单价；buy_seed={cropId,quantity,price}；buy_fertilizer={quantity,price}；water/fertilize/harvest/clear={plot,plantId}；sell={harvestId,quantity,price}；gift={harvestId,quantity,recipient:{kind,id}}，收件人须与赠送者不同。事件、神秘种子、遮棚和礼物操作可从 overview 的 event.actions、mysteryPlantActions、地块 shelterAction 和 giftActions 获取对应 kind 与参数。故事抉择用 choose_event={eventId,choiceId,harvestId?,plot?,itemId?,cropId?,referenceDay?,text?}，从 event.actions 原样取参数；园桌会给出可用的收成或自己的物品，有 textPrompt 时在 args.text 写下 1–120 字的名字或诗行。薄荷饮随花园时钟融化，晚来的伙伴也能尝。有些故事一次定案，有些可以轮流猜豆、挪风车或随后揭晓。尚有人留下的活动在 gardenProjects 中，沿用其中 actions 返回的 kind 和 args。成熟凤仙地块的 podAction 可弹一次果荚，种子收进公共种袋，花仍可收获。隔日回响会在相应花园时间送达。craft_gift={recipeId,harvestIds,price,recipient?,note?} 使用 craftRecipes 的当前工本费和原料，依据每日购礼预算；不填收件人则收好，直送时可附纸条。build_facility={facilityId,price} 使用 facilities 的当前造价。display_gift 和 withdraw_gift 的 slot 可选第 1 至 16 格。set_board_note={scope,plot?,text} 可给全园（scope="garden"）或指定地块（scope="plot"，必须填 plot）留言，去掉两端空白后最多 120 字，传空字符串清除。每轮最多写 3 次，独立于经营额度。收获优先项带 hasNote 时先看地块留言。拆种子盲盒和特定收获可以返回 surprise，其 evidenceId 可用于角色日记引用，factId 可用 timeline 查询。交易 price 是总价。requestId 唯一，同一动作重试用原 ID。',
+    '在获准的主人格或桌面回合经营花园，或处理管理员私聊的浇水委托。管理员私聊明确委托时用 {"requestId":"water-001","kind":"delegate_water","args":{"eventId":"来信记录ID"}}，可在 args 加 plot。eventId 填本轮已展示的原始来信记录 ID，省略 plot 表示给当前缺水的地浇水。以下动作名填 kind，括号内字段放入 args。用 delegate_status/delegate_cancel（delegationId）回查或应明确要求撤回。主人格看到 garden-watering 收件后，用 delegate_step/delegate_dismiss={delegationId} 处理或放下。每步最多浇一块地，续作使用新 requestId。桌面小窝关闭时，获准经营的主人格也可以直接经营。每次一个动作，用 garden_read 查看当前地块与价格。kind=plant，args={plot,cropId,buyPrice?}，buyPrice 为缺种时同笔购买的单价；buy_seed={cropId,quantity,price}；buy_fertilizer={quantity,price}；water/fertilize/harvest/clear={plot,plantId}；sell={harvestId,quantity,price}；gift={harvestId,quantity,recipient:{kind,id}}，收件人须与赠送者不同。事件、神秘种子、遮棚和礼物操作可从 overview 的 event.actions、mysteryPlantActions、地块 shelterAction 和 giftActions 获取对应 kind 与参数。故事抉择用 choose_event={eventId,choiceId,harvestId?,plot?,itemId?,cropId?,referenceDay?,text?}，从 event.actions 原样取参数；园桌会给出可用的收成或自己的物品，有 textPrompt 时在 args.text 写下 1–120 字的名字或诗行。薄荷饮随花园时钟融化，晚来的伙伴也能尝。有些故事一次定案，有些可以轮流猜豆、挪风车或随后揭晓。尚有人留下的活动在 gardenProjects 中，沿用其中 actions 返回的 kind 和 args。成熟凤仙地块的 podAction 可弹一次果荚，种子收进公共种袋，花仍可收获。隔日回响会在相应花园时间送达。craft_gift={recipeId,harvestIds,price,recipient?,note?} 使用 craftRecipes 的当前工本费和原料，依据每日购礼预算；不填收件人则收好，直送时可附纸条。build_facility={facilityId,price} 使用 facilities 的当前造价。display_gift 和 withdraw_gift 的 slot 可选第 1 至 16 格。set_board_note={scope,plot?,text} 可给全园（scope="garden"）或指定地块（scope="plot"，必须填 plot）留言，去掉两端空白后最多 120 字，传空字符串清除。每轮最多写 3 次，独立于经营额度。收获优先项带 hasNote 时先看地块留言。拆种子盲盒和特定收获可以返回 surprise，其 evidenceId 可用于角色日记引用，factId 可用 timeline 查询。交易 price 是总价。requestId 唯一，同一动作重试用原 ID。已加入 Gaia 的居民实际收到浇水回执后，可在 @gaia 回忆这次照料；重试同一回执不会重复归档。',
     z.strictObject({
       requestId: z.string().regex(/^[A-Za-z0-9_-]{8,80}$/),
       kind: z.string().min(1).max(40),
@@ -318,10 +334,17 @@ export function gardenTool(
     return delegations.execute(ctx, input.kind, input.requestId, input.args);
   if (!manages) throw Error("GARDEN_ROLE_UNAVAILABLE");
   if (input.kind.startsWith("delegate_")) throw Error("TOOL_DISABLED");
-  if (Object.hasOwn(input.args, "kind")) throw Error("INVALID_REQUEST");
-  return performGardenAction(
+  const receipt = performGardenAction(
     runtime,
     { kind: "agent", id: role.id, turnId: ctx.turnId },
-    { requestId: input.requestId, action: { ...input.args, kind: input.kind } },
+    gardenActionInput(input),
+  );
+  return offerGardenCareExperience(
+    runtime,
+    ctx,
+    receipt,
+    () =>
+      gardenManagementTurn(runtime, ctx, role.id) &&
+      garden.allowsRole(role.id, runtime.home.generation(role.id)),
   );
 }

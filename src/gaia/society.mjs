@@ -182,6 +182,51 @@ export function societyEventsFor(world, agentId, after = 0, limit = 100) {
   });
 }
 
+/**
+ * A displayed work needs its own visible fact even after that fact leaves the
+ * recent history page. Public works use public lineage, never a private craft.
+ * @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId
+ * @param {{id:string,state:{displayed:boolean}}[]} objects
+ */
+export function societyObjectSources(world, agentId, objects) {
+  const actor = requireActor(world.db, agentId);
+  const candidates = world.db.prepare(
+    `WITH page AS (
+      SELECT seq,at_ms,type,cause_seq FROM (
+      SELECT e.seq,e.at_ms,e.type,e.cause_seq FROM events e
+      JOIN society_event_audiences a ON a.seq=e.seq AND a.target=e.entity_id
+      WHERE e.entity_id=:id AND (
+        (:displayed AND e.type='creation.item.displayed' AND EXISTS (
+          SELECT 1 FROM society_event_members m WHERE m.seq=e.seq AND m.avatar=:avatar
+        )) OR (
+          NOT :displayed AND e.type='creation.item.planted' AND a.public_place=:place
+        )
+      )
+      UNION ALL
+      SELECT e.seq,e.at_ms,e.type,e.cause_seq FROM events e
+      JOIN society_event_audiences a ON a.seq=e.seq AND a.target=:id
+      WHERE NOT :displayed AND e.place_id=:place AND a.public_place=:place
+      AND e.type='society.item.placed' AND e.entity_id IS NULL
+      )
+      ORDER BY seq DESC LIMIT 1
+    ) ${facts}`,
+  );
+  return new Map(
+    objects.map(({ id, state }) => [
+      id,
+      projectFacts(
+        candidates.all({
+          id,
+          displayed: Number(state.displayed),
+          avatar: actor.avatar,
+          place: actor.publicPlace ? actor.place : null,
+        }),
+        actor,
+      )[0],
+    ]),
+  );
+}
+
 /** @param {import("./society-state.mjs").Context} ctx @param {string[]} gameRoomIds */
 function recentFacts(ctx, gameRoomIds) {
   const { db, actor } = ctx;

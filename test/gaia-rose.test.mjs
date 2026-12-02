@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { validateConfig } from "../src/core/config.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { createServer } from "../src/server.mjs";
@@ -16,6 +19,8 @@ const neighbor = "agent-1";
 const subject = "@subject";
 const waterType = "creation.item.watered";
 const bloomType = "creation.item.bloomed";
+const roseName = "晨光纪念玫瑰";
+const roseDescription = "花瓣记着雨后的清晨。";
 
 function configured() {
   const cfg = config(2);
@@ -27,6 +32,8 @@ function configured() {
   cfg.desktopHome.enabled = true;
   cfg.desktopHome.toolRoles = [gardener, neighbor];
   for (const agent of cfg.agents) {
+    agent.dream.enabled = true;
+    agent.dream.cognitive.enabled = true;
     agent.subject.enabled = true;
     agent.subject.offlineReview = true;
     agent.subject.maxToolCallsPerTurn = 16;
@@ -34,8 +41,6 @@ function configured() {
   }
   const role = cfg.agents[0];
   role.tools.push("memory_recall");
-  role.dream.enabled = true;
-  role.dream.cognitive.enabled = true;
   role.functionalAgents = {
     qq: { kind: "qq-dialogue", delegatesTo: ["memory"] },
     memory: {
@@ -140,11 +145,37 @@ test("two controlled agents grow, remember, gift and display one persistent rose
     roseId,
     phase = "plant";
   let notice, waterProof, memoryProof, dreamProof, displayed, linked;
+  let keepsakeProof, keepsakeDream;
   const cfg = configured();
   const f = fixture(t, {
     cfg,
     async run(p) {
       const call = p.callTool;
+      if (p.dream && phase === "accept") {
+        const registered = await call("memory_read", { id: keepsakeProof });
+        assert.match(registered.text, new RegExp(roseDescription));
+        keepsakeDream = registered;
+        await call("dream_cognition_submit", {
+          schemaVersion: 1,
+          awakeningSummary: "想起摆在房里的晨光纪念玫瑰。",
+          noChangesReason: null,
+          operations: [
+            {
+              op: "ADD",
+              category: "world_context",
+              scopeId: "global",
+              subjectKey: "rose:keepsake",
+              content: "在模拟世界自己的房间看见晨光纪念玫瑰。",
+              epistemicStatus: "observed",
+              evidenceIds: [keepsakeProof],
+              confidence: 0.6,
+              importance: 0.7,
+              reason: "本人实际收到的模拟世界作品观察。",
+            },
+          ],
+        });
+        return;
+      }
       if (p.dream) {
         const registered = await call("memory_read", { id: waterProof.id });
         assert.match(
@@ -191,7 +222,10 @@ test("two controlled agents grow, remember, gift and display one persistent rose
       const view = () => call("gaia_observe", {});
       if (phase === "plant") {
         await perform(call, await view(), "materials.claim");
-        await perform(call, await view(), "item.craft");
+        await perform(call, await view(), "item.craft", undefined, {
+          name: roseName,
+          description: roseDescription,
+        });
         const plant = await perform(call, await view(), "item.plant");
         plantId = plant.target;
         const roomView = await view();
@@ -273,6 +307,18 @@ test("two controlled agents grow, remember, gift and display one persistent rose
           "item.display",
           ({ target }) => target === roseId,
         );
+        const object = (await view()).entities.find(({ id }) => id === roseId);
+        assert.equal(object.label, roseName);
+        assert.equal(object.description, roseDescription);
+        assert.equal(object.state.displayed, true);
+        const found = await call("memory_search", {
+          conversation: "@gaia",
+          kind: "gaia.experience",
+          query: roseName,
+        });
+        const keepsake = found.items.find(({ body }) => body.includes("陈列"));
+        assert.ok(keepsake);
+        keepsakeProof = keepsake.id;
       }
     },
   });
@@ -338,6 +384,19 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   await roleTurn(neighbor);
   assert.ok(displayed);
   assert.equal(displayed.target, roseId);
+  assert.ok(keepsakeProof);
+  const dreamOfKeepsake = await runtime.dreams.run(neighbor, {
+    idempotencyKey: "rose-keepsake-dream",
+  });
+  assert.equal(dreamOfKeepsake.status, "COMMITTED");
+  assert.ok(keepsakeDream);
+  assert.ok(
+    f.store.db
+      .prepare(
+        "SELECT 1 FROM cognition_evidence WHERE agent_id=? AND source_id=?",
+      )
+      .get(neighbor, keepsakeProof),
+  );
 
   const view = await authenticatedViews(t, runtime, neighbor);
   assert.equal(
@@ -369,6 +428,12 @@ test("two controlled agents grow, remember, gift and display one persistent rose
     restoredView.entities.find(({ id }) => id === roseId)?.state.displayed,
     true,
   );
+  const restoredKeepsake = await restored.callTool(
+    context(restored, neighbor, subject),
+    "memory_search",
+    { conversation: "@gaia", kind: "gaia.experience", query: roseName },
+  );
+  assert.ok(restoredKeepsake.items.some(({ id }) => id === keepsakeProof));
   const restoredIntent = await restored.callTool(
     context(restored, gardener, subject),
     GAIA_INTENTION,
@@ -385,6 +450,85 @@ test("two controlled agents grow, remember, gift and display one persistent rose
     JSON.parse(restoredWatering.chunk).body,
     /creation\.item\.watered/,
   );
+  for (const gaia of [
+    { ...restored.config.gaia, avatarRoles: [gardener] },
+    { ...restored.config.gaia, enabled: false },
+  ]) {
+    await restored.changeConfig(
+      { ...restored.config, gaia },
+      restored.configStore.revision,
+    );
+    restored.syncGaia();
+    assert.equal(restored.gaia.boundWorld(neighbor), undefined);
+    const subjectCtx = context(restored, neighbor, subject);
+    const historicalWork = await restored.callTool(
+      subjectCtx,
+      "memory_search",
+      {
+        conversation: "@gaia",
+        kind: "gaia.experience",
+        query: roseName,
+      },
+    );
+    assert.ok(historicalWork.items.some(({ id }) => id === keepsakeProof));
+    const dream = dreamSources(
+      restored,
+      { agentId: neighbor, conversation: "@dream" },
+      allDreamSources,
+    );
+    assert.ok(dream.readLineage(keepsakeProof));
+  }
+  const worldFile = join(dirname(f.configStore.file), "gaia", "gaia.sqlite");
+  const keptFact = JSON.parse(
+    reopenedMemory.db
+      .prepare("SELECT payload FROM events WHERE id=?")
+      .get(keepsakeProof).payload,
+  ).objectSource;
+  await restored.close();
+
+  const offlineMemory = new MemoryStore(f.store.file);
+  const offline = new Runtime({
+    memory: offlineMemory,
+    configStore: f.configStore,
+  });
+  t.after(async () => {
+    await offline.close();
+    offlineMemory.close();
+  });
+  offline.clock = () => new Date(now + 60_000);
+  offline.initializeRuntime();
+  assert.equal(offline.config.gaia.enabled, false);
+  const worldRead = new DatabaseSync(worldFile);
+  t.after(() => {
+    if (worldRead.isOpen) worldRead.close();
+  });
+  const clock = () => worldRead.prepare("SELECT * FROM world").get();
+  const clockAtRestart = clock();
+  const offlineCtx = context(offline, neighbor, subject);
+  const readKeepsake = () =>
+    offline.callTool(offlineCtx, "memory_read", { id: keepsakeProof });
+  const lineage = () =>
+    dreamSources(
+      offline,
+      { agentId: neighbor, conversation: "@dream" },
+      allDreamSources,
+    ).readLineage(keepsakeProof);
+  assert.match(
+    JSON.parse((await readKeepsake()).chunk).body,
+    new RegExp(roseName),
+  );
+  assert.ok(lineage());
+  assert.deepEqual(clock(), clockAtRestart);
+
+  worldRead
+    .prepare("DELETE FROM society_event_members WHERE seq=?")
+    .run(keptFact.seq);
+  await assert.rejects(readKeepsake(), /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal(lineage(), null);
+  worldRead.close();
+  renameSync(worldFile, worldFile + ".moved");
+  await assert.rejects(readKeepsake(), /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal(existsSync(worldFile), false);
   for (const transport of runtime.transports.values())
     assert.equal(transport.sent.length, 0);
 });

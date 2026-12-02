@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { canonical } from "../backends/session-contract.mjs";
+import { Board } from "../core/board.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 
 /** @typedef {{operation:string,target:string,place_id:string,generation:string,source_key:string,digest:string}} SourceRequest */
@@ -70,26 +71,42 @@ export function reserveHabitatSource(world, view, args, agentId, generation) {
 /** @param {any} runtime @param {SourceRequest} request @param {string} agentId */
 export function authoritativeHabitatReceipt(runtime, request, agentId) {
   switch (request.target) {
-    case "service:layout":
-      return (
-        runtime.home.rooms.store.receipt(
-          request.generation,
-          request.source_key,
-        ) !== null
+    case "service:layout": {
+      const receipt = runtime.home.rooms.store.receipt(
+        request.generation,
+        request.source_key,
       );
-    case "service:garden":
-      return !!runtime.home.garden.db
+      return receipt
+        ? {
+            domain: "layout",
+            id: receipt.operationId,
+            revision: receipt.layoutRevision,
+            committedAt: receipt.committedAt,
+          }
+        : undefined;
+    }
+    case "service:garden": {
+      const row = runtime.home.garden.db
         .prepare(
-          "SELECT 1 FROM garden_actions WHERE actor_kind='agent' AND actor_id=? AND request_id=?",
+          `SELECT seq,at,json_extract(result,'$.revision') AS revision FROM garden_actions
+            WHERE actor_kind='agent' AND actor_id=? AND request_id=?`,
         )
         .get(agentId, request.source_key);
+      return row
+        ? {
+            domain: "garden",
+            id: String(row.seq),
+            revision: row.revision,
+            committedAt: new Date(row.at).toISOString(),
+          }
+        : undefined;
+    }
     case "service:board":
-      return !!runtime.memory.db
-        .prepare(
-          "SELECT 1 FROM board_entries WHERE author_kind='agent' AND author_id=? AND request_id=?",
-        )
-        .get(agentId, request.source_key);
+      return new Board(runtime.memory.db).actionReceipt(
+        { kind: "agent", id: agentId },
+        request.source_key,
+      );
     default:
-      return false;
+      return undefined;
   }
 }

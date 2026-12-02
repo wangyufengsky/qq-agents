@@ -292,9 +292,9 @@ export class Runtime {
     }, 1000);
     this.ticker.unref?.();
   }
-  syncGardenClock() {
+  syncGardenClock(sample = true) {
     try {
-      advanceHabitatGarden(this);
+      advanceHabitatGarden(this, sample);
     } catch (error) {
       // A failed checkpoint is retried on the next tick, even while paused.
       // Keep the scheduler and pause controls available in the meantime.
@@ -309,9 +309,9 @@ export class Runtime {
       this.faults.set("gaia", "GAIA_HOST_UNAVAILABLE");
       this.diagnostics.report(error, { component: "gaia" });
     } finally {
-      // The legacy calendar retains its active-time policy and can settle
-      // even when the optional Gaia database is disabled or unavailable.
-      this.syncGardenClock();
+      // The tick already admitted a wall sample. Neither retry the world
+      // transaction nor bypass its failure with a separate wall clock.
+      this.syncGardenClock(false);
     }
   }
   tick() {
@@ -1867,7 +1867,7 @@ export class Runtime {
       this.abortContext(ctx, "service-stop");
     this.capabilities.clear();
     this.pending.clear();
-    await cleanup(() => this.home.garden.syncClock(this.now(), false));
+    await cleanup(() => advanceHabitatGarden(this));
     // Pending handshakes cannot carry a delivery, and must settle before HTTP drains.
     for (const id of this.connecting)
       await cleanup(() => this.transports.get(id)?.close());

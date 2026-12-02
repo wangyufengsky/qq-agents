@@ -1,7 +1,9 @@
 import {
   confirmedSocietyFact,
-  societyFact,
+  currentGardenCareFact,
+  confirmedWorkSource,
   isWorldExperience,
+  worldExperienceSocietySource,
 } from "../memory/world-experience.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
@@ -86,33 +88,41 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     if (!classes.has(id)) classes.set(id, sourceClass(runtime, ctx, id));
     return ["operations", "private-repository"].includes(classes.get(id));
   }
-  const societySourcesCurrent = new Map();
-  function hiddenSocietySource(id) {
-    if (!societySourcesCurrent.has(id)) {
+  const worldSourcesCurrent = new Map();
+  function hiddenWorldSource(id) {
+    if (!worldSourcesCurrent.has(id)) {
       const stored = prepared(
         runtime.memory.db,
-        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND json_type(payload,'$.societyFact')='object'",
+        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND (json_type(payload,'$.societyFact')='object' OR json_type(payload,'$.objectSource') IS NOT NULL OR json_type(payload,'$.gardenCareFact')='object')",
       ).get(ctx.agentId, id);
-      if (!stored) societySourcesCurrent.set(id, true);
+      if (!stored) worldSourcesCurrent.set(id, true);
       else {
         const value = JSON.parse(stored.payload);
-        const fact = societyFact(value.societyFact);
-        societySourcesCurrent.set(
+        const fact = worldExperienceSocietySource(value);
+        worldSourcesCurrent.set(
           id,
           isWorldExperience(stored) &&
-            !!fact &&
-            confirmedSocietyFact(
-              runtime,
-              ctx.agentId,
-              value.worldId,
-              fact,
-              value.observedAvatarId,
-              publicOnly ? undefined : ctx,
-            ),
+            (value.gardenCareFact
+              ? currentGardenCareFact(
+                  runtime,
+                  ctx.agentId,
+                  value.gardenCareFact,
+                )
+              : Object.hasOwn(value, "objectSource")
+                ? confirmedWorkSource(runtime, ctx.agentId, value)
+                : !!fact &&
+                  confirmedSocietyFact(
+                    runtime,
+                    ctx.agentId,
+                    value.worldId,
+                    fact,
+                    value.observedAvatarId,
+                    publicOnly ? undefined : ctx,
+                  )),
         );
       }
     }
-    return !societySourcesCurrent.get(id);
+    return !worldSourcesCurrent.get(id);
   }
   function allowed(row) {
     if (
@@ -166,7 +176,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         s.recordId,
       ]),
     ].filter((id) => typeof id === "string");
-    if (ids.some(hiddenSocietySource)) return false;
+    if (ids.some(hiddenWorldSource)) return false;
     const values = [
       row,
       row?.metadata,
