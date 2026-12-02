@@ -25,6 +25,7 @@ import {
 } from "../src/gaia/property-ownership.mjs";
 import { createSocietyItem } from "../src/gaia/society-items.mjs";
 import { actor } from "../src/gaia/society-state.mjs";
+import { restoreAvatarOwnershipForTest } from "./fixtures/gaia-schema.mjs";
 import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
 
 const sender = { kind: "agent", id: "resident", generation: "generation-a" };
@@ -47,6 +48,7 @@ function fixture(t) {
 }
 
 function upgrade(db) {
+  restoreAvatarOwnershipForTest(db);
   db.exec("PRAGMA foreign_keys=OFF");
   try {
     withImmediateTransaction(db, () => {

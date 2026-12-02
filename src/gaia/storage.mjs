@@ -2,6 +2,8 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { gardenEconomySchema } from "./property-economy.mjs";
+import { upgradePropertyOwnership } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { societySchema } from "./society-state.mjs";
 import { creationExtensionSchema } from "./creation-extension-schema.mjs";
@@ -9,7 +11,7 @@ import { migrateEcology } from "./ecology-storage.mjs";
 import { packSchema } from "./pack-storage.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 6;
+const schemaVersion = 7;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -129,16 +131,19 @@ export function openWorldDatabase(file, { create = false } = {}) {
     check(identity(db), create);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
     if (identity(db).version !== schemaVersion) {
-      withImmediateTransaction(db, () => {
-        const info = identity(db);
-        check(info, create);
-        if (info.version === schemaVersion) return;
-        if (info.version === 0) db.exec(schema);
-        if (info.version < 2) db.exec(embodimentSchema);
-        // Prior snapshots have no reliable occurrence location. Keep their
-        // administrator history but leave them out of resident projections.
-        if (info.version < 3)
-          db.exec(`ALTER TABLE events ADD COLUMN place_id TEXT REFERENCES places;
+      // Rebuilding referenced item tables needs foreign_keys disabled before BEGIN.
+      db.exec("PRAGMA foreign_keys=OFF");
+      try {
+        withImmediateTransaction(db, () => {
+          const info = identity(db);
+          check(info, create);
+          if (info.version === schemaVersion) return;
+          if (info.version === 0) db.exec(schema);
+          if (info.version < 2) db.exec(embodimentSchema);
+          // Prior snapshots have no reliable occurrence location. Keep their
+          // administrator history but leave them out of resident projections.
+          if (info.version < 3)
+            db.exec(`ALTER TABLE events ADD COLUMN place_id TEXT REFERENCES places;
           CREATE INDEX place_entity_events ON events(place_id,entity_id,seq);
           ALTER TABLE avatars ADD COLUMN generation TEXT;
           ALTER TABLE avatars ADD COLUMN visit_id TEXT;
@@ -149,13 +154,20 @@ export function openWorldDatabase(file, { create = false } = {}) {
             generation TEXT NOT NULL, source_key TEXT NOT NULL,
             PRIMARY KEY(avatar_id,request_id)
           )`);
-        if (info.version < 4) db.exec(societySchema);
-        if (info.version < 5) db.exec(packSchema + creationExtensionSchema);
-        if (info.version < 6) migrateEcology(db);
-        db.exec(
-          `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
-        );
-      });
+          if (info.version < 4) db.exec(societySchema);
+          if (info.version < 5) db.exec(packSchema + creationExtensionSchema);
+          if (info.version < 6) migrateEcology(db);
+          if (info.version < 7) {
+            db.exec(gardenEconomySchema);
+            upgradePropertyOwnership(db);
+          }
+          db.exec(
+            `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
+          );
+        });
+      } finally {
+        db.exec("PRAGMA foreign_keys=ON");
+      }
     }
     return db;
   } catch (error) {

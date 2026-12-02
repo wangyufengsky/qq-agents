@@ -1,5 +1,13 @@
 // @ts-check
 import {
+  ownerForBoundAvatar,
+  propertyPrincipalForAvatar,
+} from "./property-ownership.mjs";
+import {
+  recordPropertyTransfer,
+  transferPropertyOwnership,
+} from "./property-items.mjs";
+import {
   deny,
   expected,
   fact,
@@ -12,7 +20,7 @@ import {
 function itemRow(db, id) {
   return db
     .prepare(
-      `SELECT i.*,e.version,e.place_id FROM society_items i JOIN entities e ON e.id=i.id WHERE i.id=?`,
+      `SELECT i.*,p.avatar_id AS owner_avatar,e.version,e.place_id FROM society_items i JOIN entities e ON e.id=i.id LEFT JOIN property_principals p ON p.id=i.owner WHERE i.id=?`,
     )
     .get(id);
 }
@@ -74,7 +82,7 @@ export function createSocietyItem(
   ).run(id, place, JSON.stringify({ itemType }), owner?.agentId ?? null);
   db.prepare("INSERT INTO society_items VALUES(?,?,?,?,?,?,?)").run(
     id,
-    owner?.avatar ?? null,
+    owner ? ownerForBoundAvatar(db, owner.avatar) : null,
     owner ? "stored" : "public",
     itemType,
     useLimit,
@@ -114,7 +122,7 @@ function itemFact(ctx, item, type, payload = {}) {
 function sendGift(ctx, item, recipientId) {
   const { db, actor } = ctx;
   if (
-    item.owner !== actor.avatar ||
+    item.owner_avatar !== actor.avatar ||
     item.placement !== "stored" ||
     !item.portable ||
     !actor.publicPlace ||
@@ -128,38 +136,29 @@ function sendGift(ctx, item, recipientId) {
     target,
     members: [actor.avatar, recipient.avatar],
   });
-  const itemVersion = transferItem(db, item, recipient);
+  const from = ownerForBoundAvatar(db, actor.avatar);
+  const to = ownerForBoundAvatar(db, recipient.avatar);
+  const itemVersion = transferPropertyOwnership(db, {
+    item: item.id,
+    giver: from,
+    recipient: to,
+    expectedVersion: item.version,
+  });
+  recordPropertyTransfer(db, {
+    id: target,
+    item: item.id,
+    giver: from,
+    recipient: to,
+    source: "gaia",
+    result: { eventSeq },
+    at: ctx.now,
+  });
   // Keep the existing terminal storage state. The root distinguishes direct delivery from legacy acceptance.
   db.prepare(
     `INSERT INTO society_gifts(id,item,sender,recipient,item_version,status,due_ms,root_seq)
     VALUES(?,?,?,?,?,'accepted',?,?)`,
-  ).run(
-    target,
-    item.id,
-    actor.avatar,
-    recipient.avatar,
-    itemVersion,
-    ctx.now,
-    eventSeq,
-  );
+  ).run(target, item.id, from, to, itemVersion, ctx.now, eventSeq);
   return { target, eventSeq, version: 1 };
-}
-
-/** @param {any} db @param {any} item @param {import("./society-state.mjs").Actor} recipient */
-function transferItem(db, item, recipient) {
-  db.prepare("UPDATE society_items SET owner=? WHERE id=?").run(
-    recipient.avatar,
-    item.id,
-  );
-  db.prepare("UPDATE entities SET owner=?,place_id=? WHERE id=?").run(
-    recipient.agentId,
-    recipient.room,
-    item.id,
-  );
-  db.prepare(
-    "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
-  ).run(item.id);
-  return revision(db, item);
 }
 
 /** @param {import("./society-state.mjs").State} ctx @param {any} gift @param {string} status @param {import("./society-state.mjs").Actor|null} [recipient] */
@@ -168,16 +167,32 @@ function settleGift(ctx, gift, status, recipient) {
   const item = itemRow(db, gift.item);
   if (!item || item.owner !== gift.sender || item.version !== gift.item_version)
     deny("GAIA_SOCIETY_CONFLICT");
-  if (recipient) transferItem(db, item, recipient);
-  else revision(db, item);
+  if (recipient) {
+    transferPropertyOwnership(db, {
+      item: item.id,
+      giver: gift.sender,
+      recipient: gift.recipient,
+      expectedVersion: item.version,
+    });
+  } else revision(db, item);
   db.prepare(
     "UPDATE society_gifts SET status=?,version=version+1 WHERE id=?",
   ).run(status, gift.id);
   const eventSeq = fact(ctx, "society.item." + status, {
     target: gift.id,
     root: gift.root_seq,
-    members: [gift.sender, gift.recipient],
+    members: [gift.sender_avatar, gift.recipient_avatar],
   });
+  if (recipient)
+    recordPropertyTransfer(db, {
+      id: gift.id,
+      item: item.id,
+      giver: gift.sender,
+      recipient: gift.recipient,
+      source: "gaia",
+      result: { eventSeq },
+      at: ctx.now,
+    });
   return { target: gift.id, eventSeq, version: gift.version + 1 };
 }
 
@@ -194,24 +209,26 @@ function giftSenderEligible(ctx, avatar) {
   );
 }
 
+const giftById = `SELECT g.*,s.avatar_id AS sender_avatar,r.avatar_id AS recipient_avatar
+  FROM society_gifts g JOIN property_principals s ON s.id=g.sender
+  JOIN property_principals r ON r.id=g.recipient WHERE g.id=?`;
+
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function respond(ctx, args) {
   const avatar = ctx.actor.avatar;
-  const gift = ctx.db
-    .prepare("SELECT * FROM society_gifts WHERE id=?")
-    .get(args.target);
+  const gift = ctx.db.prepare(giftById).get(args.target);
   if (
     !gift ||
     gift.status !== "pending" ||
     gift.due_ms <= ctx.now ||
     (args.decision === "cancel"
-      ? gift.sender !== avatar
-      : gift.recipient !== avatar)
+      ? gift.sender_avatar !== avatar
+      : gift.recipient_avatar !== avatar)
   )
     deny();
   expected(gift, args.expectedVersion);
   const accepted = args.decision === "accept";
-  if (accepted && !giftSenderEligible(ctx, gift.sender)) deny();
+  if (accepted && !giftSenderEligible(ctx, gift.sender_avatar)) deny();
   const status = accepted
     ? "accepted"
     : args.decision === "decline"
@@ -222,7 +239,7 @@ function respond(ctx, args) {
 
 /** @param {import("./society-state.mjs").State} ctx @param {string} id */
 export function expireGift(ctx, id) {
-  const row = ctx.db.prepare("SELECT * FROM society_gifts WHERE id=?").get(id);
+  const row = ctx.db.prepare(giftById).get(id);
   settleGift(ctx, row, "expired");
 }
 
@@ -254,7 +271,7 @@ export function itemAction(ctx, args) {
     item = itemRow(db, args.target);
   if (
     !item ||
-    (item.owner !== actor.avatar &&
+    (item.owner_avatar !== actor.avatar &&
       (item.placement !== "public" || item.place_id !== actor.place))
   )
     deny();
@@ -263,7 +280,7 @@ export function itemAction(ctx, args) {
   if (pending(db, item.id)) deny("GAIA_SOCIETY_CONFLICT");
   if (args.action === "item.place") {
     if (
-      item.owner !== actor.avatar ||
+      item.owner_avatar !== actor.avatar ||
       !item.portable ||
       actor.place === undefined
     )
@@ -325,6 +342,7 @@ export function itemsView(ctx, itemAfter) {
       SELECT 1 FROM society_event_members AS member WHERE member.seq=fact.seq AND member.avatar=?
     ))`,
   );
+  const owner = propertyPrincipalForAvatar(db, actor.avatar);
   const itemRows = db
     .prepare(
       `WITH pinned AS (
@@ -337,8 +355,9 @@ export function itemsView(ctx, itemAfter) {
         ORDER BY (i.owner IS NULL AND i.portable=0) DESC, i.id LIMIT :pinnedLimit
       ), visible_page AS (
         SELECT i.id FROM society_items i JOIN entities e ON e.id=i.id
-        WHERE i.id>:after AND ((:public AND i.placement='public' AND e.place_id=:place) OR i.owner=:avatar)
+        WHERE i.id>:after AND ((:public AND i.placement='public' AND e.place_id=:place) OR i.owner=:owner)
           AND NOT EXISTS (SELECT 1 FROM pinned WHERE pinned.id=i.id)
+          AND NOT EXISTS (SELECT 1 FROM property_garden_items d WHERE d.entity_id=i.id AND d.consumed=1)
         ORDER BY i.id LIMIT :pageLimit
       ), selected AS (
         SELECT id,1 AS pinned FROM pinned
@@ -352,6 +371,7 @@ export function itemsView(ctx, itemAfter) {
       place: actor.place,
       public: Number(actor.publicPlace),
       avatar: actor.avatar,
+      owner: owner ?? null,
       now,
       after: itemAfter ?? "",
       pinnedLimit: pinnedItemLimit,
@@ -373,7 +393,7 @@ export function itemsView(ctx, itemAfter) {
         kind: i.item_type,
         version: i.version,
         placement: i.placement,
-        owned: i.owner === actor.avatar,
+        owned: i.owner === owner,
         placeId: i.placement === "public" ? i.place_id : null,
         useLimit: i.use_limit,
         occupied: holders.length,
@@ -389,7 +409,7 @@ export function itemsView(ctx, itemAfter) {
           )
             ? i.origin_seq
             : null,
-        reserved: i.owner === actor.avatar && Boolean(pending(db, i.id)),
+        reserved: i.owner === owner && Boolean(pending(db, i.id)),
       };
     },
   );
@@ -397,16 +417,17 @@ export function itemsView(ctx, itemAfter) {
     .prepare(
       `SELECT g.id,g.version,
       CASE WHEN root.type='society.item.delivered' THEN 'delivered' ELSE g.status END AS status,
-      g.due_ms AS dueMs,g.sender,s.item_type AS kind,
+      g.due_ms AS dueMs,p_from.avatar_id AS sender,s.item_type AS kind,
       CASE WHEN p.entity_id IS NOT NULL THEN json_extract(e.state,'$.work.name') END AS label
     FROM society_gifts g JOIN society_items s ON s.id=g.item
     JOIN events root ON root.seq=g.root_seq
+    JOIN property_principals p_from ON p_from.id=g.sender
     JOIN entities e ON e.id=g.item
     LEFT JOIN pack_objects p ON p.entity_id=g.item
     WHERE (sender=? OR recipient=?) AND (g.status<>'pending' OR g.due_ms>?)
     ORDER BY g.rowid DESC LIMIT 24`,
     )
-    .all(actor.avatar, actor.avatar, now)
+    .all(owner ?? null, owner ?? null, now)
     .map(
       (
         /** @type {{id:string,version:number,status:string,dueMs:number,sender:string,kind:string,label:string|null}} */ {

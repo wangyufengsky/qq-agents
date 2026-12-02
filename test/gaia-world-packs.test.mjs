@@ -21,7 +21,10 @@ import {
   verifyWorldPack,
 } from "../src/gaia/world-packs.mjs";
 import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
-import { downgradeWorldSchemaForTest } from "./fixtures/gaia-schema.mjs";
+import {
+  downgradeWorldSchemaForTest,
+  restoreAvatarOwnershipForTest,
+} from "./fixtures/gaia-schema.mjs";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../src/gaia/packs/rose.json", import.meta.url), "utf8"),
@@ -412,7 +415,7 @@ test("Pack v5 migration keeps the world and existing Society tables intact", (t)
   downgradeWorldSchemaForTest(f.world.db, 4);
   f.reopen();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 6);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 7);
   assert.equal(
     societyEventsFor(f.world, owner, preexisting.eventSeq - 1, 1).events[0].seq,
     preexisting.eventSeq,
@@ -432,6 +435,7 @@ test("v5 migrates an existing plant and a watered pack object without replaying 
   const { db } = f.world;
   const before = f.world.status();
   const events = f.world.events();
+  restoreAvatarOwnershipForTest(db);
   db.exec(`
     ALTER TABLE pack_objects ADD COLUMN stage TEXT NOT NULL DEFAULT 'ready';
     UPDATE pack_objects SET stage=(SELECT json_extract(state,'$.stage') FROM entities WHERE id=entity_id);
