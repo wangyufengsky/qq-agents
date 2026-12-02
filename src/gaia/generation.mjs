@@ -41,12 +41,19 @@ export function selectedWorldPaths(root, config) {
   if (fs.lstatSync(path.join(root, stateFile), { throwIfNoEntry: false }))
     throw conflict();
   const file = path.join(root, currentFile);
-  if (!fs.lstatSync(file, { throwIfNoEntry: false }))
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) {
+    if (
+      fs.lstatSync(path.join(root, "world-generations"), {
+        throwIfNoEntry: false,
+      })
+    )
+      throw conflict();
     return {
       data: root,
       config: path.resolve(config ?? path.join(root, "config.json")),
       current: null,
     };
+  }
   const current = selector.parse(readState(file));
   if (current.phase !== "open") throw conflict();
   const data = generationRoot(root, current.cutId);

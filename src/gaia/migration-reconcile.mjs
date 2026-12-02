@@ -24,6 +24,7 @@ import {
   reconcileWorldBoard,
 } from "./habitat-room-import.mjs";
 import { reconcileWorldSocial } from "./habitat-social-import.mjs";
+import { reconcileGardenAuxiliary } from "./garden-auxiliary-import.mjs";
 import { reconcileGardenHistory } from "./garden-history.mjs";
 import { stageWorldMedia } from "./world-media-import.mjs";
 import { domainImports } from "./migration-domains.mjs";
@@ -140,6 +141,7 @@ export async function reconcileWorldCut({ snapshot, destination }) {
         : {},
       ecology: reconcileCultivatedCutpoint(source, candidate),
       property: property.sections,
+      activities: reconcileGardenAuxiliary(source, candidate),
       social: reconcileWorldSocial(source, candidate),
       rooms: reconcilePrivateWorldRooms(source, candidate),
       stories: reconcileWorldStories(source, candidate),

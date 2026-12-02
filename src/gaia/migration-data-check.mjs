@@ -15,17 +15,20 @@ const id = (name) => '"' + name.replaceAll('"', '""') + '"';
 
 /** All personal tables and schema objects participate in the cut. Even a
  * single new chat receipt or pending dispatch invalidates a previous snapshot.
- * @param {Db} db */
-export function databaseFingerprint(db) {
+ * @param {Db} db @param {{wallHigh?:number}} [clock] */
+export function databaseFingerprint(db, clock = {}) {
   const schema = db
     .prepare(
       "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
     )
     .all();
   const hash = createHash("sha256").update(JSON.stringify(schema));
-  for (const { type, name } of schema)
+  for (const { type, name } of schema) {
     if (type === "table")
-      hash.update(JSON.stringify(tableInventory(db, String(name))));
+      hash.update(
+        JSON.stringify(tableInventory(db, String(name), clock.wallHigh)),
+      );
+  }
   for (const key of ["application_id", "user_version"])
     hash.update(JSON.stringify(db.prepare("PRAGMA " + key).get()));
   return hash.digest("hex");

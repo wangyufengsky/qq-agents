@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
+import {
+  publishWorldCut,
+  probePublishedWorld,
+  openPublishedWorld,
+} from "../src/gaia/migration-cutover.mjs";
+import { retireWorldSource } from "../src/gaia/migration-retire.mjs";
+import { reconcileWorldCut } from "../src/gaia/migration-reconcile.mjs";
 import { importWorldDomains } from "../src/gaia/migration-domains.mjs";
 import { stageWorldCut } from "../src/gaia/migration-stage.mjs";
 import path from "node:path";
@@ -273,7 +281,7 @@ test("migration resumes a committed domain from a frozen source with no replay o
     /interrupted/,
   );
   const result = await importWorldDomains(options);
-  assert.equal(result.domains.length, 9);
+  assert.equal(result.domains.length, 10);
   assert.deepEqual(await importWorldDomains(options), result);
   const dst = new DatabaseSync(
     path.join(options.destination, "gaia", "gaia.sqlite"),
@@ -292,9 +300,78 @@ test("migration resumes a committed domain from a frozen source with no replay o
     );
     assert.equal(
       dst.prepare("SELECT count(*) AS n FROM world_import_batches").get().n,
-      9,
+      result.domains.length,
     );
   } finally {
     dst.close();
   }
+});
+
+test("retirement can resume, source drift prevents publication, and an open world cannot fall back", async (t) => {
+  const f = setup(t, { paired: true, externalConfig: true });
+  const snapshot = f.destination,
+    destination = path.join(f.base, "candidate");
+  const cut = await snapshotWorldSource(f);
+  const args = { data: f.data, config: f.config, snapshot, destination };
+  await stageWorldCut(args);
+  await importWorldDomains(args);
+  const candidate = new DatabaseSync(
+    path.join(destination, "gaia", "gaia.sqlite"),
+  );
+  candidate.exec(
+    "UPDATE habitat_residents SET generation='wrong' WHERE agent_id='agent-0'",
+  );
+  await assert.rejects(reconcileWorldCut(args), /MIGRATION_CONFLICT/);
+  candidate.exec(
+    "UPDATE habitat_residents SET generation='old-generation' WHERE agent_id='agent-0'",
+  );
+  candidate.close();
+  await reconcileWorldCut(args);
+  await assert.rejects(
+    retireWorldSource({
+      ...args,
+      afterFile(name) {
+        if (name === "memory") throw Error("interrupted");
+      },
+    }),
+    /interrupted/,
+  );
+  const retired = await retireWorldSource(args);
+  assert.ok(retired.retired.personal.includes("home_identities"));
+  f.memory.db.exec("UPDATE home_identities SET generation='changed-after-cut'");
+  await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
+  f.memory.db.exec("UPDATE home_identities SET generation='old-generation'");
+  assert.equal((await publishWorldCut(args)).phase, "published");
+  assert.throws(() => selectedWorldPaths(f.data), /MIGRATION_CONFLICT/);
+  const probe = probePublishedWorld(f.data);
+  assert.equal(probe.worldId, cut.worldId);
+  assert.deepEqual(probe, probePublishedWorld(f.data));
+  assert.equal(
+    (await openPublishedWorld({ ...args, now: () => 7210 })).phase,
+    "open",
+  );
+  const active = selectedWorldPaths(f.data, f.config);
+  assert.notEqual(active.data, f.data);
+  assert.equal(active.config, path.join(active.data, "config.json"));
+  const db = new DatabaseSync(path.join(active.data, "gaia", "gaia.sqlite"));
+  const clock = db
+    .prepare("SELECT wall_high_ms,logical_ms,target_ms FROM world")
+    .get();
+  assert.equal(clock.wall_high_ms, 7210);
+  assert.equal(clock.logical_ms, probe.clock.logical_ms);
+  assert.equal(clock.target_ms, probe.clock.target_ms);
+  db.exec(
+    "INSERT INTO events(at_ms,type,rule,payload) SELECT logical_ms,'test.after_open','test','{}' FROM world",
+  );
+  db.close();
+  assert.equal(
+    (await openPublishedWorld({ ...args, now: () => 9000 })).phase,
+    "open",
+  );
+  await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
+  fs.renameSync(
+    path.join(f.data, "unification-current.json"),
+    path.join(f.base, "lost-selector.json"),
+  );
+  assert.throws(() => selectedWorldPaths(f.data), /MIGRATION_CONFLICT/);
 });

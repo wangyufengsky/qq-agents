@@ -58,8 +58,8 @@ function field(value) {
   return [value === null ? "null" : typeof value, value];
 }
 
-/** @param {DatabaseSync} db @param {string} name */
-export function tableInventory(db, name) {
+/** @param {DatabaseSync} db @param {string} name @param {number} [originalWall] */
+export function tableInventory(db, name, originalWall) {
   const columns = db
     .prepare("SELECT name,pk FROM pragma_table_info(?) ORDER BY cid")
     .all(name);
@@ -68,15 +68,25 @@ export function tableInventory(db, name) {
     .sort((a, b) => Number(a.pk) - Number(b.pk))
     .map((c) => String(c.name));
   const order = key.length ? key.map(quoted).join(",") : "rowid";
+  const rebase = name === "world" && originalWall !== undefined;
+  const projection = rebase
+    ? columns
+        .map((c) =>
+          c.name === "wall_high_ms"
+            ? "CAST(? AS INTEGER) AS wall_high_ms"
+            : quoted(String(c.name)),
+        )
+        .join(",")
+    : "*";
   const read = db.prepare(
-    "SELECT * FROM " + quoted(name) + " ORDER BY " + order,
+    "SELECT " + projection + " FROM " + quoted(name) + " ORDER BY " + order,
   );
   read.setReadBigInts(true);
   const hash = createHash("sha256");
   const names = columns.map((c) => String(c.name));
   hash.update(JSON.stringify(names) + "\n");
   let count = 0;
-  for (const row of read.iterate()) {
+  for (const row of read.iterate(...(rebase ? [originalWall] : []))) {
     hash.update(JSON.stringify(names.map((col) => field(row[col]))) + "\n");
     count++;
   }

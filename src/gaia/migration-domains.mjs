@@ -18,6 +18,10 @@ import {
   importWorldStories,
 } from "./habitat-room-import.mjs";
 import { importWorldSocial } from "./habitat-social-import.mjs";
+import { importGardenAuxiliary } from "./garden-auxiliary-import.mjs";
+import { bindNativeGardenTables } from "./ecology-rule-tables.mjs";
+import { initializeGardenRuleTables } from "./ecology-rule-schema.mjs";
+import { installCultivatedCalendarQueue } from "./ecology-calendar-queue.mjs";
 import { importGardenHistory } from "./garden-history.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -58,7 +62,18 @@ export function domainImports(memory, previous, world) {
       "ecology",
       () => {
         const cut = readCultivatedCutpoint(memory);
-        if (cut) importCultivatedCutpoint(world, cut);
+        if (cut) {
+          importCultivatedCutpoint(world, cut);
+          installCultivatedCalendarQueue(world);
+        }
+      },
+    ],
+    [
+      "garden-activities",
+      () => {
+        bindNativeGardenTables(world);
+        initializeGardenRuleTables(world, { seed: false });
+        importGardenAuxiliary(memory, world);
       },
     ],
     [

@@ -197,24 +197,44 @@ export async function openPublishedWorld({ data, snapshot, now = Date.now }) {
     const at = now();
     if (!Number.isSafeInteger(at) || at < 0) throw conflict();
     const activation = path.join(dest, "unification-activation.json");
-    if (!fs.existsSync(activation)) {
-      await checkSeals(snapshot, dest, true);
-      writeState(activation, { cutId: cut.cutId, worldId: cut.worldId });
-    }
-    const intent = readState(activation);
-    if (intent.cutId !== cut.cutId || intent.worldId !== cut.worldId)
-      throw conflict();
+    const seal = readState(path.join(dest, "retirement.json"));
     const db = new DatabaseSync(path.join(dest, "gaia", "gaia.sqlite"), {
       readOnly: false,
     });
     try {
+      sealedDatabase(path.join(dest, "memory.sqlite"), seal.personalHash);
+      await checkCandidateResources(snapshot, dest);
       withImmediateTransaction(db, () => {
+        const wall = Number(
+          db
+            .prepare("SELECT wall_high_ms FROM world WHERE id=?")
+            .get(current.worldId)?.wall_high_ms,
+        );
+        if (!Number.isSafeInteger(wall) || wall < 0) throw conflict();
+        if (!fs.existsSync(activation)) {
+          if (databaseFingerprint(db) !== seal.worldHash) throw conflict();
+          writeState(activation, {
+            cutId: cut.cutId,
+            worldId: cut.worldId,
+            from: wall,
+            to: Math.max(wall, at),
+          });
+        }
+        const intent = readState(activation);
+        if (
+          intent.cutId !== cut.cutId ||
+          intent.worldId !== cut.worldId ||
+          !Number.isSafeInteger(intent.from) ||
+          !Number.isSafeInteger(intent.to) ||
+          intent.to < intent.from ||
+          (wall !== intent.from && wall !== intent.to) ||
+          databaseFingerprint(db, { wallHigh: intent.from }) !== seal.worldHash
+        )
+          throw conflict();
         if (
           db
-            .prepare(
-              "UPDATE world SET wall_high_ms=max(wall_high_ms,?) WHERE id=?",
-            )
-            .run(at, current.worldId).changes !== 1
+            .prepare("UPDATE world SET wall_high_ms=? WHERE id=?")
+            .run(intent.to, current.worldId).changes !== 1
         )
           throw conflict();
       });
