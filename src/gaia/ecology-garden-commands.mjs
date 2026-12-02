@@ -89,6 +89,12 @@ function garden(db) {
   };
 }
 
+/** @param {unknown} input */
+export function cultivatedGardenHandles(input) {
+  const { action } = parseGardenAction(input);
+  return action.kind === "plant" || action.kind === "water";
+}
+
 /**
  * Commands are invoked with verified channel admission. The subject's
  * original garden generation and per-turn allowance are checked again
@@ -96,8 +102,14 @@ function garden(db) {
  * @param {import("./kernel.mjs").WorldKernel} world
  * @param {Actor & {generation:string}} actor
  * @param {unknown} raw
+ * @param {()=>string|null} [pauseReason]
  */
-export function cultivatedGardenAct(world, actor, raw) {
+export function cultivatedGardenAct(
+  world,
+  actor,
+  raw,
+  pauseReason = () => null,
+) {
   const { action, requestId } = parseGardenAction(raw);
   if (action.kind !== "plant" && action.kind !== "water")
     throw Error("GARDEN_ACTION_INVALID");
@@ -130,7 +142,7 @@ export function cultivatedGardenAct(world, actor, raw) {
         throw Error("GARDEN_REQUEST_CONFLICT");
       return { ...JSON.parse(String(prior.result)), replayed: true };
     }
-    if (!state.enabled || world.clockState().paused)
+    if (!state.enabled || pauseReason() || world.clockState().paused)
       throw Error("GARDEN_PAUSED");
     if (!world.settleActionTime()) return null;
     state = garden(db);

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { installCultivatedCalendarQueue } from "../src/gaia/ecology-calendar-queue.mjs";
+import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
+import { performGardenAction } from "../src/home/garden-console.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { CultivatedGardenClimate } from "../src/gaia/ecology-garden-climate.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
@@ -103,16 +106,49 @@ test("an old garden command shape plants and waters the authoritative object wit
     /GARDEN_REQUEST_CONFLICT/u,
   );
 
-  const sow = cultivatedGardenAct(world, owner, plant);
+  withImmediateTransaction(db, () => installCultivatedCalendarQueue(db));
+  world.bindCultivatedCalendar({
+    running: () => false,
+    settle: () =>
+      assert.fail("paused fixture should not create a calendar task"),
+  });
+  const runtime = {
+    config: { mode: "live", agents: [{ id: owner.id, name: "试验住户" }] },
+    maintenance: { active: false },
+    now: () => 0,
+    gaia: { gardenPropertyWorld: () => world },
+    home: { garden: legacy, generation: () => owner.generation },
+  };
+  const sow = performGardenAction(runtime, owner, plant);
   const water = {
     requestId: "garden-test-water",
     action: { kind: "water", plot: 3, plantId: sow.plantId },
   };
-  const watered = cultivatedGardenAct(world, owner, water);
+  const watered = performGardenAction(runtime, owner, water);
   assert.equal(readGardenEconomy(db).seeds.clover, 0);
   assert.equal(readCultivatedPlots(db)[2].plant.id, sow.plantId);
   assert.equal(readCultivatedPlots(db)[2].plantVersion, 2);
   assert.equal(readCultivatedPlots(db)[2].plant.water, watered.water);
+  assert.equal(
+    habitatGardenProjection(runtime, owner.id).entities.find(
+      ({ id }) => id === "garden-plant:" + sow.plantId,
+    ).state.stage,
+    "growing",
+  );
+  runtime.config.globalPaused = true;
+  assert.deepEqual(performGardenAction(runtime, owner, water), {
+    ...watered,
+    replayed: true,
+  });
+  assert.throws(
+    () =>
+      performGardenAction(runtime, owner, {
+        ...water,
+        requestId: "garden-fresh-while-paused",
+      }),
+    /GARDEN_PAUSED/u,
+  );
+
   assert.equal(
     db
       .prepare("SELECT type FROM history_garden_facts WHERE id=?")

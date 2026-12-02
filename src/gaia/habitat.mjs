@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { offerGardenCareExperience } from "./experience.mjs";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import {
   gardenActionInput,
@@ -48,10 +49,7 @@ function hasTool(runtime, ctx, agentId, tool) {
     tool === "garden_act" &&
     (!ctx ||
       !gardenManagementTurn(runtime, ctx, agentId) ||
-      !runtime.home.garden.allowsRole(
-        agentId,
-        runtime.home.generation(agentId),
-      ))
+      !allowsGardenPropertyRole(runtime, agentId))
   )
     return false;
   if (!ctx) return true;
@@ -326,10 +324,18 @@ export function useHabitatService(runtime, ctx, args) {
         runtime.home.generation(ctx.agentId),
         args.requestId,
       );
-      return performGardenAction(
+      const receipt = performGardenAction(
         runtime,
         { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
         gardenActionInput({ ...parsed, requestId }),
+      );
+      return offerGardenCareExperience(
+        runtime,
+        ctx,
+        receipt,
+        () =>
+          gardenManagementTurn(runtime, ctx, ctx.agentId) &&
+          allowsGardenPropertyRole(runtime, ctx.agentId),
       );
     }
     parameters.requestId =

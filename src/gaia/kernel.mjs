@@ -100,6 +100,10 @@ export class WorldKernel {
     this.#cultivatedCalendar = environment;
   }
 
+  cultivatedCalendarBound() {
+    return this.#cultivatedCalendar !== undefined;
+  }
+
   close() {
     this.db.close();
   }

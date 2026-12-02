@@ -1,4 +1,7 @@
 // @ts-check
+import { CultivatedGardenState } from "./ecology-garden-state.mjs";
+import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
+import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { gardenPropertyPolicy } from "./property-garden-actions.mjs";
 import { worldGardenStock } from "./property-garden-view.mjs";
 import {
@@ -95,12 +98,85 @@ function projection(garden, manager) {
   };
 }
 
+/** @param {import("node:sqlite").DatabaseSync} db @param {boolean} manager */
+function worldProjection(db, manager) {
+  const state = new CultivatedGardenState(db).load();
+  const current = new CultivatedGardenClimate(db).latest();
+  if (!state || !current)
+    return { initialized: false, revision: 0, entities: [] };
+  const { clock: activeMs, revision, settingsRevision } = state;
+  const latestFact = Number(
+    db
+      .prepare("SELECT coalesce(max(id),0) AS id FROM history_garden_facts")
+      .get()?.id,
+  );
+  const entities = readCultivatedPlots(db).flatMap(
+    ({ id: plot, entityId, version, plant, plantVersion, sheltered }) => {
+      const ground = {
+        id: entityId,
+        kind: "garden-plot",
+        version,
+        state: {
+          plot,
+          sheltered,
+          ...(plant && { plantId: "garden-plant:" + plant.id }),
+        },
+      };
+      return plant
+        ? [
+            ground,
+            {
+              id: "garden-plant:" + plant.id,
+              kind: "garden-plant",
+              version: Number(plantVersion),
+              state: {
+                plot,
+                sheltered,
+                cropId: plant.cropId,
+                stage: plant.status,
+                moist: plant.water > plant.rules.lowWater,
+              },
+            },
+          ]
+        : [ground];
+    },
+  );
+  const { balance, seeds, fertilizer, harvests } = manager
+    ? worldGardenStock(db)
+    : {};
+  return {
+    initialized: true,
+    revision,
+    cursor: { revision, settingsRevision, latestFact, activeMs },
+    day: current.day,
+    activeMs,
+    weather: { id: current.weather.id, kind: current.weather.kind },
+    entities,
+    ...(manager && {
+      balance,
+      stock: {
+        seeds,
+        fertilizer,
+        harvests: harvests?.map((row) => ({
+          id: String(row.id),
+          cropId: String(row.crop_id),
+          quality: String(row.quality),
+          quantity: Number(row.quantity),
+        })),
+      },
+    }),
+  };
+}
+
 /** Read the authoritative committed garden without settling time or collecting anything.
  * @param {Runtime} runtime @param {string} [agentId]
  */
 export function habitatGardenProjection(runtime, agentId) {
   /** @type {GardenService} */
   const garden = runtime.home.garden;
+  const world = runtime.gaia.gardenPropertyWorld();
+  const native = world?.cultivatedCalendarBound();
+  const db = native && world ? world.db : garden.db;
   const read = () => {
     const manager =
       agentId !== undefined &&
@@ -108,8 +184,8 @@ export function habitatGardenProjection(runtime, agentId) {
         (/** @type {{id:string}} */ a) => a.id === agentId,
       ) &&
       allowsGardenPropertyRole(runtime, agentId);
+    if (native) return worldProjection(db, manager);
     const view = projection(garden, manager);
-    const world = runtime.gaia.gardenPropertyWorld();
     if (!manager || !world || !gardenPropertyPolicy(world.db)) return view;
     const { balance, seeds, fertilizer, harvests } = worldGardenStock(world.db);
     return {
@@ -127,14 +203,14 @@ export function habitatGardenProjection(runtime, agentId) {
       },
     };
   };
-  if (garden.db.isTransaction) return read();
-  garden.db.exec("BEGIN");
+  if (db.isTransaction) return read();
+  db.exec("BEGIN");
   try {
     const view = read();
-    garden.db.exec("COMMIT");
+    db.exec("COMMIT");
     return view;
   } catch (error) {
-    if (garden.db.isTransaction) garden.db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }

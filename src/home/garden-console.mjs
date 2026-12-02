@@ -1,5 +1,10 @@
 // @ts-check
 import {
+  cultivatedGardenAct,
+  cultivatedGardenHandles,
+} from "../gaia/ecology-garden-commands.mjs";
+import { CultivatedGardenState } from "../gaia/ecology-garden-state.mjs";
+import {
   gardenPropertyHandles,
   gardenPropertyPolicy,
   performGardenPropertyAction,
@@ -298,7 +303,11 @@ export function marketHarvests(state) {
 /** @param {any} runtime @param {string} agentId */
 export function allowsGardenPropertyRole(runtime, agentId) {
   const world = runtime.gaia?.gardenPropertyWorld();
-  const policy = world && gardenPropertyPolicy(world.db);
+  const policy =
+    world &&
+    (world.cultivatedCalendarBound()
+      ? new CultivatedGardenState(world.db).settings()
+      : gardenPropertyPolicy(world.db));
   const generation = runtime.home.generation(agentId);
   return policy
     ? policy.roles[agentId] === generation
@@ -308,6 +317,8 @@ export function allowsGardenPropertyRole(runtime, agentId) {
 /** @param {any} runtime @param {unknown} value */
 export function gardenPropertyWorldForAction(runtime, value) {
   const world = runtime.gaia?.gardenPropertyWorld();
+  if (world?.cultivatedCalendarBound() && cultivatedGardenHandles(value))
+    return world;
   return world && gardenPropertyPolicy(world.db) && gardenPropertyHandles(value)
     ? world
     : undefined;
@@ -320,17 +331,23 @@ export function performGardenAction(runtime, actor, value) {
   const owner = giftPerson(runtime, actor);
   if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
   const world = gardenPropertyWorldForAction(runtime, value);
-  if (world)
+  if (world) {
+    const boundActor =
+      actor.kind === "agent"
+        ? { ...owner, kind: actor.kind, turnId: actor.turnId }
+        : { ...owner, kind: actor.kind };
+    if (world.cultivatedCalendarBound() && cultivatedGardenHandles(value))
+      return cultivatedGardenAct(world, boundActor, value, () =>
+        gardenPauseReason(runtime),
+      );
     return performGardenPropertyAction(world, {
-      actor: {
-        ...owner,
-        ...(actor.kind === "agent" && { turnId: actor.turnId }),
-      },
+      actor: boundActor,
       input: value,
       at: runtime.now(),
       pauseReason: () => gardenPauseReason(runtime),
       resolveRecipient: (person) => giftPerson(runtime, person),
     });
+  }
   return garden.act(
     runtime.now(),
     actor,
