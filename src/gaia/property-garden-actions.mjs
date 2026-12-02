@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CultivatedGardenState } from "./ecology-garden-state.mjs";
 import { gardenGifts } from "../../public/garden-art/gifts.js";
+import { unlockGardenRumor } from "../home/garden-companion.mjs";
 import { gardenFacilityCatalog } from "../home/garden-facilities.mjs";
 import { prepareGardenCraftFromLots } from "../home/garden-craft.mjs";
 import { canonical } from "../backends/session-contract.mjs";
@@ -388,8 +389,7 @@ function transactGardenProperty(
         quantity: action.quantity,
       };
     }
-    case "sell":
-    case "gift": {
+    case "sell": {
       const harvest = consumeOwnedGardenBatch(
         db,
         actor,
@@ -397,27 +397,34 @@ function transactGardenProperty(
         action.quantity,
         action.kind,
       );
-      const cropId = String(harvest.crop_id);
-      if (action.kind === "sell") {
-        const crop = settings.crops[cropId];
-        if (!crop) throw Error("GARDEN_CROP_UNKNOWN");
-        const multiplier =
-          harvest.quality === "perfect"
-            ? settings.perfectMultiplier
-            : harvest.quality === "fine"
-              ? settings.fineMultiplier
-              : 1;
-        const price = Math.round(crop.salePrice * multiplier * action.quantity);
-        if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-        postGardenBalance(db, { actor, at, action: action.kind, delta: price });
-        return { harvestId: action.harvestId, quantity: action.quantity };
-      }
+      const crop = settings.crops[harvest.crop_id];
+      if (!crop) throw Error("GARDEN_CROP_UNKNOWN");
+      const multiplier =
+        harvest.quality === "perfect"
+          ? settings.perfectMultiplier
+          : harvest.quality === "fine"
+            ? settings.fineMultiplier
+            : 1;
+      const price = Math.round(crop.salePrice * multiplier * action.quantity);
+      if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
+      postGardenBalance(db, { actor, at, action: action.kind, delta: price });
+      return { harvestId: action.harvestId, quantity: action.quantity };
+    }
+    case "gift": {
       const recipient = resolveRecipient(action.recipient);
       if (
         !recipient ||
         (recipient.kind === actor.kind && recipient.id === actor.id)
       )
         throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+      const harvest = consumeOwnedGardenBatch(
+        db,
+        actor,
+        action.harvestId,
+        action.quantity,
+        action.kind,
+      );
+      const cropId = harvest.crop_id;
       const giftId = randomUUID();
       db.prepare(
         "INSERT INTO property_garden_batch_transfers VALUES(?,?,?,?,?,?,?,?,?)",
@@ -537,10 +544,10 @@ function transactGardenProperty(
 }
 
 /** @param {{db:Db,settleActionTime:()=>boolean}} world
- * @param {{actor:Actor,input:unknown,at:number,pauseReason:()=>string|null,resolveRecipient:(person:{kind:"admin"|"agent",id:string})=>Actor|undefined}} command */
+ * @param {{actor:Actor,input:unknown,at:number,journal:import("../home/garden-journal.mjs").GardenJournal,pauseReason:()=>string|null,resolveRecipient:(person:{kind:"admin"|"agent",id:string})=>Actor|undefined}} command */
 export function performGardenPropertyAction(
   world,
-  { actor, input, at, pauseReason, resolveRecipient },
+  { actor, input, at, journal, pauseReason, resolveRecipient },
 ) {
   const { db } = world;
   const { requestId, action } = parseGardenAction(input);
@@ -605,16 +612,43 @@ export function performGardenPropertyAction(
       .get();
     const current = db.prepare("SELECT logical_ms FROM world").get();
     if (settled?.world_logical !== current?.logical_ms) return null;
-    const elapsed = settled?.elapsed;
+    const elapsed = Number(settled?.elapsed);
+    const day = Math.floor(elapsed / DAY) + 1;
     const detail = transactGardenProperty(
       db,
       actor,
       action,
       settings,
       at,
-      Math.floor(Number(elapsed) / DAY) + 1,
+      day,
       resolveRecipient,
     );
+    if (
+      [
+        "merchant_buy",
+        "merchant_buy_fertilizer",
+        "merchant_sell",
+        "buy_gift",
+      ].includes(action.kind)
+    )
+      unlockGardenRumor(db, journal, "merchant", day, at);
+    const giftId =
+      action.kind === "gift" && "giftId" in detail
+        ? detail.giftId
+        : "transferId" in detail
+          ? detail.transferId
+          : undefined;
+    if (giftId && "recipient" in action && action.recipient) {
+      const recipient = resolveRecipient(action.recipient);
+      if (!recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+      journal.record({
+        type: "private_gift",
+        clock: elapsed,
+        source: "action",
+        detail: { reader: journal.readerKey(recipient) },
+        key: `received:${giftId}`,
+      });
+    }
     const revision = db
       .prepare(
         "UPDATE ecology_garden SET revision=revision+1 WHERE id=1 RETURNING revision",

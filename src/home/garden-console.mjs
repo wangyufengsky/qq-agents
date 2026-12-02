@@ -299,6 +299,7 @@ export function performGardenAction(runtime, actor, value) {
       actor: boundActor,
       input,
       at: runtime.now(),
+      journal: garden.journal,
       pauseReason: () => gardenPauseReason(runtime),
       resolveRecipient: (person) => giftPerson(runtime, person),
     });
