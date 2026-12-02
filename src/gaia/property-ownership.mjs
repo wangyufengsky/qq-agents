@@ -51,7 +51,8 @@ CREATE TABLE property_garden_batch_transfers (
   giver_id TEXT NOT NULL,
   recipient_kind TEXT NOT NULL,
   recipient_id TEXT NOT NULL,
-  quantity INTEGER NOT NULL CHECK(quantity>0)
+  quantity INTEGER NOT NULL CHECK(quantity>0),
+  input_batch_id TEXT
 );
 CREATE TABLE property_garden_received_batches (
   id TEXT PRIMARY KEY,
@@ -60,7 +61,8 @@ CREATE TABLE property_garden_received_batches (
   owner TEXT NOT NULL REFERENCES property_principals(id),
   crop_id TEXT NOT NULL,
   quality TEXT NOT NULL,
-  quantity INTEGER NOT NULL CHECK(quantity>=0)
+  quantity INTEGER NOT NULL CHECK(quantity>=0),
+  last_use TEXT
 );
 CREATE TABLE property_garden_gift_spend (
   day INTEGER NOT NULL,

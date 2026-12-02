@@ -154,7 +154,7 @@ function migrateLegacyGardenBatchTransfers(source, target) {
       "SELECT * FROM garden_gifts ORDER BY rowid",
     );
     const transfer = target.prepare(
-      "INSERT INTO property_garden_batch_transfers VALUES(?,?,?,?,?,?,?,?)",
+      "INSERT INTO property_garden_batch_transfers VALUES(?,?,?,?,?,?,?,?,NULL)",
     );
     for (const row of oldBatches.iterate())
       transfer.run(

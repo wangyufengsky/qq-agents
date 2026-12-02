@@ -868,6 +868,7 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
     generation: runtime.home.generation("agent-1"),
   };
   const cutpoint = readCultivatedCutpoint(garden.db);
+  cutpoint.settings.roles[owner.id] = owner.generation;
   importCultivatedCutpoint(world.db, cutpoint);
   withImmediateTransaction(world.db, () =>
     installCultivatedGardenCommands(world.db, cutpoint.settings),
@@ -996,6 +997,36 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
       .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
       .get(harvestId).quantity,
     1,
+  );
+  const forwarded = {
+    kind: "gift",
+    harvestId: batch.receivedBatchId,
+    quantity: 1,
+    recipient: { kind: "admin", id: "administrator" },
+  };
+  assert.throws(
+    () => action(runtime, "wrong-batch-owner", forwarded, gardener),
+    /GARDEN_STOCK_UNAVAILABLE/,
+  );
+  const regift = action(runtime, "owned-batch-forward", forwarded, recipient);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT source_harvest_id FROM property_garden_received_batches WHERE id=?",
+      )
+      .get(regift.receivedBatchId).source_harvest_id,
+    harvestId,
+  );
+  const lineage = world.db
+    .prepare(
+      "SELECT harvest_id,input_batch_id FROM property_garden_batch_transfers WHERE id=?",
+    )
+    .get(regift.giftId);
+  assert.equal(lineage.harvest_id, harvestId);
+  assert.equal(lineage.input_batch_id, batch.receivedBatchId);
+  assert.equal(
+    subjectGardenGifts(runtime, owner.id).personalGifts.receivedBatches.length,
+    0,
   );
   const sold = action(runtime, "merchant-sale", {
     kind: "merchant_sell",

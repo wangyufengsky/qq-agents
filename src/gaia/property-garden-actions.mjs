@@ -7,7 +7,10 @@ import { prepareGardenCraftFromLots } from "../home/garden-craft.mjs";
 import { canonical } from "../backends/session-contract.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { isGiftAction } from "../home/garden-items.mjs";
-import { registerPropertyPrincipal } from "./property-ownership.mjs";
+import {
+  propertyPrincipalKey,
+  registerPropertyPrincipal,
+} from "./property-ownership.mjs";
 import { DAY } from "../home/garden-rules.mjs";
 import { parseGardenAction } from "../home/garden-service.mjs";
 import {
@@ -94,15 +97,65 @@ function spendGiftBudget(db, actor, settings, day, at, action, price) {
   postGardenBalance(db, { actor, at, action, delta: -price });
 }
 
-/** @param {Db} db @param {Extract<Action,{kind:"craft_gift"}>} action @param {Settings} settings */
-function worldGardenCraft(db, action, settings) {
-  const source = db.prepare(`SELECT h.*,s.leaf_shape,s.crop_name,s.matured_day
+/** @param {Record<string,import("node:sqlite").SQLOutputValue>} row @param {boolean} personal */
+function gardenBatch(row, personal) {
+  return {
+    origin: String(row.source_harvest_id),
+    private: personal,
+    quantity: Number(row.quantity),
+    last_use: typeof row.last_use === "string" ? row.last_use : null,
+    crop_id: String(row.crop_id),
+    quality: String(row.quality),
+    plant_id: typeof row.plant_id === "string" ? row.plant_id : null,
+    harvest_meta:
+      typeof row.harvest_meta === "string" ? row.harvest_meta : null,
+    leaf_shape: typeof row.leaf_shape === "string" ? row.leaf_shape : null,
+    crop_name: typeof row.crop_name === "string" ? row.crop_name : null,
+    matured_day: typeof row.matured_day === "number" ? row.matured_day : null,
+  };
+}
+
+/** @param {Db} db @param {Actor} actor @param {string} id */
+function resolveGardenBatch(db, actor, id) {
+  const shared = db
+    .prepare(
+      `SELECT h.*,s.leaf_shape,s.crop_name,s.matured_day,h.id AS source_harvest_id
     FROM property_garden_harvests h LEFT JOIN property_garden_craft_sources s ON s.harvest_id=h.id
-    WHERE h.quantity>0 AND h.id=?`);
+    WHERE h.id=?`,
+    )
+    .get(id);
+  if (shared) return gardenBatch(shared, false);
+  const received = db
+    .prepare(
+      `SELECT h.crop_id,h.quality,h.plant_id,h.harvest_meta,r.quantity,r.last_use,s.leaf_shape,s.crop_name,s.matured_day,r.source_harvest_id
+    FROM property_garden_received_batches r JOIN property_garden_harvests h ON h.id=r.source_harvest_id
+    LEFT JOIN property_garden_craft_sources s ON s.harvest_id=h.id WHERE r.id=? AND r.owner=?`,
+    )
+    .get(id, propertyPrincipalKey(actor));
+  return received && gardenBatch(received, true);
+}
+
+/** @param {Db} db @param {Actor} actor @param {string} id @param {number} quantity @param {string} use */
+function consumeOwnedGardenBatch(db, actor, id, quantity, use) {
+  const lot = resolveGardenBatch(db, actor, id);
+  if (!lot || Number(lot.quantity) < quantity)
+    throw Error("GARDEN_STOCK_UNAVAILABLE", {
+      cause: { available: lot?.quantity ?? 0, lastUse: lot?.last_use ?? null },
+    });
+  if (lot.private)
+    db.prepare(
+      "UPDATE property_garden_received_batches SET quantity=quantity-?,last_use=? WHERE id=?",
+    ).run(quantity, use, id);
+  else consumeGardenHarvest(db, { id, quantity, use });
+  return lot;
+}
+
+/** @param {Db} db @param {Actor} actor @param {Extract<Action,{kind:"craft_gift"}>} action @param {Settings} settings */
+function worldGardenCraft(db, actor, action, settings) {
   const rows = new Map(
     action.harvestIds.flatMap((id) => {
-      const row = source.get(id);
-      return row ? [[id, row]] : [];
+      const row = resolveGardenBatch(db, actor, id);
+      return row && Number(row.quantity) > 0 ? [[id, row]] : [];
     }),
   );
   const lots = [...rows].map(([id, row]) => ({
@@ -281,11 +334,13 @@ function transactGardenProperty(
     }
     case "merchant_sell": {
       const event = currentMerchant(db, day, action.eventId);
-      const lot = consumeGardenHarvest(db, {
-        id: action.harvestId,
-        quantity: action.quantity,
-        use: "sell",
-      });
+      const lot = consumeOwnedGardenBatch(
+        db,
+        actor,
+        action.harvestId,
+        action.quantity,
+        "sell",
+      );
       const offer = (event.offers ?? (event.offer ? [event.offer] : [])).find(
         (/** @type {{cropId:string}} */ entry) => entry.cropId === lot.crop_id,
       );
@@ -302,11 +357,13 @@ function transactGardenProperty(
     }
     case "sell":
     case "gift": {
-      const harvest = consumeGardenHarvest(db, {
-        id: action.harvestId,
-        quantity: action.quantity,
-        use: action.kind,
-      });
+      const harvest = consumeOwnedGardenBatch(
+        db,
+        actor,
+        action.harvestId,
+        action.quantity,
+        action.kind,
+      );
       const cropId = String(harvest.crop_id);
       if (action.kind === "sell") {
         const crop = settings.crops[cropId];
@@ -330,25 +387,26 @@ function transactGardenProperty(
         throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
       const giftId = randomUUID();
       db.prepare(
-        "INSERT INTO property_garden_batch_transfers VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO property_garden_batch_transfers VALUES(?,?,?,?,?,?,?,?,?)",
       ).run(
         giftId,
         at,
-        action.harvestId,
+        harvest.origin,
         actor.kind,
         actor.id,
         recipient.kind,
         recipient.id,
         action.quantity,
+        harvest.private ? action.harvestId : null,
       );
       const receivedBatchId = randomUUID();
       const owner = registerPropertyPrincipal(db, recipient);
       db.prepare(
-        "INSERT INTO property_garden_received_batches VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO property_garden_received_batches VALUES(?,?,?,?,?,?,?,NULL)",
       ).run(
         receivedBatchId,
         giftId,
-        action.harvestId,
+        harvest.origin,
         owner,
         cropId,
         harvest.quality,
@@ -374,7 +432,7 @@ function transactGardenProperty(
       )
         throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
       if (action.kind === "craft_gift") {
-        const receipt = worldGardenCraft(db, action, settings);
+        const receipt = worldGardenCraft(db, actor, action, settings);
         spendGiftBudget(
           db,
           actor,
@@ -385,7 +443,7 @@ function transactGardenProperty(
           receipt.price,
         );
         for (const id of action.harvestIds)
-          consumeGardenHarvest(db, { id, quantity: 1, use: action.kind });
+          consumeOwnedGardenBatch(db, actor, id, 1, action.kind);
         return deliverGardenPurchase(db, actor, recipient, {
           ...receipt,
           note: action.note,
