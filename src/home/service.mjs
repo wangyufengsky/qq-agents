@@ -9,8 +9,7 @@ import {
 import { HomeSocialService } from "./social-service.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
-import { dirname, join } from "node:path";
-import { withSharedLayoutAuthority } from "../gaia/habitat-layout.mjs";
+import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
 import { assertHabitatVisitGrant } from "../gaia/habitat-visit.mjs";
 import { StoryCircle } from "./story-circle.mjs";
 import { recordGardenObservation } from "./garden-console.mjs";
@@ -170,11 +169,8 @@ export class HomeService {
   }
   /** @template T @param {(store:HomeStore,options?:Parameters<HomeStore["commit"]>[5])=>T} use */
   withSharedLayout(use) {
-    return withSharedLayoutAuthority(
-      this.runtime.memory.db,
-      () => join(dirname(this.runtime.configStore.file), "gaia", "gaia.sqlite"),
-      use,
-    );
+    const db = this.runtime.gaia.layoutDatabase();
+    return use(new HomeStore(db, "world"), worldLayoutCommitOptions(db));
   }
   /**
    * Callers derive the viewer from a trusted role context. An absent viewer

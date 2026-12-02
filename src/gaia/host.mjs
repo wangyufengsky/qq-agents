@@ -28,6 +28,7 @@ import {
 } from "./subworld-game.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { sharedLayoutMigration } from "./habitat-layout.mjs";
+import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 
 export class GaiaHost {
@@ -136,6 +137,7 @@ export class GaiaHost {
           .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
           .run(worldId);
       world.setupCommunity();
+      initializeWorldLayouts(world.db);
       const roles = new Set(this.#roles());
       world.releaseResidents((id) => !roles.has(id));
     } catch (error) {
@@ -462,6 +464,10 @@ export class GaiaHost {
   /** @param {any} ctx @param {string} requestId */
   serviceStatus(ctx, requestId) {
     return habitatActionStatus(this.runtime, ctx, requestId);
+  }
+
+  layoutDatabase() {
+    return this.#open().db;
   }
 
   hostState() {
