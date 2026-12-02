@@ -1,7 +1,7 @@
 // @ts-check
 import { gardenReceiptActorMatches } from "./property-economy.mjs";
 import { createHash } from "node:crypto";
-import { canonical } from "../backends/session-contract.mjs";
+import { canonical } from "../core/canonical-value.mjs";
 import { Board } from "../core/board.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 

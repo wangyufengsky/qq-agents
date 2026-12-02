@@ -188,6 +188,10 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: 192.0.2.1:3210' http://127.0.0.1:3210/api/status)" = 403
       - name: Verify the bundled offline world pack
         run: docker exec qq-agents-ci node scripts/gaia-packs.mjs verify --manifest src/gaia/packs/rose.json
+      - name: Verify the installed world migration entry point
+        run: |
+          docker exec qq-agents-ci mkdir /tmp/gaia-empty-installation
+          docker exec qq-agents-ci node scripts/gaia-unification.mjs inventory --data /tmp/gaia-empty-installation
       - if: failure()
         run: docker logs qq-agents-ci
       - name: Build and start the pinned NapCat gateway with an empty profile

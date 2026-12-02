@@ -8,6 +8,7 @@ import {
   stateFile,
   currentFile,
 } from "./generation.mjs";
+import { createCultivatedGardenService } from "./ecology-garden-runtime.mjs";
 import { WorldKernel } from "./kernel.mjs";
 
 /** Operator commands can also act on standalone test worlds. An installed
@@ -31,32 +32,38 @@ export function openOfflineWorld(directory, initialize = false) {
     : path.basename(dir) === "gaia" && looksInstalled(parent)
       ? parent
       : undefined;
-  if (!root) {
-    if (initialize) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const world = new WorldKernel(path.join(dir, "gaia.sqlite"), {
-      create: initialize,
-    });
-    return { world, close: () => world.close() };
-  }
-  const lock = acquireProcessLock(root);
+  if (!root && initialize) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lock = root ? acquireProcessLock(root) : undefined;
+  let opened;
   try {
-    const active = selectedWorldPaths(root);
-    checkWorldStartup(active);
-    const world = new WorldKernel(
-      path.join(path.dirname(active.config), "gaia", "gaia.sqlite"),
-    );
+    if (root) {
+      const active = selectedWorldPaths(root);
+      checkWorldStartup(active);
+      dir = path.join(path.dirname(active.config), "gaia");
+    }
+    const world = new WorldKernel(path.join(dir, "gaia.sqlite"), {
+      create: !root && initialize,
+    });
+    opened = world;
+    // Drain already admitted garden windows without granting offline wall time.
+    if (world.db.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get())
+      createCultivatedGardenService(world);
     return {
       world,
       close: () => {
         try {
           world.close();
         } finally {
-          lock.release();
+          lock?.release();
         }
       },
     };
   } catch (error) {
-    lock.release();
+    try {
+      opened?.close();
+    } finally {
+      lock?.release();
+    }
     throw error;
   }
 }

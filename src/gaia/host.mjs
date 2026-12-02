@@ -101,10 +101,22 @@ export class GaiaHost {
     const file = this.#worldFile();
     this.close();
     const memory = this.runtime.memory.db;
-    const expected = registeredWorldId(this.runtime.memory.db);
+    const expected = registeredWorldId(memory);
     const existing = existsSync(file);
+    let initialize = !existing;
     if (existing) {
-      readWorldDatabase(file, (db) => this.#assertWorldPair(db, expected));
+      initialize = readWorldDatabase(file, (db) => {
+        // Schema creation commits before the first world transaction.
+        const interruptedFirstStart =
+          !expected &&
+          !db
+            .prepare(
+              "SELECT 1 FROM world UNION ALL SELECT 1 FROM places UNION ALL SELECT 1 FROM events LIMIT 1",
+            )
+            .get();
+        if (!interruptedFirstStart) this.#assertWorldPair(db, expected);
+        return interruptedFirstStart;
+      });
     } else {
       if (expected) throw Error("GAIA_NOT_INITIALIZED");
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -114,7 +126,7 @@ export class GaiaHost {
       clock: () => this.runtime.now(),
     });
     try {
-      if (!existing) world.initialize();
+      if (initialize) world.initialize();
       const { worldId } = world.clockState();
       this.#assertWorldPair(world.db, expected);
       if (!expected) {

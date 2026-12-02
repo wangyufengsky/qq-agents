@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { temp } from "./helpers.mjs";
+import { openOfflineWorld } from "../src/gaia/offline-world.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
@@ -144,4 +148,44 @@ test("native garden uses one world database for plots, journal, receipts and ela
       .all(),
     [],
   );
+});
+
+test("offline runner settles admitted garden days without counting offline time", (t) => {
+  const root = temp(t);
+  const dir = path.join(root, "gaia");
+  mkdirSync(dir);
+  writeFileSync(path.join(root, "config.json"), "{}");
+  const world = new WorldKernel(path.join(dir, "gaia.sqlite"), {
+    create: true,
+    clock: () => 0,
+  });
+  try {
+    world.initialize();
+    world.db.exec(
+      "CREATE TABLE habitat_residents(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL)",
+    );
+    const garden = createCultivatedGardenService(world);
+    const settings = defaultGardenSettings();
+    settings.speed = 1;
+    settings.events.rate = 0;
+    settings.weather = fixedWeather();
+    garden.initialize(0, settings);
+    garden.syncClock(0, true, false);
+    // Crash after the active host admitted two days, before it settled either day.
+    world.sampleTime(2 * DAY);
+  } finally {
+    world.close();
+  }
+  const offline = openOfflineWorld(root);
+  try {
+    const result = offline.world.advance(5 * DAY);
+    assert.equal(result.processed, 2);
+    assert.equal(result.backlogged, false);
+    assert.equal(result.logicalMs, 5 * DAY);
+    assert.equal(new CultivatedGardenState(offline.world.db).clock(), 2 * DAY);
+    assert.equal(new CultivatedGardenClimate(offline.world.db).latest().day, 3);
+    assert.equal(offline.world.advance(6 * DAY).processed, 0);
+  } finally {
+    offline.close();
+  }
 });

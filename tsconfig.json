@@ -11,6 +11,7 @@
   },
   "include": [
     "src/core/sqlite-transaction.mjs",
+    "src/core/canonical-value.mjs",
     "src/core/sqlite-fingerprint.mjs",
     "src/core/state-file.mjs",
     "src/updates/world-preflight.mjs",
