@@ -106,6 +106,24 @@ export function sharedLayoutPairMatches(source, target, worldId) {
   return source.phase === "rollback";
 }
 
+/** @param {DatabaseSync|null} memory @param {DatabaseSync|null} world */
+export function sharedSourceAtCut(memory, world) {
+  const source = memory ? sharedLayoutMigration(memory) : undefined;
+  const target = world ? sharedLayoutTarget(world) : undefined;
+  const worldId = world?.prepare("SELECT id FROM world").get()?.id;
+  if (!sharedLayoutPairMatches(source, target, worldId))
+    throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+  const inWorld =
+    source?.phase === "world" ||
+    source?.phase === "rollback" ||
+    (source?.phase === "frozen" && target?.phase === "ready");
+  return {
+    authority: inWorld ? "world" : "memory",
+    sourcePhase: source?.phase ?? null,
+    targetPhase: target?.phase ?? null,
+  };
+}
+
 /** @param {DatabaseSync} memory */
 function createSourceFence(memory) {
   memory.exec(sourceTable);
@@ -131,7 +149,7 @@ function createSourceFence(memory) {
 }
 
 /** @param {DatabaseSync} db */
-function readRows(db) {
+export function readLegacySharedRows(db) {
   return {
     layouts: db
       .prepare(
@@ -146,7 +164,7 @@ function readRows(db) {
   };
 }
 
-/** @param {DatabaseSync} db @param {ReturnType<typeof readRows>} rows */
+/** @param {DatabaseSync} db @param {ReturnType<typeof readLegacySharedRows>} rows */
 function replaceRows(db, rows) {
   db.exec(
     `DELETE FROM home_layouts WHERE ${shared}; DELETE FROM home_operations WHERE ${shared}`,
@@ -177,6 +195,18 @@ function appendFact(db, type, payload) {
   ).run(worldState(db).logical_ms, type, JSON.stringify(payload), place);
 }
 
+/** @param {DatabaseSync} world */
+function assertLegacyLayoutWorld(world) {
+  if (
+    world
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='habitat_scene_layouts'",
+      )
+      .get()
+  )
+    throw conflict();
+}
+
 /**
  * Offline administration, protected by the bridge process lock at the CLI.
  * Each phase is independently durable. A frozen source is never writable.
@@ -184,6 +214,7 @@ function appendFact(db, type, payload) {
  * @param {DatabaseSync} world
  */
 export function migrateSharedLayouts(memory, world) {
+  assertLegacyLayoutWorld(world);
   const worldId = worldState(world).id;
   const source = withImmediateTransaction(memory, () => {
     createSourceFence(memory);
@@ -215,7 +246,7 @@ export function migrateSharedLayouts(memory, world) {
         (target.phase !== "sealed" || target.source_id !== source.source_id))
     )
       throw conflict();
-    replaceRows(world, readRows(memory));
+    replaceRows(world, readLegacySharedRows(memory));
     world
       .prepare(
         `INSERT INTO habitat_layout_target VALUES(1,?,?,'ready')
@@ -241,6 +272,7 @@ export function migrateSharedLayouts(memory, world) {
 
 /** @param {DatabaseSync} memory @param {DatabaseSync} world */
 export function rollbackSharedLayouts(memory, world) {
+  assertLegacyLayoutWorld(world);
   const worldId = worldState(world).id;
   const source = withImmediateTransaction(memory, () => {
     const current = sharedLayoutMigration(memory);
@@ -262,7 +294,7 @@ export function rollbackSharedLayouts(memory, world) {
         migrationId: source.migration_id,
       });
     });
-    const rows = readRows(world);
+    const rows = readLegacySharedRows(world);
     withImmediateTransaction(memory, () => {
       const current = sharedLayoutMigration(memory);
       if (

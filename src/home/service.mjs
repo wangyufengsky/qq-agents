@@ -9,8 +9,7 @@ import {
 import { HomeSocialService } from "./social-service.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
-import { dirname, join } from "node:path";
-import { withSharedLayoutAuthority } from "../gaia/habitat-layout.mjs";
+import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
 import { assertHabitatVisitGrant } from "../gaia/habitat-visit.mjs";
 import { StoryCircle } from "./story-circle.mjs";
 import { recordGardenObservation } from "./garden-console.mjs";
@@ -27,7 +26,6 @@ export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
     this.runtime = runtime;
-    this.store = new HomeStore(runtime.memory.db);
     this.garden = new GardenService(runtime.memory, (now, sample) =>
       runtime.gaia.gardenTime(now, sample),
     );
@@ -36,7 +34,7 @@ export class HomeService {
       moment,
       now,
     ) => recordGardenObservation(runtime, owner.id, moment, now);
-    this.stories = new StoryCircle(runtime.memory);
+    this.stories = new StoryCircle(() => runtime.gaia.layoutDatabase());
     this.gardenDelegations = new GardenDelegations(runtime, this);
     this.identityReady = false;
     this.social = new HomeSocialService(runtime, this, {
@@ -150,7 +148,7 @@ export class HomeService {
     const key = this.target(type, agentId),
       result =
         type === "room"
-          ? this.store.read(key, defaultLayout(type))
+          ? this.rooms.store.layouts.read(key, defaultLayout(type))
           : this.withSharedLayout((store) =>
               store.read(key, defaultLayout(type)),
             );
@@ -170,11 +168,8 @@ export class HomeService {
   }
   /** @template T @param {(store:HomeStore,options?:Parameters<HomeStore["commit"]>[5])=>T} use */
   withSharedLayout(use) {
-    return withSharedLayoutAuthority(
-      this.runtime.memory.db,
-      () => join(dirname(this.runtime.configStore.file), "gaia", "gaia.sqlite"),
-      use,
-    );
+    const db = this.runtime.gaia.layoutDatabase();
+    return use(new HomeStore(db, "world"), worldLayoutCommitOptions(db));
   }
   /**
    * Callers derive the viewer from a trusted role context. An absent viewer
