@@ -1,4 +1,5 @@
 // @ts-check
+import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
 import {
   deliveredPropertyGift,
@@ -353,6 +354,7 @@ export function offerGardenPropertyGiftExperience(
 
 /** @param {any} runtime @param {any} ctx @param {any} receipt @param {()=>boolean} current */
 export function offerGardenCareExperience(runtime, ctx, receipt, current) {
+  if (receipt[legacyGardenReplay]) return receipt;
   if (receipt.surprise)
     return offerGardenSurprises(runtime, ctx, receipt, current);
   if (!receipt.careFactId) return receipt;

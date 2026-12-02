@@ -91,11 +91,42 @@ export function readLegacyGardenEconomy(db) {
   };
 }
 
+/** The old ledger predates per-command generations. For compatibility only,
+ * preserve the actor generation that could read the old receipt at the cut.
+ * @param {Db} source
+ */
+export function readLegacyGardenReceiptFences(source) {
+  if (
+    !["garden_actions", "garden_state", "home_identities"].every((name) =>
+      hasTable(source, name),
+    )
+  )
+    return [];
+  return source
+    .prepare(
+      `
+    SELECT h.agent_id,h.generation
+    FROM home_identities AS h JOIN garden_state AS s ON s.id=1
+    JOIN json_each(s.settings,'$.roles') AS grant ON grant.key=h.agent_id AND grant.value=h.generation
+    WHERE h.active=1 AND EXISTS (
+      SELECT 1 FROM garden_actions AS a WHERE a.actor_kind='agent' AND a.actor_id=h.agent_id
+    )
+    ORDER BY h.agent_id
+  `,
+    )
+    .all();
+}
+
 /** @param {Db} source @param {Db} destination */
 export function migrateLegacyGardenEconomy(source, destination) {
   const snapshot = readLegacyGardenEconomy(source);
   if (!snapshot) return false;
   importGardenEconomy(destination, snapshot);
+  const fence = destination.prepare(
+    "INSERT INTO property_garden_receipt_fences VALUES(?,?)",
+  );
+  for (const row of readLegacyGardenReceiptFences(source))
+    fence.run(row.agent_id, row.generation);
   if (hasTable(source, "garden_actions")) {
     const save = destination.prepare(
       "INSERT INTO property_garden_actions VALUES(?,?,?,NULL,?,?,?,?,?,?)",

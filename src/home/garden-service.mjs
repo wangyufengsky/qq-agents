@@ -25,7 +25,11 @@ import {
   hasGardenFacility,
   viewGardenFacilities,
 } from "./garden-facilities.mjs";
-import { addGardenHarvest } from "../gaia/property-economy.mjs";
+import {
+  addGardenHarvest,
+  gardenReceiptActorMatches,
+  replayGardenActionReceipt,
+} from "../gaia/property-economy.mjs";
 import { GardenCalendar } from "./garden-calendar.mjs";
 import {
   cropId,
@@ -556,11 +560,15 @@ export class GardenService {
         if (
           prior.digest !== digest ||
           (actor.kind === "agent" &&
-            prior.actor_generation !== owner?.generation)
+            !gardenReceiptActorMatches(
+              this.db,
+              actor.id,
+              owner?.generation,
+              prior.actor_generation,
+            ))
         )
           throw Error("GARDEN_REQUEST_CONFLICT");
-        const result = JSON.parse(String(prior.result));
-        return { ...result, replayed: true };
+        return replayGardenActionReceipt(prior.result, prior.actor_generation);
       }
       validate?.(action);
       let state = this.requireState();

@@ -17,8 +17,10 @@ import { parseGardenAction } from "../home/garden-service.mjs";
 import {
   consumeGardenHarvest,
   creditGardenStock,
+  gardenReceiptActorMatches,
   postGardenBalance,
   readGardenEconomy,
+  replayGardenActionReceipt,
 } from "./property-economy.mjs";
 import {
   createGardenProperty,
@@ -577,14 +579,16 @@ export function performGardenPropertyAction(
     if (prior) {
       if (
         prior.digest !== digest ||
-        (prior.actor_generation &&
-          prior.actor_generation !== actor.generation) ||
         (actor.kind === "agent" &&
-          action.kind === "gift" &&
-          !prior.actor_generation)
+          !gardenReceiptActorMatches(
+            db,
+            actor.id,
+            actor.generation,
+            prior.actor_generation,
+          ))
       )
         throw Error("GARDEN_REQUEST_CONFLICT");
-      return { ...JSON.parse(String(prior.result)), replayed: true };
+      return replayGardenActionReceipt(prior.result, prior.actor_generation);
     }
     const garden = db
       .prepare("SELECT enabled,elapsed FROM ecology_garden WHERE id=1")

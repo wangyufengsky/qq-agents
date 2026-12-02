@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenReceiptActorMatches } from "./property-economy.mjs";
 import { createHash } from "node:crypto";
 import { canonical } from "../backends/session-contract.mjs";
 import { Board } from "../core/board.mjs";
@@ -79,12 +80,16 @@ export function reserveHabitatSource(
 
 /** @param {import("node:sqlite").DatabaseSync} db @param {string} agentId @param {string} requestId @param {string} generation */
 export function currentGardenReceipt(db, agentId, requestId, generation) {
-  return db
+  const row = db
     .prepare(
-      `SELECT seq FROM property_garden_actions
-      WHERE actor_kind='agent' AND actor_id=? AND request_id=? AND actor_generation=?`,
+      `SELECT seq,actor_generation FROM property_garden_actions
+      WHERE actor_kind='agent' AND actor_id=? AND request_id=?`,
     )
-    .get(agentId, requestId, generation);
+    .get(agentId, requestId);
+  return row &&
+    gardenReceiptActorMatches(db, agentId, generation, row.actor_generation)
+    ? { seq: row.seq }
+    : undefined;
 }
 
 /** @param {any} runtime @param {SourceRequest} request @param {string} agentId */
@@ -106,17 +111,21 @@ export function authoritativeHabitatReceipt(runtime, request, agentId) {
     }
     case "service:garden": {
       const statement =
-        "SELECT seq,at,json_extract(result,'$.revision') AS revision FROM";
+        "SELECT seq,at,actor_generation,json_extract(result,'$.revision') AS revision FROM";
       const predicate =
         "WHERE actor_kind='agent' AND actor_id=? AND request_id=?";
       const world = runtime.gaia.gardenPropertyWorld();
       const row = world?.db
-        .prepare(
-          `${statement} property_garden_actions ${predicate}
-        AND (actor_generation IS NULL OR actor_generation=?)`,
+        .prepare(`${statement} property_garden_actions ${predicate}`)
+        .get(agentId, request.source_key);
+      return row &&
+        world &&
+        gardenReceiptActorMatches(
+          world.db,
+          agentId,
+          request.generation,
+          row.actor_generation,
         )
-        .get(agentId, request.source_key, request.generation);
-      return row
         ? {
             domain: "garden",
             id: String(row.seq),

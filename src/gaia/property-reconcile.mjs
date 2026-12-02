@@ -1,7 +1,10 @@
 // @ts-check
 import { gardenPropertyEntityId } from "./property-items-import.mjs";
 import { canonical } from "../backends/session-contract.mjs";
-import { readLegacyGardenEconomy } from "./property-economy-import.mjs";
+import {
+  readLegacyGardenEconomy,
+  readLegacyGardenReceiptFences,
+} from "./property-economy-import.mjs";
 import { readGardenEconomy } from "./property-economy.mjs";
 import {
   legacyPropertyPrincipal,
@@ -280,6 +283,11 @@ export function reconcileLegacyGardenProperty(source, world) {
     ),
     merchants: compare(expectedMerchants, candidateMerchants, (row) =>
       String(row.event_id),
+    ),
+    receiptFences: compare(
+      readLegacyGardenReceiptFences(source),
+      rows(world, "property_garden_receipt_fences"),
+      (row) => String(row.agent_id),
     ),
     actions: compare(
       rows(source, "garden_actions").map(action),

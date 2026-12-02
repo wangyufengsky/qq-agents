@@ -22,7 +22,44 @@ CREATE TABLE property_garden_actions (
   UNIQUE(actor_kind,actor_id,request_id)
 );
 CREATE INDEX property_garden_actions_turn ON property_garden_actions(actor_id,turn_id);
+CREATE TABLE IF NOT EXISTS property_garden_receipt_fences (
+  agent_id TEXT PRIMARY KEY,
+  generation TEXT NOT NULL
+);
 `;
+
+/** An unbound legacy receipt remains historical. Its frozen, still
+ * authorized recipient can replay the original input without claiming authorship.
+ * @param {Db} db @param {string} agentId @param {string|undefined} generation
+ * @param {unknown} recorded
+ */
+export function gardenReceiptActorMatches(db, agentId, generation, recorded) {
+  if (typeof generation !== "string") return false;
+  if (recorded != null) return recorded === generation;
+  return Boolean(
+    db
+      .prepare(
+        `
+    SELECT 1 FROM property_garden_receipt_fences AS f
+    JOIN habitat_residents AS r USING(agent_id,generation)
+    JOIN ecology_garden_settings AS s ON s.id=1
+    JOIN json_each(s.settings,'$.roles') AS grant ON grant.key=f.agent_id AND grant.value=f.generation
+    WHERE f.agent_id=? AND f.generation=? AND r.active=1
+  `,
+      )
+      .get(agentId, generation),
+  );
+}
+
+export const legacyGardenReplay = Symbol("legacyGardenReplay");
+
+/** @param {unknown} saved @param {unknown} recorded */
+export function replayGardenActionReceipt(saved, recorded) {
+  const result = { ...JSON.parse(String(saved)), replayed: true };
+  if (recorded == null)
+    Object.defineProperty(result, legacyGardenReplay, { value: true });
+  return result;
+}
 
 export const gardenEconomySchema = `
 CREATE TABLE property_garden_craft_facilities (
