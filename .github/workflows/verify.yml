@@ -123,7 +123,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 60326795b9cafa059e998824d79d8dfe993a2f76
+          ref: 1542590b58647d5d84ef63df0574d5aa88abbd9b
           path: gaia-legacy-release
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,7 +152,7 @@ jobs:
           GAIA_GARDEN_LEGACY_RELEASE: ${{ github.workspace }}/gaia-legacy-release
           GAIA_GARDEN_PREWEATHER: ${{ github.workspace }}/gaia-preweather-baseline
         run: |
-          test "$(git -C "$GAIA_GARDEN_LEGACY_RELEASE" rev-parse HEAD)" = 60326795b9cafa059e998824d79d8dfe993a2f76
+          test "$(git -C "$GAIA_GARDEN_LEGACY_RELEASE" rev-parse HEAD)" = 1542590b58647d5d84ef63df0574d5aa88abbd9b
           test "$(git -C "$GAIA_GARDEN_PREWEATHER" rev-parse HEAD)" = d4aee842bdb217161600a1e485e1c11e28cb82b8
           node --test --test-timeout=120000 test/gaia-legacy-garden-formats.test.mjs
       - name: Install the locked Playwright Chromium
