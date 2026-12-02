@@ -60,12 +60,21 @@ function readSqlite(file, query, ...args) {
   }
 }
 
-async function startBridge(t, data) {
+async function startBridge(t, data, archived, report) {
+  const trace = fileURLToPath(
+    new URL("./fixtures/gaia-u7-retired-access.mjs", import.meta.url),
+  );
   const child = spawn(
     process.execPath,
-    [entry, "--data", data, "--port", "0", "--live"],
+    ["--import", trace, entry, "--data", data, "--port", "0", "--live"],
     {
       stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        GAIA_U7_TRACE_ROOT: data,
+        GAIA_U7_TRACE_ARCHIVE: archived,
+        GAIA_U7_TRACE_REPORT: report,
+      },
     },
   );
   let failure = "";
@@ -123,7 +132,14 @@ async function startBridge(t, data) {
       return { status: response.status, value };
     });
   }
-  return { call, stop };
+  const stopAndVerifyTrace = async () => {
+    assert.equal(await stop(), 0);
+    const journal = JSON.parse(fs.readFileSync(report, "utf8"));
+    assert.ok(journal.sql > 0 && journal.filesystem > 0);
+    assert.equal(journal.oldTables, 0, JSON.stringify(journal));
+    assert.equal(journal.oldPaths, 0, JSON.stringify(journal));
+  };
+  return { call, stopAndVerifyTrace, origin, token };
 }
 
 for (const paired of [false, true]) {
@@ -286,18 +302,33 @@ for (const paired of [false, true]) {
         }
       }
       verifySourcesRetired();
-      const first = await startBridge(t, data);
+      const first = await startBridge(
+        t,
+        data,
+        archived,
+        path.join(base, "first-trace.json"),
+      );
       await checkClients(first);
-      assert.equal(await first.stop(), 0);
+      await first.stopAndVerifyTrace();
       const { continueMigratedResidents } =
         await import("./fixtures/gaia-u7-role-flow.mjs");
       const continuity =
         paired &&
         (await continueMigratedResidents(worldRoot, old, cut.worldId));
       const priorSequence = table("SELECT max(seq) AS seq FROM events")[0].seq;
-      const second = await startBridge(t, data);
+      const second = await startBridge(
+        t,
+        data,
+        archived,
+        path.join(base, "second-trace.json"),
+      );
       await checkClients(second, Boolean(continuity));
-      assert.equal(await second.stop(), 0);
+      if (paired && process.env.GAIA_UNIFICATION_TEST_BROWSER === "1") {
+        const { checkMigratedBrowser } =
+          await import("./fixtures/gaia-u7-browser.mjs");
+        await checkMigratedBrowser(second.origin, second.token);
+      }
+      await second.stopAndVerifyTrace();
       verifySourcesRetired();
       assert.equal(table("SELECT id FROM world")[0].id, cut.worldId);
       assert.ok(
