@@ -1,5 +1,5 @@
 // @ts-check
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { habitatVisitGrants, withHabitatVisitGrant } from "./habitat-visit.mjs";
 import {
@@ -49,18 +49,23 @@ export class GaiaHost {
       : [];
   }
 
+  #worldFile() {
+    return join(dirname(this.runtime.configStore.file), "gaia", "gaia.sqlite");
+  }
+
   #open() {
     if (this.#world) return this.#world;
-    const directory = join(dirname(this.runtime.configStore.file), "gaia");
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const world = new WorldKernel(join(directory, "gaia.sqlite"), {
+    const file = this.#worldFile();
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const world = new WorldKernel(file, {
       create: true,
       clock: () => this.runtime.now(),
     });
     try {
       world.initialize();
       world.setupCommunity();
-      world.releaseAbsentResidents(this.#roles());
+      const roles = new Set(this.#roles());
+      world.releaseResidents((id) => !roles.has(id));
     } catch (error) {
       world.close();
       throw error;
@@ -77,24 +82,34 @@ export class GaiaHost {
     this.#bound.set(agentId, generation);
   }
 
-  tick() {
-    if (this.runtime.closed) return this.close();
-    const config = this.runtime.config.gaia;
-    if (!config?.enabled) {
-      const retained = config?.avatarRoles ?? [];
-      // A single save can both disable the host and remove residents.
-      // Settle departures before closing so a later rejoin cannot finish old work.
-      if ([...this.#bound.keys()].some((id) => !retained.includes(id)))
-        this.#world?.releaseAbsentResidents(retained);
-      return this.close();
+  /** Finish departed residents' work without starting or advancing the host.
+   * @param {string[]} ids */
+  settleDepartures(ids) {
+    if (!ids.length) return;
+    const file = this.#worldFile();
+    if (!this.#world && !existsSync(file)) return;
+    /** @type {WorldKernel | undefined} */
+    let temporary;
+    try {
+      const world = this.#world ?? (temporary = new WorldKernel(file));
+      const departed = new Set(ids);
+      world.releaseResidents((id) => departed.has(id));
+      for (const id of departed) this.#bound.delete(id);
+    } catch (cause) {
+      throw Error("GAIA_HOST_UNAVAILABLE", { cause });
+    } finally {
+      temporary?.close();
     }
+  }
+
+  tick() {
+    if (!this.runtime.config.gaia?.enabled || this.runtime.closed)
+      return this.close();
     const roles = this.#roles();
     const world = this.#open();
-    const left = [...this.#bound.keys()].filter((id) => !roles.includes(id));
-    if (left.length) {
-      world.releaseAbsentResidents(roles);
-      for (const id of left) this.#bound.delete(id);
-    }
+    this.settleDepartures(
+      [...this.#bound.keys()].filter((id) => !roles.includes(id)),
+    );
     for (const id of roles) {
       this.#bind(world, id);
       if (world.currentVisit(id)) {
