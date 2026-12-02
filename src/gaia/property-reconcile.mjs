@@ -82,16 +82,19 @@ function lot(row) {
   };
 }
 
-/** @param {Row} row */
-function item(row) {
+/** @param {Row} row @param {Map<string,unknown>} ownerRooms */
+function item(row, ownerRooms) {
+  const owner = principal(row.owner);
   return {
     id: row.id,
     entity: row.entity_id ?? gardenPropertyEntityId(String(row.id)),
     placement: row.placement ?? "stored",
+    place: row.place_id ?? ownerRooms.get(owner) ?? "property:garden-storage",
+    portable: row.portable ?? Number(!row.consumed),
     type: row.gift_id,
     name: row.name,
     usable: row.usable,
-    owner: principal(row.owner),
+    owner,
     consumed: row.consumed,
     source: row.source_id ?? null,
     slot: row.slot ?? null,
@@ -153,14 +156,24 @@ export function reconcileLegacyGardenProperty(source, world) {
     delta: row.delta,
     balance: row.balance,
   }));
-  const expectedItems = rows(source, "garden_items").map(item);
+  const ownerRooms = new Map(
+    rows(
+      world,
+      "property_principals",
+      `SELECT p.id,a.room_id FROM property_principals p
+    JOIN avatars a ON a.entity_id=p.avatar_id`,
+    ).map(({ id, room_id }) => [id, room_id]),
+  );
+  const expectedItems = rows(source, "garden_items").map((row) =>
+    item(row, ownerRooms),
+  );
   const worldItems = rows(
     world,
     "property_garden_items",
-    `SELECT d.original_id AS id,d.entity_id,i.placement,i.item_type AS gift_id,
+    `SELECT d.original_id AS id,d.entity_id,i.placement,e.place_id,i.portable,i.item_type AS gift_id,
     d.name,d.usable,i.owner,d.consumed,d.source_id,d.slot,d.description,d.public_note,d.event_note,d.craft_meta
-    FROM property_garden_items d JOIN society_items i ON i.id=d.entity_id`,
-  ).map(item);
+    FROM property_garden_items d JOIN society_items i ON i.id=d.entity_id JOIN entities e ON e.id=i.id`,
+  ).map((row) => item(row, ownerRooms));
   const expectedTransfers = rows(source, "garden_item_transfers").map(transfer);
   const worldTransfers = rows(
     world,
