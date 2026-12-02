@@ -215,33 +215,6 @@ export function upgradeDreamProvenance(db) {
   }
 }
 
-// This index belongs to the shared board. Keep the first encounter's sequence
-// so opening an old post can make it eligible after a dream has advanced.
-/** @param {import("node:sqlite").DatabaseSync} db */
-export function initializeBoardEncounters(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS board_encounters (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, entry_id TEXT NOT NULL,
-    UNIQUE(agent_id,entry_id));
-    CREATE INDEX IF NOT EXISTS board_encounters_cursor ON board_encounters(agent_id,seq);
-    INSERT OR IGNORE INTO board_encounters(agent_id,entry_id)
-      SELECT author_id,id FROM board_entries WHERE author_kind='agent'
-      UNION SELECT author_id,post_id FROM board_entries WHERE author_kind='agent' AND post_id IS NOT NULL
-      UNION SELECT author_id,reply_to FROM board_entries WHERE author_kind='agent' AND reply_to IS NOT NULL
-      UNION SELECT m.agent_id,e.id FROM board_mention_seen m JOIN board_entries e ON e.seq=m.entry_seq
-      UNION SELECT m.agent_id,e.id FROM board_reads m JOIN board_entries e ON e.seq<=m.seq;
-    CREATE VIEW IF NOT EXISTS dream_board_sources AS
-      SELECT x.seq,x.agent_id,e.id,e.author_kind,e.author_id,e.post_id,
-        coalesce(p.title,e.title) AS title,e.body,e.created_at
-      FROM board_encounters x JOIN board_entries e ON e.id=x.entry_id
-      LEFT JOIN board_entries p ON p.id=e.post_id
-      WHERE e.removed_at IS NULL AND (e.post_id IS NULL OR (p.id IS NOT NULL AND p.removed_at IS NULL));
-    CREATE TRIGGER IF NOT EXISTS board_author_encounter AFTER INSERT ON board_entries
-    WHEN NEW.author_kind='agent' BEGIN
-      INSERT OR IGNORE INTO board_encounters(agent_id,entry_id) VALUES
-        (NEW.author_id,NEW.id),(NEW.author_id,NEW.post_id),(NEW.author_id,NEW.reply_to);
-    END;`);
-}
-
 // Role exports preserve source order and translate SQLite rowids into positions.
 export const DREAM_PORTABLE_CURSOR = "role-source-position-v1";
 

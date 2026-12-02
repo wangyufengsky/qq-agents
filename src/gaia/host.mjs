@@ -26,6 +26,7 @@ import {
   gameSubworldStatus,
   readGameSubworld,
 } from "./subworld-game.mjs";
+import { attachWorldEvidence } from "../dream/board-history.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 import { readWorldDatabase } from "./storage.mjs";
@@ -74,6 +75,11 @@ export class GaiaHost {
       world.initialize();
       world.setupCommunity();
       initializeWorldLayouts(world.db);
+      attachWorldEvidence(
+        this.runtime.memory.db,
+        file,
+        String(world.db.prepare("SELECT id FROM world").get()?.id),
+      );
       const roles = new Set(this.#roles());
       world.releaseResidents((id) => !roles.has(id));
     } catch (error) {

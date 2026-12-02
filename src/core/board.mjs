@@ -88,7 +88,8 @@ const like = (text) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 export class Board {
   /** @param {import("node:sqlite").DatabaseSync} db */
-  constructor(db) {
+  constructor(db, afterWithdrawal = () => {}) {
+    this.afterWithdrawal = afterWithdrawal;
     this.db = db;
   }
   /** @param {string} id */
@@ -693,18 +694,20 @@ export class Board {
   /** Administrator moderation of any entry.
    * @param {string} id @param {number} now */
   remove(id, now) {
-    return withImmediateTransaction(this.db, () => {
+    const result = withImmediateTransaction(this.db, () => {
       const row = /** @type {any} */ (this.get(id));
       if (!row) throw Error("BOARD_ENTRY_NOT_FOUND");
       this.hide(row, ADMIN_AUTHOR, now);
       return this.entries([this.get(id)])[0];
     });
+    this.afterWithdrawal();
+    return result;
   }
   /** An author taking back their own post or comment. It still counts for
    * that day's quota, like a removal.
    * @param {Author} author @param {string} id @param {number} now */
   retract(author, id, now) {
-    return withImmediateTransaction(this.db, () => {
+    const result = withImmediateTransaction(this.db, () => {
       const row = /** @type {any} */ (this.get(id));
       if (!row || row.removed_at) throw Error("BOARD_ENTRY_NOT_FOUND");
       if (row.author_kind !== author.kind || row.author_id !== author.id)
@@ -712,5 +715,7 @@ export class Board {
       this.hide(row, author, now);
       return this.entries([this.get(id)])[0];
     });
+    this.afterWithdrawal();
+    return result;
   }
 }

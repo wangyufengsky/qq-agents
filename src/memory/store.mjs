@@ -1,10 +1,13 @@
+import {
+  initializeWorldEvidence,
+  reconcileBoardWithdrawals,
+} from "../dream/board-history.mjs";
 import { recordCognitionContext } from "../dream/influence.mjs";
 import { chatText, chatDisplayFields } from "./chat-word-mask.mjs";
 import { initializeDreamPurge, reconcileDreamPurges } from "../dream/purge.mjs";
 import {
   DREAM_SCHEMA_VERSION,
   upgradeDreamProvenance,
-  initializeBoardEncounters,
   exportDreamCheckpoint,
   initializeDreamTables,
 } from "../dream/schema.mjs";
@@ -184,24 +187,12 @@ export class MemoryStore {
       CREATE TABLE IF NOT EXISTS creative_intentions(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_inspiration ON creative_intentions(agent_id,json_extract(value,'$.inspiration.dreamId'),json_extract(value,'$.inspiration.index'));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_project ON creative_intentions(agent_id,json_extract(value,'$.projectId'));
-      CREATE TABLE IF NOT EXISTS board_entries(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,post_id TEXT,reply_to TEXT,author_kind TEXT NOT NULL,author_id TEXT NOT NULL,request_id TEXT,title TEXT NOT NULL,body TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,removed_at TEXT,UNIQUE(author_kind,author_id,request_id));
-      CREATE TABLE IF NOT EXISTS board_restatements(entry_id TEXT PRIMARY KEY,source_id TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS board_threads ON board_entries(post_id,seq);
-      CREATE INDEX IF NOT EXISTS board_quota ON board_entries(author_kind,author_id,day);
       CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_reads(agent_id TEXT PRIMARY KEY,seq INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_mentions(entry_seq INTEGER NOT NULL,target_kind TEXT NOT NULL,target_id TEXT NOT NULL,PRIMARY KEY(entry_seq,target_kind,target_id));
-      CREATE INDEX IF NOT EXISTS board_mention_targets ON board_mentions(target_kind,target_id,entry_seq);
-      CREATE TABLE IF NOT EXISTS board_pins(post_id TEXT PRIMARY KEY,pinned_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_mention_seen(agent_id TEXT NOT NULL,entry_seq INTEGER NOT NULL,PRIMARY KEY(agent_id,entry_seq));
-      CREATE TABLE IF NOT EXISTS board_reactions(entry_seq INTEGER NOT NULL,actor_kind TEXT NOT NULL,actor_id TEXT NOT NULL,emoji TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(entry_seq,actor_kind,actor_id,emoji));
-      CREATE INDEX IF NOT EXISTS board_reaction_quota ON board_reactions(actor_kind,actor_id,day);
-      CREATE TABLE IF NOT EXISTS board_removals(entry_seq INTEGER PRIMARY KEY,by_kind TEXT NOT NULL,by_id TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_post_tags(entry_seq INTEGER PRIMARY KEY,tag TEXT NOT NULL);
       `),
       );
       // agentId|eventId of voice messages whose transcript is still running.
       this.transcribing = new Set();
+      initializeWorldEvidence(this.db);
       migrateSearch(this.db, version);
       if (version < 4) this.transaction(() => migrateIdentity(this.db));
       initializeRecallHealth(this.db);
@@ -222,7 +213,6 @@ export class MemoryStore {
         this.transaction(() => {
           initializeDreamTables(this.db);
           if (version < 10) upgradeDreamProvenance(this.db);
-          initializeBoardEncounters(this.db);
           this.db.exec(`PRAGMA user_version=${DREAM_SCHEMA_VERSION}`);
         });
       migrateHomeSocial(this.db);
@@ -268,6 +258,7 @@ export class MemoryStore {
   }
   bind(agentId) {
     assertMemoryAgentId(agentId);
+    reconcileBoardWithdrawals(this.db);
     return new AgentMemory(this, agentId);
   }
 }
@@ -1517,6 +1508,7 @@ class AgentMemory {
       );
   }
   export() {
+    reconcileBoardWithdrawals(this.db);
     const tables = {};
     // Restore reassigns seq in export order; keep it ascending so equal-time order survives.
     for (const name of EXPORT_TABLES) {
