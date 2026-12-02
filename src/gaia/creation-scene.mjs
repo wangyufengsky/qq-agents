@@ -275,13 +275,20 @@ export function expireCreationProposal(ctx, id) {
   });
 }
 
-/** @param {WorldKernel} world @param {string} agentId @param {unknown} input @param {string[]} eligibleIds */
-export function creationSceneAct(world, agentId, input, eligibleIds) {
+/** @param {WorldKernel} world @param {string} agentId @param {unknown} input @param {string[]} eligibleIds @param {()=>void} [authorize] */
+export function creationSceneAct(
+  world,
+  agentId,
+  input,
+  eligibleIds,
+  authorize,
+) {
   const args = creationSceneCommandSchema.parse(input);
   const digest = createHash("sha256")
     .update(JSON.stringify(args))
     .digest("hex");
   const outcome = withImmediateTransaction(world.db, () => {
+    authorize?.();
     const { db } = world;
     const actor = requireActor(db, agentId);
     const existing = db

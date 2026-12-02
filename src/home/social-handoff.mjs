@@ -82,7 +82,9 @@ export function saveSocialHandoff(runtime, ctx, handoff, now) {
   const labels = new Set(socialSources(runtime, ctx));
   for (const id of ids) {
     const message = db
-      .prepare("SELECT * FROM home_social_messages WHERE id=? AND visit_id=?")
+      .prepare(
+        "SELECT * FROM habitat_social_messages WHERE id=? AND visit_id=?",
+      )
       .get(id, visit.id);
     const shown =
       message &&
@@ -105,7 +107,7 @@ export function saveSocialHandoff(runtime, ctx, handoff, now) {
   // Empty snapshots intentionally clear older notes without reproducing old prose.
   if (ids.length) service.share(ctx, b.target, JSON.stringify(value));
   db.prepare(
-    "INSERT INTO home_social_handoffs(turn_id,actor_generation,visit_id,host_generation,guest_generation,value,source_ids,source_labels,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO habitat_social_handoffs(turn_id,actor_generation,visit_id,host_generation,guest_generation,value,source_ids,source_labels,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
   ).run(
     b.turnId,
     b.actorIdentity.generation,
@@ -138,7 +140,7 @@ export function readSocialHandoff(runtime, ctx) {
   const b = ctx.socialBinding;
   const row = db
     .prepare(
-      "SELECT h.* FROM home_social_handoffs h JOIN home_social_turns t ON t.id=h.turn_id WHERE h.actor_generation=? AND h.visit_id=? AND h.host_generation=? AND h.guest_generation=? AND t.status='completed' AND t.batch_sealed=1 AND t.actor_generation=h.actor_generation AND t.visit_id=h.visit_id AND t.target_host_generation=h.host_generation AND t.target_guest_generation=h.guest_generation ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1",
+      "SELECT h.* FROM habitat_social_handoffs h JOIN habitat_social_turns t ON t.id=h.turn_id WHERE h.actor_generation=? AND h.visit_id=? AND h.host_generation=? AND h.guest_generation=? AND t.status='completed' AND t.batch_sealed=1 AND t.actor_generation=h.actor_generation AND t.visit_id=h.visit_id AND t.target_host_generation=h.host_generation AND t.target_guest_generation=h.guest_generation ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1",
     )
     .get(
       b.actorIdentity.generation,
@@ -159,7 +161,7 @@ export function readSocialHandoff(runtime, ctx) {
       const messages = entry.sourceMessageIds.map((id) =>
         db
           .prepare(
-            "SELECT * FROM home_social_messages WHERE id=? AND visit_id=?",
+            "SELECT * FROM habitat_social_messages WHERE id=? AND visit_id=?",
           )
           .get(id, visit.id),
       );
@@ -220,7 +222,7 @@ export function readSocialHandoff(runtime, ctx) {
       for (const snapshot of snapshots) {
         const current = db
           .prepare(
-            "SELECT * FROM home_social_messages WHERE id=? AND visit_id=?",
+            "SELECT * FROM habitat_social_messages WHERE id=? AND visit_id=?",
           )
           .get(snapshot.messageId, visit.id);
         if (

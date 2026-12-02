@@ -243,13 +243,13 @@ test("Gaia process-visit affordances use real invitation and consent before issu
   });
   assert.equal(queued.result.queued, true);
   const count = (table) =>
-    f.store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
-  assert.equal(count("home_social_invitations"), 0);
-  assert.equal(count("home_social_visits"), 0);
+    r.homeSocial.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
+  assert.equal(count("habitat_social_invitations"), 0);
+  assert.equal(count("habitat_social_visits"), 0);
   r.socialRuntime.tick();
   await settle(r);
-  assert.equal(count("home_social_invitations"), 1);
-  assert.equal(count("home_social_visits"), 0);
+  assert.equal(count("habitat_social_invitations"), 1);
+  assert.equal(count("habitat_social_visits"), 0);
 
   const offered = societyVisitAffordances(r, receiver).find(
     ({ targetKind }) => targetKind === "invitation",
@@ -259,10 +259,10 @@ test("Gaia process-visit affordances use real invitation and consent before issu
     ...offered,
     requestId: "fixture-accept",
   });
-  assert.equal(count("home_social_visits"), 0);
+  assert.equal(count("habitat_social_visits"), 0);
   r.socialRuntime.tick();
   await settle(r);
-  assert.equal(count("home_social_visits"), 1);
+  assert.equal(count("habitat_social_visits"), 1);
   for (const transport of r.transports.values())
     assert.equal(transport.sent.length, 0);
 });

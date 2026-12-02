@@ -47,9 +47,9 @@ export function assertHabitatVisitGrant(runtime, guestId, visitId, ownerId) {
 /** @param {any} runtime @param {string} guestId */
 export function habitatVisitGrants(runtime, guestId) {
   const generation = runtime.home.generation(guestId);
-  const candidates = runtime.memory.db
+  const candidates = runtime.homeSocial.db
     .prepare(
-      "SELECT id,host_agent_id FROM home_social_visits WHERE guest_generation=? AND status='active' ORDER BY id",
+      "SELECT id,host_agent_id FROM habitat_social_visits WHERE guest_generation=? AND status='active' ORDER BY id",
     )
     .all(generation);
   return candidates.flatMap(
@@ -68,10 +68,8 @@ export function habitatVisitGrants(runtime, guestId) {
 }
 
 /**
- * The legacy store grants or revokes layout access first. Hold its writer
- * lock while the synchronous Gaia action commits, in Psyche → Gaia order.
- * The local receipt confirms authorization, while the Gaia action ledger
- * remains the source for the actual result. A later read still checks access.
+ * A move and its authorization use the same world transaction. Callers
+ * without an action transaction may acquire one to inspect or record proof.
  * @template T
  * @param {any} runtime @param {string} guestId @param {string} visitId @param {string} ownerId
  * @param {(grant:ReturnType<typeof assertHabitatVisitGrant>)=>T} call
@@ -85,50 +83,38 @@ export function withHabitatVisitGrant(
   call,
   requestId,
 ) {
-  return /** @type {T} */ (
-    runtime.memory.transaction(() => {
-      const current = assertHabitatVisitGrant(
-        runtime,
-        guestId,
-        visitId,
-        ownerId,
-      );
-      if (requestId !== undefined) {
-        const db = runtime.memory.db;
-        db.exec(`
-        CREATE TABLE IF NOT EXISTS habitat_visit_authorizations(
-          guest_generation TEXT NOT NULL,request_id TEXT NOT NULL,
-          visit_id TEXT NOT NULL,owner_generation TEXT NOT NULL,
-          grant_revision INTEGER NOT NULL,authorized_at INTEGER NOT NULL,
-          PRIMARY KEY(guest_generation,request_id)
-        )`);
-        const prior = db
-          .prepare(
-            `
-        SELECT visit_id,owner_generation FROM habitat_visit_authorizations
+  const store = runtime.homeSocial.store;
+  const apply = () => {
+    const current = assertHabitatVisitGrant(runtime, guestId, visitId, ownerId);
+    if (requestId !== undefined) {
+      const db = store.db;
+      const prior = db
+        .prepare(
+          `
+        SELECT visit_id,owner_generation FROM habitat_visit_grant_receipts
         WHERE guest_generation=? AND request_id=?
       `,
-          )
-          .get(current.guestGeneration, requestId);
-        if (
-          prior &&
-          (prior.visit_id !== visitId ||
-            prior.owner_generation !== current.ownerGeneration)
         )
-          throw Error("GAIA_REQUEST_CONFLICT");
-        if (!prior)
-          db.prepare(
-            "INSERT INTO habitat_visit_authorizations VALUES(?,?,?,?,?,?)",
-          ).run(
-            current.guestGeneration,
-            requestId,
-            visitId,
-            current.ownerGeneration,
-            current.grantRevision,
-            runtime.now(),
-          );
-      }
-      return call(current);
-    })
-  );
+        .get(current.guestGeneration, requestId);
+      if (
+        prior &&
+        (prior.visit_id !== visitId ||
+          prior.owner_generation !== current.ownerGeneration)
+      )
+        throw Error("GAIA_REQUEST_CONFLICT");
+      if (!prior)
+        db.prepare(
+          "INSERT INTO habitat_visit_grant_receipts VALUES(?,?,?,?,?,?)",
+        ).run(
+          current.guestGeneration,
+          requestId,
+          visitId,
+          current.ownerGeneration,
+          current.grantRevision,
+          runtime.now(),
+        );
+    }
+    return call(current);
+  };
+  return store.db.isTransaction ? apply() : store.transaction(apply);
 }

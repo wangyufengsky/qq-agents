@@ -211,7 +211,7 @@ test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed 
     messageId = randomUUID(),
     now = f.runtime.now();
   db.prepare(
-    "INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES(?,'agent-0',?,'agent-1',?,?,?,'room-fixture','[]',?,'accepted',1,?,?)",
+    "INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES(?,'agent-0',?,'agent-1',?,?,?,'room-fixture','[]',?,'accepted',1,?,?)",
   ).run(
     invitationId,
     host,
@@ -223,10 +223,10 @@ test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed 
     now + 86400000,
   );
   db.prepare(
-    "INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','fixture-pair','active',1,?,?)",
+    "INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','fixture-pair','active',1,?,?)",
   ).run(visitId, invitationId, host, guest, now, now + 86400000);
   db.prepare(
-    "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,'agent-0',?,1,'synthetic real service body','[]','[]',?)",
+    "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,'agent-0',?,1,'synthetic real service body','[]','[]',?)",
   ).run(messageId, visitId, host, now);
   const read = () =>
     f.request("/api/home-social/read", {
@@ -239,16 +239,18 @@ test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed 
   assert.equal(value.messages[0].body, "synthetic real service body");
   assert.equal(
     db
-      .prepare("SELECT outcome FROM home_social_admin_access_audit WHERE id=?")
+      .prepare(
+        "SELECT outcome FROM habitat_social_admin_access_audit WHERE id=?",
+      )
       .get(value.auditId).outcome,
     "success",
   );
   assert.equal(
-    db.prepare("SELECT count(*) AS n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) AS n FROM habitat_social_read_cursors").get().n,
     0,
   );
   db.exec(
-    "CREATE TRIGGER deny_admin_audit BEFORE INSERT ON home_social_admin_access_audit BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END",
+    "CREATE TRIGGER deny_admin_audit BEFORE INSERT ON habitat_social_admin_access_audit BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END",
   );
   const failed = await read();
   assert.ok(failed.status >= 400);
@@ -272,7 +274,7 @@ test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed 
   assert.equal(reread.messages[0].state, "hidden");
   assert.equal(reread.messages[0].body, undefined);
   assert.equal(
-    db.prepare("SELECT count(*) AS n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) AS n FROM habitat_social_read_cursors").get().n,
     0,
   );
   const overview = await f.request("/api/home-social/overview?limit=1");

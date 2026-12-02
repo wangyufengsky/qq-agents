@@ -158,8 +158,8 @@ test("current home and scene permissions and identity fence stored photos and de
     );
     permission.enabled = true;
   }
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), f.ctx.agentId);
   assert.equal(result[mediaLease](), false);
   assert.equal(

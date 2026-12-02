@@ -451,8 +451,8 @@ test("a public work and its society fact are observable again by a recreated ava
       allDreamSources,
     ).readLineage(archived.id);
   assert.ok(lineage());
-  store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  runtime.homeSocial.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run("synthetic-recreated-role", observer.agentId);
   assert.deepEqual((await lookup()).items, []);
   assert.equal(lineage(), null);
