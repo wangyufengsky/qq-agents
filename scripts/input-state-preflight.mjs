@@ -3,7 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import {
+  checkWorldStartup,
+  selectedWorldPaths,
+} from "../src/gaia/generation.mjs";
 import { validatePersistedConfig } from "../src/core/config.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import {
@@ -36,9 +40,6 @@ if (
   );
 
 const root = fs.realpathSync(values.data);
-const database = path.join(root, "memory.sqlite");
-if (!fs.lstatSync(database).isFile())
-  throw Error("INPUT_BASELINE_DATABASE_REQUIRED");
 const readJSON = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const lock = action === "apply" ? acquireProcessLock(root) : null;
 
@@ -46,10 +47,10 @@ function hashJSON(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function configuredScopes() {
+function configuredScopes(file) {
   let config;
   try {
-    config = validatePersistedConfig(readJSON(path.join(root, "config.json")));
+    config = validatePersistedConfig(readJSON(file));
   } catch {
     throw Error("INPUT_BASELINE_CONFIG_INVALID");
   }
@@ -173,7 +174,7 @@ function counts(db, parts) {
   return { openDrafts, unknownDeliveries };
 }
 
-function preview(db, scopes) {
+function preview(db, scopes, generation) {
   const rows = legacyRows(db).map((legacy) => {
     const scope = scopeFor(scopes, legacy);
     const required = needsConfirmation(db, legacy, scope);
@@ -194,18 +195,20 @@ function preview(db, scopes) {
     version: 1,
     schema: INPUT_SCHEMA_VERSION,
     algorithm: INPUT_VERSION_ALGORITHM,
+    ...(generation && { generation }),
     scopes: rows,
   };
   return { ...body, digest: hashJSON(body) };
 }
 
-function apply(db, scopes, manifest, approval) {
+function apply(db, scopes, manifest, approval, generation) {
   const { digest, ...body } = manifest;
   if (
     manifest.version !== 1 ||
     manifest.schema !== INPUT_SCHEMA_VERSION ||
     manifest.algorithm !== INPUT_VERSION_ALGORITHM ||
     !Array.isArray(manifest.scopes) ||
+    !isDeepStrictEqual(manifest.generation, generation) ||
     digest !== hashJSON(body) ||
     approval.manifestDigest !== digest ||
     !Array.isArray(approval.choices) ||
@@ -275,9 +278,28 @@ function apply(db, scopes, manifest, approval) {
   return { applied: selected.size, outstanding, manifestDigest: digest };
 }
 
+function activeSelection() {
+  const selected = selectedWorldPaths(root);
+  if (selected.current) checkWorldStartup(selected);
+  return selected;
+}
+
+function generationOf(selected) {
+  const current = selected.current;
+  if (!current) return undefined;
+  const { cutId, installationId, worldId } = current;
+  return { cutId, installationId, worldId };
+}
+
 let db;
 try {
-  const scopes = configuredScopes();
+  // The apply path owns the control-root lock before resolving the selector.
+  const selected = activeSelection();
+  const generation = generationOf(selected);
+  const database = path.join(selected.data, "memory.sqlite");
+  if (!fs.lstatSync(database, { throwIfNoEntry: false })?.isFile())
+    throw Error("INPUT_BASELINE_DATABASE_REQUIRED");
+  const scopes = configuredScopes(selected.config);
   db = new DatabaseSync(database, { readOnly: action === "preview" });
   const schema = db.prepare("PRAGMA user_version").get().user_version;
   if (![INPUT_SCHEMA_VERSION, 9, 10, DREAM_SCHEMA_VERSION].includes(schema))
@@ -289,14 +311,25 @@ try {
   );
   const result =
     action === "preview"
-      ? preview(db, scopes)
-      : apply(db, scopes, readJSON(values.manifest), readJSON(values.confirm));
+      ? preview(db, scopes, generation)
+      : apply(
+          db,
+          scopes,
+          readJSON(values.manifest),
+          readJSON(values.confirm),
+          generation,
+        );
   db.exec("COMMIT");
-  if (action === "preview")
+  if (action === "preview") {
+    // Preview remains safe online. Refuse to publish a manifest across an
+    // installation selector change, and bind apply to the previewed generation.
+    if (!isDeepStrictEqual(generationOf(activeSelection()), generation))
+      throw Error("INPUT_BASELINE_STALE");
     fs.writeFileSync(values.manifest, JSON.stringify(result, null, 2) + "\n", {
       flag: "wx",
       mode: 0o600,
     });
+  }
   console.log(
     JSON.stringify(
       action === "preview"
