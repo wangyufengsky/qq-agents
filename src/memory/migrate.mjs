@@ -1,5 +1,6 @@
 // @ts-check
 import { DREAM_TABLES, DREAM_PORTABLE_CURSOR } from "../dream/schema.mjs";
+import { boardEvidenceEntryId } from "../gaia/board-evidence.mjs";
 import { worldEvidenceConnection } from "../dream/board-history.mjs";
 import { reconcileDreamPurges } from "../dream/purge.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
@@ -542,7 +543,12 @@ function validateRestoredBoardEvidence(memory, data, required) {
   const exists = memory.db.prepare(
     "SELECT 1 FROM gaia_evidence.habitat_board_entries WHERE id=?",
   );
-  if (refs.some((/** @type {any} */ row) => !exists.get(row.source_id)))
+  if (
+    refs.some(
+      (/** @type {any} */ row) =>
+        !exists.get(boardEvidenceEntryId(row.source_id)),
+    )
+  )
     throw Error("EXPORT_WORLD_EVIDENCE_MISSING");
   // Availability to this role is checked by the usual provenance repair.
   // A known withdrawn or inaccessible entry cannot restore its derivatives.

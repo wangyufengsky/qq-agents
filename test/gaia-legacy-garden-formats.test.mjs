@@ -277,10 +277,19 @@ test(
       assert.deepEqual(
         target
           .prepare(
-            "SELECT * FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
+            "SELECT seq, agent_id, id, author_kind, author_id, post_id, title, body, created_at FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
           )
           .all(author),
         authorSources,
+      );
+      assert.deepEqual(
+        target
+          .prepare(
+            "SELECT entry_id,encounter_kind FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
+          )
+          .all(author)
+          .map(({ entry_id, encounter_kind }) => [entry_id, encounter_kind]),
+        authorSources.map(({ id }) => [id, "authored"]),
       );
     });
   },

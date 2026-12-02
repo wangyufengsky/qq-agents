@@ -816,4 +816,64 @@ test("role archive CLI restores board evidence into the selected world", async (
     );
     memory.close();
   }
+  // Keep an unverifiable old citation distinct from the new preview and full delivery.
+  const prefix = "夏".repeat(120);
+  const tail = "秋".repeat(56);
+  const long = await f.post(visitor, "长留言", prefix + tail);
+  world
+    .prepare(
+      "INSERT INTO habitat_board_encounters(agent_id,entry_id) VALUES (?,?)",
+    )
+    .run(author, long.id);
+  await f.call(author, "board_read", { mode: "posts" });
+  const previewId = `board-preview:${long.id}`;
+  const fullId = `board-confirmed:${long.id}`;
+  assert.equal(f.sources(author).read(previewId).text, prefix);
+  assert.equal(f.sources(author).read(fullId), undefined);
+  await f.see(author, long.id);
+  assert.equal(f.sources(author).read(fullId).text, prefix + tail);
+  assert.equal(f.sources(author).read(long.id), undefined);
+  f.apply(author, {
+    op: "ADD",
+    category: "topic_thread",
+    scopeId: "global",
+    subjectKey: "shared:archive-read",
+    content: "先看到开头，后来读到全文。",
+    epistemicStatus: "reported",
+    importance: 0.4,
+    confidence: 0.5,
+    evidenceIds: [previewId, fullId],
+    reason: "两次阅读均有交付回执。",
+  });
+  const withReads = path.join(f.root, "read-archive.json");
+  assert.equal(run(f.root, withReads).status, 0);
+  const beforeReads = JSON.parse(readFileSync(withReads, "utf8"));
+  const refs = beforeReads.tables.cognition_evidence.map(
+    (row) => row.source_id,
+  );
+  assert.ok(refs.includes(previewId) && refs.includes(fullId));
+  const selected = await installation(worldId, true);
+  const importedReads = run(selected.root, withReads, "--restore");
+  assert.equal(importedReads.status, 0, importedReads.stderr);
+  const afterReadsFile = path.join(selected.root, "reads-roundtrip.json");
+  assert.equal(run(selected.root, afterReadsFile).status, 0);
+  const afterReads = JSON.parse(readFileSync(afterReadsFile, "utf8"));
+  assert.deepEqual(
+    afterReads.tables.cognition_evidence,
+    beforeReads.tables.cognition_evidence,
+  );
+  assert.deepEqual(afterReads.tables.cognitions, beforeReads.tables.cognitions);
+  const restoredWorld = new DatabaseSync(selected.worldFile, {
+    readOnly: true,
+  });
+  try {
+    const source = restoredWorld.prepare(
+      "SELECT body FROM habitat_board_sources WHERE agent_id=? AND id=?",
+    );
+    assert.equal(source.get(author, previewId).body, prefix);
+    assert.equal(source.get(author, fullId).body, prefix + tail);
+    assert.equal(source.get(author, long.id), undefined);
+  } finally {
+    restoredWorld.close();
+  }
 });
