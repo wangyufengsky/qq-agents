@@ -258,9 +258,29 @@ test("a real visit preserves its grant across Gaia departure while old moves sta
   const found = await f.runtime.callTool(ownerCtx, "memory_search", query);
   assert.equal(found.items.length, 1);
   move(f.guestId, "hall", "guest-hall");
+  const door = f.runtime.gaia
+    .observeFor(f.guestId)
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === room,
+    );
+  assert.ok(door);
+  const stale = f.runtime.gaia.actFor(f.guestId, {
+    ...door,
+    expectedVersion: door.expectedVersion + 1,
+    requestId: "stale-door",
+  });
+  assert.equal(stale.reason, "GAIA_VERSION_CONFLICT");
+  const receipt = (requestId) =>
+    f.runtime.homeSocial.db
+      .prepare(
+        "SELECT visit_id FROM habitat_visit_grant_receipts WHERE request_id=?",
+      )
+      .get(requestId);
+  assert.equal(receipt("stale-door"), undefined);
   const original = move(f.guestId, room, "guest-visit");
   const world = f.runtime.gaia.worldFor(f.guestId);
   assert.equal(world.currentVisit(f.guestId), f.visitId);
+  assert.equal(receipt("guest-visit").visit_id, f.visitId);
   const shown = await f.runtime.callTool(guestCtx, "gaia_observe", {});
   assert.equal(shown.place.id, room);
   assert.equal(shown.place.ownerAgentId, f.ownerId);
@@ -306,6 +326,21 @@ test("a real visit preserves its grant across Gaia departure while old moves sta
     /GAIA_TARGET_UNAVAILABLE/,
   );
   f.runtime.syncGaia();
+  const denied = f.runtime.gaia.actFor(f.guestId, {
+    ...door,
+    requestId: "revoked-door",
+  });
+  assert.equal(denied.reason, "GAIA_TARGET_UNAVAILABLE");
+  assert.equal(receipt("revoked-door"), undefined);
+  assert.throws(
+    () =>
+      f.home.habitatScene("room", {
+        ownerAgentId: f.ownerId,
+        viewerAgentId: f.guestId,
+        visitId: f.visitId,
+      }),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
   const after = f.runtime.gaia.observeFor(f.guestId);
   assert.equal(after.place.id, "hall");
   assert(!after.exits.some(({ id }) => id === room));

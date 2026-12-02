@@ -221,8 +221,8 @@ export class WorldKernel {
     );
   }
 
-  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} [visits] */
-  act(agentId, request, visits = []) {
+  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} [visits] @param {()=>void} [onSuccess] */
+  act(agentId, request, visits = [], onSuccess) {
     const action = normalizeAction(request);
     const result = withImmediateTransaction(this.db, () => {
       const world = this.#world();
@@ -239,7 +239,7 @@ export class WorldKernel {
       if (replay.result) return replay.result;
       this.#sampleClock(world);
       if (!this.#settleBeforeMutation(world)) return null;
-      return this.#embodiment.act(
+      const receipt = this.#embodiment.act(
         world,
         agentId,
         avatar,
@@ -247,6 +247,8 @@ export class WorldKernel {
         replay.digest,
         typeof visits === "function" ? visits() : visits,
       );
+      if (receipt.status === "succeeded") onSuccess?.();
+      return receipt;
     });
     if (!result) throw Error("GAIA_BACKLOG_PENDING");
     return result;

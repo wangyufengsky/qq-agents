@@ -381,24 +381,32 @@ export class GaiaHost {
     ) {
       const room = world.privateRoom(request.target);
       if (room && room.ownerAgentId !== agentId) {
-        const visit = habitatVisitGrants(this.runtime, agentId).find(
-          (/** @type {import("./embodiment.mjs").VisitGrant} */ grant) =>
-            grant.ownerAgentId === room.ownerAgentId &&
-            grant.ownerGeneration === room.ownerGeneration,
+        const requestId = request.requestId;
+        /** @type {import("./embodiment.mjs").VisitGrant|undefined} */
+        let visit;
+        return world.act(
+          agentId,
+          request,
+          () => {
+            visit = habitatVisitGrants(this.runtime, agentId).find(
+              (/** @type {import("./embodiment.mjs").VisitGrant} */ grant) =>
+                grant.ownerAgentId === room.ownerAgentId &&
+                grant.ownerGeneration === room.ownerGeneration,
+            );
+            return visit ? [visit] : [];
+          },
+          () => {
+            if (visit)
+              withHabitatVisitGrant(
+                this.runtime,
+                agentId,
+                visit.visitId,
+                room.ownerAgentId,
+                () => undefined,
+                requestId,
+              );
+          },
         );
-        if (visit) {
-          const requestId = request.requestId;
-          return world.act(agentId, request, () => [
-            withHabitatVisitGrant(
-              this.runtime,
-              agentId,
-              visit.visitId,
-              room.ownerAgentId,
-              (grant) => grant,
-              requestId,
-            ),
-          ]);
-        }
       }
     }
     return world.act(agentId, request);
