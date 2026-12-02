@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import fs from "node:fs";
+import { homeSceneView } from "../src/home/scene-view.mjs";
+import { stageWorldMedia } from "../src/gaia/world-media-import.mjs";
 import { randomUUID } from "node:crypto";
 import { fixture, config, context } from "./helpers.mjs";
 import { MediaStore } from "../src/tools/media.mjs";
@@ -350,5 +353,120 @@ test("unknown photo deliveries remain fenced and normal media has no scene-speci
       mediaLease
     ],
     undefined,
+  );
+});
+
+test("a real room screenshot survives a staged move without an old directory or QQ send", async (t) => {
+  const f = setup(t);
+  const author = await publish(f);
+  const picture = await homeSceneView(f.runtime, f.ctx, {
+    type: "room",
+    viewport: "desktop",
+  });
+  const image = picture.content ? JSON.parse(picture.content[0].text) : picture;
+  assert.equal(image.imageAvailable, true, image.reason);
+  const id = image.mediaId;
+  assert.match(id, /^[a-f0-9]{64}$/);
+  const owner = f.ctx.agentId;
+  const nativeRoom = path.join(f.root, "world-media", owner);
+  const source = path.join(f.root, "legacy-cut", "media");
+  const data = path.join(f.root, "candidate");
+  const ordinary = path.join(data, "media");
+  const world = path.join(data, "world-media");
+  fs.mkdirSync(source, { recursive: true });
+  fs.cpSync(nativeRoom, path.join(source, owner), { recursive: true });
+  fs.cpSync(source, ordinary, { recursive: true });
+  const report = stageWorldMedia({
+    sourceMedia: source,
+    targetMedia: ordinary,
+    worldMedia: world,
+  });
+  assert.deepEqual(report, { resources: 1, mixed: 0 });
+  assert.deepEqual(
+    stageWorldMedia({
+      sourceMedia: source,
+      targetMedia: ordinary,
+      worldMedia: world,
+    }),
+    report,
+  );
+  assert.equal(fs.existsSync(path.join(ordinary, owner, id + ".json")), false);
+  f.runtime.media = new MediaStore(ordinary);
+  fs.renameSync(source, source + "-blocked");
+  fs.renameSync(ordinary, ordinary + "-blocked");
+  const ctx = context(f.runtime, owner, "private:30000");
+  const read = await f.runtime.callTool(ctx, "sticker_read", { mediaId: id });
+  assert.equal(read[mediaLease](), true);
+  const segment = f.runtime.media.segment(owner, id);
+  const operation = {
+    requestId: "fixture-authorization-only",
+    intent: [segment],
+    metadata: { mediaId: id },
+  };
+  assert.doesNotThrow(() =>
+    f.runtime.delivery.checkDelivery(ctx, operation, { beforeQueue: true }),
+  );
+  await retract(f, author);
+  assert.equal(read[mediaLease](), false);
+  await assert.rejects(
+    f.runtime.callTool(ctx, "sticker_read", { mediaId: id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.throws(
+    () =>
+      f.runtime.delivery.checkDelivery(ctx, operation, { beforeQueue: true }),
+    /HOME_SOURCE_DENIED/,
+  );
+  assert.equal(f.runtime.transports.get("qq-0").sent.length, 0);
+});
+
+test("world media joins both preserved sources while invalid pairs block import", (t) => {
+  const f = setup(t);
+  const image = save(f);
+  const owner = f.ctx.agentId;
+  const id = image.mediaId;
+  const native = path.join(f.root, "world-media");
+  const source = path.join(f.root, "legacy-media");
+  const data = path.join(f.root, "candidate");
+  const ordinary = path.join(data, "media");
+  const world = path.join(data, "world-media");
+  // Different source labels can exist in snapshots with old and world roots.
+  const oldStore = new MediaStore(source, {
+    worldRoot: path.join(f.root, "separate-world"),
+  });
+  oldStore.put(owner, png, "image/png", {
+    sourceEventId: "fixture-source",
+    sourceType: "image",
+    sourceIndex: 0,
+    conversation: "@work:fixture",
+    protectedOperations: true,
+    protectedRepositories: ["sample/fixture"],
+  });
+  fs.mkdirSync(data);
+  fs.cpSync(source, ordinary, { recursive: true });
+  assert.deepEqual(
+    stageWorldMedia({
+      sourceMedia: source,
+      sourceWorldMedia: native,
+      targetMedia: ordinary,
+      worldMedia: world,
+    }),
+    { resources: 1, mixed: 1 },
+  );
+  const before = new MediaStore(ordinary).metadata(owner, id);
+  assert.equal(before.homeScene.ownerAgentId, owner);
+  assert.equal(before.protectedOperations, true);
+  assert.deepEqual(before.protectedRepositories, ["sample/fixture"]);
+  assert.equal(before.sources[0].eventId, "fixture-source");
+  fs.unlinkSync(path.join(native, owner, id + ".bin"));
+  assert.throws(
+    () =>
+      stageWorldMedia({
+        sourceMedia: source,
+        sourceWorldMedia: native,
+        targetMedia: ordinary,
+        worldMedia: world,
+      }),
+    /GAIA_WORLD_MEDIA_INVALID/,
   );
 });
