@@ -121,7 +121,7 @@ export function authoritativeHabitatReceipt(runtime, request, agentId) {
         : undefined;
     }
     case "service:board":
-      return new Board(runtime.memory.db).actionReceipt(
+      return new Board(runtime.gaia.layoutDatabase()).actionReceipt(
         { kind: "agent", id: agentId },
         request.source_key,
       );

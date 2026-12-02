@@ -1,11 +1,9 @@
 // @ts-check
 import { randomUUID } from "node:crypto";
+import { withImmediateTransaction } from "./sqlite-transaction.mjs";
 
-// The dorm board is the one space every agent and the administrator share.
-// Entries are what an author chose to post; nothing is copied in from chats,
-// diaries or Self. It lives beside per-agent memory in the same database, so
-// full SQLite backups carry it, but a per-agent export does not: the board is
-// not any single agent's memory.
+// Entries are what an author chose to post. The world database owns their
+// visibility, read positions and receipts, including those of departed roles.
 
 export const BOARD_TOOLS = Object.freeze([
   "board_read",
@@ -97,7 +95,7 @@ export class Board {
   get(id) {
     return this.db
       .prepare(
-        "SELECT e.*,pin.pinned_at FROM board_entries e LEFT JOIN board_pins pin ON pin.post_id=e.id WHERE e.id=?",
+        "SELECT e.*,pin.pinned_at FROM habitat_board_entries e LEFT JOIN habitat_board_pins pin ON pin.post_id=e.id WHERE e.id=?",
       )
       .get(id);
   }
@@ -106,8 +104,8 @@ export class Board {
     return /** @type {{id:string,seq:number,post_id:string|null,reply_to:string|null,title:string,body:string,created_at:string,removed_at:string|null,parent_removed_at:string|null}|undefined} */ (
       this.db
         .prepare(
-          `SELECT e.*, p.removed_at AS parent_removed_at FROM board_entries e
-            LEFT JOIN board_entries p ON p.id=e.post_id
+          `SELECT e.*, p.removed_at AS parent_removed_at FROM habitat_board_entries e
+            LEFT JOIN habitat_board_entries p ON p.id=e.post_id
             WHERE e.author_kind=? AND e.author_id=? AND e.request_id=?`,
         )
         .get(author.kind, author.id, requestId)
@@ -141,7 +139,7 @@ export class Board {
   mentionsOf(rows) {
     const map = new Map();
     for (const m of this.side(
-      "SELECT entry_seq,target_kind,target_id FROM board_mentions WHERE entry_seq IN (?) ORDER BY rowid",
+      "SELECT entry_seq,target_kind,target_id FROM habitat_board_mentions WHERE entry_seq IN (?) ORDER BY rowid",
       rows,
     ))
       map.set(m.entry_seq, [
@@ -155,20 +153,20 @@ export class Board {
     const mentions = this.mentionsOf(rows);
     const tags = new Map(
       this.side(
-        "SELECT entry_seq,tag FROM board_post_tags WHERE entry_seq IN (?)",
+        "SELECT entry_seq,tag FROM habitat_board_post_tags WHERE entry_seq IN (?)",
         rows,
       ).map((t) => [t.entry_seq, t.tag]),
     );
     const removals = new Map(
       this.side(
-        "SELECT entry_seq,by_kind FROM board_removals WHERE entry_seq IN (?)",
+        "SELECT entry_seq,by_kind FROM habitat_board_removals WHERE entry_seq IN (?)",
         rows,
       ).map((r) => [r.entry_seq, r.by_kind === "admin" ? "admin" : "author"]),
     );
     /** @type {Map<number, Reaction[]>} */
     const reactions = new Map();
     for (const r of this.side(
-      "SELECT entry_seq,emoji,actor_kind,actor_id FROM board_reactions WHERE entry_seq IN (?) ORDER BY rowid",
+      "SELECT entry_seq,emoji,actor_kind,actor_id FROM habitat_board_reactions WHERE entry_seq IN (?) ORDER BY rowid",
       rows,
     )) {
       const list = reactions.get(r.entry_seq) || [];
@@ -197,8 +195,8 @@ export class Board {
     for (const row of this.db
       .prepare(
         `SELECT r.entry_id,s.id AS source_id,coalesce(s.post_id,s.id) AS source_post
-        FROM json_each(?) i JOIN board_restatements r ON r.entry_id=i.value
-        LEFT JOIN dream_board_sources s ON s.id=r.source_id AND s.agent_id=?`,
+        FROM json_each(?) i JOIN habitat_board_restatements r ON r.entry_id=i.value
+        LEFT JOIN habitat_board_sources s ON s.id=r.source_id AND s.agent_id=?`,
       )
       .all(JSON.stringify(ids), agentId))
       refs.set(
@@ -216,7 +214,7 @@ export class Board {
     const rows = /** @type {any[]} */ (
       this.db
         .prepare(
-          "SELECT post_id IS NULL AS post,count(*) AS n FROM board_entries WHERE author_kind=? AND author_id=? AND day=? GROUP BY post_id IS NULL",
+          "SELECT post_id IS NULL AS post,count(*) AS n FROM habitat_board_entries WHERE author_kind=? AND author_id=? AND day=? GROUP BY post_id IS NULL",
         )
         .all(author.kind, author.id, day)
     );
@@ -274,7 +272,7 @@ export class Board {
             .sort();
           const source = this.db
             .prepare(
-              "SELECT source_id FROM board_restatements WHERE entry_id=?",
+              "SELECT source_id FROM habitat_board_restatements WHERE entry_id=?",
             )
             .get(old.id)?.source_id;
           if (
@@ -311,7 +309,7 @@ export class Board {
         (author.kind !== "agent" ||
           !this.db
             .prepare(
-              "SELECT 1 FROM dream_board_sources WHERE agent_id=? AND id=?",
+              "SELECT 1 FROM habitat_board_sources WHERE agent_id=? AND id=?",
             )
             .get(author.id, restatesEntryId))
       )
@@ -329,7 +327,7 @@ export class Board {
       const id = randomUUID();
       const { lastInsertRowid } = this.db
         .prepare(
-          "INSERT INTO board_entries(id,post_id,reply_to,author_kind,author_id,request_id,title,body,day,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO habitat_board_entries(id,post_id,reply_to,author_kind,author_id,request_id,title,body,day,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           id,
@@ -346,16 +344,18 @@ export class Board {
       if (restatesEntryId)
         this.db
           .prepare(
-            "INSERT INTO board_restatements(entry_id,source_id) VALUES(?,?)",
+            "INSERT INTO habitat_board_restatements(entry_id,source_id) VALUES(?,?)",
           )
           .run(id, restatesEntryId);
       const mention = this.db.prepare(
-        "INSERT INTO board_mentions(entry_seq,target_kind,target_id) VALUES(?,?,?)",
+        "INSERT INTO habitat_board_mentions(entry_seq,target_kind,target_id) VALUES(?,?,?)",
       );
       for (const m of mentions) mention.run(lastInsertRowid, m.kind, m.id);
       if (tag)
         this.db
-          .prepare("INSERT INTO board_post_tags(entry_seq,tag) VALUES(?,?)")
+          .prepare(
+            "INSERT INTO habitat_board_post_tags(entry_seq,tag) VALUES(?,?)",
+          )
           .run(lastInsertRowid, tag);
       const row = this.get(id);
       this.db.exec("COMMIT");
@@ -391,20 +391,20 @@ export class Board {
     }
     if (mention) {
       where.push(
-        "EXISTS(SELECT 1 FROM board_mentions m JOIN board_entries c ON c.seq=m.entry_seq WHERE (c.id=p.id OR c.post_id=p.id) AND c.removed_at IS NULL AND m.target_kind=? AND m.target_id=?)",
+        "EXISTS(SELECT 1 FROM habitat_board_mentions m JOIN habitat_board_entries c ON c.seq=m.entry_seq WHERE (c.id=p.id OR c.post_id=p.id) AND c.removed_at IS NULL AND m.target_kind=? AND m.target_id=?)",
       );
       params.push(mention.kind, mention.id);
     }
     if (tag) {
       where.push(
-        "EXISTS(SELECT 1 FROM board_post_tags t WHERE t.entry_seq=p.seq AND t.tag=?)",
+        "EXISTS(SELECT 1 FROM habitat_board_post_tags t WHERE t.entry_seq=p.seq AND t.tag=?)",
       );
       params.push(tag);
     }
     const text = String(query || "").trim();
     if (text) {
       where.push(
-        "(p.title LIKE ? ESCAPE '\\' OR (p.removed_at IS NULL AND p.body LIKE ? ESCAPE '\\') OR EXISTS(SELECT 1 FROM board_entries c WHERE c.post_id=p.id AND c.removed_at IS NULL AND c.body LIKE ? ESCAPE '\\'))",
+        "(p.title LIKE ? ESCAPE '\\' OR (p.removed_at IS NULL AND p.body LIKE ? ESCAPE '\\') OR EXISTS(SELECT 1 FROM habitat_board_entries c WHERE c.post_id=p.id AND c.removed_at IS NULL AND c.body LIKE ? ESCAPE '\\'))",
       );
       params.push(like(text), like(text), like(text));
     }
@@ -418,13 +418,15 @@ export class Board {
     const rows = /** @type {any[]} */ (
       this.db
         .prepare(
-          `SELECT p.*,pin.pinned_at,(SELECT count(*) FROM board_entries c WHERE c.post_id=p.id AND c.removed_at IS NULL) AS comments,(SELECT max(c.seq) FROM board_entries c WHERE c.post_id=p.id) AS last_seq,(SELECT c.created_at FROM board_entries c WHERE c.post_id=p.id ORDER BY c.seq DESC LIMIT 1) AS last_at FROM board_entries p LEFT JOIN board_pins pin ON pin.post_id=p.id WHERE ${filter} ORDER BY pin.pinned_at IS NULL,pin.pinned_at DESC,${order} LIMIT ? OFFSET ?`,
+          `SELECT p.*,pin.pinned_at,(SELECT count(*) FROM habitat_board_entries c WHERE c.post_id=p.id AND c.removed_at IS NULL) AS comments,(SELECT max(c.seq) FROM habitat_board_entries c WHERE c.post_id=p.id) AS last_seq,(SELECT c.created_at FROM habitat_board_entries c WHERE c.post_id=p.id ORDER BY c.seq DESC LIMIT 1) AS last_at FROM habitat_board_entries p LEFT JOIN habitat_board_pins pin ON pin.post_id=p.id WHERE ${filter} ORDER BY pin.pinned_at IS NULL,pin.pinned_at DESC,${order} LIMIT ? OFFSET ?`,
         )
         .all(...params, limit, offset)
     );
     const total = /** @type {any} */ (
       this.db
-        .prepare(`SELECT count(*) AS n FROM board_entries p WHERE ${filter}`)
+        .prepare(
+          `SELECT count(*) AS n FROM habitat_board_entries p WHERE ${filter}`,
+        )
         .get(...params)
     ).n;
     const items = this.entries(rows);
@@ -449,14 +451,14 @@ export class Board {
     const rows = /** @type {any[]} */ (
       this.db
         .prepare(
-          `SELECT * FROM board_entries WHERE post_id=?${filter} ORDER BY seq LIMIT ? OFFSET ?`,
+          `SELECT * FROM habitat_board_entries WHERE post_id=?${filter} ORDER BY seq LIMIT ? OFFSET ?`,
         )
         .all(postId, limit, offset)
     );
     const total = /** @type {any} */ (
       this.db
         .prepare(
-          `SELECT count(*) AS n FROM board_entries WHERE post_id=?${filter}`,
+          `SELECT count(*) AS n FROM habitat_board_entries WHERE post_id=?${filter}`,
         )
         .get(postId)
     ).n;
@@ -472,7 +474,7 @@ export class Board {
     if (!items.length) return;
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO board_encounters(agent_id,entry_id) SELECT ?,value FROM json_each(?)",
+        "INSERT OR IGNORE INTO habitat_board_encounters(agent_id,entry_id) SELECT ?,value FROM json_each(?)",
       )
       .run(agentId, JSON.stringify(items.map(({ id }) => id)));
   }
@@ -483,7 +485,7 @@ export class Board {
     const marker =
       /** @type {any} */ (
         this.db
-          .prepare("SELECT seq FROM board_reads WHERE agent_id=?")
+          .prepare("SELECT seq FROM habitat_board_reads WHERE agent_id=?")
           .get(agentId)
       )?.seq || 0;
     // One's own entries are not news to oneself; skipping them still moves
@@ -493,14 +495,14 @@ export class Board {
     const rows = /** @type {any[]} */ (
       this.db
         .prepare(
-          `SELECT e.*,p.title AS post_title FROM board_entries e LEFT JOIN board_entries p ON p.id=e.post_id WHERE ${visible} ORDER BY e.seq LIMIT ?`,
+          `SELECT e.*,p.title AS post_title FROM habitat_board_entries e LEFT JOIN habitat_board_entries p ON p.id=e.post_id WHERE ${visible} ORDER BY e.seq LIMIT ?`,
         )
         .all(marker, agentId, limit)
     );
     const remaining = /** @type {any} */ (
       this.db
         .prepare(
-          `SELECT count(*) AS n FROM board_entries e LEFT JOIN board_entries p ON p.id=e.post_id WHERE ${visible}`,
+          `SELECT count(*) AS n FROM habitat_board_entries e LEFT JOIN habitat_board_entries p ON p.id=e.post_id WHERE ${visible}`,
         )
         .get(marker, agentId)
     ).n;
@@ -508,7 +510,7 @@ export class Board {
     if (last)
       this.db
         .prepare(
-          "INSERT INTO board_reads(agent_id,seq) VALUES(?,?) ON CONFLICT(agent_id) DO UPDATE SET seq=max(seq,excluded.seq)",
+          "INSERT INTO habitat_board_reads(agent_id,seq) VALUES(?,?) ON CONFLICT(agent_id) DO UPDATE SET seq=max(seq,excluded.seq)",
         )
         .run(agentId, last);
     const items = this.entries(rows);
@@ -528,7 +530,7 @@ export class Board {
     const read =
       /** @type {any} */ (
         this.db
-          .prepare("SELECT seq FROM board_reads WHERE agent_id=?")
+          .prepare("SELECT seq FROM habitat_board_reads WHERE agent_id=?")
           .get(agentId)
       )?.seq || 0;
     const live =
@@ -536,14 +538,14 @@ export class Board {
     const entries = /** @type {any} */ (
       this.db
         .prepare(
-          `SELECT count(*) AS n FROM board_entries e LEFT JOIN board_entries p ON p.id=e.post_id WHERE e.seq>? AND ${live} AND NOT (e.author_kind='agent' AND e.author_id=?)`,
+          `SELECT count(*) AS n FROM habitat_board_entries e LEFT JOIN habitat_board_entries p ON p.id=e.post_id WHERE e.seq>? AND ${live} AND NOT (e.author_kind='agent' AND e.author_id=?)`,
         )
         .get(read, agentId)
     ).n;
     const mentions = /** @type {any} */ (
       this.db
         .prepare(
-          `SELECT count(*) AS n FROM board_mentions m JOIN board_entries e ON e.seq=m.entry_seq LEFT JOIN board_entries p ON p.id=e.post_id WHERE m.target_kind='agent' AND m.target_id=? AND e.seq>? AND ${live} AND NOT EXISTS(SELECT 1 FROM board_mention_seen s WHERE s.agent_id=m.target_id AND s.entry_seq=m.entry_seq)`,
+          `SELECT count(*) AS n FROM habitat_board_mentions m JOIN habitat_board_entries e ON e.seq=m.entry_seq LEFT JOIN habitat_board_entries p ON p.id=e.post_id WHERE m.target_kind='agent' AND m.target_id=? AND e.seq>? AND ${live} AND NOT EXISTS(SELECT 1 FROM habitat_board_mention_seen s WHERE s.agent_id=m.target_id AND s.entry_seq=m.entry_seq)`,
         )
         .get(agentId, read)
     ).n;
@@ -555,7 +557,7 @@ export class Board {
    * @param {string} agentId @param {number[]} seqs */
   seeMentions(agentId, seqs) {
     const seen = this.db.prepare(
-      "INSERT OR IGNORE INTO board_mention_seen(agent_id,entry_seq) VALUES(?,?)",
+      "INSERT OR IGNORE INTO habitat_board_mention_seen(agent_id,entry_seq) VALUES(?,?)",
     );
     for (const seq of seqs) seen.run(agentId, seq);
   }
@@ -564,7 +566,7 @@ export class Board {
    * @param {Author} target @param {{offset?: number, limit?: number}} [options] */
   mentioning(target, { offset = 0, limit = 10 } = {}) {
     const from =
-      "FROM board_mentions m JOIN board_entries e ON e.seq=m.entry_seq LEFT JOIN board_entries p ON p.id=e.post_id WHERE m.target_kind=? AND m.target_id=? AND e.removed_at IS NULL AND (e.post_id IS NULL OR p.removed_at IS NULL)";
+      "FROM habitat_board_mentions m JOIN habitat_board_entries e ON e.seq=m.entry_seq LEFT JOIN habitat_board_entries p ON p.id=e.post_id WHERE m.target_kind=? AND m.target_id=? AND e.removed_at IS NULL AND (e.post_id IS NULL OR p.removed_at IS NULL)";
     const rows = /** @type {any[]} */ (
       this.db
         .prepare(
@@ -595,10 +597,14 @@ export class Board {
     if (!post || post.post_id || (pinned && post.removed_at))
       throw Error("BOARD_POST_NOT_FOUND");
     if (!pinned)
-      this.db.prepare("DELETE FROM board_pins WHERE post_id=?").run(postId);
+      this.db
+        .prepare("DELETE FROM habitat_board_pins WHERE post_id=?")
+        .run(postId);
     else if (!post.pinned_at)
       this.db
-        .prepare("INSERT INTO board_pins(post_id,pinned_at) VALUES(?,?)")
+        .prepare(
+          "INSERT INTO habitat_board_pins(post_id,pinned_at) VALUES(?,?)",
+        )
         .run(postId, new Date(now).toISOString());
     return this.entries([this.get(postId)])[0];
   }
@@ -621,13 +627,13 @@ export class Board {
       const key = [row.seq, actor.kind, actor.id, emoji];
       const exists = this.db
         .prepare(
-          "SELECT 1 FROM board_reactions WHERE entry_seq=? AND actor_kind=? AND actor_id=? AND emoji=?",
+          "SELECT 1 FROM habitat_board_reactions WHERE entry_seq=? AND actor_kind=? AND actor_id=? AND emoji=?",
         )
         .get(...key);
       if (!on)
         this.db
           .prepare(
-            "DELETE FROM board_reactions WHERE entry_seq=? AND actor_kind=? AND actor_id=? AND emoji=?",
+            "DELETE FROM habitat_board_reactions WHERE entry_seq=? AND actor_kind=? AND actor_id=? AND emoji=?",
           )
           .run(...key);
       else if (!exists) {
@@ -636,7 +642,7 @@ export class Board {
           throw Error("BOARD_REACTION_QUOTA_EXCEEDED");
         this.db
           .prepare(
-            "INSERT INTO board_reactions(entry_seq,actor_kind,actor_id,emoji,day,created_at) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO habitat_board_reactions(entry_seq,actor_kind,actor_id,emoji,day,created_at) VALUES(?,?,?,?,?,?)",
           )
           .run(...key, day, new Date(now).toISOString());
       }
@@ -655,7 +661,7 @@ export class Board {
     return /** @type {any} */ (
       this.db
         .prepare(
-          "SELECT count(*) AS n FROM board_reactions r JOIN board_entries e ON e.seq=r.entry_seq LEFT JOIN board_entries p ON p.id=e.post_id WHERE r.actor_kind=? AND r.actor_id=? AND r.day=? AND e.removed_at IS NULL AND (e.post_id IS NULL OR p.removed_at IS NULL)",
+          "SELECT count(*) AS n FROM habitat_board_reactions r JOIN habitat_board_entries e ON e.seq=r.entry_seq LEFT JOIN habitat_board_entries p ON p.id=e.post_id WHERE r.actor_kind=? AND r.actor_id=? AND r.day=? AND e.removed_at IS NULL AND (e.post_id IS NULL OR p.removed_at IS NULL)",
         )
         .get(actor.kind, actor.id, day)
     ).n;
@@ -665,33 +671,46 @@ export class Board {
    * @param {any} row @param {Author} by @param {number} now */
   hide(row, by, now) {
     if (row.removed_at) return;
+    const at = new Date(now).toISOString();
     this.db
-      .prepare("UPDATE board_entries SET removed_at=? WHERE id=?")
-      .run(new Date(now).toISOString(), row.id);
+      .prepare("UPDATE habitat_board_entries SET removed_at=? WHERE id=?")
+      .run(at, row.id);
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO board_removals(entry_seq,by_kind,by_id) VALUES(?,?,?)",
+        `INSERT OR IGNORE INTO habitat_board_withdrawals(entry_id,entry_seq,hidden_at)
+       SELECT id,seq,? FROM habitat_board_entries WHERE id=? OR post_id=? ORDER BY seq`,
+      )
+      .run(at, row.id, row.id);
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO habitat_board_removals(entry_seq,by_kind,by_id) VALUES(?,?,?)",
       )
       .run(row.seq, by.kind, by.id);
-    this.db.prepare("DELETE FROM board_pins WHERE post_id=?").run(row.id);
+    this.db
+      .prepare("DELETE FROM habitat_board_pins WHERE post_id=?")
+      .run(row.id);
   }
   /** Administrator moderation of any entry.
    * @param {string} id @param {number} now */
   remove(id, now) {
-    const row = /** @type {any} */ (this.get(id));
-    if (!row) throw Error("BOARD_ENTRY_NOT_FOUND");
-    this.hide(row, ADMIN_AUTHOR, now);
-    return this.entries([this.get(id)])[0];
+    return withImmediateTransaction(this.db, () => {
+      const row = /** @type {any} */ (this.get(id));
+      if (!row) throw Error("BOARD_ENTRY_NOT_FOUND");
+      this.hide(row, ADMIN_AUTHOR, now);
+      return this.entries([this.get(id)])[0];
+    });
   }
   /** An author taking back their own post or comment. It still counts for
    * that day's quota, like a removal.
    * @param {Author} author @param {string} id @param {number} now */
   retract(author, id, now) {
-    const row = /** @type {any} */ (this.get(id));
-    if (!row || row.removed_at) throw Error("BOARD_ENTRY_NOT_FOUND");
-    if (row.author_kind !== author.kind || row.author_id !== author.id)
-      throw Error("BOARD_RETRACT_DENIED");
-    this.hide(row, author, now);
-    return this.entries([this.get(id)])[0];
+    return withImmediateTransaction(this.db, () => {
+      const row = /** @type {any} */ (this.get(id));
+      if (!row || row.removed_at) throw Error("BOARD_ENTRY_NOT_FOUND");
+      if (row.author_kind !== author.kind || row.author_id !== author.id)
+        throw Error("BOARD_RETRACT_DENIED");
+      this.hide(row, author, now);
+      return this.entries([this.get(id)])[0];
+    });
   }
 }

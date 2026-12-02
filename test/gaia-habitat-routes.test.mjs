@@ -125,7 +125,7 @@ test("the connected community enforces room generations and checks occurrence lo
 });
 
 test("role board routing writes the real ledger and reconciles independent request keys after reopening", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const contexts = [actor(runtime), actor(runtime, "agent-1")];
   for (const ctx of contexts) {
     const params = source(
@@ -162,8 +162,11 @@ test("role board routing writes the real ledger and reconciles independent reque
       /GAIA_REQUEST_CONFLICT/,
     );
   }
-  const rows = store.db
-    .prepare("SELECT author_id, request_id FROM board_entries ORDER BY seq")
+  const rows = runtime.gaia
+    .layoutDatabase()
+    .prepare(
+      "SELECT author_id, request_id FROM habitat_board_entries ORDER BY seq",
+    )
     .all();
   assert.deepEqual(
     rows.map(({ author_id }) => author_id),
@@ -326,7 +329,7 @@ test("an owner patches the actual layout using the local scene affordance", asyn
 });
 
 test("an uncommitted source action stays unknown across a world reopen and retries only the original request", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const ctx = actor(runtime);
   await move(runtime, ctx, "hall", "retry-hall");
   await move(runtime, ctx, "living", "retry-living");
@@ -339,9 +342,11 @@ test("an uncommitted source action stays unknown across a world reopen and retri
     parameters,
     "reopen-board",
   );
-  store.db.exec(
-    "CREATE TRIGGER interrupt_post BEFORE INSERT ON board_entries BEGIN SELECT RAISE(ABORT, 'synthetic board write failure'); END;",
-  );
+  runtime.gaia
+    .layoutDatabase()
+    .exec(
+      "CREATE TRIGGER interrupt_post BEFORE INSERT ON habitat_board_entries BEGIN SELECT RAISE(ABORT, 'synthetic board write failure'); END;",
+    );
   await assert.rejects(
     runtime.callTool(ctx, "gaia_act", req),
     /synthetic board write failure/,
@@ -363,7 +368,7 @@ test("an uncommitted source action stays unknown across a world reopen and retri
     }),
     /GAIA_REQUEST_CONFLICT/,
   );
-  store.db.exec("DROP TRIGGER interrupt_post");
+  runtime.gaia.layoutDatabase().exec("DROP TRIGGER interrupt_post");
   await runtime.callTool(ctx, "gaia_act", req);
   assert.equal(
     (
@@ -374,9 +379,10 @@ test("an uncommitted source action stays unknown across a world reopen and retri
     "succeeded",
   );
   assert.equal(
-    store.db
+    runtime.gaia
+      .layoutDatabase()
       .prepare(
-        "SELECT count(*) AS n FROM board_entries WHERE author_id='agent-0'",
+        "SELECT count(*) AS n FROM habitat_board_entries WHERE author_id='agent-0'",
       )
       .get().n,
     1,
@@ -409,7 +415,7 @@ test("invalid service parameters do not consume the avatar's request ID", async 
 });
 
 test("a committed service action can be reconciled after losing the outer result", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const ctx = actor(runtime);
   await move(runtime, ctx, "hall", "lost-output-hall");
   await move(runtime, ctx, "living", "lost-output-living");
@@ -449,7 +455,10 @@ test("a committed service action can be reconciled after losing the outer result
   });
   assert.equal(result.duplicate, true);
   assert.equal(
-    store.db.prepare("SELECT count(*) AS n FROM board_entries").get().n,
+    runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT count(*) AS n FROM habitat_board_entries")
+      .get().n,
     1,
   );
 

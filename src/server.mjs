@@ -1040,7 +1040,7 @@ export function createServer({
         // The administrator reads every entry, removed ones included, and
         // writes without the agents' daily quota. Writing works while the
         // board is off so it can be prepared before agents see it.
-        const board = new Board(runtime.memory.db),
+        const board = new Board(runtime.gaia.layoutDatabase()),
           policy = runtime.config.board,
           show = boardAuthors(runtime.config, ADMIN_AUTHOR),
           page = (key, max) =>
