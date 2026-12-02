@@ -347,7 +347,10 @@ test("restricted results cannot become public replies or revive a retired sessio
   cfg.desktopHome.toolRoles = ["agent-0"];
   cfg.desktopHome.screenView = { enabled: true };
   cfg.agents[0].behavior.imageInput.enabled = true;
-  const { runtime } = fixture(t, { cfg });
+  // This synthetic desktop sends no heartbeats. Exercise grant revocation
+  // without making its connection lease depend on CI scheduling.
+  const now = Date.now();
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
   const host = runtime.desktopVisits;
   const client = randomUUID();
   t.after(() => host.reset());
