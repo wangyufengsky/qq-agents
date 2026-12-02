@@ -20,6 +20,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev && npm cache clean --force
 COPY src ./src
 COPY public ./public
+COPY desktop/home/art ./desktop/home/art
 COPY vendor ./vendor
 COPY docs ./docs
 COPY scripts/framework-build.mjs ./scripts/framework-build.mjs

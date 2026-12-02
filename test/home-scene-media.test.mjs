@@ -42,12 +42,12 @@ function snapshot(f) {
     roomContent: h.rooms.display(f.ctx.agentId),
   };
 }
-function save(f, value = snapshot(f)) {
+function save(f, value = snapshot(f), buffer = png) {
   return saveHomeSceneMedia(
     f.runtime,
     f.ctx,
     value,
-    png,
+    buffer,
     new Date().toISOString(),
   );
 }
@@ -211,7 +211,11 @@ test("ordinary furniture changes keep old photos; only visible rendered taglines
   );
   const hidden = snapshot(f);
   hidden.view.layout.objects.nameplate = { hidden: true };
-  const hiddenImage = save(f, hidden);
+  const hiddenImage = save(
+    f,
+    hidden,
+    Buffer.concat([png, Buffer.from("hidden")]),
+  );
   assert.equal(
     f.runtime.media.metadata(f.ctx.agentId, hiddenImage.mediaId).homeScene
       .tagline,
@@ -468,5 +472,83 @@ test("world media joins both preserved sources while invalid pairs block import"
         worldMedia: world,
       }),
     /GAIA_WORLD_MEDIA_INVALID/,
+  );
+});
+
+test("astral common rooms preserve their source with no private resident text", async (t) => {
+  for (const type of ["hall", "living"]) {
+    const f = setup(t);
+    await publish(f);
+    const result = await homeSceneView(
+      f.runtime,
+      f.ctx,
+      { type },
+      async (snapshot) => {
+        assert.equal(snapshot.style, "astral");
+        assert.equal(snapshot.place.kind, type);
+        assert.doesNotMatch(JSON.stringify(snapshot), /欢迎来坐坐/);
+        assert.equal(snapshot.roomContent, null);
+        return png;
+      },
+    );
+    const image = result.content ? JSON.parse(result.content[0].text) : result;
+    const owner = f.ctx.agentId;
+    const meta = f.runtime.media.metadata(owner, image.mediaId);
+    assert.equal(meta.homeScene.placeType, type);
+    assert.equal(
+      meta.homeScene.identityGeneration,
+      f.runtime.home.generation(owner),
+    );
+    assert.equal(meta.homeScene.tagline, null);
+    const read = await f.runtime.callTool(f.ctx, "sticker_read", {
+      mediaId: image.mediaId,
+    });
+    assert.equal(read[mediaLease](), true);
+    assert.equal(
+      (
+        await f.runtime.callTool(f.ctx, "qq_send", {
+          requestId: "common-photo",
+          mediaId: image.mediaId,
+        })
+      ).status,
+      "sent",
+    );
+    f.runtime.agent(owner).home.sceneView.enabled = false;
+    assert.equal(read[mediaLease](), false);
+    await assert.rejects(
+      f.runtime.callTool(f.ctx, "sticker_read", { mediaId: image.mediaId }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+    );
+    // Reading and revoking an image does not change unrelated send authority.
+    assert.equal(
+      (
+        await f.runtime.callTool(f.ctx, "qq_send", {
+          requestId: "ordinary-after-photo",
+          text: "收到",
+        })
+      ).status,
+      "sent",
+    );
+  }
+});
+
+test("a common-room capture with the same bytes cannot erase a photo's protected words", async (t) => {
+  const f = setup(t);
+  const subject = await publish(f);
+  const previous = save(f);
+  const next = await homeSceneView(
+    f.runtime,
+    f.ctx,
+    { type: "hall" },
+    async () => png,
+  );
+  const photo = next.content ? JSON.parse(next.content[0].text) : next;
+  assert.equal(photo.mediaId, previous.mediaId);
+  const meta = f.runtime.media.metadata(f.ctx.agentId, photo.mediaId);
+  assert.ok(meta.homeScene.tagline);
+  await retract(f, subject);
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "sticker_read", { mediaId: photo.mediaId }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
   );
 });

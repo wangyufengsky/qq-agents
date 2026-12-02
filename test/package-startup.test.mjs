@@ -9,7 +9,8 @@ import { temp } from "./helpers.mjs";
 
 test(
   "the packed application starts without examples, preserves existing config, and shuts down cleanly",
-  { timeout: 30000 },
+  // The archive includes the original desktop animation sheets on every platform.
+  { timeout: 120000 },
   async (t) => {
     const root = temp(t);
     const source = fileURLToPath(new URL("..", import.meta.url));
@@ -93,6 +94,17 @@ test(
       assert.equal(status.globalPaused, true);
       assert(status.connections.every((c) => !c.connected));
       assert.equal((await fetch(url)).status, 200);
+      const pet = await fetch(url + "/home-space/pet-assets/fish/idle.webp");
+      assert.equal(pet.status, 200);
+      assert.equal(pet.headers.get("content-type"), "image/webp");
+      const catalog = await fetch(url + "/home-space/pet-assets/catalog.json");
+      const { packs } = await catalog.json();
+      const idle = packs.fish.actions.find(
+        (clip) => clip.name === packs.fish.idle,
+      );
+      const sheet = await fetch(url + idle.url, { method: "HEAD" });
+      assert.equal(sheet.status, 200);
+      assert.ok(Number(sheet.headers.get("content-length")) > 0);
       const desktop = await fetch(url + "/api/desktop-home", {
         headers: { "x-admin-token": token },
       });

@@ -84,7 +84,7 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     const cdp = await context.newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: scenario.cpu });
-    await page.goto(base + "/home-space/");
+    await page.goto(base + "/home-space/#living");
     await ready(page, "#living");
     const interactiveMs = await page.evaluate(() => performance.now());
     await page.evaluate(() => document.fonts.ready);

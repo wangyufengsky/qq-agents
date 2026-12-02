@@ -32,7 +32,7 @@ test("paper pages take an open draft through overlapping writes, notes and libra
   const page = await session.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(url + "/home-space/");
+  await page.goto(url + "/home-space/#living");
   await page.getByRole("button", { name: "书房", exact: true }).click();
   assert.equal(await page.getByRole("link", { name: "故事会" }).count(), 0);
   const header = await page.locator(".masthead").boundingBox();

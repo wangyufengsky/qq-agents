@@ -93,7 +93,7 @@ async function api(kind, args = {}) {
 function handleError(error) {
   if (error.message === "UNAUTHORIZED") {
     workspace.innerHTML =
-      '<section class="page"><p>请先在<a href="/">管理台登录</a>，再返回故事会。</p></section>';
+      '<section class="page"><p>请先在<a href="/?view=overview">管理台登录</a>，再返回故事会。</p></section>';
     navigation.hidden = true;
   }
   status(messages[error.message] || "操作暂时未完成，请刷新后重试。");

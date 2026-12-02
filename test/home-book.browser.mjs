@@ -44,7 +44,7 @@ try {
     viewport: { width: 1024, height: 900 },
   });
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(base + "/home-space/");
+  await page.goto(base + "/home-space/#living");
   await page.evaluate(
     (value) => sessionStorage.setItem("qq-unified-token", value),
     token,

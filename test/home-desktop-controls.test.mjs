@@ -61,7 +61,7 @@ test("paper nest opens, retries and closes the desktop home from its header", as
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
-  await page.goto(`http://127.0.0.1:${port}/home-space/`);
+  await page.goto(`http://127.0.0.1:${port}/home-space/#living`);
   const controls = page.locator(".masthead #desktop-controls");
   assert.equal(await controls.isVisible(), false);
   await page.evaluate(
@@ -228,7 +228,7 @@ test("unified settings present one global observation grant and configurable roo
     (value) => sessionStorage.setItem("qq-unified-token", value),
     token,
   );
-  await page.goto(`http://127.0.0.1:${port}/home-space/`);
+  await page.goto(`http://127.0.0.1:${port}/home-space/#living`);
   await page.getByRole("button", { name: "更多入口" }).click();
   await page.getByRole("button", { name: "桌面小窝设置", exact: true }).click();
   const observe = page.getByRole("checkbox", { name: "允许观察整个桌面" });

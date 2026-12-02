@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import { creationExtensionSchema } from "../src/gaia/creation-extension-schema.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { openOfflineWorld } from "../src/gaia/offline-world.mjs";
 import { packSchema } from "../src/gaia/pack-storage.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
@@ -68,6 +69,13 @@ for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
         requestId: "fixture-legacy-pause",
       });
       if (version >= 5) installWorldPack(world, rose);
+      if (version === 8) {
+        world.setupCommunity();
+        world.bindAvatar("fixture-actor");
+      }
+      db.exec(
+        "DROP TABLE habitat_topology_requests; DROP TABLE habitat_world_islands",
+      );
       const packs = db.prepare("SELECT * FROM world_packs").all();
       if (version < 6) downgradeWorldSchemaForTest(db, version);
       if (version === 2) {
@@ -134,6 +142,17 @@ for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
     const listed = json(cli(packCli, "list", cold));
     assert.equal(listed.length, version >= 5 ? 1 : 0);
     if (version >= 5) assert.equal(listed[0].id, rose.packId);
+    if (version === 8) {
+      const inspection = openOfflineWorld(cold, false, true);
+      try {
+        const view = inspection.world.observe("fixture-actor");
+        assert.deepEqual(view.place, { id: "garden" });
+        assert.ok(view.exits.some(({ id }) => id === "hall"));
+        assert.ok(view.exits.every(({ label }) => label === undefined));
+      } finally {
+        inspection.close();
+      }
+    }
     assert.deepEqual(bytes(cold), before);
 
     // The same writer has now checkpointed and removed both sidecars.

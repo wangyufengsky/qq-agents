@@ -4,7 +4,7 @@ import { z } from "zod";
 import { SessionPreparationFailure } from "../backends/turn-failure.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { containsCredential } from "../core/secrets.mjs";
-import { roleBackendConfig } from "../core/functional-agents.mjs";
+import { defaultArt, residentArt } from "./resident-art.mjs";
 import {
   DESKTOP_BODY_CONTROL,
   DESKTOP_BROWSER_CONTROL,
@@ -28,7 +28,7 @@ import { LiveRoom } from "./desktop-room.mjs";
 import { QueuedDesktopRoom } from "./desktop-queued-room.mjs";
 import { DesktopTurnQueue } from "./desktop-turn-queue.mjs";
 import { runDesktopTurn } from "./desktop-unified-turn.mjs";
-import { createRoom, roles as art } from "./desktop-room-state.mjs";
+import { createRoom } from "./desktop-room-state.mjs";
 import { beginDesktopContext } from "./desktop-context.mjs";
 import {
   DESKTOP_ACTIVITY_CONVERSATION,
@@ -243,24 +243,6 @@ const legacyDesktopActions = new Set([
 ]);
 const CLIENT_LEASE = 15_000;
 const ACTIVITY_VISIBILITY_LEASE = 2_500;
-const defaultArt = { dsh: "fish", codex: "dragon", antigravity: "cat" };
-
-export function residentArt(agent, backend) {
-  const { model, provider } = roleBackendConfig(agent, backend);
-  const family = [model, provider]
-    .map((value) =>
-      /(?:^|[/:._-])(deepseek|gemini|codex|gpt)(?=$|[/:._-])/i
-        .exec(value)?.[1]
-        ?.toLowerCase(),
-    )
-    .find(Boolean);
-  const id =
-    { deepseek: "fish", gemini: "cat", codex: "dragon", gpt: "dragon" }[
-      family
-    ] ?? defaultArt[backend.type];
-  return art.find((style) => style.id === id);
-}
-
 function explicitTargets(text, roles) {
   const names = new Map();
   for (const { id, name, title } of roles)

@@ -1,5 +1,7 @@
 import { reconcileBoardWithdrawals } from "./dream/board-history.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
+import { astralWorld, savePublicBlueprint } from "./gaia/astral-world.mjs";
+import { saveAstralTopology } from "./gaia/astral-topology.mjs";
 import { dreamAdmin } from "./dream/admin.mjs";
 import { DESKTOP_SCREEN_VIEW } from "./tools/names.mjs";
 import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "./home/desktop-capture-protocol.mjs";
@@ -24,9 +26,10 @@ import { homeModeration } from "./tools/home.mjs";
 import { containsCredential } from "./core/secrets.mjs";
 import { storyAdmin, storyInput } from "./home/story-circle.mjs";
 import { contactItems } from "./core/subject-inbox-sources.mjs";
-import { residentArt } from "./home/desktop-host.mjs";
+import { residentArt } from "./home/resident-art.mjs";
 import { roleRest, subjectInboxEnabled } from "./core/role-rest.mjs";
 import { serveHomePreview } from "./home/static.mjs";
+import { serveAstralPetAssets } from "./home/astral-pet-assets.mjs";
 import { withInteraction } from "./core/closeness.mjs";
 import { readFileText } from "./tools/file-text.mjs";
 import { fileProjects, projectFiles } from "./core/project-files.mjs";
@@ -326,6 +329,7 @@ export function createServer({
     try {
       if (stopping || runtime.closed) throw Error("RUNTIME_CLOSING");
       const url = new URL(req.url, "http://" + req.headers.host);
+      if (await serveAstralPetAssets(req, res, url.pathname)) return;
       if (serveHomePreview(req, res, url.pathname)) return;
       const gardenResource =
         url.pathname.startsWith("/garden-art/") &&
@@ -1905,6 +1909,12 @@ export function createServer({
         }
         throw Error("INVALID_ACTION");
       }
+      if (req.method === "GET" && url.pathname === "/api/gaia/astral-world")
+        return send(astralWorld(runtime));
+      if (req.method === "POST" && url.pathname === "/api/gaia/astral-topology")
+        return send(saveAstralTopology(runtime, await readBody(4096)));
+      if (req.method === "PUT" && url.pathname === "/api/gaia/astral-blueprint")
+        return send(savePublicBlueprint(runtime, await readBody(96 * 1024)));
       if (url.pathname === "/api/gaia/membership") {
         if (req.method === "GET") return send(worldMembership(runtime));
         if (req.method === "PUT") {

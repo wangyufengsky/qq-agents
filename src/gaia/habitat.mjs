@@ -228,11 +228,14 @@ export function projectHabitat(runtime, agentId, view, ctx) {
       id: placeId,
       label: privateOwner
         ? runtime.agent(privateOwner).name + "的房间"
-        : placeLabel(placeId),
+        : (view.place.label ?? placeLabel(placeId)),
       ...(privateOwner && { ownerAgentId: privateOwner }),
       ...(view.place.visit && { visited: true }),
     },
-    exits: view.exits.map((exit) => ({ ...exit, label: placeLabel(exit.id) })),
+    exits: view.exits.map((exit) => ({
+      ...exit,
+      label: exit.label ?? placeLabel(exit.id),
+    })),
     entities,
     availableActions,
     facts,

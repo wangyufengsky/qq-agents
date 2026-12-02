@@ -1463,7 +1463,7 @@ $("brand-home").onclick = (e) => {
   e.preventDefault();
   if (overview) act("living");
 };
-$("console-return").onclick = (event) => {
+$("paper-world").onclick = $("console-return").onclick = (event) => {
   if (dirty && !confirm("离开后会放弃尚未保存的草稿，继续吗？"))
     event.preventDefault();
 };
@@ -1549,6 +1549,11 @@ $("gate-hall").onclick = () => {
   else location.hash = "hall/1";
 };
 window.addEventListener("hashchange", () => {
+  if (
+    ["#world", ""].includes(location.hash) ||
+    location.hash.startsWith("#place/")
+  )
+    return;
   if ($("reader").open) $("reader").close();
   refresh(true);
 });
@@ -1614,12 +1619,23 @@ setInterval(async () => {
   }
 }, 10000);
 refresh().then(() => {
+  const action = new URLSearchParams(location.search).get("open");
+  const allowedActions = {
+    living: ["board", "guide"],
+    room: ["intro", "works", "gifts", "letters"],
+  };
   if (
-    new URLSearchParams(location.search).get("open") === "board" &&
-    overview
+    overview &&
+    (action === "edit" || allowedActions[route.type]?.includes(action))
   ) {
-    history.replaceState(null, "", "/home-space/" + location.hash);
-    openReader("board");
+    history.replaceState(
+      null,
+      "",
+      "/home-space/" + (location.hash || "#living"),
+    );
+    if (action === "edit") {
+      if (!$("edit-toggle").disabled) $("edit-toggle").click();
+    } else openReader(action);
   }
 });
 

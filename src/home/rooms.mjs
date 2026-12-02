@@ -1,4 +1,5 @@
 // @ts-check
+import { astralDesignGuide } from "../../public/home-space/astral-blueprint.mjs";
 import { worldGardenShelf } from "../gaia/property-garden-view.mjs";
 import { recordSocialItemProof } from "../core/social-protection.mjs";
 import { resolveProjectSnapshot } from "./project-snapshots.mjs";
@@ -201,6 +202,7 @@ export class HomeRooms {
       return {
         ...view,
         notice: NOTICE,
+        ...(args.designGuide && { designGuide: astralDesignGuide }),
         capabilities: {
           read: true,
           write: type === "room" && ctx.conversation === "@subject",
@@ -253,6 +255,16 @@ export class HomeRooms {
       this.assertNoProtectedSource(ctx);
     else if (name !== "room_retract")
       this.shareable(ctx, name === "room_publish");
+    if (
+      name === "room_scene_patch" &&
+      args.operations.some(
+        (/** @type {any} */ op) =>
+          op.action === "blueprint" && op.value !== null,
+      )
+    ) {
+      this.shareable(ctx, true);
+      this.runtime.assertSafeOutput(ctx, JSON.stringify(args.operations));
+    }
     if (name === "room_publish") {
       if (
         args.slot === "tagline" &&

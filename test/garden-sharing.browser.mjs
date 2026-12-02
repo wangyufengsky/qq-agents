@@ -25,7 +25,7 @@ import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-test("actual Chromium produces a shareable nine-tile PNG and renders the desktop operator surface", async (t) => {
+test("actual Chromium produces a shareable astral garden PNG and renders the desktop operator surface", async (t) => {
   const executablePath = findScreenshotBrowser();
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
@@ -195,7 +195,7 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   assert.equal(payload.plots[0].risk, "critical");
   assert.equal(payload.plots[1].sheltered, true);
   assert.match(payload.text, /暴雨.*本日剩 23 花园小时/);
-  assert.equal(png.readUInt32BE(16), 720);
+  assert.equal(png.readUInt32BE(16), 960);
   assert.doesNotMatch(
     JSON.stringify(payload),
     /plant-clover|soil-normal|cropId|记得看第二块地|下午搭棚/,

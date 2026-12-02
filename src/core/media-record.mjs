@@ -14,6 +14,25 @@ export function isWorldMedia(record) {
   );
 }
 
+/** Merge callers validate each source again before using the content hash.
+ * @param {any} scene */
+export function homeSceneIslandSources(scene) {
+  if (scene?.islandSources !== undefined && !Array.isArray(scene.islandSources))
+    throw Error("HOME_SOURCE_DENIED");
+  return [
+    ...(scene?.islandSources ?? []),
+    ...(scene?.placeType === "current"
+      ? [
+          {
+            worldId: scene.islandSource?.worldId,
+            placeId: scene.islandSource?.placeId,
+            identityGeneration: scene.identityGeneration,
+          },
+        ]
+      : []),
+  ];
+}
+
 /** @param {any} existing @param {any} incoming */
 export function mergeMediaRecords(existing, incoming) {
   /** @param {any} record */
@@ -34,7 +53,27 @@ export function mergeMediaRecords(existing, incoming) {
     ...(incoming.sources || []),
     ...sources(incoming),
   ];
-  const homeScene = incoming.homeScene ?? existing?.homeScene;
+  // A second capture of identical bytes cannot clear a previously bound text source.
+  const scene =
+    existing?.homeScene?.tagline && !incoming.homeScene?.tagline
+      ? existing.homeScene
+      : (incoming.homeScene ?? existing?.homeScene);
+  const islands = new Map(
+    [
+      ...homeSceneIslandSources(existing?.homeScene),
+      ...homeSceneIslandSources(incoming.homeScene),
+    ].map((source) => [
+      JSON.stringify([
+        source?.worldId,
+        source?.placeId,
+        source?.identityGeneration,
+      ]),
+      source,
+    ]),
+  );
+  const homeScene = islands.size
+    ? { ...scene, islandSources: [...islands.values()] }
+    : scene;
   return {
     ...existing,
     ...incoming,

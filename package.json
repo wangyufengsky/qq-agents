@@ -79,6 +79,7 @@
     "public",
     "vendor",
     "docs",
+    "desktop/home/art",
     "scripts/gaia-packs.mjs",
     "scripts/gaia-backup.mjs",
     "scripts/gaia-unification.mjs",

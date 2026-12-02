@@ -31,6 +31,7 @@ const codeRoot =
   deployment.codeRoot ||
   path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const base = `http://127.0.0.1:${config.port}`;
+const consoleUrl = base + "/?view=overview";
 const tokenFile = path.join(root, "admin-token");
 const recordFile = path.join(root, "launcher-process.json");
 const nativeFile = path.join(root, "native-profiles.json");
@@ -74,7 +75,7 @@ async function status() {
   const listening = await portBusy(config.port);
   const live = listening ? await api("status") : null;
   return {
-    consoleUrl: base,
+    consoleUrl,
     bridge: live
       ? {
           mode: live.mode,
@@ -230,7 +231,7 @@ try {
       "Usage: robots.mjs start|stop|restart|status|open|qq-stop --data DIRECTORY [--resume] [--open]",
     );
   if (command === "open" || args.includes("--open"))
-    execFileSync("open", [base]);
+    execFileSync("open", [consoleUrl]);
   console.log(JSON.stringify(await status(), null, 2));
 } catch (e) {
   console.error(e.message);

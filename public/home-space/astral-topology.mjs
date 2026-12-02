@@ -1,0 +1,164 @@
+function create(tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function control(tag, title, attributes = {}) {
+  const field = create(tag);
+  for (const [name, value] of Object.entries(attributes))
+    field.setAttribute(name, value);
+  const label = create("label", title);
+  label.append(field);
+  return { field, label };
+}
+
+function options(select, entries) {
+  select.replaceChildren(
+    ...entries.map(([value, text]) => {
+      const option = create("option", text);
+      option.value = value;
+      return option;
+    }),
+  );
+}
+
+export function openAstralTopology({ places, edges, token, onSaved, onClose }) {
+  const available = places.filter((place) => place.canDesign === true);
+  const placeOptions = available.map(({ id, name }) => [id, name]);
+  const neighbors = new Map(available.map(({ id }) => [id, new Set()]));
+  for (const { from, to } of edges) neighbors.get(from)?.add(to);
+
+  const dialog = create("dialog");
+  dialog.className = "astral-dialog astral-topology";
+  dialog.setAttribute("aria-labelledby", "astral-topology-title");
+  const heading = create("h2", "扩建世界");
+  heading.id = "astral-topology-title";
+  const operation = control("select", "操作");
+  options(operation.field, [
+    ["create-island", "新增公共岛屿"],
+    ["connect", "新增双向航路"],
+  ]);
+  const name = control("input", "岛屿名称", { type: "text", maxlength: "60" });
+  const from = control("select", "相连的公共岛屿");
+  options(from.field, placeOptions);
+  const to = control("select", "终点公共岛屿");
+  const form = create("form");
+  const buttons = create("div");
+  buttons.className = "astral-actions";
+  const save = create("button", "新增岛屿");
+  save.type = "submit";
+  const close = create("button", "关闭");
+  close.type = "button";
+  const status = create("p");
+  status.setAttribute("role", "status");
+  buttons.append(save, close);
+  form.append(operation.label, name.label, from.label, to.label, buttons);
+  dialog.append(heading, form, status);
+  document.getElementById("astral-home").append(dialog);
+
+  const controller = new AbortController();
+  let submitting = false;
+  let pending;
+  let committed;
+  const connecting = () => operation.field.value === "connect";
+  function reflect() {
+    const connect = connecting();
+    const fromId = from.field.value;
+    name.label.hidden = connect;
+    to.label.hidden = !connect;
+    save.textContent = connect ? "新增航路" : "新增岛屿";
+    if (connect) {
+      const previousTo = to.field.value;
+      options(
+        to.field,
+        placeOptions.filter(
+          ([id]) =>
+            id !== fromId &&
+            !(neighbors.get(fromId)?.has(id) && neighbors.get(id)?.has(fromId)),
+        ),
+      );
+      if ([...to.field.options].some(({ value }) => value === previousTo))
+        to.field.value = previousTo;
+    }
+    save.disabled =
+      submitting ||
+      !fromId ||
+      (connect ? !to.field.value : !name.field.value.trim());
+    for (const { field } of [operation, name, from, to])
+      field.disabled = submitting;
+    close.disabled = submitting;
+  }
+
+  form.addEventListener("input", () => {
+    reflect();
+    status.textContent =
+      connecting() && !to.field.value ? "此岛屿已与所有可用公共岛屿相连。" : "";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const action = operation.field.value;
+    const body = {
+      action,
+      from: from.field.value,
+      ...(connecting()
+        ? { to: to.field.value }
+        : { name: name.field.value.trim() }),
+    };
+    // A lost response can follow a committed write, so retry the same payload with its original ID.
+    const draft = JSON.stringify(body);
+    const requestId =
+      pending?.draft === draft ? pending.requestId : crypto.randomUUID();
+    pending = { draft, requestId };
+    submitting = true;
+    reflect();
+    status.textContent = "正在更新世界…";
+    try {
+      const response = await fetch("/api/gaia/astral-topology", {
+        method: "POST",
+        headers: {
+          "x-admin-token": token,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...body, requestId }),
+        cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+      });
+      if (!response.ok) {
+        status.textContent =
+          response.status === 409
+            ? "地图已有更新，请关闭后重新打开扩建面板。"
+            : [401, 403].includes(response.status)
+              ? "扩建权限已变化，请关闭后重新读取。"
+              : "世界未更新。请检查岛屿名称或航路后重试。";
+        return;
+      }
+      const result = await response.json();
+      committed = { action, placeId: result.placeId, name: body.name };
+      dialog.close();
+    } catch {
+      if (!controller.signal.aborted)
+        status.textContent = "暂时无法确认更新结果，可重试相同内容。";
+    } finally {
+      submitting = false;
+      reflect();
+    }
+  });
+  close.onclick = () => dialog.close();
+  dialog.addEventListener("cancel", (event) => {
+    if (submitting) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    controller.abort();
+    dialog.remove();
+    onClose(!!committed);
+    if (committed) void onSaved(committed);
+  });
+  reflect();
+  dialog.showModal();
+  return () => {
+    controller.abort();
+    if (dialog.open) dialog.close();
+  };
+}
