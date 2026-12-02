@@ -1,3 +1,5 @@
+import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
+import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -19,7 +21,10 @@ import {
   verifyWorldPack,
 } from "../src/gaia/world-packs.mjs";
 import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
-import { downgradeWorldSchemaForTest } from "./fixtures/gaia-schema.mjs";
+import {
+  downgradeWorldSchemaForTest,
+  restoreAvatarOwnershipForTest,
+} from "./fixtures/gaia-schema.mjs";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../src/gaia/packs/rose.json", import.meta.url), "utf8"),
@@ -35,6 +40,7 @@ function fixture(t, { install = true } = {}) {
   const open = (create) => new WorldKernel(file, { clock: () => time, create });
   let world = open(true);
   world.initialize();
+  seedGenesisPlant(world);
   world.setupCommunity();
   for (const role of [owner, helper, outsider])
     world.bindAvatar(role, "fixture-" + role);
@@ -219,20 +225,12 @@ test("Pack growth pins version, identity, causal root and ownership across retir
   const harvest = { target: flower.id, expectedVersion: flower.version };
   bad(f.act(helper, "item.harvest", harvest), "GAIA_TARGET_UNAVAILABLE");
   const picked = ok(f.act(owner, "item.harvest", harvest));
-  const gift = ok(
+  ok(
     societyAct(f.world, owner, {
       requestId: randomUUID(),
       action: "item.offer",
       ...dto(picked),
       recipient: helper,
-    }),
-  );
-  ok(
-    societyAct(f.world, helper, {
-      requestId: randomUUID(),
-      action: "item.respond",
-      ...dto(gift),
-      decision: "accept",
     }),
   );
   assert.ok(f.view(helper).items.some(({ id }) => id === planted.target));
@@ -269,8 +267,8 @@ test("Transferring a displayed work clears its display until an owner chooses to
         expectedVersion: item(role).version,
       }),
     );
-  const handoff = (sender, recipient, decision) => {
-    const offer = ok(
+  const handoff = (sender, recipient) =>
+    ok(
       societyAct(f.world, sender, {
         action: "item.offer",
         requestId: randomUUID(),
@@ -279,30 +277,29 @@ test("Transferring a displayed work clears its display until an owner chooses to
         recipient,
       }),
     );
-    return ok(
-      societyAct(f.world, recipient, {
-        action: "item.respond",
-        requestId: randomUUID(),
-        ...dto(offer),
-        decision,
-      }),
-    );
-  };
   for (const role of [owner, helper]) {
     if (f.world.observe(role).place.id !== "hall") move(role, "hall");
   }
   move(owner, firstRoom);
   const firstDisplay = display(owner);
   move(owner, "hall");
-  handoff(owner, helper, "decline");
+  const offered = legacyPendingGift(f.world, owner, helper, item(owner));
+  ok(
+    societyAct(f.world, helper, {
+      action: "item.respond",
+      requestId: randomUUID(),
+      ...dto(offered),
+      decision: "decline",
+    }),
+  );
   move(owner, firstRoom);
   assert.equal(item(owner).state.displayed, true);
   move(owner, "hall");
-  handoff(owner, helper, "accept");
+  handoff(owner, helper);
   move(helper, secondRoom);
   assert.equal(item(helper).state.displayed, false);
   move(helper, "hall");
-  handoff(helper, owner, "accept");
+  handoff(helper, owner);
   f.reopen();
   move(owner, firstRoom);
   assert.equal(item(owner).state.displayed, false);
@@ -351,7 +348,7 @@ test("A Society page enriches old-capped works while retaining local entities", 
   const society = db.prepare(`INSERT INTO society_items
     SELECT ?,owner,placement,item_type,use_limit,portable,origin_seq FROM society_items WHERE id=?`);
   const creation = db.prepare(`INSERT INTO pack_objects
-    SELECT ?,pack_id,pack_version,digest,item_key,stage,lifecycle,display_avatar,root_seq
+    SELECT ?,pack_id,pack_version,digest,item_key,lifecycle,display_avatar,root_seq
     FROM pack_objects WHERE entity_id=?`);
   for (let n = 0; n < 65; n++) {
     const id = "early-work-" + n;
@@ -418,12 +415,94 @@ test("Pack v5 migration keeps the world and existing Society tables intact", (t)
   downgradeWorldSchemaForTest(f.world.db, 4);
   f.reopen();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 7);
   assert.equal(
     societyEventsFor(f.world, owner, preexisting.eventSeq - 1, 1).events[0].seq,
     preexisting.eventSeq,
   );
   assert.deepEqual(listWorldPacks(f.world), []);
+});
+
+test("v5 migrates an existing plant and a watered pack object without replaying either", (t) => {
+  const f = fixture(t);
+  const flower = plant(f);
+  const request = {
+    requestId: "water-before-ecology",
+    action: "item.water",
+    ...dto(flower),
+  };
+  const water = ok(creationAct(f.world, helper, request));
+  const { db } = f.world;
+  const before = f.world.status();
+  const events = f.world.events();
+  restoreAvatarOwnershipForTest(db);
+  db.exec(`
+    ALTER TABLE pack_objects ADD COLUMN stage TEXT NOT NULL DEFAULT 'ready';
+    UPDATE pack_objects SET stage=(SELECT json_extract(state,'$.stage') FROM entities WHERE id=entity_id);
+    UPDATE entities SET state=json_remove(state,'$.stage') WHERE id IN (SELECT entity_id FROM pack_objects);
+    CREATE TABLE pack_due(
+      entity_id TEXT PRIMARY KEY REFERENCES pack_objects(entity_id), rule_key TEXT NOT NULL,
+      due_ms INTEGER NOT NULL, cause_seq INTEGER NOT NULL REFERENCES events,
+      waterer TEXT NOT NULL REFERENCES avatars(entity_id),
+      blocked INTEGER NOT NULL DEFAULT 0 CHECK(blocked IN (0,1))
+    );
+    CREATE INDEX pack_due_time ON pack_due(due_ms,entity_id) WHERE blocked=0;
+    INSERT INTO pack_due SELECT entity_id,rule,due_ms,cause_seq,waterer,blocked FROM scheduled_rules WHERE growth_source='pack';
+    DELETE FROM scheduled_rules WHERE growth_source='pack';
+    DROP TABLE ecology_garden_days; DROP TABLE ecology_garden;
+    DROP INDEX ecology_growth_entity;
+    DROP INDEX scheduled_rules_due;
+    ALTER TABLE scheduled_rules DROP COLUMN growth_source;
+    ALTER TABLE scheduled_rules DROP COLUMN growth_context;
+    ALTER TABLE scheduled_rules DROP COLUMN blocked;
+    ALTER TABLE scheduled_rules DROP COLUMN waterer;
+    CREATE INDEX scheduled_rules_due ON scheduled_rules(due_ms,id);
+    PRAGMA user_version=5;
+  `);
+  f.reopen();
+  assert.deepEqual(f.world.status(), before);
+  assert.deepEqual(f.world.events(), events);
+  assert.deepEqual(creationAct(f.world, helper, request), water);
+  assert.equal(
+    f.world.db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='pack_due'")
+      .get(),
+    undefined,
+  );
+  const queued = f.world.db
+    .prepare("SELECT cause_seq, due_ms FROM scheduled_rules WHERE entity_id=?")
+    .get(flower.target);
+  assert.equal(queued.cause_seq, water.eventSeq);
+  assert.equal(queued.due_ms, water.dueMs);
+  f.time(1000);
+  const bloom = f.world
+    .events()
+    .filter(
+      (event) =>
+        event.entityId === flower.target &&
+        event.type === "creation.item.bloomed",
+    );
+  assert.equal(bloom.length, 1);
+  assert.equal(bloom[0].causeSeq, water.eventSeq);
+  assert.ok(
+    f.world
+      .events()
+      .some(
+        (event) => event.entityId === "plant" && event.type === "plant.grew",
+      ),
+  );
+  f.reopen();
+  f.time(3000);
+  assert.equal(
+    f.world
+      .events()
+      .filter(
+        (event) =>
+          event.entityId === flower.target &&
+          event.type === "creation.item.bloomed",
+      ).length,
+    1,
+  );
 });
 
 test("a lost pinned dependency blocks its own rule until the original content is restored", (t) => {
@@ -473,7 +552,9 @@ test("a lost pinned dependency blocks its own rule until the original content is
   f.time(2000);
   assert.equal(
     f.world.db
-      .prepare("SELECT blocked FROM pack_due WHERE entity_id=?")
+      .prepare(
+        "SELECT blocked FROM scheduled_rules WHERE entity_id=? AND growth_source='pack'",
+      )
       .get(flower.target).blocked,
     1,
   );
@@ -496,7 +577,9 @@ test("a lost pinned dependency blocks its own rule until the original content is
   f.time(1);
   assert.equal(
     f.world.db
-      .prepare("SELECT stage FROM pack_objects WHERE entity_id=?")
+      .prepare(
+        "SELECT json_extract(state,'$.stage') AS stage FROM entities WHERE id=?",
+      )
       .get(flower.target).stage,
     "bloom",
   );
@@ -542,7 +625,11 @@ test("The standalone world runner resumes one bounded ordered batch across nativ
     0,
   );
   assert.equal(
-    f.world.db.prepare("SELECT count(*) AS n FROM pack_due").get().n,
+    f.world.db
+      .prepare(
+        "SELECT count(*) AS n FROM scheduled_rules WHERE growth_source='pack'",
+      )
+      .get().n,
     2,
   );
   f.reopen();

@@ -1,4 +1,14 @@
 import test from "node:test";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { Board } from "../src/core/board.mjs";
+import { withExport } from "../src/memory/export.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { importWorldBoard } from "../src/gaia/habitat-room-import.mjs";
+import {
+  attachWorldEvidence,
+  worldEvidenceConnection,
+} from "../src/dream/board-history.mjs";
 import assert from "node:assert/strict";
 import { config, context, fixture } from "./helpers.mjs";
 import {
@@ -6,6 +16,7 @@ import {
   dreamSources,
   visibleSource,
 } from "../src/dream/source-filter.mjs";
+import { cognitionContext } from "../src/dream/context-builder.mjs";
 import { cognitionEvidenceLineage } from "../src/dream/lineage.mjs";
 import { commitDream, startDream } from "../src/dream/store.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
@@ -256,9 +267,39 @@ test("old shared databases keep existing board evidence without inventing restat
     body: "周六见。",
   });
   await f.see(reader, original.id);
-  f.store.db.exec("DROP TABLE board_restatements");
+  const old = new DatabaseSync(":memory:");
+  const world = f.runtime.gaia.layoutDatabase();
+  // This source predates the optional per-comment restatement table.
+  for (const name of ["board_entries", "board_encounters"]) {
+    const source = "habitat_" + name;
+    const ddl = world
+      .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+      .get(source)
+      .sql.replace(source, name);
+    old.exec(ddl);
+    for (const row of world.prepare("SELECT * FROM " + source).all()) {
+      const values = Object.values(row);
+      old
+        .prepare(
+          "INSERT INTO " +
+            name +
+            " VALUES(" +
+            values.map(() => "?").join(",") +
+            ")",
+        )
+        .run(...values);
+    }
+  }
+  const file = f.store.file + ".imported-world";
+  const migrated = new WorldKernel(file, { create: true });
+  migrated.initialize();
+  importWorldBoard(old, migrated.db);
+  old.close();
+  const worldId = migrated.db.prepare("SELECT id FROM world").get().id;
+  migrated.close();
   const reopened = new MemoryStore(f.store.file);
   t.after(() => reopened.close());
+  attachWorldEvidence(reopened.db, file, worldId);
   const sources = dreamSources(
     { memory: reopened, config: f.runtime.config },
     { agentId: reader, conversation: "@dream" },
@@ -340,4 +381,146 @@ test("the dream opening and memory read show a pointer without presenting its or
   assert.deepEqual(f.sources(reader).read(copy.id).board.restatement, {
     unavailable: true,
   });
+});
+
+function moveWorldFiles(source, destination) {
+  for (const suffix of ["", "-wal", "-shm"])
+    if (existsSync(source + suffix))
+      renameSync(source + suffix, destination + suffix);
+}
+
+// Windows SQLite handles prevent renaming an open database. Exercise offline
+// replacement on every platform and keep the stale-handle case on POSIX.
+for (const hot of process.platform === "win32" ? [false] : [false, true]) {
+  test(`world evidence rejects a missing or mismatched world after ${hot ? "hot" : "offline"} replacement`, async (t) => {
+    const f = setup(t);
+    const post = await f.post(author, "仍可读", "安装回正确的世界后恢复。");
+    await f.see(reader, post.id);
+    const sources = f.sources(reader);
+    assert.equal(sources.read(post.id).id, post.id);
+    const { file } = worldEvidenceConnection(f.store.db);
+    const saved = file + ".saved";
+    if (!hot) f.runtime.gaia.close();
+    moveWorldFiles(file, saved);
+
+    const rejectsEvidence = async () => {
+      assert.throws(() => sources.read(post.id), /GAIA_HOST_UNAVAILABLE/);
+      assert.throws(
+        () => f.sources(reader).read(post.id),
+        /GAIA_HOST_UNAVAILABLE/,
+      );
+      assert.throws(
+        () => f.store.bind(reader).export(),
+        /GAIA_HOST_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        withExport(f.store, reader, () => assert.fail("unexpected export")),
+        /GAIA_HOST_UNAVAILABLE|EXPORT_SOURCE_CHANGED/,
+      );
+    };
+    if (!hot) {
+      await rejectsEvidence();
+      assert.equal(existsSync(file), false);
+    }
+
+    const wrong = new WorldKernel(file, { create: true });
+    try {
+      wrong.initialize();
+    } finally {
+      wrong.close();
+    }
+    if (!hot) {
+      f.runtime.syncGaia();
+      assert.equal(f.runtime.faults.get("gaia"), "GAIA_HOST_UNAVAILABLE");
+    }
+    await rejectsEvidence();
+
+    const chatOpening = cognitionContext(
+      f.runtime,
+      context(f.runtime, reader, "group:20000"),
+      { fresh: true },
+    );
+    assert.equal(chatOpening.refresh().line, "");
+    const ordinary = await f.call(reader, "diary_write", {
+      title: "平常一页",
+      body: "和布告栏无关。",
+    });
+    assert.ok(ordinary.id);
+
+    moveWorldFiles(file, file + ".wrong");
+    if (hot) {
+      await rejectsEvidence();
+      assert.equal(existsSync(file), false);
+    }
+    moveWorldFiles(saved, file);
+    if (!hot) {
+      f.runtime.syncGaia();
+      assert.equal(f.runtime.faults.has("gaia"), false);
+    }
+    assert.equal(f.sources(reader).read(post.id).id, post.id);
+    assert.equal(
+      (await withExport(f.store, reader, ({ bytes }) => bytes)) > 0,
+      true,
+    );
+  });
+}
+
+test("a delayed world withdrawal redacts derivatives on bind, Dream and streamed export", async (t) => {
+  const f = setup(t);
+  const world = f.runtime.gaia.layoutDatabase();
+  const markers = ["撤回专属衍生甲", "撤回专属衍生乙", "撤回专属衍生丙"];
+  const other = await f.post(author, "独立", "保留独立事实");
+  await f.see(reader, other.id);
+  const posts = [];
+  for (const [index, content] of ["保留独立认知", ...markers].entries()) {
+    const post = index
+      ? await f.post(
+          [author, visitor, reader][index - 1],
+          "将撤回",
+          "专属证据" + index,
+        )
+      : other;
+    if (index) await f.see(reader, post.id);
+    posts.push(post);
+    f.apply(reader, {
+      op: "ADD",
+      category: "topic_thread",
+      scopeId: "global",
+      subjectKey: "test:delay:" + index,
+      content,
+      epistemicStatus: "reported",
+      importance: 0.4,
+      confidence: 0.5,
+      evidenceIds: [post.id],
+      reason: "共同布告。",
+    });
+  }
+  const board = new Board(world);
+  const withdraw = (index) => board.remove(posts[index].id, Date.now());
+  const hasContent = (text) =>
+    JSON.stringify(
+      f.store.db.prepare("SELECT * FROM cognitions").all(),
+    ).includes(text);
+  const wakeups = () =>
+    f.store.db
+      .prepare("SELECT count(*) AS n FROM events WHERE kind LIKE '%awaken%'")
+      .get().n;
+  const oldWakeups = wakeups();
+  withdraw(1);
+  assert.equal(hasContent(markers[0]), true);
+  f.store.bind(reader);
+  assert.equal(hasContent(markers[0]), false);
+  withdraw(2);
+  assert.equal(hasContent(markers[1]), true);
+  assert.equal(f.sources(reader).read(posts[2].id), undefined);
+  assert.equal(hasContent(markers[1]), false);
+  withdraw(3);
+  assert.equal(hasContent(markers[2]), true);
+  await withExport(f.store, reader, ({ path }) => {
+    const archive = readFileSync(path, "utf8");
+    for (const marker of markers) assert(!archive.includes(marker));
+    assert(archive.includes("保留独立认知"));
+  });
+  assert.equal(f.sources(reader).read(other.id).id, other.id);
+  assert.equal(wakeups(), oldWakeups);
 });

@@ -1,9 +1,8 @@
 // @ts-check
 import { openSync, closeSync, fstatSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { classifyError } from "../src/core/diagnostics.mjs";
-import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { openOfflineWorld } from "../src/gaia/offline-world.mjs";
 import {
   verifyWorldPack,
   installWorldPack,
@@ -53,9 +52,8 @@ function main([command, ...args]) {
 
   const { data = "", manifest = "", pack = "", version = "" } = values;
   if (command === "verify") return verifyWorldPack(readManifest(manifest));
-  const world = new WorldKernel(join(resolve(data), "gaia.sqlite"), {
-    create: false,
-  });
+  const offline = openOfflineWorld(data);
+  const { world } = offline;
   try {
     world.status();
     if (command === "list") return listWorldPacks(world);
@@ -68,7 +66,7 @@ function main([command, ...args]) {
       throw argumentsError();
     return retireWorldPack(world, pack, Number(version));
   } finally {
-    world.close();
+    offline.close();
   }
 }
 

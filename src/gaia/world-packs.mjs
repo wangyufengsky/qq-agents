@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { completeGrowth } from "./ecology-growth.mjs";
 import { packRecord, listWorldPacks } from "./pack-registry.mjs";
 import { creationCommandSchema } from "./pack-protocol.mjs";
 import { createSocietyItem } from "./society-items.mjs";
@@ -29,14 +30,16 @@ export {
 /** @typedef {import("./pack-registry.mjs").Pack} Pack */
 /** @typedef {import("./pack-protocol.mjs").CreationCommand} CreationCommand */
 /** @typedef {{id:string,pack_id:string,pack_version:number,digest:string,item_key:string,stage:string,lifecycle:"crafted"|"planted"|"harvested",display_avatar:string|null,root_seq:number|null,owner:string,placement:"public"|"stored",place_id:string,version:number,work_name:string|null,work_description:string|null,creator_avatar:string|null}} Item */
-/** @typedef {{entity_id:string,rule_key:string,due_ms:number,cause_seq:number,waterer:string}} Job */
+/** @typedef {{id:string,entity_id:string,rule:string,cause_seq:number,waterer:string}} Job */
 /** @typedef {{target:string,version:number,eventSeq:number,dueMs?:number}} Result */
 
-const records = `SELECT o.*,e.id,e.version,e.place_id,i.owner,i.placement,
+const records = `SELECT o.*,e.id,e.version,e.place_id,p.avatar_id AS owner,i.placement,
+    json_extract(e.state,'$.stage') AS stage,
     json_extract(e.state,'$.work.name') AS work_name,
     json_extract(e.state,'$.work.description') AS work_description,
     json_extract(e.state,'$.work.creatorAvatarId') AS creator_avatar
-  FROM pack_objects o JOIN entities e ON e.id=o.entity_id JOIN society_items i ON i.id=o.entity_id`;
+  FROM pack_objects o JOIN entities e ON e.id=o.entity_id JOIN society_items i ON i.id=o.entity_id
+  LEFT JOIN property_principals p ON p.id=i.owner`;
 
 /** @param {Db} db @param {string} target */
 function item(db, target) {
@@ -142,25 +145,19 @@ function craft(ctx, pack, { recipeId, name, description }) {
   });
   // Attribution and text follow the entity through later ownership changes.
   db.prepare(
-    "UPDATE entities SET state=json_set(state,'$.work',json(?)) WHERE id=?",
+    "UPDATE entities SET state=json_set(state,'$.work',json(?),'$.stage',?) WHERE id=?",
   ).run(
     JSON.stringify({ creatorAvatarId: actor.avatar, name, description }),
+    model.plant?.initial ?? "ready",
     target,
   );
   const eventSeq = notice(ctx, "item.crafted", target, {
     members: [actor.avatar],
   });
   db.prepare(
-    `INSERT INTO pack_objects(entity_id,pack_id,pack_version,digest,item_key,stage,lifecycle)
-    VALUES(?,?,?,?,?,?,'crafted')`,
-  ).run(
-    target,
-    pack.id,
-    pack.version,
-    pack.digest,
-    model.id,
-    model.plant?.initial ?? "ready",
-  );
+    `INSERT INTO pack_objects(entity_id,pack_id,pack_version,digest,item_key,lifecycle)
+    VALUES(?,?,?,?,?,'crafted')`,
+  ).run(target, pack.id, pack.version, pack.digest, model.id);
   db.prepare("UPDATE society_items SET origin_seq=? WHERE id=?").run(
     eventSeq,
     target,
@@ -248,7 +245,11 @@ function handleItem(ctx, row, pack, args) {
   );
   if (
     !rule ||
-    db.prepare("SELECT 1 FROM pack_due WHERE entity_id=?").get(row.id)
+    db
+      .prepare(
+        "SELECT 1 FROM scheduled_rules WHERE entity_id=? AND growth_source='pack'",
+      )
+      .get(row.id)
   )
     deny();
   const dueMs = now + rule.delayMs;
@@ -258,8 +259,16 @@ function handleItem(ctx, row, pack, args) {
     root: row.root_seq,
   });
   db.prepare(
-    "INSERT INTO pack_due(entity_id,rule_key,due_ms,cause_seq,waterer) VALUES(?,?,?,?,?)",
-  ).run(row.id, rule.id, dueMs, eventSeq, actor.avatar);
+    `INSERT INTO scheduled_rules(id,entity_id,rule,due_ms,cause_seq,waterer,growth_source)
+    VALUES(?,?,?,?,?,?,'pack')`,
+  ).run(
+    "pack-growth:" + row.id,
+    row.id,
+    rule.id,
+    dueMs,
+    eventSeq,
+    actor.avatar,
+  );
   db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(row.id);
   return { target: row.id, eventSeq, version: row.version + 1, dueMs };
 }
@@ -301,8 +310,8 @@ export function creationActionStatus(world, agentId, requestId) {
   return result.domain === "creation" ? result : undefined;
 }
 
-/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} raw */
-export function creationAct(world, agentId, raw) {
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} raw @param {()=>void} [authorize] */
+export function creationAct(world, agentId, raw, authorize) {
   const parsed = creationCommandSchema.safeParse(raw);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
   const args = parsed.data;
@@ -310,6 +319,7 @@ export function creationAct(world, agentId, raw) {
     .update(JSON.stringify(args))
     .digest("hex");
   const outcome = withImmediateTransaction(world.db, () => {
+    authorize?.();
     const { db } = world;
     const actor = requireActor(db, agentId);
     const prior = getReceipt(db, actor.avatar, args.requestId);
@@ -369,7 +379,7 @@ function applyRule(ctx, job) {
   const pack = fixedPack(db, row);
   const rule = pack.manifest.rules.find(
     (rule) =>
-      rule.id === job.rule_key &&
+      rule.id === job.rule &&
       rule.itemId === row.item_key &&
       rule.from === row.stage,
   );
@@ -377,26 +387,28 @@ function applyRule(ctx, job) {
   const bloom =
     pack.manifest.items.find((model) => model.id === row.item_key)?.plant
       ?.harvestStage === rule.to;
-  const eventSeq = notice(ctx, bloom ? "item.bloomed" : "item.grew", row.id, {
-    members: [row.owner, job.waterer],
-    place: "garden",
-    cause: job.cause_seq,
-    root: row.root_seq,
-    payload: { stage: rule.to },
-  });
-  db.prepare("UPDATE pack_objects SET stage=? WHERE entity_id=?").run(
-    rule.to,
-    row.id,
+  return completeGrowth(
+    db,
+    { id: job.id, entityId: row.id, state: { stage: rule.to } },
+    () =>
+      notice(ctx, bloom ? "item.bloomed" : "item.grew", row.id, {
+        members: [row.owner, job.waterer],
+        place: "garden",
+        cause: job.cause_seq,
+        root: row.root_seq,
+        payload: { stage: rule.to },
+      }),
   );
-  db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(row.id);
-  db.prepare("DELETE FROM pack_due WHERE entity_id=?").run(row.id);
-  return eventSeq;
 }
 
 /** @param {State} ctx @param {string} id */
 export function settlePackRule(ctx, id) {
   const job = /** @type {Job} */ (
-    ctx.db.prepare("SELECT * FROM pack_due WHERE entity_id=?").get(id)
+    ctx.db
+      .prepare(
+        "SELECT * FROM scheduled_rules WHERE id=? AND growth_source='pack'",
+      )
+      .get(id)
   );
   try {
     applyRule(ctx, job);
@@ -406,7 +418,7 @@ export function settlePackRule(ctx, id) {
       !["GAIA_PACK_INVALID", "GAIA_PACK_UNAVAILABLE"].includes(error.message)
     )
       throw error;
-    ctx.db.prepare("UPDATE pack_due SET blocked=1 WHERE entity_id=?").run(id);
+    ctx.db.prepare("UPDATE scheduled_rules SET blocked=1 WHERE id=?").run(id);
   }
 }
 
@@ -452,7 +464,9 @@ function objectView(ctx, row, pack) {
     .prepare("SELECT 1 FROM society_gifts WHERE item=? AND status='pending'")
     .get(row.id);
   const job = db
-    .prepare("SELECT due_ms,blocked FROM pack_due WHERE entity_id=?")
+    .prepare(
+      "SELECT due_ms,blocked FROM scheduled_rules WHERE entity_id=? AND growth_source='pack'",
+    )
     .get(row.id);
   const target = { target: row.id, expectedVersion: row.version };
   const garden = actor.place === "garden" && actor.publicPlace;
@@ -538,7 +552,7 @@ function read(db, callback) {
 const creationItemLimit = 64;
 const societyPageLimit = 20;
 const readableItem =
-  "(i.owner=? OR ((o.lifecycle='planted' OR i.placement='public') AND e.place_id=? AND ?))";
+  "(p.avatar_id=? OR ((o.lifecycle='planted' OR i.placement='public') AND e.place_id=? AND ?))";
 
 /**
  * Keep the local scene present even when its visible works fall outside the
@@ -569,7 +583,7 @@ function creationItems(db, actor, itemIds) {
       (
         e.place_id=? AND (
           (? AND (o.lifecycle='planted' OR i.placement='public')) OR
-          (?=1 AND i.owner=? AND o.display_avatar=? AND i.placement='stored')
+          (?=1 AND p.avatar_id=? AND o.display_avatar=? AND i.placement='stored')
         )
       )
     )

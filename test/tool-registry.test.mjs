@@ -98,3 +98,34 @@ test("native and bridge discovery explain historical dream reads without changin
     registry.dream_read.schema.safeParse({ id: "cognition:fixture:2" }).success,
   );
 });
+
+test("model discovery describes immediate gifts, legacy pending gifts and garden receipt replay", (t) => {
+  const cfg = config(1);
+  cfg.gaia = { avatarRoles: ["agent-0"] };
+  cfg.agents[0].home.enabled = true;
+  cfg.agents[0].subject.enabled = true;
+  cfg.agents[0].tools.push("garden_act", "gaia_act");
+  const { runtime } = fixture(t, { cfg });
+  runtime.syncGaia();
+  runtime.home.garden.initialize(runtime.now());
+  const ctx = runtime.makeContext("agent-0", "@subject");
+  for (const name of ["garden_act", "gaia_act"]) {
+    const [native] = toolSpecs([name]);
+    const [bridge] = scopedCatalog(runtime, ctx, { names: [name] }).tools;
+    assert.deepEqual(bridge, native);
+    if (name === "garden_act") {
+      assert.match(
+        native.description,
+        /craft_gift、buy_gift 和 send_gift 成功即交付/,
+      );
+      assert.match(native.description, /use-service 共用原请求回执/);
+      assert.match(native.description, /GAIA_BACKLOG_PENDING/);
+    } else {
+      assert.match(native.description, /item\.offer 成功时礼物立即转归收件人/);
+      assert.match(
+        native.description,
+        /待收礼物继续使用 item\.respond.*赠送人可以取消/,
+      );
+    }
+  }
+});

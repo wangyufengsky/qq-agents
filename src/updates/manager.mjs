@@ -173,16 +173,21 @@ export class UpgradeManager {
         backupReady: true,
       });
       this.controller.signal.throwIfAborted();
+      const commitCandidate = () => {
+        this.transition("resuming", { committing: true });
+        committing = true;
+        this.current = candidate;
+        this.save(path.join(this.home, "current.json"), candidate);
+      };
+      // A Gaia process may settle admitted work during initialization. Test
+      // the selected data with read-only SQLite before permitting that start.
+      const probed = await this.host.preflight?.(candidate);
+      if (probed) commitCandidate();
       await this.host.start(candidate, false);
       this.transition("checking");
       await this.host.health(checkpoint);
       this.controller.signal.throwIfAborted();
-      // Persist the point of no automatic rollback BEFORE enabling any sends.
-      // A lost resume acknowledgement must not rewind a possibly-used ledger.
-      this.save(path.join(this.home, "current.json"), candidate);
-      this.transition("resuming", { committing: true });
-      committing = true;
-      this.current = candidate;
+      if (!probed) commitCandidate();
       await this.host.resume(checkpoint);
       this.transition("completed", { finishedAt: Date.now() });
     } catch (error) {

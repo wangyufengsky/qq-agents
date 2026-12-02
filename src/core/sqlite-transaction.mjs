@@ -18,3 +18,11 @@ export function withImmediateTransaction(db, apply) {
     throw error;
   }
 }
+
+/** Offline domain imports share a writer transaction with their batch marker.
+ * Independent callers still obtain the lock before checking any source key.
+ * @template T @param {import("node:sqlite").DatabaseSync} db @param {()=>T} apply @returns {T}
+ */
+export function withImportTransaction(db, apply) {
+  return db.isTransaction ? apply() : withImmediateTransaction(db, apply);
+}

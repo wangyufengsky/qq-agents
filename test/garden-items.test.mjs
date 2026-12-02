@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { gardenGifts } from "../public/garden-art/gifts.js";
 import { createServer } from "../src/server.mjs";
 import path from "node:path";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   adminGardenView,
@@ -13,39 +13,43 @@ import {
 } from "../src/home/garden-console.mjs";
 import { gardenGiftSources } from "../src/home/garden-gift-sources.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
-import { backupDatabase } from "../src/memory/backup.mjs";
+import { Runtime } from "../src/core/runtime.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { migrateLegacyGardenItems } from "../src/gaia/property-items-import.mjs";
+import { propertyPrincipalKey } from "../src/gaia/property-ownership.mjs";
+import { worldGardenShelf } from "../src/gaia/property-garden-view.mjs";
+import { backupDatabase } from "../src/memory/backup.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
-import { config, fixture as runtimeFixture, temp } from "./helpers.mjs";
+import {
+  config,
+  context,
+  fixture as runtimeFixture,
+  temp,
+} from "./helpers.mjs";
 
 const admin = { kind: "admin", id: "administrator", generation: "instance" };
 const cat = { kind: "agent", id: "agent-0", turnId: "turn-cat" };
 const rabbit = { kind: "agent", id: "agent-1", turnId: "turn-rabbit" };
 
 function fixture(t, options = {}) {
-  const store = new MemoryStore(options.file ?? ":memory:");
-  t.after(() => store.close());
-  const garden = new GardenService(store);
-  const people = [
-    { ...cat, name: "猫猫", generation: randomUUID() },
-    { ...rabbit, name: "兔兔", generation: randomUUID() },
-  ];
-  for (const role of people)
-    store.db
-      .prepare("INSERT INTO home_identities VALUES(?,?,1)")
-      .run(role.id, role.generation);
-  const generation = (id) => people.find((role) => role.id === id).generation;
-  let now = 0;
-  const runtime = {
-    config: { mode: "live", agents: people },
-    maintenance: { active: false },
-    memory: store,
-    home: { garden, generation },
-    agent: (id) => people.find((role) => role.id === id),
-    now: () => now,
-  };
+  let now = 1000;
+  const cfg = config(2);
+  for (const role of cfg.agents) {
+    role.home.enabled = true;
+    role.subject.enabled = true;
+    role.subject.offlineReview = true;
+  }
+  const { runtime, store, configStore } = runtimeFixture(t, {
+    cfg,
+    clock: () => new Date(now),
+  });
+  runtime.initializeRuntime();
+  const garden = runtime.home.garden;
+  const world = runtime.gaia.publicWorld();
+  const generation = (id) => runtime.home.generation(id);
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.initialBalance = options.balance ?? 100;
@@ -55,8 +59,9 @@ function fixture(t, options = {}) {
     roles: { [cat.id]: 30, [rabbit.id]: 30 },
   };
   settings.giftBudgetGenerations = Object.fromEntries(
-    people.map((role) => [role.id, role.generation]),
+    cfg.agents.map((role) => [role.id, generation(role.id)]),
   );
+  settings.roles = { ...settings.giftBudgetGenerations };
   settings.events.rate = 1;
   for (const [key, entry] of Object.entries(settings.events.entries))
     entry.enabled = key === "merchant";
@@ -66,16 +71,38 @@ function fixture(t, options = {}) {
     { giftId: "pressed-bookmark", stock: 2 },
   ];
   garden.initialize(now, settings);
-  garden.syncClock(now, true);
+  runtime.syncGardenClock();
   const view = () => adminGardenView(runtime);
   return {
     runtime,
     garden,
     store,
-    people,
+    configStore,
+    world,
     generation,
     view,
     owner: (actor) => ({ ...actor, generation: generation(actor.id) }),
+    shelf: (actor) =>
+      worldGardenShelf(world.db, {
+        ...actor,
+        generation: generation(actor.id),
+      }),
+    confirmGifts: async (actor) => {
+      const ctx = context(runtime, actor.id, "@subject");
+      const result = await runtime.callModelTool(
+        ctx,
+        "garden_read",
+        { view: "gifts" },
+        { deferInput: true },
+      );
+      const { receipt, wire } = await runtime.finalizeToolOutput(ctx, result, {
+        encode(value) {
+          const wire = JSON.stringify(value);
+          return { text: wire, wire };
+        },
+      });
+      assert.ok(runtime.commitToolOutput(ctx, receipt, wire));
+    },
     role: (actor) =>
       subjectGardenView(runtime, actor.id, actor.turnId).personalGifts,
     buy: (giftId, price, recipient, note) => ({
@@ -92,7 +119,7 @@ function fixture(t, options = {}) {
       performGardenAction(runtime, actor, { action, requestId }),
     advance: (delta) => {
       now += delta;
-      garden.syncClock(now, true);
+      runtime.syncGaia();
     },
   };
 }
@@ -106,7 +133,7 @@ test("default gift budgets start closed and never share mutable role limits", ()
   });
 });
 
-test("a direct gift charges once, gives one private paper note, and supports shelf, eating and transfer by item", (t) => {
+test("a direct gift charges once, gives one private paper note, and supports shelf, eating and transfer by item", async (t) => {
   const f = fixture(t);
   const buy = f.buy("dried-fish", 12, cat, "第一张纸条");
   const first = f.act(admin, buy, "dried-fish-purchase");
@@ -123,6 +150,8 @@ test("a direct gift charges once, gives one private paper note, and supports she
     catItems.items.find((item) => item.id === first.itemId).source.note,
     "第一张纸条",
   );
+  assert.deepEqual(gardenGiftSources(f.runtime, cat.id), []);
+  await f.confirmGifts(cat);
   assert.equal(gardenGiftSources(f.runtime, cat.id).length, 2);
   assert.equal(f.role(rabbit).received.length, 0);
   assert.equal(f.view().personalGifts.items.length, 0);
@@ -144,23 +173,21 @@ test("a direct gift charges once, gives one private paper note, and supports she
     publishNote: true,
   });
   assert.deepEqual(
-    f.garden.gifts
-      .shelfFor(f.owner(cat))
-      .map((row) => [row.slot, row.description, row.note]),
+    f.shelf(cat).map((row) => [row.slot, row.description, row.note]),
     [
       [1, "晒一晒", ""],
       [2, "", "第二张纸条"],
     ],
   );
   f.act(cat, { kind: "use_gift", itemId: second.itemId });
-  assert.equal(f.garden.gifts.shelfFor(f.owner(cat)).length, 1);
+  assert.equal(f.shelf(cat).length, 1);
   f.act(cat, {
     kind: "send_gift",
     itemId: first.itemId,
     recipient: { kind: "agent", id: rabbit.id },
     note: "新纸条",
   });
-  assert.deepEqual(f.garden.gifts.shelfFor(f.owner(cat)), []);
+  assert.deepEqual(f.shelf(cat), []);
   assert.deepEqual(
     f.role(rabbit).received.map((row) => row.note),
     ["新纸条"],
@@ -182,7 +209,7 @@ test("the expanded gift catalog supports purchasing, gifting and displaying each
   );
   assert.equal(soldGifts.length, 18);
   for (const [giftId, { name, price, usable }] of soldGifts)
-    await t.test(giftId, (itemTest) => {
+    await t.test(giftId, async (itemTest) => {
       const f = fixture(itemTest, { giftOffers: [{ giftId, stock: 1 }] });
       const { itemId } = f.act(admin, f.buy(giftId, price));
       assert.equal(f.view().event.giftOffers[0].stock, 0);
@@ -198,6 +225,7 @@ test("the expanded gift catalog supports purchasing, gifting and displaying each
       assert.equal(item.usable, usable);
       assert.equal(item.source.id, transferId);
       assert.equal(item.source.note, "花园里挑的");
+      await f.confirmGifts(cat);
       const sources = gardenGiftSources(f.runtime, cat.id);
       assert.equal(sources.length, 1);
       assert.ok(sources[0].text.includes(name));
@@ -251,7 +279,7 @@ test("daily shared budgets, invalid recipient and failures do not spend stock or
   );
   const state = f.garden.requireState();
   state.settings.giftBudgets.roles[cat.id] = 12;
-  f.garden.configure(0, state.settingsRevision, state.settings);
+  f.garden.configure(f.runtime.now(), state.settingsRevision, state.settings);
   assert.equal(f.role(cat).budget.used, 24);
   assert.equal(f.role(cat).budget.remaining, 0);
   const stale = f.buy("pressed-bookmark", 24, admin);
@@ -287,7 +315,7 @@ test("opening a three-slot gift database preserves transfers and expands its con
   `);
   legacy.close();
   for (const slot of [3, 16]) {
-    const store = new MemoryStore(file);
+    const store = new LegacyGardenMemory(file);
     try {
       const { db } = store;
       assert.deepEqual(
@@ -324,34 +352,47 @@ test("opening a three-slot gift database preserves transfers and expands its con
 
 test("backup restores private shelf, budget and replay, while an identity replacement has no old items or gift citations", async (t) => {
   const root = temp(t);
-  const file = path.join(root, "garden-gifts.sqlite");
-  const f = fixture(t, { file });
+  const f = fixture(t);
   const buy = f.buy("pressed-bookmark", 24, cat, "仅收件人可见");
   const receipt = f.act(rabbit, buy, "bookmarked-request");
   f.act(cat, { kind: "display_gift", itemId: receipt.itemId, slot: 3 });
-  const copy = path.join(root, "garden-restored.sqlite");
-  await backupDatabase(file, copy);
-  const restored = new MemoryStore(copy);
-  t.after(() => restored.close());
-  const garden = new GardenService(restored);
-  const asRabbit = f.people[1];
+  await f.confirmGifts(cat);
+  const copiedMemory = path.join(root, "memory.sqlite");
+  const copiedWorld = path.join(root, "gaia", "gaia.sqlite");
+  await mkdir(path.dirname(copiedWorld));
+  await backupDatabase(f.store.file, copiedMemory);
+  await backupDatabase(
+    path.join(path.dirname(f.store.file), "gaia", "gaia.sqlite"),
+    copiedWorld,
+  );
+  const restored = new MemoryStore(copiedMemory);
+  const runtime = new Runtime({
+    memory: restored,
+    configStore: f.configStore,
+    clock: () => new Date(f.runtime.now()),
+  });
+  t.after(async () => {
+    await runtime.close();
+    restored.close();
+  });
+  runtime.initializeRuntime();
   assert.equal(
-    garden.gifts.budget(1, f.owner(rabbit), garden.requireState()).used,
+    subjectGardenView(runtime, rabbit.id, rabbit.turnId).personalGifts.budget
+      .used,
     24,
   );
-  assert.equal(garden.gifts.shelfFor(f.owner(cat))[0].slot, 3);
   assert.equal(
-    garden.act(
-      0,
-      rabbit,
-      { requestId: "bookmarked-request", action: buy },
-      undefined,
-      undefined,
-      { owner: asRabbit, recipient: () => f.people[0] },
-    ).replayed,
+    worldGardenShelf(runtime.gaia.publicWorld().db, f.owner(cat))[0].slot,
+    3,
+  );
+  assert.equal(
+    performGardenAction(runtime, rabbit, {
+      requestId: "bookmarked-request",
+      action: buy,
+    }).replayed,
     true,
   );
-  f.people[0].name = "新名字";
+  f.runtime.agent(cat.id).name = "新名字";
   assert.equal(f.role(cat).items[0].id, receipt.itemId);
   const exportFor = (id) =>
     withExport(f.store, id, async ({ path }) =>
@@ -359,37 +400,126 @@ test("backup restores private shelf, budget and replay, while an identity replac
     );
   const catExport = await exportFor(cat.id);
   assert.equal(
-    catExport.tables.events.filter((row) => row.kind === "garden.item_gift")
-      .length,
+    catExport.tables.events.filter(
+      (row) =>
+        row.kind === "gaia.experience" && JSON.parse(row.payload).propertyGift,
+    ).length,
     1,
   );
   assert.ok(!JSON.stringify(catExport).includes("仅收件人可见"));
   assert.equal(
     (await exportFor(rabbit.id)).tables.events.filter(
-      (row) => row.kind === "garden.item_gift",
+      (row) =>
+        row.kind === "gaia.experience" && JSON.parse(row.payload).propertyGift,
     ).length,
     0,
   );
-  f.people[0].generation = randomUUID();
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
-    .run(f.people[0].generation, cat.id);
+  f.world.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
+    .run(randomUUID(), cat.id);
   assert.equal(f.role(cat).items.length, 0);
   assert.equal(f.role(cat).budget.limit, 0);
   assert.deepEqual(gardenGiftSources(f.runtime, cat.id), []);
-  assert.deepEqual(f.garden.gifts.shelfFor(f.owner(cat)), []);
+  assert.deepEqual(f.shelf(cat), []);
   assert.equal(
     (await exportFor(cat.id)).tables.events.filter(
-      (row) => row.kind === "garden.item_gift",
+      (row) =>
+        row.kind === "gaia.experience" && JSON.parse(row.payload).propertyGift,
     ).length,
     0,
+  );
+});
+
+test("a migrated completed gift retains its private history without being delivered again", async (t) => {
+  const f = fixture(t);
+  const source = new LegacyGardenMemory(":memory:");
+  t.after(() => source.close());
+  const id = randomUUID();
+  const itemId = randomUUID();
+  const recipient = { ...f.owner(cat), name: "收件角色" };
+  const giver = { ...admin, name: "管理员" };
+  const note = "只留在旧物品记录的赠言";
+  const giverKey = propertyPrincipalKey(giver);
+  const recipientKey = propertyPrincipalKey(recipient);
+  source.db
+    .prepare(
+      `INSERT INTO garden_items(id,gift_id,name,usable,owner,consumed,source_id,description,public_note)
+      VALUES(?,'yarn-ball','毛线球',0,?,0,?,'','')`,
+    )
+    .run(itemId, recipientKey, id);
+  source.db
+    .prepare(
+      `INSERT INTO garden_item_transfers(id,item_id,gift_id,name,giver,recipient,value,at)
+      VALUES(?,?,'yarn-ball','毛线球',?,?,?,?)`,
+    )
+    .run(
+      id,
+      itemId,
+      giverKey,
+      recipientKey,
+      JSON.stringify({
+        id,
+        itemId,
+        giftId: "yarn-ball",
+        name: "毛线球",
+        giver,
+        recipient,
+        note,
+      }),
+      f.runtime.now(),
+    );
+  withImmediateTransaction(f.world.db, () =>
+    migrateLegacyGardenItems(source.db, f.world.db),
+  );
+  const memory = f.store.bind(cat.id);
+  const historical = memory.append({
+    dedupe: `garden-item-gift:${id}`,
+    kind: "garden.item_gift",
+    conversation: "@garden",
+    origin: "garden",
+    direction: "internal",
+    body: "旧花园送达过一只毛线球。",
+    payload: { transferId: id, generation: recipient.generation },
+  });
+  assert.equal(f.role(cat).received[0].note, note);
+  assert.deepEqual(f.role(rabbit).received, []);
+  const ctx = context(f.runtime, cat.id, "@subject");
+  const projection = await f.runtime.callModelTool(
+    ctx,
+    "garden_read",
+    { view: "gifts" },
+    { deferInput: true },
+  );
+  const finalized = await f.runtime.finalizeToolOutput(ctx, projection, {
+    encode(value) {
+      const wire = JSON.stringify(value);
+      return { wire, text: wire };
+    },
+  });
+  assert.match(finalized.wire, /毛线球/);
+  if (finalized.receipt)
+    f.runtime.commitToolOutput(ctx, finalized.receipt, finalized.wire);
+  const projected = memory
+    .export()
+    .tables.events.filter(
+      ({ kind }) => kind === "garden.item_gift" || kind === "gaia.experience",
+    );
+  assert.deepEqual(
+    projected.map(({ id }) => id),
+    [historical.id],
+  );
+  assert.ok(!JSON.stringify(projected).includes(note));
+  assert.deepEqual(
+    gardenGiftSources(f.runtime, cat.id).map(({ evidenceId }) => evidenceId),
+    [historical.id],
   );
 });
 
 test("a failed purchase receipt rolls back wallet, stock, item, role citation and turn usage", (t) => {
   const f = fixture(t);
   const buy = f.buy("pressed-bookmark", 24, cat, "尚未成交");
-  f.store.db.exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON garden_actions
+  f.world.db
+    .exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON property_garden_actions
     WHEN NEW.request_id='purchase-rollback' BEGIN SELECT RAISE(ABORT,'receipt cannot be saved'); END;`);
   assert.throws(
     () => f.act(rabbit, buy, "purchase-rollback"),
@@ -405,7 +535,7 @@ test("a failed purchase receipt rolls back wallet, stock, item, role citation an
   );
   assert.deepEqual(f.role(cat).items, []);
   assert.deepEqual(gardenGiftSources(f.runtime, cat.id), []);
-  f.store.db.exec("DROP TRIGGER fail_receipt");
+  f.world.db.exec("DROP TRIGGER fail_receipt");
   assert.equal(f.act(rabbit, buy, "purchase-rollback").balance, 76);
 });
 

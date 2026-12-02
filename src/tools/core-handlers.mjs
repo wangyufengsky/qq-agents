@@ -1,6 +1,5 @@
 import { contextCognitions } from "../dream/influence.mjs";
 import { noteChecklistRead } from "../core/subject-checklist.mjs";
-import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import { mediaLease } from "./media-lease.mjs";
 import { trackSocial, socialSources } from "../core/social-protection.mjs";
 import {
@@ -447,8 +446,9 @@ async function handle_sticker_read(runtime, ctx, args, name) {
     result[mediaLease] = () => {
       try {
         runtime.assertActive(ctx);
-        assertHomeSceneMedia(runtime, ctx, meta);
-        return true;
+        const current = runtime.media.metadata(ctx.agentId, args.mediaId);
+        if (!current?.homeScene) return false;
+        return recallBoundary(runtime, ctx).allowed(current);
       } catch {
         return false;
       }

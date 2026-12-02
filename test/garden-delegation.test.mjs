@@ -35,9 +35,8 @@ function setup(t, run = async () => {}, { opened = true } = {}) {
       sessionMode: "continuous",
     });
   }
-  const f = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1, 12);
-  f.runtime.clock = () => new Date(now);
+  const f = fixture(t, { cfg, run, clock: () => new Date(now) });
   f.runtime.media = new MediaStore(path.join(f.root, "media"));
   const { runtime } = f;
   const memory = f.store.bind(agentId);
@@ -60,6 +59,7 @@ function setup(t, run = async () => {}, { opened = true } = {}) {
       delegationHours: 1,
       ...updates,
     });
+    runtime.syncGardenClock();
   };
   if (opened) start();
   const act = (action) =>
@@ -106,7 +106,10 @@ function setup(t, run = async () => {}, { opened = true } = {}) {
     tick,
     receive,
     latest,
-    advance: (ms) => (now += ms),
+    advance: (ms) => {
+      now += ms;
+      runtime.syncGardenClock();
+    },
     wake: (scope = owner, id = agentId) => runtime.wake(id, scope),
     dispatch: () => runtime.subjectInbox.dispatch(role),
     ownerTool: (

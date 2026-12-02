@@ -1,3 +1,4 @@
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { GardenMemories } from "./garden-memories.mjs";
@@ -47,20 +48,48 @@ const trial = weatherTrialInput.extend({
  * {kind:"mystery_box",effect:Extract<EventEffect,{kind:"mystery_box"}>,purchased?:number,available?:boolean}
  * )} GardenEvent */
 export class GardenEvents {
-  constructor(db, changeBalance, journal) {
+  constructor(
+    db,
+    changeBalance,
+    journal,
+    residents,
+    climate,
+    readClock,
+    recordStock,
+  ) {
     this.db = db;
     this.changeBalance = changeBalance;
     this.journal = journal;
-    this.stories = new GardenStories(db, journal);
-    this.explorers = new GardenExplorers(db, journal);
-    this.tables = new GardenTables(db, journal);
-    this.memories = new GardenMemories(db, journal);
+    this.climate = climate;
+    this.recordStock = recordStock;
+    this.stories = new GardenStories(
+      db,
+      journal,
+      residents,
+      () => this.climate.seed(),
+      recordStock,
+    );
+    this.explorers = new GardenExplorers(db, journal, (day) =>
+      this.climate.weather(day),
+    );
+    this.tables = new GardenTables(db, journal, residents, (day) =>
+      this.climate.weather(day),
+    );
+    this.memories = new GardenMemories(
+      db,
+      journal,
+      residents,
+      readClock,
+      () => this.climate.latest()?.day,
+    );
   }
 
   /** @param {number|undefined} day @returns {GardenEvent|null} */
   get(day) {
     const row = this.db
-      .prepare("SELECT value FROM garden_events WHERE day=?")
+      .prepare(
+        `SELECT value FROM ${gardenRuleTables(this.db).garden_events} WHERE day=?`,
+      )
       .get(day);
     return row ? JSON.parse(row.value) : null;
   }
@@ -68,7 +97,7 @@ export class GardenEvents {
   history() {
     return this.db
       .prepare(
-        "SELECT day,value FROM garden_events WHERE value IS NOT NULL AND value<>'null' ORDER BY day DESC LIMIT 14",
+        `SELECT day,value FROM ${gardenRuleTables(this.db).garden_events} WHERE value IS NOT NULL AND value<>'null' ORDER BY day DESC LIMIT 14`,
       )
       .all()
       .map((row) => {
@@ -86,7 +115,9 @@ export class GardenEvents {
 
   update(day, entry) {
     this.db
-      .prepare("UPDATE garden_events SET value=? WHERE day=?")
+      .prepare(
+        `UPDATE ${gardenRuleTables(this.db).garden_events} SET value=? WHERE day=?`,
+      )
       .run(JSON.stringify(entry), day);
   }
 
@@ -136,7 +167,9 @@ export class GardenEvents {
     if (entry?.kind === "blessing") this.bless(entry, state, seed, day);
     if (entry?.kind === "nuisance") entry.startedAt = (day - 1) * DAY;
     this.db
-      .prepare("INSERT INTO garden_events(day,value) VALUES(?,?)")
+      .prepare(
+        `INSERT INTO ${gardenRuleTables(this.db).garden_events}(day,value) VALUES(?,?)`,
+      )
       .run(day, JSON.stringify(entry));
   }
 
@@ -324,7 +357,7 @@ export class GardenEvents {
     if (!candidates.length && fallback) candidates.push(fallback);
     if (!candidates.length) throw Error("GARDEN_SEED_UNAVAILABLE");
     const insert = this.db.prepare(
-      "INSERT INTO garden_mystery_bags VALUES(?,?,?)",
+      `INSERT INTO ${gardenRuleTables(this.db).garden_mystery_bags} VALUES(?,?,?)`,
     );
     const snapshot = JSON.stringify(candidates);
     const plantRules = JSON.stringify(gardenPlantRules(state.settings));
@@ -334,7 +367,9 @@ export class GardenEvents {
 
   mysteryStock() {
     const bags = this.db
-      .prepare("SELECT candidates FROM garden_mystery_bags ORDER BY rowid")
+      .prepare(
+        `SELECT candidates FROM ${gardenRuleTables(this.db).garden_mystery_bags} ORDER BY rowid`,
+      )
       .all()
       .map(({ candidates }) => ({
         candidates: JSON.parse(candidates).map(({ cropId, crop }) => ({
@@ -348,7 +383,7 @@ export class GardenEvents {
   openBag() {
     const bag = this.db
       .prepare(
-        "SELECT id,candidates,rules FROM garden_mystery_bags ORDER BY rowid LIMIT 1",
+        `SELECT id,candidates,rules FROM ${gardenRuleTables(this.db).garden_mystery_bags} ORDER BY rowid LIMIT 1`,
       )
       .get();
     if (!bag) throw Error("GARDEN_STOCK_UNAVAILABLE");
@@ -360,7 +395,11 @@ export class GardenEvents {
       candidates,
       ({ cropId }) => cropId,
     )[0];
-    this.db.prepare("DELETE FROM garden_mystery_bags WHERE id=?").run(bag.id);
+    this.db
+      .prepare(
+        `DELETE FROM ${gardenRuleTables(this.db).garden_mystery_bags} WHERE id=?`,
+      )
+      .run(bag.id);
     return {
       ...result,
       bagId: bag.id,
@@ -369,10 +408,7 @@ export class GardenEvents {
   }
 
   seed() {
-    return String(
-      this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-        ?.seed,
-    );
+    return this.climate.seed();
   }
 
   trialInput(input) {
@@ -393,8 +429,8 @@ export class GardenEvents {
     };
   }
 
-  settleFollowups(day, state, now, observe = true) {
-    this.stories.settle(day, state, now, observe);
+  settleFollowups(day, state, now) {
+    this.stories.settle(day, state, now);
   }
 
   close(day, state, now) {
@@ -422,14 +458,14 @@ export class GardenEvents {
     if (entry.kind === "thief") {
       const lot = this.db
         .prepare(
-          "SELECT id,crop_id,quantity FROM garden_harvests WHERE quantity>0 AND (crop_id=? OR ? IS NULL) ORDER BY rowid LIMIT 1",
+          `SELECT id,crop_id,quantity FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 AND (crop_id=? OR ? IS NULL) ORDER BY rowid LIMIT 1`,
         )
         .get(entry.targetCropId ?? null, entry.targetCropId ?? null);
       if (lot) {
         const quantity = Math.min(lot.quantity, entry.cropLoss);
         this.db
           .prepare(
-            "UPDATE garden_harvests SET quantity=quantity-?,last_use='thief' WHERE id=?",
+            `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-?,last_use='thief' WHERE id=?`,
           )
           .run(quantity, lot.id);
         outcome = { harvestId: lot.id, cropId: lot.crop_id, quantity };
@@ -487,7 +523,7 @@ export class GardenEvents {
     return Number(
       this.db
         .prepare(
-          "SELECT fertilizer_credits FROM garden_reward_stock WHERE id=1",
+          `SELECT fertilizer_credits FROM ${gardenRuleTables(this.db).garden_reward_stock} WHERE id=1`,
         )
         .get().fertilizer_credits,
     );
@@ -497,7 +533,7 @@ export class GardenEvents {
     return (
       this.db
         .prepare(
-          "UPDATE garden_reward_stock SET fertilizer_credits=fertilizer_credits-1 WHERE id=1 AND fertilizer_credits>0",
+          `UPDATE ${gardenRuleTables(this.db).garden_reward_stock} SET fertilizer_credits=fertilizer_credits-1 WHERE id=1 AND fertilizer_credits>0`,
         )
         .run().changes > 0
     );
@@ -518,14 +554,10 @@ export class GardenEvents {
     else
       this.db
         .prepare(
-          "UPDATE garden_reward_stock SET fertilizer_credits=fertilizer_credits+1 WHERE id=1",
+          `UPDATE ${gardenRuleTables(this.db).garden_reward_stock} SET fertilizer_credits=fertilizer_credits+1 WHERE id=1`,
         )
         .run();
-    this.db
-      .prepare(
-        "UPDATE garden_state SET seeds=?,fertilizer=?,revision=revision+1 WHERE id=1",
-      )
-      .run(JSON.stringify(state.seeds), state.fertilizer);
+    this.recordStock(state);
     state.revision++;
     const claimed = {
       ...entry,
@@ -699,7 +731,9 @@ export class GardenEvents {
       return { eventId: entry.id, ...offer, price, quantity: action.quantity };
     }
     const lot = this.db
-      .prepare("SELECT * FROM garden_harvests WHERE id=?")
+      .prepare(
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_harvests} WHERE id=?`,
+      )
       .get(action.harvestId);
     if (!lot || lot.quantity < action.quantity)
       throw Error("GARDEN_STOCK_UNAVAILABLE", {
@@ -717,7 +751,7 @@ export class GardenEvents {
     this.changeBalance(now, actor, action.kind, state, price);
     this.db
       .prepare(
-        "UPDATE garden_harvests SET quantity=quantity-?,last_use='sell' WHERE id=?",
+        `UPDATE ${gardenRuleTables(this.db).garden_harvests} SET quantity=quantity-?,last_use='sell' WHERE id=?`,
       )
       .run(action.quantity, lot.id);
     return {

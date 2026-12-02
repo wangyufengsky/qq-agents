@@ -137,7 +137,9 @@ function awakeningMaterial(runtime, ctx) {
     db,
     "SELECT * FROM cognitions WHERE agent_id=? AND id=? AND version=? AND status='active' AND scope_id=?",
   );
-  const { read } = dreamSources(runtime, ctx, allDreamSources);
+  const { read } = dreamSources(runtime, ctx, allDreamSources, {
+    skipUnavailableBoard: true,
+  });
   /** @type {AwakeningSummary[]} */
   const summaries = [];
   const cognitionRefs = [];

@@ -11,7 +11,6 @@ const selection = z.strictObject({
 });
 const change = z.strictObject({
   revision: z.string().min(1),
-  enabled: z.boolean(),
   residents: z.array(selection).max(64),
 });
 
@@ -46,7 +45,6 @@ export function worldMembership(runtime) {
   const clock = runtime.gaia.hostState();
   const fault = runtime.faults.get("gaia") ?? null;
   return {
-    enabled: gaia.enabled,
     clock,
     revision: runtime.configStore.revision,
     fault,
@@ -55,8 +53,7 @@ export function worldMembership(runtime) {
       const budget = runtime.subject.checkStatus(agent, life);
       const bound = Boolean(runtime.gaia.boundWorld(agent.id));
       let state = budget.state;
-      if (!gaia.enabled) state = "world-off";
-      else if (fault || !clock) state = "world-unavailable";
+      if (fault || !clock) state = "world-unavailable";
       else if (clock.paused) state = "world-paused";
       else if (!bound) state = "resident-absent";
       else if (life && !runtime.subject.lifeAvailable(agent))
@@ -89,7 +86,7 @@ export function worldMembership(runtime) {
 
 /** @param {Runtime} runtime @param {unknown} input */
 export async function updateWorldMembership(runtime, input) {
-  const { revision, enabled, residents } = change.parse(input);
+  const { revision, residents } = change.parse(input);
   if (revision !== runtime.configStore.revision) throw Error("CONFIG_CONFLICT");
   /** @type {Config} */
   const next = structuredClone(runtime.config);
@@ -143,7 +140,6 @@ export async function updateWorldMembership(runtime, input) {
     if (edit.budget !== undefined) agent.subject.maxChecksPerDay = edit.budget;
     selectLife ||= edit.life !== undefined || edit.access !== undefined;
   }
-  policy.enabled = enabled;
   policy.avatarRoles = [...roles];
   if (selectLife) {
     policy.lifeRoles = lives;

@@ -3,10 +3,12 @@ import path from "node:path";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { hasPublishedGeneration } from "./world-preflight.mjs";
 import { UpgradeManager, safeUpdateError } from "./manager.mjs";
 import { updateChannel } from "./managed-client.mjs";
 import { waitForDrain } from "./drain.mjs";
 import {
+  command,
   readState,
   writeState,
   restoreData,
@@ -136,6 +138,24 @@ export class ManagedHost {
       });
     });
     this.notify("ready");
+  }
+  async preflight(installation) {
+    const entry = path.join(
+      installation.codeRoot,
+      "scripts",
+      "gaia-unification.mjs",
+    );
+    if (!fs.existsSync(entry)) {
+      if (hasPublishedGeneration(this.root))
+        throw Error("UPDATE_RECOVERY_REQUIRED");
+      return false;
+    }
+    await command(
+      process.execPath,
+      [entry, "runtime-probe", "--data", this.root],
+      { cwd: installation.codeRoot },
+    );
+    return true;
   }
   async waitStopped() {
     let timer;

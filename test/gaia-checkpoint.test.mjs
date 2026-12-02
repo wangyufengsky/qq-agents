@@ -265,3 +265,37 @@ test("Gaia checkpoint only checks experience references for the paired active wo
   );
   assert.equal(existsSync(invalidDestination), false);
 });
+
+test("a checkpoint refuses a different registered world without layout or experience records", async (t) => {
+  const f = fixture(t);
+  const other = f.keep(
+    new WorldKernel(f.file("other.sqlite"), { create: true }),
+  );
+  other.initialize();
+  f.store.db.exec(
+    "CREATE TABLE gaia_host_identity(singleton INTEGER PRIMARY KEY,world_id TEXT NOT NULL)",
+  );
+  f.store.db
+    .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
+    .run(f.status.worldId);
+  const destination = f.file("checkpoint");
+  await assert.rejects(
+    createGaiaCheckpoint({
+      world: f.file("other.sqlite"),
+      memory: f.memory,
+      destination,
+    }),
+    /BACKUP_INTEGRITY_FAILED/,
+  );
+  assert.equal(existsSync(destination), false);
+  assert.equal(
+    (
+      await createGaiaCheckpoint({
+        world: f.world,
+        memory: f.memory,
+        destination,
+      })
+    ).worldId,
+    f.status.worldId,
+  );
+});

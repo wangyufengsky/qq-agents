@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -5,7 +6,11 @@ import { fixture, context, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 import { HOME_TOOLS, HOME_READ_TOOLS } from "../src/home/policy.mjs";
 import { RoomStore } from "../src/home/room-store.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import {
+  createGardenProperty,
+  displayGardenProperty,
+} from "../src/gaia/property-items.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 function setup(t, limit = 20) {
   const cfg = config();
@@ -48,7 +53,9 @@ async function patch(f, requestId = "layout-0001", c = f.ctx) {
   };
 }
 function count(f, table) {
-  return f.store.db.prepare(`SELECT count(*) n FROM ${table}`).get().n;
+  return f.runtime.home.rooms.store.db
+    .prepare(`SELECT count(*) n FROM ${table}`)
+    .get().n;
 }
 test("home defaults deny discovery and forged dispatch, with immediate revocation", async (t) => {
   const f = fixture(t),
@@ -92,7 +99,7 @@ test("home defaults deny discovery and forged dispatch, with immediate revocatio
   );
   on.runtime.agent("agent-0").home.enabled = false;
   await assert.rejects(on.call("room_read"), /TOOL_DISABLED/);
-  assert.equal(count(on, "home_items"), 0);
+  assert.equal(count(on, "habitat_room_items"), 0);
 });
 test("each enabled conversation reads only its own room; protected work is read-only", async (t) => {
   const f = setup(t),
@@ -143,8 +150,8 @@ test("layout preview, replay and undo work with inherited ordinary and legacy so
   const preview = await f.call("room_scene_patch", { ...p, dryRun: true });
   assert.equal(preview.preview, true);
   assert.equal(preview.committed, false);
-  assert.equal(count(f, "home_operations"), 0);
-  assert.equal(count(f, "home_write_usage"), 0);
+  assert.equal(count(f, "habitat_scene_operations"), 0);
+  assert.equal(count(f, "habitat_room_write_usage"), 0);
   await assert.rejects(
     f.call("room_scene_patch", {
       ...p,
@@ -155,7 +162,7 @@ test("layout preview, replay and undo work with inherited ordinary and legacy so
     }),
     /HOME_SCENE_INVALID/,
   );
-  assert.equal(count(f, "home_layouts"), 0);
+  assert.equal(count(f, "habitat_scene_layouts"), 0);
   const stale = context(f.runtime, "agent-0", "@subject");
   const old = await patch(f, "stale-0001", stale);
   const saved = await f.call("room_scene_patch", p);
@@ -271,15 +278,19 @@ test("retract and administrator hold erase display text; historical receipts nev
     "unknown",
   );
   assert.equal(
-    f.store.db.prepare("SELECT body FROM home_items").get().body,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT body FROM habitat_room_items")
+      .get().body,
     "",
   );
   assert.ok(
     !JSON.stringify(
-      f.store.db.prepare("SELECT * FROM home_operations").all(),
+      f.runtime.home.rooms.store.db
+        .prepare("SELECT * FROM habitat_scene_operations")
+        .all(),
     ).includes(a.body),
   );
-  assert.equal(count(f, "home_items"), 1);
+  assert.equal(count(f, "habitat_room_items"), 1);
 });
 test("text publishing keeps its source gate and records bounded refusal reasons", async (t) => {
   const f = setup(t);
@@ -311,7 +322,7 @@ test("text publishing keeps its source gate and records bounded refusal reasons"
       ],
     );
   }
-  assert.equal(count(f, "home_items"), 0);
+  assert.equal(count(f, "habitat_room_items"), 0);
 });
 
 test("protected sources, inactive capabilities and credentials retain their existing restrictions", async (t) => {
@@ -358,23 +369,23 @@ test("protected sources, inactive capabilities and credentials retain their exis
     /HOME_WRITE_DENIED|AGENT_PAUSED_OR_EXPIRED/,
   );
   f.runtime.configChanging = false;
-  assert.equal(count(f, "home_items"), 0);
+  assert.equal(count(f, "habitat_room_items"), 0);
 });
 test("quota charges only new successes, retract is exempt, failed transactions leave no effects", async (t) => {
   const f = setup(t, 1),
     p = await publication(f);
-  f.store.db.exec(
-    "CREATE TRIGGER test_home_receipt_failure BEFORE INSERT ON home_operations BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+  f.runtime.home.rooms.store.db.exec(
+    "CREATE TRIGGER test_home_receipt_failure BEFORE INSERT ON habitat_scene_operations BEGIN SELECT RAISE(ABORT,'synthetic'); END",
   );
   await assert.rejects(f.call("room_publish", p), /synthetic/);
   for (const table of [
-    "home_items",
-    "home_rooms",
-    "home_operations",
-    "home_write_usage",
+    "habitat_room_items",
+    "habitat_rooms",
+    "habitat_scene_operations",
+    "habitat_room_write_usage",
   ])
     assert.equal(count(f, table), 0);
-  f.store.db.exec("DROP TRIGGER test_home_receipt_failure");
+  f.runtime.home.rooms.store.db.exec("DROP TRIGGER test_home_receipt_failure");
   await f.call("room_publish", p);
   assert.equal((await f.call("room_publish", p)).replayed, true);
   await assert.rejects(
@@ -388,7 +399,9 @@ test("quota charges only new successes, retract is exempt, failed transactions l
     expectedItemRevision: 1,
   });
   assert.equal(
-    f.store.db.prepare("SELECT writes FROM home_write_usage").get().writes,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT writes FROM habitat_room_write_usage")
+      .get().writes,
     1,
   );
 });
@@ -425,10 +438,14 @@ test("full backup preserves content and receipts, single-role export excludes ho
   await f.call("room_publish", p);
   await f.call("room_scene_patch", await patch(f));
   const file = path.join(f.root, "home-copy.sqlite");
-  assert.equal((await backupDatabase(f.store.file, file)).integrity, "ok");
-  const copy = new MemoryStore(file);
+  assert.equal(
+    (await backupDatabase(path.join(f.root, "gaia", "gaia.sqlite"), file))
+      .integrity,
+    "ok",
+  );
+  const copy = new DatabaseSync(file);
   try {
-    const rs = new RoomStore(copy.db);
+    const rs = new RoomStore(() => copy);
     assert.equal(rs.content(p.identityGeneration, true).items[0].body, p.body);
     assert.equal(rs.receipt(p.identityGeneration, p.requestId).itemRevision, 1);
     assert.equal(rs.layout(p.identityGeneration).layoutRevision, 1);
@@ -618,7 +635,7 @@ test("home reads distinguish default visible furniture, sparse overrides and tex
   );
   assert.match(scene.effectiveScene.notice, /默认/);
   assert.equal(scene.capabilities.write, false);
-  assert.equal(count(f, "home_layouts"), 0);
+  assert.equal(count(f, "habitat_scene_layouts"), 0);
   assert.equal(
     f.runtime.toolsFor(agent, chat.conversation).includes("room_scene_patch"),
     false,
@@ -678,5 +695,62 @@ test("effective furniture follows palette, hidden inheritance and undo without e
   assert.equal(
     undone.effectiveScene.objects.find((o) => o.id === "bed").asset,
     "bed",
+  );
+});
+
+test("a room displays its world property shelf even when the garden has never opened", async (t) => {
+  const { runtime } = setup(t);
+  const world = runtime.gaia.layoutDatabase();
+  assert.equal(
+    world.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get(),
+    undefined,
+  );
+  const token = "home-gifts-admin-fixture";
+  const app = createServer({ runtime, token });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+  const request = async (agentId) => {
+    const response = await fetch(
+      `${base}/api/home/content?agentId=${agentId}`,
+      {
+        headers: { "x-admin-token": token },
+      },
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual((await request("agent-0")).giftShelf, []);
+  const owner = {
+    kind: "agent",
+    id: "agent-0",
+    generation: runtime.home.generation("agent-0"),
+  };
+  withImmediateTransaction(world, () => {
+    const itemId = createGardenProperty(world, {
+      owner,
+      giftId: "dried-fish",
+      name: "测试摆件",
+      usable: false,
+    });
+    displayGardenProperty(world, {
+      itemId,
+      owner,
+      slot: 3,
+      description: "公开说明",
+    });
+  });
+  assert.deepEqual((await request("agent-0")).giftShelf, [
+    {
+      slot: 3,
+      name: "测试摆件",
+      description: "公开说明",
+      giftId: "dried-fish",
+      note: "",
+    },
+  ]);
+  assert.deepEqual((await request("agent-1")).giftShelf, []);
+  assert.equal(
+    world.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get(),
+    undefined,
   );
 });

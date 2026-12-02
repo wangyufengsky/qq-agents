@@ -1,6 +1,15 @@
+import { redactExcludedGardenRoots } from "./garden-export-privacy.mjs";
+import { legacyGardenExportAllowed } from "./export-legacy-garden.mjs";
+import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import fs from "node:fs";
+import {
+  attachWorldEvidence,
+  initializeWorldEvidence,
+  reconcileBoardWithdrawals,
+  worldEvidenceConnection,
+} from "../dream/board-history.mjs";
 import { DatabaseSync, backup } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
 import { EXPORT_TABLES, exportDigest, exportHeader } from "./export-format.mjs";
@@ -114,7 +123,49 @@ try {
     const { MemoryStore } = await import("./store.mjs");
     new MemoryStore(snapshot).close();
   }
-  db = new DatabaseSync(snapshot, { readOnly: true });
+  // Redact on the private copy before streaming any derivative text.
+  db = new DatabaseSync(snapshot);
+  const table = (name) =>
+    Boolean(
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+        .get(name),
+    );
+  let evidence = workerData.evidence;
+  const paired =
+    table("gaia_host_identity") &&
+    db
+      .prepare("SELECT world_id FROM gaia_host_identity WHERE singleton=1")
+      .get()?.world_id;
+  if (!evidence && workerData.worldFile && paired)
+    evidence = { file: workerData.worldFile, worldId: paired };
+  if (paired && (!evidence || evidence.worldId !== paired))
+    throw Error("EXPORT_SOURCE_CHANGED");
+  if (evidence) {
+    initializeWorldEvidence(db);
+    attachWorldEvidence(db, evidence.file, evidence.worldId);
+    if (
+      evidence.identity &&
+      worldEvidenceConnection(db)?.identity !== evidence.identity
+    )
+      throw Error("EXPORT_SOURCE_CHANGED");
+    reconcileBoardWithdrawals(db);
+  } else {
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM cognition_evidence WHERE agent_id=? AND source_type='board' LIMIT 1",
+        )
+        .get(agentId)
+    )
+      throw Error("EXPORT_SOURCE_CHANGED");
+  }
+  const gardenAllowed = (database, row) =>
+    workerData.offline && !evidence
+      ? legacyGardenExportAllowed(database, row)
+      : gardenEvidenceAllowed(database, row, Boolean(evidence));
+  redactExcludedGardenRoots(db, agentId, gardenAllowed);
+  db.exec("PRAGMA query_only=ON");
   db.exec("PRAGMA cache_size=-2048; PRAGMA mmap_size=0");
   if (
     db.prepare("PRAGMA user_version").get().user_version !==
@@ -139,12 +190,7 @@ try {
     const from =
       name === "diary_revisions"
         ? "diary_revisions r JOIN diaries d ON d.id=r.id WHERE d.agent_id=?"
-        : name === "events"
-          ? `events r WHERE r.agent_id=? AND (r.kind<>'garden.item_gift' OR EXISTS (
-            SELECT 1 FROM home_identities h WHERE h.agent_id=r.agent_id AND h.active=1
-            AND h.generation=json_extract(r.payload,'$.generation')
-          ))`
-          : `${name} r WHERE r.agent_id=?`;
+        : `${name} r WHERE r.agent_id=?`;
     // Check encoded column sizes in SQLite before materializing a large row in JS.
     const columns = db
       .prepare(`PRAGMA table_info(${name})`)
@@ -168,6 +214,7 @@ try {
         `SELECT r.* FROM ${from}${name === "events" ? " ORDER BY r.seq" : ["moods", "diary_revisions", "memory_corrections"].includes(name) ? " ORDER BY r.rowid" : ""}`,
       )
       .iterate(agentId)) {
+      if (name === "events" && !gardenAllowed(db, original)) continue;
       const row = socialSafeExportRow(
         name,
         name === "dream_checkpoints"

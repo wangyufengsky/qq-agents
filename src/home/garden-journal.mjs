@@ -1,4 +1,5 @@
 // @ts-check
+import { recordGardenFact } from "../gaia/garden-history.mjs";
 import {
   gardenGrowthStages,
   gardenStageLabel,
@@ -239,45 +240,46 @@ function digestFact(row, publicView) {
   };
 }
 
+const worldTables = {
+  facts: "history_garden_facts",
+  archive: "history_plant_archive",
+  reads: "history_journal_reads",
+  start: "history_garden_start",
+  actions: "property_garden_actions",
+  harvests: "property_garden_harvests",
+  events: "ecology_garden_events",
+  clock: "SELECT elapsed FROM ecology_garden WHERE id=1",
+};
 export class GardenJournal {
-  /** @param {import("node:sqlite").DatabaseSync} db */
-  constructor(db) {
+  /** @param {import("node:sqlite").DatabaseSync} db @param {typeof worldTables} [tables] */
+  constructor(db, tables = worldTables) {
+    this.tables = tables;
     this.db = db;
+    /** @type {number|undefined} */
+    this.worldMs = undefined;
+  }
+
+  /** @template T @param {number} worldMs @param {()=>T} apply */
+  withWorldTime(worldMs, apply) {
+    const previous = this.worldMs;
+    this.worldMs = worldMs;
+    try {
+      return apply();
+    } finally {
+      this.worldMs = previous;
+    }
   }
 
   /** @param {Fact} fact */
-  record({ type, clock, plants = [], actor, source, detail = {}, key }) {
-    // An old clock-only save can replay growth without retained evidence of the exact crossing.
-    const row = this.db
-      .prepare(
-        `INSERT INTO garden_facts(type,clock,plants,actor_kind,actor_id,source,detail,unique_key)
-        SELECT :type, CASE WHEN replay THEN NULL ELSE :clock END, :plants, :actorKind, :actorId,
-          CASE WHEN replay THEN 'legacy' ELSE :source END, :detail, :key
-        FROM (SELECT EXISTS (
-          SELECT 1 FROM garden_history_start
-          WHERE legacy=1 AND :source NOT IN ('legacy','system','action') AND :clock < clock
-        ) AS replay)
-        WHERE 1
-        ON CONFLICT(unique_key) DO NOTHING RETURNING id`,
-      )
-      .get({
-        ":type": type,
-        ":clock": clock,
-        ":plants": JSON.stringify(plants),
-        ":actorKind": actor?.kind ?? null,
-        ":actorId": actor?.id ?? null,
-        ":source": source,
-        ":detail": JSON.stringify(detail),
-        ":key": key ?? null,
-      });
-    return Number(row?.id) || undefined;
+  record(fact) {
+    return recordGardenFact(this.db, fact, this.worldMs);
   }
 
   /** @param {PlantRef} ref @param {Plant|null} plant @param {number|null} clock @param {Identity} [actor] */
   addPlant(ref, plant, clock, actor) {
     this.db
       .prepare(
-        `INSERT INTO garden_plant_archive(plant_id,plot,crop_id,name,planted_clock,actor_kind,actor_id,status,snapshot)
+        `INSERT INTO ${this.tables.archive}(plant_id,plot,crop_id,name,planted_clock,actor_kind,actor_id,status,snapshot)
       VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(plant_id) DO NOTHING`,
       )
       .run(
@@ -298,7 +300,7 @@ export class GardenJournal {
     // Calendar projection also runs on views. Closed plants are immutable archives.
     this.db
       .prepare(
-        `UPDATE garden_plant_archive SET snapshot=:snapshot,status=:status WHERE plant_id=:id
+        `UPDATE ${this.tables.archive} SET snapshot=:snapshot,status=:status WHERE plant_id=:id
         AND status NOT IN ('harvested','cleared')
         AND (status IS NOT :status OR snapshot IS NOT :snapshot)
         AND (snapshot IS NULL OR json_extract(snapshot,'$.settledAt')<=:settledAt)`,
@@ -332,12 +334,12 @@ export class GardenJournal {
     });
   }
 
-  /** @param {State} state @param {boolean} legacy */
+  /** @param {Pick<State,"clock"|"plots"|"settings">} state @param {boolean} legacy */
   initialize(state, legacy) {
-    if (this.db.prepare("SELECT 1 FROM garden_history_start WHERE id=1").get())
+    if (this.db.prepare(`SELECT 1 FROM ${this.tables.start} WHERE id=1`).get())
       return;
     this.db
-      .prepare("INSERT INTO garden_history_start VALUES(1,?,?)")
+      .prepare(`INSERT INTO ${this.tables.start} VALUES(1,?,?)`)
       .run(state.clock, Number(legacy));
     this.record({
       type: "opened",
@@ -376,7 +378,7 @@ export class GardenJournal {
     }
     const actions = this.db
       .prepare(
-        `SELECT actor_kind,actor_id,action,result FROM garden_actions
+        `SELECT actor_kind,actor_id,action,result FROM ${this.tables.actions}
       WHERE action IN ('plant','plant_mystery_seed','water','fertilize','harvest','clear') ORDER BY seq`,
       )
       .all();
@@ -386,7 +388,7 @@ export class GardenJournal {
       if (row.action !== "harvest") continue;
       const { plantId, harvestId } = parse(row.result);
       const harvest = this.db
-        .prepare("SELECT crop_id FROM garden_harvests WHERE id=?")
+        .prepare(`SELECT crop_id FROM ${this.tables.harvests} WHERE id=?`)
         .get(harvestId);
       if (harvest) harvestedCrops.set(plantId, String(harvest.crop_id));
     }
@@ -410,7 +412,7 @@ export class GardenJournal {
       if (type === "planted")
         this.db
           .prepare(
-            "UPDATE garden_plant_archive SET actor_kind=?,actor_id=? WHERE plant_id=?",
+            `UPDATE ${this.tables.archive} SET actor_kind=?,actor_id=? WHERE plant_id=?`,
           )
           .run(actor.kind, actor.id, plantId);
       if (type === "harvest" || type === "clear") {
@@ -424,7 +426,9 @@ export class GardenJournal {
           detail: { stage: gardenStageLabel(ref.cropId, stage) },
         });
         this.db
-          .prepare("UPDATE garden_plant_archive SET status=? WHERE plant_id=?")
+          .prepare(
+            `UPDATE ${this.tables.archive} SET status=? WHERE plant_id=?`,
+          )
           .run(type === "harvest" ? "harvested" : "cleared", plantId);
       }
       this.record({
@@ -437,7 +441,7 @@ export class GardenJournal {
     }
     for (const { day, value } of this.db
       .prepare(
-        "SELECT day,value FROM garden_events WHERE value IS NOT NULL ORDER BY day",
+        `SELECT day,value FROM ${this.tables.events} WHERE value IS NOT NULL ORDER BY day`,
       )
       .all()) {
       const event = parse(value);
@@ -464,7 +468,7 @@ export class GardenJournal {
   /** @param {Plant} plant */
   settledPlant(plant) {
     const row = this.db
-      .prepare("SELECT snapshot FROM garden_plant_archive WHERE plant_id=?")
+      .prepare(`SELECT snapshot FROM ${this.tables.archive} WHERE plant_id=?`)
       .get(plant.id);
     const snapshot = /** @type {Plant|null} */ (
       row ? parse(row.snapshot) : null
@@ -474,7 +478,7 @@ export class GardenJournal {
 
   coverage() {
     const row = this.db
-      .prepare("SELECT clock,legacy FROM garden_history_start WHERE id=1")
+      .prepare(`SELECT clock,legacy FROM ${this.tables.start} WHERE id=1`)
       .get();
     return {
       fromClock: Number(row?.clock ?? 0),
@@ -485,8 +489,9 @@ export class GardenJournal {
 
   latestId() {
     return Number(
-      this.db.prepare("SELECT MAX(id) AS latest FROM garden_facts").get()
-        ?.latest ?? 0,
+      this.db
+        .prepare(`SELECT MAX(id) AS latest FROM ${this.tables.facts}`)
+        .get()?.latest ?? 0,
     );
   }
 
@@ -537,7 +542,7 @@ export class GardenJournal {
     }
     const rows = this.db
       .prepare(
-        `SELECT * FROM garden_facts AS fact
+        `SELECT * FROM ${this.tables.facts} AS fact
       WHERE id<=:through AND type!='private_gift'
         AND (:factId IS NULL OR id=:factId)
         AND (:startClock IS NULL OR clock>=:startClock)
@@ -603,7 +608,7 @@ export class GardenJournal {
     }
     const rows = this.db
       .prepare(
-        `SELECT * FROM garden_plant_archive
+        `SELECT * FROM ${this.tables.archive}
       WHERE (? IS NOT NULL AND plant_id=?) OR (? IS NULL
         AND (? IS NOT NULL OR ? IS NOT NULL)
         AND (? IS NULL OR plot=?)
@@ -683,8 +688,8 @@ export class GardenJournal {
     const key = readerKey(actor);
     const rows = this.db
       .prepare(
-        `SELECT * FROM garden_facts
-      WHERE id > COALESCE((SELECT through_id FROM garden_journal_reads WHERE reader=?),0)
+        `SELECT * FROM ${this.tables.facts}
+      WHERE id > COALESCE((SELECT through_id FROM ${this.tables.reads} WHERE reader=?),0)
       AND clock IS NOT NULL
       AND (type IN ('discovery','event','variant','followup','almanac','rumor','visitor','visitor_reward')
         OR (type='private_gift' AND json_extract(detail,'$.reader')=?))
@@ -737,12 +742,12 @@ export class GardenJournal {
   /** @param {Identity} actor @param {boolean} publicView */
   digest(actor, publicView) {
     const row = this.db
-      .prepare("SELECT through_id FROM garden_journal_reads WHERE reader=?")
+      .prepare(`SELECT through_id FROM ${this.tables.reads} WHERE reader=?`)
       .get(readerKey(actor));
     const through = this.latestId();
     const rows = this.db
       .prepare(
-        `SELECT * FROM garden_facts
+        `SELECT * FROM ${this.tables.facts}
       WHERE id>? AND id<=? AND clock IS NOT NULL
       AND (type IN ('mature','discovery','visitor','visitor_reward','harvest','water','fertilize','planted','withered','event','variant','followup','almanac','rumor')
         OR (type='private_gift' AND json_extract(detail,'$.reader')=?))
@@ -758,10 +763,10 @@ export class GardenJournal {
     const overview = !row
       ? this.db
           .prepare(
-            `SELECT (SELECT clock FROM garden_state WHERE id=1) AS clock,
+            `SELECT (${this.tables.clock}) AS clock,
           COUNT(*) AS occupied, COUNT(*) FILTER (WHERE status='mature') AS mature,
           COUNT(*) FILTER (WHERE status='withered') AS withered
-          FROM garden_plant_archive WHERE status IN ('growing','mature','withered')`,
+          FROM ${this.tables.archive} WHERE status IN ('growing','mature','withered')`,
           )
           .get()
       : undefined;
@@ -791,16 +796,18 @@ export class GardenJournal {
       throw Error("INVALID_REQUEST");
     this.db
       .prepare(
-        `INSERT INTO garden_journal_reads VALUES (?,?)
+        `INSERT INTO ${this.tables.reads} VALUES (?,?)
       ON CONFLICT(reader) DO UPDATE SET through_id=MAX(through_id,excluded.through_id)`,
       )
       .run(readerKey(actor), through);
     return {
       through: Number(
         this.db
-          .prepare("SELECT through_id FROM garden_journal_reads WHERE reader=?")
+          .prepare(`SELECT through_id FROM ${this.tables.reads} WHERE reader=?`)
           .get(readerKey(actor))?.through_id,
       ),
     };
   }
 }
+
+export { GardenJournal as WorldGardenJournal };

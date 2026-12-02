@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 function setup(t, enabled = true) {
   const cfg = config(2);
-  cfg.gaia = { enabled, avatarRoles: ["agent-0", "agent-1"] };
+  cfg.gaia = { avatarRoles: enabled ? ["agent-0", "agent-1"] : [] };
   cfg.board.enabled = true;
   for (const role of cfg.agents) {
     role.home.enabled = true;
@@ -21,6 +22,7 @@ function setup(t, enabled = true) {
   const f = fixture(t, { cfg });
   f.runtime.clock = () => new Date(100);
   f.runtime.initializeRuntime();
+  if (enabled) seedRuntimeGenesisPlant(f.runtime);
   return f;
 }
 
@@ -123,7 +125,7 @@ test("the connected community enforces room generations and checks occurrence lo
 });
 
 test("role board routing writes the real ledger and reconciles independent request keys after reopening", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const contexts = [actor(runtime), actor(runtime, "agent-1")];
   for (const ctx of contexts) {
     const params = source(
@@ -160,8 +162,11 @@ test("role board routing writes the real ledger and reconciles independent reque
       /GAIA_REQUEST_CONFLICT/,
     );
   }
-  const rows = store.db
-    .prepare("SELECT author_id, request_id FROM board_entries ORDER BY seq")
+  const rows = runtime.gaia
+    .layoutDatabase()
+    .prepare(
+      "SELECT author_id, request_id FROM habitat_board_entries ORDER BY seq",
+    )
     .all();
   assert.deepEqual(
     rows.map(({ author_id }) => author_id),
@@ -187,7 +192,7 @@ test("role board routing writes the real ledger and reconciles independent reque
 });
 
 test("the actual garden replaces sample entities and a resident's action reaches the original stock ledger", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const settings = defaultGardenSettings();
   settings.roles = { "agent-0": runtime.home.generation("agent-0") };
   const garden = runtime.home.garden;
@@ -248,9 +253,9 @@ test("the actual garden replaces sample entities and a resident's action reaches
   );
   const committed = await runtime.callTool(owner, "gaia_act", req);
   await runtime.callTool(owner, "gaia_act", req);
-  const rows = store.db
+  const rows = garden.db
     .prepare(
-      "SELECT seq,at FROM garden_actions WHERE actor_kind='agent' AND actor_id='agent-0'",
+      "SELECT seq,at FROM property_garden_actions WHERE actor_kind='agent' AND actor_id='agent-0'",
     )
     .all();
   assert.equal(rows.length, 1);
@@ -324,7 +329,7 @@ test("an owner patches the actual layout using the local scene affordance", asyn
 });
 
 test("an uncommitted source action stays unknown across a world reopen and retries only the original request", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const ctx = actor(runtime);
   await move(runtime, ctx, "hall", "retry-hall");
   await move(runtime, ctx, "living", "retry-living");
@@ -337,9 +342,11 @@ test("an uncommitted source action stays unknown across a world reopen and retri
     parameters,
     "reopen-board",
   );
-  store.db.exec(
-    "CREATE TRIGGER interrupt_post BEFORE INSERT ON board_entries BEGIN SELECT RAISE(ABORT, 'synthetic board write failure'); END;",
-  );
+  runtime.gaia
+    .layoutDatabase()
+    .exec(
+      "CREATE TRIGGER interrupt_post BEFORE INSERT ON habitat_board_entries BEGIN SELECT RAISE(ABORT, 'synthetic board write failure'); END;",
+    );
   await assert.rejects(
     runtime.callTool(ctx, "gaia_act", req),
     /synthetic board write failure/,
@@ -361,7 +368,7 @@ test("an uncommitted source action stays unknown across a world reopen and retri
     }),
     /GAIA_REQUEST_CONFLICT/,
   );
-  store.db.exec("DROP TRIGGER interrupt_post");
+  runtime.gaia.layoutDatabase().exec("DROP TRIGGER interrupt_post");
   await runtime.callTool(ctx, "gaia_act", req);
   assert.equal(
     (
@@ -372,9 +379,10 @@ test("an uncommitted source action stays unknown across a world reopen and retri
     "succeeded",
   );
   assert.equal(
-    store.db
+    runtime.gaia
+      .layoutDatabase()
       .prepare(
-        "SELECT count(*) AS n FROM board_entries WHERE author_id='agent-0'",
+        "SELECT count(*) AS n FROM habitat_board_entries WHERE author_id='agent-0'",
       )
       .get().n,
     1,
@@ -407,7 +415,7 @@ test("invalid service parameters do not consume the avatar's request ID", async 
 });
 
 test("a committed service action can be reconciled after losing the outer result", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const ctx = actor(runtime);
   await move(runtime, ctx, "hall", "lost-output-hall");
   await move(runtime, ctx, "living", "lost-output-living");
@@ -447,7 +455,10 @@ test("a committed service action can be reconciled after losing the outer result
   });
   assert.equal(result.duplicate, true);
   assert.equal(
-    store.db.prepare("SELECT count(*) AS n FROM board_entries").get().n,
+    runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT count(*) AS n FROM habitat_board_entries")
+      .get().n,
     1,
   );
 
@@ -581,8 +592,10 @@ test("both tool entries present one garden care fact with a shared Dream root", 
   assert.equal(second.gardenCareFact.id, direct.careFactId);
   assert.notEqual(direct.careFactId, delivered.careFactId);
   assert.equal(
-    store.db
-      .prepare("SELECT count(*) AS n FROM garden_facts WHERE type='water'")
+    garden.db
+      .prepare(
+        "SELECT count(*) AS n FROM history_garden_facts WHERE type='water'",
+      )
       .get().n,
     2,
   );
@@ -608,8 +621,9 @@ test("both tool entries present one garden care fact with a shared Dream root", 
     dream().readLineage(first.id).roots[0].key,
     `gaia:${first.worldId}:garden:${first.gardenCareFact.id}`,
   );
-  store.db
-    .prepare("DELETE FROM garden_facts WHERE id=?")
+  runtime.gaia
+    .publicWorld()
+    .db.prepare("DELETE FROM history_garden_facts WHERE id=?")
     .run(direct.careFactId);
   assert.deepEqual(
     (await lookup()).items.map(({ id }) => id),
@@ -618,7 +632,7 @@ test("both tool entries present one garden care fact with a shared Dream root", 
   assert.equal(dream().readLineage(second.id), null);
 });
 
-test("legacy garden care works without opening an inactive Gaia world", async (t) => {
+test("legacy garden care works while the Gaia world has no active residents", async (t) => {
   const { runtime, store, root } = setup(t, false);
   const owner = actor(runtime, "agent-0", "@subject");
   const key = owner.agentId + "|" + owner.conversation;
@@ -640,7 +654,7 @@ test("legacy garden care works without opening an inactive Gaia world", async (t
   });
   assert.equal(receipt.plantId, plantId);
   assert.equal(receipt.careFactId, undefined);
-  assert.equal(existsSync(join(root, "gaia")), false);
+  assert.equal(existsSync(join(root, "gaia")), true);
   assert.equal(
     store.db
       .prepare("SELECT count(*) AS n FROM events WHERE kind='gaia.experience'")

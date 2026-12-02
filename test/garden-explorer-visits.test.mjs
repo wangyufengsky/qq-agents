@@ -1,10 +1,12 @@
+import { readCultivatedCutpoint } from "../src/gaia/ecology-import.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { config, fixture } from "./helpers.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import {
   adminGardenView,
   performGardenAction,
@@ -13,10 +15,12 @@ import {
 import { explorerPresets } from "../src/home/garden-explorer-rules.mjs";
 
 function setup(t, story) {
-  const { runtime, store } = fixture(t, { cfg: config(2) });
-  const settings = defaultGardenSettings();
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg: config(2),
+    clock: () => new Date(now),
+  });
+  const settings = defaultGardenSettings();
   settings.turnLimit = 40;
   settings.weather = fixedWeather("cloud");
   settings.events.rate = 1;
@@ -54,7 +58,8 @@ function setup(t, story) {
     },
     reopen() {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
   };
@@ -129,8 +134,8 @@ test("a real harvested pea packet survives midnight and restart, shares one seed
   const placed = f.act(giver, leave, requestId);
   assert.equal(f.act(giver, leave, requestId).replayed, true);
   assert.equal(
-    f.store.db
-      .prepare("SELECT quantity FROM garden_harvests WHERE id=?")
+    f.garden.db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
       .get(lot.harvestId).quantity,
     lot.quantity - 1,
   );
@@ -163,6 +168,27 @@ test("a real harvested pea packet survives midnight and restart, shares one seed
   assert.ok(!f.view(visitor).gardenProjects.some((p) => p.id === event.id));
 });
 
+function migrateMissingEdition(t, settings, edition) {
+  const source = new LegacyGardenMemory(":memory:");
+  t.after(() => source.close());
+  const legacy = new LegacyGardenService(source);
+  legacy.initialize(0);
+  source.db
+    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
+    .run(JSON.stringify(settings));
+  source.db
+    .prepare("DELETE FROM garden_explorer_editions WHERE edition=?")
+    .run(edition);
+  const cutpoint = readCultivatedCutpoint(source.db);
+  assert.deepEqual(
+    JSON.parse(
+      source.db.prepare("SELECT settings FROM garden_state").get().settings,
+    ),
+    settings,
+  );
+  return cutpoint.settings;
+}
+
 test("an existing full 48-entry pool gains this edition once and keeps custom settings, a disabled collision and the active day", (t) => {
   const f = setup(t, "windmill");
   const state = f.garden.requireState();
@@ -182,12 +208,10 @@ test("an existing full 48-entry pool gains this edition once and keeps custom se
     enabled: false,
     name: "旧园自己的同名故事",
   };
-  f.store.db
-    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
-    .run(JSON.stringify(state.settings));
-  f.store.db
-    .prepare("DELETE FROM garden_explorer_editions WHERE edition=1")
-    .run();
+  const imported = migrateMissingEdition(t, state.settings, 1);
+  f.garden.db
+    .prepare("UPDATE ecology_garden_settings SET settings=? WHERE id=1")
+    .run(JSON.stringify(imported));
   f.reopen();
   const after = f.garden.requireState();
   assert.equal(Object.keys(after.settings.events.entries).length, 57);
@@ -214,12 +238,10 @@ test("a garden with 78 customized events gains the table edition and its full po
       { ...base, name: `自己留下的条目 ${i}` },
     ]),
   );
-  f.store.db
-    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
-    .run(JSON.stringify(state.settings));
-  f.store.db
-    .prepare("DELETE FROM garden_explorer_editions WHERE edition=2")
-    .run();
+  const imported = migrateMissingEdition(t, state.settings, 2);
+  f.garden.db
+    .prepare("UPDATE ecology_garden_settings SET settings=? WHERE id=1")
+    .run(JSON.stringify(imported));
   f.reopen();
   const upgraded = f.garden.requireState();
   assert.equal(Object.keys(upgraded.settings.events.entries).length, 88);

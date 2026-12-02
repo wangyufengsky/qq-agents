@@ -1,18 +1,16 @@
 // @ts-check
+import { projectCultivatedPlots } from "../gaia/ecology-plot-projection.mjs";
 import { GARDEN_NIGHT_START, GardenNeighbors } from "./garden-neighbors.mjs";
 import { gardenPlantRef, recordEchoBloom } from "./garden-journal.mjs";
 import { GardenEvents } from "./garden-events.mjs";
 import { settleGardenRumors } from "./garden-companion.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
-import { randomUUID } from "node:crypto";
+
 import {
   adjustPlantQuality,
-  CHAMOMILE,
   closePlantDay,
   DAY,
   HOUR,
-  neighborBuffs,
-  projectPlant,
 } from "./garden-rules.mjs";
 import {
   defaultWeather,
@@ -29,66 +27,54 @@ export class GardenCalendar {
   /** @param {import("node:sqlite").DatabaseSync} db
    * @param {(now:number, actor:import("./garden-service.mjs").Actor,action:string,state:State,delta:number)=>void} changeBalance
    * @param {import("./garden-journal.mjs").GardenJournal} journal
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
+   * @param {(state:State,clock:number)=>void} closeDays
+   * @param {()=>number} readClock
+   * @param {(state:State,clock?:number)=>void} recordStock
+   * @param {Pick<import("../gaia/ecology-garden-climate.mjs").CultivatedGardenClimate,Exclude<keyof import("../gaia/ecology-garden-climate.mjs").CultivatedGardenClimate,"db">>} climate
    */
-  constructor(db, changeBalance, journal) {
+  constructor(
+    db,
+    changeBalance,
+    journal,
+    residents,
+    closeDays,
+    readClock,
+    recordStock,
+    climate,
+  ) {
     this.db = db;
-    this.neighbors = new GardenNeighbors(db);
+    this.climate = climate;
+    this.neighbors = new GardenNeighbors(
+      db,
+      () => this.climate.seed(),
+      recordStock,
+    );
     this.journal = journal;
-    this.events = new GardenEvents(db, changeBalance, journal);
+    this.closeDays = closeDays;
+    this.events = new GardenEvents(
+      db,
+      changeBalance,
+      journal,
+      residents,
+      climate,
+      readClock,
+      recordStock,
+    );
   }
 
-  /** @param {number} [before] @returns {GardenDay|null} */
+  /** @param {number} [before] */
   latest(before) {
-    const row =
-      before === undefined
-        ? this.db
-            .prepare("SELECT * FROM garden_days ORDER BY day DESC LIMIT 1")
-            .get()
-        : this.db
-            .prepare(
-              "SELECT * FROM garden_days WHERE day<? ORDER BY day DESC LIMIT 1",
-            )
-            .get(before);
-    return row
-      ? {
-          day: Number(row.day),
-          revision: Number(row.rules_revision),
-          weather: JSON.parse(String(row.weather)),
-          kindStreak: Number(row.kind_streak),
-          idStreak: Number(row.id_streak),
-        }
-      : null;
+    return this.climate.latest(before);
   }
 
   /** @param {State} state @param {GardenDay|null} previous */
   drawContext(state, previous) {
-    const harvests = Object.fromEntries(
-      this.db
-        .prepare(
-          "SELECT crop_id,SUM(quantity) AS count FROM garden_harvests WHERE quantity>0 GROUP BY crop_id",
-        )
-        .all()
-        .map((row) => [String(row.crop_id), Number(row.count)]),
-    );
+    const harvests = this.climate.harvests();
     const livePlantIds = state.plots.flatMap(({ plant }) =>
       plant && plant.status !== "withered" ? [plant.id] : [],
     );
-    const caretakers = Object.fromEntries(
-      this.db
-        .prepare(
-          `SELECT json_extract(ref.value,'$.plantId') AS plantId,
-        json_group_array(DISTINCT fact.actor_kind || ':' || fact.actor_id) AS people
-       FROM garden_facts fact, json_each(fact.plants) ref
-       WHERE fact.type IN ('planted','water','fertilize') AND fact.actor_id IS NOT NULL
-       AND json_extract(ref.value,'$.plantId') IN (SELECT value FROM json_each(?))
-       GROUP BY plantId`,
-        )
-        .all(JSON.stringify(livePlantIds))
-        .map(({ plantId, people }) => [
-          String(plantId),
-          JSON.parse(String(people)),
-        ]),
-    );
+    const caretakers = this.climate.caretakers(livePlantIds);
     return {
       previous,
       balance: state.balance,
@@ -156,23 +142,13 @@ export class GardenCalendar {
 
   /** @param {GardenDay} result */
   save(result) {
-    this.db
-      .prepare("INSERT INTO garden_days VALUES(?,?,?,?,?)")
-      .run(
-        result.day,
-        result.revision,
-        JSON.stringify(result.weather),
-        result.kindStreak,
-        result.idStreak,
-      );
-    return result;
+    return this.climate.save(result);
   }
 
   /** @param {State} state @param {boolean} [legacy] */
   initialize(state, legacy = false) {
     // Legacy gardens used neutral weather. Preserve their clock and accrued growth.
-    const seed = randomUUID();
-    this.db.prepare("INSERT INTO garden_weather_seed VALUES (1,?)").run(seed);
+    const seed = this.climate.initializeSeed();
     const day = Math.floor(state.clock / DAY) + 1;
     const weather = legacy
       ? { ...defaultWeather.entries.cloud, id: "cloud" }
@@ -260,85 +236,36 @@ export class GardenCalendar {
 
   /** @param {State} state @param {number} elapsed @param {import("./garden-weather.mjs").Weather} weather @param {number} slow @param {number} [pausedPlot] */
   projectSegment(state, elapsed, weather, slow, pausedPlot) {
-    // Protection starts at the exact maturity crossing, even after a long offline jump.
-    let until = elapsed;
-    for (const { id, plant, sheltered } of state.plots) {
-      if (
-        id === pausedPlot ||
-        plant?.cropId !== CHAMOMILE ||
-        plant.status !== "growing" ||
-        plant.settledAt >= until
-      )
-        continue;
-      const preview = projectPlant(
-        plant,
-        until,
-        weather,
-        sheltered,
-        slow,
-        undefined,
-        neighborBuffs(state, id).length > 0,
-      );
-      if (preview.maturedAt !== undefined && preview.status === "mature")
-        until = Math.max(plant.settledAt + 0.001, preview.maturedAt);
-    }
-    until = Math.min(elapsed, until);
-    state.plots = state.plots.map((entry) => {
-      const original = entry.plant;
-      if (!original || original.settledAt >= until) return entry;
-      const ref = gardenPlantRef(entry.id, original);
-      const plant =
-        pausedPlot === entry.id && original.status === "growing"
-          ? { ...original, settledAt: until }
-          : projectPlant(
-              original,
-              until,
-              weather,
-              entry.sheltered,
-              slow,
-              (before, after, clock, clockPerGrowth, projected) =>
-                this.journal.growth(
-                  ref,
-                  projected,
-                  before,
-                  after,
-                  clock,
-                  clockPerGrowth,
-                ),
-              neighborBuffs(state, entry.id).length > 0,
-            );
-      if (original.status === "growing")
-        recordEchoBloom(
-          this.journal,
-          entry.id,
-          plant,
-          state.plots,
-          (neighbor, clock) =>
-            neighbor.plant && neighbor.id !== pausedPlot
-              ? projectPlant(
-                  neighbor.plant,
-                  clock,
-                  weather,
-                  neighbor.sheltered,
-                  slow,
-                  undefined,
-                  neighborBuffs(state, neighbor.id).length > 0,
-                )
-              : neighbor.plant,
-        );
-      if (plant.status === "withered" && original.status !== "withered")
-        this.journal.record({
-          type: "withered",
-          clock: plant.settledAt,
-          plants: [ref],
-          source: "growth",
-          key: `${plant.id}:withered`,
-        });
-      if (plant !== original) this.journal.updatePlant(plant);
-      return { ...entry, plant };
-    });
-    if (until < elapsed)
-      this.projectSegment(state, elapsed, weather, slow, pausedPlot);
+    state.plots = projectCultivatedPlots(
+      state.plots,
+      elapsed,
+      weather,
+      { slow, pausedPlot },
+      {
+        growth: (plot, previous, plant, before, after, clock, clockPerGrowth) =>
+          this.journal.growth(
+            gardenPlantRef(plot, previous),
+            plant,
+            before,
+            after,
+            clock,
+            clockPerGrowth,
+          ),
+        after: (plot, previous, plant, plots, plantAt) => {
+          if (previous.status === "growing")
+            recordEchoBloom(this.journal, plot, plant, plots, plantAt);
+          if (plant.status === "withered" && previous.status !== "withered")
+            this.journal.record({
+              type: "withered",
+              clock: plant.settledAt,
+              plants: [gardenPlantRef(plot, previous)],
+              source: "growth",
+              key: `${plant.id}:withered`,
+            });
+          if (plant !== previous) this.journal.updatePlant(plant);
+        },
+      },
+    );
   }
 
   /** @param {State} state @param {number} day @param {number} nightfall */
@@ -401,7 +328,7 @@ export class GardenCalendar {
     this.events.memories.saveDay(state, current, closingWeather, boundary, now);
     this.events.explorers.settleVisits(state, priorDay, now, closingWeather);
     this.events.close(priorDay, state, now);
-    this.events.settleFollowups(priorDay + 1, state, now, !preview);
+    this.events.settleFollowups(priorDay + 1, state, now);
     this.events.tables.settle(priorDay + 1);
     this.events.memories.settle(priorDay + 1);
     const context = this.drawContext(state, current);
@@ -456,10 +383,7 @@ export class GardenCalendar {
     if (!current) throw Error("GARDEN_NOT_INITIALIZED");
     const day = Math.floor(elapsed / DAY) + 1;
     if (current.day < day) {
-      const seed = String(
-        this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-          ?.seed,
-      );
+      const seed = this.climate.seed();
       while (current.day < day) {
         const { weather, day: priorDay } = current;
         const { context, next } = this.closeDay(state, current, now);
@@ -472,15 +396,7 @@ export class GardenCalendar {
           idStreak: next.id === weather.id ? current.idStreak + 1 : 1,
         });
       }
-      this.db
-        .prepare(
-          "UPDATE garden_state SET plots=?,clock=MAX(clock,?),balance=? WHERE id=1",
-        )
-        .run(
-          JSON.stringify(state.plots),
-          (current.day - 1) * DAY,
-          state.balance,
-        );
+      this.closeDays(state, (current.day - 1) * DAY);
     }
     const effectiveWeather = this.project(state, current, elapsed, now);
     this.settleNeighbors(state, current, elapsed, now);

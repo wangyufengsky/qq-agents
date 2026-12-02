@@ -1,3 +1,4 @@
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +22,7 @@ const option = (name) =>
 const root = path.resolve(
   option("--data") || process.env.QQ_UNIFIED_DATA || ".runtime",
 );
-const config = readJson(path.join(root, "config.json"));
+const config = readJson(selectedWorldPaths(root).config);
 const deployment = fs.existsSync(path.join(root, "deployment.json"))
   ? readJson(path.join(root, "deployment.json"))
   : {};

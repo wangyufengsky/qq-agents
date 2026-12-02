@@ -9,7 +9,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 test("the resident tool restores a named work and its action on a later inventory page", async (t) => {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const role of cfg.agents) {
     role.home.enabled = true;
     role.tools.push(...GAIA_TOOLS);

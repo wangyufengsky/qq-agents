@@ -1,7 +1,10 @@
+import { grantGardenEffectItem } from "../gaia/ecology-garden-effect-assets.mjs";
+import { gardenEffectItems } from "../gaia/ecology-garden-effect-assets.mjs";
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { windSources } from "./garden-memory-rules.mjs";
 import { DAY } from "./garden-rules.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
-import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
+import { gardenOwnerKey } from "./garden-items.mjs";
 
 const dayOf = (clock) => Math.floor(clock / DAY) + 1;
 const invalid = () => {
@@ -13,7 +16,7 @@ function firstSowings(db) {
     .prepare(
       `SELECT crop_id AS cropId, name,plot,planted_clock AS clock,plant_id AS plantId
     FROM (SELECT *, row_number() OVER(PARTITION BY crop_id ORDER BY planted_clock, rowid) AS pos
-      FROM garden_plant_archive) WHERE pos=1 AND planted_clock IS NOT NULL ORDER BY crop_id`,
+      FROM ${gardenRuleTables(db).garden_plant_archive}) WHERE pos=1 AND planted_clock IS NOT NULL ORDER BY crop_id`,
     )
     .all();
 }
@@ -26,7 +29,7 @@ function oldPlots(db, plots) {
     .prepare(
       `SELECT plot,name,crop_id AS cropId,plant_id AS plantId,planted_clock AS clock
     FROM (SELECT a.*, row_number() OVER(PARTITION BY a.plot ORDER BY a.planted_clock DESC, a.rowid DESC) AS pos
-    FROM garden_plant_archive a JOIN json_each(?) p ON a.plot=json_extract(p.value,'$.plot')
+    FROM ${gardenRuleTables(db).garden_plant_archive} a JOIN json_each(?) p ON a.plot=json_extract(p.value,'$.plot')
     WHERE a.plant_id <> json_extract(p.value,'$.plantId')) WHERE pos=1 ORDER BY plot`,
     )
     .all(live);
@@ -35,7 +38,7 @@ function oldPlots(db, plots) {
 function careToday(db, day) {
   return db
     .prepare(
-      `SELECT id,type,actor_kind AS kind,actor_id AS actor,plants FROM garden_facts
+      `SELECT id,type,actor_kind AS kind,actor_id AS actor,plants FROM ${gardenRuleTables(db).garden_facts}
     WHERE type IN ('planted','water','fertilize') AND actor_id IS NOT NULL AND clock>=? AND clock<? ORDER BY id`,
     )
     .all((day - 1) * DAY, day * DAY);
@@ -43,7 +46,7 @@ function careToday(db, day) {
 function cloths(db, owner) {
   return db
     .prepare(
-      `SELECT id,name FROM garden_items WHERE owner=? AND consumed=0
+      `SELECT id,name FROM ${gardenEffectItems(db)} WHERE owner=? AND consumed=0
     AND gift_id IN ('perilla-half-cloth','perilla-printed-cloth') ORDER BY rowid`,
     )
     .all(gardenOwnerKey(owner));
@@ -53,7 +56,7 @@ export function memorySceneContext(db, state) {
     hasOldSign: Boolean(
       db
         .prepare(
-          "SELECT 1 FROM garden_plant_archive WHERE plant_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1",
+          `SELECT 1 FROM ${gardenRuleTables(db).garden_plant_archive} WHERE plant_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`,
         )
         .get(
           JSON.stringify(
@@ -64,7 +67,7 @@ export function memorySceneContext(db, state) {
     hasKnownSeed: Boolean(
       db
         .prepare(
-          "SELECT 1 FROM garden_plant_archive GROUP BY crop_id HAVING COUNT(planted_clock)=COUNT(*) LIMIT 1",
+          `SELECT 1 FROM ${gardenRuleTables(db).garden_plant_archive} GROUP BY crop_id HAVING COUNT(planted_clock)=COUNT(*) LIMIT 1`,
         )
         .get(),
     ),
@@ -188,10 +191,9 @@ export function performMemoryScene(db, journal, event, state, choice, owner) {
   const story = event.effect.story,
     game = (event.game ??= {});
   const day = dayOf(state.clock);
-  const gifts = new GardenGifts(db);
   let detail;
   const finish = (giftId, text, meta) => {
-    gifts.grantEventItem(owner, giftId, text, {
+    grantGardenEffectItem(db, owner, giftId, text, {
       recipeId: giftId,
       ingredients: [],
       ...meta,

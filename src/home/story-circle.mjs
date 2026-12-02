@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 
 const id = z.uuid();
 const revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -42,11 +43,11 @@ export const storyInput = z.discriminatedUnion("kind", [
 
 export function initializeStoryTables(db) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS story_books(
+    CREATE TABLE IF NOT EXISTS habitat_story_books(
       id TEXT PRIMARY KEY, shelf TEXT NOT NULL, updated_at INTEGER NOT NULL, search_text TEXT NOT NULL, document TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS story_books_shelf ON story_books(shelf, updated_at DESC, id);
-    CREATE TABLE IF NOT EXISTS story_requests(
+    CREATE INDEX IF NOT EXISTS habitat_story_books_shelf ON habitat_story_books(shelf, updated_at DESC, id);
+    CREATE TABLE IF NOT EXISTS habitat_story_requests(
       actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, receipt TEXT NOT NULL,
       PRIMARY KEY(actor,request_id)
     );
@@ -94,13 +95,15 @@ function page(items, offset) {
 }
 
 export class StoryCircle {
-  constructor(memory) {
-    this.memory = memory;
-    this.db = memory.db;
+  constructor(worldDatabase) {
+    this.worldDatabase = worldDatabase;
+  }
+  get db() {
+    return this.worldDatabase();
   }
   book(id) {
     const row = this.db
-      .prepare("SELECT document FROM story_books WHERE id=?")
+      .prepare("SELECT document FROM habitat_story_books WHERE id=?")
       .get(id);
     if (!row) throw Error("STORY_NOT_FOUND");
     return JSON.parse(row.document);
@@ -111,7 +114,7 @@ export class StoryCircle {
       const rows = this.db
         .prepare(
           `
-        SELECT document FROM story_books
+        SELECT document FROM habitat_story_books
         WHERE shelf = ? AND instr(search_text, ?) > 0
         ORDER BY updated_at DESC, id
         LIMIT ? OFFSET ?
@@ -151,10 +154,10 @@ export class StoryCircle {
     const digest = createHash("sha256")
       .update(JSON.stringify(args))
       .digest("hex");
-    return this.memory.transaction(() => {
+    return withImmediateTransaction(this.db, () => {
       const prior = this.db
         .prepare(
-          "SELECT digest,receipt FROM story_requests WHERE actor=? AND request_id=?",
+          "SELECT digest,receipt FROM habitat_story_requests WHERE actor=? AND request_id=?",
         )
         .get(actor.key, args.requestId);
       if (prior) {
@@ -181,7 +184,7 @@ export class StoryCircle {
       this.db
         .prepare(
           `
-        INSERT INTO story_books(id,shelf,updated_at,search_text,document) VALUES(?,?,?,?,?)
+        INSERT INTO habitat_story_books(id,shelf,updated_at,search_text,document) VALUES(?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET shelf=excluded.shelf,
           updated_at=excluded.updated_at, search_text=excluded.search_text, document=excluded.document
       `,
@@ -200,7 +203,7 @@ export class StoryCircle {
       };
       this.db
         .prepare(
-          "INSERT INTO story_requests(actor,request_id,digest,receipt) VALUES(?,?,?,?)",
+          "INSERT INTO habitat_story_requests(actor,request_id,digest,receipt) VALUES(?,?,?,?)",
         )
         .run(actor.key, args.requestId, digest, JSON.stringify(receipt));
       return receipt;

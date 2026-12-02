@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import {
+  importGardenHistory,
+  gardenHistorySchema,
+  recordGardenFact,
+} from "../src/gaia/garden-history.mjs";
 import { GaiaLife } from "../src/gaia/life.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import {
@@ -20,10 +25,11 @@ function fixture(t, options) {
   const file = path.join(dir, "memory.sqlite");
   const world = { db: new DatabaseSync(":memory:") };
   world.db.exec(`
-    CREATE TABLE world(id TEXT PRIMARY KEY,paused INTEGER);
-    CREATE TABLE events(seq INTEGER PRIMARY KEY,type TEXT,entity_id TEXT,place_id TEXT,cause_seq INTEGER,request_id TEXT,payload TEXT);
+    CREATE TABLE world(id TEXT PRIMARY KEY,paused INTEGER,logical_ms INTEGER);
+    CREATE TABLE events(seq INTEGER PRIMARY KEY,type TEXT,entity_id TEXT,place_id TEXT,cause_seq INTEGER,request_id TEXT,payload TEXT,at_ms INTEGER,rule TEXT);
   `);
-  world.db.prepare("INSERT INTO world VALUES(?,0)").run(worldId);
+  world.db.prepare("INSERT INTO world VALUES(?,0,0)").run(worldId);
+  world.db.exec(gardenHistorySchema);
   const context = {
     now: 100_000,
     generation: "fixture-generation",
@@ -36,7 +42,7 @@ function fixture(t, options) {
   const runtime = {
     closed: false,
     config: {
-      gaia: { enabled: true, lifeEnabled: true, avatarRoles: [agent.id] },
+      gaia: { lifeEnabled: true, avatarRoles: [agent.id] },
     },
     memory: new MemoryStore(file),
     home: { generation: () => context.generation },
@@ -102,19 +108,14 @@ function fixture(t, options) {
       );
     },
     garden(type, { plant = "plant-a", clock = 100, actor = null } = {}) {
-      return Number(
-        runtime.memory.db
-          .prepare(
-            "INSERT INTO garden_facts(type,clock,plants,actor_kind,actor_id,source,detail) VALUES(?,?,?,? ,?,'synthetic','{\"text\":\"private fixture text\"}')",
-          )
-          .run(
-            type,
-            clock,
-            JSON.stringify(plant ? [{ plantId: plant }] : []),
-            actor ? "agent" : null,
-            actor,
-          ).lastInsertRowid,
-      );
+      return recordGardenFact(world.db, {
+        type,
+        clock,
+        plants: plant ? [{ plantId: plant }] : [],
+        actor: actor ? { kind: "agent", id: actor } : undefined,
+        source: "synthetic",
+        detail: { text: "private fixture text" },
+      });
     },
   };
 }
@@ -123,12 +124,15 @@ const next = (life) => life.next(agent)?.id;
 
 test("Life starts at committed heads without replaying historical facts", (t) => {
   const f = fixture(t);
-  const worldSeq = f.event("plant.grew");
-  const gardenSeq = f.garden("mature");
+  f.event("plant.grew");
+  f.garden("mature");
+  const worldSeq = f.world.db
+    .prepare("SELECT max(seq) AS seq FROM events")
+    .get().seq;
   f.life.tick(agent);
   assert.equal(next(f.life), undefined);
   assert.equal(f.state().worldSeq, worldSeq);
-  assert.equal(f.state().gardenSeq, gardenSeq);
+  assert.equal(f.state().gardenSeq, 0);
 
   const newer = f.event("plant.grew", {
     payload: { body: "private fixture text" },
@@ -150,12 +154,12 @@ test("Life cursors advance across hidden facts and coalesce repeated events for 
   f.event("activity.completed", { entity: "avatar-neighbor" });
   f.garden("private_gift");
   f.garden("mature", { plant: "plant-hidden" });
-  const gardenHead = f.garden("mature", { clock: null });
+  f.garden("mature", { clock: null });
   f.event("plant.grew");
   const latest = f.event("plant.grew");
   f.life.tick(agent);
   assert.equal(f.state().worldSeq, latest);
-  assert.equal(f.state().gardenSeq, gardenHead);
+  assert.equal(f.state().gardenSeq, 0);
   assert.equal(f.state().queue.length, 1);
   const event = f.life.begin(agent, next(f.life));
   assert.equal(event.sourceRefs[0].seq, latest);
@@ -206,7 +210,8 @@ test("Life rechecks position at reservation and immediately before input submits
   f.garden("mature");
   f.life.tick(agent);
   const ready = f.life.begin(agent, next(f.life));
-  assert.equal(ready.sourceRefs[0].source, "garden");
+  assert.equal(ready.sourceRefs[0].source, "world");
+  assert.equal(ready.sourceRefs[0].type, "garden.fact");
   f.context.view.place.id = "hall";
   assert.equal(f.life.current(agent, ready.id), false);
   f.context.view.place.id = "garden";
@@ -311,4 +316,42 @@ test("Life rechecks the audience of an opt-in public or participant event", (t) 
   assert.equal(JSON.stringify(offer).includes("private fixture text"), false);
   participant = false;
   assert.equal(f.life.current(agent, offer.id), false);
+});
+
+test("a frozen garden backlog and new world events progress together after the old tables are retired", (t) => {
+  const f = fixture(t);
+  f.life.tick(agent);
+  const source = new DatabaseSync(":memory:");
+  t.after(() => source.close());
+  source.exec(
+    "CREATE TABLE garden_facts(id INTEGER PRIMARY KEY,type TEXT,clock REAL,plants TEXT,actor_kind TEXT,actor_id TEXT,source TEXT,detail TEXT,unique_key TEXT)",
+  );
+  const write = source.prepare(
+    "INSERT INTO garden_facts(type,clock,plants,source,detail) VALUES(?,10,'[]','action','{}')",
+  );
+  for (let i = 0; i < 52; i++) write.run("private_gift");
+  write.run("mature");
+  importGardenHistory(source, f.world.db);
+  source.exec("DROP TABLE garden_facts");
+  const live = f.event("plant.grew");
+  f.life.tick(agent);
+  assert.equal(f.state().gardenSeq, 48);
+  assert.equal(f.state().worldSeq, live);
+  assert.deepEqual(
+    f.state().queue.map((item) => item.source),
+    [{ source: "world", seq: live, type: "plant.grew" }],
+  );
+  f.life.tick(agent);
+  assert.equal(f.state().gardenSeq, 53);
+  assert.ok(
+    f
+      .state()
+      .queue.some(
+        (item) => item.source.source === "garden" && item.source.seq === 53,
+      ),
+  );
+  f.garden("water", { actor: agent.id });
+  f.life.tick(agent);
+  assert.equal(f.state().gardenSeq, 53);
+  assert.ok(f.state().worldSeq > live);
 });

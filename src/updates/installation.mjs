@@ -1,55 +1,21 @@
 import fs from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { syncDirectory } from "../core/state-file.mjs";
+export { readState, syncDirectory, writeState } from "../core/state-file.mjs";
 import spawn from "cross-spawn";
 import { DatabaseSync } from "node:sqlite";
 import { FrameworkKnowledge } from "../core/framework-knowledge.mjs";
+import { selectedWorldPaths } from "../gaia/generation.mjs";
+import {
+  assertWorldRestoreAllowed,
+  hasPublishedGeneration,
+  probeInstalledWorld,
+} from "./world-preflight.mjs";
 import { updateDirectory } from "./paths.mjs";
 import { compareVersions, releaseTag, UPDATE_REPOSITORY } from "./releases.mjs";
 
 export { updateDirectory } from "./paths.mjs";
-function syncDirectory(directory) {
-  let fd;
-  try {
-    fd = fs.openSync(directory, "r");
-    fs.fsyncSync(fd);
-  } catch (error) {
-    // Windows does not expose directory fsync through Node. File contents are
-    // still flushed before replacement; unknown failures stop the transaction.
-    if (
-      process.platform !== "win32" ||
-      !["EPERM", "EACCES", "EINVAL", "EISDIR", "EBADF"].includes(error.code)
-    )
-      throw error;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
-}
-export function writeState(file, value) {
-  const tmp = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", {
-      flag: "wx",
-      mode: 0o600,
-    });
-    const fd = fs.openSync(tmp, "r+");
-    try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmp, file);
-    syncDirectory(path.dirname(file));
-  } finally {
-    fs.rmSync(tmp, { force: true });
-  }
-}
-export function readState(file) {
-  const st = fs.lstatSync(file);
-  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > 65536)
-    throw Error("UPDATE_STATE_INVALID");
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
 export async function command(
   binary,
   args,
@@ -211,9 +177,26 @@ export async function stageRelease({
 }
 
 function entries(root) {
+  const cold = new Set([
+    "config.json",
+    "gaia",
+    "memory.sqlite",
+    "memory.sqlite-shm",
+    "memory.sqlite-wal",
+    "media",
+    "world-media",
+    "files",
+    "voices",
+  ]);
+  const selected = hasPublishedGeneration(root);
   return fs
     .readdirSync(root)
-    .filter((name) => name !== updateDirectory && name !== "process.lock");
+    .filter(
+      (name) =>
+        name !== updateDirectory &&
+        name !== "process.lock" &&
+        !(selected && cold.has(name)),
+    );
 }
 function audit(file) {
   const st = fs.lstatSync(file);
@@ -278,22 +261,37 @@ function copySnapshot(source, destination) {
   }
 }
 function validateSnapshot(root) {
-  for (const name of [
+  const selected = selectedWorldPaths(root);
+  validateRegularFiles(root, ["admin-token", "secrets.json"]);
+  validateRegularFiles(selected.data, [
     "config.json",
-    "admin-token",
-    "secrets.json",
     "memory.sqlite",
     "memory.sqlite-wal",
     "memory.sqlite-shm",
-  ]) {
+  ]);
+  if (selected.current) {
+    validateRegularFiles(selected.data, [
+      "gaia/gaia.sqlite",
+      "gaia/gaia.sqlite-wal",
+      "gaia/gaia.sqlite-shm",
+    ]);
+    probeInstalledWorld(root);
+    return;
+  }
+  validateMemory(root);
+}
+function validateRegularFiles(root, names) {
+  for (const name of names) {
     try {
       const stat = fs.lstatSync(path.join(root, name));
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
+      if (!stat.isFile() || stat.nlink !== 1)
         throw Error("UPDATE_DATA_LINK_UNSUPPORTED");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
   }
+}
+function validateMemory(root) {
   const file = path.join(root, "memory.sqlite");
   if (!fs.existsSync(file)) return;
   const db = new DatabaseSync(file, { readOnly: true });
@@ -330,6 +328,7 @@ export function backupData(root, destination) {
 export function restoreData(root, backup, failed) {
   if (fs.existsSync(path.join(root, "process.lock")))
     throw Error("UPDATE_PROCESS_STILL_RUNNING");
+  assertWorldRestoreAllowed(root, backup);
   audit(backup);
   validateSnapshot(backup);
   fs.mkdirSync(failed, { mode: 0o700 });

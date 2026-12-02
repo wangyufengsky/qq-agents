@@ -29,7 +29,6 @@ const subjectCheckStates = {
   "waiting-event": "等待新的生活机会",
   "waiting-priority": "已有生活机会，等待其他任务或预约",
   "event-ready": "已有生活机会，等待调度",
-  "world-off": "世界已关闭",
   "world-unavailable": "世界暂不可用",
   "world-paused": "世界时间已暂停",
   "resident-absent": "化身未在场",

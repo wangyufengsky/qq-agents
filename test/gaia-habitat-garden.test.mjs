@@ -1,20 +1,33 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withExport } from "../src/memory/export.mjs";
+import { actor as societyActor } from "../src/gaia/society-state.mjs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { createGardenProperty } from "../src/gaia/property-items.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { propertyTransferFor } from "../src/gaia/property-items.mjs";
+import { propertyPrincipalKey } from "../src/gaia/property-ownership.mjs";
+import {
+  addGardenHarvest,
+  readGardenEconomy,
+} from "../src/gaia/property-economy.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
+  adminGardenView,
   performGardenAction,
+  subjectGardenView,
   subjectGardenGifts,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -23,11 +36,12 @@ function setup(
   configure = () => {},
   enableGaia = false,
   enableDesktop = false,
+  avatarRoles,
 ) {
   const cfg = config(2);
   cfg.desktopHome.enabled = enableDesktop;
   if (enableGaia) {
-    cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+    cfg.gaia = { avatarRoles: avatarRoles ?? cfg.agents.map(({ id }) => id) };
     for (const role of cfg.agents) {
       role.home.enabled = true;
       role.subject.enabled = true;
@@ -37,16 +51,18 @@ function setup(
   }
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].subject.offlineReview = true;
-  const { runtime, root, store } = fixture(t, { cfg });
   let now = 1000;
-  runtime.clock = () => new Date(now);
+  const { runtime, root, store } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+  });
   runtime.initializeRuntime();
   const garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather("cloud");
   settings.events.rate = 0;
   settings.roles = { "agent-0": runtime.home.generation("agent-0") };
-  configure(settings);
+  configure(settings, runtime);
   garden.initialize(now, settings);
   runtime.syncGardenClock();
   const advance = (ms) => (now += ms);
@@ -111,8 +127,9 @@ test("the Habitat view reads old plots and stock without projecting a future dat
 test("the same World Loop retries failed checkpoints and preserves legacy global pause and restart time", (t) => {
   const { runtime, garden, advance } = setup(t);
   advance(20_000);
+  runtime.gaia.publicWorld().sampleTime(runtime.now());
   garden.db.exec(
-    "CREATE TRIGGER checkpoint_failure BEFORE UPDATE OF clock ON garden_state BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    "CREATE TRIGGER checkpoint_failure BEFORE UPDATE OF elapsed ON ecology_garden BEGIN SELECT RAISE(ABORT, 'fixture'); END",
   );
   runtime.syncGaia();
   assert.equal(habitatGardenProjection(runtime).activeMs, 0);
@@ -126,11 +143,7 @@ test("the same World Loop retries failed checkpoints and preserves legacy global
   assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
   assert.equal(habitatGardenProjection(runtime).day, 1);
 
-  const reopened = new GardenService(garden.store);
-  reopened.syncClock(runtime.now(), true);
-  assert.equal(reopened.requireState().clock, 20_000);
-  reopened.syncClock(runtime.now() + 17_000, false);
-  assert.equal(reopened.requireState().clock, 37_000);
+  assert.equal(garden.requireState().clock, 20_000);
 });
 
 function plantPackRose(runtime, world, prefix) {
@@ -259,7 +272,7 @@ test("a real role uses the existing admission, request ledger and plot ownership
 });
 
 test("a current flower can be grown, harvested, made into a gift, and displayed from its one inventory", async (t) => {
-  const { runtime, advance } = setup(
+  const { runtime, garden, advance } = setup(
     t,
     (settings) => {
       settings.crops["morning-glory"].hours = 4;
@@ -363,6 +376,9 @@ test("a current flower can be grown, harvested, made into a gift, and displayed 
     },
     gardener,
   );
+  const { settings, settingsRevision } = garden.requireState();
+  settings.roles[recipient.id] = runtime.home.generation(recipient.id);
+  garden.configure(runtime.now(), settingsRevision, settings);
   action(
     runtime,
     "flower-display",
@@ -448,30 +464,27 @@ test("both garden ecosystems keep growing after the last resident leaves", async
   );
 });
 
-test("the garden uses wall time when Gaia is disabled and rebases across source changes", (t) => {
+test("the garden follows the same world clock with or without residents", (t) => {
   const { runtime, garden, advance } = setup(t);
   advance(20_000);
   runtime.syncGaia();
   assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+  const id = runtime.gaia.hostState().worldId;
 
-  runtime.config.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  runtime.config.gaia.avatarRoles = ["agent-0"];
   runtime.syncGaia();
   const world = runtime.gaia.worldFor("agent-0");
   world.command("admin", { type: "pause", requestId: "pause-world" });
   advance(DAY);
+  runtime.config.gaia.avatarRoles = [];
   runtime.syncGaia();
+  assert.equal(runtime.gaia.hostState().worldId, id);
   assert.equal(garden.snapshot(runtime.now()).clock, 20_000);
 
-  runtime.config.gaia.enabled = false;
-  runtime.syncGaia();
+  world.command("admin", { type: "resume", requestId: "resume-world" });
   advance(20_000);
   runtime.syncGaia();
   assert.equal(habitatGardenProjection(runtime).activeMs, 40_000);
-
-  runtime.config.gaia.enabled = true;
-  runtime.syncGaia();
-  assert.equal(runtime.gaia.worldFor("agent-0").clockState().paused, true);
-  assert.equal(garden.snapshot(runtime.now()).clock, 40_000);
 });
 
 test("online activity gates discard time without rewinding the world target", (t) => {
@@ -542,11 +555,10 @@ test("a failed world sample still closes the old garden's active window", (t) =>
 test("a garden action retains its exact sample if another world writer advances", (t) => {
   const { runtime, garden, advance } = setup(t, undefined, true);
   const world = runtime.gaia.worldFor("agent-0");
-  const sample = world.sampleTime.bind(world);
-  world.sampleTime = (now) => {
-    const point = sample(now);
-    sample(now + 4000);
-    return point;
+  const original = world.settleActionTime.bind(world);
+  world.settleActionTime = () => {
+    assert.equal(world.db.isTransaction, true);
+    return original();
   };
   advance(2000);
   action(runtime, "concurrent-world-writer", {
@@ -554,15 +566,17 @@ test("a garden action retains its exact sample if another world writer advances"
     plot: 2,
     cropId: "clover",
   });
-  world.sampleTime = sample;
   assert.equal(garden.requireState().clock, 2000);
-  assert.equal(garden.savedClock, 2000);
+  advance(4000);
+  assert.equal(garden.snapshot(runtime.now()).clock, 2000);
+  runtime.syncGaia();
   assert.equal(garden.snapshot(runtime.now()).clock, 6000);
 });
 
 test("native backlog is bounded independently and the garden consumes each admitted interval once", (t) => {
   const { runtime, garden, advance } = setup(t, undefined, true);
   const world = runtime.gaia.worldFor("agent-0");
+  seedRuntimeGenesisPlant(runtime);
   world.batchSize = 1;
   const before = world.clockState();
   advance(20_000);
@@ -574,8 +588,10 @@ test("native backlog is bounded independently and the garden consumes each admit
   assert.equal(world.status().logicalMs, 1000);
   assert.equal(world.status().targetMs, 20_000);
   assert.equal(world.status().backlogged, true);
-  assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+  assert.equal(habitatGardenProjection(runtime).activeMs, 0);
 
+  runtime.syncGaia();
+  assert.equal(world.status().logicalMs, 2000);
   runtime.syncGaia();
   assert.equal(world.status().logicalMs, 20_000);
   assert.equal(world.status().backlogged, false);
@@ -607,7 +623,14 @@ test("the garden does not fall back to wall time during a failure of an enabled 
 });
 
 test("restart admits native catch-up without adding offline time to the old garden", async (t) => {
-  const { runtime, store, garden, advance } = setup(t, undefined, true);
+  const { runtime, store, advance } = setup(t, undefined, true);
+  const legacyTables = () =>
+    store.db
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'garden_*'",
+      )
+      .all();
+  assert.deepEqual(legacyTables(), []);
   const receipt = action(runtime, "before-restart", {
     kind: "plant",
     plot: 2,
@@ -616,7 +639,6 @@ test("restart admits native catch-up without adding offline time to the old gard
   const before = runtime.gaia.worldFor("agent-0").clockState();
   advance(1250);
   await runtime.close();
-  assert.equal(garden.requireState().clock, 1250);
 
   advance(DAY);
   const reopened = new Runtime({
@@ -628,6 +650,7 @@ test("restart admits native catch-up without adding offline time to the old gard
   });
   try {
     reopened.initializeRuntime();
+    assert.deepEqual(legacyTables(), []);
     const world = reopened.gaia.worldFor("agent-0");
     assert.equal(world.clockState().worldId, before.worldId);
     assert.equal(world.clockState().targetMs, before.targetMs + 1250 + DAY);
@@ -775,4 +798,453 @@ test("an attended desktop turn loses Gaia gardening access when the active visit
       message: "GAIA_TARGET_UNAVAILABLE",
     },
   );
+});
+
+test("old garden_act and a Gaia service replay share one committed world economy receipt", async (t) => {
+  const { runtime, garden } = setup(t, undefined, true);
+  runtime.config.agents[0].tools.push("garden_act");
+  runtime.syncGaia();
+  const world = runtime.gaia.boundWorld("agent-0");
+  const base = readGardenEconomy(world.db);
+  const oldBalance = garden.requireState().balance;
+  const agent = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  const service = await observeGardenService(runtime, agent);
+  const request = {
+    requestId: "one-garden-purchase",
+    kind: "buy_fertilizer",
+    args: {
+      quantity: 1,
+      price: garden.requireState().settings.fertilizerPrice,
+    },
+  };
+  const original = await runtime.callTool(agent, "garden_act", request);
+  assert.equal(original.replayed, false);
+  const replay = {
+    requestId: request.requestId,
+    action: "use-service",
+    target: service.id,
+    operation: "garden_act",
+    expectedVersion: service.version,
+    parameters: { kind: request.kind, args: request.args },
+  };
+  await assert.rejects(
+    runtime.callTool(agent, "gaia_act", {
+      ...replay,
+      parameters: {
+        kind: request.kind,
+        args: { quantity: 2, price: request.args.price * 2 },
+      },
+    }),
+    /GARDEN_REQUEST_CONFLICT/,
+  );
+  const duplicate = await runtime.callTool(agent, "gaia_act", replay);
+  assert.deepEqual(duplicate, { ...original, replayed: true });
+  assert.equal(readGardenEconomy(world.db).fertilizer, base.fertilizer + 1);
+  assert.equal(
+    readGardenEconomy(world.db).balance,
+    base.balance - request.args.price,
+  );
+  assert.equal(garden.requireState().balance, oldBalance - request.args.price);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT count(*) n FROM property_garden_actions WHERE request_id=?",
+      )
+      .get(request.requestId).n,
+    1,
+  );
+  const status = await runtime.callTool(agent, "gaia_action_status", {
+    requestId: request.requestId,
+  });
+  assert.equal(status.status, "succeeded");
+  assert.equal(status.source.revision, original.revision);
+
+  const noteTurn = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  const currentService = await observeGardenService(runtime, noteTurn);
+  const note = {
+    requestId: "one-garden-note",
+    kind: "set_board_note",
+    args: { scope: "garden", text: "合成留言" },
+  };
+  const noteRequest = {
+    requestId: note.requestId,
+    action: "use-service",
+    target: currentService.id,
+    operation: "garden_act",
+    expectedVersion: currentService.version,
+    parameters: { kind: note.kind, args: note.args },
+  };
+  const fromGaia = await runtime.callTool(noteTurn, "gaia_act", noteRequest);
+  assert.equal(fromGaia.replayed, false);
+  assert.deepEqual(await runtime.callTool(noteTurn, "garden_act", note), {
+    ...fromGaia,
+    replayed: true,
+  });
+  assert.deepEqual(await runtime.callTool(noteTurn, "gaia_act", noteRequest), {
+    ...fromGaia,
+    replayed: true,
+  });
+  const nextTurn = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  await assert.rejects(
+    runtime.callTool(nextTurn, "gaia_act", {
+      ...noteRequest,
+      requestId: "new-with-stale-version",
+      expectedVersion: noteRequest.expectedVersion + 5,
+    }),
+    /GAIA_VERSION_CONFLICT/,
+  );
+});
+
+test("the administrator can craft and buy in Gaia and immediately gift to a role without an avatar", (t) => {
+  const { runtime, garden } = setup(
+    t,
+    (settings, rt) => {
+      settings.roles["agent-1"] = rt.home.generation("agent-1");
+    },
+    true,
+    false,
+    ["agent-0"],
+  );
+  runtime.syncGaia();
+  const world = runtime.gaia.boundWorld("agent-0");
+  const lot = randomUUID();
+  const owner = {
+    kind: "agent",
+    id: "agent-1",
+    generation: runtime.home.generation("agent-1"),
+  };
+  withImmediateTransaction(world.db, () => {
+    addGardenHarvest(world.db, {
+      id: lot,
+      cropId: "sunflower",
+      plantedBy: "agent-0",
+      quality: "perfect",
+      quantity: 1,
+      harvestedAt: runtime.now(),
+      plantId: "original-flower",
+    });
+    world.db.exec(
+      "CREATE TABLE IF NOT EXISTS ecology_garden_events(day INTEGER PRIMARY KEY,value TEXT)",
+    );
+    world.db
+      .prepare(
+        "INSERT INTO ecology_garden_events VALUES(1,?) ON CONFLICT(day) DO UPDATE SET value=excluded.value",
+      )
+      .run(
+        JSON.stringify({
+          kind: "merchant",
+          id: "1:welcome-merchant",
+          status: "open",
+          seedOffers: [],
+          giftOffers: [{ giftId: "catnip-candy", stock: 1, price: 12 }],
+          offers: [{ cropId: "sunflower", rates: { fine: 27 } }],
+        }),
+      );
+  });
+  assert.equal(runtime.gaia.boundWorld(owner.id), undefined);
+  const before = readGardenEconomy(world.db).balance;
+  const command = {
+    kind: "craft_gift",
+    recipeId: "craft-pressed-flower",
+    harvestIds: [lot],
+    price: 10,
+    recipient: { kind: "agent", id: owner.id },
+    note: "For your room",
+  };
+  const crafted = action(runtime, "craft-world-flower", command);
+  assert.equal(crafted.craftMeta.ingredients[0].plantId, "original-flower");
+  assert.deepEqual(action(runtime, "craft-world-flower", command), {
+    ...crafted,
+    replayed: true,
+  });
+  assert.equal(
+    world.db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
+      .get(lot).quantity,
+    0,
+  );
+  assert.equal(readGardenEconomy(world.db).balance, before - 10);
+  const gift = propertyTransferFor(
+    world.db,
+    crafted.transferId,
+    propertyPrincipalKey(owner),
+  );
+  assert.equal(gift.note, "For your room");
+  assert.equal(
+    propertyTransferFor(
+      world.db,
+      crafted.transferId,
+      propertyPrincipalKey({ ...owner, generation: "wrong" }),
+    ),
+    undefined,
+  );
+  assert.equal(
+    world.db
+      .prepare("SELECT count(*) n FROM avatars WHERE agent_id=?")
+      .get(owner.id).n,
+    0,
+  );
+  const purchased = action(runtime, "buy-world-candy", {
+    kind: "buy_gift",
+    eventId: "1:welcome-merchant",
+    giftId: "catnip-candy",
+    price: 12,
+    recipient: { kind: "agent", id: owner.id },
+  });
+  assert.equal(purchased.balance, before - 22);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT json_extract(value,'$.giftOffers[0].stock') AS stock FROM ecology_garden_events",
+      )
+      .get().stock,
+    0,
+  );
+  assert.equal(adminGardenView(runtime).event.giftOffers[0].stock, 0);
+  assert.equal(
+    subjectGardenView(runtime, gardener.id, gardener.turnId, false).event
+      .giftOffers[0].stock,
+    0,
+  );
+  const received = subjectGardenGifts(runtime, owner.id).personalGifts;
+  assert.deepEqual(
+    new Set(received.items.map(({ id }) => id)),
+    new Set([crafted.itemId, purchased.itemId]),
+  );
+  assert.equal(
+    received.received.find(({ id }) => id === crafted.transferId).note,
+    "For your room",
+  );
+  assert.equal(
+    subjectGardenGifts(runtime, "agent-0").personalGifts.items.length,
+    0,
+  );
+  const harvestId = randomUUID();
+  withImmediateTransaction(world.db, () =>
+    addGardenHarvest(world.db, {
+      id: harvestId,
+      cropId: "sunflower",
+      plantedBy: "agent-0",
+      quality: "fine",
+      quantity: 2,
+      harvestedAt: runtime.now(),
+    }),
+  );
+  const giftCommand = {
+    kind: "gift",
+    harvestId,
+    quantity: 1,
+    recipient: { kind: "agent", id: owner.id },
+  };
+  const batch = action(runtime, "batch-to-absentee", giftCommand);
+  assert.deepEqual(action(runtime, "batch-to-absentee", giftCommand), {
+    ...batch,
+    replayed: true,
+  });
+  assert.equal(
+    subjectGardenGifts(runtime, owner.id).personalGifts.receivedBatches[0].id,
+    batch.receivedBatchId,
+  );
+  assert.equal(
+    world.db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
+      .get(harvestId).quantity,
+    1,
+  );
+  const forwarded = {
+    kind: "gift",
+    harvestId: batch.receivedBatchId,
+    quantity: 1,
+    recipient: { kind: "admin", id: "administrator" },
+  };
+  assert.throws(
+    () => action(runtime, "wrong-batch-owner", forwarded, gardener),
+    /GARDEN_STOCK_UNAVAILABLE/,
+  );
+  const regift = action(runtime, "owned-batch-forward", forwarded, recipient);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT source_harvest_id FROM property_garden_received_batches WHERE id=?",
+      )
+      .get(regift.receivedBatchId).source_harvest_id,
+    harvestId,
+  );
+  const lineage = world.db
+    .prepare(
+      "SELECT harvest_id,input_batch_id FROM property_garden_batch_transfers WHERE id=?",
+    )
+    .get(regift.giftId);
+  assert.equal(lineage.harvest_id, harvestId);
+  assert.equal(lineage.input_batch_id, batch.receivedBatchId);
+  assert.equal(
+    subjectGardenGifts(runtime, owner.id).personalGifts.receivedBatches.length,
+    0,
+  );
+  const sold = action(runtime, "merchant-sale", {
+    kind: "merchant_sell",
+    eventId: "1:welcome-merchant",
+    harvestId,
+    quantity: 1,
+    price: 27,
+  });
+  assert.equal(sold.balance, before - 22 + 27);
+  const rack = {
+    kind: "build_facility",
+    facilityId: "drying_rack",
+    price: 420,
+  };
+  const built = action(runtime, "build-world-rack", rack);
+  assert.equal(built.balance, before - 22 + 27 - 420);
+  assert.deepEqual(action(runtime, "build-world-rack", rack), {
+    ...built,
+    replayed: true,
+  });
+  assert.throws(
+    () => action(runtime, "build-world-rack-again", rack),
+    /GARDEN_FACILITY_ALREADY_BUILT/,
+  );
+  assert.equal(garden.requireState().balance, built.balance);
+});
+
+test("native and compatible gifts archive once after receipt and export only proven owner-generation evidence", async (t) => {
+  const { runtime, store } = setup(t, undefined, true);
+  runtime.syncGaia();
+  const world = runtime.gaia.boundWorld("agent-0");
+  const sender = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  const receiver = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-1", "@subject"),
+  );
+  const generation = runtime.home.generation(receiver.agentId);
+  const modelGiftItem = withImmediateTransaction(world.db, () =>
+    createSocietyItem(
+      { db: world.db },
+      { itemType: "memento", owner: societyActor(world.db, sender.agentId) },
+    ),
+  );
+  const native = await runtime.callTool(sender, "gaia_act", {
+    action: "item.offer",
+    target: modelGiftItem,
+    expectedVersion: 1,
+    recipient: receiver.agentId,
+    requestId: "delivery-native-confirm",
+  });
+  assert.equal(native.status, "succeeded");
+  const oldGiftItem = withImmediateTransaction(world.db, () =>
+    createGardenProperty(world.db, {
+      owner: {
+        kind: "admin",
+        id: "administrator",
+        generation: "instance",
+        name: "Administrator",
+      },
+      giftId: "catnip-candy",
+      name: "Candy",
+      usable: true,
+    }),
+  );
+  const compatibility = action(runtime, "delivery-compatible-confirm", {
+    kind: "send_gift",
+    itemId: oldGiftItem,
+    recipient: { kind: "agent", id: receiver.agentId },
+    note: "private-fixture-paper-note",
+  });
+  const harvestId = randomUUID();
+  withImmediateTransaction(world.db, () =>
+    addGardenHarvest(world.db, {
+      id: harvestId,
+      cropId: "sunflower",
+      plantedBy: sender.agentId,
+      quality: "fine",
+      quantity: 1,
+      harvestedAt: runtime.now(),
+    }),
+  );
+  const batch = action(runtime, "delivery-batch-confirm", {
+    kind: "gift",
+    harvestId,
+    quantity: 1,
+    recipient: { kind: "agent", id: receiver.agentId },
+  });
+  const receiverRows = () =>
+    store.db
+      .prepare(
+        `SELECT id,payload,body FROM events
+    WHERE agent_id=? AND json_type(payload,'$.propertyGift')='object' ORDER BY seq`,
+      )
+      .all(receiver.agentId);
+  assert.equal(receiverRows().length, 0);
+  const prepare = async (tool, args) => {
+    const result = await runtime.callModelTool(receiver, tool, args, {
+      deferInput: true,
+    });
+    return runtime.finalizeToolOutput(receiver, result, {
+      encode(value) {
+        const wire = JSON.stringify(value);
+        return { text: wire, wire };
+      },
+    });
+  };
+  const nativeView = await prepare("gaia_observe", {});
+  assert.equal(receiverRows().length, 0);
+  assert.ok(
+    runtime.commitToolOutput(receiver, nativeView.receipt, nativeView.wire),
+  );
+  assert.equal(receiverRows().length, 1);
+  const gardenView = await prepare("garden_read", { view: "gifts" });
+  assert.match(gardenView.wire, /private-fixture-paper-note/);
+  assert.ok(
+    runtime.commitToolOutput(receiver, gardenView.receipt, gardenView.wire),
+  );
+  assert.deepEqual(
+    receiverRows().map((row) => JSON.parse(row.payload).propertyGift.id),
+    [native.target, compatibility.transferId, batch.giftId],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(receiverRows()),
+    /private-fixture-paper-note/,
+  );
+  assert.ok(
+    subjectGardenGifts(runtime, receiver.agentId).items.some(({ evidenceId }) =>
+      receiverRows().some(({ id }) => id === evidenceId),
+    ),
+  );
+  const inline = () =>
+    store
+      .bind(receiver.agentId)
+      .export()
+      .tables.events.filter((row) => JSON.parse(row.payload).propertyGift);
+  const streamed = () =>
+    withExport(store, receiver.agentId, ({ path }) =>
+      JSON.parse(readFileSync(path, "utf8")).tables.events.filter(
+        (row) => JSON.parse(row.payload).propertyGift,
+      ),
+    );
+  assert.equal(inline().length, 3);
+  assert.equal((await streamed()).length, 3);
+
+  // A reused role ID cannot see receipts for the prior recipient generation.
+  world.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
+    .run(generation + "-renewed", receiver.agentId);
+  assert.equal(inline().length, 0);
+  assert.equal((await streamed()).length, 0);
 });

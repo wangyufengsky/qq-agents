@@ -116,14 +116,26 @@ export class FakeTransport extends EventEmitter {
 }
 export function fixture(
   t,
-  { run = async () => {}, cfg = config(), createDesktopHost } = {},
+  {
+    run = async () => {},
+    cfg = config(),
+    createDesktopHost,
+    clock,
+    splitInstallation = false,
+  } = {},
 ) {
-  const root = temp(t),
-    store = new MemoryStore(path.join(root, "memory.sqlite")),
-    configStore = new ConfigStore(path.join(root, "config.json"), cfg);
+  const root = temp(t);
+  const state = splitInstallation
+    ? path.join(root, "world-generations", "fixture")
+    : root;
+  if (splitInstallation) fs.mkdirSync(state, { recursive: true });
+  const store = new MemoryStore(path.join(state, "memory.sqlite"));
+  const configStore = new ConfigStore(path.join(state, "config.json"), cfg);
   const backends = [];
   const runtime = new Runtime({
     memory: store,
+    ...(splitInstallation && { installationRoot: root }),
+    clock,
     configStore,
     createDesktopHost,
     backendFactory: () => {

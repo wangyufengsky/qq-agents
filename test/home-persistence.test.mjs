@@ -44,8 +44,9 @@ async function server(t) {
 }
 test("home reads real configured residents without allocating layout records or leaking private config", async (t) => {
   const f = await server(t);
-  const before = f.store.db
-    .prepare("SELECT count(*) n FROM home_layouts")
+  const world = f.runtime.gaia.layoutDatabase();
+  const before = world
+    .prepare("SELECT count(*) n FROM habitat_scene_layouts")
     .get().n;
   const r = await f.request("/api/home/overview"),
     data = await r.json();
@@ -69,7 +70,7 @@ test("home reads real configured residents without allocating layout records or 
     assert.equal(d.contentRevision, 0);
   }
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_layouts").get().n,
+    world.prepare("SELECT count(*) n FROM habitat_scene_layouts").get().n,
     before,
   );
   assert.equal(
@@ -139,7 +140,7 @@ test("shared layout commit, stale revisions, canonical retries and undo survive 
   assert.equal(h.read("living").layout.palette, "cream");
   assert.equal(h.saveShared("living", first).layoutRevision, 1);
   assert.equal(h.read("living").layoutRevision, 2);
-  const db = new DatabaseSync(f.store.file);
+  const db = new DatabaseSync(path.join(f.root, "gaia", "gaia.sqlite"));
   try {
     const reopened = new HomeStore(db);
     assert.equal(
@@ -177,16 +178,17 @@ test("failed layout batches and receipt write failures roll back atomically", (t
     () => h.saveShared("living", shared(f, outside)),
     /HOME_LAYOUT_BOUNDS/,
   );
-  f.store.db.exec(
-    "CREATE TRIGGER test_home_receipt_failure BEFORE INSERT ON home_operations BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+  const world = f.runtime.gaia.layoutDatabase();
+  world.exec(
+    "CREATE TRIGGER test_home_receipt_failure BEFORE INSERT ON habitat_scene_operations BEGIN SELECT RAISE(ABORT,'synthetic'); END",
   );
   assert.throws(() => h.saveShared("living", shared(f)), /synthetic/);
   assert.equal(h.read("living").layoutRevision, 0);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_operations").get().n,
+    world.prepare("SELECT count(*) n FROM habitat_scene_operations").get().n,
     0,
   );
-  f.store.db.exec("DROP TRIGGER test_home_receipt_failure");
+  world.exec("DROP TRIGGER test_home_receipt_failure");
   assert.equal(h.saveShared("living", shared(f)).layoutRevision, 1);
 });
 test("roster changes conflict with a shared edit and hallway instances stay tied to stable IDs", async (t) => {
@@ -253,11 +255,17 @@ test("HTTP stale writes return 409 and never impersonate a board reader", async 
     (await f.request(url, { ...first, ownerAgentId: "agent-0" })).status,
     400,
   );
-  const before = f.store.db.prepare("SELECT * FROM board_reads").all();
+  const before = f.runtime.gaia
+    .layoutDatabase()
+    .prepare("SELECT * FROM habitat_board_reads")
+    .all();
   await f.request("/api/board");
   await f.request("/api/home/overview");
   assert.deepEqual(
-    f.store.db.prepare("SELECT * FROM board_reads").all(),
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT * FROM habitat_board_reads")
+      .all(),
     before,
   );
   assert.equal(f.runtime.jobs.size, 0);
@@ -304,9 +312,10 @@ test("hall undo filters removed doors but still validates the surviving furnitur
     () => h.saveShared("hall", shared(f, first, 3, "new-write-old-door")),
     /HOME_SCENE_INVALID/,
   );
-  f.store.db
+  f.runtime.gaia
+    .layoutDatabase()
     .prepare(
-      "UPDATE home_layouts SET layout=? WHERE scene_key=? AND revision=1",
+      "UPDATE habitat_scene_layouts SET layout=? WHERE scene_key=? AND revision=1",
     )
     .run(
       JSON.stringify({ ...first, objects: { plant: { scale: 5 } } }),

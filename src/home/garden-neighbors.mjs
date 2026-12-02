@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { GardenAlmanac } from "./garden-almanac.mjs";
 import { createHash } from "node:crypto";
 import { gardenPlantRef } from "./garden-journal.mjs";
@@ -81,25 +82,24 @@ function eligibleSince(plant) {
 }
 
 export class GardenNeighbors {
-  /** @param {import("node:sqlite").DatabaseSync} db */
-  constructor(db) {
+  /** @param {import("node:sqlite").DatabaseSync} db @param {()=>string} sourceSeed @param {(state:State,clock?:number)=>void} recordStock */
+  constructor(db, sourceSeed, recordStock) {
     this.db = db;
+    this.sourceSeed = sourceSeed;
+    this.recordStock = recordStock;
   }
 
   /** @param {string} id */
   status(id) {
     return this.db
       .prepare(
-        "SELECT attempts,night,discovered FROM garden_neighbor_pairs WHERE pair=?",
+        `SELECT attempts,night,discovered FROM ${gardenRuleTables(this.db).garden_neighbor_pairs} WHERE pair=?`,
       )
       .get(id);
   }
 
   seed() {
-    return String(
-      this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-        ?.seed,
-    );
+    return this.sourceSeed();
   }
 
   /** @param {State} state @param {number} day @param {number} elapsed @param {import("./garden-journal.mjs").GardenJournal} journal @param {number} now
@@ -188,7 +188,7 @@ export class GardenNeighbors {
       this.db
         .prepare(
           `
-        INSERT INTO garden_neighbor_pairs VALUES (?,?,?,?)
+        INSERT INTO ${gardenRuleTables(this.db).garden_neighbor_pairs} VALUES (?,?,?,?)
         ON CONFLICT(pair) DO UPDATE SET attempts=excluded.attempts,night=excluded.night,discovered=excluded.discovered
       `,
         )
@@ -218,11 +218,7 @@ export class GardenNeighbors {
       const name = state.settings.crops[ECHO_TUBEROSE].name;
       state.seeds[ECHO_TUBEROSE] = 1;
       state.revision++;
-      this.db
-        .prepare(
-          "UPDATE garden_state SET seeds=?,clock=MAX(clock,?),revision=revision+1 WHERE id=1",
-        )
-        .run(JSON.stringify(state.seeds), at);
+      this.recordStock(state, at);
       journal.record({
         type: "discovery",
         source: "night",
@@ -276,7 +272,7 @@ export class GardenNeighbors {
         this.db
           .prepare(
             `
-          INSERT INTO garden_neighbor_pairs VALUES (?,?,?,?)
+          INSERT INTO ${gardenRuleTables(this.db).garden_neighbor_pairs} VALUES (?,?,?,?)
           ON CONFLICT(pair) DO UPDATE SET attempts=excluded.attempts,night=excluded.night,discovered=excluded.discovered
         `,
           )
@@ -285,11 +281,7 @@ export class GardenNeighbors {
         if (discovered) {
           state.revision++;
           state.seeds[cropId] = (state.seeds[cropId] ?? 0) + 1;
-          this.db
-            .prepare(
-              "UPDATE garden_state SET seeds=?,clock=MAX(clock,?),revision=revision+1 WHERE id=1",
-            )
-            .run(JSON.stringify(state.seeds), at);
+          this.recordStock(state, at);
         }
         if (discovered || attempts === 1) {
           const phase = discovered ? "seed" : "pollen";
@@ -327,7 +319,7 @@ export class GardenNeighbors {
     const fact = this.db
       .prepare(
         `
-      SELECT detail FROM garden_facts WHERE type='discovery'
+      SELECT detail FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='discovery'
       AND json_extract(detail,'$.phase')='scent' AND clock>=? AND clock<=?
       ORDER BY clock DESC,id DESC LIMIT 1
     `,
@@ -386,14 +378,14 @@ export class GardenNeighbors {
       sunberryDiscovered: Boolean(
         this.db
           .prepare(
-            "SELECT 1 FROM garden_neighbor_pairs WHERE discovered=1 AND pair LIKE 'sunberry:%' LIMIT 1",
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_neighbor_pairs} WHERE discovered=1 AND pair LIKE 'sunberry:%' LIMIT 1`,
           )
           .get(),
       ),
       mistbellDiscovered: Boolean(
         this.db
           .prepare(
-            "SELECT 1 FROM garden_neighbor_pairs WHERE discovered=1 AND pair NOT LIKE 'sunberry:%' AND pair NOT LIKE 'echo-tuberose:%' LIMIT 1",
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_neighbor_pairs} WHERE discovered=1 AND pair NOT LIKE 'sunberry:%' AND pair NOT LIKE 'echo-tuberose:%' LIMIT 1`,
           )
           .get(),
       ),

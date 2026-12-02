@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { beginRoleRest } from "../src/core/role-rest.mjs";
@@ -18,7 +19,7 @@ const mention = (messageId) =>
 
 function setup(t, run = async () => {}, { lateReply = false } = {}) {
   const cfg = config(1);
-  cfg.gaia = { enabled: true, avatarRoles: [id], lifeEnabled: true };
+  cfg.gaia = { avatarRoles: [id], lifeEnabled: true };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
   cfg.agents[0].behavior.batchWindowMs = 2000;
   cfg.agents[0].behavior.batchMaxMs = 5000;
@@ -38,6 +39,7 @@ function setup(t, run = async () => {}, { lateReply = false } = {}) {
   let time = 100;
   runtime.clock = () => new Date(time);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const agent = runtime.agent(id);
   runtime.backendConnections.adapter(agent);
   const memory = store.bind(id);

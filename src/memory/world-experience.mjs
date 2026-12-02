@@ -1,4 +1,5 @@
 // @ts-check
+import { propertyGiftRef } from "../gaia/property-gift-evidence.mjs";
 
 /**
  * Only events archived through the Gaia presentation receipt may serve as a
@@ -20,6 +21,13 @@ export function worldExperienceRoots(payload) {
   const { worldId, facts, eventSeq, status, gardenCareFact } = payload ?? {};
   if (typeof worldId !== "string" || !/^[a-f0-9-]{36}$/i.test(worldId))
     return [];
+  const gift = propertyGiftRef(payload.propertyGift);
+  if (gift)
+    return [
+      gift.eventSeq
+        ? `gaia:${worldId}:${gift.eventSeq}`
+        : `gaia:${worldId}:property:${gift.kind}:${gift.id}`,
+    ];
   const social = worldExperienceSocietySource(payload);
   if (social && positiveSequence(social.rootSeq))
     return [`gaia:${worldId}:${social.rootSeq}`];
@@ -188,7 +196,7 @@ export function confirmedWorkSource(runtime, agentId, payload) {
   }
 }
 
-/** An observed public fact remains part of the resident's history when they
+/** A delivered fact remains part of the resident's history when they
  * leave the location. Later ownership changes and source restrictions still
  * matter. First delivery must continue to use currentSocietyFact.
  * @param {any} runtime @param {string} agentId @param {unknown} worldId
@@ -203,52 +211,65 @@ export function confirmedSocietyFact(
   ctx,
 ) {
   if (
-    seen.relation !== "public" ||
-    !seen.placeId ||
+    (seen.relation === "public" && !seen.placeId) ||
     typeof observedAvatarId !== "string" ||
     seen.type.startsWith("creation.subworld.")
   )
     return currentSocietyFact(runtime, agentId, worldId, seen, ctx);
 
+  if (typeof worldId !== "string") return false;
+  if (seen.relation === "participant" && runtime.gaia?.boundWorld(agentId))
+    return currentSocietyFact(runtime, agentId, worldId, seen, ctx);
   try {
-    const world = runtime.gaia?.boundWorld(agentId);
-    if (
-      !world ||
-      typeof worldId !== "string" ||
-      world.db.prepare("SELECT id FROM world").get()?.id !== worldId
-    )
-      return false;
-    const current = world.db
-      .prepare(
-        `
-      SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
-        a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
-        'public' AS relation
-      FROM events e JOIN society_event_audiences a ON a.seq=e.seq
-      JOIN places p ON p.id=a.public_place AND p.access='public'
-      JOIN avatars v ON v.agent_id=? AND v.entity_id=?
-      WHERE e.seq=?
-    `,
-      )
-      .get(agentId, observedAvatarId, seen.seq);
-    return sameEvidence(societyFact(current), seen);
+    const generation = runtime.home.generation(agentId);
+    return runtime.gaia.readHistory(
+      (/** @type {import("node:sqlite").DatabaseSync} */ db) => {
+        const current = db
+          .prepare(
+            `
+          SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
+            a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
+            CASE WHEN m.avatar IS NULL THEN 'public' ELSE 'participant' END AS relation
+          FROM events e JOIN society_event_audiences a ON a.seq=e.seq
+          JOIN events root ON root.seq=a.root_seq
+          LEFT JOIN places p ON p.id=a.public_place
+          JOIN world w ON w.id=?
+          JOIN avatars v ON v.agent_id=? AND v.generation=? AND v.entity_id=?
+          LEFT JOIN society_event_members m ON m.seq=e.seq AND m.avatar=v.entity_id
+          LEFT JOIN events cause ON cause.seq=e.cause_seq
+          WHERE e.seq=? AND (m.avatar IS NOT NULL OR p.access='public')
+          AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
+        `,
+          )
+          .get(worldId, agentId, generation, observedAvatarId, seen.seq);
+        return sameEvidence(societyFact(current), seen);
+      },
+    );
   } catch {
     return false;
   }
 }
 
 /** Read the exact committed care fact under the original role's identity.
- * @param {any} runtime @param {string} agentId @param {unknown} id */
-export function gardenCareFact(runtime, agentId, id) {
-  if (!positiveSequence(id)) return undefined;
+ * @param {any} runtime @param {string} agentId @param {unknown} id @param {unknown} worldId */
+export function gardenCareFact(runtime, agentId, id, worldId) {
+  if (
+    typeof id !== "number" ||
+    !positiveSequence(id) ||
+    typeof worldId !== "string"
+  )
+    return undefined;
   const generation = runtime.home.generation(agentId);
-  const row = runtime.memory.db
-    .prepare(
-      `SELECT clock, plants FROM garden_facts
-     WHERE id=? AND type='water' AND source='action' AND actor_kind='agent'
+  const row = runtime.gaia.readHistory(
+    (/** @type {import("node:sqlite").DatabaseSync} */ db) =>
+      db
+        .prepare(
+          `SELECT clock, plants FROM history_garden_facts
+     WHERE EXISTS(SELECT 1 FROM world WHERE id=?) AND id=? AND type='water' AND source='action' AND actor_kind='agent'
        AND actor_id=? AND json_extract(detail,'$.actorGeneration')=?`,
-    )
-    .get(id, agentId, generation);
+        )
+        .get(worldId, id, agentId, generation),
+  );
   if (!row || row.clock == null) return undefined;
   const [plant] = JSON.parse(row.plants);
   if (
@@ -277,10 +298,10 @@ export function gardenCareFact(runtime, agentId, id) {
   };
 }
 
-/** @param {any} runtime @param {string} agentId @param {any} seen */
-export function currentGardenCareFact(runtime, agentId, seen) {
+/** @param {any} runtime @param {string} agentId @param {any} seen @param {unknown} worldId */
+export function currentGardenCareFact(runtime, agentId, seen, worldId) {
   try {
-    const current = gardenCareFact(runtime, agentId, seen?.id);
+    const current = gardenCareFact(runtime, agentId, seen?.id, worldId);
     return (
       !!current &&
       current.generation === seen.generation &&

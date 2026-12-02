@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { fixture, context, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { boardEvidence } from "../src/gaia/board-evidence.mjs";
+import {
+  importWorldBoard,
+  reconcileWorldBoard,
+} from "../src/gaia/habitat-room-import.mjs";
 import { Board, boardDay } from "../src/core/board.mjs";
 import { scopedCatalog, toolAvailable } from "../src/tools/catalog.mjs";
 import {
@@ -191,7 +197,10 @@ test("a whole-entry restatement links only a source read by the writer and each 
     /BOARD_ENTRY_NOT_FOUND/,
   );
   assert.equal(
-    f.store.db.prepare("SELECT count(*) AS n FROM board_restatements").get().n,
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT count(*) AS n FROM habitat_board_restatements")
+      .get().n,
     0,
   );
   await f.call("agent-1", "board_read", { postId: post.id });
@@ -226,8 +235,11 @@ test("a whole-entry restatement links only a source read by the writer and each 
   assert.deepEqual(unseen.comments[0].restatement, { unavailable: true });
   assert.ok(!JSON.stringify(unseen).includes(source.id));
   assert.equal(
-    f.store.db
-      .prepare("SELECT 1 FROM board_encounters WHERE agent_id=? AND entry_id=?")
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare(
+        "SELECT 1 FROM habitat_board_encounters WHERE agent_id=? AND entry_id=?",
+      )
       .get("agent-2", source.id),
     undefined,
   );
@@ -345,15 +357,16 @@ test("switching the board off applies to a turn already running", async (t) => {
 test("board rows survive reopening and are outside per-agent exports", async (t) => {
   const f = setup(t);
   await f.call("agent-0", "board_post", { title: "t", body: "b" });
-  const store = new MemoryStore(f.store.file);
+  const store = new DatabaseSync(join(f.root, "gaia", "gaia.sqlite"));
   t.after(() => store.close());
   assert.equal(
-    store.db.prepare("SELECT count(*) AS n FROM board_entries").get().n,
+    store.prepare("SELECT count(*) AS n FROM habitat_board_entries").get().n,
     1,
   );
+  const tables = f.store.bind("agent-0").export().tables;
   assert.equal(
-    store.db.prepare("PRAGMA user_version").get().user_version,
-    f.store.db.prepare("PRAGMA user_version").get().user_version,
+    Object.keys(tables).some((name) => name.includes("board")),
+    false,
   );
 });
 
@@ -527,7 +540,7 @@ test("posts filter by author, mention and text, with pinned posts first", async 
   assert.deepEqual(await read({ query: "科幻" }), [a.id]);
   assert.deepEqual(await read({ query: "100%" }), [b.id]);
   assert.deepEqual(await read({ query: "0%好" }), []);
-  const board = new Board(f.store.db);
+  const board = new Board(f.runtime.gaia.layoutDatabase());
   assert.deepEqual(
     board
       .posts({ mention: { kind: "agent", id: "agent-1" } })
@@ -731,7 +744,7 @@ test("reactions are light, counted per day and taken back freely", async (t) => 
     f.runtime.callTool(ctx, "board_react", { id: post.id, emoji: "👍" }),
     /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
   );
-  new Board(f.store.db).remove(post.id, f.runtime.now());
+  new Board(f.runtime.gaia.layoutDatabase()).remove(post.id, f.runtime.now());
   await assert.rejects(
     f.call("agent-2", "board_react", { id: post.id, emoji: "👍" }),
     /BOARD_ENTRY_NOT_FOUND/,
@@ -761,7 +774,7 @@ test("authors retract their own entries, which still count that day", async (t) 
     f.call("agent-1", "board_retract", { id: comment.id }),
     /BOARD_ENTRY_NOT_FOUND/,
   );
-  const board = new Board(f.store.db);
+  const board = new Board(f.runtime.gaia.layoutDatabase());
   board.pin(post.id, true, f.runtime.now());
   await f.call("agent-0", "board_retract", { id: post.id });
   const thread = board.thread(post.id, { includeRemoved: true });
@@ -991,9 +1004,135 @@ test("reactions on hidden entries can be taken back and stop counting", async (t
     remove: true,
   });
   assert.equal(
-    f.store.db
-      .prepare("SELECT count(*) AS n FROM board_reactions WHERE entry_seq=?")
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare(
+        "SELECT count(*) AS n FROM habitat_board_reactions WHERE entry_seq=?",
+      )
       .get(post.seq).n,
     0,
+  );
+});
+
+test("old board positions survive migration and a withdrawal invalidates exact evidence atomically", async (t) => {
+  const f = setup(t);
+  const old = new DatabaseSync(":memory:");
+  t.after(() => old.close());
+  old.exec(`
+    CREATE TABLE board_entries(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT,post_id TEXT,reply_to TEXT,author_kind TEXT,author_id TEXT,request_id TEXT,title TEXT,body TEXT,day TEXT,created_at TEXT,removed_at TEXT);
+    CREATE TABLE board_reads(agent_id TEXT PRIMARY KEY,seq INTEGER);
+    CREATE TABLE board_encounters(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT,entry_id TEXT);
+  `);
+  const at = new Date(f.runtime.now()).toISOString();
+  old
+    .prepare("INSERT INTO board_entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(
+      12,
+      "99999999-1111-4111-8111-111111111111",
+      null,
+      null,
+      "agent",
+      "agent-0",
+      "historical-board-1",
+      "Fixture post",
+      "Fixture text",
+      "2026-11-02",
+      at,
+      null,
+    );
+  old
+    .prepare("INSERT INTO board_entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(
+      24,
+      "99999999-2222-4222-8222-222222222222",
+      "99999999-1111-4111-8111-111111111111",
+      null,
+      "agent",
+      "agent-1",
+      "historical-board-2",
+      "",
+      "Fixture comment",
+      "2026-11-02",
+      at,
+      null,
+    );
+  old.exec(`INSERT INTO board_reads VALUES('agent-2',24);
+    INSERT INTO board_encounters VALUES(201,'agent-2','99999999-2222-4222-8222-222222222222');
+    UPDATE sqlite_sequence SET seq=300 WHERE name='board_encounters'`);
+  const world = f.runtime.gaia.layoutDatabase();
+  const imported = importWorldBoard(old, world);
+  assert.deepEqual(importWorldBoard(old, world), imported);
+  world.exec("PRAGMA query_only=ON");
+  assert.deepEqual(reconcileWorldBoard(old, world), imported);
+  old.exec(
+    "CREATE TABLE board_unsupported(id TEXT); INSERT INTO board_unsupported VALUES('fixture')",
+  );
+  assert.throws(
+    () => reconcileWorldBoard(old, world),
+    /GAIA_HABITAT_MIGRATION_CONFLICT/,
+  );
+  old.exec("DROP TABLE board_unsupported");
+  world.exec("PRAGMA query_only=OFF");
+  assert.equal(imported.habitat_board_entries, 2);
+  assert.equal(imported.habitat_board_encounters, 1);
+  assert.equal(
+    boardEvidence(world, "99999999-2222-4222-8222-222222222222", "agent-2").seq,
+    201,
+  );
+  assert.equal(
+    boardEvidence(world, "99999999-1111-4111-8111-111111111111", "agent-0"),
+    undefined,
+  );
+  assert.equal(
+    world
+      .prepare("SELECT seq FROM habitat_board_reads WHERE agent_id='agent-2'")
+      .get().seq,
+    24,
+  );
+  assert.equal(
+    world
+      .prepare(
+        "SELECT seq FROM sqlite_sequence WHERE name='habitat_board_encounters'",
+      )
+      .get().seq,
+    300,
+  );
+  await f.call("agent-2", "board_read", {
+    postId: "99999999-1111-4111-8111-111111111111",
+  });
+  assert.ok(
+    boardEvidence(world, "99999999-1111-4111-8111-111111111111", "agent-2")
+      .seq > 300,
+  );
+  world.exec(
+    "CREATE TRIGGER fail_board_purge BEFORE INSERT ON habitat_board_withdrawals BEGIN SELECT RAISE(ABORT,'test rollback'); END",
+  );
+  await assert.rejects(
+    f.call("agent-0", "board_retract", {
+      id: "99999999-1111-4111-8111-111111111111",
+    }),
+    /test rollback/,
+  );
+  assert.ok(
+    boardEvidence(world, "99999999-2222-4222-8222-222222222222", "agent-2"),
+  );
+  world.exec("DROP TRIGGER fail_board_purge");
+  const result = await f.call("agent-0", "board_retract", {
+    id: "99999999-1111-4111-8111-111111111111",
+  });
+  assert.equal(result.body, "");
+  assert.equal(
+    boardEvidence(world, "99999999-2222-4222-8222-222222222222", "agent-2"),
+    undefined,
+  );
+  assert.deepEqual(
+    world
+      .prepare("SELECT entry_id FROM habitat_board_withdrawals ORDER BY seq")
+      .all()
+      .map(({ entry_id }) => entry_id),
+    [
+      "99999999-1111-4111-8111-111111111111",
+      "99999999-2222-4222-8222-222222222222",
+    ],
   );
 });

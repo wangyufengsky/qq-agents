@@ -25,7 +25,6 @@ const roseDescription = "花瓣记着雨后的清晨。";
 function configured() {
   const cfg = config(2);
   cfg.gaia = {
-    enabled: true,
     lifeEnabled: true,
     avatarRoles: [gardener, neighbor],
   };
@@ -151,7 +150,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
     cfg,
     async run(p) {
       const call = p.callTool;
-      if (p.dream && phase === "accept") {
+      if (p.dream && phase === "display") {
         const registered = await call("memory_read", { id: keepsakeProof });
         assert.match(registered.text, new RegExp(roseDescription));
         keepsakeDream = registered;
@@ -284,13 +283,10 @@ test("two controlled agents grow, remember, gift and display one persistent rose
           expectedRevision: plantedIntent.revision,
           requestId: offered.requestId,
         });
-      } else if (phase === "accept") {
-        await perform(
-          call,
-          await view(),
-          "item.respond",
-          ({ target }) => target === giftId,
-          { decision: "accept" },
+      } else if (phase === "display") {
+        assert.equal(
+          (await view()).society.gifts.find(({ id }) => id === giftId).status,
+          "delivered",
         );
         await perform(
           call,
@@ -380,7 +376,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   assert.ok(giftId);
   assert.equal(linked?.action.status, "succeeded");
   assert.ok(experience(f.store, gardener, bloomType));
-  phase = "accept";
+  phase = "display";
   await roleTurn(neighbor);
   assert.ok(displayed);
   assert.equal(displayed.target, roseId);
@@ -452,7 +448,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   );
   for (const gaia of [
     { ...restored.config.gaia, avatarRoles: [gardener] },
-    { ...restored.config.gaia, enabled: false },
+    { ...restored.config.gaia, avatarRoles: [] },
   ]) {
     await restored.changeConfig(
       { ...restored.config, gaia },
@@ -497,7 +493,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   });
   offline.clock = () => new Date(now + 60_000);
   offline.initializeRuntime();
-  assert.equal(offline.config.gaia.enabled, false);
+  assert.deepEqual(offline.config.gaia.avatarRoles, []);
   const worldRead = new DatabaseSync(worldFile);
   t.after(() => {
     if (worldRead.isOpen) worldRead.close();
@@ -526,6 +522,8 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   await assert.rejects(readKeepsake(), /RECALL_SOURCE_NOT_ALLOWED/);
   assert.equal(lineage(), null);
   worldRead.close();
+  // Windows requires every host handle to close before simulating an offline file loss.
+  offline.gaia.close();
   renameSync(worldFile, worldFile + ".moved");
   await assert.rejects(readKeepsake(), /RECALL_SOURCE_NOT_ALLOWED/);
   assert.equal(existsSync(worldFile), false);

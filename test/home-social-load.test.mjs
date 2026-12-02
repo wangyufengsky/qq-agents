@@ -40,8 +40,8 @@ function boundedQuery(db, mode, limit, action) {
     const relevant =
       /^(?:SELECT|WITH)\b/i.test(sql) &&
       (mode === "overview"
-        ? /home_social_(?:invitations|visits|messages)\b/.test(sql)
-        : /home_social_messages\b/.test(sql));
+        ? /habitat_social_(?:invitations|visits|messages)\b/.test(sql)
+        : /habitat_social_messages\b/.test(sql));
     if (!relevant) return statement;
     if (mode === "overview")
       assert.doesNotMatch(sql, /\b(?:body|purpose|reason)\b/i);
@@ -77,22 +77,22 @@ function seed(service, host, guest, now) {
     visits = [],
     messages = new Map();
   const insertInvitation = db.prepare(
-    'INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,purpose,reason,audience,requested_scope,effective_scope,status,policy_revision,created_at,expires_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,\'{"scope":["layout"],"selectedItems":[]}\',\'{"scope":["layout"],"selectedItems":[]}\',\'accepted\',?,?,?,?)',
+    'INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,purpose,reason,audience,requested_scope,effective_scope,status,policy_revision,created_at,expires_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,\'{"scope":["layout"],"selectedItems":[]}\',\'{"scope":["layout"],"selectedItems":[]}\',\'accepted\',?,?,?,?)',
   );
   const insertVisit = db.prepare(
-    "INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at,ended_at,next_sequence) VALUES(?,?,?,?,?,?,?,?,'ended',?,?,?,?,?)",
+    "INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at,ended_at,next_sequence) VALUES(?,?,?,?,?,?,?,?,'ended',?,?,?,?,?)",
   );
   const insertMessage = db.prepare(
-    "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at,retracted_at,hidden_at) VALUES(?,?,?,?,?,?,'[]',?,?,?,?)",
+    "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at,retracted_at,hidden_at) VALUES(?,?,?,?,?,?,'[]',?,?,?,?)",
   );
   const insertOperation = db.prepare(
-    "INSERT INTO home_social_operations(actor_generation,actor_agent_id,request_id,kind,payload_hash,operation_id,status,result,created_at) VALUES(?,?,?,'load_send',?,?,'committed',?,?)",
+    "INSERT INTO habitat_social_operations(actor_generation,actor_agent_id,request_id,kind,payload_hash,operation_id,status,result,created_at) VALUES(?,?,?,'load_send',?,?,'committed',?,?)",
   );
   const insertEvent = db.prepare(
-    "INSERT INTO home_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,?,?,'message_committed',?,'{}')",
+    "INSERT INTO habitat_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,?,?,'message_committed',?,'{}')",
   );
   const insertUsage = db.prepare(
-    "INSERT INTO home_social_usage VALUES(?,?,?,'message',?,0)",
+    "INSERT INTO habitat_social_usage VALUES(?,?,?,'message',?,0)",
   );
   const audience = JSON.stringify([host.generation, guest.generation]);
   const policy = service.policy().revision;
@@ -200,7 +200,7 @@ function seed(service, host, guest, now) {
       insertUsage.run(guest.generation, day, visitId, guestCount);
     }
     db.prepare(
-      "INSERT INTO home_social_usage VALUES(?,?,'load-reservation','tokens',100,50)",
+      "INSERT INTO habitat_social_usage VALUES(?,?,'load-reservation','tokens',100,50)",
     ).run(host.generation, new Date(now).toISOString().slice(0, 10));
   });
   return { invitations, visits, messages, firstReceipt };
@@ -227,15 +227,15 @@ test("synthetic history load keeps admin pages bounded and prose scoped while re
   const ledgers = () => ({
     operations: ledgerDigest(
       db,
-      "home_social_operations",
+      "habitat_social_operations",
       "actor_generation,request_id",
     ),
     usage: ledgerDigest(
       db,
-      "home_social_usage",
+      "habitat_social_usage",
       "actor_generation,day,scope,kind",
     ),
-    events: ledgerDigest(db, "home_social_events", "sequence"),
+    events: ledgerDigest(db, "habitat_social_events", "sequence"),
   });
   const before = ledgers();
   for (const limit of [0, MAX_PAGE + 1, 1.5]) {
@@ -375,7 +375,7 @@ test("synthetic history load keeps admin pages bounded and prose scoped while re
   const readMs = observations(readStart);
   assert.deepEqual(seenMessages, new Set(sample.messages.keys()));
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get().n,
     0,
     "administrator browsing never advances role read cursors",
   );
@@ -401,13 +401,13 @@ test("synthetic history load keeps admin pages bounded and prose scoped while re
     invitations: VISITS,
   });
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
     sample.messages.size,
   );
   assert.equal(
     db
       .prepare(
-        "SELECT count(*) n FROM home_social_messages WHERE body<>'' OR body_cleared_at IS NULL",
+        "SELECT count(*) n FROM habitat_social_messages WHERE body<>'' OR body_cleared_at IS NULL",
       )
       .get().n,
     0,
@@ -415,14 +415,14 @@ test("synthetic history load keeps admin pages bounded and prose scoped while re
   assert.equal(
     db
       .prepare(
-        "SELECT count(*) n FROM home_social_invitations WHERE purpose<>'' OR reason<>'' OR body_cleared_at IS NULL",
+        "SELECT count(*) n FROM habitat_social_invitations WHERE purpose<>'' OR reason<>'' OR body_cleared_at IS NULL",
       )
       .get().n,
     0,
   );
   for (const row of db
     .prepare(
-      "SELECT id,visit_id,sequence,revision,retracted_at,hidden_at FROM home_social_messages",
+      "SELECT id,visit_id,sequence,revision,retracted_at,hidden_at FROM habitat_social_messages",
     )
     .iterate()) {
     const expected = sample.messages.get(row.id);

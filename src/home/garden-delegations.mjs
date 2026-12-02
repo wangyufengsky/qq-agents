@@ -1,3 +1,4 @@
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { allowed } from "../core/config.mjs";
@@ -41,8 +42,15 @@ function receipt(row) {
 export class GardenDelegations {
   constructor(runtime, home) {
     this.runtime = runtime;
-    this.garden = home.garden;
-    this.db = runtime.memory.db;
+    this.home = home;
+  }
+
+  get garden() {
+    return this.home.garden;
+  }
+
+  get db() {
+    return this.garden.db;
   }
 
   isAdmin(agent, source) {
@@ -98,7 +106,9 @@ export class GardenDelegations {
 
   read(generation, id) {
     const row = this.db
-      .prepare("SELECT * FROM garden_delegations WHERE generation=? AND id=?")
+      .prepare(
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_delegations} WHERE generation=? AND id=?`,
+      )
       .get(generation, id);
     if (!row) throw Error("GARDEN_DELEGATION_NOT_FOUND");
     return row;
@@ -107,7 +117,7 @@ export class GardenDelegations {
   save(row, status, targets, now) {
     this.db
       .prepare(
-        "UPDATE garden_delegations SET status=?,targets=?,updated_at=?,revision=revision+1 WHERE id=?",
+        `UPDATE ${gardenRuleTables(this.db).garden_delegations} SET status=?,targets=?,updated_at=?,revision=revision+1 WHERE id=?`,
       )
       .run(
         status,
@@ -139,11 +149,11 @@ export class GardenDelegations {
       r = this.runtime;
     const event = this.authority(agent, source, eventId);
     if (!event) throw Error("GARDEN_DELEGATION_SOURCE_DENIED");
-    return r.memory.transaction(() => {
+    return this.garden.store.transaction(() => {
       const state = this.state(now);
       const prior = this.db
         .prepare(
-          `SELECT d.* FROM garden_delegation_requests q JOIN garden_delegations d ON d.id=q.delegation_id
+          `SELECT d.* FROM ${gardenRuleTables(this.db).garden_delegation_requests} q JOIN ${gardenRuleTables(this.db).garden_delegations} d ON d.id=q.delegation_id
          WHERE q.generation=? AND q.source=? AND q.request_id=?`,
         )
         .get(generation, source, requestId);
@@ -151,7 +161,7 @@ export class GardenDelegations {
         prior ||
         this.db
           .prepare(
-            "SELECT * FROM garden_delegations WHERE generation=? AND source=? AND event_id=?",
+            `SELECT * FROM ${gardenRuleTables(this.db).garden_delegations} WHERE generation=? AND source=? AND event_id=?`,
           )
           .get(generation, source, eventId);
       if (
@@ -178,7 +188,7 @@ export class GardenDelegations {
         const id = randomUUID();
         this.db
           .prepare(
-            `INSERT INTO garden_delegations(id,generation,source,event_id,plot,created_at,expires_clock,updated_at)
+            `INSERT INTO ${gardenRuleTables(this.db).garden_delegations}(id,generation,source,event_id,plot,created_at,expires_clock,updated_at)
            VALUES(?,?,?,?,?,?,?,?)`,
           )
           .run(
@@ -196,7 +206,7 @@ export class GardenDelegations {
       if (!prior)
         this.db
           .prepare(
-            "INSERT INTO garden_delegation_requests(generation,source,request_id,delegation_id) VALUES(?,?,?,?)",
+            `INSERT INTO ${gardenRuleTables(this.db).garden_delegation_requests}(generation,source,request_id,delegation_id) VALUES(?,?,?,?)`,
           )
           .run(generation, source, requestId, row.id);
       return {
@@ -210,7 +220,7 @@ export class GardenDelegations {
   origin(ctx, kind, input) {
     const { agent, generation, now } = this.scope(ctx, false);
     const { delegationId } = delegationRef.parse(input);
-    return this.runtime.memory.transaction(() => {
+    return this.garden.store.transaction(() => {
       let row = this.read(generation, delegationId);
       if (row.source !== ctx.conversation)
         throw Error("GARDEN_DELEGATION_NOT_FOUND");
@@ -224,7 +234,7 @@ export class GardenDelegations {
   execute(ctx, kind, requestId, input) {
     const { agent, generation, now } = this.scope(ctx, true);
     const { delegationId } = delegationRef.parse(input);
-    return this.runtime.memory.transaction(() => {
+    return this.garden.store.transaction(() => {
       const state = this.state(now);
       let row = this.refresh(
         agent,
@@ -234,7 +244,7 @@ export class GardenDelegations {
       );
       const prior = this.db
         .prepare(
-          "SELECT delegation_id,kind,result FROM garden_delegation_steps WHERE generation=? AND request_id=?",
+          `SELECT delegation_id,kind,result FROM ${gardenRuleTables(this.db).garden_delegation_steps} WHERE generation=? AND request_id=?`,
         )
         .get(generation, requestId);
       if (prior) {
@@ -262,7 +272,9 @@ export class GardenDelegations {
         row = this.save(row, "dropped", targets, now);
       else ({ row, step } = this.water(ctx, row, state, now, targets));
       this.db
-        .prepare("INSERT INTO garden_delegation_steps VALUES(?,?,?,?,?)")
+        .prepare(
+          `INSERT INTO ${gardenRuleTables(this.db).garden_delegation_steps} VALUES(?,?,?,?,?)`,
+        )
         .run(generation, requestId, row.id, kind, JSON.stringify(step ?? null));
       return { ...receipt(row), step };
     });
@@ -272,7 +284,7 @@ export class GardenDelegations {
     const first = targets === null;
     targets ??= this.targets(row, state);
     const wateredSinceLock = this.db.prepare(
-      "SELECT 1 FROM garden_actions WHERE seq>? AND action='water' AND json_extract(result,'$.plantId')=? LIMIT 1",
+      `SELECT 1 FROM ${gardenRuleTables(this.db).garden_actions} WHERE seq>? AND action='water' AND json_extract(result,'$.plantId')=? LIMIT 1`,
     );
     let step;
     const lookup = new Map(state.plots.map(({ id, plant }) => [id, plant]));
@@ -329,7 +341,9 @@ export class GardenDelegations {
 
   targets(row, state) {
     const { sequence } = this.db
-      .prepare("SELECT COALESCE(MAX(seq),0) AS sequence FROM garden_actions")
+      .prepare(
+        `SELECT COALESCE(MAX(seq),0) AS sequence FROM ${gardenRuleTables(this.db).garden_actions}`,
+      )
       .get();
     return state.plots
       .filter(
@@ -351,13 +365,13 @@ export class GardenDelegations {
   activeRows(generation) {
     return this.db
       .prepare(
-        "SELECT * FROM garden_delegations WHERE generation=? AND status IN ('queued','processing','partial') ORDER BY created_at,rowid",
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_delegations} WHERE generation=? AND status IN ('queued','processing','partial') ORDER BY created_at,rowid`,
       )
       .all(generation);
   }
 
   inbox(agent, now) {
-    if (!this.garden.enabled) return [];
+    if (!this.garden.initialized()) return [];
     const generation = this.runtime.home.generation(agent.id);
     const rows = this.activeRows(generation);
     if (!rows.length) return [];
@@ -391,7 +405,7 @@ export class GardenDelegations {
     const generation = this.runtime.home.generation(agent.id);
     const rows = this.db
       .prepare(
-        "SELECT * FROM garden_delegations WHERE generation=? AND source=? ORDER BY updated_at DESC,rowid DESC LIMIT 64",
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_delegations} WHERE generation=? AND source=? ORDER BY updated_at DESC,rowid DESC LIMIT 64`,
       )
       .all(generation, source);
     if (!rows.length) return [];
@@ -412,7 +426,7 @@ export class GardenDelegations {
   viewed(agent, id) {
     this.db
       .prepare(
-        "UPDATE garden_delegations SET viewed=1 WHERE id=? AND generation=?",
+        `UPDATE ${gardenRuleTables(this.db).garden_delegations} SET viewed=1 WHERE id=? AND generation=?`,
       )
       .run(id, this.runtime.home.generation(agent.id));
   }

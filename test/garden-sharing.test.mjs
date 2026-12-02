@@ -23,12 +23,18 @@ const fakePlot = { requestId: "garden-first-plot", action: seed };
 function setup(t, cfg = config(2)) {
   cfg.desktopHome.enabled = true;
   cfg.agents[0].subject.enabled = true;
-  const f = fixture(t, { cfg });
+  const f = fixture(t, { cfg, clock: () => new Date("2026-10-29T12:00:00Z") });
   f.runtime.media = new MediaStore(path.join(f.root, "media"));
-  f.runtime.clock = () => Date.parse("2026-10-29T12:00:00Z");
   const garden = f.runtime.home.garden;
   keepNeutralWeather(garden);
-  return { ...f, garden, open: () => garden.initialize(f.runtime.now()) };
+  return {
+    ...f,
+    garden,
+    open() {
+      garden.initialize(f.runtime.now());
+      f.runtime.syncGardenClock();
+    },
+  };
 }
 
 test("normal chat and desktop can read only the public projection while locked scopes stay fenced", async (t) => {
@@ -110,6 +116,7 @@ test("an authorized subject can care for plants with other material in the turn"
   const settings = defaultGardenSettings();
   settings.roles[ctx.agentId] = runtime.home.generation(ctx.agentId);
   garden.initialize(runtime.now(), settings);
+  runtime.syncGardenClock();
 
   ctx.privateRead.add("context:private:30000");
   ctx.privateRead.add("context:group:20000");
@@ -315,6 +322,7 @@ test("read-only plant snapshots keep identity, strip actors, and preserve origin
   rules.crops.clover.hours = 0.5;
   rules.events.rate = 0;
   garden.initialize(now, rules);
+  runtime.syncGardenClock();
   garden.act(now, admin, fakePlot);
   garden.act(now, admin, {
     requestId: "garden-second-plot",
@@ -616,11 +624,10 @@ test("a subject can acknowledge only its own observed digest without swallowing 
 test("public and single-plant reads leave pending garden rewards and turn budgets untouched", async (t) => {
   const cfg = config(1);
   cfg.agents[0].subject.enabled = true;
-  const { runtime, store, root } = fixture(t, { cfg });
+  let now = Date.parse("2026-10-29T12:00:00Z");
+  const { runtime, root } = fixture(t, { cfg, clock: () => new Date(now) });
   runtime.media = new MediaStore(path.join(root, "media"));
   const garden = runtime.home.garden;
-  let now = runtime.now();
-  runtime.clock = () => now;
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.events.rate = 1;
@@ -632,6 +639,7 @@ test("public and single-plant reads leave pending garden rewards and turn budget
     settings.crops[cropId].dailyWater = 0;
   }
   garden.initialize(now, settings);
+  runtime.syncGardenClock();
   for (const [plot, cropId] of [
     [1, "moonflower"],
     [2, "catnip"],
@@ -652,9 +660,9 @@ test("public and single-plant reads leave pending garden rewards and turn budget
   const read = (view, query = {}) =>
     runtime.callTool(ctx, "garden_read", { view, ...query });
   const count = () =>
-    store.db
+    garden.db
       .prepare(
-        "SELECT COUNT(*) AS count FROM garden_facts WHERE type IN ('visitor_reward', 'discovery')",
+        "SELECT COUNT(*) AS count FROM history_garden_facts WHERE type IN ('visitor_reward', 'discovery')",
       )
       .get().count;
   assert.equal((await read("public")).event.status, "open");
@@ -690,6 +698,7 @@ test("sunflower milestones align between the timeline, whole garden, individual 
   const settings = defaultGardenSettings();
   settings.crops.sunflower.hours = 10;
   garden.initialize(now, settings);
+  runtime.syncGardenClock();
   const { plantId } = garden.act(now, admin, {
     requestId: randomUUID(),
     action: { kind: "plant", plot: 1, cropId: "sunflower", buyPrice: 60 },

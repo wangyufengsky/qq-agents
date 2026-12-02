@@ -1,3 +1,4 @@
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { inspectLegacy } from "../src/memory/migrate.mjs";
@@ -20,10 +21,14 @@ if (root === source || root.startsWith(source + path.sep))
   throw Error("DESTINATION_MUST_BE_SEPARATE");
 if (fs.existsSync(path.join(root, "process.lock")))
   throw Error("STOP_DESTINATION_BEFORE_MIGRATING");
+const selected = selectedWorldPaths(
+  root,
+  args.includes("--target-config") ? get("--target-config") : undefined,
+);
 const legacyDb = args.includes("--legacy-db")
   ? fs.realpathSync(get("--legacy-db"))
   : undefined;
-if (legacyDb && legacyDb === path.join(root, "memory.sqlite"))
+if (legacyDb && legacyDb === path.join(selected.data, "memory.sqlite"))
   throw Error("DESTINATION_MUST_BE_SEPARATE");
 const plan = inspectLegacy(source, {
   agentId: get("--agent"),
@@ -65,9 +70,7 @@ const summary = {
   warnings: plan.warnings,
 };
 try {
-  const targetConfig = args.includes("--target-config")
-    ? get("--target-config")
-    : path.join(root, "config.json");
+  const targetConfig = selected.config;
   if (fs.existsSync(targetConfig) && plan.connectionBinding) {
     const cfg = JSON.parse(fs.readFileSync(targetConfig, "utf8")),
       binding = plan.connectionBinding;
@@ -92,7 +95,7 @@ try {
   }
   if (args.includes("--apply"))
     summary.result = await applyMigration(
-      path.join(root, "memory.sqlite"),
+      path.join(selected.data, "memory.sqlite"),
       plan,
     );
 } catch (error) {

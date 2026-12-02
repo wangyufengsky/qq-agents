@@ -2,7 +2,12 @@ import http from "node:http";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { fixture, config, raw, context } from "./helpers.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { Runtime } from "../src/core/runtime.mjs";
+import { ConfigStore } from "../src/core/config.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { fixture, config, raw, context, temp } from "./helpers.mjs";
 import { GameHost } from "../src/games/framework/host.mjs";
 import { canonical, secret, digest } from "../src/games/core/value.mjs";
 import { registerChoiceProbe } from "../src/games/fixtures/choice-probe.mjs";
@@ -92,6 +97,81 @@ async function decision(f) {
   act(f, result.roomId, "game.place", { x: 7, y: 7 });
   return { ...result, id: f.k.store.room(result.roomId).decision.decisionId };
 }
+
+test("independent game rooms and budgets survive switching and reopening world generations", async (t) => {
+  const original = setup(t);
+  const { roomId } = await create(original);
+  const budget =
+    "framework:day:" +
+    new Date(original.runtime.now()).toISOString().slice(0, 10);
+  const db = original.k.store.db;
+  db.prepare("INSERT INTO game_budgets VALUES(?,5,1234)").run(budget);
+  const requestCount = db
+    .prepare("SELECT count(*) AS n FROM game_host_requests")
+    .get().n;
+  assert.ok(requestCount > 0);
+  const initial = original.k.store.room(roomId);
+  assert.ok(fs.existsSync(path.join(original.root, "games", "rooms.sqlite")));
+  await original.runtime.close();
+
+  const reopen = async (root, generation, inspect) => {
+    const active = path.join(root, "world-generations", generation);
+    fs.mkdirSync(active, { recursive: true });
+    const memory = new MemoryStore(path.join(active, "memory.sqlite"));
+    const configStore = new ConfigStore(
+      path.join(active, "config.json"),
+      original.configStore.value,
+    );
+    const runtime = new Runtime({
+      configStore,
+      memory,
+      installationRoot: root,
+      clock: () => new Date(original.runtime.now()),
+    });
+    runtime.games = new GameHost(runtime, { launch: false });
+    try {
+      runtime.games.ensure();
+      assert.equal(
+        fs.existsSync(path.join(active, "games", "rooms.sqlite")),
+        false,
+      );
+      assert.equal(
+        runtime.semanticRecall.root,
+        path.join(root, "semantic-recall"),
+      );
+      inspect(runtime.games.kernel.store);
+    } finally {
+      await runtime.close();
+      memory.close();
+    }
+  };
+  const existing = (store) => {
+    const current = store.room(roomId);
+    assert.equal(current.id, initial.id);
+    assert.equal(current.owner, initial.owner);
+    assert.equal(
+      store.db
+        .prepare("SELECT tokens FROM game_budgets WHERE scope=?")
+        .get(budget).tokens,
+      1234,
+    );
+    assert.equal(
+      store.db.prepare("SELECT count(*) AS n FROM game_host_requests").get().n,
+      requestCount,
+    );
+  };
+  await reopen(original.root, "first", existing);
+  await reopen(original.root, "first", existing);
+  await reopen(original.root, "second", existing);
+  const another = temp(t);
+  await reopen(another, "first", (store) => {
+    assert.equal(
+      store.db.prepare("SELECT count(*) AS n FROM game_rooms").get().n,
+      0,
+    );
+  });
+  assert.ok(fs.existsSync(path.join(another, "games", "rooms.sqlite")));
+});
 
 test("QQ invitations derive sender, redact the URL and never resend an ambiguous delivery", async (t) => {
   const f = setup(t);

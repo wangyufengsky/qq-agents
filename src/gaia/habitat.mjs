@@ -1,10 +1,16 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { offerGardenCareExperience } from "./experience.mjs";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import {
+  gardenActionInput,
   gardenManagementTurn,
   validateGardenActionInput,
 } from "../tools/garden.mjs";
+import {
+  allowsGardenPropertyRole,
+  performGardenAction,
+} from "../home/garden-console.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import { definitions } from "../tools/definitions.mjs";
 import {
@@ -16,6 +22,7 @@ import {
 import { gameDefinitions } from "../games/framework/tools.mjs";
 import {
   authoritativeHabitatReceipt,
+  currentGardenReceipt,
   habitatSourceRequest,
   reserveHabitatSource,
 } from "./habitat-requests.mjs";
@@ -42,10 +49,7 @@ function hasTool(runtime, ctx, agentId, tool) {
     tool === "garden_act" &&
     (!ctx ||
       !gardenManagementTurn(runtime, ctx, agentId) ||
-      !runtime.home.garden.allowsRole(
-        agentId,
-        runtime.home.generation(agentId),
-      ))
+      !allowsGardenPropertyRole(runtime, agentId))
   )
     return false;
   if (!ctx) return true;
@@ -286,7 +290,10 @@ export function useHabitatService(runtime, ctx, args) {
       if (Object.hasOwn(parameters, "expectedLayoutRevision"))
         throw Error("GAIA_ACTION_INVALID");
       parameters.expectedLayoutRevision = args.expectedVersion - 1;
-    } else if (service.version !== args.expectedVersion) {
+    } else if (
+      name !== "garden_act" &&
+      service.version !== args.expectedVersion
+    ) {
       throw Error("GAIA_VERSION_CONFLICT");
     }
     if (
@@ -303,6 +310,52 @@ export function useHabitatService(runtime, ctx, args) {
     const parsed = schema.parse({ ...parameters, requestId: "gaia_preview" });
     if (name === "garden_act") validateGardenActionInput(parsed);
     const world = runtime.gaia.worldFor(ctx.agentId);
+    if (name === "garden_act") {
+      if (
+        !gardenManagementTurn(runtime, ctx, ctx.agentId) ||
+        !allowsGardenPropertyRole(runtime, ctx.agentId)
+      )
+        throw Error("GARDEN_ROLE_UNAVAILABLE");
+      const generation = runtime.home.generation(ctx.agentId);
+      const existing = habitatSourceRequest(world, ctx.agentId, args.requestId);
+      const committedDirectly =
+        !existing &&
+        currentGardenReceipt(world.db, ctx.agentId, args.requestId, generation);
+      if (
+        service.version !== args.expectedVersion &&
+        !existing &&
+        !committedDirectly
+      )
+        throw Error("GAIA_VERSION_CONFLICT");
+      const perform = (/** @type {string} */ requestId) =>
+        performGardenAction(
+          runtime,
+          { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
+          gardenActionInput({ ...parsed, requestId }),
+        );
+      // Validate the digest of a committed direct action before claiming its
+      // service alias. A mismatched retry must not poison the valid request.
+      const previousReceipt = committedDirectly
+        ? perform(args.requestId)
+        : undefined;
+      const requestId = reserveHabitatSource(
+        world,
+        snapshot,
+        args,
+        ctx.agentId,
+        generation,
+        args.requestId,
+      );
+      const receipt = previousReceipt ?? perform(requestId);
+      return offerGardenCareExperience(
+        runtime,
+        ctx,
+        receipt,
+        () =>
+          gardenManagementTurn(runtime, ctx, ctx.agentId) &&
+          allowsGardenPropertyRole(runtime, ctx.agentId),
+      );
+    }
     parameters.requestId =
       parameters.dryRun === true && name === "room_scene_patch"
         ? "gaia_preview"

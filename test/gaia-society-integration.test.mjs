@@ -9,7 +9,6 @@ import { config, context, fixture } from "./helpers.mjs";
 function setup(t) {
   const cfg = config(3);
   cfg.gaia = {
-    enabled: true,
     avatarRoles: cfg.agents.map(({ id }) => id),
   };
   for (const agent of cfg.agents) agent.tools.push(...GAIA_TOOLS);
@@ -205,13 +204,8 @@ test("shared activity produces a giftable memento and a local agreement changes 
       gifted.target,
     ),
   );
-  const acceptance = await doAction(
-    peer,
-    "item.respond",
-    "memento-accept",
-    ({ target, decision }) => target === gifted.target && decision === "accept",
-  );
-  assert.equal(acceptance.societyFact.rootSeq, gifted.eventSeq);
+  assert.equal(gifted.societyFact.type, "society.item.delivered");
+  assert.equal(gifted.societyFact.rootSeq, gifted.eventSeq);
   assert(
     (await observe(runtime, peer)).society.items.some(
       ({ id, owned }) => id === own.id && owned,

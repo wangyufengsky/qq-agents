@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { openWorldDatabase, readWorldDatabase } from "../gaia/storage.mjs";
+import { checkWorldStartup, selectedWorldPaths } from "../gaia/generation.mjs";
 import { acquireProcessLock } from "../core/process-lifecycle.mjs";
 import { SocialStore } from "./social-store.mjs";
 
@@ -27,8 +28,14 @@ export function prepareSocialRecovery(
     throw Error("STOP_DESTINATION_BEFORE_SOCIAL_RECOVERY");
   const lock = acquireProcessLock(root);
   try {
-    const configFile = path.join(root, "config.json");
-    const databaseFile = path.join(root, "memory.sqlite");
+    const selected = selectedWorldPaths(root);
+    if (selected.current) checkWorldStartup(selected);
+    const configFile = selected.config;
+    const databaseFile = path.join(
+      path.dirname(configFile),
+      "gaia",
+      "gaia.sqlite",
+    );
     // Refuse missing inputs and links: this command must never create an empty restore.
     let configText;
     try {
@@ -52,13 +59,23 @@ export function prepareSocialRecovery(
     const now = clock();
     if (!Number.isSafeInteger(now) || now < 0)
       throw Error("SOCIAL_CLOCK_INVALID");
-    const db = new DatabaseSync(databaseFile);
-    try {
+    readWorldDatabase(databaseFile, (db) => {
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='habitat_social_policy'",
+          )
+          .get()
+      )
+        throw Error("SOCIAL_RECOVERY_INPUT_INVALID");
       if (
         db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
         db.prepare("PRAGMA foreign_key_check").all().length
       )
         throw Error("SOCIAL_RECOVERY_INTEGRITY_FAILED");
+    });
+    const db = openWorldDatabase(databaseFile);
+    try {
       const temp = configFile + ".social-recovery-" + randomUUID();
       try {
         fs.writeFileSync(

@@ -1,4 +1,9 @@
 import {
+  currentGardenObservation,
+  currentPropertyGift,
+  propertyGiftRef,
+} from "../gaia/property-gift-evidence.mjs";
+import {
   confirmedSocietyFact,
   currentGardenCareFact,
   confirmedWorkSource,
@@ -89,36 +94,71 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     return ["operations", "private-repository"].includes(classes.get(id));
   }
   const worldSourcesCurrent = new Map();
+  /** @param {any} runtime @param {string} agentId @param {any} value */
+  function propertyGiftStillReadable(runtime, agentId, value) {
+    const ref = propertyGiftRef(value.propertyGift);
+    if (!ref) return false;
+    try {
+      return runtime.gaia.readHistory(
+        (/** @type {import("node:sqlite").DatabaseSync} */ db) =>
+          currentPropertyGift(db, agentId, ref, value.worldId),
+      );
+    } catch {
+      return false;
+    }
+  }
   function hiddenWorldSource(id) {
     if (!worldSourcesCurrent.has(id)) {
       const stored = prepared(
         runtime.memory.db,
-        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND (json_type(payload,'$.societyFact')='object' OR json_type(payload,'$.objectSource') IS NOT NULL OR json_type(payload,'$.gardenCareFact')='object')",
+        `SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND
+        (kind='garden.observation' OR (kind='gaia.experience' AND (
+          json_type(payload,'$.societyFact')='object' OR json_type(payload,'$.objectSource') IS NOT NULL OR
+          json_type(payload,'$.gardenCareFact')='object' OR json_type(payload,'$.propertyGift') IS NOT NULL)))`,
       ).get(ctx.agentId, id);
       if (!stored) worldSourcesCurrent.set(id, true);
       else {
         const value = JSON.parse(stored.payload);
+        if (stored.kind === "garden.observation") {
+          try {
+            worldSourcesCurrent.set(
+              id,
+              stored.origin === "garden" &&
+                stored.conversation === "@garden" &&
+                stored.direction === "internal" &&
+                runtime.gaia.readHistory((db) =>
+                  currentGardenObservation(db, ctx.agentId, value),
+                ),
+            );
+          } catch {
+            worldSourcesCurrent.set(id, false);
+          }
+          return !worldSourcesCurrent.get(id);
+        }
         const fact = worldExperienceSocietySource(value);
         worldSourcesCurrent.set(
           id,
           isWorldExperience(stored) &&
-            (value.gardenCareFact
-              ? currentGardenCareFact(
-                  runtime,
-                  ctx.agentId,
-                  value.gardenCareFact,
-                )
-              : Object.hasOwn(value, "objectSource")
-                ? confirmedWorkSource(runtime, ctx.agentId, value)
-                : !!fact &&
-                  confirmedSocietyFact(
+            (Object.hasOwn(value, "propertyGift")
+              ? propertyGiftStillReadable(runtime, ctx.agentId, value)
+              : value.gardenCareFact
+                ? currentGardenCareFact(
                     runtime,
                     ctx.agentId,
+                    value.gardenCareFact,
                     value.worldId,
-                    fact,
-                    value.observedAvatarId,
-                    publicOnly ? undefined : ctx,
-                  )),
+                  )
+                : Object.hasOwn(value, "objectSource")
+                  ? confirmedWorkSource(runtime, ctx.agentId, value)
+                  : !!fact &&
+                    confirmedSocietyFact(
+                      runtime,
+                      ctx.agentId,
+                      value.worldId,
+                      fact,
+                      value.observedAvatarId,
+                      publicOnly ? undefined : ctx,
+                    )),
         );
       }
     }

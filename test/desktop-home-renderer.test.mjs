@@ -2852,7 +2852,7 @@ test("the shared Habitat renderer starts at the new location and drops a stale r
   }
   const cfg = config(2);
   const [first, second] = cfg.agents.map(({ id }) => id);
-  cfg.gaia = { enabled: true, avatarRoles: [first, second] };
+  cfg.gaia = { avatarRoles: [first, second] };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
   const { runtime } = fixture(t, { cfg });
   runtime.initializeRuntime();
