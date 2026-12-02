@@ -1,8 +1,12 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
-import { gardenManagementTurn } from "../tools/garden.mjs";
+import {
+  gardenManagementTurn,
+  validateGardenActionInput,
+} from "../tools/garden.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
+import { definitions } from "../tools/definitions.mjs";
 import {
   boardOperations,
   gameOperations,
@@ -291,6 +295,13 @@ export function useHabitatService(runtime, ctx, args) {
       parameters.kind.startsWith("delegate_")
     )
       throw Error("GAIA_ACTION_INVALID");
+    // Validate the source shape before claiming an action ID. Dispatch still
+    // validates the actual request key and enforces the source tool's policy.
+    const schema = /** @type {import("zod").ZodType<any>} */ (
+      definitions[/** @type {keyof typeof definitions} */ (name)][1]
+    );
+    const parsed = schema.parse({ ...parameters, requestId: "gaia_preview" });
+    if (name === "garden_act") validateGardenActionInput(parsed);
     const world = runtime.gaia.worldFor(ctx.agentId);
     parameters.requestId =
       parameters.dryRun === true && name === "room_scene_patch"
@@ -321,14 +332,14 @@ export function habitatActionStatus(runtime, ctx, requestId) {
     request.generation !== runtime.home.generation(ctx.agentId)
   )
     throw Error("GAIA_ACTION_NOT_FOUND");
+  const source = authoritativeHabitatReceipt(runtime, request, ctx.agentId);
   return {
     worldId: view.worldId,
     requestId,
     action: "use-service",
     operation: request.operation,
-    status: authoritativeHabitatReceipt(runtime, request, ctx.agentId)
-      ? "succeeded"
-      : "unknown",
+    status: source ? "succeeded" : "unknown",
+    ...(source && { source }),
   };
 }
 

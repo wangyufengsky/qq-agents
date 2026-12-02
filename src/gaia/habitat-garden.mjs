@@ -5,14 +5,14 @@ import { gardenPauseReason } from "../home/garden-console.mjs";
 /** @typedef {import("../home/garden-service.mjs").GardenService} GardenService */
 
 /**
- * The Habitat garden uses the existing active clock and transactional calendar.
- * World-driver calls and older bridge control transitions share this one path.
- * @param {Runtime} runtime @param {number} [now]
+ * Bridge control transitions and the world loop share the active-time window.
+ * @param {Runtime} runtime @param {boolean} [sample]
  */
-export function advanceHabitatGarden(runtime, now = runtime.now()) {
+export function advanceHabitatGarden(runtime, sample = true) {
   runtime.home.garden.syncClock(
-    now,
+    runtime.now(),
     !runtime.closed && !gardenPauseReason(runtime),
+    sample,
   );
 }
 

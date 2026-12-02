@@ -1,5 +1,5 @@
 // @ts-check
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { habitatVisitGrants, withHabitatVisitGrant } from "./habitat-visit.mjs";
 import {
@@ -64,8 +64,7 @@ export class GaiaHost {
   #open() {
     if (this.#world) return this.#world;
     const file = this.#worldFile();
-    const directory = dirname(file);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const world = new WorldKernel(file, {
       create: true,
       clock: () => this.runtime.now(),
@@ -73,6 +72,8 @@ export class GaiaHost {
     try {
       world.initialize();
       world.setupCommunity();
+      const roles = new Set(this.#roles());
+      world.releaseResidents((id) => !roles.has(id));
     } catch (error) {
       world.close();
       throw error;
@@ -89,10 +90,34 @@ export class GaiaHost {
     this.#bound.set(agentId, generation);
   }
 
+  /** Finish departed residents' work without starting or advancing the host.
+   * @param {string[]} ids */
+  settleDepartures(ids) {
+    if (!ids.length) return;
+    const file = this.#worldFile();
+    if (!this.#world && !existsSync(file)) return;
+    /** @type {WorldKernel | undefined} */
+    let temporary;
+    try {
+      const world = this.#world ?? (temporary = new WorldKernel(file));
+      const departed = new Set(ids);
+      world.releaseResidents((id) => departed.has(id));
+      for (const id of departed) this.#bound.delete(id);
+    } catch (cause) {
+      throw Error("GAIA_HOST_UNAVAILABLE", { cause });
+    } finally {
+      temporary?.close();
+    }
+  }
+
   tick() {
+    if (!this.runtime.config.gaia?.enabled || this.runtime.closed)
+      return this.close();
     const roles = this.#roles();
-    if (!roles.length) return this.close();
     const world = this.#open();
+    this.settleDepartures(
+      [...this.#bound.keys()].filter((id) => !roles.includes(id)),
+    );
     for (const id of roles) {
       this.#bind(world, id);
       if (world.currentVisit(id)) {
@@ -102,6 +127,16 @@ export class GaiaHost {
       }
     }
     world.advance();
+  }
+
+  /** @param {number} now @param {boolean} sample */
+  gardenTime(now, sample) {
+    if (!this.runtime.config.gaia.enabled)
+      return { id: "wall", ms: now, paused: false };
+    const world = this.#world;
+    if (!world || this.runtime.faults.has("gaia")) return null;
+    const clock = sample ? world.sampleTime(now) : world.clockState();
+    return { id: clock.worldId, ms: clock.targetMs, paused: clock.paused };
   }
 
   /** @param {string} agentId */

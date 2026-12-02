@@ -1,6 +1,8 @@
 // @ts-check
 import {
+  currentGardenCareFact,
   currentSocietyFact,
+  gardenCareFact,
   societyFact,
 } from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
@@ -248,8 +250,41 @@ export function offerWorldExperience(runtime, ctx, tool, projection, current) {
   );
 }
 
+/** @param {any} runtime @param {any} ctx @param {any} receipt @param {()=>boolean} current */
+export function offerGardenCareExperience(runtime, ctx, receipt, current) {
+  if (!receipt.careFactId) return receipt;
+  const world = runtime.gaia.boundWorld(ctx.agentId);
+  if (!world) {
+    const { careFactId: _source, ...legacyReceipt } = receipt;
+    return legacyReceipt;
+  }
+  const { id: worldId } = world.db.prepare("SELECT id FROM world").get();
+  const fact = gardenCareFact(runtime, ctx.agentId, receipt.careFactId);
+  if (!fact) return receipt;
+  return stageExperiences(
+    runtime,
+    ctx,
+    "garden_act",
+    receipt,
+    () =>
+      runtime.gaia.boundWorld(ctx.agentId) === world &&
+      current() &&
+      currentGardenCareFact(runtime, ctx.agentId, fact),
+    [],
+    [
+      {
+        key: ["garden", fact.id],
+        body: `给花园第 ${fact.plot} 号地块的${fact.name || "植株"}浇水。`,
+        payload: { gardenCareFact: fact },
+      },
+    ],
+    { worldId },
+  );
+}
+
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
+ * @param {{worldId:string,logicalMs?:number}} [scope]
  */
 function stageExperiences(
   runtime,
@@ -259,7 +294,9 @@ function stageExperiences(
   current,
   facts,
   entries,
+  scope = projection,
 ) {
+  const { worldId, logicalMs } = scope;
   const expected = structuredClone(projection);
   const history = facts.map(societyExperience);
   const sources = new Map(facts.map((fact) => [fact.seq, fact]));
@@ -275,7 +312,7 @@ function stageExperiences(
       return (
         current() &&
         sourceFacts.every((fact) =>
-          currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact, ctx),
+          currentSocietyFact(runtime, ctx.agentId, worldId, fact, ctx),
         )
       );
     } catch {
@@ -303,7 +340,7 @@ function stageExperiences(
           const connectionId = runtime.agent(ctx.agentId).connectionId;
           for (const entry of [...entries, ...history]) {
             const digest = createHash("sha256")
-              .update(JSON.stringify([expected.worldId, ...entry.key]))
+              .update(JSON.stringify([worldId, ...entry.key]))
               .digest("hex");
             memory.append({
               dedupe: "gaia-experience:" + digest,
@@ -316,8 +353,8 @@ function stageExperiences(
               observedAt: new Date(now).toISOString(),
               body: entry.body,
               payload: {
-                worldId: expected.worldId,
-                logicalMs: expected.logicalMs,
+                worldId,
+                logicalMs,
                 tool,
                 ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
                 ...entry.payload,

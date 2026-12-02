@@ -17,13 +17,15 @@ export function isWorldExperience(row) {
 
 /** @param {any} payload */
 export function worldExperienceRoots(payload) {
-  const { worldId, facts, eventSeq, status } = payload ?? {};
+  const { worldId, facts, eventSeq, status, gardenCareFact } = payload ?? {};
   if (typeof worldId !== "string" || !/^[a-f0-9-]{36}$/i.test(worldId))
     return [];
   const social = worldExperienceSocietySource(payload);
   if (social && positiveSequence(social.rootSeq))
     return [`gaia:${worldId}:${social.rootSeq}`];
   if (status === "rejected") return [];
+  if (positiveSequence(gardenCareFact?.id))
+    return [`gaia:${worldId}:garden:${gardenCareFact.id}`];
   /** @type {unknown[]} */
   const refs = [eventSeq];
   if (Array.isArray(facts))
@@ -230,6 +232,63 @@ export function confirmedSocietyFact(
       )
       .get(agentId, observedAvatarId, seen.seq);
     return sameEvidence(societyFact(current), seen);
+  } catch {
+    return false;
+  }
+}
+
+/** Read the exact committed care fact under the original role's identity.
+ * @param {any} runtime @param {string} agentId @param {unknown} id */
+export function gardenCareFact(runtime, agentId, id) {
+  if (!positiveSequence(id)) return undefined;
+  const generation = runtime.home.generation(agentId);
+  const row = runtime.memory.db
+    .prepare(
+      `SELECT clock, plants FROM garden_facts
+     WHERE id=? AND type='water' AND source='action' AND actor_kind='agent'
+       AND actor_id=? AND json_extract(detail,'$.actorGeneration')=?`,
+    )
+    .get(id, agentId, generation);
+  if (!row || row.clock == null) return undefined;
+  const [plant] = JSON.parse(row.plants);
+  if (
+    !plant ||
+    !Number.isInteger(plant.plot) ||
+    typeof plant.plantId !== "string"
+  )
+    return undefined;
+  return {
+    id,
+    generation,
+    activeMs: Number(row.clock),
+    plot: plant.plot,
+    plantId: plant.plantId,
+    name:
+      typeof plant.name === "string"
+        ? [...plant.name.trim()]
+            .slice(0, 60)
+            .map((character) => {
+              const code = character.charCodeAt(0);
+              return code < 32 || code === 127 ? " " : character;
+            })
+            .join("")
+            .trim()
+        : undefined,
+  };
+}
+
+/** @param {any} runtime @param {string} agentId @param {any} seen */
+export function currentGardenCareFact(runtime, agentId, seen) {
+  try {
+    const current = gardenCareFact(runtime, agentId, seen?.id);
+    return (
+      !!current &&
+      current.generation === seen.generation &&
+      current.activeMs === seen.activeMs &&
+      current.plot === seen.plot &&
+      current.plantId === seen.plantId &&
+      current.name === seen.name
+    );
   } catch {
     return false;
   }

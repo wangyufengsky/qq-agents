@@ -1,5 +1,6 @@
 import {
   confirmedSocietyFact,
+  currentGardenCareFact,
   confirmedWorkSource,
   isWorldExperience,
   worldExperienceSocietySource,
@@ -92,7 +93,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     if (!worldSourcesCurrent.has(id)) {
       const stored = prepared(
         runtime.memory.db,
-        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND (json_type(payload,'$.societyFact')='object' OR json_type(payload,'$.objectSource') IS NOT NULL)",
+        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND (json_type(payload,'$.societyFact')='object' OR json_type(payload,'$.objectSource') IS NOT NULL OR json_type(payload,'$.gardenCareFact')='object')",
       ).get(ctx.agentId, id);
       if (!stored) worldSourcesCurrent.set(id, true);
       else {
@@ -101,17 +102,23 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         worldSourcesCurrent.set(
           id,
           isWorldExperience(stored) &&
-            (Object.hasOwn(value, "objectSource")
-              ? confirmedWorkSource(runtime, ctx.agentId, value)
-              : !!fact &&
-                confirmedSocietyFact(
+            (value.gardenCareFact
+              ? currentGardenCareFact(
                   runtime,
                   ctx.agentId,
-                  value.worldId,
-                  fact,
-                  value.observedAvatarId,
-                  publicOnly ? undefined : ctx,
-                )),
+                  value.gardenCareFact,
+                )
+              : Object.hasOwn(value, "objectSource")
+                ? confirmedWorkSource(runtime, ctx.agentId, value)
+                : !!fact &&
+                  confirmedSocietyFact(
+                    runtime,
+                    ctx.agentId,
+                    value.worldId,
+                    fact,
+                    value.observedAvatarId,
+                    publicOnly ? undefined : ctx,
+                  )),
         );
       }
     }

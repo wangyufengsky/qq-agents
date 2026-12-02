@@ -248,7 +248,7 @@ export class GardenJournal {
   /** @param {Fact} fact */
   record({ type, clock, plants = [], actor, source, detail = {}, key }) {
     // An old clock-only save can replay growth without retained evidence of the exact crossing.
-    this.db
+    const row = this.db
       .prepare(
         `INSERT INTO garden_facts(type,clock,plants,actor_kind,actor_id,source,detail,unique_key)
         SELECT :type, CASE WHEN replay THEN NULL ELSE :clock END, :plants, :actorKind, :actorId,
@@ -258,9 +258,9 @@ export class GardenJournal {
           WHERE legacy=1 AND :source NOT IN ('legacy','system','action') AND :clock < clock
         ) AS replay)
         WHERE 1
-        ON CONFLICT(unique_key) DO NOTHING`,
+        ON CONFLICT(unique_key) DO NOTHING RETURNING id`,
       )
-      .run({
+      .get({
         ":type": type,
         ":clock": clock,
         ":plants": JSON.stringify(plants),
@@ -270,6 +270,7 @@ export class GardenJournal {
         ":detail": JSON.stringify(detail),
         ":key": key ?? null,
       });
+    return Number(row?.id) || undefined;
   }
 
   /** @param {PlantRef} ref @param {Plant|null} plant @param {number|null} clock @param {Identity} [actor] */
