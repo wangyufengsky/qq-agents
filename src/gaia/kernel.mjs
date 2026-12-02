@@ -179,10 +179,10 @@ export class WorldKernel {
     );
   }
 
-  /** @param {string[]} roles */
-  releaseAbsentResidents(roles) {
+  /** @param {(id:string)=>boolean} departed */
+  releaseResidents(departed) {
     return withImmediateTransaction(this.db, () =>
-      this.#embodiment.releaseAbsentResidents(this.#world(), roles),
+      this.#embodiment.releaseResidents(this.#world(), departed),
     );
   }
 

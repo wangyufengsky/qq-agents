@@ -159,8 +159,8 @@ export class Embodiment {
     };
   }
 
-  /** @param {World} world @param {string[]} roles */
-  releaseAbsentResidents(world, roles) {
+  /** @param {World} world @param {(id:string)=>boolean} departed */
+  releaseResidents(world, departed) {
     // Inspect durable in-flight work on reopen: a resident can leave while the host is offline.
     const pending = this.db
       .prepare(
@@ -173,7 +173,7 @@ export class Embodiment {
       .all();
     for (const row of pending) {
       const id = String(row.agent_id);
-      if (roles.includes(id)) continue;
+      if (!departed(id)) continue;
       const avatar = this.requireAvatar(id);
       this.#relocate(world, avatar, avatar.visit_id ? "hall" : avatar.place_id);
     }

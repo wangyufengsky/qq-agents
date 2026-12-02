@@ -139,3 +139,131 @@ test("disabling the host while removing a resident interrupts that resident's ca
   );
   assert.equal(inspector.status().logicalMs, 2000);
 });
+
+test("removing and readding a resident while disabled cannot resume its old care", async (t) => {
+  const cfg = config(1);
+  const role = "agent-0";
+  cfg.gaia = { enabled: true, avatarRoles: [role] };
+  const { root, runtime, configStore } = fixture(t, { cfg });
+  let now = 100;
+  runtime.clock = () => new Date(now);
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(role);
+  const before = world.observe(role);
+  const care = {
+    ...before.availableActions.find((a) => a.action === "start-care"),
+    requestId: "care-before-offline-departure",
+  };
+  assert.equal(world.act(role, care).status, "running");
+  const inspector = new WorldKernel(join(root, "gaia", "gaia.sqlite"));
+  t.after(() => inspector.close());
+
+  const update = (enabled, avatarRoles) =>
+    commitConfig(
+      runtime,
+      { ...structuredClone(runtime.config), gaia: { enabled, avatarRoles } },
+      configStore.revision,
+    );
+  await update(false, [role]);
+  assert.equal(inspector.actionStatus(role, care.requestId).status, "running");
+  now += 2000;
+  await update(false, []);
+  await update(false, [role]);
+  assert.equal(inspector.status().logicalMs, 0);
+  await update(true, [role]);
+  assert.equal(
+    inspector.actionStatus(role, care.requestId).status,
+    "interrupted",
+  );
+  const rejoined = runtime.gaia.observeFor(role);
+  assert.equal(rejoined.worldId, before.worldId);
+  assert.equal(rejoined.avatar.id, before.avatar.id);
+  assert.equal(
+    inspector.events().filter(({ type }) => type === "activity.interrupted")
+      .length,
+    1,
+  );
+});
+
+test("disabled membership edits never provision a missing world", async (t) => {
+  const cfg = config(1);
+  cfg.gaia = { enabled: false, avatarRoles: ["agent-0"] };
+  const { root, runtime, configStore } = fixture(t, { cfg });
+  runtime.initializeRuntime();
+  for (const avatarRoles of [[], ["agent-0"]]) {
+    await commitConfig(
+      runtime,
+      {
+        ...structuredClone(runtime.config),
+        gaia: { enabled: false, avatarRoles },
+      },
+      configStore.revision,
+    );
+    assert.equal(existsSync(join(root, "gaia")), false);
+  }
+});
+
+test("a failed departure is retried before a concurrent rejoin can commit", async (t) => {
+  const cfg = config(1);
+  const role = "agent-0";
+  cfg.gaia = { enabled: true, avatarRoles: [role] };
+  const { root, runtime, configStore } = fixture(t, { cfg });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(role);
+  const opportunity = world
+    .observe(role)
+    .availableActions.find(({ action }) => action === "start-care");
+  const requestId = "care-before-fault";
+  assert.equal(
+    world.act(role, { ...opportunity, requestId }).status,
+    "running",
+  );
+  const inspector = new WorldKernel(join(root, "gaia", "gaia.sqlite"));
+  t.after(() => inspector.close());
+  const update = (avatarRoles, revision = configStore.revision) =>
+    commitConfig(
+      runtime,
+      {
+        ...structuredClone(runtime.config),
+        gaia: { enabled: false, avatarRoles },
+      },
+      revision,
+    );
+  const save = configStore.save;
+  configStore.save = () => {
+    throw Error("CONFIG_SAVE_FAILED");
+  };
+  try {
+    await assert.rejects(update([]), /CONFIG_SAVE_FAILED/);
+  } finally {
+    configStore.save = save;
+  }
+  assert.equal(inspector.actionStatus(role, requestId).status, "running");
+
+  await update([role]);
+  inspector.db.exec(`
+    CREATE TRIGGER abort_departure BEFORE UPDATE OF status ON activities
+    BEGIN SELECT RAISE(ABORT, 'synthetic departure failure'); END
+  `);
+  const removal = await update([]);
+  assert.deepEqual(removal.warnings, ["CONFIG_RECONFIGURE_FAILED"]);
+  const absentRevision = configStore.revision;
+  await assert.rejects(update([role]), /GAIA_HOST_UNAVAILABLE/);
+  assert.equal(configStore.revision, absentRevision);
+  assert.deepEqual(runtime.config.gaia.avatarRoles, []);
+  assert.equal(inspector.actionStatus(role, requestId).status, "running");
+
+  inspector.db.exec("DROP TRIGGER abort_departure");
+  const rejoin = update([role], absentRevision);
+  await assert.rejects(update([role], absentRevision), /CONFIG_CONFLICT/);
+  await rejoin;
+  assert.deepEqual(runtime.config.gaia.avatarRoles, [role]);
+  assert.equal(inspector.actionStatus(role, requestId).status, "interrupted");
+  assert.equal(
+    inspector.events().filter(({ type }) => type === "activity.interrupted")
+      .length,
+    1,
+  );
+  assert.equal(inspector.status().logicalMs, 0);
+});
