@@ -74,6 +74,38 @@ function setup(t, run) {
   return { ...f, call, post, see, sources, lineage, apply };
 }
 
+test("a preview and full read share lineage and withdrawal invalidates both", async (t) => {
+  const f = setup(t);
+  const original = await f.post(author, "较长邀请", "周六读书。".repeat(40));
+  await f.call(reader, "board_read", { mode: "posts" });
+  const preview = [...f.sources(reader).scan("board", 0, 10)][0].item;
+  assert.equal(preview.board.encounter, "preview");
+  f.apply(reader, {
+    op: "ADD",
+    category: "topic_thread",
+    scopeId: "global",
+    subjectKey: "shared:preview",
+    content: "周六有读书会。",
+    epistemicStatus: "reported",
+    importance: 0.4,
+    confidence: 0.5,
+    evidenceIds: [preview.id],
+    reason: "只读到了邀请的前一段。",
+  });
+  await f.see(reader, original.id);
+  const { groups } = f.lineage(reader, [preview.id, original.id]);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].evidence, [ref(preview.id), ref(original.id)]);
+  await f.call(author, "board_retract", { id: original.id });
+  const row = f.store.db
+    .prepare("SELECT status,content FROM cognitions WHERE agent_id=?")
+    .get(reader);
+  assert.equal(row.status, "disputed");
+  assert.equal(row.content, "");
+  assert.equal(f.sources(reader).read(preview.id), undefined);
+  assert.equal(f.sources(reader).read(original.id), undefined);
+});
+
 test("shared restatements follow only explicitly visible and encountered hops", async (t) => {
   const f = setup(t);
   const original = await f.post(author, "共同邀请", "星期六一起读书。");
@@ -259,14 +291,13 @@ test("an unread board root does not turn a restatement into new support", async 
   assert.ok(current().confidence > 0.5);
 });
 
-test("old shared databases keep existing board evidence without inventing restatements", async (t) => {
+test("old shared databases preserve authorship and keep unverified reads for audit", async (t) => {
   const f = setup(t);
   const original = await f.post(author, "旧帖子", "周六见。");
   const oldComment = await f.call(reader, "board_comment", {
     postId: original.id,
     body: "周六见。",
   });
-  await f.see(reader, original.id);
   const old = new DatabaseSync(":memory:");
   const world = f.runtime.gaia.layoutDatabase();
   // This source predates the optional per-comment restatement table.
@@ -290,11 +321,21 @@ test("old shared databases keep existing board evidence without inventing restat
         .run(...values);
     }
   }
+  old
+    .prepare("INSERT INTO board_encounters(agent_id,entry_id) VALUES(?,?)")
+    .run(reader, original.id);
   const file = f.store.file + ".imported-world";
   const migrated = new WorldKernel(file, { create: true });
   migrated.initialize();
   importWorldBoard(old, migrated.db);
   old.close();
+  assert.ok(
+    migrated.db
+      .prepare(
+        "SELECT 1 FROM habitat_board_legacy_unknown WHERE agent_id=? AND entry_id=?",
+      )
+      .get(reader, original.id),
+  );
   const worldId = migrated.db.prepare("SELECT id FROM world").get().id;
   migrated.close();
   const reopened = new MemoryStore(f.store.file);
@@ -305,12 +346,13 @@ test("old shared databases keep existing board evidence without inventing restat
     { agentId: reader, conversation: "@dream" },
     allDreamSources,
   );
+  assert.equal(sources.read(original.id), undefined);
   assert.deepEqual(
     cognitionEvidenceLineage(sources, [
       { source_id: original.id, source_type: "board" },
       { source_id: oldComment.id, source_type: "board" },
     ]).groups,
-    [original.id, oldComment.id].map((id) => ({
+    [oldComment.id].map((id) => ({
       root: ref(id),
       evidence: [ref(id)],
     })),

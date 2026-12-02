@@ -17,8 +17,11 @@ function setup(t, options = {}) {
     ...f,
     subject,
     chat,
-    call: (name, args = {}, ctx = subject) =>
-      f.runtime.executeTool(ctx, name, args),
+    call: async (name, args = {}, ctx = subject) =>
+      f.runtime.directToolOutput(
+        ctx,
+        await f.runtime.executeTool(ctx, name, args),
+      ),
   };
 }
 async function submit(
@@ -48,6 +51,33 @@ function resolve(f, intent, action, extra = {}) {
     ...extra,
   });
 }
+test("a room proposal is viewed only after the complete result is acknowledged", async (t) => {
+  const f = setup(t);
+  const intent = await submit(f);
+  const viewed = () =>
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT last_viewed_at FROM habitat_room_intents WHERE id=?")
+      .get(intent.intentId).last_viewed_at;
+  const staged = await f.runtime.callTool(
+    f.subject,
+    "room_intent_list",
+    {},
+    { deferInput: true },
+  );
+  assert.equal(staged.items[0].intentId, intent.intentId);
+  assert.equal(viewed(), null);
+  const result = await f.runtime.finalizeToolOutput(f.subject, staged, {
+    encode(value) {
+      const text = JSON.stringify(value);
+      return { text, wire: text };
+    },
+  });
+  assert.equal(viewed(), null);
+  assert.ok(f.runtime.commitToolOutput(f.subject, result.receipt, result.wire));
+  assert.ok(viewed());
+});
+
 test("intent opt-in, real viewing, source ownership and atomic execute replay survive reconstruction", async (t) => {
   const f = setup(t),
     intent = await submit(f);
@@ -74,7 +104,10 @@ test("intent opt-in, real viewing, source ownership and atomic execute replay su
     /HOME_INTENT_NOT_FOUND/,
   );
   const listed = await f.call("room_intent_list");
-  assert.ok(listed.items[0].lastViewedAt);
+  assert.equal(listed.items[0].lastViewedAt, null);
+  assert.ok(
+    (await f.call("room_intent_list", {}, f.chat)).items[0].lastViewedAt,
+  );
   assert.equal((await submit(f)).replayed, true);
   await resolve(f, intent, "accept");
   assert.equal(
@@ -324,7 +357,7 @@ test("a fresh process restores pending metadata and executed receipts from a ful
  import {DatabaseSync} from "node:sqlite";
  import {HomeRooms} from ${JSON.stringify(new URL("../src/home/rooms.mjs", import.meta.url).href)};
  const db=new DatabaseSync(process.argv[1]);
- const runtime={gaia:{layoutDatabase:()=>db},assertActive:()=>({id:'agent-0',home:{enabled:true,publishing:true,intents:{enabled:true}}}),now:Date.now,maintenance:{active:false}};
+ const runtime={gaia:{layoutDatabase:()=>db},assertActive:()=>({id:'agent-0',home:{enabled:true,publishing:true,intents:{enabled:true}}}),now:Date.now,maintenance:{active:false},stageToolOutput(){}};
  const rooms=new HomeRooms({runtime,generation:()=>process.argv[2]});
  const ctx={agentId:'agent-0',conversation:'@subject'};
  const result=rooms.intents.tool(ctx,'room_intent_resolve',{identityGeneration:process.argv[2],intentId:process.argv[3],action:'execute',expectedLayoutRevision:0});
