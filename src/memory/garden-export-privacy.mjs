@@ -1,10 +1,21 @@
 // @ts-check
+import { initializeDreamPurge } from "../dream/purge.mjs";
 import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @param {Db} db @param {string} agentId
  * @param {(db:Db,row:Record<string,unknown>)=>boolean} allowed */
-export function excludedGardenExportRoots(db, agentId, allowed) {
+export function redactExcludedGardenRoots(db, agentId, allowed) {
+  // Older snapshots may predate the derived views. Install them only on the
+  // private export copy or inside the inline export's rolled-back savepoint.
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='dream_privacy_purge_apply' AND type='trigger'",
+      )
+      .get()
+  )
+    initializeDreamPurge(db);
   const used = db.prepare(
     `SELECT r.id,r.agent_id,r.kind,r.payload FROM events r WHERE r.agent_id=? AND
       (r.kind IN ('garden.observation','garden.gift','garden.item_gift') OR
@@ -12,14 +23,11 @@ export function excludedGardenExportRoots(db, agentId, allowed) {
       EXISTS(SELECT 1 FROM cognition_evidence e WHERE e.agent_id=r.agent_id AND e.source_id=r.id AND e.source_type='event')
       OR EXISTS(SELECT 1 FROM dream_source_dependencies d WHERE d.agent_id=r.agent_id AND d.parent_id=r.id))`,
   );
-  return used
+  const roots = used
     .all(agentId)
     .filter((row) => !allowed(db, row))
     .map(({ id }) => String(id));
-}
-
-/** @param {Db} db @param {string} agentId @param {string[]} roots */
-export function redactGardenExportRoots(db, agentId, roots) {
+  if (!roots.length) return;
   const redact = db.prepare(
     "INSERT INTO dream_privacy_purge(agent_id,source_id,source_type,source_revision) VALUES(?,?,'event',NULL)",
   );
@@ -30,13 +38,11 @@ export function redactGardenExportRoots(db, agentId, roots) {
  * erase the original evidence and personal derivatives in the live database.
  * @template T @param {Db} db @param {string} agentId @param {boolean} attached @param {()=>T} build */
 export function withGardenExportPrivacy(db, agentId, attached, build) {
-  const roots = excludedGardenExportRoots(db, agentId, (db, row) =>
-    gardenEvidenceAllowed(db, row, attached),
-  );
-  if (!roots.length) return build();
   db.exec("SAVEPOINT garden_export_privacy");
   try {
-    redactGardenExportRoots(db, agentId, roots);
+    redactExcludedGardenRoots(db, agentId, (db, row) =>
+      gardenEvidenceAllowed(db, row, attached),
+    );
     return build();
   } finally {
     db.exec("ROLLBACK TO garden_export_privacy; RELEASE garden_export_privacy");

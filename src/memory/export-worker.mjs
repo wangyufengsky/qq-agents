@@ -1,7 +1,4 @@
-import {
-  excludedGardenExportRoots,
-  redactGardenExportRoots,
-} from "./garden-export-privacy.mjs";
+import { redactExcludedGardenRoots } from "./garden-export-privacy.mjs";
 import { legacyGardenExportAllowed } from "./export-legacy-garden.mjs";
 import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
@@ -167,11 +164,7 @@ try {
     workerData.offline && !evidence
       ? legacyGardenExportAllowed(database, row)
       : gardenEvidenceAllowed(database, row, Boolean(evidence));
-  redactGardenExportRoots(
-    db,
-    agentId,
-    excludedGardenExportRoots(db, agentId, gardenAllowed),
-  );
+  redactExcludedGardenRoots(db, agentId, gardenAllowed);
   db.exec("PRAGMA query_only=ON");
   db.exec("PRAGMA cache_size=-2048; PRAGMA mmap_size=0");
   if (

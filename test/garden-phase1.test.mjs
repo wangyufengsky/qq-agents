@@ -480,6 +480,25 @@ test("confirmed garden evidence stays within its world and original resident gen
   };
   assert.deepEqual(archiveSummary(memory.export()), filtered);
   assert.deepEqual(await exported(), filtered);
+  // Old installations can lack purge views at the moment an export is requested.
+  const db = f.store.db;
+  db.exec("SAVEPOINT original_export_schema");
+  try {
+    db.exec(
+      "DROP VIEW dream_privacy_purge; DROP VIEW dream_source_dependencies",
+    );
+    assert.deepEqual(archiveSummary(memory.export()), filtered);
+    assert.equal(
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='dream_privacy_purge'")
+        .get(),
+      undefined,
+    );
+  } finally {
+    db.exec(
+      "ROLLBACK TO original_export_schema; RELEASE original_export_schema",
+    );
+  }
   assert.ok(
     f.store.db
       .prepare("SELECT 1 FROM cognitions WHERE agent_id=? AND content=?")
