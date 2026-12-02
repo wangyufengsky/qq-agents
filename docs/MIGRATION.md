@@ -2,6 +2,55 @@
 
 当前生产实例不由本项目启动、暂停、恢复或替换。本轮不运行任何真实 QQ 发送测试。以下步骤须在明确决定切换后执行。
 
+## Gaia 统一世界升级
+
+已有安装先用目标代码盘点。输出 `new` 或 `configured` 表示没有待迁入的数据库，新版可按原数据目录首次启动。输出 `legacy` 表示只有旧主库，`paired` 表示还要带上已有 Gaia 世界。即使原先关闭 Gaia，已有世界内的资产仍要迁入。公共布局在迁移中断或回退中的安装由工具检查两侧标记并确定最后的写入方。
+
+以下命令从目标代码目录运行。将三个环境变量设为私有绝对路径。数据目录指现有部署根目录。快照和候选使用两个尚未创建的目录，父目录须存在；候选和部署数据放在同一文件系统，以便原子发布。旧服务使用外置配置时，在 `inventory`、`snapshot` 和 `publish` 末尾均加相同的 `--config "$GAIA_CONFIG_FILE"`。
+
+```sh
+node scripts/gaia-unification.mjs inventory --data "$GAIA_DATA_ROOT"
+```
+
+### 取得停写切点
+
+按[更新手册](AI-UPDATE.md)记录代码版本、居民身份代际、模型会话、暂停、额度和未确认投递。保留旧发布、部署元数据、登录资料和私有配置的独立恢复副本。排空回合后正常停止 QQ Agents 和任何指向同一世界的独立运行器，确认启动器不会重新拉起旧进程。快照期间工具持有进程锁和数据库写锁，读取 WAL 已提交内容，逐文件核验有效配置、部署记录、图片、语音和本地文件。向其他设备转移证据时应把整个切点保存在私有位置。
+
+```sh
+set -e
+node scripts/gaia-unification.mjs snapshot --data "$GAIA_DATA_ROOT" --destination "$GAIA_CUT_DIR"
+node scripts/gaia-unification.mjs verify --snapshot "$GAIA_CUT_DIR"
+node scripts/gaia-unification.mjs stage --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs migrate --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs reconcile --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs retire --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+```
+
+`migrate` 按领域在候选世界内逐批提交，原请求回执、活动、预算和 Life 水位一并迁入。检查候选的 `reconciliation.json`，其中分别记录生态、财产、活动、房间、布局、故事、布告、历史和资源的对账结果。工具核对逐条内容，并从原切点重建参考世界校验完整候选。记录中的 `worldId`、`installationId`、`cutId` 要与本次停写切点一致。
+
+`retire` 仅在候选中移除已迁出的旧世界表。保存其 `retirement.json`、原快照和源安装。中断导入或退役后用原快照、原候选重试同一子命令。若资源缺件、身份冲突或对账失败，先定位源对象并保全原件。源数据发生变更后，重新取得切点并使用新的候选目录。缺少的未确认发送附件需找回原件，已明确删除的本地文件按原删除标记迁移。
+
+### 发布、探活与开放
+
+正式部署操作使用维护者批准的停机与切换窗口。先用同一程序在隔离副本完成演练。在确认源安装仍是停写时的内容、候选已经退役后执行发布。发布后普通桥接仍受启动屏障保护，`probe` 只读检查世界标识、逻辑时钟和外键。检查结果吻合后单独执行 `open`。
+
+```sh
+set -e
+node scripts/gaia-unification.mjs publish --data "$GAIA_DATA_ROOT" --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs probe --data "$GAIA_DATA_ROOT"
+node scripts/gaia-unification.mjs open --data "$GAIA_DATA_ROOT" --snapshot "$GAIA_CUT_DIR"
+node scripts/gaia-unification.mjs runtime-probe --data "$GAIA_DATA_ROOT"
+```
+
+启动器继续使用原部署根目录。该根目录的 `unification-current.json` 选择 `world-generations/<cutId>` 下的一对数据库、策略和资源。用已核实的本机启动方式启动合并版本，保留原角色和会话暂停。检查实际进程版本、各角色连接、会话及未确认投递，再从 Web 和桌面核对同一件已有物品、同一处布局和一条历史引用。服务稳定后可将旧库和旧资源作为冷备另行保管。保留运行根目录中的代次指针、启动凭据与部署记录。
+
+### 恢复边界
+
+- 快照、导入和对账阶段发生故障，源安装仍保存原生活状态。依原停机流程恢复旧代码时，保留失败的候选和日志供核对。源安装一旦重新写入须重新取得快照。
+- 已发布但尚未开放时，先运行 `probe`。发布或开放中断时用原切点和同一子命令恢复；开放重试只接续墙钟高水位，已结算时间、暂停和原到期点均保留。
+- 开放后的礼物、作品、消息投递及经历属于新代次。出现故障时先停写并完整保全当前代次、指针、配置、附件和两份库，再从新代次修复或恢复。旧切点供隔离核对；直接覆盖会丢掉开放后的记录。受管升级会保留可能已写入的候选。
+- 冷备演练使用独立数据目录、模型关闭和 QQ 离线。核对原物、历史、暂停、`unknown` 回执以及旧礼物状态。旧待收礼物继续原流程，新礼物立即送达。角色实际接收材料后，才会留下对应的个人经历。
+
 ## 先准备可回退的新目录
 
 1. 记录旧代码 commit、部署方式、进程/端口及两个 AI 的暂停状态。保留旧人格、模型会话、原生 QQ 登录目录、Docker 容器/卷/镜像和现有回退备份。
