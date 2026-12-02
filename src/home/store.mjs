@@ -27,13 +27,11 @@ const canonical = (value) =>
       : value;
 /** Internal storage only; callers must authorize owner and scope before invoking it. */
 export class HomeStore {
-  /** @param {any} db @param {"legacy"|"world"} [authority] */
-  constructor(db, authority = "legacy") {
+  /** @param {any} db */
+  constructor(db) {
     this.db = db;
-    this.layoutTable =
-      authority === "world" ? "habitat_scene_layouts" : "home_layouts";
-    this.operationTable =
-      authority === "world" ? "habitat_scene_operations" : "home_operations";
+    this.layoutTable = "habitat_scene_layouts";
+    this.operationTable = "habitat_scene_operations";
   }
   /** @param {string} key @param {any} fallback */
   read(key, fallback) {

@@ -11,7 +11,7 @@ import {
   checkWorldStartup,
   selectedWorldPaths,
 } from "../src/gaia/generation.mjs";
-import { migrateSharedLayouts } from "../src/gaia/habitat-layout.mjs";
+import { migrateSharedLayouts } from "./fixtures/legacy-layout-authority.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { config, fixture } from "./helpers.mjs";
 

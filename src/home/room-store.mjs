@@ -24,7 +24,7 @@ export class RoomStore {
     return this.worldDatabase();
   }
   get layouts() {
-    return new HomeStore(this.db, "world");
+    return new HomeStore(this.db);
   }
   /** @param {string} generation */
   revision(generation) {

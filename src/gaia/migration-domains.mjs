@@ -26,6 +26,8 @@ import { installCultivatedCalendarQueue } from "./ecology-calendar-queue.mjs";
 import { importGardenHistory } from "./garden-history.mjs";
 import { withGardenHistorySource } from "./legacy-garden-history.mjs";
 
+import { lastWorldImportDomain } from "./generation.mjs";
+
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @param {Db} memory @param {Db|null} previous @param {Db} world */
 export function domainImports(memory, previous, world) {
@@ -92,7 +94,7 @@ export function domainImports(memory, previous, world) {
       },
     ],
     [
-      "garden-history",
+      lastWorldImportDomain,
       () => {
         withGardenHistorySource(memory, (history) =>
           importGardenHistory(history, world),

@@ -4,6 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import {
+  assertPersonalWorldBinding,
+  generationBindingTable,
+  registeredWorldId,
+  worldIdentityTable,
+} from "./host-identity.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { readState, writeState } from "../updates/installation.mjs";
 import { generation } from "./generation.mjs";
@@ -97,8 +103,18 @@ export async function reconcileWorldCut({ snapshot, destination }) {
       readOnly: true,
     });
     personal.exec("BEGIN");
+    assertPersonalWorldBinding(personal, cut);
+    const sourceWorld = registeredWorldId(source);
+    if (sourceWorld !== undefined && sourceWorld !== cut.worldId)
+      throw conflict();
+    const derivedTables = new Set([generationBindingTable]);
+    if (sourceWorld === undefined) derivedTables.add(worldIdentityTable);
+    if (
+      databaseFingerprint(personal, { derivedTables }) !==
+      databaseFingerprint(source, { derivedTables })
+    )
+      throw conflict();
     const personalHash = databaseFingerprint(personal);
-    if (personalHash !== databaseFingerprint(source)) throw conflict();
     if (cut.source === "paired")
       previous = new DatabaseSync(path.join(root, "gaia.sqlite"), {
         readOnly: true,

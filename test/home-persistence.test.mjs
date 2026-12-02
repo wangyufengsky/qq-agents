@@ -142,7 +142,7 @@ test("shared layout commit, stale revisions, canonical retries and undo survive 
   assert.equal(h.read("living").layoutRevision, 2);
   const db = new DatabaseSync(path.join(f.root, "gaia", "gaia.sqlite"));
   try {
-    const reopened = new HomeStore(db, "world");
+    const reopened = new HomeStore(db);
     assert.equal(
       reopened.read("shared:living", defaultLayout("living")).layoutRevision,
       2,

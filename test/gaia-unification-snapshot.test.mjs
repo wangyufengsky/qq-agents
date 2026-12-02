@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { selectedWorldPaths } from "../src/gaia/generation.mjs";
+import {
+  checkWorldStartup,
+  selectedWorldPaths,
+} from "../src/gaia/generation.mjs";
 import {
   publishWorldCut,
   probePublishedWorld,
@@ -21,7 +24,7 @@ import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
-import { migrateSharedLayouts } from "../src/gaia/habitat-layout.mjs";
+import { migrateSharedLayouts } from "./fixtures/legacy-layout-authority.mjs";
 import {
   inspectWorldSource,
   sharedSourceAtCut,
@@ -64,6 +67,12 @@ function setup(t, { paired = false, externalConfig = false } = {}) {
     });
     t.after(() => world.close());
     world.initialize();
+    memory.db.exec(
+      "CREATE TABLE gaia_host_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1),world_id TEXT NOT NULL)",
+    );
+    memory.db
+      .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
+      .run(world.clockState().worldId);
   }
   return {
     data,
@@ -338,6 +347,24 @@ test("retirement can resume, source drift prevents publication, and an open worl
     /interrupted/,
   );
   const retired = await retireWorldSource(args);
+  const verifiedPersonal = new DatabaseSync(
+    path.join(destination, "memory.sqlite"),
+    { readOnly: true },
+  );
+  assert.equal(
+    verifiedPersonal.prepare("SELECT world_id FROM gaia_host_identity").get()
+      .world_id,
+    cut.worldId,
+  );
+  const binding = verifiedPersonal
+    .prepare(
+      "SELECT cut_id,installation_id,world_id FROM gaia_generation_binding",
+    )
+    .get();
+  assert.equal(binding.cut_id, cut.cutId);
+  assert.equal(binding.installation_id, cut.installationId);
+  assert.equal(binding.world_id, cut.worldId);
+  verifiedPersonal.close();
   assert.ok(retired.retired.personal.includes("home_identities"));
   f.memory.db.exec("UPDATE home_identities SET generation='changed-after-cut'");
   await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
@@ -385,6 +412,63 @@ test("retirement can resume, source drift prevents publication, and an open worl
   const active = selectedWorldPaths(f.data, f.config);
   assert.notEqual(active.data, f.data);
   assert.equal(active.config, path.join(active.data, "config.json"));
+  assert.doesNotThrow(() => checkWorldStartup(active));
+  const activeMemory = path.join(active.data, "memory.sqlite");
+  const pairedMemory = path.join(active.data, "memory-fixture-saved.sqlite");
+  fs.renameSync(activeMemory, pairedMemory);
+  const foreignMemory = new DatabaseSync(activeMemory);
+  foreignMemory.exec("CREATE TABLE unrelated_fixture (id INTEGER)");
+  foreignMemory.close();
+  const configBefore = fs.readFileSync(active.config);
+  const rejected = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/main.mjs", import.meta.url)),
+      "--port",
+      "0",
+      "--data",
+      f.data,
+      "--upgrade-hold",
+    ],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  assert.equal(rejected.status, 1);
+  assert.deepEqual(fs.readFileSync(active.config), configBefore);
+  assert.equal(fs.existsSync(path.join(f.data, "admin-token")), false);
+  const unmatched = new DatabaseSync(activeMemory, { readOnly: true });
+  assert.deepEqual(
+    unmatched
+      .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
+      .all()
+      .map(({ name }) => name),
+    ["unrelated_fixture"],
+  );
+  unmatched.close();
+  fs.rmSync(activeMemory);
+  fs.renameSync(pairedMemory, activeMemory);
+
+  const tampered = new DatabaseSync(
+    path.join(active.data, "gaia", "gaia.sqlite"),
+  );
+  tampered.exec(
+    "UPDATE world_import_batches SET installation_id='foreign' WHERE domain='board'",
+  );
+  assert.throws(() => checkWorldStartup(active), /MIGRATION_CONFLICT/);
+  tampered
+    .prepare(
+      "UPDATE world_import_batches SET installation_id=? WHERE domain='board'",
+    )
+    .run(cut.installationId);
+  tampered.exec(
+    "DELETE FROM world_import_batches WHERE domain='garden-history'",
+  );
+  assert.throws(() => checkWorldStartup(active), /MIGRATION_CONFLICT/);
+  tampered
+    .prepare("INSERT INTO world_import_batches VALUES(?,?,?,?)")
+    .run("garden-history", cut.cutId, cut.installationId, cut.worldId);
+  tampered.close();
+  assert.doesNotThrow(() => checkWorldStartup(active));
+
   const db = new DatabaseSync(path.join(active.data, "gaia", "gaia.sqlite"));
   const clock = db
     .prepare("SELECT wall_high_ms,logical_ms,target_ms FROM world")

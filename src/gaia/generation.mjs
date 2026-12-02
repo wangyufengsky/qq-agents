@@ -2,11 +2,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { assertPersonalWorldBinding } from "./host-identity.mjs";
 import { z } from "zod";
 import { readState } from "../core/state-file.mjs";
 
 export const stateFile = "unification-state.json";
 export const currentFile = "unification-current.json";
+export const lastWorldImportDomain = "garden-history";
 export const generation = z.strictObject({
   format: z.literal(1),
   phase: z.enum(["building", "staged", "reconciled", "published", "open"]),
@@ -88,18 +90,45 @@ export function selectedWorldPaths(root, config) {
 /** @param {ReturnType<typeof selectedWorldPaths>} paths */
 export function checkWorldStartup(paths) {
   if (paths.current) {
-    const world = new DatabaseSync(
-      path.join(paths.data, "gaia", "gaia.sqlite"),
-      { readOnly: true },
-    );
+    const memory = new DatabaseSync(path.join(paths.data, "memory.sqlite"), {
+      readOnly: true,
+    });
+    let world;
     try {
+      assertPersonalWorldBinding(memory, paths.current);
+      world = new DatabaseSync(path.join(paths.data, "gaia", "gaia.sqlite"), {
+        readOnly: true,
+      });
       if (
         world.prepare("SELECT id FROM world").get()?.id !==
         paths.current.worldId
       )
         throw conflict();
+      const { n, matched, completed } =
+        world
+          .prepare(
+            `
+        SELECT count(*) AS n,
+          sum(cut_id=? AND installation_id=? AND world_id=?) AS matched,
+          sum(domain=?) AS completed
+        FROM world_import_batches
+      `,
+          )
+          .get(
+            paths.current.cutId,
+            paths.current.installationId,
+            paths.current.worldId,
+            lastWorldImportDomain,
+          ) ?? {};
+      if (!n || n !== matched || completed !== 1) throw conflict();
+    } catch (cause) {
+      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause });
     } finally {
-      world.close();
+      try {
+        world?.close();
+      } finally {
+        memory.close();
+      }
     }
     return;
   }

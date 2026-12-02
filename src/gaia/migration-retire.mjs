@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { assertPersonalWorldBinding } from "./host-identity.mjs";
 import { readState, writeState } from "../updates/installation.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { stateFile, generation } from "./generation.mjs";
@@ -88,6 +89,7 @@ export async function retireWorldSource({ snapshot, destination, afterFile }) {
   let world;
   try {
     world = new DatabaseSync(path.join(destination, "gaia", "gaia.sqlite"));
+    assertPersonalWorldBinding(memory, cut);
     const planFile = path.join(destination, "retirement-plan.json");
     const owned = {
       personal: retained(memory, true),
@@ -131,6 +133,7 @@ export async function retireWorldSource({ snapshot, destination, afterFile }) {
       });
       afterFile?.(personal ? "memory" : "world");
     }
+    assertPersonalWorldBinding(memory, cut);
     const result = {
       format: 1,
       cutId: cut.cutId,

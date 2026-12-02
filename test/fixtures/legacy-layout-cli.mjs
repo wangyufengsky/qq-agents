@@ -1,18 +1,17 @@
-// @ts-check
-import { selectedWorldPaths } from "../src/gaia/generation.mjs";
+import { selectedWorldPaths } from "../../src/gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { classifyError } from "../src/core/diagnostics.mjs";
-import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
-import { createGaiaCheckpoint } from "../src/gaia/checkpoint.mjs";
+import { classifyError } from "../../src/core/diagnostics.mjs";
+import { acquireProcessLock } from "../../src/core/process-lifecycle.mjs";
+import { createGaiaCheckpoint } from "../../src/gaia/checkpoint.mjs";
 import {
   migrateSharedLayouts,
   rollbackSharedLayouts,
-} from "../src/gaia/habitat-layout.mjs";
-import { openWorldDatabase } from "../src/gaia/storage.mjs";
+} from "./legacy-layout-authority.mjs";
+import { openWorldDatabase } from "../../src/gaia/storage.mjs";
 
 const invalid = () => Error("GAIA_HABITAT_MIGRATION_INVALID");
 

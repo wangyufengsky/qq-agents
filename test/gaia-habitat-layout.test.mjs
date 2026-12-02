@@ -9,10 +9,11 @@ import { fileURLToPath } from "node:url";
 import { createGaiaCheckpoint } from "../src/gaia/checkpoint.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import {
+  LegacyHomeStore,
   migrateSharedLayouts,
   rollbackSharedLayouts,
   withSharedLayoutAuthority,
-} from "../src/gaia/habitat-layout.mjs";
+} from "./fixtures/legacy-layout-authority.mjs";
 import {
   importSharedWorldLayouts,
   reconcileSharedWorldLayouts,
@@ -29,7 +30,7 @@ import { fixture } from "./helpers.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 
 const script = fileURLToPath(
-  new URL("../scripts/gaia-layout-migrate.mjs", import.meta.url),
+  new URL("./fixtures/legacy-layout-cli.mjs", import.meta.url),
 );
 
 function setup(t, { legacyRouting = true } = {}) {
@@ -166,8 +167,10 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
     sharedDefault.objects.map(({ id }) => id),
   );
   assert.equal(
-    new HomeStore(f.store.db).read("shared:living", defaultLayout("living"))
-      .layoutRevision,
+    new LegacyHomeStore(f.store.db).read(
+      "shared:living",
+      defaultLayout("living"),
+    ).layoutRevision,
     1,
   );
   assert.equal(
@@ -185,7 +188,7 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
 
   const privateKey = "room:" + f.home.generation("agent-0");
   assert.equal(
-    new HomeStore(f.store.db).commit(
+    new LegacyHomeStore(f.store.db).commit(
       privateKey,
       edit(f.home, 0, "private-during-migration", {
         layout: { ...defaultLayout("room"), palette: "blue" },
@@ -197,8 +200,8 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
     1,
   );
   assert.equal(
-    new HomeStore(f.store.db).read(privateKey, defaultLayout("room")).layout
-      .palette,
+    new LegacyHomeStore(f.store.db).read(privateKey, defaultLayout("room"))
+      .layout.palette,
     "blue",
   );
   assert.equal(
@@ -213,7 +216,7 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
   );
   assert.throws(
     () =>
-      new HomeStore(f.store.db).commit(
+      new LegacyHomeStore(f.store.db).commit(
         "shared:living",
         edit(f.home, 1, "stale-binary-write", { undoRevision: 0 }),
         defaultLayout("living"),
@@ -385,7 +388,7 @@ test("the frozen cut imports shared layouts and exact receipts without adding hi
   const original = req(0, "legacy-original", "blue");
   const latest = req(1, "native-original", "rose");
   const use = (db, read, request) =>
-    new HomeStore(db, read).commit(
+    (read === "legacy" ? new LegacyHomeStore(db) : new HomeStore(db)).commit(
       key,
       request,
       defaultLayout("living"),
@@ -456,7 +459,7 @@ test("private room migration preserves current content, history, proof, and rece
   const key = "room:" + generation;
   f.runtime.config.agents[0].home.enabled = true;
   f.runtime.config.agents[0].home.publishing = true;
-  new HomeStore(f.store.db).commit(
+  new LegacyHomeStore(f.store.db).commit(
     key,
     edit(f.home, 0, "legacy-private-room", {
       layout: { ...defaultLayout("room"), palette: "blue" },

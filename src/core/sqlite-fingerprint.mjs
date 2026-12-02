@@ -51,13 +51,17 @@ export function tableInventory(db, name, originalWall) {
 
 /** All personal tables and schema objects participate in the cut. Even a
  * single new chat receipt or pending dispatch invalidates a previous snapshot.
- * @param {DatabaseSync} db @param {{wallHigh?:number}} [clock] */
+ * @param {DatabaseSync} db @param {{wallHigh?:number,derivedTables?: Set<string>}} [clock] */
 export function databaseFingerprint(db, clock = {}) {
   const schema = db
     .prepare(
       "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
     )
-    .all();
+    .all()
+    .filter(
+      ({ type, name }) =>
+        type !== "table" || !clock.derivedTables?.has(String(name)),
+    );
   const hash = createHash("sha256").update(JSON.stringify(schema));
   for (const { type, name } of schema) {
     if (type === "table")

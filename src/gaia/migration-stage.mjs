@@ -2,6 +2,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import {
+  assertPersonalWorldBinding,
+  bindPersonalWorldGeneration,
+} from "./host-identity.mjs";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { generation, stateFile } from "./generation.mjs";
 export { requireOpenGeneration } from "./generation.mjs";
 import { createHash } from "node:crypto";
@@ -93,6 +98,14 @@ export async function stageWorldCut({ snapshot, destination }) {
     } finally {
       db.close();
     }
+    const memory = new DatabaseSync(path.join(target, "memory.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      assertPersonalWorldBinding(memory, prior);
+    } finally {
+      memory.close();
+    }
     return prior;
   }
   const work = fs.mkdtempSync(target + ".building-");
@@ -111,6 +124,14 @@ export async function stageWorldCut({ snapshot, destination }) {
     path.join(source, "database", "memory.sqlite"),
     path.join(work, "memory.sqlite"),
   );
+  const memory = new DatabaseSync(path.join(work, "memory.sqlite"));
+  try {
+    withImmediateTransaction(memory, () =>
+      bindPersonalWorldGeneration(memory, expected),
+    );
+  } finally {
+    memory.close();
+  }
   const worldDir = path.join(work, "gaia");
   fs.mkdirSync(worldDir, { mode: 0o700 });
   const worldFile = path.join(worldDir, "gaia.sqlite");

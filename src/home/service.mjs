@@ -180,7 +180,7 @@ export class HomeService {
   /** @template T @param {(store:HomeStore,options?:Parameters<HomeStore["commit"]>[5])=>T} use */
   withSharedLayout(use) {
     const db = this.runtime.gaia.layoutDatabase();
-    return use(new HomeStore(db, "world"), worldLayoutCommitOptions(db));
+    return use(new HomeStore(db), worldLayoutCommitOptions(db));
   }
   /**
    * Callers derive the viewer from a trusted role context. An absent viewer
