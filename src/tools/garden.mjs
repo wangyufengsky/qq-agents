@@ -4,6 +4,7 @@ import { mediaLease } from "./media-lease.mjs";
 import { offerGardenCareExperience } from "../gaia/experience.mjs";
 import {
   gardenPauseReason,
+  allowsGardenPropertyRole,
   performGardenAction,
   subjectGardenView,
   subjectGardenGifts,
@@ -20,7 +21,7 @@ import { supportsMessageImages } from "../backends/capabilities.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 
 /** @param {{requestId:string,kind:string,args:Record<string,unknown>}} input */
-function gardenActionInput(input) {
+export function gardenActionInput(input) {
   if (Object.hasOwn(input.args, "kind")) throw Error("INVALID_REQUEST");
   return {
     requestId: input.requestId,
@@ -198,8 +199,7 @@ export function gardenTool(
   const garden = runtime.home.garden;
   const subjectTurn = ctx.conversation === "@subject" && !ctx.runtimeKind;
   const runningTurn = gardenManagementTurn(runtime, ctx, role.id);
-  const manages =
-    runningTurn && garden.allowsRole(role.id, runtime.home.generation(role.id));
+  const manages = runningTurn && allowsGardenPropertyRole(runtime, role.id);
   if (name === "garden_read") {
     const { view = "overview", readToken, ...query } = input;
     if (query.referenceDay !== undefined) {
@@ -345,6 +345,6 @@ export function gardenTool(
     receipt,
     () =>
       gardenManagementTurn(runtime, ctx, role.id) &&
-      garden.allowsRole(role.id, runtime.home.generation(role.id)),
+      allowsGardenPropertyRole(runtime, role.id),
   );
 }

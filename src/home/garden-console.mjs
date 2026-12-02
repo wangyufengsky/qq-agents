@@ -1,4 +1,9 @@
 // @ts-check
+import {
+  gardenPropertyHandles,
+  gardenPropertyPolicy,
+  performGardenPropertyAction,
+} from "../gaia/property-garden-actions.mjs";
 import { z } from "zod";
 import { gardenCraftRecipes } from "./garden-craft.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
@@ -237,12 +242,42 @@ export function marketHarvests(state) {
   });
 }
 
+/** @param {any} runtime @param {string} agentId */
+export function allowsGardenPropertyRole(runtime, agentId) {
+  const world = runtime.gaia?.gardenPropertyWorld();
+  const policy = world && gardenPropertyPolicy(world.db);
+  const generation = runtime.home.generation(agentId);
+  return policy
+    ? policy.roles[agentId] === generation
+    : runtime.home.garden.allowsRole(agentId, generation);
+}
+
+/** @param {any} runtime @param {unknown} value */
+export function gardenPropertyWorldForAction(runtime, value) {
+  const world = runtime.gaia?.gardenPropertyWorld();
+  return world && gardenPropertyPolicy(world.db) && gardenPropertyHandles(value)
+    ? world
+    : undefined;
+}
+
 /** @param {any} runtime @param {import("./garden-service.mjs").Actor} actor @param {unknown} value */
 export function performGardenAction(runtime, actor, value) {
   /** @type {import("./garden-service.mjs").GardenService} */
   const garden = runtime.home.garden;
   const owner = giftPerson(runtime, actor);
   if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
+  const world = gardenPropertyWorldForAction(runtime, value);
+  if (world)
+    return performGardenPropertyAction(world, {
+      actor: {
+        ...owner,
+        ...(actor.kind === "agent" && { turnId: actor.turnId }),
+      },
+      input: value,
+      at: runtime.now(),
+      pauseReason: () => gardenPauseReason(runtime),
+      resolveRecipient: (person) => giftPerson(runtime, person),
+    });
   return garden.act(
     runtime.now(),
     actor,

@@ -139,6 +139,15 @@ export class GaiaHost {
     return { id: clock.worldId, ms: clock.targetMs, paused: clock.paused };
   }
 
+  /** The garden economy can serve administrators and roles who have no avatar. */
+  gardenPropertyWorld() {
+    return this.#world &&
+      !this.runtime.closed &&
+      !this.runtime.faults.has("gaia")
+      ? this.#world
+      : undefined;
+  }
+
   /** @param {string} agentId */
   worldFor(agentId) {
     if (this.runtime.closed || !this.#roles().includes(agentId))

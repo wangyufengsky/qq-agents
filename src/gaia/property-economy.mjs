@@ -8,6 +8,24 @@ import { randomUUID } from "node:crypto";
 /** @typedef {{id?:string,cropId:string,plantedBy:string,quality:string,quantity:number,harvestedAt:number,plantId?:string|null,harvestMeta?:unknown,lastUse?:string|null}} Harvest */
 
 export const gardenEconomySchema = `
+CREATE TABLE property_garden_policy (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  settings TEXT NOT NULL
+);
+CREATE TABLE property_garden_actions (
+  seq INTEGER PRIMARY KEY,
+  actor_kind TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  actor_generation TEXT,
+  turn_id TEXT,
+  request_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  result TEXT NOT NULL,
+  UNIQUE(actor_kind,actor_id,request_id)
+);
+CREATE INDEX property_garden_actions_turn ON property_garden_actions(actor_id,turn_id);
 CREATE TABLE property_garden_accounts (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
   balance INTEGER NOT NULL CHECK(balance>=0)
@@ -253,5 +271,11 @@ export function consumeGardenHarvest(db, { id, quantity, use }) {
   db.prepare(
     "UPDATE property_garden_harvests SET quantity=?,last_use=? WHERE id=?",
   ).run(remaining, use, id);
-  return { ...harvest, quantity: remaining, last_use: use };
+  return {
+    ...harvest,
+    crop_id: String(harvest.crop_id),
+    quality: String(harvest.quality),
+    quantity: remaining,
+    last_use: use,
+  };
 }
