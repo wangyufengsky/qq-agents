@@ -30,7 +30,7 @@ import { createServer } from "./server.mjs";
 import { Lifecycle } from "./transport/lifecycle.mjs";
 import { VoiceStore } from "./tools/voice.mjs";
 import { applyLocalSecrets } from "./core/local-secrets.mjs";
-import { requireOpenGeneration } from "./gaia/migration-stage.mjs";
+import { selectedWorldPaths, checkWorldStartup } from "./gaia/generation.mjs";
 import { AutoResume } from "./core/auto-resume.mjs";
 
 const args = process.argv.slice(2),
@@ -65,17 +65,16 @@ try {
     (!Number.isSafeInteger(publicPort) || publicPort < 1 || publicPort > 65535)
   )
     throw Error("INVALID_PUBLIC_PORT");
-  requireOpenGeneration(root);
+
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   // Same rule as scripts/robots.mjs: secrets.json fills variables the shell
   // did not set, so `npm start` works the same on Windows, Linux and Docker.
   assertManagedOwner(root, args.includes("--managed-updates"));
   applyLocalSecrets(root);
   lifecycle.lock = acquireProcessLock(root);
-  const configStore = new ConfigStore(
-    path.resolve(option("--config") || path.join(root, "config.json")),
-    defaultConfig(),
-  );
+  const selected = selectedWorldPaths(root, option("--config"));
+  checkWorldStartup(selected);
+  const configStore = new ConfigStore(selected.config, defaultConfig());
   const allowLive = args.includes("--live");
   // Opt-in: lift the boot pause once QQ and the backends are ready.
   const resume = args.includes("--resume");
@@ -99,7 +98,7 @@ try {
   writeRelayToken(root, token);
   writeDesktopToken(root, token);
   const memory = (lifecycle.memory = new MemoryStore(
-    path.join(root, "memory.sqlite"),
+    path.join(selected.data, "memory.sqlite"),
   ));
   const registry = new BackendRegistry();
   const runtime = (lifecycle.runtime = new Runtime({
@@ -116,15 +115,15 @@ try {
   runtime.initializeRuntime();
   runtime.updateMaintenance = args.includes("--upgrade-hold");
   runtime.syncGardenClock();
-  runtime.media = new MediaStore(path.join(root, "media"));
+  runtime.media = new MediaStore(path.join(selected.data, "media"));
   runtime.framework = new FrameworkKnowledge();
   runtime.updates = new ReleaseUpdates({
     root,
     installed: runtime.framework.version,
   });
   runtime.updates.start();
-  runtime.files = new FileStore(path.join(root, "files"));
-  runtime.voices = new VoiceStore(path.join(root, "voices"));
+  runtime.files = new FileStore(path.join(selected.data, "files"));
+  runtime.voices = new VoiceStore(path.join(selected.data, "voices"));
   runtime.lifecycle = new Lifecycle(root);
   const githubSecretFile = path.join(root, "secrets.json");
   loadGithubCredentials(githubSecretFile);

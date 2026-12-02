@@ -10,76 +10,73 @@ import {
   verifyWorldCut,
 } from "../src/gaia/migration-snapshot.mjs";
 
+import { retireWorldSource } from "../src/gaia/migration-retire.mjs";
+import {
+  publishWorldCut,
+  openPublishedWorld,
+  probePublishedWorld,
+} from "../src/gaia/migration-cutover.mjs";
+
+/** @typedef {{data:string,config?:string,snapshot:string,destination:string}} Inputs */
+/** @type {Record<string,{required:(keyof Inputs)[],optional?:(keyof Inputs)[],run:(options:Inputs)=>unknown}>} */
+const commands = {
+  inventory: {
+    required: ["data"],
+    optional: ["config"],
+    run: ({ data, config }) => inspectWorldSource(data, config),
+  },
+  snapshot: {
+    required: ["data", "destination"],
+    optional: ["config"],
+    run: snapshotWorldSource,
+  },
+  verify: {
+    required: ["snapshot"],
+    run: ({ snapshot }) => verifyWorldCut(snapshot),
+  },
+  stage: { required: ["snapshot", "destination"], run: stageWorldCut },
+  migrate: { required: ["snapshot", "destination"], run: importWorldDomains },
+  reconcile: { required: ["snapshot", "destination"], run: reconcileWorldCut },
+  retire: { required: ["snapshot", "destination"], run: retireWorldSource },
+  publish: {
+    required: ["data", "snapshot", "destination"],
+    optional: ["config"],
+    run: publishWorldCut,
+  },
+  probe: { required: ["data"], run: ({ data }) => probePublishedWorld(data) },
+  open: { required: ["data", "snapshot"], run: openPublishedWorld },
+};
 try {
   const [command, ...args] = process.argv.slice(2);
-  if (
-    ![
-      "inventory",
-      "snapshot",
-      "verify",
-      "stage",
-      "migrate",
-      "reconcile",
-    ].includes(command)
-  )
-    throw Error("GAIA_INVALID_ARGUMENTS");
-  const options = ["stage", "migrate", "reconcile"].includes(command)
-    ? ["snapshot", "destination"]
-    : command === "verify"
-      ? ["snapshot"]
-      : ["data", "config", ...(command === "snapshot" ? ["destination"] : [])];
+  if (!Object.hasOwn(commands, command)) throw Error("GAIA_INVALID_ARGUMENTS");
+  const spec = commands[command];
+  const names = [...spec.required, ...(spec.optional ?? [])];
   const { values } = parseArgs({
     args,
-    options: Object.fromEntries(
-      options.map((name) => [name, { type: "string" }]),
-    ),
+    options: {
+      data: { type: "string" },
+      snapshot: { type: "string" },
+      destination: { type: "string" },
+      config: { type: "string" },
+    },
   });
-  const data = values.data,
-    config = values.config;
-  let result;
   if (
-    ["stage", "migrate", "reconcile"].includes(command) &&
-    typeof values.snapshot === "string" &&
-    values.snapshot.trim() &&
-    typeof values.destination === "string" &&
-    values.destination.trim()
-  ) {
-    result = await (
-      command === "stage"
-        ? stageWorldCut
-        : command === "reconcile"
-          ? reconcileWorldCut
-          : importWorldDomains
-    )({
-      snapshot: values.snapshot,
-      destination: values.destination,
-    });
-  } else if (
-    command === "verify" &&
-    typeof values.snapshot === "string" &&
-    values.snapshot.trim()
-  ) {
-    result = await verifyWorldCut(values.snapshot);
-  } else if (
-    typeof data === "string" &&
-    data.trim() &&
-    (!config || typeof config === "string")
-  ) {
-    if (command === "inventory")
-      result = inspectWorldSource(data, config || undefined);
-    else if (
-      command === "snapshot" &&
-      typeof values.destination === "string" &&
-      values.destination.trim()
-    )
-      result = await snapshotWorldSource({
-        data,
-        config: config || undefined,
-        destination: values.destination,
-      });
-  }
-  if (!result) throw Error("GAIA_INVALID_ARGUMENTS");
-  console.log(JSON.stringify(result));
+    Object.keys(values).some(
+      (name) => !names.some((allowed) => allowed === name),
+    ) ||
+    spec.required.some((name) => !values[name]?.trim())
+  )
+    throw Error("GAIA_INVALID_ARGUMENTS");
+  console.log(
+    JSON.stringify(
+      await spec.run({
+        data: values.data ?? "",
+        snapshot: values.snapshot ?? "",
+        destination: values.destination ?? "",
+        config: values.config,
+      }),
+    ),
+  );
 } catch (error) {
   const { code } = classifyError(error);
   console.error(

@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { z } from "zod";
+import { generation, stateFile } from "./generation.mjs";
+export { requireOpenGeneration } from "./generation.mjs";
 import { createHash } from "node:crypto";
 import { stageWorldMedia } from "./world-media-import.mjs";
 import { WorldKernel } from "./kernel.mjs";
@@ -13,25 +14,7 @@ import {
   writeState,
 } from "../updates/installation.mjs";
 
-const stateFile = "unification-state.json";
-export const generation = z.strictObject({
-  format: z.literal(1),
-  phase: z.enum(["building", "staged", "reconciled", "published", "open"]),
-  cutId: z.string().regex(/^[a-f0-9]{64}$/),
-  installationId: z.uuid(),
-  worldId: z.uuid(),
-});
 const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
-
-/** Check before any constructive store or maintenance probe.
- * @param {string} root */
-export function requireOpenGeneration(root) {
-  const file = path.join(root, stateFile);
-  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
-  const state = generation.parse(readState(file));
-  if (state.phase !== "open") throw conflict();
-  return state;
-}
 
 /** @param {string} file */
 function fileHash(file) {

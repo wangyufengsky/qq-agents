@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { readState, writeState } from "../updates/installation.mjs";
-import { generation } from "./migration-stage.mjs";
+import { generation } from "./generation.mjs";
 import {
   sourceResourceEntries,
   verifyWorldCut,
