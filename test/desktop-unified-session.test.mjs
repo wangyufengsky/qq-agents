@@ -427,6 +427,7 @@ test("the current garden role can manage the garden from an attended desktop tur
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
   const { runtime } = fixture(t, { cfg });
+  runtime.initializeRuntime();
   const agent = runtime.agent("agent-0");
   runtime.desktopVisits.command({ client: randomUUID(), action: "sync" });
   const live = runtime.desktopVisits.live;

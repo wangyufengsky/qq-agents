@@ -23,7 +23,19 @@ export function tableInventory(db, name, originalWall) {
     .filter((c) => Number(c.pk) > 0)
     .sort((a, b) => Number(a.pk) - Number(b.pk))
     .map((c) => String(c.name));
-  const order = key.length ? key.map(quoted).join(",") : "rowid";
+  const names = columns.map((c) => String(c.name));
+  const explicit = new Set(names.map((name) => name.toLowerCase()));
+  const hasRowid = !Number(
+    db
+      .prepare("SELECT wr FROM pragma_table_list(?) WHERE schema='main'")
+      .get(name)?.wr,
+  );
+  const rowid = hasRowid
+    ? ["rowid", "_rowid_", "oid"].find((alias) => !explicit.has(alias))
+    : undefined;
+  const order = key.length
+    ? key.map(quoted).join(",")
+    : (rowid ?? names.map(quoted).join(","));
   const rebase = name === "world" && originalWall !== undefined;
   const projection = rebase
     ? columns
@@ -35,11 +47,18 @@ export function tableInventory(db, name, originalWall) {
         .join(",")
     : "*";
   const read = db.prepare(
-    "SELECT " + projection + " FROM " + quoted(name) + " ORDER BY " + order,
+    "SELECT " +
+      (rowid ? rowid + " AS " + quoted(rowid) + "," : "") +
+      projection +
+      " FROM " +
+      quoted(name) +
+      " ORDER BY " +
+      order,
   );
   read.setReadBigInts(true);
   const hash = createHash("sha256");
-  const names = columns.map((c) => String(c.name));
+  // Existing harvest and activity ledgers can use implicit row IDs as historical sequence numbers.
+  if (rowid) names.unshift(rowid);
   hash.update(JSON.stringify(names) + "\n");
   let count = 0;
   for (const row of read.iterate(...(rebase ? [originalWall] : []))) {

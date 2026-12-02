@@ -369,6 +369,9 @@ test("retirement can resume, source drift prevents publication, and an open worl
   f.memory.db.exec("UPDATE home_identities SET generation='changed-after-cut'");
   await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
   f.memory.db.exec("UPDATE home_identities SET generation='old-generation'");
+  f.memory.db.exec("UPDATE home_identities SET rowid=rowid+1000");
+  await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
+  f.memory.db.exec("UPDATE home_identities SET rowid=rowid-1000");
   assert.equal((await publishWorldCut(args)).phase, "published");
   assert.throws(() => selectedWorldPaths(f.data), /MIGRATION_CONFLICT/);
   const probe = probePublishedWorld(f.data);
