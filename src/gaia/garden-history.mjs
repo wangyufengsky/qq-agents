@@ -41,6 +41,48 @@ const partitions = [
   ],
 ];
 
+/** @param {Db} source @param {Db} world */
+export function reconcileGardenHistory(source, world) {
+  /** @type {Record<string,number>} */
+  const counts = {};
+  for (const [origin, target, columns] of partitions) {
+    const present = source
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+      .get(origin);
+    const key = columns.split(",")[0];
+    const from = present
+      ? source
+          .prepare(`SELECT ${columns} FROM ${origin} ORDER BY ${key}`)
+          .iterate()
+      : [][Symbol.iterator]();
+    const to = world
+      .prepare(`SELECT ${columns} FROM ${target} ORDER BY ${key}`)
+      .iterate();
+    let count = 0;
+    for (const row of from) {
+      if (!isDeepStrictEqual(row, to.next().value))
+        throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+      count++;
+    }
+    if (!to.next().done) throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+    counts[origin] = count;
+  }
+  if (
+    world
+      .prepare(
+        "SELECT 1 FROM history_garden_facts WHERE event_seq IS NOT NULL LIMIT 1",
+      )
+      .get() ||
+    !world
+      .prepare(
+        "SELECT 1 FROM history_garden_cut WHERE id=1 AND last_id=(SELECT coalesce(max(id),0) FROM history_garden_facts)",
+      )
+      .get()
+  )
+    throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+  return counts;
+}
+
 /** Import into an unopened candidate. Archived rows keep their original domain
  * keys and have no live sequence, so replay cannot become new activity.
  * @param {Db|null} memory @param {Db} world */

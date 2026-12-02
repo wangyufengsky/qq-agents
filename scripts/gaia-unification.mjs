@@ -1,6 +1,7 @@
 // @ts-check
 import { parseArgs } from "node:util";
 import { classifyError } from "../src/core/diagnostics.mjs";
+import { reconcileWorldCut } from "../src/gaia/migration-reconcile.mjs";
 import { importWorldDomains } from "../src/gaia/migration-domains.mjs";
 import { stageWorldCut } from "../src/gaia/migration-stage.mjs";
 import { inspectWorldSource } from "../src/gaia/migration-inventory.mjs";
@@ -12,19 +13,21 @@ import {
 try {
   const [command, ...args] = process.argv.slice(2);
   if (
-    !["inventory", "snapshot", "verify", "stage", "migrate"].includes(command)
+    ![
+      "inventory",
+      "snapshot",
+      "verify",
+      "stage",
+      "migrate",
+      "reconcile",
+    ].includes(command)
   )
     throw Error("GAIA_INVALID_ARGUMENTS");
-  const options =
-    command === "stage" || command === "migrate"
-      ? ["snapshot", "destination"]
-      : command === "verify"
-        ? ["snapshot"]
-        : [
-            "data",
-            "config",
-            ...(command === "snapshot" ? ["destination"] : []),
-          ];
+  const options = ["stage", "migrate", "reconcile"].includes(command)
+    ? ["snapshot", "destination"]
+    : command === "verify"
+      ? ["snapshot"]
+      : ["data", "config", ...(command === "snapshot" ? ["destination"] : [])];
   const { values } = parseArgs({
     args,
     options: Object.fromEntries(
@@ -35,13 +38,19 @@ try {
     config = values.config;
   let result;
   if (
-    (command === "stage" || command === "migrate") &&
+    ["stage", "migrate", "reconcile"].includes(command) &&
     typeof values.snapshot === "string" &&
     values.snapshot.trim() &&
     typeof values.destination === "string" &&
     values.destination.trim()
   ) {
-    result = await (command === "stage" ? stageWorldCut : importWorldDomains)({
+    result = await (
+      command === "stage"
+        ? stageWorldCut
+        : command === "reconcile"
+          ? reconcileWorldCut
+          : importWorldDomains
+    )({
       snapshot: values.snapshot,
       destination: values.destination,
     });
