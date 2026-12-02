@@ -60,21 +60,47 @@ function readSqlite(file, query, ...args) {
   }
 }
 
+const trace = fileURLToPath(
+  new URL("./fixtures/gaia-u7-retired-access.mjs", import.meta.url),
+);
+const roleFlow = fileURLToPath(
+  new URL("./fixtures/gaia-u7-traced-role-flow.mjs", import.meta.url),
+);
+
+function traceEnv(data, archived, report) {
+  return {
+    ...process.env,
+    GAIA_U7_TRACE_ROOT: data,
+    GAIA_U7_TRACE_ARCHIVE: archived,
+    GAIA_U7_TRACE_REPORT: report,
+  };
+}
+
+function verifyRetiredTrace(report) {
+  const journal = JSON.parse(fs.readFileSync(report, "utf8"));
+  assert.ok(journal.sql > 0 && journal.filesystem > 0);
+  assert.equal(journal.oldTables, 0, JSON.stringify(journal));
+  assert.equal(journal.oldPaths, 0, JSON.stringify(journal));
+}
+
+function runResidentFlow(data, archived, report, root, old, worldId) {
+  const output = execFileSync(process.execPath, ["--import", trace, roleFlow], {
+    input: JSON.stringify({ root, old, worldId }),
+    encoding: "utf8",
+    env: traceEnv(data, archived, report),
+    timeout: 30000,
+  });
+  verifyRetiredTrace(report);
+  return JSON.parse(output);
+}
+
 async function startBridge(t, data, archived, report) {
-  const trace = fileURLToPath(
-    new URL("./fixtures/gaia-u7-retired-access.mjs", import.meta.url),
-  );
   const child = spawn(
     process.execPath,
     ["--import", trace, entry, "--data", data, "--port", "0", "--live"],
     {
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        GAIA_U7_TRACE_ROOT: data,
-        GAIA_U7_TRACE_ARCHIVE: archived,
-        GAIA_U7_TRACE_REPORT: report,
-      },
+      env: traceEnv(data, archived, report),
     },
   );
   let failure = "";
@@ -134,10 +160,7 @@ async function startBridge(t, data, archived, report) {
   }
   const stopAndVerifyTrace = async () => {
     assert.equal(await stop(), 0);
-    const journal = JSON.parse(fs.readFileSync(report, "utf8"));
-    assert.ok(journal.sql > 0 && journal.filesystem > 0);
-    assert.equal(journal.oldTables, 0, JSON.stringify(journal));
-    assert.equal(journal.oldPaths, 0, JSON.stringify(journal));
+    verifyRetiredTrace(report);
   };
   return { call, stopAndVerifyTrace, origin, token };
 }
@@ -323,11 +346,16 @@ for (const paired of [false, true]) {
       );
       await checkClients(first);
       await first.stopAndVerifyTrace();
-      const { continueMigratedResidents } =
-        await import("./fixtures/gaia-u7-role-flow.mjs");
       const continuity =
         paired &&
-        (await continueMigratedResidents(worldRoot, old, cut.worldId));
+        runResidentFlow(
+          data,
+          archived,
+          path.join(base, "resident-trace.json"),
+          worldRoot,
+          old,
+          cut.worldId,
+        );
       const priorSequence = table("SELECT max(seq) AS seq FROM events")[0].seq;
       const second = await startBridge(
         t,

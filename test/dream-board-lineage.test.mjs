@@ -1,16 +1,32 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { bindPersonalWorldGeneration } from "../src/gaia/host-identity.mjs";
 import test from "node:test";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { initializeBoardStorage } from "../src/gaia/board-evidence.mjs";
 import { Board } from "../src/core/board.mjs";
+import { withExportManifest } from "../src/memory/export-format.mjs";
 import { withExport } from "../src/memory/export.mjs";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
-import { importWorldBoard } from "../src/gaia/habitat-room-import.mjs";
+import {
+  importWorldBoard,
+  reconcileWorldBoard,
+} from "../src/gaia/habitat-room-import.mjs";
 import {
   attachWorldEvidence,
   worldEvidenceConnection,
 } from "../src/dream/board-history.mjs";
 import assert from "node:assert/strict";
-import { config, context, fixture } from "./helpers.mjs";
+import { config, context, fixture, temp } from "./helpers.mjs";
 import {
   allDreamSources,
   dreamSources,
@@ -73,6 +89,38 @@ function setup(t, run) {
   };
   return { ...f, call, post, see, sources, lineage, apply };
 }
+
+test("a preview and full read share lineage and withdrawal invalidates both", async (t) => {
+  const f = setup(t);
+  const original = await f.post(author, "较长邀请", "周六读书。".repeat(40));
+  await f.call(reader, "board_read", { mode: "posts" });
+  const preview = [...f.sources(reader).scan("board", 0, 10)][0].item;
+  assert.equal(preview.board.encounter, "preview");
+  f.apply(reader, {
+    op: "ADD",
+    category: "topic_thread",
+    scopeId: "global",
+    subjectKey: "shared:preview",
+    content: "周六有读书会。",
+    epistemicStatus: "reported",
+    importance: 0.4,
+    confidence: 0.5,
+    evidenceIds: [preview.id],
+    reason: "只读到了邀请的前一段。",
+  });
+  await f.see(reader, original.id);
+  const { groups } = f.lineage(reader, [preview.id, original.id]);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].evidence, [ref(preview.id), ref(original.id)]);
+  await f.call(author, "board_retract", { id: original.id });
+  const row = f.store.db
+    .prepare("SELECT status,content FROM cognitions WHERE agent_id=?")
+    .get(reader);
+  assert.equal(row.status, "disputed");
+  assert.equal(row.content, "");
+  assert.equal(f.sources(reader).read(preview.id), undefined);
+  assert.equal(f.sources(reader).read(original.id), undefined);
+});
 
 test("shared restatements follow only explicitly visible and encountered hops", async (t) => {
   const f = setup(t);
@@ -259,14 +307,13 @@ test("an unread board root does not turn a restatement into new support", async 
   assert.ok(current().confidence > 0.5);
 });
 
-test("old shared databases keep existing board evidence without inventing restatements", async (t) => {
+test("old shared databases preserve authorship and keep unverified reads for audit", async (t) => {
   const f = setup(t);
   const original = await f.post(author, "旧帖子", "周六见。");
   const oldComment = await f.call(reader, "board_comment", {
     postId: original.id,
     body: "周六见。",
   });
-  await f.see(reader, original.id);
   const old = new DatabaseSync(":memory:");
   const world = f.runtime.gaia.layoutDatabase();
   // This source predates the optional per-comment restatement table.
@@ -290,11 +337,21 @@ test("old shared databases keep existing board evidence without inventing restat
         .run(...values);
     }
   }
+  old
+    .prepare("INSERT INTO board_encounters(agent_id,entry_id) VALUES(?,?)")
+    .run(reader, original.id);
   const file = f.store.file + ".imported-world";
   const migrated = new WorldKernel(file, { create: true });
   migrated.initialize();
   importWorldBoard(old, migrated.db);
   old.close();
+  assert.ok(
+    migrated.db
+      .prepare(
+        "SELECT 1 FROM habitat_board_legacy_unknown WHERE agent_id=? AND entry_id=?",
+      )
+      .get(reader, original.id),
+  );
   const worldId = migrated.db.prepare("SELECT id FROM world").get().id;
   migrated.close();
   const reopened = new MemoryStore(f.store.file);
@@ -305,12 +362,13 @@ test("old shared databases keep existing board evidence without inventing restat
     { agentId: reader, conversation: "@dream" },
     allDreamSources,
   );
+  assert.equal(sources.read(original.id), undefined);
   assert.deepEqual(
     cognitionEvidenceLineage(sources, [
       { source_id: original.id, source_type: "board" },
       { source_id: oldComment.id, source_type: "board" },
     ]).groups,
-    [original.id, oldComment.id].map((id) => ({
+    [oldComment.id].map((id) => ({
       root: ref(id),
       evidence: [ref(id)],
     })),
@@ -523,4 +581,299 @@ test("a delayed world withdrawal redacts derivatives on bind, Dream and streamed
   });
   assert.equal(f.sources(reader).read(other.id).id, other.id);
   assert.equal(wakeups(), oldWakeups);
+});
+
+test("pre-encounter migration reconstructs the historical board upgrade", () => {
+  const legacy = new DatabaseSync(":memory:");
+  const candidate = new DatabaseSync(":memory:");
+  try {
+    legacy.exec(`
+      CREATE TABLE board_entries(seq INTEGER PRIMARY KEY,id TEXT,post_id TEXT,reply_to TEXT,author_kind TEXT,author_id TEXT,request_id TEXT,title TEXT,body TEXT,day TEXT,created_at TEXT,removed_at TEXT);
+      CREATE TABLE board_reads(agent_id TEXT,seq INTEGER);
+      CREATE TABLE board_mention_seen(agent_id TEXT,entry_seq INTEGER);
+      INSERT INTO board_entries VALUES
+        (1,'original',NULL,NULL,'agent','author','one','Fixture title','Fixture body','2026-01-01','2026-01-01',NULL),
+        (2,'reply','original',NULL,'user','operator','two','','First reply','2026-01-01','2026-01-01',NULL),
+        (3,'response','original','reply','agent','responder','three','','Second reply','2026-01-01','2026-01-01',NULL),
+        (4,'withdrawn',NULL,NULL,'agent','author','four','Hidden','Withdrawn','2026-01-01','2026-01-01','2026-01-02'),
+        (5,'child','withdrawn',NULL,'agent','responder','five','','Hidden ancestor','2026-01-02','2026-01-02',NULL),
+        (6,'unread',NULL,NULL,'user','operator','six','Unread','No encounter','2026-01-02','2026-01-02',NULL);
+      INSERT INTO board_reads VALUES ('reader',1);
+      INSERT INTO board_mention_seen VALUES ('mentioned',3);
+    `);
+    const expected = [
+      ["author", "original"],
+      ["author", "withdrawn"],
+      ["mentioned", "response"],
+      ["reader", "original"],
+      ["responder", "child"],
+      ["responder", "original"],
+      ["responder", "reply"],
+      ["responder", "response"],
+      ["responder", "withdrawn"],
+    ];
+    const result = importWorldBoard(legacy, candidate);
+    const rows = candidate
+      .prepare(
+        "SELECT agent_id,entry_id FROM habitat_board_encounters ORDER BY seq",
+      )
+      .all();
+    assert.deepEqual(
+      rows.map((row) => [row.agent_id, row.entry_id]),
+      expected,
+    );
+    assert.equal(result.habitat_board_encounters, expected.length);
+    assert.deepEqual(
+      candidate
+        .prepare(
+          "SELECT id FROM habitat_board_sources WHERE agent_id='author' ORDER BY id",
+        )
+        .all()
+        .map((row) => row.id),
+      ["original"],
+    );
+    assert.equal(
+      candidate
+        .prepare(
+          "SELECT count(*) AS n FROM habitat_board_sources WHERE id='child'",
+        )
+        .get().n,
+      0,
+    );
+    assert.deepEqual(reconcileWorldBoard(legacy, candidate), result);
+    candidate.exec(
+      "DELETE FROM habitat_board_encounters WHERE agent_id='author'",
+    );
+    assert.throws(
+      () => reconcileWorldBoard(legacy, candidate),
+      /GAIA_HABITAT_MIGRATION_CONFLICT/,
+    );
+  } finally {
+    candidate.close();
+    legacy.close();
+  }
+});
+
+test("role archive CLI restores board evidence into the selected world", async (t) => {
+  const f = setup(t);
+  const original = await f.post(author, "归档作品", "需要保留来源。");
+  f.apply(author, {
+    op: "ADD",
+    category: "topic_thread",
+    scopeId: "global",
+    subjectKey: "shared:archive",
+    content: "需要保留来源。",
+    epistemicStatus: "reported",
+    importance: 0.4,
+    confidence: 0.5,
+    evidenceIds: [original.id],
+    reason: "这是作者自己的作品。",
+  });
+  const run = (data, file, ...extra) =>
+    spawnSync(
+      process.execPath,
+      [
+        "scripts/export.mjs",
+        "--data",
+        data,
+        "--agent",
+        author,
+        "--file",
+        file,
+        ...extra,
+      ],
+      { encoding: "utf8" },
+    );
+  const archive = path.join(f.root, "agent-archive.json");
+  const written = run(f.root, archive);
+  assert.equal(written.status, 0, written.stderr);
+  const expected = JSON.parse(readFileSync(archive, "utf8"));
+  assert.equal(expected.tables.cognition_evidence.length, 1);
+  const world = f.runtime.gaia.layoutDatabase();
+  const worldId = world.prepare("SELECT id FROM world").get().id;
+
+  function installation(worldId, copy) {
+    const root = temp(t);
+    const binding = {
+      worldId,
+      cutId: "a".repeat(64),
+      installationId: randomUUID(),
+    };
+    const current = { format: 1, phase: "open", ...binding };
+    const active = path.join(root, "world-generations", binding.cutId);
+    mkdirSync(path.join(active, "gaia"), { recursive: true });
+    writeFileSync(
+      path.join(root, "unification-current.json"),
+      JSON.stringify({ ...current, configPath: null }),
+    );
+    writeFileSync(
+      path.join(active, "unification-state.json"),
+      JSON.stringify(current),
+    );
+    writeFileSync(path.join(active, "config.json"), "{}");
+    const memoryFile = path.join(active, "memory.sqlite");
+    const worldFile = path.join(active, "gaia", "gaia.sqlite");
+    const store = new MemoryStore(memoryFile);
+    store.transaction(() => bindPersonalWorldGeneration(store.db, binding));
+    store.close();
+    return (async () => {
+      if (copy) await backup(world, worldFile);
+      else {
+        const fresh = new WorldKernel(worldFile, { create: true });
+        fresh.initialize();
+        initializeBoardStorage(fresh.db);
+        fresh.db.prepare("UPDATE world SET id=?").run(worldId);
+        fresh.close();
+      }
+      const db = new DatabaseSync(worldFile);
+      db.exec(
+        "CREATE TABLE world_import_batches(domain TEXT,cut_id TEXT,installation_id TEXT,world_id TEXT)",
+      );
+      db.prepare(
+        "INSERT INTO world_import_batches VALUES('garden-history',?,?,?)",
+      ).run(binding.cutId, binding.installationId, worldId);
+      db.close();
+      return { root, memoryFile, worldFile };
+    })();
+  }
+
+  assert.equal(expected.boardWorldId, worldId);
+  const target = await installation(worldId, true);
+  const lock = path.join(target.root, "process.lock");
+  writeFileSync(lock, "held by fixture");
+  const busy = run(target.root, archive, "--restore");
+  assert.match(busy.stderr, /STOP_DESTINATION_BEFORE_EXPORT_OR_RESTORE/);
+  assert.equal(readFileSync(lock, "utf8"), "held by fixture");
+  rmSync(lock);
+  const worldBefore = readFileSync(target.worldFile);
+  const restored = run(target.root, archive, "--restore");
+  assert.equal(restored.status, 0, restored.stderr);
+  const roundtrip = path.join(target.root, "roundtrip.json");
+  const exported = run(target.root, roundtrip);
+  assert.equal(exported.status, 0, exported.stderr);
+  const actual = JSON.parse(readFileSync(roundtrip, "utf8"));
+  assert.deepEqual(
+    actual.tables.cognition_evidence,
+    expected.tables.cognition_evidence,
+  );
+  assert.deepEqual(actual.tables.cognitions, expected.tables.cognitions);
+  assert.deepEqual(readFileSync(target.worldFile), worldBefore);
+
+  const unbound = temp(t);
+  const noWorld = run(unbound, archive, "--restore");
+  assert.match(noWorld.stderr, /EXPORT_WORLD_EVIDENCE_MISSING/);
+  assert.equal(existsSync(path.join(unbound, "gaia")), false);
+
+  const legacyTarget = await installation(worldId, true);
+  const legacyArchive = path.join(legacyTarget.root, "legacy-export.json");
+  const { version, agentId, exportedAt, inputVersion } = expected;
+  writeFileSync(
+    legacyArchive,
+    JSON.stringify(
+      withExportManifest(
+        { version, agentId, exportedAt, inputVersion },
+        expected.tables,
+      ),
+    ),
+  );
+  const legacy = run(legacyTarget.root, legacyArchive, "--restore");
+  assert.equal(legacy.status, 0, legacy.stderr);
+
+  for (const [id, error] of [
+    [randomUUID(), /EXPORT_WORLD_MISMATCH/],
+    [worldId, /EXPORT_WORLD_EVIDENCE_MISSING/],
+  ]) {
+    const target = await installation(id, false);
+    const denied = run(target.root, archive, "--restore");
+    assert.notEqual(denied.status, 0);
+    assert.match(denied.stderr, error);
+    const memory = new DatabaseSync(target.memoryFile, { readOnly: true });
+    assert.equal(
+      memory.prepare("SELECT count(*) AS n FROM cognitions").get().n,
+      0,
+    );
+    memory.close();
+  }
+
+  for (const revoke of [
+    "UPDATE habitat_board_entries SET removed_at=created_at WHERE id=?",
+    "DELETE FROM habitat_board_encounters WHERE entry_id=?",
+  ]) {
+    const revoked = await installation(worldId, true);
+    const revokedWorld = new DatabaseSync(revoked.worldFile);
+    revokedWorld.prepare(revoke).run(original.id);
+    revokedWorld.close();
+    const redacted = run(revoked.root, archive, "--restore");
+    assert.equal(redacted.status, 0, redacted.stderr);
+    const memory = new DatabaseSync(revoked.memoryFile, { readOnly: true });
+    assert.equal(
+      memory.prepare("SELECT count(*) AS n FROM cognition_evidence").get().n,
+      0,
+    );
+    assert.equal(
+      memory.prepare("SELECT status FROM cognitions").get().status,
+      "disputed",
+    );
+    memory.close();
+  }
+  // Keep an unverifiable old citation distinct from the new preview and full delivery.
+  const prefix = "夏".repeat(120);
+  const tail = "秋".repeat(56);
+  const long = await f.post(visitor, "长留言", prefix + tail);
+  world
+    .prepare(
+      "INSERT INTO habitat_board_encounters(agent_id,entry_id) VALUES (?,?)",
+    )
+    .run(author, long.id);
+  await f.call(author, "board_read", { mode: "posts" });
+  const previewId = `board-preview:${long.id}`;
+  const fullId = `board-confirmed:${long.id}`;
+  assert.equal(f.sources(author).read(previewId).text, prefix);
+  assert.equal(f.sources(author).read(fullId), undefined);
+  await f.see(author, long.id);
+  assert.equal(f.sources(author).read(fullId).text, prefix + tail);
+  assert.equal(f.sources(author).read(long.id), undefined);
+  f.apply(author, {
+    op: "ADD",
+    category: "topic_thread",
+    scopeId: "global",
+    subjectKey: "shared:archive-read",
+    content: "先看到开头，后来读到全文。",
+    epistemicStatus: "reported",
+    importance: 0.4,
+    confidence: 0.5,
+    evidenceIds: [previewId, fullId],
+    reason: "两次阅读均有交付回执。",
+  });
+  const withReads = path.join(f.root, "read-archive.json");
+  assert.equal(run(f.root, withReads).status, 0);
+  const beforeReads = JSON.parse(readFileSync(withReads, "utf8"));
+  const refs = beforeReads.tables.cognition_evidence.map(
+    (row) => row.source_id,
+  );
+  assert.ok(refs.includes(previewId) && refs.includes(fullId));
+  const selected = await installation(worldId, true);
+  const importedReads = run(selected.root, withReads, "--restore");
+  assert.equal(importedReads.status, 0, importedReads.stderr);
+  const afterReadsFile = path.join(selected.root, "reads-roundtrip.json");
+  assert.equal(run(selected.root, afterReadsFile).status, 0);
+  const afterReads = JSON.parse(readFileSync(afterReadsFile, "utf8"));
+  assert.deepEqual(
+    afterReads.tables.cognition_evidence,
+    beforeReads.tables.cognition_evidence,
+  );
+  assert.deepEqual(afterReads.tables.cognitions, beforeReads.tables.cognitions);
+  const restoredWorld = new DatabaseSync(selected.worldFile, {
+    readOnly: true,
+  });
+  try {
+    const source = restoredWorld.prepare(
+      "SELECT body FROM habitat_board_sources WHERE agent_id=? AND id=?",
+    );
+    assert.equal(source.get(author, previewId).body, prefix);
+    assert.equal(source.get(author, fullId).body, prefix + tail);
+    assert.equal(source.get(author, long.id), undefined);
+  } finally {
+    restoredWorld.close();
+  }
 });

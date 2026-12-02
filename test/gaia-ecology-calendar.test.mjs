@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -176,6 +177,8 @@ test("offline runner settles admitted garden days without counting offline time"
   } finally {
     world.close();
   }
+  const personal = new DatabaseSync(path.join(root, "memory.sqlite"));
+  personal.close();
   const offline = openOfflineWorld(root);
   try {
     const result = offline.world.advance(5 * DAY);

@@ -112,7 +112,7 @@ CHROME_PATH="<浏览器可执行文件绝对路径>" node test/home-book.browser
 
 小窝文字来源拒绝仍返回 `HOME_SOURCE_DENIED`。工具调用日志可同时记录固定原因 `protected-source`、`chat-source`、`unknown-legacy` 或 `source-limit`，不记录正文和来源标识。
 
-先 `room_read` 读取身份代次，再提交唯一 requestId 和 proposal（小窝提议沿用配置的有效期）（`kind: room_scene_patch` 与 operations，或 `kind: room_publish` 与 slot/title/body/source）。同一 requestId 和参数只产生一项提议，参数变化拒绝。`room_intent_list` 默认返回最多 100 项，待处理优先；支持 intentId 查询历史。主人格读取实际返回的条目才更新 lastViewedAt，来源聊天只看自己提交的最少元数据，不返正文；读取提示不算已读。回执明确返回 resolvedAt（最近接受或终态处理时间）、executedAt（原子操作提交时间）及最近失败的 lastAttemptAt/lastAttemptError；失败只保存固定安全码，状态仍为 accepted，重读当前版本后可重试。到期的 resolvedAt 为 expiresAt，表示生效时限，而非后来扫到的时间。
+先 `room_read` 读取身份代次，再提交唯一 requestId 和 proposal（小窝提议沿用配置的有效期）（`kind: room_scene_patch` 与 operations，或 `kind: room_publish` 与 slot/title/body/source）。同一 requestId 和参数只产生一项提议，参数变化拒绝。`room_intent_list` 默认返回最多 100 项，待处理优先；支持 intentId 查询历史。主人格确认收到完整列表后才更新本页条目的 `lastViewedAt`，当前结果显示查询前的记录。来源聊天只看自己提交的最少元数据，不返正文；读取提示不算已读。回执明确返回 resolvedAt（最近接受或终态处理时间）、executedAt（原子操作提交时间）及最近失败的 lastAttemptAt/lastAttemptError；失败只保存固定安全码，状态仍为 accepted，重读当前版本后可重试。到期的 resolvedAt 为 expiresAt，表示生效时限，而非后来扫到的时间。
 
 主人格可用统一的 `subject_inbox_decide` 接受、延后、拒绝或执行，也可用原有 `room_intent_resolve`。接受和执行分开，阅读具体内容仍用 `room_intent_list`。执行前先读当前房间/布局，再传 action=execute 与相应 expectedItemRevision 或 expectedLayoutRevision。一项提议只对应一项原子操作，服务端用保留的 `intent_` 请求前缀建立关联，关联、实际写入与回执同事务提交。失败回滚不占写入额度；成功重试只返回历史结果，不修改执行时间或再执行，历史成功也不代表当前仍展示。原有 room_operation_status 仍可核对关联 requestId。
 

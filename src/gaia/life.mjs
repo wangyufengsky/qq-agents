@@ -23,7 +23,16 @@ const activityTypes = new Set([
   "activity.interrupted",
   "activity.canceled",
 ]);
-const plantTypes = new Set(["plant.grew", "plant.growth-blocked"]);
+const plantTypes = new Set([
+  "plant.grew",
+  "plant.growth-blocked",
+  "ecology.plant.grew",
+  "ecology.plant.growth-blocked",
+]);
+const adoptedPotLegacyTypes = new Map([
+  ["ecology.plant.grew", "plant.grew"],
+  ["ecology.plant.growth-blocked", "plant.growth-blocked"],
+]);
 const quietPlantTypes = new Set(["plant.moisture-set"]);
 const gardenTypes = new Set([
   "mature",
@@ -58,7 +67,7 @@ const prompts = {
 /** @typedef {ReturnType<import("../memory/store.mjs").MemoryStore["bind"]>} Memory */
 /** @typedef {{id:string}} Agent */
 /** @typedef {{world:{db:Db},worldId:string,generation:string,memory:Memory}} Scope */
-/** @typedef {{place:{id:string},avatar:{id:string},entities:{id:string}[]}} View */
+/** @typedef {{place:{id:string},avatar:{id:string},entities: {id:string,kind?:string}[]}} View */
 /** @typedef {{source:"world"|"garden",seq:number,type:string,rootSeq?:number}} Ref */
 /** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null,rootSeq?:number,journalType?:string,relation?:"public"|"participant"}} Source */
 /** @typedef {{key:string,priority:number,prompt:keyof typeof prompts,intentIds:string[]}} Relevance */
@@ -263,8 +272,20 @@ export class GaiaLife {
       own = event.actorId === agent.id;
       ordinary = gardenTypes.has(type) || own;
     }
+    // Only the adopted Genesis entity continues the old condition. Keep the
+    // actual ecology event type and sequence in the opportunity's evidence.
+    const legacyEventType =
+      source === "world" &&
+      !society &&
+      entityId === "plant" &&
+      view.entities.some(
+        ({ id, kind }) => id === entityId && kind === "potted-plant",
+      )
+        ? adoptedPotLegacyTypes.get(type)
+        : undefined;
     const intentIds = matchingWorldIntentions(scope.memory, scope.worldId, {
       type,
+      legacyEventType,
       entityId,
       requestId: event.requestId,
       activityId,

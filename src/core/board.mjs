@@ -195,9 +195,11 @@ export class Board {
     if (!ids.length) return refs;
     for (const row of this.db
       .prepare(
-        `SELECT r.entry_id,s.id AS source_id,coalesce(s.post_id,s.id) AS source_post
+        `SELECT r.entry_id,s.entry_id AS source_id,coalesce(s.post_id,s.entry_id) AS source_post
         FROM json_each(?) i JOIN habitat_board_restatements r ON r.entry_id=i.value
-        LEFT JOIN habitat_board_sources s ON s.id=r.source_id AND s.agent_id=?`,
+        LEFT JOIN habitat_board_sources s ON s.agent_id=? AND s.entry_id=r.source_id
+          AND s.seq=(SELECT max(other.seq) FROM habitat_board_sources other
+            WHERE other.agent_id=s.agent_id AND other.entry_id=s.entry_id)`,
       )
       .all(JSON.stringify(ids), agentId))
       refs.set(
@@ -310,7 +312,7 @@ export class Board {
         (author.kind !== "agent" ||
           !this.db
             .prepare(
-              "SELECT 1 FROM habitat_board_sources WHERE agent_id=? AND id=?",
+              "SELECT 1 FROM habitat_board_sources WHERE agent_id=? AND entry_id=?",
             )
             .get(author.id, restatesEntryId))
       )
@@ -470,17 +472,78 @@ export class Board {
       nextOffset: offset + rows.length < total ? offset + rows.length : null,
     };
   }
-  /** @param {string} agentId @param {{id:string}[]} items */
-  noteRead(agentId, items) {
-    if (!items.length) return;
+  /** @param {string} agentId @param {{id:string,body:string,title?:string,postTitle?:string,truncated?:boolean,removedAt?:string}[]} items
+   * @param {number} now
+   */
+  recordPresentation(agentId, items, now) {
+    // Reuse the encounter cursor across authored, migrated and delivered sources.
+    // Allocating and inserting in one world transaction keeps Dream watermarks monotonic.
+    const allocate = this.db.prepare(
+      "UPDATE sqlite_sequence SET seq=seq+1 WHERE name='habitat_board_encounters' RETURNING seq",
+    );
+    const initialize = this.db.prepare(
+      "INSERT INTO sqlite_sequence(name,seq) VALUES('habitat_board_encounters',1)",
+    );
+    const existing = this.db.prepare(
+      "SELECT 1 FROM habitat_board_presentations WHERE agent_id=? AND source_id=?",
+    );
+    const unknown = this.db.prepare(
+      "SELECT 1 FROM habitat_board_legacy_unknown WHERE agent_id=? AND entry_id=?",
+    );
+    const insert = this.db.prepare(
+      "INSERT INTO habitat_board_presentations VALUES(?,?,?,?,?,?,?,?)",
+    );
+    for (const item of items) {
+      if (item.removedAt || !item.body) continue;
+      const entry = this.get(item.id);
+      if (
+        !entry ||
+        (entry.author_kind === "agent" && entry.author_id === agentId)
+      )
+        continue;
+      const kind = item.truncated ? "preview" : "full";
+      // Retain old unresolved citations independently from a newly proved full read.
+      const sourceId = item.truncated
+        ? `board-preview:${item.id}`
+        : unknown.get(agentId, item.id)
+          ? `board-confirmed:${item.id}`
+          : item.id;
+      if (existing.get(agentId, sourceId)) continue;
+      const next = allocate.get();
+      if (!next) initialize.run();
+      insert.run(
+        next?.seq ?? 1,
+        agentId,
+        item.id,
+        sourceId,
+        kind,
+        item.body,
+        item.title ?? item.postTitle ?? "",
+        new Date(now).toISOString(),
+      );
+    }
+  }
+  /** @param {string} id */
+  isVisible(id) {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM habitat_board_entries e LEFT JOIN habitat_board_entries p ON p.id=e.post_id
+      WHERE e.id=? AND e.removed_at IS NULL AND (e.post_id IS NULL OR (p.id IS NOT NULL AND p.removed_at IS NULL))`,
+        )
+        .get(id),
+    );
+  }
+  /** @param {string} agentId @param {number} last */
+  advanceRead(agentId, last) {
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO habitat_board_encounters(agent_id,entry_id) SELECT ?,value FROM json_each(?)",
+        "INSERT INTO habitat_board_reads(agent_id,seq) VALUES(?,?) ON CONFLICT(agent_id) DO UPDATE SET seq=max(seq,excluded.seq)",
       )
-      .run(agentId, JSON.stringify(items.map(({ id }) => id)));
+      .run(agentId, last);
   }
   /** Entries newer than what this agent last read, oldest first. Reading
-   * advances the agent's own marker to the last entry returned only.
+   * leaves the marker at the last confirmed presentation.
    * @param {string} agentId @param {{limit?: number}} [options] */
   unread(agentId, { limit = 10 } = {}) {
     const marker =
@@ -507,13 +570,6 @@ export class Board {
         )
         .get(marker, agentId)
     ).n;
-    const last = rows.at(-1)?.seq;
-    if (last)
-      this.db
-        .prepare(
-          "INSERT INTO habitat_board_reads(agent_id,seq) VALUES(?,?) ON CONFLICT(agent_id) DO UPDATE SET seq=max(seq,excluded.seq)",
-        )
-        .run(agentId, last);
     const items = this.entries(rows);
     return {
       items: items.map((item, i) => ({
@@ -647,7 +703,12 @@ export class Board {
           )
           .run(...key, day, new Date(now).toISOString());
       }
-      const result = this.entries([this.get(id)])[0];
+      // Removing a reaction can target a hidden thread without disclosing its contents.
+      const result = this.entries([
+        post?.removed_at && !row.removed_at
+          ? { ...row, removed_at: post.removed_at }
+          : this.get(id),
+      ])[0];
       this.db.exec("COMMIT");
       return result;
     } catch (error) {

@@ -4,6 +4,15 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { parsePersistedConfig } from "../core/config.mjs";
+import {
+  checkMissingPersonalDatabase,
+  selectedWorldPaths,
+  checkWorldStartup,
+  currentFile,
+  stateFile,
+  selector,
+} from "./generation.mjs";
+import { readState } from "../core/state-file.mjs";
 import { readCutConfig } from "./migration-config.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 import { sharedSourceAtCut } from "./habitat-layout.mjs";
@@ -82,7 +91,42 @@ function clock(db) {
 
 /** @param {string} data @param {string} [config] */
 export function inspectWorldSource(data, config) {
-  return inspectWorldFiles(worldSourcePaths(data, config));
+  const files = worldSourcePaths(data, config);
+  if (
+    [currentFile, stateFile, "world-generations"].some((name) =>
+      fs.existsSync(path.join(files.root, name)),
+    )
+  )
+    throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+  checkMissingPersonalDatabase(files.root, files.config);
+  return inspectWorldFiles(files);
+}
+
+/** Inventory may inspect a published selector without treating the cold root
+ * as another source for migration.
+ * @param {string} root @param {string} [config] */
+export function inspectInstallation(root, config) {
+  const marker = path.join(root, currentFile);
+  if (fs.existsSync(marker)) {
+    const record = selector.parse(readState(marker));
+    if (record.phase !== "open")
+      return {
+        source: "interrupted",
+        phase: record.phase,
+        cutId: record.cutId,
+      };
+    const active = selectedWorldPaths(root, config);
+    checkWorldStartup(active);
+    return {
+      source: "active",
+      phase: record.phase,
+      cutId: record.cutId,
+      worldId: record.worldId,
+    };
+  }
+  if (fs.existsSync(path.join(root, "world-generations")))
+    return { source: "interrupted" };
+  return inspectWorldSource(root, config);
 }
 
 /** @param {Pick<ReturnType<typeof worldSourcePaths>,"root"|"config"|"memory"|"world">} files */

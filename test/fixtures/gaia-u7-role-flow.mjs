@@ -7,10 +7,12 @@ import {
   allDreamSources,
   dreamSources,
 } from "../../src/dream/source-filter.mjs";
+import { commitDream, startDream } from "../../src/dream/store.mjs";
 import { installWorldPack } from "../../src/gaia/world-packs.mjs";
 import { SOCIAL_ADMIN_PRINCIPAL } from "../../src/home/social-policy.mjs";
 import { MemoryStore } from "../../src/memory/store.mjs";
 import { readWorldIntention } from "../../src/memory/world-intentions.mjs";
+import { MediaStore } from "../../src/tools/media.mjs";
 
 /** Run real role protocols against the selected persistent generation without a model or QQ. */
 export async function continueMigratedResidents(root, old, worldId) {
@@ -19,6 +21,9 @@ export async function continueMigratedResidents(root, old, worldId) {
   for (const role of configStore.value.agents) {
     role.paused = false;
     role.subject.offlineReview = true;
+    role.dream.enabled = true;
+    role.dream.cognitive.enabled = true;
+    if (!role.tools.includes("sticker_read")) role.tools.push("sticker_read");
   }
   const memory = new MemoryStore(path.join(root, "memory.sqlite"));
   let wall = Date.now();
@@ -33,10 +38,81 @@ export async function continueMigratedResidents(root, old, worldId) {
       },
     });
     runtime.initializeRuntime();
+    runtime.media = new MediaStore(path.join(root, "media"));
     const [owner, peer, other] = configStore.value.agents.map(({ id }) =>
       runtime.makeContext(id, "@subject"),
     );
     const world = runtime.gaia.boundWorld(owner.agentId);
+    const readImage = (id) =>
+      runtime.callModelTool(
+        runtime.makeContext(owner.agentId, "private:30000"),
+        "sticker_read",
+        { mediaId: id },
+      );
+    // The room photo was also used in a protected context in the old install.
+    await assert.rejects(readImage(old.mediaId), /RECALL_SOURCE_NOT_ALLOWED/);
+    const photo = await readImage(old.inFlight.mediaId);
+    assert.ok(
+      photo.content.some(
+        ({ type, mimeType, data }) =>
+          type === "image" && mimeType === "image/png" && data.length > 0,
+      ),
+    );
+    const board = await runtime.callModelTool(peer, "board_read", {
+      postId: old.boardPostId,
+    });
+    assert.equal(board.post.body, "用于核对留言板和原已读。");
+
+    const { snapshot } = startDream(runtime, peer.agentId, {
+      backendId: "no-model-fixture",
+      model: "no-model-fixture",
+      batchSize: 100,
+    });
+    const source = snapshot.items.find(
+      ({ type, board }) =>
+        type === "board" && board?.entryId === old.boardPostId,
+    );
+    assert.ok(source);
+    const cognitionText = "旧装留言在封存后仍可作为新确认的阅读依据。";
+    const committed = commitDream(
+      runtime,
+      snapshot,
+      {
+        schemaVersion: 1,
+        operations: [
+          {
+            op: "ADD",
+            category: "topic_thread",
+            scopeId: "global",
+            subjectKey: "shared:u7-retired-board",
+            content: cognitionText,
+            epistemicStatus: "reported",
+            importance: 0.4,
+            confidence: 0.5,
+            evidenceIds: [source.id],
+            reason: "本次确认读到了旧装迁入的原帖。",
+          },
+        ],
+        awakeningSummary: "",
+        noChangesReason: null,
+      },
+      {
+        privateRead: new Set([source.id]),
+        fingerprints: new Map([[source.id, source.fingerprint]]),
+        maxOps: 10,
+      },
+    );
+    assert.equal(committed.changesCount, 1);
+    const dreams = await runtime.callModelTool(peer, "dream_search", {
+      query: "旧装留言在封存后",
+      kind: "cognition",
+    });
+    assert.equal(dreams.items.length, 1);
+    const cognition = await runtime.callModelTool(peer, "dream_read", {
+      id: dreams.items[0].id,
+    });
+    assert.equal(cognition.body, cognitionText);
+    assert.ok(cognition.evidenceIds.includes(source.id));
     const view = (who) => runtime.gaia.observeFor(who.agentId, who);
     const offer = (who, action, test = () => true) => {
       const result = view(who).availableActions.find(

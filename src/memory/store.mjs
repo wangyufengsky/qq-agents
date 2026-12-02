@@ -273,10 +273,10 @@ export class MemoryStore {
   transaction(fn) {
     return withImmediateTransaction(this.db, fn);
   }
-  bind(agentId) {
+  bind(agentId, { reconcileBoard = true } = {}) {
     assertMemoryAgentId(agentId);
     try {
-      reconcileBoardWithdrawals(this.db);
+      if (reconcileBoard) reconcileBoardWithdrawals(this.db);
     } catch (error) {
       // An unavailable world must fail its evidence reads, independently of chat memory.
       if (error?.message !== "GAIA_HOST_UNAVAILABLE") throw error;
@@ -1530,12 +1530,15 @@ class AgentMemory {
   }
   export() {
     reconcileBoardWithdrawals(this.db);
-    const attached = Boolean(worldEvidenceConnection(this.db));
-    return withGardenExportPrivacy(this.db, this.agentId, attached, () =>
-      this.#exportTables(attached),
+    const evidence = worldEvidenceConnection(this.db);
+    return withGardenExportPrivacy(
+      this.db,
+      this.agentId,
+      Boolean(evidence),
+      () => this.#exportTables(evidence?.worldId),
     );
   }
-  #exportTables(attached) {
+  #exportTables(worldId) {
     const tables = {};
     // Restore reassigns seq in export order; keep it ascending so equal-time order survives.
     for (const name of EXPORT_TABLES) {
@@ -1547,7 +1550,7 @@ class AgentMemory {
         .all(this.agentId);
     }
     tables.events = tables.events.filter((row) =>
-      gardenEvidenceAllowed(this.db, row, attached),
+      gardenEvidenceAllowed(this.db, row, Boolean(worldId)),
     );
     tables.person_notes = tables.person_notes.map((row) => ({
       ...row,
@@ -1563,6 +1566,14 @@ class AgentMemory {
     );
     for (const [table, rows] of Object.entries(tables))
       tables[table] = rows.map((row) => socialSafeExportRow(table, row));
-    return withExportManifest(exportHeader(this.agentId, now()), tables);
+    const boardWorldId = tables.cognition_evidence.some(
+      (row) => row.source_type === "board",
+    )
+      ? worldId
+      : undefined;
+    return withExportManifest(
+      exportHeader(this.agentId, now(), boardWorldId),
+      tables,
+    );
   }
 }

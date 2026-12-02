@@ -283,9 +283,10 @@ export class Embodiment {
             'stage',json_extract(entities.state,'$.status'),
             'cropId',json_extract(entities.state,'$.cropId'),
             'moist',json_extract(entities.state,'$.water')>json_extract(entities.state,'$.rules.lowWater')
-          ) ELSE entities.state END AS state
+          ) WHEN kind='potted-plant' THEN json_remove(entities.state,'$.stageTransitions')
+          ELSE entities.state END AS state
           FROM entities JOIN places ON place_id=places.id
-          WHERE place_id=? AND kind NOT IN ('avatar','society-item','world-internal')
+          WHERE place_id=? AND kind NOT IN ('avatar','society-item','world-internal','archived-genesis-plant','archived-genesis-pot')
           AND (kind<>'cultivated-plant' OR container_id IS NOT NULL)
           AND (access='public' OR (access='private' AND places.owner=?))
           AND (? IS NULL OR entities.id=?) ORDER BY entities.id`,
@@ -341,7 +342,11 @@ export class Embodiment {
           expectedVersion: avatar.version,
         });
       for (const entity of entities) {
-        if (entity.kind !== "plant" || this.targetBusy(entity.id)) continue;
+        if (
+          !["plant", "potted-plant"].includes(entity.kind) ||
+          this.targetBusy(entity.id)
+        )
+          continue;
         availableActions.push(
           {
             action: "set-moisture",
@@ -509,7 +514,7 @@ export class Embodiment {
       return { status: "succeeded", eventSeq };
     }
     const [entity] = this.#visibleEntities(avatar, agentId, target);
-    if (!entity || entity.kind !== "plant")
+    if (!entity || !["plant", "potted-plant"].includes(entity.kind))
       return reject("GAIA_TARGET_UNAVAILABLE");
     if (activity || this.targetBusy(entity.id))
       return reject("GAIA_ACTIVITY_BUSY");
@@ -562,7 +567,7 @@ export class Embodiment {
         JOIN entities AS actor ON actor.id=avatars.entity_id
         JOIN entities AS target ON target.id=? AND target.place_id=actor.place_id
         JOIN places ON places.id=actor.place_id
-        WHERE actor.id=? AND actor.place_id=? AND target.kind='plant'
+        WHERE actor.id=? AND actor.place_id=? AND target.kind IN ('plant','potted-plant')
         AND (places.access='public' OR (places.access='private' AND places.owner=avatars.agent_id))`,
       )
       .get(activity.target_id, avatarId, activity.place_id);

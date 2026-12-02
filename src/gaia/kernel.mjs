@@ -9,6 +9,7 @@ import {
   setPotMoisture,
 } from "./ecology-pot.mjs";
 import { CARE_RULE, Embodiment, normalizeAction } from "./embodiment.mjs";
+import { worldEventPage } from "./event-page.mjs";
 import { openWorldDatabase } from "./storage.mjs";
 import { ensureFacilities } from "./society-items.mjs";
 import { state } from "./society-state.mjs";
@@ -17,11 +18,11 @@ import {
   CULTIVATED_CALENDAR_JOB,
   settleCultivatedCalendar,
 } from "./ecology-calendar-queue.mjs";
-import { completeGrowth } from "./ecology-growth.mjs";
+import { retireGenesisPot, genesisFixtureEnabled } from "./ecology-storage.mjs";
+import { completeGrowth, STAGE_TRANSITION_RULE } from "./ecology-growth.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 
 const MAX_BATCH = 1000;
-const MAX_EVENT_PAGE = 1000;
 
 /** @typedef {{id:string,logical_ms:number,target_ms:number,wall_high_ms:number,paused:number,rule_version:number}} WorldRow */
 /** @typedef {{id:string,due_ms:number,rule:string,entity_id:string,cause_seq:number}} DueRow */
@@ -71,8 +72,18 @@ export class WorldKernel {
   /** @type {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime|undefined} */
   #cultivatedCalendar;
 
-  /** @param {string} file */
-  constructor(file, { clock = Date.now, batchSize = 32, create = false } = {}) {
+  /** @param {string} file @param {{clock?:()=>number,batchSize?:number,create?:boolean,readOnly?:boolean,expectedWorldId?:string,personalHistory?:import("node:sqlite").DatabaseSync}} [options] */
+  constructor(
+    file,
+    {
+      clock = Date.now,
+      batchSize = 32,
+      create = false,
+      readOnly = false,
+      expectedWorldId,
+      personalHistory,
+    } = {},
+  ) {
     if (
       typeof clock !== "function" ||
       !nonNegativeInteger(batchSize) ||
@@ -80,7 +91,13 @@ export class WorldKernel {
       batchSize > MAX_BATCH
     )
       throw Error("GAIA_OPTIONS_INVALID");
-    this.db = openWorldDatabase(file, { create });
+    this.db = openWorldDatabase(file, { create, readOnly, expectedWorldId });
+    try {
+      if (!readOnly) retireGenesisPot(this.db, personalHistory);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.clock = clock;
     this.batchSize = batchSize;
     this.#embodiment = new Embodiment(this.db, {
@@ -279,28 +296,8 @@ export class WorldKernel {
   }
 
   events(after = 0, limit = 100) {
-    if (
-      !nonNegativeInteger(after) ||
-      !nonNegativeInteger(limit) ||
-      !limit ||
-      limit > MAX_EVENT_PAGE
-    )
-      throw Error("GAIA_EVENT_PAGE_INVALID");
     this.#world();
-    return this.db
-      .prepare("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?")
-      .all(after, limit)
-      .map((row) => ({
-        seq: row.seq,
-        atMs: row.at_ms,
-        type: row.type,
-        entityId: row.entity_id,
-        ...(row.place_id !== null && { placeId: row.place_id }),
-        causeSeq: row.cause_seq,
-        requestId: row.request_id,
-        rule: row.rule,
-        payload: JSON.parse(/** @type {string} */ (row.payload)),
-      }));
+    return worldEventPage(this.db, after, limit);
   }
 
   /** @param {string} agentId @param {number} after @param {number} limit
@@ -409,6 +406,15 @@ export class WorldKernel {
 
   #snapshot() {
     const world = this.#world();
+    const schemaVersion = Number(
+      this.db.prepare("PRAGMA user_version").get()?.user_version,
+    );
+    const unifiedGrowth = schemaVersion >= 6;
+    const pendingRules = this.db.prepare(
+      `SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules
+      ${unifiedGrowth ? "WHERE blocked=0 AND (growth_source IS NULL OR growth_source='genesis' OR rule=?)" : ""}
+      ORDER BY due_ms,id`,
+    );
     return {
       worldId: world.id,
       logicalMs: world.logical_ms,
@@ -417,7 +423,10 @@ export class WorldKernel {
       paused: Boolean(world.paused),
       backlogMs: world.target_ms - world.logical_ms,
       backlogged: Boolean(
-        nextWorldDeadline(this.db)(world.logical_ms, world.target_ms),
+        nextWorldDeadline(this.db, schemaVersion)(
+          world.logical_ms,
+          world.target_ms,
+        ),
       ),
       ruleVersion: world.rule_version,
       places: this.db
@@ -437,11 +446,9 @@ export class WorldKernel {
           ...entity,
           state: JSON.parse(/** @type {string} */ (entity.state)),
         })),
-      pendingRules: this.db
-        .prepare(
-          "SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules WHERE growth_source IS NULL OR growth_source='genesis' ORDER BY due_ms,id",
-        )
-        .all(),
+      pendingRules: unifiedGrowth
+        ? pendingRules.all(STAGE_TRANSITION_RULE)
+        : pendingRules.all(),
     };
   }
 
@@ -565,7 +572,9 @@ export class WorldKernel {
     if (!this.#settleBeforeMutation(world))
       return { error: "GAIA_BACKLOG_PENDING" };
     const entity = this.db
-      .prepare("SELECT id,version FROM entities WHERE id=? AND kind='plant'")
+      .prepare(
+        "SELECT id,version FROM entities WHERE id=? AND kind IN ('plant','potted-plant')",
+      )
       .get(command.target);
     if (!entity) return { error: "GAIA_TARGET_UNAVAILABLE" };
     if (command.expectedVersion !== entity.version)
@@ -582,6 +591,8 @@ export class WorldKernel {
    */
   #changeMoisture(at, command, fields) {
     const entity = this.#entity(command.target);
+    if (entity.kind === "plant" && !genesisFixtureEnabled(this.db))
+      throw Error("GAIA_TARGET_UNAVAILABLE");
     const change = setPotMoisture(command, entity, at);
     const entityVersion = this.#writeEntity(entity, change.state);
     const related =
@@ -641,7 +652,7 @@ export class WorldKernel {
   #schedule(due, causeSeq) {
     this.db
       .prepare(
-        "INSERT INTO scheduled_rules(id,rule,due_ms,entity_id,cause_seq,growth_source) VALUES(?,?,?,?,?,CASE WHEN ?='plant.grow@1' THEN 'genesis' END) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO scheduled_rules(id,rule,due_ms,entity_id,cause_seq,growth_source) VALUES(?,?,?,?,?,CASE WHEN ?='plant.grow@1' THEN 'genesis' WHEN ?=? THEN 'cultivated' END) ON CONFLICT(id) DO NOTHING",
       )
       .run(
         due.id,
@@ -650,6 +661,8 @@ export class WorldKernel {
         due.entityId,
         causeSeq,
         due.rule,
+        due.rule,
+        STAGE_TRANSITION_RULE,
       );
   }
 
@@ -666,7 +679,8 @@ export class WorldKernel {
       return;
     }
     const evaluate = RULES.get(due.rule);
-    if (!evaluate) throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
+    if (!evaluate || !genesisFixtureEnabled(this.db))
+      throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
     const entity = this.#entity(due.entity_id);
     const result = evaluate(entity, due.due_ms);
     const eventSeq = completeGrowth(

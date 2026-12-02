@@ -3,6 +3,7 @@ import { expireActivity } from "./society-activities.mjs";
 import { expireGift, expireItemUse, expireProposal } from "./society-items.mjs";
 import { expireCreationProposal } from "./creation-scene.mjs";
 import { settleCultivatedGrowth } from "./ecology-cultivated-jobs.mjs";
+import { settlePlantStage } from "./ecology-growth.mjs";
 import { settlePackRule } from "./world-packs.mjs";
 
 /** @typedef {import("./society-state.mjs").State} State */
@@ -14,6 +15,7 @@ const rules = {
   proposal: expireProposal,
   scene: expireCreationProposal,
   pack: settlePackRule,
+  stage: settlePlantStage,
   cultivated: settleCultivatedGrowth,
 };
 /** @typedef {{kind:"native"|keyof typeof rules,id:string,dueMs:number}} Deadline */
@@ -22,14 +24,27 @@ const rules = {
  * The extension stores own their state and rules. Their deadlines share the
  * native clock and ordering, including the durable tie-break between sources.
  * @param {import("node:sqlite").DatabaseSync} db
+ * @param {number} [schemaVersion] Supply the existing schema for an offline snapshot.
  */
-export function nextWorldDeadline(db) {
+export function nextWorldDeadline(db, schemaVersion = 6) {
+  const unifiedGrowth = schemaVersion >= 6;
+  const society = schemaVersion >= 4;
+  const creation = schemaVersion >= 5;
+  const separatePacks = schemaVersion === 5;
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
-        CASE WHEN growth_source IN ('pack','cultivated') THEN growth_source ELSE 'native' END AS kind
-      FROM scheduled_rules WHERE blocked=0 AND due_ms<=:target ORDER BY dueMs,kind,id LIMIT 1
-    ), activity AS (
+        ${
+          unifiedGrowth
+            ? `CASE WHEN rule='plant.stage-transition@1' THEN 'stage'
+          WHEN growth_source IN ('pack','cultivated') THEN growth_source ELSE 'native' END`
+            : "'native'"
+        } AS kind
+      FROM scheduled_rules WHERE ${unifiedGrowth ? "blocked=0 AND " : ""}due_ms<=:target
+      ORDER BY dueMs,kind,id LIMIT 1
+    ) ${
+      society
+        ? `, activity AS (
       SELECT id,due_ms AS dueMs FROM society_activities
       WHERE status IN ('open','active') AND due_ms<=:target
       ORDER BY due_ms,id LIMIT 1
@@ -47,20 +62,43 @@ export function nextWorldDeadline(db) {
     ), proposal AS (
       SELECT id,due_ms AS dueMs FROM society_proposals
       WHERE status='open' AND due_ms<=:target ORDER BY due_ms,id LIMIT 1
-    ), scene AS (
+    )`
+        : ""
+    }
+    ${
+      creation
+        ? `, scene AS (
       SELECT id,due_ms AS dueMs FROM creation_space_proposals
-      WHERE status='open' AND due_ms<=:target ORDER BY due_ms,id LIMIT 1
-    )
+      WHERE status='open' AND due_ms<=:target ORDER BY dueMs,id LIMIT 1
+    )`
+        : ""
+    }
+    ${
+      separatePacks
+        ? `, pack AS (
+      SELECT entity_id AS id,due_ms AS dueMs FROM pack_due
+      WHERE blocked=0 AND due_ms<=:target ORDER BY dueMs,id LIMIT 1
+    )`
+        : ""
+    }
     SELECT kind,id,dueMs FROM queued
+    ${
+      society
+        ? `
     UNION ALL SELECT 'activity',id,dueMs FROM activity
     UNION ALL SELECT 'gift',id,dueMs FROM gift
     UNION ALL SELECT 'use',id,dueMs FROM item_use
-    UNION ALL SELECT 'proposal',id,dueMs FROM proposal
-    UNION ALL SELECT 'scene',id,dueMs FROM scene
+    UNION ALL SELECT 'proposal',id,dueMs FROM proposal`
+        : ""
+    }
+    ${creation ? "UNION ALL SELECT 'scene',id,dueMs FROM scene" : ""}
+    ${separatePacks ? "UNION ALL SELECT 'pack',id,dueMs FROM pack" : ""}
     ORDER BY dueMs,kind,id LIMIT 1
   `);
   return (/** @type {number} */ logical, /** @type {number} */ target) =>
-    /** @type {Deadline|undefined} */ (query.get({ logical, target }));
+    /** @type {Deadline|undefined} */ (
+      query.get(society ? { logical, target } : { target })
+    );
 }
 
 /** @param {State} ctx @param {Exclude<Deadline["kind"],"native">} kind @param {string} id */

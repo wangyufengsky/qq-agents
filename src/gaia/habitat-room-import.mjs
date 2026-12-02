@@ -123,7 +123,7 @@ export function importWorldBoard(memory, candidate) {
     // Imported posts cannot create new encounters. Preserve the recorded
     // source IDs and positions, including gaps in encounter coverage.
     candidate.exec("DROP TRIGGER habitat_board_author_encounter");
-    const imported = copyContentRows(memory, candidate, board);
+    const imported = copyContentRows(candidate, boardRows(memory));
     initializeBoardStorage(candidate);
     if (
       memory
@@ -162,13 +162,12 @@ export function importWorldStories(memory, candidate) {
 function importContent(memory, candidate, mapping) {
   return withImportTransaction(candidate, () => {
     initializeWorldLayouts(candidate);
-    return copyContentRows(memory, candidate, mapping);
+    return copyContentRows(candidate, contentRows(memory, mapping));
   });
 }
 
-/** @param {Db|null} memory @param {Db} candidate @param {string[][]} mapping */
-function copyContentRows(memory, candidate, mapping) {
-  const records = contentRows(memory, mapping);
+/** @param {Db} candidate @param {ReturnType<typeof contentRows>} records */
+function copyContentRows(candidate, records) {
   for (const { target, columns, rows } of records) {
     const fields = columns.split(",");
     const insert = candidate.prepare(
@@ -234,5 +233,52 @@ export function reconcileWorldStories(memory, candidate) {
 
 /** @param {Db|null} memory @param {Db} candidate */
 export function reconcileWorldBoard(memory, candidate) {
-  return reconcileContentRows(candidate, contentRows(memory, board));
+  return reconcileContentRows(candidate, boardRows(memory));
+}
+
+/** @param {Db|null} memory */
+function boardRows(memory) {
+  const records = contentRows(memory, board);
+  if (
+    !memory ||
+    !hasTable(memory, "board_entries") ||
+    hasTable(memory, "board_encounters")
+  )
+    return records;
+
+  // Match the upgrade that first introduced encounters. Its read watermarks
+  // and seen mentions establish the historical relationship, without a receipt
+  // for the exact excerpt delivered to the model.
+  const mentions = hasTable(memory, "board_mention_seen")
+    ? "UNION SELECT m.agent_id,e.id FROM board_mention_seen m JOIN board_entries e ON e.seq=m.entry_seq"
+    : "";
+  const reads = hasTable(memory, "board_reads")
+    ? "UNION SELECT m.agent_id,e.id FROM board_reads m JOIN board_entries e ON e.seq<=m.seq"
+    : "";
+  const encounters = memory
+    .prepare(
+      `
+    SELECT row_number() OVER (ORDER BY agent_id,entry_id) AS seq,agent_id,entry_id
+    FROM (
+      SELECT author_id AS agent_id,id AS entry_id FROM board_entries WHERE author_kind='agent'
+      UNION SELECT author_id,post_id FROM board_entries WHERE author_kind='agent' AND post_id IS NOT NULL
+      UNION SELECT author_id,reply_to FROM board_entries WHERE author_kind='agent' AND reply_to IS NOT NULL
+      ${mentions}
+      ${reads}
+    ) ORDER BY seq
+  `,
+    )
+    .all();
+  for (const record of records)
+    if (record.target === "habitat_board_encounters") record.rows = encounters;
+  return records;
+}
+
+/** @param {Db} memory @param {string} name */
+function hasTable(memory, name) {
+  return Boolean(
+    memory
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+      .get(name),
+  );
 }

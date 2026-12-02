@@ -16,8 +16,9 @@ function fileIdentity(file) {
  * @param {Db} db */
 export function initializeWorldEvidence(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS psyche_board_withdrawals(world_id TEXT PRIMARY KEY,last_seq INTEGER NOT NULL);
-    CREATE TEMP VIEW IF NOT EXISTS world_board_evidence(seq,agent_id,id,author_kind,author_id,post_id,title,body,created_at) AS
-    SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE 0;
+    CREATE TEMP VIEW IF NOT EXISTS world_board_evidence(seq,agent_id,id,author_kind,author_id,post_id,title,body,created_at,entry_id,encounter_kind) AS
+    SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE 0;
+    CREATE TEMP VIEW IF NOT EXISTS world_board_legacy_unknown(agent_id,entry_id,seq) AS SELECT NULL,NULL,NULL WHERE 0;
     CREATE TEMP VIEW IF NOT EXISTS world_board_restatements(entry_id,source_id) AS SELECT NULL,NULL WHERE 0;`);
 }
 
@@ -34,6 +35,7 @@ function disconnect(db, current) {
   if (!current.connected) return;
   db.exec(`DROP VIEW IF EXISTS temp.world_board_evidence;
     DROP VIEW IF EXISTS temp.world_board_restatements;
+    DROP VIEW IF EXISTS temp.world_board_legacy_unknown;
     DETACH DATABASE gaia_evidence;`);
   current.connected = false;
   initializeWorldEvidence(db);
@@ -68,10 +70,30 @@ function connect(db, candidate) {
       fileIdentity(candidate.file) !== candidate.identity
     )
       throw Error("GAIA_HOST_UNAVAILABLE");
-    db.prepare("SELECT * FROM gaia_evidence.habitat_board_sources LIMIT 0");
+    const currentBoard = Boolean(
+      db
+        .prepare(
+          "SELECT 1 FROM gaia_evidence.sqlite_schema WHERE type='view' AND name='habitat_board_legacy_unknown'",
+        )
+        .get(),
+    );
+    const boardSources = currentBoard
+      ? "SELECT * FROM gaia_evidence.habitat_board_sources"
+      : `SELECT seq,agent_id,id,author_kind,author_id,post_id,title,body,created_at,
+           id AS entry_id,'authored' AS encounter_kind FROM gaia_evidence.habitat_board_sources
+         WHERE author_kind='agent' AND author_id=agent_id`;
+    const legacyUnknown = currentBoard
+      ? "SELECT * FROM gaia_evidence.habitat_board_legacy_unknown"
+      : `SELECT agent_id,id AS entry_id,seq FROM gaia_evidence.habitat_board_sources
+         WHERE NOT (author_kind='agent' AND author_id=agent_id)`;
+    // Read-only archive workers may attach a pre-upgrade world. Use the same
+    // proof policy without requiring a schema write on the archived copy.
+    db.prepare(boardSources + " LIMIT 0");
     db.exec(`DROP VIEW IF EXISTS temp.world_board_evidence;
       DROP VIEW IF EXISTS temp.world_board_restatements;
-      CREATE TEMP VIEW world_board_evidence AS SELECT * FROM gaia_evidence.habitat_board_sources;
+      DROP VIEW IF EXISTS temp.world_board_legacy_unknown;
+      CREATE TEMP VIEW world_board_evidence AS ${boardSources};
+      CREATE TEMP VIEW world_board_legacy_unknown AS ${legacyUnknown};
       CREATE TEMP VIEW world_board_restatements AS SELECT * FROM gaia_evidence.habitat_board_restatements;`);
   } catch (error) {
     disconnect(db, candidate);
@@ -138,7 +160,7 @@ export function reconcileBoardWithdrawals(db) {
     db.prepare(
       `INSERT INTO dream_privacy_purge(agent_id,source_id,source_type,source_revision)
       SELECT DISTINCT e.agent_id,e.source_id,'board',NULL FROM cognition_evidence e
-      JOIN gaia_evidence.habitat_board_withdrawals w ON w.entry_id=e.source_id
+      JOIN gaia_evidence.habitat_board_withdrawals w ON e.source_id IN (w.entry_id,'board-preview:' || w.entry_id,'board-confirmed:' || w.entry_id)
       WHERE e.source_type='board' AND w.seq>? AND w.seq<=?`,
     ).run(after, through);
     db.prepare(

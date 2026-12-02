@@ -121,7 +121,7 @@ try {
   if (workerData.offline) {
     // Older installations can be upgraded for export on the private copy.
     const { MemoryStore } = await import("./store.mjs");
-    new MemoryStore(snapshot).close();
+    new MemoryStore(snapshot, { worldFile: workerData.worldFile }).close();
   }
   // Redact on the private copy before streaming any derivative text.
   db = new DatabaseSync(snapshot);
@@ -182,7 +182,16 @@ try {
     let offset = 0;
     while (offset < buffer.length) offset += fs.writeSync(fd, buffer, offset);
   };
-  const header = exportHeader(agentId, new Date().toISOString());
+  const boardWorldId =
+    evidence &&
+    db
+      .prepare(
+        "SELECT 1 FROM cognition_evidence WHERE agent_id=? AND source_type='board' LIMIT 1",
+      )
+      .get(agentId)
+      ? evidence.worldId
+      : undefined;
+  const header = exportHeader(agentId, new Date().toISOString(), boardWorldId);
   const digest = exportDigest(header),
     counts = {};
   write(JSON.stringify(header).slice(0, -1) + ',"tables":{');

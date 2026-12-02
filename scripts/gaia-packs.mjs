@@ -52,7 +52,7 @@ function main([command, ...args]) {
 
   const { data = "", manifest = "", pack = "", version = "" } = values;
   if (command === "verify") return verifyWorldPack(readManifest(manifest));
-  const offline = openOfflineWorld(data);
+  const offline = openOfflineWorld(data, false, command === "list");
   const { world } = offline;
   try {
     world.status();

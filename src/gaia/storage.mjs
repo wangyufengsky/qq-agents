@@ -12,7 +12,8 @@ import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 7;
+// Version 8 persists generic plant stage deadlines which older writers cannot dispatch.
+const schemaVersion = 8;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -97,22 +98,55 @@ function check(info, create) {
 /**
  * Historical evidence can consult an existing authority without initializing,
  * migrating or starting its world.
- * @template T @param {string} file @param {(db:DatabaseSync)=>T} read
+ * Only the owner of a reserved initialization may inspect an empty database.
+ * @template T @param {string} file @param {(db:DatabaseSync,info:ReturnType<typeof identity>)=>T} read
+ * @param {{allowEmpty?:boolean}} [options]
  */
-export function readWorldDatabase(file, read) {
+export function readWorldDatabase(file, read, { allowEmpty = false } = {}) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    check(identity(db), false);
-    return read(db);
+    const info = identity(db);
+    check(info, allowEmpty);
+    return read(db, info);
   } finally {
     db.close();
   }
 }
 
+export class WorldIdentityMismatch extends Error {
+  constructor() {
+    super("GAIA_DATABASE_INCOMPATIBLE");
+  }
+}
+
+/** @param {DatabaseSync} db @param {string|undefined} expectedWorldId */
+function checkWorldId(db, expectedWorldId) {
+  if (
+    expectedWorldId !== undefined &&
+    db.prepare("SELECT id FROM world").get()?.id !== expectedWorldId
+  )
+    throw new WorldIdentityMismatch();
+}
+
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
- * @param {string} file @param {{create?:boolean}} [options]
+ * @param {string} file @param {{create?:boolean,readOnly?:boolean,expectedWorldId?:string}} [options]
  */
-export function openWorldDatabase(file, { create = false } = {}) {
+export function openWorldDatabase(
+  file,
+  { create = false, readOnly = false, expectedWorldId } = {},
+) {
+  if (readOnly) {
+    if (!fs.existsSync(file)) throw Error("GAIA_NOT_INITIALIZED");
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      check(identity(db), false);
+      checkWorldId(db, expectedWorldId);
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   if (file !== ":memory:") {
     if (create) {
       try {
@@ -130,6 +164,7 @@ export function openWorldDatabase(file, { create = false } = {}) {
   try {
     db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
     check(identity(db), create);
+    checkWorldId(db, expectedWorldId);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
     if (identity(db).version !== schemaVersion) {
       // Rebuilding referenced item tables needs foreign_keys disabled before BEGIN.

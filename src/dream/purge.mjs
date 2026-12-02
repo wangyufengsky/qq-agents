@@ -231,7 +231,8 @@ export function reconcileDreamPurges(memory) {
       (source_type='event' AND NOT EXISTS(SELECT 1 FROM events WHERE agent_id=e.agent_id AND id=e.source_id))
       OR (source_type='diary' AND NOT EXISTS(SELECT 1 FROM diaries WHERE agent_id=e.agent_id AND id=e.source_id))
       OR (source_type='diary' AND source_revision>0 AND NOT EXISTS(SELECT 1 FROM diary_revisions WHERE id=e.source_id AND revision=e.source_revision))
-      OR (source_type='board' AND NOT EXISTS(SELECT 1 FROM world_board_evidence WHERE agent_id=e.agent_id AND id=e.source_id))
+      OR (source_type='board' AND NOT EXISTS(SELECT 1 FROM world_board_evidence WHERE agent_id=e.agent_id AND id=e.source_id)
+        AND NOT EXISTS(SELECT 1 FROM world_board_legacy_unknown WHERE agent_id=e.agent_id AND entry_id=e.source_id))
       OR (source_type='correction' AND NOT EXISTS(SELECT 1 FROM memory_corrections WHERE agent_id=e.agent_id AND id=e.source_id))
     )
     UNION

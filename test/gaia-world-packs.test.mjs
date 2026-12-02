@@ -1,3 +1,5 @@
+import { writeState } from "../src/core/state-file.mjs";
+import { realpathSync } from "node:fs";
 import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
 import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
@@ -40,6 +42,12 @@ function fixture(t, { install = true } = {}) {
   const open = (create) => new WorldKernel(file, { clock: () => time, create });
   let world = open(true);
   world.initialize();
+  writeState(join(dir, "standalone-world.json"), {
+    format: 1,
+    phase: "ready",
+    directory: realpathSync(dir),
+    worldId: world.clockState().worldId,
+  });
   seedGenesisPlant(world);
   world.setupCommunity();
   for (const role of [owner, helper, outsider])
@@ -321,6 +329,54 @@ test("Transferring a displayed work clears its display until an owner chooses to
   );
 });
 
+test("public placement and return clear a pack private-room display across restart", (t) => {
+  const f = fixture(t);
+  const move = (target) =>
+    ok(
+      f.world.act(owner, {
+        requestId: randomUUID(),
+        action: "move",
+        target,
+        expectedVersion: f.world.observe(owner).avatar.version,
+      }),
+    );
+  ok(f.act(owner, "materials.claim", pack));
+  const work = ok(f.act(owner, "item.craft", { ...pack, recipeId: "rose" }));
+  move("hall");
+  const room = f.world.db
+    .prepare("SELECT room_id FROM avatars WHERE agent_id=?")
+    .get(owner).room_id;
+  move(room);
+  const displayed = ok(f.act(owner, "item.display", dto(work)));
+  assert.equal(
+    f.view(owner).items.find(({ id }) => id === work.target).state.displayed,
+    true,
+  );
+  move("hall");
+  move("garden");
+  const place = (placement, version) => ({
+    requestId: randomUUID(),
+    action: "item.place",
+    target: work.target,
+    placement,
+    expectedVersion: version,
+  });
+  const publicRequest = place("public", displayed.version);
+  const placed = ok(societyAct(f.world, owner, publicRequest));
+  f.reopen();
+  assert.deepEqual(societyAct(f.world, owner, publicRequest), placed);
+  ok(societyAct(f.world, owner, place("stored", placed.version)));
+  move("hall");
+  move(room);
+  const item = f.view(owner).items.find(({ id }) => id === work.target);
+  assert.equal(item.state.displayed, false);
+  assert.ok(
+    f.world
+      .events(displayed.eventSeq - 1)
+      .some(({ seq }) => seq === displayed.eventSeq),
+  );
+});
+
 test("A Society page enriches old-capped works while retaining local entities", (t) => {
   const f = fixture(t);
   ok(f.act(helper, "materials.claim", pack));
@@ -415,7 +471,7 @@ test("Pack v5 migration keeps the world and existing Society tables intact", (t)
   downgradeWorldSchemaForTest(f.world.db, 4);
   f.reopen();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 7);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 8);
   assert.equal(
     societyEventsFor(f.world, owner, preexisting.eventSeq - 1, 1).events[0].seq,
     preexisting.eventSeq,

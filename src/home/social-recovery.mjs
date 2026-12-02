@@ -74,7 +74,9 @@ export function prepareSocialRecovery(
       )
         throw Error("SOCIAL_RECOVERY_INTEGRITY_FAILED");
     });
-    const db = openWorldDatabase(databaseFile);
+    const db = openWorldDatabase(databaseFile, {
+      expectedWorldId: selected.current?.worldId,
+    });
     try {
       const temp = configFile + ".social-recovery-" + randomUUID();
       try {

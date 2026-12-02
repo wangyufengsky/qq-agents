@@ -1,5 +1,7 @@
 // @ts-check
 import { DREAM_TABLES, DREAM_PORTABLE_CURSOR } from "../dream/schema.mjs";
+import { boardEvidenceEntryId } from "../gaia/board-evidence.mjs";
+import { worldEvidenceConnection } from "../dream/board-history.mjs";
 import { reconcileDreamPurges } from "../dream/purge.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
 import { QQDraftStore } from "./qq-drafts.mjs";
@@ -17,11 +19,17 @@ import {
   validateRestoredAliases,
   validateRestoredObservations,
 } from "./message-ids.mjs";
-/** @param {any} memory Bound AgentMemory. @param {any} data Parsed export file. */
-export function restoreExport(memory, data) {
+/** @param {any} memory Bound AgentMemory. @param {any} data Parsed export file.
+ * @param {{requireWorldEvidence?:boolean}} [options] */
+export function restoreExport(
+  memory,
+  data,
+  { requireWorldEvidence = false } = {},
+) {
   if (![1, 2, 3].includes(data.version) || data.agentId !== memory.agentId)
     throw Error("EXPORT_IDENTITY_MISMATCH");
   validateExport(data);
+  validateRestoredBoardEvidence(memory, data, requireWorldEvidence);
   const archivedScopes = validateArchivedInputScopes(data);
   if (
     Object.hasOwn(data.tables, "qq_drafts") !==
@@ -515,4 +523,33 @@ function preserveArchivedInputGaps(db, data, scopes) {
     )
       gap.run(data.agentId, row.conversation, row.seq);
   }
+}
+
+/** @param {any} memory @param {any} data @param {boolean} required */
+function validateRestoredBoardEvidence(memory, data, required) {
+  const refs = (data.tables.cognition_evidence ?? []).filter(
+    (/** @type {any} */ row) => row.source_type === "board",
+  );
+  if (data.boardWorldId === undefined && !refs.length) return;
+  const evidence = worldEvidenceConnection(memory.db);
+  if (!evidence) {
+    // Explicit detached imports still use the original provenance redaction.
+    // The official CLI always requests a verifiable world for board archives.
+    if (required) throw Error("EXPORT_WORLD_EVIDENCE_MISSING");
+    return;
+  }
+  if (data.boardWorldId !== undefined && evidence.worldId !== data.boardWorldId)
+    throw Error("EXPORT_WORLD_MISMATCH");
+  const exists = memory.db.prepare(
+    "SELECT 1 FROM gaia_evidence.habitat_board_entries WHERE id=?",
+  );
+  if (
+    refs.some(
+      (/** @type {any} */ row) =>
+        !exists.get(boardEvidenceEntryId(row.source_id)),
+    )
+  )
+    throw Error("EXPORT_WORLD_EVIDENCE_MISSING");
+  // Availability to this role is checked by the usual provenance repair.
+  // A known withdrawn or inaccessible entry cannot restore its derivatives.
 }

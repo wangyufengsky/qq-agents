@@ -188,3 +188,109 @@ for (const [label, baseline, preweather] of [
     },
   );
 }
+
+test(
+  "actual v0.5.10 board migration matches the historical Dream upgrade",
+  {
+    skip:
+      (!release || !process.env.GAIA_UNIFICATION_TEST_BASELINE) &&
+      "historical source checkouts are required",
+  },
+  async (t) => {
+    const load = (root, filename) =>
+      import(pathToFileURL(path.join(root, filename)).href);
+    const [{ MemoryStore }, { Board }, { MemoryStore: UpgradedMemory }] =
+      await Promise.all([
+        load(release, "src/memory/store.mjs"),
+        load(release, "src/core/board.mjs"),
+        load(
+          process.env.GAIA_UNIFICATION_TEST_BASELINE,
+          "src/memory/store.mjs",
+        ),
+      ]);
+    const base = temp(t);
+    const root = path.join(base, "source");
+    await createOldGardenFixture(release, root);
+    const original = path.join(root, "memory.sqlite");
+    const old = new MemoryStore(original);
+    const board = new Board(old.db);
+    const author = "agent-0";
+    const reader = "agent-1";
+    const options = {
+      author: { kind: "agent", id: author },
+      now: Date.now(),
+      timeZone: "UTC",
+    };
+    const posted = board.write({
+      ...options,
+      title: "Archive fixture",
+      body: "A historical board source",
+    });
+    const mentioned = board.write({
+      ...options,
+      title: "Mention fixture",
+      body: "A historical mention",
+      mentions: [{ kind: "agent", id: reader }],
+    });
+    old.db
+      .prepare("INSERT INTO board_reads VALUES(?,?)")
+      .run(reader, posted.seq);
+    board.seeMentions(reader, [mentioned.seq]);
+    assert.throws(
+      () => old.db.prepare("SELECT * FROM board_encounters"),
+      /no such table/,
+    );
+    old.close();
+
+    const historical = path.join(base, "historical-upgrade.sqlite");
+    fs.copyFileSync(original, historical);
+    const upgraded = new UpgradedMemory(historical);
+    const historicalEncounters = upgraded.db
+      .prepare("SELECT * FROM board_encounters ORDER BY seq")
+      .all();
+    const authorSources = upgraded.db
+      .prepare(
+        "SELECT * FROM dream_board_sources WHERE agent_id=? ORDER BY seq",
+      )
+      .all(author);
+    assert.equal(authorSources.length, 2);
+    upgraded.close();
+
+    const snapshot = path.join(base, "snapshot");
+    const destination = path.join(base, "candidate");
+    await snapshotWorldSource({ data: root, destination: snapshot });
+    const cut = { snapshot, destination };
+    await stageWorldCut(cut);
+    await importWorldDomains(cut);
+    const report = await reconcileWorldCut(cut);
+    assert.equal(
+      report.board.habitat_board_encounters,
+      historicalEncounters.length,
+    );
+    read(path.join(destination, "gaia", "gaia.sqlite"), (target) => {
+      assert.deepEqual(
+        target
+          .prepare("SELECT * FROM habitat_board_encounters ORDER BY seq")
+          .all(),
+        historicalEncounters,
+      );
+      assert.deepEqual(
+        target
+          .prepare(
+            "SELECT seq, agent_id, id, author_kind, author_id, post_id, title, body, created_at FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
+          )
+          .all(author),
+        authorSources,
+      );
+      assert.deepEqual(
+        target
+          .prepare(
+            "SELECT entry_id,encounter_kind FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
+          )
+          .all(author)
+          .map(({ entry_id, encounter_kind }) => [entry_id, encounter_kind]),
+        authorSources.map(({ id }) => [id, "authored"]),
+      );
+    });
+  },
+);

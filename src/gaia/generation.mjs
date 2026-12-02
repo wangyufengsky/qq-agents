@@ -2,11 +2,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { assertPersonalWorldBinding } from "./host-identity.mjs";
+import {
+  registeredWorldId,
+  assertPersonalWorldBinding,
+} from "./host-identity.mjs";
 import { z } from "zod";
 import { readState } from "../core/state-file.mjs";
 
 export const stateFile = "unification-state.json";
+export const retiredWorldFile = "unification-retired.json";
 export const currentFile = "unification-current.json";
 export const lastWorldImportDomain = "garden-history";
 export const generation = z.strictObject({
@@ -40,7 +44,17 @@ export function requireOpenGeneration(root) {
  * and create a second control plane. Only the installation selects a generation.
  * @param {string} root @param {string} [config] */
 export function selectedWorldPaths(root, config) {
-  if (fs.lstatSync(path.join(root, stateFile), { throwIfNoEntry: false }))
+  if (
+    [
+      stateFile,
+      "checkpoint.json",
+      "standalone-world.json",
+      "gaia.sqlite",
+      retiredWorldFile,
+    ].some((name) =>
+      fs.lstatSync(path.join(root, name), { throwIfNoEntry: false }),
+    )
+  )
     throw conflict();
   const file = path.join(root, currentFile);
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) {
@@ -50,9 +64,14 @@ export function selectedWorldPaths(root, config) {
       })
     )
       throw conflict();
+    const policy = path.resolve(config ?? path.join(root, "config.json"));
+    if (
+      fs.existsSync(path.join(path.dirname(policy), "gaia", retiredWorldFile))
+    )
+      throw conflict();
     return {
       data: root,
-      config: path.resolve(config ?? path.join(root, "config.json")),
+      config: policy,
       current: null,
     };
   }
@@ -126,41 +145,103 @@ export function importedWorldBinding(world) {
   return binding;
 }
 
-/** @param {ReturnType<typeof selectedWorldPaths>} paths */
-export function checkWorldStartup(paths) {
-  if (paths.current) {
-    const memory = new DatabaseSync(path.join(paths.data, "memory.sqlite"), {
-      readOnly: true,
-    });
-    let world;
-    try {
-      assertPersonalWorldBinding(memory, paths.current);
-      world = new DatabaseSync(path.join(paths.data, "gaia", "gaia.sqlite"), {
-        readOnly: true,
-      });
-      const binding = importedWorldBinding(world);
-      if (
-        !binding ||
-        binding.cutId !== paths.current.cutId ||
-        binding.installationId !== paths.current.installationId ||
-        binding.worldId !== paths.current.worldId
-      )
-        throw conflict();
-    } catch (cause) {
-      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause });
-    } finally {
-      try {
-        world?.close();
-      } finally {
-        memory.close();
-      }
+/** Only runtime-owned asset names indicate prior use. Preset image and voice
+ * files can legitimately be present before the first boot.
+ * @param {string} root */
+function hasRecordedAssets(root) {
+  for (const group of ["media", "world-media", "files", "voices"]) {
+    const folder = path.join(root, group);
+    if (!fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory())
+      continue;
+    for (const role of fs.readdirSync(folder, { withFileTypes: true })) {
+      if (!role.isDirectory()) continue;
+      const names = fs.readdirSync(path.join(folder, role.name));
+      if (names.some((name) => /^[a-f0-9]{64}\.(bin|json)$/.test(name)))
+        return true;
     }
-    return;
   }
-  const file = path.join(paths.data, "memory.sqlite");
-  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
+  return false;
+}
+
+/** Shared by installation inventory and boot, before either creates storage.
+ * @param {string} root @param {string} config */
+export function checkMissingPersonalDatabase(root, config) {
+  const worldDir = path.join(path.dirname(config), "gaia");
+  if (fs.existsSync(path.join(worldDir, retiredWorldFile))) throw conflict();
+  if (fs.lstatSync(path.join(root, "memory.sqlite"), { throwIfNoEntry: false }))
+    return;
+  if (
+    [
+      "unification-origin.json",
+      "memory.sqlite-wal",
+      "memory.sqlite-shm",
+      "memory.sqlite-journal",
+    ].some((name) => fs.existsSync(path.join(root, name))) ||
+    fs.existsSync(path.join(worldDir, "gaia.sqlite")) ||
+    hasRecordedAssets(root)
+  )
+    throw Error("GAIA_MEMORY_DATABASE_MISSING");
+}
+
+/** @param {string} file @param {(db:DatabaseSync)=>void} read */
+function readStartupDatabase(file, read) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    read(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** @param {ReturnType<typeof selectedWorldPaths>} paths
+ * @param {typeof readStartupDatabase} [inspect] */
+export function checkWorldStartup(paths, inspect = readStartupDatabase) {
+  if (paths.current) {
+    const active = paths.current;
+    inspect(path.join(paths.data, "memory.sqlite"), (memory) => {
+      try {
+        assertPersonalWorldBinding(memory, active);
+        inspect(path.join(paths.data, "gaia", "gaia.sqlite"), (world) => {
+          const binding = importedWorldBinding(world);
+          if (
+            !binding ||
+            binding.cutId !== active.cutId ||
+            binding.installationId !== active.installationId ||
+            binding.worldId !== active.worldId
+          )
+            throw conflict();
+        });
+      } catch (cause) {
+        throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause });
+      }
+    });
+    return;
+  }
+  checkMissingPersonalDatabase(paths.data, paths.config);
+  const file = path.join(paths.data, "memory.sqlite");
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
+  inspect(file, (db) => {
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='gaia_generation_binding'",
+        )
+        .get()
+    )
+      throw conflict();
+    const expected = registeredWorldId(db);
+    if (expected) {
+      const worldFile = path.join(
+        path.dirname(paths.config),
+        "gaia",
+        "gaia.sqlite",
+      );
+      if (!fs.existsSync(worldFile)) throw Error("GAIA_HOST_UNAVAILABLE");
+      inspect(worldFile, (world) => {
+        if (world.prepare("SELECT id FROM world").get()?.id !== expected)
+          throw conflict();
+      });
+    }
     if (
       db
         .prepare(
@@ -169,7 +250,5 @@ export function checkWorldStartup(paths) {
         .get()
     )
       throw conflict();
-  } finally {
-    db.close();
-  }
+  });
 }

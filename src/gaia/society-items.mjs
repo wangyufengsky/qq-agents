@@ -8,6 +8,11 @@ import {
   transferPropertyOwnership,
 } from "./property-items.mjs";
 import {
+  clearPropertyDisplays,
+  itemRestrictions,
+  propertyUnavailable,
+} from "./property-state.mjs";
+import {
   deny,
   expected,
   fact,
@@ -20,7 +25,7 @@ import {
 function itemRow(db, id) {
   return db
     .prepare(
-      `SELECT i.*,p.avatar_id AS owner_avatar,e.version,e.place_id FROM society_items i JOIN entities e ON e.id=i.id LEFT JOIN property_principals p ON p.id=i.owner WHERE i.id=?`,
+      `SELECT i.*,p.avatar_id AS owner_avatar,e.version,e.place_id, ${itemRestrictions} FROM society_items i JOIN entities e ON e.id=i.id LEFT JOIN property_principals p ON p.id=i.owner WHERE i.id=?`,
     )
     .get(id);
 }
@@ -37,13 +42,6 @@ function uses(ctx, item) {
     )
     .all(item.id, ctx.now, item.place_id)
     .map(({ avatar }) => String(avatar));
-}
-
-/** @param {any} db @param {string} item */
-function pending(db, item) {
-  return db
-    .prepare("SELECT id FROM society_gifts WHERE item=? AND status='pending'")
-    .get(item);
 }
 
 /** @param {any} db @param {any} item @returns {number} */
@@ -126,7 +124,7 @@ function sendGift(ctx, item, recipientId) {
     item.placement !== "stored" ||
     !item.portable ||
     !actor.publicPlace ||
-    pending(db, item.id)
+    propertyUnavailable(item)
   )
     deny();
   const recipient = requireRecipient(ctx, recipientId);
@@ -168,11 +166,14 @@ function settleGift(ctx, gift, status, recipient) {
   if (!item || item.owner !== gift.sender || item.version !== gift.item_version)
     deny("GAIA_SOCIETY_CONFLICT");
   if (recipient) {
+    if (propertyUnavailable({ ...item, reserved: false }))
+      deny("GAIA_SOCIETY_CONFLICT");
     transferPropertyOwnership(db, {
       item: item.id,
       giver: gift.sender,
       recipient: gift.recipient,
       expectedVersion: item.version,
+      acceptPending: true,
     });
   } else revision(db, item);
   db.prepare(
@@ -278,7 +279,11 @@ export function itemAction(ctx, args) {
     deny();
   expected(item, args.expectedVersion);
   if (args.action === "item.offer") return sendGift(ctx, item, args.recipient);
-  if (pending(db, item.id)) deny("GAIA_SOCIETY_CONFLICT");
+  if (
+    args.action !== "item.release" &&
+    (item.consumed || item.loaned || item.reserved)
+  )
+    deny("GAIA_SOCIETY_CONFLICT");
   if (args.action === "item.place") {
     if (
       item.owner_avatar !== actor.avatar ||
@@ -289,7 +294,8 @@ export function itemAction(ctx, args) {
     if (args.placement === item.placement) deny("GAIA_SOCIETY_CONFLICT");
     if (args.placement === "public") local(ctx, actor.place);
     else local(ctx, item.place_id);
-    if (uses(ctx, item).length) deny("GAIA_SOCIETY_CAPACITY");
+    if (item.held) deny("GAIA_SOCIETY_CAPACITY");
+    clearPropertyDisplays(db, item.id);
     const nextPlace = args.placement === "public" ? actor.place : actor.room;
     db.prepare("UPDATE society_items SET placement=? WHERE id=?").run(
       args.placement,
@@ -348,7 +354,9 @@ export function itemsView(ctx, itemAfter) {
     .prepare(
       `WITH pinned AS (
         SELECT i.id FROM society_items i JOIN entities e ON e.id=i.id
-        WHERE :public AND i.placement='public' AND e.place_id=:place AND (
+        WHERE :public AND i.placement='public' AND e.place_id=:place
+        AND NOT EXISTS (SELECT 1 FROM property_garden_items d WHERE d.entity_id=i.id AND d.consumed=1)
+        AND NOT EXISTS (SELECT 1 FROM property_garden_loans WHERE item=i.id) AND (
           (i.owner IS NULL AND i.portable=0 AND i.item_type IN ('bench','table')) OR EXISTS (
             SELECT 1 FROM society_item_uses u WHERE u.item=i.id AND u.avatar=:avatar AND u.due_ms>:now
           )
@@ -356,7 +364,8 @@ export function itemsView(ctx, itemAfter) {
         ORDER BY (i.owner IS NULL AND i.portable=0) DESC, i.id LIMIT :pinnedLimit
       ), visible_page AS (
         SELECT i.id FROM society_items i JOIN entities e ON e.id=i.id
-        WHERE i.id>:after AND ((:public AND i.placement='public' AND e.place_id=:place) OR i.owner=:owner)
+        WHERE i.id>:after AND ((:public AND i.placement='public' AND e.place_id=:place
+          AND NOT EXISTS (SELECT 1 FROM property_garden_loans WHERE item=i.id)) OR i.owner=:owner)
           AND NOT EXISTS (SELECT 1 FROM pinned WHERE pinned.id=i.id)
           AND NOT EXISTS (SELECT 1 FROM property_garden_items d WHERE d.entity_id=i.id AND d.consumed=1)
         ORDER BY i.id LIMIT :pageLimit
@@ -364,7 +373,7 @@ export function itemsView(ctx, itemAfter) {
         SELECT id,1 AS pinned FROM pinned
         UNION ALL SELECT id,0 FROM visible_page
       )
-      SELECT i.*,e.version,e.place_id,s.pinned FROM selected s
+      SELECT i.*,e.version,e.place_id,s.pinned, ${itemRestrictions} FROM selected s
       JOIN society_items i ON i.id=s.id JOIN entities e ON e.id=s.id
       ORDER BY s.pinned DESC,i.id`,
     )
@@ -388,18 +397,19 @@ export function itemsView(ctx, itemAfter) {
   };
   const items = (extra ? itemRows.slice(0, -1) : itemRows).map(
     (/** @type {any} */ i) => {
-      const holders = uses(ctx, i);
+      const holders = i.loaned ? [] : uses(ctx, i);
       return {
         id: i.id,
         kind: i.item_type,
         version: i.version,
-        placement: i.placement,
+        placement: i.loaned ? "stored" : i.placement,
         owned: i.owner === owner,
-        placeId: i.placement === "public" ? i.place_id : null,
+        placeId: !i.loaned && i.placement === "public" ? i.place_id : null,
         useLimit: i.use_limit,
         occupied: holders.length,
         using: holders.includes(actor.avatar),
         portable: Boolean(i.portable),
+        ...(i.loaned && { loaned: true }),
         originSeq:
           i.origin_seq !== null &&
           readableOrigin.get(
@@ -410,7 +420,7 @@ export function itemsView(ctx, itemAfter) {
           )
             ? i.origin_seq
             : null,
-        reserved: i.owner === owner && Boolean(pending(db, i.id)),
+        reserved: i.owner === owner && Boolean(i.reserved),
       };
     },
   );

@@ -1,6 +1,11 @@
 // @ts-check
 import { randomUUID } from "node:crypto";
 import {
+  clearPropertyDisplays,
+  itemRestrictions,
+  propertyUnavailable,
+} from "./property-state.mjs";
+import {
   propertyPrincipalKey,
   registerPropertyPrincipal,
 } from "./property-ownership.mjs";
@@ -40,22 +45,25 @@ function storageFor(db, key) {
   };
 }
 
-/** @param {Db} db @param {{item:string,giver:string,recipient:string,expectedVersion?:number}} command */
+/** @param {Db} db @param {{item:string,giver:string,recipient:string,expectedVersion?:number,acceptPending?:boolean}} command */
 export function transferPropertyOwnership(
   db,
-  { item, giver, recipient, expectedVersion },
+  { item, giver, recipient, expectedVersion, acceptPending = false },
 ) {
   requireWrite(db);
   if (giver === recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
   const row = db
     .prepare(
-      `SELECT e.version,d.consumed,
-    EXISTS(SELECT 1 FROM property_garden_loans WHERE item=i.id) AS loaned
+      `SELECT e.version,o.lifecycle, ${itemRestrictions}
     FROM society_items i JOIN entities e ON e.id=i.id
-    LEFT JOIN property_garden_items d ON d.entity_id=i.id WHERE i.id=? AND i.owner=?`,
+    LEFT JOIN pack_objects o ON o.entity_id=i.id WHERE i.id=? AND i.owner=?`,
     )
     .get(item, giver);
-  if (!row || row.consumed || row.loaned)
+  if (
+    !row ||
+    row.lifecycle === "planted" ||
+    propertyUnavailable({ ...row, reserved: row.reserved && !acceptPending })
+  )
     throw Error("GARDEN_ITEM_UNAVAILABLE");
   const version = Number(row.version);
   if (expectedVersion !== undefined && version !== expectedVersion)
@@ -67,12 +75,7 @@ export function transferPropertyOwnership(
   db.prepare(
     "UPDATE entities SET owner=?,place_id=?,version=version+1 WHERE id=?",
   ).run(storage.owner, storage.place, item);
-  db.prepare(
-    "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
-  ).run(item);
-  db.prepare(
-    "UPDATE property_garden_items SET slot=NULL,description='',public_note='' WHERE entity_id=?",
-  ).run(item);
+  clearPropertyDisplays(db, item);
   return version + 1;
 }
 
@@ -108,16 +111,14 @@ export function propertyTransferFor(db, id, viewer) {
 }
 
 /** @param {Db} db @param {string} originalId @param {string} owner */
-function oldItem(db, originalId, owner) {
-  const row = db
+export function gardenPropertyForOwner(db, originalId, owner) {
+  return db
     .prepare(
-      `SELECT d.*,s.item_type FROM property_garden_items d
-    JOIN society_items s ON s.id=d.entity_id WHERE d.original_id=? AND s.owner=? AND d.consumed=0
-    AND NOT EXISTS(SELECT 1 FROM property_garden_loans WHERE item=d.entity_id)`,
+      `SELECT d.entity_id,d.name,d.usable,d.source_id,d.craft_meta,i.item_type,i.placement,
+    ${itemRestrictions} FROM property_garden_items d
+    JOIN society_items i ON i.id=d.entity_id WHERE d.original_id=? AND i.owner=?`,
     )
     .get(originalId, owner);
-  if (!row) throw Error("GARDEN_ITEM_UNAVAILABLE");
-  return row;
 }
 
 /** @param {Person} principal */
@@ -133,7 +134,8 @@ export function sendGardenProperty(
   requireWrite(db);
   const source = registerPropertyPrincipal(db, giver);
   const destination = registerPropertyPrincipal(db, recipient);
-  const item = oldItem(db, itemId, source);
+  const item = gardenPropertyForOwner(db, itemId, source);
+  if (!item) throw Error("GARDEN_ITEM_UNAVAILABLE");
   const entityId = String(item.entity_id);
   const giftId = String(item.item_type);
   const name = String(item.name);
@@ -211,27 +213,51 @@ export function createGardenProperty(
 /** @param {Db} db @param {{itemId:string,owner:Person}} command */
 export function useGardenProperty(db, { itemId, owner }) {
   requireWrite(db);
-  const item = oldItem(db, itemId, propertyPrincipalKey(owner));
+  const key = propertyPrincipalKey(owner);
+  const item = gardenPropertyForOwner(db, itemId, key);
+  if (!item || propertyUnavailable(item))
+    throw Error("GARDEN_ITEM_UNAVAILABLE");
   if (!item.usable) throw Error("GARDEN_ITEM_NOT_USABLE");
+  const storage = storageFor(db, key);
+  clearPropertyDisplays(db, item.entity_id);
   db.prepare(
-    "UPDATE property_garden_items SET consumed=1,slot=NULL,description='',public_note='' WHERE entity_id=?",
+    "UPDATE property_garden_items SET consumed=1 WHERE entity_id=?",
   ).run(item.entity_id);
-  db.prepare("UPDATE society_items SET portable=0 WHERE id=?").run(
-    item.entity_id,
-  );
-  db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(
+  db.prepare(
+    "UPDATE society_items SET placement='stored',portable=0 WHERE id=?",
+  ).run(item.entity_id);
+  db.prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?").run(
+    storage.place,
     item.entity_id,
   );
   return { itemId, giftId: item.item_type, name: item.name };
 }
 
-/** @param {Db} db @param {{owner:Person,slot:number}} command */
-export function withdrawGardenProperty(db, { owner, slot }) {
+/** @param {Db} db @param {{owner:Person,slot:number}} command
+ * @param {import("node:sqlite").SQLOutputValue} [replacing] */
+export function withdrawGardenProperty(db, { owner, slot }, replacing = null) {
   requireWrite(db);
-  db.prepare(
-    `UPDATE property_garden_items SET slot=NULL,description='',public_note=''
-    WHERE slot=? AND entity_id IN (SELECT id FROM society_items WHERE owner=?)`,
-  ).run(slot, propertyPrincipalKey(owner));
+  const key = propertyPrincipalKey(owner);
+  if (
+    db
+      .prepare(
+        `SELECT 1 FROM property_garden_items d JOIN society_gifts g ON g.item=d.entity_id
+    WHERE d.slot=? AND g.sender=? AND g.status='pending'`,
+      )
+      .get(slot, key)
+  )
+    throw Error("GARDEN_ITEM_UNAVAILABLE");
+  const withdrawn = db
+    .prepare(
+      `UPDATE property_garden_items SET slot=NULL,description='',public_note=''
+    WHERE slot=? AND entity_id IN (SELECT id FROM society_items WHERE owner=?)
+      AND entity_id IS NOT ? RETURNING entity_id`,
+    )
+    .all(slot, key, replacing);
+  for (const { entity_id } of withdrawn)
+    db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(
+      entity_id,
+    );
   return { slot };
 }
 
@@ -242,7 +268,9 @@ export function displayGardenProperty(
 ) {
   requireWrite(db);
   const key = propertyPrincipalKey(owner);
-  const item = oldItem(db, itemId, key);
+  const item = gardenPropertyForOwner(db, itemId, key);
+  if (!item || item.placement !== "stored" || propertyUnavailable(item))
+    throw Error("GARDEN_ITEM_UNAVAILABLE");
   const source =
     publishNote &&
     item.source_id &&
@@ -252,9 +280,12 @@ export function displayGardenProperty(
       )
       .get(item.source_id, key);
   const note = source ? (JSON.parse(String(source.result)).note ?? "") : "";
-  withdrawGardenProperty(db, { owner, slot });
+  withdrawGardenProperty(db, { owner, slot }, item.entity_id);
   db.prepare(
     "UPDATE property_garden_items SET slot=?,description=?,public_note=? WHERE entity_id=?",
   ).run(slot, description, note, item.entity_id);
+  db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(
+    item.entity_id,
+  );
   return { itemId, slot };
 }
