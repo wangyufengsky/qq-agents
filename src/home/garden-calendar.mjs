@@ -1,4 +1,5 @@
 // @ts-check
+import { projectCultivatedPlots } from "../gaia/ecology-plot-projection.mjs";
 import { GARDEN_NIGHT_START, GardenNeighbors } from "./garden-neighbors.mjs";
 import { gardenPlantRef, recordEchoBloom } from "./garden-journal.mjs";
 import { GardenEvents } from "./garden-events.mjs";
@@ -7,12 +8,9 @@ import { hasGardenFacility } from "./garden-facilities.mjs";
 import { randomUUID } from "node:crypto";
 import {
   adjustPlantQuality,
-  CHAMOMILE,
   closePlantDay,
   DAY,
   HOUR,
-  neighborBuffs,
-  projectPlant,
 } from "./garden-rules.mjs";
 import {
   defaultWeather,
@@ -29,12 +27,13 @@ export class GardenCalendar {
   /** @param {import("node:sqlite").DatabaseSync} db
    * @param {(now:number, actor:import("./garden-service.mjs").Actor,action:string,state:State,delta:number)=>void} changeBalance
    * @param {import("./garden-journal.mjs").GardenJournal} journal
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
    */
-  constructor(db, changeBalance, journal) {
+  constructor(db, changeBalance, journal, residents) {
     this.db = db;
     this.neighbors = new GardenNeighbors(db);
     this.journal = journal;
-    this.events = new GardenEvents(db, changeBalance, journal);
+    this.events = new GardenEvents(db, changeBalance, journal, residents);
   }
 
   /** @param {number} [before] @returns {GardenDay|null} */
@@ -260,85 +259,36 @@ export class GardenCalendar {
 
   /** @param {State} state @param {number} elapsed @param {import("./garden-weather.mjs").Weather} weather @param {number} slow @param {number} [pausedPlot] */
   projectSegment(state, elapsed, weather, slow, pausedPlot) {
-    // Protection starts at the exact maturity crossing, even after a long offline jump.
-    let until = elapsed;
-    for (const { id, plant, sheltered } of state.plots) {
-      if (
-        id === pausedPlot ||
-        plant?.cropId !== CHAMOMILE ||
-        plant.status !== "growing" ||
-        plant.settledAt >= until
-      )
-        continue;
-      const preview = projectPlant(
-        plant,
-        until,
-        weather,
-        sheltered,
-        slow,
-        undefined,
-        neighborBuffs(state, id).length > 0,
-      );
-      if (preview.maturedAt !== undefined && preview.status === "mature")
-        until = Math.max(plant.settledAt + 0.001, preview.maturedAt);
-    }
-    until = Math.min(elapsed, until);
-    state.plots = state.plots.map((entry) => {
-      const original = entry.plant;
-      if (!original || original.settledAt >= until) return entry;
-      const ref = gardenPlantRef(entry.id, original);
-      const plant =
-        pausedPlot === entry.id && original.status === "growing"
-          ? { ...original, settledAt: until }
-          : projectPlant(
-              original,
-              until,
-              weather,
-              entry.sheltered,
-              slow,
-              (before, after, clock, clockPerGrowth, projected) =>
-                this.journal.growth(
-                  ref,
-                  projected,
-                  before,
-                  after,
-                  clock,
-                  clockPerGrowth,
-                ),
-              neighborBuffs(state, entry.id).length > 0,
-            );
-      if (original.status === "growing")
-        recordEchoBloom(
-          this.journal,
-          entry.id,
-          plant,
-          state.plots,
-          (neighbor, clock) =>
-            neighbor.plant && neighbor.id !== pausedPlot
-              ? projectPlant(
-                  neighbor.plant,
-                  clock,
-                  weather,
-                  neighbor.sheltered,
-                  slow,
-                  undefined,
-                  neighborBuffs(state, neighbor.id).length > 0,
-                )
-              : neighbor.plant,
-        );
-      if (plant.status === "withered" && original.status !== "withered")
-        this.journal.record({
-          type: "withered",
-          clock: plant.settledAt,
-          plants: [ref],
-          source: "growth",
-          key: `${plant.id}:withered`,
-        });
-      if (plant !== original) this.journal.updatePlant(plant);
-      return { ...entry, plant };
-    });
-    if (until < elapsed)
-      this.projectSegment(state, elapsed, weather, slow, pausedPlot);
+    state.plots = projectCultivatedPlots(
+      state.plots,
+      elapsed,
+      weather,
+      { slow, pausedPlot },
+      {
+        growth: (plot, previous, plant, before, after, clock, clockPerGrowth) =>
+          this.journal.growth(
+            gardenPlantRef(plot, previous),
+            plant,
+            before,
+            after,
+            clock,
+            clockPerGrowth,
+          ),
+        after: (plot, previous, plant, plots, plantAt) => {
+          if (previous.status === "growing")
+            recordEchoBloom(this.journal, plot, plant, plots, plantAt);
+          if (plant.status === "withered" && previous.status !== "withered")
+            this.journal.record({
+              type: "withered",
+              clock: plant.settledAt,
+              plants: [gardenPlantRef(plot, previous)],
+              source: "growth",
+              key: `${plant.id}:withered`,
+            });
+          if (plant !== previous) this.journal.updatePlant(plant);
+        },
+      },
+    );
   }
 
   /** @param {State} state @param {number} day @param {number} nightfall */

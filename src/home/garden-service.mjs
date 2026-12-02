@@ -1,6 +1,13 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import {
+  checkCultivatedFertilizer,
+  cultivatedHarvestState,
+  seedPriceForPlanting,
+  sowCultivatedPlant,
+  waterCultivatedPlant,
+} from "../gaia/ecology-care.mjs";
 import { canonical } from "../backends/session-contract.mjs";
 import { GardenGifts, giftActions, isGiftAction } from "./garden-items.mjs";
 import { GardenJournal, gardenPlantRef } from "./garden-journal.mjs";
@@ -169,8 +176,22 @@ export function parseGardenAction(input) {
 /** Shared garden persistence. Callers bind and authorize the actor before invoking it. */
 export class GardenService {
   /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store
-   * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource] */
-  constructor(store, clockSource) {
+   * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource]
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} [residents] */
+  constructor(
+    store,
+    clockSource,
+    residents = () =>
+      store.db
+        .prepare(
+          "SELECT agent_id,generation FROM home_identities WHERE active=1",
+        )
+        .all()
+        .map(({ agent_id, generation }) => ({
+          agentId: String(agent_id),
+          generation: String(generation),
+        })),
+  ) {
     this.store = store;
     this.db = store.db;
     this.gifts = new GardenGifts(this.db);
@@ -180,6 +201,7 @@ export class GardenService {
       this.db,
       this.changeBalance.bind(this),
       this.journal,
+      residents,
     );
     if (!this.db.prepare("SELECT 1 FROM garden_story_presets WHERE id=1").get())
       store.transaction(() => {
@@ -1049,10 +1071,7 @@ export class GardenService {
         const plant = entry.plant;
         switch (action.kind) {
           case "water": {
-            if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
-            if (plant.water >= 100) throw Error("GARDEN_WATER_FULL");
-            plant.water = Math.min(100, plant.water + plant.rules.watering);
-            plant.dry = 0;
+            waterCultivatedPlant(plant);
             const careFactId = this.recordCare(
               action.kind,
               entry.id,
@@ -1068,9 +1087,7 @@ export class GardenService {
             };
           }
           case "fertilize": {
-            if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
-            if (plant.fertilizer >= plant.crop.fertilizer)
-              throw Error("GARDEN_FERTILIZER_FULL");
+            checkCultivatedFertilizer(plant);
             const usedEarthworm = this.calendar.events.useEarthworm(
               plant.earthwormDay,
               entry.id,
@@ -1099,8 +1116,8 @@ export class GardenService {
             return { plot: entry.id, plantId: plant.id, seedBag: true };
           }
           case "harvest": {
-            if (plant.status !== "mature" || !plant.quality)
-              throw Error("GARDEN_PLANT_STATE");
+            const { harvestCount, maxHarvests, regrowing, next, quality } =
+              cultivatedHarvestState(plant, state.clock);
             const harvestId = randomUUID();
             const harvestMeta = gardenHarvestMeta(plant, state.clock);
             const quantity = this.calendar.events.harvestQuantity(
@@ -1128,9 +1145,6 @@ export class GardenService {
                     "SELECT 1 FROM garden_harvests WHERE crop_id=? LIMIT 1",
                   )
                   .get(cropId));
-            const harvestCount = (plant.harvestCount ?? 0) + 1;
-            const maxHarvests = plant.crop.maxHarvests ?? 1;
-            const regrowing = harvestCount < maxHarvests;
             const cropName = state.settings.crops[cropId].name;
             const leafVariants =
               cropId === "perilla" ? Object.keys(perillaVariants) : undefined;
@@ -1144,7 +1158,7 @@ export class GardenService {
                 harvestId,
                 cropId,
                 plant.actorId,
-                plant.quality,
+                quality,
                 quantity,
                 now,
                 plant.id,
@@ -1152,20 +1166,7 @@ export class GardenService {
                   ? JSON.stringify(harvestMeta)
                   : null,
               );
-            const quality = plant.quality;
-            if (regrowing) {
-              entry.plant = {
-                ...plant,
-                harvestCount,
-                settledAt: state.clock,
-                growth: plant.crop.hours * 0.5,
-                maturedAt: undefined,
-                status: "growing",
-                quality: null,
-              };
-            } else {
-              entry.plant = null;
-            }
+            entry.plant = next;
             this.recordCare(
               action.kind,
               entry.id,
@@ -1269,26 +1270,10 @@ export class GardenService {
   plant(now, actor, action, entry, state) {
     if (entry.plant) throw Error("GARDEN_PLOT_OCCUPIED");
     const crop = this.getCrop(state.settings, action.cropId);
-    if (!crop.enabled) throw Error("GARDEN_SEED_UNAVAILABLE");
     const count = this.seedCount(state, action.cropId);
-    if (count) {
-      state.seeds[action.cropId] = count - 1;
-    } else {
-      if (
-        !crop.market ||
-        (action.buyPrice === undefined && crop.seedPrice !== 0)
-      )
-        throw Error("GARDEN_SEED_UNAVAILABLE");
-      if ((action.buyPrice ?? 0) !== crop.seedPrice)
-        throw Error("GARDEN_PRICE_CHANGED");
-      this.changeBalance(
-        now,
-        actor,
-        "buy_seed_and_plant",
-        state,
-        -crop.seedPrice,
-      );
-    }
+    const price = seedPriceForPlanting(crop, count, action.buyPrice);
+    if (price === undefined) state.seeds[action.cropId] = count - 1;
+    else this.changeBalance(now, actor, "buy_seed_and_plant", state, -price);
     return this.sow(now, actor, action.cropId, crop, entry, state);
   }
 
@@ -1302,24 +1287,15 @@ export class GardenService {
     state,
     rules = gardenPlantRules(state.settings),
   ) {
-    const plantId = randomUUID();
-    entry.plant = {
-      id: plantId,
+    entry.plant = sowCultivatedPlant({
       cropId,
-      actorId: actor.id,
-      plantedAt: now,
-      sownClock: state.clock,
-      settledAt: state.clock,
-      water: rules.startingWater,
-      growth: 0,
-      dry: 0,
-      low: 0,
-      fertilizer: 0,
-      status: "growing",
-      quality: null,
       crop,
+      actorId: actor.id,
+      at: now,
+      activeMs: state.clock,
       rules: { ...rules, careMode: state.settings.careMode },
-    };
+    });
+    const plantId = entry.plant.id;
     const ref = gardenPlantRef(entry.id, entry.plant);
     this.journal.addPlant(ref, entry.plant, state.clock, actor);
     this.journal.record({

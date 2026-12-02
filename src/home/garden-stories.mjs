@@ -21,10 +21,13 @@ const catGifts = /** @type {const} */ ([
 /** @typedef {import("./garden-events.mjs").GardenEvent} GardenEvent */
 
 export class GardenStories {
-  /** @param {import("node:sqlite").DatabaseSync} db @param {import("./garden-journal.mjs").GardenJournal} journal */
-  constructor(db, journal) {
+  /** @param {import("node:sqlite").DatabaseSync} db
+   * @param {import("./garden-journal.mjs").GardenJournal} journal
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents */
+  constructor(db, journal, residents) {
     this.db = db;
     this.journal = journal;
+    this.residents = residents;
     this.gifts = new GardenGifts(db);
     /** @type {((owner:Owner, moment:{kind:string,title:string,body:string,key:string},now:number)=>void)|undefined} */
     this.recordObservation = undefined;
@@ -34,12 +37,9 @@ export class GardenStories {
   active(owner) {
     return (
       owner.kind === "admin" ||
-      Boolean(
-        this.db
-          .prepare(
-            "SELECT 1 FROM home_identities WHERE agent_id=? AND generation=? AND active=1",
-          )
-          .get(owner.id, owner.generation),
+      this.residents().some(
+        ({ agentId, generation }) =>
+          agentId === owner.id && generation === owner.generation,
       )
     );
   }
