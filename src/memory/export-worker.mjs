@@ -1,3 +1,7 @@
+import {
+  excludedGardenExportRoots,
+  redactGardenExportRoots,
+} from "./garden-export-privacy.mjs";
 import { legacyGardenExportAllowed } from "./export-legacy-garden.mjs";
 import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
@@ -159,6 +163,15 @@ try {
     )
       throw Error("EXPORT_SOURCE_CHANGED");
   }
+  const gardenAllowed = (database, row) =>
+    workerData.offline && !evidence
+      ? legacyGardenExportAllowed(database, row)
+      : gardenEvidenceAllowed(database, row, Boolean(evidence));
+  redactGardenExportRoots(
+    db,
+    agentId,
+    excludedGardenExportRoots(db, agentId, gardenAllowed),
+  );
   db.exec("PRAGMA query_only=ON");
   db.exec("PRAGMA cache_size=-2048; PRAGMA mmap_size=0");
   if (
@@ -208,13 +221,7 @@ try {
         `SELECT r.* FROM ${from}${name === "events" ? " ORDER BY r.seq" : ["moods", "diary_revisions", "memory_corrections"].includes(name) ? " ORDER BY r.rowid" : ""}`,
       )
       .iterate(agentId)) {
-      if (
-        name === "events" &&
-        !(workerData.offline && !evidence
-          ? legacyGardenExportAllowed(db, original)
-          : gardenEvidenceAllowed(db, original, Boolean(evidence)))
-      )
-        continue;
+      if (name === "events" && !gardenAllowed(db, original)) continue;
       const row = socialSafeExportRow(
         name,
         name === "dream_checkpoints"

@@ -1,3 +1,4 @@
+import { withGardenExportPrivacy } from "./garden-export-privacy.mjs";
 import { registeredWorldId } from "../gaia/host-identity.mjs";
 import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import {
@@ -1529,6 +1530,12 @@ class AgentMemory {
   }
   export() {
     reconcileBoardWithdrawals(this.db);
+    const attached = Boolean(worldEvidenceConnection(this.db));
+    return withGardenExportPrivacy(this.db, this.agentId, attached, () =>
+      this.#exportTables(attached),
+    );
+  }
+  #exportTables(attached) {
     const tables = {};
     // Restore reassigns seq in export order; keep it ascending so equal-time order survives.
     for (const name of EXPORT_TABLES) {
@@ -1539,7 +1546,6 @@ class AgentMemory {
         )
         .all(this.agentId);
     }
-    const attached = Boolean(worldEvidenceConnection(this.db));
     tables.events = tables.events.filter((row) =>
       gardenEvidenceAllowed(this.db, row, attached),
     );

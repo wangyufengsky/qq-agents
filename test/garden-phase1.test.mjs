@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
+import { commitDream, startDream } from "../src/dream/store.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import {
   adminGardenView,
@@ -404,20 +405,86 @@ test("confirmed garden evidence stays within its world and original resident gen
   assert.deepEqual(source.worldRoots, [
     `gaia:${worldId}:garden-observation:${key}`,
   ]);
-  const observations = (archive) =>
-    archive.tables.events
+  const preserved = "独立聊天形成的认知";
+  const scoped = "这条只引用园艺观察的认知";
+  const independent = memory.append({
+    dedupe: "garden-evidence-independent",
+    kind: "message.received",
+    direction: "in",
+    conversation: "group:20000",
+    connectionId: f.role.connectionId,
+    body: "单独的聊天材料。",
+  }).id;
+  f.runtime.agent(f.role.id).dream.enabled = true;
+  const { snapshot } = startDream(f.runtime, f.role.id, {
+    backendId: "fixture",
+    model: "fixture",
+    batchSize: 100,
+  });
+  const result = commitDream(
+    f.runtime,
+    snapshot,
+    {
+      schemaVersion: 1,
+      operations: [
+        [scoped, observed.evidenceId],
+        [preserved, independent],
+      ].map(([content, evidenceId], i) => ({
+        op: "ADD",
+        category: "topic_thread",
+        scopeId: "global",
+        subjectKey: "garden:test:" + i,
+        content,
+        epistemicStatus: "inferred",
+        importance: 0.4,
+        confidence: 0.5,
+        evidenceIds: [evidenceId],
+        reason: "从本次实际材料记录。",
+      })),
+      awakeningSummary: "",
+      noChangesReason: null,
+    },
+    {
+      privateRead: new Set(snapshot.items.map(({ id }) => id)),
+      fingerprints: new Map(
+        snapshot.items.map(({ id, fingerprint }) => [id, fingerprint]),
+      ),
+      maxOps: 10,
+    },
+  );
+  assert.equal(result.changesCount, 2);
+  const archiveSummary = (archive) => ({
+    observations: archive.tables.events
       .filter(({ kind }) => kind === "garden.observation")
-      .map(({ id }) => id);
+      .map(({ id }) => id),
+    containsScoped: JSON.stringify(archive).includes(scoped),
+    containsIndependent: JSON.stringify(archive).includes(preserved),
+  });
   const exported = () =>
     withExport(f.store, f.role.id, ({ path }) =>
-      observations(JSON.parse(readFileSync(path, "utf8"))),
+      archiveSummary(JSON.parse(readFileSync(path, "utf8"))),
     );
-  assert.deepEqual(observations(memory.export()), [observed.evidenceId]);
-  assert.deepEqual(await exported(), [observed.evidenceId]);
+  const allowed = {
+    observations: [observed.evidenceId],
+    containsScoped: true,
+    containsIndependent: true,
+  };
+  assert.deepEqual(archiveSummary(memory.export()), allowed);
+  assert.deepEqual(await exported(), allowed);
   updateGeneration(randomUUID());
   assert.equal(available().read(observed.evidenceId), null);
-  assert.deepEqual(observations(memory.export()), []);
-  assert.deepEqual(await exported(), []);
+  const filtered = {
+    observations: [],
+    containsScoped: false,
+    containsIndependent: true,
+  };
+  assert.deepEqual(archiveSummary(memory.export()), filtered);
+  assert.deepEqual(await exported(), filtered);
+  assert.ok(
+    f.store.db
+      .prepare("SELECT 1 FROM cognitions WHERE agent_id=? AND content=?")
+      .get(f.role.id, scoped),
+  );
 });
 
 test("dusk butterflies and visible pollen grant distinct observations only once per role and day", async (t) => {
