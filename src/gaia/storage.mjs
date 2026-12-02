@@ -6,6 +6,7 @@ import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { societySchema } from "./society-state.mjs";
 import { creationExtensionSchema } from "./creation-extension-schema.mjs";
 import { migrateEcology } from "./ecology-storage.mjs";
+import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
 
 const applicationId = 0x47414941;
@@ -157,6 +158,7 @@ export function openWorldDatabase(file, { create = false } = {}) {
         );
       });
     }
+    db.exec(gardenHistorySchema);
     return db;
   } catch (error) {
     db.close();
