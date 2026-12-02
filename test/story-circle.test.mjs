@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { importWorldStories } from "../src/gaia/habitat-room-import.mjs";
+import {
+  importWorldStories,
+  reconcileWorldStories,
+} from "../src/gaia/habitat-room-import.mjs";
 import { createServer } from "../src/server.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -301,6 +304,9 @@ test("moving a story and its old request receipt leaves the old tables unnecessa
   assert.equal(imported.habitat_story_books, 1);
   assert.equal(imported.habitat_story_requests, 1);
   assert.deepEqual(importWorldStories(store.db, db), imported);
+  db.exec("PRAGMA query_only=ON");
+  assert.deepEqual(reconcileWorldStories(store.db, db), imported);
+  db.exec("PRAGMA query_only=OFF");
   store.db.exec("DROP TABLE story_books; DROP TABLE story_requests");
   runtime.gaia.close();
   assert.deepEqual(stories.perform(actor, input, now), original);

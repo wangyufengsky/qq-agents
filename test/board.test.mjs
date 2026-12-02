@@ -6,7 +6,10 @@ import { createServer } from "../src/server.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { boardEvidence } from "../src/gaia/board-evidence.mjs";
-import { importWorldBoard } from "../src/gaia/habitat-room-import.mjs";
+import {
+  importWorldBoard,
+  reconcileWorldBoard,
+} from "../src/gaia/habitat-room-import.mjs";
 import { Board, boardDay } from "../src/core/board.mjs";
 import { scopedCatalog, toolAvailable } from "../src/tools/catalog.mjs";
 import {
@@ -1059,6 +1062,17 @@ test("old board positions survive migration and a withdrawal invalidates exact e
   const world = f.runtime.gaia.layoutDatabase();
   const imported = importWorldBoard(old, world);
   assert.deepEqual(importWorldBoard(old, world), imported);
+  world.exec("PRAGMA query_only=ON");
+  assert.deepEqual(reconcileWorldBoard(old, world), imported);
+  old.exec(
+    "CREATE TABLE board_unsupported(id TEXT); INSERT INTO board_unsupported VALUES('fixture')",
+  );
+  assert.throws(
+    () => reconcileWorldBoard(old, world),
+    /GAIA_HABITAT_MIGRATION_CONFLICT/,
+  );
+  old.exec("DROP TABLE board_unsupported");
+  world.exec("PRAGMA query_only=OFF");
   assert.equal(imported.habitat_board_entries, 2);
   assert.equal(imported.habitat_board_encounters, 1);
   assert.equal(

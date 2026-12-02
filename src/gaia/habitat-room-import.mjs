@@ -1,6 +1,7 @@
 // @ts-check
 import { isDeepStrictEqual } from "node:util";
 import { withImportTransaction } from "../core/sqlite-transaction.mjs";
+import { assertKnownSourceTables } from "./habitat-source-check.mjs";
 import { initializeBoardStorage } from "./board-evidence.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 
@@ -167,26 +168,50 @@ function importContent(memory, candidate, mapping) {
 
 /** @param {Db|null} memory @param {Db} candidate @param {string[][]} mapping */
 function copyContentRows(memory, candidate, mapping) {
+  const records = contentRows(memory, mapping);
+  for (const { target, columns, rows } of records) {
+    const fields = columns.split(",");
+    const insert = candidate.prepare(
+      `INSERT OR IGNORE INTO ${target}(${columns}) VALUES(${fields.map(() => "?").join(",")})`,
+    );
+    for (const row of rows) insert.run(...fields.map((field) => row[field]));
+  }
+  return reconcileContentRows(candidate, records);
+}
+
+/** @param {Db|null} memory @param {string[][]} mapping */
+function contentRows(memory, mapping) {
+  const scope =
+    mapping === board
+      ? /^board_/
+      : mapping === stories
+        ? /^story_/
+        : /^home_(?:room|item|write_usage|intents|layout|operation)/;
+  assertKnownSourceTables(
+    memory,
+    scope,
+    mapping.map(([source]) => source),
+  );
+  return mapping.map(([source, target, columns, key]) => {
+    const filter = columns.startsWith("scene_key,")
+      ? " WHERE scene_key LIKE 'room:%'"
+      : "";
+    const exists = memory
+      ?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+      .get(source);
+    const rows = exists
+      ? (memory
+          ?.prepare(`SELECT ${columns} FROM ${source}${filter} ORDER BY ${key}`)
+          .all() ?? [])
+      : [];
+    return { target, columns, filter, key, rows };
+  });
+}
+
+/** @param {Db} candidate @param {ReturnType<typeof contentRows>} records */
+function reconcileContentRows(candidate, records) {
   return Object.fromEntries(
-    mapping.map(([source, target, columns, key]) => {
-      const filter = columns.startsWith("scene_key,")
-        ? " WHERE scene_key LIKE 'room:%'"
-        : "";
-      const exists = memory
-        ?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
-        .get(source);
-      const rows = exists
-        ? (memory
-            ?.prepare(
-              `SELECT ${columns} FROM ${source}${filter} ORDER BY ${key}`,
-            )
-            .all() ?? [])
-        : [];
-      const fields = columns.split(",");
-      const insert = candidate.prepare(
-        `INSERT OR IGNORE INTO ${target}(${columns}) VALUES(${fields.map(() => "?").join(",")})`,
-      );
-      for (const row of rows) insert.run(...fields.map((field) => row[field]));
+    records.map(({ target, columns, filter, key, rows }) => {
       const stored = candidate
         .prepare(`SELECT ${columns} FROM ${target}${filter} ORDER BY ${key}`)
         .all();
@@ -195,4 +220,19 @@ function copyContentRows(memory, candidate, mapping) {
       return [target, rows.length];
     }),
   );
+}
+
+/** @param {Db|null} memory @param {Db} candidate */
+export function reconcilePrivateWorldRooms(memory, candidate) {
+  return reconcileContentRows(candidate, contentRows(memory, rooms));
+}
+
+/** @param {Db|null} memory @param {Db} candidate */
+export function reconcileWorldStories(memory, candidate) {
+  return reconcileContentRows(candidate, contentRows(memory, stories));
+}
+
+/** @param {Db|null} memory @param {Db} candidate */
+export function reconcileWorldBoard(memory, candidate) {
+  return reconcileContentRows(candidate, contentRows(memory, board));
 }

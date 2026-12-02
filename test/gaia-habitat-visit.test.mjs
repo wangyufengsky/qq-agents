@@ -1,5 +1,8 @@
 import { join } from "node:path";
-import { importWorldSocial } from "../src/gaia/habitat-social-import.mjs";
+import {
+  importWorldSocial,
+  reconcileWorldSocial,
+} from "../src/gaia/habitat-social-import.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { SocialStore } from "../src/home/social-store.mjs";
 import assert from "node:assert/strict";
@@ -345,6 +348,9 @@ test("a valid old invitation, visit and grant keep their authority at the world 
   const before = candidate.events();
   const counts = importWorldSocial(old, candidate.db);
   assert.deepEqual(importWorldSocial(old, candidate.db), counts);
+  candidate.db.exec("PRAGMA query_only=ON");
+  assert.deepEqual(reconcileWorldSocial(old, candidate.db), counts);
+  candidate.db.exec("PRAGMA query_only=OFF");
   assert.equal(counts.habitat_residents, f.runtime.config.agents.length);
   assert.equal(counts.habitat_social_grants, 1);
   assert.deepEqual(candidate.events(), before);

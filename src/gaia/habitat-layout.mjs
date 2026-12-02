@@ -148,17 +148,19 @@ function createSourceFence(memory) {
   }
 }
 
-/** @param {DatabaseSync} db */
-export function readLegacySharedRows(db) {
+/** @param {DatabaseSync} db @param {boolean} [native] */
+export function readLegacySharedRows(db, native = false) {
+  const layouts = native ? "habitat_scene_layouts" : "home_layouts";
+  const operations = native ? "habitat_scene_operations" : "home_operations";
   return {
     layouts: db
       .prepare(
-        `SELECT ${layoutColumns} FROM home_layouts WHERE ${shared} ORDER BY scene_key,revision`,
+        `SELECT ${layoutColumns} FROM ${layouts} WHERE ${shared} ORDER BY scene_key,revision`,
       )
       .all(),
     operations: db
       .prepare(
-        `SELECT ${operationColumns} FROM home_operations WHERE ${shared} ORDER BY scene_key,request_id`,
+        `SELECT ${operationColumns} FROM ${operations} WHERE ${shared} ORDER BY scene_key,request_id`,
       )
       .all(),
   };

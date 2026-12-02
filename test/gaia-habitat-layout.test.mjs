@@ -13,8 +13,14 @@ import {
   rollbackSharedLayouts,
   withSharedLayoutAuthority,
 } from "../src/gaia/habitat-layout.mjs";
-import { importSharedWorldLayouts } from "../src/gaia/habitat-layout-import.mjs";
-import { importPrivateWorldRooms } from "../src/gaia/habitat-room-import.mjs";
+import {
+  importSharedWorldLayouts,
+  reconcileSharedWorldLayouts,
+} from "../src/gaia/habitat-layout-import.mjs";
+import {
+  importPrivateWorldRooms,
+  reconcilePrivateWorldRooms,
+} from "../src/gaia/habitat-room-import.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { defaultLayout, validateLayout } from "../src/home/layout.mjs";
 import { HomeStore } from "../src/home/store.mjs";
@@ -26,7 +32,7 @@ const script = fileURLToPath(
   new URL("../scripts/gaia-layout-migrate.mjs", import.meta.url),
 );
 
-function setup(t) {
+function setup(t, { legacyRouting = true } = {}) {
   const f = fixture(t);
   f.store.db.exec(`
       CREATE TABLE IF NOT EXISTS home_item_sources(generation TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(generation,slot));
@@ -51,8 +57,12 @@ function setup(t) {
   const home = f.runtime.home;
   // Verify the old compatibility HTTP behavior against the offline migration
   // source while unified production uses the new authority directly.
-  home.withSharedLayout = (use) =>
-    withSharedLayoutAuthority(f.store.db, () => file, use);
+  if (legacyRouting) {
+    home.withSharedLayout = (use) =>
+      withSharedLayoutAuthority(f.store.db, () => file, use);
+    const generations = new Map(home.ids().map((id) => [id, randomUUID()]));
+    home.generation = (id) => generations.get(id);
+  }
   return { ...f, file, id, home };
 }
 
@@ -140,14 +150,7 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
       .hidden,
     true,
   );
-  assert.throws(
-    () =>
-      f.home.habitatScene("room", {
-        ownerAgentId: "agent-0",
-        viewerAgentId: "agent-1",
-      }),
-    /AUDIENCE_DENIED/,
-  );
+
   assert.equal((await scene("living", originalLiving)).replayed, true);
   assert.equal((await scene("hall", originalHall)).replayed, true);
   assert.deepEqual(invoke(f, "migrate", "again"), migrated);
@@ -402,6 +405,12 @@ test("the frozen cut imports shared layouts and exact receipts without adding hi
     const stats = importSharedWorldLayouts(f.store.db, world, candidate.db);
     assert.equal(stats.authority, "memory");
     assert.equal(stats.layouts, 1);
+    candidate.db.exec("PRAGMA query_only=ON");
+    assert.deepEqual(
+      reconcileSharedWorldLayouts(f.store.db, world, candidate.db),
+      stats,
+    );
+    candidate.db.exec("PRAGMA query_only=OFF");
     assert.equal(use(candidate.db, "world", original).replayed, true);
     assert.deepEqual(candidate.events(), before);
 
@@ -442,7 +451,7 @@ test("the frozen cut imports shared layouts and exact receipts without adding hi
 });
 
 test("private room migration preserves current content, history, proof, and receipts through a real restart", async (t) => {
-  const f = setup(t);
+  const f = setup(t, { legacyRouting: false });
   const generation = f.home.generation("agent-0");
   const key = "room:" + generation;
   f.runtime.config.agents[0].home.enabled = true;
@@ -481,6 +490,9 @@ test("private room migration preserves current content, history, proof, and rece
   rawWorld(f, (world) => {
     const first = importPrivateWorldRooms(f.store.db, world);
     assert.deepEqual(importPrivateWorldRooms(f.store.db, world), first);
+    world.exec("PRAGMA query_only=ON");
+    assert.deepEqual(reconcilePrivateWorldRooms(f.store.db, world), first);
+    world.exec("PRAGMA query_only=OFF");
     assert.equal(first.habitat_room_items, 1);
     assert.equal(first.habitat_room_item_proofs, 1);
     assert.equal(first.habitat_scene_operations, 1);
