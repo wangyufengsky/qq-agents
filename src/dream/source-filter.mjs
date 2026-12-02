@@ -70,15 +70,36 @@ export function sourceScope(value) {
   return /^(group|private):\d+$/.test(value) ? value : "global";
 }
 
-/** @param {any} runtime @param {{agentId:string, conversation:string}} ctx @param {Watermarks} limits */
-export function dreamSources(runtime, ctx, limits) {
+/** @param {any} runtime @param {{agentId:string, conversation:string}} ctx @param {Watermarks} limits @param {{skipUnavailableBoard?:boolean}} [options] */
+export function dreamSources(
+  runtime,
+  ctx,
+  limits,
+  { skipUnavailableBoard = false } = {},
+) {
   const memory = runtime.memory.bind(ctx.agentId),
     db = memory.db;
-  reconcileBoardWithdrawals(db);
+  let boardAvailable = true;
+  function refreshEvidence() {
+    try {
+      reconcileBoardWithdrawals(db);
+      boardAvailable = true;
+    } catch (error) {
+      if (
+        !skipUnavailableBoard ||
+        !(error instanceof Error) ||
+        error.message !== "GAIA_HOST_UNAVAILABLE"
+      )
+        throw error;
+      boardAvailable = false;
+    }
+  }
+  refreshEvidence();
   const boundary = recallBoundary(runtime, ctx, { publicOnly: true });
 
   /** @param {Partition} partition @param {string} id */
   const get = (partition, id) => {
+    if (partition === "board" && !boardAvailable) return;
     const { from, cursor } = SOURCES[partition];
     return /** @type {SourceRow|undefined} */ (
       prepared(
@@ -459,12 +480,12 @@ export function dreamSources(runtime, ctx, limits) {
   return {
     /** @param {string} id @param {number} [revision] */
     read(id, revision) {
-      reconcileBoardWithdrawals(db);
+      refreshEvidence();
       return read(id, revision);
     },
     /** @param {string} id @param {number} [revision] @param {string} [kind] */
     readLineage(id, revision, external = false, speaker = "", kind) {
-      reconcileBoardWithdrawals(db);
+      refreshEvidence();
       /** @type {LineageTrace} */
       const trace = {
         remaining: 96,
@@ -484,7 +505,8 @@ export function dreamSources(runtime, ctx, limits) {
     },
     /** @param {Partition} partition @param {number} after @param {number} limit @param {string} [needle] */
     *scan(partition, after, limit, needle) {
-      reconcileBoardWithdrawals(db);
+      refreshEvidence();
+      if (partition === "board" && !boardAvailable) return;
       const { from, cursor } = SOURCES[partition];
       const rows =
         /** @type {Iterable<SourceRow & {revision:number,latest_revision:number}>} */ (

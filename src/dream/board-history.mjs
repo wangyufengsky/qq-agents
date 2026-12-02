@@ -25,7 +25,7 @@ export function initializeWorldEvidence(db) {
 export function detachWorldEvidence(db) {
   const current = attached.get(db);
   if (!current) return;
-  disconnect(db, current);
+  if (db.isOpen) disconnect(db, current);
   attached.delete(db);
 }
 

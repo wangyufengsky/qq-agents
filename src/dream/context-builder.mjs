@@ -84,7 +84,9 @@ function cognitionOpening(
   const purged = (/** @type {Cognition} */ row) =>
     row.status === "disputed" &&
     !!purgeRevision.get(agentId, row.id, row.version);
-  const { read } = dreamSources(runtime, ctx, allDreamSources);
+  const { read } = dreamSources(runtime, ctx, allDreamSources, {
+    skipUnavailableBoard: true,
+  });
   const candidate = prepared(
     db,
     `SELECT c.* FROM cognitions c WHERE c.agent_id=? AND (?=0 OR c.id IN (SELECT key FROM json_each(?))) AND (
@@ -199,7 +201,9 @@ function cognitionOpening(
       const currentShown = fresh
         ? {}
         : { ...memory.state(conversation).cognitionsShown };
-      const currentSources = dreamSources(runtime, ctx, allDreamSources);
+      const currentSources = dreamSources(runtime, ctx, allDreamSources, {
+        skipUnavailableBoard: true,
+      });
       const currentRow = prepared(
         db,
         "SELECT * FROM cognitions WHERE agent_id=? AND id=? AND version=? AND status=?",

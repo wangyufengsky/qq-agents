@@ -16,6 +16,7 @@ import {
   dreamSources,
   visibleSource,
 } from "../src/dream/source-filter.mjs";
+import { cognitionContext } from "../src/dream/context-builder.mjs";
 import { cognitionEvidenceLineage } from "../src/dream/lineage.mjs";
 import { commitDream, startDream } from "../src/dream/store.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
@@ -401,6 +402,12 @@ test("a replaced world file closes the evidence path without blocking unrelated 
     withExport(f.store, reader, () => assert.fail("unexpected export")),
     /GAIA_HOST_UNAVAILABLE/,
   );
+  const chatOpening = cognitionContext(
+    f.runtime,
+    context(f.runtime, reader, "group:20000"),
+    { fresh: true },
+  );
+  assert.equal(chatOpening.refresh().line, "");
   const ordinary = await f.call(reader, "diary_write", {
     title: "平常一页",
     body: "和布告栏无关。",
