@@ -70,6 +70,10 @@ export class CultivatedGardenState {
     };
   }
 
+  clock() {
+    return Number(this.stateRow()?.elapsed ?? 0);
+  }
+
   initialized() {
     return Boolean(this.stateRow());
   }

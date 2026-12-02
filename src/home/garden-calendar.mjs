@@ -5,7 +5,7 @@ import { gardenPlantRef, recordEchoBloom } from "./garden-journal.mjs";
 import { GardenEvents } from "./garden-events.mjs";
 import { settleGardenRumors } from "./garden-companion.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
-import { randomUUID } from "node:crypto";
+import { LegacyGardenClimate } from "./garden-climate-port.mjs";
 import {
   adjustPlantQuality,
   closePlantDay,
@@ -29,67 +29,45 @@ export class GardenCalendar {
    * @param {import("./garden-journal.mjs").GardenJournal} journal
    * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
    * @param {(state:State,clock:number)=>void} closeDays
+   * @param {()=>number} readClock
+   * @param {Pick<LegacyGardenClimate,Exclude<keyof LegacyGardenClimate,"db">>} [climate]
    */
-  constructor(db, changeBalance, journal, residents, closeDays) {
+  constructor(
+    db,
+    changeBalance,
+    journal,
+    residents,
+    closeDays,
+    readClock,
+    climate = new LegacyGardenClimate(db),
+  ) {
     this.db = db;
-    this.neighbors = new GardenNeighbors(db);
+    this.climate = climate;
+    this.neighbors = new GardenNeighbors(db, () => this.climate.seed());
     this.journal = journal;
     this.closeDays = closeDays;
-    this.events = new GardenEvents(db, changeBalance, journal, residents);
+    this.events = new GardenEvents(
+      db,
+      changeBalance,
+      journal,
+      residents,
+      climate,
+      readClock,
+    );
   }
 
-  /** @param {number} [before] @returns {GardenDay|null} */
+  /** @param {number} [before] */
   latest(before) {
-    const row =
-      before === undefined
-        ? this.db
-            .prepare("SELECT * FROM garden_days ORDER BY day DESC LIMIT 1")
-            .get()
-        : this.db
-            .prepare(
-              "SELECT * FROM garden_days WHERE day<? ORDER BY day DESC LIMIT 1",
-            )
-            .get(before);
-    return row
-      ? {
-          day: Number(row.day),
-          revision: Number(row.rules_revision),
-          weather: JSON.parse(String(row.weather)),
-          kindStreak: Number(row.kind_streak),
-          idStreak: Number(row.id_streak),
-        }
-      : null;
+    return this.climate.latest(before);
   }
 
   /** @param {State} state @param {GardenDay|null} previous */
   drawContext(state, previous) {
-    const harvests = Object.fromEntries(
-      this.db
-        .prepare(
-          "SELECT crop_id,SUM(quantity) AS count FROM garden_harvests WHERE quantity>0 GROUP BY crop_id",
-        )
-        .all()
-        .map((row) => [String(row.crop_id), Number(row.count)]),
-    );
+    const harvests = this.climate.harvests();
     const livePlantIds = state.plots.flatMap(({ plant }) =>
       plant && plant.status !== "withered" ? [plant.id] : [],
     );
-    const caretakers = Object.fromEntries(
-      this.db
-        .prepare(
-          `SELECT json_extract(ref.value,'$.plantId') AS plantId,
-        json_group_array(DISTINCT fact.actor_kind || ':' || fact.actor_id) AS people
-       FROM garden_facts fact, json_each(fact.plants) ref
-       WHERE fact.type IN ('planted','water','fertilize') AND fact.actor_id IS NOT NULL
-       AND json_extract(ref.value,'$.plantId') IN (SELECT value FROM json_each(?))
-       GROUP BY plantId`,
-        )
-        .all(JSON.stringify(livePlantIds))
-        .map(({ plantId, people }) => [
-          String(plantId),
-          JSON.parse(String(people)),
-        ]),
-    );
+    const caretakers = this.climate.caretakers(livePlantIds);
     return {
       previous,
       balance: state.balance,
@@ -157,23 +135,13 @@ export class GardenCalendar {
 
   /** @param {GardenDay} result */
   save(result) {
-    this.db
-      .prepare("INSERT INTO garden_days VALUES(?,?,?,?,?)")
-      .run(
-        result.day,
-        result.revision,
-        JSON.stringify(result.weather),
-        result.kindStreak,
-        result.idStreak,
-      );
-    return result;
+    return this.climate.save(result);
   }
 
   /** @param {State} state @param {boolean} [legacy] */
   initialize(state, legacy = false) {
     // Legacy gardens used neutral weather. Preserve their clock and accrued growth.
-    const seed = randomUUID();
-    this.db.prepare("INSERT INTO garden_weather_seed VALUES (1,?)").run(seed);
+    const seed = this.climate.initializeSeed();
     const day = Math.floor(state.clock / DAY) + 1;
     const weather = legacy
       ? { ...defaultWeather.entries.cloud, id: "cloud" }
@@ -408,10 +376,7 @@ export class GardenCalendar {
     if (!current) throw Error("GARDEN_NOT_INITIALIZED");
     const day = Math.floor(elapsed / DAY) + 1;
     if (current.day < day) {
-      const seed = String(
-        this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-          ?.seed,
-      );
+      const seed = this.climate.seed();
       while (current.day < day) {
         const { weather, day: priorDay } = current;
         const { context, next } = this.closeDay(state, current, now);

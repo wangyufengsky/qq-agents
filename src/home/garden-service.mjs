@@ -178,7 +178,8 @@ export class GardenService {
   /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store
    * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource]
    * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} [residents]
-   * @param {Pick<LegacyGardenState, Exclude<keyof LegacyGardenState,"db">>} [statePort] */
+   * @param {Pick<LegacyGardenState, Exclude<keyof LegacyGardenState,"db">>} [statePort]
+   * @param {Pick<import("./garden-climate-port.mjs").LegacyGardenClimate,Exclude<keyof import("./garden-climate-port.mjs").LegacyGardenClimate,"db">>} [climate] */
   constructor(
     store,
     clockSource,
@@ -193,6 +194,7 @@ export class GardenService {
           generation: String(generation),
         })),
     statePort = new LegacyGardenState(store.db),
+    climate,
   ) {
     this.statePort = statePort;
     this.store = store;
@@ -206,6 +208,8 @@ export class GardenService {
       this.journal,
       residents,
       this.statePort.closeDays.bind(this.statePort),
+      () => this.statePort.clock(),
+      climate,
     );
     if (!this.db.prepare("SELECT 1 FROM garden_story_presets WHERE id=1").get())
       store.transaction(() => {

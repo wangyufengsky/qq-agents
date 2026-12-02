@@ -67,6 +67,13 @@ export class LegacyGardenState {
       .run(now, actor.kind, actor.id, action, delta, balance);
   }
 
+  clock() {
+    return Number(
+      this.db.prepare("SELECT clock FROM garden_state WHERE id=1").get()
+        ?.clock ?? 0,
+    );
+  }
+
   initialized() {
     return Boolean(
       this.db.prepare("SELECT 1 FROM garden_state WHERE id=1").get(),

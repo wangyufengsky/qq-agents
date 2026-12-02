@@ -65,20 +65,13 @@ const ingredient = (plant) => ({
 });
 
 export class GardenMemories {
-  constructor(db, journal, residents) {
+  constructor(db, journal, residents, readClock, latestDay) {
     this.db = db;
     this.journal = journal;
     this.residents = residents;
     this.gifts = new GardenGifts(db);
-    const previous = db
-      .prepare("SELECT clock FROM garden_state WHERE id=1")
-      .get();
-    const last = db.prepare("SELECT MAX(day) AS day FROM garden_days").get();
     db.prepare("INSERT OR IGNORE INTO garden_memory_coverage VALUES(1,?)").run(
-      Math.max(
-        Math.floor(Number(previous?.clock ?? 0) / DAY) + 1,
-        Number(last?.day ?? 1),
-      ),
+      Math.max(Math.floor(readClock() / DAY) + 1, latestDay() ?? 1),
     );
     this.firstDay = Number(
       db

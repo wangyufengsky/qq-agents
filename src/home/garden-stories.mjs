@@ -23,11 +23,12 @@ const catGifts = /** @type {const} */ ([
 export class GardenStories {
   /** @param {import("node:sqlite").DatabaseSync} db
    * @param {import("./garden-journal.mjs").GardenJournal} journal
-   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents */
-  constructor(db, journal, residents) {
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents @param {()=>string} sourceSeed */
+  constructor(db, journal, residents, sourceSeed) {
     this.db = db;
     this.journal = journal;
     this.residents = residents;
+    this.sourceSeed = sourceSeed;
     this.gifts = new GardenGifts(db);
     /** @type {((owner:Owner, moment:{kind:string,title:string,body:string,key:string},now:number)=>void)|undefined} */
     this.recordObservation = undefined;
@@ -79,10 +80,7 @@ export class GardenStories {
         "SELECT * FROM garden_event_followups WHERE trigger_day<=? AND status='pending' ORDER BY trigger_day,id",
       )
       .all(day);
-    const seed = String(
-      this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-        ?.seed,
-    );
+    const seed = this.sourceSeed();
     for (const row of queue) {
       const payload = JSON.parse(String(row.payload));
       const owner = /** @type {Owner} */ ({

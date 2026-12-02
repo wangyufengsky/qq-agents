@@ -34,9 +34,10 @@ const activePacket = (event) =>
   event.game?.active === true;
 
 export class GardenTables {
-  constructor(db, journal, residents) {
+  constructor(db, journal, residents, weatherAt) {
     this.db = db;
     this.journal = journal;
+    this.weatherAt = weatherAt;
     this.residents = residents;
     this.gifts = new GardenGifts(db);
   }
@@ -329,7 +330,7 @@ export class GardenTables {
         state,
         choice,
         owner,
-        now,
+        this.weatherAt,
       );
     const game = event.game;
     const who = personName(owner);

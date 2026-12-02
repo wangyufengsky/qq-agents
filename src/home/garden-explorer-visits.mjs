@@ -95,15 +95,21 @@ function sampleWind(event, plot, weather) {
   };
 }
 
-/** @param {Database} db @param {import("./garden-journal.mjs").GardenJournal} _journal @param {Visit} event @param {State} state @param {Choice} choice @param {Owner} owner */
-export function performVisit(db, _journal, event, state, choice, owner) {
+/** @param {Database} db @param {import("./garden-journal.mjs").GardenJournal} _journal @param {Visit} event @param {State} state @param {Choice} choice @param {Owner} owner @param {(day:number)=>import("./garden-weather.mjs").Weather|null} weatherAt */
+export function performVisit(
+  db,
+  _journal,
+  event,
+  state,
+  choice,
+  owner,
+  weatherAt,
+) {
   if (choice.choiceId === "place_pinwheel") {
-    const weather = db
-      .prepare("SELECT weather FROM garden_days WHERE day=?")
-      .get(Math.floor(state.clock / DAY) + 1);
+    const weather = weatherAt(Math.floor(state.clock / DAY) + 1);
     const plot = state.plots.find(({ id }) => id === choice.plot);
     if (!plot || !weather) throw Error("GARDEN_EVENT_CHOICE_INVALID");
-    sampleWind(event, plot, JSON.parse(String(weather.weather)));
+    sampleWind(event, plot, weather);
   } else if (choice.choiceId === "leave_peas") {
     const used = db
       .prepare(

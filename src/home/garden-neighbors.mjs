@@ -81,9 +81,10 @@ function eligibleSince(plant) {
 }
 
 export class GardenNeighbors {
-  /** @param {import("node:sqlite").DatabaseSync} db */
-  constructor(db) {
+  /** @param {import("node:sqlite").DatabaseSync} db @param {()=>string} sourceSeed */
+  constructor(db, sourceSeed) {
     this.db = db;
+    this.sourceSeed = sourceSeed;
   }
 
   /** @param {string} id */
@@ -96,10 +97,7 @@ export class GardenNeighbors {
   }
 
   seed() {
-    return String(
-      this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-        ?.seed,
-    );
+    return this.sourceSeed();
   }
 
   /** @param {State} state @param {number} day @param {number} elapsed @param {import("./garden-journal.mjs").GardenJournal} journal @param {number} now

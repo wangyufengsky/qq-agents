@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { CultivatedGardenClimate } from "../src/gaia/ecology-garden-climate.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { sowCultivatedPlant } from "../src/gaia/ecology-care.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
@@ -15,6 +16,7 @@ import {
 } from "../src/gaia/ecology-garden-commands.mjs";
 import { importGardenHistory } from "../src/gaia/garden-history.mjs";
 import {
+  addGardenHarvest,
   initializeGardenEconomy,
   readGardenEconomy,
 } from "../src/gaia/property-economy.mjs";
@@ -74,6 +76,9 @@ test("an old garden command shape plants and waters the authoritative object wit
     CREATE TRIGGER fail_action_receipt BEFORE INSERT ON ecology_garden_actions
     BEGIN SELECT RAISE(ABORT,'fixture-receipt-failure'); END;
   `);
+  const climate = new CultivatedGardenClimate(db);
+  assert.equal(climate.seed(), cutpoint.seed);
+  assert.deepEqual(climate.weather(1), JSON.parse(cutpoint.days[0].weather));
   const priorFacts = world.events();
   assert.throws(
     () => cultivatedGardenAct(world, owner, plant),
@@ -111,6 +116,20 @@ test("an old garden command shape plants and waters the authoritative object wit
       }),
     /GARDEN_REQUEST_CONFLICT/u,
   );
+  assert.deepEqual(climate.caretakers([sow.plantId]), {
+    [sow.plantId]: ["agent:agent-a"],
+  });
+  withImmediateTransaction(db, () =>
+    addGardenHarvest(db, {
+      cropId: "clover",
+      plantedBy: owner.id,
+      quality: "fine",
+      quantity: 4,
+      harvestedAt: 0,
+      plantId: sow.plantId,
+    }),
+  );
+  assert.deepEqual(climate.harvests(), { clover: 4 });
   assert.equal(
     old.db.prepare("SELECT total_changes() AS n").get().n,
     originalChanges,

@@ -47,14 +47,27 @@ const trial = weatherTrialInput.extend({
  * {kind:"mystery_box",effect:Extract<EventEffect,{kind:"mystery_box"}>,purchased?:number,available?:boolean}
  * )} GardenEvent */
 export class GardenEvents {
-  constructor(db, changeBalance, journal, residents) {
+  constructor(db, changeBalance, journal, residents, climate, readClock) {
     this.db = db;
     this.changeBalance = changeBalance;
     this.journal = journal;
-    this.stories = new GardenStories(db, journal, residents);
-    this.explorers = new GardenExplorers(db, journal);
-    this.tables = new GardenTables(db, journal, residents);
-    this.memories = new GardenMemories(db, journal, residents);
+    this.climate = climate;
+    this.stories = new GardenStories(db, journal, residents, () =>
+      this.climate.seed(),
+    );
+    this.explorers = new GardenExplorers(db, journal, (day) =>
+      this.climate.weather(day),
+    );
+    this.tables = new GardenTables(db, journal, residents, (day) =>
+      this.climate.weather(day),
+    );
+    this.memories = new GardenMemories(
+      db,
+      journal,
+      residents,
+      readClock,
+      () => this.climate.latest()?.day,
+    );
   }
 
   /** @param {number|undefined} day @returns {GardenEvent|null} */
@@ -369,10 +382,7 @@ export class GardenEvents {
   }
 
   seed() {
-    return String(
-      this.db.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()
-        ?.seed,
-    );
+    return this.climate.seed();
   }
 
   trialInput(input) {
