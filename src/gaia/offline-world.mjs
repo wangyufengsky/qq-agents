@@ -120,7 +120,8 @@ export function openOfflineWorld(
       create: !root && initialize,
       readOnly,
       personalHistory,
-      expectedWorldId,
+      expectedWorldId:
+        owner?.phase === "ready" ? owner.worldId : expectedWorldId,
     });
     opened = world;
     const initialized = initialize
