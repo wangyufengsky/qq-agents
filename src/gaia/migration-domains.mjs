@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readState } from "../updates/installation.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { verifyWorldCut } from "./migration-snapshot.mjs";
-import { openWorldDatabase } from "./storage.mjs";
+import { openWorldDatabase, WorldIdentityMismatch } from "./storage.mjs";
 import {
   importCultivatedCutpoint,
   readCultivatedCutpoint,
@@ -174,7 +174,9 @@ export async function importWorldDomains({
       previous = new DatabaseSync(path.join(files, "gaia.sqlite"), {
         readOnly: true,
       });
-    world = openWorldDatabase(path.join(destination, "gaia", "gaia.sqlite"));
+    world = openWorldDatabase(path.join(destination, "gaia", "gaia.sqlite"), {
+      expectedWorldId: cut.worldId,
+    });
     const domains = applyWorldDomainBatches(
       memory,
       previous ?? null,
@@ -188,6 +190,9 @@ export async function importWorldDomains({
       phase: selector.phase,
       domains,
     };
+  } catch (error) {
+    if (error instanceof WorldIdentityMismatch) throw conflict();
+    throw error;
   } finally {
     try {
       world?.close();

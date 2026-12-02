@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { snapshotWorldSource } from "../src/gaia/migration-snapshot.mjs";
@@ -333,4 +334,35 @@ test("the normal Gaia tool observes and tends an adopted pot alongside the culti
     (await observe()).entities.find(({ id }) => id === plant.id).state.moist,
     false,
   );
+});
+
+test("the public migrate command rejects a switched candidate before any schema write", async (t) => {
+  const source = await paired(t, false, false);
+  const foreign = await paired(t, false, false);
+  assert.notEqual(source.worldId, foreign.worldId);
+  const snapshot = path.join(source.base, "cut");
+  const destination = path.join(source.base, "candidate");
+  await snapshotWorldSource({ data: source.data, destination: snapshot });
+  await stageWorldCut({ snapshot, destination });
+  const file = path.join(destination, "gaia", "gaia.sqlite");
+  fs.copyFileSync(path.join(foreign.worldDir, "gaia.sqlite"), file);
+  const before = fs.readFileSync(file);
+  const cli = fileURLToPath(
+    new URL("../scripts/gaia-unification.mjs", import.meta.url),
+  );
+  const rejected = spawnSync(
+    process.execPath,
+    [cli, "migrate", "--snapshot", snapshot, "--destination", destination],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.equal(
+    JSON.parse(rejected.stderr).code,
+    "GAIA_HABITAT_MIGRATION_CONFLICT",
+  );
+  assert.equal(Buffer.compare(fs.readFileSync(file), before), 0);
+  readWorldDatabase(file, (db) => {
+    assert.equal(db.prepare("SELECT id FROM world").get().id, foreign.worldId);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 7);
+  });
 });

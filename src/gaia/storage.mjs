@@ -110,6 +110,12 @@ export function readWorldDatabase(file, read) {
   }
 }
 
+export class WorldIdentityMismatch extends Error {
+  constructor() {
+    super("GAIA_DATABASE_INCOMPATIBLE");
+  }
+}
+
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
  * @param {string} file @param {{create?:boolean,expectedWorldId?:string}} [options]
  */
@@ -138,7 +144,7 @@ export function openWorldDatabase(
       expectedWorldId !== undefined &&
       db.prepare("SELECT id FROM world").get()?.id !== expectedWorldId
     )
-      throw Error("GAIA_DATABASE_INCOMPATIBLE");
+      throw new WorldIdentityMismatch();
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
     if (identity(db).version !== schemaVersion) {
       // Rebuilding referenced item tables needs foreign_keys disabled before BEGIN.
