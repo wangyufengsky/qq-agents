@@ -20,6 +20,7 @@ const cleanup = [],
 cfg.agents[0].subject.enabled = true;
 cfg.agents[0].home = { enabled: true, publishing: true, maxWritesPerDay: 20 };
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
+f.runtime.initializeRuntime();
 const token = "test-admin-token-placeholder",
   app = createServer({ runtime: f.runtime, token, allowLive: true });
 const base = `http://127.0.0.1:${await app.listen()}`;
@@ -68,6 +69,7 @@ try {
     });
   const { garden } = f.runtime.home;
   const settings = defaultGardenSettings();
+  settings.roles = { "agent-0": f.runtime.home.generation("agent-0") };
   settings.weather = fixedWeather();
   settings.events.rate = 1;
   for (const [key, entry] of Object.entries(settings.events.entries))

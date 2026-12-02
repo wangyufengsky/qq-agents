@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { creditGardenStock } from "../src/gaia/property-economy.mjs";
 import { createServer } from "../src/server.mjs";
 import {
   adminGardenView,
@@ -50,6 +52,7 @@ function explorerGarden(t, settings) {
   const garden = runtime.home.garden;
   let now = start;
   runtime.clock = () => now;
+  settings.roles = { "agent-0": runtime.home.generation("agent-0") };
   garden.initialize(now, settings);
   garden.syncClock(now, true);
   return {
@@ -739,9 +742,10 @@ test("third edition plants show real stages and remember the same opening neighb
   for (const crop of crops) settings.crops[crop].hours = 1;
   const garden = explorerGarden(t, settings);
   // Discovery is covered by the garden rule tests. Seed this fixture so it can check the actual renderer.
-  garden.garden.db
-    .prepare("UPDATE garden_state SET seeds=? WHERE id=1")
-    .run(JSON.stringify({ "echo-tuberose": 1 }));
+  const db = garden.garden.db;
+  withImmediateTransaction(db, () =>
+    creditGardenStock(db, { kind: "seed", id: "echo-tuberose", quantity: 1 }),
+  );
   const plant = (cropId, plot) =>
     garden.act({
       kind: "plant",
@@ -870,11 +874,18 @@ test("all ten third edition memory events support actual choices and safe cross-
   garden.advance(3);
   harvest(6);
   plant("clover", 6);
-  garden.act({
-    kind: "build_facility",
-    facilityId: "weather_chime",
-    price: 280,
-  });
+  performGardenAction(
+    garden.runtime,
+    { kind: "admin", id: "administrator" },
+    {
+      requestId: randomUUID(),
+      action: {
+        kind: "build_facility",
+        facilityId: "weather_chime",
+        price: 280,
+      },
+    },
+  );
   garden.advance(29);
   const gourd = harvest(1).harvestId;
   const silver = harvest(2).harvestId;

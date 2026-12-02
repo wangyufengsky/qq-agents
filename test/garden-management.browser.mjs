@@ -669,6 +669,7 @@ test("the management garden builds facilities, crafts with two selected species 
   settings.weather = fixedWeather();
   settings.events.rate = 0;
   settings.initialBalance = 3000;
+  settings.roles = { "agent-0": runtime.home.generation("agent-0") };
   const cropIds = [
     "strawberry",
     "sunflower",
