@@ -92,14 +92,15 @@ export class WorldKernel {
     this.db.close();
   }
 
-  initialize() {
+  /** @param {string} [worldId] */
+  initialize(worldId) {
     return withImmediateTransaction(this.db, () => {
       if (this.#findWorld()) return this.#snapshot();
       this.db
         .prepare(
           "INSERT INTO world(id,logical_ms,target_ms,wall_high_ms,paused,rule_version) VALUES(?,0,0,?,0,?)",
         )
-        .run(randomUUID(), worldTime(this.clock()), RULE_VERSION);
+        .run(worldId ?? randomUUID(), worldTime(this.clock()), RULE_VERSION);
       this.db.exec(`
         INSERT INTO places(id,access,owner) VALUES('room','private','admin'),('garden','public',NULL);
         INSERT INTO connections(from_id,to_id) VALUES('room','garden'),('garden','room');
