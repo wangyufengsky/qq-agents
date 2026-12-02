@@ -1,7 +1,9 @@
+import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  renameSync,
   readFileSync,
   mkdtempSync,
   rmSync,
@@ -64,4 +66,31 @@ test("the pack CLI validates offline, installs in an existing isolated world and
   const invalid = pack("verify", "--manifest", malformed);
   assert.notEqual(invalid.status, 0);
   assert.equal(JSON.parse(invalid.stderr).code, "GAIA_INVALID_ARGUMENTS");
+});
+
+test("a registered independent authority cannot regenerate a lost database", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gaia-solo-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const initialize = () => cli("src/gaia/cli.mjs", "init", "--data", dir);
+  assert.equal(initialize().status, 0);
+  const live = acquireProcessLock(dir);
+  try {
+    const denied = cli(
+      "src/gaia/cli.mjs",
+      "pause",
+      "--data",
+      dir,
+      "--request-id",
+      "test-lock",
+    );
+    assert.match(denied.stderr, /DATA_DIRECTORY_LOCKED/);
+  } finally {
+    live.release();
+  }
+  renameSync(join(dir, "gaia.sqlite"), join(dir, "preserved.sqlite"));
+  assert.notEqual(initialize().status, 0);
+  assert.equal(existsSync(join(dir, "gaia.sqlite")), false);
+  writeFileSync(join(dir, "gaia.sqlite"), "");
+  assert.notEqual(initialize().status, 0);
+  assert.equal(readFileSync(join(dir, "gaia.sqlite")).length, 0);
 });

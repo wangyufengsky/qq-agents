@@ -33,6 +33,7 @@ import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import { migrateSharedLayouts } from "./fixtures/legacy-layout-authority.mjs";
 import {
   inspectWorldSource,
+  inspectInstallation,
   sharedSourceAtCut,
 } from "../src/gaia/migration-inventory.mjs";
 import {
@@ -215,6 +216,41 @@ test("new, preconfigured, and missing known world states remain distinguishable"
   );
   m.close();
   assert.throws(() => inspectWorldSource(root), /GAIA_HOST_UNAVAILABLE/);
+});
+
+test("inventory and startup preserve a partial legacy installation and allow prepared media", (t) => {
+  const base = temp(t);
+  const root = path.join(base, "data");
+  const media = path.join(root, "media", "role");
+  fs.mkdirSync(media, { recursive: true });
+  fs.writeFileSync(path.join(root, "config.json"), JSON.stringify(config(1)));
+  fs.writeFileSync(path.join(media, "default.png"), "preset");
+  fs.writeFileSync(path.join(root, "admin-token"), "a".repeat(64));
+  const inspect = () => inspectWorldSource(root);
+  const start = () => checkWorldStartup(selectedWorldPaths(root));
+  assert.equal(inspect().source, "configured");
+  start();
+  const asset = path.join(media, "a".repeat(64) + ".bin");
+  fs.writeFileSync(asset, "recorded media");
+  assert.throws(inspect, /GAIA_MEMORY_DATABASE_MISSING/);
+  assert.throws(start, /GAIA_MEMORY_DATABASE_MISSING/);
+  assert.equal(
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../src/main.mjs", import.meta.url)),
+        "--port",
+        "0",
+        "--data",
+        root,
+      ],
+      { timeout: 30000 },
+    ).status,
+    1,
+  );
+  assert.equal(fs.existsSync(path.join(root, "memory.sqlite")), false);
+  assert.equal(fs.existsSync(path.join(root, "gaia")), false);
+  assert.equal(fs.readFileSync(asset, "utf8"), "recorded media");
 });
 
 test("consistent cuts share an installation and retries cannot re-pair or start a staged world", async (t) => {
@@ -408,6 +444,65 @@ test("snapshot rejects invalid full policies even with a valid top-level envelop
   assert.equal(fs.existsSync(path.join(f.destination, "cut.json")), false);
 });
 
+test("the first documented open command recovers after the previous process exits without cleanup", async (t) => {
+  const f = setup(t, { paired: true });
+  const cut = await snapshotWorldSource(f);
+  const args = {
+    data: f.data,
+    snapshot: f.destination,
+    destination: path.join(f.base, "candidate"),
+  };
+  await stageWorldCut(args);
+  await importWorldDomains(args);
+  await reconcileWorldCut(args);
+  await retireWorldSource(args);
+  await publishWorldCut(args);
+  const before = probePublishedWorld(f.data);
+  const crash = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { openPublishedWorld } from ${JSON.stringify(new URL("../src/gaia/migration-cutover.mjs", import.meta.url).href)};
+        await openPublishedWorld({
+          ...JSON.parse(process.argv[1]), now: () => 7200,
+          afterClock: () => process.exit(79),
+        });`,
+      JSON.stringify(args),
+    ],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(crash.status, 79, crash.stderr);
+  assert.equal(probePublishedWorld(f.data).phase, "published");
+  const lockFile = path.join(f.data, "process.lock");
+  assert.ok(fs.existsSync(lockFile));
+
+  const open = () =>
+    spawnSync(
+      process.execPath,
+      [cli, "open", "--data", f.data, "--snapshot", f.destination],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+  const first = open();
+  assert.equal(first.status, 0, first.stderr);
+  const activated = JSON.parse(first.stdout);
+  assert.equal(activated.phase, "open");
+  assert.equal(activated.cutId, cut.cutId);
+  assert.equal(activated.worldId, cut.worldId);
+  assert.deepEqual(activated.clock, JSON.parse(JSON.stringify(before.clock)));
+  assert.equal(fs.existsSync(lockFile), false);
+  assert.equal(
+    fs
+      .readdirSync(f.data)
+      .filter((name) => name.startsWith("stale-process-lock-")).length,
+    1,
+  );
+
+  const second = open();
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(JSON.parse(second.stdout), activated);
+});
+
 test("retirement can resume, source drift prevents publication, and an open world cannot fall back", async (t) => {
   const f = setup(t, { paired: true, externalConfig: true });
   const snapshot = f.destination,
@@ -472,16 +567,20 @@ test("retirement can resume, source drift prevents publication, and an open worl
   const probe = probePublishedWorld(f.data);
   assert.equal(probe.worldId, cut.worldId);
   assert.deepEqual(probe, probePublishedWorld(f.data));
-  await assert.rejects(
-    openPublishedWorld({
-      ...args,
-      now: () => 7200,
-      afterClock() {
-        throw Error("power loss after activation");
-      },
-    }),
-    /power loss/,
+  const crash = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import {openPublishedWorld} from ${JSON.stringify(new URL("../src/gaia/migration-cutover.mjs", import.meta.url).href)};
+    await openPublishedWorld({...JSON.parse(process.argv[1]),now:()=>7200,afterClock:()=>process.exit(79)});`,
+      JSON.stringify(args),
+    ],
+    { encoding: "utf8" },
   );
+  assert.equal(crash.status, 79, crash.stderr);
+  assert.equal(probePublishedWorld(f.data).phase, "published");
+  assert.ok(fs.existsSync(path.join(f.data, "process.lock")));
   const published = path.join(f.data, "world-generations", cut.cutId);
   const savedConfig = fs.readFileSync(path.join(published, "config.json"));
   fs.writeFileSync(path.join(published, "config.json"), "{}");
@@ -508,6 +607,46 @@ test("retirement can resume, source drift prevents publication, and an open worl
     (await openPublishedWorld({ ...args, now: () => 7210 })).phase,
     "open",
   );
+  const retry = spawnSync(
+    process.execPath,
+    [cli, "open", "--data", f.data, "--snapshot", snapshot],
+    { encoding: "utf8" },
+  );
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.deepEqual(
+    JSON.parse(retry.stdout),
+    JSON.parse(JSON.stringify(probePublishedWorld(f.data))),
+  );
+  assert.equal(inspectInstallation(f.data, f.config).source, "active");
+  const worldCli = fileURLToPath(
+    new URL("../src/gaia/cli.mjs", import.meta.url),
+  );
+  const pause = (directory) =>
+    spawnSync(
+      process.execPath,
+      [worldCli, "pause", "--data", directory, "--request-id", "maintenance"],
+      { encoding: "utf8" },
+    );
+  const coldState = f.world.clockState();
+  const live = acquireProcessLock(f.data);
+  try {
+    assert.match(pause(f.data).stderr, /DATA_DIRECTORY_LOCKED/);
+    assert.match(
+      pause(f.worldDir).stderr,
+      /GAIA_HABITAT_MIGRATION_CONFLICT|GAIA_MEMORY_DATABASE_MISSING/,
+    );
+  } finally {
+    live.release();
+  }
+  assert.notEqual(pause(f.worldDir).status, 0);
+  const oldCopy = path.join(f.base, "old-paired-copy");
+  fs.mkdirSync(oldCopy);
+  const cloneFile = path.join(oldCopy, "gaia.sqlite");
+  f.world.db.prepare("VACUUM INTO ?").run(cloneFile);
+  const beforeClone = fs.readFileSync(cloneFile);
+  assert.notEqual(pause(oldCopy).status, 0);
+  assert.deepEqual(fs.readFileSync(cloneFile), beforeClone);
+  assert.deepEqual(f.world.clockState(), coldState);
   const active = selectedWorldPaths(f.data, f.config);
   assert.notEqual(active.data, f.data);
   assert.equal(active.config, path.join(active.data, "config.json"));

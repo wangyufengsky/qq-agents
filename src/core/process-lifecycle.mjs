@@ -1,10 +1,60 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { readState } from "./state-file.mjs";
 import { Diagnostics } from "./diagnostics.mjs";
 
-export function acquireProcessLock(root) {
+function deadLocalOwner(file) {
+  let record;
+  try {
+    record = readState(file);
+  } catch (cause) {
+    if (cause.code === "ENOENT") return null;
+    throw Error("DATA_DIRECTORY_LOCKED", { cause });
+  }
+  if (
+    !Number.isSafeInteger(record.pid) ||
+    record.pid < 1 ||
+    typeof record.owner !== "string" ||
+    !record.owner ||
+    (record.host !== undefined && record.host !== hostname())
+  )
+    throw Error("DATA_DIRECTORY_LOCKED");
+  try {
+    process.kill(record.pid, 0);
+  } catch (cause) {
+    if (cause.code === "ESRCH") return record.owner;
+  }
+  throw Error("DATA_DIRECTORY_LOCKED");
+}
+
+// Serialize stale-owner replacement across the launcher and migration commands.
+// SQLite releases the short reservation even if the recovering process dies.
+export function recoverDeadProcessLock(root) {
   const file = path.join(root, "process.lock");
+  const owner = deadLocalOwner(file);
+  if (owner === null) return;
+  const gate = new DatabaseSync(path.join(root, "process-recovery.sqlite"));
+  try {
+    gate.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    const current = deadLocalOwner(file);
+    if (current !== null) {
+      if (owner !== current) throw Error("DATA_DIRECTORY_LOCKED");
+      fs.renameSync(
+        file,
+        path.join(root, `stale-process-lock-${randomUUID()}.json`),
+      );
+    }
+  } finally {
+    gate.close();
+  }
+}
+
+export function acquireProcessLock(root, { recover = false } = {}) {
+  const file = path.join(root, "process.lock");
+  if (recover) recoverDeadProcessLock(root);
   const owner = randomUUID();
   let fd, stat;
   try {
@@ -14,6 +64,7 @@ export function acquireProcessLock(root) {
       fd,
       JSON.stringify({
         pid: process.pid,
+        host: hostname(),
         startedAt: new Date().toISOString(),
         owner,
       }),

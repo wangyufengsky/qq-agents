@@ -1,3 +1,6 @@
+import { readState, writeState } from "../src/core/state-file.mjs";
+import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
+import { realpathSync } from "node:fs";
 import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { execFile, fork, spawn } from "node:child_process";
@@ -60,6 +63,12 @@ function fixture(t, options = {}) {
   });
   const world = connect(file, true);
   world.initialize();
+  writeState(path.join(directory, "standalone-world.json"), {
+    format: 1,
+    phase: "ready",
+    directory: realpathSync(directory),
+    worldId: world.clockState().worldId,
+  });
   seedGenesisPlant(world);
   return { directory, cleanup, file, world, time, connect, close };
 }
@@ -483,6 +492,57 @@ test("Genesis restores a consistent online backup with pending rules and receipt
   );
   assert.equal(plant(f.world).state.moist, true);
   assert.equal(plant(restored).state.moist, false);
+});
+
+test("Genesis resumes standalone initialization after a hard exit and honors a live lock", async (t) => {
+  const { directory } = tempDir(t);
+  const marker = path.join(directory, "standalone-world.json");
+  const lockFile = path.join(directory, "process.lock");
+  await assert.rejects(
+    exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs";
+       import path from "node:path";
+       import { fileURLToPath } from "node:url";
+       const [directory, cliUrl] = process.argv.slice(1);
+       const rename = fs.renameSync;
+       fs.renameSync = (source, target) => {
+         rename(source, target);
+         if (path.basename(target) === "standalone-world.json") process.exit(79);
+       };
+       process.argv = [process.execPath, fileURLToPath(cliUrl), "init", "--data", directory];
+       await import(cliUrl);`,
+        directory,
+        new URL("../src/gaia/cli.mjs", import.meta.url).href,
+      ],
+      { timeout: 30_000 },
+    ),
+    { code: 79 },
+  );
+  const interrupted = readState(marker);
+  assert.equal(interrupted.phase, "initializing");
+  assert.ok(existsSync(lockFile));
+  assert.equal(existsSync(path.join(directory, "gaia.sqlite")), false);
+
+  const recovered = await cliJson(directory, "init");
+  assert.equal(recovered.worldId, interrupted.worldId);
+  assert.equal(readState(marker).phase, "ready");
+  assert.equal(existsSync(lockFile), false);
+
+  const live = acquireProcessLock(directory);
+  try {
+    const before = readState(lockFile);
+    await assert.rejects(cliJson(directory, "init"), (error) =>
+      /DATA_DIRECTORY_LOCKED/.test(error.stderr),
+    );
+    assert.deepEqual(readState(lockFile), before);
+  } finally {
+    live.release();
+  }
+  assert.deepEqual(await cliJson(directory, "init"), recovered);
 });
 
 test("Genesis runs in a standalone process and survives a forced process exit", async (t) => {

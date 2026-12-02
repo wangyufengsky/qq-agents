@@ -4,7 +4,7 @@ import { classifyError } from "../src/core/diagnostics.mjs";
 import { reconcileWorldCut } from "../src/gaia/migration-reconcile.mjs";
 import { importWorldDomains } from "../src/gaia/migration-domains.mjs";
 import { stageWorldCut } from "../src/gaia/migration-stage.mjs";
-import { inspectWorldSource } from "../src/gaia/migration-inventory.mjs";
+import { inspectInstallation } from "../src/gaia/migration-inventory.mjs";
 import {
   snapshotWorldSource,
   verifyWorldCut,
@@ -28,7 +28,7 @@ const commands = {
   inventory: {
     required: ["data"],
     optional: ["config"],
-    run: ({ data, config }) => inspectWorldSource(data, config),
+    run: ({ data, config }) => inspectInstallation(data, config),
   },
   snapshot: {
     required: ["data", "destination"],

@@ -1,3 +1,4 @@
+import { recoverDeadProcessLock } from "../core/process-lifecycle.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fork } from "node:child_process";
@@ -274,7 +275,9 @@ export async function supervise(argv = process.argv.slice(2)) {
       fs.unlinkSync(lockFile);
   };
   try {
-    reclaim(path.join(root, "process.lock"), home, recover);
+    if (recover) recoverDeadProcessLock(root);
+    else if (fs.existsSync(path.join(root, "process.lock")))
+      throw Error("UPDATE_PROCESS_STILL_RUNNING");
     const {
       current,
       bundled,
