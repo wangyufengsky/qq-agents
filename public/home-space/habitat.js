@@ -133,13 +133,15 @@ function showCommunity(view, element, content) {
       .map((item) => {
         const work = works.get(item.id);
         const label = work?.label || communityName(item.kind);
-        const detail = item.reserved
-          ? "赠送中"
-          : work
-            ? creationDetail(work.state, item.placement)
-            : item.placement === "public"
-              ? "公开放置"
-              : "已收起";
+        const detail = item.loaned
+          ? "园桌借用中"
+          : item.reserved
+            ? "赠送中"
+            : work
+              ? creationDetail(work.state, item.placement)
+              : item.placement === "public"
+                ? "公开放置"
+                : "已收起";
         return label + " · " + detail;
       }),
   );

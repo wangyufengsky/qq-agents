@@ -4,6 +4,7 @@ import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { completeGrowth } from "./ecology-growth.mjs";
 import { packRecord, listWorldPacks } from "./pack-registry.mjs";
 import { creationCommandSchema } from "./pack-protocol.mjs";
+import { itemRestrictions, propertyUnavailable } from "./property-state.mjs";
 import { createSocietyItem } from "./society-items.mjs";
 import {
   deny,
@@ -29,11 +30,11 @@ export {
 /** @typedef {import("./society-state.mjs").State} State */
 /** @typedef {import("./pack-registry.mjs").Pack} Pack */
 /** @typedef {import("./pack-protocol.mjs").CreationCommand} CreationCommand */
-/** @typedef {{id:string,pack_id:string,pack_version:number,digest:string,item_key:string,stage:string,lifecycle:"crafted"|"planted"|"harvested",display_avatar:string|null,root_seq:number|null,owner:string,placement:"public"|"stored",place_id:string,version:number,work_name:string|null,work_description:string|null,creator_avatar:string|null}} Item */
+/** @typedef {{id:string,pack_id:string,pack_version:number,digest:string,item_key:string,stage:string,lifecycle:"crafted"|"planted"|"harvested",display_avatar:string|null,root_seq:number|null,owner:string,placement:"public"|"stored",place_id:string,version:number,work_name:string|null,work_description:string|null,creator_avatar:string|null, consumed:number,loaned:number,held:number,reserved:number}} Item */
 /** @typedef {{id:string,entity_id:string,rule:string,cause_seq:number,waterer:string}} Job */
 /** @typedef {{target:string,version:number,eventSeq:number,dueMs?:number}} Result */
 
-const records = `SELECT o.*,e.id,e.version,e.place_id,p.avatar_id AS owner,i.placement,
+const records = `SELECT o.*,e.id,e.version,e.place_id,p.avatar_id AS owner,i.placement, ${itemRestrictions},
     json_extract(e.state,'$.stage') AS stage,
     json_extract(e.state,'$.work.name') AS work_name,
     json_extract(e.state,'$.work.description') AS work_description,
@@ -188,13 +189,11 @@ function handleItem(ctx, row, pack, args) {
   const model = pack.manifest.items.find(({ id }) => id === row.item_key);
   if (!model) deny("GAIA_PACK_UNAVAILABLE");
   const own = row.owner === actor.avatar;
-  const reserved = db
-    .prepare("SELECT 1 FROM society_gifts WHERE item=? AND status='pending'")
-    .get(row.id);
+  const unavailable = propertyUnavailable(row);
   if (args.action === "item.display") {
     if (
       !own ||
-      reserved ||
+      unavailable ||
       actor.place !== actor.room ||
       row.placement !== "stored" ||
       row.display_avatar === actor.avatar
@@ -214,7 +213,7 @@ function handleItem(ctx, row, pack, args) {
   if (args.action === "item.plant") {
     if (
       !own ||
-      reserved ||
+      unavailable ||
       row.lifecycle !== "crafted" ||
       row.placement !== "stored"
     )
@@ -231,7 +230,7 @@ function handleItem(ctx, row, pack, args) {
   }
   if (row.lifecycle !== "planted" || row.place_id !== "garden") deny();
   if (args.action === "item.harvest") {
-    if (!own || row.stage !== model.plant.harvestStage) deny();
+    if (!own || unavailable || row.stage !== model.plant.harvestStage) deny();
     relocate(ctx, row, "harvested", actor.room);
     const eventSeq = notice(ctx, "item.harvested", row.id, {
       members: [actor.avatar],
@@ -460,9 +459,7 @@ function objectView(ctx, row, pack) {
   const planted = row.lifecycle === "planted";
   const displayed =
     own && row.display_avatar === actor.avatar && row.placement === "stored";
-  const reserved = !!db
-    .prepare("SELECT 1 FROM society_gifts WHERE item=? AND status='pending'")
-    .get(row.id);
+  const unavailable = propertyUnavailable(row);
   const job = db
     .prepare(
       "SELECT due_ms,blocked FROM scheduled_rules WHERE entity_id=? AND growth_source='pack'",
@@ -476,7 +473,7 @@ function objectView(ctx, row, pack) {
     model?.plant &&
     row.lifecycle === "crafted" &&
     row.placement === "stored" &&
-    !reserved
+    !unavailable
       ? [{ action: "item.plant", ...target }]
       : []),
     ...(garden &&
@@ -487,14 +484,18 @@ function objectView(ctx, row, pack) {
     )
       ? [{ action: "item.water", ...target }]
       : []),
-    ...(garden && planted && own && row.stage === model?.plant?.harvestStage
+    ...(garden &&
+    planted &&
+    own &&
+    !unavailable &&
+    row.stage === model?.plant?.harvestStage
       ? [{ action: "item.harvest", ...target }]
       : []),
     ...(own &&
     actor.place === actor.room &&
     row.placement === "stored" &&
     !displayed &&
-    !reserved
+    !unavailable
       ? [{ action: "item.display", ...target }]
       : []),
   ];

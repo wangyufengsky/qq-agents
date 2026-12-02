@@ -370,6 +370,7 @@ function drafts(
     if (
       !entry.owned ||
       !entry.portable ||
+      entry.loaned ||
       entry.reserved ||
       !ctx.actor.publicPlace
     )
