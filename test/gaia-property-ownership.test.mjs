@@ -8,6 +8,7 @@ import {
 } from "../src/gaia/property-economy.mjs";
 import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
 import { reconcileLegacyGardenProperty } from "../src/gaia/property-reconcile.mjs";
+import { bindNativeGardenTables } from "../src/gaia/ecology-rule-tables.mjs";
 import { GardenTables } from "../src/home/garden-tables.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { recordGardenFact } from "../src/gaia/garden-history.mjs";
@@ -456,6 +457,7 @@ test("cutover reconciliation catches equal-count asset swaps without emitting pr
 
 test("a world garden table borrows the actual property item and returns it only once", (t) => {
   const { db } = fixture(t);
+  bindNativeGardenTables(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS ecology_garden_events(day INTEGER PRIMARY KEY,value TEXT);
     CREATE TABLE IF NOT EXISTS ecology_garden_table_followups(id TEXT PRIMARY KEY,trigger_day INTEGER,kind TEXT,result TEXT);
