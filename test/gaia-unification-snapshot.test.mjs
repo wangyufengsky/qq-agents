@@ -17,6 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { config, temp } from "./helpers.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
@@ -42,7 +43,7 @@ function setup(t, { paired = false, externalConfig = false } = {}) {
   if (externalConfig) fs.mkdirSync(selected);
   const policy = path.join(selected, "config.json");
   fs.writeFileSync(policy, JSON.stringify(config(2)));
-  const memory = new MemoryStore(path.join(data, "memory.sqlite"));
+  const memory = new LegacyGardenMemory(path.join(data, "memory.sqlite"));
   t.after(() => memory.close());
   memory.db.exec(
     "CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS board_encounters(seq INTEGER PRIMARY KEY,agent_id TEXT NOT NULL,entry_id TEXT NOT NULL)",

@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { tableInventory } from "./migration-inventory.mjs";
-import { openWorldDatabase } from "./storage.mjs";
+import { WorldKernel } from "./kernel.mjs";
+import { applyWorldDomainBatches } from "./migration-domains.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
@@ -101,15 +102,21 @@ function checkNativeRows(prev, current, name) {
   return count;
 }
 
-/** @param {string} source @param {Db} current */
-export function checkNativeWorld(source, current) {
+/** Compare every native source key after independently upgrading its schema.
+ * A second import from the immutable cut also detects extra candidate objects
+ * and lost empty-table/allocator boundaries, including legacy-only worlds.
+ * @param {string|null} source @param {Db} memory @param {Db|null} original @param {Db} current
+ * @param {{cutId:string,worldId:string,installationId:string}} cut */
+export function checkNativeWorld(source, memory, original, current, cut) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gaia-schema-check-"));
   let reference;
   try {
     const file = path.join(dir, "reference.sqlite");
-    fs.copyFileSync(source, file, fs.constants.COPYFILE_EXCL);
-    reference = openWorldDatabase(file);
-    const names = reference
+    if (source) fs.copyFileSync(source, file, fs.constants.COPYFILE_EXCL);
+    reference = new WorldKernel(file, { create: !source, clock: () => 0 });
+    if (!source) reference.initialize(cut.worldId);
+    const db = reference.db;
+    const names = db
       .prepare(
         "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
       )
@@ -117,28 +124,19 @@ export function checkNativeWorld(source, current) {
     /** @type {Record<string,number>} */
     const counts = {};
     for (const { name } of names) {
-      // These retired layout rows are checked against the selected authority by
-      // the habitat reconciler. New import-only tables start empty in this copy.
       if (
-        [
-          "home_layouts",
-          "home_operations",
-          "habitat_layout_state",
-          "habitat_layout_migration",
-        ].includes(String(name))
-      )
-        continue;
-      if (
-        !reference
-          .prepare("SELECT 1 FROM " + id(String(name)) + " LIMIT 1")
-          .get() &&
-        !["events", "receipts", "avatar_receipts", "habitat_requests"].includes(
+        ["home_layouts", "home_operations", "habitat_layout_target"].includes(
           String(name),
         )
       )
         continue;
-      counts[String(name)] = checkNativeRows(reference, current, String(name));
+      if (!db.prepare("SELECT 1 FROM " + id(String(name)) + " LIMIT 1").get())
+        continue;
+      counts[String(name)] = checkNativeRows(db, current, String(name));
     }
+    applyWorldDomainBatches(memory, original, db, cut);
+    if (databaseFingerprint(db) !== databaseFingerprint(current))
+      throw conflict();
     return counts;
   } finally {
     try {

@@ -99,6 +99,50 @@ export function domainImports(memory, previous, world) {
   ]);
 }
 
+/** @param {Db} memory @param {Db|null} previous @param {Db} db
+ * @param {{cutId:string,worldId:string,installationId:string}} cut @param {(domain:string)=>void} [afterDomain] */
+export function applyWorldDomainBatches(
+  memory,
+  previous,
+  db,
+  cut,
+  afterDomain,
+) {
+  const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+  if (db.prepare("SELECT id FROM world").get()?.id !== cut.worldId)
+    throw conflict();
+  db.exec(`CREATE TABLE IF NOT EXISTS world_import_batches(
+      domain TEXT PRIMARY KEY,cut_id TEXT NOT NULL, installation_id TEXT NOT NULL, world_id TEXT NOT NULL
+    )`);
+  const imports = domainImports(memory, previous ?? null, db);
+  for (const [name, apply] of imports) {
+    withImmediateTransaction(db, () => {
+      const prior = db
+        .prepare("SELECT * FROM world_import_batches WHERE domain=?")
+        .get(name);
+      if (prior) {
+        if (
+          prior.cut_id !== cut.cutId ||
+          prior.installation_id !== cut.installationId ||
+          prior.world_id !== cut.worldId
+        )
+          throw conflict();
+        return;
+      }
+      apply();
+      if (db.prepare("PRAGMA foreign_key_check").get()) throw conflict();
+      db.prepare("INSERT INTO world_import_batches VALUES(?,?,?,?)").run(
+        name,
+        cut.cutId,
+        cut.installationId,
+        cut.worldId,
+      );
+    });
+    afterDomain?.(name);
+  }
+  return [...imports.keys()];
+}
+
 /** @param {{snapshot:string,destination:string,afterDomain?:(name:string)=>void}} options */
 export async function importWorldDomains({
   snapshot,
@@ -126,43 +170,18 @@ export async function importWorldDomains({
         readOnly: true,
       });
     world = openWorldDatabase(path.join(destination, "gaia", "gaia.sqlite"));
-    const db = world;
-    if (db.prepare("SELECT id FROM world").get()?.id !== cut.worldId)
-      throw conflict();
-    db.exec(`CREATE TABLE IF NOT EXISTS world_import_batches(
-      domain TEXT PRIMARY KEY,cut_id TEXT NOT NULL, installation_id TEXT NOT NULL, world_id TEXT NOT NULL
-    )`);
-    const imports = domainImports(memory, previous ?? null, db);
-    for (const [name, apply] of imports) {
-      withImmediateTransaction(db, () => {
-        const prior = db
-          .prepare("SELECT * FROM world_import_batches WHERE domain=?")
-          .get(name);
-        if (prior) {
-          if (
-            prior.cut_id !== cut.cutId ||
-            prior.installation_id !== cut.installationId ||
-            prior.world_id !== cut.worldId
-          )
-            throw conflict();
-          return;
-        }
-        apply();
-        if (db.prepare("PRAGMA foreign_key_check").get()) throw conflict();
-        db.prepare("INSERT INTO world_import_batches VALUES(?,?,?,?)").run(
-          name,
-          cut.cutId,
-          cut.installationId,
-          cut.worldId,
-        );
-      });
-      afterDomain?.(name);
-    }
+    const domains = applyWorldDomainBatches(
+      memory,
+      previous ?? null,
+      world,
+      cut,
+      afterDomain,
+    );
     return {
       cutId: cut.cutId,
       worldId: cut.worldId,
       phase: selector.phase,
-      domains: [...imports.keys()],
+      domains,
     };
   } finally {
     try {

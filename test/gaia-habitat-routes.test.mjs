@@ -192,7 +192,7 @@ test("role board routing writes the real ledger and reconciles independent reque
 });
 
 test("the actual garden replaces sample entities and a resident's action reaches the original stock ledger", async (t) => {
-  const { runtime, store } = setup(t);
+  const { runtime } = setup(t);
   const settings = defaultGardenSettings();
   settings.roles = { "agent-0": runtime.home.generation("agent-0") };
   const garden = runtime.home.garden;

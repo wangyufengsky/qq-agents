@@ -387,7 +387,7 @@ test("a replaced world file closes the evidence path without blocking unrelated 
   const f = setup(t);
   const post = await f.post(author, "仍可读", "安装回正确的世界后恢复。");
   await f.see(reader, post.id);
-  const sources = f.sources(reader);
+  assert.ok(f.sources(reader).read(post.id));
   const { file } = worldEvidenceConnection(f.store.db);
   const saved = file + ".saved";
   for (const suffix of ["", "-wal", "-shm"])

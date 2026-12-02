@@ -136,9 +136,13 @@ export async function reconcileWorldCut({ snapshot, destination }) {
       cutId: cut.cutId,
       worldId: cut.worldId,
       installationId: cut.installationId,
-      native: previous
-        ? checkNativeWorld(path.join(root, "gaia.sqlite"), candidate)
-        : {},
+      native: checkNativeWorld(
+        previous ? path.join(root, "gaia.sqlite") : null,
+        source,
+        previous ?? null,
+        candidate,
+        cut,
+      ),
       ecology: reconcileCultivatedCutpoint(source, candidate),
       property: property.sections,
       activities: reconcileGardenAuxiliary(source, candidate),
