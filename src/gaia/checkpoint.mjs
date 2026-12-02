@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { backupDatabase } from "../memory/backup.mjs";
 import {
+  registeredWorldId,
   sharedLayoutMigration,
   sharedLayoutPairMatches,
   sharedLayoutTarget,
@@ -122,6 +123,8 @@ async function describe(file, kind, world) {
         "SELECT agent_id,dedupe,conversation,payload FROM events LIMIT 0",
       );
       if (world) {
+        const expected = registeredWorldId(db);
+        if (expected && expected !== world.worldId) throw invalid();
         checkExperienceCut(db, world);
         if (
           !sharedLayoutPairMatches(

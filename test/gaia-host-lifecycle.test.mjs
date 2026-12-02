@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { ConfigStore } from "../src/core/config.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { commitConfig } from "../src/core/config-updates.mjs";
+import { migrateSharedLayouts } from "../src/gaia/habitat-layout.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -238,4 +239,44 @@ test("a failed departure is retried before a concurrent rejoin can commit", asyn
     1,
   );
   assert.equal(inspector.status().logicalMs, 0);
+});
+
+test("first adoption checks legacy layout pairing before registering or upgrading a different world", (t) => {
+  const { runtime, root, store } = fixture(t, { cfg: config(0) });
+  const dir = join(root, "gaia");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "gaia.sqlite");
+  const good = new WorldKernel(file, { create: true });
+  good.initialize();
+  store.db
+    .exec(`CREATE TABLE IF NOT EXISTS home_layouts(scene_key TEXT,revision INTEGER,layout TEXT,created_at TEXT,PRIMARY KEY(scene_key,revision));
+    CREATE TABLE IF NOT EXISTS home_operations(scene_key TEXT,request_id TEXT,digest TEXT,result TEXT,PRIMARY KEY(scene_key,request_id))`);
+  migrateSharedLayouts(store.db, good.db);
+  const id = good.clockState().worldId;
+  good.close();
+  renameSync(file, file + ".original");
+  const wrong = new WorldKernel(file, { create: true });
+  wrong.initialize();
+  const before = wrong.events();
+  wrong.close();
+  assert.throws(
+    () => runtime.gaia.readHistory(() => true),
+    /GAIA_DATABASE_INCOMPATIBLE/,
+  );
+  runtime.initializeRuntime();
+  assert.equal(runtime.gaia.hostState(), null);
+  assert.equal(runtime.faults.get("gaia"), "GAIA_HOST_UNAVAILABLE");
+  assert.equal(
+    store.db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='gaia_host_identity'")
+      .get(),
+    undefined,
+  );
+  const inspect = new WorldKernel(file);
+  assert.deepEqual(inspect.events(), before);
+  inspect.close();
+  renameSync(file, file + ".unrelated");
+  renameSync(file + ".original", file);
+  runtime.syncGaia();
+  assert.equal(runtime.gaia.hostState().worldId, id);
 });
