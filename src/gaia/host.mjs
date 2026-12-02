@@ -27,6 +27,7 @@ import {
   readGameSubworld,
 } from "./subworld-game.mjs";
 import { WorldKernel } from "./kernel.mjs";
+import { readWorldDatabase } from "./storage.mjs";
 
 export class GaiaHost {
   /** @type {WorldKernel | undefined} */
@@ -49,11 +50,23 @@ export class GaiaHost {
       : [];
   }
 
+  #worldFile() {
+    return join(dirname(this.runtime.configStore.file), "gaia", "gaia.sqlite");
+  }
+
+  /** @template T @param {(db:import("node:sqlite").DatabaseSync)=>T} read */
+  readHistory(read) {
+    return this.#world
+      ? read(this.#world.db)
+      : readWorldDatabase(this.#worldFile(), read);
+  }
+
   #open() {
     if (this.#world) return this.#world;
-    const directory = join(dirname(this.runtime.configStore.file), "gaia");
+    const file = this.#worldFile();
+    const directory = dirname(file);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const world = new WorldKernel(join(directory, "gaia.sqlite"), {
+    const world = new WorldKernel(file, {
       create: true,
       clock: () => this.runtime.now(),
     });

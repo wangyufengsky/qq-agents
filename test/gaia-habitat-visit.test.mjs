@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import {
   habitatVisitGrants,
   withHabitatVisitGrant,
 } from "../src/gaia/habitat-visit.mjs";
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { SOCIAL_ADMIN_PRINCIPAL } from "../src/home/social-policy.mjs";
-import { config, fixture } from "./helpers.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
+import { config, context, fixture } from "./helpers.mjs";
 
 function setup(t) {
   const cfg = config();
@@ -177,13 +181,42 @@ test("Habitat rejects a layout visit after the guest identity is recreated", asy
   );
 });
 
-test("a real layout visit grants Gaia entry and revocation ejects the resident", (t) => {
+test("a real layout visit grants Gaia entry without the owner’s private works", async (t) => {
   const f = setup(t);
   f.runtime.config.gaia = {
     enabled: true,
     avatarRoles: [f.ownerId, f.guestId],
   };
+  for (const role of f.runtime.config.agents) role.tools.push(...GAIA_TOOLS);
   f.runtime.syncGaia();
+  installWorldPack(
+    f.runtime.gaia.boundWorld(f.ownerId),
+    JSON.parse(
+      readFileSync(
+        new URL("../src/gaia/packs/rose.json", import.meta.url),
+        "utf8",
+      ),
+    ),
+  );
+  function create(name, target, fields = {}) {
+    const action = f.runtime.gaia
+      .observeFor(f.ownerId)
+      .availableActions.find(
+        ({ action, target: selected }) =>
+          action === name && (target === undefined || selected === target),
+      );
+    assert.ok(action, name);
+    const result = f.runtime.gaia.creationActFor(f.ownerId, {
+      ...action,
+      requestId: name,
+      ...fields,
+    });
+    assert.equal(result.status, "succeeded");
+    return result;
+  }
+  const privateName = "珍藏花园摆件";
+  create("materials.claim");
+  const work = create("item.craft", undefined, { name: privateName });
   const owner = f.runtime.gaia.observeFor(f.ownerId);
   const guest = f.runtime.gaia.observeFor(f.guestId);
   assert.ok(owner.avatar.id !== guest.avatar.id);
@@ -201,14 +234,37 @@ test("a real layout visit grants Gaia entry and revocation ejects the resident",
   move(f.ownerId, "hall", "owner-hall");
   const hall = f.runtime.gaia.observeFor(f.ownerId);
   const room = hall.exits.find(({ id }) => id.startsWith("room:")).id;
+  move(f.ownerId, room, "owner-room");
+  create("item.display", work.target);
+  const ownerCtx = context(f.runtime, f.ownerId, "@subject");
+  const guestCtx = context(f.runtime, f.guestId, "@subject");
+  await f.runtime.callTool(ownerCtx, "gaia_observe", {});
+  const query = {
+    conversation: "@gaia",
+    query: privateName,
+    kind: "gaia.experience",
+  };
+  const found = await f.runtime.callTool(ownerCtx, "memory_search", query);
+  assert.equal(found.items.length, 1);
   move(f.guestId, "hall", "guest-hall");
   move(f.guestId, room, "guest-visit");
-  const shown = f.runtime.gaia.observeFor(f.guestId);
+  const shown = await f.runtime.callTool(guestCtx, "gaia_observe", {});
   assert.equal(shown.place.id, room);
   assert.equal(shown.place.ownerAgentId, f.ownerId);
   assert.equal(shown.place.visited, true);
   assert(shown.entities.some(({ kind }) => kind === "furniture"));
   assert.deepEqual(shown.services, []);
+  assert.ok(!JSON.stringify(shown).includes(privateName));
+  assert.deepEqual(
+    (await f.runtime.callTool(guestCtx, "memory_search", query)).items,
+    [],
+  );
+  const guestDream = dreamSources(
+    f.runtime,
+    { agentId: f.guestId, conversation: "@dream" },
+    allDreamSources,
+  );
+  assert.equal(guestDream.readLineage(found.items[0].id), null);
   f.terminate();
   assert.throws(
     () => f.runtime.gaia.observeFor(f.guestId),

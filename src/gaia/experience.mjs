@@ -46,6 +46,67 @@ export function currentWorldExperience(runtime, ctx, tool, seen) {
   return now.worldId === seen.worldId && now.requestId === seen.requestId;
 }
 
+const observationLimit = 24;
+
+/** @typedef {import("../memory/world-experience.mjs").SocietyFact} SocietyFact */
+/** @typedef {{key:unknown[],body:string,payload:Record<string,unknown>}} ExperienceEntry */
+
+/** @param {unknown} value @param {number} limit */
+function visibleText(value, limit) {
+  if (typeof value !== "string") return undefined;
+  const clean = [...value.trim()]
+    .slice(0, limit)
+    .map((character) => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127 ? " " : character;
+    })
+    .join("")
+    .trim();
+  return clean || undefined;
+}
+
+/** @param {any} view @returns {ExperienceEntry[]} */
+function workExperiences(view) {
+  return view.entities
+    .filter(
+      (/** @type {{kind:string}} */ entry) => entry.kind === "created-item",
+    )
+    .slice(0, observationLimit)
+    .flatMap((/** @type {any} */ entry) => {
+      const source = societyFact(entry.source);
+      const label = visibleText(entry.label, 80);
+      if (!source || source.entityId !== entry.id || !label) return [];
+      const placeLabel = visibleText(view.place.label, 100);
+      const description = visibleText(entry.description, 240);
+      const creatorAvatarId = visibleText(entry.creatorAvatarId, 100);
+      const stage = visibleText(entry.state.stage, 60);
+      const displayed = entry.state.displayed === true;
+      const object = {
+        id: entry.id,
+        kind: "created-item",
+        version: entry.version,
+        label,
+        ...(description && { description }),
+        ...(creatorAvatarId && { creatorAvatarId }),
+        ...(stage && { stage }),
+        displayed,
+      };
+      return [
+        {
+          key: ["object", view.place.id, entry.id, entry.version, source.seq],
+          body: `在模拟世界的${placeLabel ?? view.place.id}${displayed ? "看见陈列的作品" : "看见作品"}「${label}」${stage ? "（状态 " + stage + "）" : ""}。${description ? " 作品描述：" + description : ""}${creatorAvatarId ? " 创作者化身：" + creatorAvatarId + "。" : ""}`,
+          payload: {
+            observationId: view.observationId,
+            placeId: view.place.id,
+            ...(placeLabel && { placeLabel }),
+            object,
+            objectSource: source,
+          },
+        },
+      ];
+    });
+}
+
 /** Only retain fields with an established personal-history policy. Provider
  * objects, transport tokens, unfiltered event payloads and future pack fields
  * must not become searchable here by virtue of being present in a tool result.
@@ -53,34 +114,58 @@ export function currentWorldExperience(runtime, ctx, tool, seen) {
  */
 function experience(tool, view) {
   if (tool === "gaia_observe") {
-    const objects = view.entities.map((/** @type {any} */ entity) => {
-      const result = {
-        id: entity.id,
-        kind: entity.kind,
-        version: entity.version,
-      };
-      if (entity.kind !== "plant" && entity.kind !== "garden-plant")
-        return result;
-      return {
-        ...result,
-        ...(typeof entity.state.cropId === "string" && {
-          cropId: entity.state.cropId,
-        }),
-        stage: entity.state.stage,
-        moist: entity.state.moist,
-      };
-    });
-    const facts = view.facts.map((/** @type {any} */ event) => ({
-      seq: event.seq,
-      type: event.type,
-      atMs: event.atMs,
-    }));
+    const placeLabel =
+      !view.place.visited && visibleText(view.place.label, 100);
+    const objects = view.entities
+      .slice(0, observationLimit)
+      .map((/** @type {any} */ entity) => {
+        const label =
+          entity.kind !== "created-item" &&
+          !view.place.visited &&
+          visibleText(entity.label, 80);
+        const result = {
+          id: entity.id,
+          kind: entity.kind,
+          version: entity.version,
+          ...(label && { label }),
+        };
+        if (entity.kind !== "plant" && entity.kind !== "garden-plant")
+          return result;
+        return {
+          ...result,
+          ...(typeof entity.state.cropId === "string" && {
+            cropId: entity.state.cropId,
+          }),
+          stage: entity.state.stage,
+          moist: entity.state.moist,
+        };
+      });
+    const facts = view.facts
+      .slice(0, observationLimit)
+      .map((/** @type {any} */ event) => ({
+        seq: event.seq,
+        type: event.type,
+        atMs: event.atMs,
+      }));
+    const activities = (view.creation?.scenes?.activities ?? [])
+      .slice(0, observationLimit)
+      .flatMap((/** @type {any} */ activity) => {
+        const label = visibleText(activity.label, 80);
+        return label
+          ? [{ id: activity.id, packId: activity.packId, label }]
+          : [];
+      });
+    const available = activities
+      .map((/** @type {{label:string}} */ activity) => activity.label)
+      .join("、");
     return {
       key: ["observation", view.observationId],
-      body: `在世界地点 ${view.place.id} 看见：${objects.map((/** @type {any} */ e) => [e.id, e.cropId, e.stage, typeof e.moist === "boolean" ? (e.moist ? "湿润" : "干燥") : null].filter(Boolean).join(" ")).join("、") || "没有可见物件"}。`,
+      body: `在世界地点 ${placeLabel || view.place.id} 看见：${objects.map((/** @type {any} */ e) => [e.label, e.id, e.cropId, e.stage, typeof e.moist === "boolean" ? (e.moist ? "湿润" : "干燥") : null].filter(Boolean).join(" ")).join("、") || "没有可见物件"}。${available ? " 此地定义的活动：" + available + "。" : ""}`,
       payload: {
         observationId: view.observationId,
         placeId: view.place.id,
+        ...(placeLabel && { placeLabel }),
+        ...(activities.length > 0 && { activities }),
         objects,
         facts,
       },
@@ -100,8 +185,6 @@ function experience(tool, view) {
   };
 }
 
-/** @typedef {import("../memory/world-experience.mjs").SocietyFact} SocietyFact */
-
 /** @param {unknown} value @returns {SocietyFact[]} */
 function societyFacts(value) {
   return Array.isArray(value)
@@ -112,7 +195,7 @@ function societyFacts(value) {
     : [];
 }
 
-/** @param {SocietyFact} fact */
+/** @param {SocietyFact} fact @returns {ExperienceEntry} */
 function societyExperience(fact) {
   return {
     key: ["society", fact.seq],
@@ -153,6 +236,7 @@ export function offerWorldExperience(runtime, ctx, tool, projection, current) {
         : [];
   // A society receipt and a later history read name the exact same fact.
   // Do not create a second generic receipt root for that event.
+  const works = tool === "gaia_observe" ? workExperiences(projection) : [];
   return stageExperiences(
     runtime,
     ctx,
@@ -160,12 +244,12 @@ export function offerWorldExperience(runtime, ctx, tool, projection, current) {
     projection,
     current,
     facts,
-    socialAction ? [] : [experience(tool, projection)],
+    socialAction ? [] : [experience(tool, projection), ...works],
   );
 }
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
- * @param {SocietyFact[]} facts @param {{key:unknown[],body:string,payload:Record<string,unknown>}[]} entries
+ * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  */
 function stageExperiences(
   runtime,
@@ -178,12 +262,19 @@ function stageExperiences(
 ) {
   const expected = structuredClone(projection);
   const history = facts.map(societyExperience);
+  const sources = new Map(facts.map((fact) => [fact.seq, fact]));
+  for (const fact of societyFacts(
+    entries.map(({ payload }) => payload.objectSource),
+  )) {
+    sources.set(fact.seq, fact);
+  }
+  const sourceFacts = [...sources.values()];
   const authorized = () => {
     try {
       runtime.assertActive(ctx);
       return (
         current() &&
-        facts.every((fact) =>
+        sourceFacts.every((fact) =>
           currentSocietyFact(runtime, ctx.agentId, expected.worldId, fact, ctx),
         )
       );
@@ -200,14 +291,14 @@ function stageExperiences(
         if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         const now = runtime.now();
-        const observedAvatarId = facts.some(
-          ({ relation }) => relation === "public",
-        )
-          ? runtime.gaia
-              .boundWorld(ctx.agentId)
-              ?.db.prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
-              .get(ctx.agentId)?.entity_id
-          : undefined;
+        const observedAvatarId =
+          entries.some(({ payload }) => payload.objectSource) ||
+          sourceFacts.some(({ relation }) => relation === "public")
+            ? runtime.gaia
+                .boundWorld(ctx.agentId)
+                ?.db.prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
+                .get(ctx.agentId)?.entity_id
+            : undefined;
         memory.store.transaction(() => {
           const connectionId = runtime.agent(ctx.agentId).connectionId;
           for (const entry of [...entries, ...history]) {
@@ -230,7 +321,7 @@ function stageExperiences(
                 tool,
                 ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
                 ...entry.payload,
-                ...(entry.payload.societyFact &&
+                ...((entry.payload.societyFact || entry.payload.objectSource) &&
                 typeof observedAvatarId === "string"
                   ? { observedAvatarId }
                   : {}),

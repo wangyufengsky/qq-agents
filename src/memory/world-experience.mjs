@@ -20,7 +20,7 @@ export function worldExperienceRoots(payload) {
   const { worldId, facts, eventSeq, status } = payload ?? {};
   if (typeof worldId !== "string" || !/^[a-f0-9-]{36}$/i.test(worldId))
     return [];
-  const social = societyFact(payload?.societyFact);
+  const social = worldExperienceSocietySource(payload);
   if (social && positiveSequence(social.rootSeq))
     return [`gaia:${worldId}:${social.rootSeq}`];
   if (status === "rejected") return [];
@@ -83,6 +83,11 @@ export function societyFact(input) {
   };
 }
 
+/** @param {any} payload */
+export function worldExperienceSocietySource(payload) {
+  return societyFact(payload?.societyFact ?? payload?.objectSource);
+}
+
 /** @param {SocietyFact|undefined} current @param {SocietyFact} seen */
 function sameEvidence(current, seen) {
   return (
@@ -116,6 +121,67 @@ export function currentSocietyFact(runtime, agentId, worldId, seen, ctx) {
     return sameEvidence(societyFact(result.events[0]), seen);
   } catch {
     // An inaccessible, withdrawn or inoperative authority cannot prove a visible fact.
+    return false;
+  }
+}
+
+/**
+ * An already delivered native work can be recalled away from Gaia while its
+ * historical audience and the resident's durable identity still match.
+ * @param {any} runtime @param {string} agentId @param {any} payload
+ */
+export function confirmedWorkSource(runtime, agentId, payload) {
+  const { worldId, observedAvatarId, object, placeId } = payload;
+  const seen = societyFact(payload.objectSource);
+  if (
+    !seen?.entityId ||
+    seen.entityId !== object?.id ||
+    typeof worldId !== "string" ||
+    typeof placeId !== "string" ||
+    typeof observedAvatarId !== "string"
+  )
+    return false;
+  if (seen.type === "creation.item.displayed") {
+    if (seen.relation !== "participant" || seen.placeId) return false;
+  } else if (
+    !["creation.item.planted", "society.item.placed"].includes(seen.type) ||
+    !seen.placeId ||
+    seen.placeId !== placeId
+  )
+    return false;
+  try {
+    const generation = runtime.home.generation(agentId);
+    return runtime.gaia.readHistory(
+      (/** @type {import("node:sqlite").DatabaseSync} */ db) => {
+        const row = db
+          .prepare(
+            `
+          SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
+            a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
+            CASE WHEN m.avatar IS NULL THEN 'public' ELSE 'participant' END AS relation
+          FROM events e JOIN society_event_audiences a ON a.seq=e.seq
+          JOIN events root ON root.seq=a.root_seq
+          JOIN world w ON w.id=:worldId
+          JOIN avatars v ON v.agent_id=:agentId AND v.entity_id=:avatarId AND v.generation=:generation
+          LEFT JOIN events cause ON cause.seq=e.cause_seq
+          LEFT JOIN places p ON p.id=a.public_place
+          LEFT JOIN society_event_members m ON m.seq=e.seq AND m.avatar=v.entity_id
+          WHERE e.seq=:seq AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
+          AND ((a.public_place IS NULL AND m.avatar IS NOT NULL AND v.room_id=:placeId) OR p.access='public')
+        `,
+          )
+          .get({
+            worldId,
+            agentId,
+            avatarId: observedAvatarId,
+            placeId,
+            generation,
+            seq: seen.seq,
+          });
+        return sameEvidence(societyFact(row), seen);
+      },
+    );
+  } catch {
     return false;
   }
 }

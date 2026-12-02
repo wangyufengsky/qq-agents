@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { creationView } from "./world-packs.mjs";
+import { societyObjectSources } from "./society.mjs";
 import { creationPlaceLabel, creationScenesView } from "./creation-scene.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
@@ -16,6 +17,7 @@ export function projectCreationRole(world, agentId, base) {
     : undefined;
   const content = creationView(world, agentId, { itemIds });
   const creation = { ...content, scenes };
+  const sources = societyObjectSources(world, agentId, content.entities);
   return {
     ...base,
     place: {
@@ -29,10 +31,14 @@ export function projectCreationRole(world, agentId, base) {
     creation,
     entities: [
       ...base.entities,
-      ...content.entities.map((entry) => ({
-        ...entry,
-        revision: entry.version,
-      })),
+      ...content.entities.map((entry) => {
+        const source = sources.get(entry.id);
+        return {
+          ...entry,
+          revision: entry.version,
+          ...(source && { source }),
+        };
+      }),
     ],
     availableActions: [
       ...base.availableActions,
@@ -40,7 +46,9 @@ export function projectCreationRole(world, agentId, base) {
       ...scenes.availableActions,
     ],
     observationId: createHash("sha256")
-      .update(JSON.stringify([base.observationId, creation]))
+      .update(
+        JSON.stringify([base.observationId, creation, [...sources.values()]]),
+      )
       .digest("hex"),
   };
 }

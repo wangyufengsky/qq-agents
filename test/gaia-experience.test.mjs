@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -226,6 +229,228 @@ test("ordinary world progression preserves a previously encoded observation", as
     JSON.parse(observed.payload).objects.find(({ id }) => id === "plant").stage,
     "seed",
   );
+});
+
+test("confirmed work observations retain visible names and historical state under the source audience", async (t) => {
+  const { runtime, store, ctx } = experienceFixture(t);
+  const observer = context(runtime, "agent-1");
+  const world = runtime.gaia.boundWorld(ctx.agentId);
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL("../src/gaia/packs/rose.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  installWorldPack(world, manifest);
+  const name = "迎春纪念物";
+  const description = "晨露".repeat(120);
+  const archived = (who) =>
+    rows(store, who.agentId).flatMap(({ id, body, payload }) => {
+      const entry = JSON.parse(payload);
+      return entry.objectSource ? [{ id, body, ...entry }] : [];
+    });
+  const act = async (who, name, parameters = {}) => {
+    const view = runtime.gaia.observeFor(who.agentId, who);
+    const action = view.availableActions.find(({ action }) => action === name);
+    assert.ok(action);
+    const result = await runtime.callTool(who, "gaia_act", {
+      ...action,
+      requestId: name,
+      ...parameters,
+    });
+    assert.equal(result.status, "succeeded");
+    return result;
+  };
+  await act(ctx, "materials.claim");
+  const crafted = await act(ctx, "item.craft", { name, description });
+  const storedView = await runtime.callTool(ctx, "gaia_observe", {});
+  assert.ok(storedView.creation.items.some(({ id }) => id === crafted.target));
+  assert.deepEqual(archived(ctx), []);
+  const unseen = await runtime.callTool(observer, "gaia_observe", {});
+  assert.ok(!unseen.creation.items.some(({ id }) => id === crafted.target));
+  assert.deepEqual(archived(observer), []);
+
+  const planted = await act(ctx, "item.plant");
+  const prepared = await stage(runtime, observer);
+  const output = await finalize(runtime, observer, prepared);
+  assert.ok(output.receipt);
+  assert.deepEqual(archived(observer), []);
+  await act(ctx, "item.water");
+  runtime.clock = () => new Date(2100);
+  runtime.syncGaia();
+  assert.equal(
+    runtime.commitToolOutput(observer, output.receipt, output.wire),
+    true,
+  );
+  assert.equal(
+    runtime.commitToolOutput(observer, output.receipt, output.wire),
+    false,
+  );
+  const [first] = archived(observer);
+  assert.equal(first.object.label, name);
+  assert.equal(first.object.description, description);
+  assert.equal(first.object.creatorAvatarId, storedView.avatar.id);
+  assert.equal(first.object.stage, "bud");
+  assert.equal(first.objectSource.seq, planted.eventSeq);
+  assert.notEqual(first.objectSource.rootSeq, crafted.eventSeq);
+  assert.ok(!JSON.stringify(first).includes("availableActions"));
+  assert.ok(!JSON.stringify(first).includes("dueMs"));
+
+  await runtime.callTool(observer, "gaia_observe", {});
+  await runtime.callTool(observer, "gaia_observe", {});
+  const [historical, current] = archived(observer);
+  assert.equal(archived(observer).length, 2);
+  assert.deepEqual(historical, first);
+  assert.equal(current.object.stage, "bloom");
+  assert.equal(historical.objectSource.rootSeq, current.objectSource.rootSeq);
+  const source = () =>
+    dreamSources(
+      runtime,
+      { agentId: observer.agentId, conversation: "@dream" },
+      allDreamSources,
+    );
+  assert.equal(
+    source().readLineage(historical.id).roots[0].key,
+    source().readLineage(current.id).roots[0].key,
+  );
+  const other = context(runtime, observer.agentId, "group:20001");
+  const lookup = () =>
+    runtime.callTool(other, "memory_search", {
+      query: name,
+      kind: "gaia.experience",
+      conversation: "@gaia",
+    });
+  assert.deepEqual(
+    new Set((await lookup()).items.map(({ id }) => id)),
+    new Set([historical.id, current.id]),
+  );
+
+  world.db.exec(
+    "UPDATE places SET access='private',owner='agent-0' WHERE id='garden'",
+  );
+  assert.deepEqual((await lookup()).items, []);
+  await assert.rejects(
+    runtime.callTool(other, "memory_read", { id: first.id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(source().readLineage(first.id), null);
+  assert.ok(
+    (
+      await runtime.callTool(other, "diary_write", {
+        title: "天气",
+        body: "云层散开了。",
+      })
+    ).id,
+  );
+});
+
+test("a public placed work uses its placement fact and is readable after a normal move", async (t) => {
+  const { runtime, store, ctx } = experienceFixture(t);
+  const observer = context(runtime, "agent-1");
+  const world = runtime.gaia.boundWorld(ctx.agentId);
+  installWorldPack(
+    world,
+    JSON.parse(
+      readFileSync(
+        new URL("../src/gaia/packs/rose.json", import.meta.url),
+        "utf8",
+      ),
+    ),
+  );
+  const act = (who, command, fields = {}) =>
+    runtime.callTool(who, "gaia_act", {
+      ...command,
+      requestId: command.action,
+      ...fields,
+    });
+  const draft = (who, name, target) =>
+    runtime.gaia
+      .observeFor(who.agentId)
+      .availableActions.find(
+        ({ action, target: entity }) =>
+          action === name && (target === undefined || target === entity),
+      );
+  await act(ctx, draft(ctx, "materials.claim"));
+  const created = await act(ctx, draft(ctx, "item.craft"), {
+    name: "晨间摆件",
+    description: "花园长桌上的第一束花。",
+  });
+  const placed = await act(ctx, draft(ctx, "item.place", created.target), {
+    placement: "public",
+  });
+  assert.equal(placed.status, "succeeded");
+  await runtime.callTool(observer, "gaia_observe", {});
+  const archived = rows(store, observer.agentId).find(({ body }) =>
+    body.includes("晨间摆件"),
+  );
+  assert.ok(archived);
+  const { objectSource } = JSON.parse(archived.payload);
+  assert.equal(objectSource.seq, placed.eventSeq);
+  assert.equal(objectSource.rootSeq, placed.eventSeq);
+  assert.notEqual(objectSource.rootSeq, created.eventSeq);
+  const move = await act(observer, draft(observer, "move", "hall"));
+  assert.equal(move.status, "succeeded");
+  const recalled = await runtime.callTool(observer, "memory_read", {
+    id: archived.id,
+  });
+  assert.match(JSON.parse(recalled.chunk).body, /花园长桌上的第一束花/);
+  await runtime.changeConfig(
+    {
+      ...runtime.config,
+      gaia: { ...runtime.config.gaia, avatarRoles: [ctx.agentId] },
+    },
+    runtime.configStore.revision,
+  );
+  runtime.syncGaia();
+  assert.equal(runtime.gaia.boundWorld(observer.agentId), undefined);
+  const query = {
+    query: "晨间摆件",
+    kind: "gaia.experience",
+    conversation: "@gaia",
+  };
+  const lookup = () => runtime.callTool(observer, "memory_search", query);
+  assert.equal((await lookup()).items[0].id, archived.id);
+  const lineage = () =>
+    dreamSources(
+      runtime,
+      {
+        agentId: observer.agentId,
+        conversation: "@dream",
+      },
+      allDreamSources,
+    ).readLineage(archived.id);
+  assert.ok(lineage());
+  store.db
+    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+    .run("synthetic-recreated-role", observer.agentId);
+  assert.deepEqual((await lookup()).items, []);
+  assert.equal(lineage(), null);
+});
+
+test("Gaia experiences saved before labels or object sources remain readable", async (t) => {
+  const { runtime, store, ctx } = experienceFixture(t);
+  const world = runtime.gaia.boundWorld(ctx.agentId);
+  const old = store.bind(ctx.agentId).append({
+    dedupe: "fixture-legacy-gaia-observation",
+    kind: "gaia.experience",
+    origin: "gaia",
+    conversation: "@gaia",
+    direction: "internal",
+    status: "observed",
+    connectionId: runtime.agent(ctx.agentId).connectionId,
+    body: "在世界地点 garden 看见：plant seed。",
+    payload: {
+      worldId: world.status().worldId,
+      logicalMs: 0,
+      tool: "gaia_observe",
+      observationId: "legacy-observation-id",
+      placeId: "garden",
+      objects: [{ id: "plant", kind: "plant", version: 1, stage: "seed" }],
+      facts: [],
+    },
+  });
+  const read = await runtime.callTool(ctx, "memory_read", { id: old.id });
+  assert.match(JSON.parse(read.chunk).body, /garden.*plant seed/);
 });
 
 test("losing the input epoch prevents an otherwise valid receipt from creating history", async (t) => {
