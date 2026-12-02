@@ -26,10 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # The platform matrix includes real browsers and thousands of SQLite fixtures.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || matrix.os == 'macos-latest' && 25 || 15 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 15 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,8 +53,34 @@ jobs:
       - name: Install media test tools on macOS
         if: runner.os == 'macOS'
         run: brew install ffmpeg
+      - run: npm ci
+      - name: Compile the macOS capture helper
+        if: runner.os == 'macOS'
+        run: swiftc desktop/home/macos-window-frame.swift -o "$RUNNER_TEMP/desktop-home-window-frame"
+      - name: Set public CI commit identity for privacy checks
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Smoke-test the first owned scene render on Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: node test/home-scene-cold.browser.mjs
+      - run: npm run verify
+  windows-tests:
+    needs: framework-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
       - name: Install media test tools on Windows
-        if: runner.os == 'Windows'
         timeout-minutes: 8
         run: |
           # The package CDN remains available when the NuGet query feed returns 503/504.
@@ -72,8 +97,12 @@ jobs:
           ffmpeg -version | Select-Object -First 1
           ffprobe -version | Select-Object -First 1
       - run: npm ci
+      - name: Set public CI commit identity for privacy checks
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Smoke-test Windows native drag and technical window coverage
-        if: runner.os == 'Windows'
+        if: matrix.shard == strategy.job-total
         timeout-minutes: 6
         shell: pwsh
         run: |
@@ -95,22 +124,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native desktop drag smoke failed: $LASTEXITCODE" }
           node --test --test-timeout=120000 test/desktop-home-windows-coverage.browser.mjs
           if ($LASTEXITCODE -ne 0) { throw "Windows window coverage probe failed: $LASTEXITCODE" }
-      - name: Compile the macOS capture helper
-        if: runner.os == 'macOS'
-        run: swiftc desktop/home/macos-window-frame.swift -o "$RUNNER_TEMP/desktop-home-window-frame"
-      - name: Set public CI commit identity for privacy checks
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-      - name: Smoke-test the first owned scene render on Linux
-        if: runner.os == 'Linux'
-        timeout-minutes: 3
-        run: node test/home-scene-cold.browser.mjs
       - name: Preflight Windows owned browser startup and native cleanup
-        if: runner.os == 'Windows'
+        if: matrix.shard == strategy.job-total
         timeout-minutes: 4
         run: node --test --test-concurrency=1 --test-timeout=120000 test/home-browser-process.test.mjs test/home-scene-view.test.mjs
-      - run: npm run verify
+      - if: matrix.shard == strategy.job-total
+        run: npm run verify:before-tests
+      - name: Run Windows test shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+        run: npm run test:files -- --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/*.test.mjs"
+      - if: matrix.shard == strategy.job-total
+        run: npm run verify:after-tests
+  verify-windows:
+    # Branch protection requires this context, including when a shard or its preflight fails.
+    name: verify (windows-latest)
+    needs: windows-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require every Windows shard to succeed
+        env:
+          WINDOWS_RESULT: ${{ needs.windows-tests.result }}
+        run: test "$WINDOWS_RESULT" = success
   gaia-unification:
     runs-on: ubuntu-latest
     timeout-minutes: 15

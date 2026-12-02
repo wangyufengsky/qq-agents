@@ -1,6 +1,6 @@
 # 在 Windows 上运行
 
-QQ Agents 可以直接在 Windows 10/11 上运行，CI 在 `windows-latest` 上跑同一套 `npm run verify`。下文只写与 macOS/Linux 不同的地方，完整流程仍按 [入门指南](GETTING-STARTED.md) 走。也可以用 WSL2 或 Docker Desktop 按 [Docker 部署](DOCKER.md) 运行。
+QQ Agents 可以直接在 Windows 10/11 上运行，CI 在 `windows-latest` 上执行 `npm run verify` 的全部检查，测试按文件分成四个并行作业。下文只写与 macOS/Linux 不同的地方，完整流程仍按 [入门指南](GETTING-STARTED.md) 走。也可以用 WSL2 或 Docker Desktop 按 [Docker 部署](DOCKER.md) 运行。
 
 ## 0. 准备
 

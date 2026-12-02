@@ -32,7 +32,7 @@ async function waitFor(read, failure = "Native desktop drop timed out") {
   }
 }
 
-async function pointer(root) {
+async function pointer(root, feedbackId) {
   if (process.platform === "darwin") {
     const program = join(root, "desktop-drop-pointer");
     await exec("swiftc", [
@@ -59,6 +59,8 @@ async function pointer(root) {
       "powershell.exe",
       [
         ...shell,
+        "-FeedbackId",
+        feedbackId,
         "-StartX",
         String(from.x),
         "-StartY",
@@ -87,7 +89,8 @@ test("native desktop hit regions accept targeted text and file drops and preserv
     agent.behavior.imageInput.enabled = true;
   }
   const { runtime, root } = fixture(t, { cfg });
-  const nativeDrag = await pointer(root);
+  const feedbackId = randomBytes(12).toString("hex");
+  const nativeDrag = await pointer(root, feedbackId);
   const admin = randomBytes(32).toString("hex");
   const profile = join(root, "electron");
   const file = join(root, fileMarker);
@@ -284,6 +287,8 @@ document.getElementById("link").ondragstart=(event) => {
           "Bypass",
           "-File",
           join(tests, "fixtures", "desktop-drop-source.ps1"),
+          "-FeedbackId",
+          feedbackId,
           "-X",
           String(windows.physicalOrigin.x),
           "-Y",
