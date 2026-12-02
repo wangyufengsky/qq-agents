@@ -210,28 +210,30 @@ export function confirmedSocietyFact(
   )
     return currentSocietyFact(runtime, agentId, worldId, seen, ctx);
 
+  if (typeof worldId !== "string") return false;
   try {
-    const world = runtime.gaia?.boundWorld(agentId);
-    if (
-      !world ||
-      typeof worldId !== "string" ||
-      world.db.prepare("SELECT id FROM world").get()?.id !== worldId
-    )
-      return false;
-    const current = world.db
-      .prepare(
-        `
-      SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
-        a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
-        'public' AS relation
-      FROM events e JOIN society_event_audiences a ON a.seq=e.seq
-      JOIN places p ON p.id=a.public_place AND p.access='public'
-      JOIN avatars v ON v.agent_id=? AND v.entity_id=?
-      WHERE e.seq=?
-    `,
-      )
-      .get(agentId, observedAvatarId, seen.seq);
-    return sameEvidence(societyFact(current), seen);
+    const generation = runtime.home.generation(agentId);
+    return runtime.gaia.readHistory(
+      (/** @type {import("node:sqlite").DatabaseSync} */ db) => {
+        const current = db
+          .prepare(
+            `
+          SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
+            a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
+            'public' AS relation
+          FROM events e JOIN society_event_audiences a ON a.seq=e.seq
+          JOIN events root ON root.seq=a.root_seq
+          JOIN places p ON p.id=a.public_place AND p.access='public'
+          JOIN world w ON w.id=?
+          JOIN avatars v ON v.agent_id=? AND v.generation=? AND v.entity_id=?
+          LEFT JOIN events cause ON cause.seq=e.cause_seq
+          WHERE e.seq=? AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
+        `,
+          )
+          .get(worldId, agentId, generation, observedAvatarId, seen.seq);
+        return sameEvidence(societyFact(current), seen);
+      },
+    );
   } catch {
     return false;
   }
