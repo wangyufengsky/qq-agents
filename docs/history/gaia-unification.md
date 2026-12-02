@@ -1,6 +1,6 @@
 # Project Gaia 统一栖居交付证据
 
-迁移审计以 `b6d6570e3ccca00ac12b78cb6701db63a58d18a7` 为起点。本文记录经过隔离环境复验的工程证据。最终主线 SHA、各阶段 PR、托管 CI、发布及生产数据切换由维护者按实际结果登记。真实服务、角色账号和生产数据未用于下述验收。 审计和设计见 [#470](https://github.com/wangyufengsky/qq-agents/pull/470)，世界常驻与权限见 [#471](https://github.com/wangyufengsky/qq-agents/pull/471)。阶段合并 SHA、最新 CI 与部署签收见 [总追踪 #469](https://github.com/wangyufengsky/qq-agents/issues/469)。
+迁移审计以 `b6d6570e3ccca00ac12b78cb6701db63a58d18a7` 为起点。本文记录经过隔离环境复验的工程证据。最终主线 SHA、各阶段 PR、托管 CI、发布及生产数据切换由维护者按实际结果登记。真实服务、角色账号和生产数据未用于下述验收。 审计和设计见 [#470](https://github.com/wangyufengsky/qq-agents/pull/470)，世界常驻与权限见 [#471](https://github.com/wangyufengsky/qq-agents/pull/471)，统一领域和迁移实现见 [#473](https://github.com/wangyufengsky/qq-agents/pull/473)。阶段合并 SHA、最新 CI 与部署签收见 [总追踪 #469](https://github.com/wangyufengsky/qq-agents/issues/469)。
 
 ## 实施与审查
 
