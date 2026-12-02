@@ -50,6 +50,17 @@ export class HomeService {
       this.#garden
     );
   }
+  gardenAvailable() {
+    // Tool discovery cannot open a world or block unrelated tools during recovery.
+    const world = this.runtime.gaia.gardenPropertyWorld();
+    return Boolean(
+      world?.db.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get(),
+    );
+  }
+  finishGardenClock() {
+    // A bridge stopped before opening its garden has no online interval to close.
+    this.#garden?.syncClock(this.runtime.now(), false);
+  }
   syncAgents() {
     this.identityReady = false;
     const db = this.social.db,

@@ -679,7 +679,7 @@ export class Runtime {
           ];
     // Opening the garden changes this declaration once. Settings and grants are checked at call time.
     const gardenOpen =
-      gardenPublicScope(conversation) && this.home?.garden.initialized();
+      gardenPublicScope(conversation) && this.home?.gardenAvailable();
     if (gardenOpen) {
       selected.push("garden_read");
       if (conversation === SUBJECT || gardenDelegationScope(conversation))
@@ -1881,7 +1881,7 @@ export class Runtime {
       this.abortContext(ctx, "service-stop");
     this.capabilities.clear();
     this.pending.clear();
-    await cleanup(() => advanceHabitatGarden(this));
+    await cleanup(() => this.home.finishGardenClock());
     // Pending handshakes cannot carry a delivery, and must settle before HTTP drains.
     for (const id of this.connecting)
       await cleanup(() => this.transports.get(id)?.close());

@@ -210,6 +210,7 @@ export class GaiaHost {
   /** The garden economy can serve administrators and roles who have no avatar. */
   gardenPropertyWorld() {
     return this.#world &&
+      this.#sameFile() &&
       !this.runtime.closed &&
       !this.runtime.faults.has("gaia")
       ? this.#world

@@ -272,7 +272,8 @@ test("a cognition connects the cited diary revision, its original mood, the curr
       if (hiddenDuringRun) hiddenDuringRun();
     },
   });
-  const board = new Board(f.store.db);
+  const world = f.runtime.gaia.layoutDatabase();
+  const board = new Board(world);
   const write = (args) =>
     board.write({
       author: ADMIN_AUTHOR,
@@ -308,7 +309,7 @@ test("a cognition connects the cited diary revision, its original mood, the curr
   assert.equal((await run()).status, "COMMITTED");
   assert.deepEqual(new Set(sourceIds), new Set([post.id, comment.id]));
   assert.equal(
-    f.store.db.prepare("SELECT count(*) AS n FROM board_reads").get().n,
+    world.prepare("SELECT count(*) AS n FROM habitat_board_reads").get().n,
     0,
   );
   memory.diaryRevise({
