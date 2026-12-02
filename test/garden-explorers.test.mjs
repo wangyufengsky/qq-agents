@@ -25,7 +25,7 @@ function setup(t, eventId, { weather = "cloud", run, customize } = {}) {
     role.subject.maxToolCallsPerTurn = 20;
   }
   let now = Date.UTC(2026, 0, 1);
-  const { runtime, store } = fixture(t, {
+  const { runtime } = fixture(t, {
     cfg,
     run,
     clock: () => new Date(now),

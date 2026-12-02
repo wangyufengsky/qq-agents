@@ -1,3 +1,4 @@
+import { grantGardenEffectItem } from "../gaia/ecology-garden-effect-assets.mjs";
 import {
   gardenEffectItems,
   gardenEffectLoans,
@@ -5,7 +6,7 @@ import {
 import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { gardenActiveOwnerKeys } from "../gaia/ecology-garden-residents.mjs";
 import { DAY, HOUR } from "./garden-rules.mjs";
-import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
+import { gardenOwnerKey } from "./garden-items.mjs";
 import { gardenPlantRef } from "./garden-journal.mjs";
 import { gardenPlantSnapshot } from "./garden-public.mjs";
 import {
@@ -74,7 +75,6 @@ export class GardenMemories {
     this.db = db;
     this.journal = journal;
     this.residents = residents;
-    this.gifts = new GardenGifts(db);
     db.prepare(
       `INSERT OR IGNORE INTO ${gardenRuleTables(db).garden_memory_coverage} VALUES(1,?)`,
     ).run(Math.max(Math.floor(readClock() / DAY) + 1, latestDay() ?? 1));
@@ -475,7 +475,7 @@ export class GardenMemories {
         const giftId =
           choice.choiceId === "cut-dipper" ? "gourd-dipper" : "drift-gourd";
         detail = `${giftId === "gourd-dipper" ? "把返回的葫芦切成了水瓢" : "把返回的葫芦原样收好"}。${this.routeText(game.route)}`;
-        this.gifts.grantEventItem(owner, giftId, detail, {
+        grantGardenEffectItem(this.db, owner, giftId, detail, {
           recipeId: giftId,
           ingredients: [game.release.ingredient],
           weatherRoute: game.route,
@@ -527,7 +527,7 @@ export class GardenMemories {
       const silver = this.useLot(choice.harvestId, state);
       plants = [gardenPlantRef(choice.plot, plant)];
       detail = `把南瓜灯挪到 ${choice.plot} 号地旁，用银荚给${plant.crop.name}留下了一张真实夜景拓影。`;
-      this.gifts.grantEventItem(owner, "paper-moon-night-card", detail, {
+      grantGardenEffectItem(this.db, owner, "paper-moon-night-card", detail, {
         recipeId: "paper-moon-night-card",
         ingredients: [silver, ingredient(plant)],
         scene: { day, plot: choice.plot, period: "night" },

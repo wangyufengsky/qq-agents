@@ -1,64 +1,84 @@
 // @ts-check
-import { gardenUsesWorldTables } from "./ecology-rule-tables.mjs";
-import { useGardenProperty } from "./property-items.mjs";
+import { gardenGifts } from "../../public/garden-art/gifts.js";
+import { createGardenProperty, useGardenProperty } from "./property-items.mjs";
 import { propertyPrincipalKey } from "./property-ownership.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {import("../home/garden-items.mjs").Owner} Owner */
+/** @typedef {import("../home/garden-craft.mjs").CraftMeta} CraftMeta */
+/** @typedef {{items:string,loans:string,consume:(id:string,owner:Owner)=>boolean,
+ * loan:(id:string,event:string,owner:Owner)=>void,returnItems:(event:string,mark:string)=>void,
+ * grant:(owner:Owner,giftId:keyof typeof gardenGifts,description?:string,craftMeta?:CraftMeta)=>void}} FixtureAssets */
+/** @type {WeakMap<Db,FixtureAssets>} */
+const fixtures = new WeakMap();
+
+/** @param {Db} db @param {FixtureAssets} fixture */
+export function bindGardenFixtureAssets(db, fixture) {
+  fixtures.set(db, fixture);
+}
+
+/** @param {Db} db @param {Owner} owner @param {keyof typeof gardenGifts} giftId
+ * @param {string} [description] @param {CraftMeta} [craftMeta]
+ */
+export function grantGardenEffectItem(
+  db,
+  owner,
+  giftId,
+  description = "",
+  craftMeta,
+) {
+  const fixture = fixtures.get(db);
+  if (fixture) return fixture.grant(owner, giftId, description, craftMeta);
+  const gift = gardenGifts[giftId];
+  const itemId = createGardenProperty(db, {
+    owner: { ...owner, name: owner.id },
+    giftId,
+    name: gift.name,
+    usable: gift.usable,
+    craftMeta,
+  });
+  if (description)
+    db.prepare(
+      "UPDATE property_garden_items SET event_note=? WHERE original_id=?",
+    ).run(description, itemId);
+}
 
 /** SQL read projection for the original garden rule arguments. @param {Db} db */
 export function gardenEffectItems(db) {
-  return gardenUsesWorldTables(db)
-    ? `(
+  return (
+    fixtures.get(db)?.items ??
+    `(
     SELECT g.original_id AS id, i.item_type AS gift_id,g.name,g.usable,i.owner,g.consumed,
       g.source_id,g.slot,g.description,g.public_note,g.event_note,g.craft_meta,g.rowid AS rowid
     FROM property_garden_items g JOIN society_items i ON i.id=g.entity_id
   )`
-    : "garden_items";
+  );
 }
 
 /** @param {Db} db */
 export function gardenEffectLoans(db) {
-  return gardenUsesWorldTables(db)
-    ? `(
+  return (
+    fixtures.get(db)?.loans ??
+    `(
     SELECT g.original_id AS item_id,l.event_id,l.owner
     FROM property_garden_loans l JOIN property_garden_items g ON g.entity_id=l.item
   )`
-    : "garden_table_loans";
+  );
 }
 
 /** @param {Db} db @param {string} itemId @param {Owner} owner */
 export function consumeGardenEffectItem(db, itemId, owner) {
-  if (gardenUsesWorldTables(db)) {
-    useGardenProperty(db, {
-      itemId,
-      owner: { ...owner, name: owner.id },
-    });
-    return true;
-  }
-  return Boolean(
-    db
-      .prepare(
-        `
-    UPDATE garden_items SET consumed=1,slot=NULL,description='',public_note=''
-    WHERE id=? AND owner=? AND consumed=0
-  `,
-      )
-      .run(itemId, propertyPrincipalKey(owner)).changes,
-  );
+  const fixture = fixtures.get(db);
+  if (fixture) return fixture.consume(itemId, owner);
+  useGardenProperty(db, { itemId, owner: { ...owner, name: owner.id } });
+  return true;
 }
 
 /** @param {Db} db @param {string} itemId @param {string} eventId @param {Owner} owner */
 export function loanGardenEffectItem(db, itemId, eventId, owner) {
+  const fixture = fixtures.get(db);
+  if (fixture) return fixture.loan(itemId, eventId, owner);
   const key = propertyPrincipalKey(owner);
-  if (!gardenUsesWorldTables(db)) {
-    db.prepare("INSERT INTO garden_table_loans VALUES(?,?,?)").run(
-      itemId,
-      eventId,
-      key,
-    );
-    return;
-  }
   if (!db.isTransaction) throw Error("GAIA_RULE_STATE_INVALID");
   const loan = db
     .prepare(
@@ -76,18 +96,8 @@ export function loanGardenEffectItem(db, itemId, eventId, owner) {
 
 /** @param {Db} db @param {string} eventId @param {string} mark */
 export function returnGardenEffectItems(db, eventId, mark) {
-  if (!gardenUsesWorldTables(db)) {
-    db.prepare(
-      `
-      UPDATE garden_items SET
-        event_note=CASE WHEN event_note='' THEN :mark WHEN instr(event_note,:mark)>0 THEN event_note ELSE event_note || ' ' || :mark END,
-        craft_meta=CASE WHEN craft_meta IS NOT NULL THEN json_set(craft_meta,'$.mothMark',json('true')) ELSE NULL END
-      WHERE EXISTS(SELECT 1 FROM garden_table_loans WHERE event_id=:eventId AND item_id=garden_items.id AND owner=garden_items.owner)
-    `,
-    ).run({ ":mark": mark, ":eventId": eventId });
-    db.prepare("DELETE FROM garden_table_loans WHERE event_id=?").run(eventId);
-    return;
-  }
+  const fixture = fixtures.get(db);
+  if (fixture) return fixture.returnItems(eventId, mark);
   if (!db.isTransaction) throw Error("GAIA_RULE_STATE_INVALID");
   const actual = db
     .prepare(

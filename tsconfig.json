@@ -145,6 +145,8 @@
     "src/home/store.mjs",
     "src/home/garden-explorer-visits.mjs",
     "src/home/garden-calendar.mjs",
+    "src/home/garden-state-port.mjs",
+    "src/home/garden-climate-port.mjs",
     "src/home/garden-almanac.mjs",
     "src/home/garden-facilities.mjs",
     "src/home/garden-neighbors.mjs",

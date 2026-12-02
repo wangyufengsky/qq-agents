@@ -1,9 +1,53 @@
-// @ts-check
+import { gardenOwnerKey } from "../../src/home/garden-items.mjs";
 import { initializeGardenRuleTables } from "../../src/gaia/ecology-rule-schema.mjs";
-import { initializeGiftTables } from "../../src/home/garden-items.mjs";
+import {
+  bindGardenMigrationFixture,
+  gardenRuleTables,
+} from "../../src/gaia/ecology-rule-tables.mjs";
+import { bindGardenFixtureAssets } from "../../src/gaia/ecology-garden-effect-assets.mjs";
+import { initializeGiftTables, GardenGifts } from "./legacy-garden-items.mjs";
 /** @param {import("node:sqlite").DatabaseSync} db */
 export function initializeGardenTables(db) {
+  bindGardenMigrationFixture(
+    db,
+    Object.fromEntries(
+      Object.keys(gardenRuleTables(db)).map((name) => [name, name]),
+    ),
+  );
   initializeGiftTables(db);
+  const gifts = new GardenGifts(db);
+  bindGardenFixtureAssets(db, {
+    items: "garden_items",
+    loans: "garden_table_loans",
+    grant: gifts.grantEventItem.bind(gifts),
+    consume(id, owner) {
+      return Boolean(
+        db
+          .prepare(
+            "UPDATE garden_items SET consumed=1,slot=NULL,description='',public_note='' WHERE id=? AND owner=? AND consumed=0",
+          )
+          .run(id, gardenOwnerKey(owner)).changes,
+      );
+    },
+    loan(id, event, owner) {
+      db.prepare("INSERT INTO garden_table_loans VALUES(?,?,?)").run(
+        id,
+        event,
+        gardenOwnerKey(owner),
+      );
+    },
+    returnItems(event, mark) {
+      db.prepare(
+        `
+        UPDATE garden_items SET
+          event_note=CASE WHEN event_note='' THEN :mark WHEN instr(event_note,:mark)>0 THEN event_note ELSE event_note || ' ' || :mark END,
+          craft_meta=CASE WHEN craft_meta IS NOT NULL THEN json_set(craft_meta,'$.mothMark',json('true')) ELSE NULL END
+        WHERE EXISTS(SELECT 1 FROM garden_table_loans WHERE event_id=:event AND item_id=garden_items.id AND owner=garden_items.owner)
+      `,
+      ).run({ ":mark": mark, ":event": event });
+      db.prepare("DELETE FROM garden_table_loans WHERE event_id=?").run(event);
+    },
+  });
   db.exec(`CREATE TABLE IF NOT EXISTS home_identities (
     agent_id TEXT PRIMARY KEY, generation TEXT NOT NULL, active INTEGER NOT NULL
   )`);

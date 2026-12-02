@@ -1,3 +1,4 @@
+import { grantGardenEffectItem } from "../gaia/ecology-garden-effect-assets.mjs";
 import {
   consumeGardenEffectItem,
   gardenEffectItems,
@@ -8,7 +9,7 @@ import {
 import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { gardenActiveOwnerKeys } from "../gaia/ecology-garden-residents.mjs";
 import { DAY, perillaLeafPrint } from "./garden-rules.mjs";
-import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
+import { gardenOwnerKey } from "./garden-items.mjs";
 import { gardenPlantRef } from "./garden-journal.mjs";
 import { colorCrops, tableDescription } from "./garden-table-rules.mjs";
 import {
@@ -47,7 +48,6 @@ export class GardenTables {
     this.journal = journal;
     this.weatherAt = weatherAt;
     this.residents = residents;
-    this.gifts = new GardenGifts(db);
   }
 
   start(event) {
@@ -301,7 +301,7 @@ export class GardenTables {
         ]),
       ).values(),
     ];
-    this.gifts.grantEventItem(owner, giftId, detail, {
+    grantGardenEffectItem(this.db, owner, giftId, detail, {
       recipeId: giftId,
       ingredients: entries,
       makers: makerRefs.map(({ name }) => name),

@@ -1,3 +1,4 @@
+import { grantGardenEffectItem } from "../src/gaia/ecology-garden-effect-assets.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -163,7 +164,7 @@ test("a selected nine-plot photo renders its actual historical plant after the p
   f.advance(DAY);
   assert.equal(
     JSON.parse(
-      f.store.db
+      f.garden.db
         .prepare("SELECT plots FROM ecology_garden_memory_days WHERE day=1")
         .get().plots,
     ).length,
@@ -309,14 +310,17 @@ test("silver paper moon and an owned lamp make one night card with a real source
 test("seasonal display samples an actively chosen template and keeps original item IDs and private notes out of history", async (t) => {
   const f = setup(t, "seasonal-door-display");
   const [owner, receiver] = f.actors;
-  f.garden.gifts.grantEventItem(
-    {
-      kind: "agent",
-      id: owner.id,
-      generation: f.runtime.home.generation(owner.id),
-    },
-    "perilla-half-cloth",
-    "私人背面字",
+  f.garden.store.transaction(() =>
+    grantGardenEffectItem(
+      f.garden.db,
+      {
+        kind: "agent",
+        id: owner.id,
+        generation: f.runtime.home.generation(owner.id),
+      },
+      "perilla-half-cloth",
+      "私人背面字",
+    ),
   );
   const sample = f.view(owner).personalGifts.items[0];
   f.act(
@@ -385,16 +389,16 @@ test("upgrading an active old garden never invents pre-upgrade snapshots", (t) =
   f.sow(1, "clover");
   f.advance(3 * DAY);
   // Recreate an existing save at the migration boundary without any new history rows.
-  f.store.db.exec(
+  f.garden.db.exec(
     "DELETE FROM ecology_garden_memory_days; DELETE FROM ecology_garden_memory_coverage",
   );
   f.reopen();
-  const first = f.store.db
+  const first = f.garden.db
     .prepare("SELECT first_day FROM ecology_garden_memory_coverage")
     .get().first_day;
   assert.equal(first, 4);
   assert.deepEqual(
-    f.store.db.prepare("SELECT day FROM ecology_garden_memory_days").all(),
+    f.garden.db.prepare("SELECT day FROM ecology_garden_memory_days").all(),
     [],
   );
   assert.equal(
@@ -405,7 +409,7 @@ test("upgrading an active old garden never invents pre-upgrade snapshots", (t) =
   );
   f.advance(DAY);
   assert.deepEqual(
-    f.store.db
+    f.garden.db
       .prepare("SELECT day FROM ecology_garden_memory_days")
       .all()
       .map(({ day }) => day),

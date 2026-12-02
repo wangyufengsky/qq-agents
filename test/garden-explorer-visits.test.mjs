@@ -131,7 +131,7 @@ test("a real harvested pea packet survives midnight and restart, shares one seed
   const placed = f.act(giver, leave, requestId);
   assert.equal(f.act(giver, leave, requestId).replayed, true);
   assert.equal(
-    f.store.db
+    f.garden.db
       .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
       .get(lot.harvestId).quantity,
     lot.quantity - 1,
@@ -184,10 +184,10 @@ test("an existing full 48-entry pool gains this edition once and keeps custom se
     enabled: false,
     name: "旧园自己的同名故事",
   };
-  f.store.db
+  f.garden.db
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(state.settings));
-  f.store.db
+  f.garden.db
     .prepare("DELETE FROM ecology_garden_explorer_editions WHERE edition=1")
     .run();
   f.reopen();
@@ -216,10 +216,10 @@ test("a garden with 78 customized events gains the table edition and its full po
       { ...base, name: `自己留下的条目 ${i}` },
     ]),
   );
-  f.store.db
+  f.garden.db
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(state.settings));
-  f.store.db
+  f.garden.db
     .prepare("DELETE FROM ecology_garden_explorer_editions WHERE edition=2")
     .run();
   f.reopen();

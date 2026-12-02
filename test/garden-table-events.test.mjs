@@ -156,7 +156,8 @@ test("a real jam batch supplies exactly one spoon, with original maturity retain
   assert.ok(!f.view(eater).gardenProjects.some(({ id }) => id === sourceId));
   assert.equal(f.view(eater).personalGifts.items.length, 0);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) AS n FROM garden_items").get().n,
+    f.garden.db.prepare("SELECT count(*) AS n FROM property_garden_items").get()
+      .n,
     1,
   );
 });
@@ -194,22 +195,22 @@ test("two very different real pigments make one persistent attributed sample car
   f.act(f.pick("mix-color", first, { harvestId: firstLot }), first);
   f.advance(DAY);
   const action = f.pick("mix-color", helper, { harvestId: secondLot }, id);
-  const before = f.store.db
-    .prepare("SELECT quantity FROM garden_harvests WHERE id=?")
+  const before = f.garden.db
+    .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
     .get(secondLot).quantity;
-  f.store.db.exec(
-    "CREATE TRIGGER fixture_abort_table_receipt BEFORE INSERT ON garden_actions WHEN NEW.action='choose_event' BEGIN SELECT RAISE(ABORT,'fixture failure'); END",
+  f.garden.db.exec(
+    "CREATE TRIGGER fixture_abort_table_receipt BEFORE INSERT ON property_garden_actions WHEN NEW.action='choose_event' BEGIN SELECT RAISE(ABORT,'fixture failure'); END",
   );
   const request = randomUUID();
   assert.throws(() => f.act(action, helper, request), /fixture failure/);
   assert.equal(
-    f.store.db
-      .prepare("SELECT quantity FROM garden_harvests WHERE id=?")
+    f.garden.db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
       .get(secondLot).quantity,
     before,
   );
   assert.equal(f.view(helper).personalGifts.items.length, 0);
-  f.store.db.exec("DROP TRIGGER fixture_abort_table_receipt");
+  f.garden.db.exec("DROP TRIGGER fixture_abort_table_receipt");
   f.act(action, helper, request);
   assert.equal(f.act(action, helper, request).replayed, true);
   const [item] = f.view(helper).personalGifts.items;
@@ -264,17 +265,20 @@ test("a workshop lantern qualifies, and the real tool returns it to the original
     (await f.runtime.wake(role.id, "@subject")).status,
     "completed-no-send",
   );
-  const owningKey = f.store.db
-    .prepare("SELECT owner FROM garden_items WHERE id=?")
+  const owningKey = f.garden.db
+    .prepare(
+      "SELECT i.owner FROM property_garden_items g JOIN society_items i ON i.id=g.entity_id WHERE original_id=?",
+    )
     .get(receipt.itemId).owner;
-  f.runtime.gaia
-    .layoutDatabase()
+  f.garden.db
     .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), role.id);
   f.advance(DAY);
   assert.deepEqual(f.view(role).personalGifts.items, []);
-  const returned = f.store.db
-    .prepare("SELECT owner,craft_meta FROM garden_items WHERE id=?")
+  const returned = f.garden.db
+    .prepare(
+      "SELECT i.owner,g.craft_meta FROM property_garden_items g JOIN society_items i ON i.id=g.entity_id WHERE original_id=?",
+    )
     .get(receipt.itemId);
   assert.equal(returned.owner, owningKey);
   assert.equal(JSON.parse(returned.craft_meta).mothMark, true);

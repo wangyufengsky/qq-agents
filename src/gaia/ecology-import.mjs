@@ -4,6 +4,13 @@ import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { normalizeSavedGardenSettings } from "../home/garden-state-port.mjs";
 import { PLOT_COUNT } from "../home/garden-rules.mjs";
+import {
+  eventPoolStructure,
+  withStoryEvents,
+} from "../home/garden-event-rules.mjs";
+import { explorerPresets } from "../home/garden-explorer-rules.mjs";
+import { tablePresets } from "../home/garden-table-rules.mjs";
+import { memoryPresets } from "../home/garden-memory-rules.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {import("../home/garden-rules.mjs").Plant} Plant */
@@ -11,6 +18,52 @@ import { PLOT_COUNT } from "../home/garden-rules.mjs";
 
 function invalid() {
   return Error("GAIA_RULE_STATE_INVALID");
+}
+
+/** @param {Db} old @param {ReturnType<typeof normalizeSavedGardenSettings>} settings */
+function completeMissingEditions(old, settings) {
+  const hasTable = old.prepare(
+    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+  );
+  let added = 0;
+  if (
+    !hasTable.get("garden_story_presets") ||
+    !old.prepare("SELECT 1 FROM garden_story_presets WHERE id=1").get()
+  ) {
+    settings.events = withStoryEvents(settings.events, settings.crops);
+    added++;
+  }
+  const applied = new Set(
+    hasTable.get("garden_explorer_editions")
+      ? old
+          .prepare("SELECT edition FROM garden_explorer_editions")
+          .all()
+          .map(({ edition }) => edition)
+      : [],
+  );
+  for (const [index, presets] of [
+    explorerPresets,
+    tablePresets,
+    memoryPresets,
+  ].entries()) {
+    if (applied.has(index + 1)) continue;
+    const missing = Object.entries(presets).filter(
+      ([id]) => !Object.hasOwn(settings.events.entries, id),
+    );
+    if (missing.length) {
+      settings.events = {
+        ...settings.events,
+        entries: {
+          ...settings.events.entries,
+          ...eventPoolStructure.shape.entries.parse(
+            Object.fromEntries(missing),
+          ),
+        },
+      };
+      added++;
+    }
+  }
+  return added;
 }
 
 /**
@@ -37,6 +90,7 @@ export function readCultivatedCutpoint(old) {
   const settings = normalizeSavedGardenSettings(
     JSON.parse(String(row.settings)),
   );
+  const editionRevisions = completeMissingEditions(old, settings);
   const plots = /** @type {Plot[]} */ (JSON.parse(String(row.plots)));
   if (
     !Number.isFinite(elapsed) ||
@@ -102,7 +156,7 @@ export function readCultivatedCutpoint(old) {
   return {
     elapsed,
     revision: Number(row.revision),
-    settingsRevision: Number(row.settings_revision),
+    settingsRevision: Number(row.settings_revision) + editionRevisions,
     enabled: settings.enabled,
     speed: Number(settings.speed),
     seed,

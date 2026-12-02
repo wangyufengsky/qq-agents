@@ -18,7 +18,7 @@ function setup(t, eventId, weather = "cloud") {
   cfg.desktopHome.enabled = true;
   for (const role of cfg.agents) role.subject.enabled = true;
   let now = Date.UTC(2026, 0, 1);
-  const { runtime, store } = fixture(t, { cfg, clock: () => new Date(now) });
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
   let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.turnLimit = 20;

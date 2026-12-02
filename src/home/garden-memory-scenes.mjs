@@ -1,9 +1,10 @@
+import { grantGardenEffectItem } from "../gaia/ecology-garden-effect-assets.mjs";
 import { gardenEffectItems } from "../gaia/ecology-garden-effect-assets.mjs";
 import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { windSources } from "./garden-memory-rules.mjs";
 import { DAY } from "./garden-rules.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
-import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
+import { gardenOwnerKey } from "./garden-items.mjs";
 
 const dayOf = (clock) => Math.floor(clock / DAY) + 1;
 const invalid = () => {
@@ -190,10 +191,9 @@ export function performMemoryScene(db, journal, event, state, choice, owner) {
   const story = event.effect.story,
     game = (event.game ??= {});
   const day = dayOf(state.clock);
-  const gifts = new GardenGifts(db);
   let detail;
   const finish = (giftId, text, meta) => {
-    gifts.grantEventItem(owner, giftId, text, {
+    grantGardenEffectItem(db, owner, giftId, text, {
       recipeId: giftId,
       ingredients: [],
       ...meta,

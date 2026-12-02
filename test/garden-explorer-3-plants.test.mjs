@@ -147,7 +147,7 @@ test("an unrevealed scent leads to a true seed and first-bloom neighbors remain 
   const prior = f.garden.requireState();
   for (const id of ["drift-gourd", "paper-moon", "echo-tuberose"])
     delete prior.settings.crops[id];
-  f.store.db
+  f.garden.db
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(prior.settings));
   f.reopen();

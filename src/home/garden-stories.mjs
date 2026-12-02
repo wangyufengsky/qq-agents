@@ -1,9 +1,9 @@
 // @ts-check
+import { grantGardenEffectItem } from "../gaia/ecology-garden-effect-assets.mjs";
 import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { teaCrops } from "./garden-event-rules.mjs";
 import { DAY } from "./garden-rules.mjs";
-import { GardenGifts } from "./garden-items.mjs";
 import { unlockGardenRumor } from "./garden-companion.mjs";
 
 const admin = /** @type {const} */ ({
@@ -31,7 +31,6 @@ export class GardenStories {
     this.residents = residents;
     this.sourceSeed = sourceSeed;
     this.recordStock = recordStock;
-    this.gifts = new GardenGifts(db);
   }
 
   /** @param {Owner} owner */
@@ -98,7 +97,11 @@ export class GardenStories {
         title = "借棚小猫的回信";
         text = "借棚过夜的小猫离开前，在棚下留下了谢意。";
         if (this.active(owner))
-          this.gifts.grantEventItem(owner, catGifts[draw % catGifts.length]);
+          grantGardenEffectItem(
+            this.db,
+            owner,
+            catGifts[draw % catGifts.length],
+          );
       } else if (row.kind === "hedgehog_seed") {
         title = "草莓刺猬的回礼";
         const crops = Object.entries(state.settings.crops)
@@ -120,7 +123,7 @@ export class GardenStories {
       } else {
         title = "候鸟离园的纪念";
         text = `昨天在 ${payload.plot} 号地${payload.cropName}旁歇脚的候鸟平安飞走，给花园留下了纪念。`;
-        this.gifts.grantEventItem(admin, "migratory-feather");
+        grantGardenEffectItem(this.db, admin, "migratory-feather");
       }
       state.revision++;
       this.recordStock(state);
@@ -272,7 +275,7 @@ export class GardenStories {
     }
     if (reward?.kind === "fertilizer") state.fertilizer += reward.quantity;
     if (reward?.kind === "gift")
-      this.gifts.grantEventItem(owner, reward.giftId);
+      grantGardenEffectItem(this.db, owner, reward.giftId);
     let detail = option?.description ?? allowed.description;
     if (entry.effect.story === "tea")
       detail = "花园里泡起了茶，今天来的伙伴都能一起喝。";
@@ -281,7 +284,7 @@ export class GardenStories {
         plant?.status === "mature" ? [plant.crop.name] : [],
       );
       detail = `速写师画下了${[...new Set(names.length ? names : (entry.outcome?.matureNames ?? []))].join("、")}。`;
-      this.gifts.grantEventItem(owner, "garden-sketch-card", detail);
+      grantGardenEffectItem(this.db, owner, "garden-sketch-card", detail);
     }
     if (entry.effect.story === "trader") {
       grantMystery();

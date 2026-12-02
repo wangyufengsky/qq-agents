@@ -8,7 +8,8 @@ import {
   waterCultivatedPlant,
 } from "../../src/gaia/ecology-care.mjs";
 import { canonical } from "../../src/backends/session-contract.mjs";
-import { GardenGifts, isGiftAction } from "../../src/home/garden-items.mjs";
+import { isGiftAction } from "../../src/home/garden-items.mjs";
+import { GardenGifts } from "./legacy-garden-items.mjs";
 import { gardenPlantRef } from "../../src/home/garden-journal.mjs";
 import { initializeGardenTables } from "./legacy-garden-schema.mjs";
 import { LegacyGardenJournal } from "./legacy-garden-journal.mjs";

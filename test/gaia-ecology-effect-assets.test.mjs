@@ -1,3 +1,4 @@
+import { grantGardenEffectItem } from "../src/gaia/ecology-garden-effect-assets.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
@@ -11,7 +12,7 @@ import {
   loanGardenEffectItem,
   returnGardenEffectItems,
 } from "../src/gaia/ecology-garden-effect-assets.mjs";
-import { GardenGifts, gardenOwnerKey } from "../src/home/garden-items.mjs";
+import { gardenOwnerKey } from "../src/home/garden-items.mjs";
 
 test("garden activity metadata, loans and rewards operate with no legacy tables", (t) => {
   const world = new WorldKernel(":memory:", { create: true, clock: () => 0 });
@@ -27,9 +28,8 @@ test("garden activity metadata, loans and rewards operate with no legacy tables"
   };
   withImmediateTransaction(db, () => {
     initializeGardenRuleTables(db, { seed: true });
-    const gifts = new GardenGifts(db);
-    gifts.grantEventItem(owner, "pumpkin-lantern", "原灯");
-    gifts.grantEventItem(owner, "craft-strawberry-jam", "园桌的果酱");
+    grantGardenEffectItem(db, owner, "pumpkin-lantern", "原灯");
+    grantGardenEffectItem(db, owner, "craft-strawberry-jam", "园桌的果酱");
     const items = db
       .prepare(`SELECT * FROM ${gardenEffectItems(db)} ORDER BY rowid`)
       .all();
