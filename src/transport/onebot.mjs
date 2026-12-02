@@ -93,6 +93,10 @@ export function normalizeEvent(raw, connection) {
                 : `[${s.type}; 尚未识别内容]`,
     )
     .join("");
+  // Some gateway records have no message content. They must not create human
+  // input, advance conversation watermarks or grant reply authority.
+  if (["message", "message_sent"].includes(raw.post_type) && !body.trim())
+    return null;
   const poke = raw.notice_type === "notify" && raw.sub_type === "poke";
   const targetId = poke && raw.target_id != null ? String(raw.target_id) : null;
   const join = raw.notice_type === "group_increase";
