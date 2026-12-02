@@ -81,6 +81,13 @@ node --test --test-timeout=120000 test/gaia-consolidation-life.test.mjs test/gai
 
 本机全量验证在验收提交 `165a02c2` 通过，3,842 项通过，6 项按平台或既有开关跳过。验收相关的四种旧格式均已运行。接入实现 PR 的活动对账计数后，迁移、真实客户端、三居民、玫瑰和资源专项共 22 项通过，0 项跳过。
 
+2026 年 12 月 2 日在隔离数据目录使用实际 Electron 44.9.0 与 Chromium，共 5 项通过，0 项跳过。Electron 覆盖聚焦面板 IPC、实际收获和命名园桌菜、从旧九格打开原日期花卡。Chromium 覆盖操作界面、分享 PNG 和朝颜晨昏花卡。指定本机 Electron 可执行文件后可复验。
+
+```sh
+QQ_TEST_ELECTRON="$ELECTRON_BINARY" \
+node --test --test-timeout=120000 test/garden-sharing.browser.mjs
+```
+
 ## 部署签收
 
 最终 GitHub 校验、合并版本、生产停写和实际世界切换分别由维护者据实登记。上述受控验收没有连接真实 QQ 或模型。
