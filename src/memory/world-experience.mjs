@@ -199,9 +199,14 @@ export function gardenCareFact(runtime, agentId, id) {
     plantId: plant.plantId,
     name:
       typeof plant.name === "string"
-        ? [...plant.name.replace(/[\u0000-\u001f\u007f]/g, " ").trim()]
+        ? [...plant.name.trim()]
             .slice(0, 60)
+            .map((character) => {
+              const code = character.charCodeAt(0);
+              return code < 32 || code === 127 ? " " : character;
+            })
             .join("")
+            .trim()
         : undefined,
   };
 }

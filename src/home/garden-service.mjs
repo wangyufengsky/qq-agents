@@ -1019,7 +1019,7 @@ export class GardenService {
           throw Error("GARDEN_PLANT_CHANGED");
         const plant = entry.plant;
         switch (action.kind) {
-          case "water":
+          case "water": {
             if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
             if (plant.water >= 100) throw Error("GARDEN_WATER_FULL");
             plant.water = Math.min(100, plant.water + plant.rules.watering);
@@ -1037,6 +1037,7 @@ export class GardenService {
               water: plant.water,
               careFactId,
             };
+          }
           case "fertilize": {
             if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
             if (plant.fertilizer >= plant.crop.fertilizer)
