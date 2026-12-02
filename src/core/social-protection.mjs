@@ -676,8 +676,9 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
     );
     if (!host?.home?.enabled || !host.home.publishing)
       throw Error("SOCIAL_SOURCE_DENIED");
-    const item = db
-      .prepare("SELECT * FROM home_items WHERE generation=? AND slot=?")
+    const roomDb = runtime.home.rooms.store.db;
+    const item = roomDb
+      .prepare("SELECT * FROM habitat_room_items WHERE generation=? AND slot=?")
       .get(selected.hostGeneration, selected.slot);
     if (
       !item ||
@@ -686,9 +687,9 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
       item.state !== "published"
     )
       throw Error("SOCIAL_SOURCE_DENIED");
-    const record = db
+    const record = roomDb
       .prepare(
-        "SELECT value FROM home_item_sources WHERE generation=? AND slot=?",
+        "SELECT value FROM habitat_room_item_sources WHERE generation=? AND slot=?",
       )
       .get(selected.hostGeneration, selected.slot);
     const source = record && JSON.parse(record.value);
@@ -717,9 +718,9 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
         throw Error("SOCIAL_SOURCE_DENIED");
       return;
     }
-    const original = db
+    const original = roomDb
       .prepare(
-        "SELECT * FROM home_social_item_proofs WHERE generation=? AND slot=? AND item_id=? AND item_revision=?",
+        "SELECT * FROM habitat_room_item_proofs WHERE generation=? AND slot=? AND item_id=? AND item_revision=?",
       )
       .get(
         selected.hostGeneration,
@@ -750,15 +751,6 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
   }
 }
 
-/** Additive private proof storage is separate from project-snapshot attribution.
- * @param {any} db */
-export function migrateSocialItemProofs(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS home_social_item_proofs(
-    generation TEXT NOT NULL, slot TEXT NOT NULL, item_id TEXT NOT NULL,
-    item_revision INTEGER NOT NULL, proof_version INTEGER NOT NULL,
-    content_hash TEXT NOT NULL, source_ids TEXT NOT NULL, created_at INTEGER NOT NULL,
-    PRIMARY KEY(generation,item_id,item_revision), UNIQUE(generation,slot))`);
-}
 /** @param {string} title @param {string} body */
 function itemHash(title, body) {
   return createHash("sha256")
@@ -769,7 +761,7 @@ function itemHash(title, body) {
  * @param {any} db @param {any} value */
 export function recordSocialItemProof(db, value) {
   db.prepare(
-    "INSERT INTO home_social_item_proofs(generation,slot,item_id,item_revision,proof_version,content_hash,source_ids,created_at) VALUES(?,?,?,?,1,?,?,?)",
+    "INSERT INTO habitat_room_item_proofs(generation,slot,item_id,item_revision,proof_version,content_hash,source_ids,created_at) VALUES(?,?,?,?,1,?,?,?)",
   ).run(
     value.generation,
     value.slot,

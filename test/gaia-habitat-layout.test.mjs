@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, existsSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,11 +14,13 @@ import {
   withSharedLayoutAuthority,
 } from "../src/gaia/habitat-layout.mjs";
 import { importSharedWorldLayouts } from "../src/gaia/habitat-layout-import.mjs";
+import { importPrivateWorldRooms } from "../src/gaia/habitat-room-import.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { defaultLayout, validateLayout } from "../src/home/layout.mjs";
 import { HomeStore } from "../src/home/store.mjs";
 import { createServer } from "../src/server.mjs";
 import { fixture } from "./helpers.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
 
 const script = fileURLToPath(
   new URL("../scripts/gaia-layout-migrate.mjs", import.meta.url),
@@ -26,6 +28,20 @@ const script = fileURLToPath(
 
 function setup(t) {
   const f = fixture(t);
+  f.store.db.exec(`
+      CREATE TABLE IF NOT EXISTS home_item_sources(generation TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(generation,slot));
+      CREATE TABLE IF NOT EXISTS home_intents (
+      generation TEXT NOT NULL, id TEXT PRIMARY KEY, request_id TEXT NOT NULL,
+      digest TEXT NOT NULL, source_session TEXT NOT NULL, state TEXT NOT NULL,
+      proposal TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      last_viewed_at INTEGER, resolved_at INTEGER, last_attempt_at INTEGER, last_attempt_error TEXT, operation_request_id TEXT, receipt TEXT,
+      UNIQUE(generation,request_id));
+      CREATE TABLE IF NOT EXISTS home_rooms(generation TEXT PRIMARY KEY,content_revision INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS home_items(generation TEXT NOT NULL,slot TEXT NOT NULL,item_id TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(generation,slot));
+      CREATE TABLE IF NOT EXISTS home_write_usage(generation TEXT NOT NULL,day TEXT NOT NULL,writes INTEGER NOT NULL,PRIMARY KEY(generation,day));
+      CREATE TABLE IF NOT EXISTS home_layouts(scene_key TEXT NOT NULL,revision INTEGER NOT NULL,layout TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(scene_key,revision));
+      CREATE TABLE IF NOT EXISTS home_operations(scene_key TEXT NOT NULL,request_id TEXT NOT NULL,digest TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(scene_key,request_id));
+  `);
   const dir = path.join(f.root, "gaia");
   mkdirSync(dir);
   const file = path.join(dir, "gaia.sqlite");
@@ -109,10 +125,6 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
   assert.equal((await scene("hall", originalHall)).layoutRevision, 1);
   const hallBefore = f.home.habitatScene("hall", { viewerAgentId: "agent-0" });
   const livingBefore = f.home.habitatScene("living");
-  const privateOwner = f.home.habitatScene("room", {
-    ownerAgentId: "agent-0",
-    viewerAgentId: "agent-0",
-  });
 
   const migrated = invoke(f, "migrate");
   assert.equal(migrated.authority, "gaia");
@@ -127,13 +139,6 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
     hallBefore.objects.find(({ instanceId }) => instanceId === "door-agent-0")
       .hidden,
     true,
-  );
-  assert.deepEqual(
-    f.home.habitatScene("room", {
-      ownerAgentId: "agent-0",
-      viewerAgentId: "agent-0",
-    }),
-    privateOwner,
   );
   assert.throws(
     () =>
@@ -189,10 +194,8 @@ test("Habitat migrates shared layouts through the Web API and rolls back later w
     1,
   );
   assert.equal(
-    f.home.habitatScene("room", {
-      ownerAgentId: "agent-0",
-      viewerAgentId: "agent-0",
-    }).layout.palette,
+    new HomeStore(f.store.db).read(privateKey, defaultLayout("room")).layout
+      .palette,
     "blue",
   );
   assert.equal(
@@ -436,4 +439,99 @@ test("the frozen cut imports shared layouts and exact receipts without adding hi
       /GAIA_HABITAT_MIGRATION_CONFLICT/,
     );
   });
+});
+
+test("private room migration preserves current content, history, proof, and receipts through a real restart", async (t) => {
+  const f = setup(t);
+  const generation = f.home.generation("agent-0");
+  const key = "room:" + generation;
+  f.runtime.config.agents[0].home.enabled = true;
+  f.runtime.config.agents[0].home.publishing = true;
+  new HomeStore(f.store.db).commit(
+    key,
+    edit(f.home, 0, "legacy-private-room", {
+      layout: { ...defaultLayout("room"), palette: "blue" },
+    }),
+    defaultLayout("room"),
+    (value) => validateLayout(value, "room"),
+    100,
+  );
+  f.store.db.prepare("INSERT INTO home_rooms VALUES(?,?)").run(generation, 4);
+  f.store.db
+    .prepare("INSERT INTO home_items VALUES(?,?,?,?,?,?,?,?)")
+    .run(
+      generation,
+      "intro",
+      "fixture-item",
+      2,
+      "published",
+      "Fixture title",
+      "Fixture visible text",
+      new Date(100).toISOString(),
+    );
+  f.store.db.exec(`CREATE TABLE home_social_item_proofs(
+    generation TEXT NOT NULL, slot TEXT NOT NULL, item_id TEXT NOT NULL,
+    item_revision INTEGER NOT NULL, proof_version INTEGER NOT NULL,
+    content_hash TEXT NOT NULL, source_ids TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY(generation,item_id,item_revision), UNIQUE(generation,slot)
+  )`);
+  f.store.db
+    .prepare("INSERT INTO home_social_item_proofs VALUES(?,?,?,?,?,?,?,?)")
+    .run(generation, "intro", "fixture-item", 2, 1, "fixture-proof", "[]", 100);
+  rawWorld(f, (world) => {
+    const first = importPrivateWorldRooms(f.store.db, world);
+    assert.deepEqual(importPrivateWorldRooms(f.store.db, world), first);
+    assert.equal(first.habitat_room_items, 1);
+    assert.equal(first.habitat_room_item_proofs, 1);
+    assert.equal(first.habitat_scene_operations, 1);
+  });
+  f.store.db.exec(`DROP TABLE home_layouts; DROP TABLE home_operations;
+    DROP TABLE home_rooms; DROP TABLE home_items; DROP TABLE home_item_sources;
+    DROP TABLE home_write_usage; DROP TABLE home_intents;
+    DROP TABLE home_social_item_proofs`);
+  const runtime = f.runtime;
+  const token = randomUUID();
+  runtime.initializeRuntime();
+  const server = createServer({ runtime, token });
+  t.after(() => server.close());
+  const port = await server.listen();
+  const read = async () => {
+    const response = await fetch(
+      `http://127.0.0.1:${port}/api/home/scene?type=room&agentId=agent-0`,
+      {
+        headers: { "x-admin-token": token },
+      },
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const view = await read();
+  assert.equal(view.identityGeneration, generation);
+  assert.equal(view.layoutRevision, 1);
+  assert.equal(view.contentRevision, 4);
+  assert.equal(view.layout.palette, "blue");
+  assert.equal(
+    runtime.home.rooms.display("agent-0").items[0].body,
+    "Fixture visible text",
+  );
+  assert.equal(
+    runtime.home.rooms.store.receipt(generation, "legacy-private-room")
+      .layoutRevision,
+    1,
+  );
+  runtime.gaia.close();
+  assert.deepEqual(await read(), view);
+  const freshMemory = new MemoryStore(f.store.file);
+  try {
+    assert.equal(
+      freshMemory.db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE name IN ('home_items','home_operations','home_layouts')",
+        )
+        .all().length,
+      0,
+    );
+  } finally {
+    freshMemory.close();
+  }
 });

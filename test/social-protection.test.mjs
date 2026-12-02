@@ -537,16 +537,16 @@ test("grant exact fixed-draft proof rejects unknown originals, replacement and u
   );
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), true);
   for (const sql of [
-    "UPDATE home_items SET state='retracted'",
-    "UPDATE home_items SET revision=2",
-    "UPDATE home_items SET item_id='replacement'",
-    "UPDATE home_items SET body='forged bytes'",
+    "UPDATE habitat_room_items SET state='retracted'",
+    "UPDATE habitat_room_items SET revision=2",
+    "UPDATE habitat_room_items SET item_id='replacement'",
+    "UPDATE habitat_room_items SET body='forged bytes'",
   ]) {
-    f.db.exec(sql);
+    f.runtime.home.rooms.store.db.exec(sql);
     assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
-    f.db
+    f.runtime.home.rooms.store.db
       .prepare(
-        "UPDATE home_items SET item_id=?,revision=1,state='published',body='original fixed bytes'",
+        "UPDATE habitat_room_items SET item_id=?,revision=1,state='published',body='original fixed bytes'",
       )
       .run(item.itemId);
   }
@@ -556,18 +556,20 @@ test("grant exact fixed-draft proof rejects unknown originals, replacement and u
   f.runtime.config.agents[0].home.publishing = false;
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
   f.runtime.config.agents[0].home.publishing = true;
-  const storedSource = f.db
+  const storedSource = f.runtime.home.rooms.store.db
     .prepare(
-      "SELECT value FROM home_item_sources WHERE generation=? AND slot='work-1'",
+      "SELECT value FROM habitat_room_item_sources WHERE generation=? AND slot='work-1'",
     )
     .get(f.host).value;
-  f.db.prepare("DELETE FROM home_item_sources WHERE generation=?").run(f.host);
+  f.runtime.home.rooms.store.db
+    .prepare("DELETE FROM habitat_room_item_sources WHERE generation=?")
+    .run(f.host);
   assert.throws(
     () => assertRoomItemShareable(f.runtime, f.ctx, selected),
     /SOCIAL_SOURCE_DENIED/,
   );
-  f.db
-    .prepare("INSERT INTO home_item_sources VALUES(?,'work-1',?)")
+  f.runtime.home.rooms.store.db
+    .prepare("INSERT INTO habitat_room_item_sources VALUES(?,'work-1',?)")
     .run(f.host, storedSource);
   const original = m.identity.project(project.id);
   m.db
@@ -656,25 +658,31 @@ test("new original attestation is exact, transactional and never inherited by le
     assertRoomItemShareable(f.runtime, f.ctx, selected),
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_item_proofs").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_proofs")
+      .get().n,
     1,
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_item_sources").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_sources")
+      .get().n,
     0,
   );
   const marker = installGrant(f, [
     { slot: item.slot, itemId: item.itemId, itemRevision: item.itemRevision },
   ]);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), true);
-  const saved = f.db.prepare("SELECT * FROM home_social_item_proofs").get();
-  f.db.exec("DELETE FROM home_social_item_proofs");
+  const saved = f.runtime.home.rooms.store.db
+    .prepare("SELECT * FROM habitat_room_item_proofs")
+    .get();
+  f.runtime.home.rooms.store.db.exec("DELETE FROM habitat_room_item_proofs");
   assert.throws(
     () => assertRoomItemShareable(f.runtime, f.ctx, selected),
     /SOCIAL_SOURCE_DENIED/,
   );
-  f.db
-    .prepare("INSERT INTO home_social_item_proofs VALUES(?,?,?,?,?,?,?,?)")
+  f.runtime.home.rooms.store.db
+    .prepare("INSERT INTO habitat_room_item_proofs VALUES(?,?,?,?,?,?,?,?)")
     .run(
       saved.generation,
       saved.slot,
@@ -692,7 +700,9 @@ test("new original attestation is exact, transactional and never inherited by le
     requestId: "original-proof-retract",
   });
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_item_proofs").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_proofs")
+      .get().n,
     0,
   );
   await publish(2, "original-proof-republish");
@@ -700,29 +710,32 @@ test("new original attestation is exact, transactional and never inherited by le
   assert.doesNotThrow(() =>
     assertRoomItemShareable(f.runtime, f.ctx, { ...selected, itemRevision: 3 }),
   );
-  f.db.exec(
-    "CREATE TRIGGER original_proof_failure BEFORE INSERT ON home_social_item_proofs BEGIN SELECT RAISE(ABORT,'synthetic-proof'); END",
+  f.runtime.home.rooms.store.db.exec(
+    "CREATE TRIGGER original_proof_failure BEFORE INSERT ON habitat_room_item_proofs BEGIN SELECT RAISE(ABORT,'synthetic-proof'); END",
   );
   await assert.rejects(publish(3, "original-proof-failure"), /synthetic-proof/);
   assert.equal(
-    f.db.prepare("SELECT revision FROM home_items WHERE slot='intro'").get()
-      .revision,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT revision FROM habitat_room_items WHERE slot='intro'")
+      .get().revision,
     3,
   );
   assert.equal(
-    f.db.prepare("SELECT item_revision FROM home_social_item_proofs").get()
-      .item_revision,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT item_revision FROM habitat_room_item_proofs")
+      .get().item_revision,
     3,
   );
-  f.db.exec("DROP TRIGGER original_proof_failure");
+  f.runtime.home.rooms.store.db.exec("DROP TRIGGER original_proof_failure");
   author.privateRead.add("peer-qzone:30000");
   await assert.rejects(
     publish(3, "original-proof-restricted"),
     /HOME_SOURCE_DENIED/,
   );
   assert.equal(
-    f.db.prepare("SELECT item_revision FROM home_social_item_proofs").get()
-      .item_revision,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT item_revision FROM habitat_room_item_proofs")
+      .get().item_revision,
     3,
   );
 });

@@ -44,8 +44,9 @@ async function server(t) {
 }
 test("home reads real configured residents without allocating layout records or leaking private config", async (t) => {
   const f = await server(t);
-  const before = f.store.db
-    .prepare("SELECT count(*) n FROM home_layouts")
+  const world = f.runtime.gaia.layoutDatabase();
+  const before = world
+    .prepare("SELECT count(*) n FROM habitat_scene_layouts")
     .get().n;
   const r = await f.request("/api/home/overview"),
     data = await r.json();
@@ -69,7 +70,7 @@ test("home reads real configured residents without allocating layout records or 
     assert.equal(d.contentRevision, 0);
   }
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_layouts").get().n,
+    world.prepare("SELECT count(*) n FROM habitat_scene_layouts").get().n,
     before,
   );
   assert.equal(

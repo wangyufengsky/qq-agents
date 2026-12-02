@@ -189,7 +189,9 @@ test("ordinary furniture changes keep old photos; only visible rendered taglines
     ).status,
     "sent",
   );
-  f.store.db.prepare("DELETE FROM home_social_item_proofs").run();
+  f.runtime.home.rooms.store.db
+    .prepare("DELETE FROM habitat_room_item_proofs")
+    .run();
   assert(
     (
       await f.runtime.callTool(f.ctx, "sticker_read", {

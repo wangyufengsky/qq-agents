@@ -669,9 +669,9 @@ test("new attested originals can be shared by exact item version, legacy unknown
   const guest = f.ctx("agent-1", { kind: "visit", id: visitId }),
     view = f.s.roomRead(guest, { visitId });
   assert.equal(view.items[0].body, "房主明确提供的合成正文");
-  f.s.db
+  f.runtime.home.rooms.store.db
     .prepare(
-      "DELETE FROM home_social_item_proofs WHERE generation=? AND slot='intro'",
+      "DELETE FROM habitat_room_item_proofs WHERE generation=? AND slot='intro'",
     )
     .run(room.identityGeneration);
   assert.throws(() => {
