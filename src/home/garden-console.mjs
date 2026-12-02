@@ -4,6 +4,12 @@ import {
   gardenPropertyPolicy,
   performGardenPropertyAction,
 } from "../gaia/property-garden-actions.mjs";
+import {
+  worldGardenFacilities,
+  worldGardenGifts,
+  worldGardenShelves,
+  worldGardenStock,
+} from "../gaia/property-garden-view.mjs";
 import { z } from "zod";
 import { gardenCraftRecipes } from "./garden-craft.mjs";
 import { hasGardenFacility } from "./garden-facilities.mjs";
@@ -182,7 +188,16 @@ function giftPerson(runtime, person) {
 function roleGifts(runtime, roleId, state) {
   const owner = giftPerson(runtime, { kind: "agent", id: roleId });
   if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
-  return runtime.home.garden.gifts.view(owner, state.day, state);
+  return personalGardenGifts(runtime, owner, state);
+}
+
+/** @param {any} runtime @param {Parameters<typeof worldGardenGifts>[1]} owner @param {GardenState} state */
+function personalGardenGifts(runtime, owner, state) {
+  const world = runtime.gaia?.gardenPropertyWorld();
+  const policy = world && gardenPropertyPolicy(world.db);
+  return policy
+    ? worldGardenGifts(world.db, owner, state.day, policy)
+    : runtime.home.garden.gifts.view(owner, state.day, state);
 }
 
 /** @param {any} runtime @param {ReturnType<import("./garden-service.mjs").GardenService["snapshot"]>} state */
@@ -193,13 +208,17 @@ function gardenWorkshop(runtime, state) {
     const person = giftPerson(runtime, role);
     return person ? [person] : [];
   });
+  const world = runtime.gaia?.gardenPropertyWorld();
+  const policy = world && gardenPropertyPolicy(world.db);
   return {
-    communityShelves: garden.gifts.communityShelves(people),
+    communityShelves: policy
+      ? worldGardenShelves(world.db, people)
+      : garden.gifts.communityShelves(people),
     craftRecipes: gardenCraftRecipes(
       garden.db,
       hasGardenFacility(garden.db, "drying_rack"),
     ),
-    facilities: state.facilities,
+    facilities: policy ? worldGardenFacilities(world.db) : state.facilities,
     ...(state.tomorrowForecast && { tomorrowForecast: state.tomorrowForecast }),
   };
 }
@@ -315,6 +334,14 @@ export function performGardenAction(runtime, actor, value) {
   );
 }
 
+/** @param {any} runtime */
+function propertyStock(runtime) {
+  const world = runtime.gaia?.gardenPropertyWorld();
+  return world && gardenPropertyPolicy(world.db)
+    ? worldGardenStock(world.db)
+    : undefined;
+}
+
 /** @param {any} runtime @param {boolean} [collectVisitor] */
 export function adminGardenView(runtime, collectVisitor = false) {
   /** @type {import("./garden-service.mjs").GardenService} */
@@ -357,6 +384,7 @@ export function adminGardenView(runtime, collectVisitor = false) {
   return {
     initialized: true,
     ...state,
+    ...propertyStock(runtime),
     ...gardenWorkshop(runtime, state),
     almanac: garden.almanac(),
     plots: state.plots.map((plot) => ({
@@ -367,9 +395,9 @@ export function adminGardenView(runtime, collectVisitor = false) {
       },
     })),
     settings,
-    personalGifts: garden.gifts.view(
+    personalGifts: personalGardenGifts(
+      runtime,
       { ...instanceAdmin, generation: "instance" },
-      state.day,
       state,
     ),
     roles,

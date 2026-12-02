@@ -7,7 +7,7 @@ export const gardenFacilityId = z.enum([
   "drying_rack",
 ]);
 
-const catalog = {
+export const gardenFacilityCatalog = {
   weather_chime: {
     name: "晴雨风铃",
     description: "听风铃猜明日天色。",
@@ -42,7 +42,7 @@ export function viewGardenFacilities(db) {
   );
   return gardenFacilityId.options.map((id) => ({
     id,
-    ...catalog[id],
+    ...gardenFacilityCatalog[id],
     built: built.has(id),
     builtDay: built.get(id) ?? null,
   }));
@@ -52,7 +52,7 @@ export function viewGardenFacilities(db) {
  * @param {number} day @param {number} now @param {import("./garden-service.mjs").Actor} actor @param {(delta:number)=>void} pay */
 export function buildGardenFacility(db, id, price, day, now, actor, pay) {
   if (hasGardenFacility(db, id)) throw Error("GARDEN_FACILITY_ALREADY_BUILT");
-  const facility = catalog[id];
+  const facility = gardenFacilityCatalog[id];
   if (price !== facility.price) throw Error("GARDEN_PRICE_CHANGED");
   pay(-price);
   db.prepare("INSERT INTO garden_facilities VALUES (?,?,?,?,?)").run(
