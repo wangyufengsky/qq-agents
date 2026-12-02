@@ -100,7 +100,7 @@ async function visit(source, name, destination, entries) {
 }
 
 /** @param {ReturnType<typeof worldSourcePaths>} files @param {string|null} dest */
-async function resources(files, dest) {
+export async function sourceResourceEntries(files, dest) {
   /** @type {Entry[]} */
   const items = [];
   await visit(
@@ -247,9 +247,9 @@ export async function snapshotWorldSource({ data, config, destination }) {
     const capture = async () => {
       const inventory = inspectWorldSource(data, config);
       if (inventory.source !== source) throw invalid();
-      const copied = await resources(files, resDir);
+      const copied = await sourceResourceEntries(files, resDir);
       if (
-        !isDeepStrictEqual(copied, await resources(files, null)) ||
+        !isDeepStrictEqual(copied, await sourceResourceEntries(files, null)) ||
         copied[0]?.sha256 !== inventory.configSha256
       )
         throw invalid();

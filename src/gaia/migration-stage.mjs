@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { createHash } from "node:crypto";
+import { stageWorldMedia } from "./world-media-import.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { verifyWorldCut } from "./migration-snapshot.mjs";
 import {
@@ -12,7 +14,7 @@ import {
 } from "../updates/installation.mjs";
 
 const stateFile = "unification-state.json";
-const generation = z.strictObject({
+export const generation = z.strictObject({
   format: z.literal(1),
   phase: z.enum(["building", "staged", "reconciled", "published", "open"]),
   cutId: z.string().regex(/^[a-f0-9]{64}$/),
@@ -31,6 +33,21 @@ export function requireOpenGeneration(root) {
   return state;
 }
 
+/** @param {string} file */
+function fileHash(file) {
+  const hash = createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  try {
+    const chunk = Buffer.alloc(128 * 1024);
+    let read;
+    while ((read = fs.readSync(fd, chunk)))
+      hash.update(chunk.subarray(0, read));
+    return hash.digest("hex");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** @param {string} source @param {string} destination */
 function copyPrivate(source, destination) {
   const st = fs.lstatSync(source);
@@ -43,6 +60,7 @@ function copyPrivate(source, destination) {
   }
   if (!st.isFile()) throw conflict();
   fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+  if (fileHash(destination) !== fileHash(source)) throw conflict();
   fs.chmodSync(destination, 0o600);
   const fd = fs.openSync(destination, "r+");
   try {
@@ -100,6 +118,12 @@ export async function stageWorldCut({ snapshot, destination }) {
     const file = path.join(source, "resources", name);
     if (fs.existsSync(file)) copyPrivate(file, path.join(work, name));
   }
+  stageWorldMedia({
+    sourceMedia: path.join(source, "resources", "media"),
+    sourceWorldMedia: path.join(source, "resources", "world-media"),
+    targetMedia: path.join(work, "media"),
+    worldMedia: path.join(work, "world-media"),
+  });
   copyPrivate(
     path.join(source, "database", "memory.sqlite"),
     path.join(work, "memory.sqlite"),

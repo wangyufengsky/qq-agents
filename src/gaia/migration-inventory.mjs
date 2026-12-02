@@ -59,7 +59,7 @@ function field(value) {
 }
 
 /** @param {DatabaseSync} db @param {string} name */
-function tableInventory(db, name) {
+export function tableInventory(db, name) {
   const columns = db
     .prepare("SELECT name,pk FROM pragma_table_info(?) ORDER BY cid")
     .all(name);
