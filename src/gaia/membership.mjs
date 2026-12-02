@@ -67,7 +67,9 @@ export function worldMembership(runtime) {
       else if (life && ["due", "waiting"].includes(state)) {
         if (!runtime.gaiaLife.next(agent)) state = "waiting-event";
         else
-          state = runtime.subject.lifeHasPriority(agent)
+          state = runtime.subject.lifeHasPriority(agent, undefined, {
+            persistRhythm: false,
+          })
             ? "event-ready"
             : "waiting-priority";
       }

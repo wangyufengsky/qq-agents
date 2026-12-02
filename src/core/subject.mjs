@@ -241,13 +241,13 @@ export class SubjectCoordinator {
         true)
     );
   }
-  lifeHasPriority(a, activeContext) {
+  lifeHasPriority(a, activeContext, { persistRhythm = true } = {}) {
     const r = this.runtime;
     if (
       !this.lifeAvailable(a) ||
       !r.writable(a, SUBJECT, activeContext || { gaiaLifeId: true }) ||
       roleRest(r, a) ||
-      rhythmStatus(r, a, true).state === "sleeping" ||
+      rhythmStatus(r, a, persistRhythm).state === "sleeping" ||
       r.dreams.busy(a.id) ||
       r.games.busy(a.backendId) ||
       [...r.running.values()].some(

@@ -170,3 +170,27 @@ test("explicit subject tool restrictions keep a selected resident out of world i
     "memory_search",
   ]);
 });
+
+test("reading a ready opportunity at the sleep boundary preserves the stored rhythm", async (t) => {
+  const cfg = config(1);
+  const id = cfg.agents[0].id;
+  cfg.agents[0].behavior.rhythm = {
+    enabled: true,
+    timezone: "UTC",
+    sleep: { start: "23:00", end: "08:00" },
+  };
+  const { runtime, request, update } = await setup(t, cfg);
+  let now = Date.parse("2030-05-11T22:59:59Z");
+  runtime.clock = () => new Date(now);
+  await update([{ id, access: "act", life: true }]);
+  runtime.syncGaia();
+  runtime.gaiaLife.next = () => {
+    now = Date.parse("2030-05-11T23:00:00Z");
+    return { id: "synthetic-pending-event" };
+  };
+  const memory = runtime.memory.bind(id);
+  const initial = memory.state("@subject").rhythmSleep;
+  const { data } = await request();
+  assert.equal(data.residents[0].state, "waiting-priority");
+  assert.deepEqual(memory.state("@subject").rhythmSleep, initial);
+});
