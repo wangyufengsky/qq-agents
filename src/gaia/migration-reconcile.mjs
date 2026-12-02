@@ -33,6 +33,7 @@ import { reconcileGardenHistory } from "./garden-history.mjs";
 import { withGardenHistorySource } from "./legacy-garden-history.mjs";
 import { stageWorldMedia } from "./world-media-import.mjs";
 import { domainImports } from "./migration-domains.mjs";
+import { candidateConfig, readCutConfig } from "./migration-config.mjs";
 
 const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
 
@@ -48,20 +49,28 @@ export async function checkCandidateResources(snapshot, candidate) {
       targetMedia: path.join(scratch, "media"),
       worldMedia: path.join(scratch, "world-media"),
     });
-    fs.copyFileSync(
-      path.join(source, "config.json"),
-      path.join(scratch, "config.json"),
+    const policy = candidateConfig(
+      readCutConfig(path.join(source, "config.json")),
     );
+    fs.writeFileSync(path.join(scratch, "config.json"), policy, {
+      mode: 0o600,
+    });
     const relocated = (
       await sourceResourceEntries(worldSourcePaths(scratch), null)
-    ).filter((entry) => entry.name.startsWith("world-media/"));
+    ).filter(
+      (entry) =>
+        entry.name === "config.json" || entry.name.startsWith("world-media/"),
+    );
     const moved = new Set(
-      relocated.map((entry) => entry.name.slice("world-".length)),
+      relocated
+        .filter((entry) => entry.name.startsWith("world-media/"))
+        .map((entry) => entry.name.slice("world-".length)),
     );
     const expected = entries
       .filter(
         (entry) =>
           entry.name !== "deployment.json" &&
+          entry.name !== "config.json" &&
           !entry.name.startsWith("world-media/") &&
           !moved.has(entry.name),
       )

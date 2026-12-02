@@ -26,6 +26,7 @@ import {
 import { withSourceWriteLocks } from "./checkpoint.mjs";
 import { compareDatabaseCopies } from "./migration-data-check.mjs";
 import { checkCandidateResources } from "./migration-reconcile.mjs";
+import { candidateConfig, readCutConfig } from "./migration-config.mjs";
 const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
 
 /** @param {string} file @param {string} expected */
@@ -152,6 +153,8 @@ export function probePublishedWorld(root) {
     !["published", "open"].includes(state.phase)
   )
     throw conflict();
+  const policy = readCutConfig(path.join(data, "config.json"));
+  if (!candidateConfig(policy).equals(policy)) throw conflict();
   const db = new DatabaseSync(path.join(data, "gaia", "gaia.sqlite"), {
     readOnly: true,
   });

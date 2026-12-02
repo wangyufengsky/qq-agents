@@ -12,6 +12,7 @@ export { requireOpenGeneration } from "./generation.mjs";
 import { createHash } from "node:crypto";
 import { stageWorldMedia } from "./world-media-import.mjs";
 import { WorldKernel } from "./kernel.mjs";
+import { candidateConfig, readCutConfig } from "./migration-config.mjs";
 import { verifyWorldCut } from "./migration-snapshot.mjs";
 import {
   readState,
@@ -74,6 +75,9 @@ export async function stageWorldCut({ snapshot, destination }) {
   )
     throw Error("BACKUP_SAME_PATH");
   const cut = await verifyWorldCut(source);
+  const policy = candidateConfig(
+    readCutConfig(path.join(source, "resources", "config.json")),
+  );
   const expected = {
     format: 1,
     cutId: cut.cutId,
@@ -86,7 +90,8 @@ export async function stageWorldCut({ snapshot, destination }) {
       prior.phase !== "staged" ||
       prior.cutId !== cut.cutId ||
       prior.installationId !== cut.installationId ||
-      prior.worldId !== cut.worldId
+      prior.worldId !== cut.worldId ||
+      !readCutConfig(path.join(target, "config.json")).equals(policy)
     )
       throw conflict();
     const db = new DatabaseSync(path.join(target, "gaia", "gaia.sqlite"), {
@@ -110,7 +115,12 @@ export async function stageWorldCut({ snapshot, destination }) {
   }
   const work = fs.mkdtempSync(target + ".building-");
   writeState(path.join(work, stateFile), { ...expected, phase: "building" });
-  for (const name of ["config.json", "media", "files", "voices"]) {
+  fs.writeFileSync(path.join(work, "config.json"), policy, {
+    flag: "wx",
+    mode: 0o600,
+    flush: true,
+  });
+  for (const name of ["media", "files", "voices"]) {
     const file = path.join(source, "resources", name);
     if (fs.existsSync(file)) copyPrivate(file, path.join(work, name));
   }

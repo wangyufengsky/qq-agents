@@ -25,6 +25,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { config, temp } from "./helpers.mjs";
+import { ConfigStore } from "../src/core/config.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
@@ -235,6 +236,7 @@ test("consistent cuts share an installation and retries cannot re-pair or start 
   assert.deepEqual(await stageWorldCut(options), stage);
   const configFile = path.join(options.destination, "config.json");
   const before = fs.readFileSync(configFile);
+  assert.deepEqual(before, fs.readFileSync(f.config));
   const child = spawnSync(
     process.execPath,
     [
@@ -322,6 +324,90 @@ test("migration resumes a committed domain from a frozen source with no replay o
   }
 });
 
+test("staging validates and upgrades the actual persisted legacy policy and preserves the external original", async (t) => {
+  for (const enabled of [true, false]) {
+    const f = setup(t, { externalConfig: true });
+    const legacy = JSON.parse(fs.readFileSync(f.config, "utf8"));
+    legacy.gaia = {
+      enabled,
+      avatarRoles: ["agent-0"],
+      lifeEnabled: true,
+      lifeRoles: { "agent-0": "world" },
+    };
+    legacy.board.dailyPosts = 7;
+    legacy.agents[0].silence = [{ start: "10:00", end: "10:00", days: [1] }];
+    Object.assign(legacy.agents[0].scheduler, {
+      quietEnabled: true,
+      quietStart: "09:00",
+      quietEnd: "09:00",
+    });
+    delete legacy.agents[0].scheduler.quietAllDay;
+    delete legacy.agents[0].wake.keywords;
+    const bytes = JSON.stringify(legacy);
+    fs.writeFileSync(f.config, bytes);
+    const original = new ConfigStore(f.config);
+    assert.deepEqual(original.migrationWarnings, [
+      "SILENCE_EQUAL_TIME_MIGRATED",
+      "SCHEDULER_EQUAL_TIME_MIGRATED",
+    ]);
+    const snapshot = f.destination;
+    await snapshotWorldSource(f);
+    const options = { snapshot, destination: path.join(f.base, "candidate") };
+    await stageWorldCut(options);
+    const file = path.join(options.destination, "config.json");
+    const normalized = fs.readFileSync(file, "utf8");
+    const candidate = new ConfigStore(file);
+    assert.deepEqual(candidate.value, original.value);
+    assert.deepEqual(candidate.migrationWarnings, []);
+    const onDisk = JSON.parse(normalized);
+    assert.deepEqual(
+      onDisk.gaia,
+      enabled
+        ? {
+            version: 1,
+            avatarRoles: ["agent-0"],
+            lifeEnabled: true,
+            lifeRoles: { "agent-0": "world" },
+          }
+        : { version: 1, avatarRoles: [], lifeEnabled: false },
+    );
+    assert.deepEqual(onDisk.agents[0].allow, legacy.agents[0].allow);
+    assert.equal(onDisk.board.dailyPosts, 7);
+    assert.equal(Object.hasOwn(onDisk.agents[0].wake, "keywords"), false);
+    assert.equal(fs.readFileSync(f.config, "utf8"), bytes);
+    assert.equal(
+      fs.readFileSync(path.join(snapshot, "resources", "config.json"), "utf8"),
+      bytes,
+    );
+
+    await importWorldDomains(options);
+    await reconcileWorldCut(options);
+    await retireWorldSource(options);
+    const args = { ...options, data: f.data, config: f.config };
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...onDisk, board: { ...onDisk.board, dailyPosts: 8 } }),
+    );
+    await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
+    fs.writeFileSync(file, normalized);
+    assert.equal((await publishWorldCut(args)).phase, "published");
+    assert.equal((await openPublishedWorld(args)).phase, "open");
+    assert.equal(
+      fs.readFileSync(selectedWorldPaths(f.data, f.config).config, "utf8"),
+      normalized,
+    );
+  }
+});
+
+test("snapshot rejects invalid full policies even with a valid top-level envelope", async (t) => {
+  const f = setup(t, { externalConfig: true });
+  const invalid = JSON.parse(fs.readFileSync(f.config, "utf8"));
+  invalid.agents[0].backendId = "unknown-backend";
+  fs.writeFileSync(f.config, JSON.stringify(invalid));
+  await assert.rejects(snapshotWorldSource(f), /CONFIG_SCHEMA_INVALID/);
+  assert.equal(fs.existsSync(path.join(f.destination, "cut.json")), false);
+});
+
 test("retirement can resume, source drift prevents publication, and an open world cannot fall back", async (t) => {
   const f = setup(t, { paired: true, externalConfig: true });
   const snapshot = f.destination,
@@ -403,8 +489,9 @@ test("retirement can resume, source drift prevents publication, and an open worl
     openPublishedWorld({ ...args, now: () => 7205 }),
     /MIGRATION_CONFLICT/,
   );
-  assert.equal(probePublishedWorld(f.data).phase, "published");
+  assert.throws(() => probePublishedWorld(f.data), /CONFIG_SCHEMA_INVALID/);
   fs.writeFileSync(path.join(published, "config.json"), savedConfig);
+  assert.equal(probePublishedWorld(f.data).phase, "published");
   const changed = new DatabaseSync(path.join(published, "gaia", "gaia.sqlite"));
   changed.exec(
     "UPDATE world SET logical_ms=logical_ms+1,target_ms=target_ms+1",
