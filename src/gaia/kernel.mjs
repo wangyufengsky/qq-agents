@@ -158,6 +158,13 @@ export class WorldKernel {
     );
   }
 
+  /** @param {string[]} roles */
+  releaseAbsentResidents(roles) {
+    return withImmediateTransaction(this.db, () =>
+      this.#embodiment.releaseAbsentResidents(this.#world(), roles),
+    );
+  }
+
   /** @param {string} placeId */
   privateRoom(placeId) {
     return this.#embodiment.privateRoom(placeId);

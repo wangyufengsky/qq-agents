@@ -60,6 +60,7 @@ export class GaiaHost {
     try {
       world.initialize();
       world.setupCommunity();
+      world.releaseAbsentResidents(this.#roles());
     } catch (error) {
       world.close();
       throw error;
@@ -77,9 +78,23 @@ export class GaiaHost {
   }
 
   tick() {
+    if (this.runtime.closed) return this.close();
+    const config = this.runtime.config.gaia;
+    if (!config?.enabled) {
+      const retained = config?.avatarRoles ?? [];
+      // A single save can both disable the host and remove residents.
+      // Settle departures before closing so a later rejoin cannot finish old work.
+      if ([...this.#bound.keys()].some((id) => !retained.includes(id)))
+        this.#world?.releaseAbsentResidents(retained);
+      return this.close();
+    }
     const roles = this.#roles();
-    if (!roles.length) return this.close();
     const world = this.#open();
+    const left = [...this.#bound.keys()].filter((id) => !roles.includes(id));
+    if (left.length) {
+      world.releaseAbsentResidents(roles);
+      for (const id of left) this.#bound.delete(id);
+    }
     for (const id of roles) {
       this.#bind(world, id);
       if (world.currentVisit(id)) {
