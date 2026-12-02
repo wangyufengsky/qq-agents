@@ -19,7 +19,6 @@ import {
   explorerPlantView,
   gardenVariantDetail,
 } from "./garden-rules.mjs";
-import { renderOwnedHomeImage } from "./scene-view.mjs";
 
 const artwork = Symbol("gardenSnapshotArtwork");
 const eventArtwork = Symbol("gardenEventArtwork");
@@ -156,6 +155,7 @@ export async function renderGardenSnapshot(
     snapshot.event &&
       gardenIconFile("event", snapshot[eventArtwork] ?? snapshot.event.kind),
   ]);
+  const { renderOwnedHomeImage } = await import("./scene-view.mjs");
   return renderOwnedHomeImage(
     async (context) => {
       await context.route("**/*", (route) => route.abort());
@@ -474,6 +474,7 @@ export async function renderGardenPlantSnapshot(
     readArt,
     layers.map(({ file }) => file),
   );
+  const { renderOwnedHomeImage } = await import("./scene-view.mjs");
   return renderOwnedHomeImage(
     async (context) => {
       await context.route("**/*", (route) => route.abort());

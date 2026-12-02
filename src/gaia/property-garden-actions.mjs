@@ -5,7 +5,7 @@ import { gardenGifts } from "../../public/garden-art/gifts.js";
 import { unlockGardenRumor } from "../home/garden-companion.mjs";
 import { gardenFacilityCatalog } from "../home/garden-facilities.mjs";
 import { prepareGardenCraftFromLots } from "../home/garden-craft.mjs";
-import { canonical } from "../backends/session-contract.mjs";
+import { canonical } from "../core/canonical-value.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { isGiftAction } from "../home/garden-items.mjs";
 import {

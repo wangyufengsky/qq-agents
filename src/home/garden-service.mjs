@@ -9,7 +9,7 @@ import {
   sowCultivatedPlant,
   waterCultivatedPlant,
 } from "../gaia/ecology-care.mjs";
-import { canonical } from "../backends/session-contract.mjs";
+import { canonical } from "../core/canonical-value.mjs";
 import { giftActions, isGiftAction } from "./garden-items.mjs";
 import { gardenPlantRef } from "./garden-journal.mjs";
 import {

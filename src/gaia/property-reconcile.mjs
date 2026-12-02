@@ -1,6 +1,6 @@
 // @ts-check
 import { gardenPropertyEntityId } from "./property-items-import.mjs";
-import { canonical } from "../backends/session-contract.mjs";
+import { canonical } from "../core/canonical-value.mjs";
 import {
   readLegacyGardenEconomy,
   readLegacyGardenReceiptFences,
