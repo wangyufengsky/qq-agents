@@ -1,43 +1,13 @@
 // @ts-check
 
-export const FIXTURE_NAME = "genesis";
 export const RULE_VERSION = 1;
 const GROWTH_RULE = "plant.grow@1";
 const GROWTH_INTERVAL_MS = 1000;
 
 /** @typedef {{id:string, rule:string, entityId:string, dueMs:number}} Due */
 /** @typedef {{id:string, kind:string, version:number, state:Record<string,unknown>}} Entity */
-/** @typedef {{type:string,target:string,expectedVersion:number,moist:boolean}} FixtureCommand */
+/** @typedef {{type:string,target:string,expectedVersion:number,moist:boolean}} PotCommand */
 /** @typedef {{type:string,state?:Record<string,unknown>,payload:Record<string,unknown>,next?:Due}} RuleResult */
-
-export const PLACES = [
-  { id: "room", access: "private", owner: "admin" },
-  { id: "garden", access: "public", owner: null },
-];
-
-export const CONNECTIONS = [
-  { from: "room", to: "garden" },
-  { from: "garden", to: "room" },
-];
-
-export const ENTITIES = [
-  {
-    id: "pot",
-    kind: "container",
-    placeId: "garden",
-    owner: "admin",
-    containerId: null,
-    state: {},
-  },
-  {
-    id: "plant",
-    kind: "plant",
-    placeId: "garden",
-    owner: "admin",
-    containerId: "pot",
-    state: { stage: "seed", moist: true },
-  },
-];
 
 /** @param {number} atMs @returns {Due} */
 function growthDue(atMs) {
@@ -49,10 +19,8 @@ function growthDue(atMs) {
   };
 }
 
-export const INITIAL_DUE = [growthDue(0)];
-
-/** @param {Record<string,unknown>} input @returns {FixtureCommand} */
-export function normalizeFixtureCommand(input) {
+/** @param {Record<string,unknown>} input @returns {PotCommand} */
+export function normalizeMoistureCommand(input) {
   const { type, target, expectedVersion, moist } = input;
   if (
     type !== "set-moisture" ||
@@ -82,8 +50,8 @@ function plantState(entity) {
   return { stage, moist };
 }
 
-/** @param {Pick<FixtureCommand,"moist">} command @param {Entity} entity @param {number} atMs */
-export function fixtureChange(command, entity, atMs) {
+/** @param {Pick<PotCommand,"moist">} command @param {Entity} entity @param {number} atMs */
+export function setPotMoisture(command, entity, atMs) {
   const before = plantState(entity);
   const { moist } = command;
   const state = { ...before, moist };

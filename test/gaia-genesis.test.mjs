@@ -1,3 +1,4 @@
+import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { execFile, fork, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -11,7 +12,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { RULES } from "../src/gaia/fixture.mjs";
+import { RULES } from "../src/gaia/ecology-pot.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 
 const exec = promisify(execFile);
@@ -59,6 +60,7 @@ function fixture(t, options = {}) {
   });
   const world = connect(file, true);
   world.initialize();
+  seedGenesisPlant(world);
   return { directory, cleanup, file, world, time, connect, close };
 }
 
@@ -200,7 +202,6 @@ test("Genesis persists topology, ownership, entity versions and rule causality",
   const f = fixture(t);
   const initialized = f.world.status();
   assert.ok(initialized.worldId);
-  assert.equal(initialized.fixture, "genesis");
   const independent = f.connect(path.join(f.directory, "another.sqlite"), true);
   const another = independent.initialize();
   assert.notEqual(another.worldId, initialized.worldId);
@@ -489,7 +490,12 @@ test("Genesis runs in a standalone process and survives a forced process exit", 
   const { directory } = temporary;
   await assert.rejects(cliJson(directory, "status"));
   assert.equal(existsSync(path.join(directory, "gaia.sqlite")), false);
-  await cliJson(directory, "init");
+  const fresh = await cliJson(directory, "init");
+  assert.deepEqual(fresh.entities, []);
+  assert.deepEqual(fresh.pendingRules, []);
+  const kernel = new WorldKernel(path.join(directory, "gaia.sqlite"));
+  seedGenesisPlant(kernel);
+  kernel.close();
   const pause = randomUUID();
   await cliJson(directory, "pause", "--request-id", pause);
   const first = await openRunner(temporary);

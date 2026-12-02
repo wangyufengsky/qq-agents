@@ -6,7 +6,7 @@ const CARE_MS = 1000;
 export const CARE_RULE = "activity.care@1";
 
 /** @typedef {import("node:sqlite").DatabaseSync} DatabaseSync */
-/** @typedef {import("./fixture.mjs").Due} Due */
+/** @typedef {import("./ecology-pot.mjs").Due} Due */
 /** @typedef {{entityId?:string,placeId?:string,causeSeq?:number,requestId?:string,rule?:string,payload?:Record<string,unknown>}} EventFields */
 /** @typedef {{id:string,logical_ms:number}} World */
 /** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_id:string|null}} Avatar */
@@ -278,7 +278,16 @@ export class Embodiment {
     return /** @type {EntityRow[]} */ (
       this.db
         .prepare(
-          "SELECT entities.id,kind,version,state FROM entities JOIN places ON place_id=places.id WHERE place_id=? AND kind NOT IN ('avatar','society-item') AND (access='public' OR (access='private' AND places.owner=?)) AND (? IS NULL OR entities.id=?) ORDER BY entities.id",
+          `SELECT entities.id,kind,version,
+          CASE WHEN kind='cultivated-plant' THEN json_object(
+            'stage',json_extract(entities.state,'$.status'),
+            'cropId',json_extract(entities.state,'$.cropId'),
+            'moist',json_extract(entities.state,'$.water')>json_extract(entities.state,'$.rules.lowWater')
+          ) ELSE entities.state END AS state
+          FROM entities JOIN places ON place_id=places.id
+          WHERE place_id=? AND kind NOT IN ('avatar','society-item')
+          AND (access='public' OR (access='private' AND places.owner=?))
+          AND (? IS NULL OR entities.id=?) ORDER BY entities.id`,
         )
         .all(avatar.place_id, agentId, target, target)
     );

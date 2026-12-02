@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -563,6 +564,7 @@ test("a garden action retains its exact sample if another world writer advances"
 test("native backlog is bounded independently and the garden consumes each admitted interval once", (t) => {
   const { runtime, garden, advance } = setup(t, undefined, true);
   const world = runtime.gaia.worldFor("agent-0");
+  seedRuntimeGenesisPlant(runtime);
   world.batchSize = 1;
   const before = world.clockState();
   advance(20_000);
