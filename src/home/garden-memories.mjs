@@ -97,7 +97,7 @@ export class GardenMemories {
       .map(({ stage }) => stage);
     const memoryItems = this.db
       .prepare(
-        `SELECT DISTINCT gift_id FROM ${gardenEffectItems(this.db)} AS item
+        `SELECT DISTINCT gift_id FROM ${gardenEffectItems(this.db, true)} AS item
       WHERE consumed=0 AND item.owner IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id)
       AND gift_id IN (SELECT value FROM json_each(?))`,
@@ -161,7 +161,7 @@ export class GardenMemories {
   owned(owner, ids) {
     return this.db
       .prepare(
-        `SELECT id,gift_id FROM ${gardenEffectItems(this.db)} AS item WHERE owner=? AND consumed=0
+        `SELECT id,gift_id FROM ${gardenEffectItems(this.db, true)} AS item WHERE owner=? AND consumed=0
       AND gift_id IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id) ORDER BY rowid`,
       )

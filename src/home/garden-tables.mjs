@@ -71,7 +71,7 @@ export class GardenTables {
     const tableItems = Object.fromEntries(
       this.db
         .prepare(
-          `SELECT gift_id,count(*) AS n FROM ${gardenEffectItems(this.db)} AS item
+          `SELECT gift_id,count(*) AS n FROM ${gardenEffectItems(this.db, true)} AS item
       WHERE consumed=0 AND gift_id IN ('craft-strawberry-jam','pumpkin-lantern','craft-pumpkin-lantern')
         AND (gift_id<>'craft-strawberry-jam' OR json_extract(craft_meta,'$.recipeId')='craft-strawberry-jam')
         AND item.owner IN (SELECT value FROM json_each(?))
@@ -94,7 +94,7 @@ export class GardenTables {
     if (!owner) return [];
     return this.db
       .prepare(
-        `SELECT id,craft_meta FROM ${gardenEffectItems(this.db)} AS item
+        `SELECT id,craft_meta FROM ${gardenEffectItems(this.db, true)} AS item
       WHERE item.owner=? AND gift_id IN (SELECT value FROM json_each(?)) AND consumed=0
         AND (gift_id<>'craft-strawberry-jam' OR json_extract(craft_meta,'$.recipeId')='craft-strawberry-jam')
         AND NOT EXISTS (SELECT 1 FROM ${gardenEffectLoans(this.db)} WHERE item_id=item.id) ORDER BY rowid`,

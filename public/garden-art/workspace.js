@@ -888,17 +888,20 @@ function personalGiftMarkup(state, view) {
       .map((item, index) => {
         const source =
           typeof item.source === "object" ? item.source : byId.get(item.source);
+        const unavailable = item.loaned || item.inUse || item.reserved;
         return `<section class="garden-gift-copy" data-item="${esc(item.id)}">
         <h4>第 ${index + 1} 份${item.slot ? ` · 展示格 ${item.slot}` : ""}</h4>
         ${source ? giftSource(source) : item.craftMeta ? "<p>花园手作</p>" : art.gardenGifts[giftId]?.eventOnly ? "<p>花园纪念品</p>" : "<p>自己购买</p>"}
         ${craftOrigin(item.craftMeta)}
         ${item.loaned ? "<p>窗边借用中，明早归还。</p>" : ""}
+        ${item.inUse ? "<p>公共场所使用中。</p>" : item.placement === "public" ? "<p>已摆放在公共场所，收回后可摆入展示栏。</p>" : ""}
+        ${item.reserved ? "<p>等候收件人回应。</p>" : ""}
         ${art.gardenGifts[giftId]?.eventOnly && item.description ? `<p>${esc(item.description)}</p>` : ""}
-        <details><summary>送给伙伴</summary><form data-garden-form="send_gift"><fieldset${state.pauseReason || item.loaned ? " disabled" : ""}>
+        <details><summary>送给伙伴</summary><form data-garden-form="send_gift"><fieldset${state.pauseReason || unavailable ? " disabled" : ""}>
           ${selectRecipient(state)}${noteInput()}<button type="submit">确认赠送</button>
         </fieldset></form></details>
         <details><summary>${item.slot ? "换位或更新展示" : "摆入展示栏"}</summary>
-          <form data-garden-form="display_gift"><fieldset${state.pauseReason || item.loaned ? " disabled" : ""}>
+          <form data-garden-form="display_gift"><fieldset${state.pauseReason || unavailable || item.placement === "public" ? " disabled" : ""}>
           <label>展示格<select name="slot">${giftShelfSlots
             .map((slot) => {
               const occupant = shelf.find((entry) => entry.slot === slot);
@@ -909,7 +912,7 @@ function personalGiftMarkup(state, view) {
           ${source?.note ? `<label><input type="checkbox" name="publishNote"${item.note ? " checked" : ""}>公开这份礼物的赠言</label>` : ""}
           <button type="submit">确认展示</button>
         </fieldset></form></details>
-        ${item.usable && !item.loaned ? `<form data-garden-form="use_gift"><button type="submit"${state.pauseReason ? " disabled" : ""}>吃掉这份</button></form>` : ""}
+        ${item.usable && !unavailable ? `<form data-garden-form="use_gift"><button type="submit"${state.pauseReason ? " disabled" : ""}>吃掉这份</button></form>` : ""}
       </section>`;
       })
       .join("")}</details></article>`,

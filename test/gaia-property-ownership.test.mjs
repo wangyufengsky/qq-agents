@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { Worker } from "node:worker_threads";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import {
   gardenEconomySchema,
@@ -30,6 +37,9 @@ import {
   registerPropertyPrincipal,
   upgradePropertyOwnership,
 } from "../src/gaia/property-ownership.mjs";
+import { loanGardenEffectItem } from "../src/gaia/ecology-garden-effect-assets.mjs";
+import { worldGardenShelf } from "../src/gaia/property-garden-view.mjs";
+import { societyAct, societyView } from "../src/gaia/society.mjs";
 import { createSocietyItem } from "../src/gaia/society-items.mjs";
 import { actor } from "../src/gaia/society-state.mjs";
 import { restoreAvatarOwnershipForTest } from "./fixtures/gaia-schema.mjs";
@@ -44,8 +54,8 @@ const recipient = {
 const admin = { kind: "admin", id: "administrator", generation: "instance" };
 const absentee = { kind: "agent", id: "absentee", generation: "generation-c" };
 
-function fixture(t) {
-  const world = new WorldKernel(":memory:", { create: true, clock: () => 100 });
+function fixture(t, file = ":memory:") {
+  const world = new WorldKernel(file, { create: true, clock: () => 100 });
   t.after(() => world.close());
   world.initialize();
   world.setupCommunity();
@@ -545,4 +555,264 @@ test("a world garden table borrows the actual property item and returns it only 
     db.prepare("SELECT count(*) n FROM property_garden_items").get().n,
     1,
   );
+});
+
+test("public placement withdraws a garden display and an occupied item cannot be consumed or transferred", (t) => {
+  const world = fixture(t);
+  const { db } = world;
+  const owner = { ...sender, name: "Sender" };
+  const original = withImmediateTransaction(db, () => {
+    const itemId = createGardenProperty(db, {
+      owner,
+      giftId: "fish-dry",
+      name: "Fish",
+      usable: true,
+    });
+    displayGardenProperty(db, { itemId, owner, slot: 1 });
+    return itemId;
+  });
+  const target = gardenPropertyEntityId(original);
+  const current = () =>
+    societyView(world, sender.id).items.find(({ id }) => id === target);
+  const act = (role, requestId, action, args = {}) =>
+    societyAct(world, role, {
+      requestId,
+      action,
+      target,
+      expectedVersion: current().version,
+      ...args,
+    });
+  const place = act(sender.id, "place", "item.place", { placement: "public" });
+  assert.equal(place.status, "succeeded");
+  assert.deepEqual(worldGardenShelf(db, owner), []);
+  const claim = act(recipient.id, "claim", "item.claim");
+  assert.equal(claim.status, "succeeded");
+  const use = () =>
+    withImmediateTransaction(db, () =>
+      useGardenProperty(db, { itemId: original, owner }),
+    );
+  assert.throws(use, /GARDEN_ITEM_UNAVAILABLE/);
+  assert.throws(
+    () =>
+      withImmediateTransaction(db, () =>
+        sendGardenProperty(db, {
+          itemId: original,
+          giver: owner,
+          recipient: { ...recipient, name: "Recipient" },
+          day: 1,
+          at: 0,
+        }),
+      ),
+    /GARDEN_ITEM_UNAVAILABLE/,
+  );
+  assert.equal(
+    act(recipient.id, "release", "item.release").status,
+    "succeeded",
+  );
+  assert.equal(
+    act(sender.id, "store", "item.place", { placement: "stored" }).status,
+    "succeeded",
+  );
+  assert.equal(use().itemId, original);
+  assert.equal(current(), undefined);
+  const version = db
+    .prepare("SELECT version FROM entities WHERE id=?")
+    .get(target).version;
+  const rejected = societyAct(world, sender.id, {
+    requestId: "claim-spent",
+    action: "item.claim",
+    target,
+    expectedVersion: version,
+  });
+  assert.equal(rejected.status, "rejected");
+  assert.equal(
+    db
+      .prepare("SELECT consumed FROM property_garden_items WHERE entity_id=?")
+      .get(target).consumed,
+    1,
+  );
+  assert.ok(db.prepare("SELECT 1 FROM events WHERE seq=?").get(claim.eventSeq));
+});
+
+test("garden table loans prevent public placement, with a replayable rejection", (t) => {
+  const world = fixture(t);
+  const { db } = world;
+  const owner = { ...sender, name: "Sender" };
+  const original = withImmediateTransaction(db, () => {
+    const itemId = createGardenProperty(db, {
+      owner,
+      giftId: "pumpkin-lantern",
+      name: "Lamp",
+      usable: false,
+    });
+    displayGardenProperty(db, { itemId, owner, slot: 1 });
+    loanGardenEffectItem(db, itemId, "table", owner);
+    return itemId;
+  });
+  const target = gardenPropertyEntityId(original);
+  const view = societyView(world, sender.id);
+  const item = view.items.find(({ id }) => id === target);
+  assert.equal(item.loaned, true);
+  assert.ok(!view.availableActions.some((draft) => draft.target === target));
+  const request = {
+    requestId: "place-on-loan",
+    action: "item.place",
+    target,
+    expectedVersion: item.version,
+    placement: "public",
+  };
+  const rejected = societyAct(world, sender.id, request);
+  assert.equal(rejected.status, "rejected");
+  assert.deepEqual(societyAct(world, sender.id, request), rejected);
+  assert.equal(
+    db.prepare("SELECT placement FROM society_items WHERE id=?").get(target)
+      .placement,
+    "stored",
+  );
+  assert.deepEqual(worldGardenShelf(db, owner), []);
+});
+
+test("read-only inventory reports corrupt legacy relations and preserves the database bytes", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gaia-property-audit-"));
+  const file = join(dir, "world.sqlite");
+  const world = fixture(t, file);
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const { db } = world;
+  const owner = { ...sender, name: "Sender" };
+  const { badItem, duplicate } = withImmediateTransaction(db, () => {
+    const create = () => {
+      const original = createGardenProperty(db, {
+        owner,
+        giftId: "fish-dry",
+        name: "Fixture Private Asset",
+        usable: true,
+      });
+      return gardenPropertyEntityId(original);
+    };
+    const badItem = create();
+    const duplicate = create();
+    db.prepare(
+      "UPDATE property_garden_items SET slot=2 WHERE entity_id IN (?,?)",
+    ).run(badItem, duplicate);
+    db.prepare(
+      "UPDATE property_garden_items SET consumed=1 WHERE entity_id=?",
+    ).run(badItem);
+    db.prepare("UPDATE society_items SET placement='public' WHERE id=?").run(
+      badItem,
+    );
+    db.prepare("UPDATE entities SET place_id='garden' WHERE id=?").run(badItem);
+    db.prepare("INSERT INTO society_item_uses VALUES(?,?,?)").run(
+      badItem,
+      actor(db, recipient.id).avatar,
+      100_000,
+    );
+    db.prepare("INSERT INTO property_garden_loans VALUES(?,?,?)").run(
+      badItem,
+      "ended",
+      propertyPrincipalKey(recipient),
+    );
+    return { badItem, duplicate };
+  });
+  assert.ok(
+    !societyView(world, recipient.id).items.some(({ id }) => id === badItem),
+  );
+  assert.ok(
+    !societyView(world, sender.id).items.some(({ id }) => id === badItem),
+  );
+  const before = readFileSync(file);
+  const wal = readFileSync(file + "-wal");
+  const check = (target) =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../scripts/gaia-property-check.mjs", import.meta.url),
+        ),
+        target,
+      ],
+      { encoding: "utf8" },
+    );
+  const report = check(file);
+  assert.equal(report.status, 2, report.stderr);
+  const { consistent, issues } = JSON.parse(report.stdout);
+  assert.equal(consistent, false);
+  assert.deepEqual(issues.duplicateShelfSlot, [badItem, duplicate].sort());
+  for (const kind of [
+    "conflictingDisplay",
+    "staleUse",
+    "staleLoan",
+    "conflictingLoan",
+    "consumedWithLiveState",
+  ])
+    assert.deepEqual(issues[kind], [badItem]);
+  assert.doesNotMatch(report.stdout, /Fixture Private Asset|generation-b/);
+  assert.deepEqual(readFileSync(file), before);
+  assert.deepEqual(readFileSync(file + "-wal"), wal);
+  assert.equal(check(join(dir, "missing.sqlite")).status, 1);
+  assert.throws(() => readFileSync(join(dir, "missing.sqlite")), {
+    code: "ENOENT",
+  });
+});
+
+test("concurrent garden consumption and public claim serialize without a consumed lease", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gaia-property-race-"));
+  const file = join(dir, "world.sqlite");
+  const world = fixture(t, file);
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const { db } = world;
+  const owner = { ...sender, name: "Sender" };
+  const itemId = withImmediateTransaction(db, () =>
+    createGardenProperty(db, {
+      owner,
+      giftId: "fish-dry",
+      name: "Fish",
+      usable: true,
+    }),
+  );
+  const target = gardenPropertyEntityId(itemId);
+  const placed = societyAct(world, sender.id, {
+    target,
+    requestId: "race-place",
+    action: "item.place",
+    expectedVersion: 1,
+    placement: "public",
+  });
+  assert.equal(placed.status, "succeeded");
+  const command = {
+    target,
+    requestId: "race-claim",
+    action: "item.claim",
+    expectedVersion: placed.version,
+  };
+  const gate = new SharedArrayBuffer(4);
+  const workers = [
+    { consume: { itemId, owner } },
+    { agent: recipient.id, command },
+  ].map(
+    (work) =>
+      new Worker(
+        new URL("./fixtures/gaia-society-worker.mjs", import.meta.url),
+        {
+          workerData: { file, gate, ...work },
+        },
+      ),
+  );
+  t.after(() => Promise.all(workers.map((worker) => worker.terminate())));
+  const exits = workers.map((worker) => once(worker, "exit"));
+  await Promise.all(workers.map((worker) => once(worker, "message")));
+  const results = workers.map((worker) => once(worker, "message"));
+  Atomics.store(new Int32Array(gate), 0, 1);
+  Atomics.notify(new Int32Array(gate), 0);
+  const [[{ result: use }], [{ result: claim }]] = await Promise.all(results);
+  const consumed = db
+    .prepare("SELECT consumed FROM property_garden_items WHERE entity_id=?")
+    .get(target).consumed;
+  const held = db
+    .prepare("SELECT COUNT(*) AS total FROM society_item_uses WHERE item=?")
+    .get(target).total;
+  assert.equal(consumed + held, 1);
+  assert.equal(held, Number(claim.status === "succeeded"));
+  assert.equal(consumed, Number(use.itemId === itemId));
+  assert.deepEqual(societyAct(world, recipient.id, command), claim);
+  assert.deepEqual(await Promise.all(exits), [[0], [0]]);
 });

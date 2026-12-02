@@ -5,6 +5,7 @@ import {
   gardenFacilityId,
 } from "../home/garden-facilities.mjs";
 import { readGardenEconomy } from "./property-economy.mjs";
+import { itemRestrictions } from "./property-state.mjs";
 import { propertyPrincipalKey } from "./property-ownership.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -50,7 +51,7 @@ export function worldGardenShelf(db, owner) {
       `SELECT d.slot,i.item_type AS giftId,d.name,
     COALESCE(NULLIF(d.description,''),d.event_note) AS description,d.public_note AS note,d.craft_meta
     FROM property_garden_items d JOIN society_items i ON i.id=d.entity_id
-    WHERE i.owner=? AND d.consumed=0 AND d.slot IS NOT NULL
+    WHERE i.owner=? AND i.placement='stored' AND d.consumed=0 AND d.slot IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM property_garden_loans WHERE item=d.entity_id)
     ORDER BY d.slot`,
     )
@@ -101,22 +102,35 @@ export function worldGardenGifts(db, owner, day, settings) {
   const sources = new Map(received.map((transfer) => [transfer.id, transfer]));
   const items = db
     .prepare(
-      `SELECT d.original_id AS id,i.item_type AS giftId,d.name,d.usable,d.slot,d.source_id,
+      `SELECT d.original_id AS id,i.item_type AS giftId,d.name,d.usable,i.placement,
+    CASE WHEN i.placement='stored' AND NOT EXISTS(SELECT 1 FROM property_garden_loans WHERE item=i.id) THEN d.slot END AS slot,d.source_id,
     COALESCE(NULLIF(d.description,''),d.event_note) AS description,d.public_note AS note,d.craft_meta,
-    EXISTS(SELECT 1 FROM property_garden_loans WHERE item=d.entity_id) AS loaned
+    ${itemRestrictions}
     FROM property_garden_items d JOIN society_items i ON i.id=d.entity_id
     WHERE i.owner=? AND d.consumed=0 ORDER BY d.rowid DESC`,
     )
     .all(key)
-    .map(({ source_id, craft_meta, loaned, ...row }) => ({
-      ...row,
-      usable: Boolean(row.usable),
-      ...(loaned && { loaned: true }),
-      ...(typeof craft_meta === "string" && {
-        craftMeta: JSON.parse(craft_meta),
+    .map(
+      ({
+        source_id,
+        craft_meta,
+        consumed: _consumed,
+        loaned,
+        held,
+        reserved,
+        ...row
+      }) => ({
+        ...row,
+        usable: Boolean(row.usable),
+        ...(loaned && { loaned: true, placement: "stored" }),
+        ...(held && { inUse: true }),
+        ...(reserved && { reserved: true }),
+        ...(typeof craft_meta === "string" && {
+          craftMeta: JSON.parse(craft_meta),
+        }),
+        source: source_id ? sources.get(source_id) : undefined,
       }),
-      source: source_id ? sources.get(source_id) : undefined,
-    }));
+    );
   return {
     items,
     nativeReceived: db
