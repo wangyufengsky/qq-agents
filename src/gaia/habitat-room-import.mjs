@@ -51,13 +51,40 @@ const rooms = [
   ],
 ];
 
+const stories = [
+  [
+    "story_books",
+    "habitat_story_books",
+    "id,shelf,updated_at,search_text,document",
+    "id",
+  ],
+  [
+    "story_requests",
+    "habitat_story_requests",
+    "actor,request_id,digest,receipt",
+    "actor,request_id",
+  ],
+];
+
 /** @param {Db|null} memory @param {Db} candidate */
 export function importPrivateWorldRooms(memory, candidate) {
+  return importContent(memory, candidate, rooms);
+}
+
+/** @param {Db|null} memory @param {Db} candidate */
+export function importWorldStories(memory, candidate) {
+  return importContent(memory, candidate, stories);
+}
+
+/** @param {Db|null} memory @param {Db} candidate @param {string[][]} mapping */
+function importContent(memory, candidate, mapping) {
   return withImmediateTransaction(candidate, () => {
     initializeWorldLayouts(candidate);
     return Object.fromEntries(
-      rooms.map(([source, target, columns, key], index) => {
-        const filter = index < 2 ? " WHERE scene_key LIKE 'room:%'" : "";
+      mapping.map(([source, target, columns, key]) => {
+        const filter = columns.startsWith("scene_key,")
+          ? " WHERE scene_key LIKE 'room:%'"
+          : "";
         const exists = memory
           ?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
           .get(source);

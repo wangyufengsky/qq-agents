@@ -34,7 +34,7 @@ export class HomeService {
       moment,
       now,
     ) => recordGardenObservation(runtime, owner.id, moment, now);
-    this.stories = new StoryCircle(runtime.memory);
+    this.stories = new StoryCircle(() => runtime.gaia.layoutDatabase());
     this.gardenDelegations = new GardenDelegations(runtime, this);
     this.identityReady = false;
     this.social = new HomeSocialService(runtime, this, {

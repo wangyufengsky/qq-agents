@@ -19,7 +19,6 @@ import {
   exportHeader,
   withExportManifest,
 } from "./export-format.mjs";
-import { initializeStoryTables } from "../home/story-circle.mjs";
 import { initializeGardenTables } from "../home/garden-schema.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeDesktopObservationSummaries } from "./desktop-observation-summaries.mjs";
@@ -246,7 +245,6 @@ export class MemoryStore {
             .all())
             reconcileDreamPurges(this.bind(agent_id));
         initializeGardenTables(this.db);
-        initializeStoryTables(this.db);
       });
     } catch (error) {
       this.db.close();

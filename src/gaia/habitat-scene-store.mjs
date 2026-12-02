@@ -1,4 +1,5 @@
 // @ts-check
+import { initializeStoryTables } from "../home/story-circle.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 
@@ -36,6 +37,7 @@ export function initializeWorldLayouts(db) {
     content_hash TEXT NOT NULL, source_ids TEXT NOT NULL, created_at INTEGER NOT NULL,
     PRIMARY KEY(generation,item_id,item_revision), UNIQUE(generation,slot));
   `);
+  initializeStoryTables(db);
 }
 
 /** @param {Db} db */
