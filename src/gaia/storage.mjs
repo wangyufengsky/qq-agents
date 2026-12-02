@@ -113,13 +113,19 @@ export function readWorldDatabase(file, read, { allowEmpty = false } = {}) {
   }
 }
 
+export class WorldIdentityMismatch extends Error {
+  constructor() {
+    super("GAIA_DATABASE_INCOMPATIBLE");
+  }
+}
+
 /** @param {DatabaseSync} db @param {string|undefined} expectedWorldId */
 function checkWorldId(db, expectedWorldId) {
   if (
     expectedWorldId !== undefined &&
     db.prepare("SELECT id FROM world").get()?.id !== expectedWorldId
   )
-    throw Error("GAIA_DATABASE_INCOMPATIBLE");
+    throw new WorldIdentityMismatch();
 }
 
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
