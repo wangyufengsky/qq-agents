@@ -113,6 +113,7 @@ try {
     diagnostics,
     configStore,
     memory,
+    installationRoot: root,
     messageTiming:
       process.env.QQ_AGENTS_MESSAGE_TIMING === "1"
         ? new MessageTiming()

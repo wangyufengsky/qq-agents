@@ -1552,7 +1552,7 @@ export function createServer({
         try {
           const result = await sessionTranscript({
             db,
-            dataRoot: path.dirname(runtime.memory.file),
+            dataRoot: runtime.installationRoot,
             agentId: agent.id,
             key,
             before,
