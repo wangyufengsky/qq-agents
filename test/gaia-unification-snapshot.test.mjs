@@ -1,3 +1,8 @@
+import { backupData, restoreData } from "../src/updates/installation.mjs";
+import {
+  createGaiaCheckpoint,
+  restoreGaiaCheckpoint,
+} from "../src/gaia/checkpoint.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -472,6 +477,94 @@ test("retirement can resume, source drift prevents publication, and an open worl
   tampered.close();
   assert.doesNotThrow(() => checkWorldStartup(active));
 
+  const backup = path.join(f.base, "managed-backup");
+  const stoppedCopy = path.join(f.base, "before-rollback");
+  const secret = path.join(f.data, "secrets.json");
+  const fixtureSecret = '{"FIXTURE_KEY":"first-fixture-value"}';
+  fs.writeFileSync(secret, fixtureSecret, { mode: 0o600 });
+  fs.writeFileSync(path.join(f.data, "admin-token"), "a".repeat(64), {
+    mode: 0o600,
+  });
+  backupData(f.data, backup);
+  assert.equal(
+    fs.readFileSync(path.join(backup, "secrets.json"), "utf8"),
+    fixtureSecret,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(backup, "admin-token"), "utf8").length,
+    64,
+  );
+  assert.doesNotThrow(() => checkWorldStartup(selectedWorldPaths(backup)));
+  fs.writeFileSync(secret, '{"FIXTURE_KEY":"new-fixture-value"}');
+  assert.throws(
+    () => restoreData(f.data, backup, stoppedCopy),
+    /UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.match(fs.readFileSync(secret, "utf8"), /new-fixture-value/);
+  assert.equal(fs.existsSync(stoppedCopy), false);
+  fs.writeFileSync(secret, fixtureSecret);
+  restoreData(f.data, backup, stoppedCopy);
+  assert.doesNotThrow(() => checkWorldStartup(selectedWorldPaths(f.data)));
+
+  const paired = path.join(f.base, "world-checkpoint");
+  const worldFile = path.join(active.data, "gaia", "gaia.sqlite");
+  const evidenceWorld = new DatabaseSync(worldFile);
+  const eventSeq = evidenceWorld
+    .prepare(
+      "INSERT INTO events(at_ms,type,rule,payload) SELECT logical_ms,'test.presented','test','{}' FROM world RETURNING seq",
+    )
+    .get().seq;
+  evidenceWorld.close();
+  const personal = new MemoryStore(activeMemory);
+  const evidenceRow = personal.bind("agent-0").append({
+    kind: "gaia.experience",
+    origin: "gaia",
+    status: "observed",
+    direction: "internal",
+    conversation: "@gaia",
+    dedupe: "paired-recovery-fixture",
+    body: "Confirmed fixture experience",
+    payload: { worldId: cut.worldId, eventSeq },
+  });
+  personal.close();
+  await createGaiaCheckpoint({
+    world: worldFile,
+    memory: activeMemory,
+    destination: paired,
+  });
+  const restored = path.join(f.base, "paired-copy");
+  await restoreGaiaCheckpoint({ source: paired, destination: restored });
+  const restoredWorld = new DatabaseSync(path.join(restored, "gaia.sqlite"), {
+    readOnly: true,
+  });
+  assert.equal(
+    restoredWorld.prepare("SELECT type FROM events WHERE seq=?").get(eventSeq)
+      .type,
+    "test.presented",
+  );
+  restoredWorld.close();
+  const restoredMemory = new DatabaseSync(
+    path.join(restored, "memory.sqlite"),
+    { readOnly: true },
+  );
+  assert.deepEqual(
+    JSON.parse(
+      restoredMemory
+        .prepare("SELECT payload FROM events WHERE id=?")
+        .get(evidenceRow.id).payload,
+    ),
+    { worldId: cut.worldId, eventSeq },
+  );
+  restoredMemory.close();
+  await assert.rejects(
+    createGaiaCheckpoint({
+      world: worldFile,
+      memory: path.join(stoppedCopy, "memory.sqlite"),
+      destination: path.join(f.base, "mismatched-checkpoint"),
+    }),
+    /BACKUP_INTEGRITY_FAILED/,
+  );
+
   const db = new DatabaseSync(path.join(active.data, "gaia", "gaia.sqlite"));
   const clock = db
     .prepare("SELECT wall_high_ms,logical_ms,target_ms FROM world")
@@ -487,6 +580,19 @@ test("retirement can resume, source drift prevents publication, and an open worl
     (await openPublishedWorld({ ...args, now: () => 9000 })).phase,
     "open",
   );
+  const wouldOverwrite = path.join(f.base, "would-overwrite");
+  assert.throws(
+    () => restoreData(f.data, backup, wouldOverwrite),
+    /UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(fs.existsSync(wouldOverwrite), false);
+  const changedWorld = new DatabaseSync(worldFile, { readOnly: true });
+  assert.ok(
+    changedWorld
+      .prepare("SELECT 1 FROM events WHERE type='test.after_open'")
+      .get(),
+  );
+  changedWorld.close();
   await assert.rejects(publishWorldCut(args), /MIGRATION_CONFLICT/);
   fs.renameSync(
     path.join(f.data, "unification-current.json"),

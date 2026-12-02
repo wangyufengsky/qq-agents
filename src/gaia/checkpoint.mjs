@@ -1,5 +1,9 @@
 // @ts-check
-import { registeredWorldId } from "./host-identity.mjs";
+import {
+  assertPersonalWorldBinding,
+  generationBindingTable,
+  registeredWorldId,
+} from "./host-identity.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { backupDatabase } from "../memory/backup.mjs";
+import { importedWorldBinding } from "./generation.mjs";
 import {
   sharedLayoutMigration,
   sharedLayoutPairMatches,
@@ -90,7 +95,7 @@ function checkExperienceCut(db, world) {
 /**
  * @param {string} file
  * @param {"world"|"memory"} kind
- * @param {{worldId:unknown,descriptor:{eventSeq:number},layoutTarget:ReturnType<typeof sharedLayoutTarget>}} [world]
+ * @param {{worldId:unknown,descriptor:{eventSeq:number},layoutTarget:ReturnType<typeof sharedLayoutTarget>,binding:ReturnType<typeof importedWorldBinding>}} [world]
  */
 async function describe(file, kind, world) {
   const bytes = plainFile(file).size;
@@ -105,7 +110,7 @@ async function describe(file, kind, world) {
     const eventSeq = Number(
       db.prepare("SELECT coalesce(max(seq),0) AS seq FROM events").get()?.seq,
     );
-    let worldId, layoutTarget;
+    let worldId, layoutTarget, binding;
     if (kind === "world") {
       if (
         db.prepare("PRAGMA application_id").get()?.application_id !==
@@ -116,6 +121,7 @@ async function describe(file, kind, world) {
       if (rows.length !== 1) throw invalid();
       worldId = rows[0].id;
       layoutTarget = sharedLayoutTarget(db);
+      binding = importedWorldBinding(db);
     } else {
       // A memory store has role-bound events. A world or an arbitrary SQLite
       // database with an events table is not a valid substitute.
@@ -125,6 +131,15 @@ async function describe(file, kind, world) {
       if (world) {
         const expected = registeredWorldId(db);
         if (expected && expected !== world.worldId) throw invalid();
+        if (world.binding) assertPersonalWorldBinding(db, world.binding);
+        else if (
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'",
+            )
+            .get(generationBindingTable)
+        )
+          throw invalid();
         checkExperienceCut(db, world);
         if (
           !sharedLayoutPairMatches(
@@ -139,6 +154,7 @@ async function describe(file, kind, world) {
     return {
       worldId,
       layoutTarget,
+      binding,
       descriptor: { bytes, sha256, schemaVersion: version, eventSeq },
     };
   } catch (error) {

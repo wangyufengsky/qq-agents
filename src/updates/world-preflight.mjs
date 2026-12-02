@@ -70,15 +70,16 @@ export function hasPublishedGeneration(root) {
 function generationDigest(root) {
   const selected = selectedWorldPaths(root);
   if (!selected.current) return null;
+  checkWorldStartup(selected);
   const hash = createHash("sha256").update(JSON.stringify(selected.current));
-  /** @param {string} rel */
-  function resource(rel) {
-    const file = path.join(selected.data, rel);
+  /** @param {string} base @param {string} rel @param {"generation"|"control"} kind */
+  function resource(base, rel, kind) {
+    const file = path.join(base, rel);
     const st = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!st) return;
     if (st.isDirectory()) {
       for (const name of fs.readdirSync(file).sort())
-        resource(path.join(rel, name));
+        resource(base, path.join(rel, name), kind);
     } else if (st.isFile()) {
       const bytes = createHash("sha256");
       const fd = fs.openSync(file, "r");
@@ -89,11 +90,13 @@ function generationDigest(root) {
       } finally {
         fs.closeSync(fd);
       }
-      hash.update(JSON.stringify([rel, bytes.digest("hex")]));
+      hash.update(JSON.stringify([kind, rel, bytes.digest("hex")]));
     } else throw Error("UPDATE_DATA_LINK_UNSUPPORTED");
   }
   for (const rel of ["config.json", "files", "media", "world-media", "voices"])
-    resource(rel);
+    resource(selected.data, rel, "generation");
+  for (const rel of ["admin-token", "secrets.json"])
+    resource(root, rel, "control");
   for (const rel of ["memory.sqlite", "gaia/gaia.sqlite"]) {
     const db = new DatabaseSync(path.join(selected.data, rel), {
       readOnly: true,

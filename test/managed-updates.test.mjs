@@ -730,7 +730,7 @@ for (const kind of ["staged", "same-version", "interrupted"])
 for (const healthy of [true, false])
   test(`real child transaction ${healthy ? "resumes" : "preserves the opened candidate"} on the same port and protects maintenance`, async (t) => {
     const { ManagedHost } = await import("../src/updates/supervisor.mjs");
-    const { FrameworkKnowledge } =
+    const { FrameworkKnowledge, frameworkBuildDigest } =
       await import("../src/core/framework-knowledge.mjs");
     const root = temp(t),
       home = path.join(root, updateDirectory);
@@ -739,8 +739,26 @@ for (const healthy of [true, false])
       path.join(home, "supervisor.lock"),
       JSON.stringify({ pid: process.pid, owner: "synthetic" }),
     );
-    const codeRoot = fileURLToPath(new URL("..", import.meta.url));
+    // Keep both child launches on the same immutable release identity, even
+    // when another task is committing in the source checkout.
+    const source = fileURLToPath(new URL("..", import.meta.url));
+    const codeRoot = temp(t);
+    for (const name of ["src", "scripts", "public", "vendor", "package.json"])
+      fs.cpSync(path.join(source, name), path.join(codeRoot, name), {
+        recursive: true,
+      });
+    fs.symlinkSync(
+      path.join(source, "node_modules"),
+      path.join(codeRoot, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const commit = "c".repeat(40);
+    fs.writeFileSync(
+      path.join(codeRoot, "framework-build.json"),
+      JSON.stringify({ commit, buildDigest: frameworkBuildDigest(codeRoot) }),
+    );
     const identity = new FrameworkKnowledge({ root: codeRoot }).version;
+    assert.equal(identity.provenance, "verified-build-manifest");
     const installed = {
       codeRoot,
       version: identity.packageVersion,

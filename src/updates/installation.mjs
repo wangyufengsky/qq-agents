@@ -10,6 +10,7 @@ import { selectedWorldPaths } from "../gaia/generation.mjs";
 import {
   assertWorldRestoreAllowed,
   hasPublishedGeneration,
+  probeInstalledWorld,
 } from "./world-preflight.mjs";
 import { updateDirectory } from "./paths.mjs";
 import { compareVersions, releaseTag, UPDATE_REPOSITORY } from "./releases.mjs";
@@ -261,30 +262,36 @@ function copySnapshot(source, destination) {
 }
 function validateSnapshot(root) {
   const selected = selectedWorldPaths(root);
-  if (selected.data !== root) {
-    // Validate the selected payload; the frozen files are offline recovery material.
-    validatePayload(selected.data);
-    return;
-  }
-  validatePayload(root);
-}
-function validatePayload(root) {
-  for (const name of [
+  validateRegularFiles(root, ["admin-token", "secrets.json"]);
+  validateRegularFiles(selected.data, [
     "config.json",
-    "admin-token",
-    "secrets.json",
     "memory.sqlite",
     "memory.sqlite-wal",
     "memory.sqlite-shm",
-  ]) {
+  ]);
+  if (selected.current) {
+    validateRegularFiles(selected.data, [
+      "gaia/gaia.sqlite",
+      "gaia/gaia.sqlite-wal",
+      "gaia/gaia.sqlite-shm",
+    ]);
+    probeInstalledWorld(root);
+    return;
+  }
+  validateMemory(root);
+}
+function validateRegularFiles(root, names) {
+  for (const name of names) {
     try {
       const stat = fs.lstatSync(path.join(root, name));
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
+      if (!stat.isFile() || stat.nlink !== 1)
         throw Error("UPDATE_DATA_LINK_UNSUPPORTED");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
   }
+}
+function validateMemory(root) {
   const file = path.join(root, "memory.sqlite");
   if (!fs.existsSync(file)) return;
   const db = new DatabaseSync(file, { readOnly: true });

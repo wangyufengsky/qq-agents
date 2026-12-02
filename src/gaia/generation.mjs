@@ -87,6 +87,45 @@ export function selectedWorldPaths(root, config) {
   return { data, config: policy, current };
 }
 
+/** @param {DatabaseSync} world */
+export function importedWorldBinding(world) {
+  if (
+    !world
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='world_import_batches' AND type='table'",
+      )
+      .get()
+  )
+    return undefined;
+  const terminal = world
+    .prepare(
+      "SELECT cut_id,installation_id,world_id FROM world_import_batches WHERE domain=?",
+    )
+    .get(lastWorldImportDomain);
+  if (
+    typeof terminal?.cut_id !== "string" ||
+    typeof terminal.installation_id !== "string" ||
+    typeof terminal.world_id !== "string"
+  )
+    throw conflict();
+  const binding = {
+    cutId: terminal.cut_id,
+    installationId: terminal.installation_id,
+    worldId: terminal.world_id,
+  };
+  if (world.prepare("SELECT id FROM world").get()?.id !== binding.worldId)
+    throw conflict();
+  if (
+    world
+      .prepare(
+        "SELECT 1 FROM world_import_batches WHERE cut_id IS NOT ? OR installation_id IS NOT ? OR world_id IS NOT ? LIMIT 1",
+      )
+      .get(binding.cutId, binding.installationId, binding.worldId)
+  )
+    throw conflict();
+  return binding;
+}
+
 /** @param {ReturnType<typeof selectedWorldPaths>} paths */
 export function checkWorldStartup(paths) {
   if (paths.current) {
@@ -99,28 +138,14 @@ export function checkWorldStartup(paths) {
       world = new DatabaseSync(path.join(paths.data, "gaia", "gaia.sqlite"), {
         readOnly: true,
       });
+      const binding = importedWorldBinding(world);
       if (
-        world.prepare("SELECT id FROM world").get()?.id !==
-        paths.current.worldId
+        !binding ||
+        binding.cutId !== paths.current.cutId ||
+        binding.installationId !== paths.current.installationId ||
+        binding.worldId !== paths.current.worldId
       )
         throw conflict();
-      const { n, matched, completed } =
-        world
-          .prepare(
-            `
-        SELECT count(*) AS n,
-          sum(cut_id=? AND installation_id=? AND world_id=?) AS matched,
-          sum(domain=?) AS completed
-        FROM world_import_batches
-      `,
-          )
-          .get(
-            paths.current.cutId,
-            paths.current.installationId,
-            paths.current.worldId,
-            lastWorldImportDomain,
-          ) ?? {};
-      if (!n || n !== matched || completed !== 1) throw conflict();
     } catch (cause) {
       throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause });
     } finally {
