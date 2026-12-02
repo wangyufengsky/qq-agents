@@ -11,6 +11,9 @@
   },
   "include": [
     "src/core/sqlite-transaction.mjs",
+    "src/core/sqlite-fingerprint.mjs",
+    "src/core/state-file.mjs",
+    "src/updates/world-preflight.mjs",
     "src/core/media-record.mjs",
     "src/gaia/*.mjs",
     "src/core/social-protection.mjs",

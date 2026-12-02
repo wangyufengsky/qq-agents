@@ -1,4 +1,5 @@
 // @ts-check
+import { databaseFingerprint } from "../core/sqlite-fingerprint.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23,10 +24,7 @@ import {
   verifyWorldCut,
 } from "./migration-snapshot.mjs";
 import { withSourceWriteLocks } from "./checkpoint.mjs";
-import {
-  compareDatabaseCopies,
-  databaseFingerprint,
-} from "./migration-data-check.mjs";
+import { compareDatabaseCopies } from "./migration-data-check.mjs";
 import { checkCandidateResources } from "./migration-reconcile.mjs";
 const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
 

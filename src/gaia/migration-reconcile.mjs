@@ -1,4 +1,5 @@
 // @ts-check
+import { databaseFingerprint } from "../core/sqlite-fingerprint.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,10 +12,7 @@ import {
   verifyWorldCut,
 } from "./migration-snapshot.mjs";
 import { worldSourcePaths } from "./migration-inventory.mjs";
-import {
-  checkNativeWorld,
-  databaseFingerprint,
-} from "./migration-data-check.mjs";
+import { checkNativeWorld } from "./migration-data-check.mjs";
 import { reconcileCultivatedCutpoint } from "./ecology-import.mjs";
 import { reconcileLegacyGardenProperty } from "./property-reconcile.mjs";
 import { reconcileSharedWorldLayouts } from "./habitat-layout-import.mjs";

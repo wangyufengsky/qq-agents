@@ -9,7 +9,7 @@ import {
   selectedWorldPaths,
 } from "../gaia/generation.mjs";
 import { readWorldDatabase } from "../gaia/storage.mjs";
-import { databaseFingerprint } from "../gaia/migration-data-check.mjs";
+import { databaseFingerprint } from "../core/sqlite-fingerprint.mjs";
 
 /** @param {string} root */
 export function probeInstalledWorld(root) {

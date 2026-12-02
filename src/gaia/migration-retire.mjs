@@ -6,8 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readState, writeState } from "../updates/installation.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { stateFile, generation } from "./generation.mjs";
-import { tableInventory } from "./migration-inventory.mjs";
-import { databaseFingerprint } from "./migration-data-check.mjs";
+import { tableInventory } from "../core/sqlite-fingerprint.mjs";
+import { databaseFingerprint } from "../core/sqlite-fingerprint.mjs";
 import { verifyWorldCut } from "./migration-snapshot.mjs";
 import { checkCandidateResources } from "./migration-reconcile.mjs";
 

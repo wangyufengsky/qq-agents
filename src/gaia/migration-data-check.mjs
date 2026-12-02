@@ -2,10 +2,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { tableInventory } from "./migration-inventory.mjs";
+import {
+  databaseFingerprint,
+  tableInventory,
+} from "../core/sqlite-fingerprint.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { applyWorldDomainBatches } from "./migration-domains.mjs";
 
@@ -13,27 +15,6 @@ import { applyWorldDomainBatches } from "./migration-domains.mjs";
 const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
 /** @param {string} name */
 const id = (name) => '"' + name.replaceAll('"', '""') + '"';
-
-/** All personal tables and schema objects participate in the cut. Even a
- * single new chat receipt or pending dispatch invalidates a previous snapshot.
- * @param {Db} db @param {{wallHigh?:number}} [clock] */
-export function databaseFingerprint(db, clock = {}) {
-  const schema = db
-    .prepare(
-      "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
-    )
-    .all();
-  const hash = createHash("sha256").update(JSON.stringify(schema));
-  for (const { type, name } of schema) {
-    if (type === "table")
-      hash.update(
-        JSON.stringify(tableInventory(db, String(name), clock.wallHigh)),
-      );
-  }
-  for (const key of ["application_id", "user_version"])
-    hash.update(JSON.stringify(db.prepare("PRAGMA " + key).get()));
-  return hash.digest("hex");
-}
 
 /** @param {string} source @param {string} target */
 export function compareDatabaseCopies(source, target) {

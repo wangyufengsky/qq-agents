@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { readState } from "../updates/installation.mjs";
+import { readState } from "../core/state-file.mjs";
 
 export const stateFile = "unification-state.json";
 export const currentFile = "unification-current.json";
