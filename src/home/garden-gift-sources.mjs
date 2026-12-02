@@ -1,4 +1,7 @@
-import { worldEvidenceConnection } from "../dream/board-history.mjs";
+import {
+  reconcileBoardWithdrawals,
+  worldEvidenceConnection,
+} from "../dream/board-history.mjs";
 import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 
 export function recordGardenGift(runtime, giver, recipient, gift) {
@@ -49,7 +52,14 @@ export function recordGardenItemGift(runtime, gift) {
 
 export function gardenGiftSources(runtime, agentId) {
   const db = runtime.memory.db;
-  const attached = Boolean(worldEvidenceConnection(db));
+  let attached;
+  try {
+    reconcileBoardWithdrawals(db);
+    attached = Boolean(worldEvidenceConnection(db));
+  } catch (error) {
+    if (error?.message !== "GAIA_HOST_UNAVAILABLE") throw error;
+    return [];
+  }
   const sources = [];
   const rows = db
     .prepare(

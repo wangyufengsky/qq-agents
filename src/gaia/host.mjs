@@ -26,7 +26,10 @@ import {
   gameSubworldStatus,
   readGameSubworld,
 } from "./subworld-game.mjs";
-import { attachWorldEvidence } from "../dream/board-history.mjs";
+import {
+  attachWorldEvidence,
+  detachWorldEvidence,
+} from "../dream/board-history.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
@@ -146,6 +149,7 @@ export class GaiaHost {
       const roles = new Set(this.#roles());
       world.releaseResidents((id) => !roles.has(id));
     } catch (error) {
+      detachWorldEvidence(this.runtime.memory.db);
       world.close();
       throw error;
     }
@@ -501,6 +505,7 @@ export class GaiaHost {
   }
 
   close() {
+    detachWorldEvidence(this.runtime.memory.db);
     this.#world?.close();
     this.#world = undefined;
     this.#worldFileIdentity = undefined;

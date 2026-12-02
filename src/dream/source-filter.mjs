@@ -6,6 +6,7 @@ import {
 import { chatText } from "../memory/chat-word-mask.mjs";
 
 import { hasRecallNotice } from "../memory/recalls.mjs";
+import { reconcileBoardWithdrawals } from "./board-history.mjs";
 import { createHash } from "node:crypto";
 import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 
@@ -73,6 +74,7 @@ export function sourceScope(value) {
 export function dreamSources(runtime, ctx, limits) {
   const memory = runtime.memory.bind(ctx.agentId),
     db = memory.db;
+  reconcileBoardWithdrawals(db);
   const boundary = recallBoundary(runtime, ctx, { publicOnly: true });
 
   /** @param {Partition} partition @param {string} id */
@@ -456,9 +458,13 @@ export function dreamSources(runtime, ctx, limits) {
 
   return {
     /** @param {string} id @param {number} [revision] */
-    read: (id, revision) => read(id, revision),
+    read(id, revision) {
+      reconcileBoardWithdrawals(db);
+      return read(id, revision);
+    },
     /** @param {string} id @param {number} [revision] @param {string} [kind] */
     readLineage(id, revision, external = false, speaker = "", kind) {
+      reconcileBoardWithdrawals(db);
       /** @type {LineageTrace} */
       const trace = {
         remaining: 96,
@@ -478,6 +484,7 @@ export function dreamSources(runtime, ctx, limits) {
     },
     /** @param {Partition} partition @param {number} after @param {number} limit @param {string} [needle] */
     *scan(partition, after, limit, needle) {
+      reconcileBoardWithdrawals(db);
       const { from, cursor } = SOURCES[partition];
       const rows =
         /** @type {Iterable<SourceRow & {revision:number,latest_revision:number}>} */ (

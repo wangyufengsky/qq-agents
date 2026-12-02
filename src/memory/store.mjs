@@ -257,7 +257,12 @@ export class MemoryStore {
   }
   bind(agentId) {
     assertMemoryAgentId(agentId);
-    reconcileBoardWithdrawals(this.db);
+    try {
+      reconcileBoardWithdrawals(this.db);
+    } catch (error) {
+      // An unavailable world must fail its evidence reads, independently of chat memory.
+      if (error?.message !== "GAIA_HOST_UNAVAILABLE") throw error;
+    }
     return new AgentMemory(this, agentId);
   }
 }

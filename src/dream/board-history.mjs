@@ -1,8 +1,16 @@
 // @ts-check
+import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
+/** @type {WeakMap<Db, {file:string,worldId:string,identity:string,connected:boolean}>} */
 const attached = new WeakMap();
+
+/** @param {string} file */
+function fileIdentity(file) {
+  const info = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return info?.isFile() ? `${info.dev}:${info.ino}` : undefined;
+}
 
 /** Detached memory archives contain personal evidence IDs but no board bodies.
  * @param {Db} db */
@@ -13,43 +21,98 @@ export function initializeWorldEvidence(db) {
     CREATE TEMP VIEW IF NOT EXISTS world_board_restatements(entry_id,source_id) AS SELECT NULL,NULL WHERE 0;`);
 }
 
+/** @param {Db} db */
+export function detachWorldEvidence(db) {
+  const current = attached.get(db);
+  if (!current) return;
+  disconnect(db, current);
+  attached.delete(db);
+}
+
+/** @param {Db} db @param {{connected:boolean}} current */
+function disconnect(db, current) {
+  if (!current.connected) return;
+  db.exec(`DROP VIEW IF EXISTS temp.world_board_evidence;
+    DROP VIEW IF EXISTS temp.world_board_restatements;
+    DETACH DATABASE gaia_evidence;`);
+  current.connected = false;
+  initializeWorldEvidence(db);
+}
+
 /** @param {Db} db @param {string} file @param {string} worldId */
 export function attachWorldEvidence(db, file, worldId) {
   const current = attached.get(db);
   if (current) {
     if (current.file !== file || current.worldId !== worldId)
       throw Error("GAIA_HOST_UNAVAILABLE");
+    worldEvidenceConnection(db);
     return;
   }
+  const identity = fileIdentity(file);
+  if (!identity) throw Error("GAIA_HOST_UNAVAILABLE");
+  const candidate = { file, worldId, identity, connected: false };
+  connect(db, candidate);
+  attached.set(db, candidate);
+}
+
+/** @param {Db} db @param {{file:string,worldId:string,identity:string,connected:boolean}} candidate */
+function connect(db, candidate) {
   db.prepare("ATTACH DATABASE ? AS gaia_evidence").run(
-    pathToFileURL(file).href + "?mode=ro",
+    pathToFileURL(candidate.file).href + "?mode=ro",
   );
+  candidate.connected = true;
   try {
-    if (db.prepare("SELECT id FROM gaia_evidence.world").get()?.id !== worldId)
+    if (
+      db.prepare("SELECT id FROM gaia_evidence.world").get()?.id !==
+        candidate.worldId ||
+      fileIdentity(candidate.file) !== candidate.identity
+    )
       throw Error("GAIA_HOST_UNAVAILABLE");
     db.prepare("SELECT * FROM gaia_evidence.habitat_board_sources LIMIT 0");
     db.exec(`DROP VIEW IF EXISTS temp.world_board_evidence;
       DROP VIEW IF EXISTS temp.world_board_restatements;
       CREATE TEMP VIEW world_board_evidence AS SELECT * FROM gaia_evidence.habitat_board_sources;
       CREATE TEMP VIEW world_board_restatements AS SELECT * FROM gaia_evidence.habitat_board_restatements;`);
-    attached.set(db, { file, worldId });
   } catch (error) {
-    db.exec("DETACH DATABASE gaia_evidence");
+    disconnect(db, candidate);
     throw error;
   }
 }
 
 /** @param {Db} db */
 export function worldEvidenceConnection(db) {
-  return attached.get(db);
+  const current = attached.get(db);
+  if (!current) return;
+  if (fileIdentity(current.file) !== current.identity) {
+    if (!db.isTransaction) disconnect(db, current);
+    throw Error("GAIA_HOST_UNAVAILABLE");
+  }
+  if (!current.connected) connect(db, current);
+  return {
+    file: current.file,
+    worldId: current.worldId,
+    identity: current.identity,
+  };
 }
 
 /** Synchronize every affected personal derivative before it can leave Psyche.
  * The world tombstone remains authoritative during interruption or restart.
  * @param {Db} db */
 export function reconcileBoardWithdrawals(db) {
-  const current = attached.get(db);
-  if (!current) return 0;
+  const current = worldEvidenceConnection(db);
+  if (!current) {
+    const paired = db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='gaia_host_identity' AND type='table'",
+      )
+      .get();
+    if (
+      paired &&
+      db.prepare("SELECT 1 FROM gaia_host_identity WHERE singleton=1").get()
+    )
+      throw Error("GAIA_HOST_UNAVAILABLE");
+    return 0;
+  }
   const max = () =>
     Number(
       db

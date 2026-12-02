@@ -6,6 +6,7 @@ import {
   attachWorldEvidence,
   initializeWorldEvidence,
   reconcileBoardWithdrawals,
+  worldEvidenceConnection,
 } from "../dream/board-history.mjs";
 import { DatabaseSync, backup } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
@@ -141,6 +142,11 @@ try {
   if (evidence) {
     initializeWorldEvidence(db);
     attachWorldEvidence(db, evidence.file, evidence.worldId);
+    if (
+      evidence.identity &&
+      worldEvidenceConnection(db)?.identity !== evidence.identity
+    )
+      throw Error("EXPORT_SOURCE_CHANGED");
     reconcileBoardWithdrawals(db);
   } else {
     if (

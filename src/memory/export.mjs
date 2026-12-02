@@ -59,11 +59,11 @@ export async function withExport(
     onAbort = () => controller.abort(Error("EXPORT_CANCELLED"));
     signal?.addEventListener("abort", onAbort, { once: true });
     const evidence = store.db && worldEvidenceConnection(store.db);
-    const generation =
-      store.db && giftExportGeneration(store.db, agentId, Boolean(evidence));
     const originalCut = evidence
       ? reconcileBoardWithdrawals(store.db)
       : undefined;
+    const generation =
+      store.db && giftExportGeneration(store.db, agentId, Boolean(evidence));
     worker = new Worker(new URL("./export-worker.mjs", import.meta.url), {
       workerData: {
         source: store.file,
@@ -97,7 +97,11 @@ export async function withExport(
       worker.once("exit", () => reject(Error("EXPORT_FAILED")));
     });
     controller.signal.throwIfAborted();
-    if (evidence && reconcileBoardWithdrawals(store.db) !== originalCut)
+    if (
+      evidence &&
+      (worldEvidenceConnection(store.db)?.identity !== evidence.identity ||
+        reconcileBoardWithdrawals(store.db) !== originalCut)
+    )
       throw Error("EXPORT_SOURCE_CHANGED");
     if (
       store.db &&
