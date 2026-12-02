@@ -106,6 +106,67 @@ export function propertyPrincipalForAvatar(db, avatarId) {
     .get(avatarId)?.id;
 }
 
+/** @param {Db} db @param {string} avatarId */
+export function ownerForBoundAvatar(db, avatarId) {
+  const source = db
+    .prepare("SELECT agent_id,generation FROM avatars WHERE entity_id=?")
+    .get(avatarId);
+  if (!source) throw Error("GAIA_AVATAR_UNBOUND");
+  return registerAvatarOwner(
+    db,
+    avatarId,
+    String(source.agent_id),
+    typeof source.generation === "string" ? source.generation : null,
+  );
+}
+
+/** @param {Db} db @param {string} avatarId @param {string} agentId @param {string|null} generation */
+export function registerAvatarOwner(db, avatarId, agentId, generation) {
+  const owner =
+    generation && !agentId.startsWith("retired:")
+      ? /** @type {const} */ ({ kind: "agent", id: agentId, generation })
+      : /** @type {const} */ ({
+          kind: "archive",
+          id: avatarId,
+          generation: generation ?? "unrecorded",
+        });
+  const existing = db
+    .prepare(
+      "SELECT id,kind,generation FROM property_principals WHERE avatar_id=?",
+    )
+    .get(avatarId);
+  const key = propertyPrincipalKey(owner);
+  if (existing?.id === key) return key;
+  if (existing && agentId.startsWith("retired:")) return String(existing.id);
+  if (existing) {
+    // Embodiment only adopts a generationless avatar through its own host boundary.
+    if (
+      !generation ||
+      existing.kind !== "archive" ||
+      existing.generation !== "unrecorded"
+    )
+      throw Error("GAIA_DATABASE_INCOMPATIBLE");
+    db.prepare("UPDATE property_principals SET avatar_id=NULL WHERE id=?").run(
+      existing.id,
+    );
+    registerPropertyPrincipal(db, owner, avatarId);
+    for (const [table, field] of [
+      ["society_items", "owner"],
+      ["society_gifts", "sender"],
+      ["society_gifts", "recipient"],
+      ["property_transfers", "giver"],
+      ["property_transfers", "recipient"],
+      ["property_garden_loans", "owner"],
+    ])
+      db.prepare(`UPDATE ${table} SET ${field}=? WHERE ${field}=?`).run(
+        key,
+        existing.id,
+      );
+    return key;
+  }
+  return registerPropertyPrincipal(db, owner, avatarId);
+}
+
 /** Requires a dedicated schema upgrade connection with FK enforcement disabled
  * before BEGIN. Recheck every reference once the two tables have been rebuilt.
  * @param {Db} db */
@@ -174,6 +235,11 @@ export function upgradePropertyOwnership(db) {
     DROP TABLE society_gifts;
     ALTER TABLE society_gifts_next RENAME TO society_gifts;
     CREATE UNIQUE INDEX society_item_gift ON society_gifts(item) WHERE status='pending';
+    INSERT INTO property_transfers(id,item,giver,recipient,source,result,at)
+      SELECT g.id,g.item,g.sender,g.recipient,'gaia',json_object('eventSeq',e.seq),e.at_ms
+      FROM society_gifts g JOIN society_event_audiences a ON a.target=g.id AND a.root_seq=g.root_seq
+      JOIN events e ON e.seq=a.seq AND e.type IN ('society.item.delivered','society.item.accepted')
+      WHERE g.status='accepted';
   `);
   if (db.prepare("PRAGMA foreign_key_check").get())
     throw Error("GAIA_DATABASE_INCOMPATIBLE");

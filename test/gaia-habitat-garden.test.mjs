@@ -7,6 +7,13 @@ import { Runtime } from "../src/core/runtime.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import {
+  importCultivatedCutpoint,
+  readCultivatedCutpoint,
+} from "../src/gaia/ecology-import.mjs";
+import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
+import { readGardenEconomy } from "../src/gaia/property-economy.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
@@ -774,4 +781,61 @@ test("an attended desktop turn loses Gaia gardening access when the active visit
       message: "GAIA_TARGET_UNAVAILABLE",
     },
   );
+});
+
+test("old garden_act and a Gaia service replay share one committed world economy receipt", async (t) => {
+  const { runtime, garden } = setup(t, undefined, true);
+  runtime.config.agents[0].tools.push("garden_act");
+  runtime.syncGaia();
+  const world = runtime.gaia.boundWorld("agent-0");
+  importCultivatedCutpoint(world.db, readCultivatedCutpoint(garden.db));
+  withImmediateTransaction(world.db, () =>
+    migrateLegacyGardenEconomy(garden.db, world.db),
+  );
+  const base = readGardenEconomy(world.db);
+  const oldBalance = garden.requireState().balance;
+  const agent = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  const service = await observeGardenService(runtime, agent);
+  const request = {
+    requestId: "one-garden-purchase",
+    kind: "buy_fertilizer",
+    args: {
+      quantity: 1,
+      price: garden.requireState().settings.fertilizerPrice,
+    },
+  };
+  const original = await runtime.callTool(agent, "garden_act", request);
+  assert.equal(original.replayed, false);
+  const duplicate = await runtime.callTool(agent, "gaia_act", {
+    requestId: request.requestId,
+    action: "use-service",
+    target: service.id,
+    operation: "garden_act",
+    expectedVersion: service.version,
+    parameters: { kind: request.kind, args: request.args },
+  });
+  assert.deepEqual(duplicate, { ...original, replayed: true });
+  assert.equal(readGardenEconomy(world.db).fertilizer, base.fertilizer + 1);
+  assert.equal(
+    readGardenEconomy(world.db).balance,
+    base.balance - request.args.price,
+  );
+  assert.equal(garden.requireState().balance, oldBalance);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT count(*) n FROM property_garden_actions WHERE request_id=?",
+      )
+      .get(request.requestId).n,
+    1,
+  );
+  const status = await runtime.callTool(agent, "gaia_action_status", {
+    requestId: request.requestId,
+  });
+  assert.equal(status.status, "succeeded");
+  assert.equal(status.source.revision, original.revision);
 });

@@ -26,10 +26,19 @@ export function habitatSourceRequest(world, agentId, requestId) {
 /** @param {import("./kernel.mjs").WorldKernel} world
  * @param {{worldId:string,avatar:{id:string},place:{id:string}}} view
  * @param {{requestId:string,operation:string,target:string,expectedVersion:number,parameters:Record<string,unknown>}} args
- * @param {string} agentId @param {string} generation */
-export function reserveHabitatSource(world, view, args, agentId, generation) {
+ * @param {string} agentId @param {string} generation @param {string} [sharedRequestId] */
+export function reserveHabitatSource(
+  world,
+  view,
+  args,
+  agentId,
+  generation,
+  sharedRequestId,
+) {
   const digest = hash(args);
-  const source = hash([view.worldId, agentId, generation, args.requestId]);
+  const source =
+    sharedRequestId ??
+    hash([view.worldId, agentId, generation, args.requestId]);
   return withImmediateTransaction(world.db, () => {
     if (
       world.db
@@ -86,12 +95,22 @@ export function authoritativeHabitatReceipt(runtime, request, agentId) {
         : undefined;
     }
     case "service:garden": {
-      const row = runtime.home.garden.db
+      const statement =
+        "SELECT seq,at,json_extract(result,'$.revision') AS revision FROM";
+      const predicate =
+        "WHERE actor_kind='agent' AND actor_id=? AND request_id=?";
+      const world = runtime.gaia.gardenPropertyWorld();
+      const owned = world?.db
         .prepare(
-          `SELECT seq,at,json_extract(result,'$.revision') AS revision FROM garden_actions
-            WHERE actor_kind='agent' AND actor_id=? AND request_id=?`,
+          `${statement} property_garden_actions ${predicate}
+        AND (actor_generation IS NULL OR actor_generation=?)`,
         )
-        .get(agentId, request.source_key);
+        .get(agentId, request.source_key, request.generation);
+      const row =
+        owned ??
+        runtime.home.garden.db
+          .prepare(`${statement} garden_actions ${predicate}`)
+          .get(agentId, request.source_key);
       return row
         ? {
             domain: "garden",

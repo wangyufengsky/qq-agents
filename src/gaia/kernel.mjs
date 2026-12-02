@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { ownerForBoundAvatar } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
   RULES,
@@ -152,9 +153,11 @@ export class WorldKernel {
 
   /** Host provisioning only. Model input never supplies agentId. @param {string} agentId @param {string} [generation] */
   bindAvatar(agentId, generation) {
-    return withImmediateTransaction(this.db, () =>
-      this.#embodiment.bind(this.#world(), agentId, generation),
-    );
+    return withImmediateTransaction(this.db, () => {
+      const result = this.#embodiment.bind(this.#world(), agentId, generation);
+      ownerForBoundAvatar(this.db, result.avatarId);
+      return result;
+    });
   }
 
   /** @param {(id:string)=>boolean} departed */

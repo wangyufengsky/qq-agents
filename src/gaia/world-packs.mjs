@@ -33,12 +33,13 @@ export {
 /** @typedef {{id:string,entity_id:string,rule:string,cause_seq:number,waterer:string}} Job */
 /** @typedef {{target:string,version:number,eventSeq:number,dueMs?:number}} Result */
 
-const records = `SELECT o.*,e.id,e.version,e.place_id,i.owner,i.placement,
+const records = `SELECT o.*,e.id,e.version,e.place_id,p.avatar_id AS owner,i.placement,
     json_extract(e.state,'$.stage') AS stage,
     json_extract(e.state,'$.work.name') AS work_name,
     json_extract(e.state,'$.work.description') AS work_description,
     json_extract(e.state,'$.work.creatorAvatarId') AS creator_avatar
-  FROM pack_objects o JOIN entities e ON e.id=o.entity_id JOIN society_items i ON i.id=o.entity_id`;
+  FROM pack_objects o JOIN entities e ON e.id=o.entity_id JOIN society_items i ON i.id=o.entity_id
+  LEFT JOIN property_principals p ON p.id=i.owner`;
 
 /** @param {Db} db @param {string} target */
 function item(db, target) {
@@ -550,7 +551,7 @@ function read(db, callback) {
 const creationItemLimit = 64;
 const societyPageLimit = 20;
 const readableItem =
-  "(i.owner=? OR ((o.lifecycle='planted' OR i.placement='public') AND e.place_id=? AND ?))";
+  "(p.avatar_id=? OR ((o.lifecycle='planted' OR i.placement='public') AND e.place_id=? AND ?))";
 
 /**
  * Keep the local scene present even when its visible works fall outside the
@@ -581,7 +582,7 @@ function creationItems(db, actor, itemIds) {
       (
         e.place_id=? AND (
           (? AND (o.lifecycle='planted' OR i.placement='public')) OR
-          (?=1 AND i.owner=? AND o.display_avatar=? AND i.placement='stored')
+          (?=1 AND p.avatar_id=? AND o.display_avatar=? AND i.placement='stored')
         )
       )
     )

@@ -2,9 +2,15 @@
 import { createHash } from "node:crypto";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import {
+  gardenActionInput,
   gardenManagementTurn,
   validateGardenActionInput,
 } from "../tools/garden.mjs";
+import {
+  allowsGardenPropertyRole,
+  gardenPropertyWorldForAction,
+  performGardenAction,
+} from "../home/garden-console.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import { definitions } from "../tools/definitions.mjs";
 import {
@@ -303,6 +309,29 @@ export function useHabitatService(runtime, ctx, args) {
     const parsed = schema.parse({ ...parameters, requestId: "gaia_preview" });
     if (name === "garden_act") validateGardenActionInput(parsed);
     const world = runtime.gaia.worldFor(ctx.agentId);
+    if (
+      name === "garden_act" &&
+      gardenPropertyWorldForAction(runtime, gardenActionInput(parsed))
+    ) {
+      if (
+        !gardenManagementTurn(runtime, ctx, ctx.agentId) ||
+        !allowsGardenPropertyRole(runtime, ctx.agentId)
+      )
+        throw Error("GARDEN_ROLE_UNAVAILABLE");
+      const requestId = reserveHabitatSource(
+        world,
+        snapshot,
+        args,
+        ctx.agentId,
+        runtime.home.generation(ctx.agentId),
+        args.requestId,
+      );
+      return performGardenAction(
+        runtime,
+        { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
+        gardenActionInput({ ...parsed, requestId }),
+      );
+    }
     parameters.requestId =
       parameters.dryRun === true && name === "room_scene_patch"
         ? "gaia_preview"
