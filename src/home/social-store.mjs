@@ -38,18 +38,23 @@ function safeResult(value) {
 
 /** Internal domain storage. Services supply current authorization before any DTO leaves the process. */
 export class SocialStore {
-  /** @param {import("node:sqlite").DatabaseSync} db
+  /** @param {import("node:sqlite").DatabaseSync|(()=>import("node:sqlite").DatabaseSync)} database
    * @param {{clock?:()=>number,uuid?:()=>string}} [options] */
-  constructor(db, { clock = Date.now, uuid = randomUUID } = {}) {
-    this.db = db;
+  constructor(database, { clock = Date.now, uuid = randomUUID } = {}) {
+    this.database = typeof database === "function" ? database : () => database;
     this.clock = clock;
     this.uuid = uuid;
-    migrateHomeSocial(db);
+    if (typeof database !== "function") migrateHomeSocial(database);
+  }
+  get db() {
+    return this.database();
   }
   /** @param {SocialIdentity} identity */
   assertIdentity(identity) {
     const row = this.db
-      .prepare("SELECT generation,active FROM home_identities WHERE agent_id=?")
+      .prepare(
+        "SELECT generation,active FROM habitat_residents WHERE agent_id=?",
+      )
       .get(identity.agentId);
     if (!row?.active || row.generation !== identity.generation)
       throw Error("IDENTITY_DENIED");
@@ -95,7 +100,7 @@ export class SocialStore {
       const gate = { db: this.db, now, actorIdentity };
       const prior = this.db
         .prepare(
-          "SELECT * FROM home_social_operations WHERE actor_generation=? AND request_id=?",
+          "SELECT * FROM habitat_social_operations WHERE actor_generation=? AND request_id=?",
         )
         .get(actorIdentity.generation, requestId);
       if (prior && prior.payload_hash !== hash)
@@ -123,7 +128,9 @@ export class SocialStore {
         created_at: now,
       };
       this.db
-        .prepare("INSERT INTO home_social_operations VALUES(?,?,?,?,?,?,?,?,?)")
+        .prepare(
+          "INSERT INTO habitat_social_operations VALUES(?,?,?,?,?,?,?,?,?)",
+        )
         .run(
           record.actor_generation,
           record.actor_agent_id,
@@ -167,7 +174,7 @@ export class SocialStore {
     this.assertIdentity(identity);
     const row = this.db
       .prepare(
-        "SELECT * FROM home_social_operations WHERE actor_generation=? AND request_id=?",
+        "SELECT * FROM habitat_social_operations WHERE actor_generation=? AND request_id=?",
       )
       .get(identity.generation, requestId);
     return row
@@ -180,7 +187,7 @@ export class SocialStore {
     if (!this.db.isTransaction) throw Error("SOCIAL_TRANSACTION_REQUIRED");
     const row = this.db
       .prepare(
-        "UPDATE home_social_visits SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS sequence",
+        "UPDATE habitat_social_visits SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS sequence",
       )
       .get(visitId);
     if (!row) throw Error("VISIT_CLOSED");
@@ -199,22 +206,22 @@ export class SocialStore {
     const generation = identity.generation;
     this.db
       .prepare(
-        "UPDATE home_social_invitations SET status='invalidated',revision=revision+1,decided_at=?,closed_reason=? WHERE status='pending' AND (host_generation=? OR guest_generation=?)",
+        "UPDATE habitat_social_invitations SET status='invalidated',revision=revision+1,decided_at=?,closed_reason=? WHERE status='pending' AND (host_generation=? OR guest_generation=?)",
       )
       .run(now, reasonCode, generation, generation);
     this.db
       .prepare(
-        "UPDATE home_social_visits SET status='invalidated',revision=revision+1,fence=fence+1,ended_at=min(?,expires_at),closed_reason=? WHERE status='active' AND (host_generation=? OR guest_generation=?)",
+        "UPDATE habitat_social_visits SET status='invalidated',revision=revision+1,fence=fence+1,ended_at=min(?,expires_at),closed_reason=? WHERE status='active' AND (host_generation=? OR guest_generation=?)",
       )
       .run(now, reasonCode, generation, generation);
     this.db
       .prepare(
-        "UPDATE home_social_grants SET revoked_at=?,revision=revision+1,fence=fence+1 WHERE revoked_at IS NULL AND (host_generation=? OR guest_generation=?)",
+        "UPDATE habitat_social_grants SET revoked_at=?,revision=revision+1,fence=fence+1 WHERE revoked_at IS NULL AND (host_generation=? OR guest_generation=?)",
       )
       .run(now, generation, generation);
     this.db
       .prepare(
-        "DELETE FROM home_social_handoffs WHERE host_generation=? OR guest_generation=?",
+        "DELETE FROM habitat_social_handoffs WHERE host_generation=? OR guest_generation=?",
       )
       .run(generation, generation);
     this.transitionWindows(now, { generation }, reasonCode, "invalidated");
@@ -235,13 +242,13 @@ export class SocialStore {
         ? ["visit_id=?", [visitId]]
         : generation
           ? [
-              "visit_id IN (SELECT id FROM home_social_visits WHERE host_generation=? OR guest_generation=?)",
+              "visit_id IN (SELECT id FROM habitat_social_visits WHERE host_generation=? OR guest_generation=?)",
               [generation, generation],
             ]
           : ["1", []];
     return this.db
       .prepare(
-        `UPDATE home_social_windows
+        `UPDATE habitat_social_windows
       SET status=?,revision=revision+1,fence=fence+1,closed_at=?,closed_reason=?
       WHERE status IN ('proposed','active') AND ${predicate} RETURNING id`,
       )
@@ -267,32 +274,32 @@ export class SocialStore {
           : ["1", []];
     this.db
       .prepare(
-        `UPDATE home_social_outbox
+        `UPDATE habitat_social_outbox
       SET status='cancelled',fence=fence+1,finished_at=?
       WHERE type='social-dispatch' AND status IN ('pending','claimed')
-        AND dedupe_key IN (SELECT dedupe_key FROM home_social_dispatches WHERE ${predicate})`,
+        AND dedupe_key IN (SELECT dedupe_key FROM habitat_social_dispatches WHERE ${predicate})`,
       )
       .run(now, ...args);
     this.db
       .prepare(
-        `UPDATE home_social_dispatches
+        `UPDATE habitat_social_dispatches
       SET status=?,fence=fence+1,finished_at=?,safe_error=?
       WHERE status IN ('queued','claimed') AND ${predicate}`,
       )
       .run(status, now, reason ?? null, ...args);
     this.db
       .prepare(
-        `UPDATE home_social_turns
+        `UPDATE habitat_social_turns
       SET status=?,fence=fence+1,finished_at=?,safe_error=?
       WHERE status IN ('queued','running','reserved') AND ${predicate}`,
       )
       .run(status, now, reason ?? null, ...args);
     const contextPredicate = windowId
-      ? "id IN (SELECT id FROM home_social_turns WHERE window_id=?)"
+      ? "id IN (SELECT id FROM habitat_social_turns WHERE window_id=?)"
       : predicate;
     this.db
       .prepare(
-        `UPDATE home_social_contexts
+        `UPDATE habitat_social_contexts
       SET status='invalidated',epoch=epoch+1,fence=fence+1,updated_at=?
       WHERE status<>'invalidated' AND ${contextPredicate}`,
       )
@@ -315,7 +322,7 @@ export class SocialStore {
       this.interrupt(now, "interrupted");
       this.db
         .prepare(
-          "UPDATE home_social_recovery_state SET runtime_epoch=? WHERE singleton=1",
+          "UPDATE habitat_social_recovery_state SET runtime_epoch=? WHERE singleton=1",
         )
         .run(runtimeEpoch);
       return { interrupted: true };
@@ -325,7 +332,7 @@ export class SocialStore {
   interrupt(now, reason) {
     this.db
       .prepare(
-        "UPDATE home_social_windows SET status='interrupted',revision=revision+1,fence=fence+1,closed_at=?,closed_reason=? WHERE status='active'",
+        "UPDATE habitat_social_windows SET status='interrupted',revision=revision+1,fence=fence+1,closed_at=?,closed_reason=? WHERE status='active'",
       )
       .run(now, reason);
     this.stopWork(now, { all: true }, { status: "interrupted" });
@@ -337,7 +344,7 @@ export class SocialStore {
     return this.transaction((now) => {
       const prior = this.db
         .prepare(
-          "SELECT recovery_epoch FROM home_social_recovery_state WHERE singleton=1",
+          "SELECT recovery_epoch FROM habitat_social_recovery_state WHERE singleton=1",
         )
         .get();
       if (prior?.recovery_epoch === recoveryEpoch)
@@ -347,35 +354,35 @@ export class SocialStore {
           historicalReplay: true,
         };
       this.interrupt(now, "recovery_invalidated");
-      this.db.prepare("DELETE FROM home_social_handoffs").run();
+      this.db.prepare("DELETE FROM habitat_social_handoffs").run();
       this.db
         .prepare(
-          "UPDATE home_social_policy SET enabled=0,exchange_enabled=0,revision=revision+1,recovery_epoch=? WHERE singleton=1",
+          "UPDATE habitat_social_policy SET enabled=0,exchange_enabled=0,revision=revision+1,recovery_epoch=? WHERE singleton=1",
         )
         .run(recoveryEpoch);
       this.db
         .prepare(
-          "UPDATE home_social_invitations SET status='invalidated',revision=revision+1,decided_at=?,closed_reason='recovery_invalidated' WHERE status='pending'",
+          "UPDATE habitat_social_invitations SET status='invalidated',revision=revision+1,decided_at=?,closed_reason='recovery_invalidated' WHERE status='pending'",
         )
         .run(now);
       this.db
         .prepare(
-          "UPDATE home_social_visits SET status='invalidated',revision=revision+1,fence=fence+1,ended_at=min(?,expires_at),closed_reason='recovery_invalidated' WHERE status='active'",
+          "UPDATE habitat_social_visits SET status='invalidated',revision=revision+1,fence=fence+1,ended_at=min(?,expires_at),closed_reason='recovery_invalidated' WHERE status='active'",
         )
         .run(now);
       this.db
         .prepare(
-          "UPDATE home_social_grants SET revoked_at=?,revision=revision+1,fence=fence+1 WHERE revoked_at IS NULL",
+          "UPDATE habitat_social_grants SET revoked_at=?,revision=revision+1,fence=fence+1 WHERE revoked_at IS NULL",
         )
         .run(now);
       this.db
         .prepare(
-          "UPDATE home_social_windows SET status='invalidated',revision=revision+1,fence=fence+1,closed_at=?,closed_reason='recovery_invalidated' WHERE status='proposed'",
+          "UPDATE habitat_social_windows SET status='invalidated',revision=revision+1,fence=fence+1,closed_at=?,closed_reason='recovery_invalidated' WHERE status='proposed'",
         )
         .run(now);
       this.db
         .prepare(
-          "UPDATE home_social_recovery_state SET recovery_epoch=?,runtime_epoch=?,restored_at=? WHERE singleton=1",
+          "UPDATE habitat_social_recovery_state SET recovery_epoch=?,runtime_epoch=?,restored_at=? WHERE singleton=1",
         )
         .run(recoveryEpoch, recoveryEpoch, now);
       return { invalidated: true, socialEnabled: false };
@@ -389,17 +396,17 @@ export class SocialStore {
     return this.transaction((now) => {
       const messages = this.db
         .prepare(
-          "UPDATE home_social_messages SET body='',body_cleared_at=? WHERE body_cleared_at IS NULL AND visit_id IN (SELECT id FROM home_social_visits WHERE status<>'active' AND ended_at<=?)",
+          "UPDATE habitat_social_messages SET body='',body_cleared_at=? WHERE body_cleared_at IS NULL AND visit_id IN (SELECT id FROM habitat_social_visits WHERE status<>'active' AND ended_at<=?)",
         )
         .run(now, before).changes;
       this.db
         .prepare(
-          "DELETE FROM home_social_handoffs WHERE visit_id IN (SELECT id FROM home_social_visits WHERE status<>'active' AND ended_at<=?)",
+          "DELETE FROM habitat_social_handoffs WHERE visit_id IN (SELECT id FROM habitat_social_visits WHERE status<>'active' AND ended_at<=?)",
         )
         .run(before).changes;
       const invitations = this.db
         .prepare(
-          "UPDATE home_social_invitations SET purpose='',reason='',body_cleared_at=? WHERE body_cleared_at IS NULL AND ((status IN ('declined','cancelled','expired','invalidated') AND decided_at<=?) OR (status='accepted' AND id IN (SELECT invitation_id FROM home_social_visits WHERE status<>'active' AND ended_at<=?)))",
+          "UPDATE habitat_social_invitations SET purpose='',reason='',body_cleared_at=? WHERE body_cleared_at IS NULL AND ((status IN ('declined','cancelled','expired','invalidated') AND decided_at<=?) OR (status='accepted' AND id IN (SELECT invitation_id FROM habitat_social_visits WHERE status<>'active' AND ended_at<=?)))",
         )
         .run(now, before, before).changes;
       return { messages, invitations };

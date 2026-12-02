@@ -23,7 +23,6 @@ import {
   withExportManifest,
 } from "./export-format.mjs";
 import { initializeGardenTables } from "../home/garden-schema.mjs";
-import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeDesktopObservationSummaries } from "./desktop-observation-summaries.mjs";
 import {
   initializeDesktopArchive,
@@ -187,7 +186,6 @@ export class MemoryStore {
       CREATE TABLE IF NOT EXISTS creative_intentions(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_inspiration ON creative_intentions(agent_id,json_extract(value,'$.inspiration.dreamId'),json_extract(value,'$.inspiration.index'));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_project ON creative_intentions(agent_id,json_extract(value,'$.projectId'));
-      CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL);
       `),
       );
       // agentId|eventId of voice messages whose transcript is still running.
@@ -215,7 +213,6 @@ export class MemoryStore {
           if (version < 10) upgradeDreamProvenance(this.db);
           this.db.exec(`PRAGMA user_version=${DREAM_SCHEMA_VERSION}`);
         });
-      migrateHomeSocial(this.db);
       initializeDesktopArchive(this.db);
       initializeDesktopObservationSummaries(this.db);
       this.due = new ConversationDue(this.db);

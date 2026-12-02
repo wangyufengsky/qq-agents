@@ -18,8 +18,8 @@ test("constructing a service client does not interrupt another authorized turn",
   });
   try {
     assert.equal(
-      f.store.db
-        .prepare("SELECT status FROM home_social_turns WHERE id=?")
+      f.runtime.homeSocial.db
+        .prepare("SELECT status FROM habitat_social_turns WHERE id=?")
         .get(queued.result.turnId).status,
       "queued",
     );
@@ -39,8 +39,8 @@ test("explicit process initialization interrupts active windows once and never r
       visitId: v.id,
     }).result;
   r.capabilities.delete(a.token);
-  f.store.db
-    .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
     .run(a.socialBinding.turnId);
   const b = boundContext(f, "agent-1", { kind: "visit", id: v.id });
   r.socialRuntime.exchange.decide(b, {
@@ -51,16 +51,16 @@ test("explicit process initialization interrupts active windows once and never r
     accept: true,
   });
   r.capabilities.delete(b.token);
-  f.store.db
-    .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
     .run(b.socialBinding.turnId);
-  const pending = f.store.db
-      .prepare("SELECT * FROM home_social_turns WHERE window_id=?")
+  const pending = f.runtime.homeSocial.db
+      .prepare("SELECT * FROM habitat_social_turns WHERE window_id=?")
       .get(p.windowId),
     reservation = randomUUID();
-  f.store.db
+  f.runtime.homeSocial.db
     .prepare(
-      "INSERT INTO home_social_inference_reservations(id,run_id,request_id,turn_id,actor_generation,mode,status,reserved,created_at) VALUES(?,?,?,?,?,'window','unknown','{\"tokens\":123}',?)",
+      "INSERT INTO habitat_social_inference_reservations(id,run_id,request_id,turn_id,actor_generation,mode,status,reserved,created_at) VALUES(?,?,?,?,?,'window','unknown','{\"tokens\":123}',?)",
     )
     .run(
       reservation,
@@ -73,15 +73,15 @@ test("explicit process initialization interrupts active windows once and never r
   const before = f.requests.length;
   assert.deepEqual(r.initializeRuntime(), { initialized: true });
   assert.equal(
-    f.store.db
-      .prepare("SELECT status FROM home_social_windows WHERE id=?")
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
       .get(p.windowId).status,
     "interrupted",
   );
   assert.equal(
-    f.store.db
+    f.runtime.homeSocial.db
       .prepare(
-        "SELECT status FROM home_social_inference_reservations WHERE id=?",
+        "SELECT status FROM habitat_social_inference_reservations WHERE id=?",
       )
       .get(reservation).status,
     "unknown",
@@ -93,8 +93,8 @@ test("explicit process initialization interrupts active windows once and never r
   clearInterval(r.ticker);
   r.ticker = null;
   assert.equal(
-    f.store.db
-      .prepare("SELECT status FROM home_social_turns WHERE id=?")
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_turns WHERE id=?")
       .get(fresh.result.turnId).status,
     "queued",
   );
@@ -104,38 +104,42 @@ test("explicit process initialization interrupts active windows once and never r
 test("only recipient consumption marks viewed without business revisions, events or visit cursors", async (t) => {
   const f = setup(t),
     inv = await pendingInvitation(f),
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   f.setScript(() => []);
   const events = db
-    .prepare("SELECT count(*) n FROM home_social_events")
+    .prepare("SELECT count(*) n FROM habitat_social_events")
     .get().n;
   await f.process("agent-0", { kind: "invitation", id: inv.id });
   await f.pump();
   assert.equal(
-    db.prepare("SELECT recipient_viewed_at FROM home_social_invitations").get()
-      .recipient_viewed_at,
+    db
+      .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
+      .get().recipient_viewed_at,
     null,
   );
   await f.process("agent-1", { kind: "invitation", id: inv.id });
   await f.pump();
   const first = db
-    .prepare("SELECT recipient_viewed_at,revision FROM home_social_invitations")
+    .prepare(
+      "SELECT recipient_viewed_at,revision FROM habitat_social_invitations",
+    )
     .get();
   assert.notEqual(first.recipient_viewed_at, null);
   assert.equal(first.revision, inv.revision);
   await f.process("agent-1", { kind: "invitation", id: inv.id });
   await f.pump();
   assert.equal(
-    db.prepare("SELECT recipient_viewed_at FROM home_social_invitations").get()
-      .recipient_viewed_at,
+    db
+      .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
+      .get().recipient_viewed_at,
     first.recipient_viewed_at,
   );
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_events").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_events").get().n,
     events,
   );
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get().n,
     0,
   );
 });
@@ -146,7 +150,7 @@ test("recipient view is acknowledged only after successful leased model consumpt
     inv = await pendingInvitation(f),
     entered = Promise.withResolvers(),
     release = Promise.withResolvers(),
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const c = context(r, "agent-1", "@subject");
   const capabilities = r.socialRuntime.capabilities(c, {});
   assert.deepEqual(capabilities.pendingTargets, [
@@ -163,8 +167,9 @@ test("recipient view is acknowledged only after successful leased model consumpt
     id: inv.id,
   });
   assert.equal(
-    db.prepare("SELECT recipient_viewed_at FROM home_social_invitations").get()
-      .recipient_viewed_at,
+    db
+      .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
+      .get().recipient_viewed_at,
     null,
   );
   let viewedBeforeTool = false;
@@ -173,7 +178,7 @@ test("recipient view is acknowledged only after successful leased model consumpt
     if (name === "home_visit_decide")
       viewedBeforeTool =
         db
-          .prepare("SELECT recipient_viewed_at FROM home_social_invitations")
+          .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
           .get().recipient_viewed_at !== null;
     return call(ctx, name, args);
   };
@@ -200,20 +205,22 @@ test("recipient view is acknowledged only after successful leased model consumpt
   r.socialRuntime.tick();
   await entered.promise;
   assert.equal(
-    db.prepare("SELECT recipient_viewed_at FROM home_social_invitations").get()
-      .recipient_viewed_at,
+    db
+      .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
+      .get().recipient_viewed_at,
     null,
   );
   release.resolve();
   await settle(r);
   assert.equal(viewedBeforeTool, true);
   assert.notEqual(
-    db.prepare("SELECT recipient_viewed_at FROM home_social_invitations").get()
-      .recipient_viewed_at,
+    db
+      .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
+      .get().recipient_viewed_at,
     null,
   );
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get().n,
     0,
   );
 });
@@ -228,12 +235,12 @@ for (const failure of [
     const f = setup(t),
       r = f.runtime,
       inv = await pendingInvitation(f),
-      db = f.store.db,
+      db = f.runtime.homeSocial.db,
       before = f.requests.length;
     f.setScript(() => []);
     if (failure === "budget")
       db.prepare(
-        "INSERT INTO home_social_usage(actor_generation,day,scope,kind,used,reserved) VALUES(?,?,'social','tokens',?,0)",
+        "INSERT INTO habitat_social_usage(actor_generation,day,scope,kind,used,reserved) VALUES(?,?,'social','tokens',?,0)",
       ).run(
         r.home.generation("agent-1"),
         new Date(r.now()).toISOString().slice(0, 10),
@@ -281,7 +288,7 @@ for (const failure of [
       });
       r.capabilities.delete(actor.token);
       db.prepare(
-        "UPDATE home_social_turns SET status='completed' WHERE id=?",
+        "UPDATE habitat_social_turns SET status='completed' WHERE id=?",
       ).run(actor.socialBinding.turnId);
       release.resolve();
       await settle(r);
@@ -291,14 +298,14 @@ for (const failure of [
     }
     assert.equal(
       db
-        .prepare("SELECT recipient_viewed_at FROM home_social_invitations")
+        .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
         .get().recipient_viewed_at,
       null,
     );
     if (["budget", "preflight-revoke"].includes(failure))
       assert.equal(f.requests.length, before);
     assert.equal(
-      db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+      db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get().n,
       0,
     );
   });
@@ -321,8 +328,8 @@ test("cleanup database failure cannot retain actor capability, active ownership 
   ctx.done.then(() => {
     done = true;
   });
-  f.store.db.exec(
-    "CREATE TRIGGER synthetic_context_failure BEFORE UPDATE ON home_social_contexts BEGIN SELECT RAISE(ABORT,'synthetic cleanup failure');END",
+  f.runtime.homeSocial.db.exec(
+    "CREATE TRIGGER synthetic_context_failure BEFORE UPDATE ON habitat_social_contexts BEGIN SELECT RAISE(ABORT,'synthetic cleanup failure');END",
   );
   release.resolve();
   await settle(r);
@@ -332,10 +339,12 @@ test("cleanup database failure cannot retain actor capability, active ownership 
   assert.equal(r.subjectExecution.busy("agent-0"), false);
   assert.equal(r.faults.get("agent-0"), "SOCIAL_CONTEXT_FINALIZATION_FAILED");
   assert.equal(
-    f.store.db.prepare("SELECT status FROM home_social_turns").get().status,
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_turns")
+      .get().status,
     "interrupted",
   );
-  f.store.db.exec("DROP TRIGGER synthetic_context_failure");
+  f.runtime.homeSocial.db.exec("DROP TRIGGER synthetic_context_failure");
 });
 
 test("legal Self version evidence taints initial instructions and self_read across fresh contexts", async (t) => {
@@ -365,8 +374,8 @@ test("legal Self version evidence taints initial instructions and self_read acro
   await r.executeTool(direct, "self_read", {});
   assert.equal(direct.privateRead.has(evidence.id), true);
   r.capabilities.delete(direct.token);
-  f.store.db
-    .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
     .run(direct.socialBinding.turnId);
   f.setScript((_agent, b, round) =>
     round
@@ -391,12 +400,14 @@ test("legal Self version evidence taints initial instructions and self_read acro
     /RAW_PRIVATE_SELF_EVIDENCE/,
   );
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) n FROM habitat_social_messages")
+      .get().n,
     0,
   );
-  const labels = f.store.db
+  const labels = f.runtime.homeSocial.db
     .prepare(
-      "SELECT source_labels FROM home_social_contexts ORDER BY rowid DESC LIMIT 1",
+      "SELECT source_labels FROM habitat_social_contexts ORDER BY rowid DESC LIMIT 1",
     )
     .get().source_labels;
   assert.ok(JSON.parse(labels).includes(evidence.id));
@@ -413,7 +424,9 @@ test("legal Self version evidence taints initial instructions and self_read acro
   await f.process("agent-0", { kind: "visit", id: v.id });
   await f.pump();
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) n FROM habitat_social_messages")
+      .get().n,
     0,
   );
 });
@@ -484,8 +497,9 @@ for (const reader of ["person_notes", "person_items", "mood_read"])
       await f.process("agent-0", { kind: "visit", id: v.id });
       await f.pump();
       assert.equal(
-        f.store.db.prepare("SELECT count(*) n FROM home_social_messages").get()
-          .n,
+        f.runtime.homeSocial.db
+          .prepare("SELECT count(*) n FROM habitat_social_messages")
+          .get().n,
         restricted ? 0 : 1,
       );
     });
@@ -536,9 +550,9 @@ test("fresh context reconstructs committed, not_sent and unknown without rejecte
   );
   await f.process("agent-0", { kind: "visit", id: v.id });
   await f.pump();
-  const recorded = f.store.db
+  const recorded = f.runtime.homeSocial.db
     .prepare(
-      "SELECT metadata FROM home_social_outbox WHERE type='social-receipt'",
+      "SELECT metadata FROM habitat_social_outbox WHERE type='social-receipt'",
     )
     .all();
   assert.ok(recorded.every((row) => !row.metadata.includes("PRIVATE_DRAFT")));
@@ -553,7 +567,9 @@ test("fresh context reconstructs committed, not_sent and unknown without rejecte
   assert.match(prompt, /unknown/);
   assert.match(prompt, /committed/);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) n FROM habitat_social_messages")
+      .get().n,
     1,
   );
 });
@@ -587,7 +603,9 @@ test("backend processing-scope change during HTTP prevents late model tools", as
   release.resolve();
   await settle(r);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) n FROM habitat_social_messages")
+      .get().n,
     0,
   );
   assert.equal(r.subjectExecution.busy("agent-0"), false);
@@ -598,14 +616,14 @@ for (const revoked of [false, true]) {
     const f = setup(t),
       r = f.runtime,
       inv = await pendingInvitation(f),
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     let now = r.now();
     r.now = () => now;
     f.setResponseGate(async (_agent, _binding, round) => {
       now += 20000;
       if (revoked && round === 0)
         db.prepare(
-          "UPDATE home_social_invitations SET revision=revision+1 WHERE id=?",
+          "UPDATE habitat_social_invitations SET revision=revision+1 WHERE id=?",
         ).run(inv.id);
     });
     f.setScript((_agent, binding, round) =>
@@ -627,12 +645,12 @@ for (const revoked of [false, true]) {
     await f.pump();
     const row = db
       .prepare(
-        "SELECT recipient_viewed_at FROM home_social_invitations WHERE id=?",
+        "SELECT recipient_viewed_at FROM habitat_social_invitations WHERE id=?",
       )
       .get(inv.id);
     assert.equal(row.recipient_viewed_at !== null, !revoked);
     assert.equal(
-      db.prepare("SELECT count(*) n FROM home_social_visits").get().n,
+      db.prepare("SELECT count(*) n FROM habitat_social_visits").get().n,
       revoked ? 0 : 1,
     );
     assert.equal(r.subjectExecution.busy("agent-1"), false);
@@ -642,7 +660,7 @@ for (const revoked of [false, true]) {
     const f = setup(t),
       r = f.runtime,
       visit = await visitFixture(f),
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     let now = r.now();
     r.now = () => now;
     const before = f.requests.length;
@@ -650,7 +668,7 @@ for (const revoked of [false, true]) {
       now += 20000;
       if (revoked && round === 1)
         db.prepare(
-          "UPDATE home_social_grants SET revision=revision+1 WHERE visit_id=?",
+          "UPDATE habitat_social_grants SET revision=revision+1 WHERE visit_id=?",
         ).run(visit.id);
     });
     f.setScript((_agent, binding, round) =>
@@ -675,7 +693,9 @@ for (const revoked of [false, true]) {
     assert.ok(f.requests.length >= before + 2);
     assert.equal(
       db
-        .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+        .prepare(
+          "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+        )
         .get(visit.id).n,
       revoked ? 0 : 1,
     );
@@ -811,11 +831,13 @@ async function pendingInvitation(f) {
   );
   await f.process("agent-0", { kind: "compose", id: "agent-1" });
   await f.pump();
-  return f.store.db.prepare("SELECT * FROM home_social_invitations").get();
+  return f.runtime.homeSocial.db
+    .prepare("SELECT * FROM habitat_social_invitations")
+    .get();
 }
 
 async function visitFixture(f) {
-  const db = f.store.db;
+  const db = f.runtime.homeSocial.db;
   f.setScript((_agent, b, round) =>
     round
       ? []
@@ -847,10 +869,12 @@ async function visitFixture(f) {
   );
   await f.process("agent-0", { kind: "compose", id: "agent-1" });
   await f.pump();
-  const invitation = db.prepare("SELECT id FROM home_social_invitations").get();
+  const invitation = db
+    .prepare("SELECT id FROM habitat_social_invitations")
+    .get();
   await f.process("agent-1", { kind: "invitation", id: invitation.id });
   await f.pump();
-  return db.prepare("SELECT * FROM home_social_visits").get();
+  return db.prepare("SELECT * FROM habitat_social_visits").get();
 }
 
 function boundContext(f, agentId, target) {
@@ -871,7 +895,7 @@ function boundContext(f, agentId, target) {
   };
   s.db
     .prepare(
-      "INSERT INTO home_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
+      "INSERT INTO habitat_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
     )
     .run(
       turnId,
@@ -891,16 +915,16 @@ function boundContext(f, agentId, target) {
 test("real runtime async invitation and consent window alternate twice with ephemeral HTTP inputs", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   let phase = "invite";
   f.setScript((agentId, binding, round) => {
     if (round) return [];
     if (binding.runMode === "window") {
       const visit = db
-          .prepare("SELECT * FROM home_social_visits WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
           .get(binding.target.id),
         w = db
-          .prepare("SELECT * FROM home_social_windows WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
           .get(binding.windowId);
       return [
         [
@@ -937,7 +961,7 @@ test("real runtime async invitation and consent window alternate twice with ephe
         ],
       ];
     if (phase === "accept") {
-      const inv = db.prepare("SELECT * FROM home_social_invitations").get();
+      const inv = db.prepare("SELECT * FROM habitat_social_invitations").get();
       return [
         [
           "home_visit_decide",
@@ -961,7 +985,7 @@ test("real runtime async invitation and consent window alternate twice with ephe
           },
         ],
       ];
-    const w = db.prepare("SELECT * FROM home_social_windows").get();
+    const w = db.prepare("SELECT * FROM habitat_social_windows").get();
     return [
       [
         "home_exchange_decide",
@@ -977,12 +1001,14 @@ test("real runtime async invitation and consent window alternate twice with ephe
   });
   await f.process("agent-0", { kind: "compose", id: "agent-1" });
   await f.pump();
-  const invitation = db.prepare("SELECT * FROM home_social_invitations").get();
+  const invitation = db
+    .prepare("SELECT * FROM habitat_social_invitations")
+    .get();
   assert.ok(
     invitation,
     JSON.stringify({
       turns: db
-        .prepare("SELECT status,safe_error FROM home_social_turns")
+        .prepare("SELECT status,safe_error FROM habitat_social_turns")
         .all(),
       requests: f.requests.length,
       faults: [...r.faults],
@@ -990,13 +1016,13 @@ test("real runtime async invitation and consent window alternate twice with ephe
   );
   assert.equal(f.runs.length, 1);
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
     0,
   );
   phase = "accept";
   await f.process("agent-1", { kind: "invitation", id: invitation.id });
   await f.pump();
-  const visit = db.prepare("SELECT * FROM home_social_visits").get();
+  const visit = db.prepare("SELECT * FROM habitat_social_visits").get();
   assert.ok(visit);
   phase = "propose";
   await f.process("agent-0", { kind: "visit", id: visit.id });
@@ -1004,7 +1030,7 @@ test("real runtime async invitation and consent window alternate twice with ephe
   assert.equal(
     db
       .prepare(
-        "SELECT count(*) n FROM home_social_dispatches WHERE mode='window'",
+        "SELECT count(*) n FROM habitat_social_dispatches WHERE mode='window'",
       )
       .get().n,
     0,
@@ -1015,19 +1041,19 @@ test("real runtime async invitation and consent window alternate twice with ephe
   for (let i = 0; i < 6; i++) await f.pump();
   const messages = db
     .prepare(
-      "SELECT author_agent_id FROM home_social_messages ORDER BY sequence",
+      "SELECT author_agent_id FROM habitat_social_messages ORDER BY sequence",
     )
     .all();
   assert.deepEqual(
     messages.map((x) => x.author_agent_id),
     ["agent-0", "agent-1", "agent-0", "agent-1"],
   );
-  const window = db.prepare("SELECT * FROM home_social_windows").get();
+  const window = db.prepare("SELECT * FROM habitat_social_windows").get();
   assert.equal(window.status, "closed");
   assert.equal(window.turns_used, 4);
   assert.equal(window.turns_reserved, 0);
   assert.equal(
-    db.prepare("SELECT status FROM home_social_visits").get().status,
+    db.prepare("SELECT status FROM habitat_social_visits").get().status,
     "active",
   );
   assert.equal(new Set(f.runs.map((x) => x.runId)).size, f.runs.length);
@@ -1093,14 +1119,16 @@ test("ending a visit during HTTP rejects late tool calls and releases actor owne
   release.resolve();
   await settle(r);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) n FROM habitat_social_messages")
+      .get().n,
     0,
   );
   assert.equal(f.requests.length, before + 1);
   assert.equal(r.subjectExecution.busy("agent-0"), false);
-  const held = f.store.db
+  const held = f.runtime.homeSocial.db
     .prepare(
-      "SELECT status FROM home_social_inference_reservations ORDER BY rowid DESC LIMIT 1",
+      "SELECT status FROM habitat_social_inference_reservations ORDER BY rowid DESC LIMIT 1",
     )
     .get();
   assert.equal(held.status, "completed");
@@ -1114,16 +1142,16 @@ test("unknown model result retains resources and ordinary restart never replays 
   });
   await f.process("agent-0", { kind: "compose", id: "agent-1" });
   await f.pump();
-  const db = f.store.db,
+  const db = f.runtime.homeSocial.db,
     count = f.requests.length;
   assert.equal(
-    db.prepare("SELECT status FROM home_social_inference_reservations").get()
+    db.prepare("SELECT status FROM habitat_social_inference_reservations").get()
       .status,
     "unknown",
   );
   assert.ok(
     db
-      .prepare("SELECT reserved FROM home_social_usage WHERE kind='tokens'")
+      .prepare("SELECT reserved FROM habitat_social_usage WHERE kind='tokens'")
       .get().reserved > 0,
   );
   r.homeSocial.store.interruptRuntime(randomUUID());
@@ -1142,8 +1170,8 @@ test("room grant reduction after tool read prevents the next HTTP inference", as
     const result = await original(ctx, name, args);
     if (name === "home_visit_room_read") {
       const host = boundContext(f, "agent-1", { kind: "visit", id: v.id }),
-        grant = f.store.db
-          .prepare("SELECT * FROM home_social_grants WHERE visit_id=?")
+        grant = f.runtime.homeSocial.db
+          .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
           .get(v.id);
       r.homeSocial.grantReduce(host, {
         requestId: randomUUID(),
@@ -1154,8 +1182,10 @@ test("room grant reduction after tool read prevents the next HTTP inference", as
         expiresAt: grant.expires_at,
       });
       r.capabilities.delete(host.token);
-      f.store.db
-        .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+      f.runtime.homeSocial.db
+        .prepare(
+          "UPDATE habitat_social_turns SET status='completed' WHERE id=?",
+        )
         .run(host.socialBinding.turnId);
     }
     return result;
@@ -1167,22 +1197,22 @@ test("room grant reduction after tool read prevents the next HTTP inference", as
   await f.pump();
   assert.equal(f.requests.length, before + 1);
   assert.equal(
-    f.store.db
-      .prepare("SELECT scope FROM home_social_grants WHERE visit_id=?")
+    f.runtime.homeSocial.db
+      .prepare("SELECT scope FROM habitat_social_grants WHERE visit_id=?")
       .get(v.id).scope,
     "[]",
   );
   assert.equal(
-    f.store.db
+    f.runtime.homeSocial.db
       .prepare(
-        "SELECT status FROM home_social_turns ORDER BY rowid DESC LIMIT 1",
+        "SELECT status FROM habitat_social_turns ORDER BY rowid DESC LIMIT 1",
       )
       .get().status,
     "completed",
   );
   assert.equal(
-    f.store.db
-      .prepare("SELECT status FROM home_social_turns WHERE id=?")
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_turns WHERE id=?")
       .get(f.runs.at(-1).turnId).status,
     "failed",
   );
@@ -1232,8 +1262,8 @@ test("a non-yielding model closes the window without inventing a partner respons
     visitId: v.id,
   }).result;
   r.capabilities.delete(a.token);
-  f.store.db
-    .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
     .run(a.socialBinding.turnId);
   const b = boundContext(f, "agent-1", { kind: "visit", id: v.id });
   r.socialRuntime.exchange.decide(b, {
@@ -1244,19 +1274,21 @@ test("a non-yielding model closes the window without inventing a partner respons
     accept: true,
   });
   r.capabilities.delete(b.token);
-  f.store.db
-    .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
     .run(b.socialBinding.turnId);
   f.setScript(() => []);
   await f.pump();
   assert.equal(
-    f.store.db.prepare("SELECT status FROM home_social_windows").get().status,
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_windows")
+      .get().status,
     "closed",
   );
   assert.equal(
-    f.store.db
+    f.runtime.homeSocial.db
       .prepare(
-        "SELECT count(*) n FROM home_social_dispatches WHERE mode='window'",
+        "SELECT count(*) n FROM habitat_social_dispatches WHERE mode='window'",
       )
       .get().n,
     1,
@@ -1267,8 +1299,10 @@ test("terminal invitation processing exposes only safe receipts without Self or 
   const f = setup(t),
     r = f.runtime,
     invitation = await pendingInvitation(f);
-  f.store.db
-    .prepare("UPDATE home_social_invitations SET status='declined' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare(
+      "UPDATE habitat_social_invitations SET status='declined' WHERE id=?",
+    )
     .run(invitation.id);
   const before = f.requests.length;
   f.setScript(() => []);
@@ -1302,8 +1336,10 @@ test("current invitation state denies stale broad tool lists in actual dispatch"
     "subject_log",
   ];
   assert.equal(ctx.allowedTools.includes("self_read"), true);
-  f.store.db
-    .prepare("UPDATE home_social_invitations SET status='cancelled' WHERE id=?")
+  f.runtime.homeSocial.db
+    .prepare(
+      "UPDATE habitat_social_invitations SET status='cancelled' WHERE id=?",
+    )
     .run(invitation.id);
   ctx.socialBinding.readOnly = false;
   for (const name of [
@@ -1402,8 +1438,8 @@ test("cached ordinary OpenAI adapters refresh social profiles without replacing 
     );
     await f.pump();
     assert.notEqual(
-      f.store.db
-        .prepare("SELECT status FROM home_social_turns WHERE id=?")
+      f.runtime.homeSocial.db
+        .prepare("SELECT status FROM habitat_social_turns WHERE id=?")
         .get(queued.result.turnId).status,
       "queued",
     );
@@ -1418,7 +1454,7 @@ async function turnOnlyWindow(f, maximum = 12) {
 
 async function agreeWindow(f, visit, maximum = 12) {
   const r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   r.config.homeSocial.resourceBudget = null;
   r.config.homeSocial.maxTurns = maximum;
   const a = boundContext(f, "agent-0", { kind: "visit", id: visit.id });
@@ -1437,7 +1473,7 @@ async function agreeWindow(f, visit, maximum = 12) {
   for (const ctx of [a, b]) {
     r.capabilities.delete(ctx.token);
     db.prepare(
-      "UPDATE home_social_turns SET status='completed' WHERE id=?",
+      "UPDATE habitat_social_turns SET status='completed' WHERE id=?",
     ).run(ctx.socialBinding.turnId);
   }
   return { visit, windowId: p.windowId };
@@ -1446,7 +1482,7 @@ async function agreeWindow(f, visit, maximum = 12) {
 test("turn-only exchange counts twelve alternating actor runs once despite multiple messages and start callbacks", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { visit, windowId } = await turnOnlyWindow(f);
   const authors = [];
   for (const agentId of ["agent-0", "agent-1"])
@@ -1462,7 +1498,7 @@ test("turn-only exchange counts twelve alternating actor runs once despite multi
         authors.push(agentId);
         for (let n = 0; n < 2; n++) {
           const current = db
-            .prepare("SELECT revision FROM home_social_visits WHERE id=?")
+            .prepare("SELECT revision FROM habitat_social_visits WHERE id=?")
             .get(visit.id);
           const sent = await params.callTool("home_visit_send", {
             requestId: randomUUID(),
@@ -1473,7 +1509,7 @@ test("turn-only exchange counts twelve alternating actor runs once despite multi
           assert.equal(sent.status, "committed");
         }
         const w = db
-          .prepare("SELECT revision FROM home_social_windows WHERE id=?")
+          .prepare("SELECT revision FROM habitat_social_windows WHERE id=?")
           .get(windowId);
         await params.callTool("home_exchange_yield", {
           requestId: randomUUID(),
@@ -1484,7 +1520,7 @@ test("turn-only exchange counts twelve alternating actor runs once despite multi
     });
   for (let n = 0; n < 14; n++) await f.pump();
   const window = db
-    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
     .get(windowId);
   assert.deepEqual(
     authors,
@@ -1495,14 +1531,16 @@ test("turn-only exchange counts twelve alternating actor runs once despite multi
   assert.equal(window.status, "closed");
   assert.equal(
     db
-      .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+      )
       .get(visit.id).n,
     24,
   );
   assert.equal(
     db
       .prepare(
-        "SELECT count(*) n FROM home_social_inference_reservations WHERE turn_id IN (SELECT id FROM home_social_turns WHERE window_id=?)",
+        "SELECT count(*) n FROM habitat_social_inference_reservations WHERE turn_id IN (SELECT id FROM habitat_social_turns WHERE window_id=?)",
       )
       .get(windowId).n,
     0,
@@ -1517,7 +1555,7 @@ for (const phase of ["before", "after", "restart"])
   test(`turn-only failure ${phase} start preserves exact charge and never dispatches again`, async (t) => {
     const f = setup(t),
       r = f.runtime,
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     const { windowId } = await turnOnlyWindow(f);
     let entered = 0;
     r.backends.set("agent-0", {
@@ -1533,7 +1571,7 @@ for (const phase of ["before", "after", "restart"])
     await f.pump();
     await f.pump();
     const window = db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(windowId);
     assert.equal(window.turns_used, phase === "before" ? 0 : 1);
     assert.equal(window.turns_reserved, 0);
@@ -1541,7 +1579,7 @@ for (const phase of ["before", "after", "restart"])
     assert.equal(
       db
         .prepare(
-          "SELECT count(*) n FROM home_social_dispatches WHERE window_id=? AND status='queued'",
+          "SELECT count(*) n FROM habitat_social_dispatches WHERE window_id=? AND status='queued'",
         )
         .get(windowId).n,
       0,
@@ -1567,7 +1605,7 @@ test("turn-only backend support covers all four types while explicit budgets ret
 test("adding a hard token budget during a turn-only run prevents all further input and tools", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const budget = structuredClone(r.config.homeSocial.resourceBudget);
   const { windowId } = await turnOnlyWindow(f);
   let continued = false;
@@ -1588,13 +1626,13 @@ test("adding a hard token budget during a turn-only run prevents all further inp
   await f.pump();
   assert.equal(continued, true);
   const w = db
-    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
     .get(windowId);
   assert.equal(w.turns_used, 1);
   assert.equal(w.status, "closed");
   assert.equal(
     r.homeSocial.usageDTO(
-      db.prepare("SELECT * FROM home_social_visits").get(),
+      db.prepare("SELECT * FROM habitat_social_visits").get(),
       null,
       w,
     ).windowResources.usageAvailable,
@@ -1638,7 +1676,7 @@ for (const change of ["revoked", "expired", "configuration"])
   test(`native-style inherited sources cancel without another model input: ${change}`, async (t) => {
     const f = setup(t),
       r = f.runtime,
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     const visit = await visitFixture(f);
     r.config.homeSocial.resourceBudget = null;
     const entered = Promise.withResolvers();
@@ -1690,7 +1728,7 @@ for (const change of ["revoked", "expired", "configuration"])
     } else {
       const column = change === "revoked" ? "revoked_at" : "expires_at";
       db.prepare(
-        `UPDATE home_social_grants SET ${column}=? WHERE visit_id=?`,
+        `UPDATE habitat_social_grants SET ${column}=? WHERE visit_id=?`,
       ).run(r.now(), visit.id);
       r.socialRuntime.tick();
       await settle(r);
@@ -1700,7 +1738,9 @@ for (const change of ["revoked", "expired", "configuration"])
     assert.equal(lateWriteRejected, true);
     assert.equal(
       db
-        .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+        .prepare(
+          "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+        )
         .get(visit.id).n,
       0,
     );
@@ -1712,7 +1752,7 @@ function inputState(prompt) {
 }
 
 function windowReply(f, binding, body = "Synthetic continuation") {
-  const db = f.store.db;
+  const db = f.runtime.homeSocial.db;
   return [
     [
       "home_visit_send",
@@ -1720,7 +1760,7 @@ function windowReply(f, binding, body = "Synthetic continuation") {
         requestId: randomUUID(),
         visitId: binding.target.id,
         expectedVisitRevision: db
-          .prepare("SELECT revision FROM home_social_visits WHERE id=?")
+          .prepare("SELECT revision FROM habitat_social_visits WHERE id=?")
           .get(binding.target.id).revision,
         body,
       },
@@ -1731,7 +1771,7 @@ function windowReply(f, binding, body = "Synthetic continuation") {
         requestId: randomUUID(),
         windowId: binding.windowId,
         expectedWindowRevision: db
-          .prepare("SELECT revision FROM home_social_windows WHERE id=?")
+          .prepare("SELECT revision FROM habitat_social_windows WHERE id=?")
           .get(binding.windowId).revision,
       },
     ],
@@ -1772,8 +1812,8 @@ test("window continuation appends new input once and disposes both actor histori
   }
   assert.equal(r.socialRuntime.windowSessions.size, 0);
   assert.equal(
-    f.store.db
-      .prepare("SELECT status FROM home_social_windows WHERE id=?")
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
       .get(windowId).status,
     "closed",
   );
@@ -1782,10 +1822,10 @@ test("window continuation appends new input once and disposes both actor histori
 test("initial history pagination exposes all forty-five messages and next turn does not replay them", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { visit } = await turnOnlyWindow(f, 4);
   const insert = db.prepare(
-    "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,?,?,?,?,'[]',?,?)",
+    "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,?,?,?,?,'[]',?,?)",
   );
   for (let i = 1; i <= 45; i++)
     insert.run(
@@ -1798,9 +1838,9 @@ test("initial history pagination exposes all forty-five messages and next turn d
       JSON.stringify([visit.host_generation, visit.guest_generation]),
       r.now(),
     );
-  db.prepare("UPDATE home_social_visits SET next_sequence=46 WHERE id=?").run(
-    visit.id,
-  );
+  db.prepare(
+    "UPDATE habitat_social_visits SET next_sequence=46 WHERE id=?",
+  ).run(visit.id);
   const received = new Map(),
     prompts = [];
   for (const agent of ["agent-0", "agent-1"])
@@ -1855,8 +1895,8 @@ test("idle actor sessions close on pause before another model run starts", async
   assert.equal(r.socialRuntime.windowSessions.size, 0);
   assert.equal(f.requests.length, before);
   assert.equal(
-    f.store.db
-      .prepare("SELECT status FROM home_social_windows WHERE id=?")
+    f.runtime.homeSocial.db
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
       .get(windowId).status,
     "closed",
   );
@@ -1865,7 +1905,7 @@ test("idle actor sessions close on pause before another model run starts", async
 test("ordinary room withdrawal preserves the conversation and fresh room reads remain denied", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { visit, windowId } = await turnOnlyWindow(f, 6);
   const before = f.requests.length;
   let changed = false;
@@ -1873,7 +1913,7 @@ test("ordinary room withdrawal preserves the conversation and fresh room reads r
     const turn = f.runs.filter((x) => x.windowId === windowId).length;
     if (turn === 3 && round === 0) {
       db.prepare(
-        "UPDATE home_social_grants SET revision=revision+1,revoked_at=? WHERE visit_id=?",
+        "UPDATE habitat_social_grants SET revision=revision+1,revoked_at=? WHERE visit_id=?",
       ).run(r.now(), visit.id);
       changed = true;
     }
@@ -1893,13 +1933,15 @@ test("ordinary room withdrawal preserves the conversation and fresh room reads r
   for (let i = 0; i < 7; i++) await f.pump();
   assert.equal(changed, true);
   const row = db
-    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
     .get(windowId);
   assert.equal(row.turns_used, 6);
   assert.equal(row.status, "closed");
   assert.equal(
     db
-      .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+      )
       .get(visit.id).n,
     6,
   );
@@ -1916,7 +1958,7 @@ test("ordinary room withdrawal preserves the conversation and fresh room reads r
 test("a replaced adapter rebuilds a successful sealed window turn with readable history and handoff", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { visit, windowId } = await turnOnlyWindow(f, 6);
   const pendingText = "Synthetic pending topic about the copper kite",
     agreementText = "Synthetic agreement to finish the kite tomorrow";
@@ -1954,7 +1996,7 @@ test("a replaced adapter rebuilds a successful sealed window turn with readable 
   await f.pump();
   const previous = db
     .prepare(
-      "SELECT * FROM home_social_turns WHERE window_id=? AND actor_generation=? AND status='completed' ORDER BY created_at DESC LIMIT 1",
+      "SELECT * FROM habitat_social_turns WHERE window_id=? AND actor_generation=? AND status='completed' ORDER BY created_at DESC LIMIT 1",
     )
     .get(windowId, r.home.generation("agent-0"));
   assert.equal(previous.status, "completed");
@@ -1988,13 +2030,15 @@ test("a replaced adapter rebuilds a successful sealed window turn with readable 
   await f.pump();
   assert.ok(rebuilt);
   const window = db
-    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
     .get(windowId);
   assert.equal(window.status, "active");
   assert.equal(window.turns_used, 3);
   assert.equal(
     db
-      .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+      )
       .get(visit.id).n,
     3,
   );
@@ -2004,7 +2048,7 @@ for (const removal of ["retracted_at", "hidden_at"])
   test(`a newly prepared window message is not history before model delivery: ${removal}`, async (t) => {
     const f = setup(t),
       r = f.runtime,
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     const { visit, windowId } = await turnOnlyWindow(f, 6);
     f.setScript((_agent, binding) => windowReply(f, binding));
     await f.pump();
@@ -2016,7 +2060,7 @@ for (const removal of ["retracted_at", "hidden_at"])
         const input = inputState(params.prompt);
         assert.equal(input.state.messages.length, 1);
         db.prepare(
-          `UPDATE home_social_messages SET ${removal}=?,revision=revision+1 WHERE id=?`,
+          `UPDATE habitat_social_messages SET ${removal}=?,revision=revision+1 WHERE id=?`,
         ).run(r.now(), input.state.messages[0].messageId);
         try {
           await params.beforeInput();
@@ -2032,13 +2076,15 @@ for (const removal of ["retracted_at", "hidden_at"])
     assert.equal(denied, true);
     assert.equal(started, 0);
     const window = db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(windowId);
     assert.equal(window.turns_used, 1);
     assert.equal(window.status, "closed");
     assert.equal(
       db
-        .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+        .prepare(
+          "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+        )
         .get(visit.id).n,
       1,
     );
@@ -2047,7 +2093,7 @@ for (const removal of ["retracted_at", "hidden_at"])
 test("OpenAI window tool results are not history before the next HTTP input", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { visit, windowId } = await turnOnlyWindow(f, 6);
   const adapter = r.backendConnections.adapter(r.agent("agent-0"));
   const run = adapter.runSocial.bind(adapter);
@@ -2059,7 +2105,7 @@ test("OpenAI window tool results are not history before the next HTTP input", as
         const result = await call(name, args);
         if (name === "home_visit_room_read")
           db.prepare(
-            "UPDATE home_social_grants SET revision=revision+1,revoked_at=? WHERE visit_id=?",
+            "UPDATE habitat_social_grants SET revision=revision+1,revoked_at=? WHERE visit_id=?",
           ).run(r.now(), visit.id);
         return result;
       },
@@ -2075,13 +2121,15 @@ test("OpenAI window tool results are not history before the next HTTP input", as
   assert.equal(f.requests.length - before, 1);
   assert.equal(
     db
-      .prepare("SELECT count(*) n FROM home_social_messages WHERE visit_id=?")
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+      )
       .get(visit.id).n,
     0,
   );
   assert.equal(
     db
-      .prepare("SELECT status FROM home_social_windows WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
       .get(windowId).status,
     "closed",
   );
@@ -2105,8 +2153,8 @@ function closeTestWindow(f, windowId) {
   const r = f.runtime;
   r.homeSocial.store.transaction((now) =>
     r.homeSocial.store.closeWindow(
-      f.store.db
-        .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      f.runtime.homeSocial.db
+        .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
         .get(windowId),
       now,
       "participant_closed",
@@ -2220,7 +2268,7 @@ for (const phase of ["transport", "after-yield"])
   test(`failed or unknown window input cannot be replayed as a fresh adapter handoff: ${phase}`, async (t) => {
     const f = setup(t),
       r = f.runtime,
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     const { windowId } = await turnOnlyWindow(f, 6);
     let attempts = 0;
     r.backends.set("agent-0", {
@@ -2259,7 +2307,7 @@ for (const phase of ["transport", "after-yield"])
     });
     for (let i = 0; i < 2; i++) await f.pump();
     const window = db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(windowId);
     assert.equal(attempts, 1);
     assert.equal(replayed, 0);
@@ -2268,7 +2316,7 @@ for (const phase of ["transport", "after-yield"])
     assert.equal(
       db
         .prepare(
-          "SELECT count(*) n FROM home_social_dispatches WHERE window_id=? AND status='queued'",
+          "SELECT count(*) n FROM habitat_social_dispatches WHERE window_id=? AND status='queued'",
         )
         .get(windowId).n,
       0,
@@ -2278,11 +2326,11 @@ for (const phase of ["transport", "after-yield"])
 test("handoff references beyond the first history page do not skip unread messages on continuation", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const visit = await visitFixture(f);
   const sourceIds = [];
   const insert = db.prepare(
-    "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,?,?,?,?,'[]',?,?)",
+    "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,?,?,?,?,'[]',?,?)",
   );
   for (let sequence = 1; sequence <= 25; sequence++) {
     const id = randomUUID();
@@ -2298,9 +2346,9 @@ test("handoff references beyond the first history page do not skip unread messag
       r.now(),
     );
   }
-  db.prepare("UPDATE home_social_visits SET next_sequence=26 WHERE id=?").run(
-    visit.id,
-  );
+  db.prepare(
+    "UPDATE habitat_social_visits SET next_sequence=26 WHERE id=?",
+  ).run(visit.id);
   const first = await agreeWindow(f, visit, 6);
   const topic = "Synthetic pending topic linked to page two";
   let phase = "save",
@@ -2377,7 +2425,7 @@ test("handoff references beyond the first history page do not skip unread messag
 test("restart interrupts the old window while new authorization restores the visit handoff", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { visit, windowId } = await turnOnlyWindow(f, 6);
   const topic = "Synthetic durable unfinished topic after restart";
   const inputs = [];
@@ -2414,7 +2462,7 @@ test("restart interrupts the old window while new authorization restores the vis
   assert.equal(inputs.length, 1, "restart must not replay the old actor run");
   assert.equal(
     db
-      .prepare("SELECT status FROM home_social_windows WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
       .get(windowId).status,
     "interrupted",
   );
@@ -2442,7 +2490,7 @@ for (const removal of ["retracted_at", "hidden_at"])
     test(`rebuilt handoff source ${removal} changes ${timing} input delivery`, async (t) => {
       const f = setup(t),
         r = f.runtime,
-        db = f.store.db;
+        db = f.runtime.homeSocial.db;
       const { visit, windowId } = await turnOnlyWindow(f, 6);
       let sourceId;
       r.backends.set("agent-0", {
@@ -2479,7 +2527,7 @@ for (const removal of ["retracted_at", "hidden_at"])
           const remove = () =>
             db
               .prepare(
-                `UPDATE home_social_messages SET ${removal}=?,revision=revision+1 WHERE id=?`,
+                `UPDATE habitat_social_messages SET ${removal}=?,revision=revision+1 WHERE id=?`,
               )
               .run(r.now(), sourceId);
           if (timing === "before") remove();
@@ -2505,7 +2553,7 @@ for (const removal of ["retracted_at", "hidden_at"])
       });
       await f.pump();
       const window = db
-        .prepare("SELECT * FROM home_social_windows WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
         .get(windowId);
       assert.equal(entered, 1);
       assert.equal(started, timing === "after" ? 1 : 0);
@@ -2517,7 +2565,7 @@ for (const removal of ["retracted_at", "hidden_at"])
       assert.equal(
         db
           .prepare(
-            "SELECT count(*) n FROM home_social_messages WHERE visit_id=?",
+            "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
           )
           .get(visit.id).n,
         timing === "after" ? 3 : 2,
@@ -2527,7 +2575,7 @@ for (const removal of ["retracted_at", "hidden_at"])
 test("failed old-session cleanup blocks adapter rebuild without charging another actor run", async (t) => {
   const f = setup(t),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { windowId } = await turnOnlyWindow(f, 6);
   f.setScript((_agent, binding) => windowReply(f, binding));
   await f.pump();
@@ -2548,7 +2596,7 @@ test("failed old-session cleanup blocks adapter rebuild without charging another
   });
   await f.pump();
   const window = db
-    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
     .get(windowId);
   assert.ok(cleanupAttempts > 0);
   assert.equal(calls, 0);
@@ -2558,7 +2606,7 @@ test("failed old-session cleanup blocks adapter rebuild without charging another
   assert.equal(
     db
       .prepare(
-        "SELECT count(*) n FROM home_social_dispatches WHERE window_id=? AND status='queued'",
+        "SELECT count(*) n FROM habitat_social_dispatches WHERE window_id=? AND status='queued'",
       )
       .get(windowId).n,
     0,
@@ -2589,11 +2637,11 @@ for (const source of ["administrator", "participant"]) {
   test(`closing an exchange through ${source} only cancels its own dispatch`, async (t) => {
     const f = setup(t),
       r = f.runtime,
-      db = f.store.db;
+      db = f.runtime.homeSocial.db;
     const { actor, target, windowId } = await activeWindow(f);
     const asyncWork = await f.process("agent-0", target);
     const { revision } = db
-      .prepare("SELECT revision FROM home_social_windows WHERE id=?")
+      .prepare("SELECT revision FROM habitat_social_windows WHERE id=?")
       .get(windowId);
     if (source === "administrator") {
       r.homeSocial.moderate(SOCIAL_ADMIN_PRINCIPAL, {
@@ -2613,7 +2661,7 @@ for (const source of ["administrator", "participant"]) {
     const work = db
       .prepare(
         `SELECT d.mode,d.status AS dispatch,o.status AS outbox
-      FROM home_social_dispatches d JOIN home_social_outbox o ON d.dedupe_key=o.dedupe_key
+      FROM habitat_social_dispatches d JOIN habitat_social_outbox o ON d.dedupe_key=o.dedupe_key
       WHERE d.window_id=? OR d.turn_id=? ORDER BY d.mode`,
       )
       .all(windowId, asyncWork.result.turnId);
@@ -2630,11 +2678,11 @@ for (const source of ["administrator", "participant"]) {
 test("configuration revokes only affected exchanges and ignores backend display labels", async (t) => {
   const f = setup(t, 3),
     r = f.runtime,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const { windowId } = await activeWindow(f);
   const status = () =>
     db
-      .prepare("SELECT status FROM home_social_windows WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
       .get(windowId).status;
   const change = async (modify) => {
     const config = structuredClone(r.config);
@@ -2669,8 +2717,8 @@ test("unified social decisions queue a visit or an activity without auto-invitin
   f.setScript(() => []);
   const chat = context(r, "agent-0", "group:20000");
   const subject = context(r, "agent-0", "@subject");
-  const invitations = f.store.db
-    .prepare("SELECT count(*) AS n FROM home_social_invitations")
+  const invitations = f.runtime.homeSocial.db
+    .prepare("SELECT count(*) AS n FROM habitat_social_invitations")
     .get().n;
   for (const [key, target] of [
     ["compose", { kind: "compose", id: "agent-1" }],
@@ -2695,13 +2743,15 @@ test("unified social decisions queue a visit or an activity without auto-invitin
     if (key === "activity") assert.match(prompt, /商量共同活动/);
   }
   assert.equal(
-    f.store.db
-      .prepare("SELECT count(*) AS n FROM home_social_invitations")
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) AS n FROM habitat_social_invitations")
       .get().n,
     invitations,
   );
   assert.equal(
-    f.store.db.prepare("SELECT count(*) AS n FROM home_social_windows").get().n,
+    f.runtime.homeSocial.db
+      .prepare("SELECT count(*) AS n FROM habitat_social_windows")
+      .get().n,
     0,
   );
 });

@@ -301,8 +301,8 @@ export function creationActionStatus(world, agentId, requestId) {
   return result.domain === "creation" ? result : undefined;
 }
 
-/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} raw */
-export function creationAct(world, agentId, raw) {
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} raw @param {()=>void} [authorize] */
+export function creationAct(world, agentId, raw, authorize) {
   const parsed = creationCommandSchema.safeParse(raw);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
   const args = parsed.data;
@@ -310,6 +310,7 @@ export function creationAct(world, agentId, raw) {
     .update(JSON.stringify(args))
     .digest("hex");
   const outcome = withImmediateTransaction(world.db, () => {
+    authorize?.();
     const { db } = world;
     const actor = requireActor(db, agentId);
     const prior = getReceipt(db, actor.avatar, args.requestId);

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { SocialStore } from "../src/home/social-store.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
@@ -27,41 +27,46 @@ function setup(t) {
     unrelated: "preserved",
   };
   fs.writeFileSync(path.join(root, "config.json"), JSON.stringify(config));
-  const memory = new MemoryStore(path.join(root, "memory.sqlite"));
-  memory.db.exec(`
-    INSERT INTO home_identities(agent_id,generation,active) VALUES('synthetic-a','generation-a',1),('synthetic-b','generation-b',1);
-    INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at)
+  fs.mkdirSync(path.join(root, "gaia"));
+  const world = new WorldKernel(path.join(root, "gaia", "gaia.sqlite"), {
+    create: true,
+  });
+  world.initialize();
+  const social = new SocialStore(world.db, { clock: () => 100 });
+  world.db.exec(`
+    INSERT INTO habitat_residents(agent_id,generation,active) VALUES('synthetic-a','generation-a',1),('synthetic-b','generation-b',1);
+    INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at)
       VALUES('invite','synthetic-a','generation-a','synthetic-b','generation-b','generation-a','generation-b','room-a','[]','[]','accepted',1,1,9999999999999);
-    INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
+    INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
       VALUES('visit','invite','synthetic-a','generation-a','synthetic-b','generation-b','room-a','pair','active',1,1,9999999999999);
-    INSERT INTO home_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,policy_revision,expires_at)
+    INSERT INTO habitat_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,policy_revision,expires_at)
       VALUES('visit','invite','room-a','generation-a','generation-b','[]',1,9999999999999);
-    INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
+    INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
       VALUES('message','visit','synthetic-a','generation-a',1,'synthetic body','[]','[]',2);
-    INSERT INTO home_social_usage VALUES('generation-a','2026-01-01','visit','messages',1,0);
+    INSERT INTO habitat_social_usage VALUES('generation-a','2026-01-01','visit','messages',1,0);
   `);
-  const receipt = new SocialStore(memory.db, { clock: () => 100 }).execute({
+  const receipt = social.execute({
     actorIdentity: { agentId: "synthetic-a", generation: "generation-a" },
     requestId: "synthetic-request",
     kind: "send",
     payload: { visitId: "visit" },
     apply: () => ({ messageId: "message", sequence: 1 }),
   });
-  memory.close();
+  world.close();
   return { root, config, receipt, keep: (db) => connections.push(db) };
 }
 
 test("offline restoration closes authority while retaining original identities, receipts and usage", async (t) => {
   const f = setup(t),
     destination = path.join(f.root, "restored");
-  fs.mkdirSync(destination);
+  fs.mkdirSync(path.join(destination, "gaia"), { recursive: true });
   fs.copyFileSync(
     path.join(f.root, "config.json"),
     path.join(destination, "config.json"),
   );
   await backupDatabase(
-    path.join(f.root, "memory.sqlite"),
-    path.join(destination, "memory.sqlite"),
+    path.join(f.root, "gaia", "gaia.sqlite"),
+    path.join(destination, "gaia", "gaia.sqlite"),
   );
   const epoch = randomUUID(),
     options = { retentionDays: 30, recoveryEpoch: epoch, clock: () => 5000 };
@@ -77,41 +82,46 @@ test("offline restoration closes authority while retaining original identities, 
   assert.equal(config.homeSocial.exchangeEnabled, false);
   assert.deepEqual(config.agents, f.config.agents);
   assert.equal(config.unrelated, "preserved");
-  const db = new DatabaseSync(path.join(destination, "memory.sqlite"));
+  const db = new DatabaseSync(path.join(destination, "gaia", "gaia.sqlite"));
   f.keep(db);
   assert.equal(
-    db.prepare("SELECT status FROM home_social_visits").get().status,
+    db.prepare("SELECT status FROM habitat_social_visits").get().status,
     "invalidated",
   );
   assert.equal(
-    db.prepare("SELECT revoked_at FROM home_social_grants").get().revoked_at,
+    db.prepare("SELECT revoked_at FROM habitat_social_grants").get().revoked_at,
     5000,
   );
   assert.equal(
     db
-      .prepare("SELECT generation FROM home_identities WHERE agent_id=?")
+      .prepare("SELECT generation FROM habitat_residents WHERE agent_id=?")
       .get("synthetic-a").generation,
     "generation-a",
   );
-  const operations = db.prepare("SELECT * FROM home_social_operations").all();
+  const operations = db
+    .prepare("SELECT * FROM habitat_social_operations")
+    .all();
   assert.equal(operations.length, 1);
   assert.equal(operations[0].operation_id, f.receipt.operationId);
   assert.equal(operations[0].created_at, Date.parse(f.receipt.committedAt));
-  const before = db.prepare("SELECT * FROM home_social_usage").all();
+  const before = db.prepare("SELECT * FROM habitat_social_usage").all();
   assert.equal(
     prepareSocialRecovery(destination, options).historicalReplay,
     true,
   );
   assert.deepEqual(
-    db.prepare("SELECT * FROM home_social_operations").all(),
+    db.prepare("SELECT * FROM habitat_social_operations").all(),
     operations,
   );
-  assert.deepEqual(db.prepare("SELECT * FROM home_social_usage").all(), before);
-  const source = new DatabaseSync(path.join(f.root, "memory.sqlite"), {
+  assert.deepEqual(
+    db.prepare("SELECT * FROM habitat_social_usage").all(),
+    before,
+  );
+  const source = new DatabaseSync(path.join(f.root, "gaia", "gaia.sqlite"), {
     readOnly: true,
   });
   assert.equal(
-    source.prepare("SELECT status FROM home_social_visits").get().status,
+    source.prepare("SELECT status FROM habitat_social_visits").get().status,
     "active",
   );
   source.close();
@@ -142,9 +152,9 @@ test("restore refuses active or incomplete destinations without inventing config
 
 test("database barrier failure leaves the restored configuration paused and social disabled", (t) => {
   const f = setup(t),
-    db = new DatabaseSync(path.join(f.root, "memory.sqlite"));
+    db = new DatabaseSync(path.join(f.root, "gaia", "gaia.sqlite"));
   db.exec(
-    "CREATE TRIGGER refuse_barrier BEFORE UPDATE ON home_social_policy BEGIN SELECT RAISE(ABORT,'synthetic failure'); END",
+    "CREATE TRIGGER refuse_barrier BEFORE UPDATE ON habitat_social_policy BEGIN SELECT RAISE(ABORT,'synthetic failure'); END",
   );
   db.close();
   assert.throws(
@@ -158,22 +168,23 @@ test("database barrier failure leaves the restored configuration paused and soci
 
 test("current shorter retention clears terminal bodies without deleting idempotency receipts", (t) => {
   const f = setup(t),
-    db = new DatabaseSync(path.join(f.root, "memory.sqlite"));
-  db.exec("UPDATE home_social_visits SET status='ended',ended_at=1");
+    db = new DatabaseSync(path.join(f.root, "gaia", "gaia.sqlite"));
+  db.exec("UPDATE habitat_social_visits SET status='ended',ended_at=1");
   db.close();
   const result = prepareSocialRecovery(f.root, {
     retentionDays: 1,
     clock: () => 2 * 86400000,
   });
   assert.equal(result.cleared.messages, 1);
-  const check = new DatabaseSync(path.join(f.root, "memory.sqlite"));
+  const check = new DatabaseSync(path.join(f.root, "gaia", "gaia.sqlite"));
   f.keep(check);
   assert.equal(
-    check.prepare("SELECT body FROM home_social_messages").get().body,
+    check.prepare("SELECT body FROM habitat_social_messages").get().body,
     "",
   );
   assert.equal(
-    check.prepare("SELECT count(*) AS n FROM home_social_operations").get().n,
+    check.prepare("SELECT count(*) AS n FROM habitat_social_operations").get()
+      .n,
     1,
   );
 });
@@ -210,7 +221,7 @@ test("recovery CLI contains malformed and missing inputs without leaking private
   for (const scenario of ["malformed", "missing", "database", "usage"]) {
     const f = setup(t);
     const configFile = path.join(f.root, "config.json");
-    const databaseFile = path.join(f.root, "memory.sqlite");
+    const databaseFile = path.join(f.root, "gaia", "gaia.sqlite");
     const marker = "SYNTHETIC_RECOVERY_SECRET_MARKER";
     if (scenario === "malformed")
       fs.writeFileSync(configFile, '{"agents":[],"secret":' + marker + "}");

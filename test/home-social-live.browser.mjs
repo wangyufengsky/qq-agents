@@ -19,7 +19,7 @@ const invitationId = randomUUID(),
   visitId = randomUUID(),
   messageId = randomUUID();
 db.prepare(
-  "INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES(?,'agent-0',?,'agent-1',?,?,?,'room-fixture','[]',?,'accepted',1,?,?)",
+  "INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES(?,'agent-0',?,'agent-1',?,?,?,'room-fixture','[]',?,'accepted',1,?,?)",
 ).run(
   invitationId,
   host,
@@ -31,10 +31,10 @@ db.prepare(
   now + 86400000,
 );
 db.prepare(
-  "INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','fixture-pair','active',1,?,?)",
+  "INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','fixture-pair','active',1,?,?)",
 ).run(visitId, invitationId, host, guest, now, now + 86400000);
 db.prepare(
-  "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,'agent-0',?,1,?,'[]','[]',?)",
+  "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,'agent-0',?,1,?,'[]','[]',?)",
 ).run(
   messageId,
   visitId,
@@ -79,13 +79,13 @@ try {
   assert.equal(
     db
       .prepare(
-        "SELECT count(*) AS n FROM home_social_admin_access_audit WHERE outcome='success'",
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE outcome='success'",
       )
       .get().n,
     1,
   );
   assert.equal(
-    db.prepare("SELECT count(*) AS n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) AS n FROM habitat_social_read_cursors").get().n,
     0,
   );
   assert.equal(
@@ -103,7 +103,7 @@ try {
   await page.getByText("正文已由管理员隐藏。", { exact: true }).waitFor();
   assert.ok(
     db
-      .prepare("SELECT hidden_at FROM home_social_messages WHERE id=?")
+      .prepare("SELECT hidden_at FROM habitat_social_messages WHERE id=?")
       .get(messageId).hidden_at,
   );
   await page.getByRole("button", { name: "终止拜访（管理操作）" }).click();
@@ -114,12 +114,13 @@ try {
       ),
   );
   assert.equal(
-    db.prepare("SELECT status FROM home_social_visits WHERE id=?").get(visitId)
-      .status,
+    db
+      .prepare("SELECT status FROM habitat_social_visits WHERE id=?")
+      .get(visitId).status,
     "invalidated",
   );
   assert.equal(
-    db.prepare("SELECT count(*) AS n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) AS n FROM habitat_social_read_cursors").get().n,
     0,
   );
   assert.equal(f.runtime.config.homeSocial.enabled, false);
