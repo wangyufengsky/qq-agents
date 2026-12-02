@@ -99,6 +99,14 @@ try {
   writeDesktopToken(root, token);
   const memory = (lifecycle.memory = new MemoryStore(
     path.join(selected.data, "memory.sqlite"),
+    {
+      worldFile: path.join(
+        path.dirname(selected.config),
+        "gaia",
+        "gaia.sqlite",
+      ),
+      worldId: selected.current?.worldId,
+    },
   ));
   const registry = new BackendRegistry();
   const runtime = (lifecycle.runtime = new Runtime({

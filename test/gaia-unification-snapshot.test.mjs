@@ -347,6 +347,37 @@ test("retirement can resume, source drift prevents publication, and an open worl
   const probe = probePublishedWorld(f.data);
   assert.equal(probe.worldId, cut.worldId);
   assert.deepEqual(probe, probePublishedWorld(f.data));
+  await assert.rejects(
+    openPublishedWorld({
+      ...args,
+      now: () => 7200,
+      afterClock() {
+        throw Error("power loss after activation");
+      },
+    }),
+    /power loss/,
+  );
+  const published = path.join(f.data, "world-generations", cut.cutId);
+  const savedConfig = fs.readFileSync(path.join(published, "config.json"));
+  fs.writeFileSync(path.join(published, "config.json"), "{}");
+  await assert.rejects(
+    openPublishedWorld({ ...args, now: () => 7205 }),
+    /MIGRATION_CONFLICT/,
+  );
+  assert.equal(probePublishedWorld(f.data).phase, "published");
+  fs.writeFileSync(path.join(published, "config.json"), savedConfig);
+  const changed = new DatabaseSync(path.join(published, "gaia", "gaia.sqlite"));
+  changed.exec(
+    "UPDATE world SET logical_ms=logical_ms+1,target_ms=target_ms+1",
+  );
+  await assert.rejects(
+    openPublishedWorld({ ...args, now: () => 7205 }),
+    /MIGRATION_CONFLICT/,
+  );
+  changed.exec(
+    "UPDATE world SET logical_ms=logical_ms-1,target_ms=target_ms-1",
+  );
+  changed.close();
   assert.equal(
     (await openPublishedWorld({ ...args, now: () => 7210 })).phase,
     "open",

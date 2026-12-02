@@ -1,5 +1,5 @@
 // @ts-check
-import { registeredWorldId } from "./storage.mjs";
+import { registeredWorldId } from "./host-identity.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

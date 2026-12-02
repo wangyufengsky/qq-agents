@@ -33,7 +33,8 @@ import {
 import { WorldKernel } from "./kernel.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
-import { readWorldDatabase, registeredWorldId } from "./storage.mjs";
+import { readWorldDatabase } from "./storage.mjs";
+import { registeredWorldId } from "./host-identity.mjs";
 
 export class GaiaHost {
   /** @type {WorldKernel | undefined} */

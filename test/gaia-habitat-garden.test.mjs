@@ -623,7 +623,7 @@ test("the garden does not fall back to wall time during a failure of an enabled 
 });
 
 test("restart admits native catch-up without adding offline time to the old garden", async (t) => {
-  const { runtime, store, garden, advance } = setup(t, undefined, true);
+  const { runtime, store, advance } = setup(t, undefined, true);
   const receipt = action(runtime, "before-restart", {
     kind: "plant",
     plot: 2,

@@ -175,8 +175,13 @@ export function probePublishedWorld(root) {
   }
 }
 
-/** @param {{data:string,snapshot:string,now?:()=>number}} options */
-export async function openPublishedWorld({ data, snapshot, now = Date.now }) {
+/** @param {{data:string,snapshot:string,now?:()=>number,afterClock?:()=>void}} options */
+export async function openPublishedWorld({
+  data,
+  snapshot,
+  now = Date.now,
+  afterClock,
+}) {
   const root = fs.realpathSync(data);
   const lock = acquireProcessLock(root);
   try {
@@ -196,6 +201,16 @@ export async function openPublishedWorld({ data, snapshot, now = Date.now }) {
     if (!Number.isSafeInteger(at) || at < 0) throw conflict();
     const activation = path.join(dest, "unification-activation.json");
     const seal = readState(path.join(dest, "retirement.json"));
+    if (
+      !["published", "open"].includes(state.phase) ||
+      [seal, state].some(
+        (part) =>
+          part.cutId !== cut.cutId ||
+          part.worldId !== cut.worldId ||
+          part.installationId !== cut.installationId,
+      )
+    )
+      throw conflict();
     const db = new DatabaseSync(path.join(dest, "gaia", "gaia.sqlite"), {
       readOnly: false,
     });
@@ -242,6 +257,7 @@ export async function openPublishedWorld({ data, snapshot, now = Date.now }) {
     } finally {
       db.close();
     }
+    afterClock?.();
     writeState(
       path.join(dest, stateFile),
       generation.parse({ ...state, phase: "open" }),

@@ -1,5 +1,7 @@
+import { registeredWorldId } from "../gaia/host-identity.mjs";
 import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import {
+  attachWorldEvidence,
   worldEvidenceConnection,
   initializeWorldEvidence,
   reconcileBoardWithdrawals,
@@ -139,7 +141,7 @@ export function assertMemoryAgentId(agentId) {
   if (!/^[a-z][a-z0-9_-]{0,63}$/.test(agentId)) throw Error("INVALID_AGENT");
 }
 export class MemoryStore {
-  constructor(file) {
+  constructor(file, { worldFile, worldId } = {}) {
     this.file = file === ":memory:" ? file : path.resolve(file);
     if (file !== ":memory:")
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -225,13 +227,30 @@ export class MemoryStore {
           )
           .get();
         initializeDreamPurge(this.db);
-        if (!hadDreamPurge)
-          for (const { agent_id } of this.db
+        if (!hadDreamPurge) {
+          const agents = this.db
             .prepare(
               "SELECT agent_id FROM cognition_evidence UNION SELECT agent_id FROM memory_corrections",
             )
-            .all())
-            reconcileDreamPurges(this.bind(agent_id));
+            .all();
+          if (agents.length) {
+            const registered = registeredWorldId(this.db);
+            if (worldId && registered && worldId !== registered)
+              throw Error("GAIA_HOST_UNAVAILABLE");
+            const expected = registered ?? worldId;
+            if (expected) {
+              // Historical privacy repair must see the same board that supports these citations.
+              attachWorldEvidence(
+                this.db,
+                worldFile ??
+                  path.join(path.dirname(file), "gaia", "gaia.sqlite"),
+                String(expected),
+              );
+            }
+            for (const { agent_id } of agents)
+              reconcileDreamPurges(this.bind(agent_id));
+          }
+        }
       });
     } catch (error) {
       this.db.close();
