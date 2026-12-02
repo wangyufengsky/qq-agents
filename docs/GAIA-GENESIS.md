@@ -1,6 +1,6 @@
 # Genesis 独立世界运行指南
 
-Genesis 提供一个本地验证世界。私有房间和公共花园以拓扑相连，花园有一个花盆和一株可持续生长的测试植物。阶段背景与数据契约见 [Genesis 设计](plans/gaia-genesis.md)。
+独立 Gaia 世界提供一个本地运行入口。新世界包含相连的私有房间及公共花园。旧世界已有的花盆、植物、动作和经历随其身份保留。阶段背景与数据契约见 [Genesis 设计](plans/gaia-genesis.md)。
 
 ## 初始化并运行
 
@@ -26,7 +26,7 @@ node src/gaia/cli.mjs status --data ./private-gaia
 node src/gaia/cli.mjs events --data ./private-gaia --after 0 --limit 10
 ```
 
-水分变化、暂停和恢复都需要请求 ID。原请求回执丢失时，用相同 ID 和相同参数重试。新操作用新 ID。修改水分时先从 `status` 读取植物当前版本，并在下例中替换 `1`。版本冲突时重读后按需提交新请求。
+水分变化、暂停和恢复都需要请求 ID。原请求回执丢失时，用相同 ID 和相同参数重试。新操作用新 ID。世界包含从 Genesis 保留的植物时，可从 `status` 读取植物当前版本，并在下例中替换 `1`。版本冲突时重读后按需提交新请求。
 
 ```sh
 node src/gaia/cli.mjs set-moisture --data ./private-gaia --request-id dry-1 --expected-version 1 --moist false

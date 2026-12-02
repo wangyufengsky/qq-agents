@@ -1,3 +1,4 @@
+import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
@@ -22,6 +23,7 @@ function worldFixture(t) {
   });
   const world = open(true);
   world.initialize();
+  seedGenesisPlant(world);
   world.bindAvatar("cat");
   world.bindAvatar("fish");
   const operation = (agentId, requestId) => {

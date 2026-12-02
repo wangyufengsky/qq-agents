@@ -1,3 +1,4 @@
+import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -25,6 +26,7 @@ function worldFixture(t) {
   });
   const world = open({ create: true });
   world.initialize();
+  seedGenesisPlant(world);
   return {
     file,
     world,
@@ -298,7 +300,7 @@ test("version-one worlds upgrade in place without changing Genesis state and rec
   const upgraded = f.open();
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    5,
+    6,
   );
   assert.deepEqual(upgraded.status(), prior.status);
   assert.deepEqual(

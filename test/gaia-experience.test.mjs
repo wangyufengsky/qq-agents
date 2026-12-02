@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -14,6 +15,7 @@ function experienceFixture(t) {
   const result = fixture(t, { cfg });
   result.runtime.clock = () => new Date(100);
   result.runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(result.runtime);
   return {
     ...result,
     ctx: context(result.runtime),

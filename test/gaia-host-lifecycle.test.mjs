@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ test("an enabled empty host settles once across membership, pause, disable and r
   let now = 1000;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const file = join(root, "gaia", "gaia.sqlite");
   assert.ok(existsSync(file));
   const inspector = new WorldKernel(file, { clock: () => now });
@@ -82,6 +84,7 @@ test("startup releases an absent resident's persisted unfinished care before cat
   let now = 100;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.worldFor("agent-0");
   const action = world
     .observe("agent-0")
@@ -107,6 +110,7 @@ test("disabling the host while removing a resident interrupts that resident's ca
   let now = 100;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.worldFor("agent-0");
   const action = world
     .observe("agent-0")
@@ -148,6 +152,7 @@ test("removing and readding a resident while disabled cannot resume its old care
   let now = 100;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.worldFor(role);
   const before = world.observe(role);
   const care = {
@@ -210,6 +215,7 @@ test("a failed departure is retried before a concurrent rejoin can commit", asyn
   const { root, runtime, configStore } = fixture(t, { cfg });
   runtime.clock = () => new Date(100);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.worldFor(role);
   const opportunity = world
     .observe(role)
