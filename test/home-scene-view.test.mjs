@@ -641,7 +641,7 @@ test("shared scene decorations expose only own tagline and bind its independent 
   const before = await homeSceneView(
     f.runtime,
     second,
-    { type: "hall" },
+    { type: "hall", style: "paper" },
     async (snapshot) => {
       hall = snapshot;
       return Buffer.from("synthetic-hall");

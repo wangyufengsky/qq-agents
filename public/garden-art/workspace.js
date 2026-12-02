@@ -1311,15 +1311,24 @@ async function playGardenTaps(intervals, frequency = 480) {
 
 export function bindGardenWorkspace(
   root,
-  { act, records, settings, journal, onStatus, compact = false },
+  {
+    act,
+    records,
+    settings,
+    journal,
+    onStatus,
+    compact = false,
+    initialTab = "board",
+    initialPlot = 1,
+  },
 ) {
   art.hideFailedGardenArt(root);
   const view = {
-    tab: "board",
+    tab: initialTab,
     lane: "buy",
     goods: "supplies",
     filter: "all",
-    selected: 1,
+    selected: initialPlot,
     eventReceipt: "",
   };
   let state;
@@ -1575,7 +1584,7 @@ export function bindGardenWorkspace(
         </div>
       </section>`;
       selectPlot(view.selected, false);
-      showTab(view.tab);
+      showTab(tabs.some(([id]) => id === view.tab) ? view.tab : "board");
       book?.draw(state, view.tab);
     },
     clear() {

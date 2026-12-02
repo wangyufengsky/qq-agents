@@ -138,12 +138,15 @@ try {
   );
   const nav = page.locator('a[href="/home-space/"]');
   check(
-    "home replaces the board navigation slot",
+    "Astral World owns the former garden and board navigation slot",
     (await nav.evaluate(
       (n) =>
         n.previousElementSibling?.dataset.section === "links" &&
-        n.nextElementSibling?.dataset.section === "garden",
-    )) && (await page.locator('[data-section="board"]').count()) === 0,
+        n.nextElementSibling?.dataset.section === "transcripts",
+    )) &&
+      (await page
+        .locator('[data-section="board"], [data-section="garden"]')
+        .count()) === 0,
   );
   async function go(route = "living") {
     await page.goto(`${base}/home-space/#${route}`);

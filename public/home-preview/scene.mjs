@@ -5,7 +5,7 @@ import { catalogVersion } from "./catalog.mjs";
 /** @typedef {{id:string,asset:string,anchorId:string,parentId:string|null,base:Anchor,phone:Anchor|null,z:number,zone:string,variants:string[]}} Instance */
 /** @typedef {{templateId:string,boardAssetId:string,objects:Instance[],allInstanceIds?:string[],hotspots:Record<string,string>}} Template */
 /** @typedef {{asset?:string,assetVersion?:number,dx?:number,dy?:number,scale?:number,z?:number,hidden?:boolean,flip?:boolean}} Override */
-/** @typedef {{schemaVersion:number,kind:string,sceneId:string,templateId:string,assetCatalogVersion:string,palette:string,objects:Record<string,Override>}} Scene */
+/** @typedef {{schemaVersion:number,kind:string,sceneId:string,templateId:string,assetCatalogVersion:string,palette:string,objects:Record<string,Override>,astralBlueprint?:unknown}} Scene */
 /** @typedef {Record<string,{assetVersion:number}>} Catalog */
 /** @typedef {Instance & {x:number,y:number,w:number,hidden:boolean,flip:boolean}} Resolved */
 
@@ -57,6 +57,9 @@ export function validateScene(value, template, catalog) {
       "assetCatalogVersion",
       "palette",
       "objects",
+      ...(value.kind === "scene-layout" && value.sceneId === "room"
+        ? ["astralBlueprint"]
+        : []),
     ]) ||
     value.schemaVersion !== 1 ||
     !["scene-preview-only", "scene-layout"].includes(String(value.kind)) ||

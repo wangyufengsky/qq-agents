@@ -16,6 +16,11 @@ import { chromium } from "playwright-core";
 import { findScreenshotBrowser } from "../tools/public-screenshot.mjs";
 import { describeHomeScene, homeTemplate, validateLayout } from "./layout.mjs";
 import { saveHomeSceneMedia } from "./scene-media.mjs";
+import { drawAstralPhoto } from "./astral-photo.mjs";
+import {
+  astralCurrentPublicIsland,
+  astralHomePlace,
+} from "../gaia/astral-world.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
 
@@ -164,6 +169,14 @@ export function renderHomeScene(
   { viewport = "desktop", ...options } = {},
 ) {
   const signal = options.signal;
+  if (snapshot.place)
+    return renderOwnedHomeImage(
+      (context) => drawAstralPhoto(context, snapshot.place, signal),
+      {
+        ...options,
+        viewportSize: { width: viewport === "mobile" ? 390 : 960, height: 800 },
+      },
+    );
   return renderOwnedHomeImage(
     async (context) => {
       await context.route("**/*", async (route) => {
@@ -271,47 +284,79 @@ export function homeScenePage(type, ids, page = 1) {
   };
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} type @param {number} [page] */
-function snapshot(runtime, ctx, type, page = 1) {
+/** @param {any} runtime @param {any} ctx @param {string} type @param {number} [page] @param {string} [style] */
+function snapshot(runtime, ctx, type, page = 1, style = "astral") {
   const a = runtime.home.rooms.authorize(ctx);
   const social = ctx.runtimeKind === "subject-social";
+  const astral = style === "astral";
   if (social && type !== "room") throw Error("HOME_SOURCE_DENIED");
   if (a.home.sceneView?.enabled !== true)
     throw Error("HOME_SCENE_VIEW_DISABLED");
+  if (type === "current") {
+    if (!astral || page !== 1) throw Error("HOME_SCENE_INVALID");
+    const { place, islandSource, locationVersion } = astralCurrentPublicIsland(
+      runtime,
+      a.id,
+    );
+    return {
+      type,
+      style,
+      place,
+      islandSource,
+      locationVersion,
+      placePath: "/home-space/#place/" + encodeURIComponent(place.id),
+      identityGeneration: runtime.home.generation(a.id),
+      page: 1,
+      pages: 1,
+      residents: place.residents,
+    };
+  }
   const scenePage = homeScenePage(type, runtime.home.ids(), page);
   const view = runtime.home.read(type, type === "room" ? a.id : undefined);
   validateLayout(view.layout, type, runtime.home.ids());
-  const ownDisplay = runtime.home.rooms.display(a.id);
-  const ownTagline = ownDisplay.items.find(
+  const ownDisplay =
+    !social && (type === "room" || !astral)
+      ? runtime.home.rooms.display(a.id)
+      : undefined;
+  const ownTagline = ownDisplay?.items.find(
     (/** @type {any} */ item) => item.slot === "tagline",
   );
+  const place = astral
+    ? astralHomePlace(runtime, type, a.id, { page, social })
+    : undefined;
   const residents =
-    type === "living"
-      ? []
-      : runtime.home
-          .overview(a.id)
-          .residents.filter((/** @type {any} */ resident) =>
-            type === "room"
-              ? resident.id === a.id
-              : scenePage.template.objects.some(
-                  (object) => object.id === "door-" + resident.id,
-                ),
-          )
-          .map((/** @type {any} */ resident) => {
-            if (resident.id !== a.id) return resident;
-            if (social)
+    place && type !== "room"
+      ? place.residents
+      : type === "living"
+        ? []
+        : runtime.home
+            .overview(a.id)
+            .residents.filter((/** @type {any} */ resident) =>
+              type === "room"
+                ? resident.id === a.id
+                : scenePage.template.objects.some(
+                    (object) => object.id === "door-" + resident.id,
+                  ),
+            )
+            .map((/** @type {any} */ resident) => {
+              if (social)
+                return {
+                  id: resident.id,
+                  name: resident.name,
+                  state: resident.state,
+                };
+              if (resident.id !== a.id) return resident;
               return {
-                id: resident.id,
-                name: resident.name,
-                state: resident.state,
+                ...resident,
+                taglineRevision: ownTagline?.itemRevision || 0,
               };
-            return {
-              ...resident,
-              taglineRevision: ownTagline?.itemRevision || 0,
-            };
-          });
+            });
+  if (place && type === "room" && !social && ownTagline?.visible)
+    place.roomTagline = ownTagline.body;
   return {
     type,
+    style,
+    ...(place ? { place } : {}),
     view,
     ...scenePage,
     identityGeneration: runtime.home.generation(a.id),
@@ -331,24 +376,33 @@ export async function homeSceneView(
   args,
   render = renderHomeScene,
 ) {
-  const before = snapshot(runtime, ctx, args.type, args.page);
+  const before = snapshot(runtime, ctx, args.type, args.page, args.style);
   const backend = runtime.config.backends.find(
     (/** @type {any} */ b) => b.id === runtime.agent(ctx.agentId).backendId,
   );
+  const fingerprint = JSON.stringify(before);
+  const current = () =>
+    JSON.stringify(snapshot(runtime, ctx, args.type, args.page, args.style)) ===
+    fingerprint;
   const lease = () => {
     try {
-      return (
-        JSON.stringify(snapshot(runtime, ctx, args.type, args.page)) ===
-        JSON.stringify(before)
-      );
+      return current();
     } catch {
       return false;
     }
   };
+  const matches = before.type === "current" ? lease : current;
   const description = {
     [mediaLease]: lease,
     ...before,
-    effectiveScene: describeHomeScene(before.view.layout, before.template),
+    ...("view" in before && before.view && before.template
+      ? {
+          effectiveScene: describeHomeScene(
+            before.view.layout,
+            before.template,
+          ),
+        }
+      : {}),
     viewport: args.viewport,
     capturedAt: new Date(runtime.now()).toISOString(),
     committed: true,
@@ -375,11 +429,7 @@ export async function homeSceneView(
     });
   } catch (e) {
     runtime.assertActive(ctx);
-    if (
-      JSON.stringify(snapshot(runtime, ctx, args.type, args.page)) !==
-      JSON.stringify(before)
-    )
-      throw Error("HOME_REVISION_CONFLICT", { cause: e });
+    if (!matches()) throw Error("HOME_REVISION_CONFLICT", { cause: e });
     return {
       ...description,
       imageAvailable: false,
@@ -391,15 +441,17 @@ export async function homeSceneView(
     };
   }
   runtime.assertActive(ctx);
-  if (
-    JSON.stringify(snapshot(runtime, ctx, args.type, args.page)) !==
-    JSON.stringify(before)
-  )
-    throw Error("HOME_REVISION_CONFLICT");
+  if (!matches()) throw Error("HOME_REVISION_CONFLICT");
   const social = ctx.runtimeKind === "subject-social";
+  const canSave =
+    !social && (args.type === "room" || before.style === "astral");
   let notice = modelImageAttached
-    ? "已生成实际场景图；本人房间的 mediaId 可用 sticker_read 再看、qq_send(mediaId) 分享，仍遵守本轮发送权限。"
-    : "已生成图片，但当前模型未启用视觉，未看见像素；本人房间的 mediaId 仍可用于分享。";
+    ? "已生成实际场景图。"
+    : "已生成图片，当前模型未启用视觉，未看见像素。";
+  if (before.placePath) notice += " 拍摄地点可在星屿场所路径打开。";
+  if (canSave)
+    notice +=
+      " 可用 mediaId 通过 sticker_read 再看，或在原有会话授权下通过 qq_send 分享。";
   if (social)
     notice = modelImageAttached
       ? "已生成自己房间的实际场景图，仅含家具与本人名字；图片供本次交流查看，不包含私人文字槽或信件正文。"
@@ -408,7 +460,7 @@ export async function homeSceneView(
     ...description,
     imageAvailable: true,
     modelImageAttached,
-    ...(args.type === "room" && !social
+    ...(canSave
       ? saveHomeSceneMedia(runtime, ctx, before, buffer, description.capturedAt)
       : {}),
     notice,

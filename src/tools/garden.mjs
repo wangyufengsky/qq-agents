@@ -16,8 +16,9 @@ import {
   gardenPublicSnapshot,
   gardenPlantSnapshot,
   renderGardenPlantSnapshot,
-  renderGardenSnapshot,
 } from "../home/garden-public.mjs";
+import { astralGardenPlace } from "../gaia/astral-world.mjs";
+import { renderHomeScene } from "../home/scene-view.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
 import { parseGardenAction } from "../home/garden-service.mjs";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
@@ -80,7 +81,7 @@ const gardenViews = [
 
 export const gardenDefinitions = {
   garden_read: [
-    "查看小窝花园。花园按桥接服务的运行时间生长，桌面小窝断线期间也会生长。public 读整园，image 生成整园图。timeline 可用 factId 查询具体记录，或按 fromDay、toDay、plot、type、cropId 和 limit 查年表，plant_history 按 plantId、plot 或 cropId 查手帐，可用 type 找最近一次照料。下一页沿用查询并填 cursor。digest 看自己还未读到的园内变化，不改变已读位置。取得 readToken 的主人格或获准经营的桌面角色确认看过便笺后，可在同一回合用 ack_digest 提交刚才返回的 readToken，确认自己当时看到的范围。plant 和 plant_image 用 plot、plantId 或 cropId 读单株；多个同种时请用返回的 plantId 选择。九格旧照选定一格后，可以沿花卡给的 referenceDay 和 plot 再看那天的 plant_image。经营概览的 gateHistory 记着最近的三季布置，gate_history 能翻阅历季公开的园门样式。只有手帐事实支持时才断言时间、照料者或亲历。图像生成成功会返回 mediaId，可用本会话已有的 qq_send 或桌面聊天的 desktop_room_decide({action:'say',mediaId,text?}) 分享；再次分享原照用原 mediaId。读取不会发送或消耗经营次数。获准经营的主人格或在场桌面角色用 overview（或省略）查看经营详情，其中 scene 是昼夜现场，observations 是可引用的亲历证据，highlights 是未确认动态，followups 是已经抵达的花园回响，其中邻株结种的 surprise 引用手帐 factId，不代表你亲眼见到结种；observations 的 surprise 带角色日记可引用的 evidenceId。rumors 是已经听说的园艺传闻，boardNotes 与地块 note 是伙伴留言。普通主人格或获准经营的桌面角色可用 gifts 查看自己的礼物。gifts 和 overview 同时有手作配方 craftRecipes、已陈列的 communityShelves、园角设施和已有的明日气象提示。almanac 可公开查看全园已发现的植物图鉴与花色，overview 有 almanacSummary。",
+    "查看小窝花园。花园按桥接服务的运行时间生长，桌面小窝断线期间也会生长。public 读整园，image 生成星屿花园的整园照片，返回的手帐文字与整园描述可单独阅读。timeline 可用 factId 查询具体记录，或按 fromDay、toDay、plot、type、cropId 和 limit 查年表，plant_history 按 plantId、plot 或 cropId 查手帐，可用 type 找最近一次照料。下一页沿用查询并填 cursor。digest 看自己还未读到的园内变化，不改变已读位置。取得 readToken 的主人格或获准经营的桌面角色确认看过便笺后，可在同一回合用 ack_digest 提交刚才返回的 readToken，确认自己当时看到的范围。plant 和 plant_image 用 plot、plantId 或 cropId 读单株；多个同种时请用返回的 plantId 选择。九格旧照选定一格后，可以沿花卡给的 referenceDay 和 plot 再看那天的 plant_image。经营概览的 gateHistory 记着最近的三季布置，gate_history 能翻阅历季公开的园门样式。只有手帐事实支持时才断言时间、照料者或亲历。图像生成成功会返回 mediaId，可用本会话已有的 qq_send 或桌面聊天的 desktop_room_decide({action:'say',mediaId,text?}) 分享；再次分享原照用原 mediaId。读取不会发送或消耗经营次数。获准经营的主人格或在场桌面角色用 overview（或省略）查看经营详情，其中 scene 是昼夜现场，observations 是可引用的亲历证据，highlights 是未确认动态，followups 是已经抵达的花园回响，其中邻株结种的 surprise 引用手帐 factId，不代表你亲眼见到结种；observations 的 surprise 带角色日记可引用的 evidenceId。rumors 是已经听说的园艺传闻，boardNotes 与地块 note 是伙伴留言。普通主人格或获准经营的桌面角色可用 gifts 查看自己的礼物。gifts 和 overview 同时有手作配方 craftRecipes、已陈列的 communityShelves、园角设施和已有的明日气象提示。almanac 可公开查看全园已发现的植物图鉴与花色，overview 有 almanacSummary。",
     z.strictObject({
       view: z.string().min(1).max(40).meta({ enum: gardenViews }).optional(),
       plantId: z.string().uuid().optional(),
@@ -192,7 +193,7 @@ export function gardenTool(
   ctx,
   name,
   input,
-  render = renderGardenSnapshot,
+  render,
   renderPlant = renderGardenPlantSnapshot,
 ) {
   const role =
@@ -328,7 +329,14 @@ export function gardenTool(
     }
     const snapshot = gardenPublicSnapshot(state, { now, running });
     return view === "image"
-      ? gardenImage(runtime, ctx, snapshot, render)
+      ? gardenImage(
+          runtime,
+          ctx,
+          snapshot,
+          render ??
+            ((_, options) =>
+              renderHomeScene({ place: astralGardenPlace(runtime) }, options)),
+        )
       : {
           ...snapshot,
           imageRequest: {

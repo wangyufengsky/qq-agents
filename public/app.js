@@ -17,6 +17,10 @@ if (globalThis.location?.search === "?view=board")
 const initialRecordPage = globalThis.location?.search
   ? new URLSearchParams(globalThis.location.search)
   : null;
+const defaultLanding =
+  globalThis.location?.pathname === "/" &&
+  !globalThis.location.search &&
+  !globalThis.location.hash;
 let configMigrationWarnings = [];
 let token = sessionStorage.getItem("qq-unified-token") || "",
   config,
@@ -223,6 +227,18 @@ async function load() {
   document.body.classList.remove("locked");
   render();
 }
+async function enter() {
+  if (defaultLanding) {
+    const credential = token;
+    await api("/api/status");
+    if (token !== credential) return;
+    sessionStorage.setItem("qq-unified-token", credential);
+    location.replace("/home-space/");
+    return;
+  }
+  await load();
+  sessionStorage.setItem("qq-unified-token", token);
+}
 async function action(fn) {
   try {
     await fn();
@@ -233,8 +249,7 @@ async function action(fn) {
 $("#login-button").onclick = () =>
   action(async () => {
     token = $("#token").value.trim();
-    await load();
-    sessionStorage.setItem("qq-unified-token", token);
+    await enter();
     $("#token").value = "";
   });
 $("#token").onkeydown = (e) => {
@@ -639,8 +654,7 @@ function syncConsoleLocation(section) {
   if (key === currentLocationKey) return;
   const url = new URL(location.href);
   if (currentLocationKey !== undefined) url.search = "";
-  if (tab === "overview") url.searchParams.delete("view");
-  else url.searchParams.set("view", tab);
+  url.searchParams.set("view", tab);
   if (tab === "transcripts" && requestedTranscriptFilter)
     url.searchParams.set("scope", requestedTranscriptFilter);
   requestedTranscriptFilter = undefined;
@@ -3040,7 +3054,7 @@ function download(value, name) {
   a.click();
   URL.revokeObjectURL(url);
 }
-if (token) action(load);
+if (token) action(enter);
 setInterval(() => {
   if (config && tab === "atlas") loadHome();
   if (

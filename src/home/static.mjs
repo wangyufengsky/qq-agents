@@ -19,6 +19,16 @@ export function serveHomePreview(req, res, pathname) {
     pathname === "/home-space" || pathname.startsWith("/home-space/");
   const liveFiles = new Map([
     ["/home-space/", ["index.html", "text/html; charset=utf-8"]],
+    ...["world", "design", "art", "blueprint", "scene", "topology"].map(
+      (name) => [
+        `/home-space/astral-${name}.mjs`,
+        [`astral-${name}.mjs`, "text/javascript; charset=utf-8"],
+      ],
+    ),
+    [
+      "/home-space/astral-world.css",
+      ["astral-world.css", "text/css; charset=utf-8"],
+    ],
     ["/home-space/stories/", ["stories.html", "text/html; charset=utf-8"]],
     [
       "/home-space/stories.mjs",
@@ -31,6 +41,10 @@ export function serveHomePreview(req, res, pathname) {
       ["habitat.js", "text/javascript; charset=utf-8"],
     ],
     ["/home-space/app.mjs", ["app.mjs", "text/javascript; charset=utf-8"]],
+    [
+      "/home-space/astral-pet.mjs",
+      ["astral-pet.mjs", "text/javascript; charset=utf-8"],
+    ],
     ["/home-space/book.mjs", ["book.mjs", "text/javascript; charset=utf-8"]],
     [
       "/home-space/scene-decoration.mjs",

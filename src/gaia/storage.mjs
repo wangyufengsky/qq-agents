@@ -10,6 +10,7 @@ import { creationExtensionSchema } from "./creation-extension-schema.mjs";
 import { migrateEcology } from "./ecology-storage.mjs";
 import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
+import { astralTopologySchema } from "./astral-topology.mjs";
 
 const applicationId = 0x47414941;
 // Version 8 persists generic plant stage deadlines which older writers cannot dispatch.
@@ -205,7 +206,7 @@ export function openWorldDatabase(
         db.exec("PRAGMA foreign_keys=ON");
       }
     }
-    db.exec(gardenHistorySchema);
+    db.exec(gardenHistorySchema + astralTopologySchema);
     return db;
   } catch (error) {
     db.close();

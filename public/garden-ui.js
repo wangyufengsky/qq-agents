@@ -177,7 +177,7 @@ function gardenFormSettings(form, state) {
 function renderGarden() {
   const content = $("#content");
   content.innerHTML =
-    '<section id="garden-page" class="garden-page"><button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><div data-garden-body></div></section>';
+    '<section id="garden-page" class="garden-page"><a class="ghost" href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><div data-garden-body></div></section>';
   const page = $("#garden-page");
   const panel = page.querySelector("[data-garden-body]");
   const message = page.querySelector("[data-garden-status]");
@@ -195,6 +195,10 @@ function renderGarden() {
     }
     workspace ||= shared.bindGardenWorkspace(panel, {
       act,
+      initialTab:
+        new URLSearchParams(location.search).get("facility") || "board",
+      initialPlot:
+        Number(new URLSearchParams(location.search).get("plot")) || 1,
       journal: (query) => api("/api/home-garden/journal", query),
       records: (current) => shared.gardenRecordsMarkup(current, fold),
       settings: (

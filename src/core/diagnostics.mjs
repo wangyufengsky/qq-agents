@@ -16,6 +16,7 @@ const ioCodes = new Set([
 const conflicts = new Set([
   "CONFIG_CONFLICT",
   "REVISION_CONFLICT",
+  "HOME_REVISION_CONFLICT",
   "STORY_REQUEST_CONFLICT",
   "STORY_REVISION_CONFLICT",
   "STORY_PUBLISHED",

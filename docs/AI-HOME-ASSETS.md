@@ -40,6 +40,12 @@ cwebp -q 84 -m 6 -alpha_q 100 input.png -o output.webp
 
 动作帧随桌面小窝代码按根目录 [MIT 许可](../LICENSE) 提供。原始 PNG 是制作中间稿。现有纸片角色的创作参考和署名见 [NOTICE](../NOTICE.md#纸页小窝与桌面小窝生成素材)。
 
+## 星屿桌宠首帧
+
+星屿与桌面客户端共用仓库的 `desktop/home/art` 素材目录。近景按原帧率播放其中 `actions` 的 WebP 图集。远景、减少动态、相片和贴图加载前使用同目录 `astral-portraits` 中的三个静态首帧，方便在不解码整张图集时保留同一角色画法。相片沿用静态首帧并带有归属说明。
+
+静态文件从各角色待机图集的左上 `640 × 360` 单帧用 `dwebp -crop 0 0 640 360` 提取，再用 `cwebp -z 9` 编码为无损透明 WebP。原图集和首帧节选均按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 提供。角色、源图集与应用代码的各自许可见 [NOTICE](../NOTICE.md#桌面角色动画)。
+
 ## 小窝花园平印纸贴
 
 维护者选定的 C 款使用奶油纸底、棕色轮廓、可辨认的简洁色块与轻印刷颗粒。制作使用 OpenAI imagegen，以 C 款四格样张为风格参考。作物按同种四态生成，土面、棚、天气和事件按组生成。采用生成物自身的透明通道分格裁切，以相同落点排版，使用 Pillow 12.2 的 Lanczos 缩小，以质量 87 转为 WebP。

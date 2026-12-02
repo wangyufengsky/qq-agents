@@ -69,6 +69,7 @@ function normalizeCommand(input) {
 
 export class WorldKernel {
   #embodiment;
+  #islandLabels;
   /** @type {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime|undefined} */
   #cultivatedCalendar;
 
@@ -94,6 +95,16 @@ export class WorldKernel {
     this.db = openWorldDatabase(file, { create, readOnly, expectedWorldId });
     try {
       if (!readOnly) retireGenesisPot(this.db, personalHistory);
+      // Older read-only snapshots keep their original schema.
+      this.#islandLabels =
+        !readOnly ||
+        Boolean(
+          this.db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='habitat_world_islands'",
+            )
+            .get(),
+        );
     } catch (error) {
       this.db.close();
       throw error;
@@ -101,6 +112,7 @@ export class WorldKernel {
     this.clock = clock;
     this.batchSize = batchSize;
     this.#embodiment = new Embodiment(this.db, {
+      islandLabels: this.#islandLabels,
       event: (at, type, fields) => this.#event(at, type, fields),
       schedule: (due, causeSeq) => this.#schedule(due, causeSeq),
       setMoisture: (at, target, moist, fields) =>
@@ -430,8 +442,16 @@ export class WorldKernel {
       ),
       ruleVersion: world.rule_version,
       places: this.db
-        .prepare("SELECT id,access,owner FROM places ORDER BY id")
-        .all(),
+        .prepare(
+          this.#islandLabels
+            ? `SELECT p.id,p.access,p.owner,i.label FROM places p
+              LEFT JOIN habitat_world_islands i ON i.place_id=p.id ORDER BY p.id`
+            : "SELECT id,access,owner,NULL AS label FROM places ORDER BY id",
+        )
+        .all()
+        .map(({ label, ...place }) =>
+          label === null ? place : { ...place, label },
+        ),
       connections: this.db
         .prepare(
           "SELECT from_id AS fromId,to_id AS toId FROM connections ORDER BY from_id,to_id",

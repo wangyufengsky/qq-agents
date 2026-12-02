@@ -1,4 +1,5 @@
 // @ts-check
+import { validateSavedBlueprint } from "./astral-layout.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
 import {
@@ -43,12 +44,15 @@ export function describeHomeScene(layout, template) {
   };
 }
 /** @param {ReturnType<typeof defaultLayout>} layout
- * @param {import("zod").infer<typeof import("./policy.mjs").homePatch>} operations */
+ * @param {import("zod").infer<typeof import("./policy.mjs").homeDesignPatch>} operations */
 export function applyRoomPatch(layout, operations) {
   const template = homeTemplate("room");
   const ids = new Set(template.allInstanceIds);
   for (const op of operations) {
-    if (op.action === "palette") layout.palette = op.palette;
+    if (op.action === "blueprint") {
+      if (op.value === null) delete layout.astralBlueprint;
+      else layout.astralBlueprint = validateSavedBlueprint(op.value);
+    } else if (op.action === "palette") layout.palette = op.palette;
     else {
       if (!ids.has(op.instanceId)) throw Error("HOME_SCENE_INVALID");
       if (op.action === "reset-object") delete layout.objects[op.instanceId];
@@ -68,6 +72,8 @@ export function applyRoomPatch(layout, operations) {
 export function validateLayout(value, type, ids = []) {
   if (value?.kind !== "scene-layout" || value?.sceneId !== type)
     throw Error("HOME_SCENE_INVALID");
+  if (value.astralBlueprint !== undefined)
+    validateSavedBlueprint(value.astralBlueprint);
   const templates =
     type === "hall"
       ? Array.from({ length: Math.max(1, Math.ceil(ids.length / 3)) }, (_, i) =>

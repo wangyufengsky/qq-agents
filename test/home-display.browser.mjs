@@ -34,7 +34,7 @@ try {
   const page = await browser.newPage(),
     errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(base + "/home-space/");
+  await page.goto(base + "/home-space/#living");
   await page.evaluate(() =>
     sessionStorage.setItem("qq-unified-token", "test-admin-token-placeholder"),
   );
@@ -80,7 +80,7 @@ try {
       });
   }
   const hall = await browser.newPage({ viewport: { width: 390, height: 950 } });
-  await hall.goto(base + "/home-space/");
+  await hall.goto(base + "/home-space/#living");
   await hall.evaluate(() =>
     sessionStorage.setItem("qq-unified-token", "test-admin-token-placeholder"),
   );

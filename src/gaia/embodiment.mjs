@@ -83,6 +83,7 @@ export class Embodiment {
    * Only the World Kernel runs these operations, inside its own transaction.
    * @param {DatabaseSync} db
    * @param {{
+   *   islandLabels:boolean,
    *   event:(at:number,type:string,fields:EventFields)=>number,
    *   schedule:(due:Due,causeSeq:number)=>void,
    *   setMoisture:(at:number,entityId:string,moist:boolean,fields:EventFields)=>number
@@ -258,17 +259,23 @@ export class Embodiment {
 
   /** @param {Avatar} avatar @param {string} agentId @param {VisitGrant[]} visits */
   #exits(avatar, agentId, visits) {
-    return /** @type {{id:string,access:string,owner:string|null}[]} */ (
+    return /** @type {{id:string,access:string,owner:string|null,label:string|null}[]} */ (
       this.db
         .prepare(
-          "SELECT places.id,places.access,places.owner FROM connections JOIN places ON to_id=places.id WHERE from_id=? ORDER BY places.id",
+          this.hooks.islandLabels
+            ? `SELECT places.id,places.access,places.owner,islands.label FROM connections
+               JOIN places ON to_id=places.id
+               LEFT JOIN habitat_world_islands islands ON islands.place_id=places.id
+               WHERE from_id=? ORDER BY places.id`
+            : `SELECT places.id,places.access,places.owner,NULL AS label FROM connections
+               JOIN places ON to_id=places.id WHERE from_id=? ORDER BY places.id`,
         )
         .all(avatar.place_id)
-    ).flatMap(({ id, access, owner }) =>
+    ).flatMap(({ id, access, owner, label }) =>
       access === "public" ||
       (access === "private" &&
         (owner === agentId || this.#grant(avatar, agentId, id, visits)))
-        ? [{ id }]
+        ? [{ id, ...(label !== null && { label }) }]
         : [],
     );
   }
@@ -372,6 +379,11 @@ export class Embodiment {
         ? [/** @type {{seq:number,type:string,atMs:number}} */ ({ ...row })]
         : [];
     });
+    const island = this.hooks.islandLabels
+      ? this.db
+          .prepare("SELECT label FROM habitat_world_islands WHERE place_id=?")
+          .get(avatar.place_id)
+      : undefined;
     const visible = {
       logicalMs: world.logical_ms,
       avatar: {
@@ -381,6 +393,7 @@ export class Embodiment {
       },
       place: {
         id: avatar.place_id,
+        ...(island && { label: String(island.label) }),
         ...(visit && {
           visit: { id: visit.visitId, ownerAgentId: visit.ownerAgentId },
         }),

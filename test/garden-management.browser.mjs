@@ -37,10 +37,10 @@ test("management console opens the garden, edits its catalog and trades from the
   });
   const jsErrors = [];
   page.on("pageerror", (error) => jsErrors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(admin);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   assert.deepEqual(jsErrors, []);
   await page.getByLabel("初始资金").fill("0");
   await page.getByRole("button", { name: "开园", exact: true }).click();
@@ -299,10 +299,10 @@ test("weather form copies a variant, saves conditional weights, and previews exc
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "开园", exact: true }).click();
   await page.getByText("已开园", { exact: true }).waitFor();
   await page.getByRole("button", { name: "花园设置", exact: true }).click();
@@ -366,10 +366,10 @@ test("daily event form saves conditional variants, previews no event, and drives
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "开园", exact: true }).click();
   await page.getByText("已开园", { exact: true }).waitFor();
   const form = page.locator("[data-garden-settings]");
@@ -448,10 +448,10 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
   });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 430, height: 800 } });
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "今日事件", exact: true }).click();
   await page.getByRole("button", { name: "小礼物", exact: true }).click();
   const shelf = page.locator(".garden-merchant .garden-shelf");
@@ -580,10 +580,10 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
   const page = await browser.newPage({ viewport: { width: 375, height: 850 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "今日事件", exact: true }).click();
   const ticket = page.locator("[data-garden-ticket]");
   const target = ticket.getByLabel("选择一份收成");
@@ -712,10 +712,10 @@ test("the management garden builds facilities, crafts with two selected species 
   const page = await browser.newPage({ viewport: { width: 375, height: 850 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   const tab = (name) =>
     page.locator(".garden-nav").getByRole("button", { name, exact: true });
   const status = page.locator("[data-garden-status]");
@@ -863,10 +863,10 @@ async function openEventSettings(t, prepare) {
   const page = await browser.newPage({ viewport: { width: 430, height: 850 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "花园设置", exact: true }).click();
   const form = page.locator("[data-garden-settings]");
   const expand = async (name) => {

@@ -37,10 +37,10 @@ async function openGarden(t, runtime, mobile = false) {
       return create.call(this);
     };
   });
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   return { page, errors };
 }
 

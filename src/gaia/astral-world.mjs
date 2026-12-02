@@ -1,0 +1,405 @@
+// @ts-check
+import { z } from "zod";
+import { HomeStore } from "../home/store.mjs";
+import { residentArt } from "../home/resident-art.mjs";
+import { catalog } from "../../public/home-preview/catalog.mjs";
+import { resolveScene } from "../../public/home-preview/scene.mjs";
+import { createTemplate } from "../../public/home-preview/templates.mjs";
+import { gardenStageAt } from "../../public/garden-art/stages.js";
+import { validateSavedBlueprint } from "../home/astral-layout.mjs";
+import { worldGardenFacilities } from "./property-garden-view.mjs";
+import { readCultivatedPlots } from "./ecology-plot-store.mjs";
+
+/** @typedef {import("node:sqlite").DatabaseSync} Db */
+/** @typedef {{id:string,name:string,art:string|null}} Resident */
+/** @type {Record<string,string>} */
+const placeNames = { hall: "门廊", living: "公共客厅", garden: "公共花园" };
+/** @type {Record<string,string>} */
+const facilityNames = { bench: "长椅", table: "公共桌" };
+
+/** Only current identities with a world body have a physical location. An archived
+ * avatar or someone whose membership ended must not appear as a resident.
+ * @param {any} runtime @param {Db} db @param {string} [placeId] */
+function occupants(runtime, db, placeId) {
+  const byRole = new Map(
+    runtime.config.agents.map((/** @type {any} */ agent) => [agent.id, agent]),
+  );
+  /** @type {Map<string,{resident:Resident,roomId:string,placeId:string}>} */
+  const roles = new Map();
+  for (const row of db
+    .prepare(
+      `
+    SELECT a.agent_id,a.room_id,e.place_id FROM avatars a
+    JOIN entities e ON e.id=a.entity_id
+    JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation AND h.active=1
+    WHERE (? IS NULL OR e.place_id=?)
+    ORDER BY a.agent_id`,
+    )
+    .all(placeId ?? null, placeId ?? null)) {
+    const id = String(row.agent_id);
+    const role = byRole.get(id);
+    if (!role || !runtime.config.gaia.avatarRoles.includes(id)) continue;
+    const backend = runtime.config.backends.find(
+      (/** @type {any} */ entry) => entry.id === role.backendId,
+    );
+    const art = backend && residentArt(role, backend)?.id;
+    roles.set(id, {
+      resident: { id, name: role.name, art: art ?? null },
+      roomId: String(row.room_id),
+      placeId: String(row.place_id),
+    });
+  }
+  return roles;
+}
+
+/** @param {Db} db @param {string} id */
+function placedItems(db, id) {
+  return db
+    .prepare(
+      `
+    SELECT e.id,s.item_type FROM entities e JOIN society_items s ON s.id=e.id
+    WHERE e.place_id=? AND s.placement='public' ORDER BY e.id`,
+    )
+    .all(id)
+    .map((row) => ({
+      id: String(row.id),
+      kind: String(row.item_type),
+      label: facilityNames[String(row.item_type)] ?? String(row.item_type),
+    }));
+}
+
+/** @param {Db} db */
+function bedsAndServices(db) {
+  const plots = readCultivatedPlots(db).map(({ id, plant, sheltered }) => ({
+    id,
+    sheltered,
+    plant: plant
+      ? {
+          cropId: plant.cropId,
+          name: plant.crop.name,
+          status: plant.status,
+          stage: gardenStageAt(plant),
+        }
+      : null,
+  }));
+  const facilities = plots.length
+    ? [
+        { id: "warehouse", kind: "warehouse", label: "公共仓库" },
+        { id: "craft", kind: "craft", label: "手作台" },
+        ...worldGardenFacilities(db)
+          .filter((row) => row.built)
+          .map((row) => ({ id: row.id, kind: row.id, label: row.name })),
+      ]
+    : [];
+  return { initialized: plots.length > 0, plots, facilities };
+}
+
+/** @param {any} runtime @param {string} kind @param {string|undefined} owner @param {number|undefined} page */
+function furnishings(runtime, kind, owner, page) {
+  const { layout, layoutRevision } = runtime.home.read(kind, owner);
+  const ids = kind === "hall" ? runtime.home.ids() : [];
+  const pageCount =
+    kind === "hall" ? Math.max(1, Math.ceil(ids.length / 3)) : 1;
+  if (
+    page !== undefined &&
+    (!Number.isSafeInteger(page) || page < 1 || page > pageCount)
+  )
+    throw Error("HOME_SCENE_INVALID");
+  const pages =
+    page === undefined
+      ? Array.from({ length: pageCount }, (_, i) => i + 1)
+      : [page];
+  const seen = new Set();
+  const sceneObjects = pages.flatMap((n) => {
+    const template = createTemplate(
+      kind,
+      kind === "hall" ? ids.length : 3,
+      n,
+      kind === "hall" ? ids : null,
+    );
+    return resolveScene(layout, template, catalog).flatMap((o) => {
+      if (seen.has(o.id)) return [];
+      seen.add(o.id);
+      return [
+        {
+          id: o.id,
+          instanceId: o.id,
+          asset: o.asset,
+          name: catalog[/** @type {keyof typeof catalog} */ (o.asset)].name,
+          x: o.x,
+          y: o.y,
+          w: o.w,
+          z: o.z,
+          base: o.base,
+          flip: o.flip,
+          hidden: o.hidden,
+        },
+      ];
+    });
+  });
+  const { astralBlueprint, ...paperLayout } = layout;
+  return {
+    layout: paperLayout,
+    sceneObjects,
+    layoutRevision,
+    ...(astralBlueprint && { blueprint: astralBlueprint }),
+  };
+}
+
+/** @param {Db} db @param {string} id */
+function publicDesign(db, id) {
+  const result = new HomeStore(db).read("astral-public:" + id, null);
+  return {
+    blueprintRevision: Number(result.layoutRevision),
+    ...(result.layout && { blueprint: result.layout }),
+  };
+}
+
+/** @param {ReturnType<typeof occupants>} roles @param {string} place @param {string} [sole] */
+function atPlace(roles, place, sole) {
+  return [...roles.values()]
+    .filter((v) => v.placeId === place && (!sole || v.resident.id === sole))
+    .map((v) => v.resident);
+}
+
+/** Build only this authorized photo's place. The operator's world index is never used
+ * as the source for a resident tool result.
+ * @param {any} runtime @param {string} type @param {string|undefined} ownerAgentId @param {{page?:number,social?:boolean}} [options] */
+export function astralHomePlace(
+  runtime,
+  type,
+  ownerAgentId,
+  { page, social = false } = {},
+) {
+  runtime.home.rosterRevision();
+  return runtime.gaia.readLayoutSnapshot(() => {
+    const db = runtime.gaia.layoutDatabase();
+    const roles = occupants(runtime, db);
+    const owner = type === "room" ? runtime.agent(ownerAgentId) : undefined;
+    const id = owner ? roles.get(owner.id)?.roomId : type;
+    return {
+      id: id ?? "room",
+      kind: type,
+      name: owner ? owner.name + "的房间" : placeNames[type],
+      ...(owner
+        ? {
+            ownerAgentId: owner.id,
+            ownerArt: roles.get(owner.id)?.resident.art,
+          }
+        : publicDesign(db, type)),
+      ...furnishings(runtime, type, owner?.id, page),
+      residents: id ? atPlace(roles, id, social ? owner?.id : undefined) : [],
+      facilities: owner ? [] : placedItems(db, type),
+    };
+  });
+}
+
+/** @param {any} runtime */
+export function astralGardenPlace(runtime) {
+  return runtime.gaia.readLayoutSnapshot(() => {
+    const db = runtime.gaia.layoutDatabase(),
+      garden = bedsAndServices(db);
+    return {
+      id: "garden",
+      kind: "garden",
+      name: placeNames.garden,
+      ...publicDesign(db, "garden"),
+      ...garden,
+      facilities: [...garden.facilities, ...placedItems(db, "garden")],
+      residents: atPlace(occupants(runtime, db), "garden"),
+    };
+  });
+}
+
+/** @param {Db} db @param {string} id @param {string} name @param {ReturnType<typeof occupants>} roles */
+function publicIsland(db, id, name, roles) {
+  return {
+    id,
+    kind: "island",
+    name,
+    ...publicDesign(db, id),
+    residents: atPlace(roles, id),
+    facilities: placedItems(db, id),
+  };
+}
+
+/** @param {Db} db @param {string} id */
+function expansionIsland(db, id) {
+  if (Object.hasOwn(placeNames, id)) return undefined;
+  return db
+    .prepare(
+      `
+    SELECT COALESCE(i.label, s.label, p.id) AS label FROM places p
+    LEFT JOIN creation_spaces s ON s.place_id=p.id
+    LEFT JOIN habitat_world_islands i ON i.place_id=p.id
+    WHERE p.id=? AND p.access='public'`,
+    )
+    .get(id);
+}
+
+/** @param {any} runtime @param {string} agentId */
+export function astralCurrentPublicIsland(runtime, agentId) {
+  const world = runtime.gaia.boundWorld(agentId);
+  if (!world) throw Error("HOME_SOURCE_DENIED");
+  return world.readSnapshot(() => {
+    /** @type {Db} */
+    const db = world.db;
+    const location = db
+      .prepare(
+        `
+      SELECT e.place_id,e.version FROM avatars a
+      JOIN entities e ON e.id=a.entity_id
+      JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation AND h.active=1
+      WHERE a.agent_id=? AND a.generation=?`,
+      )
+      .get(agentId, runtime.home.generation(agentId));
+    if (!location) throw Error("HOME_SOURCE_DENIED");
+    const id = String(location.place_id);
+    const island = expansionIsland(db, id);
+    if (!island) throw Error("HOME_SOURCE_DENIED");
+    const worldId = String(db.prepare("SELECT id FROM world").get()?.id);
+    return {
+      place: publicIsland(
+        db,
+        id,
+        String(island.label),
+        occupants(runtime, db, id),
+      ),
+      islandSource: { worldId, placeId: id },
+      locationVersion: Number(location.version),
+    };
+  });
+}
+
+/** Historical photos can be shared after leaving if their source is still public.
+ * @param {any} runtime @param {{worldId:string,placeId:string}} source */
+export function isPublicAstralIslandSource(runtime, source) {
+  return runtime.gaia.readLayoutSnapshot(() => {
+    /** @type {Db} */
+    const db = runtime.gaia.layoutDatabase();
+    return (
+      db.prepare("SELECT id FROM world").get()?.id === source.worldId &&
+      Boolean(expansionIsland(db, source.placeId))
+    );
+  });
+}
+
+/** @param {any} runtime */
+export function astralWorld(runtime) {
+  // Cold identity initialization writes and must precede the read snapshot.
+  runtime.home.rosterRevision();
+  return runtime.gaia.readLayoutSnapshot(() => {
+    /** @type {Db} */
+    const db = runtime.gaia.layoutDatabase();
+    const roles = occupants(runtime, db);
+    const rooms = new Map(
+      [...roles.values()].map((v) => [v.roomId, v.resident]),
+    );
+    const places = db
+      .prepare(
+        `SELECT p.id,p.access,COALESCE(i.label,s.label) AS label FROM places p
+      LEFT JOIN creation_spaces s ON s.place_id=p.id
+      LEFT JOIN habitat_world_islands i ON i.place_id=p.id ORDER BY p.id`,
+      )
+      .all()
+      .flatMap((row) => {
+        const id = String(row.id),
+          owner = rooms.get(id);
+        if (row.access !== "public" && !owner) return [];
+        const kind = owner
+          ? "room"
+          : Object.hasOwn(placeNames, id)
+            ? id
+            : "island";
+        const name = owner
+          ? owner.name + "的房间"
+          : String(row.label ?? placeNames[id] ?? id);
+        const layout = ["room", "hall", "living"].includes(kind)
+          ? furnishings(runtime, kind, owner?.id, undefined)
+          : {};
+        const garden = kind === "garden" ? bedsAndServices(db) : undefined;
+        return [
+          {
+            id,
+            kind,
+            name,
+            ...(owner
+              ? { ownerAgentId: owner.id, ownerArt: owner.art }
+              : { canDesign: true, ...publicDesign(db, id) }),
+            ...layout,
+            ...garden,
+            facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
+            residents: atPlace(roles, id),
+          },
+        ];
+      });
+    const visible = new Set(places.map((p) => p.id));
+    const edges = db
+      .prepare("SELECT from_id,to_id FROM connections ORDER BY from_id,to_id")
+      .all()
+      .filter(
+        (row) =>
+          visible.has(String(row.from_id)) && visible.has(String(row.to_id)),
+      )
+      .map((row) => ({ from: String(row.from_id), to: String(row.to_id) }));
+    return {
+      worldId: String(db.prepare("SELECT id FROM world").get()?.id),
+      places,
+      edges,
+    };
+  });
+}
+
+const change = z.strictObject({
+  placeId: z.string().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  requestId: z.uuid(),
+  blueprint: z.unknown(),
+});
+/** @param {any} runtime @param {unknown} input */
+export function savePublicBlueprint(runtime, input) {
+  if (
+    runtime.closed ||
+    runtime.updateMaintenance ||
+    runtime.maintenance.snapshot().active
+  )
+    throw Error("UPDATE_IN_PROGRESS");
+  const data = change.parse(input);
+  if (data.blueprint === undefined) throw Error("HOME_SCENE_INVALID");
+  /** @type {Db} */
+  const db = runtime.gaia.layoutDatabase();
+  const result = new HomeStore(db).commit(
+    "astral-public:" + data.placeId,
+    {
+      expectedRevision: data.expectedRevision,
+      requestId: data.requestId,
+      layout: data.blueprint,
+    },
+    null,
+    (value) => {
+      if (value !== null) validateSavedBlueprint(value);
+      return value;
+    },
+    runtime.now(),
+    {
+      beforeWrite() {
+        if (
+          !db
+            .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+            .get(data.placeId)
+        )
+          throw Error("HOME_WRITE_DENIED");
+      },
+      afterWrite(_key, _data, receipt) {
+        db.prepare(
+          `INSERT INTO events(at_ms,type,payload,place_id)
+        SELECT logical_ms,'habitat.astral-design-changed',?,? FROM world`,
+        ).run(
+          JSON.stringify({ layoutRevision: receipt.layoutRevision }),
+          data.placeId,
+        );
+      },
+    },
+  );
+  return { blueprintRevision: result.layoutRevision };
+}
