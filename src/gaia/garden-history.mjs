@@ -92,12 +92,23 @@ export function importGardenHistory(memory, world) {
   });
 }
 
-/** @param {Db} db @param {Fact} fact */
+/** @param {Db} db @param {Fact} fact @param {number} [atMs] */
 export function recordGardenFact(
   db,
   { type, clock, plants = [], actor, source, detail = {}, key },
+  atMs,
 ) {
   const record = () => {
+    if (atMs !== undefined) {
+      if (
+        !Number.isSafeInteger(atMs) ||
+        atMs < 0 ||
+        !db
+          .prepare("SELECT 1 FROM world WHERE logical_ms<=? AND target_ms>=?")
+          .get(atMs, atMs)
+      )
+        throw Error("GAIA_RULE_STATE_INVALID");
+    }
     const row = db
       .prepare(
         `
@@ -126,10 +137,10 @@ export function recordGardenFact(
       const event = db
         .prepare(
           `INSERT INTO events(at_ms,type,place_id,rule,payload)
-        SELECT logical_ms,'garden.fact',CASE WHEN ?='private_gift' THEN NULL ELSE 'garden' END,'garden.history','{}' FROM world
+        SELECT coalesce(?,logical_ms),'garden.fact',CASE WHEN ?='private_gift' THEN NULL ELSE 'garden' END,'garden.history','{}' FROM world
         RETURNING seq`,
         )
-        .get(type);
+        .get(atMs ?? null, type);
       if (!event) throw Error("GAIA_HOST_UNAVAILABLE");
       db.prepare("UPDATE history_garden_facts SET event_seq=? WHERE id=?").run(
         event.seq,
