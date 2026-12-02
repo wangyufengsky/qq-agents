@@ -28,7 +28,9 @@ export class HomeService {
   constructor(runtime) {
     this.runtime = runtime;
     this.store = new HomeStore(runtime.memory.db);
-    this.garden = new GardenService(runtime.memory);
+    this.garden = new GardenService(runtime.memory, (now, sample) =>
+      runtime.gaia.gardenTime(now, sample),
+    );
     this.garden.calendar.events.stories.recordObservation = (
       owner,
       moment,

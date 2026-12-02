@@ -106,6 +106,16 @@ export class GaiaHost {
     world.advance();
   }
 
+  /** @param {number} now @param {boolean} sample */
+  gardenTime(now, sample) {
+    if (!this.runtime.config.gaia.enabled)
+      return { id: "wall", ms: now, paused: false };
+    const world = this.#world;
+    if (!world || this.runtime.faults.has("gaia")) return null;
+    const clock = sample ? world.sampleTime(now) : world.clockState();
+    return { id: clock.worldId, ms: clock.targetMs, paused: clock.paused };
+  }
+
   /** @param {string} agentId */
   worldFor(agentId) {
     if (this.runtime.closed || !this.#roles().includes(agentId))
