@@ -36,7 +36,7 @@ export const SOURCES = Object.freeze({
     type: /** @type {const} */ ("diary"),
   },
   board: {
-    from: "dream_board_sources r",
+    from: "world_board_evidence r",
     cursor: "r.seq",
     type: /** @type {const} */ ("board"),
   },
@@ -90,7 +90,7 @@ export function dreamSources(runtime, ctx, limits) {
   const boardRestatement = (id) =>
     prepared(
       db,
-      "SELECT source_id FROM board_restatements WHERE entry_id=?",
+      "SELECT source_id FROM world_board_restatements WHERE entry_id=?",
     ).get(id);
 
   /** @param {string} id @param {number} beforeRevisionRow */

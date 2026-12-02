@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withExport } from "../src/memory/export.mjs";
+import { actor as societyActor } from "../src/gaia/society-state.mjs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { createGardenProperty } from "../src/gaia/property-items.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
@@ -23,7 +27,9 @@ import {
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
+  adminGardenView,
   performGardenAction,
+  subjectGardenView,
   subjectGardenGifts,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
@@ -878,11 +884,15 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
       harvestedAt: runtime.now(),
       plantId: "original-flower",
     });
-    world.db.prepare("INSERT INTO property_garden_merchants VALUES(?,1,?)").run(
-      "1:welcome-merchant",
+    world.db.exec(
+      "CREATE TABLE IF NOT EXISTS ecology_garden_events(day INTEGER PRIMARY KEY,value TEXT)",
+    );
+    world.db.prepare("INSERT INTO ecology_garden_events VALUES(1,?)").run(
       JSON.stringify({
         kind: "merchant",
+        id: "1:welcome-merchant",
         status: "open",
+        seedOffers: [],
         giftOffers: [{ giftId: "catnip-candy", stock: 1, price: 12 }],
         offers: [{ cropId: "sunflower", rates: { fine: 27 } }],
       }),
@@ -942,9 +952,15 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
   assert.equal(
     world.db
       .prepare(
-        "SELECT json_extract(value,'$.giftOffers[0].stock') AS stock FROM property_garden_merchants",
+        "SELECT json_extract(value,'$.giftOffers[0].stock') AS stock FROM ecology_garden_events",
       )
       .get().stock,
+    0,
+  );
+  assert.equal(adminGardenView(runtime).event.giftOffers[0].stock, 0);
+  assert.equal(
+    subjectGardenView(runtime, gardener.id, gardener.turnId, false).event
+      .giftOffers[0].stock,
     0,
   );
   const received = subjectGardenGifts(runtime, owner.id).personalGifts;
@@ -1046,4 +1062,140 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
     /GARDEN_FACILITY_ALREADY_BUILT/,
   );
   assert.equal(garden.requireState().balance, before);
+});
+
+test("native and compatible gifts archive once after receipt and export only proven owner-generation evidence", async (t) => {
+  const { runtime, garden, store } = setup(t, undefined, true);
+  runtime.syncGaia();
+  const world = runtime.gaia.boundWorld("agent-0");
+  const cutpoint = readCultivatedCutpoint(garden.db);
+  importCultivatedCutpoint(world.db, cutpoint);
+  withImmediateTransaction(world.db, () => {
+    installCultivatedGardenCommands(world.db, cutpoint.settings);
+    migrateLegacyGardenEconomy(garden.db, world.db);
+  });
+  const sender = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  const receiver = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-1", "@subject"),
+  );
+  const generation = runtime.home.generation(receiver.agentId);
+  const modelGiftItem = withImmediateTransaction(world.db, () =>
+    createSocietyItem(
+      { db: world.db },
+      { itemType: "memento", owner: societyActor(world.db, sender.agentId) },
+    ),
+  );
+  const native = await runtime.callTool(sender, "gaia_act", {
+    action: "item.offer",
+    target: modelGiftItem,
+    expectedVersion: 1,
+    recipient: receiver.agentId,
+    requestId: "delivery-native-confirm",
+  });
+  assert.equal(native.status, "succeeded");
+  const oldGiftItem = withImmediateTransaction(world.db, () =>
+    createGardenProperty(world.db, {
+      owner: {
+        kind: "admin",
+        id: "administrator",
+        generation: "instance",
+        name: "Administrator",
+      },
+      giftId: "catnip-candy",
+      name: "Candy",
+      usable: true,
+    }),
+  );
+  const compatibility = action(runtime, "delivery-compatible-confirm", {
+    kind: "send_gift",
+    itemId: oldGiftItem,
+    recipient: { kind: "agent", id: receiver.agentId },
+    note: "private-fixture-paper-note",
+  });
+  const harvestId = randomUUID();
+  withImmediateTransaction(world.db, () =>
+    addGardenHarvest(world.db, {
+      id: harvestId,
+      cropId: "sunflower",
+      plantedBy: sender.agentId,
+      quality: "fine",
+      quantity: 1,
+      harvestedAt: runtime.now(),
+    }),
+  );
+  const batch = action(runtime, "delivery-batch-confirm", {
+    kind: "gift",
+    harvestId,
+    quantity: 1,
+    recipient: { kind: "agent", id: receiver.agentId },
+  });
+  const receiverRows = () =>
+    store.db
+      .prepare(
+        `SELECT id,payload,body FROM events
+    WHERE agent_id=? AND json_type(payload,'$.propertyGift')='object' ORDER BY seq`,
+      )
+      .all(receiver.agentId);
+  assert.equal(receiverRows().length, 0);
+  const prepare = async (tool, args) => {
+    const result = await runtime.callModelTool(receiver, tool, args, {
+      deferInput: true,
+    });
+    return runtime.finalizeToolOutput(receiver, result, {
+      encode(value) {
+        const wire = JSON.stringify(value);
+        return { text: wire, wire };
+      },
+    });
+  };
+  const nativeView = await prepare("gaia_observe", {});
+  assert.equal(receiverRows().length, 0);
+  assert.ok(
+    runtime.commitToolOutput(receiver, nativeView.receipt, nativeView.wire),
+  );
+  assert.equal(receiverRows().length, 1);
+  const gardenView = await prepare("garden_read", { view: "gifts" });
+  assert.match(gardenView.wire, /private-fixture-paper-note/);
+  assert.ok(
+    runtime.commitToolOutput(receiver, gardenView.receipt, gardenView.wire),
+  );
+  assert.deepEqual(
+    receiverRows().map((row) => JSON.parse(row.payload).propertyGift.id),
+    [native.target, compatibility.transferId, batch.giftId],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(receiverRows()),
+    /private-fixture-paper-note/,
+  );
+  assert.ok(
+    subjectGardenGifts(runtime, receiver.agentId).items.some(({ evidenceId }) =>
+      receiverRows().some(({ id }) => id === evidenceId),
+    ),
+  );
+  const inline = () =>
+    store
+      .bind(receiver.agentId)
+      .export()
+      .tables.events.filter((row) => JSON.parse(row.payload).propertyGift);
+  const streamed = () =>
+    withExport(store, receiver.agentId, ({ path }) =>
+      JSON.parse(readFileSync(path, "utf8")).tables.events.filter(
+        (row) => JSON.parse(row.payload).propertyGift,
+      ),
+    );
+  assert.equal(inline().length, 3);
+  assert.equal((await streamed()).length, 3);
+
+  // A reused role ID cannot see receipts for the prior recipient generation.
+  world.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
+    .run(generation + "-renewed", receiver.agentId);
+  assert.equal(inline().length, 0);
+  assert.equal((await streamed()).length, 0);
 });

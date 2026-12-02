@@ -25,9 +25,6 @@ CREATE INDEX property_garden_actions_turn ON property_garden_actions(actor_id,tu
 `;
 
 export const gardenEconomySchema = `
-CREATE TABLE property_garden_merchants (
-  event_id TEXT PRIMARY KEY, day INTEGER NOT NULL UNIQUE, value TEXT NOT NULL
-);
 CREATE TABLE property_garden_craft_facilities (
   id TEXT PRIMARY KEY,
   built_day INTEGER NOT NULL,

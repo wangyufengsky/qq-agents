@@ -13,6 +13,7 @@ import {
   worldGardenCraftRecipes,
   worldGardenFacilities,
   worldGardenGifts,
+  worldGardenMerchant,
   worldGardenShelves,
   worldGardenStock,
 } from "../gaia/property-garden-view.mjs";
@@ -385,12 +386,22 @@ export function performGardenAction(runtime, actor, value) {
   );
 }
 
-/** @param {any} runtime */
-function propertyStock(runtime) {
+/** @param {any} runtime @param {GardenState} state */
+function propertyViewState(runtime, state) {
   const world = runtime.gaia?.gardenPropertyWorld();
-  return world && gardenPropertyPolicy(world.db)
-    ? worldGardenStock(world.db)
-    : undefined;
+  if (!world || !gardenPropertyPolicy(world.db)) return state;
+  const day =
+    Math.floor(
+      Number(
+        world.db.prepare("SELECT elapsed FROM ecology_garden").get()?.elapsed,
+      ) / DAY,
+    ) + 1;
+  const event = worldGardenMerchant(world.db, day);
+  return {
+    ...state,
+    ...worldGardenStock(world.db),
+    event: event ?? (state.event?.kind === "merchant" ? null : state.event),
+  };
 }
 
 /** @param {any} runtime @param {boolean} [collectVisitor] */
@@ -399,9 +410,12 @@ export function adminGardenView(runtime, collectVisitor = false) {
   const garden = runtime.home.garden;
   const roles = recipients(runtime);
   if (!garden.initialized()) return { initialized: false, roles };
-  const state = garden.read(
-    runtime.now(),
-    collectVisitor && !gardenPauseReason(runtime) ? instanceAdmin : undefined,
+  const state = propertyViewState(
+    runtime,
+    garden.read(
+      runtime.now(),
+      collectVisitor && !gardenPauseReason(runtime) ? instanceAdmin : undefined,
+    ),
   );
   const pauseReason =
     gardenPauseReason(runtime) ||
@@ -435,7 +449,6 @@ export function adminGardenView(runtime, collectVisitor = false) {
   return {
     initialized: true,
     ...state,
-    ...propertyStock(runtime),
     ...gardenWorkshop(runtime, state),
     almanac: garden.almanac(),
     plots: state.plots.map((plot) => ({
@@ -568,9 +581,12 @@ export function subjectGardenView(
   const garden = runtime.home.garden;
   const now = runtime.now();
   const active = collectVisitor && !gardenPauseReason(runtime);
-  const state = garden.read(
-    now,
-    active ? { kind: "agent", id: roleId, turnId } : undefined,
+  const state = propertyViewState(
+    runtime,
+    garden.read(
+      now,
+      active ? { kind: "agent", id: roleId, turnId } : undefined,
+    ),
   );
   const event = state.event;
   const observations =

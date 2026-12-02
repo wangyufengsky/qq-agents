@@ -44,7 +44,7 @@ function budget(db, owner, day, settings) {
 }
 
 /** @param {Db} db @param {Owner} owner */
-function shelf(db, owner) {
+export function worldGardenShelf(db, owner) {
   return db
     .prepare(
       `SELECT d.slot,i.item_type AS giftId,d.name,
@@ -66,7 +66,7 @@ function shelf(db, owner) {
 /** @param {Db} db @param {Owner[]} owners */
 export function worldGardenShelves(db, owners) {
   return owners.flatMap((owner) => {
-    const items = shelf(db, owner);
+    const items = worldGardenShelf(db, owner);
     const { kind, id, name } = owner;
     return items.length ? [{ owner: { kind, id, name }, items }] : [];
   });
@@ -116,9 +116,18 @@ export function worldGardenGifts(db, owner, day, settings) {
     }));
   return {
     items,
+    nativeReceived: db
+      .prepare(
+        `SELECT t.id,t.item AS itemId,json_extract(t.result,'$.eventSeq') AS eventSeq,
+      coalesce(json_extract(e.state,'$.work.name'),i.item_type) AS name
+      FROM property_transfers t JOIN society_items i ON i.id=t.item
+      JOIN entities e ON e.id=i.id WHERE t.source='gaia' AND t.recipient=? AND t.delivery_live=1
+      ORDER BY t.rowid DESC LIMIT 24`,
+      )
+      .all(key),
     received,
     sent,
-    shelf: shelf(db, owner),
+    shelf: worldGardenShelf(db, owner),
     budget: budget(db, owner, day, settings),
     receivedBatches: db
       .prepare(
@@ -194,4 +203,23 @@ export function worldGardenCraftRecipes(db) {
       .get(),
   );
   return gardenCraftRecipesFromLots(lots, rack);
+}
+
+/** @param {Db} db @param {number} day */
+export function worldGardenMerchant(db, day) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='ecology_garden_events' AND type='table'",
+      )
+      .get()
+  )
+    return undefined;
+  const row = db
+    .prepare(
+      `SELECT value FROM ecology_garden_events
+    WHERE day=? AND json_extract(value,'$.kind')='merchant'`,
+    )
+    .get(day);
+  return row ? JSON.parse(String(row.value)) : undefined;
 }

@@ -1,4 +1,5 @@
 // @ts-check
+import { propertyGiftRef } from "../gaia/property-gift-evidence.mjs";
 
 /**
  * Only events archived through the Gaia presentation receipt may serve as a
@@ -20,6 +21,13 @@ export function worldExperienceRoots(payload) {
   const { worldId, facts, eventSeq, status, gardenCareFact } = payload ?? {};
   if (typeof worldId !== "string" || !/^[a-f0-9-]{36}$/i.test(worldId))
     return [];
+  const gift = propertyGiftRef(payload.propertyGift);
+  if (gift)
+    return [
+      gift.eventSeq
+        ? `gaia:${worldId}:${gift.eventSeq}`
+        : `gaia:${worldId}:property:${gift.kind}:${gift.id}`,
+    ];
   const social = worldExperienceSocietySource(payload);
   if (social && positiveSequence(social.rootSeq))
     return [`gaia:${worldId}:${social.rootSeq}`];

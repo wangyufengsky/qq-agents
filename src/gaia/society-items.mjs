@@ -192,6 +192,7 @@ function settleGift(ctx, gift, status, recipient) {
       source: "gaia",
       result: { eventSeq },
       at: ctx.now,
+      live: false,
     });
   return { target: gift.id, eventSeq, version: gift.version + 1 };
 }

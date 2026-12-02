@@ -226,7 +226,7 @@ function deliverGardenPurchase(db, owner, recipient, sale) {
 function currentMerchant(db, day, eventId) {
   const row = db
     .prepare(
-      "SELECT value FROM property_garden_merchants WHERE day=? AND event_id=?",
+      "SELECT value FROM ecology_garden_events WHERE day=? AND json_extract(value,'$.id')=?",
     )
     .get(day, eventId);
   const event = row && JSON.parse(String(row.value));
@@ -461,9 +461,10 @@ function transactGardenProperty(
       if (offer.price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
       spendGiftBudget(db, actor, settings, day, at, action.kind, offer.price);
       offer.stock--;
-      db.prepare(
-        "UPDATE property_garden_merchants SET value=? WHERE day=?",
-      ).run(JSON.stringify(event), day);
+      db.prepare("UPDATE ecology_garden_events SET value=? WHERE day=?").run(
+        JSON.stringify(event),
+        day,
+      );
       return deliverGardenPurchase(db, actor, recipient, {
         giftId: action.giftId,
         price: offer.price,

@@ -7,6 +7,7 @@ import {
   assertRoomItemShareable,
 } from "../core/social-protection.mjs";
 import { HomeSocialService } from "./social-service.mjs";
+import { activeHabitatGardenResidents } from "../gaia/ecology-garden-residents.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
@@ -26,8 +27,10 @@ export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
     this.runtime = runtime;
-    this.garden = new GardenService(runtime.memory, (now, sample) =>
-      runtime.gaia.gardenTime(now, sample),
+    this.garden = new GardenService(
+      runtime.memory,
+      (now, sample) => runtime.gaia.gardenTime(now, sample),
+      () => activeHabitatGardenResidents(this.social.db),
     );
     this.garden.calendar.events.stories.recordObservation = (
       owner,

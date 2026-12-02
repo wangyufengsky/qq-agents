@@ -47,7 +47,6 @@ export function restoreAvatarOwnershipForTest(db) {
       DROP TABLE property_garden_ledger;
       DROP TABLE property_garden_stock;
       DROP TABLE property_garden_accounts;
-      DROP TABLE property_garden_merchants;
       DROP TABLE property_garden_craft_facilities;
       DROP TABLE property_garden_craft_sources;
       DROP TABLE property_garden_actions;

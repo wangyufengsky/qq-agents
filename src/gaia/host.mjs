@@ -26,6 +26,7 @@ import {
   gameSubworldStatus,
   readGameSubworld,
 } from "./subworld-game.mjs";
+import { attachWorldEvidence } from "../dream/board-history.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { sharedLayoutMigration } from "./habitat-layout.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
@@ -139,6 +140,11 @@ export class GaiaHost {
           .run(worldId);
       world.setupCommunity();
       initializeWorldLayouts(world.db);
+      attachWorldEvidence(
+        this.runtime.memory.db,
+        file,
+        String(world.db.prepare("SELECT id FROM world").get()?.id),
+      );
       migrateHomeSocial(world.db);
       const roles = new Set(this.#roles());
       world.releaseResidents((id) => !roles.has(id));

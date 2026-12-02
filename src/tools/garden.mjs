@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { mediaLease } from "./media-lease.mjs";
-import { offerGardenCareExperience } from "../gaia/experience.mjs";
+import {
+  offerGardenCareExperience,
+  offerGardenPropertyGiftExperience,
+} from "../gaia/experience.mjs";
 import {
   gardenPauseReason,
   allowsGardenPropertyRole,
@@ -228,7 +231,15 @@ export function gardenTool(
     if (view === "gifts") {
       if ((!subjectTurn || ctx.intentOnly || ctx.scheduleRunId) && !manages)
         throw Error("TOOL_DISABLED");
-      return subjectGardenGifts(runtime, role.id);
+      return offerGardenPropertyGiftExperience(
+        runtime,
+        ctx,
+        subjectGardenGifts(runtime, role.id),
+        () =>
+          (subjectTurn && !ctx.intentOnly && !ctx.scheduleRunId) ||
+          (gardenManagementTurn(runtime, ctx, role.id) &&
+            allowsGardenPropertyRole(runtime, role.id)),
+      );
     }
     if (view === "overview" && manages)
       return subjectGardenView(runtime, role.id, ctx.turnId);

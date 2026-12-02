@@ -27,6 +27,9 @@ const rabbit = { kind: "agent", id: "agent-1", turnId: "turn-rabbit" };
 function fixture(t, options = {}) {
   const store = new MemoryStore(options.file ?? ":memory:");
   t.after(() => store.close());
+  store.db.exec(
+    "CREATE TABLE home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL)",
+  );
   const garden = new GardenService(store);
   const people = [
     { ...cat, name: "猫猫", generation: randomUUID() },

@@ -115,18 +115,6 @@ export function migrateLegacyGardenEconomy(source, destination) {
         row.result,
       );
   }
-  if (hasTable(source, "garden_events")) {
-    const target = destination.prepare(
-      "INSERT INTO property_garden_merchants VALUES(?,?,?)",
-    );
-    for (const row of source
-      .prepare(
-        `SELECT day,value,json_extract(value,'$.id') AS id
-      FROM garden_events WHERE json_extract(value,'$.kind')='merchant' ORDER BY day`,
-      )
-      .iterate())
-      target.run(row.id, row.day, row.value);
-  }
   if (hasTable(source, "garden_facilities")) {
     const target = destination.prepare(
       "INSERT INTO property_garden_craft_facilities VALUES(?,?,?,?,?,NULL)",
