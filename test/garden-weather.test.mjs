@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
 import { gardenPriorities } from "../src/home/garden-console.mjs";
 import { gardenPublicSnapshot } from "../src/home/garden-public.mjs";
@@ -19,7 +19,7 @@ import { temp } from "./helpers.mjs";
 const admin = { kind: "admin", id: "administrator" };
 
 function fixture(t, kind = "cloud", edit = () => {}, file = ":memory:") {
-  const store = new MemoryStore(file);
+  const store = new LegacyGardenMemory(file);
   t.after(() => store.close());
   return use(store, kind, edit);
 }
@@ -255,7 +255,7 @@ test("two storms count at day end, evening shelter saves the crop, and shelter b
 
 test("cross-day configuration preserves the prior revision of days settled by the clock and reopens with exactly the committed results", (t) => {
   const file = path.join(temp(t), "weather.sqlite");
-  const store = new MemoryStore(file);
+  const store = new LegacyGardenMemory(file);
   const f = use(store, "storm");
   f.plant(1);
   f.advance(2 * DAY + HOUR);
@@ -275,7 +275,7 @@ test("cross-day configuration preserves the prior revision of days settled by th
   assert.equal(f.read().weatherRevision, 1);
   const saved = f.rows();
   store.close();
-  const restarted = new MemoryStore(file);
+  const restarted = new LegacyGardenMemory(file);
   t.after(() => restarted.close());
   const garden = new GardenService(restarted);
   assert.equal(garden.read(10 * DAY).running, false);
@@ -290,7 +290,7 @@ test("cross-day configuration preserves the prior revision of days settled by th
 });
 
 test("legacy weather starts neutral at the saved clock with no retrospective storms", (t) => {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
   const f = use(store);
   f.plant(1);

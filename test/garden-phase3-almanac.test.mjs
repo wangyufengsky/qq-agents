@@ -3,13 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
 const admin = { kind: "admin", id: "administrator" };
 
 function setup(t, customize = () => {}) {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
   let now = 0;
   let garden = new GardenService(store);

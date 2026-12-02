@@ -377,7 +377,10 @@ export class GardenService {
   syncClock(now, active, sample = true) {
     if (this.native) {
       try {
-        if (sample) this.native.world.sampleTime(now);
+        if (sample) {
+          this.native.world.sampleTime(now);
+          this.native.world.advance(now);
+        }
       } finally {
         this.runtimeActive = active;
       }

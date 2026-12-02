@@ -100,17 +100,12 @@ export function authoritativeHabitatReceipt(runtime, request, agentId) {
       const predicate =
         "WHERE actor_kind='agent' AND actor_id=? AND request_id=?";
       const world = runtime.gaia.gardenPropertyWorld();
-      const owned = world?.db
+      const row = world?.db
         .prepare(
           `${statement} property_garden_actions ${predicate}
         AND (actor_generation IS NULL OR actor_generation=?)`,
         )
         .get(agentId, request.source_key, request.generation);
-      const row =
-        owned ??
-        runtime.home.garden.db
-          .prepare(`${statement} garden_actions ${predicate}`)
-          .get(agentId, request.source_key);
       return row
         ? {
             domain: "garden",

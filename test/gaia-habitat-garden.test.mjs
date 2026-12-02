@@ -58,9 +58,11 @@ function setup(
   }
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].subject.offlineReview = true;
-  const { runtime, root, store } = fixture(t, { cfg });
   let now = 1000;
-  runtime.clock = () => new Date(now);
+  const { runtime, root, store } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+  });
   runtime.initializeRuntime();
   const garden = runtime.home.garden;
   const settings = defaultGardenSettings();

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { GardenService } from "../src/home/garden-service.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
@@ -13,7 +13,7 @@ const admin = { kind: "admin", id: "administrator" };
 const helper = { kind: "agent", id: "helper", turnId: "first-turn" };
 
 function setup(t, edit = () => {}, file = ":memory:") {
-  const store = new MemoryStore(file);
+  const store = new LegacyGardenMemory(file);
   t.after(() => store.close());
   const { db } = store;
   const garden = new GardenService(store);
@@ -310,7 +310,7 @@ test("online SQLite backups preserve the history, plant archives and administrat
   const history = garden.plantHistory({ plantId });
   const digest = garden.digest(admin);
   assert.equal((await backupDatabase(file, backupFile)).integrity, "ok");
-  const restoredStore = new MemoryStore(backupFile);
+  const restoredStore = new LegacyGardenMemory(backupFile);
   t.after(() => restoredStore.close());
   const restored = new GardenService(restoredStore);
   assert.deepEqual(restored.timeline(), timeline);

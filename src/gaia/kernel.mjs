@@ -340,9 +340,10 @@ export class WorldKernel {
     );
   }
 
-  advance() {
+  /** @param {number} [now] */
+  advance(now) {
     return withImmediateTransaction(this.db, () => {
-      const world = this.#sampleClock(this.#world());
+      const world = this.#sampleClock(this.#world(), now);
       const { processed, backlogged } = this.#advanceRules(world);
       return {
         logicalMs: world.logical_ms,
@@ -527,6 +528,15 @@ export class WorldKernel {
   /** @param {WorldRow} world @param {string} type @param {string} requestId */
   #setPaused(world, type, requestId) {
     const paused = type === "pause";
+    // Commit the active prefix before closing the world's clock. An unfinished
+    // batch remains retryable under the same request ID.
+    if (
+      paused &&
+      !world.paused &&
+      this.#cultivatedCalendar &&
+      !this.#settleBeforeMutation(world)
+    )
+      return { error: "GAIA_BACKLOG_PENDING" };
     this.db
       .prepare("UPDATE world SET paused=? WHERE id=?")
       .run(Number(paused), world.id);

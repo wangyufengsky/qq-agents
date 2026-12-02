@@ -42,8 +42,15 @@ function receipt(row) {
 export class GardenDelegations {
   constructor(runtime, home) {
     this.runtime = runtime;
-    this.garden = home.garden;
-    this.db = runtime.memory.db;
+    this.home = home;
+  }
+
+  get garden() {
+    return this.home.garden;
+  }
+
+  get db() {
+    return this.garden.db;
   }
 
   isAdmin(agent, source) {
@@ -142,7 +149,7 @@ export class GardenDelegations {
       r = this.runtime;
     const event = this.authority(agent, source, eventId);
     if (!event) throw Error("GARDEN_DELEGATION_SOURCE_DENIED");
-    return r.memory.transaction(() => {
+    return this.garden.store.transaction(() => {
       const state = this.state(now);
       const prior = this.db
         .prepare(
@@ -213,7 +220,7 @@ export class GardenDelegations {
   origin(ctx, kind, input) {
     const { agent, generation, now } = this.scope(ctx, false);
     const { delegationId } = delegationRef.parse(input);
-    return this.runtime.memory.transaction(() => {
+    return this.garden.store.transaction(() => {
       let row = this.read(generation, delegationId);
       if (row.source !== ctx.conversation)
         throw Error("GARDEN_DELEGATION_NOT_FOUND");
@@ -227,7 +234,7 @@ export class GardenDelegations {
   execute(ctx, kind, requestId, input) {
     const { agent, generation, now } = this.scope(ctx, true);
     const { delegationId } = delegationRef.parse(input);
-    return this.runtime.memory.transaction(() => {
+    return this.garden.store.transaction(() => {
       const state = this.state(now);
       let row = this.refresh(
         agent,

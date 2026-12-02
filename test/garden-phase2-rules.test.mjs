@@ -9,13 +9,13 @@ import {
   gardenSettings,
 } from "../src/home/garden-rules.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
 const admin = { kind: "admin", id: "administrator" };
 
 function setup(t, rules) {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
   const garden = new GardenService(store);
   let now = 0;

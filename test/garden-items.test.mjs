@@ -15,7 +15,7 @@ import { gardenGiftSources } from "../src/home/garden-gift-sources.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture as runtimeFixture, temp } from "./helpers.mjs";
@@ -25,7 +25,7 @@ const cat = { kind: "agent", id: "agent-0", turnId: "turn-cat" };
 const rabbit = { kind: "agent", id: "agent-1", turnId: "turn-rabbit" };
 
 function fixture(t, options = {}) {
-  const store = new MemoryStore(options.file ?? ":memory:");
+  const store = new LegacyGardenMemory(options.file ?? ":memory:");
   t.after(() => store.close());
   store.db.exec(
     "CREATE TABLE home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL)",
@@ -290,7 +290,7 @@ test("opening a three-slot gift database preserves transfers and expands its con
   `);
   legacy.close();
   for (const slot of [3, 16]) {
-    const store = new MemoryStore(file);
+    const store = new LegacyGardenMemory(file);
     try {
       const { db } = store;
       assert.deepEqual(
@@ -334,7 +334,7 @@ test("backup restores private shelf, budget and replay, while an identity replac
   f.act(cat, { kind: "display_gift", itemId: receipt.itemId, slot: 3 });
   const copy = path.join(root, "garden-restored.sqlite");
   await backupDatabase(file, copy);
-  const restored = new MemoryStore(copy);
+  const restored = new LegacyGardenMemory(copy);
   t.after(() => restored.close());
   const garden = new GardenService(restored);
   const asRabbit = f.people[1];

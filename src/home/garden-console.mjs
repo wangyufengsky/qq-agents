@@ -332,7 +332,7 @@ export function performGardenAction(runtime, actor, value) {
   const owner = giftPerson(runtime, actor);
   if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
   const world = gardenPropertyWorldForAction(runtime, value);
-  if (world) {
+  if (world && (!garden.native || !cultivatedGardenHandles(value))) {
     const boundActor =
       actor.kind === "agent"
         ? { ...owner, kind: actor.kind, turnId: actor.turnId }

@@ -14,11 +14,11 @@ import {
 import { projectPlant } from "../src/gaia/ecology-cultivated.mjs";
 import { defaultGardenSettings, HOUR } from "../src/home/garden-rules.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
 test("a cutpoint captures a partially grown crop without touching the source or replaying facts", (t) => {
-  const old = new MemoryStore(":memory:");
+  const old = new LegacyGardenMemory(":memory:");
   const world = new WorldKernel(":memory:", { create: true, clock: () => 0 });
   t.after(() => {
     old.close();
@@ -106,7 +106,7 @@ test("a cutpoint captures a partially grown crop without touching the source or 
 
 test("all three kinds settle in one WorldKernel batch, with one rollback and no repeated bloom", (t) => {
   let now = 0;
-  const old = new MemoryStore(":memory:");
+  const old = new LegacyGardenMemory(":memory:");
   const world = new WorldKernel(":memory:", { create: true, clock: () => now });
   t.after(() => {
     old.close();

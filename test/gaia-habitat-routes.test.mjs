@@ -253,9 +253,9 @@ test("the actual garden replaces sample entities and a resident's action reaches
   );
   const committed = await runtime.callTool(owner, "gaia_act", req);
   await runtime.callTool(owner, "gaia_act", req);
-  const rows = store.db
+  const rows = garden.db
     .prepare(
-      "SELECT seq,at FROM garden_actions WHERE actor_kind='agent' AND actor_id='agent-0'",
+      "SELECT seq,at FROM property_garden_actions WHERE actor_kind='agent' AND actor_id='agent-0'",
     )
     .all();
   assert.equal(rows.length, 1);
@@ -592,8 +592,10 @@ test("both tool entries present one garden care fact with a shared Dream root", 
   assert.equal(second.gardenCareFact.id, direct.careFactId);
   assert.notEqual(direct.careFactId, delivered.careFactId);
   assert.equal(
-    store.db
-      .prepare("SELECT count(*) AS n FROM garden_facts WHERE type='water'")
+    garden.db
+      .prepare(
+        "SELECT count(*) AS n FROM history_garden_facts WHERE type='water'",
+      )
       .get().n,
     2,
   );
@@ -619,8 +621,9 @@ test("both tool entries present one garden care fact with a shared Dream root", 
     dream().readLineage(first.id).roots[0].key,
     `gaia:${first.worldId}:garden:${first.gardenCareFact.id}`,
   );
-  store.db
-    .prepare("DELETE FROM garden_facts WHERE id=?")
+  runtime.gaia
+    .publicWorld()
+    .db.prepare("DELETE FROM history_garden_facts WHERE id=?")
     .run(direct.careFactId);
   assert.deepEqual(
     (await lookup()).items.map(({ id }) => id),

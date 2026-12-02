@@ -491,6 +491,14 @@ export class GaiaHost {
     return habitatActionStatus(this.runtime, ctx, requestId);
   }
 
+  publicWorld() {
+    if (this.runtime.closed) {
+      if (this.#world) return this.#world;
+      throw Error("GAIA_HOST_UNAVAILABLE");
+    }
+    return this.#open();
+  }
+
   layoutDatabase() {
     return this.#open().db;
   }

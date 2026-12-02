@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { GardenService } from "../src/home/garden-service.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture, temp } from "./helpers.mjs";
 
@@ -16,7 +16,7 @@ const recipient = { kind: "agent", id: "agent-1" };
 const LEASE = 15_000;
 
 function setup(t, update = () => {}) {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
   const garden = new GardenService(store);
   const settings = defaultGardenSettings();
@@ -54,7 +54,7 @@ test("an existing memory database opens without initializing a garden and backup
     );
     legacy.close();
   }
-  const store = new MemoryStore(file);
+  const store = new LegacyGardenMemory(file);
   const garden = new GardenService(store);
   try {
     assert.throws(() => garden.read(0), /GARDEN_NOT_INITIALIZED/);
@@ -78,7 +78,7 @@ test("an existing memory database opens without initializing a garden and backup
   } finally {
     store.close();
   }
-  const restored = new MemoryStore(copy);
+  const restored = new LegacyGardenMemory(copy);
   try {
     const garden = new GardenService(restored);
     const state = garden.initialize(DAY);
@@ -374,7 +374,7 @@ test("a failed garden checkpoint leaves global pause available and retries the f
 test("an interrupted framework reopens at the last durable clock checkpoint", (t) => {
   const root = temp(t);
   const file = path.join(root, "memory.sqlite");
-  let store = new MemoryStore(file);
+  let store = new LegacyGardenMemory(file);
   try {
     let garden = new GardenService(store);
     garden.initialize(0);
@@ -384,7 +384,7 @@ test("an interrupted framework reopens at the last durable clock checkpoint", (t
     garden.syncClock(22_000, true);
     assert.equal(garden.read(22_000).clock, 22_000);
     store.close();
-    store = new MemoryStore(file);
+    store = new LegacyGardenMemory(file);
     garden = new GardenService(store);
     assert.equal(garden.read(DAY).clock, 20_000);
     garden.syncClock(DAY, true);

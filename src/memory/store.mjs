@@ -24,7 +24,6 @@ import {
   exportHeader,
   withExportManifest,
 } from "./export-format.mjs";
-import { initializeGardenTables } from "../home/garden-schema.mjs";
 import { initializeDesktopObservationSummaries } from "./desktop-observation-summaries.mjs";
 import {
   initializeDesktopArchive,
@@ -233,7 +232,6 @@ export class MemoryStore {
             )
             .all())
             reconcileDreamPurges(this.bind(agent_id));
-        initializeGardenTables(this.db);
       });
     } catch (error) {
       this.db.close();

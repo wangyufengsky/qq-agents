@@ -7,14 +7,12 @@ import {
   assertRoomItemShareable,
 } from "../core/social-protection.mjs";
 import { HomeSocialService } from "./social-service.mjs";
-import { activeHabitatGardenResidents } from "../gaia/ecology-garden-residents.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
 import { assertHabitatVisitGrant } from "../gaia/habitat-visit.mjs";
 import { StoryCircle } from "./story-circle.mjs";
-import { recordGardenObservation } from "./garden-console.mjs";
-import { GardenService } from "./garden-service.mjs";
+import { createCultivatedGardenService } from "../gaia/ecology-garden-runtime.mjs";
 import { GardenDelegations } from "./garden-delegations.mjs";
 import { HomeStore } from "./store.mjs";
 import {
@@ -27,16 +25,6 @@ export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
     this.runtime = runtime;
-    this.garden = new GardenService(
-      runtime.memory,
-      (now, sample) => runtime.gaia.gardenTime(now, sample),
-      () => activeHabitatGardenResidents(this.social.db),
-    );
-    this.garden.calendar.events.stories.recordObservation = (
-      owner,
-      moment,
-      now,
-    ) => recordGardenObservation(runtime, owner.id, moment, now);
     this.stories = new StoryCircle(() => runtime.gaia.layoutDatabase());
     this.gardenDelegations = new GardenDelegations(runtime, this);
     this.identityReady = false;
@@ -51,6 +39,16 @@ export class HomeService {
       },
     });
     this.rooms = new HomeRooms(this);
+  }
+  /** @type {ReturnType<typeof createCultivatedGardenService>|undefined} */
+  #garden;
+  get garden() {
+    const world = this.runtime.gaia.publicWorld();
+    if (this.#garden?.native?.world !== world)
+      this.#garden = createCultivatedGardenService(world);
+    return /** @type {ReturnType<typeof createCultivatedGardenService>} */ (
+      this.#garden
+    );
   }
   syncAgents() {
     this.identityReady = false;

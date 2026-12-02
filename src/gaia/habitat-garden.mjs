@@ -19,7 +19,9 @@ import {
 export function advanceHabitatGarden(runtime, sample = true) {
   runtime.home.garden.syncClock(
     runtime.now(),
-    !runtime.closed && !gardenPauseReason(runtime),
+    !runtime.closed &&
+      !runtime.faults.has("gaia") &&
+      !gardenPauseReason(runtime),
     sample,
   );
 }

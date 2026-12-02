@@ -3,7 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { WorldGardenJournal } from "../src/home/garden-journal.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import {
   importGardenHistory,
   recordGardenFact,
@@ -12,7 +12,7 @@ import { temp } from "./helpers.mjs";
 
 test("cut garden history keeps sparse keys, privacy, reader offsets and atomic native event identities", (t) => {
   const dir = temp(t);
-  const source = new MemoryStore(path.join(dir, "memory.sqlite"));
+  const source = new LegacyGardenMemory(path.join(dir, "memory.sqlite"));
   const world = new WorldKernel(path.join(dir, "world.sqlite"), {
     create: true,
     clock: () => 1,

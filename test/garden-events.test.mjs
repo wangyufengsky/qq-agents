@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { GardenService } from "../src/home/garden-service.mjs";
@@ -39,7 +39,7 @@ function rules(kind, patches = {}) {
   return value;
 }
 function setup(t, settings) {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
   const garden = new GardenService(store);
   let now = 0;
@@ -287,7 +287,7 @@ test("recipient sees authoritative gift evidence in a subject turn and can cite 
   const { diary, evidenceId } = result;
   const backup = path.join(f.root, "gift-backup.sqlite");
   assert.equal((await backupDatabase(store.file, backup)).integrity, "ok");
-  const restored = new MemoryStore(backup);
+  const restored = new LegacyGardenMemory(backup);
   t.after(() => restored.close());
   assert.equal(
     restored.db
@@ -394,7 +394,7 @@ for (const speed of [1, 4]) {
     assert.equal(r.subjectInbox.dispatch(r.agent(agentId)), false);
     const copy = path.join(f.root, "copy.sqlite");
     await backupDatabase(f.store.file, copy);
-    const restored = new MemoryStore(copy);
+    const restored = new LegacyGardenMemory(copy);
     t.after(() => restored.close());
     const reopened = new GardenService(restored);
     const paused = reopened.read(now);
@@ -803,7 +803,7 @@ test("configured merchant garden and buyback slots freeze quotes separately", (t
 test("backup retains unopened bag order, frozen crop rules and one reproducible draw across plots", async (t) => {
   const { root } = fixture(t);
   const file = path.join(root, "portable-garden.sqlite");
-  const original = new MemoryStore(file);
+  const original = new LegacyGardenMemory(file);
   t.after(() => original.close());
   const garden = new GardenService(original);
   const settings = rules("mystery-seed-bag");
@@ -821,7 +821,7 @@ test("backup retains unopened bag order, frozen crop rules and one reproducible 
   garden.act(boughtAt, admin, receipt);
   const copy = path.join(root, "portable-copy.sqlite");
   await backupDatabase(file, copy);
-  const restored = new MemoryStore(copy);
+  const restored = new LegacyGardenMemory(copy);
   t.after(() => restored.close());
   const reopened = new GardenService(restored);
   reopened.syncClock(boughtAt, true);

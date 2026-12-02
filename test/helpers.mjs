@@ -116,7 +116,7 @@ export class FakeTransport extends EventEmitter {
 }
 export function fixture(
   t,
-  { run = async () => {}, cfg = config(), createDesktopHost } = {},
+  { run = async () => {}, cfg = config(), createDesktopHost, clock } = {},
 ) {
   const root = temp(t),
     store = new MemoryStore(path.join(root, "memory.sqlite")),
@@ -124,6 +124,7 @@ export function fixture(
   const backends = [];
   const runtime = new Runtime({
     memory: store,
+    clock,
     configStore,
     createDesktopHost,
     backendFactory: () => {
