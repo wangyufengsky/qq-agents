@@ -183,42 +183,44 @@ export function checkMissingPersonalDatabase(root, config) {
     throw Error("GAIA_MEMORY_DATABASE_MISSING");
 }
 
-/** @param {ReturnType<typeof selectedWorldPaths>} paths */
-export function checkWorldStartup(paths) {
+/** @param {string} file @param {(db:DatabaseSync)=>void} read */
+function readStartupDatabase(file, read) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    read(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** @param {ReturnType<typeof selectedWorldPaths>} paths
+ * @param {typeof readStartupDatabase} [inspect] */
+export function checkWorldStartup(paths, inspect = readStartupDatabase) {
   if (paths.current) {
-    const memory = new DatabaseSync(path.join(paths.data, "memory.sqlite"), {
-      readOnly: true,
-    });
-    let world;
-    try {
-      assertPersonalWorldBinding(memory, paths.current);
-      world = new DatabaseSync(path.join(paths.data, "gaia", "gaia.sqlite"), {
-        readOnly: true,
-      });
-      const binding = importedWorldBinding(world);
-      if (
-        !binding ||
-        binding.cutId !== paths.current.cutId ||
-        binding.installationId !== paths.current.installationId ||
-        binding.worldId !== paths.current.worldId
-      )
-        throw conflict();
-    } catch (cause) {
-      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause });
-    } finally {
+    const active = paths.current;
+    inspect(path.join(paths.data, "memory.sqlite"), (memory) => {
       try {
-        world?.close();
-      } finally {
-        memory.close();
+        assertPersonalWorldBinding(memory, active);
+        inspect(path.join(paths.data, "gaia", "gaia.sqlite"), (world) => {
+          const binding = importedWorldBinding(world);
+          if (
+            !binding ||
+            binding.cutId !== active.cutId ||
+            binding.installationId !== active.installationId ||
+            binding.worldId !== active.worldId
+          )
+            throw conflict();
+        });
+      } catch (cause) {
+        throw Error("GAIA_HABITAT_MIGRATION_CONFLICT", { cause });
       }
-    }
+    });
     return;
   }
   checkMissingPersonalDatabase(paths.data, paths.config);
   const file = path.join(paths.data, "memory.sqlite");
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
+  inspect(file, (db) => {
     if (
       db
         .prepare(
@@ -235,13 +237,10 @@ export function checkWorldStartup(paths) {
         "gaia.sqlite",
       );
       if (!fs.existsSync(worldFile)) throw Error("GAIA_HOST_UNAVAILABLE");
-      const world = new DatabaseSync(worldFile, { readOnly: true });
-      try {
+      inspect(worldFile, (world) => {
         if (world.prepare("SELECT id FROM world").get()?.id !== expected)
           throw conflict();
-      } finally {
-        world.close();
-      }
+      });
     }
     if (
       db
@@ -251,7 +250,5 @@ export function checkWorldStartup(paths) {
         .get()
     )
       throw conflict();
-  } finally {
-    db.close();
-  }
+  });
 }

@@ -168,6 +168,8 @@ export function packRecord(db, id, version) {
 /** @param {{db:Db}} world */
 export function listWorldPacks(world) {
   state(world);
+  if (Number(world.db.prepare("PRAGMA user_version").get()?.user_version) < 5)
+    return [];
   const get = registryReader(world.db);
   return world.db
     .prepare("SELECT * FROM world_packs ORDER BY pack_id,version")

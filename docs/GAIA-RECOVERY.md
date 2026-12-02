@@ -41,6 +41,18 @@ node src/gaia/cli.mjs events --data ./private-restore
 
 两份库的配对备份只保存数据库内容。整套恢复需要同一时刻的世界图片、语音、本地文件、配置和部署元数据。数据库与附件共同校验的停写切点见[迁移指南](MIGRATION.md#gaia-统一世界升级)。旧公共布局若曾在两份库之间移交，还要核对同一切点的迁移标记。棋局继续使用独立游戏库，按原游戏域备份与恢复；保留相应的房间标识可沿 Gaia 活动引用回查。
 
+## 只读核验旧世界库
+
+旧世界目录中有 `gaia.sqlite` 时，可直接使用以下命令。将同一切点的 `gaia.sqlite-wal` 与主库一起保留，命令会读取其中已提交的状态和事件。支持 schema 1 起的世界，也可查看后来版本已有的世界包。旧版没有世界包功能时返回空清单。已标记退役的外置世界可按原目录核验。已登记的独立世界和带身份的退役标记须与库内世界 ID 一致。
+
+```sh
+node src/gaia/cli.mjs status --data ./private-old-world
+node src/gaia/cli.mjs events --data ./private-old-world --after 0 --limit 100
+node scripts/gaia-packs.mjs list --data ./private-old-world
+```
+
+核验使用临时文件读取，原目录不创建 SQLite 边车或新库。复制期间若原文件发生变化，命令会报告读取失败，可在确认来源是稳定的冷库或一致备份后重试。
+
 ## 只读核对单件物品
 
 用已确认的世界数据库文件路径检查旧数据，推荐传入一致备份的世界库。

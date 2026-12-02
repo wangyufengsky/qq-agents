@@ -406,6 +406,15 @@ export class WorldKernel {
 
   #snapshot() {
     const world = this.#world();
+    const schemaVersion = Number(
+      this.db.prepare("PRAGMA user_version").get()?.user_version,
+    );
+    const unifiedGrowth = schemaVersion >= 6;
+    const pendingRules = this.db.prepare(
+      `SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules
+      ${unifiedGrowth ? "WHERE blocked=0 AND (growth_source IS NULL OR growth_source='genesis' OR rule=?)" : ""}
+      ORDER BY due_ms,id`,
+    );
     return {
       worldId: world.id,
       logicalMs: world.logical_ms,
@@ -414,7 +423,10 @@ export class WorldKernel {
       paused: Boolean(world.paused),
       backlogMs: world.target_ms - world.logical_ms,
       backlogged: Boolean(
-        nextWorldDeadline(this.db)(world.logical_ms, world.target_ms),
+        nextWorldDeadline(this.db, schemaVersion)(
+          world.logical_ms,
+          world.target_ms,
+        ),
       ),
       ruleVersion: world.rule_version,
       places: this.db
@@ -434,11 +446,9 @@ export class WorldKernel {
           ...entity,
           state: JSON.parse(/** @type {string} */ (entity.state)),
         })),
-      pendingRules: this.db
-        .prepare(
-          "SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules WHERE blocked=0 AND (growth_source IS NULL OR growth_source='genesis' OR rule=?) ORDER BY due_ms,id",
-        )
-        .all(STAGE_TRANSITION_RULE),
+      pendingRules: unifiedGrowth
+        ? pendingRules.all(STAGE_TRANSITION_RULE)
+        : pendingRules.all(),
     };
   }
 

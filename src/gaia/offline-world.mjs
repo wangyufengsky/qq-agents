@@ -17,6 +17,10 @@ import {
 import { registeredWorldId } from "./host-identity.mjs";
 import { createCultivatedGardenService } from "./ecology-garden-runtime.mjs";
 import { WorldKernel } from "./kernel.mjs";
+import {
+  copyInspectionSnapshot,
+  readInspectionSnapshot,
+} from "./inspection-snapshot.mjs";
 
 const standaloneDescriptor = "standalone-world.json";
 
@@ -80,20 +84,24 @@ export function openOfflineWorld(
     ["config.json", "memory.sqlite", currentFile, "world-generations"].some(
       (name) => fs.existsSync(path.join(root, name)),
     );
+  const separateRetiredWorld =
+    fs.existsSync(path.join(dir, retiredWorldFile)) &&
+    !fs.existsSync(path.join(parent, currentFile));
   if (
-    (fs.existsSync(path.join(dir, retiredWorldFile)) &&
-      !fs.existsSync(path.join(parent, currentFile))) ||
+    (separateRetiredWorld && !readOnly) ||
     fs.existsSync(path.join(dir, "checkpoint.json")) ||
     fs.existsSync(path.join(dir, stateFile)) ||
     fs.existsSync(path.join(parent, stateFile))
   )
     throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
-  const root = looksInstalled(dir)
-    ? dir
-    : path.basename(dir) === "gaia" &&
-        (looksInstalled(parent) || hasLock(parent))
-      ? parent
-      : undefined;
+  const root = separateRetiredWorld
+    ? undefined
+    : looksInstalled(dir)
+      ? dir
+      : path.basename(dir) === "gaia" &&
+          (looksInstalled(parent) || hasLock(parent))
+        ? parent
+        : undefined;
   if (!root && initialize) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     dir = fs.realpathSync(dir);
@@ -102,19 +110,53 @@ export function openOfflineWorld(
   const lock = lockRoot
     ? acquireProcessLock(lockRoot, { recover: initialize && !root })
     : undefined;
-  let opened, personalHistory, expectedWorldId;
+  /** @type {WorldKernel|undefined} */
+  let opened;
+  let personalHistory, expectedWorldId;
+  /** @type {ReturnType<typeof copyInspectionSnapshot>|undefined} */
+  let snapshot;
+  const close = () => {
+    try {
+      opened?.close();
+    } finally {
+      try {
+        snapshot?.close();
+      } finally {
+        lock?.release();
+      }
+    }
+  };
   try {
     if (root) {
       const active = selectedWorldPaths(root);
-      checkWorldStartup(active);
+      checkWorldStartup(active, readOnly ? readInspectionSnapshot : undefined);
       dir = path.join(path.dirname(active.config), "gaia");
       const memory = path.join(active.data, "memory.sqlite");
       expectedWorldId = active.current?.worldId;
       if (fs.existsSync(memory) && (!readOnly || !expectedWorldId)) {
-        personalHistory = new DatabaseSync(memory, { readOnly: true });
-        const registered = registeredWorldId(personalHistory);
+        if (!readOnly)
+          personalHistory = new DatabaseSync(memory, { readOnly: true });
+        const registered = personalHistory
+          ? registeredWorldId(personalHistory)
+          : readInspectionSnapshot(memory, registeredWorldId);
         expectedWorldId ??=
           typeof registered === "string" ? registered : undefined;
+      }
+    }
+    if (readOnly && !root) {
+      for (const name of [retiredWorldFile, standaloneDescriptor]) {
+        const marker = path.join(dir, name);
+        if (!fs.existsSync(marker)) continue;
+        const record = readState(marker);
+        const recorded = record?.worldId;
+        if (recorded === undefined && name === retiredWorldFile) continue;
+        if (
+          typeof recorded !== "string" ||
+          !recorded ||
+          (expectedWorldId !== undefined && expectedWorldId !== recorded)
+        )
+          throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+        expectedWorldId = recorded;
       }
     }
     const database = path.join(dir, "gaia.sqlite");
@@ -122,7 +164,8 @@ export function openOfflineWorld(
       !root && !readOnly
         ? standaloneOwner(dir, database, initialize)
         : undefined;
-    const world = new WorldKernel(database, {
+    if (readOnly) snapshot = copyInspectionSnapshot(database);
+    const world = new WorldKernel(snapshot?.file ?? database, {
       create: owner?.phase === "initializing",
       readOnly,
       personalHistory,
@@ -147,20 +190,10 @@ export function openOfflineWorld(
     return {
       world,
       initialized,
-      close: () => {
-        try {
-          world.close();
-        } finally {
-          lock?.release();
-        }
-      },
+      close,
     };
   } catch (error) {
-    try {
-      opened?.close();
-    } finally {
-      lock?.release();
-    }
+    close();
     throw error;
   } finally {
     personalHistory?.close();
