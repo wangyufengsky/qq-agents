@@ -32,7 +32,7 @@ function turn(memory, session, index, extra = {}) {
 }
 
 test("admin transcript isolates QQ, desktop, subject, protected work and role ownership", async (t) => {
-  const f = fixture(t, { cfg: config(2) });
+  const f = fixture(t, { cfg: config(2), splitInstallation: true });
   const m = f.store.bind("agent-0");
   const sid = randomUUID();
   const session = { backend: "codex", id: sid };

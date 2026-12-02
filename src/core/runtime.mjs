@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
 import { DreamScheduler } from "../dream/scheduler.mjs";
@@ -151,6 +152,7 @@ export class Runtime {
   constructor({
     configStore,
     memory,
+    installationRoot = dirname(memory.file),
     backendFactory,
     transportFactory = (c) => new OneBot(c),
     clock = () => new Date(),
@@ -162,6 +164,7 @@ export class Runtime {
     Object.assign(this, {
       configStore,
       memory,
+      installationRoot,
       backendFactory,
       transportFactory,
       clock,

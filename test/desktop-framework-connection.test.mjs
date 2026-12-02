@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,7 +21,7 @@ async function setup(t, listenPort) {
     await writeFile(path + ".next", data);
     await rename(path + ".next", path);
   };
-  return { connection, replace };
+  return { connection, replace, root };
 }
 
 async function waitForConnection(connection, predicate) {
@@ -80,5 +80,39 @@ test("desktop connection recovers from missing credentials with an explicit port
   connection.close();
   await assert.rejects(connection.get(), {
     message: "DESKTOP_CONNECTION_FAILED",
+  });
+});
+
+test("manual desktop launch discovers the active generation and tracks its configuration", async (t) => {
+  const { connection, replace, root } = await setup(t);
+  const state = {
+    format: 1,
+    cutId: "c".repeat(64),
+    installationId: "00000000-0000-4000-8000-000000000001",
+    worldId: "00000000-0000-4000-8000-000000000002",
+    phase: "open",
+  };
+  const relative = join("world-generations", state.cutId);
+  await mkdir(join(root, relative, "gaia"), { recursive: true });
+  await replace(
+    join(relative, "unification-state.json"),
+    JSON.stringify(state),
+  );
+  await replace(join(relative, "memory.sqlite"), "");
+  await replace(join(relative, "gaia", "gaia.sqlite"), "");
+  await replace(join(relative, "config.json"), JSON.stringify({ port: 4321 }));
+  await replace("config.json", JSON.stringify({ port: 4123 }));
+  await replace("desktop-home-token", initialToken);
+  await replace(
+    "unification-current.json",
+    JSON.stringify({ ...state, configPath: null }),
+  );
+  assert.equal((await connection.get()).port, 4321);
+  await replace(join(relative, "config.json"), JSON.stringify({ port: 5432 }));
+  await waitForConnection(connection, (value) => value.port === 5432);
+  await rm(join(root, "unification-current.json"));
+  connection.invalidate();
+  await assert.rejects(connection.get(), {
+    message: "DESKTOP_CONNECTION_INVALID",
   });
 });

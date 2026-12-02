@@ -56,11 +56,7 @@ export class GameHost {
     if (this.kernel) return;
     const database =
       this.database ||
-      path.join(
-        path.dirname(this.runtime.memory.file),
-        "games",
-        "rooms.sqlite",
-      );
+      path.join(this.runtime.installationRoot, "games", "rooms.sqlite");
     mkdirSync(path.dirname(database), { recursive: true, mode: 0o700 });
     const p = this.policy;
     Object.assign(
