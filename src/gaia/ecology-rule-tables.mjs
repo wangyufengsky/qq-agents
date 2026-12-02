@@ -4,6 +4,8 @@
 
 // The application always uses this fixed world schema.
 const world = Object.freeze({
+  weather_seed_query:
+    "SELECT weather_seed AS seed FROM ecology_garden WHERE id=1",
   garden_board_notes: "ecology_garden_board_notes",
   garden_rumors: "ecology_garden_rumors",
   garden_almanac: "ecology_garden_almanac",

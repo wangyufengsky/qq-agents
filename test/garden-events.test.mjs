@@ -1,3 +1,5 @@
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -241,9 +243,11 @@ test("recipient sees authoritative gift evidence in a subject turn and can cite 
   cfg.agents[0].subject.enabled = true;
   cfg.agents[1].subject.enabled = true;
   let f, result;
+  let now = Date.UTC(2026, 0, 1);
   const roleId = "agent-1";
   f = fixture(t, {
     cfg,
+    clock: () => new Date(now),
     run: async (p) => {
       const gifts = await p.callTool("garden_read", { view: "gifts" });
       assert.match(p.prompt, /你收到的花园礼物/);
@@ -257,10 +261,10 @@ test("recipient sees authoritative gift evidence in a subject turn and can cite 
     },
   });
   const { runtime: r, store } = f;
-  let now = Date.UTC(2026, 0, 1);
-  r.clock = () => now;
   const garden = r.home.garden;
-  garden.initialize(now, rules("merchant", { harvests: ["clover"] }));
+  const settings = rules("merchant", { harvests: ["clover"] });
+  settings.roles[actor.id] = r.home.generation(actor.id);
+  garden.initialize(now, settings);
   garden.syncClock(now, true);
   const { plantId } = performGardenAction(r, admin, {
     requestId: randomUUID(),
@@ -296,8 +300,8 @@ test("recipient sees authoritative gift evidence in a subject turn and can cite 
     "garden.gift",
   );
   assert.ok(
-    restored.db
-      .prepare("SELECT id FROM garden_gifts WHERE id=?")
+    garden.db
+      .prepare("SELECT id FROM property_garden_batch_transfers WHERE id=?")
       .get(gift.giftId),
   );
   assert.deepEqual(
@@ -335,9 +339,10 @@ for (const speed of [1, 4]) {
     Object.assign(cfg.agents[0].subject, { enabled: true, inboxEnabled: true });
     let f, request;
     const agentId = cfg.agents[0].id;
-    const nowStart = Date.UTC(2026, 0, 1);
+    let now = Date.UTC(2026, 0, 1);
     f = fixture(t, {
       cfg,
+      clock: () => new Date(now),
       run: async (p) => {
         if (p.conversation !== "private:30000" || request) return;
         const m = f.store.bind(agentId);
@@ -353,10 +358,8 @@ for (const speed of [1, 4]) {
         });
       },
     });
-    let now = nowStart;
     const r = f.runtime,
       garden = r.home.garden;
-    r.clock = () => new Date(now);
     const settings = rules("thief");
     settings.speed = speed;
     settings.delegationHours = 4;
@@ -393,10 +396,10 @@ for (const speed of [1, 4]) {
     assert.equal(frozen.event.id, event.id);
     assert.equal(r.subjectInbox.dispatch(r.agent(agentId)), false);
     const copy = path.join(f.root, "copy.sqlite");
-    await backupDatabase(f.store.file, copy);
-    const restored = new LegacyGardenMemory(copy);
+    await backupDatabase(path.join(f.root, "gaia", "gaia.sqlite"), copy);
+    const restored = new WorldKernel(copy, { clock: () => now });
     t.after(() => restored.close());
-    const reopened = new LegacyGardenService(restored);
+    const reopened = createCultivatedGardenService(restored);
     const paused = reopened.read(now);
     assert.equal(paused.running, false);
     assert.equal(paused.settings.speed, speed);
@@ -406,7 +409,7 @@ for (const speed of [1, 4]) {
     const saved = () =>
       restored.db
         .prepare(
-          "SELECT expires_clock,status FROM garden_delegations WHERE id=?",
+          "SELECT expires_clock,status FROM ecology_garden_delegations WHERE id=?",
         )
         .get(request.id);
     assert.equal(saved().status, "queued");

@@ -88,8 +88,8 @@ test("new crop defaults are added to old settings without replacing a custom cro
   delete before.settings.crops["rattle-pea"];
   delete before.settings.crops["lambs-ear"];
   before.settings.crops["morning-glory"].name = "我的牵牛";
-  f.store.db
-    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
+  f.garden.db
+    .prepare("UPDATE ecology_garden_settings SET settings=? WHERE id=1")
     .run(JSON.stringify(before.settings));
   f.reopen();
   const state = f.read();

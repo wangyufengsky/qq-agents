@@ -1,8 +1,5 @@
 // @ts-check
-import {
-  gardenUsesWorldTables,
-  gardenRuleTables,
-} from "../gaia/ecology-rule-tables.mjs";
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { DAY } from "./garden-rules.mjs";
 
@@ -94,13 +91,7 @@ export function unlockGardenRumor(db, journal, source, day, now) {
     ([id]) => !heard.some((row) => row.id === id),
   );
   if (!remaining.length || (source === "initial" && heard.length)) return;
-  const seed = db
-    .prepare(
-      gardenUsesWorldTables(db)
-        ? "SELECT weather_seed AS seed FROM ecology_garden WHERE id=1"
-        : "SELECT seed FROM garden_weather_seed WHERE id=1",
-    )
-    .get()?.seed;
+  const seed = db.prepare(gardenRuleTables(db).weather_seed_query).get()?.seed;
   const draw = createHash("sha256")
     .update(JSON.stringify([seed, day, source, heard.length]))
     .digest()

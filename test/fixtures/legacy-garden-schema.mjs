@@ -8,12 +8,12 @@ import { bindGardenFixtureAssets } from "../../src/gaia/ecology-garden-effect-as
 import { initializeGiftTables, GardenGifts } from "./legacy-garden-items.mjs";
 /** @param {import("node:sqlite").DatabaseSync} db */
 export function initializeGardenTables(db) {
-  bindGardenMigrationFixture(
-    db,
-    Object.fromEntries(
+  bindGardenMigrationFixture(db, {
+    ...Object.fromEntries(
       Object.keys(gardenRuleTables(db)).map((name) => [name, name]),
     ),
-  );
+    weather_seed_query: "SELECT seed FROM garden_weather_seed WHERE id=1",
+  });
   initializeGiftTables(db);
   const gifts = new GardenGifts(db);
   bindGardenFixtureAssets(db, {

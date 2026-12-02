@@ -1,3 +1,6 @@
+import { readCultivatedCutpoint } from "../src/gaia/ecology-import.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -165,6 +168,27 @@ test("a real harvested pea packet survives midnight and restart, shares one seed
   assert.ok(!f.view(visitor).gardenProjects.some((p) => p.id === event.id));
 });
 
+function migrateMissingEdition(t, settings, edition) {
+  const source = new LegacyGardenMemory(":memory:");
+  t.after(() => source.close());
+  const legacy = new LegacyGardenService(source);
+  legacy.initialize(0);
+  source.db
+    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
+    .run(JSON.stringify(settings));
+  source.db
+    .prepare("DELETE FROM garden_explorer_editions WHERE edition=?")
+    .run(edition);
+  const cutpoint = readCultivatedCutpoint(source.db);
+  assert.deepEqual(
+    JSON.parse(
+      source.db.prepare("SELECT settings FROM garden_state").get().settings,
+    ),
+    settings,
+  );
+  return cutpoint.settings;
+}
+
 test("an existing full 48-entry pool gains this edition once and keeps custom settings, a disabled collision and the active day", (t) => {
   const f = setup(t, "windmill");
   const state = f.garden.requireState();
@@ -184,12 +208,10 @@ test("an existing full 48-entry pool gains this edition once and keeps custom se
     enabled: false,
     name: "旧园自己的同名故事",
   };
+  const imported = migrateMissingEdition(t, state.settings, 1);
   f.garden.db
-    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
-    .run(JSON.stringify(state.settings));
-  f.garden.db
-    .prepare("DELETE FROM ecology_garden_explorer_editions WHERE edition=1")
-    .run();
+    .prepare("UPDATE ecology_garden_settings SET settings=? WHERE id=1")
+    .run(JSON.stringify(imported));
   f.reopen();
   const after = f.garden.requireState();
   assert.equal(Object.keys(after.settings.events.entries).length, 57);
@@ -216,12 +238,10 @@ test("a garden with 78 customized events gains the table edition and its full po
       { ...base, name: `自己留下的条目 ${i}` },
     ]),
   );
+  const imported = migrateMissingEdition(t, state.settings, 2);
   f.garden.db
-    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
-    .run(JSON.stringify(state.settings));
-  f.garden.db
-    .prepare("DELETE FROM ecology_garden_explorer_editions WHERE edition=2")
-    .run();
+    .prepare("UPDATE ecology_garden_settings SET settings=? WHERE id=1")
+    .run(JSON.stringify(imported));
   f.reopen();
   const upgraded = f.garden.requireState();
   assert.equal(Object.keys(upgraded.settings.events.entries).length, 88);

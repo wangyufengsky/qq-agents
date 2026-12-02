@@ -301,8 +301,8 @@ test("the live garden grows before desktop connection, after disconnect and beyo
   const cfg = config(2);
   cfg.desktopHome.enabled = true;
   let now = Date.UTC(2026, 0, 1);
-  const { runtime } = fixture(t, { cfg });
-  runtime.clock = () => now;
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const { garden } = runtime.home;
   garden.initialize(now);
   const client = randomUUID();
@@ -349,17 +349,22 @@ test("the live garden grows before desktop connection, after disconnect and beyo
   now += 500;
   await runtime.close();
   now += HOUR;
-  assert.equal(elapsed(), beforePause + 500);
+  assert.equal(
+    runtime.gaia.readHistory(
+      (db) => db.prepare("SELECT elapsed FROM ecology_garden").get().elapsed,
+    ),
+    beforePause + 500,
+  );
 });
 
 test("a failed garden checkpoint leaves global pause available and retries the frozen progress", async (t) => {
-  const { runtime } = fixture(t);
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime } = fixture(t, { clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const { garden } = runtime.home;
   garden.initialize(now);
   garden.db.exec(
-    "CREATE TRIGGER reject_clock BEFORE UPDATE OF clock ON garden_state BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    "CREATE TRIGGER reject_clock BEFORE UPDATE OF elapsed ON ecology_garden BEGIN SELECT RAISE(ABORT, 'fixture'); END",
   );
   now += 20_000;
   await runtime.pause("all", true);

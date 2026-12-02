@@ -371,7 +371,7 @@ export class GardenDelegations {
   }
 
   inbox(agent, now) {
-    if (!this.garden.enabled) return [];
+    if (!this.garden.initialized()) return [];
     const generation = this.runtime.home.generation(agent.id);
     const rows = this.activeRows(generation);
     if (!rows.length) return [];

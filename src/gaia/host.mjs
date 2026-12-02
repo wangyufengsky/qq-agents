@@ -196,17 +196,6 @@ export class GaiaHost {
     world.advance();
   }
 
-  /** @param {number} now @param {boolean} sample */
-  gardenTime(now, sample) {
-    if (this.runtime.faults.has("gaia")) return null;
-    // A writable clock sample can be the first interaction for an embedded
-    // runtime. Read projections still consume only the admitted world clock.
-    const world = sample && !this.runtime.closed ? this.#open() : this.#world;
-    if (!world || !this.#sameFile()) return null;
-    const clock = sample ? world.sampleTime(now) : world.clockState();
-    return { id: clock.worldId, ms: clock.targetMs, paused: clock.paused };
-  }
-
   /** The garden economy can serve administrators and roles who have no avatar. */
   gardenPropertyWorld() {
     return this.#world &&
