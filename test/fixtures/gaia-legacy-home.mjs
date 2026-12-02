@@ -16,6 +16,8 @@ export async function createLegacyHomeFixture({
   baseline,
   destination,
   paired = false,
+  wallMs = fixedTime,
+  agentCount = 2,
 }) {
   const current = new FrameworkKnowledge({
     root: path.resolve(import.meta.dirname, "../.."),
@@ -37,6 +39,7 @@ export async function createLegacyHomeFixture({
     { homeTemplate },
     { SocialStore },
     { storyInput, storyAdmin },
+    { createWorldIntention },
   ] = await Promise.all([
     load("src/core/config.mjs"),
     load("src/memory/store.mjs"),
@@ -46,13 +49,14 @@ export async function createLegacyHomeFixture({
     load("src/home/layout.mjs"),
     load("src/home/social-store.mjs"),
     load("src/home/story-circle.mjs"),
+    load("src/memory/world-intentions.mjs"),
   ]);
-  const settings = config(2);
+  const settings = config(agentCount);
   settings.board.enabled = true;
   settings.homeSocial.enabled = true;
   settings.gaia = {
     enabled: paired,
-    avatarRoles: ["agent-0", "agent-1"],
+    avatarRoles: settings.agents.map(({ id }) => id),
     lifeEnabled: true,
     lifeRoles: { "agent-0": "world" },
   };
@@ -77,7 +81,7 @@ export async function createLegacyHomeFixture({
     runtime = new Runtime({
       memory,
       configStore,
-      clock: () => fixedTime,
+      clock: () => wallMs,
       backendFactory: () => {
         throw Error("SYNTHETIC_FIXTURE_BACKEND_DISABLED");
       },
@@ -85,6 +89,14 @@ export async function createLegacyHomeFixture({
     for (const c of settings.connections)
       runtime.transports.set(c.id, new FakeTransport());
     runtime.initializeRuntime();
+    const intention = paired
+      ? createWorldIntention(
+          memory.bind("agent-0"),
+          runtime.gaia.boundWorld("agent-0").status().worldId,
+          { goal: "留意花园新开的活动", eventType: "society.activity.created" },
+          wallMs,
+        )
+      : undefined;
     runtime.media = new MediaStore(path.join(destination, "media"));
 
     const owner = runtime.makeContext("agent-0", "@subject");
@@ -132,7 +144,7 @@ export async function createLegacyHomeFixture({
         text: "旧装验收第一段。",
         requestId: "legacy-story-open",
       }),
-      fixedTime,
+      wallMs,
     );
 
     const mediaStore = runtime.media;
@@ -155,15 +167,15 @@ export async function createLegacyHomeFixture({
         roomContent: runtime.home.rooms.display(owner.agentId),
       },
       png,
-      new Date(fixedTime).toISOString(),
+      new Date(wallMs).toISOString(),
     );
 
-    const social = new SocialStore(memory.db, { clock: () => fixedTime });
-    const invitationId = "fixture-old-invitation";
-    const visitId = "fixture-old-visit";
-    const messageId = "fixture-old-message";
+    const social = new SocialStore(memory.db, { clock: () => wallMs });
+    const invitationId = "52a9dfbc-5cf5-4e7b-9afc-27e90e9a4001";
+    const visitId = "52a9dfbc-5cf5-4e7b-9afc-27e90e9a4002";
+    const messageId = "52a9dfbc-5cf5-4e7b-9afc-27e90e9a4003";
     const room = "room:" + generation;
-    const expires = fixedTime + 86400000;
+    const expires = wallMs + 86400000;
     const audience = JSON.stringify([generation, guestGeneration]);
     social.transaction(() => {
       memory.db
@@ -181,7 +193,7 @@ export async function createLegacyHomeFixture({
           guestGeneration,
           room,
           audience,
-          fixedTime,
+          wallMs,
           expires,
         );
       memory.db
@@ -197,7 +209,7 @@ export async function createLegacyHomeFixture({
           generation,
           guestGeneration,
           room,
-          fixedTime,
+          wallMs,
           expires,
         );
       memory.db
@@ -220,7 +232,7 @@ export async function createLegacyHomeFixture({
          (id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
          VALUES(?,?,'agent-0',?,1,'合成旧信件','[]',?,?)`,
           )
-          .run(messageId, visitId, generation, audience, fixedTime);
+          .run(messageId, visitId, generation, audience, wallMs);
         memory.db
           .prepare(
             "INSERT INTO home_social_usage VALUES(?,'2026-11-05',?,'messages',1,0)",
@@ -238,7 +250,8 @@ export async function createLegacyHomeFixture({
       synthetic: true,
       sourceCommit: legacy.commit,
       paired,
-      wallMs: fixedTime,
+      wallMs,
+      intentionId: intention?.id,
       generations: { owner: generation, guest: guestGeneration },
       intro: {
         requestId: "legacy-room-intro",

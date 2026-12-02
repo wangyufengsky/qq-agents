@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { temp } from "./helpers.mjs";
 
@@ -36,6 +37,16 @@ function refused(command, inputs) {
     encoding: "utf8",
     timeout: 5000,
   });
+  assert.equal(result.status, 1, result.error?.message);
+  assert.match(result.stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
+}
+
+function startupRefuses(data) {
+  const result = spawnSync(
+    process.execPath,
+    [entry, "--data", data, "--port", "0", "--live"],
+    { encoding: "utf8", timeout: 5000 },
+  );
   assert.equal(result.status, 1, result.error?.message);
   assert.match(result.stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
 }
@@ -136,12 +147,17 @@ for (const paired of [false, true]) {
         baseline,
         destination: data,
         paired,
+        wallMs: Date.now(),
+        agentCount: paired ? 3 : 2,
       });
       const policy = path.join(data, "config.json");
       const config = JSON.parse(fs.readFileSync(policy));
       config.mode = "live";
       for (const connection of config.connections) connection.enabled = false;
-      for (const agent of config.agents) agent.paused = true;
+      for (const agent of config.agents) {
+        agent.paused = true;
+        if (paired) agent.tools.push(...GAIA_TOOLS);
+      }
       config.globalPaused = true;
       config.desktopHome.enabled = true;
       fs.writeFileSync(policy, JSON.stringify(config));
@@ -169,16 +185,7 @@ for (const paired of [false, true]) {
       }
       assert.equal(run("publish", { data, ...candidate }).phase, "published");
 
-      const blocked = spawnSync(
-        process.execPath,
-        [entry, "--data", data, "--port", "0", "--live"],
-        {
-          encoding: "utf8",
-          timeout: 5000,
-        },
-      );
-      assert.equal(blocked.status, 1, blocked.error?.message);
-      assert.match(blocked.stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
+      startupRefuses(data);
       assert.equal(run("probe", { data }).phase, "published");
       const worldRoot = path.join(data, "world-generations", cut.cutId);
       if (paired) {
@@ -257,10 +264,26 @@ for (const paired of [false, true]) {
         });
       };
 
+      if (paired) {
+        const marker = path.join(data, "unification-current.json");
+        const hiddenMarker = path.join(archived, "unification-current.json");
+        fs.renameSync(marker, hiddenMarker);
+        try {
+          startupRefuses(data);
+          verifySourcesRetired();
+        } finally {
+          fs.renameSync(hiddenMarker, marker);
+        }
+      }
       verifySourcesRetired();
       const first = await startBridge(t, data);
       await checkClients(first);
       assert.equal(await first.stop(), 0);
+      const { continueMigratedResidents } =
+        await import("./fixtures/gaia-u7-role-flow.mjs");
+      const continuity =
+        paired &&
+        (await continueMigratedResidents(worldRoot, old, cut.worldId));
       const priorSequence = table("SELECT max(seq) AS seq FROM events")[0].seq;
       const second = await startBridge(t, data);
       await checkClients(second);
@@ -284,6 +307,18 @@ for (const paired of [false, true]) {
         )[0].id,
         old.social.messageId,
       );
+      if (continuity) {
+        const gifts = table(
+          "SELECT status FROM society_gifts WHERE id=?",
+          continuity.giftId,
+        );
+        assert.equal(gifts[0].status, "delivered");
+        const members = table(
+          "SELECT count(*) AS count FROM society_activity_members WHERE activity=? AND status='joined'",
+          continuity.activityId,
+        );
+        assert.equal(members[0].count, 2);
+      }
       refused("publish", { data, ...candidate });
     },
   );
