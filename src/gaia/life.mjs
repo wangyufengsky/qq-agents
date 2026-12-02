@@ -1,4 +1,5 @@
 // @ts-check
+import { residentLifeMode } from "./life-policy.mjs";
 import { societyFact } from "../memory/world-experience.mjs";
 import { randomUUID } from "node:crypto";
 import { matchingWorldIntentions } from "../memory/world-intentions.mjs";
@@ -175,8 +176,7 @@ export class GaiaLife {
     if (
       r.closed ||
       !r.config.gaia?.enabled ||
-      !r.config.gaia.lifeEnabled ||
-      !r.config.gaia.avatarRoles.includes(agent.id)
+      !residentLifeMode(r.config.gaia, agent.id)
     )
       return undefined;
     const world = r.gaia.boundWorld(agent.id);

@@ -982,7 +982,17 @@ function settingsMarkup() {
     '<p>新来信和历史聊天里命中的文字显示为 ****。英文不区分大小写。</p><button data-do="chat-words">编辑屏蔽词</button>',
     { summary: `${config.chatBlockedWords?.length || 0} 个词 · 所有角色` },
   );
-  return control + words + privateGroups + full + migrate;
+  const world = fold(
+    "settings-gaia",
+    "模拟世界",
+    '<button data-do="world-membership">加入世界与自主生活</button>',
+    {
+      summary: config.gaia?.enabled
+        ? `${config.gaia.avatarRoles.length} 位居民已选择`
+        : "世界未启用",
+    },
+  );
+  return control + world + words + privateGroups + full + migrate;
 }
 function bindOperations(root) {
   root
@@ -1598,6 +1608,38 @@ async function operate(kind, id) {
         'maxlength="160"',
       ) +
       '<p class="hint">开启后角色不会被新帖或 @ 唤醒，只在自己想看时调用工具；空闲时间会看到“有几条新内容、几条 @ 你”的提示。管理员发帖、评论和贴表情不受上限限制。去掉的分类不影响已有帖子。</p>';
+    $("#editor").showModal();
+    return;
+  }
+  if (kind === "world-membership") {
+    const view = await api("/api/gaia/membership");
+    editing = { type: "worldMembership", view };
+    $("#edit-title").textContent = "加入世界";
+    const world = !view.enabled
+      ? "世界已关闭"
+      : view.fault
+        ? "世界暂不可用"
+        : view.clock
+          ? view.clock.paused
+            ? "世界时间已暂停"
+            : "世界正在运行"
+          : "宿主尚未打开世界";
+    $("#edit-fields").innerHTML =
+      `<p class="wide">${esc(world)}。普通加入只开通模拟世界工具。自主生活使用主人格共享的滚动 24 小时检查额度，可能产生模型费用。</p>` +
+      check("worldEnabled", "启用世界（没有居民时也运行）", view.enabled) +
+      view.residents
+        .map((resident) => {
+          const { id, access, life, bound, remaining, budget, state } =
+            resident;
+          const options = [
+            ["leave", "未加入"],
+            ["observe", "只观察"],
+            ["act", "观察和行动"],
+          ];
+          if (access === "custom") options.push(["custom", "保留现有选择"]);
+          return `<fieldset class="wide"><legend>${esc(resident.name)}</legend><p class="hint">${bound ? "化身已在场" : "化身未在场"} · ${life ? esc(subjectCheckStates[state] || state) : "自主生活关闭"} · 额度剩余 ${remaining}/${budget}</p>${select("access-" + id, "参与方式", access, options)}${check("life-" + id, "允许世界事件唤醒主人格", life)}${input("budget-" + id, "每 24 小时共享检查上限", budget, 'type="number" min="1" max="96" required')}</fieldset>`;
+        })
+        .join("");
     $("#editor").showModal();
     return;
   }
@@ -2296,6 +2338,37 @@ $("#edit-form").onsubmit = (e) => {
   e.preventDefault();
   if (editing?.type === "read") return;
   action(async () => {
+    if (editing.type === "worldMembership") {
+      const { view } = editing;
+      const form = new FormData(e.target);
+      const residents = [];
+      for (const resident of view.residents) {
+        const { id } = resident;
+        const access = form.get("access-" + id);
+        const life = access !== "leave" && form.has("life-" + id);
+        if (access === "leave" && form.has("life-" + id) && !resident.life)
+          throw Error("请先选择居民的参与方式，再开启自主生活。");
+        const budget = Number(form.get("budget-" + id));
+        const edit = { id };
+        if (access !== resident.access) edit.access = access;
+        if (life !== resident.life) edit.life = life;
+        if (budget !== resident.budget) edit.budget = budget;
+        if (Object.keys(edit).length > 1) residents.push(edit);
+      }
+      const result = await api(
+        "/api/gaia/membership",
+        {
+          revision: view.revision,
+          enabled: form.has("worldEnabled"),
+          residents,
+        },
+        "PUT",
+      );
+      $("#editor").close();
+      await load();
+      notice(savedNotice(result));
+      return;
+    }
     let next = structuredClone(config);
     let githubCredential;
     if (editing.type === "advanced") next = JSON.parse($("#config-json").value);

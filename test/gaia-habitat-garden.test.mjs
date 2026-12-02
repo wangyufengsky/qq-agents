@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Runtime } from "../src/core/runtime.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
   performGardenAction,
   subjectGardenGifts,
@@ -32,7 +37,7 @@ function setup(
   }
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].subject.offlineReview = true;
-  const { runtime, store } = fixture(t, { cfg });
+  const { runtime, root, store } = fixture(t, { cfg });
   let now = 1000;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
@@ -45,7 +50,7 @@ function setup(
   garden.initialize(now, settings);
   runtime.syncGardenClock();
   const advance = (ms) => (now += ms);
-  return { runtime, garden, store, advance };
+  return { runtime, garden, root, store, advance };
 }
 
 const admin = { kind: "admin", id: "administrator" };
@@ -126,6 +131,92 @@ test("the same World Loop retries failed checkpoints and preserves legacy global
   assert.equal(reopened.requireState().clock, 20_000);
   reopened.syncClock(runtime.now() + 17_000, false);
   assert.equal(reopened.requireState().clock, 37_000);
+});
+
+function plantPackRose(runtime, world, prefix) {
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL("../src/gaia/packs/rose.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  installWorldPack(world, manifest);
+  const pack = { packId: manifest.packId, version: manifest.version };
+  const packAction = (kind, fields) => {
+    const receipt = runtime.gaia.creationActFor("agent-0", {
+      requestId: prefix + "-" + kind,
+      action: kind,
+      ...fields,
+    });
+    assert.equal(receipt.status, "succeeded", receipt.reason);
+    return { target: receipt.target, expectedVersion: receipt.version };
+  };
+  packAction("materials.claim", pack);
+  const crafted = packAction("item.craft", { ...pack, recipeId: "rose" });
+  const planted = packAction("item.plant", crafted);
+  packAction("item.water", planted);
+  return planted;
+}
+
+test("a paused world freezes both planted ecosystems and resumes each from its own clock", (t) => {
+  const { runtime, garden, advance } = setup(
+    t,
+    (settings) => {
+      settings.speed = 2;
+    },
+    true,
+  );
+  const legacy = action(runtime, "legacy-dual-plant", {
+    kind: "plant",
+    plot: 2,
+    cropId: "clover",
+  });
+  const world = runtime.gaia.worldFor("agent-0");
+  const planted = plantPackRose(runtime, world, "dual");
+
+  advance(500);
+  world.command("admin", { requestId: "dual-pause", type: "pause" });
+  advance(DAY);
+  runtime.syncGaia();
+  assert.equal(world.status().targetMs, 500);
+  assert.equal(habitatGardenProjection(runtime).activeMs, 1000);
+  assert.equal(garden.requireState().plots[1].plant.id, legacy.plantId);
+  assert.equal(garden.calendar.latest().day, 1);
+  assert.equal(garden.requireState().balance, legacy.balance);
+  const bloomTimes = () =>
+    world.db
+      .prepare(
+        "SELECT at_ms AS at FROM events WHERE type='creation.item.bloomed' AND entity_id=?",
+      )
+      .all(planted.target)
+      .map(({ at }) => at);
+  assert.deepEqual(bloomTimes(), []);
+  assert.throws(
+    () =>
+      action(runtime, "dual-paused-water", {
+        kind: "water",
+        plot: 2,
+        plantId: legacy.plantId,
+      }),
+    /GARDEN_PAUSED/,
+  );
+  assert.equal(
+    action(runtime, "legacy-dual-plant", {
+      kind: "plant",
+      plot: 2,
+      cropId: "clover",
+    }).replayed,
+    true,
+  );
+
+  world.command("admin", { requestId: "dual-resume", type: "resume" });
+  advance(500);
+  runtime.syncGaia();
+  const state = garden.snapshot(runtime.now());
+  assert.equal(state.clock, 2000);
+  assert.deepEqual(bloomTimes(), [1000]);
+  runtime.syncGaia();
+  assert.deepEqual(bloomTimes(), [1000]);
 });
 
 test("a real role uses the existing admission, request ledger and plot ownership for garden writes", async (t) => {
@@ -285,17 +376,284 @@ test("a current flower can be grown, harvested, made into a gift, and displayed 
   assert.equal(displayed.id, undefined);
 });
 
-test("a standalone Gaia pause does not alter the legacy garden's active time", (t) => {
-  const { runtime, advance } = setup(t);
-  runtime.config.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+test("both garden ecosystems keep growing after the last resident leaves", async (t) => {
+  const { runtime, garden, root, advance } = setup(
+    t,
+    (settings) => {
+      settings.speed = 2;
+      settings.crops["morning-glory"].hours = 4;
+    },
+    true,
+  );
+  const legacy = action(runtime, "empty-world-legacy-plant", {
+    kind: "plant",
+    plot: 2,
+    cropId: "morning-glory",
+    buyPrice: garden.requireState().settings.crops["morning-glory"].seedPrice,
+  });
+  action(runtime, "empty-world-legacy-water", {
+    kind: "water",
+    plot: 2,
+    plantId: legacy.plantId,
+  });
+  const world = runtime.gaia.worldFor("agent-0");
+  const before = world.observe("agent-0");
+  const rose = plantPackRose(runtime, world, "empty-world-rose");
+  const inspector = new WorldKernel(join(root, "gaia", "gaia.sqlite"));
+  t.after(() => inspector.close());
+  const changeResidents = async (ids) => {
+    const next = structuredClone(runtime.config);
+    next.gaia.avatarRoles = ids;
+    await runtime.changeConfig(next, runtime.configStore.revision);
+  };
+  await changeResidents([]);
+  assert.equal(runtime.gaia.boundWorld("agent-0"), undefined);
+  assert.equal(runtime.gaia.boundWorld("agent-1"), undefined);
+  assert.throws(() => runtime.gaia.worldFor("agent-0"), /TOOL_DISABLED/);
+
+  advance(8 * HOUR);
   runtime.syncGaia();
-  const world = runtime.gaia.boundWorld("agent-0");
-  world.command("admin", { type: "pause", requestId: "pause-world" });
-  const paused = world.status();
+  assert.equal(inspector.status().worldId, before.worldId);
+  assert.equal(inspector.status().logicalMs, 8 * HOUR);
+  const blooming = inspector
+    .events()
+    .filter(
+      (event) =>
+        event.type === "creation.item.bloomed" &&
+        event.entityId === rose.target,
+    );
+  assert.deepEqual(
+    blooming.map(({ atMs }) => atMs),
+    [1000],
+  );
+  const legacyView = habitatGardenProjection(runtime);
+  assert.equal(legacyView.activeMs, 16 * HOUR);
+  assert.equal(findPlant(legacyView).id, "garden-plant:" + legacy.plantId);
+  assert.equal(findPlant(legacyView).state.stage, "mature");
+  assert.equal(garden.requireState().balance, legacy.balance);
+
+  await changeResidents(["agent-0"]);
+  const after = runtime.gaia.worldFor("agent-0").observe("agent-0");
+  assert.equal(after.worldId, before.worldId);
+  assert.equal(after.avatar.id, before.avatar.id);
+  assert.equal(
+    inspector
+      .events()
+      .filter(
+        (event) =>
+          event.type === "creation.item.bloomed" &&
+          event.entityId === rose.target,
+      ).length,
+    1,
+  );
+});
+
+test("the garden uses wall time when Gaia is disabled and rebases across source changes", (t) => {
+  const { runtime, garden, advance } = setup(t);
   advance(20_000);
   runtime.syncGaia();
-  assert.equal(world.status().logicalMs, paused.logicalMs);
   assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+
+  runtime.config.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  runtime.syncGaia();
+  const world = runtime.gaia.worldFor("agent-0");
+  world.command("admin", { type: "pause", requestId: "pause-world" });
+  advance(DAY);
+  runtime.syncGaia();
+  assert.equal(garden.snapshot(runtime.now()).clock, 20_000);
+
+  runtime.config.gaia.enabled = false;
+  runtime.syncGaia();
+  advance(20_000);
+  runtime.syncGaia();
+  assert.equal(habitatGardenProjection(runtime).activeMs, 40_000);
+
+  runtime.config.gaia.enabled = true;
+  runtime.syncGaia();
+  assert.equal(runtime.gaia.worldFor("agent-0").clockState().paused, true);
+  assert.equal(garden.snapshot(runtime.now()).clock, 40_000);
+});
+
+test("online activity gates discard time without rewinding the world target", (t) => {
+  const { runtime, garden, advance } = setup(t, undefined, true);
+  const world = runtime.gaia.worldFor("agent-0");
+  const clock = () => garden.snapshot(runtime.now()).clock;
+  advance(4000);
+  runtime.config.globalPaused = true;
+  runtime.syncGardenClock();
+  assert.equal(clock(), 4000);
+  advance(20_000);
+  runtime.config.globalPaused = false;
+  runtime.syncGardenClock();
+  assert.equal(clock(), 4000);
+
+  advance(2000);
+  runtime.config.mode = "isolated";
+  runtime.syncGardenClock();
+  advance(20_000);
+  runtime.config.mode = "live";
+  runtime.syncGardenClock();
+  assert.equal(clock(), 6000);
+
+  advance(3000);
+  runtime.maintenance.begin();
+  advance(20_000);
+  runtime.updateMaintenance = false;
+  runtime.maintenance.clear();
+  assert.equal(clock(), 9000);
+
+  advance(4000);
+  runtime.syncGaia();
+  const beforeRollback = world.clockState();
+  assert.equal(clock(), 13_000);
+  advance(-8000);
+  runtime.syncGaia();
+  assert.deepEqual(world.clockState(), beforeRollback);
+  assert.equal(clock(), 13_000);
+  advance(9000);
+  runtime.syncGaia();
+  assert.equal(world.clockState().targetMs, beforeRollback.targetMs + 1000);
+  assert.equal(clock(), 14_000);
+});
+
+test("a failed world sample still closes the old garden's active window", (t) => {
+  const { runtime, garden, advance } = setup(t, undefined, true);
+  const world = runtime.gaia.worldFor("agent-0");
+  advance(4000);
+  runtime.syncGaia();
+
+  const sample = world.sampleTime;
+  world.sampleTime = () => {
+    throw Error("GAIA_CLOCK_INVALID");
+  };
+  runtime.config.globalPaused = true;
+  runtime.syncGardenClock();
+  world.sampleTime = sample;
+  advance(DAY);
+  runtime.syncGaia();
+  assert.equal(garden.requireState().clock, 4000);
+  runtime.config.globalPaused = false;
+  runtime.syncGardenClock();
+  advance(2000);
+  runtime.syncGaia();
+  assert.equal(garden.snapshot(runtime.now()).clock, 6000);
+});
+
+test("a garden action retains its exact sample if another world writer advances", (t) => {
+  const { runtime, garden, advance } = setup(t, undefined, true);
+  const world = runtime.gaia.worldFor("agent-0");
+  const sample = world.sampleTime.bind(world);
+  world.sampleTime = (now) => {
+    const point = sample(now);
+    sample(now + 4000);
+    return point;
+  };
+  advance(2000);
+  action(runtime, "concurrent-world-writer", {
+    kind: "plant",
+    plot: 2,
+    cropId: "clover",
+  });
+  world.sampleTime = sample;
+  assert.equal(garden.requireState().clock, 2000);
+  assert.equal(garden.savedClock, 2000);
+  assert.equal(garden.snapshot(runtime.now()).clock, 6000);
+});
+
+test("native backlog is bounded independently and the garden consumes each admitted interval once", (t) => {
+  const { runtime, garden, advance } = setup(t, undefined, true);
+  const world = runtime.gaia.worldFor("agent-0");
+  world.batchSize = 1;
+  const before = world.clockState();
+  advance(20_000);
+  garden.snapshot(runtime.now());
+  assert.deepEqual(world.clockState(), before);
+  assert.equal(garden.requireState().clock, 0);
+
+  runtime.syncGaia();
+  assert.equal(world.status().logicalMs, 1000);
+  assert.equal(world.status().targetMs, 20_000);
+  assert.equal(world.status().backlogged, true);
+  assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+
+  runtime.syncGaia();
+  assert.equal(world.status().logicalMs, 20_000);
+  assert.equal(world.status().backlogged, false);
+  assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+});
+
+test("the garden does not fall back to wall time during a failure of an enabled world", (t) => {
+  const { runtime, garden, advance } = setup(t, undefined, true);
+  const world = runtime.gaia.worldFor("agent-0");
+  advance(20_000);
+  runtime.syncGaia();
+  const original = world.advance;
+  world.advance = () => {
+    throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
+  };
+  advance(DAY);
+  runtime.syncGaia();
+  assert.equal(garden.snapshot(runtime.now()).running, false);
+  assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+  world.advance = original;
+
+  advance(DAY);
+  runtime.syncGaia();
+  assert.equal(world.clockState().targetMs, 20_000 + 2 * DAY);
+  assert.equal(garden.snapshot(runtime.now()).clock, 20_000);
+  advance(20_000);
+  runtime.syncGaia();
+  assert.equal(habitatGardenProjection(runtime).activeMs, 40_000);
+});
+
+test("restart admits native catch-up without adding offline time to the old garden", async (t) => {
+  const { runtime, store, garden, advance } = setup(t, undefined, true);
+  const receipt = action(runtime, "before-restart", {
+    kind: "plant",
+    plot: 2,
+    cropId: "clover",
+  });
+  const before = runtime.gaia.worldFor("agent-0").clockState();
+  advance(1250);
+  await runtime.close();
+  assert.equal(garden.requireState().clock, 1250);
+
+  advance(DAY);
+  const reopened = new Runtime({
+    memory: store,
+    configStore: runtime.configStore,
+    backendFactory: runtime.backendFactory,
+    transportFactory: runtime.transportFactory,
+    clock: runtime.clock,
+  });
+  try {
+    reopened.initializeRuntime();
+    const world = reopened.gaia.worldFor("agent-0");
+    assert.equal(world.clockState().worldId, before.worldId);
+    assert.equal(world.clockState().targetMs, before.targetMs + 1250 + DAY);
+    assert.equal(world.status().logicalMs, world.status().targetMs);
+    assert.equal(reopened.home.garden.requireState().clock, 1250);
+    assert.equal(
+      reopened.home.garden.requireState().plots[1].plant.id,
+      receipt.plantId,
+    );
+    assert.equal(reopened.home.garden.requireState().balance, receipt.balance);
+    assert.equal(reopened.home.garden.calendar.latest().day, 1);
+
+    advance(2000);
+    reopened.syncGaia();
+    assert.equal(reopened.home.garden.snapshot(reopened.now()).clock, 3250);
+    assert.equal(
+      action(reopened, "before-restart", {
+        kind: "plant",
+        plot: 2,
+        cropId: "clover",
+      }).replayed,
+      true,
+    );
+  } finally {
+    await reopened.close();
+  }
 });
 
 function registerGardenTurn(t, runtime, ctx) {
