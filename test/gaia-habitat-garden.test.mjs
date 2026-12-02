@@ -843,6 +843,44 @@ test("old garden_act and a Gaia service replay share one committed world economy
   });
   assert.equal(status.status, "succeeded");
   assert.equal(status.source.revision, original.revision);
+
+  const currentService = await observeGardenService(runtime, agent);
+  const note = {
+    requestId: "one-garden-note",
+    kind: "set_board_note",
+    args: { scope: "garden", text: "合成留言" },
+  };
+  const noteRequest = {
+    requestId: note.requestId,
+    action: "use-service",
+    target: currentService.id,
+    operation: "garden_act",
+    expectedVersion: currentService.version,
+    parameters: { kind: note.kind, args: note.args },
+  };
+  const fromGaia = await runtime.callTool(agent, "gaia_act", noteRequest);
+  assert.equal(fromGaia.replayed, false);
+  assert.deepEqual(await runtime.callTool(agent, "garden_act", note), {
+    ...fromGaia,
+    replayed: true,
+  });
+  assert.deepEqual(await runtime.callTool(agent, "gaia_act", noteRequest), {
+    ...fromGaia,
+    replayed: true,
+  });
+  const nextTurn = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, "agent-0", "@subject"),
+  );
+  await assert.rejects(
+    runtime.callTool(nextTurn, "gaia_act", {
+      ...noteRequest,
+      requestId: "new-with-stale-version",
+      expectedVersion: noteRequest.expectedVersion + 5,
+    }),
+    /GAIA_VERSION_CONFLICT/,
+  );
 });
 
 test("the administrator can craft and buy in Gaia and immediately gift to a role without an avatar", (t) => {

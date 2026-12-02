@@ -9,7 +9,6 @@ import {
 } from "../tools/garden.mjs";
 import {
   allowsGardenPropertyRole,
-  gardenPropertyWorldForAction,
   performGardenAction,
 } from "../home/garden-console.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
@@ -23,6 +22,7 @@ import {
 import { gameDefinitions } from "../games/framework/tools.mjs";
 import {
   authoritativeHabitatReceipt,
+  currentGardenReceipt,
   habitatSourceRequest,
   reserveHabitatSource,
 } from "./habitat-requests.mjs";
@@ -290,7 +290,10 @@ export function useHabitatService(runtime, ctx, args) {
       if (Object.hasOwn(parameters, "expectedLayoutRevision"))
         throw Error("GAIA_ACTION_INVALID");
       parameters.expectedLayoutRevision = args.expectedVersion - 1;
-    } else if (service.version !== args.expectedVersion) {
+    } else if (
+      name !== "garden_act" &&
+      service.version !== args.expectedVersion
+    ) {
       throw Error("GAIA_VERSION_CONFLICT");
     }
     if (
@@ -307,21 +310,27 @@ export function useHabitatService(runtime, ctx, args) {
     const parsed = schema.parse({ ...parameters, requestId: "gaia_preview" });
     if (name === "garden_act") validateGardenActionInput(parsed);
     const world = runtime.gaia.worldFor(ctx.agentId);
-    if (
-      name === "garden_act" &&
-      gardenPropertyWorldForAction(runtime, gardenActionInput(parsed))
-    ) {
+    if (name === "garden_act") {
       if (
         !gardenManagementTurn(runtime, ctx, ctx.agentId) ||
         !allowsGardenPropertyRole(runtime, ctx.agentId)
       )
         throw Error("GARDEN_ROLE_UNAVAILABLE");
+      const generation = runtime.home.generation(ctx.agentId);
+      const existing = habitatSourceRequest(world, ctx.agentId, args.requestId);
+      if (
+        service.version !== args.expectedVersion &&
+        !existing &&
+        !currentGardenReceipt(world.db, ctx.agentId, args.requestId, generation)
+      )
+        throw Error("GAIA_VERSION_CONFLICT");
+      // An existing claim checks the exact original arguments, including its old version.
       const requestId = reserveHabitatSource(
         world,
         snapshot,
         args,
         ctx.agentId,
-        runtime.home.generation(ctx.agentId),
+        generation,
         args.requestId,
       );
       const receipt = performGardenAction(

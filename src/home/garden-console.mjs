@@ -11,6 +11,11 @@ import {
 } from "../gaia/property-garden-view.mjs";
 import { z } from "zod";
 import {
+  currentGardenReceipt,
+  habitatSourceRequest,
+} from "../gaia/habitat-requests.mjs";
+import { parseGardenAction } from "./garden-service.mjs";
+import {
   careScope,
   defaultGardenSettings,
   DAY,
@@ -252,29 +257,43 @@ export function allowsGardenPropertyRole(runtime, agentId) {
   );
 }
 
-/** @param {any} runtime @param {unknown} value */
-export function gardenPropertyWorldForAction(runtime, value) {
-  return gardenPropertyHandles(value)
-    ? runtime.gaia.gardenPropertyWorld()
-    : undefined;
-}
-
 /** @param {any} runtime @param {import("./garden-service.mjs").Actor} actor @param {unknown} value */
 export function performGardenAction(runtime, actor, value) {
   /** @type {import("./garden-service.mjs").GardenService} */
   const garden = runtime.home.garden;
   const owner = giftPerson(runtime, actor);
   if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
-  if (gardenPropertyHandles(value)) {
-    const world = garden.native?.world;
-    if (!world) throw Error("GAIA_HOST_UNAVAILABLE");
+  const world = garden.native?.world;
+  if (!world) throw Error("GAIA_HOST_UNAVAILABLE");
+  const input = parseGardenAction(value);
+  if (actor.kind === "agent") {
+    const previous = habitatSourceRequest(world, actor.id, input.requestId);
+    if (
+      previous?.operation === "garden_act" &&
+      previous.source_key !== input.requestId
+    ) {
+      // Preserve the old Gaia service alias without allowing a second mutation under the outer ID.
+      if (
+        previous.generation !== owner.generation ||
+        !currentGardenReceipt(
+          world.db,
+          actor.id,
+          previous.source_key,
+          owner.generation,
+        )
+      )
+        throw Error("GARDEN_REQUEST_CONFLICT");
+      input.requestId = previous.source_key;
+    }
+  }
+  if (gardenPropertyHandles(input)) {
     const boundActor =
       actor.kind === "agent"
         ? { ...owner, kind: actor.kind, turnId: actor.turnId }
         : { ...owner, kind: actor.kind };
     return performGardenPropertyAction(world, {
       actor: boundActor,
-      input: value,
+      input,
       at: runtime.now(),
       pauseReason: () => gardenPauseReason(runtime),
       resolveRecipient: (person) => giftPerson(runtime, person),
@@ -283,7 +302,7 @@ export function performGardenAction(runtime, actor, value) {
   return garden.act(
     runtime.now(),
     actor,
-    value,
+    input,
     () => {
       if (gardenPauseReason(runtime)) throw Error("GARDEN_PAUSED");
     },

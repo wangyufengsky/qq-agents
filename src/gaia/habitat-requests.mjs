@@ -77,6 +77,16 @@ export function reserveHabitatSource(
   });
 }
 
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} agentId @param {string} requestId @param {string} generation */
+export function currentGardenReceipt(db, agentId, requestId, generation) {
+  return db
+    .prepare(
+      `SELECT seq FROM property_garden_actions
+      WHERE actor_kind='agent' AND actor_id=? AND request_id=? AND actor_generation=?`,
+    )
+    .get(agentId, requestId, generation);
+}
+
 /** @param {any} runtime @param {SourceRequest} request @param {string} agentId */
 export function authoritativeHabitatReceipt(runtime, request, agentId) {
   switch (request.target) {
