@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { openNoFollow } from "../core/no-follow.mjs";
+import { parsePersistedConfig } from "../core/config.mjs";
+import { readCutConfig } from "./migration-config.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 import { sharedSourceAtCut } from "./habitat-layout.mjs";
 export { sharedSourceAtCut } from "./habitat-layout.mjs";
@@ -17,17 +18,6 @@ function regular(file) {
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (st && !st.isFile()) throw invalid();
   return Boolean(st);
-}
-
-/** @param {string} file */
-function contents(file) {
-  const fd = openNoFollow(file);
-  try {
-    if (!fs.fstatSync(fd).isFile()) throw invalid();
-    return fs.readFileSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
 }
 
 /** @param {Buffer|string} data */
@@ -98,7 +88,9 @@ export function inspectWorldSource(data, config) {
 /** @param {Pick<ReturnType<typeof worldSourcePaths>,"root"|"config"|"memory"|"world">} files */
 export function inspectWorldFiles(files) {
   if (!fs.statSync(files.root).isDirectory()) throw invalid();
-  const configBytes = regular(files.config) ? contents(files.config) : null;
+  const configBytes = regular(files.config)
+    ? readCutConfig(files.config)
+    : null;
   const hasMemory = regular(files.memory);
   const hasWorld = regular(files.world);
   if (
@@ -108,12 +100,7 @@ export function inspectWorldFiles(files) {
     fs.readdirSync(files.root).some((name) => name !== "process.lock")
   )
     throw invalid();
-  const policy = configBytes ? JSON.parse(configBytes.toString("utf8")) : null;
-  if (
-    configBytes &&
-    (!policy || policy.version !== 1 || !Array.isArray(policy.agents))
-  )
-    throw Error("CONFIG_SCHEMA_INVALID");
+  if (configBytes) parsePersistedConfig(configBytes.toString("utf8"));
   if (!hasMemory && hasWorld) throw invalid();
   if (hasMemory && !configBytes) throw invalid();
   const memory = hasMemory
@@ -142,7 +129,7 @@ export function inspectWorldFiles(files) {
           ? "paired"
           : memory
             ? "legacy"
-            : policy
+            : configBytes
               ? "configured"
               : "new",
         configSha256: configBytes ? digest(configBytes) : null,

@@ -767,13 +767,8 @@ export function validatePersistedConfig(input) {
   return validateConfig(input);
 }
 
-function readConfig(file) {
-  let text, input;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch (cause) {
-    throw Error("CONFIG_READ_FAILED", { cause });
-  }
+export function parsePersistedConfig(text) {
+  let input;
   try {
     input = JSON.parse(text);
   } catch (cause) {
@@ -808,12 +803,22 @@ function readConfig(file) {
       }
     }
     return {
+      input,
       value: validatePersistedConfig(input),
       migrationWarnings: [...migrationWarnings],
     };
   } catch (cause) {
     throw Error("CONFIG_SCHEMA_INVALID", { cause });
   }
+}
+function readConfig(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (cause) {
+    throw Error("CONFIG_READ_FAILED", { cause });
+  }
+  return parsePersistedConfig(text);
 }
 export class ConfigStore {
   constructor(file, initial) {
