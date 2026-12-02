@@ -43,7 +43,7 @@ function budget(db, owner, day, settings) {
   };
 }
 
-/** @param {Db} db @param {Owner} owner */
+/** @param {Db} db @param {Owner} owner @returns {Array<{note?:string, [field:string]:unknown}>} */
 export function worldGardenShelf(db, owner) {
   return db
     .prepare(
@@ -66,7 +66,10 @@ export function worldGardenShelf(db, owner) {
 /** @param {Db} db @param {Owner[]} owners */
 export function worldGardenShelves(db, owners) {
   return owners.flatMap((owner) => {
-    const items = worldGardenShelf(db, owner);
+    const items = worldGardenShelf(db, owner).map(({ note, ...item }) => ({
+      ...item,
+      ...(note && { note }),
+    }));
     const { kind, id, name } = owner;
     return items.length ? [{ owner: { kind, id, name }, items }] : [];
   });

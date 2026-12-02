@@ -150,8 +150,36 @@ function consumeOwnedGardenBatch(db, actor, id, quantity, use) {
   return lot;
 }
 
-/** @param {Db} db @param {Actor} actor @param {Extract<Action,{kind:"craft_gift"}>} action @param {Settings} settings */
-function worldGardenCraft(db, actor, action, settings) {
+/** @param {Db} db @param {string} harvestId @param {string} plantId @param {(person:{kind:"admin"|"agent",id:string})=>Actor|undefined} resolveRecipient */
+function ingredientCarers(db, harvestId, plantId, resolveRecipient) {
+  const harvested = db
+    .prepare(
+      `SELECT id,clock FROM history_garden_facts
+    WHERE type='harvest' AND json_extract(detail,'$.harvestId')=?
+    ORDER BY id LIMIT 1`,
+    )
+    .get(harvestId);
+  if (typeof harvested?.clock !== "number") return [];
+  const carers = db
+    .prepare(
+      `SELECT DISTINCT actor_kind AS kind,actor_id AS id,
+    json_extract(detail,'$.actorGeneration') AS generation
+    FROM history_garden_facts AS fact,json_each(fact.plants) AS plant
+    WHERE fact.type IN ('planted','water','fertilize') AND fact.clock<=? AND fact.id<?
+    AND json_extract(plant.value,'$.plantId')=? ORDER BY fact.id`,
+    )
+    .all(harvested.clock, harvested.id, plantId)
+    .flatMap(({ kind, id, generation }) => {
+      if (typeof id !== "string" || (kind !== "admin" && kind !== "agent"))
+        return [];
+      const carer = resolveRecipient({ kind, id });
+      return carer && carer.generation === generation ? [carer.name] : [];
+    });
+  return [...new Set(carers)];
+}
+
+/** @param {Db} db @param {Actor} actor @param {Extract<Action,{kind:"craft_gift"}>} action @param {Settings} settings @param {(person:{kind:"admin"|"agent",id:string})=>Actor|undefined} resolveRecipient */
+function worldGardenCraft(db, actor, action, settings, resolveRecipient) {
   const rows = new Map(
     action.harvestIds.flatMap((id) => {
       const row = resolveGardenBatch(db, actor, id);
@@ -175,6 +203,10 @@ function worldGardenCraft(db, actor, action, settings) {
   );
   return prepareGardenCraftFromLots(action, rack, lots, (lot) => {
     const row = rows.get(lot.id);
+    const carers =
+      row && lot.plantId
+        ? ingredientCarers(db, row.origin, lot.plantId, resolveRecipient)
+        : [];
     return {
       cropId: lot.cropId,
       cropName: String(
@@ -184,6 +216,7 @@ function worldGardenCraft(db, actor, action, settings) {
       ...lot.meta,
       ...(lot.plantId && { plantId: lot.plantId }),
       ...(lot.leafShape && { leafShape: lot.leafShape }),
+      ...(carers.length && { carers }),
       ...(typeof row?.matured_day === "number" && {
         maturedDay: row.matured_day,
       }),
@@ -432,7 +465,13 @@ function transactGardenProperty(
       )
         throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
       if (action.kind === "craft_gift") {
-        const receipt = worldGardenCraft(db, actor, action, settings);
+        const receipt = worldGardenCraft(
+          db,
+          actor,
+          action,
+          settings,
+          resolveRecipient,
+        );
         spendGiftBudget(
           db,
           actor,

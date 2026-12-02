@@ -864,6 +864,15 @@ export class GardenService {
               harvestedAt: now,
               plantId: plant.id,
               harvestMeta: Object.keys(harvestMeta).length ? harvestMeta : null,
+              craftSource: {
+                cropName,
+                ...(cropId === LAMBS_EAR && {
+                  leafShape: lambsEarLeafShape(plant),
+                }),
+                ...(plant.maturedAt !== undefined && {
+                  maturedDay: Math.floor(plant.maturedAt / DAY) + 1,
+                }),
+              },
             });
             entry.plant = next;
             this.recordCare(

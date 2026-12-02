@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 /** @typedef {{kind:"system"|"agent"|"admin",id:string,generation?:string}} Principal */
 /** @typedef {{balance:number,seeds:Record<string,number>,fertilizer:number}} Account */
 /** @typedef {{kind:"seed",id:string,quantity:number}|{kind:"fertilizer",id?:never,quantity:number}} Stock */
-/** @typedef {{id?:string,cropId:string,plantedBy:string,quality:string,quantity:number,harvestedAt:number,plantId?:string|null,harvestMeta?:unknown,lastUse?:string|null}} Harvest */
+/** @typedef {{id?:string,cropId:string,plantedBy:string,quality:string,quantity:number,harvestedAt:number,plantId?:string|null,harvestMeta?:unknown,lastUse?:string|null,craftSource?:{cropName:string,leafShape?:string,maturedDay?:number}}} Harvest */
 
 export const gardenCommandReceiptsSchema = `
 CREATE TABLE property_garden_actions (
@@ -243,6 +243,7 @@ export function addGardenHarvest(
     plantId,
     harvestMeta,
     lastUse,
+    craftSource,
   },
 ) {
   assertTransaction(db);
@@ -261,6 +262,13 @@ export function addGardenHarvest(
     harvestMeta == null ? null : JSON.stringify(harvestMeta),
     lastUse ?? null,
   );
+  if (craftSource)
+    db.prepare("INSERT INTO property_garden_craft_sources VALUES(?,?,?,?)").run(
+      id,
+      craftSource.leafShape ?? null,
+      craftSource.cropName,
+      craftSource.maturedDay ?? null,
+    );
   return id;
 }
 
