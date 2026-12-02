@@ -17,13 +17,15 @@ export function isWorldExperience(row) {
 
 /** @param {any} payload */
 export function worldExperienceRoots(payload) {
-  const { worldId, facts, eventSeq, status } = payload ?? {};
+  const { worldId, facts, eventSeq, status, gardenCareFact } = payload ?? {};
   if (typeof worldId !== "string" || !/^[a-f0-9-]{36}$/i.test(worldId))
     return [];
-  const social = societyFact(payload?.societyFact);
+  const social = worldExperienceSocietySource(payload);
   if (social && positiveSequence(social.rootSeq))
     return [`gaia:${worldId}:${social.rootSeq}`];
   if (status === "rejected") return [];
+  if (positiveSequence(gardenCareFact?.id))
+    return [`gaia:${worldId}:garden:${gardenCareFact.id}`];
   /** @type {unknown[]} */
   const refs = [eventSeq];
   if (Array.isArray(facts))
@@ -83,6 +85,11 @@ export function societyFact(input) {
   };
 }
 
+/** @param {any} payload */
+export function worldExperienceSocietySource(payload) {
+  return societyFact(payload?.societyFact ?? payload?.objectSource);
+}
+
 /** @param {SocietyFact|undefined} current @param {SocietyFact} seen */
 function sameEvidence(current, seen) {
   return (
@@ -116,6 +123,67 @@ export function currentSocietyFact(runtime, agentId, worldId, seen, ctx) {
     return sameEvidence(societyFact(result.events[0]), seen);
   } catch {
     // An inaccessible, withdrawn or inoperative authority cannot prove a visible fact.
+    return false;
+  }
+}
+
+/**
+ * An already delivered native work can be recalled away from Gaia while its
+ * historical audience and the resident's durable identity still match.
+ * @param {any} runtime @param {string} agentId @param {any} payload
+ */
+export function confirmedWorkSource(runtime, agentId, payload) {
+  const { worldId, observedAvatarId, object, placeId } = payload;
+  const seen = societyFact(payload.objectSource);
+  if (
+    !seen?.entityId ||
+    seen.entityId !== object?.id ||
+    typeof worldId !== "string" ||
+    typeof placeId !== "string" ||
+    typeof observedAvatarId !== "string"
+  )
+    return false;
+  if (seen.type === "creation.item.displayed") {
+    if (seen.relation !== "participant" || seen.placeId) return false;
+  } else if (
+    !["creation.item.planted", "society.item.placed"].includes(seen.type) ||
+    !seen.placeId ||
+    seen.placeId !== placeId
+  )
+    return false;
+  try {
+    const generation = runtime.home.generation(agentId);
+    return runtime.gaia.readHistory(
+      (/** @type {import("node:sqlite").DatabaseSync} */ db) => {
+        const row = db
+          .prepare(
+            `
+          SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
+            a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
+            CASE WHEN m.avatar IS NULL THEN 'public' ELSE 'participant' END AS relation
+          FROM events e JOIN society_event_audiences a ON a.seq=e.seq
+          JOIN events root ON root.seq=a.root_seq
+          JOIN world w ON w.id=:worldId
+          JOIN avatars v ON v.agent_id=:agentId AND v.entity_id=:avatarId AND v.generation=:generation
+          LEFT JOIN events cause ON cause.seq=e.cause_seq
+          LEFT JOIN places p ON p.id=a.public_place
+          LEFT JOIN society_event_members m ON m.seq=e.seq AND m.avatar=v.entity_id
+          WHERE e.seq=:seq AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
+          AND ((a.public_place IS NULL AND m.avatar IS NOT NULL AND v.room_id=:placeId) OR p.access='public')
+        `,
+          )
+          .get({
+            worldId,
+            agentId,
+            avatarId: observedAvatarId,
+            placeId,
+            generation,
+            seq: seen.seq,
+          });
+        return sameEvidence(societyFact(row), seen);
+      },
+    );
+  } catch {
     return false;
   }
 }
@@ -164,6 +232,63 @@ export function confirmedSocietyFact(
       )
       .get(agentId, observedAvatarId, seen.seq);
     return sameEvidence(societyFact(current), seen);
+  } catch {
+    return false;
+  }
+}
+
+/** Read the exact committed care fact under the original role's identity.
+ * @param {any} runtime @param {string} agentId @param {unknown} id */
+export function gardenCareFact(runtime, agentId, id) {
+  if (!positiveSequence(id)) return undefined;
+  const generation = runtime.home.generation(agentId);
+  const row = runtime.memory.db
+    .prepare(
+      `SELECT clock, plants FROM garden_facts
+     WHERE id=? AND type='water' AND source='action' AND actor_kind='agent'
+       AND actor_id=? AND json_extract(detail,'$.actorGeneration')=?`,
+    )
+    .get(id, agentId, generation);
+  if (!row || row.clock == null) return undefined;
+  const [plant] = JSON.parse(row.plants);
+  if (
+    !plant ||
+    !Number.isInteger(plant.plot) ||
+    typeof plant.plantId !== "string"
+  )
+    return undefined;
+  return {
+    id,
+    generation,
+    activeMs: Number(row.clock),
+    plot: plant.plot,
+    plantId: plant.plantId,
+    name:
+      typeof plant.name === "string"
+        ? [...plant.name.trim()]
+            .slice(0, 60)
+            .map((character) => {
+              const code = character.charCodeAt(0);
+              return code < 32 || code === 127 ? " " : character;
+            })
+            .join("")
+            .trim()
+        : undefined,
+  };
+}
+
+/** @param {any} runtime @param {string} agentId @param {any} seen */
+export function currentGardenCareFact(runtime, agentId, seen) {
+  try {
+    const current = gardenCareFact(runtime, agentId, seen?.id);
+    return (
+      !!current &&
+      current.generation === seen.generation &&
+      current.activeMs === seen.activeMs &&
+      current.plot === seen.plot &&
+      current.plantId === seen.plantId &&
+      current.name === seen.name
+    );
   } catch {
     return false;
   }

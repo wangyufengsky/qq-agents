@@ -14,7 +14,7 @@ const requestId = z
   .regex(/^[A-Za-z0-9_-]{8,64}$/)
   .optional()
   .describe(
-    "Optional idempotency key; a retry with the same key returns the first result.",
+    "可选的幂等键。用同一个键重试时只读取原结果，已撤回的留言或评论不可重读。",
   );
 const actor = z.string().min(1).max(64);
 const mentions = z

@@ -159,6 +159,26 @@ export class Embodiment {
     };
   }
 
+  /** @param {World} world @param {(id:string)=>boolean} departed */
+  releaseResidents(world, departed) {
+    // Inspect durable in-flight work on reopen: a resident can leave while the host is offline.
+    const pending = this.db
+      .prepare(
+        `
+      SELECT agent_id FROM avatars WHERE generation IS NOT NULL AND (
+        visit_id IS NOT NULL OR entity_id IN (SELECT avatar_id FROM activities WHERE status='running')
+      )
+    `,
+      )
+      .all();
+    for (const row of pending) {
+      const id = String(row.agent_id);
+      if (!departed(id)) continue;
+      const avatar = this.requireAvatar(id);
+      this.#relocate(world, avatar, avatar.visit_id ? "hall" : avatar.place_id);
+    }
+  }
+
   /** @param {World} world @param {Avatar} avatar @param {string} generation */
   #adopt(world, avatar, generation) {
     if (avatar.place_id !== "garden") this.#relocate(world, avatar, "garden");

@@ -45,7 +45,7 @@ export const gaiaObservationSchema = z.strictObject({
 
 export const gaiaDefinitions = {
   gaia_observe: [
-    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。这里只观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
+    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。实际收到现场作品观察后，可在 @gaia 按名称查询有可见事实来源的作品，并核对当时可见的描述、创作者化身和状态。这里观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
     gaiaObservationSchema,
   ],
   gaia_act: [
@@ -78,7 +78,7 @@ export const gaiaDefinitions = {
     ]),
   ],
   gaia_action_status: [
-    "用原 requestId 查询自己的模拟世界行动。running 等待结束；completed 已完成；canceled、interrupted、rejected 按各自回执处理。查询不重复执行行动。社会行动只查询本人仍可查看的回执。场所服务的写操作返回源确认；unknown 表示未确认，可在原地点沿用原请求再查或重试。",
+    "用原 requestId 查询自己的模拟世界行动。running 等待结束；completed 已完成；canceled、interrupted、rejected 按各自回执处理。查询不重复执行行动。社会行动只查询本人仍可查看的回执。场所服务的写操作在原地点凭当前权限查询。succeeded 表示原领域已经提交，source 提供可见的来源领域、标识、提交时间及适用的修订；visibility=withdrawn 表示来源已撤回，只保留提交确认。unknown 表示未确认，可在原地点沿用原请求再查或重试。",
     z.object({ requestId }).strict(),
   ],
 };

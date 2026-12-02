@@ -101,6 +101,31 @@ export class Board {
       )
       .get(id);
   }
+  /** @param {Author} author @param {string} requestId */
+  #request(author, requestId) {
+    return /** @type {{id:string,seq:number,post_id:string|null,reply_to:string|null,title:string,body:string,created_at:string,removed_at:string|null,parent_removed_at:string|null}|undefined} */ (
+      this.db
+        .prepare(
+          `SELECT e.*, p.removed_at AS parent_removed_at FROM board_entries e
+            LEFT JOIN board_entries p ON p.id=e.post_id
+            WHERE e.author_kind=? AND e.author_id=? AND e.request_id=?`,
+        )
+        .get(author.kind, author.id, requestId)
+    );
+  }
+  /** Report what was committed without presenting another encounter.
+   * @param {Author} author @param {string} requestId */
+  actionReceipt(author, requestId) {
+    const row = this.#request(author, requestId);
+    if (!row) return undefined;
+    if (row.removed_at || row.parent_removed_at)
+      return { domain: "board", visibility: "withdrawn" };
+    return {
+      domain: "board",
+      id: row.id,
+      committedAt: row.created_at,
+    };
+  }
   /** Rows of a side table for many entries in one query.
    * @param {string} sql @param {any[]} rows @returns {any[]} */
   side(sql, rows) {
@@ -242,13 +267,7 @@ export class Board {
       // A retried call with the same requestId returns the first result; the
       // same id with different content is a caller error, not a new entry.
       if (requestId) {
-        const old = /** @type {any} */ (
-          this.db
-            .prepare(
-              "SELECT * FROM board_entries WHERE author_kind=? AND author_id=? AND request_id=?",
-            )
-            .get(author.kind, author.id, requestId)
-        );
+        const old = this.#request(author, requestId);
         if (old) {
           const before = (this.mentionsOf([old]).get(old.seq) || [])
             .map(actorKey)
@@ -268,6 +287,10 @@ export class Board {
             (this.entries([old])[0].tag || "") !== tag
           )
             throw Error("BOARD_REQUEST_CONFLICT");
+          // The original commit still exists, but withdrawn content cannot
+          // be presented through the idempotent write path.
+          if (old.parent_removed_at) throw Error("BOARD_POST_NOT_FOUND");
+          if (old.removed_at) throw Error("BOARD_ENTRY_NOT_FOUND");
           this.db.exec("COMMIT");
           return { ...this.entries([this.get(old.id)])[0], duplicate: true };
         }

@@ -151,10 +151,38 @@ export class WorldKernel {
     return this.#withSnapshot(() => this.#snapshot());
   }
 
+  clockState() {
+    return this.#clockState(this.#world());
+  }
+
+  /** Admit a wall sample without settling native deadlines. @param {number} now */
+  sampleTime(now) {
+    return withImmediateTransaction(this.db, () =>
+      this.#clockState(this.#sampleClock(this.#world(), now)),
+    );
+  }
+
+  /** @param {WorldRow} world */
+  #clockState(world) {
+    return {
+      worldId: world.id,
+      logicalMs: world.logical_ms,
+      targetMs: world.target_ms,
+      paused: Boolean(world.paused),
+    };
+  }
+
   /** Host provisioning only. Model input never supplies agentId. @param {string} agentId @param {string} [generation] */
   bindAvatar(agentId, generation) {
     return withImmediateTransaction(this.db, () =>
       this.#embodiment.bind(this.#world(), agentId, generation),
+    );
+  }
+
+  /** @param {(id:string)=>boolean} departed */
+  releaseResidents(departed) {
+    return withImmediateTransaction(this.db, () =>
+      this.#embodiment.releaseResidents(this.#world(), departed),
     );
   }
 
@@ -412,9 +440,9 @@ export class WorldKernel {
     };
   }
 
-  /** @param {WorldRow} world */
-  #sampleClock(world) {
-    const wallHighMs = Math.max(worldTime(this.clock()), world.wall_high_ms);
+  /** @param {WorldRow} world @param {number} [now] */
+  #sampleClock(world, now = this.clock()) {
+    const wallHighMs = Math.max(worldTime(now), world.wall_high_ms);
     const elapsed = world.paused ? 0 : wallHighMs - world.wall_high_ms;
     const targetMs = worldTime(world.target_ms + elapsed);
     if (wallHighMs !== world.wall_high_ms)

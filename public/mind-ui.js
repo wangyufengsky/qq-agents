@@ -25,6 +25,15 @@ const mindClip = (text, lines = 2, html = esc(text)) =>
 const mindTag = (text, tone = "") =>
   `<span class="mind-tag${tone ? " is-" + tone : ""}">${esc(text)}</span>`;
 const subjectCheckStates = {
+  maintenance: "维护中",
+  "waiting-event": "等待新的生活机会",
+  "waiting-priority": "已有生活机会，等待其他任务或预约",
+  "event-ready": "已有生活机会，等待调度",
+  "world-off": "世界已关闭",
+  "world-unavailable": "世界暂不可用",
+  "world-paused": "世界时间已暂停",
+  "resident-absent": "化身未在场",
+  "observation-disabled": "主人格未允许观察世界",
   inactive: "运行未启用",
   disabled: "自主思考未开启",
   paused: "已暂停",
