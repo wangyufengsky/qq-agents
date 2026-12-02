@@ -429,8 +429,8 @@ export class GardenEvents {
     };
   }
 
-  settleFollowups(day, state, now, observe = true) {
-    this.stories.settle(day, state, now, observe);
+  settleFollowups(day, state, now) {
+    this.stories.settle(day, state, now);
   }
 
   close(day, state, now) {

@@ -525,18 +525,8 @@ export class GardenService {
 
   /** @param {number} now @param {Actor} actor @param {unknown} input @param {(action: Action) => void} [validate] @param {(recipient:{kind:"admin"|"agent",id:string},result:{giftId:string,cropId:string,quantity:number})=>void} [_onGift]
    * @param {import("./garden-items.mjs").GiftContext} [giftContext]
-   * @param {(transfer:import("./garden-items.mjs").Transfer)=>void} [_onItemTransfer]
-   * @param {(surprise:{kind:string,title:string,detail:string,factId:number})=>string} [_onSurprise] */
-  act(
-    now,
-    actor,
-    input,
-    validate,
-    _onGift,
-    giftContext,
-    _onItemTransfer,
-    _onSurprise,
-  ) {
+   */
+  act(now, actor, input, validate, _onGift, giftContext) {
     const { requestId, action } = parseGardenAction(input);
     const owner =
       giftContext?.owner ??
@@ -644,12 +634,7 @@ export class GardenService {
         result,
         harvestedRef,
       );
-      const surprises = [surprise, ...(almanacUnlock ?? [])]
-        .filter(Boolean)
-        .map((item) => ({
-          ...item,
-          evidenceId: item.factId,
-        }));
+      const surprises = [surprise, ...(almanacUnlock ?? [])].filter(Boolean);
       this.statePort.commitAction(state);
       const receipt = {
         action: action.kind,
@@ -741,7 +726,6 @@ export class GardenService {
 
   /** @param {number} now @param {Actor} actor @param {Exclude<Action,import("./garden-items.mjs").GiftAction | {kind:"set_board_note"}>} action @param {State} state @param {import("./garden-items.mjs").Owner} [owner] */
   apply(now, actor, action, state, owner) {
-    const rules = state.settings;
     const day = Math.floor(state.clock / DAY) + 1;
     switch (action.kind) {
       case "choose_event":

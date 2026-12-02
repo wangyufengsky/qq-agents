@@ -8,7 +8,7 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { fixedWeather } from "./garden-fixtures.mjs";
+import { fixedWeather, withGardenSubject } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 const admin = { kind: "admin", id: "administrator" };
@@ -53,6 +53,10 @@ function setup(t, settings, run) {
     act: (action, author = admin, requestId = randomUUID()) =>
       performGardenAction(runtime, author, { action, requestId }),
     view: () => adminGardenView(runtime),
+    confirm: () =>
+      withGardenSubject(runtime, role.id, (ctx) =>
+        runtime.callTool(ctx, "garden_read", { view: "overview" }),
+      ),
     overview: () => subjectGardenView(runtime, role.id, actor.turnId),
   };
 }
@@ -150,7 +154,7 @@ test("rumors unlock on successful merchant transactions, visitor claims and five
   );
   f.advance(5 * DAY);
   assert.ok(
-    f.store.db
+    f.garden.db
       .prepare(
         "SELECT 1 FROM ecology_garden_rumors WHERE source='calendar' AND unlocked_day=6",
       )
@@ -264,7 +268,7 @@ test("gift highlights are recipient-only and public timelines do not expose the 
   );
 });
 
-test("meteor overview creates one personal, reusable observation; public reads create none", (t) => {
+test("meteor overview creates one personal, reusable observation; public reads create none", async (t) => {
   const settings = options("meteor-shower");
   settings.events.entries["meteor-shower"].conditions = [];
   const f = setup(t, settings);
@@ -292,6 +296,36 @@ test("meteor overview creates one personal, reusable observation; public reads c
     evidenceId: first.evidenceId,
   });
   assert.deepEqual(first, second);
+  await withGardenSubject(f.runtime, f.role.id, async (ctx) => {
+    const projected = await f.runtime.executeTool(ctx, "garden_read", {
+      view: "overview",
+    });
+    const encode = (value) => {
+      const text = JSON.stringify(value);
+      return { wire: text, text };
+    };
+    const confirmed = await f.runtime.finalizeToolOutput(ctx, projected, {
+      encode,
+    });
+    assert.ok(confirmed.receipt);
+    assert.equal(
+      f.runtime.commitToolOutput(ctx, confirmed.receipt, "truncated"),
+      false,
+    );
+  });
+  assert.equal(
+    f.store.db
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE kind='garden.observation'",
+      )
+      .get().n,
+    0,
+  );
+  assert.deepEqual(
+    (await f.confirm()).observations.find(({ kind }) => kind === "meteor"),
+    first,
+  );
+  await f.confirm();
   assert.equal(
     f.store.db
       .prepare(
@@ -302,7 +336,7 @@ test("meteor overview creates one personal, reusable observation; public reads c
   );
 });
 
-test("dusk butterflies and visible pollen grant distinct observations only once per role and day", (t) => {
+test("dusk butterflies and visible pollen grant distinct observations only once per role and day", async (t) => {
   const settings = options();
   for (const id of ["moonflower", "catnip"]) {
     settings.crops[id].hours = 4;
@@ -333,8 +367,8 @@ test("dusk butterflies and visible pollen grant distinct observations only once 
       !draw(candidate, pair, 2) && draw(candidate, "butterflies", 3),
   );
   assert.ok(seed);
-  f.store.db
-    .prepare("UPDATE garden_weather_seed SET seed=? WHERE id=1")
+  f.garden.db
+    .prepare("UPDATE ecology_garden SET weather_seed=? WHERE id=1")
     .run(seed);
   f.advance(2 * DAY + 18 * HOUR);
   const first = f.overview();
@@ -347,7 +381,8 @@ test("dusk butterflies and visible pollen grant distinct observations only once 
     first.observations.map(({ kind }) => kind),
     ["butterflies", "pollen"],
   );
-  assert.deepEqual(f.overview().observations, first.observations);
+  assert.deepEqual((await f.confirm()).observations, first.observations);
+  assert.deepEqual((await f.confirm()).observations, first.observations);
   assert.equal(
     f.store.db
       .prepare(
@@ -425,8 +460,8 @@ test("discovered crops stay known after all stock is sold and the garden reopens
       .readUInt32BE() <
     0x100000000 / 5;
   while (!winningRoll(seed)) seed++;
-  f.store.db
-    .prepare("UPDATE garden_weather_seed SET seed=? WHERE id=1")
+  f.garden.db
+    .prepare("UPDATE ecology_garden SET weather_seed=? WHERE id=1")
     .run(String(seed));
   f.advance(4 * DAY + 8 * HOUR);
   assert.equal(known("sunberry"), true);

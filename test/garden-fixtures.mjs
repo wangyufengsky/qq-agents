@@ -16,3 +16,16 @@ export function keepNeutralWeather(garden) {
       weather: fixedWeather(),
     });
 }
+
+export async function withGardenSubject(runtime, agentId, read) {
+  const ctx = runtime.makeContext(agentId, "@subject");
+  const key = agentId + "|@subject";
+  ctx.turnId = "fixture-garden-observation";
+  runtime.running.set(key, ctx);
+  try {
+    return await read(ctx);
+  } finally {
+    runtime.running.delete(key);
+    runtime.abortContext(ctx, "finished");
+  }
+}

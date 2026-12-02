@@ -272,13 +272,12 @@ class AgentMemory {
     this.identity = new IdentityMemory(this);
     this.corrections = new Corrections(this);
   }
-  append(e) {
+  append(e, id = randomUUID()) {
     if (!e.dedupe || !e.conversation || !e.kind)
       throw Error("EVENT_IDENTITY_REQUIRED");
     const observedMessage = observeKnownMessage(this, e);
     if (observedMessage) return observedMessage;
-    const id = randomUUID(),
-      observed = e.observedAt || now();
+    const observed = e.observedAt || now();
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO events(id,agent_id,dedupe,connection_id,conversation,kind,direction,status,message_id,sender_id,occurred_at,observed_at,body,payload,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

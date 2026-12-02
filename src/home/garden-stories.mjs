@@ -32,8 +32,6 @@ export class GardenStories {
     this.sourceSeed = sourceSeed;
     this.recordStock = recordStock;
     this.gifts = new GardenGifts(db);
-    /** @type {((owner:Owner, moment:{kind:string,title:string,body:string,key:string},now:number)=>void)|undefined} */
-    this.recordObservation = undefined;
   }
 
   /** @param {Owner} owner */
@@ -75,8 +73,8 @@ export class GardenStories {
       .run(now, id);
   }
 
-  /** @param {number} day @param {State} state @param {number} now @param {boolean} [observe] */
-  settle(day, state, now, observe = true) {
+  /** @param {number} day @param {State} state @param {number} now */
+  settle(day, state, now) {
     const queue = this.db
       .prepare(
         `SELECT * FROM ${gardenRuleTables(this.db).garden_event_followups} WHERE trigger_day<=? AND status='pending' ORDER BY trigger_day,id`,
@@ -143,18 +141,6 @@ export class GardenStories {
           `UPDATE ${gardenRuleTables(this.db).garden_event_followups} SET status='settled',settled_at=?,payload=? WHERE id=?`,
         )
         .run(now, JSON.stringify({ ...payload, title, text }), id);
-      if (observe && owner.kind === "agent" && this.active(owner)) {
-        this.recordObservation?.(
-          owner,
-          {
-            kind: "followup",
-            key: `followup:${id}`,
-            title,
-            body: `你先前在花园作出的选择有了回响。${text}`,
-          },
-          now,
-        );
-      }
     }
   }
 

@@ -11,6 +11,10 @@ import {
 } from "../gaia/property-garden-view.mjs";
 import { z } from "zod";
 import {
+  prepareGardenMoment,
+  stageGardenMoments,
+} from "../gaia/garden-observations.mjs";
+import {
   currentGardenReceipt,
   habitatSourceRequest,
 } from "../gaia/habitat-requests.mjs";
@@ -308,21 +312,6 @@ export function performGardenAction(runtime, actor, value) {
     },
     undefined,
     { owner, recipient: (person) => giftPerson(runtime, person) },
-    undefined,
-    actor.kind === "agent"
-      ? (surprise) =>
-          recordGardenObservation(
-            runtime,
-            actor.id,
-            {
-              kind: surprise.kind,
-              title: surprise.title,
-              body: surprise.detail,
-              key: `surprise:${surprise.factId}`,
-            },
-            runtime.now(),
-          ).evidenceId
-      : undefined,
   );
 }
 
@@ -489,12 +478,13 @@ export function adminGardenWrite(runtime, operation, value) {
   };
 }
 
-/** @param {any} runtime @param {string} roleId @param {string} turnId */
+/** @param {any} runtime @param {string} roleId @param {string} turnId @param {boolean} [collectVisitor] @param {{ctx:any,current:()=>boolean}} [delivery] */
 export function subjectGardenView(
   runtime,
   roleId,
   turnId,
   collectVisitor = true,
+  delivery,
 ) {
   /** @type {import("./garden-service.mjs").GardenService} */
   const garden = runtime.home.garden;
@@ -505,10 +495,17 @@ export function subjectGardenView(
     active ? { kind: "agent", id: roleId, turnId } : undefined,
   );
   const event = state.event;
-  const observations =
-    active && state.running
-      ? gardenObservations(runtime, roleId, state, now)
-      : [];
+  const moments =
+    active && state.running ? gardenMoments(runtime, roleId, state) : [];
+  const proofs = moments.map((moment) =>
+    prepareGardenMoment(runtime, roleId, moment),
+  );
+  const observations = proofs.map(({ kind, title, body, evidenceId }) => ({
+    kind,
+    title,
+    evidenceId,
+    surprise: { kind, title, evidenceId, detail: body },
+  }));
   const observation = observations.find(({ kind }) => kind === "firefly");
   const identity = {
     kind: "agent",
@@ -529,7 +526,7 @@ export function subjectGardenView(
     ...eventActions(state),
     ...currentExplorerActions(garden, state, owner),
   ];
-  return {
+  const view = {
     balance: state.balance,
     scene: {
       ...state.nightScene,
@@ -682,10 +679,22 @@ export function subjectGardenView(
     },
     recipients: recipients(runtime),
   };
+  if (delivery && proofs.length) {
+    stageGardenMoments(runtime, delivery.ctx, view, proofs, () => {
+      if (!delivery.current() || gardenPauseReason(runtime)) return false;
+      const latest = garden.observe(runtime.now());
+      if (!latest.running) return false;
+      const nowVisible = gardenMoments(runtime, roleId, latest);
+      return proofs.every(({ key }) =>
+        nowVisible.some((moment) => moment.key === key),
+      );
+    });
+  }
+  return view;
 }
 
-/** @param {any} runtime @param {string} roleId @param {GardenState} state @param {number} now */
-function gardenObservations(runtime, roleId, state, now) {
+/** @param {any} runtime @param {string} roleId @param {Pick<GardenState,"clock"|"event"|"day"|"nightScene"|"pollenPairs"|"fullMoon"|"followups">} state */
+function gardenMoments(runtime, roleId, state) {
   const { event, day, nightScene, pollenPairs } = state;
   /** @type {import("./garden-service.mjs").GardenService} */
   const garden = runtime.home.garden;
@@ -766,49 +775,23 @@ function gardenObservations(runtime, roleId, state, now) {
         body: "你在小窝花园看到了满月露台夜。",
       });
   }
-  for (const followup of state.followups.filter((entry) => entry.day === day))
+  for (const followup of state.followups.filter((entry) => entry.day === day)) {
+    const own = garden.db
+      .prepare(
+        "SELECT 1 FROM ecology_garden_event_followups WHERE id=? AND actor_kind='agent' AND actor_id=? AND json_extract(payload,'$.generation')=?",
+      )
+      .get(followup.id, roleId, generation);
     moments.push({
       kind: "followup",
       key: `followup:${followup.id}`,
       title: followup.title,
-      body: `你来园时读到了新的花园回响。${followup.text}`,
+      body:
+        (own
+          ? "你先前在花园作出的选择有了回响。"
+          : "你来园时读到了新的花园回响。") + followup.text,
     });
-  return moments.map((moment) => {
-    const detail = moment.body ?? `你在小窝花园观察了${moment.title}。`;
-    const observation = recordGardenObservation(
-      runtime,
-      roleId,
-      { ...moment, body: detail },
-      now,
-    );
-    return { ...observation, surprise: { ...observation, detail } };
-  });
-}
-
-/** @param {any} runtime @param {string} roleId
- * @param {{kind:string,title:string,key:string,eventId?:string,body?:string}} moment @param {number} now */
-export function recordGardenObservation(runtime, roleId, moment, now) {
-  const generation = runtime.home.generation(roleId);
-  const memory = runtime.memory.bind(roleId);
-  const dedupe = `garden-observation:${generation}:${moment.key}`;
-  const timestamp = new Date(now).toISOString();
-  const record = memory.append({
-    dedupe,
-    kind: "garden.observation",
-    direction: "internal",
-    origin: "garden",
-    conversation: "@garden",
-    connectionId: runtime.agent(roleId).connectionId,
-    occurredAt: timestamp,
-    observedAt: timestamp,
-    body: moment.body ?? `你在小窝花园观察了${moment.title}。`,
-    payload: {
-      eventId: moment.eventId,
-      observationKind: moment.kind,
-      generation,
-    },
-  });
-  return { kind: moment.kind, title: moment.title, evidenceId: record.id };
+  }
+  return moments;
 }
 
 /** @param {import("./garden-service.mjs").GardenService} garden @param {GardenState} state

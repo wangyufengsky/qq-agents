@@ -242,7 +242,12 @@ export function gardenTool(
       );
     }
     if (view === "overview" && manages)
-      return subjectGardenView(runtime, role.id, ctx.turnId);
+      return subjectGardenView(runtime, role.id, ctx.turnId, true, {
+        ctx,
+        current: () =>
+          gardenManagementTurn(runtime, ctx, role.id) &&
+          allowsGardenPropertyRole(runtime, role.id),
+      });
     if (!gardenViews.includes(view)) throw Error("INVALID_REQUEST");
     if (view === "gate_history") {
       if (Object.keys(query).length) throw Error("INVALID_REQUEST");

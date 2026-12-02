@@ -328,7 +328,7 @@ export class GardenCalendar {
     this.events.memories.saveDay(state, current, closingWeather, boundary, now);
     this.events.explorers.settleVisits(state, priorDay, now, closingWeather);
     this.events.close(priorDay, state, now);
-    this.events.settleFollowups(priorDay + 1, state, now, !preview);
+    this.events.settleFollowups(priorDay + 1, state, now);
     this.events.tables.settle(priorDay + 1);
     this.events.memories.settle(priorDay + 1);
     const context = this.drawContext(state, current);
