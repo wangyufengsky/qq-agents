@@ -220,7 +220,6 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
-    this.syncGardenClock(false);
     this.homeSocialSources = {
       assertSend: assertSocialSend,
       trackSource: trackSocial,
@@ -303,6 +302,8 @@ export class Runtime {
   syncGaia() {
     try {
       if (!this.habitatRuntimeReady && this.homeSocial) {
+        // Bind the calendar before admitting the offline parent interval.
+        this.home.garden.syncClock(this.now(), false, false);
         this.home.syncAgents();
         this.homeSocial.store.interruptRuntime(randomUUID());
         this.habitatRuntimeReady = true;

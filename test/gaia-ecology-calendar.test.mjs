@@ -71,29 +71,30 @@ test("Gaia settles garden day boundaries in bounded world batches without counti
   assert.equal(first.backlogged, true);
   assert.equal(garden.clock(), DAY);
   assert.equal(climate.latest().day, 2);
-  world.command("admin", {
-    type: "pause",
-    requestId: "fixture-calendar-pause",
-  });
+  const pause = { type: "pause", requestId: "fixture-calendar-pause" };
+  assert.throws(() => world.command("admin", pause), /GAIA_BACKLOG_PENDING/);
+  assert.equal(world.clockState().paused, false);
+  world.command("admin", pause);
   now += DAY;
   assert.equal(world.advance().processed, 0);
-  assert.equal(garden.clock(), DAY);
+  assert.equal(garden.clock(), 3 * DAY);
   world.command("admin", {
     type: "resume",
     requestId: "fixture-calendar-resume",
   });
-  db.exec(`CREATE TRIGGER fail_day BEFORE INSERT ON ecology_garden_days WHEN NEW.day=3
+  now += DAY;
+  db.exec(`CREATE TRIGGER fail_day BEFORE INSERT ON ecology_garden_days WHEN NEW.day=5
     BEGIN SELECT RAISE(ABORT,'fixture-day-failed'); END;`);
   const prior = world.clockState();
   assert.throws(() => world.advance(), /fixture-day-failed/u);
   assert.deepEqual(world.clockState(), prior);
-  assert.equal(garden.clock(), DAY);
-  assert.equal(climate.latest().day, 2);
+  assert.equal(garden.clock(), 3 * DAY);
+  assert.equal(climate.latest().day, 4);
   db.exec("DROP TRIGGER fail_day");
   assert.equal(world.advance().backlogged, true);
   assert.equal(world.advance().backlogged, false);
-  assert.equal(garden.clock(), 3 * DAY);
-  assert.equal(climate.latest().day, 4);
+  assert.equal(garden.clock(), 5 * DAY);
+  assert.equal(climate.latest().day, 6);
   assert.equal(
     db.prepare("SELECT count(*) AS n FROM ecology_garden_windows").get().n,
     0,
@@ -102,7 +103,7 @@ test("Gaia settles garden day boundaries in bounded world batches without counti
   running = false;
   now += DAY;
   assert.equal(world.advance().processed, 0);
-  assert.equal(garden.clock(), 3 * DAY);
+  assert.equal(garden.clock(), 5 * DAY);
 });
 
 test("native garden uses one world database for plots, journal, receipts and elapsed days", (t) => {

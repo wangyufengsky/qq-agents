@@ -11,13 +11,7 @@ import { Runtime } from "../src/core/runtime.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
-import { installCultivatedGardenCommands } from "../src/gaia/ecology-garden-commands.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
-import {
-  importCultivatedCutpoint,
-  readCultivatedCutpoint,
-} from "../src/gaia/ecology-import.mjs";
-import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
 import { propertyTransferFor } from "../src/gaia/property-items.mjs";
 import { propertyPrincipalKey } from "../src/gaia/property-ownership.mjs";
 import {
@@ -34,7 +28,6 @@ import {
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -69,7 +62,7 @@ function setup(
   settings.weather = fixedWeather("cloud");
   settings.events.rate = 0;
   settings.roles = { "agent-0": runtime.home.generation("agent-0") };
-  configure(settings);
+  configure(settings, runtime);
   garden.initialize(now, settings);
   runtime.syncGardenClock();
   const advance = (ms) => (now += ms);
@@ -134,8 +127,9 @@ test("the Habitat view reads old plots and stock without projecting a future dat
 test("the same World Loop retries failed checkpoints and preserves legacy global pause and restart time", (t) => {
   const { runtime, garden, advance } = setup(t);
   advance(20_000);
+  runtime.gaia.publicWorld().sampleTime(runtime.now());
   garden.db.exec(
-    "CREATE TRIGGER checkpoint_failure BEFORE UPDATE OF clock ON garden_state BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    "CREATE TRIGGER checkpoint_failure BEFORE UPDATE OF elapsed ON ecology_garden BEGIN SELECT RAISE(ABORT, 'fixture'); END",
   );
   runtime.syncGaia();
   assert.equal(habitatGardenProjection(runtime).activeMs, 0);
@@ -149,11 +143,7 @@ test("the same World Loop retries failed checkpoints and preserves legacy global
   assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
   assert.equal(habitatGardenProjection(runtime).day, 1);
 
-  const reopened = new GardenService(garden.store);
-  reopened.syncClock(runtime.now(), true);
-  assert.equal(reopened.requireState().clock, 20_000);
-  reopened.syncClock(runtime.now() + 17_000, false);
-  assert.equal(reopened.requireState().clock, 37_000);
+  assert.equal(garden.requireState().clock, 20_000);
 });
 
 function plantPackRose(runtime, world, prefix) {
@@ -282,7 +272,7 @@ test("a real role uses the existing admission, request ledger and plot ownership
 });
 
 test("a current flower can be grown, harvested, made into a gift, and displayed from its one inventory", async (t) => {
-  const { runtime, advance } = setup(
+  const { runtime, garden, advance } = setup(
     t,
     (settings) => {
       settings.crops["morning-glory"].hours = 4;
@@ -386,6 +376,9 @@ test("a current flower can be grown, harvested, made into a gift, and displayed 
     },
     gardener,
   );
+  const { settings, settingsRevision } = garden.requireState();
+  settings.roles[recipient.id] = runtime.home.generation(recipient.id);
+  garden.configure(runtime.now(), settingsRevision, settings);
   action(
     runtime,
     "flower-display",
@@ -562,11 +555,10 @@ test("a failed world sample still closes the old garden's active window", (t) =>
 test("a garden action retains its exact sample if another world writer advances", (t) => {
   const { runtime, garden, advance } = setup(t, undefined, true);
   const world = runtime.gaia.worldFor("agent-0");
-  const sample = world.sampleTime.bind(world);
-  world.sampleTime = (now) => {
-    const point = sample(now);
-    sample(now + 4000);
-    return point;
+  const original = world.settleActionTime.bind(world);
+  world.settleActionTime = () => {
+    assert.equal(world.db.isTransaction, true);
+    return original();
   };
   advance(2000);
   action(runtime, "concurrent-world-writer", {
@@ -574,9 +566,10 @@ test("a garden action retains its exact sample if another world writer advances"
     plot: 2,
     cropId: "clover",
   });
-  world.sampleTime = sample;
   assert.equal(garden.requireState().clock, 2000);
-  assert.equal(garden.savedClock, 2000);
+  advance(4000);
+  assert.equal(garden.snapshot(runtime.now()).clock, 2000);
+  runtime.syncGaia();
   assert.equal(garden.snapshot(runtime.now()).clock, 6000);
 });
 
@@ -595,8 +588,10 @@ test("native backlog is bounded independently and the garden consumes each admit
   assert.equal(world.status().logicalMs, 1000);
   assert.equal(world.status().targetMs, 20_000);
   assert.equal(world.status().backlogged, true);
-  assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+  assert.equal(habitatGardenProjection(runtime).activeMs, 0);
 
+  runtime.syncGaia();
+  assert.equal(world.status().logicalMs, 2000);
   runtime.syncGaia();
   assert.equal(world.status().logicalMs, 20_000);
   assert.equal(world.status().backlogged, false);
@@ -637,7 +632,6 @@ test("restart admits native catch-up without adding offline time to the old gard
   const before = runtime.gaia.worldFor("agent-0").clockState();
   advance(1250);
   await runtime.close();
-  assert.equal(garden.requireState().clock, 1250);
 
   advance(DAY);
   const reopened = new Runtime({
@@ -803,14 +797,6 @@ test("old garden_act and a Gaia service replay share one committed world economy
   runtime.config.agents[0].tools.push("garden_act");
   runtime.syncGaia();
   const world = runtime.gaia.boundWorld("agent-0");
-  const cutpoint = readCultivatedCutpoint(garden.db);
-  importCultivatedCutpoint(world.db, cutpoint);
-  withImmediateTransaction(world.db, () =>
-    installCultivatedGardenCommands(world.db, cutpoint.settings),
-  );
-  withImmediateTransaction(world.db, () =>
-    migrateLegacyGardenEconomy(garden.db, world.db),
-  );
   const base = readGardenEconomy(world.db);
   const oldBalance = garden.requireState().balance;
   const agent = registerGardenTurn(
@@ -843,7 +829,7 @@ test("old garden_act and a Gaia service replay share one committed world economy
     readGardenEconomy(world.db).balance,
     base.balance - request.args.price,
   );
-  assert.equal(garden.requireState().balance, oldBalance);
+  assert.equal(garden.requireState().balance, oldBalance - request.args.price);
   assert.equal(
     world.db
       .prepare(
@@ -860,7 +846,15 @@ test("old garden_act and a Gaia service replay share one committed world economy
 });
 
 test("the administrator can craft and buy in Gaia and immediately gift to a role without an avatar", (t) => {
-  const { runtime, garden } = setup(t, undefined, true, false, ["agent-0"]);
+  const { runtime, garden } = setup(
+    t,
+    (settings, rt) => {
+      settings.roles["agent-1"] = rt.home.generation("agent-1");
+    },
+    true,
+    false,
+    ["agent-0"],
+  );
   runtime.syncGaia();
   const world = runtime.gaia.boundWorld("agent-0");
   const lot = randomUUID();
@@ -869,14 +863,7 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
     id: "agent-1",
     generation: runtime.home.generation("agent-1"),
   };
-  const cutpoint = readCultivatedCutpoint(garden.db);
-  cutpoint.settings.roles[owner.id] = owner.generation;
-  importCultivatedCutpoint(world.db, cutpoint);
-  withImmediateTransaction(world.db, () =>
-    installCultivatedGardenCommands(world.db, cutpoint.settings),
-  );
   withImmediateTransaction(world.db, () => {
-    migrateLegacyGardenEconomy(garden.db, world.db);
     addGardenHarvest(world.db, {
       id: lot,
       cropId: "sunflower",
@@ -889,16 +876,20 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
     world.db.exec(
       "CREATE TABLE IF NOT EXISTS ecology_garden_events(day INTEGER PRIMARY KEY,value TEXT)",
     );
-    world.db.prepare("INSERT INTO ecology_garden_events VALUES(1,?)").run(
-      JSON.stringify({
-        kind: "merchant",
-        id: "1:welcome-merchant",
-        status: "open",
-        seedOffers: [],
-        giftOffers: [{ giftId: "catnip-candy", stock: 1, price: 12 }],
-        offers: [{ cropId: "sunflower", rates: { fine: 27 } }],
-      }),
-    );
+    world.db
+      .prepare(
+        "INSERT INTO ecology_garden_events VALUES(1,?) ON CONFLICT(day) DO UPDATE SET value=excluded.value",
+      )
+      .run(
+        JSON.stringify({
+          kind: "merchant",
+          id: "1:welcome-merchant",
+          status: "open",
+          seedOffers: [],
+          giftOffers: [{ giftId: "catnip-candy", stock: 1, price: 12 }],
+          offers: [{ cropId: "sunflower", rates: { fine: 27 } }],
+        }),
+      );
   });
   assert.equal(runtime.gaia.boundWorld(owner.id), undefined);
   const before = readGardenEconomy(world.db).balance;
@@ -1063,19 +1054,13 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
     () => action(runtime, "build-world-rack-again", rack),
     /GARDEN_FACILITY_ALREADY_BUILT/,
   );
-  assert.equal(garden.requireState().balance, before);
+  assert.equal(garden.requireState().balance, built.balance);
 });
 
 test("native and compatible gifts archive once after receipt and export only proven owner-generation evidence", async (t) => {
-  const { runtime, garden, store } = setup(t, undefined, true);
+  const { runtime, store } = setup(t, undefined, true);
   runtime.syncGaia();
   const world = runtime.gaia.boundWorld("agent-0");
-  const cutpoint = readCultivatedCutpoint(garden.db);
-  importCultivatedCutpoint(world.db, cutpoint);
-  withImmediateTransaction(world.db, () => {
-    installCultivatedGardenCommands(world.db, cutpoint.settings);
-    migrateLegacyGardenEconomy(garden.db, world.db);
-  });
   const sender = registerGardenTurn(
     t,
     runtime,
