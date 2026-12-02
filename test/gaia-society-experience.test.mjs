@@ -19,7 +19,6 @@ const bystander = "agent-2";
 function configuration(count = 3) {
   const cfg = config(count);
   cfg.gaia = {
-    enabled: true,
     avatarRoles: cfg.agents.map(({ id }) => id),
     lifeEnabled: true,
   };

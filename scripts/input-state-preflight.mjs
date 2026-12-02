@@ -4,7 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
-import { validateConfig } from "../src/core/config.mjs";
+import { validatePersistedConfig } from "../src/core/config.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import {
   confirmInputBaseline,
@@ -49,7 +49,7 @@ function hashJSON(value) {
 function configuredScopes() {
   let config;
   try {
-    config = validateConfig(readJSON(path.join(root, "config.json")));
+    config = validatePersistedConfig(readJSON(path.join(root, "config.json")));
   } catch {
     throw Error("INPUT_BASELINE_CONFIG_INVALID");
   }

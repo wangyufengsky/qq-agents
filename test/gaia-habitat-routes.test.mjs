@@ -10,7 +10,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 function setup(t, enabled = true) {
   const cfg = config(2);
-  cfg.gaia = { enabled, avatarRoles: ["agent-0", "agent-1"] };
+  cfg.gaia = { avatarRoles: enabled ? ["agent-0", "agent-1"] : [] };
   cfg.board.enabled = true;
   for (const role of cfg.agents) {
     role.home.enabled = true;
@@ -618,7 +618,7 @@ test("both tool entries present one garden care fact with a shared Dream root", 
   assert.equal(dream().readLineage(second.id), null);
 });
 
-test("legacy garden care works without opening an inactive Gaia world", async (t) => {
+test("legacy garden care works while the Gaia world has no active residents", async (t) => {
   const { runtime, store, root } = setup(t, false);
   const owner = actor(runtime, "agent-0", "@subject");
   const key = owner.agentId + "|" + owner.conversation;
@@ -640,7 +640,7 @@ test("legacy garden care works without opening an inactive Gaia world", async (t
   });
   assert.equal(receipt.plantId, plantId);
   assert.equal(receipt.careFactId, undefined);
-  assert.equal(existsSync(join(root, "gaia")), false);
+  assert.equal(existsSync(join(root, "gaia")), true);
   assert.equal(
     store.db
       .prepare("SELECT count(*) AS n FROM events WHERE kind='gaia.experience'")

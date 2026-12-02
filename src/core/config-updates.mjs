@@ -315,7 +315,6 @@ export async function commitConfig(runtime, next, revision) {
     runtime.configChanging = false;
     runtime.configChangesGroupAdmissionOnly = false;
     settle();
-    if (before.gaia?.enabled || next.gaia?.enabled) runtime.syncGaia();
-    else runtime.syncGardenClock();
+    runtime.syncGaia();
   }
 }

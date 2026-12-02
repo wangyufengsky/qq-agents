@@ -96,7 +96,7 @@ export function gaiaToolAvailable(
   const policy = config?.gaia;
   if (
     !agent ||
-    !policy?.enabled ||
+    !policy ||
     !policy.avatarRoles.includes(agent.id) ||
     !agent.tools.includes(name)
   )

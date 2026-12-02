@@ -25,7 +25,6 @@ const roseDescription = "花瓣记着雨后的清晨。";
 function configured() {
   const cfg = config(2);
   cfg.gaia = {
-    enabled: true,
     lifeEnabled: true,
     avatarRoles: [gardener, neighbor],
   };
@@ -452,7 +451,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   );
   for (const gaia of [
     { ...restored.config.gaia, avatarRoles: [gardener] },
-    { ...restored.config.gaia, enabled: false },
+    { ...restored.config.gaia, avatarRoles: [] },
   ]) {
     await restored.changeConfig(
       { ...restored.config, gaia },
@@ -497,7 +496,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   });
   offline.clock = () => new Date(now + 60_000);
   offline.initializeRuntime();
-  assert.equal(offline.config.gaia.enabled, false);
+  assert.deepEqual(offline.config.gaia.avatarRoles, []);
   const worldRead = new DatabaseSync(worldFile);
   t.after(() => {
     if (worldRead.isOpen) worldRead.close();

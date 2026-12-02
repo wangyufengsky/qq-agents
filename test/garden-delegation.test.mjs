@@ -106,7 +106,10 @@ function setup(t, run = async () => {}, { opened = true } = {}) {
     tick,
     receive,
     latest,
-    advance: (ms) => (now += ms),
+    advance: (ms) => {
+      now += ms;
+      runtime.syncGardenClock();
+    },
     wake: (scope = owner, id = agentId) => runtime.wake(id, scope),
     dispatch: () => runtime.subjectInbox.dispatch(role),
     ownerTool: (

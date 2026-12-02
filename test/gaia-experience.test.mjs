@@ -9,7 +9,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 function experienceFixture(t) {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const role of cfg.agents) role.tools.push(...GAIA_TOOLS);
   const result = fixture(t, { cfg });
   result.runtime.clock = () => new Date(100);

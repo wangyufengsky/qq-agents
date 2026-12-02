@@ -232,7 +232,6 @@ export class SubjectCoordinator {
   lifeAvailable(a) {
     const r = this.runtime;
     return (
-      r.config.gaia?.enabled &&
       !!residentLifeMode(r.config.gaia, a.id) &&
       a.tools.includes("gaia_observe") &&
       (resolveFunctionalAgent(a, SUBJECT)?.definition.tools?.includes(

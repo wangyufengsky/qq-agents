@@ -188,7 +188,7 @@ test("a real visit preserves its grant across Gaia departure while old moves sta
     f.runtime.changeConfig(
       {
         ...structuredClone(f.runtime.config),
-        gaia: { enabled: true, avatarRoles },
+        gaia: { avatarRoles },
       },
       f.configStore.revision,
     );

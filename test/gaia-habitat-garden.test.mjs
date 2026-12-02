@@ -27,7 +27,7 @@ function setup(
   const cfg = config(2);
   cfg.desktopHome.enabled = enableDesktop;
   if (enableGaia) {
-    cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+    cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
     for (const role of cfg.agents) {
       role.home.enabled = true;
       role.subject.enabled = true;
@@ -448,30 +448,27 @@ test("both garden ecosystems keep growing after the last resident leaves", async
   );
 });
 
-test("the garden uses wall time when Gaia is disabled and rebases across source changes", (t) => {
+test("the garden follows the same world clock with or without residents", (t) => {
   const { runtime, garden, advance } = setup(t);
   advance(20_000);
   runtime.syncGaia();
   assert.equal(habitatGardenProjection(runtime).activeMs, 20_000);
+  const id = runtime.gaia.hostState().worldId;
 
-  runtime.config.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  runtime.config.gaia.avatarRoles = ["agent-0"];
   runtime.syncGaia();
   const world = runtime.gaia.worldFor("agent-0");
   world.command("admin", { type: "pause", requestId: "pause-world" });
   advance(DAY);
+  runtime.config.gaia.avatarRoles = [];
   runtime.syncGaia();
+  assert.equal(runtime.gaia.hostState().worldId, id);
   assert.equal(garden.snapshot(runtime.now()).clock, 20_000);
 
-  runtime.config.gaia.enabled = false;
-  runtime.syncGaia();
+  world.command("admin", { type: "resume", requestId: "resume-world" });
   advance(20_000);
   runtime.syncGaia();
   assert.equal(habitatGardenProjection(runtime).activeMs, 40_000);
-
-  runtime.config.gaia.enabled = true;
-  runtime.syncGaia();
-  assert.equal(runtime.gaia.worldFor("agent-0").clockState().paused, true);
-  assert.equal(garden.snapshot(runtime.now()).clock, 40_000);
 });
 
 test("online activity gates discard time without rewinding the world target", (t) => {

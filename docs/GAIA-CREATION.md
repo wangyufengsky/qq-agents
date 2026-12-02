@@ -4,7 +4,7 @@
 
 ## 运行随仓库提供的玫瑰包
 
-以下命令用全新的独立世界目录演练。已启用 Gaia 的桥接使用其数据根下的 `gaia` 目录，管理者安装到该目录后，已绑定的居民可以从自己的位置发现新能力。先为重要世界保存[配对备份](GAIA-RECOVERY.md)。
+以下命令用全新的独立世界目录演练。桥接使用其配置目录下的 `gaia` 目录，管理者安装到该目录后，已绑定的居民可以从自己的位置发现新能力。先为重要世界保存[配对备份](GAIA-RECOVERY.md)。
 
 ```sh
 node scripts/gaia-packs.mjs verify --manifest src/gaia/packs/rose.json

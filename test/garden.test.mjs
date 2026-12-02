@@ -321,9 +321,11 @@ test("the live garden grows before desktop connection, after disconnect and beyo
   now += 2000;
   desktop("disconnect");
   now += HOUR;
+  runtime.tick();
   assert.equal(elapsed(), 2 * HOUR + 2000);
   desktop();
   now += LEASE + HOUR;
+  runtime.tick();
   runtime.desktopVisits.refresh();
   assert.equal(runtime.desktopVisits.connected(), false);
   const afterExpiry = 3 * HOUR + 2000 + LEASE;

@@ -38,7 +38,8 @@ try {
     assert(
       await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
     );
-    await page.locator('[name="worldEnabled"]').check();
+    assert.equal(await page.locator('[name="worldEnabled"]').count(), 0);
+    assert.match(await dialog.innerText(), /世界正在运行/);
     await page.locator('[name="access-agent-0"]').selectOption(access);
     await page.locator('[name="life-agent-0"]').setChecked(life);
     await page.locator('[name="budget-agent-0"]').fill(String(budget));

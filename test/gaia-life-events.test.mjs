@@ -36,7 +36,7 @@ function fixture(t, options) {
   const runtime = {
     closed: false,
     config: {
-      gaia: { enabled: true, lifeEnabled: true, avatarRoles: [agent.id] },
+      gaia: { lifeEnabled: true, avatarRoles: [agent.id] },
     },
     memory: new MemoryStore(file),
     home: { generation: () => context.generation },

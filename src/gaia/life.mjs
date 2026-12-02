@@ -173,11 +173,7 @@ export class GaiaLife {
   /** @param {Agent} agent @returns {Scope|undefined} */
   #scope(agent) {
     const r = this.runtime;
-    if (
-      r.closed ||
-      !r.config.gaia?.enabled ||
-      !residentLifeMode(r.config.gaia, agent.id)
-    )
+    if (r.closed || !residentLifeMode(r.config.gaia, agent.id))
       return undefined;
     const world = r.gaia.boundWorld(agent.id);
     if (!world) return undefined;

@@ -10,7 +10,7 @@ const manifestFile = new URL("../src/gaia/packs/rose.json", import.meta.url);
 
 test("a voted pack space appears as its own public scene and hosts the fixed activity", async (t) => {
   const cfg = config(3);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const role of cfg.agents) {
     role.home.enabled = true;
     role.tools.push(...GAIA_TOOLS);
@@ -214,7 +214,7 @@ test("a voted pack space appears as its own public scene and hosts the fixed act
 
 test("one pack plant shares the actual garden and its displayed flower never leaks to another room", async (t) => {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const role of cfg.agents) role.tools.push(...GAIA_TOOLS);
   const { runtime } = fixture(t, { cfg });
   let now = 1000;

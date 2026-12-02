@@ -220,7 +220,7 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
-    this.syncGardenClock();
+    this.syncGardenClock(false);
     this.homeSocialSources = {
       assertSend: assertSocialSend,
       trackSource: trackSocial,

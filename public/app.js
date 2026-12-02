@@ -987,9 +987,7 @@ function settingsMarkup() {
     "模拟世界",
     '<button data-do="world-membership">加入世界与自主生活</button>',
     {
-      summary: config.gaia?.enabled
-        ? `${config.gaia.avatarRoles.length} 位居民已选择`
-        : "世界未启用",
+      summary: `${config.gaia?.avatarRoles.length ?? 0} 位居民已选择`,
     },
   );
   return control + world + words + privateGroups + full + migrate;
@@ -1615,18 +1613,15 @@ async function operate(kind, id) {
     const view = await api("/api/gaia/membership");
     editing = { type: "worldMembership", view };
     $("#edit-title").textContent = "加入世界";
-    const world = !view.enabled
-      ? "世界已关闭"
-      : view.fault
-        ? "世界暂不可用"
-        : view.clock
-          ? view.clock.paused
-            ? "世界时间已暂停"
-            : "世界正在运行"
-          : "宿主尚未打开世界";
+    const world = view.fault
+      ? "世界暂不可用"
+      : view.clock
+        ? view.clock.paused
+          ? "世界时间已暂停"
+          : "世界正在运行"
+        : "宿主尚未打开世界";
     $("#edit-fields").innerHTML =
       `<p class="wide">${esc(world)}。普通加入只开通模拟世界工具。自主生活使用主人格共享的滚动 24 小时检查额度，可能产生模型费用。</p>` +
-      check("worldEnabled", "启用世界（没有居民时也运行）", view.enabled) +
       view.residents
         .map((resident) => {
           const { id, access, life, bound, remaining, budget, state } =
@@ -2359,7 +2354,6 @@ $("#edit-form").onsubmit = (e) => {
         "/api/gaia/membership",
         {
           revision: view.revision,
-          enabled: form.has("worldEnabled"),
           residents,
         },
         "PUT",

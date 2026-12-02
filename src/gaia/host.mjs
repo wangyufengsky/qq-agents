@@ -1,5 +1,5 @@
 // @ts-check
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { habitatVisitGrants, withHabitatVisitGrant } from "./habitat-visit.mjs";
 import {
@@ -27,11 +27,14 @@ import {
   readGameSubworld,
 } from "./subworld-game.mjs";
 import { WorldKernel } from "./kernel.mjs";
+import { sharedLayoutMigration } from "./habitat-layout.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 
 export class GaiaHost {
   /** @type {WorldKernel | undefined} */
   #world;
+  /** @type {string | undefined} */
+  #worldFileIdentity;
   /** @type {Map<string,string>} */
   #bound = new Map();
 
@@ -43,11 +46,9 @@ export class GaiaHost {
   #roles() {
     /** @type {import("zod").infer<typeof import("../core/config.mjs").configSchema>} */
     const { gaia, agents } = this.runtime.config;
-    return gaia?.enabled
-      ? agents
-          .filter(({ id }) => gaia.avatarRoles.includes(id))
-          .map(({ id }) => id)
-      : [];
+    return agents
+      .filter(({ id }) => gaia.avatarRoles.includes(id))
+      .map(({ id }) => id);
   }
 
   #worldFile() {
@@ -56,21 +57,84 @@ export class GaiaHost {
 
   /** @template T @param {(db:import("node:sqlite").DatabaseSync)=>T} read */
   readHistory(read) {
-    return this.#world
-      ? read(this.#world.db)
-      : readWorldDatabase(this.#worldFile(), read);
+    const file = this.#worldFile();
+    if (this.#world && this.#sameFile()) return read(this.#world.db);
+    const expected = this.#expectedWorld();
+    return readWorldDatabase(file, (db) => {
+      this.#assertWorldId(
+        db.prepare("SELECT id FROM world").get()?.id,
+        expected,
+      );
+      return read(db);
+    });
+  }
+
+  /** @param {unknown} id @param {unknown} expected */
+  #assertWorldId(id, expected) {
+    if (!id || (expected && id !== expected))
+      throw Error("GAIA_DATABASE_INCOMPATIBLE");
+  }
+
+  #fileIdentity() {
+    const stat = statSync(this.#worldFile(), { throwIfNoEntry: false });
+    return stat ? [stat.dev, stat.ino].join(":") : undefined;
+  }
+
+  #sameFile() {
+    return (
+      this.#worldFileIdentity !== undefined &&
+      this.#worldFileIdentity === this.#fileIdentity()
+    );
+  }
+
+  #expectedWorld() {
+    const memory = this.runtime.memory.db;
+    if (
+      !memory
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='gaia_host_identity' AND type='table'",
+        )
+        .get()
+    )
+      return undefined;
+    return memory
+      .prepare("SELECT world_id FROM gaia_host_identity WHERE singleton=1")
+      .get()?.world_id;
   }
 
   #open() {
-    if (this.#world) return this.#world;
+    if (this.#world && this.#sameFile()) return this.#world;
     const file = this.#worldFile();
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    this.close();
+    const memory = this.runtime.memory.db;
+    memory.exec(`CREATE TABLE IF NOT EXISTS gaia_host_identity(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), world_id TEXT NOT NULL
+    )`);
+    const expected = this.#expectedWorld();
+    const existing = existsSync(file);
+    if (existing) {
+      const id = readWorldDatabase(
+        file,
+        (db) => db.prepare("SELECT id FROM world").get()?.id,
+      );
+      this.#assertWorldId(id, expected);
+    } else {
+      if (expected || sharedLayoutMigration(memory))
+        throw Error("GAIA_NOT_INITIALIZED");
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    }
     const world = new WorldKernel(file, {
-      create: true,
+      create: !existing,
       clock: () => this.runtime.now(),
     });
     try {
-      world.initialize();
+      if (!existing) world.initialize();
+      const { worldId } = world.clockState();
+      this.#assertWorldId(worldId, expected);
+      if (!expected)
+        memory
+          .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
+          .run(worldId);
       world.setupCommunity();
       const roles = new Set(this.#roles());
       world.releaseResidents((id) => !roles.has(id));
@@ -78,6 +142,7 @@ export class GaiaHost {
       world.close();
       throw error;
     }
+    this.#worldFileIdentity = this.#fileIdentity();
     this.#world = world;
     return world;
   }
@@ -95,11 +160,20 @@ export class GaiaHost {
   settleDepartures(ids) {
     if (!ids.length) return;
     const file = this.#worldFile();
-    if (!this.#world && !existsSync(file)) return;
+    const expected = this.#expectedWorld();
     /** @type {WorldKernel | undefined} */
     let temporary;
     try {
-      const world = this.#world ?? (temporary = new WorldKernel(file));
+      if (!existsSync(file)) {
+        if (expected) throw Error("GAIA_NOT_INITIALIZED");
+        return;
+      }
+      let world = this.#world;
+      if (!world || !this.#sameFile()) {
+        this.readHistory(() => undefined);
+        world = temporary = new WorldKernel(file);
+      }
+      this.#assertWorldId(world.clockState().worldId, expected);
       const departed = new Set(ids);
       world.releaseResidents((id) => departed.has(id));
       for (const id of departed) this.#bound.delete(id);
@@ -111,8 +185,7 @@ export class GaiaHost {
   }
 
   tick() {
-    if (!this.runtime.config.gaia?.enabled || this.runtime.closed)
-      return this.close();
+    if (this.runtime.closed) return this.close();
     const roles = this.#roles();
     const world = this.#open();
     this.settleDepartures(
@@ -131,10 +204,11 @@ export class GaiaHost {
 
   /** @param {number} now @param {boolean} sample */
   gardenTime(now, sample) {
-    if (!this.runtime.config.gaia.enabled)
-      return { id: "wall", ms: now, paused: false };
-    const world = this.#world;
-    if (!world || this.runtime.faults.has("gaia")) return null;
+    if (this.runtime.faults.has("gaia")) return null;
+    // A writable clock sample can be the first interaction for an embedded
+    // runtime. Read projections still consume only the admitted world clock.
+    const world = sample && !this.runtime.closed ? this.#open() : this.#world;
+    if (!world || !this.#sameFile()) return null;
     const clock = sample ? world.sampleTime(now) : world.clockState();
     return { id: clock.worldId, ms: clock.targetMs, paused: clock.paused };
   }
@@ -158,7 +232,8 @@ export class GaiaHost {
     if (
       this.runtime.closed ||
       !this.#roles().includes(agentId) ||
-      this.#bound.get(agentId) !== this.runtime.home.generation(agentId)
+      this.#bound.get(agentId) !== this.runtime.home.generation(agentId) ||
+      !this.#sameFile()
     )
       return undefined;
     return this.#world;
@@ -390,12 +465,13 @@ export class GaiaHost {
   }
 
   hostState() {
-    return this.#world?.clockState() ?? null;
+    return this.#sameFile() ? (this.#world?.clockState() ?? null) : null;
   }
 
   close() {
     this.#world?.close();
     this.#world = undefined;
+    this.#worldFileIdentity = undefined;
     this.#bound.clear();
   }
 }

@@ -13,7 +13,7 @@ import { config, context, fixture, raw } from "./helpers.mjs";
 
 function configured() {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const role of cfg.agents) {
     role.tools.push(...GAIA_TOOLS, GAIA_INTENTION);
     role.subject.enabled = true;
@@ -172,11 +172,14 @@ test("real Memory Agent can recall the role's confirmed world experiences by exp
     body: "plant synthetic protected source",
     payload: { protectedOperations: true },
   }).id;
-  for (const [index, stage] of ["active", "disabled", "unbound"].entries()) {
+  for (const [index, stage] of [
+    "active",
+    "no-residents",
+    "unbound",
+  ].entries()) {
     if (stage !== "active") {
       const next = structuredClone(f.runtime.config);
-      next.gaia.enabled = stage !== "disabled";
-      next.gaia.avatarRoles = stage === "unbound" ? [other] : [subject, other];
+      next.gaia.avatarRoles = stage === "unbound" ? [other] : [];
       await commitConfig(f.runtime, next, f.configStore.revision);
       assert.equal(f.runtime.gaia.boundWorld(subject), undefined);
     }

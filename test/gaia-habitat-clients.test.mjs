@@ -10,7 +10,7 @@ import { config, context, fixture } from "./helpers.mjs";
 test("Web and desktop read the same committed resident and room without generating personal experiences", async (t) => {
   const cfg = config(2);
   cfg.desktopHome.enabled = true;
-  cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  cfg.gaia = { avatarRoles: ["agent-0"] };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
   const { runtime, store } = fixture(t, { cfg });
   runtime.clock = () => new Date(100);

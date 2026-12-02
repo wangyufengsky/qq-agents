@@ -15,7 +15,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 function gaiaConfig() {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: ["agent-0", "agent-1"] };
+  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
   cfg.desktopHome.enabled = true;
   cfg.desktopHome.toolRoles = ["agent-0"];
   for (const role of cfg.agents) {
@@ -30,14 +30,14 @@ function touchpoints(runtime, ctx) {
   return scopedCatalog(runtime, ctx, { names: GAIA_TOOLS }).tools;
 }
 
-test("unconfigured Gaia opens no world and retains ordinary authorized tools", async (t) => {
+test("an unconfigured resident has no world tools while the world and ordinary tools remain available", async (t) => {
   const cfg = gaiaConfig();
   delete cfg.gaia;
   const { root, runtime } = fixture(t, { cfg });
   runtime.initializeRuntime();
   runtime.syncGaia();
   const ctx = context(runtime);
-  assert.equal(existsSync(join(root, "gaia")), false);
+  assert.equal(existsSync(join(root, "gaia")), true);
   assert.equal(runtime.gaia.boundWorld("agent-0"), undefined);
   assert.throws(() => touchpoints(runtime, ctx), /TOOL_DISABLED/);
   await assert.rejects(

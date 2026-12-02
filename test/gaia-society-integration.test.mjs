@@ -9,7 +9,6 @@ import { config, context, fixture } from "./helpers.mjs";
 function setup(t) {
   const cfg = config(3);
   cfg.gaia = {
-    enabled: true,
     avatarRoles: cfg.agents.map(({ id }) => id),
   };
   for (const agent of cfg.agents) agent.tools.push(...GAIA_TOOLS);

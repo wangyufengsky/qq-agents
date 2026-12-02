@@ -275,7 +275,7 @@ export const configSchema = z
     games: gamePolicy,
     gaia: z
       .object({
-        enabled: z.boolean().default(false),
+        version: z.literal(1).default(1),
         lifeEnabled: z.boolean().default(false),
         lifeRoles: z.record(id, z.enum(["subject", "world"])).optional(),
         avatarRoles: z
@@ -743,6 +743,30 @@ export function atomicJSON(file, value) {
 }
 const configRevision = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export function validatePersistedConfig(input) {
+  const legacy = input?.gaia;
+  if (
+    legacy &&
+    typeof legacy === "object" &&
+    !Array.isArray(legacy) &&
+    legacy.version === undefined
+  ) {
+    const { enabled, ...policy } = legacy;
+    if (enabled !== undefined && typeof enabled !== "boolean")
+      throw Error("CONFIG_SCHEMA_INVALID");
+    // Before versioned Gaia policy, missing enabled meant that these grants
+    // were dormant. Validate their shape before discarding their effect.
+    const parsed = validateConfig({ ...input, gaia: policy });
+    if (enabled !== true)
+      return {
+        ...parsed,
+        gaia: { version: 1, avatarRoles: [], lifeEnabled: false },
+      };
+    return parsed;
+  }
+  return validateConfig(input);
+}
+
 function readConfig(file) {
   let text, input;
   try {
@@ -784,7 +808,7 @@ function readConfig(file) {
       }
     }
     return {
-      value: validateConfig(input),
+      value: validatePersistedConfig(input),
       migrationWarnings: [...migrationWarnings],
     };
   } catch (cause) {

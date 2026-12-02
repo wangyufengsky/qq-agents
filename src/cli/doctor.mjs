@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { validateConfig } from "../core/config.mjs";
+import { validatePersistedConfig } from "../core/config.mjs";
 import { readLocalSecrets } from "../core/local-secrets.mjs";
 import { OneBot } from "../transport/onebot.mjs";
 import { BackendRegistry } from "../backends/index.mjs";
@@ -122,7 +122,9 @@ export async function runDoctor({
   const configFile = path.join(root, "config.json");
   let config;
   try {
-    config = validateConfig(JSON.parse(fs.readFileSync(configFile, "utf8")));
+    config = validatePersistedConfig(
+      JSON.parse(fs.readFileSync(configFile, "utf8")),
+    );
     add("config", "ok", configFile);
   } catch (error) {
     add(

@@ -20,7 +20,7 @@ test("three residents share a bounded world across contention, rest, budget and 
   const cfg = config(3);
   const [first, second, resting] = cfg.agents.map(({ id }) => id);
   const roles = [first, second, resting];
-  cfg.gaia = { enabled: true, avatarRoles: roles, lifeEnabled: true };
+  cfg.gaia = { avatarRoles: roles, lifeEnabled: true };
   for (const role of cfg.agents) {
     role.subject.enabled = true;
     role.subject.inboxEnabled = true;

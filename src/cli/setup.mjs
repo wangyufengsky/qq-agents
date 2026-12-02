@@ -12,7 +12,11 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { atomicJSON, validateConfig } from "../core/config.mjs";
+import {
+  atomicJSON,
+  validateConfig,
+  validatePersistedConfig,
+} from "../core/config.mjs";
 import { defaultConfig } from "../core/default-config.mjs";
 import { readLocalSecrets, writeLocalSecret } from "../core/local-secrets.mjs";
 
@@ -302,7 +306,9 @@ export function init({
 export function goLive({ root }) {
   assertStopped(root);
   const file = path.join(root, "config.json");
-  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const config = validatePersistedConfig(
+    JSON.parse(fs.readFileSync(file, "utf8")),
+  );
   const used = new Set(config.agents.map((a) => a.connectionId));
   const next = validateConfig({
     ...config,
@@ -435,7 +441,7 @@ async function main(argv) {
     const all = rest.includes("--all");
     const policy = all
       ? undefined
-      : validateConfig(
+      : validatePersistedConfig(
           JSON.parse(fs.readFileSync(path.join(root, "config.json"), "utf8")),
         ).desktopHome;
     return prepareDesktopDependencies({ root, policy, all });

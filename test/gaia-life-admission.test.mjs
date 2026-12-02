@@ -18,7 +18,7 @@ const mention = (messageId) =>
 
 function setup(t, run = async () => {}, { lateReply = false } = {}) {
   const cfg = config(1);
-  cfg.gaia = { enabled: true, avatarRoles: [id], lifeEnabled: true };
+  cfg.gaia = { avatarRoles: [id], lifeEnabled: true };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
   cfg.agents[0].behavior.batchWindowMs = 2000;
   cfg.agents[0].behavior.batchMaxMs = 5000;
