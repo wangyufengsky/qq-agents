@@ -117,13 +117,17 @@ export function cultivatedGardenAct(world, actor, raw) {
     const prior = db
       .prepare(
         `
-      SELECT digest,result FROM ecology_garden_actions
-      WHERE actor_kind=? AND actor_id=? AND actor_generation=? AND request_id=?
+      SELECT digest,result,actor_generation FROM property_garden_actions
+      WHERE actor_kind=? AND actor_id=? AND request_id=?
     `,
       )
-      .get(...actorKey, requestId);
+      .get(actor.kind, actor.id, requestId);
     if (prior) {
-      if (prior.digest !== digest) throw Error("GARDEN_REQUEST_CONFLICT");
+      if (
+        prior.digest !== digest ||
+        (actor.kind === "agent" && prior.actor_generation !== actor.generation)
+      )
+        throw Error("GARDEN_REQUEST_CONFLICT");
       return { ...JSON.parse(String(prior.result)), replayed: true };
     }
     if (!state.enabled || world.clockState().paused)
@@ -138,8 +142,9 @@ export function cultivatedGardenAct(world, actor, raw) {
       const used = db
         .prepare(
           `
-        SELECT count(*) AS n FROM ecology_garden_actions
-        WHERE actor_id=? AND actor_generation=? AND turn_id=?
+        SELECT count(*) AS n FROM property_garden_actions
+        WHERE actor_kind='agent' AND actor_id=? AND (actor_generation=? OR actor_generation IS NULL)
+          AND turn_id=? AND action<>'set_board_note'
       `,
         )
         .get(actor.id, actor.generation, actor.turnId);
@@ -235,7 +240,7 @@ export function cultivatedGardenAct(world, actor, raw) {
     };
     db.prepare(
       `
-      INSERT INTO ecology_garden_actions(actor_kind,actor_id,actor_generation,turn_id,request_id,action,at,digest,result)
+      INSERT INTO property_garden_actions(actor_kind,actor_id,actor_generation,turn_id,request_id,action,at,digest,result)
       VALUES(?,?,?,?,?,?,?,?,?)
     `,
     ).run(

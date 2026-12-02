@@ -9,14 +9,6 @@ CREATE TABLE IF NOT EXISTS ecology_garden_settings(
   id INTEGER PRIMARY KEY CHECK(id=1) REFERENCES ecology_garden(id),
   settings TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS ecology_garden_actions(
-  seq INTEGER PRIMARY KEY,
-  actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, actor_generation TEXT NOT NULL,
-  turn_id TEXT, request_id TEXT NOT NULL, action TEXT NOT NULL, at INTEGER NOT NULL,
-  digest TEXT NOT NULL, result TEXT NOT NULL,
-  UNIQUE(actor_kind,actor_id,actor_generation,request_id)
-);
-CREATE INDEX IF NOT EXISTS ecology_garden_actions_turn ON ecology_garden_actions(actor_id,actor_generation,turn_id);
 CREATE UNIQUE INDEX IF NOT EXISTS cultivated_plot_occupant ON entities(container_id)
   WHERE kind='cultivated-plant' AND container_id IS NOT NULL;
 `;

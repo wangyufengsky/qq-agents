@@ -73,7 +73,7 @@ test("an old garden command shape plants and waters the authoritative object wit
     /GARDEN_ROLE_UNAVAILABLE/u,
   );
   db.exec(`
-    CREATE TRIGGER fail_action_receipt BEFORE INSERT ON ecology_garden_actions
+    CREATE TRIGGER fail_action_receipt BEFORE INSERT ON property_garden_actions
     BEGIN SELECT RAISE(ABORT,'fixture-receipt-failure'); END;
   `);
   const climate = new CultivatedGardenClimate(db);
@@ -88,6 +88,21 @@ test("an old garden command shape plants and waters the authoritative object wit
   assert.deepEqual(world.events(), priorFacts);
   assert.ok(readCultivatedPlots(db).every((plot) => !plot.plant));
   db.exec("DROP TRIGGER fail_action_receipt");
+  withImmediateTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO property_garden_actions(actor_kind,actor_id,actor_generation,request_id,action,at,digest,result)
+      VALUES('agent',?,NULL,'garden-tombstone','plant',0,'not-available','{}')`,
+    ).run(owner.id);
+  });
+  assert.throws(
+    () =>
+      cultivatedGardenAct(world, owner, {
+        ...plant,
+        requestId: "garden-tombstone",
+      }),
+    /GARDEN_REQUEST_CONFLICT/u,
+  );
+
   const sow = cultivatedGardenAct(world, owner, plant);
   const water = {
     requestId: "garden-test-water",
