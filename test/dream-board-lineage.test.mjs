@@ -383,44 +383,87 @@ test("the dream opening and memory read show a pointer without presenting its or
   });
 });
 
-test("a replaced world file closes the evidence path without blocking unrelated diary writes", async (t) => {
-  const f = setup(t);
-  const post = await f.post(author, "仍可读", "安装回正确的世界后恢复。");
-  await f.see(reader, post.id);
-  assert.ok(f.sources(reader).read(post.id));
-  const { file } = worldEvidenceConnection(f.store.db);
-  const saved = file + ".saved";
+function moveWorldFiles(source, destination) {
   for (const suffix of ["", "-wal", "-shm"])
-    if (existsSync(file + suffix)) renameSync(file + suffix, saved + suffix);
-  const wrong = new WorldKernel(file, { create: true });
-  wrong.initialize();
-  wrong.close();
+    if (existsSync(source + suffix))
+      renameSync(source + suffix, destination + suffix);
+}
 
-  assert.throws(() => f.sources(reader).read(post.id), /GAIA_HOST_UNAVAILABLE/);
-  assert.throws(() => f.store.bind(reader).export(), /GAIA_HOST_UNAVAILABLE/);
-  await assert.rejects(
-    withExport(f.store, reader, () => assert.fail("unexpected export")),
-    /GAIA_HOST_UNAVAILABLE/,
-  );
-  const chatOpening = cognitionContext(
-    f.runtime,
-    context(f.runtime, reader, "group:20000"),
-    { fresh: true },
-  );
-  assert.equal(chatOpening.refresh().line, "");
-  const ordinary = await f.call(reader, "diary_write", {
-    title: "平常一页",
-    body: "和布告栏无关。",
+// Windows SQLite handles prevent renaming an open database. Exercise offline
+// replacement on every platform and keep the stale-handle case on POSIX.
+for (const hot of process.platform === "win32" ? [false] : [false, true]) {
+  test(`world evidence rejects a missing or mismatched world after ${hot ? "hot" : "offline"} replacement`, async (t) => {
+    const f = setup(t);
+    const post = await f.post(author, "仍可读", "安装回正确的世界后恢复。");
+    await f.see(reader, post.id);
+    const sources = f.sources(reader);
+    assert.equal(sources.read(post.id).id, post.id);
+    const { file } = worldEvidenceConnection(f.store.db);
+    const saved = file + ".saved";
+    if (!hot) f.runtime.gaia.close();
+    moveWorldFiles(file, saved);
+
+    const rejectsEvidence = async () => {
+      assert.throws(() => sources.read(post.id), /GAIA_HOST_UNAVAILABLE/);
+      assert.throws(
+        () => f.sources(reader).read(post.id),
+        /GAIA_HOST_UNAVAILABLE/,
+      );
+      assert.throws(
+        () => f.store.bind(reader).export(),
+        /GAIA_HOST_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        withExport(f.store, reader, () => assert.fail("unexpected export")),
+        /GAIA_HOST_UNAVAILABLE|EXPORT_SOURCE_CHANGED/,
+      );
+    };
+    if (!hot) {
+      await rejectsEvidence();
+      assert.equal(existsSync(file), false);
+    }
+
+    const wrong = new WorldKernel(file, { create: true });
+    try {
+      wrong.initialize();
+    } finally {
+      wrong.close();
+    }
+    if (!hot) {
+      f.runtime.syncGaia();
+      assert.equal(f.runtime.faults.get("gaia"), "GAIA_HOST_UNAVAILABLE");
+    }
+    await rejectsEvidence();
+
+    const chatOpening = cognitionContext(
+      f.runtime,
+      context(f.runtime, reader, "group:20000"),
+      { fresh: true },
+    );
+    assert.equal(chatOpening.refresh().line, "");
+    const ordinary = await f.call(reader, "diary_write", {
+      title: "平常一页",
+      body: "和布告栏无关。",
+    });
+    assert.ok(ordinary.id);
+
+    moveWorldFiles(file, file + ".wrong");
+    if (hot) {
+      await rejectsEvidence();
+      assert.equal(existsSync(file), false);
+    }
+    moveWorldFiles(saved, file);
+    if (!hot) {
+      f.runtime.syncGaia();
+      assert.equal(f.runtime.faults.has("gaia"), false);
+    }
+    assert.equal(f.sources(reader).read(post.id).id, post.id);
+    assert.equal(
+      (await withExport(f.store, reader, ({ bytes }) => bytes)) > 0,
+      true,
+    );
   });
-  assert.ok(ordinary.id);
-
-  for (const suffix of ["", "-wal", "-shm"]) {
-    if (existsSync(file + suffix))
-      renameSync(file + suffix, file + ".wrong" + suffix);
-    if (existsSync(saved + suffix)) renameSync(saved + suffix, file + suffix);
-  }
-  assert.equal(f.sources(reader).read(post.id).id, post.id);
-});
+}
 
 test("a delayed world withdrawal redacts derivatives on bind, Dream and streamed export", async (t) => {
   const f = setup(t);
