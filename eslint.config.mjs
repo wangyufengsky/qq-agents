@@ -89,7 +89,7 @@ const browserScripts = {
   ],
   "project-participation.js": ["bindProjectParticipation"],
   "dream-ui.js": ["renderDreams"],
-  "mind-ui.js": ["mindAgentId", "renderMind"],
+  "mind-ui.js": ["mindAgentId", "renderMind", "subjectCheckStates"],
   "session-transcripts-ui.js": ["renderTranscripts"],
   "projects-ui.js": [
     "projectAgentId",

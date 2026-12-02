@@ -341,6 +341,15 @@ export class GaiaHost {
     return habitatActionStatus(this.runtime, ctx, requestId);
   }
 
+  hostState() {
+    const row = this.#world?.db
+      .prepare("SELECT logical_ms,paused FROM world")
+      .get();
+    return row
+      ? { logicalMs: Number(row.logical_ms), paused: Boolean(row.paused) }
+      : null;
+  }
+
   close() {
     this.#world?.close();
     this.#world = undefined;

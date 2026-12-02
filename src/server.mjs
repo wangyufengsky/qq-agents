@@ -1,3 +1,4 @@
+import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
 import { dreamAdmin } from "./dream/admin.mjs";
 import { DESKTOP_SCREEN_VIEW } from "./tools/names.mjs";
 import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "./home/desktop-capture-protocol.mjs";
@@ -1900,6 +1901,14 @@ export function createServer({
           );
         }
         throw Error("INVALID_ACTION");
+      }
+      if (url.pathname === "/api/gaia/membership") {
+        if (req.method === "GET") return send(worldMembership(runtime));
+        if (req.method === "PUT") {
+          if (runtime.config.mode === "live" && !allowLive)
+            throw Error("RESTART_WITH_LIVE_FLAG_REQUIRED");
+          return send(await updateWorldMembership(runtime, await readBody()));
+        }
       }
       if (req.method === "GET" && url.pathname === "/api/config")
         return send({

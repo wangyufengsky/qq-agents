@@ -3,6 +3,8 @@ import { needsSubjectReview } from "./subject-inbox-sources.mjs";
 import { refreshAgentRhythm, rhythmStatus } from "./rhythm.mjs";
 import { roleRest, settleRoleRest, subjectInboxEnabled } from "./role-rest.mjs";
 import { randomUUID } from "node:crypto";
+import { residentLifeMode } from "../gaia/life-policy.mjs";
+import { resolveFunctionalAgent } from "./functional-agents.mjs";
 import { allowed, inSilence } from "./config.mjs";
 import { SUBJECT } from "./lifecycle.mjs";
 import { freezeEvidence } from "../memory/evidence.mjs";
@@ -164,10 +166,16 @@ export class SubjectCoordinator {
   save(id, value) {
     return this.memory(id).identity.put("intentions", value);
   }
-  enabled(a) {
-    return a.subject.enabled || a.behavior.proactive.enabled;
+  enabled(a, worldLife = false) {
+    return (
+      a.subject.enabled ||
+      a.behavior.proactive.enabled ||
+      (worldLife &&
+        this.lifeAvailable(a) &&
+        residentLifeMode(this.runtime.config.gaia, a.id) === "world")
+    );
   }
-  checkStatus(a) {
+  checkStatus(a, worldLife = false) {
     const r = this.runtime,
       now = r.now(),
       s = this.memory(a.id).state(SUBJECT);
@@ -182,9 +190,10 @@ export class SubjectCoordinator {
     );
     let state;
     if (r.closed || r.config.mode !== "live") state = "inactive";
-    else if (!this.enabled(a)) state = "disabled";
+    else if (!this.enabled(a, worldLife)) state = "disabled";
     else if (r.config.globalPaused || a.paused) state = "paused";
     else if (
+      !worldLife &&
       !a.subject.offlineReview &&
       !r.transports.get(a.connectionId)?.connected
     )
@@ -224,9 +233,12 @@ export class SubjectCoordinator {
     const r = this.runtime;
     return (
       r.config.gaia?.enabled &&
-      r.config.gaia.lifeEnabled &&
-      r.config.gaia.avatarRoles.includes(a.id) &&
-      a.tools.includes("gaia_observe")
+      !!residentLifeMode(r.config.gaia, a.id) &&
+      a.tools.includes("gaia_observe") &&
+      (resolveFunctionalAgent(a, SUBJECT)?.definition.tools?.includes(
+        "gaia_observe",
+      ) ??
+        true)
     );
   }
   lifeHasPriority(a, activeContext) {
@@ -406,10 +418,11 @@ export class SubjectCoordinator {
       r.config.mode === "live" &&
       !r.config.globalPaused &&
       !a.paused &&
-      this.enabled(a) &&
-      ((worldLife && this.lifeAvailable(a)) ||
-        a.subject.offlineReview ||
-        r.transports.get(a.connectionId)?.connected) &&
+      this.enabled(a, worldLife) &&
+      (worldLife
+        ? this.lifeAvailable(a)
+        : a.subject.offlineReview ||
+          r.transports.get(a.connectionId)?.connected) &&
       (a.subject.reviewInSilence || !inSilence(a, r.clock()))
     );
   }
