@@ -267,8 +267,9 @@ test("a workshop lantern qualifies, and the real tool returns it to the original
   const owningKey = f.store.db
     .prepare("SELECT owner FROM garden_items WHERE id=?")
     .get(receipt.itemId).owner;
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  f.runtime.gaia
+    .layoutDatabase()
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), role.id);
   f.advance(DAY);
   assert.deepEqual(f.view(role).personalGifts.items, []);

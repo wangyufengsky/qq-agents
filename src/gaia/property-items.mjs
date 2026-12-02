@@ -176,10 +176,10 @@ export function sendGardenProperty(
   };
 }
 
-/** @param {Db} db @param {{owner:Person,giftId:string,name:string,usable:boolean,craftMeta?:unknown}} args */
+/** @param {Db} db @param {{owner:Person,giftId:string,name:string,usable:boolean,craftMeta?:unknown,eventNote?:string}} args */
 export function createGardenProperty(
   db,
-  { owner, giftId, name, usable, craftMeta },
+  { owner, giftId, name, usable, craftMeta, eventNote = "" },
 ) {
   requireWrite(db);
   const key = registerPropertyPrincipal(db, owner);
@@ -196,12 +196,13 @@ export function createGardenProperty(
     giftId,
   );
   db.prepare(
-    `INSERT INTO property_garden_items VALUES(?,?,?,?,0,NULL,NULL,'','','',?)`,
+    `INSERT INTO property_garden_items VALUES(?,?,?,?,0,NULL,NULL,'','',?,?)`,
   ).run(
     entity,
     id,
     name,
     Number(usable),
+    eventNote,
     craftMeta ? JSON.stringify(craftMeta) : null,
   );
   return id;

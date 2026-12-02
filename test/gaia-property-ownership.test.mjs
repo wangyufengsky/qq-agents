@@ -8,8 +8,12 @@ import {
 } from "../src/gaia/property-economy.mjs";
 import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
 import { reconcileLegacyGardenProperty } from "../src/gaia/property-reconcile.mjs";
+import { GardenTables } from "../src/home/garden-tables.mjs";
+import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { recordGardenFact } from "../src/gaia/garden-history.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
+  createGardenProperty,
   displayGardenProperty,
   propertyTransferFor,
   sendGardenProperty,
@@ -447,5 +451,96 @@ test("cutover reconciliation catches equal-count asset swaps without emitting pr
   assert.doesNotMatch(
     JSON.stringify(drift),
     /receipt-secret|gift-secret|private fixture note/,
+  );
+});
+
+test("a world garden table borrows the actual property item and returns it only once", (t) => {
+  const { db } = fixture(t);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ecology_garden_events(day INTEGER PRIMARY KEY,value TEXT);
+    CREATE TABLE IF NOT EXISTS ecology_garden_table_followups(id TEXT PRIMARY KEY,trigger_day INTEGER,kind TEXT,result TEXT);
+  `);
+  const owner = { ...admin, name: "Administrator" };
+  const recipient = { ...absentee, name: "Recipient" };
+  const table = new GardenTables(
+    db,
+    { record: (fact) => recordGardenFact(db, fact) },
+    () => [],
+    () => ({}),
+  );
+  const state = { clock: 0, plots: [], settings: defaultGardenSettings() };
+  const event = {
+    id: "1:loan-window",
+    name: "Window lamp",
+    kind: "table",
+    status: "open",
+    effect: { story: "window_lamp" },
+  };
+  table.start(event);
+  const id = withImmediateTransaction(db, () =>
+    createGardenProperty(db, {
+      owner,
+      giftId: "pumpkin-lantern",
+      name: "Lantern",
+      usable: false,
+      craftMeta: { recipeId: "pumpkin-lantern" },
+      eventNote: "Paper tag",
+    }),
+  );
+  const entity = gardenPropertyEntityId(id);
+  const lend = table.actions(event, state, owner)[0].args;
+  assert.equal(lend.itemId, id);
+  withImmediateTransaction(db, () => {
+    table.perform(event, state, lend, owner, 0);
+    db.prepare("INSERT INTO ecology_garden_events VALUES(1,?)").run(
+      JSON.stringify(event),
+    );
+  });
+  assert.equal(
+    db.prepare("SELECT item FROM property_garden_loans").get().item,
+    entity,
+  );
+  assert.throws(
+    () =>
+      withImmediateTransaction(db, () =>
+        sendGardenProperty(db, {
+          itemId: id,
+          giver: owner,
+          recipient,
+          day: 1,
+          at: 0,
+        }),
+      ),
+    /GARDEN_ITEM_UNAVAILABLE/,
+  );
+  assert.throws(
+    () =>
+      withImmediateTransaction(db, () =>
+        table.perform(event, state, lend, owner, 0),
+      ),
+    /GARDEN_EVENT_ALREADY_RESOLVED/,
+  );
+  state.clock = DAY;
+  for (let i = 0; i < 2; i++)
+    withImmediateTransaction(db, () => table.settle(2));
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM property_garden_loans").get().n,
+    0,
+  );
+  const returned = db
+    .prepare(
+      `SELECT e.version,d.event_note,d.craft_meta,s.owner
+    FROM entities e JOIN society_items s ON s.id=e.id JOIN property_garden_items d ON d.entity_id=e.id
+    WHERE e.id=?`,
+    )
+    .get(entity);
+  assert.equal(returned.version, 3);
+  assert.match(returned.event_note, /Paper tag/);
+  assert.equal(returned.event_note.split("蛾灰印").length, 2);
+  assert.equal(JSON.parse(returned.craft_meta).mothMark, true);
+  assert.equal(returned.owner, propertyPrincipalKey(owner));
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM property_garden_items").get().n,
+    1,
   );
 });
