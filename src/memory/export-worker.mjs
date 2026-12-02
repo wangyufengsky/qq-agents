@@ -1,4 +1,5 @@
-import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
+import { legacyGardenExportAllowed } from "./export-legacy-garden.mjs";
+import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import { socialSafeExportRow } from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import fs from "node:fs";
@@ -209,7 +210,9 @@ try {
       .iterate(agentId)) {
       if (
         name === "events" &&
-        !giftEvidenceAllowed(db, original, Boolean(evidence))
+        !(workerData.offline && !evidence
+          ? legacyGardenExportAllowed(db, original)
+          : gardenEvidenceAllowed(db, original, Boolean(evidence)))
       )
         continue;
       const row = socialSafeExportRow(

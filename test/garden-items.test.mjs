@@ -15,6 +15,9 @@ import { gardenGiftSources } from "../src/home/garden-gift-sources.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { migrateLegacyGardenItems } from "../src/gaia/property-items-import.mjs";
+import { propertyPrincipalKey } from "../src/gaia/property-ownership.mjs";
 import { worldGardenShelf } from "../src/gaia/property-garden-view.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
@@ -424,6 +427,91 @@ test("backup restores private shelf, budget and replay, while an identity replac
         row.kind === "gaia.experience" && JSON.parse(row.payload).propertyGift,
     ).length,
     0,
+  );
+});
+
+test("a migrated completed gift retains its private history without being delivered again", async (t) => {
+  const f = fixture(t);
+  const source = new LegacyGardenMemory(":memory:");
+  t.after(() => source.close());
+  const id = randomUUID();
+  const itemId = randomUUID();
+  const recipient = { ...f.owner(cat), name: "收件角色" };
+  const giver = { ...admin, name: "管理员" };
+  const note = "只留在旧物品记录的赠言";
+  const giverKey = propertyPrincipalKey(giver);
+  const recipientKey = propertyPrincipalKey(recipient);
+  source.db
+    .prepare(
+      `INSERT INTO garden_items(id,gift_id,name,usable,owner,consumed,source_id,description,public_note)
+      VALUES(?,'yarn-ball','毛线球',0,?,0,?,'','')`,
+    )
+    .run(itemId, recipientKey, id);
+  source.db
+    .prepare(
+      `INSERT INTO garden_item_transfers(id,item_id,gift_id,name,giver,recipient,value,at)
+      VALUES(?,?,'yarn-ball','毛线球',?,?,?,?)`,
+    )
+    .run(
+      id,
+      itemId,
+      giverKey,
+      recipientKey,
+      JSON.stringify({
+        id,
+        itemId,
+        giftId: "yarn-ball",
+        name: "毛线球",
+        giver,
+        recipient,
+        note,
+      }),
+      f.runtime.now(),
+    );
+  withImmediateTransaction(f.world.db, () =>
+    migrateLegacyGardenItems(source.db, f.world.db),
+  );
+  const memory = f.store.bind(cat.id);
+  const historical = memory.append({
+    dedupe: `garden-item-gift:${id}`,
+    kind: "garden.item_gift",
+    conversation: "@garden",
+    origin: "garden",
+    direction: "internal",
+    body: "旧花园送达过一只毛线球。",
+    payload: { transferId: id, generation: recipient.generation },
+  });
+  assert.equal(f.role(cat).received[0].note, note);
+  assert.deepEqual(f.role(rabbit).received, []);
+  const ctx = context(f.runtime, cat.id, "@subject");
+  const projection = await f.runtime.callModelTool(
+    ctx,
+    "garden_read",
+    { view: "gifts" },
+    { deferInput: true },
+  );
+  const finalized = await f.runtime.finalizeToolOutput(ctx, projection, {
+    encode(value) {
+      const wire = JSON.stringify(value);
+      return { wire, text: wire };
+    },
+  });
+  assert.match(finalized.wire, /毛线球/);
+  if (finalized.receipt)
+    f.runtime.commitToolOutput(ctx, finalized.receipt, finalized.wire);
+  const projected = memory
+    .export()
+    .tables.events.filter(
+      ({ kind }) => kind === "garden.item_gift" || kind === "gaia.experience",
+    );
+  assert.deepEqual(
+    projected.map(({ id }) => id),
+    [historical.id],
+  );
+  assert.ok(!JSON.stringify(projected).includes(note));
+  assert.deepEqual(
+    gardenGiftSources(f.runtime, cat.id).map(({ evidenceId }) => evidenceId),
+    [historical.id],
   );
 });
 

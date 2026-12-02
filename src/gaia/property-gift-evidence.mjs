@@ -43,16 +43,10 @@ export function propertyGiftRef(value) {
 
 /** @param {Db} db @param {"main"|"gaia_evidence"} schema @param {string} agentId @param {string} generation */
 function owner(db, schema, agentId, generation) {
-  const table =
-    schema === attachedSchema
-      ? "habitat_residents"
-      : hasTable(db, "main", "habitat_residents")
-        ? "habitat_residents"
-        : "home_identities";
-  if (!hasTable(db, schema, table)) return undefined;
+  if (!hasTable(db, schema, "habitat_residents")) return undefined;
   const bound = db
     .prepare(
-      `SELECT 1 FROM ${schema}.${table}
+      `SELECT 1 FROM ${schema}.habitat_residents
     WHERE agent_id=? AND generation=? AND active=1`,
     )
     .get(agentId, generation);
@@ -100,9 +94,40 @@ export function deliveredPropertyGift(world, agentId, ref) {
   return giftDelivery(world, "main", agentId, ref);
 }
 
-/** @param {Db} memory @param {EventRow} row @param {boolean} attached */
-export function giftEvidenceAllowed(memory, row, attached) {
+/** @param {Db} db @param {string} agentId @param {any} payload @param {boolean} [attached] */
+export function currentGardenObservation(
+  db,
+  agentId,
+  payload,
+  attached = false,
+) {
+  if (typeof payload?.generation !== "string" || !payload.generation)
+    return false;
+  const schema = attached ? attachedSchema : "main";
   if (
+    payload.worldId !== undefined &&
+    (typeof payload.worldId !== "string" ||
+      !hasTable(db, schema, "world") ||
+      db.prepare(`SELECT id FROM ${schema}.world`).get()?.id !==
+        payload.worldId)
+  )
+    return false;
+  return (
+    hasTable(db, schema, "habitat_residents") &&
+    Boolean(
+      db
+        .prepare(
+          `SELECT 1 FROM ${schema}.habitat_residents WHERE agent_id=? AND generation=? AND active=1`,
+        )
+        .get(agentId, payload.generation),
+    )
+  );
+}
+
+/** @param {Db} memory @param {EventRow} row @param {boolean} attached */
+export function gardenEvidenceAllowed(memory, row, attached) {
+  if (
+    row.kind !== "garden.observation" &&
     row.kind !== "gaia.experience" &&
     row.kind !== "garden.item_gift" &&
     row.kind !== "garden.gift"
@@ -110,8 +135,10 @@ export function giftEvidenceAllowed(memory, row, attached) {
     return true;
   const payload =
     typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
-  const ref = propertyGiftRef(payload?.propertyGift);
   const agentId = String(row.agent_id);
+  if (row.kind === "garden.observation")
+    return attached && currentGardenObservation(memory, agentId, payload, true);
+  const ref = propertyGiftRef(payload?.propertyGift);
   if (row.kind === "gaia.experience") {
     if (!payload?.propertyGift) return true;
     return Boolean(
@@ -125,73 +152,37 @@ export function giftEvidenceAllowed(memory, row, attached) {
 
   const generation = payload?.generation;
   if (typeof generation !== "string" || !generation) return false;
-  if (
-    attached &&
-    hasTable(memory, attachedSchema, "property_garden_accounts") &&
-    memory
-      .prepare(
-        "SELECT 1 FROM gaia_evidence.property_garden_accounts WHERE singleton=1",
-      )
-      .get()
-  ) {
-    const key = owner(memory, attachedSchema, agentId, generation);
-    if (!key) return false;
-    if (row.kind === "garden.item_gift")
-      return Boolean(
-        memory
-          .prepare(
-            `SELECT 1 FROM gaia_evidence.property_transfers
-        WHERE id=? AND recipient=? AND source='garden' AND delivery_live=0`,
-          )
-          .get(payload.transferId ?? null, key),
-      );
+  if (!attached) return false;
+  const key = owner(memory, attachedSchema, agentId, generation);
+  if (!key) return false;
+  if (row.kind === "garden.item_gift")
     return Boolean(
       memory
         .prepare(
-          `SELECT 1 FROM gaia_evidence.property_garden_batch_transfers
+          `SELECT 1 FROM gaia_evidence.property_transfers
+        WHERE id=? AND recipient=? AND source='garden' AND delivery_live=0`,
+        )
+        .get(payload.transferId ?? null, key),
+    );
+  return Boolean(
+    memory
+      .prepare(
+        `SELECT 1 FROM gaia_evidence.property_garden_batch_transfers
       WHERE id=? AND recipient_id=? AND recipient_kind='agent' AND NOT EXISTS(
         SELECT 1 FROM gaia_evidence.property_garden_received_batches WHERE transfer_id=?
       )`,
-        )
-        .get(payload.giftId ?? null, agentId, payload.giftId ?? null),
-    );
-  }
-
-  const key =
-    owner(memory, "main", agentId, generation) ||
-    (attached && owner(memory, attachedSchema, agentId, generation));
-  if (!key) return false;
-  if (row.kind === "garden.item_gift")
-    return (
-      hasTable(memory, "main", "garden_item_transfers") &&
-      Boolean(
-        memory
-          .prepare(
-            "SELECT 1 FROM garden_item_transfers WHERE id=? AND recipient=?",
-          )
-          .get(payload.transferId ?? null, key),
       )
-    );
-  return (
-    hasTable(memory, "main", "garden_gifts") &&
-    Boolean(
-      memory
-        .prepare(
-          "SELECT 1 FROM garden_gifts WHERE id=? AND recipient_kind='agent' AND recipient_id=?",
-        )
-        .get(payload.giftId ?? null, agentId),
-    )
+      .get(payload.giftId ?? null, agentId, payload.giftId ?? null),
   );
 }
 
 /** @param {Db} db @param {string} agentId @param {boolean} attached */
 export function giftExportGeneration(db, agentId, attached) {
-  const schema = attached ? "gaia_evidence" : "main";
-  const table = attached ? "habitat_residents" : "home_identities";
-  if (!hasTable(db, schema, table)) return undefined;
+  if (!attached || !hasTable(db, attachedSchema, "habitat_residents"))
+    return undefined;
   return db
     .prepare(
-      `SELECT generation FROM ${schema}.${table} WHERE agent_id=? AND active=1`,
+      "SELECT generation FROM gaia_evidence.habitat_residents WHERE agent_id=? AND active=1",
     )
     .get(agentId)?.generation;
 }

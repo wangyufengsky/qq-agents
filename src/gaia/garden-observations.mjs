@@ -3,6 +3,21 @@ import { createHash } from "node:crypto";
 
 /** @typedef {{kind:string,title:string,key:string,eventId?:string,body?:string,factId?:number}} Moment */
 
+/** @param {Moment} moment */
+function momentBody(moment) {
+  return moment.body ?? `你在小窝花园观察了${moment.title}。`;
+}
+
+/** @param {Moment} delivered @param {Moment} current */
+export function sameGardenMoment(delivered, current) {
+  return (
+    delivered.key === current.key &&
+    delivered.kind === current.kind &&
+    delivered.title === current.title &&
+    momentBody(delivered) === momentBody(current)
+  );
+}
+
 /** A tool needs an evidence reference before delivery. Concurrent visitors' reads
  * and a lost receipt must resolve to the same personal ID. Earlier IDs take priority.
  * @param {any} runtime @param {string} agentId @param {Moment} moment */
@@ -10,10 +25,30 @@ export function prepareGardenMoment(runtime, agentId, moment) {
   const generation = runtime.home.generation(agentId);
   const world = runtime.home.garden.native.world;
   const worldId = String(world.db.prepare("SELECT id FROM world").get().id);
-  const dedupe = `garden-observation:${generation}:${moment.key}`;
+  const legacyDedupe = `garden-observation:${generation}:${moment.key}`;
+  const scopedDedupe = `garden-observation:${worldId}:${generation}:${moment.key}`;
   const previous = runtime.memory.db
-    .prepare("SELECT id FROM events WHERE agent_id=? AND dedupe=?")
-    .get(agentId, dedupe);
+    .prepare(
+      `SELECT id,dedupe FROM events WHERE agent_id=?
+      AND kind='garden.observation' AND origin='garden' AND conversation='@garden'
+      AND direction='internal' AND json_extract(payload,'$.generation')=?
+      AND ((dedupe IN (?,?) AND json_extract(payload,'$.worldId')=?)
+        OR (dedupe=? AND json_type(payload,'$.worldId') IS NULL AND ?))
+      ORDER BY dedupe=? DESC LIMIT 1`,
+    )
+    .get(
+      agentId,
+      generation,
+      scopedDedupe,
+      legacyDedupe,
+      worldId,
+      legacyDedupe,
+      Number(
+        !!world.db.prepare("SELECT 1 FROM history_garden_cut WHERE id=1").get(),
+      ),
+      scopedDedupe,
+    );
+  const dedupe = String(previous?.dedupe ?? scopedDedupe);
   const hash = createHash("sha256")
     .update(JSON.stringify([worldId, agentId, dedupe]))
     .digest("hex");
@@ -23,7 +58,7 @@ export function prepareGardenMoment(runtime, agentId, moment) {
   );
   return {
     ...moment,
-    body: moment.body ?? `你在小窝花园观察了${moment.title}。`,
+    body: momentBody(moment),
     evidenceId,
     world,
     worldId,

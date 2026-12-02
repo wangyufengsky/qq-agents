@@ -1,5 +1,5 @@
 import { registeredWorldId } from "../gaia/host-identity.mjs";
-import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
+import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import {
   attachWorldEvidence,
   worldEvidenceConnection,
@@ -1541,7 +1541,7 @@ class AgentMemory {
     }
     const attached = Boolean(worldEvidenceConnection(this.db));
     tables.events = tables.events.filter((row) =>
-      giftEvidenceAllowed(this.db, row, attached),
+      gardenEvidenceAllowed(this.db, row, attached),
     );
     tables.person_notes = tables.person_notes.map((row) => ({
       ...row,

@@ -12,6 +12,7 @@ import {
 import { z } from "zod";
 import {
   prepareGardenMoment,
+  sameGardenMoment,
   stageGardenMoments,
 } from "../gaia/garden-observations.mjs";
 import {
@@ -686,8 +687,8 @@ export function subjectGardenView(
       const latest = garden.observe(runtime.now());
       if (!latest.running) return false;
       const nowVisible = gardenMoments(runtime, roleId, latest);
-      return proofs.every(({ key }) =>
-        nowVisible.some((moment) => moment.key === key),
+      return proofs.every((proof) =>
+        nowVisible.some((moment) => sameGardenMoment(proof, moment)),
       );
     });
   }

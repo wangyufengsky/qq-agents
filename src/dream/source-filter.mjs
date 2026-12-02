@@ -237,8 +237,23 @@ export function dreamSources(
         if (!source) return null;
         for (const scope of source.sourceScopes) scopes.add(scope);
       }
-      const experience = isWorldExperience(row);
-      const worldRoots = experience ? worldExperienceRoots(payload) : [];
+      const gardenRoot =
+        row.kind === "garden.observation" &&
+        row.origin === "garden" &&
+        row.conversation === "@garden" &&
+        row.direction === "internal" &&
+        row.status === "observed" &&
+        typeof payload.worldId === "string" &&
+        typeof payload.observationKey === "string" &&
+        payload.observationKey
+          ? `gaia:${payload.worldId}:garden-observation:${payload.observationKey}`
+          : undefined;
+      const experience = isWorldExperience(row) || Boolean(gardenRoot);
+      const worldRoots = gardenRoot
+        ? [gardenRoot]
+        : experience
+          ? worldExperienceRoots(payload)
+          : [];
       observed =
         worldRoots.length > 0 ||
         (row.kind === "message.received" &&

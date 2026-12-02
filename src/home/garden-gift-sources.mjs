@@ -2,7 +2,7 @@ import {
   reconcileBoardWithdrawals,
   worldEvidenceConnection,
 } from "../dream/board-history.mjs";
-import { giftEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
+import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 
 export function gardenGiftSources(runtime, agentId) {
   const db = runtime.memory.db;
@@ -25,7 +25,7 @@ export function gardenGiftSources(runtime, agentId) {
     )
     .iterate(agentId);
   for (const row of rows) {
-    if (!giftEvidenceAllowed(db, row, attached)) continue;
+    if (!gardenEvidenceAllowed(db, row, attached)) continue;
     sources.push({ evidenceId: row.id, text: row.body, at: row.occurred_at });
     if (sources.length === 12) break;
   }

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
+import { withExport } from "../src/memory/export.mjs";
 import {
   adminGardenView,
   adminGardenWrite,
@@ -334,6 +337,87 @@ test("meteor overview creates one personal, reusable observation; public reads c
       .get().n,
     1,
   );
+});
+
+test("confirmed garden evidence stays within its world and original resident generation", async (t) => {
+  const settings = options("meteor-shower");
+  settings.events.entries["meteor-shower"].conditions = [];
+  const f = setup(t, settings);
+  f.advance(20 * HOUR);
+  const world = f.garden.db;
+  const worldId = world.prepare("SELECT id FROM world").get().id;
+  const generation = f.runtime.home.generation(f.role.id);
+  const key = f.garden.observe(f.runtime.now()).event.id;
+  const memory = f.store.bind(f.role.id);
+  const foreign = memory.append({
+    dedupe: `garden-observation:${generation}:${key}`,
+    kind: "garden.observation",
+    direction: "internal",
+    origin: "garden",
+    conversation: "@garden",
+    body: "另一个花园的合成观察",
+    payload: { generation, worldId: randomUUID(), observationKey: key },
+  }).id;
+  const available = () =>
+    dreamSources(
+      f.runtime,
+      { agentId: f.role.id, conversation: "@dream" },
+      allDreamSources,
+    );
+  const preview = f
+    .overview()
+    .observations.find(({ kind }) => kind === "meteor");
+  assert.notEqual(preview.evidenceId, foreign);
+  assert.equal(available().read(foreign), null);
+  assert.equal(available().read(preview.evidenceId), undefined);
+  const updateGeneration = (next) =>
+    world
+      .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
+      .run(next, f.role.id);
+  await withGardenSubject(f.runtime, f.role.id, async (ctx) => {
+    const projection = await f.runtime.executeTool(ctx, "garden_read", {
+      view: "overview",
+    });
+    const finalized = await f.runtime.finalizeToolOutput(ctx, projection, {
+      encode(value) {
+        const text = JSON.stringify(value);
+        return { wire: text, text };
+      },
+    });
+    assert.ok(finalized.receipt);
+    updateGeneration(randomUUID());
+    assert.equal(
+      f.runtime.commitToolOutput(ctx, finalized.receipt, finalized.wire),
+      false,
+    );
+    updateGeneration(generation);
+  });
+  assert.equal(available().read(preview.evidenceId), undefined);
+
+  const observed = (await f.confirm()).observations.find(
+    ({ kind }) => kind === "meteor",
+  );
+  assert.equal(observed.evidenceId, preview.evidenceId);
+  await f.confirm();
+  const source = available().read(observed.evidenceId);
+  assert.equal(source.observed, true);
+  assert.deepEqual(source.worldRoots, [
+    `gaia:${worldId}:garden-observation:${key}`,
+  ]);
+  const observations = (archive) =>
+    archive.tables.events
+      .filter(({ kind }) => kind === "garden.observation")
+      .map(({ id }) => id);
+  const exported = () =>
+    withExport(f.store, f.role.id, ({ path }) =>
+      observations(JSON.parse(readFileSync(path, "utf8"))),
+    );
+  assert.deepEqual(observations(memory.export()), [observed.evidenceId]);
+  assert.deepEqual(await exported(), [observed.evidenceId]);
+  updateGeneration(randomUUID());
+  assert.equal(available().read(observed.evidenceId), null);
+  assert.deepEqual(observations(memory.export()), []);
+  assert.deepEqual(await exported(), []);
 });
 
 test("dusk butterflies and visible pollen grant distinct observations only once per role and day", async (t) => {

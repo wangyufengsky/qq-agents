@@ -101,7 +101,7 @@ test("native and bridge discovery explain historical dream reads without changin
 
 test("model discovery describes immediate gifts, legacy pending gifts and garden receipt replay", (t) => {
   const cfg = config(1);
-  cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  cfg.gaia = { avatarRoles: ["agent-0"] };
   cfg.agents[0].home.enabled = true;
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].tools.push("garden_act", "gaia_act");
