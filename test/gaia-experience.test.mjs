@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
@@ -344,7 +345,7 @@ test("confirmed work observations retain visible names and historical state unde
   );
 });
 
-test("a public placed work uses its placement fact and is readable after a normal move", async (t) => {
+test("a public work and its society fact are observable again by a recreated avatar", async (t) => {
   const { runtime, store, ctx } = experienceFixture(t);
   const observer = context(runtime, "agent-1");
   const world = runtime.gaia.boundWorld(ctx.agentId);
@@ -379,7 +380,37 @@ test("a public placed work uses its placement fact and is readable after a norma
     placement: "public",
   });
   assert.equal(placed.status, "succeeded");
+  const firstView = await runtime.callTool(observer, "gaia_observe", {});
+  const placementRows = () =>
+    rows(store, observer.agentId).filter(({ payload }) => {
+      const value = JSON.parse(payload);
+      return (value.objectSource ?? value.societyFact)?.seq === placed.eventSeq;
+    });
+  assert.equal(placementRows().length, 2);
+  // Reproduce rows written before avatar-scoped deduplication was deployed.
+  for (const row of placementRows()) {
+    const { worldId, placeId, object, objectSource, societyFact } = JSON.parse(
+      row.payload,
+    );
+    const key = objectSource
+      ? [
+          worldId,
+          "object",
+          placeId,
+          object.id,
+          object.version,
+          objectSource.seq,
+        ]
+      : [worldId, "society", societyFact.seq];
+    const digest = createHash("sha256")
+      .update(JSON.stringify(key))
+      .digest("hex");
+    store.db
+      .prepare("UPDATE events SET dedupe=? WHERE id=?")
+      .run("gaia-experience:" + digest, row.id);
+  }
   await runtime.callTool(observer, "gaia_observe", {});
+  assert.equal(placementRows().length, 2);
   const archived = rows(store, observer.agentId).find(({ body }) =>
     body.includes("晨间摆件"),
   );
@@ -425,6 +456,63 @@ test("a public placed work uses its placement fact and is readable after a norma
     .run("synthetic-recreated-role", observer.agentId);
   assert.deepEqual((await lookup()).items, []);
   assert.equal(lineage(), null);
+
+  await runtime.changeConfig(
+    {
+      ...runtime.config,
+      gaia: {
+        ...runtime.config.gaia,
+        avatarRoles: [ctx.agentId, observer.agentId],
+      },
+    },
+    runtime.configStore.revision,
+  );
+  const newObserver = context(runtime, observer.agentId);
+  const currentView = await runtime.callTool(newObserver, "gaia_observe", {});
+  assert.notEqual(currentView.avatar.id, firstView.avatar.id);
+  assert.deepEqual(
+    currentView.entities.find(({ id }) => id === created.target),
+    firstView.entities.find(({ id }) => id === created.target),
+  );
+  const found = await runtime.callTool(newObserver, "memory_search", query);
+  const newRows = placementRows()
+    .map(({ payload }) => JSON.parse(payload))
+    .filter(
+      ({ observedAvatarId }) => observedAvatarId === currentView.avatar.id,
+    );
+  assert.deepEqual(
+    {
+      namedMemories: found.items.length,
+      workObservations: newRows.filter(({ objectSource }) => objectSource)
+        .length,
+      societyObservations: newRows.filter(({ societyFact }) => societyFact)
+        .length,
+    },
+    { namedMemories: 1, workObservations: 1, societyObservations: 1 },
+  );
+  assert.notEqual(found.items[0].id, archived.id);
+  await assert.rejects(
+    runtime.callTool(newObserver, "memory_read", { id: archived.id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const dream = dreamSources(
+    runtime,
+    { agentId: observer.agentId, conversation: "@dream" },
+    allDreamSources,
+  );
+  assert.equal(placementRows().length, 4);
+  for (const { id, payload } of placementRows()) {
+    const evidence = dream.readLineage(id);
+    if (JSON.parse(payload).observedAvatarId !== currentView.avatar.id)
+      assert.equal(evidence, null);
+    else
+      assert.equal(
+        evidence.roots[0].key,
+        "gaia:" + currentView.worldId + ":" + placed.eventSeq,
+      );
+  }
+  await runtime.callTool(newObserver, "gaia_observe", {});
+  assert.equal(placementRows().length, 4);
 });
 
 test("Gaia experiences saved before labels or object sources remain readable", async (t) => {
