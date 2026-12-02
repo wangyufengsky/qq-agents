@@ -121,6 +121,16 @@ jobs:
           ref: b6d6570e3ccca00ac12b78cb6701db63a58d18a7
           path: gaia-legacy-baseline
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 60326795b9cafa059e998824d79d8dfe993a2f76
+          path: gaia-legacy-release
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d4aee842bdb217161600a1e485e1c11e28cb82b8
+          path: gaia-preweather-baseline
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -128,9 +138,23 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             gaia-legacy-baseline/package-lock.json
+            gaia-legacy-release/package-lock.json
+            gaia-preweather-baseline/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm ci --ignore-scripts
         working-directory: gaia-legacy-baseline
+      - run: npm ci --ignore-scripts
+        working-directory: gaia-legacy-release
+      - run: npm ci --ignore-scripts
+        working-directory: gaia-preweather-baseline
+      - name: Reconcile real garden formats from before provenance, weather and journals
+        env:
+          GAIA_GARDEN_LEGACY_RELEASE: ${{ github.workspace }}/gaia-legacy-release
+          GAIA_GARDEN_PREWEATHER: ${{ github.workspace }}/gaia-preweather-baseline
+        run: |
+          test "$(git -C "$GAIA_GARDEN_LEGACY_RELEASE" rev-parse HEAD)" = 60326795b9cafa059e998824d79d8dfe993a2f76
+          test "$(git -C "$GAIA_GARDEN_PREWEATHER" rev-parse HEAD)" = d4aee842bdb217161600a1e485e1c11e28cb82b8
+          node --test --test-timeout=120000 test/gaia-legacy-garden-formats.test.mjs
       - name: Install the locked Playwright Chromium
         timeout-minutes: 8
         run: npx --no-install playwright-core install --with-deps chromium
