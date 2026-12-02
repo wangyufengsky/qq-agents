@@ -522,6 +522,8 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   await assert.rejects(readKeepsake(), /RECALL_SOURCE_NOT_ALLOWED/);
   assert.equal(lineage(), null);
   worldRead.close();
+  // Windows requires every host handle to close before simulating an offline file loss.
+  offline.gaia.close();
   renameSync(worldFile, worldFile + ".moved");
   await assert.rejects(readKeepsake(), /RECALL_SOURCE_NOT_ALLOWED/);
   assert.equal(existsSync(worldFile), false);
