@@ -27,15 +27,19 @@ const canonical = (value) =>
       : value;
 /** Internal storage only; callers must authorize owner and scope before invoking it. */
 export class HomeStore {
-  /** @param {any} db */
-  constructor(db) {
+  /** @param {any} db @param {"legacy"|"world"} [authority] */
+  constructor(db, authority = "legacy") {
     this.db = db;
+    this.layoutTable =
+      authority === "world" ? "habitat_scene_layouts" : "home_layouts";
+    this.operationTable =
+      authority === "world" ? "habitat_scene_operations" : "home_operations";
   }
   /** @param {string} key @param {any} fallback */
   read(key, fallback) {
     const row = this.db
       .prepare(
-        "SELECT revision,layout FROM home_layouts WHERE scene_key=? ORDER BY revision DESC LIMIT 1",
+        `SELECT revision,layout FROM ${this.layoutTable} WHERE scene_key=? ORDER BY revision DESC LIMIT 1`,
       )
       .get(key);
     return row
@@ -54,7 +58,7 @@ export class HomeStore {
       options?.beforeWrite?.();
       const prior = this.db
         .prepare(
-          "SELECT digest,result FROM home_operations WHERE scene_key=? AND request_id=?",
+          `SELECT digest,result FROM ${this.operationTable} WHERE scene_key=? AND request_id=?`,
         )
         .get(key, data.requestId);
       if (prior) {
@@ -74,7 +78,7 @@ export class HomeStore {
             ? { layout: JSON.stringify(fallback) }
             : this.db
                 .prepare(
-                  "SELECT layout FROM home_layouts WHERE scene_key=? AND revision=?",
+                  `SELECT layout FROM ${this.layoutTable} WHERE scene_key=? AND revision=?`,
                 )
                 .get(key, data.undoRevision);
         if (!old) throw Error("HOME_REVISION_NOT_FOUND");
@@ -84,7 +88,7 @@ export class HomeStore {
       const revision = current.layoutRevision + 1;
       this.db
         .prepare(
-          "INSERT INTO home_layouts(scene_key,revision,layout,created_at) VALUES(?,?,?,?)",
+          `INSERT INTO ${this.layoutTable}(scene_key,revision,layout,created_at) VALUES(?,?,?,?)`,
         )
         .run(
           key,
@@ -95,7 +99,7 @@ export class HomeStore {
       const result = { layoutRevision: revision, layout };
       this.db
         .prepare(
-          "INSERT INTO home_operations(scene_key,request_id,digest,result) VALUES(?,?,?,?)",
+          `INSERT INTO ${this.operationTable}(scene_key,request_id,digest,result) VALUES(?,?,?,?)`,
         )
         .run(key, data.requestId, digest, JSON.stringify(result));
       options?.afterWrite?.(key, data, result);

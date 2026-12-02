@@ -11,7 +11,9 @@ import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import {
   migrateSharedLayouts,
   rollbackSharedLayouts,
+  withSharedLayoutAuthority,
 } from "../src/gaia/habitat-layout.mjs";
+import { importSharedWorldLayouts } from "../src/gaia/habitat-layout-import.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { defaultLayout, validateLayout } from "../src/home/layout.mjs";
 import { HomeStore } from "../src/home/store.mjs";
@@ -30,7 +32,12 @@ function setup(t) {
   const world = new WorldKernel(file, { create: true, clock: () => 100 });
   const id = world.initialize().worldId;
   world.close();
-  return { ...f, file, id, home: f.runtime.home };
+  const home = f.runtime.home;
+  // Verify the old compatibility HTTP behavior against the offline migration
+  // source while unified production uses the new authority directly.
+  home.withSharedLayout = (use) =>
+    withSharedLayoutAuthority(f.store.db, () => file, use);
+  return { ...f, file, id, home };
 }
 
 function invoke(f, command, backup = command) {
@@ -359,5 +366,74 @@ test("Habitat resumes an interrupted rollback without keeping two writers", (t) 
     rollbackSharedLayouts(f.store.db, world);
     assert.equal(f.home.habitatScene("living").layout.palette, "blue");
     assert.equal(f.home.saveShared("living", input).replayed, true);
+  });
+});
+
+test("the frozen cut imports shared layouts and exact receipts without adding history", (t) => {
+  const f = setup(t);
+  const key = "shared:living";
+  const req = (expectedRevision, requestId, palette) =>
+    edit(f.home, expectedRevision, requestId, {
+      layout: { ...defaultLayout("living"), palette },
+    });
+  const original = req(0, "legacy-original", "blue");
+  const latest = req(1, "native-original", "rose");
+  const use = (db, read, request) =>
+    new HomeStore(db, read).commit(
+      key,
+      request,
+      defaultLayout("living"),
+      (value) => validateLayout(value, "living"),
+      100,
+    );
+  use(f.store.db, "legacy", original);
+
+  rawWorld(f, (world) => {
+    const candidate = new WorldKernel(":memory:", {
+      create: true,
+      clock: () => 100,
+    });
+    t.after(() => candidate.close());
+    candidate.initialize();
+    const before = candidate.events();
+    const stats = importSharedWorldLayouts(f.store.db, world, candidate.db);
+    assert.equal(stats.authority, "memory");
+    assert.equal(stats.layouts, 1);
+    assert.equal(use(candidate.db, "world", original).replayed, true);
+    assert.deepEqual(candidate.events(), before);
+
+    migrateSharedLayouts(f.store.db, world);
+    use(world, "legacy", latest);
+    const head = world.prepare("SELECT max(seq) AS n FROM events").get().n;
+    candidate.db.exec(
+      "DELETE FROM habitat_scene_layouts; DELETE FROM habitat_scene_operations",
+    );
+    f.store.db.exec("UPDATE habitat_layout_source SET phase='frozen'");
+    assert.equal(
+      importSharedWorldLayouts(f.store.db, world, candidate.db).authority,
+      "world",
+    );
+    assert.deepEqual(
+      importSharedWorldLayouts(f.store.db, world, candidate.db).layouts,
+      2,
+    );
+    assert.equal(use(candidate.db, "world", latest).replayed, true);
+    f.store.db.exec("UPDATE habitat_layout_source SET phase='rollback'");
+    world.exec("UPDATE habitat_layout_target SET phase='sealed'");
+    assert.equal(
+      importSharedWorldLayouts(f.store.db, world, candidate.db).authority,
+      "world",
+    );
+    assert.deepEqual(candidate.events(), before);
+    assert.equal(
+      world.prepare("SELECT max(seq) AS n FROM events").get().n,
+      head,
+    );
+
+    world.exec("UPDATE habitat_layout_target SET migration_id='mismatch'");
+    assert.throws(
+      () => importSharedWorldLayouts(f.store.db, world, candidate.db),
+      /GAIA_HABITAT_MIGRATION_CONFLICT/,
+    );
   });
 });

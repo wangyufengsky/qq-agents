@@ -112,6 +112,12 @@ test("Web and desktop read the same committed resident and room without generati
   );
   assert.deepEqual((await desk()).value, left);
 
+  // The equivalent old tables in both runtime databases can be unavailable.
+  store.db.exec("DROP TABLE home_layouts; DROP TABLE home_operations");
+  const worldDb = runtime.gaia.layoutDatabase();
+  worldDb.exec(
+    `CREATE TABLE home_layouts(id INTEGER); CREATE TABLE home_operations(id INTEGER)`,
+  );
   const sceneUrl = "/api/home/scene?type=living";
   const editHeaders = {
     "x-admin-token": token,
@@ -129,6 +135,22 @@ test("Web and desktop read the same committed resident and room without generati
     }),
   });
   assert.equal(changed.status, 200);
+  assert.equal(
+    worldDb.prepare("SELECT count(*) AS n FROM home_layouts").get().n,
+    0,
+  );
+  assert.equal(
+    worldDb.prepare("SELECT count(*) AS n FROM home_operations").get().n,
+    0,
+  );
+  assert.equal(
+    worldDb
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE type='habitat.layout-changed'",
+      )
+      .get().n,
+    1,
+  );
   const refreshed = (await web("agent-0")).value;
   assert.deepEqual((await desk()).value, refreshed);
   const beforeFurniture = left.view.entities.filter(
