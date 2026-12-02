@@ -12,6 +12,20 @@ CREATE TABLE property_garden_policy (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
   settings TEXT NOT NULL
 );
+CREATE TABLE property_garden_merchants (
+  event_id TEXT PRIMARY KEY, day INTEGER NOT NULL UNIQUE, value TEXT NOT NULL
+);
+CREATE TABLE property_garden_craft_facilities (
+  id TEXT PRIMARY KEY,
+  built_day INTEGER NOT NULL,
+  built_at INTEGER NOT NULL,
+  builder_kind TEXT NOT NULL,
+  builder_id TEXT NOT NULL,
+  builder_generation TEXT
+);
+CREATE TABLE property_garden_craft_sources (
+  harvest_id TEXT PRIMARY KEY, leaf_shape TEXT, crop_name TEXT, matured_day INTEGER
+);
 CREATE TABLE property_garden_actions (
   seq INTEGER PRIMARY KEY,
   actor_kind TEXT NOT NULL,

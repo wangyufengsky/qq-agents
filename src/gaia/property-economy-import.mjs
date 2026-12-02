@@ -129,5 +129,46 @@ export function migrateLegacyGardenEconomy(source, destination) {
         row.result,
       );
   }
+  if (hasTable(source, "garden_events")) {
+    const target = destination.prepare(
+      "INSERT INTO property_garden_merchants VALUES(?,?,?)",
+    );
+    for (const row of source
+      .prepare(
+        `SELECT day,value,json_extract(value,'$.id') AS id
+      FROM garden_events WHERE json_extract(value,'$.kind')='merchant' ORDER BY day`,
+      )
+      .iterate())
+      target.run(row.id, row.day, row.value);
+  }
+  if (hasTable(source, "garden_facilities")) {
+    const target = destination.prepare(
+      "INSERT INTO property_garden_craft_facilities VALUES(?,?,?,?,?,NULL)",
+    );
+    for (const row of source
+      .prepare("SELECT * FROM garden_facilities ORDER BY id")
+      .iterate())
+      target.run(
+        row.id,
+        row.built_day,
+        row.built_at,
+        row.builder_kind,
+        row.builder_id,
+      );
+  }
+  if (hasTable(source, "garden_facts")) {
+    const target = destination.prepare(
+      "INSERT OR IGNORE INTO property_garden_craft_sources VALUES(?,?,?,?)",
+    );
+    for (const row of source
+      .prepare(
+        `SELECT json_extract(detail,'$.harvestId') AS harvestId,
+      json_extract(detail,'$.leafShape') AS leafShape,json_extract(detail,'$.cropName') AS cropName,
+      json_extract(detail,'$.maturedDay') AS maturedDay FROM garden_facts
+      WHERE type='harvest' AND json_type(detail,'$.harvestId')='text' ORDER BY id`,
+      )
+      .iterate())
+      target.run(row.harvestId, row.leafShape, row.cropName, row.maturedDay);
+  }
   return true;
 }

@@ -225,12 +225,25 @@ function provenance(db, state, lot, context) {
 /** @param {Database} db @param {State} state @param {GiftContext} context
  * @param {{recipeId:string, harvestIds:string[],price:number}} action @param {boolean} hasRack */
 export function prepareGardenCraft(db, state, context, action, hasRack) {
+  return prepareGardenCraftFromLots(action, hasRack, harvestLots(db), (lot) =>
+    provenance(db, state, lot, context),
+  );
+}
+
+/** @param {{recipeId:string, harvestIds:string[],price:number}} action
+ * @param {boolean} hasRack @param {Lot[]} available @param {(lot:Lot)=>Ingredient} describe */
+export function prepareGardenCraftFromLots(
+  action,
+  hasRack,
+  available,
+  describe,
+) {
   const recipe = recipes[action.recipeId];
   if (!recipe || (recipe.facility && !hasRack))
     throw Error("GARDEN_RECIPE_LOCKED");
   const price = hasRack ? recipe.price / 2 : recipe.price;
   if (action.price !== price) throw Error("GARDEN_PRICE_CHANGED");
-  const lots = new Map(harvestLots(db).map((row) => [row.id, row]));
+  const lots = new Map(available.map((row) => [row.id, row]));
   const picked = action.harvestIds.flatMap((id) => {
     const lot = lots.get(id);
     return lot && accepts(recipe, lot) ? [lot] : [];
@@ -246,7 +259,7 @@ export function prepareGardenCraft(db, state, context, action, hasRack) {
     giftId: /** @type {keyof typeof gardenGifts} */ (action.recipeId),
     craftMeta: {
       recipeId: action.recipeId,
-      ingredients: picked.map((lot) => provenance(db, state, lot, context)),
+      ingredients: picked.map(describe),
     },
   };
 }

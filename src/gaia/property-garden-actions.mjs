@@ -1,8 +1,12 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { gardenGifts } from "../../public/garden-art/gifts.js";
+import { gardenFacilityCatalog } from "../home/garden-facilities.mjs";
+import { prepareGardenCraftFromLots } from "../home/garden-craft.mjs";
 import { canonical } from "../backends/session-contract.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { isGiftAction } from "../home/garden-items.mjs";
+import { registerPropertyPrincipal } from "./property-ownership.mjs";
 import { DAY } from "../home/garden-rules.mjs";
 import { parseGardenAction } from "../home/garden-service.mjs";
 import {
@@ -12,6 +16,7 @@ import {
   readGardenEconomy,
 } from "./property-economy.mjs";
 import {
+  createGardenProperty,
   displayGardenProperty,
   sendGardenProperty,
   useGardenProperty,
@@ -26,8 +31,14 @@ import {
 const propertyActions = new Set([
   "buy_seed",
   "buy_fertilizer",
+  "merchant_buy",
+  "merchant_buy_fertilizer",
+  "merchant_sell",
+  "build_facility",
   "sell",
   "gift",
+  "buy_gift",
+  "craft_gift",
   "send_gift",
   "use_gift",
   "display_gift",
@@ -47,6 +58,126 @@ export function gardenPropertyPolicy(db) {
 /** @param {unknown} input */
 export function gardenPropertyHandles(input) {
   return propertyActions.has(parseGardenAction(input).action.kind);
+}
+
+/** @param {Db} db @param {Actor} actor @param {Settings} settings
+ * @param {number} day @param {number} at @param {string} action @param {number} price */
+function spendGiftBudget(db, actor, settings, day, at, action, price) {
+  if (actor.kind === "agent") {
+    const limit =
+      settings.giftBudgetGenerations[actor.id] === actor.generation
+        ? (settings.giftBudgets.roles[actor.id] ?? 0)
+        : 0;
+    const totals = db
+      .prepare(
+        `SELECT coalesce(sum(CASE WHEN agent_id=? THEN used END),0) AS used,
+      coalesce(sum(used),0) AS totalUsed FROM property_garden_gift_spend WHERE day=?`,
+      )
+      .get(actor.id, day);
+    if (
+      !limit ||
+      !settings.giftBudgets.total ||
+      price >
+        Math.min(
+          limit - Number(totals?.used),
+          settings.giftBudgets.total - Number(totals?.totalUsed),
+        )
+    )
+      throw Error("GARDEN_GIFT_BUDGET_LOW");
+    db.prepare(
+      `INSERT INTO property_garden_gift_spend VALUES(?,?,?)
+      ON CONFLICT(day,agent_id) DO UPDATE SET used=used+excluded.used`,
+    ).run(day, actor.id, price);
+  }
+  postGardenBalance(db, { actor, at, action, delta: -price });
+}
+
+/** @param {Db} db @param {Extract<Action,{kind:"craft_gift"}>} action @param {Settings} settings */
+function worldGardenCraft(db, action, settings) {
+  const source = db.prepare(`SELECT h.*,s.leaf_shape,s.crop_name,s.matured_day
+    FROM property_garden_harvests h LEFT JOIN property_garden_craft_sources s ON s.harvest_id=h.id
+    WHERE h.quantity>0 AND h.id=?`);
+  const rows = new Map(
+    action.harvestIds.flatMap((id) => {
+      const row = source.get(id);
+      return row ? [[id, row]] : [];
+    }),
+  );
+  const lots = [...rows].map(([id, row]) => ({
+    id,
+    cropId: String(row.crop_id),
+    quality: String(row.quality),
+    ...(row.plant_id && { plantId: String(row.plant_id) }),
+    ...(row.leaf_shape && { leafShape: String(row.leaf_shape) }),
+    ...(row.harvest_meta && { meta: JSON.parse(String(row.harvest_meta)) }),
+  }));
+  const rack = Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM property_garden_craft_facilities WHERE id='drying_rack'",
+      )
+      .get(),
+  );
+  return prepareGardenCraftFromLots(action, rack, lots, (lot) => {
+    const row = rows.get(lot.id);
+    return {
+      cropId: lot.cropId,
+      cropName: String(
+        row?.crop_name ?? settings.crops[lot.cropId]?.name ?? lot.cropId,
+      ),
+      quality: lot.quality,
+      ...lot.meta,
+      ...(lot.plantId && { plantId: lot.plantId }),
+      ...(lot.leafShape && { leafShape: lot.leafShape }),
+      ...(typeof row?.matured_day === "number" && {
+        maturedDay: row.matured_day,
+      }),
+    };
+  });
+}
+
+/** @param {Db} db @param {Actor} owner @param {Actor|undefined} recipient
+ * @param {{giftId:keyof typeof gardenGifts,price:number,craftMeta?:unknown,note?:string,day:number,at:number,eventId?:string}} sale */
+function deliverGardenPurchase(db, owner, recipient, sale) {
+  const { giftId, price, craftMeta, day, at, note, eventId } = sale;
+  const { name, usable } = gardenGifts[giftId];
+  const itemId = createGardenProperty(db, {
+    owner,
+    giftId,
+    name,
+    usable,
+    craftMeta,
+  });
+  const transfer =
+    recipient &&
+    sendGardenProperty(db, { itemId, giver: owner, recipient, day, at, note });
+  return {
+    itemId,
+    giftId,
+    name,
+    price,
+    ...(craftMeta != null && { craftMeta }),
+    ...(eventId && { eventId }),
+    recipient: transfer?.recipient ?? {
+      kind: owner.kind,
+      id: owner.id,
+      name: owner.name,
+    },
+    transferId: transfer?.transferId,
+  };
+}
+
+/** @param {Db} db @param {number} day @param {string} eventId */
+function currentMerchant(db, day, eventId) {
+  const row = db
+    .prepare(
+      "SELECT value FROM property_garden_merchants WHERE day=? AND event_id=?",
+    )
+    .get(day, eventId);
+  const event = row && JSON.parse(String(row.value));
+  if (!event || event.kind !== "merchant" || event.status !== "open")
+    throw Error("GARDEN_EVENT_EXPIRED");
+  return event;
 }
 
 /** @param {Db} db @param {Actor} actor @param {Action} action @param {Settings} settings
@@ -92,6 +223,81 @@ function transactGardenProperty(
       creditGardenStock(db, { kind: "fertilizer", quantity: action.quantity });
       return { quantity: action.quantity };
     }
+    case "build_facility": {
+      if (
+        db
+          .prepare("SELECT 1 FROM property_garden_craft_facilities WHERE id=?")
+          .get(action.facilityId)
+      )
+        throw Error("GARDEN_FACILITY_ALREADY_BUILT");
+      const facility = gardenFacilityCatalog[action.facilityId];
+      if (action.price !== facility.price) throw Error("GARDEN_PRICE_CHANGED");
+      postGardenBalance(db, {
+        actor,
+        at,
+        action: action.kind,
+        delta: -facility.price,
+      });
+      db.prepare(
+        "INSERT INTO property_garden_craft_facilities VALUES(?,?,?,?,?,?)",
+      ).run(action.facilityId, day, at, actor.kind, actor.id, actor.generation);
+      return {
+        facilityId: action.facilityId,
+        name: facility.name,
+        price: facility.price,
+        builtDay: day,
+      };
+    }
+    case "merchant_buy":
+    case "merchant_buy_fertilizer": {
+      const event = currentMerchant(db, day, action.eventId);
+      const offer =
+        action.kind === "merchant_buy"
+          ? event.seedOffers?.find(
+              (/** @type {{cropId:string}} */ entry) =>
+                entry.cropId === action.cropId,
+            )
+          : event.fertilizerOffers?.[0];
+      if (!offer) throw Error("GARDEN_EVENT_OFFER");
+      const amount = offer.rate * action.quantity;
+      const price =
+        action.kind === "merchant_buy" ? Math.round(amount) : amount;
+      if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
+      postGardenBalance(db, { actor, at, action: action.kind, delta: -price });
+      creditGardenStock(
+        db,
+        action.kind === "merchant_buy"
+          ? { kind: "seed", id: action.cropId, quantity: action.quantity }
+          : { kind: "fertilizer", quantity: action.quantity },
+      );
+      return {
+        eventId: action.eventId,
+        ...(action.kind === "merchant_buy" ? offer : {}),
+        price,
+        quantity: action.quantity,
+      };
+    }
+    case "merchant_sell": {
+      const event = currentMerchant(db, day, action.eventId);
+      const lot = consumeGardenHarvest(db, {
+        id: action.harvestId,
+        quantity: action.quantity,
+        use: "sell",
+      });
+      const offer = (event.offers ?? (event.offer ? [event.offer] : [])).find(
+        (/** @type {{cropId:string}} */ entry) => entry.cropId === lot.crop_id,
+      );
+      if (!offer) throw Error("GARDEN_EVENT_OFFER");
+      const price = Math.round(offer.rates[lot.quality] * action.quantity);
+      if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
+      postGardenBalance(db, { actor, at, action: action.kind, delta: price });
+      return {
+        eventId: action.eventId,
+        harvestId: action.harvestId,
+        price,
+        quantity: action.quantity,
+      };
+    }
     case "sell":
     case "gift": {
       const harvest = consumeGardenHarvest(db, {
@@ -133,12 +339,79 @@ function transactGardenProperty(
         recipient.id,
         action.quantity,
       );
+      const receivedBatchId = randomUUID();
+      const owner = registerPropertyPrincipal(db, recipient);
+      db.prepare(
+        "INSERT INTO property_garden_received_batches VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        receivedBatchId,
+        giftId,
+        action.harvestId,
+        owner,
+        cropId,
+        harvest.quality,
+        action.quantity,
+      );
       return {
         harvestId: action.harvestId,
         quantity: action.quantity,
         giftId,
+        receivedBatchId,
         cropId,
       };
+    }
+    case "buy_gift":
+    case "craft_gift": {
+      const recipient = action.recipient
+        ? resolveRecipient(action.recipient)
+        : undefined;
+      if (
+        action.recipient &&
+        (!recipient ||
+          (recipient.kind === actor.kind && recipient.id === actor.id))
+      )
+        throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+      if (action.kind === "craft_gift") {
+        const receipt = worldGardenCraft(db, action, settings);
+        spendGiftBudget(
+          db,
+          actor,
+          settings,
+          day,
+          at,
+          action.kind,
+          receipt.price,
+        );
+        for (const id of action.harvestIds)
+          consumeGardenHarvest(db, { id, quantity: 1, use: action.kind });
+        return deliverGardenPurchase(db, actor, recipient, {
+          ...receipt,
+          note: action.note,
+          day,
+          at,
+        });
+      }
+      const event = currentMerchant(db, day, action.eventId);
+      const offer = event.giftOffers?.find(
+        (/** @type {{giftId:string}} */ entry) =>
+          entry.giftId === action.giftId,
+      );
+      if (!offer) throw Error("GARDEN_EVENT_OFFER");
+      if (!offer.stock) throw Error("GARDEN_STOCK_UNAVAILABLE");
+      if (offer.price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
+      spendGiftBudget(db, actor, settings, day, at, action.kind, offer.price);
+      offer.stock--;
+      db.prepare(
+        "UPDATE property_garden_merchants SET value=? WHERE day=?",
+      ).run(JSON.stringify(event), day);
+      return deliverGardenPurchase(db, actor, recipient, {
+        giftId: action.giftId,
+        price: offer.price,
+        eventId: action.eventId,
+        note: action.note,
+        day,
+        at,
+      });
     }
     case "send_gift": {
       const recipient = resolveRecipient(action.recipient);
@@ -197,7 +470,11 @@ export function performGardenPropertyAction(
     if (prior) {
       if (
         prior.digest !== digest ||
-        (prior.actor_generation && prior.actor_generation !== actor.generation)
+        (prior.actor_generation &&
+          prior.actor_generation !== actor.generation) ||
+        (actor.kind === "agent" &&
+          action.kind === "gift" &&
+          !prior.actor_generation)
       )
         throw Error("GARDEN_REQUEST_CONFLICT");
       return { ...JSON.parse(String(prior.result)), replayed: true };

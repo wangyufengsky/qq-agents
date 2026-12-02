@@ -1,5 +1,10 @@
 // @ts-check
-import { gardenPauseReason } from "../home/garden-console.mjs";
+import { gardenPropertyPolicy } from "./property-garden-actions.mjs";
+import { worldGardenStock } from "./property-garden-view.mjs";
+import {
+  allowsGardenPropertyRole,
+  gardenPauseReason,
+} from "../home/garden-console.mjs";
 
 /** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
 /** @typedef {import("../home/garden-service.mjs").GardenService} GardenService */
@@ -102,8 +107,25 @@ export function habitatGardenProjection(runtime, agentId) {
       runtime.config.agents.some(
         (/** @type {{id:string}} */ a) => a.id === agentId,
       ) &&
-      garden.allowsRole(agentId, runtime.home.generation(agentId));
-    return projection(garden, manager);
+      allowsGardenPropertyRole(runtime, agentId);
+    const view = projection(garden, manager);
+    const world = runtime.gaia.gardenPropertyWorld();
+    if (!manager || !world || !gardenPropertyPolicy(world.db)) return view;
+    const { balance, seeds, fertilizer, harvests } = worldGardenStock(world.db);
+    return {
+      ...view,
+      balance,
+      stock: {
+        seeds,
+        fertilizer,
+        harvests: harvests.map((row) => ({
+          id: String(row.id),
+          cropId: String(row.crop_id),
+          quality: String(row.quality),
+          quantity: Number(row.quantity),
+        })),
+      },
+    };
   };
   if (garden.db.isTransaction) return read();
   garden.db.exec("BEGIN");

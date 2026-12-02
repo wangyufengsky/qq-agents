@@ -13,7 +13,12 @@ import {
   readCultivatedCutpoint,
 } from "../src/gaia/ecology-import.mjs";
 import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
-import { readGardenEconomy } from "../src/gaia/property-economy.mjs";
+import { propertyTransferFor } from "../src/gaia/property-items.mjs";
+import { propertyPrincipalKey } from "../src/gaia/property-ownership.mjs";
+import {
+  addGardenHarvest,
+  readGardenEconomy,
+} from "../src/gaia/property-economy.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
@@ -31,11 +36,12 @@ function setup(
   configure = () => {},
   enableGaia = false,
   enableDesktop = false,
+  avatarRoles,
 ) {
   const cfg = config(2);
   cfg.desktopHome.enabled = enableDesktop;
   if (enableGaia) {
-    cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
+    cfg.gaia = { avatarRoles: avatarRoles ?? cfg.agents.map(({ id }) => id) };
     for (const role of cfg.agents) {
       role.home.enabled = true;
       role.subject.enabled = true;
@@ -838,4 +844,166 @@ test("old garden_act and a Gaia service replay share one committed world economy
   });
   assert.equal(status.status, "succeeded");
   assert.equal(status.source.revision, original.revision);
+});
+
+test("the administrator can craft and buy in Gaia and immediately gift to a role without an avatar", (t) => {
+  const { runtime, garden } = setup(t, undefined, true, false, ["agent-0"]);
+  runtime.syncGaia();
+  const world = runtime.gaia.boundWorld("agent-0");
+  const lot = randomUUID();
+  const owner = {
+    kind: "agent",
+    id: "agent-1",
+    generation: runtime.home.generation("agent-1"),
+  };
+  importCultivatedCutpoint(world.db, readCultivatedCutpoint(garden.db));
+  withImmediateTransaction(world.db, () => {
+    migrateLegacyGardenEconomy(garden.db, world.db);
+    addGardenHarvest(world.db, {
+      id: lot,
+      cropId: "sunflower",
+      plantedBy: "agent-0",
+      quality: "perfect",
+      quantity: 1,
+      harvestedAt: runtime.now(),
+      plantId: "original-flower",
+    });
+    world.db.prepare("INSERT INTO property_garden_merchants VALUES(?,1,?)").run(
+      "1:welcome-merchant",
+      JSON.stringify({
+        kind: "merchant",
+        status: "open",
+        giftOffers: [{ giftId: "catnip-candy", stock: 1, price: 12 }],
+        offers: [{ cropId: "sunflower", rates: { fine: 27 } }],
+      }),
+    );
+  });
+  assert.equal(runtime.gaia.boundWorld(owner.id), undefined);
+  const before = readGardenEconomy(world.db).balance;
+  const command = {
+    kind: "craft_gift",
+    recipeId: "craft-pressed-flower",
+    harvestIds: [lot],
+    price: 10,
+    recipient: { kind: "agent", id: owner.id },
+    note: "For your room",
+  };
+  const crafted = action(runtime, "craft-world-flower", command);
+  assert.equal(crafted.craftMeta.ingredients[0].plantId, "original-flower");
+  assert.deepEqual(action(runtime, "craft-world-flower", command), {
+    ...crafted,
+    replayed: true,
+  });
+  assert.equal(
+    world.db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
+      .get(lot).quantity,
+    0,
+  );
+  assert.equal(readGardenEconomy(world.db).balance, before - 10);
+  const gift = propertyTransferFor(
+    world.db,
+    crafted.transferId,
+    propertyPrincipalKey(owner),
+  );
+  assert.equal(gift.note, "For your room");
+  assert.equal(
+    propertyTransferFor(
+      world.db,
+      crafted.transferId,
+      propertyPrincipalKey({ ...owner, generation: "wrong" }),
+    ),
+    undefined,
+  );
+  assert.equal(
+    world.db
+      .prepare("SELECT count(*) n FROM avatars WHERE agent_id=?")
+      .get(owner.id).n,
+    0,
+  );
+  const purchased = action(runtime, "buy-world-candy", {
+    kind: "buy_gift",
+    eventId: "1:welcome-merchant",
+    giftId: "catnip-candy",
+    price: 12,
+    recipient: { kind: "agent", id: owner.id },
+  });
+  assert.equal(purchased.balance, before - 22);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT json_extract(value,'$.giftOffers[0].stock') AS stock FROM property_garden_merchants",
+      )
+      .get().stock,
+    0,
+  );
+  const received = subjectGardenGifts(runtime, owner.id).personalGifts;
+  assert.deepEqual(
+    new Set(received.items.map(({ id }) => id)),
+    new Set([crafted.itemId, purchased.itemId]),
+  );
+  assert.equal(
+    received.received.find(({ id }) => id === crafted.transferId).note,
+    "For your room",
+  );
+  assert.equal(
+    subjectGardenGifts(runtime, "agent-0").personalGifts.items.length,
+    0,
+  );
+  const harvestId = randomUUID();
+  withImmediateTransaction(world.db, () =>
+    addGardenHarvest(world.db, {
+      id: harvestId,
+      cropId: "sunflower",
+      plantedBy: "agent-0",
+      quality: "fine",
+      quantity: 2,
+      harvestedAt: runtime.now(),
+    }),
+  );
+  const giftCommand = {
+    kind: "gift",
+    harvestId,
+    quantity: 1,
+    recipient: { kind: "agent", id: owner.id },
+  };
+  const batch = action(runtime, "batch-to-absentee", giftCommand);
+  assert.deepEqual(action(runtime, "batch-to-absentee", giftCommand), {
+    ...batch,
+    replayed: true,
+  });
+  assert.equal(
+    subjectGardenGifts(runtime, owner.id).personalGifts.receivedBatches[0].id,
+    batch.receivedBatchId,
+  );
+  assert.equal(
+    world.db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
+      .get(harvestId).quantity,
+    1,
+  );
+  const sold = action(runtime, "merchant-sale", {
+    kind: "merchant_sell",
+    eventId: "1:welcome-merchant",
+    harvestId,
+    quantity: 1,
+    price: 27,
+  });
+  assert.equal(sold.balance, before - 22 + 27);
+  const rack = {
+    kind: "build_facility",
+    facilityId: "drying_rack",
+    price: 420,
+  };
+  const built = action(runtime, "build-world-rack", rack);
+  assert.equal(built.balance, before - 22 + 27 - 420);
+  assert.deepEqual(action(runtime, "build-world-rack", rack), {
+    ...built,
+    replayed: true,
+  });
+  assert.throws(
+    () => action(runtime, "build-world-rack-again", rack),
+    /GARDEN_FACILITY_ALREADY_BUILT/,
+  );
+  assert.equal(garden.requireState().balance, before);
 });

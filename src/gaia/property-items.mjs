@@ -172,6 +172,37 @@ export function sendGardenProperty(
   };
 }
 
+/** @param {Db} db @param {{owner:Person,giftId:string,name:string,usable:boolean,craftMeta?:unknown}} args */
+export function createGardenProperty(
+  db,
+  { owner, giftId, name, usable, craftMeta },
+) {
+  requireWrite(db);
+  const key = registerPropertyPrincipal(db, owner);
+  const place = storageFor(db, key);
+  const id = randomUUID();
+  const entity = "garden-item:" + id;
+  db.prepare(
+    `INSERT INTO entities(id,place_id,kind,version,state,owner)
+    VALUES(?,?,'society-item',1,?,?)`,
+  ).run(entity, place.place, JSON.stringify({ itemType: giftId }), place.owner);
+  db.prepare(`INSERT INTO society_items VALUES(?,?,'stored',?,2,1,NULL)`).run(
+    entity,
+    key,
+    giftId,
+  );
+  db.prepare(
+    `INSERT INTO property_garden_items VALUES(?,?,?,?,0,NULL,NULL,'','','',?)`,
+  ).run(
+    entity,
+    id,
+    name,
+    Number(usable),
+    craftMeta ? JSON.stringify(craftMeta) : null,
+  );
+  return id;
+}
+
 /** @param {Db} db @param {{itemId:string,owner:Person}} command */
 export function useGardenProperty(db, { itemId, owner }) {
   requireWrite(db);
