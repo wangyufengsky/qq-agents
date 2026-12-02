@@ -1,6 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
-import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { PLOT_COUNT } from "../home/garden-rules.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -119,7 +119,7 @@ export function importCultivatedCutpoint(world, cutpoint) {
   const digest = createHash("sha256")
     .update(JSON.stringify(cutpoint))
     .digest("hex");
-  return withImmediateTransaction(world, () => {
+  return withImportTransaction(world, () => {
     const existing = world
       .prepare("SELECT digest FROM ecology_garden WHERE id=1")
       .get();

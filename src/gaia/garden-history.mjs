@@ -1,6 +1,9 @@
 // @ts-check
 import { isDeepStrictEqual } from "node:util";
-import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import {
+  withImportTransaction,
+  withImmediateTransaction,
+} from "../core/sqlite-transaction.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {import("../home/garden-journal.mjs").Fact} Fact */
@@ -42,7 +45,7 @@ const partitions = [
  * keys and have no live sequence, so replay cannot become new activity.
  * @param {Db|null} memory @param {Db} world */
 export function importGardenHistory(memory, world) {
-  return withImmediateTransaction(world, () => {
+  return withImportTransaction(world, () => {
     world.exec(gardenHistorySchema);
     let count = 0;
     for (const [source, target, columns] of partitions) {

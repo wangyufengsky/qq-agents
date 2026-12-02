@@ -5,11 +5,8 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { openNoFollow } from "../core/no-follow.mjs";
 import { readWorldDatabase } from "./storage.mjs";
-import {
-  sharedLayoutMigration,
-  sharedLayoutPairMatches,
-  sharedLayoutTarget,
-} from "./habitat-layout.mjs";
+import { sharedSourceAtCut } from "./habitat-layout.mjs";
+export { sharedSourceAtCut } from "./habitat-layout.mjs";
 
 /** @typedef {import("node:sqlite").SQLOutputValue} Value */
 
@@ -110,24 +107,6 @@ function hasTable(db, name) {
       .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
       .get(name),
   );
-}
-
-/** @param {DatabaseSync|null} memory @param {DatabaseSync|null} world */
-export function sharedSourceAtCut(memory, world) {
-  const source = memory ? sharedLayoutMigration(memory) : undefined;
-  const target = world ? sharedLayoutTarget(world) : undefined;
-  const worldId = world?.prepare("SELECT id FROM world").get()?.id;
-  if (!sharedLayoutPairMatches(source, target, worldId))
-    throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
-  const inWorld =
-    source?.phase === "world" ||
-    source?.phase === "rollback" ||
-    (source?.phase === "frozen" && target?.phase === "ready");
-  return {
-    authority: inWorld ? "world" : "memory",
-    sourcePhase: source?.phase ?? null,
-    targetPhase: target?.phase ?? null,
-  };
 }
 
 /** @param {DatabaseSync} db */

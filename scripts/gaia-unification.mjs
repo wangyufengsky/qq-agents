@@ -1,6 +1,7 @@
 // @ts-check
 import { parseArgs } from "node:util";
 import { classifyError } from "../src/core/diagnostics.mjs";
+import { importWorldDomains } from "../src/gaia/migration-domains.mjs";
 import { stageWorldCut } from "../src/gaia/migration-stage.mjs";
 import { inspectWorldSource } from "../src/gaia/migration-inventory.mjs";
 import {
@@ -10,10 +11,12 @@ import {
 
 try {
   const [command, ...args] = process.argv.slice(2);
-  if (!["inventory", "snapshot", "verify", "stage"].includes(command))
+  if (
+    !["inventory", "snapshot", "verify", "stage", "migrate"].includes(command)
+  )
     throw Error("GAIA_INVALID_ARGUMENTS");
   const options =
-    command === "stage"
+    command === "stage" || command === "migrate"
       ? ["snapshot", "destination"]
       : command === "verify"
         ? ["snapshot"]
@@ -32,13 +35,13 @@ try {
     config = values.config;
   let result;
   if (
-    command === "stage" &&
+    (command === "stage" || command === "migrate") &&
     typeof values.snapshot === "string" &&
     values.snapshot.trim() &&
     typeof values.destination === "string" &&
     values.destination.trim()
   ) {
-    result = await stageWorldCut({
+    result = await (command === "stage" ? stageWorldCut : importWorldDomains)({
       snapshot: values.snapshot,
       destination: values.destination,
     });

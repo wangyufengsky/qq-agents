@@ -1,6 +1,6 @@
 // @ts-check
 import { isDeepStrictEqual } from "node:util";
-import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { initializeBoardStorage } from "./board-evidence.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 
@@ -117,7 +117,7 @@ const board = [
 
 /** @param {Db|null} memory @param {Db} candidate */
 export function importWorldBoard(memory, candidate) {
-  return withImmediateTransaction(candidate, () => {
+  return withImportTransaction(candidate, () => {
     initializeWorldLayouts(candidate);
     // Imported posts cannot create new encounters. Preserve the recorded
     // source IDs and positions, including gaps in encounter coverage.
@@ -159,7 +159,7 @@ export function importWorldStories(memory, candidate) {
 
 /** @param {Db|null} memory @param {Db} candidate @param {string[][]} mapping */
 function importContent(memory, candidate, mapping) {
-  return withImmediateTransaction(candidate, () => {
+  return withImportTransaction(candidate, () => {
     initializeWorldLayouts(candidate);
     return copyContentRows(memory, candidate, mapping);
   });

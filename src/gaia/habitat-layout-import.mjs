@@ -1,5 +1,5 @@
 // @ts-check
-import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { readLegacySharedRows, sharedSourceAtCut } from "./habitat-layout.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 
@@ -28,7 +28,7 @@ export function importSharedWorldLayouts(memory, world, candidate) {
     source && tables.length
       ? readLegacySharedRows(source)
       : { layouts: [], operations: [] };
-  return withImmediateTransaction(candidate, () => {
+  return withImportTransaction(candidate, () => {
     initializeWorldLayouts(candidate);
     const insertLayout = candidate.prepare(
       "INSERT OR IGNORE INTO habitat_scene_layouts VALUES(?,?,?,?)",

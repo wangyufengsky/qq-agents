@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import { importWorldDomains } from "../src/gaia/migration-domains.mjs";
 import { stageWorldCut } from "../src/gaia/migration-stage.mjs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,6 +39,9 @@ function setup(t, { paired = false, externalConfig = false } = {}) {
   memory.db.exec(
     "INSERT INTO home_identities VALUES('agent-0','old-generation',1)",
   );
+  memory.db
+    .exec(`CREATE TABLE IF NOT EXISTS home_layouts(scene_key TEXT NOT NULL,revision INTEGER NOT NULL,layout TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(scene_key,revision));
+  CREATE TABLE IF NOT EXISTS home_operations(scene_key TEXT NOT NULL,request_id TEXT NOT NULL,digest TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(scene_key,request_id))`);
   const worldDir = path.join(selected, "gaia");
   let world;
   if (paired) {
@@ -243,4 +247,51 @@ test("source corruption in content-addressed media cannot become a verified cut"
     destination: path.join(f.base, "complete"),
   });
   assert.equal(cut.source, "legacy");
+});
+
+test("migration resumes a committed domain from a frozen source with no replay or new experiences", async (t) => {
+  const f = setup(t);
+  f.memory.db.exec(
+    "INSERT INTO garden_facts(id,type,clock,plants,source,detail) VALUES(17,'harvest',10,'[]','action','{}')",
+  );
+  await snapshotWorldSource(f);
+  const options = {
+    snapshot: f.destination,
+    destination: path.join(f.base, "generation"),
+  };
+  await stageWorldCut(options);
+  await assert.rejects(
+    importWorldDomains({
+      ...options,
+      afterDomain(name) {
+        if (name === "board") throw Error("interrupted");
+      },
+    }),
+    /interrupted/,
+  );
+  const result = await importWorldDomains(options);
+  assert.equal(result.domains.length, 8);
+  assert.deepEqual(await importWorldDomains(options), result);
+  const dst = new DatabaseSync(
+    path.join(options.destination, "gaia", "gaia.sqlite"),
+    { readOnly: true },
+  );
+  try {
+    assert.equal(
+      dst.prepare("SELECT id FROM history_garden_facts").get().id,
+      17,
+    );
+    assert.equal(
+      dst
+        .prepare("SELECT count(*) AS n FROM events WHERE type='garden.fact'")
+        .get().n,
+      0,
+    );
+    assert.equal(
+      dst.prepare("SELECT count(*) AS n FROM world_import_batches").get().n,
+      8,
+    );
+  } finally {
+    dst.close();
+  }
 });
