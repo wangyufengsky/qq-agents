@@ -24,6 +24,7 @@ import { initializeGardenRuleTables } from "./ecology-rule-schema.mjs";
 import { installCultivatedGardenCommands } from "./ecology-garden-commands.mjs";
 import { installCultivatedCalendarQueue } from "./ecology-calendar-queue.mjs";
 import { importGardenHistory } from "./garden-history.mjs";
+import { withGardenHistorySource } from "./legacy-garden-history.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @param {Db} memory @param {Db|null} previous @param {Db} world */
@@ -93,7 +94,9 @@ export function domainImports(memory, previous, world) {
     [
       "garden-history",
       () => {
-        importGardenHistory(memory, world);
+        withGardenHistorySource(memory, (history) =>
+          importGardenHistory(history, world),
+        );
       },
     ],
   ]);

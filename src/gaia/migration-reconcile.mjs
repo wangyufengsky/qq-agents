@@ -24,6 +24,7 @@ import {
 import { reconcileWorldSocial } from "./habitat-social-import.mjs";
 import { reconcileGardenAuxiliary } from "./garden-auxiliary-import.mjs";
 import { reconcileGardenHistory } from "./garden-history.mjs";
+import { withGardenHistorySource } from "./legacy-garden-history.mjs";
 import { stageWorldMedia } from "./world-media-import.mjs";
 import { domainImports } from "./migration-domains.mjs";
 
@@ -129,6 +130,8 @@ export async function reconcileWorldCut({ snapshot, destination }) {
       throw conflict();
     const property = reconcileLegacyGardenProperty(source, candidate);
     if (!property.ok) throw conflict();
+    const journalTarget = candidate;
+
     const report = {
       format: 1,
       cutId: cut.cutId,
@@ -149,7 +152,9 @@ export async function reconcileWorldCut({ snapshot, destination }) {
       stories: reconcileWorldStories(source, candidate),
       board: reconcileWorldBoard(source, candidate),
       shared: reconcileSharedWorldLayouts(source, previous ?? null, candidate),
-      history: reconcileGardenHistory(source, candidate),
+      history: withGardenHistorySource(source, (history) =>
+        reconcileGardenHistory(history, journalTarget),
+      ),
       resources: await checkCandidateResources(snapshot, destination),
       personalHash,
       worldHash: databaseFingerprint(candidate),

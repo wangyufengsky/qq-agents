@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { normalizeSavedGardenSettings } from "../home/garden-state-port.mjs";
-import { PLOT_COUNT } from "../home/garden-rules.mjs";
+import { DAY, PLOT_COUNT } from "../home/garden-rules.mjs";
 import {
   eventPoolStructure,
   withStoryEvents,
@@ -11,6 +11,7 @@ import {
 import { explorerPresets } from "../home/garden-explorer-rules.mjs";
 import { tablePresets } from "../home/garden-table-rules.mjs";
 import { memoryPresets } from "../home/garden-memory-rules.mjs";
+import { defaultWeather } from "../home/garden-weather.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {import("../home/garden-rules.mjs").Plant} Plant */
@@ -67,8 +68,7 @@ function completeMissingEditions(old, settings) {
 }
 
 /**
- * Read only a frozen, normalized legacy source. U6 owns freezing, matching
- * the pair and normalizing any older source shape on an isolated copy.
+ * The source stays read-only, including snapshots from before daily weather.
  * @param {Db} old
  */
 export function readCultivatedCutpoint(old) {
@@ -87,9 +87,8 @@ export function readCultivatedCutpoint(old) {
     .get();
   if (!row) return null;
   const elapsed = Number(row.clock);
-  const settings = normalizeSavedGardenSettings(
-    JSON.parse(String(row.settings)),
-  );
+  const saved = JSON.parse(String(row.settings));
+  const settings = normalizeSavedGardenSettings(saved);
   const editionRevisions = completeMissingEditions(old, settings);
   const plots = /** @type {Plot[]} */ (JSON.parse(String(row.plots)));
   if (
@@ -136,14 +135,43 @@ export function readCultivatedCutpoint(old) {
       throw invalid();
     planted.add(plant.id);
   }
-  const seed = old
-    .prepare("SELECT seed FROM garden_weather_seed WHERE id=1")
-    .get()?.seed;
-  const days = old
-    .prepare(
-      "SELECT day,rules_revision,weather,kind_streak,id_streak FROM garden_days ORDER BY day",
-    )
-    .all();
+  const table = old.prepare(
+    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+  );
+  const storedSeed = table.get("garden_weather_seed")
+    ? old.prepare("SELECT seed FROM garden_weather_seed WHERE id=1").get()?.seed
+    : undefined;
+  const days = table.get("garden_days")
+    ? old
+        .prepare(
+          `
+        SELECT day,rules_revision,weather,kind_streak,id_streak FROM garden_days ORDER BY day
+      `,
+        )
+        .all()
+    : [];
+  let seed = storedSeed;
+  if (seed === undefined && !days.length && saved.weather === undefined) {
+    // The first weather-enabled release opened the current legacy day as
+    // neutral cloud. The old database had no seed to preserve, so use a
+    // stable seed for draws after this cut even when migration is retried.
+    seed = createHash("sha256")
+      .update("gaia-legacy-weather-v1\0")
+      .update(JSON.stringify(row))
+      .digest("hex");
+    days.push(
+      Object.assign(Object.create(null), {
+        day: Math.floor(elapsed / DAY) + 1,
+        rules_revision: Number(row.settings_revision),
+        weather: JSON.stringify({
+          ...defaultWeather.entries.cloud,
+          id: "cloud",
+        }),
+        kind_streak: 1,
+        id_streak: 1,
+      }),
+    );
+  }
   if (typeof seed !== "string" || !seed || !days.length) throw invalid();
   for (const day of days) {
     if (

@@ -334,7 +334,7 @@ export class GardenJournal {
     });
   }
 
-  /** @param {State} state @param {boolean} legacy */
+  /** @param {Pick<State,"clock"|"plots"|"settings">} state @param {boolean} legacy */
   initialize(state, legacy) {
     if (this.db.prepare(`SELECT 1 FROM ${this.tables.start} WHERE id=1`).get())
       return;
