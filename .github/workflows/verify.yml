@@ -182,10 +182,11 @@ jobs:
         working-directory: gaia-legacy-release
       - run: npm ci --ignore-scripts
         working-directory: gaia-preweather-baseline
-      - name: Reconcile real garden formats from before provenance, weather and journals
+      - name: Reconcile real legacy garden and board formats
         env:
           GAIA_GARDEN_LEGACY_RELEASE: ${{ github.workspace }}/gaia-legacy-release
           GAIA_GARDEN_PREWEATHER: ${{ github.workspace }}/gaia-preweather-baseline
+          GAIA_UNIFICATION_TEST_BASELINE: ${{ github.workspace }}/gaia-legacy-baseline
         run: |
           test "$(git -C "$GAIA_GARDEN_LEGACY_RELEASE" rev-parse HEAD)" = 1542590b58647d5d84ef63df0574d5aa88abbd9b
           test "$(git -C "$GAIA_GARDEN_PREWEATHER" rev-parse HEAD)" = d4aee842bdb217161600a1e485e1c11e28cb82b8

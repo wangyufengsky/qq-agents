@@ -1,5 +1,11 @@
 // @ts-check
-import { selectedWorldPaths } from "../src/gaia/generation.mjs";
+import {
+  checkWorldStartup,
+  selectedWorldPaths,
+} from "../src/gaia/generation.mjs";
+import { registeredWorldId } from "../src/gaia/host-identity.mjs";
+import { attachWorldEvidence } from "../src/dream/board-history.mjs";
+import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { MemoryStore } from "../src/memory/store.mjs";
@@ -18,38 +24,47 @@ if (
 const root = path.resolve(get("--data"));
 if (fs.existsSync(path.join(root, "process.lock")))
   throw Error("STOP_DESTINATION_BEFORE_EXPORT_OR_RESTORE");
-const selected = selectedWorldPaths(
-  root,
-  args.includes("--config") ? get("--config") : undefined,
-);
-const file = path.join(selected.data, "memory.sqlite");
+const restoring = args.includes("--restore");
+if (restoring) fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+const lock = acquireProcessLock(root);
 const controller = new AbortController();
 const cancel = () => controller.abort();
 process.once("SIGINT", cancel);
 process.once("SIGTERM", cancel);
 try {
+  const selected = selectedWorldPaths(
+    root,
+    args.includes("--config") ? get("--config") : undefined,
+  );
+  if (selected.current) checkWorldStartup(selected);
+  const file = path.join(selected.data, "memory.sqlite");
+  const worldFile = path.join(
+    path.dirname(selected.config),
+    "gaia",
+    "gaia.sqlite",
+  );
   const agentId = get("--agent");
-  if (args.includes("--restore")) {
-    const store = new MemoryStore(file);
+  if (restoring) {
+    const archive = JSON.parse(fs.readFileSync(get("--file"), "utf8"));
+    const store = new MemoryStore(file, { worldFile });
     try {
-      restoreExport(
-        store.bind(agentId),
-        JSON.parse(fs.readFileSync(get("--file"), "utf8")),
-      );
+      const worldId = registeredWorldId(store.db);
+      if (typeof worldId === "string")
+        attachWorldEvidence(store.db, worldFile, worldId);
+      // Defer evidence reconciliation until restore owns its transaction.
+      restoreExport(store.bind(agentId, { reconcileBoard: false }), archive, {
+        requireWorldEvidence: true,
+      });
     } finally {
       store.close();
     }
-    console.log("Restored into empty database. Start paused.");
+    console.log("Restored into empty role. Start paused.");
   } else {
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile())
       throw Error("EXPORT_FILE_REQUIRED");
     await exportToFile({ file }, agentId, get("--file"), {
       offline: true,
-      worldFile: path.join(
-        path.dirname(selected.config),
-        "gaia",
-        "gaia.sqlite",
-      ),
+      worldFile,
       signal: controller.signal,
     });
     console.log(
@@ -59,4 +74,5 @@ try {
 } finally {
   process.off("SIGINT", cancel);
   process.off("SIGTERM", cancel);
+  lock.release();
 }
