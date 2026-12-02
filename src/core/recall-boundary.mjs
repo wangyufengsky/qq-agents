@@ -1,5 +1,6 @@
 import {
   confirmedSocietyFact,
+  currentGardenCareFact,
   societyFact,
   isWorldExperience,
 } from "../memory/world-experience.mjs";
@@ -91,7 +92,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     if (!societySourcesCurrent.has(id)) {
       const stored = prepared(
         runtime.memory.db,
-        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND json_type(payload,'$.societyFact')='object'",
+        "SELECT kind,origin,conversation,direction,status,payload FROM events WHERE agent_id=? AND id=? AND kind='gaia.experience' AND (json_type(payload,'$.societyFact')='object' OR json_type(payload,'$.gardenCareFact')='object')",
       ).get(ctx.agentId, id);
       if (!stored) societySourcesCurrent.set(id, true);
       else {
@@ -100,15 +101,21 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         societySourcesCurrent.set(
           id,
           isWorldExperience(stored) &&
-            !!fact &&
-            confirmedSocietyFact(
-              runtime,
-              ctx.agentId,
-              value.worldId,
-              fact,
-              value.observedAvatarId,
-              publicOnly ? undefined : ctx,
-            ),
+            (value.gardenCareFact
+              ? currentGardenCareFact(
+                  runtime,
+                  ctx.agentId,
+                  value.gardenCareFact,
+                )
+              : !!fact &&
+                confirmedSocietyFact(
+                  runtime,
+                  ctx.agentId,
+                  value.worldId,
+                  fact,
+                  value.observedAvatarId,
+                  publicOnly ? undefined : ctx,
+                )),
         );
       }
     }

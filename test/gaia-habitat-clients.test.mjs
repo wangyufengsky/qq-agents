@@ -111,4 +111,39 @@ test("Web and desktop read the same committed resident and room without generati
     ),
   );
   assert.deepEqual((await desk()).value, left);
+
+  const sceneUrl = "/api/home/scene?type=living";
+  const editHeaders = {
+    "x-admin-token": token,
+    "content-type": "application/json",
+  };
+  const { value: scene } = await read(sceneUrl, { headers: editHeaders });
+  const changed = await read(sceneUrl, {
+    method: "PUT",
+    headers: editHeaders,
+    body: JSON.stringify({
+      requestId: "operator-update",
+      expectedRevision: scene.layoutRevision,
+      rosterRevision: runtime.home.rosterRevision(),
+      layout: { ...scene.layout, palette: "blue" },
+    }),
+  });
+  assert.equal(changed.status, 200);
+  const refreshed = (await web("agent-0")).value;
+  assert.deepEqual((await desk()).value, refreshed);
+  const beforeFurniture = left.view.entities.filter(
+    ({ kind }) => kind === "furniture",
+  );
+  const refreshedFurniture = refreshed.view.entities.filter(
+    ({ kind }) => kind === "furniture",
+  );
+  assert.deepEqual(
+    refreshedFurniture.map(({ id }) => id),
+    beforeFurniture.map(({ id }) => id),
+  );
+  assert(
+    refreshedFurniture.every(
+      ({ revision }) => revision === changed.value.layoutRevision,
+    ),
+  );
 });

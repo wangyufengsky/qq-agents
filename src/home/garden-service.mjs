@@ -144,6 +144,18 @@ const inputSchema = z.strictObject({
   ]),
 });
 
+/** @param {unknown} input */
+export function parseGardenAction(input) {
+  const command = inputSchema.parse(input);
+  const { action } = command;
+  if (action.kind === "set_board_note") {
+    if ((action.scope === "plot") !== (action.plot !== undefined))
+      throw Error("INVALID_REQUEST");
+    if ([...action.text].length > 120) throw Error("GARDEN_NOTE_TOO_LONG");
+  }
+  return command;
+}
+
 /** @typedef {import("./garden-rules.mjs").Settings} Settings */
 /** @typedef {import("./garden-rules.mjs").Plant} Plant */
 /** @typedef {{id: number, sheltered: boolean, plant: Plant | null, note?: ReturnType<typeof boardNotes>["garden"]}} Plot */
@@ -657,17 +669,12 @@ export class GardenService {
     onItemTransfer,
     onSurprise,
   ) {
-    const { requestId, action } = inputSchema.parse(input);
+    const { requestId, action } = parseGardenAction(input);
     const owner =
       giftContext?.owner ??
       (actor.kind === "admin"
         ? { ...actor, generation: "instance" }
         : undefined);
-    if (action.kind === "set_board_note") {
-      if ((action.scope === "plot") !== (action.plot !== undefined))
-        throw Error("INVALID_REQUEST");
-      if ([...action.text].length > 120) throw Error("GARDEN_NOTE_TOO_LONG");
-    }
     const turnId = actor.kind === "agent" ? actor.turnId : null;
     const digest = createHash("sha256")
       .update(
@@ -1017,8 +1024,19 @@ export class GardenService {
             if (plant.water >= 100) throw Error("GARDEN_WATER_FULL");
             plant.water = Math.min(100, plant.water + plant.rules.watering);
             plant.dry = 0;
-            this.recordCare(action.kind, entry.id, plant, state.clock, actor);
-            return { plot: entry.id, plantId: plant.id, water: plant.water };
+            const careFactId = this.recordCare(
+              action.kind,
+              entry.id,
+              plant,
+              state.clock,
+              actor,
+            );
+            return {
+              plot: entry.id,
+              plantId: plant.id,
+              water: plant.water,
+              careFactId,
+            };
           case "fertilize": {
             if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
             if (plant.fertilizer >= plant.crop.fertilizer)
@@ -1291,7 +1309,7 @@ export class GardenService {
   /** @param {string} type @param {number} plot @param {Plant} plant @param {number} clock @param {Actor} actor @param {string} [status] @param {Record<string,unknown>} [detail] */
   recordCare(type, plot, plant, clock, actor, status, detail) {
     this.journal.updatePlant(plant, status);
-    this.journal.record({
+    return this.journal.record({
       type,
       clock,
       plants: [gardenPlantRef(plot, plant)],
