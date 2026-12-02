@@ -282,6 +282,45 @@ export function offerGardenCareExperience(runtime, ctx, receipt, current) {
   );
 }
 
+/** @param {unknown[]} key */
+function experienceKey(key) {
+  return (
+    "gaia-experience:" +
+    createHash("sha256").update(JSON.stringify(key)).digest("hex")
+  );
+}
+
+/** @param {ReturnType<import("../memory/store.mjs").MemoryStore["bind"]>} memory
+ * @param {string} worldId @param {ExperienceEntry} entry @param {unknown} avatarId
+ */
+function experienceDedupe(memory, worldId, entry, avatarId) {
+  const key = [worldId, ...entry.key];
+  const legacy = experienceKey(key);
+  const source = societyFact(
+    entry.payload.objectSource ?? entry.payload.societyFact,
+  );
+  if (typeof avatarId !== "string" || !source) return legacy;
+  const previous = memory.db
+    .prepare(
+      `
+    SELECT json_extract(payload,'$.observedAvatarId') AS avatarId,
+           json_extract(payload,'$.societyFact.relation') AS relation
+    FROM events WHERE agent_id=? AND dedupe=?
+  `,
+    )
+    .get(memory.agentId, legacy);
+  // Pre-upgrade participant records without a stored avatar can be replayed
+  // only by a current participant, whose membership is checked on delivery.
+  if (
+    previous?.avatarId === avatarId ||
+    (previous?.avatarId === null &&
+      previous.relation === "participant" &&
+      source.relation === "participant")
+  )
+    return legacy;
+  return experienceKey([...key, avatarId]);
+}
+
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  * @param {{worldId:string,logicalMs?:number}} [scope]
@@ -328,22 +367,22 @@ function stageExperiences(
         if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         const now = runtime.now();
-        const observedAvatarId =
-          entries.some(({ payload }) => payload.objectSource) ||
-          sourceFacts.some(({ relation }) => relation === "public")
-            ? runtime.gaia
-                .boundWorld(ctx.agentId)
-                ?.db.prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
-                .get(ctx.agentId)?.entity_id
-            : undefined;
+        const observedAvatarId = sourceFacts.length
+          ? runtime.gaia
+              .boundWorld(ctx.agentId)
+              ?.db.prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
+              .get(ctx.agentId)?.entity_id
+          : undefined;
         memory.store.transaction(() => {
           const connectionId = runtime.agent(ctx.agentId).connectionId;
           for (const entry of [...entries, ...history]) {
-            const digest = createHash("sha256")
-              .update(JSON.stringify([worldId, ...entry.key]))
-              .digest("hex");
             memory.append({
-              dedupe: "gaia-experience:" + digest,
+              dedupe: experienceDedupe(
+                memory,
+                worldId,
+                entry,
+                observedAvatarId,
+              ),
               kind: "gaia.experience",
               direction: "internal",
               origin: "gaia",
