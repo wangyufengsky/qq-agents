@@ -227,6 +227,39 @@ export async function createLegacyHomeFixture({
       new Date(wallMs).toISOString(),
     );
 
+    let inFlight;
+    if (paired) {
+      const media = mediaStore.put(
+        owner.agentId,
+        Buffer.concat([png, Buffer.from("fixture")]),
+        "image/png",
+      );
+      const memoryOwner = memory.bind(owner.agentId);
+      const requestId = "legacy-unconfirmed-attachment";
+      const conversation = "private:30000";
+      const timestamp = new Date(wallMs).toISOString();
+      memory.transaction(() => {
+        memoryOwner.reserveDelivery(requestId, conversation, {
+          mediaId: media.id,
+        });
+        memoryOwner.append({
+          dedupe: "send:" + requestId + ":pending",
+          kind: "message.send-attempt",
+          direction: "out",
+          status: "pending",
+          origin: "onebot",
+          conversation,
+          connectionId: settings.agents[0].connectionId,
+          body: "",
+          payload: { requestId, mediaId: media.id },
+          occurredAt: timestamp,
+          observedAt: timestamp,
+        });
+        memoryOwner.completeDelivery(requestId, "unknown");
+      });
+      inFlight = { mediaId: media.id, requestId };
+    }
+
     const social = new SocialStore(memory.db, { clock: () => wallMs });
     const invitationId = "52a9dfbc-5cf5-4e7b-9afc-27e90e9a4001";
     const visitId = "52a9dfbc-5cf5-4e7b-9afc-27e90e9a4002";
@@ -310,6 +343,7 @@ export async function createLegacyHomeFixture({
       wallMs,
       intentionId: intention?.id,
       flower,
+      inFlight,
       generations: { owner: generation, guest: guestGeneration },
       intro: {
         requestId: "legacy-room-intro",

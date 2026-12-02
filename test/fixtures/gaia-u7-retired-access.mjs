@@ -25,6 +25,8 @@ const schemaTable =
 const source =
   /^(?:memory\.sqlite(?:-(?:shm|wal))?|gaia|media|world-media|files|voices|config\.json)(?:[\\/]|$)/;
 const queries = new WeakMap();
+const attachedLiteral = /\bATTACH(?:\s+DATABASE)?\s+'((?:[^']|'')*)'/gi;
+const isAttach = /^\s*ATTACH\b/i;
 
 function oldPath(value) {
   if (value instanceof URL && value.protocol === "file:")
@@ -61,6 +63,8 @@ for (const name of ["prepare", "exec"]) {
       access.oldTables++;
     }
     if (oldPath(this.location())) access.oldPaths++;
+    for (const [, name] of String(sql).matchAll(attachedLiteral))
+      if (oldPath(name.replaceAll("''", "'"))) access.oldPaths++;
     const result = prior.call(this, sql, ...args);
     if (name === "prepare") queries.set(result, sql);
     return result;
@@ -69,15 +73,19 @@ for (const name of ["prepare", "exec"]) {
 for (const name of ["get", "all", "iterate", "run"]) {
   const prior = StatementSync.prototype[name];
   StatementSync.prototype[name] = function (...args) {
-    if (schema.test(queries.get(this) ?? "")) {
+    const sql = queries.get(this) ?? "";
+    if (schema.test(sql) || isAttach.test(sql)) {
       const params = args.flatMap((value) =>
         value && typeof value === "object" ? Object.values(value) : [value],
       );
-      for (const value of params)
-        if (typeof value === "string" && retiredName.test(value)) {
-          tables.add(value);
-          access.oldTables++;
-        }
+      if (isAttach.test(sql) && params.some(oldPath)) access.oldPaths++;
+      if (schema.test(sql)) {
+        for (const value of params)
+          if (typeof value === "string" && retiredName.test(value)) {
+            tables.add(value);
+            access.oldTables++;
+          }
+      }
     }
     return prior.apply(this, args);
   };
@@ -89,6 +97,8 @@ function filesystem(target, names) {
     const wrapped = function (file, ...args) {
       access.filesystem++;
       if (oldPath(file)) access.oldPaths++;
+      if (/^(?:copyFile|rename|link)/.test(name) && oldPath(args[0]))
+        access.oldPaths++;
       return prior.call(this, file, ...args);
     };
     if (prior.native)
@@ -113,6 +123,12 @@ filesystem(fs, [
   "writeFileSync",
   "createReadStream",
   "createWriteStream",
+  "unlinkSync",
+  "rmSync",
+  "opendirSync",
+  "copyFileSync",
+  "renameSync",
+  "linkSync",
 ]);
 filesystem(fs.promises, [
   "access",
@@ -124,6 +140,12 @@ filesystem(fs.promises, [
   "readdir",
   "realpath",
   "writeFile",
+  "unlink",
+  "rm",
+  "opendir",
+  "copyFile",
+  "rename",
+  "link",
 ]);
 syncBuiltinESMExports();
 process.once("exit", () =>

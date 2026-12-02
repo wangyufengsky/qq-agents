@@ -178,6 +178,19 @@ for (const paired of [false, true]) {
       config.globalPaused = true;
       config.desktopHome.enabled = true;
       fs.writeFileSync(policy, JSON.stringify(config));
+      if (old.inFlight) {
+        const media = path.join(data, "media");
+        const held = path.join(base, "held-media");
+        fs.renameSync(media, held);
+        try {
+          refused("snapshot", {
+            data,
+            destination: path.join(base, "damaged-cut"),
+          });
+        } finally {
+          fs.renameSync(held, media);
+        }
+      }
       const cut = run("snapshot", { data, destination: snapshot });
       assert.equal(cut.source, paired ? "paired" : "legacy");
       assert.deepEqual(run("verify", { snapshot }), cut);
@@ -349,6 +362,22 @@ for (const paired of [false, true]) {
         old.social.messageId,
       );
       if (continuity) {
+        const personal = path.join(worldRoot, "memory.sqlite");
+        const receipt = readSqlite(
+          personal,
+          "SELECT status,message_id FROM deliveries WHERE request_id=?",
+          old.inFlight.requestId,
+        );
+        assert.equal(receipt.length, 1);
+        assert.equal(receipt[0].status, "unknown");
+        assert.equal(receipt[0].message_id, null);
+        const intention = readSqlite(
+          personal,
+          "SELECT value FROM world_intentions WHERE id=?",
+          old.flower.intentionId,
+        );
+        assert.equal(JSON.parse(intention[0].value).worldId, cut.worldId);
+        assert.equal(JSON.parse(intention[0].value).status, "active");
         for (const [id, source] of [
           [continuity.giftId, "gaia"],
           [continuity.legacyGift, "garden"],
