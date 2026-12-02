@@ -4,6 +4,8 @@ import { createFrameworkConnection } from "./framework-connection.mjs";
 const LEGACY_POLL_MS = 650;
 const HEARTBEAT_MS = 900;
 const CONNECT_TIMEOUT_MS = 2500;
+// The server allows 20 seconds for rendering, followed by browser cleanup.
+const GARDEN_IMAGE_TIMEOUT_MS = 25_000;
 const MAX_EVENT_LENGTH = 4 * 1024 * 1024;
 
 function heartbeatData(data, lastActivity) {
@@ -97,6 +99,10 @@ export function createFrameworkClient(
     clientId = client,
   ) => {
     const heartbeat = endpoint === "heartbeat" ? stream : undefined;
+    const gardenImage =
+      endpoint === "garden" &&
+      data?.action === undefined &&
+      data?.journal?.view === "plant_image";
     const timeout = AbortSignal.timeout(
       endpoint === "personal-drop"
         ? 7_260_000
@@ -106,7 +112,9 @@ export function createFrameworkClient(
               endpoint === "heartbeat" ||
               endpoint.startsWith("body-")
             ? CONNECT_TIMEOUT_MS
-            : 8000,
+            : gardenImage
+              ? GARDEN_IMAGE_TIMEOUT_MS
+              : 8000,
     );
     const response = await fetchLocal(endpoint, {
       method: "POST",

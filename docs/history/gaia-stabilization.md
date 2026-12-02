@@ -28,3 +28,5 @@
 | U7 整体验收   | `gaia-unification-acceptance.test.mjs`、`gaia-consolidation-life.test.mjs`、`gaia-society-integration.test.mjs`、`gaia-rose.test.mjs`、`garden-sharing.browser.mjs` 与仓库完整验证共同覆盖迁居、三居民、玫瑰和客户端。            |
 
 专项使用隔离数据库、受控角色决策以及实际旧版本源码。模型确认由测试后端按协议送达。七日自然生活质量和真实 QQ 消息投递不属于这些测试的结论。世界库升级至 schema 8，个人库维持 schema 12；更新或回退前请按[恢复指南](../GAIA-RECOVERY.md)保存并核验同一切点的两个数据库和所需资源。
+
+原生桌面复验中有一次历史花卡等待超时。慢响应对照另行复现了客户端 8 秒已取消、服务端 9 秒返回的情况，服务端渲染预算为 20 秒。桌面花卡读取现预留生成及清理时间，同一测试核对普通花园查询和写操作仍执行原有超时。
