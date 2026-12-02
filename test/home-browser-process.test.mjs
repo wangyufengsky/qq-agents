@@ -8,7 +8,10 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildChildEnv } from "../src/core/child-env.mjs";
-import { stopHomeBrowser } from "../src/home/browser-process.mjs";
+import {
+  homeBrowserStatus,
+  stopHomeBrowser,
+} from "../src/home/browser-process.mjs";
 import { chromium } from "playwright-core";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const endpoint = (root, label) =>
@@ -93,6 +96,19 @@ for (const termination of [
       await contact(workerEndpoint, workerNonce, "stop");
       await fs.rm(root, { recursive: true, force: true });
     });
+    async function requireWorkerReady() {
+      try {
+        await fs.access(workerReady);
+      } catch (error) {
+        const status = await homeBrowserStatus(marker, control);
+        throw new Error(
+          `Worker did not become ready: ${JSON.stringify(status)}`,
+          {
+            cause: error,
+          },
+        );
+      }
+    }
     if (termination === "wrapper-exit") {
       for (let i = 0; i < 1500; i++) {
         try {
@@ -103,12 +119,12 @@ for (const termination of [
         }
         await pause(10);
       }
-      await fs.access(workerReady);
+      await requireWorkerReady();
       assert.equal(await contact(workerEndpoint, workerNonce), true);
       child.kill("SIGTERM");
     }
     await exited(child);
-    await fs.access(workerReady);
+    await requireWorkerReady();
     if (process.platform === "win32") {
       const ready = JSON.parse(
         await fs.readFile(controlFile + ".job-ready", "utf8"),
