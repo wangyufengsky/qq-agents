@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ test("an empty host settles across membership, pause, and restart", async (t) =>
   let now = 1000;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const file = join(root, "gaia", "gaia.sqlite");
   assert.ok(existsSync(file));
   const inspector = new WorldKernel(file, { clock: () => now });
@@ -84,6 +86,7 @@ test("startup releases an absent resident's persisted unfinished care before cat
   let now = 100;
   runtime.clock = () => new Date(now);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.worldFor("agent-0");
   const action = world
     .observe("agent-0")
@@ -182,6 +185,7 @@ test("a failed departure is retried before a concurrent rejoin can commit", asyn
   const { root, runtime, configStore } = fixture(t, { cfg });
   runtime.clock = () => new Date(100);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.worldFor(role);
   const opportunity = world
     .observe(role)

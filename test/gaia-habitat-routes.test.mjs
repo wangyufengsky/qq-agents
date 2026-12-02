@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ function setup(t, enabled = true) {
   const f = fixture(t, { cfg });
   f.runtime.clock = () => new Date(100);
   f.runtime.initializeRuntime();
+  if (enabled) seedRuntimeGenesisPlant(f.runtime);
   return f;
 }
 

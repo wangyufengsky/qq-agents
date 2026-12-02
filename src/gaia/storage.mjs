@@ -5,10 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { societySchema } from "./society-state.mjs";
 import { creationExtensionSchema } from "./creation-extension-schema.mjs";
+import { migrateEcology } from "./ecology-storage.mjs";
 import { packSchema } from "./pack-storage.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 5;
+const schemaVersion = 6;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -150,6 +151,7 @@ export function openWorldDatabase(file, { create = false } = {}) {
           )`);
         if (info.version < 4) db.exec(societySchema);
         if (info.version < 5) db.exec(packSchema + creationExtensionSchema);
+        if (info.version < 6) migrateEcology(db);
         db.exec(
           `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
         );

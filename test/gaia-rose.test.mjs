@@ -150,7 +150,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
     cfg,
     async run(p) {
       const call = p.callTool;
-      if (p.dream && phase === "accept") {
+      if (p.dream && phase === "display") {
         const registered = await call("memory_read", { id: keepsakeProof });
         assert.match(registered.text, new RegExp(roseDescription));
         keepsakeDream = registered;
@@ -283,13 +283,10 @@ test("two controlled agents grow, remember, gift and display one persistent rose
           expectedRevision: plantedIntent.revision,
           requestId: offered.requestId,
         });
-      } else if (phase === "accept") {
-        await perform(
-          call,
-          await view(),
-          "item.respond",
-          ({ target }) => target === giftId,
-          { decision: "accept" },
+      } else if (phase === "display") {
+        assert.equal(
+          (await view()).society.gifts.find(({ id }) => id === giftId).status,
+          "delivered",
         );
         await perform(
           call,
@@ -379,7 +376,7 @@ test("two controlled agents grow, remember, gift and display one persistent rose
   assert.ok(giftId);
   assert.equal(linked?.action.status, "succeeded");
   assert.ok(experience(f.store, gardener, bloomType));
-  phase = "accept";
+  phase = "display";
   await roleTurn(neighbor);
   assert.ok(displayed);
   assert.equal(displayed.target, roseId);

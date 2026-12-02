@@ -1,3 +1,4 @@
+import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -196,33 +197,57 @@ test("Society shares one evidence root and preserves a completed collaboration a
   );
 });
 
-test("Society reserves gifts, transfers once, and shares only explicitly placed objects", (t) => {
+test("Society sends gifts atomically, transfers once, and shares only explicitly placed objects", (t) => {
   const f = fixture(t);
   jointResult(f);
   const memento = f.view(owner).items.find(({ kind }) => kind === "memento");
-  const offered = succeeded(
-    command(f, owner, "item.offer", memento, { recipient: guest }),
-  );
-  const reserved = f.view(owner).items.find(({ id }) => id === memento.id);
-  assert.equal(reserved.reserved, true);
-  rejected(
-    command(f, owner, "item.place", reserved, { placement: "public" }),
-    "GAIA_SOCIETY_CONFLICT",
-  );
-  assert.equal(f.view(other).gifts.length, 0);
   const request = {
     requestId: randomUUID(),
-    action: "item.respond",
-    target: offered.target,
-    expectedVersion: 1,
-    decision: "accept",
+    action: "item.offer",
+    target: memento.id,
+    expectedVersion: memento.version,
+    recipient: guest,
   };
-  const accepted = succeeded(societyAct(f.world, guest, request));
-  f.restart();
-  assert.deepEqual(societyAct(f.world, guest, request), accepted);
+  f.world.db
+    .exec(`CREATE TRIGGER fail_gift_receipt BEFORE INSERT ON avatar_receipts
+    BEGIN SELECT RAISE(ABORT, 'gift receipt failed'); END`);
   assert.throws(
-    () => societyAct(f.world, guest, { ...request, decision: "decline" }),
+    () => societyAct(f.world, owner, request),
+    /gift receipt failed/,
+  );
+  assert.equal(
+    f.view(owner).items.find(({ id }) => id === memento.id).version,
+    memento.version,
+  );
+  assert.equal(f.view(guest).gifts.length, 0);
+  f.world.db.exec("DROP TRIGGER fail_gift_receipt");
+  const delivered = succeeded(societyAct(f.world, owner, request));
+  assert.equal(
+    f.view(guest).gifts.find(({ id }) => id === delivered.target).status,
+    "delivered",
+  );
+  assert.equal(f.view(other).gifts.length, 0);
+  assert.deepEqual(
+    societyEventsFor(f.world, other, delivered.eventSeq - 1, 1).events,
+    [],
+  );
+  assert.equal(
+    societyEventsFor(f.world, guest, delivered.eventSeq - 1, 1).events[0].type,
+    "society.item.delivered",
+  );
+  f.restart();
+  assert.deepEqual(societyAct(f.world, owner, request), delivered);
+  assert.deepEqual(
+    societyActionStatus(f.world, owner, request.requestId),
+    delivered,
+  );
+  assert.throws(
+    () => societyAct(f.world, owner, { ...request, recipient: other }),
     /GAIA_REQUEST_CONFLICT/,
+  );
+  assert.equal(
+    f.world.db.prepare("SELECT count(*) AS n FROM society_gifts").get().n,
+    1,
   );
   assert.equal(
     f.view(owner).items.some(({ id }) => id === memento.id),
@@ -257,14 +282,15 @@ test("Society declines and expires gifts without changing owners or exposing for
   const f = fixture(t);
   jointResult(f);
   const item = () => f.view(owner).items.find(({ kind }) => kind === "memento");
-  const first = succeeded(
-    command(f, owner, "item.offer", item(), { recipient: guest }),
+  const legacyCanceled = legacyPendingGift(f.world, owner, guest, item());
+  assert.equal(item().reserved, true);
+  succeeded(
+    command(f, owner, "item.respond", legacyCanceled, { decision: "cancel" }),
   );
+  const first = legacyPendingGift(f.world, owner, guest, item());
   succeeded(command(f, guest, "item.respond", first, { decision: "decline" }));
   assert.equal(item().reserved, false);
-  const second = succeeded(
-    command(f, owner, "item.offer", item(), { recipient: guest }),
-  );
+  const second = legacyPendingGift(f.world, owner, guest, item());
   f.world.bindAvatar(guest, "next-generation");
   rejected(
     command(f, guest, "item.respond", second, { decision: "accept" }),
@@ -276,6 +302,36 @@ test("Society declines and expires gifts without changing owners or exposing for
   assert.equal(item().owned, true);
   assert.ok(
     f.view(owner).history.some(({ type }) => type === "society.item.expired"),
+  );
+});
+
+test("A pending gift from an older world keeps its acceptance receipt after restart", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const item = f.view(owner).items.find(({ kind }) => kind === "memento");
+  const gift = legacyPendingGift(f.world, owner, guest, item);
+  f.restart();
+  const request = {
+    requestId: "accept-existing-gift",
+    action: "item.respond",
+    target: gift.target,
+    expectedVersion: gift.version,
+    decision: "accept",
+  };
+  const receipt = succeeded(societyAct(f.world, guest, request));
+  assert.equal(
+    f.view(guest).gifts.find(({ id }) => id === gift.target).status,
+    "accepted",
+  );
+  assert.equal(
+    f.view(guest).items.find(({ id }) => id === item.id).owned,
+    true,
+  );
+  f.restart();
+  assert.deepEqual(societyAct(f.world, guest, request), receipt);
+  assert.equal(
+    societyEventsFor(f.world, guest, receipt.eventSeq - 1, 1).events[0].rootSeq,
+    gift.eventSeq,
   );
 });
 
@@ -404,7 +460,7 @@ test("Society upgrades preexisting v3 tables without losing world identity or na
   downgradeWorldSchemaForTest(f.world.db, 3);
   f.restart();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 6);
   assert.deepEqual(f.world.actionStatus(owner, native.requestId), native);
   f.world.setupCommunity();
   assert.equal(f.view(guest).items[0].id, bench);

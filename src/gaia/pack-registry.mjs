@@ -186,14 +186,14 @@ function recoverPendingRules(db) {
   const get = registryReader(db);
   const affected = db
     .prepare(
-      "SELECT DISTINCT p.pack_id,p.pack_version,p.digest FROM pack_due d JOIN pack_objects p USING(entity_id) WHERE d.blocked=1",
+      "SELECT DISTINCT p.pack_id,p.pack_version,p.digest FROM scheduled_rules d JOIN pack_objects p USING(entity_id) WHERE d.growth_source='pack' AND d.blocked=1",
     )
     .all();
   for (const row of affected) {
     const pack = get(String(row.pack_id), Number(row.pack_version));
     if (pack && pack.status !== "unavailable" && pack.digest === row.digest)
       db.prepare(
-        "UPDATE pack_due SET blocked=0 WHERE blocked=1 AND entity_id IN (SELECT entity_id FROM pack_objects WHERE pack_id=? AND pack_version=? AND digest=?)",
+        "UPDATE scheduled_rules SET blocked=0 WHERE growth_source='pack' AND blocked=1 AND entity_id IN (SELECT entity_id FROM pack_objects WHERE pack_id=? AND pack_version=? AND digest=?)",
       ).run(row.pack_id, row.pack_version, row.digest);
   }
 }

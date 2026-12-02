@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validateConfig } from "../src/core/config.mjs";
@@ -27,6 +28,7 @@ function setup(t, { cfg = configured(), run } = {}) {
   let now = 100;
   f.runtime.clock = () => new Date(now);
   f.runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(f.runtime);
   return {
     ...f,
     tick: (ms) => {

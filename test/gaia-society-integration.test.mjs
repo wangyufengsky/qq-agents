@@ -204,13 +204,8 @@ test("shared activity produces a giftable memento and a local agreement changes 
       gifted.target,
     ),
   );
-  const acceptance = await doAction(
-    peer,
-    "item.respond",
-    "memento-accept",
-    ({ target, decision }) => target === gifted.target && decision === "accept",
-  );
-  assert.equal(acceptance.societyFact.rootSeq, gifted.eventSeq);
+  assert.equal(gifted.societyFact.type, "society.item.delivered");
+  assert.equal(gifted.societyFact.rootSeq, gifted.eventSeq);
   assert(
     (await observe(runtime, peer)).society.items.some(
       ({ id, owned }) => id === own.id && owned,

@@ -1,3 +1,4 @@
+import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
@@ -114,12 +115,7 @@ test("removing a pending gift donor from current Gaia eligibility prevents owner
   const f = worldFixture(t);
   privateActivity(f);
   const item = f.item(a);
-  const gift = f.act(a, "item.offer", {
-    target: item.id,
-    expectedVersion: item.version,
-    recipient: b,
-  });
-  assert.equal(gift.status, "succeeded");
+  const gift = legacyPendingGift(f.world, a, b, item);
   const giftDrafts = (eligibleAgentIds) => {
     const view = societyView(f.world, b, f.world.observe(b), {
       eligibleAgentIds,

@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { beginRoleRest } from "../src/core/role-rest.mjs";
@@ -38,6 +39,7 @@ function setup(t, run = async () => {}, { lateReply = false } = {}) {
   let time = 100;
   runtime.clock = () => new Date(time);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const agent = runtime.agent(id);
   runtime.backendConnections.adapter(agent);
   const memory = store.bind(id);

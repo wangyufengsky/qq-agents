@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -65,6 +66,7 @@ test("three residents share a bounded world across contention, rest, budget and 
   runtime.clock = () => new Date(now);
   for (const transport of runtime.transports.values()) transport.close();
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const world = runtime.gaia.boundWorld(first);
   const { worldId } = world.status();
   const manifest = JSON.parse(
