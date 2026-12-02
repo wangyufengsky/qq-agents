@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
 import {
   addGardenHarvest,
   consumeGardenFertilizer,
@@ -147,4 +148,37 @@ test("a single SQLite transaction covers seed auto-buy, fertilizer, harvest and 
       cause: { available: 1, lastUse: "craft_gift" },
     },
   );
+});
+
+test("early Garden snapshots import without backfilling missing plant history or owner generation", (t) => {
+  const source = new DatabaseSync(":memory:");
+  t.after(() => source.close());
+  const world = fixture(t);
+  source.exec(`
+    CREATE TABLE garden_state(id INTEGER PRIMARY KEY,balance INTEGER,seeds TEXT,fertilizer INTEGER);
+    CREATE TABLE garden_ledger(seq INTEGER PRIMARY KEY,at INTEGER,actor_kind TEXT,actor_id TEXT,action TEXT,delta INTEGER,balance INTEGER);
+    CREATE TABLE garden_harvests(id TEXT PRIMARY KEY,crop_id TEXT,planted_by TEXT,quality TEXT,quantity INTEGER,harvested_at INTEGER,last_use TEXT);
+    INSERT INTO garden_state VALUES(1,20,'{"flower":2}',1);
+    INSERT INTO garden_ledger VALUES(27,17,'agent','resident','sell',4,20);
+    INSERT INTO garden_harvests VALUES('older-batch','flower','resident','fine',0,10,'gift');
+  `);
+  assert.equal(
+    withImmediateTransaction(world, () =>
+      migrateLegacyGardenEconomy(source, world),
+    ),
+    true,
+  );
+  assert.deepEqual(readGardenEconomy(world), {
+    balance: 20,
+    seeds: { flower: 2 },
+    fertilizer: 1,
+  });
+  const batch = world.prepare("SELECT * FROM property_garden_harvests").get();
+  assert.equal(batch.plant_id, null);
+  assert.equal(batch.harvest_meta, null);
+  assert.equal(batch.last_use, "gift");
+  assert.equal(batch.quantity, 0);
+  const entry = world.prepare("SELECT * FROM property_garden_ledger").get();
+  assert.equal(entry.seq, 27);
+  assert.equal(entry.actor_generation, null);
 });
