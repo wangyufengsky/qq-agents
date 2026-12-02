@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### Windows 分片浏览器预检
+### Windows 分片浏览器预检（[#479](https://github.com/wangyufengsky/qq-agents/pull/479)）
 
 每台 Windows runner 在并发测试前先串行验证受管浏览器的启动和进程树清理。浏览器进程树测试未观察到子进程就绪时，会报告受控启动阶段。保留原有的冷启动、清理断言和运行时时限。
 
