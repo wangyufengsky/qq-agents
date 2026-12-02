@@ -26,6 +26,7 @@ import {
   hasGardenFacility,
   viewGardenFacilities,
 } from "./garden-facilities.mjs";
+import { addGardenHarvest } from "../gaia/property-economy.mjs";
 import { GardenClock } from "./garden-clock.mjs";
 import { GardenCalendar } from "./garden-calendar.mjs";
 import { LegacyGardenState } from "./garden-state-port.mjs";
@@ -180,7 +181,8 @@ export class GardenService {
    * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource]
    * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} [residents]
    * @param {Pick<LegacyGardenState, Exclude<keyof LegacyGardenState,"db">>} [statePort]
-   * @param {Pick<import("./garden-climate-port.mjs").LegacyGardenClimate,Exclude<keyof import("./garden-climate-port.mjs").LegacyGardenClimate,"db">>} [climate] */
+   * @param {Pick<import("./garden-climate-port.mjs").LegacyGardenClimate,Exclude<keyof import("./garden-climate-port.mjs").LegacyGardenClimate,"db">>} [climate]
+   * @param {{world:import("../gaia/kernel.mjs").WorldKernel,journal:import("./garden-journal.mjs").WorldGardenJournal}} [native] */
   constructor(
     store,
     clockSource,
@@ -202,12 +204,19 @@ export class GardenService {
             })),
     statePort = new LegacyGardenState(store.db),
     climate,
+    native,
   ) {
+    if (
+      native &&
+      (native.world.db !== store.db || native.journal.db !== store.db)
+    )
+      throw Error("GAIA_RULE_STATE_INVALID");
+    this.native = native;
     this.statePort = statePort;
     this.store = store;
     this.db = store.db;
     this.gifts = new GardenGifts(this.db);
-    this.journal = new GardenJournal(this.db);
+    this.journal = native?.journal ?? new GardenJournal(this.db);
     this.catalog = new GardenAlmanac(this.db, this.journal);
     this.calendar = new GardenCalendar(
       this.db,
@@ -219,66 +228,68 @@ export class GardenService {
       this.statePort.recordStock.bind(this.statePort),
       climate,
     );
-    if (
-      !this.db
-        .prepare(
-          `SELECT 1 FROM ${gardenRuleTables(this.db).garden_story_presets} WHERE id=1`,
-        )
-        .get()
-    )
-      store.transaction(() => {
-        const { changes } = this.db
-          .prepare(
-            `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_story_presets} VALUES (1)`,
-          )
-          .run();
-        if (!changes) return;
-        const saved = this.statePort.settings();
-        if (saved) {
-          saved.events = withStoryEvents(
-            saved.events ?? legacyEvents,
-            withExpandedCrops(saved.crops),
-          );
-          this.statePort.expandSettings(saved);
-        }
-      });
-    // Each edition is added once so that later restarts respect the gardener's edits.
-    const editions = [explorerPresets, tablePresets, memoryPresets];
-    for (const [index, presets] of editions.entries()) {
-      const edition = index + 1;
+    if (!native) {
       if (
-        this.db
+        !this.db
           .prepare(
-            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_explorer_editions} WHERE edition=?`,
+            `SELECT 1 FROM ${gardenRuleTables(this.db).garden_story_presets} WHERE id=1`,
           )
-          .get(edition)
+          .get()
       )
-        continue;
-      store.transaction(() => {
-        if (
-          !this.db
+        store.transaction(() => {
+          const { changes } = this.db
             .prepare(
-              `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_explorer_editions} VALUES (?)`,
+              `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_story_presets} VALUES (1)`,
             )
-            .run(edition).changes
+            .run();
+          if (!changes) return;
+          const saved = this.statePort.settings();
+          if (saved) {
+            saved.events = withStoryEvents(
+              saved.events ?? legacyEvents,
+              withExpandedCrops(saved.crops),
+            );
+            this.statePort.expandSettings(saved);
+          }
+        });
+      // Each edition is added once so that later restarts respect the gardener's edits.
+      const editions = [explorerPresets, tablePresets, memoryPresets];
+      for (const [index, presets] of editions.entries()) {
+        const edition = index + 1;
+        if (
+          this.db
+            .prepare(
+              `SELECT 1 FROM ${gardenRuleTables(this.db).garden_explorer_editions} WHERE edition=?`,
+            )
+            .get(edition)
         )
-          return;
-        const saved = this.statePort.settings();
-        if (!saved) return;
-        const pool = saved.events ?? structuredClone(legacyEvents);
-        const missing = Object.entries(presets).filter(
-          ([id]) => !Object.hasOwn(pool.entries, id),
-        );
-        if (!missing.length) return;
-        saved.events = {
-          ...pool,
-          entries: { ...pool.entries, ...Object.fromEntries(missing) },
-        };
-        this.statePort.expandSettings(saved);
-      });
+          continue;
+        store.transaction(() => {
+          if (
+            !this.db
+              .prepare(
+                `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_explorer_editions} VALUES (?)`,
+              )
+              .run(edition).changes
+          )
+            return;
+          const saved = this.statePort.settings();
+          if (!saved) return;
+          const pool = saved.events ?? structuredClone(legacyEvents);
+          const missing = Object.entries(presets).filter(
+            ([id]) => !Object.hasOwn(pool.entries, id),
+          );
+          if (!missing.length) return;
+          saved.events = {
+            ...pool,
+            entries: { ...pool.entries, ...Object.fromEntries(missing) },
+          };
+          this.statePort.expandSettings(saved);
+        });
+      }
     }
     const state = this.load();
-    if (state)
+    if (state && !native)
       store.transaction(() => {
         if (!this.calendar.latest()) this.calendar.initialize(state, true);
         this.journal.initialize(state, true);
@@ -325,12 +336,14 @@ export class GardenService {
     });
     const state = this.requireState();
     this.enabled = state.settings.enabled;
-    this.clock.speed = state.settings.speed;
-    this.clock.setRunning(
-      now,
-      this.runtimeActive && this.enabled,
-      this.clock.source(now, true),
-    );
+    if (!this.native) {
+      this.clock.speed = state.settings.speed;
+      this.clock.setRunning(
+        now,
+        this.runtimeActive && this.enabled,
+        this.clock.source(now, true),
+      );
+    }
     return this.read(now);
   }
 
@@ -362,6 +375,14 @@ export class GardenService {
 
   /** @param {number} now @param {boolean} active @param {boolean} [sample] */
   syncClock(now, active, sample = true) {
+    if (this.native) {
+      try {
+        if (sample) this.native.world.sampleTime(now);
+      } finally {
+        this.runtimeActive = active;
+      }
+      return;
+    }
     this.runtimeActive = active;
     const running = active && this.enabled;
     let point;
@@ -387,7 +408,7 @@ export class GardenService {
 
   /** @param {number} now */
   checkpoint(now) {
-    if (this.clock.elapsed <= this.savedClock) return;
+    if (this.native || this.clock.elapsed <= this.savedClock) return;
     this.store.transaction(() => {
       const state = this.requireState();
       const elapsed = Math.max(state.clock, this.clock.elapsed);
@@ -399,7 +420,8 @@ export class GardenService {
 
   /** @param {number} now @param {number} expectedRevision @param {unknown} input @param {"future" | "growing"} [scope] */
   configure(now, expectedRevision, input, scope = "future") {
-    const { settings, point } = this.store.transaction(() => {
+    const configured = this.store.transaction(() => {
+      if (this.native && !this.native.world.settleActionTime()) return null;
       const current = this.requireState();
       const next = gardenSettingsForPool(
         Object.keys(current.settings.events.entries).length,
@@ -423,12 +445,13 @@ export class GardenService {
         )
       )
         throw Error("GARDEN_CROP_ID_REMOVED");
-      const point = this.clock.source(now, true);
-      this.calendar.advance(
-        current,
-        Math.max(current.clock, this.clock.elapsedAt(now, point)),
-        now,
-      );
+      const point = this.native ? undefined : this.clock.source(now, true);
+      if (!this.native)
+        this.calendar.advance(
+          current,
+          Math.max(current.clock, this.clock.elapsedAt(now, point)),
+          now,
+        );
       if (next.careMode === "gentle" && scope === "growing") {
         for (const { plant } of current.plots) {
           if (plant?.status !== "growing" || plant.rules.careMode === "gentle")
@@ -440,15 +463,20 @@ export class GardenService {
       this.statePort.configure(current, next);
       return { settings: next, point };
     });
-    this.clock.setRunning(now, this.runtimeActive && settings.enabled, point);
-    this.savedClock = this.clock.elapsed;
+    if (!configured) throw Error("GAIA_BACKLOG_PENDING");
+    const { settings, point } = configured;
+    if (!this.native) {
+      this.clock.setRunning(now, this.runtimeActive && settings.enabled, point);
+      this.savedClock = this.clock.elapsed;
+      this.clock.speed = settings.speed;
+    }
     this.enabled = settings.enabled;
-    this.clock.speed = settings.speed;
     return this.read(now);
   }
 
   /** @param {number} now @param {boolean} [live] @param {Actor} [visitorActor] */
   snapshot(now, live = true, visitorActor) {
+    if (this.native) return this.worldSnapshot(now, visitorActor);
     const read = () => {
       const state = this.requireState();
       const changes = this.db.prepare("SELECT total_changes() AS count");
@@ -488,6 +516,45 @@ export class GardenService {
     return view;
   }
 
+  /** @param {number} now @param {Actor} [visitorActor] */
+  worldSnapshot(now, visitorActor) {
+    const native = this.native;
+    if (!native) throw Error("GAIA_RULE_STATE_INVALID");
+    const read = () => {
+      const { state, current } = this.committedEcology();
+      const running =
+        state.settings.enabled &&
+        this.runtimeActive &&
+        !native.world.clockState().paused;
+      let claimed;
+      if (
+        running &&
+        visitorActor &&
+        this.calendar.events.get(current.day)?.status === "open"
+      ) {
+        claimed = this.calendar.events.claimVisitor(
+          current.day,
+          visitorActor,
+          state,
+        );
+        if (claimed?.kind === "visitor" && claimed.status === "claimed")
+          unlockGardenRumor(this.db, this.journal, "visitor", current.day, now);
+      }
+      return this.snapshotView(state, current, running, claimed);
+    };
+    if (this.db.isTransaction) return read();
+    if (visitorActor) return this.store.transaction(read);
+    this.db.exec("BEGIN");
+    try {
+      const view = read();
+      this.db.exec("COMMIT");
+      return view;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /** Read one committed ecological snapshot without time projection or rewards. */
   committedEcology() {
     const state = this.requireState();
@@ -515,6 +582,7 @@ export class GardenService {
 
   /** @param {number} now */
   observe(now) {
+    if (this.native) return this.worldSnapshot(now);
     const { state, current } = this.committedEcology();
     return this.snapshotView(
       state,
@@ -663,7 +731,7 @@ export class GardenService {
         })),
       gifts: this.db
         .prepare(
-          `SELECT g.*, h.crop_id, h.quality FROM garden_gifts g JOIN ${gardenRuleTables(this.db).garden_harvests} h ON h.id=g.harvest_id ORDER BY g.rowid DESC LIMIT 50`,
+          `SELECT g.*, h.crop_id, h.quality FROM ${gardenRuleTables(this.db).garden_gifts} g JOIN ${gardenRuleTables(this.db).garden_harvests} h ON h.id=g.harvest_id ORDER BY g.rowid DESC LIMIT 50`,
         )
         .all(),
     };
@@ -704,15 +772,24 @@ export class GardenService {
     /** @type {import("./garden-clock.mjs").GardenTime|null|undefined} */
     let settledPoint;
     const write = () => {
+      const native = this.native;
       const prior = this.db
         .prepare(
-          `SELECT digest,result FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind=? AND actor_id=? AND request_id=?`,
+          `SELECT digest,result${native ? ",actor_generation" : ""} FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind=? AND actor_id=? AND request_id=?`,
         )
         .get(actor.kind, actor.id, requestId);
       if (prior) {
-        if (prior.digest !== digest) throw Error("GARDEN_REQUEST_CONFLICT");
+        if (
+          prior.digest !== digest ||
+          (native &&
+            actor.kind === "agent" &&
+            prior.actor_generation !== owner?.generation)
+        )
+          throw Error("GARDEN_REQUEST_CONFLICT");
         const result = JSON.parse(String(prior.result));
-        for (const surprise of result.surprises ?? [result.surprise]) {
+        for (const surprise of native
+          ? []
+          : (result.surprises ?? [result.surprise])) {
           if (
             typeof surprise?.evidenceId === "string" &&
             !this.db
@@ -730,10 +807,18 @@ export class GardenService {
         }
         return { ...result, replayed: true };
       }
-      const state = this.requireState();
-      const clockState = this.clock.source(now, false);
-      if (!state.settings.enabled || !this.clock.running(now, clockState))
+      let state = this.requireState();
+      if (
+        !state.settings.enabled ||
+        (native
+          ? !this.runtimeActive || native.world.clockState().paused
+          : !this.clock.running(now, this.clock.source(now, false)))
+      )
         throw Error("GARDEN_PAUSED");
+      if (native) {
+        if (!native.world.settleActionTime()) return null;
+        state = this.requireState();
+      }
       if (actor.kind === "agent") {
         if (!turnId) throw Error("GARDEN_TURN_REQUIRED");
         if (action.kind === "set_board_note") {
@@ -749,13 +834,15 @@ export class GardenService {
         } else if (this.turnUsed(actor.id, turnId) >= state.settings.turnLimit)
           throw Error("GARDEN_TURN_LIMIT");
       }
-      const point = this.clock.source(now, true);
-      if (!this.clock.running(now, point)) throw Error("GARDEN_PAUSED");
-      this.calendar.advance(
-        state,
-        Math.max(state.clock, this.clock.elapsedAt(now, point)),
-        now,
-      );
+      const point = native ? undefined : this.clock.source(now, true);
+      if (!native) {
+        if (!this.clock.running(now, point)) throw Error("GARDEN_PAUSED");
+        this.calendar.advance(
+          state,
+          Math.max(state.clock, this.clock.elapsedAt(now, point)),
+          now,
+        );
+      }
       validate?.(action);
       const day = Math.floor(state.clock / DAY) + 1;
       const harvested =
@@ -782,7 +869,7 @@ export class GardenService {
               state.clock,
               transfer.id,
             );
-            onItemTransfer?.(transfer);
+            if (!native) onItemTransfer?.(transfer);
           },
           action.kind === "craft_gift" &&
             hasGardenFacility(this.db, "drying_rack"),
@@ -832,7 +919,7 @@ export class GardenService {
         .filter(Boolean)
         .map((item) => ({
           ...item,
-          evidenceId: onSurprise?.(item) ?? item.factId,
+          evidenceId: (native ? undefined : onSurprise?.(item)) ?? item.factId,
         }));
       if (
         action.kind === "gift" &&
@@ -848,10 +935,13 @@ export class GardenService {
             state.clock,
             String(result.giftId),
           );
-        onGift?.(
-          action.recipient,
-          /** @type {{giftId:string,cropId:string,quantity:number}} */ (result),
-        );
+        if (!native)
+          onGift?.(
+            action.recipient,
+            /** @type {{giftId:string,cropId:string,quantity:number}} */ (
+              result
+            ),
+          );
       }
       this.statePort.commitAction(state);
       const receipt = {
@@ -864,27 +954,43 @@ export class GardenService {
           ...(surprises.length > 1 && { surprises }),
         }),
       };
-      this.db
-        .prepare(
-          `INSERT INTO ${gardenRuleTables(this.db).garden_actions}(actor_kind,actor_id,turn_id,request_id,action,at,digest,result) VALUES(?,?,?,?,?,?,?,?)`,
-        )
-        .run(
-          actor.kind,
-          actor.id,
-          turnId,
-          requestId,
-          action.kind,
-          now,
-          digest,
-          JSON.stringify(receipt),
-        );
+      const common = [
+        actor.kind,
+        actor.id,
+        turnId,
+        requestId,
+        action.kind,
+        now,
+        digest,
+        JSON.stringify(receipt),
+      ];
+      if (native)
+        this.db
+          .prepare(
+            `
+          INSERT INTO property_garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result,actor_generation)
+          VALUES(?,?,?,?,?,?,?,?,?)
+        `,
+          )
+          .run(...common, owner?.generation ?? null);
+      else
+        this.db
+          .prepare(
+            `
+        INSERT INTO garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result)
+        VALUES(?,?,?,?,?,?,?,?)
+      `,
+          )
+          .run(...common);
       settledPoint = point;
       return { ...receipt, replayed: false };
     };
     // A delegated action and its progress receipt are committed by the same caller.
-    if (this.db.isTransaction) return write();
-    const response = this.store.transaction(write);
-    if (!response.replayed) {
+    const response = this.db.isTransaction
+      ? write()
+      : this.store.transaction(write);
+    if (!response) throw Error("GAIA_BACKLOG_PENDING");
+    if (!this.native && !response.replayed && !this.db.isTransaction) {
       this.clock.advance(now, settledPoint);
       this.savedClock = this.clock.elapsed;
     }
@@ -1109,24 +1215,38 @@ export class GardenService {
             const cropName = state.settings.crops[cropId].name;
             const leafVariants =
               cropId === "perilla" ? Object.keys(perillaVariants) : undefined;
-            this.db
-              .prepare(
-                `INSERT INTO ${gardenRuleTables(this.db).garden_harvests}
-                (id,crop_id,planted_by,quality,quantity,harvested_at,plant_id,harvest_meta)
-                VALUES(?,?,?,?,?,?,?,?)`,
-              )
-              .run(
-                harvestId,
+            if (this.native)
+              addGardenHarvest(this.db, {
+                id: harvestId,
                 cropId,
-                plant.actorId,
+                plantedBy: plant.actorId,
                 quality,
                 quantity,
-                now,
-                plant.id,
-                Object.keys(harvestMeta).length
-                  ? JSON.stringify(harvestMeta)
+                harvestedAt: now,
+                plantId: plant.id,
+                harvestMeta: Object.keys(harvestMeta).length
+                  ? harvestMeta
                   : null,
-              );
+              });
+            else
+              this.db
+                .prepare(
+                  `INSERT INTO ${gardenRuleTables(this.db).garden_harvests}
+                (id,crop_id,planted_by,quality,quantity,harvested_at,plant_id,harvest_meta)
+                VALUES(?,?,?,?,?,?,?,?)`,
+                )
+                .run(
+                  harvestId,
+                  cropId,
+                  plant.actorId,
+                  quality,
+                  quantity,
+                  now,
+                  plant.id,
+                  Object.keys(harvestMeta).length
+                    ? JSON.stringify(harvestMeta)
+                    : null,
+                );
             entry.plant = next;
             this.recordCare(
               action.kind,

@@ -6,7 +6,10 @@ import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { CultivatedGardenClimate } from "../src/gaia/ecology-garden-climate.mjs";
 import { installCultivatedCalendarQueue } from "../src/gaia/ecology-calendar-queue.mjs";
 import { importGardenHistory } from "../src/gaia/garden-history.mjs";
-import { attachCultivatedGardenCalendar } from "../src/gaia/ecology-garden-runtime.mjs";
+import {
+  attachCultivatedGardenCalendar,
+  createCultivatedGardenService,
+} from "../src/gaia/ecology-garden-runtime.mjs";
 import { GardenCalendar } from "../src/home/garden-calendar.mjs";
 import { GardenJournal } from "../src/home/garden-journal.mjs";
 import { DAY, defaultGardenSettings } from "../src/home/garden-rules.mjs";
@@ -100,4 +103,44 @@ test("Gaia settles garden day boundaries in bounded world batches without counti
   now += DAY;
   assert.equal(world.advance().processed, 0);
   assert.equal(garden.clock(), 3 * DAY);
+});
+
+test("native garden uses one world database for plots, journal, receipts and elapsed days", (t) => {
+  let now = 0;
+  const world = new WorldKernel(":memory:", { create: true, clock: () => now });
+  t.after(() => world.close());
+  world.initialize();
+  const { db } = world;
+  db.exec(
+    "CREATE TABLE habitat_residents(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL)",
+  );
+  const garden = createCultivatedGardenService(world);
+  t.after(() => garden.syncClock(now, false, false));
+  const settings = defaultGardenSettings();
+  settings.weather = fixedWeather();
+  settings.events.rate = 0;
+  garden.initialize(now, settings);
+  garden.syncClock(now, true, false);
+  const actor = { kind: "admin", id: "admin" };
+  const request = {
+    requestId: "native-plant-clover",
+    action: { kind: "plant", plot: 1, cropId: "clover" },
+  };
+  const planted = garden.act(now, actor, request);
+  assert.equal(garden.act(now, actor, request).replayed, true);
+  assert.equal(garden.snapshot(now, true).plots[0].plant.id, planted.plantId);
+  now += DAY;
+  world.advance();
+  assert.equal(garden.snapshot(now, true).clock, DAY);
+  assert.ok(
+    db.prepare("SELECT count(*) AS n FROM history_garden_facts").get().n > 0,
+  );
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'garden_*'",
+      )
+      .all(),
+    [],
+  );
 });

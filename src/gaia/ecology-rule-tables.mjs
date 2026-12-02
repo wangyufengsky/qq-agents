@@ -32,6 +32,7 @@ const schemas = {
     garden_actions: "garden_actions",
     garden_harvests: "garden_harvests",
     garden_ledger: "garden_ledger",
+    garden_gifts: "garden_gifts",
     garden_facilities: "garden_facilities",
   }),
   world: Object.freeze({
@@ -61,6 +62,7 @@ const schemas = {
     garden_actions: "property_garden_actions",
     garden_harvests: "property_garden_harvests",
     garden_ledger: "property_garden_ledger",
+    garden_gifts: "property_garden_batch_transfers",
     garden_facilities: "property_garden_craft_facilities",
   }),
 };

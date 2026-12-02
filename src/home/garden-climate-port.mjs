@@ -46,6 +46,7 @@ export class LegacyGardenClimate {
     );
   }
 
+  /** @returns {string} */
   initializeSeed() {
     const seed = randomUUID();
     this.db.prepare("INSERT INTO garden_weather_seed VALUES(1,?)").run(seed);
