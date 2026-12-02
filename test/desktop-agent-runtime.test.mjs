@@ -7,7 +7,7 @@ import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
 import { config, fixture } from "./helpers.mjs";
 
-function desktop(t, { memoryTools = true, configure = () => {} } = {}) {
+function desktop(t, { memoryTools = true, configure = () => {}, clock } = {}) {
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
   cfg.agents[0].appearance = "测试外形";
@@ -15,7 +15,7 @@ function desktop(t, { memoryTools = true, configure = () => {} } = {}) {
   cfg.agents[0].effort = "high";
   if (!memoryTools) cfg.agents[0].tools = [];
   configure(cfg);
-  const { runtime, store } = fixture(t, { cfg });
+  const { runtime, store } = fixture(t, { cfg, clock });
   const host = runtime.desktopVisits;
   const client = randomUUID();
   host.command({ client, action: "sync" });
@@ -348,7 +348,10 @@ test("desktop dialogue omits protected material from the latest Self", async (t)
 });
 
 test("desktop relay requires role opt-in for additional tools and only queues same-role contact", async (t) => {
+  // This test changes tool authorization within a single connected desktop visit.
+  const now = Date.now();
   const { runtime, memory, backend, run } = desktop(t, {
+    clock: () => new Date(now),
     configure(cfg) {
       cfg.desktopHome.toolRoles = ["agent-0"];
       Object.assign(cfg.agents[0].subject, {
