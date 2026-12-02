@@ -6,6 +6,11 @@ import { fixture, context, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 import { HOME_TOOLS, HOME_READ_TOOLS } from "../src/home/policy.mjs";
 import { RoomStore } from "../src/home/room-store.mjs";
+import {
+  createGardenProperty,
+  displayGardenProperty,
+} from "../src/gaia/property-items.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 function setup(t, limit = 20) {
   const cfg = config();
@@ -690,5 +695,62 @@ test("effective furniture follows palette, hidden inheritance and undo without e
   assert.equal(
     undone.effectiveScene.objects.find((o) => o.id === "bed").asset,
     "bed",
+  );
+});
+
+test("a room displays its world property shelf even when the garden has never opened", async (t) => {
+  const { runtime } = setup(t);
+  const world = runtime.gaia.layoutDatabase();
+  assert.equal(
+    world.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get(),
+    undefined,
+  );
+  const token = "home-gifts-admin-fixture";
+  const app = createServer({ runtime, token });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+  const request = async (agentId) => {
+    const response = await fetch(
+      `${base}/api/home/content?agentId=${agentId}`,
+      {
+        headers: { "x-admin-token": token },
+      },
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual((await request("agent-0")).giftShelf, []);
+  const owner = {
+    kind: "agent",
+    id: "agent-0",
+    generation: runtime.home.generation("agent-0"),
+  };
+  withImmediateTransaction(world, () => {
+    const itemId = createGardenProperty(world, {
+      owner,
+      giftId: "dried-fish",
+      name: "测试摆件",
+      usable: false,
+    });
+    displayGardenProperty(world, {
+      itemId,
+      owner,
+      slot: 3,
+      description: "公开说明",
+    });
+  });
+  assert.deepEqual((await request("agent-0")).giftShelf, [
+    {
+      slot: 3,
+      name: "测试摆件",
+      description: "公开说明",
+      giftId: "dried-fish",
+      note: "",
+    },
+  ]);
+  assert.deepEqual((await request("agent-1")).giftShelf, []);
+  assert.equal(
+    world.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get(),
+    undefined,
   );
 });

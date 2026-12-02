@@ -1,5 +1,4 @@
 // @ts-check
-import { gardenPropertyPolicy } from "../gaia/property-garden-actions.mjs";
 import { worldGardenShelf } from "../gaia/property-garden-view.mjs";
 import { recordSocialItemProof } from "../core/social-protection.mjs";
 import { resolveProjectSnapshot } from "./project-snapshots.mjs";
@@ -105,14 +104,7 @@ export class HomeRooms {
       audience: HOME_AUDIENCE,
       enabled: a.home?.enabled === true,
       publishing: visible,
-      giftShelf: visible
-        ? (() => {
-            const world = this.runtime.gaia.gardenPropertyWorld();
-            return world && gardenPropertyPolicy(world.db)
-              ? worldGardenShelf(world.db, owner)
-              : this.home.garden.gifts.shelfFor(owner);
-          })()
-        : [],
+      giftShelf: visible ? worldGardenShelf(db, owner) : [],
       ...this.store.content(
         generation,
         visible,
