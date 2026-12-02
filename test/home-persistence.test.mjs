@@ -255,11 +255,17 @@ test("HTTP stale writes return 409 and never impersonate a board reader", async 
     (await f.request(url, { ...first, ownerAgentId: "agent-0" })).status,
     400,
   );
-  const before = f.store.db.prepare("SELECT * FROM board_reads").all();
+  const before = f.runtime.gaia
+    .layoutDatabase()
+    .prepare("SELECT * FROM habitat_board_reads")
+    .all();
   await f.request("/api/board");
   await f.request("/api/home/overview");
   assert.deepEqual(
-    f.store.db.prepare("SELECT * FROM board_reads").all(),
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT * FROM habitat_board_reads")
+      .all(),
     before,
   );
   assert.equal(f.runtime.jobs.size, 0);

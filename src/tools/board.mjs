@@ -184,7 +184,7 @@ export function boardTool(runtime, ctx, name, args) {
   // The turn's tool list was fixed at its start; switching the board off
   // applies to calls already in flight.
   if (!policy.enabled) throw Error("BOARD_DISABLED");
-  const board = new Board(runtime.memory.db),
+  const board = new Board(runtime.gaia.layoutDatabase()),
     me = { kind: "agent", id: a.id },
     show = boardAuthors(runtime.config, me);
   const present = (items) => {

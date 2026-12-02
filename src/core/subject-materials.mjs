@@ -257,7 +257,7 @@ export function subjectMaterials(runtime, ctx) {
   // Counts only, never board text: a nudge that the board has news, above all
   // mentions, which no one is woken for. Reading stays the agent's choice.
   const unseen = runtime.config.board.enabled
-    ? new Board(runtime.memory.db).unseen(a.id)
+    ? new Board(runtime.gaia.layoutDatabase()).unseen(a.id)
     : null;
   const board =
     unseen && (unseen.entries || unseen.mentions)

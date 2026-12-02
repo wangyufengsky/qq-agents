@@ -1,4 +1,5 @@
 // @ts-check
+import { initializeBoardStorage } from "./board-evidence.mjs";
 import { initializeStoryTables } from "../home/story-circle.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -38,6 +39,7 @@ export function initializeWorldLayouts(db) {
     PRIMARY KEY(generation,item_id,item_revision), UNIQUE(generation,slot));
   `);
   initializeStoryTables(db);
+  initializeBoardStorage(db);
 }
 
 /** @param {Db} db */

@@ -1,6 +1,7 @@
 // @ts-check
 import { isDeepStrictEqual } from "node:util";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { initializeBoardStorage } from "./board-evidence.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -66,6 +67,86 @@ const stories = [
   ],
 ];
 
+const board = [
+  [
+    "board_entries",
+    "habitat_board_entries",
+    "seq,id,post_id,reply_to,author_kind,author_id,request_id,title,body,day,created_at,removed_at",
+    "seq",
+  ],
+  [
+    "board_restatements",
+    "habitat_board_restatements",
+    "entry_id,source_id",
+    "entry_id",
+  ],
+  ["board_reads", "habitat_board_reads", "agent_id,seq", "agent_id"],
+  [
+    "board_mentions",
+    "habitat_board_mentions",
+    "entry_seq,target_kind,target_id",
+    "entry_seq,target_kind,target_id",
+  ],
+  ["board_pins", "habitat_board_pins", "post_id,pinned_at", "post_id"],
+  [
+    "board_mention_seen",
+    "habitat_board_mention_seen",
+    "agent_id,entry_seq",
+    "agent_id,entry_seq",
+  ],
+  [
+    "board_reactions",
+    "habitat_board_reactions",
+    "entry_seq,actor_kind,actor_id,emoji,day,created_at",
+    "entry_seq,actor_kind,actor_id,emoji",
+  ],
+  [
+    "board_removals",
+    "habitat_board_removals",
+    "entry_seq,by_kind,by_id",
+    "entry_seq",
+  ],
+  ["board_post_tags", "habitat_board_post_tags", "entry_seq,tag", "entry_seq"],
+  [
+    "board_encounters",
+    "habitat_board_encounters",
+    "seq,agent_id,entry_id",
+    "seq",
+  ],
+];
+
+/** @param {Db|null} memory @param {Db} candidate */
+export function importWorldBoard(memory, candidate) {
+  return withImmediateTransaction(candidate, () => {
+    initializeWorldLayouts(candidate);
+    // Imported posts cannot create new encounters. Preserve the recorded
+    // source IDs and positions, including gaps in encounter coverage.
+    candidate.exec("DROP TRIGGER habitat_board_author_encounter");
+    const imported = copyContentRows(memory, candidate, board);
+    initializeBoardStorage(candidate);
+    if (
+      memory
+        ?.prepare("SELECT 1 FROM sqlite_schema WHERE name='sqlite_sequence'")
+        .get()
+    )
+      for (const source of ["board_entries", "board_encounters"]) {
+        const row = memory
+          .prepare("SELECT seq FROM sqlite_sequence WHERE name=?")
+          .get(source);
+        if (!row) continue;
+        const name = "habitat_" + source;
+        const update = candidate
+          .prepare("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name=?")
+          .run(row.seq, name);
+        if (!update.changes)
+          candidate
+            .prepare("INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)")
+            .run(name, row.seq);
+      }
+    return imported;
+  });
+}
+
 /** @param {Db|null} memory @param {Db} candidate */
 export function importPrivateWorldRooms(memory, candidate) {
   return importContent(memory, candidate, rooms);
@@ -80,34 +161,38 @@ export function importWorldStories(memory, candidate) {
 function importContent(memory, candidate, mapping) {
   return withImmediateTransaction(candidate, () => {
     initializeWorldLayouts(candidate);
-    return Object.fromEntries(
-      mapping.map(([source, target, columns, key]) => {
-        const filter = columns.startsWith("scene_key,")
-          ? " WHERE scene_key LIKE 'room:%'"
-          : "";
-        const exists = memory
-          ?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
-          .get(source);
-        const rows = exists
-          ? (memory
-              ?.prepare(
-                `SELECT ${columns} FROM ${source}${filter} ORDER BY ${key}`,
-              )
-              .all() ?? [])
-          : [];
-        const fields = columns.split(",");
-        const insert = candidate.prepare(
-          `INSERT OR IGNORE INTO ${target}(${columns}) VALUES(${fields.map(() => "?").join(",")})`,
-        );
-        for (const row of rows)
-          insert.run(...fields.map((field) => row[field]));
-        const stored = candidate
-          .prepare(`SELECT ${columns} FROM ${target}${filter} ORDER BY ${key}`)
-          .all();
-        if (!isDeepStrictEqual(rows, stored))
-          throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
-        return [target, rows.length];
-      }),
-    );
+    return copyContentRows(memory, candidate, mapping);
   });
+}
+
+/** @param {Db|null} memory @param {Db} candidate @param {string[][]} mapping */
+function copyContentRows(memory, candidate, mapping) {
+  return Object.fromEntries(
+    mapping.map(([source, target, columns, key]) => {
+      const filter = columns.startsWith("scene_key,")
+        ? " WHERE scene_key LIKE 'room:%'"
+        : "";
+      const exists = memory
+        ?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+        .get(source);
+      const rows = exists
+        ? (memory
+            ?.prepare(
+              `SELECT ${columns} FROM ${source}${filter} ORDER BY ${key}`,
+            )
+            .all() ?? [])
+        : [];
+      const fields = columns.split(",");
+      const insert = candidate.prepare(
+        `INSERT OR IGNORE INTO ${target}(${columns}) VALUES(${fields.map(() => "?").join(",")})`,
+      );
+      for (const row of rows) insert.run(...fields.map((field) => row[field]));
+      const stored = candidate
+        .prepare(`SELECT ${columns} FROM ${target}${filter} ORDER BY ${key}`)
+        .all();
+      if (!isDeepStrictEqual(rows, stored))
+        throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+      return [target, rows.length];
+    }),
+  );
 }
