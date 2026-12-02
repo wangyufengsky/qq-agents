@@ -12,7 +12,8 @@ import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 7;
+// Version 8 persists generic plant stage deadlines which older writers cannot dispatch.
+const schemaVersion = 8;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -110,9 +111,12 @@ export function readWorldDatabase(file, read) {
 }
 
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
- * @param {string} file @param {{create?:boolean}} [options]
+ * @param {string} file @param {{create?:boolean,expectedWorldId?:string}} [options]
  */
-export function openWorldDatabase(file, { create = false } = {}) {
+export function openWorldDatabase(
+  file,
+  { create = false, expectedWorldId } = {},
+) {
   if (file !== ":memory:") {
     if (create) {
       try {
@@ -130,6 +134,11 @@ export function openWorldDatabase(file, { create = false } = {}) {
   try {
     db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
     check(identity(db), create);
+    if (
+      expectedWorldId !== undefined &&
+      db.prepare("SELECT id FROM world").get()?.id !== expectedWorldId
+    )
+      throw Error("GAIA_DATABASE_INCOMPATIBLE");
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
     if (identity(db).version !== schemaVersion) {
       // Rebuilding referenced item tables needs foreign_keys disabled before BEGIN.

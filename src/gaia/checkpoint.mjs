@@ -4,6 +4,7 @@ import {
   generationBindingTable,
   registeredWorldId,
 } from "./host-identity.mjs";
+import { worldEventPage } from "./event-page.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -293,6 +294,41 @@ export async function verifyGaiaCheckpoint(source) {
   const expected = readCheckpoint(source);
   if (!isDeepStrictEqual(await describePair(source), expected)) throw invalid();
   return expected;
+}
+
+/** A sealed restore has a flat layout and no writable control root. Verify
+ * both halves and open only its immutable world for the requested projection.
+ * @param {string} directory @param {"status"|"events"} command @param {number} after @param {number} limit */
+export async function inspectGaiaCheckpoint(directory, command, after, limit) {
+  const manifest = await verifyGaiaCheckpoint(directory);
+  const db = new DatabaseSync(
+    pathToFileURL(path.join(directory, worldFile)).href +
+      "?mode=ro&immutable=1",
+    { readOnly: true },
+  );
+  try {
+    const row = db
+      .prepare(
+        "SELECT id AS worldId,logical_ms AS logicalMs,target_ms AS targetMs,wall_high_ms AS wallHighMs,paused,rule_version AS ruleVersion FROM world",
+      )
+      .get();
+    if (row?.worldId !== manifest.worldId) throw invalid();
+    if (command === "events") return worldEventPage(db, after, limit);
+    return {
+      ...row,
+      paused: Boolean(row.paused),
+      eventSeq: manifest.world.eventSeq,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/** @param {string} directory */
+export function isGaiaCheckpoint(directory) {
+  return Boolean(
+    fs.lstatSync(path.join(directory, manifestFile), { throwIfNoEntry: false }),
+  );
 }
 
 /** @param {{source:string,destination:string}} options */

@@ -10,6 +10,7 @@ export function seedGenesisPlant(kernel) {
       .prepare("SELECT seq FROM events WHERE type='world.initialized'")
       .get().seq;
     db.exec(`
+      CREATE TABLE IF NOT EXISTS test_genesis_fixture(id INTEGER PRIMARY KEY);
       INSERT INTO entities(id,place_id,kind,version,state,owner,container_id) VALUES
         ('pot','garden','container',1,'{}','admin',NULL),
         ('plant','garden','plant',1,'{"stage":"seed","moist":true}','admin','pot');

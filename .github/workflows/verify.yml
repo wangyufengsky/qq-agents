@@ -201,7 +201,7 @@ jobs:
           test "$(git -C "$GAIA_UNIFICATION_TEST_BASELINE" rev-parse HEAD)" = b6d6570e3ccca00ac12b78cb6701db63a58d18a7
           export QQ_SCREENSHOT_BROWSER="$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath())')"
           test -x "$QQ_SCREENSHOT_BROWSER"
-          node --test --test-timeout=120000 test/gaia-unification-acceptance.test.mjs test/gaia-world-resource-links.test.mjs
+          node --test --test-timeout=120000 test/gaia-unification-acceptance.test.mjs test/gaia-world-resource-links.test.mjs test/gaia-genesis-retirement.test.mjs
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20

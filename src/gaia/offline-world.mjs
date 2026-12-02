@@ -1,6 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { acquireProcessLock } from "../core/process-lifecycle.mjs";
 import {
   selectedWorldPaths,
@@ -8,6 +9,7 @@ import {
   stateFile,
   currentFile,
 } from "./generation.mjs";
+import { registeredWorldId } from "./host-identity.mjs";
 import { createCultivatedGardenService } from "./ecology-garden-runtime.mjs";
 import { WorldKernel } from "./kernel.mjs";
 
@@ -34,15 +36,25 @@ export function openOfflineWorld(directory, initialize = false) {
       : undefined;
   if (!root && initialize) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = root ? acquireProcessLock(root) : undefined;
-  let opened;
+  let opened, personalHistory, expectedWorldId;
   try {
     if (root) {
       const active = selectedWorldPaths(root);
       checkWorldStartup(active);
       dir = path.join(path.dirname(active.config), "gaia");
+      const memory = path.join(active.data, "memory.sqlite");
+      if (fs.existsSync(memory)) {
+        personalHistory = new DatabaseSync(memory, { readOnly: true });
+        const registered = registeredWorldId(personalHistory);
+        expectedWorldId =
+          active.current?.worldId ??
+          (typeof registered === "string" ? registered : undefined);
+      }
     }
     const world = new WorldKernel(path.join(dir, "gaia.sqlite"), {
       create: !root && initialize,
+      personalHistory,
+      expectedWorldId,
     });
     opened = world;
     // Drain already admitted garden windows without granting offline wall time.
@@ -65,5 +77,7 @@ export function openOfflineWorld(directory, initialize = false) {
       lock?.release();
     }
     throw error;
+  } finally {
+    personalHistory?.close();
   }
 }

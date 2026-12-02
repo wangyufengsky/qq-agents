@@ -82,6 +82,7 @@ export class GaiaHost {
   #assertWorldPair(db, expected) {
     const id = db.prepare("SELECT id FROM world").get()?.id;
     this.#assertWorldId(id, expected);
+    return String(id);
   }
 
   #fileIdentity() {
@@ -104,6 +105,7 @@ export class GaiaHost {
     const expected = registeredWorldId(memory);
     const existing = existsSync(file);
     let initialize = !existing;
+    let validatedWorldId;
     if (existing) {
       initialize = readWorldDatabase(file, (db) => {
         // Schema creation commits before the first world transaction.
@@ -114,7 +116,8 @@ export class GaiaHost {
               "SELECT 1 FROM world UNION ALL SELECT 1 FROM places UNION ALL SELECT 1 FROM events LIMIT 1",
             )
             .get();
-        if (!interruptedFirstStart) this.#assertWorldPair(db, expected);
+        if (!interruptedFirstStart)
+          validatedWorldId = this.#assertWorldPair(db, expected);
         return interruptedFirstStart;
       });
     } else {
@@ -124,6 +127,8 @@ export class GaiaHost {
     const world = new WorldKernel(file, {
       create: !existing,
       clock: () => this.runtime.now(),
+      personalHistory: memory,
+      expectedWorldId: validatedWorldId,
     });
     try {
       if (initialize) world.initialize();
@@ -179,8 +184,13 @@ export class GaiaHost {
       }
       let world = this.#world;
       if (!world || !this.#sameFile()) {
-        this.readHistory(() => undefined);
-        world = temporary = new WorldKernel(file);
+        const expectedWorldId = readWorldDatabase(file, (db) =>
+          this.#assertWorldPair(db, expected),
+        );
+        world = temporary = new WorldKernel(file, {
+          personalHistory: this.runtime.memory.db,
+          expectedWorldId,
+        });
       }
       this.#assertWorldId(world.clockState().worldId, expected);
       const departed = new Set(ids);
@@ -358,6 +368,21 @@ export class GaiaHost {
   /** @param {string} agentId @param {unknown} request */
   actFor(agentId, request) {
     const world = this.worldFor(agentId);
+    if (
+      request &&
+      typeof request === "object" &&
+      "action" in request &&
+      (request.action === "set-moisture" || request.action === "start-care") &&
+      this.runtime.home.garden.initialized() &&
+      !(
+        "target" in request &&
+        typeof request.target === "string" &&
+        world.db
+          .prepare("SELECT 1 FROM entities WHERE id=? AND kind='potted-plant'")
+          .get(request.target)
+      )
+    )
+      throw Error("GAIA_TARGET_UNAVAILABLE");
     if (
       request &&
       typeof request === "object" &&

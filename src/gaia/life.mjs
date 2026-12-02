@@ -23,7 +23,12 @@ const activityTypes = new Set([
   "activity.interrupted",
   "activity.canceled",
 ]);
-const plantTypes = new Set(["plant.grew", "plant.growth-blocked"]);
+const plantTypes = new Set([
+  "plant.grew",
+  "plant.growth-blocked",
+  "ecology.plant.grew",
+  "ecology.plant.growth-blocked",
+]);
 const quietPlantTypes = new Set(["plant.moisture-set"]);
 const gardenTypes = new Set([
   "mature",

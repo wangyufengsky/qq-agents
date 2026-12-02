@@ -147,16 +147,26 @@ export async function stageWorldCut({ snapshot, destination }) {
   const worldFile = path.join(worldDir, "gaia.sqlite");
   if (cut.source === "paired")
     copyPrivate(path.join(source, "database", "gaia.sqlite"), worldFile);
-  const world = new WorldKernel(worldFile, {
-    create: cut.source === "legacy",
-    clock: () => 0,
+  const personalHistory = new DatabaseSync(path.join(work, "memory.sqlite"), {
+    readOnly: true,
   });
+  let world;
   try {
+    world = new WorldKernel(worldFile, {
+      create: cut.source === "legacy",
+      clock: () => 0,
+      personalHistory,
+      expectedWorldId: cut.source === "paired" ? cut.worldId : undefined,
+    });
     if (cut.source === "legacy") world.initialize(cut.worldId);
     if (world.db.prepare("SELECT id FROM world").get()?.id !== cut.worldId)
       throw conflict();
   } finally {
-    world.close();
+    try {
+      world?.close();
+    } finally {
+      personalHistory.close();
+    }
   }
   // Hash the immutable source again to detect changes while copying files.
   if ((await verifyWorldCut(source)).cutId !== cut.cutId) throw conflict();
