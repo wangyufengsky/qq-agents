@@ -321,7 +321,11 @@ test("Life rechecks the audience of an opt-in public or participant event", (t) 
 test("a frozen garden backlog and new world events progress together after the old tables are retired", (t) => {
   const f = fixture(t);
   f.life.tick(agent);
-  const source = f.runtime.memory.db;
+  const source = new DatabaseSync(":memory:");
+  t.after(() => source.close());
+  source.exec(
+    "CREATE TABLE garden_facts(id INTEGER PRIMARY KEY,type TEXT,clock REAL,plants TEXT,actor_kind TEXT,actor_id TEXT,source TEXT,detail TEXT,unique_key TEXT)",
+  );
   const write = source.prepare(
     "INSERT INTO garden_facts(type,clock,plants,source,detail) VALUES(?,10,'[]','action','{}')",
   );

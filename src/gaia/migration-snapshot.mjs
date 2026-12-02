@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { openNoFollowAsync } from "../core/no-follow.mjs";
+import { assertDurableWorldResources } from "./migration-resource-links.mjs";
 import { acquireProcessLock } from "../core/process-lifecycle.mjs";
 import { backupDatabase } from "../memory/backup.mjs";
 import { readState, writeState } from "../updates/installation.mjs";
@@ -212,6 +213,14 @@ export async function verifyWorldCut(dir) {
   );
   if (inventory.clock && inventory.clock.id !== origin.worldId) throw invalid();
   await verifyMedia(dir, record.files);
+  const memory = new DatabaseSync(path.join(database, "memory.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    assertDurableWorldResources(memory, dir, record.files);
+  } finally {
+    memory.close();
+  }
   return {
     format: 1,
     source: record.source,

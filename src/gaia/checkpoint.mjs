@@ -1,4 +1,5 @@
 // @ts-check
+import { registeredWorldId } from "./storage.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +9,6 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { backupDatabase } from "../memory/backup.mjs";
 import {
-  registeredWorldId,
   sharedLayoutMigration,
   sharedLayoutPairMatches,
   sharedLayoutTarget,

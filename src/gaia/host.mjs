@@ -33,13 +33,7 @@ import {
 import { WorldKernel } from "./kernel.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
-import {
-  registeredWorldId,
-  sharedLayoutMigration,
-  sharedLayoutPairMatches,
-  sharedLayoutTarget,
-} from "./habitat-layout.mjs";
-import { readWorldDatabase } from "./storage.mjs";
+import { readWorldDatabase, registeredWorldId } from "./storage.mjs";
 
 export class GaiaHost {
   /** @type {WorldKernel | undefined} */
@@ -87,14 +81,6 @@ export class GaiaHost {
   #assertWorldPair(db, expected) {
     const id = db.prepare("SELECT id FROM world").get()?.id;
     this.#assertWorldId(id, expected);
-    if (
-      !sharedLayoutPairMatches(
-        sharedLayoutMigration(this.runtime.memory.db),
-        sharedLayoutTarget(db),
-        id,
-      )
-    )
-      throw Error("GAIA_DATABASE_INCOMPATIBLE");
   }
 
   #fileIdentity() {
@@ -119,8 +105,7 @@ export class GaiaHost {
     if (existing) {
       readWorldDatabase(file, (db) => this.#assertWorldPair(db, expected));
     } else {
-      if (expected || sharedLayoutMigration(memory))
-        throw Error("GAIA_NOT_INITIALIZED");
+      if (expected) throw Error("GAIA_NOT_INITIALIZED");
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     }
     const world = new WorldKernel(file, {

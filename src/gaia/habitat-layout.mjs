@@ -36,21 +36,6 @@ const conflict = () => Error("GAIA_HABITAT_MIGRATION_CONFLICT");
 const unavailable = () => Error("GAIA_HABITAT_LAYOUT_UNAVAILABLE");
 
 /** @param {DatabaseSync} memory */
-export function registeredWorldId(memory) {
-  if (
-    !memory
-      .prepare(
-        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gaia_host_identity'",
-      )
-      .get()
-  )
-    return undefined;
-  return memory
-    .prepare("SELECT world_id FROM gaia_host_identity WHERE singleton=1")
-    .get()?.world_id;
-}
-
-/** @param {DatabaseSync} memory */
 export function sharedLayoutMigration(memory) {
   if (
     !memory

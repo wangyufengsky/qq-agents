@@ -6,6 +6,11 @@ import test from "node:test";
 import { ConfigStore } from "../src/core/config.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { commitConfig } from "../src/core/config-updates.mjs";
+import { inspectWorldSource } from "../src/gaia/migration-inventory.mjs";
+import {
+  checkWorldStartup,
+  selectedWorldPaths,
+} from "../src/gaia/generation.mjs";
 import { migrateSharedLayouts } from "../src/gaia/habitat-layout.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { config, fixture } from "./helpers.mjs";
@@ -245,7 +250,7 @@ test("a failed departure is retried before a concurrent rejoin can commit", asyn
   assert.equal(inspector.status().logicalMs, 0);
 });
 
-test("first adoption checks legacy layout pairing before registering or upgrading a different world", (t) => {
+test("startup requires a cut for legacy layouts and offline inventory rejects a mismatched pair", (t) => {
   const { runtime, root, store } = fixture(t, { cfg: config(0) });
   const dir = join(root, "gaia");
   mkdirSync(dir, { recursive: true });
@@ -264,12 +269,13 @@ test("first adoption checks legacy layout pairing before registering or upgradin
   const before = wrong.events();
   wrong.close();
   assert.throws(
-    () => runtime.gaia.readHistory(() => true),
-    /GAIA_DATABASE_INCOMPATIBLE/,
+    () => checkWorldStartup(selectedWorldPaths(root)),
+    /GAIA_HABITAT_MIGRATION_CONFLICT/,
   );
-  runtime.initializeRuntime();
-  assert.equal(runtime.gaia.hostState(), null);
-  assert.equal(runtime.faults.get("gaia"), "GAIA_HOST_UNAVAILABLE");
+  assert.throws(
+    () => inspectWorldSource(root, runtime.configStore.file),
+    /GAIA_HABITAT_MIGRATION_CONFLICT/,
+  );
   assert.equal(
     store.db
       .prepare("SELECT 1 FROM sqlite_schema WHERE name='gaia_host_identity'")
@@ -281,6 +287,9 @@ test("first adoption checks legacy layout pairing before registering or upgradin
   inspect.close();
   renameSync(file, file + ".unrelated");
   renameSync(file + ".original", file);
-  runtime.syncGaia();
-  assert.equal(runtime.gaia.hostState().worldId, id);
+  assert.equal(inspectWorldSource(root, runtime.configStore.file).clock.id, id);
+  assert.throws(
+    () => checkWorldStartup(selectedWorldPaths(root)),
+    /GAIA_HABITAT_MIGRATION_CONFLICT/,
+  );
 });
