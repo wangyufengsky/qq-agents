@@ -349,6 +349,24 @@ test("a real shared activity creates role-scoped life opportunities and confirms
   assert.equal(mine[0].societyFact.rootSeq, create.eventSeq);
   assert.equal(peer[0].societyFact.rootSeq, create.eventSeq);
   assert.notEqual(mine[0].id, peer[0].id);
+  const currentRole = context(runtime, first, "group:20001");
+  const native = runtime.gaia.boundWorld(first);
+  const avatar = native.db
+    .prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
+    .get(first).entity_id;
+  runtime.config.gaia.avatarRoles = [second, bystander];
+  runtime.gaia.tick();
+  assert.equal(runtime.gaia.boundWorld(first), undefined);
+  assert.ok(
+    await runtime.callTool(currentRole, "memory_read", { id: mine[0].id }),
+  );
+  native.db
+    .prepare("DELETE FROM society_event_members WHERE seq=? AND avatar=?")
+    .run(completed.eventSeq, avatar);
+  await assert.rejects(
+    runtime.callTool(currentRole, "memory_read", { id: mine[0].id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
   assert.equal(historyRows(store, bystander).length, 0);
   assert.equal(
     store.db.prepare("SELECT count(*) AS n FROM person_notes").get().n,
@@ -459,8 +477,8 @@ test("a confirmed public experience survives a move, while new delivery and with
   assert.ok(dream().readLineage(observed.id));
 
   const generation = runtime.home.generation(bystander);
-  const setGeneration = store.db.prepare(
-    "UPDATE home_identities SET generation=? WHERE agent_id=?",
+  const setGeneration = world.db.prepare(
+    "UPDATE habitat_residents SET generation=? WHERE agent_id=?",
   );
   setGeneration.run(randomUUID(), bystander);
   await assert.rejects(

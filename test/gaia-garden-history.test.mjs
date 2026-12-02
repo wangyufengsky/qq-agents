@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
+import { WorldGardenJournal } from "../src/home/garden-journal.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import {
@@ -97,6 +98,45 @@ test("garden rule facts use the due time inside the current world backlog", () =
         )
         .get(id).at_ms,
       850,
+    );
+  } finally {
+    world.close();
+  }
+});
+
+test("the world journal keeps pagination, reader acknowledgements and nested deadline timestamps after retirement", () => {
+  const world = new WorldKernel(":memory:", { create: true, clock: () => 0 });
+  try {
+    world.initialize();
+    world.db.exec("UPDATE world SET logical_ms=100,target_ms=4000");
+    const journal = new WorldGardenJournal(world.db);
+    const actor = { kind: "admin", id: "admin" };
+    journal.withWorldTime(1600, () => {
+      assert.throws(
+        () =>
+          journal.withWorldTime(2300, () => {
+            throw Error("interrupt");
+          }),
+        /interrupt/,
+      );
+      journal.record({ type: "water", clock: 100, source: "action", actor });
+    });
+    assert.equal(
+      world.db
+        .prepare("SELECT at_ms FROM events WHERE type='garden.fact'")
+        .get().at_ms,
+      1600,
+    );
+    assert.equal(journal.query({}, false).entries.length, 1);
+    journal.ackDigest(actor, journal.latestId());
+    assert.deepEqual(journal.digest(actor, false).entries, []);
+    assert.equal(
+      world.db
+        .prepare(
+          "SELECT count(*) n FROM sqlite_schema WHERE name='garden_facts'",
+        )
+        .get().n,
+      0,
     );
   } finally {
     world.close();

@@ -196,7 +196,7 @@ export function confirmedWorkSource(runtime, agentId, payload) {
   }
 }
 
-/** An observed public fact remains part of the resident's history when they
+/** A delivered fact remains part of the resident's history when they
  * leave the location. Later ownership changes and source restrictions still
  * matter. First delivery must continue to use currentSocietyFact.
  * @param {any} runtime @param {string} agentId @param {unknown} worldId
@@ -211,14 +211,15 @@ export function confirmedSocietyFact(
   ctx,
 ) {
   if (
-    seen.relation !== "public" ||
-    !seen.placeId ||
+    (seen.relation === "public" && !seen.placeId) ||
     typeof observedAvatarId !== "string" ||
     seen.type.startsWith("creation.subworld.")
   )
     return currentSocietyFact(runtime, agentId, worldId, seen, ctx);
 
   if (typeof worldId !== "string") return false;
+  if (seen.relation === "participant" && runtime.gaia?.boundWorld(agentId))
+    return currentSocietyFact(runtime, agentId, worldId, seen, ctx);
   try {
     const generation = runtime.home.generation(agentId);
     return runtime.gaia.readHistory(
@@ -228,14 +229,16 @@ export function confirmedSocietyFact(
             `
           SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
             a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
-            'public' AS relation
+            CASE WHEN m.avatar IS NULL THEN 'public' ELSE 'participant' END AS relation
           FROM events e JOIN society_event_audiences a ON a.seq=e.seq
           JOIN events root ON root.seq=a.root_seq
-          JOIN places p ON p.id=a.public_place AND p.access='public'
+          LEFT JOIN places p ON p.id=a.public_place
           JOIN world w ON w.id=?
           JOIN avatars v ON v.agent_id=? AND v.generation=? AND v.entity_id=?
+          LEFT JOIN society_event_members m ON m.seq=e.seq AND m.avatar=v.entity_id
           LEFT JOIN events cause ON cause.seq=e.cause_seq
-          WHERE e.seq=? AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
+          WHERE e.seq=? AND (m.avatar IS NOT NULL OR p.access='public')
+          AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
         `,
           )
           .get(worldId, agentId, generation, observedAvatarId, seen.seq);
