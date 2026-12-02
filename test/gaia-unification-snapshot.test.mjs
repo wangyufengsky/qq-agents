@@ -341,7 +341,11 @@ test("retirement can resume, source drift prevents publication, and an open worl
     "UPDATE habitat_residents SET generation='old-generation' WHERE agent_id='agent-0'",
   );
   candidate.close();
-  await reconcileWorldCut(args);
+  const reconciliation = await reconcileWorldCut(args);
+  assert.equal(
+    typeof reconciliation.activities.ecology_garden_events,
+    "number",
+  );
   await assert.rejects(
     retireWorldSource({
       ...args,

@@ -59,7 +59,10 @@ test("auxiliary garden import keeps open events, sparse order, nullable values a
   );
   assert.deepEqual(candidate.prepare("PRAGMA foreign_key_check").all(), []);
   candidate.exec("PRAGMA query_only=ON");
-  reconcileGardenAuxiliary(memory, candidate);
+  const report = reconcileGardenAuxiliary(memory, candidate);
+  assert.equal(report.ecology_garden_events, 2);
+  assert.equal(report.ecology_garden_delegation_steps, 1);
+  assert.equal(report.ecology_garden_memory_days, 0);
   candidate.exec(
     "PRAGMA query_only=OFF; DELETE FROM ecology_garden_delegation_steps",
   );

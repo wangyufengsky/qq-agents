@@ -105,10 +105,17 @@ function gardenEvidence(memory, candidate) {
 
 /** @param {Database|null} memory @param {Database} candidate */
 export function reconcileGardenAuxiliary(memory, candidate) {
-  for (const { expected, actual } of gardenEvidence(memory, candidate)) {
+  /** @type {Record<string,number>} */
+  const counts = {};
+  for (const { target, expected, actual } of gardenEvidence(
+    memory,
+    candidate,
+  )) {
     if (!isDeepStrictEqual(expected, actual))
       throw Error("GAIA_GARDEN_AUXILIARY_MISMATCH");
+    counts[target] = actual.length;
   }
+  return counts;
 }
 
 /** @param {Database|null} memory @param {Database} candidate */
