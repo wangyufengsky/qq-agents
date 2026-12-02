@@ -41,7 +41,12 @@ const labels = {
 /** @param {string} id */
 const placeLabel = (id) => labels[id] || "自己的房间";
 /** @param {{kind:string}} entity */
-const nativeLabel = ({ kind }) => (kind === "plant" ? "测试植物" : "测试花盆");
+const nativeLabel = ({ kind }) =>
+  kind === "potted-plant"
+    ? "旧花盆里的植物"
+    : kind === "plant"
+      ? "测试植物"
+      : "测试花盆";
 
 /** @param {Runtime} runtime @param {any} ctx @param {string} agentId @param {string} tool */
 function hasTool(runtime, ctx, agentId, tool) {
@@ -148,12 +153,19 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     // Scene observations are public. Management stock is read via the service.
     const garden = habitatGardenProjection(runtime);
     if (garden.initialized) {
-      // The validation plant is a separate fixture, not a second garden plot.
-      entities = [];
-      availableActions = availableActions.filter(
-        ({ action }) => action !== "start-care" && action !== "set-moisture",
+      const potted = new Set(
+        entities
+          .filter(({ kind }) => kind === "potted-plant")
+          .map(({ id }) => id),
       );
-      facts = facts.filter(({ type }) => !type.startsWith("plant."));
+      entities = entities.filter(({ id }) => potted.has(id));
+      availableActions = availableActions.filter(
+        ({ action, target }) =>
+          potted.has(target) ||
+          (action !== "start-care" && action !== "set-moisture"),
+      );
+      if (!potted.size)
+        facts = facts.filter(({ type }) => !type.startsWith("plant."));
       entities.push(
         ...garden.entities.map((entry) => ({
           ...entry,

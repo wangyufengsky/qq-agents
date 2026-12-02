@@ -106,15 +106,6 @@ export function gaiaTool(runtime, ctx, name, args) {
       }
     });
   }
-  if (
-    name === "gaia_act" &&
-    args &&
-    typeof args === "object" &&
-    "action" in args &&
-    (args.action === "set-moisture" || args.action === "start-care") &&
-    runtime.home.garden.initialized()
-  )
-    throw Error("GAIA_TARGET_UNAVAILABLE");
   if (name === "gaia_action_status") {
     const { requestId } = /** @type {{requestId:string}} */ (args);
     const source = runtime.gaia.serviceStatus(ctx, requestId);

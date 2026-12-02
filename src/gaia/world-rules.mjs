@@ -3,6 +3,7 @@ import { expireActivity } from "./society-activities.mjs";
 import { expireGift, expireItemUse, expireProposal } from "./society-items.mjs";
 import { expireCreationProposal } from "./creation-scene.mjs";
 import { settleCultivatedGrowth } from "./ecology-cultivated-jobs.mjs";
+import { settlePlantStage } from "./ecology-growth.mjs";
 import { settlePackRule } from "./world-packs.mjs";
 
 /** @typedef {import("./society-state.mjs").State} State */
@@ -14,6 +15,7 @@ const rules = {
   proposal: expireProposal,
   scene: expireCreationProposal,
   pack: settlePackRule,
+  stage: settlePlantStage,
   cultivated: settleCultivatedGrowth,
 };
 /** @typedef {{kind:"native"|keyof typeof rules,id:string,dueMs:number}} Deadline */
@@ -27,7 +29,8 @@ export function nextWorldDeadline(db) {
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
-        CASE WHEN growth_source IN ('pack','cultivated') THEN growth_source ELSE 'native' END AS kind
+        CASE WHEN rule='plant.stage-transition@1' THEN 'stage'
+          WHEN growth_source IN ('pack','cultivated') THEN growth_source ELSE 'native' END AS kind
       FROM scheduled_rules WHERE blocked=0 AND due_ms<=:target ORDER BY dueMs,kind,id LIMIT 1
     ), activity AS (
       SELECT id,due_ms AS dueMs FROM society_activities

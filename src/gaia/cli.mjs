@@ -2,6 +2,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { classifyError, Diagnostics } from "../core/diagnostics.mjs";
+import { isGaiaCheckpoint, inspectGaiaCheckpoint } from "./checkpoint.mjs";
 import { openOfflineWorld } from "./offline-world.mjs";
 
 const argumentsError = () => Error("GAIA_INVALID_ARGUMENTS");
@@ -102,6 +103,19 @@ async function main([command, ...args]) {
   const requestId = values["request-id"] ?? "";
   if (allowed.includes("request-id") && !requestId?.trim())
     throw argumentsError();
+  if (isGaiaCheckpoint(data)) {
+    if (command !== "status" && command !== "events")
+      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+    output(
+      await inspectGaiaCheckpoint(
+        data,
+        command,
+        integer(values.after ?? "0", 0),
+        integer(values.limit ?? "100", 1),
+      ),
+    );
+    return;
+  }
   const offline = openOfflineWorld(
     data,
     command === "init",

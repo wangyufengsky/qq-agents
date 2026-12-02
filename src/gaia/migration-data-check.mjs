@@ -94,7 +94,12 @@ export function checkNativeWorld(source, memory, original, current, cut) {
   try {
     const file = path.join(dir, "reference.sqlite");
     if (source) fs.copyFileSync(source, file, fs.constants.COPYFILE_EXCL);
-    reference = new WorldKernel(file, { create: !source, clock: () => 0 });
+    reference = new WorldKernel(file, {
+      create: !source,
+      clock: () => 0,
+      personalHistory: memory,
+      expectedWorldId: source ? cut.worldId : undefined,
+    });
     if (!source) reference.initialize(cut.worldId);
     const db = reference.db;
     const names = db

@@ -137,7 +137,7 @@ function experience(tool, view) {
           version: entity.version,
           ...(label && { label }),
         };
-        if (entity.kind !== "plant" && entity.kind !== "garden-plant")
+        if (!["plant", "potted-plant", "garden-plant"].includes(entity.kind))
           return result;
         return {
           ...result,

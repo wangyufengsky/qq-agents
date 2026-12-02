@@ -4,6 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { readState, writeState } from "../core/state-file.mjs";
 import { readWorldDatabase } from "./storage.mjs";
+import { DatabaseSync } from "node:sqlite";
 import { acquireProcessLock } from "../core/process-lifecycle.mjs";
 import {
   selectedWorldPaths,
@@ -12,6 +13,7 @@ import {
   retiredWorldFile,
   currentFile,
 } from "./generation.mjs";
+import { registeredWorldId } from "./host-identity.mjs";
 import { createCultivatedGardenService } from "./ecology-garden-runtime.mjs";
 import { WorldKernel } from "./kernel.mjs";
 
@@ -94,12 +96,20 @@ export function openOfflineWorld(
   const lock = lockRoot
     ? acquireProcessLock(lockRoot, { recover: initialize && !root })
     : undefined;
-  let opened;
+  let opened, personalHistory, expectedWorldId;
   try {
     if (root) {
       const active = selectedWorldPaths(root);
       checkWorldStartup(active);
       dir = path.join(path.dirname(active.config), "gaia");
+      const memory = path.join(active.data, "memory.sqlite");
+      expectedWorldId = active.current?.worldId;
+      if (fs.existsSync(memory) && (!readOnly || !expectedWorldId)) {
+        personalHistory = new DatabaseSync(memory, { readOnly: true });
+        const registered = registeredWorldId(personalHistory);
+        expectedWorldId ??=
+          typeof registered === "string" ? registered : undefined;
+      }
     }
     const database = path.join(dir, "gaia.sqlite");
     const owner =
@@ -109,6 +119,8 @@ export function openOfflineWorld(
     const world = new WorldKernel(database, {
       create: !root && initialize,
       readOnly,
+      personalHistory,
+      expectedWorldId,
     });
     opened = world;
     const initialized = initialize
@@ -143,5 +155,7 @@ export function openOfflineWorld(
       lock?.release();
     }
     throw error;
+  } finally {
+    personalHistory?.close();
   }
 }

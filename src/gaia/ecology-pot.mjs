@@ -1,5 +1,7 @@
 // @ts-check
 
+import { stageDeadline } from "./ecology-growth.mjs";
+
 export const RULE_VERSION = 1;
 const GROWTH_RULE = "plant.grow@1";
 const GROWTH_INTERVAL_MS = 1000;
@@ -52,8 +54,22 @@ function plantState(entity) {
 
 /** @param {Pick<PotCommand,"moist">} command @param {Entity} entity @param {number} atMs */
 export function setPotMoisture(command, entity, atMs) {
-  const before = plantState(entity);
   const { moist } = command;
+  if (entity.kind === "potted-plant") {
+    const before = /** @type {import("./ecology-growth.mjs").StagedPlant} */ (
+      entity.state
+    );
+    const next = stageDeadline(entity.id, before, atMs);
+    return {
+      type: "plant.moisture-set",
+      state: { ...before, moist },
+      payload: { moist },
+      next: moist ? next : undefined,
+      relatedDueId: next?.id,
+      rebindCause: before.moist !== moist,
+    };
+  }
+  const before = plantState(entity);
   const state = { ...before, moist };
   const next = before.stage === "flower" ? undefined : growthDue(atMs);
   return {
