@@ -129,24 +129,42 @@ export async function createLegacyHomeFixture({
       policy.crops.sunflower.dailyWater = 0;
       garden.initialize(wallMs, policy);
       garden.syncClock(wallMs, true);
-      const actor = { kind: "admin", id: "administrator" };
-      const act = (requestId, action) =>
+      const admin = { kind: "admin", id: "administrator" };
+      const resident = (agentId) => ({
+        kind: "agent",
+        id: agentId,
+        turnId: "legacy-care-" + agentId,
+      });
+      const act = (actor, requestId, action) =>
         performGardenAction(runtime, actor, { requestId, action });
       const plot = 1;
       const cropId = "sunflower";
-      const { plantId } = act("legacy-flower-planted", {
-        kind: "plant",
+      const { plantId } = act(
+        resident(owner.agentId),
+        "legacy-flower-planted",
+        {
+          kind: "plant",
+          plot,
+          cropId,
+          buyPrice: policy.crops[cropId].seedPrice,
+        },
+      );
+      const waterRequestId = "legacy-flower-water";
+      const care = act(resident(guest.agentId), waterRequestId, {
+        kind: "water",
         plot,
-        cropId,
-        buyPrice: policy.crops[cropId].seedPrice,
+        plantId,
       });
-      const care = act("legacy-flower-water", { kind: "water", plot, plantId });
-      act("legacy-flower-fertilizer-stock", {
+      act(admin, "legacy-flower-fertilizer-stock", {
         kind: "buy_fertilizer",
         quantity: 1,
         price: policy.fertilizerPrice,
       });
-      act("legacy-flower-fed", { kind: "fertilize", plot, plantId });
+      act(resident(guest.agentId), "legacy-flower-fed", {
+        kind: "fertilize",
+        plot,
+        plantId,
+      });
       const plotState = garden.requireState().plots[plot - 1].plant;
       assert.equal(plotState.id, plantId);
       assert.equal(plotState.status, "growing");
@@ -161,7 +179,14 @@ export async function createLegacyHomeFixture({
         },
         wallMs,
       );
-      flower = { plot, cropId, plantId, intentionId: careIntention.id };
+      flower = {
+        plot,
+        cropId,
+        plantId,
+        intentionId: careIntention.id,
+        waterRequestId,
+        care,
+      };
     }
     const intro = await call(owner, "room_publish", {
       identityGeneration: generation,

@@ -182,6 +182,33 @@ export async function continueMigratedResidents(root, old, worldId) {
     };
     const gardenAct = (actor, requestId, kind, args) =>
       gardenTool(actor, "garden_act", { requestId, kind, args });
+    const revision = runtime.home.garden.requireState().revision;
+    const gardenExperiences = memory.db.prepare(
+      "SELECT count(*) AS n FROM events WHERE agent_id=? AND kind='gaia.experience'",
+    );
+    const originalExperiences = gardenExperiences.get(peer.agentId).n;
+    await assert.rejects(
+      gardenAct(peer, old.flower.waterRequestId, "water", {
+        plot: plot + 1,
+        plantId,
+      }),
+      /GARDEN_REQUEST_CONFLICT/,
+    );
+    const repeated = await gardenAct(peer, old.flower.waterRequestId, "water", {
+      plot,
+      plantId,
+    });
+    assert.deepEqual(repeated, { ...old.flower.care, replayed: true });
+    assert.equal(gardenExperiences.get(peer.agentId).n, originalExperiences);
+    assert.equal(
+      world.db
+        .prepare(
+          "SELECT actor_generation FROM property_garden_actions WHERE actor_id=? AND request_id=?",
+        )
+        .get(peer.agentId, old.flower.waterRequestId).actor_generation,
+      null,
+    );
+    assert.equal(runtime.home.garden.requireState().revision, revision);
     const harvest = await gardenAct(owner, "u7-legacy-harvest", "harvest", {
       plot,
       plantId,
