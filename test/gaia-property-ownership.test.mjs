@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import {
+  gardenEconomySchema,
+  importGardenEconomy,
+} from "../src/gaia/property-economy.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import {
+  gardenPropertyEntityId,
+  migrateLegacyGardenItems,
+} from "../src/gaia/property-items-import.mjs";
+import {
+  propertyPrincipalForAvatar,
+  propertyPrincipalKey,
+  upgradePropertyOwnership,
+} from "../src/gaia/property-ownership.mjs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { actor } from "../src/gaia/society-state.mjs";
+import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
+
+const sender = { kind: "agent", id: "resident", generation: "generation-a" };
+const recipient = {
+  kind: "agent",
+  id: "recipient",
+  generation: "generation-b",
+};
+const admin = { kind: "admin", id: "administrator", generation: "instance" };
+const absentee = { kind: "agent", id: "absentee", generation: "generation-c" };
+
+function fixture(t) {
+  const world = new WorldKernel(":memory:", { create: true, clock: () => 100 });
+  t.after(() => world.close());
+  world.initialize();
+  world.setupCommunity();
+  world.bindAvatar(sender.id, sender.generation);
+  world.bindAvatar(recipient.id, recipient.generation);
+  return world;
+}
+
+function upgrade(db) {
+  db.exec("PRAGMA foreign_keys=OFF");
+  try {
+    withImmediateTransaction(db, () => {
+      db.exec(gardenEconomySchema);
+      upgradePropertyOwnership(db);
+    });
+  } finally {
+    db.exec("PRAGMA foreign_keys=ON");
+  }
+}
+
+test("the ownership upgrade keeps existing object, stored asset, pending receipt and evidence identities", (t) => {
+  const world = fixture(t);
+  const { db } = world;
+  const senderAvatar = actor(db, sender.id);
+  const id = createSocietyItem(
+    { db },
+    { itemType: "memento", owner: senderAvatar },
+  );
+  const pending = legacyPendingGift(world, sender.id, recipient.id, {
+    id,
+    version: 1,
+  });
+  db.prepare("INSERT INTO society_item_uses VALUES(?,?,?)").run(
+    id,
+    senderAvatar.avatar,
+    1000,
+  );
+  upgrade(db);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(
+    propertyPrincipalForAvatar(db, senderAvatar.avatar),
+    propertyPrincipalKey(sender),
+  );
+  const item = db.prepare("SELECT * FROM society_items WHERE id=?").get(id);
+  const gift = db
+    .prepare("SELECT * FROM society_gifts WHERE id=?")
+    .get(pending.target);
+  assert.equal(item.owner, propertyPrincipalKey(sender));
+  assert.equal(gift.status, "pending");
+  assert.equal(gift.item, id);
+  assert.equal(gift.sender, propertyPrincipalKey(sender));
+  assert.equal(gift.recipient, propertyPrincipalKey(recipient));
+  assert.equal(gift.root_seq, pending.eventSeq);
+  assert.equal(
+    db
+      .prepare("SELECT count(*) AS count FROM society_item_uses WHERE item=?")
+      .get(id).count,
+    1,
+  );
+});
+
+test("legacy ownership imports administrator and non-resident holdings without creating avatars or publishing notes", (t) => {
+  const source = new DatabaseSync(":memory:");
+  t.after(() => source.close());
+  source.exec(`
+    CREATE TABLE garden_items(id TEXT PRIMARY KEY,gift_id TEXT,name TEXT,usable INTEGER,owner TEXT,consumed INTEGER,source_id TEXT,slot INTEGER,description TEXT,public_note TEXT);
+    CREATE TABLE garden_item_transfers(id TEXT PRIMARY KEY,item_id TEXT,giver TEXT,recipient TEXT,value TEXT,at INTEGER);
+    CREATE TABLE garden_gift_spend(day INTEGER,agent_id TEXT,used INTEGER);
+    CREATE TABLE garden_table_loans(item_id TEXT PRIMARY KEY,event_id TEXT,owner TEXT);
+    CREATE TABLE garden_gifts(id TEXT PRIMARY KEY,at INTEGER,harvest_id TEXT,giver_kind TEXT,giver_id TEXT,recipient_kind TEXT,recipient_id TEXT,quantity INTEGER);
+    INSERT INTO garden_gifts VALUES('batch-transfer', 21, 'older-batch', 'admin', 'administrator', 'agent', 'absentee', 4);
+  `);
+  const adminKey = propertyPrincipalKey(admin);
+  const absentKey = propertyPrincipalKey(absentee);
+  source
+    .prepare("INSERT INTO garden_items VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run(
+      "keep-one",
+      "pressed-flower",
+      "Pressed flower",
+      1,
+      absentKey,
+      0,
+      "historical-transfer",
+      null,
+      "",
+      "",
+    );
+  source
+    .prepare("INSERT INTO garden_items VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run("keep-two", "seed", "Seed", 0, adminKey, 1, null, null, "", "");
+  source
+    .prepare("INSERT INTO garden_item_transfers VALUES(?,?,?,?,?,?)")
+    .run(
+      "historical-transfer",
+      "keep-one",
+      adminKey,
+      absentKey,
+      JSON.stringify({ note: "private gift note" }),
+      20,
+    );
+  source
+    .prepare("INSERT INTO garden_gift_spend VALUES(?,?,?)")
+    .run(2, absentee.id, 4);
+  source
+    .prepare("INSERT INTO garden_table_loans VALUES(?,?,?)")
+    .run("keep-one", "table-event", absentKey);
+  const { db } = fixture(t);
+  upgrade(db);
+  withImmediateTransaction(db, () => {
+    importGardenEconomy(db, {
+      account: { balance: 0, seeds: {}, fertilizer: 0 },
+      harvests: [
+        {
+          id: "older-batch",
+          cropId: "flower",
+          plantedBy: "resident",
+          quality: "fine",
+          quantity: 0,
+          harvestedAt: 0,
+        },
+      ],
+      ledger: [],
+    });
+    migrateLegacyGardenItems(source, db);
+  });
+  assert.equal(
+    db.prepare("SELECT quantity FROM property_garden_harvests").get().quantity,
+    0,
+  );
+  assert.equal(
+    db.prepare("SELECT quantity FROM property_garden_batch_transfers").get()
+      .quantity,
+    4,
+  );
+  assert.equal(
+    db.prepare("SELECT owner FROM property_garden_loans").get().owner,
+    absentKey,
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(db.prepare("SELECT count(*) count FROM avatars").get().count, 2);
+  const owned = db
+    .prepare("SELECT * FROM society_items WHERE id=?")
+    .get(gardenPropertyEntityId("keep-one"));
+  assert.equal(owned.owner, absentKey);
+  assert.equal(owned.placement, "stored");
+  const archived = db
+    .prepare("SELECT * FROM property_garden_items WHERE original_id='keep-two'")
+    .get();
+  assert.equal(archived.consumed, 1);
+  const transfer = db.prepare("SELECT * FROM property_transfers").get();
+  assert.equal(transfer.giver, adminKey);
+  assert.equal(transfer.recipient, absentKey);
+  assert.equal(JSON.parse(transfer.result).note, "private gift note");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) count FROM places WHERE id='property:garden-storage' AND access='private'",
+      )
+      .get().count,
+    1,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) count FROM connections WHERE to_id='property:garden-storage'",
+      )
+      .get().count,
+    0,
+  );
+  assert.equal(
+    db.prepare("SELECT used FROM property_garden_gift_spend").get().used,
+    4,
+  );
+});
