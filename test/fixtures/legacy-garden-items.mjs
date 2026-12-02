@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { prepareGardenCraft } from "../../src/home/garden-craft.mjs";
+import { prepareGardenCraft } from "./legacy-garden-craft.mjs";
 import { gardenOwnerKey } from "../../src/home/garden-items.mjs";
 import {
   gardenGifts,

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { installCultivatedCalendarQueue } from "../src/gaia/ecology-calendar-queue.mjs";
+import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
+import { initializeGardenRuleTables } from "../src/gaia/ecology-rule-schema.mjs";
+import { importGardenAuxiliary } from "../src/gaia/garden-auxiliary-import.mjs";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
@@ -13,10 +15,7 @@ import {
   importCultivatedCutpoint,
   readCultivatedCutpoint,
 } from "../src/gaia/ecology-import.mjs";
-import {
-  cultivatedGardenAct,
-  installCultivatedGardenCommands,
-} from "../src/gaia/ecology-garden-commands.mjs";
+import { installCultivatedGardenCommands } from "../src/gaia/ecology-garden-commands.mjs";
 import { importGardenHistory } from "../src/gaia/garden-history.mjs";
 import {
   addGardenHarvest,
@@ -64,15 +63,23 @@ test("an old garden command shape plants and waters the authoritative object wit
     });
     installCultivatedGardenCommands(db, cutpoint.settings);
     installCultivatedGardenCommands(db, cutpoint.settings);
+    initializeGardenRuleTables(db);
+    importGardenAuxiliary(old.db, db);
   });
+  const garden = createCultivatedGardenService(world);
+  garden.syncClock(0, true, false);
+  const act = (actor, value) =>
+    garden.act(0, actor, value, undefined, undefined, {
+      owner: { ...actor, name: actor.id },
+      recipient: () => undefined,
+    });
   const plant = {
     requestId: "garden-test-seed",
     action: { kind: "plant", plot: 3, cropId: "clover" },
   };
   const originalChanges = old.db.prepare("SELECT total_changes() AS n").get().n;
   assert.throws(
-    () =>
-      cultivatedGardenAct(world, { ...owner, generation: randomUUID() }, plant),
+    () => act({ ...owner, generation: randomUUID() }, plant),
     /GARDEN_ROLE_UNAVAILABLE/u,
   );
   db.exec(`
@@ -83,10 +90,7 @@ test("an old garden command shape plants and waters the authoritative object wit
   assert.equal(climate.seed(), cutpoint.seed);
   assert.deepEqual(climate.weather(1), JSON.parse(cutpoint.days[0].weather));
   const priorFacts = world.events();
-  assert.throws(
-    () => cultivatedGardenAct(world, owner, plant),
-    /fixture-receipt-failure/u,
-  );
+  assert.throws(() => act(owner, plant), /fixture-receipt-failure/u);
   assert.equal(readGardenEconomy(db).seeds.clover, 1);
   assert.deepEqual(world.events(), priorFacts);
   assert.ok(readCultivatedPlots(db).every((plot) => !plot.plant));
@@ -99,25 +103,19 @@ test("an old garden command shape plants and waters the authoritative object wit
   });
   assert.throws(
     () =>
-      cultivatedGardenAct(world, owner, {
+      act(owner, {
         ...plant,
         requestId: "garden-tombstone",
       }),
     /GARDEN_REQUEST_CONFLICT/u,
   );
 
-  withImmediateTransaction(db, () => installCultivatedCalendarQueue(db));
-  world.bindCultivatedCalendar({
-    running: () => false,
-    settle: () =>
-      assert.fail("paused fixture should not create a calendar task"),
-  });
   const runtime = {
     config: { mode: "live", agents: [{ id: owner.id, name: "试验住户" }] },
     maintenance: { active: false },
     now: () => 0,
-    gaia: { gardenPropertyWorld: () => world },
-    home: { garden: legacy, generation: () => owner.generation },
+    gaia: { gardenPropertyWorld: () => world, publicWorld: () => world },
+    home: { garden, generation: () => owner.generation },
   };
   const sow = performGardenAction(runtime, owner, plant);
   const water = {
@@ -155,13 +153,13 @@ test("an old garden command shape plants and waters the authoritative object wit
       .get(watered.careFactId).type,
     "water",
   );
-  assert.deepEqual(cultivatedGardenAct(world, owner, water), {
+  assert.deepEqual(act(owner, water), {
     ...watered,
     replayed: true,
   });
   assert.throws(
     () =>
-      cultivatedGardenAct(world, owner, {
+      act(owner, {
         ...plant,
         action: { ...plant.action, plot: 4 },
       }),

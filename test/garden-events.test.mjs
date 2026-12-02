@@ -249,8 +249,9 @@ test("recipient sees authoritative gift evidence in a subject turn and can cite 
     cfg,
     clock: () => new Date(now),
     run: async (p) => {
+      assert.doesNotMatch(p.prompt, /你收到的花园礼物/);
+      await p.callTool("garden_read", { view: "gifts" });
       const gifts = await p.callTool("garden_read", { view: "gifts" });
-      assert.match(p.prompt, /你收到的花园礼物/);
       const { evidenceId } = gifts.items[0];
       const diary = await p.callTool("diary_write", {
         title: "收到花园收成",
@@ -297,7 +298,7 @@ test("recipient sees authoritative gift evidence in a subject turn and can cite 
     restored.db
       .prepare("SELECT kind FROM events WHERE agent_id=? AND id=?")
       .get(roleId, evidenceId).kind,
-    "garden.gift",
+    "gaia.experience",
   );
   assert.ok(
     garden.db

@@ -562,6 +562,7 @@ export class GardenService {
         const result = JSON.parse(String(prior.result));
         return { ...result, replayed: true };
       }
+      validate?.(action);
       let state = this.requireState();
       if (
         !state.settings.enabled ||
@@ -591,7 +592,6 @@ export class GardenService {
         } else if (this.turnUsed(actor.id, turnId) >= state.settings.turnLimit)
           throw Error("GARDEN_TURN_LIMIT");
       }
-      validate?.(action);
       const day = Math.floor(state.clock / DAY) + 1;
       const harvested =
         action.kind === "harvest" &&
