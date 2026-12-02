@@ -624,6 +624,13 @@ test("the garden does not fall back to wall time during a failure of an enabled 
 
 test("restart admits native catch-up without adding offline time to the old garden", async (t) => {
   const { runtime, store, advance } = setup(t, undefined, true);
+  const legacyTables = () =>
+    store.db
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'garden_*'",
+      )
+      .all();
+  assert.deepEqual(legacyTables(), []);
   const receipt = action(runtime, "before-restart", {
     kind: "plant",
     plot: 2,
@@ -643,6 +650,7 @@ test("restart admits native catch-up without adding offline time to the old gard
   });
   try {
     reopened.initializeRuntime();
+    assert.deepEqual(legacyTables(), []);
     const world = reopened.gaia.worldFor("agent-0");
     assert.equal(world.clockState().worldId, before.worldId);
     assert.equal(world.clockState().targetMs, before.targetMs + 1250 + DAY);
