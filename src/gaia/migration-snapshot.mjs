@@ -111,7 +111,13 @@ async function resources(files, dest) {
   );
   // Content-addressed media can have both a room and an ordinary source. Keep the
   // entire private sidecar alongside its bytes, even when only one source is world-owned.
-  for (const name of ["deployment.json", "media", "files", "voices"]) {
+  for (const name of [
+    "deployment.json",
+    "media",
+    "world-media",
+    "files",
+    "voices",
+  ]) {
     const source = path.join(files.root, name);
     if (fs.lstatSync(source, { throwIfNoEntry: false }))
       await visit(source, name, dest && path.join(dest, name), items);
@@ -145,7 +151,7 @@ async function verifyMedia(dir, files) {
   const entries = new Map(files.map((entry) => [entry.name, entry]));
   for (const entry of files) {
     const match =
-      /^resources\/media\/[a-z][a-z0-9_-]{0,63}\/([a-f0-9]{64})\.(bin|json)$/.exec(
+      /^resources\/(?:media|world-media)\/[a-z][a-z0-9_-]{0,63}\/([a-f0-9]{64})\.(bin|json)$/.exec(
         entry.name,
       );
     if (!match) continue;

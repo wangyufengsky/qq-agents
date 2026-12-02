@@ -37,6 +37,9 @@ function setup(t, { paired = false, externalConfig = false } = {}) {
   const memory = new MemoryStore(path.join(data, "memory.sqlite"));
   t.after(() => memory.close());
   memory.db.exec(
+    "CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS board_encounters(seq INTEGER PRIMARY KEY,agent_id TEXT NOT NULL,entry_id TEXT NOT NULL)",
+  );
+  memory.db.exec(
     "INSERT INTO home_identities VALUES('agent-0','old-generation',1)",
   );
   memory.db
@@ -270,7 +273,7 @@ test("migration resumes a committed domain from a frozen source with no replay o
     /interrupted/,
   );
   const result = await importWorldDomains(options);
-  assert.equal(result.domains.length, 8);
+  assert.equal(result.domains.length, 9);
   assert.deepEqual(await importWorldDomains(options), result);
   const dst = new DatabaseSync(
     path.join(options.destination, "gaia", "gaia.sqlite"),
@@ -289,7 +292,7 @@ test("migration resumes a committed domain from a frozen source with no replay o
     );
     assert.equal(
       dst.prepare("SELECT count(*) AS n FROM world_import_batches").get().n,
-      8,
+      9,
     );
   } finally {
     dst.close();

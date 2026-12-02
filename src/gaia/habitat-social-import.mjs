@@ -1,6 +1,6 @@
 // @ts-check
 import { isDeepStrictEqual } from "node:util";
-import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -37,7 +37,7 @@ const tables = [
 
 /** @param {Db|null} memory @param {Db} candidate */
 export function importWorldSocial(memory, candidate) {
-  return withImmediateTransaction(candidate, () => {
+  return withImportTransaction(candidate, () => {
     migrateHomeSocial(candidate, { seed: false });
     /** @type {Record<string,number>} */
     const counts = {};

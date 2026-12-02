@@ -17,12 +17,19 @@ import {
   importWorldBoard,
   importWorldStories,
 } from "./habitat-room-import.mjs";
+import { importWorldSocial } from "./habitat-social-import.mjs";
 import { importGardenHistory } from "./garden-history.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @param {Db} memory @param {Db|null} previous @param {Db} world */
 function domainImports(memory, previous, world) {
   return new Map([
+    [
+      "residents-and-visits",
+      () => {
+        importWorldSocial(memory, world);
+      },
+    ],
     [
       "shared-layout",
       () => {
