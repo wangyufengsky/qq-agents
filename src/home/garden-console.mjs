@@ -1,25 +1,15 @@
 // @ts-check
 import {
-  cultivatedGardenAct,
-  cultivatedGardenHandles,
-} from "../gaia/ecology-garden-commands.mjs";
-import { CultivatedGardenState } from "../gaia/ecology-garden-state.mjs";
-import {
   gardenPropertyHandles,
-  gardenPropertyPolicy,
   performGardenPropertyAction,
 } from "../gaia/property-garden-actions.mjs";
 import {
   worldGardenCraftRecipes,
   worldGardenFacilities,
   worldGardenGifts,
-  worldGardenMerchant,
   worldGardenShelves,
-  worldGardenStock,
 } from "../gaia/property-garden-view.mjs";
 import { z } from "zod";
-import { gardenCraftRecipes } from "./garden-craft.mjs";
-import { hasGardenFacility } from "./garden-facilities.mjs";
 import {
   careScope,
   defaultGardenSettings,
@@ -29,11 +19,7 @@ import {
   neighborBuffs,
   moistureRate,
 } from "./garden-rules.mjs";
-import {
-  gardenGiftSources,
-  recordGardenGift,
-  recordGardenItemGift,
-} from "./garden-gift-sources.mjs";
+import { gardenGiftSources } from "./garden-gift-sources.mjs";
 import { defaultEvents, validEventReferences } from "./garden-event-rules.mjs";
 import { giftShelfCapacity } from "../../public/garden-art/gifts.js";
 import { giftBudgetLimits } from "./garden-items.mjs";
@@ -200,71 +186,28 @@ function roleGifts(runtime, roleId, state) {
 
 /** @param {any} runtime @param {Parameters<typeof worldGardenGifts>[1]} owner @param {GardenState} state */
 function personalGardenGifts(runtime, owner, state) {
-  const world = runtime.gaia?.gardenPropertyWorld();
-  const policy = world && gardenPropertyPolicy(world.db);
-  return policy
-    ? worldGardenGifts(world.db, owner, state.day, policy)
-    : runtime.home.garden.gifts.view(owner, state.day, state);
+  const { db } = runtime.home.garden;
+  return worldGardenGifts(db, owner, state.day, state.settings);
 }
 
 /** @param {any} runtime @param {ReturnType<import("./garden-service.mjs").GardenService["snapshot"]>} state */
 function gardenWorkshop(runtime, state) {
-  /** @type {import("./garden-service.mjs").GardenService} */
-  const garden = runtime.home.garden;
+  /** @type {import("node:sqlite").DatabaseSync} */
+  const db = runtime.home.garden.db;
   const people = recipients(runtime).flatMap((role) => {
     const person = giftPerson(runtime, role);
     return person ? [person] : [];
   });
-  const world = runtime.gaia?.gardenPropertyWorld();
-  const policy = world && gardenPropertyPolicy(world.db);
   return {
-    communityShelves: policy
-      ? worldGardenShelves(world.db, people)
-      : garden.gifts.communityShelves(people),
-    craftRecipes: policy
-      ? worldGardenCraftRecipes(world.db)
-      : gardenCraftRecipes(
-          garden.db,
-          hasGardenFacility(garden.db, "drying_rack"),
-        ),
-    facilities: policy ? worldGardenFacilities(world.db) : state.facilities,
+    communityShelves: worldGardenShelves(db, people),
+    craftRecipes: worldGardenCraftRecipes(db),
+    facilities: worldGardenFacilities(db),
     ...(state.tomorrowForecast && { tomorrowForecast: state.tomorrowForecast }),
   };
 }
 
 /** @param {any} runtime @param {string} roleId */
 export function subjectGardenGifts(runtime, roleId) {
-  const world = runtime.gaia?.gardenPropertyWorld();
-  const policy = world && gardenPropertyPolicy(world.db);
-  if (policy) {
-    const elapsed = Number(
-      world.db.prepare("SELECT elapsed FROM ecology_garden WHERE id=1").get()
-        ?.elapsed,
-    );
-    if (!Number.isFinite(elapsed)) throw Error("GARDEN_NOT_INITIALIZED");
-    const owner = giftPerson(runtime, { kind: "agent", id: roleId });
-    if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
-    const day = Math.floor(elapsed / DAY) + 1;
-    const { budget: _budget, ...personalGifts } = worldGardenGifts(
-      world.db,
-      owner,
-      day,
-      policy,
-    );
-    return {
-      items: gardenGiftSources(runtime, roleId),
-      personalGifts,
-      communityShelves: worldGardenShelves(
-        world.db,
-        recipients(runtime).flatMap((role) => {
-          const person = giftPerson(runtime, role);
-          return person ? [person] : [];
-        }),
-      ),
-      craftRecipes: worldGardenCraftRecipes(world.db),
-      facilities: worldGardenFacilities(world.db),
-    };
-  }
   const state = runtime.home.garden.snapshot(runtime.now(), false);
   const { budget: _budget, ...personalGifts } = roleGifts(
     runtime,
@@ -303,25 +246,16 @@ export function marketHarvests(state) {
 
 /** @param {any} runtime @param {string} agentId */
 export function allowsGardenPropertyRole(runtime, agentId) {
-  const world = runtime.gaia?.gardenPropertyWorld();
-  const policy =
-    world &&
-    (world.cultivatedCalendarBound()
-      ? new CultivatedGardenState(world.db).settings()
-      : gardenPropertyPolicy(world.db));
-  const generation = runtime.home.generation(agentId);
-  return policy
-    ? policy.roles[agentId] === generation
-    : runtime.home.garden.allowsRole(agentId, generation);
+  return runtime.home.garden.allowsRole(
+    agentId,
+    runtime.home.generation(agentId),
+  );
 }
 
 /** @param {any} runtime @param {unknown} value */
 export function gardenPropertyWorldForAction(runtime, value) {
-  const world = runtime.gaia?.gardenPropertyWorld();
-  if (world?.cultivatedCalendarBound() && cultivatedGardenHandles(value))
-    return world;
-  return world && gardenPropertyPolicy(world.db) && gardenPropertyHandles(value)
-    ? world
+  return gardenPropertyHandles(value)
+    ? runtime.gaia.gardenPropertyWorld()
     : undefined;
 }
 
@@ -331,16 +265,13 @@ export function performGardenAction(runtime, actor, value) {
   const garden = runtime.home.garden;
   const owner = giftPerson(runtime, actor);
   if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
-  const world = gardenPropertyWorldForAction(runtime, value);
-  if (world && (!garden.native || !cultivatedGardenHandles(value))) {
+  if (gardenPropertyHandles(value)) {
+    const world = garden.native?.world;
+    if (!world) throw Error("GAIA_HOST_UNAVAILABLE");
     const boundActor =
       actor.kind === "agent"
         ? { ...owner, kind: actor.kind, turnId: actor.turnId }
         : { ...owner, kind: actor.kind };
-    if (world.cultivatedCalendarBound() && cultivatedGardenHandles(value))
-      return cultivatedGardenAct(world, boundActor, value, () =>
-        gardenPauseReason(runtime),
-      );
     return performGardenPropertyAction(world, {
       actor: boundActor,
       input: value,
@@ -353,22 +284,12 @@ export function performGardenAction(runtime, actor, value) {
     runtime.now(),
     actor,
     value,
-    (action) => {
-      // Live checks cover new writes; replaying a committed receipt leaves the garden untouched.
+    () => {
       if (gardenPauseReason(runtime)) throw Error("GARDEN_PAUSED");
-      if (
-        action.kind === "gift" &&
-        !recipients(runtime).some(
-          (entry) =>
-            entry.kind === action.recipient.kind &&
-            entry.id === action.recipient.id,
-        )
-      )
-        throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
     },
-    (recipient, gift) => recordGardenGift(runtime, actor, recipient, gift),
+    undefined,
     { owner, recipient: (person) => giftPerson(runtime, person) },
-    (transfer) => recordGardenItemGift(runtime, transfer),
+    undefined,
     actor.kind === "agent"
       ? (surprise) =>
           recordGardenObservation(
@@ -386,36 +307,15 @@ export function performGardenAction(runtime, actor, value) {
   );
 }
 
-/** @param {any} runtime @param {GardenState} state */
-function propertyViewState(runtime, state) {
-  const world = runtime.gaia?.gardenPropertyWorld();
-  if (!world || !gardenPropertyPolicy(world.db)) return state;
-  const day =
-    Math.floor(
-      Number(
-        world.db.prepare("SELECT elapsed FROM ecology_garden").get()?.elapsed,
-      ) / DAY,
-    ) + 1;
-  const event = worldGardenMerchant(world.db, day);
-  return {
-    ...state,
-    ...worldGardenStock(world.db),
-    event: event ?? (state.event?.kind === "merchant" ? null : state.event),
-  };
-}
-
 /** @param {any} runtime @param {boolean} [collectVisitor] */
 export function adminGardenView(runtime, collectVisitor = false) {
   /** @type {import("./garden-service.mjs").GardenService} */
   const garden = runtime.home.garden;
   const roles = recipients(runtime);
   if (!garden.initialized()) return { initialized: false, roles };
-  const state = propertyViewState(
-    runtime,
-    garden.read(
-      runtime.now(),
-      collectVisitor && !gardenPauseReason(runtime) ? instanceAdmin : undefined,
-    ),
+  const state = garden.read(
+    runtime.now(),
+    collectVisitor && !gardenPauseReason(runtime) ? instanceAdmin : undefined,
   );
   const pauseReason =
     gardenPauseReason(runtime) ||
@@ -581,12 +481,9 @@ export function subjectGardenView(
   const garden = runtime.home.garden;
   const now = runtime.now();
   const active = collectVisitor && !gardenPauseReason(runtime);
-  const state = propertyViewState(
-    runtime,
-    garden.read(
-      now,
-      active ? { kind: "agent", id: roleId, turnId } : undefined,
-    ),
+  const state = garden.read(
+    now,
+    active ? { kind: "agent", id: roleId, turnId } : undefined,
   );
   const event = state.event;
   const observations =
