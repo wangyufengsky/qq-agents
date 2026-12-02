@@ -53,9 +53,9 @@ export function listWorldIntentions(memory, worldId) {
     .map(({ value }) => stored.parse(JSON.parse(String(value))));
 }
 
-/** @param {BoundMemory} memory @param {string} worldId @param {{type:string,entityId?:string|null,requestId?:string|null,activityId?:string|null,payload?:{activityId?:string}|unknown}} event */
+/** @param {BoundMemory} memory @param {string} worldId @param {{type:string,legacyEventType?:string,entityId?:string|null,requestId?:string|null,activityId?:string|null,payload?:{activityId?:string}|unknown}} event */
 export function matchingWorldIntentions(memory, worldId, event) {
-  const { entityId, requestId, type } = event;
+  const { entityId, requestId, type, legacyEventType } = event;
   const raw = event.payload;
   const activityId =
     event.activityId ??
@@ -69,7 +69,7 @@ export function matchingWorldIntentions(memory, worldId, event) {
     .prepare(
       `SELECT value FROM world_intentions
       WHERE agent_id=? AND json_extract(value,'$.worldId')=?
-      AND json_extract(value,'$.status')='active' AND json_extract(value,'$.eventType')=?
+      AND json_extract(value,'$.status')='active' AND json_extract(value,'$.eventType') IN (?,?)
       AND (json_extract(value,'$.entityId') IS NULL OR json_extract(value,'$.entityId')=?)
       AND (json_extract(value,'$.action.requestId') IS NULL OR json_extract(value,'$.action.requestId')=?
            OR json_extract(value,'$.action.activityId')=?)
@@ -79,6 +79,7 @@ export function matchingWorldIntentions(memory, worldId, event) {
       memory.agentId,
       worldId,
       type,
+      legacyEventType ?? null,
       entityId ?? null,
       requestId ?? null,
       activityId ?? null,

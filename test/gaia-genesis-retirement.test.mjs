@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +18,10 @@ import {
 import { readWorldDatabase } from "../src/gaia/storage.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import {
+  createWorldIntention,
+  reviseWorldIntention,
+} from "../src/memory/world-intentions.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture, temp } from "./helpers.mjs";
 import {
@@ -365,4 +370,52 @@ test("the public migrate command rejects a switched candidate before any schema 
     assert.equal(db.prepare("SELECT id FROM world").get().id, foreign.worldId);
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 7);
   });
+});
+
+test("paired migration preserves only explicit same-world pot intention references", async (t) => {
+  for (const reference of ["current", "revision", "unrelated"]) {
+    const source = await paired(t, false, false);
+    const role = new LegacyGardenMemory(
+      path.join(source.data, "memory.sqlite"),
+    );
+    try {
+      const memory = role.bind("agent-0");
+      const save = (worldId, entityId) =>
+        createWorldIntention(
+          memory,
+          worldId,
+          {
+            goal: "fixture intention",
+            eventType: "plant.grew",
+            entityId,
+          },
+          20,
+        );
+      if (reference === "unrelated") {
+        save(source.worldId);
+        save(source.worldId, "garden-plant:other");
+        save(randomUUID(), "plant");
+      } else {
+        const intent = save(source.worldId, "plant");
+        if (reference === "revision")
+          reviseWorldIntention(
+            memory,
+            source.worldId,
+            intent.id,
+            intent.revision,
+            (prior) => ({ ...prior, entityId: undefined }),
+            21,
+          );
+      }
+    } finally {
+      role.close();
+    }
+    const candidate = await migrate(source);
+    const world = new WorldKernel(candidate, { clock: () => 20 });
+    try {
+      inspectPlant(world, source, reference !== "unrelated");
+    } finally {
+      world.close();
+    }
+  }
 });
