@@ -355,3 +355,67 @@ test("a frozen garden backlog and new world events progress together after the o
   assert.equal(f.state().gardenSeq, 53);
   assert.ok(f.state().worldSeq > live);
 });
+
+for (const oldType of ["plant.grew", "plant.growth-blocked"]) {
+  test(`Life preserves persisted ${oldType} conditions for the adopted pot`, (t) => {
+    const f = fixture(t);
+    f.context.view.entities = [
+      { id: "plant", kind: "potted-plant" },
+      { id: "garden-plant:plant-a", kind: "garden-plant" },
+    ];
+    const memory = f.runtime.memory.bind(agent.id);
+    const currentType = "ecology." + oldType;
+    const create = (eventType, entityId, worldId = f.worldId) =>
+      createWorldIntention(
+        memory,
+        worldId,
+        { goal: "fixture intention", eventType, ...(entityId && { entityId }) },
+        f.context.now,
+      );
+    const legacy = create(oldType, "plant");
+    const global = create(oldType);
+    const modern = create(currentType, "plant");
+    create(oldType, "garden-plant:plant-a");
+    create(oldType, "plant", randomUUID());
+    const linked = create(oldType, "plant");
+    reviseWorldIntention(
+      memory,
+      f.worldId,
+      linked.id,
+      linked.revision,
+      (prior) => ({
+        ...prior,
+        action: { requestId: "different-care", status: "succeeded" },
+      }),
+      f.context.now,
+    );
+    const paused = create(oldType, "plant");
+    reviseWorldIntention(
+      memory,
+      f.worldId,
+      paused.id,
+      paused.revision,
+      (prior) => ({ ...prior, status: "paused" }),
+      f.context.now,
+    );
+    const life = f.restart();
+    life.tick(agent);
+    const unrelated = f.event(currentType, { entity: "garden-plant:plant-a" });
+    const adopted = f.event(currentType);
+    life.tick(agent);
+    const queue = f.state().queue;
+    assert.equal(
+      queue.find(({ source }) => source.seq === unrelated).priority,
+      1,
+    );
+    const candidate = queue.find(({ source }) => source.seq === adopted);
+    const offer = life.begin(agent, candidate.id);
+    assert.deepEqual(
+      new Set(offer.intentIds),
+      new Set([legacy.id, global.id, modern.id]),
+    );
+    assert.deepEqual(offer.sourceRefs, [
+      { source: "world", seq: adopted, type: currentType },
+    ]);
+  });
+}

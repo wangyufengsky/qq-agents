@@ -71,13 +71,29 @@ function potHasHistory(world, personal, worldId) {
       .get()
   )
     return true;
-  if (
-    !personal
-      ?.prepare(
-        "SELECT 1 FROM sqlite_schema WHERE name='events' AND type='table'",
+  const hasTable = (/** @type {string} */ table) =>
+    personal
+      ?.prepare("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'")
+      .get(table);
+  if (personal) {
+    for (const table of ["world_intentions", "world_intention_revisions"])
+      if (
+        hasTable(table) &&
+        personal
+          .prepare(
+            `
+        SELECT 1 FROM ${table}
+        WHERE json_valid(value)
+          AND json_extract(value,'$.worldId')=?
+          AND json_extract(value,'$.entityId') IN ('plant','pot')
+        LIMIT 1
+      `,
+          )
+          .get(worldId)
       )
-      .get()
-  ) {
+        return true;
+  }
+  if (!personal || !hasTable("events")) {
     // A standalone copy can be missing personal history. Keep the plant live
     // when resident observations are possible and cannot be checked.
     return Boolean(world.prepare("SELECT 1 FROM avatars LIMIT 1").get());
