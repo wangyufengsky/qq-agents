@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { addGardenHarvest } from "../src/gaia/property-economy.mjs";
+import { readLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
@@ -9,7 +13,6 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { initializeGardenTables } from "./fixtures/legacy-garden-schema.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
@@ -28,6 +31,7 @@ function setup(t, { run, budget = 40 } = {}) {
     run,
     clock: () => new Date(now),
   });
+  runtime.initializeRuntime();
   const garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.turnLimit = 30;
@@ -50,7 +54,7 @@ function setup(t, { run, budget = 40 } = {}) {
   };
   settings.giftBudgetGenerations = generations;
   garden.initialize(now, settings);
-  garden.syncClock(now, true);
+  runtime.syncGardenClock();
   const actors = cfg.agents.map(({ id }, i) => ({
     kind: "agent",
     id,
@@ -58,14 +62,31 @@ function setup(t, { run, budget = 40 } = {}) {
   }));
   const act = (action, actor = admin, requestId = randomUUID()) =>
     performGardenAction(runtime, actor, { requestId, action });
-  const lot = (cropId, quality = "perfect", quantity = 1) => {
-    const id = randomUUID();
-    store.db
-      .prepare(
-        "INSERT INTO property_garden_harvests(id,crop_id,planted_by,quality,quantity,harvested_at) VALUES(?,?,?,?,?,?)",
-      )
-      .run(id, cropId, "administrator", quality, quantity, now);
-    return id;
+  const lot = (cropId, quality = "perfect", quantity = 1) =>
+    withImmediateTransaction(garden.db, () =>
+      addGardenHarvest(garden.db, {
+        cropId,
+        quality,
+        quantity,
+        plantedBy: "administrator",
+        harvestedAt: now,
+      }),
+    );
+  const confirmGifts = async (role) => {
+    const ctx = context(runtime, role.id, "@subject");
+    const result = await runtime.callModelTool(
+      ctx,
+      "garden_read",
+      { view: "gifts" },
+      { deferInput: true },
+    );
+    const { receipt, wire } = await runtime.finalizeToolOutput(ctx, result, {
+      encode(value) {
+        const wire = JSON.stringify(value);
+        return { wire, text: wire };
+      },
+    });
+    assert.ok(runtime.commitToolOutput(ctx, receipt, wire));
   };
   return {
     runtime,
@@ -73,6 +94,7 @@ function setup(t, { run, budget = 40 } = {}) {
     garden,
     actors,
     lot,
+    confirmGifts,
     roles: cfg.agents,
     view: () => adminGardenView(runtime),
     gifts: (role = actors[0]) => subjectGardenGifts(runtime, role.id),
@@ -91,7 +113,7 @@ function setup(t, { run, budget = 40 } = {}) {
       ).plantId,
     advance: (delta) => {
       now += delta;
-      garden.syncClock(now, true);
+      runtime.syncGaia();
     },
   };
 }
@@ -163,7 +185,7 @@ test("all six recipes work, and the rack unlocks advanced recipes and requotes a
   assert.equal(items.filter(({ usable }) => usable).length, 2);
 });
 
-test("raw ingredient provenance survives a direct transfer, and every side effect rolls back on a failed receipt", (t) => {
+test("raw ingredient provenance survives a direct transfer, and every side effect rolls back on a failed receipt", async (t) => {
   const f = setup(t, { budget: 14 });
   const [crafter, recipient, outsider] = f.actors;
   const plantId = f.sow(1, "strawberry", crafter);
@@ -180,7 +202,7 @@ test("raw ingredient provenance survives a direct transfer, and every side effec
     recipient: { kind: recipient.kind, id: recipient.id },
     note: "不要公开的果酱纸条",
   };
-  f.store.db
+  f.garden.db
     .exec(`CREATE TRIGGER fixture_break_receipt BEFORE INSERT ON property_garden_actions
     WHEN NEW.action='craft_gift' BEGIN SELECT RAISE(ABORT,'fixture receipt failure'); END`);
   assert.throws(
@@ -196,7 +218,7 @@ test("raw ingredient provenance survives a direct transfer, and every side effec
   );
   assert.deepEqual(f.gifts(recipient).personalGifts.received, []);
   assert.deepEqual(f.gifts(recipient).items, []);
-  f.store.db.exec("DROP TRIGGER fixture_break_receipt");
+  f.garden.db.exec("DROP TRIGGER fixture_break_receipt");
   const receipt = f.act(action, crafter, requestId);
   assert.equal(f.act(action, crafter, requestId).replayed, true);
   assert.equal(f.overview(crafter).balance, before.balance - 12);
@@ -214,6 +236,8 @@ test("raw ingredient provenance survives a direct transfer, and every side effec
       ),
     /GARDEN_GIFT_BUDGET_LOW/,
   );
+  assert.deepEqual(f.gifts(recipient).items, []);
+  await f.confirmGifts(recipient);
   const incoming = f.gifts(recipient);
   assert.equal(incoming.personalGifts.items[0].id, receipt.itemId);
   assert.deepEqual(
@@ -268,12 +292,24 @@ test("raw ingredient provenance survives a direct transfer, and every side effec
 test("old-column migration retains sparse attribution and a displayed craft cannot cross a replaced generation", async (t) => {
   const f = setup(t);
   const [crafter, recipient, outsider] = f.actors;
-  f.store.db.exec(
-    "ALTER TABLE property_garden_harvests DROP COLUMN plant_id; ALTER TABLE garden_items DROP COLUMN craft_meta",
+  const legacy = new DatabaseSync(":memory:");
+  t.after(() => legacy.close());
+  const harvestId = randomUUID();
+  legacy.exec(`
+    CREATE TABLE garden_state(id INTEGER PRIMARY KEY,balance INTEGER,seeds TEXT,fertilizer INTEGER);
+    INSERT INTO garden_state VALUES(1,0,'{}',0);
+    CREATE TABLE garden_ledger(seq INTEGER,at INTEGER,actor_kind TEXT,actor_id TEXT,action TEXT,delta INTEGER,balance INTEGER);
+    CREATE TABLE garden_harvests(id TEXT,crop_id TEXT,quality TEXT,quantity INTEGER,planted_by TEXT,harvested_at INTEGER,last_use TEXT);
+  `);
+  legacy
+    .prepare(
+      "INSERT INTO garden_harvests VALUES(?,'mint','fine',1,'administrator',?,NULL)",
+    )
+    .run(harvestId, f.runtime.now());
+  const { harvests } = readLegacyGardenEconomy(legacy);
+  withImmediateTransaction(f.garden.db, () =>
+    addGardenHarvest(f.garden.db, harvests[0]),
   );
-  const harvestId = f.lot("mint", "fine");
-  f.store.transaction(() => initializeGardenTables(f.store.db));
-  f.store.transaction(() => initializeGardenTables(f.store.db));
   const note = "这一句只给朋友";
   const receipt = f.act(
     {
@@ -289,32 +325,37 @@ test("old-column migration retains sparse attribution and a displayed craft cann
   assert.deepEqual(receipt.craftMeta.ingredients, [
     { cropId: "mint", cropName: "薄荷盆栽", quality: "fine" },
   ]);
+  await f.confirmGifts(recipient);
   const roleExport = (id) =>
     withExport(f.store, id, async ({ path }) =>
       JSON.parse(await readFile(path, "utf8")),
     );
   const exported = await roleExport(recipient.id);
   assert.equal(
-    exported.tables.events.filter(({ kind }) => kind === "garden.item_gift")
-      .length,
+    exported.tables.events.filter(
+      ({ kind, payload }) =>
+        kind === "gaia.experience" && JSON.parse(payload).propertyGift,
+    ).length,
     1,
   );
   assert.ok(!JSON.stringify(exported).includes(note));
   assert.ok(
     !(await roleExport(outsider.id)).tables.events.some(
-      ({ kind }) => kind === "garden.item_gift",
+      ({ kind, payload }) =>
+        kind === "gaia.experience" && JSON.parse(payload).propertyGift,
     ),
   );
   f.act({ kind: "display_gift", itemId: receipt.itemId, slot: 2 }, recipient);
   assert.equal(f.overview(outsider).communityShelves.length, 1);
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  f.garden.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), recipient.id);
   assert.deepEqual(f.gifts(recipient).personalGifts.items, []);
   assert.deepEqual(f.overview(outsider).communityShelves, []);
   assert.ok(
     !(await roleExport(recipient.id)).tables.events.some(
-      ({ kind }) => kind === "garden.item_gift",
+      ({ kind, payload }) =>
+        kind === "gaia.experience" && JSON.parse(payload).propertyGift,
     ),
   );
 });
