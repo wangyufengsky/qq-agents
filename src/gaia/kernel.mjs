@@ -72,7 +72,10 @@ export class WorldKernel {
   #cultivatedCalendar;
 
   /** @param {string} file */
-  constructor(file, { clock = Date.now, batchSize = 32, create = false } = {}) {
+  constructor(
+    file,
+    { clock = Date.now, batchSize = 32, create = false, readOnly = false } = {},
+  ) {
     if (
       typeof clock !== "function" ||
       !nonNegativeInteger(batchSize) ||
@@ -80,7 +83,7 @@ export class WorldKernel {
       batchSize > MAX_BATCH
     )
       throw Error("GAIA_OPTIONS_INVALID");
-    this.db = openWorldDatabase(file, { create });
+    this.db = openWorldDatabase(file, { create, readOnly });
     this.clock = clock;
     this.batchSize = batchSize;
     this.#embodiment = new Embodiment(this.db, {

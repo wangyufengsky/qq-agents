@@ -1,3 +1,5 @@
+import { writeState } from "../src/core/state-file.mjs";
+import { realpathSync } from "node:fs";
 import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
 import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
@@ -40,6 +42,12 @@ function fixture(t, { install = true } = {}) {
   const open = (create) => new WorldKernel(file, { clock: () => time, create });
   let world = open(true);
   world.initialize();
+  writeState(join(dir, "standalone-world.json"), {
+    format: 1,
+    phase: "ready",
+    directory: realpathSync(dir),
+    worldId: world.clockState().worldId,
+  });
   seedGenesisPlant(world);
   world.setupCommunity();
   for (const role of [owner, helper, outsider])

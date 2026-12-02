@@ -1,4 +1,5 @@
 import { selectedWorldPaths } from "../src/gaia/generation.mjs";
+import { recoverDeadProcessLock } from "../src/core/process-lifecycle.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,15 +137,7 @@ async function start() {
     return;
   }
   if (verifiedBridge()) throw Error("BRIDGE_START_IN_PROGRESS");
-  const lock = path.join(root, "process.lock");
-  if (fs.existsSync(lock)) {
-    if (processIdentity(readJson(lock).pid))
-      throw Error("DATA_DIRECTORY_LOCKED");
-    fs.renameSync(
-      lock,
-      path.join(root, `stale-process-lock-${Date.now()}.json`),
-    );
-  }
+  recoverDeadProcessLock(root);
   const entry = path.join(
     codeRoot,
     deployment.managedUpdates === true

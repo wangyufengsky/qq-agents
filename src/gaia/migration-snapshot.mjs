@@ -244,7 +244,7 @@ export async function snapshotWorldSource({ data, config, destination }) {
   const configDir = await fs.promises.realpath(path.dirname(files.config));
   if (contains(root, dest) || contains(path.join(configDir, "gaia"), dest))
     throw Error("BACKUP_SAME_PATH");
-  const lock = acquireProcessLock(root);
+  const lock = acquireProcessLock(root, { recover: true });
   try {
     // mkdir is exclusive. A crash leaves an unverified bundle, never a published cut.
     await fs.promises.mkdir(dest, { mode: 0o700 });

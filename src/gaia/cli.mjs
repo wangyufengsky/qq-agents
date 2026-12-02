@@ -102,12 +102,16 @@ async function main([command, ...args]) {
   const requestId = values["request-id"] ?? "";
   if (allowed.includes("request-id") && !requestId?.trim())
     throw argumentsError();
-  const offline = openOfflineWorld(data, command === "init");
+  const offline = openOfflineWorld(
+    data,
+    command === "init",
+    command === "status" || command === "events",
+  );
   const { world } = offline;
   try {
     switch (command) {
       case "init":
-        output(world.initialize());
+        output(offline.initialized);
         break;
       case "run":
         await run(world);

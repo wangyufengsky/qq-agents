@@ -13,6 +13,7 @@ import {
 } from "../updates/installation.mjs";
 import {
   currentFile,
+  retiredWorldFile,
   stateFile,
   generation,
   generationRoot,
@@ -62,7 +63,7 @@ export async function publishWorldCut({ data, config, snapshot, destination }) {
   const root = fs.realpathSync(data);
   const cut = await verifyWorldCut(snapshot);
   const target = generationRoot(root, cut.cutId);
-  const lock = acquireProcessLock(root);
+  const lock = acquireProcessLock(root, { recover: true });
   try {
     const origin = readState(path.join(root, "unification-origin.json"));
     if (
@@ -131,6 +132,15 @@ export async function publishWorldCut({ data, config, snapshot, destination }) {
         configPath:
           files.config === path.join(root, "config.json") ? null : files.config,
       });
+      // An external configuration can put the old authority outside the
+      // selection root. Fence that path before publishing its replacement.
+      if (cut.source === "paired") {
+        writeState(path.join(path.dirname(files.world), retiredWorldFile), {
+          cutId: cut.cutId,
+          worldId: cut.worldId,
+          installationId: cut.installationId,
+        });
+      }
       writeState(marker, current);
       return current;
     });
@@ -186,7 +196,7 @@ export async function openPublishedWorld({
   afterClock,
 }) {
   const root = fs.realpathSync(data);
-  const lock = acquireProcessLock(root);
+  const lock = acquireProcessLock(root, { recover: true });
   try {
     const current = selector.parse(readState(path.join(root, currentFile)));
     const cut = await verifyWorldCut(snapshot);

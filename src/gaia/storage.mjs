@@ -110,9 +110,23 @@ export function readWorldDatabase(file, read) {
 }
 
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
- * @param {string} file @param {{create?:boolean}} [options]
+ * @param {string} file @param {{create?:boolean,readOnly?:boolean}} [options]
  */
-export function openWorldDatabase(file, { create = false } = {}) {
+export function openWorldDatabase(
+  file,
+  { create = false, readOnly = false } = {},
+) {
+  if (readOnly) {
+    if (!fs.existsSync(file)) throw Error("GAIA_NOT_INITIALIZED");
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      check(identity(db), false);
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   if (file !== ":memory:") {
     if (create) {
       try {
