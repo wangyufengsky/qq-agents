@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenCraftRecipesFromLots } from "../home/garden-craft.mjs";
 import {
   gardenFacilityCatalog,
   gardenFacilityId,
@@ -164,4 +165,33 @@ export function worldGardenFacilities(db) {
     built: built.has(id),
     builtDay: built.get(id) ?? null,
   }));
+}
+
+/** @param {Db} db */
+export function worldGardenCraftRecipes(db) {
+  const lots = db
+    .prepare(
+      `SELECT h.id,h.crop_id,h.quality,h.plant_id,h.harvest_meta,s.leaf_shape
+    FROM property_garden_harvests h LEFT JOIN property_garden_craft_sources s ON s.harvest_id=h.id
+    WHERE h.quantity>0 ORDER BY h.rowid`,
+    )
+    .all()
+    .map((row) => ({
+      id: String(row.id),
+      cropId: String(row.crop_id),
+      quality: String(row.quality),
+      ...(row.plant_id && { plantId: String(row.plant_id) }),
+      ...(row.leaf_shape && { leafShape: String(row.leaf_shape) }),
+      ...(typeof row.harvest_meta === "string" && {
+        meta: JSON.parse(row.harvest_meta),
+      }),
+    }));
+  const rack = Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM property_garden_craft_facilities WHERE id='drying_rack'",
+      )
+      .get(),
+  );
+  return gardenCraftRecipesFromLots(lots, rack);
 }

@@ -5,6 +5,7 @@ import {
   performGardenPropertyAction,
 } from "../gaia/property-garden-actions.mjs";
 import {
+  worldGardenCraftRecipes,
   worldGardenFacilities,
   worldGardenGifts,
   worldGardenShelves,
@@ -214,10 +215,12 @@ function gardenWorkshop(runtime, state) {
     communityShelves: policy
       ? worldGardenShelves(world.db, people)
       : garden.gifts.communityShelves(people),
-    craftRecipes: gardenCraftRecipes(
-      garden.db,
-      hasGardenFacility(garden.db, "drying_rack"),
-    ),
+    craftRecipes: policy
+      ? worldGardenCraftRecipes(world.db)
+      : gardenCraftRecipes(
+          garden.db,
+          hasGardenFacility(garden.db, "drying_rack"),
+        ),
     facilities: policy ? worldGardenFacilities(world.db) : state.facilities,
     ...(state.tomorrowForecast && { tomorrowForecast: state.tomorrowForecast }),
   };
@@ -225,6 +228,37 @@ function gardenWorkshop(runtime, state) {
 
 /** @param {any} runtime @param {string} roleId */
 export function subjectGardenGifts(runtime, roleId) {
+  const world = runtime.gaia?.gardenPropertyWorld();
+  const policy = world && gardenPropertyPolicy(world.db);
+  if (policy) {
+    const elapsed = Number(
+      world.db.prepare("SELECT elapsed FROM ecology_garden WHERE id=1").get()
+        ?.elapsed,
+    );
+    if (!Number.isFinite(elapsed)) throw Error("GARDEN_NOT_INITIALIZED");
+    const owner = giftPerson(runtime, { kind: "agent", id: roleId });
+    if (!owner) throw Error("GARDEN_ROLE_UNAVAILABLE");
+    const day = Math.floor(elapsed / DAY) + 1;
+    const { budget: _budget, ...personalGifts } = worldGardenGifts(
+      world.db,
+      owner,
+      day,
+      policy,
+    );
+    return {
+      items: gardenGiftSources(runtime, roleId),
+      personalGifts,
+      communityShelves: worldGardenShelves(
+        world.db,
+        recipients(runtime).flatMap((role) => {
+          const person = giftPerson(runtime, role);
+          return person ? [person] : [];
+        }),
+      ),
+      craftRecipes: worldGardenCraftRecipes(world.db),
+      facilities: worldGardenFacilities(world.db),
+    };
+  }
   const state = runtime.home.garden.snapshot(runtime.now(), false);
   const { budget: _budget, ...personalGifts } = roleGifts(
     runtime,

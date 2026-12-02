@@ -286,6 +286,7 @@ export class Embodiment {
           ) ELSE entities.state END AS state
           FROM entities JOIN places ON place_id=places.id
           WHERE place_id=? AND kind NOT IN ('avatar','society-item')
+          AND (kind<>'cultivated-plant' OR container_id IS NOT NULL)
           AND (access='public' OR (access='private' AND places.owner=?))
           AND (? IS NULL OR entities.id=?) ORDER BY entities.id`,
         )

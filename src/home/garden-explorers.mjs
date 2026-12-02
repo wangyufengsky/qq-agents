@@ -52,9 +52,10 @@ function record(journal, event, state, stage, actor, key, plants = []) {
 }
 
 export class GardenExplorers {
-  constructor(db, journal) {
+  constructor(db, journal, weatherAt) {
     this.db = db;
     this.journal = journal;
+    this.weatherAt = weatherAt;
   }
 
   start(event, state) {
@@ -279,7 +280,7 @@ export class GardenExplorers {
         state,
         choice,
         owner,
-        now,
+        this.weatherAt,
       );
       const count = (event.game.actionsRecorded ?? 0) + 1;
       event.game.actionsRecorded = count;

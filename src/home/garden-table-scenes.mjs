@@ -135,12 +135,9 @@ export function tableSceneActions(db, event, state, owner) {
   return [];
 }
 
-function benchView(db, state, scene) {
+function benchView(state, scene, weatherAt) {
   const day = Math.floor(state.clock / DAY) + 1;
-  const row = db
-    .prepare("SELECT weather FROM garden_days WHERE day=?")
-    .get(day);
-  const weather = row && JSON.parse(row.weather)?.name;
+  const weather = weatherAt(day)?.name;
   const sights = [
     ...state.plots.filter((p) => p.plant),
     ...state.plots.filter((p) => !p.plant),
@@ -152,7 +149,15 @@ function benchView(db, state, scene) {
   return `${scene.prop === "wood" ? "椅脚稳稳当当" : "陶盆在脚边咚了一声"}。花园第 ${day} 日 ${hourOf(state.clock)} 时，${weather ? weather + "，" : ""}${observation}。`;
 }
 
-export function performTableScene(db, journal, event, state, choice, owner) {
+export function performTableScene(
+  db,
+  journal,
+  event,
+  state,
+  choice,
+  owner,
+  weatherAt,
+) {
   const story = event.effect.story;
   const game = (event.game ??= {});
   const key = identity(owner);
@@ -222,7 +227,7 @@ export function performTableScene(db, journal, event, state, choice, owner) {
         : `这张桌牌翻过来了，今天叫「${name}」。原料仍记在这道菜的收成批次上。`;
   } else if (story === "bench") {
     scene.sittings = (scene.sittings ?? scene.visitors?.length ?? 0) + 1;
-    detail = benchView(db, state, scene);
+    detail = benchView(state, scene, weatherAt);
   } else if (story === "mint_ice") {
     if (!scene.remaining) fail();
     scene.remaining--;

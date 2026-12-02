@@ -103,6 +103,7 @@ export function readCultivatedCutpoint(old) {
     speed: Number(settings.speed),
     seed,
     weatherPool: settings.weather,
+    settings,
     plots,
     days,
   };

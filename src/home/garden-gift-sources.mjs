@@ -1,3 +1,6 @@
+import { gardenPropertyPolicy } from "../gaia/property-garden-actions.mjs";
+import { propertyPrincipalKey } from "../gaia/property-ownership.mjs";
+
 export function recordGardenGift(runtime, giver, recipient, gift) {
   if (recipient.kind !== "agent") return;
   const role = runtime.agent(recipient.id);
@@ -45,6 +48,9 @@ export function recordGardenItemGift(runtime, gift) {
 }
 
 export function gardenGiftSources(runtime, agentId) {
+  const world = runtime.gaia?.gardenPropertyWorld();
+  if (world && gardenPropertyPolicy(world.db))
+    return worldGardenGiftSources(runtime, agentId, world.db);
   if (!runtime.home.garden.initialized()) return [];
   const memory = runtime.memory.bind(agentId);
   return memory.db
@@ -69,4 +75,39 @@ export function gardenGiftSources(runtime, agentId) {
       text: row.body,
       at: row.occurred_at,
     }));
+}
+
+function worldGardenGiftSources(runtime, agentId, world) {
+  const generation = runtime.home.generation(agentId);
+  const owner = propertyPrincipalKey({
+    kind: "agent",
+    id: agentId,
+    generation,
+  });
+  const item = world.prepare(
+    "SELECT 1 FROM property_transfers WHERE id=? AND recipient=? AND source='garden'",
+  );
+  const batch = world.prepare(
+    "SELECT 1 FROM property_garden_batch_transfers WHERE id=? AND recipient_kind='agent' AND recipient_id=?",
+  );
+  const sources = [];
+  const rows = runtime.memory.db
+    .prepare(
+      `SELECT id,body,occurred_at,kind,payload FROM events
+    WHERE agent_id=? AND conversation='@garden' AND origin='garden'
+    AND json_extract(payload,'$.generation')=? AND kind IN ('garden.gift','garden.item_gift')
+    ORDER BY seq DESC`,
+    )
+    .iterate(agentId, generation);
+  for (const row of rows) {
+    const payload = JSON.parse(row.payload);
+    const allowed =
+      row.kind === "garden.gift"
+        ? batch.get(payload.giftId ?? null, agentId)
+        : item.get(payload.transferId ?? null, owner);
+    if (!allowed) continue;
+    sources.push({ evidenceId: row.id, text: row.body, at: row.occurred_at });
+    if (sources.length === 12) break;
+  }
+  return sources;
 }

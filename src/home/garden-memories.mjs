@@ -1,3 +1,4 @@
+import { gardenActiveOwnerKeys } from "../gaia/ecology-garden-residents.mjs";
 import { DAY, HOUR } from "./garden-rules.mjs";
 import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
 import { gardenPlantRef } from "./garden-journal.mjs";
@@ -64,19 +65,13 @@ const ingredient = (plant) => ({
 });
 
 export class GardenMemories {
-  constructor(db, journal) {
+  constructor(db, journal, residents, readClock, latestDay) {
     this.db = db;
     this.journal = journal;
+    this.residents = residents;
     this.gifts = new GardenGifts(db);
-    const previous = db
-      .prepare("SELECT clock FROM garden_state WHERE id=1")
-      .get();
-    const last = db.prepare("SELECT MAX(day) AS day FROM garden_days").get();
     db.prepare("INSERT OR IGNORE INTO garden_memory_coverage VALUES(1,?)").run(
-      Math.max(
-        Math.floor(Number(previous?.clock ?? 0) / DAY) + 1,
-        Number(last?.day ?? 1),
-      ),
+      Math.max(Math.floor(readClock() / DAY) + 1, latestDay() ?? 1),
     );
     this.firstDay = Number(
       db
@@ -96,12 +91,12 @@ export class GardenMemories {
     const memoryItems = this.db
       .prepare(
         `SELECT DISTINCT gift_id FROM garden_items AS item
-      WHERE consumed=0 AND (item.owner=json_array('admin','administrator','instance') OR EXISTS
-        (SELECT 1 FROM home_identities WHERE active=1 AND item.owner=json_array('agent',agent_id,generation)))
+      WHERE consumed=0 AND item.owner IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM garden_table_loans WHERE item_id=item.id)
       AND gift_id IN (SELECT value FROM json_each(?))`,
       )
       .all(
+        gardenActiveOwnerKeys(this.residents),
         JSON.stringify([...gateStyleIds, ...lampIds, "perilla-printed-cloth"]),
       )
       .map(({ gift_id }) => gift_id);

@@ -1,3 +1,4 @@
+import { gardenActiveOwnerKeys } from "../gaia/ecology-garden-residents.mjs";
 import { DAY, perillaLeafPrint } from "./garden-rules.mjs";
 import { GardenGifts, gardenOwnerKey } from "./garden-items.mjs";
 import { gardenPlantRef } from "./garden-journal.mjs";
@@ -33,9 +34,11 @@ const activePacket = (event) =>
   event.game?.active === true;
 
 export class GardenTables {
-  constructor(db, journal) {
+  constructor(db, journal, residents, weatherAt) {
     this.db = db;
     this.journal = journal;
+    this.weatherAt = weatherAt;
+    this.residents = residents;
     this.gifts = new GardenGifts(db);
   }
 
@@ -63,12 +66,11 @@ export class GardenTables {
           `SELECT gift_id,count(*) AS n FROM garden_items AS item
       WHERE consumed=0 AND gift_id IN ('craft-strawberry-jam','pumpkin-lantern','craft-pumpkin-lantern')
         AND (gift_id<>'craft-strawberry-jam' OR json_extract(craft_meta,'$.recipeId')='craft-strawberry-jam')
-        AND (item.owner=json_array('admin','administrator','instance') OR EXISTS (SELECT 1 FROM home_identities
-          WHERE active=1 AND item.owner=json_array('agent',agent_id,generation)))
+        AND item.owner IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM garden_table_loans WHERE item_id=item.id)
       GROUP BY gift_id`,
         )
-        .all()
+        .all(gardenActiveOwnerKeys(this.residents))
         .map(({ gift_id, n }) => [gift_id, n]),
     );
     const tableLots = this.db
@@ -328,7 +330,7 @@ export class GardenTables {
         state,
         choice,
         owner,
-        now,
+        this.weatherAt,
       );
     const game = event.game;
     const who = personName(owner);
