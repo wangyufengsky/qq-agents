@@ -236,8 +236,8 @@ test("a full synthetic bundle restores content, intent receipts, policy and exac
   assert.equal(expectedBoard.posts.length, 1);
   assert.equal(expectedBoard.posts[0].body, "合成的公共便签");
   const expected = f.runtime.home.rooms.display("agent-0");
-  const beforeWrites = f.store.db
-    .prepare("SELECT COUNT(*) n FROM home_operations")
+  const beforeWrites = f.runtime.home.rooms.store.db
+    .prepare("SELECT COUNT(*) n FROM habitat_scene_operations")
     .get().n;
   const bundle = path.join(f.root, "bundle"),
     restored = path.join(f.root, "restored");
@@ -248,6 +248,21 @@ test("a full synthetic bundle restores content, intent receipts, policy and exac
     (await backupDatabase(f.store.file, path.join(bundle, "memory.sqlite")))
       .integrity,
     "ok",
+  );
+  for (const directory of [bundle, restored])
+    fs.mkdirSync(path.join(directory, "gaia"));
+  assert.equal(
+    (
+      await backupDatabase(
+        path.join(f.root, "gaia", "gaia.sqlite"),
+        path.join(bundle, "gaia", "gaia.sqlite"),
+      )
+    ).integrity,
+    "ok",
+  );
+  fs.copyFileSync(
+    path.join(bundle, "gaia", "gaia.sqlite"),
+    path.join(restored, "gaia", "gaia.sqlite"),
   );
   const assets = new URL("../public/home-preview/assets/", import.meta.url);
   fs.cpSync(assets, path.join(bundle, "assets"), { recursive: true });
@@ -338,7 +353,9 @@ test("a full synthetic bundle restores content, intent receipts, policy and exac
   assert.equal(operation.status, "committed");
   assert.deepEqual(operation.receipt, originalReceipt);
   assert.equal(
-    memory.db.prepare("SELECT COUNT(*) n FROM home_operations").get().n,
+    runtime.home.rooms.store.db
+      .prepare("SELECT COUNT(*) n FROM habitat_scene_operations")
+      .get().n,
     beforeWrites,
   );
   assert.equal(runtime.home.read("room", "agent-0").layoutRevision, 1);

@@ -157,7 +157,9 @@ test("Web and desktop read the same committed resident and room without generati
   assert.deepEqual((await desk()).value, left);
 
   // The equivalent old tables in both runtime databases can be unavailable.
-  store.db.exec("DROP TABLE home_layouts; DROP TABLE home_operations");
+  store.db.exec(
+    "DROP TABLE IF EXISTS home_layouts; DROP TABLE IF EXISTS home_operations",
+  );
   const worldDb = runtime.gaia.layoutDatabase();
   worldDb.exec(
     `CREATE TABLE home_layouts(id INTEGER); CREATE TABLE home_operations(id INTEGER)`,

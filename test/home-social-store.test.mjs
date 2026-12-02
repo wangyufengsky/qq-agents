@@ -54,6 +54,9 @@ test("additive migration preserves schema six and original home revisions", (t) 
   const dir = mkdtempSync(path.join(tmpdir(), "home-social-test-"));
   const file = path.join(dir, "memory.sqlite");
   let memory = new MemoryStore(file);
+  memory.db.exec(
+    "CREATE TABLE home_rooms(generation TEXT PRIMARY KEY,content_revision INTEGER NOT NULL)",
+  );
   memory.db.prepare("INSERT INTO home_rooms VALUES('old-generation',7)").run();
   memory.db.exec("DROP TABLE home_social_operations");
   memory.close();

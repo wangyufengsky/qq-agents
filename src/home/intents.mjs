@@ -6,13 +6,15 @@ export class HomeIntents {
   /** @param {any} rooms */
   constructor(rooms) {
     this.rooms = rooms;
-    this.db = rooms.store.db;
+  }
+  get db() {
+    return this.rooms.store.db;
   }
   /** @param {string} generation @param {number} now */
   expire(generation, now) {
     this.db
       .prepare(
-        "UPDATE home_intents SET state='expired',proposal=NULL,resolved_at=expires_at WHERE generation=? AND state IN ('pending','accepted') AND expires_at<=?",
+        "UPDATE habitat_room_intents SET state='expired',proposal=NULL,resolved_at=expires_at WHERE generation=? AND state IN ('pending','accepted') AND expires_at<=?",
       )
       .run(generation, now);
   }
@@ -45,8 +47,8 @@ export class HomeIntents {
     return this.db
       .prepare(
         source
-          ? "SELECT id,source_session,state,created_at,expires_at,last_viewed_at,resolved_at FROM home_intents WHERE generation=? AND source_session=? ORDER BY coalesce(resolved_at,created_at) DESC LIMIT 64"
-          : "SELECT id,source_session,state,proposal,created_at,expires_at,last_viewed_at,resolved_at FROM home_intents WHERE generation=? AND state IN ('pending','accepted')",
+          ? "SELECT id,source_session,state,created_at,expires_at,last_viewed_at,resolved_at FROM habitat_room_intents WHERE generation=? AND source_session=? ORDER BY coalesce(resolved_at,created_at) DESC LIMIT 64"
+          : "SELECT id,source_session,state,proposal,created_at,expires_at,last_viewed_at,resolved_at FROM habitat_room_intents WHERE generation=? AND state IN ('pending','accepted')",
       )
       .all(generation, ...(source ? [source] : []));
   }
@@ -54,7 +56,7 @@ export class HomeIntents {
   inboxRequestExists(agentId, source, requestId) {
     return !!this.db
       .prepare(
-        "SELECT 1 FROM home_intents WHERE generation=? AND source_session=? AND request_id=?",
+        "SELECT 1 FROM habitat_room_intents WHERE generation=? AND source_session=? AND request_id=?",
       )
       .get(this.rooms.home.generation(agentId), source, requestId);
   }
@@ -64,7 +66,7 @@ export class HomeIntents {
     this.expire(generation, now);
     return this.db
       .prepare(
-        "SELECT id,source_session,state,expires_at FROM home_intents WHERE generation=? AND id=?",
+        "SELECT id,source_session,state,expires_at FROM habitat_room_intents WHERE generation=? AND id=?",
       )
       .get(generation, id);
   }
@@ -72,7 +74,7 @@ export class HomeIntents {
   inboxViewed(agentId, id, now) {
     this.db
       .prepare(
-        "UPDATE home_intents SET last_viewed_at=? WHERE generation=? AND id=? AND state IN ('pending','accepted')",
+        "UPDATE habitat_room_intents SET last_viewed_at=? WHERE generation=? AND id=? AND state IN ('pending','accepted')",
       )
       .run(now, this.rooms.home.generation(agentId), id);
   }
@@ -86,7 +88,7 @@ export class HomeIntents {
     this.expire(generation, r.now());
     const count = this.db
       .prepare(
-        "SELECT COUNT(*) n FROM home_intents WHERE generation=? AND state IN ('pending','accepted')",
+        "SELECT COUNT(*) n FROM habitat_room_intents WHERE generation=? AND state IN ('pending','accepted')",
       )
       .get(generation).n;
     return {
@@ -123,7 +125,7 @@ export class HomeIntents {
     if (name === "room_intent_list") {
       const rows = this.db
         .prepare(
-          "SELECT * FROM home_intents WHERE generation=? AND (? IS NULL OR id=?) AND (? OR source_session=?) ORDER BY CASE WHEN state IN ('pending','accepted') THEN 0 ELSE 1 END,created_at DESC LIMIT 100",
+          "SELECT * FROM habitat_room_intents WHERE generation=? AND (? IS NULL OR id=?) AND (? OR source_session=?) ORDER BY CASE WHEN state IN ('pending','accepted') THEN 0 ELSE 1 END,created_at DESC LIMIT 100",
         )
         .all(
           generation,
@@ -135,7 +137,9 @@ export class HomeIntents {
       if (subject)
         for (const row of rows) {
           this.db
-            .prepare("UPDATE home_intents SET last_viewed_at=? WHERE id=?")
+            .prepare(
+              "UPDATE habitat_room_intents SET last_viewed_at=? WHERE id=?",
+            )
             .run(now, row.id);
           row.last_viewed_at = now;
         }
@@ -163,7 +167,7 @@ export class HomeIntents {
       try {
         const old = this.db
           .prepare(
-            "SELECT * FROM home_intents WHERE generation=? AND request_id=?",
+            "SELECT * FROM habitat_room_intents WHERE generation=? AND request_id=?",
           )
           .get(generation, args.requestId);
         if (old) {
@@ -174,13 +178,13 @@ export class HomeIntents {
         }
         const pending = this.db
           .prepare(
-            "SELECT COUNT(*) n FROM home_intents WHERE generation=? AND state IN ('pending','accepted')",
+            "SELECT COUNT(*) n FROM habitat_room_intents WHERE generation=? AND state IN ('pending','accepted')",
           )
           .get(generation).n;
         const day = Math.floor(now / 86400000) * 86400000;
         const submitted = this.db
           .prepare(
-            "SELECT COUNT(*) n FROM home_intents WHERE generation=? AND created_at>=?",
+            "SELECT COUNT(*) n FROM habitat_room_intents WHERE generation=? AND created_at>=?",
           )
           .get(generation, day).n;
         if (
@@ -191,7 +195,7 @@ export class HomeIntents {
         const id = randomUUID();
         this.db
           .prepare(
-            "INSERT INTO home_intents(generation,id,request_id,digest,source_session,state,proposal,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?,?)",
+            "INSERT INTO habitat_room_intents(generation,id,request_id,digest,source_session,state,proposal,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?,?)",
           )
           .run(
             generation,
@@ -204,7 +208,7 @@ export class HomeIntents {
             now + policy.ttlDays * 86400000,
           );
         const row = this.db
-          .prepare("SELECT * FROM home_intents WHERE id=?")
+          .prepare("SELECT * FROM habitat_room_intents WHERE id=?")
           .get(id);
         this.db.exec("COMMIT");
         return { ...this.view(row, subject), replayed: false };
@@ -214,7 +218,7 @@ export class HomeIntents {
       }
     }
     const row = this.db
-      .prepare("SELECT * FROM home_intents WHERE generation=? AND id=?")
+      .prepare("SELECT * FROM habitat_room_intents WHERE generation=? AND id=?")
       .get(generation, args.intentId);
     if (!row || (!subject && row.source_session !== ctx.conversation))
       throw Error("HOME_INTENT_NOT_FOUND");
@@ -236,11 +240,13 @@ export class HomeIntents {
         throw Error("HOME_INTENT_STATE");
       this.db
         .prepare(
-          "UPDATE home_intents SET state=?,proposal=CASE WHEN ?='accepted' THEN proposal ELSE NULL END,resolved_at=? WHERE id=? AND state IN ('pending','accepted')",
+          "UPDATE habitat_room_intents SET state=?,proposal=CASE WHEN ?='accepted' THEN proposal ELSE NULL END,resolved_at=? WHERE id=? AND state IN ('pending','accepted')",
         )
         .run(target, target, now, row.id);
       return this.view(
-        this.db.prepare("SELECT * FROM home_intents WHERE id=?").get(row.id),
+        this.db
+          .prepare("SELECT * FROM habitat_room_intents WHERE id=?")
+          .get(row.id),
         false,
       );
     }
@@ -273,18 +279,20 @@ export class HomeIntents {
         if (!r.agent(a.id).home.intents.enabled)
           throw Error("HOME_INTENTS_DISABLED");
         const current = this.db
-          .prepare("SELECT * FROM home_intents WHERE id=?")
+          .prepare("SELECT * FROM habitat_room_intents WHERE id=?")
           .get(row.id);
         if (current.state !== "accepted" || current.expires_at <= r.now())
           throw Error("HOME_INTENT_STATE");
         this.db
-          .prepare("UPDATE home_intents SET operation_request_id=? WHERE id=?")
+          .prepare(
+            "UPDATE habitat_room_intents SET operation_request_id=? WHERE id=?",
+          )
           .run(requestId, row.id);
       },
       after: (/** @type {any} */ receipt) =>
         this.db
           .prepare(
-            "UPDATE home_intents SET state='executed',proposal=NULL,receipt=?,resolved_at=?,last_attempt_at=?,last_attempt_error=NULL WHERE id=?",
+            "UPDATE habitat_room_intents SET state='executed',proposal=NULL,receipt=?,resolved_at=?,last_attempt_at=?,last_attempt_error=NULL WHERE id=?",
           )
           .run(JSON.stringify(receipt), r.now(), r.now(), row.id),
     };
@@ -312,7 +320,7 @@ export class HomeIntents {
         : "HOME_INTENT_EXECUTION_FAILED";
       this.db
         .prepare(
-          "UPDATE home_intents SET last_attempt_at=?,last_attempt_error=? WHERE id=? AND state='accepted'",
+          "UPDATE habitat_room_intents SET last_attempt_at=?,last_attempt_error=? WHERE id=? AND state='accepted'",
         )
         .run(r.now(), safe, row.id);
       throw error;

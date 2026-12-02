@@ -19,6 +19,22 @@ export function initializeWorldLayouts(db) {
       result TEXT NOT NULL,
       PRIMARY KEY(scene_key,request_id)
     );
+
+      CREATE TABLE IF NOT EXISTS habitat_room_item_sources(generation TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(generation,slot));
+      CREATE TABLE IF NOT EXISTS habitat_room_intents (
+      generation TEXT NOT NULL, id TEXT PRIMARY KEY, request_id TEXT NOT NULL,
+      digest TEXT NOT NULL, source_session TEXT NOT NULL, state TEXT NOT NULL,
+      proposal TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      last_viewed_at INTEGER, resolved_at INTEGER, last_attempt_at INTEGER, last_attempt_error TEXT, operation_request_id TEXT, receipt TEXT,
+      UNIQUE(generation,request_id));
+      CREATE TABLE IF NOT EXISTS habitat_rooms(generation TEXT PRIMARY KEY,content_revision INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS habitat_room_items(generation TEXT NOT NULL,slot TEXT NOT NULL,item_id TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(generation,slot));
+      CREATE TABLE IF NOT EXISTS habitat_room_write_usage(generation TEXT NOT NULL,day TEXT NOT NULL,writes INTEGER NOT NULL,PRIMARY KEY(generation,day));
+    CREATE TABLE IF NOT EXISTS habitat_room_item_proofs(
+    generation TEXT NOT NULL, slot TEXT NOT NULL, item_id TEXT NOT NULL,
+    item_revision INTEGER NOT NULL, proof_version INTEGER NOT NULL,
+    content_hash TEXT NOT NULL, source_ids TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY(generation,item_id,item_revision), UNIQUE(generation,slot));
   `);
 }
 

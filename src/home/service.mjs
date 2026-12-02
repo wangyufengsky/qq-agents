@@ -26,7 +26,6 @@ export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
     this.runtime = runtime;
-    this.store = new HomeStore(runtime.memory.db);
     this.garden = new GardenService(runtime.memory, (now, sample) =>
       runtime.gaia.gardenTime(now, sample),
     );
@@ -149,7 +148,7 @@ export class HomeService {
     const key = this.target(type, agentId),
       result =
         type === "room"
-          ? this.store.read(key, defaultLayout(type))
+          ? this.rooms.store.layouts.read(key, defaultLayout(type))
           : this.withSharedLayout((store) =>
               store.read(key, defaultLayout(type)),
             );
