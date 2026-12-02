@@ -259,7 +259,12 @@ export function offerGardenCareExperience(runtime, ctx, receipt, current) {
     return legacyReceipt;
   }
   const { id: worldId } = world.db.prepare("SELECT id FROM world").get();
-  const fact = gardenCareFact(runtime, ctx.agentId, receipt.careFactId);
+  const fact = gardenCareFact(
+    runtime,
+    ctx.agentId,
+    receipt.careFactId,
+    worldId,
+  );
   if (!fact) return receipt;
   return stageExperiences(
     runtime,
@@ -269,7 +274,7 @@ export function offerGardenCareExperience(runtime, ctx, receipt, current) {
     () =>
       runtime.gaia.boundWorld(ctx.agentId) === world &&
       current() &&
-      currentGardenCareFact(runtime, ctx.agentId, fact),
+      currentGardenCareFact(runtime, ctx.agentId, fact, worldId),
     [],
     [
       {

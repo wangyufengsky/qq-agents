@@ -40,6 +40,13 @@ try {
       throw Error("EXPORT_FILE_REQUIRED");
     await exportToFile({ file }, agentId, get("--file"), {
       offline: true,
+      worldFile: path.join(
+        args.includes("--config")
+          ? path.dirname(path.resolve(get("--config")))
+          : root,
+        "gaia",
+        "gaia.sqlite",
+      ),
       signal: controller.signal,
     });
     console.log(

@@ -1,4 +1,8 @@
 import fs from "node:fs";
+import {
+  reconcileBoardWithdrawals,
+  worldEvidenceConnection,
+} from "../dream/board-history.mjs";
 import { assertMemoryAgentId } from "./store.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +28,7 @@ export async function withExport(
     limits = EXPORT_LIMITS,
     tempRoot = os.tmpdir(),
     offline = false,
+    worldFile,
   } = {},
 ) {
   assertMemoryAgentId(agentId);
@@ -52,9 +57,15 @@ export async function withExport(
     );
     onAbort = () => controller.abort(Error("EXPORT_CANCELLED"));
     signal?.addEventListener("abort", onAbort, { once: true });
+    const evidence = store.db && worldEvidenceConnection(store.db);
+    const originalCut = evidence
+      ? reconcileBoardWithdrawals(store.db)
+      : undefined;
     worker = new Worker(new URL("./export-worker.mjs", import.meta.url), {
       workerData: {
         source: store.file,
+        evidence,
+        worldFile,
         offline,
         snapshot: path.join(root, "snapshot.sqlite"),
         output,
@@ -83,6 +94,8 @@ export async function withExport(
       worker.once("exit", () => reject(Error("EXPORT_FAILED")));
     });
     controller.signal.throwIfAborted();
+    if (evidence && reconcileBoardWithdrawals(store.db) !== originalCut)
+      throw Error("EXPORT_SOURCE_CHANGED");
     return await consume({
       path: output,
       bytes: result.bytes,

@@ -310,7 +310,7 @@ export async function dreamAdmin(runtime, method, url, readBody) {
           runtime.config.board.enabled &&
           prepared(
             db,
-            "SELECT title,post_id FROM dream_board_sources WHERE agent_id=? AND id=?",
+            "SELECT title,post_id FROM world_board_evidence WHERE agent_id=? AND id=?",
           ).get(agent.id, ref.source_id);
         return {
           ...ref,

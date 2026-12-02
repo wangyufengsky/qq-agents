@@ -56,19 +56,23 @@ test("snapshot uses exact saved draft bytes, independent copies, atomic receipts
     a = await args(f, p);
   const entry = activityVersion(f.store.bind("agent-0"), p.id, p.revision);
   assert.equal(entry.homeSnapshotProvenance.version, 1);
-  f.store.db.exec(
-    "CREATE TRIGGER snapshot_failure BEFORE INSERT ON home_item_sources BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+  f.runtime.home.rooms.store.db.exec(
+    "CREATE TRIGGER snapshot_failure BEFORE INSERT ON habitat_room_item_sources BEGIN SELECT RAISE(ABORT,'synthetic'); END",
   );
   await assert.rejects(f.call("room_publish_snapshot", a), /synthetic/);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_items").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_items")
+      .get().n,
     0,
   );
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_operations").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_scene_operations")
+      .get().n,
     0,
   );
-  f.store.db.exec("DROP TRIGGER snapshot_failure");
+  f.runtime.home.rooms.store.db.exec("DROP TRIGGER snapshot_failure");
   const published = await f.call("room_publish_snapshot", a);
   assert.equal(
     published.current.items.find((i) => i.slot === "work-1").body,
@@ -103,12 +107,16 @@ test("snapshot uses exact saved draft bytes, independent copies, atomic receipts
     requestId: "snapshot-retract",
   });
   assert.equal(
-    f.store.db.prepare("SELECT count(*) n FROM home_item_sources").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_sources")
+      .get().n,
     0,
   );
   assert.equal(
     JSON.stringify(
-      f.store.db.prepare("SELECT * FROM home_operations").all(),
+      f.runtime.home.rooms.store.db
+        .prepare("SELECT * FROM habitat_scene_operations")
+        .all(),
     ).includes(entry.draft.text),
     false,
   );

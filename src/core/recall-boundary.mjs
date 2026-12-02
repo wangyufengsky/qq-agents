@@ -107,6 +107,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
                   runtime,
                   ctx.agentId,
                   value.gardenCareFact,
+                  value.worldId,
                 )
               : Object.hasOwn(value, "objectSource")
                 ? confirmedWorkSource(runtime, ctx.agentId, value)

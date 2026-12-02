@@ -18,12 +18,12 @@ for (const agent of cfg.agents) {
 }
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
 const service = f.runtime.homeSocial,
-  db = f.store.db;
+  db = f.runtime.homeSocial.db;
 function actor(agentId, target) {
   const base = service.targetBinding(service.identity(agentId), target),
     turnId = randomUUID();
   db.prepare(
-    "UPDATE home_social_turns SET status='completed' WHERE actor_generation=? AND status='running'",
+    "UPDATE habitat_social_turns SET status='completed' WHERE actor_generation=? AND status='running'",
   ).run(base.actorIdentity.generation);
   const ctx = f.runtime.makeContext(agentId, `@social:${turnId}`);
   ctx.runtimeKind = "subject-social";
@@ -37,7 +37,7 @@ function actor(agentId, target) {
     fence: 0,
   };
   db.prepare(
-    "INSERT INTO home_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
+    "INSERT INTO habitat_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
   ).run(
     turnId,
     base.target.kind === "visit" ? base.target.id : null,
@@ -161,7 +161,7 @@ try {
   await page.locator(`[data-letter-id="${firstVisit}"]`).click();
   await page.getByText("访问甲的合成对话正文", { exact: true }).waitFor();
   assert.equal(
-    db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get().n,
     0,
   );
   await page.locator('[data-role="agent-2"]').click();

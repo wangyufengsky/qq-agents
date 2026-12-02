@@ -240,17 +240,25 @@ export function confirmedSocietyFact(
 }
 
 /** Read the exact committed care fact under the original role's identity.
- * @param {any} runtime @param {string} agentId @param {unknown} id */
-export function gardenCareFact(runtime, agentId, id) {
-  if (!positiveSequence(id)) return undefined;
+ * @param {any} runtime @param {string} agentId @param {unknown} id @param {unknown} worldId */
+export function gardenCareFact(runtime, agentId, id, worldId) {
+  if (
+    typeof id !== "number" ||
+    !positiveSequence(id) ||
+    typeof worldId !== "string"
+  )
+    return undefined;
   const generation = runtime.home.generation(agentId);
-  const row = runtime.memory.db
-    .prepare(
-      `SELECT clock, plants FROM garden_facts
-     WHERE id=? AND type='water' AND source='action' AND actor_kind='agent'
+  const row = runtime.gaia.readHistory(
+    (/** @type {import("node:sqlite").DatabaseSync} */ db) =>
+      db
+        .prepare(
+          `SELECT clock, plants FROM history_garden_facts
+     WHERE EXISTS(SELECT 1 FROM world WHERE id=?) AND id=? AND type='water' AND source='action' AND actor_kind='agent'
        AND actor_id=? AND json_extract(detail,'$.actorGeneration')=?`,
-    )
-    .get(id, agentId, generation);
+        )
+        .get(worldId, id, agentId, generation),
+  );
   if (!row || row.clock == null) return undefined;
   const [plant] = JSON.parse(row.plants);
   if (
@@ -279,10 +287,10 @@ export function gardenCareFact(runtime, agentId, id) {
   };
 }
 
-/** @param {any} runtime @param {string} agentId @param {any} seen */
-export function currentGardenCareFact(runtime, agentId, seen) {
+/** @param {any} runtime @param {string} agentId @param {any} seen @param {unknown} worldId */
+export function currentGardenCareFact(runtime, agentId, seen, worldId) {
   try {
-    const current = gardenCareFact(runtime, agentId, seen?.id);
+    const current = gardenCareFact(runtime, agentId, seen?.id, worldId);
     return (
       !!current &&
       current.generation === seen.generation &&

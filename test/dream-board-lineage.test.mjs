@@ -1,4 +1,8 @@
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { importWorldBoard } from "../src/gaia/habitat-room-import.mjs";
+import { attachWorldEvidence } from "../src/dream/board-history.mjs";
 import assert from "node:assert/strict";
 import { config, context, fixture } from "./helpers.mjs";
 import {
@@ -256,9 +260,39 @@ test("old shared databases keep existing board evidence without inventing restat
     body: "周六见。",
   });
   await f.see(reader, original.id);
-  f.store.db.exec("DROP TABLE board_restatements");
+  const old = new DatabaseSync(":memory:");
+  const world = f.runtime.gaia.layoutDatabase();
+  // This source predates the optional per-comment restatement table.
+  for (const name of ["board_entries", "board_encounters"]) {
+    const source = "habitat_" + name;
+    const ddl = world
+      .prepare("SELECT sql FROM sqlite_schema WHERE name=?")
+      .get(source)
+      .sql.replace(source, name);
+    old.exec(ddl);
+    for (const row of world.prepare("SELECT * FROM " + source).all()) {
+      const values = Object.values(row);
+      old
+        .prepare(
+          "INSERT INTO " +
+            name +
+            " VALUES(" +
+            values.map(() => "?").join(",") +
+            ")",
+        )
+        .run(...values);
+    }
+  }
+  const file = f.store.file + ".imported-world";
+  const migrated = new WorldKernel(file, { create: true });
+  migrated.initialize();
+  importWorldBoard(old, migrated.db);
+  old.close();
+  const worldId = migrated.db.prepare("SELECT id FROM world").get().id;
+  migrated.close();
   const reopened = new MemoryStore(f.store.file);
   t.after(() => reopened.close());
+  attachWorldEvidence(reopened.db, file, worldId);
   const sources = dreamSources(
     { memory: reopened, config: f.runtime.config },
     { agentId: reader, conversation: "@dream" },

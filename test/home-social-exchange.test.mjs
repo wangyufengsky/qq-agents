@@ -10,12 +10,12 @@ function setup(t) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   db.exec(
-    "CREATE TABLE home_identities(agent_id TEXT PRIMARY KEY,generation TEXT,active INTEGER);INSERT INTO home_identities VALUES('a','ga',1),('b','gb',1)",
+    "CREATE TABLE habitat_residents(agent_id TEXT PRIMARY KEY,generation TEXT,active INTEGER);INSERT INTO habitat_residents VALUES('a','ga',1),('b','gb',1)",
   );
   let now = 1000;
   const store = new SocialStore(db, { clock: () => now });
   db.exec(
-    "INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES('invite','a','ga','b','gb','ga','gb','room','[]','[]','accepted',0,0,999999);INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES('visit','invite','a','ga','b','gb','room','ga:gb','active',0,0,999999)",
+    "INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES('invite','a','ga','b','gb','ga','gb','room','[]','[]','accepted',0,0,999999);INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES('visit','invite','a','ga','b','gb','room','ga:gb','active',0,0,999999)",
   );
   const config = {
     homeSocial: {
@@ -42,7 +42,7 @@ function setup(t) {
     },
     assertVisit: (identity, id) => {
       const v = db
-        .prepare("SELECT * FROM home_social_visits WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
         .get(id);
       if (
         !v ||
@@ -69,7 +69,7 @@ function setup(t) {
     socialRuntime: {
       assertContext: (ctx) => {
         const turn = db
-          .prepare("SELECT * FROM home_social_turns WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
           .get(ctx.socialBinding.turnId);
         if (turn.status !== "running") throw Error("SOCIAL_TURN_CLOSED");
       },
@@ -123,7 +123,7 @@ test("two consents create one window queue; four alternating turns seal once", (
     visitId: "visit",
   }).result;
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
     0,
   );
   f.exchange.decide(b, {
@@ -137,27 +137,29 @@ test("two consents create one window queue; four alternating turns seal once", (
   for (let i = 0; i < 4; i++) {
     const d = f.db
       .prepare(
-        "SELECT * FROM home_social_dispatches WHERE status='queued' ORDER BY rowid LIMIT 1",
+        "SELECT * FROM habitat_social_dispatches WHERE status='queued' ORDER BY rowid LIMIT 1",
       )
       .get();
     assert.ok(d);
     authors.push(d.actor_generation);
     f.db
-      .prepare("UPDATE home_social_dispatches SET status='claimed' WHERE id=?")
+      .prepare(
+        "UPDATE habitat_social_dispatches SET status='claimed' WHERE id=?",
+      )
       .run(d.id);
     f.db
       .prepare(
-        "UPDATE home_social_turns SET status='running',started_at=1000,message_count=2 WHERE id=?",
+        "UPDATE habitat_social_turns SET status='running',started_at=1000,message_count=2 WHERE id=?",
       )
       .run(d.turn_id);
     f.db
       .prepare(
-        "UPDATE home_social_windows SET turns_used=turns_used+1 WHERE id=?",
+        "UPDATE habitat_social_windows SET turns_used=turns_used+1 WHERE id=?",
       )
       .run(d.window_id);
     f.db
       .prepare(
-        "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,'visit',?,?,?,'synthetic message','[]','[]',1000)",
+        "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,'visit',?,?,?,'synthetic message','[]','[]',1000)",
       )
       .run(
         `message-${i}`,
@@ -167,7 +169,7 @@ test("two consents create one window queue; four alternating turns seal once", (
       );
     f.db
       .prepare(
-        "INSERT INTO home_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,'visit',?,'message_committed',1000,?)",
+        "INSERT INTO habitat_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,'visit',?,'message_committed',1000,?)",
       )
       .run(
         `event-${i}`,
@@ -179,29 +181,29 @@ test("two consents create one window queue; four alternating turns seal once", (
       requestId: `yield-0000${i}`,
       windowId: d.window_id,
       expectedWindowRevision: f.db
-        .prepare("SELECT revision FROM home_social_windows WHERE id=?")
+        .prepare("SELECT revision FROM habitat_social_windows WHERE id=?")
         .get(d.window_id).revision,
     });
     const turn = f.db
-      .prepare("SELECT * FROM home_social_turns WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
       .get(d.turn_id);
     f.store.transaction((now) => f.exchange.finishBatch(turn, now));
     f.db
-      .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+      .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
       .run(turn.id);
     f.db
       .prepare(
-        "UPDATE home_social_dispatches SET status='completed' WHERE id=?",
+        "UPDATE habitat_social_dispatches SET status='completed' WHERE id=?",
       )
       .run(d.id);
   }
   assert.deepEqual(authors, ["ga", "gb", "ga", "gb"]);
   assert.equal(
-    f.db.prepare("SELECT status FROM home_social_windows").get().status,
+    f.db.prepare("SELECT status FROM habitat_social_windows").get().status,
     "closed",
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
     4,
   );
 });
@@ -219,20 +221,22 @@ test("empty batch closes window, async enqueue never creates another actor task"
     termsRevision: first.termsRevision,
     accept: true,
   });
-  const d = f.db.prepare("SELECT * FROM home_social_dispatches").get();
+  const d = f.db.prepare("SELECT * FROM habitat_social_dispatches").get();
   f.db
     .prepare(
-      "UPDATE home_social_turns SET status='running',batch_sealed=1 WHERE id=?",
+      "UPDATE habitat_social_turns SET status='running',batch_sealed=1 WHERE id=?",
     )
     .run(d.turn_id);
   f.store.transaction((now) =>
     f.exchange.finishBatch(
-      f.db.prepare("SELECT * FROM home_social_turns WHERE id=?").get(d.turn_id),
+      f.db
+        .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
+        .get(d.turn_id),
       now,
     ),
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
     1,
   );
   f.store.transaction((now) =>
@@ -248,7 +252,7 @@ test("empty batch closes window, async enqueue never creates another actor task"
   assert.equal(
     f.db
       .prepare(
-        "SELECT count(*) n FROM home_social_dispatches WHERE mode='async'",
+        "SELECT count(*) n FROM habitat_social_dispatches WHERE mode='async'",
       )
       .get().n,
     1,
@@ -268,7 +272,7 @@ test("inference reservations enforce per-turn/day cap; not_started releases and 
     ),
   );
   f.db
-    .prepare("UPDATE home_social_turns SET status='running' WHERE id=?")
+    .prepare("UPDATE habitat_social_turns SET status='running' WHERE id=?")
     .run(queued.turnId);
   const resources = new SocialResources(
     f.runtime,
@@ -287,7 +291,7 @@ test("inference reservations enforce per-turn/day cap; not_started releases and 
     status: "not_started",
   });
   assert.equal(
-    f.db.prepare("SELECT reserved FROM home_social_usage").get().reserved,
+    f.db.prepare("SELECT reserved FROM habitat_social_usage").get().reserved,
     0,
   );
   const second = await resources.reserveInference({
@@ -299,7 +303,7 @@ test("inference reservations enforce per-turn/day cap; not_started releases and 
     status: "unknown",
   });
   assert.equal(
-    f.db.prepare("SELECT reserved FROM home_social_usage").get().reserved,
+    f.db.prepare("SELECT reserved FROM habitat_social_usage").get().reserved,
     110,
   );
   await assert.rejects(
@@ -307,7 +311,8 @@ test("inference reservations enforce per-turn/day cap; not_started releases and 
     /SOCIAL_RESOURCE_LIMIT/,
   );
   assert.equal(
-    f.db.prepare("SELECT started_at FROM home_social_turns").get().started_at,
+    f.db.prepare("SELECT started_at FROM habitat_social_turns").get()
+      .started_at,
     null,
   );
 });
@@ -331,23 +336,23 @@ test("future consent activates exactly once with the agreed first speaker and ac
   }).result;
   assert.equal(decision.status, "proposed");
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
     0,
   );
   f.setNow(2000);
-  const row = f.db.prepare("SELECT * FROM home_social_windows").get();
+  const row = f.db.prepare("SELECT * FROM habitat_social_windows").get();
   f.store.transaction((now) => f.exchange.activate(row, now));
   f.store.transaction((now) => f.exchange.activate(row, now));
-  const w = f.db.prepare("SELECT * FROM home_social_windows").get();
+  const w = f.db.prepare("SELECT * FROM habitat_social_windows").get();
   assert.equal(w.started_at, 2000);
   assert.equal(w.deadline, 602000);
   assert.equal(
-    f.db.prepare("SELECT actor_generation FROM home_social_dispatches").get()
+    f.db.prepare("SELECT actor_generation FROM habitat_social_dispatches").get()
       .actor_generation,
     "gb",
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
     1,
   );
 });
@@ -370,16 +375,16 @@ test("missed latest start expires without moving the interval or launching a tur
   f.setNow(3001);
   f.store.transaction((now) =>
     f.exchange.activate(
-      f.db.prepare("SELECT * FROM home_social_windows").get(),
+      f.db.prepare("SELECT * FROM habitat_social_windows").get(),
       now,
     ),
   );
   assert.equal(
-    f.db.prepare("SELECT status FROM home_social_windows").get().status,
+    f.db.prepare("SELECT status FROM habitat_social_windows").get().status,
     "expired",
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
     0,
   );
 });
@@ -401,7 +406,7 @@ test("terms revisions require exact consent; tightening takes min while relaxati
       }),
     /REVISION_CONFLICT/,
   );
-  const w = f.db.prepare("SELECT * FROM home_social_windows").get();
+  const w = f.db.prepare("SELECT * FROM habitat_social_windows").get();
   f.config.homeSocial.durationMinutes = 20;
   f.config.homeSocial.maxTurns = 12;
   assert.equal(f.exchange.effective(w).durationMinutes, 10);
@@ -430,33 +435,33 @@ for (const maximum of [2, 12])
     for (let i = 0; i < maximum; i++) {
       const d = f.db
         .prepare(
-          "SELECT * FROM home_social_dispatches WHERE status='queued' LIMIT 1",
+          "SELECT * FROM habitat_social_dispatches WHERE status='queued' LIMIT 1",
         )
         .get();
       assert.ok(d);
       f.db
         .prepare(
-          "UPDATE home_social_dispatches SET status='completed' WHERE id=?",
+          "UPDATE habitat_social_dispatches SET status='completed' WHERE id=?",
         )
         .run(d.id);
       f.db
         .prepare(
-          "UPDATE home_social_turns SET status='completed',batch_sealed=1,message_count=1 WHERE id=?",
+          "UPDATE habitat_social_turns SET status='completed',batch_sealed=1,message_count=1 WHERE id=?",
         )
         .run(d.turn_id);
       f.db
         .prepare(
-          "UPDATE home_social_windows SET turns_used=turns_used+1 WHERE id=?",
+          "UPDATE habitat_social_windows SET turns_used=turns_used+1 WHERE id=?",
         )
         .run(d.window_id);
       f.db
         .prepare(
-          "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,'visit','a',?,?,'synthetic','[]','[]',1000)",
+          "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,'visit','a',?,?,'synthetic','[]','[]',1000)",
         )
         .run(`m-${i}`, d.actor_generation, i);
       f.db
         .prepare(
-          "INSERT INTO home_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,'visit',?,'message_committed',1000,?)",
+          "INSERT INTO habitat_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,'visit',?,'message_committed',1000,?)",
         )
         .run(
           `e-${i}`,
@@ -466,23 +471,23 @@ for (const maximum of [2, 12])
       f.store.transaction((now) =>
         f.exchange.finishBatch(
           f.db
-            .prepare("SELECT * FROM home_social_turns WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
             .get(d.turn_id),
           now,
         ),
       );
     }
     assert.equal(
-      f.db.prepare("SELECT turns_used FROM home_social_windows").get()
+      f.db.prepare("SELECT turns_used FROM habitat_social_windows").get()
         .turns_used,
       maximum,
     );
     assert.equal(
-      f.db.prepare("SELECT count(*) n FROM home_social_dispatches").get().n,
+      f.db.prepare("SELECT count(*) n FROM habitat_social_dispatches").get().n,
       maximum,
     );
     assert.equal(
-      f.db.prepare("SELECT status FROM home_social_windows").get().status,
+      f.db.prepare("SELECT status FROM habitat_social_windows").get().status,
       "closed",
     );
   });
@@ -496,16 +501,16 @@ test("turn-only windows accept no token budget and later tightening cannot relax
     visitId: "visit",
   }).result;
   let w = f.db
-    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
     .get(proposal.windowId);
   assert.equal(f.exchange.effective(w).resourceBudget, null);
   f.config.homeSocial.resourceBudget = explicit;
   const tightened = f.exchange.effective(w);
   assert.deepEqual(tightened.resourceBudget, explicit);
   f.db
-    .prepare("UPDATE home_social_windows SET effective_limits=? WHERE id=?")
+    .prepare("UPDATE habitat_social_windows SET effective_limits=? WHERE id=?")
     .run(JSON.stringify(tightened), w.id);
-  w = f.db.prepare("SELECT * FROM home_social_windows WHERE id=?").get(w.id);
+  w = f.db.prepare("SELECT * FROM habitat_social_windows WHERE id=?").get(w.id);
   f.config.homeSocial.resourceBudget = null;
   assert.deepEqual(f.exchange.effective(w).resourceBudget, explicit);
 });

@@ -77,3 +77,28 @@ test("cut garden history keeps sparse keys, privacy, reader offsets and atomic n
     3,
   );
 });
+
+test("garden rule facts use the due time inside the current world backlog", () => {
+  const world = new WorldKernel(":memory:", { create: true, clock: () => 0 });
+  try {
+    world.initialize();
+    world.db.exec("UPDATE world SET logical_ms=200,target_ms=4000");
+    const fact = { type: "mature", clock: 19, source: "growth" };
+    for (const invalid of [100, 4001, 2.5])
+      assert.throws(
+        () => recordGardenFact(world.db, fact, invalid),
+        /GAIA_RULE_STATE_INVALID/,
+      );
+    const id = recordGardenFact(world.db, fact, 850);
+    assert.equal(
+      world.db
+        .prepare(
+          "SELECT at_ms FROM events JOIN history_garden_facts ON seq=event_seq WHERE id=?",
+        )
+        .get(id).at_ms,
+      850,
+    );
+  } finally {
+    world.close();
+  }
+});

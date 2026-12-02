@@ -158,8 +158,8 @@ test("current home and scene permissions and identity fence stored photos and de
     );
     permission.enabled = true;
   }
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  f.runtime.homeSocial.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), f.ctx.agentId);
   assert.equal(result[mediaLease](), false);
   assert.equal(
@@ -189,7 +189,9 @@ test("ordinary furniture changes keep old photos; only visible rendered taglines
     ).status,
     "sent",
   );
-  f.store.db.prepare("DELETE FROM home_social_item_proofs").run();
+  f.runtime.home.rooms.store.db
+    .prepare("DELETE FROM habitat_room_item_proofs")
+    .run();
   assert(
     (
       await f.runtime.callTool(f.ctx, "sticker_read", {

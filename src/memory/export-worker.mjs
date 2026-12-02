@@ -1,6 +1,11 @@
 import { socialSafeExportRow } from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import fs from "node:fs";
+import {
+  attachWorldEvidence,
+  initializeWorldEvidence,
+  reconcileBoardWithdrawals,
+} from "../dream/board-history.mjs";
 import { DatabaseSync, backup } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
 import { EXPORT_TABLES, exportDigest, exportHeader } from "./export-format.mjs";
@@ -114,7 +119,50 @@ try {
     const { MemoryStore } = await import("./store.mjs");
     new MemoryStore(snapshot).close();
   }
-  db = new DatabaseSync(snapshot, { readOnly: true });
+  // Redact on the private copy before streaming any derivative text.
+  db = new DatabaseSync(snapshot);
+  const table = (name) =>
+    Boolean(
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+        .get(name),
+    );
+  let evidence = workerData.evidence;
+  const paired =
+    table("gaia_host_identity") &&
+    db
+      .prepare("SELECT world_id FROM gaia_host_identity WHERE singleton=1")
+      .get()?.world_id;
+  if (!evidence && workerData.worldFile && paired)
+    evidence = { file: workerData.worldFile, worldId: paired };
+  if (paired && (!evidence || evidence.worldId !== paired))
+    throw Error("EXPORT_SOURCE_CHANGED");
+  if (evidence) {
+    initializeWorldEvidence(db);
+    attachWorldEvidence(db, evidence.file, evidence.worldId);
+    reconcileBoardWithdrawals(db);
+    db.exec(
+      `CREATE TEMP VIEW export_residents AS SELECT agent_id,generation,active FROM gaia_evidence.habitat_residents`,
+    );
+  } else if (workerData.offline && table("home_identities")) {
+    // A stopped legacy installation can still export via its private offline snapshot.
+    db.exec(
+      "CREATE TEMP VIEW export_residents AS SELECT agent_id,generation,active FROM main.home_identities",
+    );
+  } else {
+    db.exec(
+      "CREATE TEMP VIEW export_residents(agent_id,generation,active) AS SELECT NULL,NULL,NULL WHERE 0",
+    );
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM cognition_evidence WHERE agent_id=? AND source_type='board' LIMIT 1",
+        )
+        .get(agentId)
+    )
+      throw Error("EXPORT_SOURCE_CHANGED");
+  }
+  db.exec("PRAGMA query_only=ON");
   db.exec("PRAGMA cache_size=-2048; PRAGMA mmap_size=0");
   if (
     db.prepare("PRAGMA user_version").get().user_version !==
@@ -140,8 +188,8 @@ try {
       name === "diary_revisions"
         ? "diary_revisions r JOIN diaries d ON d.id=r.id WHERE d.agent_id=?"
         : name === "events"
-          ? `events r WHERE r.agent_id=? AND (r.kind<>'garden.item_gift' OR EXISTS (
-            SELECT 1 FROM home_identities h WHERE h.agent_id=r.agent_id AND h.active=1
+          ? `events r WHERE r.agent_id=? AND (r.kind NOT IN ('garden.item_gift','garden.gift') OR EXISTS (
+            SELECT 1 FROM export_residents h WHERE h.agent_id=r.agent_id AND h.active=1
             AND h.generation=json_extract(r.payload,'$.generation')
           ))`
           : `${name} r WHERE r.agent_id=?`;

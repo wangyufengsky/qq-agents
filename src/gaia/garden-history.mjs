@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS history_garden_facts (
  event_seq INTEGER UNIQUE REFERENCES events(seq)
 );
 CREATE INDEX IF NOT EXISTS history_garden_type_clock ON history_garden_facts(type,clock,id);
+CREATE TABLE IF NOT EXISTS history_garden_cut (id INTEGER PRIMARY KEY CHECK(id=1), last_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history_garden_start (
  id INTEGER PRIMARY KEY CHECK(id=1), clock REAL NOT NULL, legacy INTEGER NOT NULL
 );
@@ -73,16 +74,41 @@ export function importGardenHistory(memory, world) {
         throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
       count += objects;
     }
+    const head =
+      world
+        .prepare("SELECT coalesce(max(id),0) AS id FROM history_garden_facts")
+        .get()?.id ?? 0;
+    world
+      .prepare(
+        "INSERT INTO history_garden_cut VALUES(1,?) ON CONFLICT(id) DO NOTHING",
+      )
+      .run(head);
+    if (
+      world.prepare("SELECT last_id FROM history_garden_cut WHERE id=1").get()
+        ?.last_id !== head
+    )
+      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
     return count;
   });
 }
 
-/** @param {Db} db @param {Fact} fact */
+/** @param {Db} db @param {Fact} fact @param {number} [atMs] */
 export function recordGardenFact(
   db,
   { type, clock, plants = [], actor, source, detail = {}, key },
+  atMs,
 ) {
   const record = () => {
+    if (atMs !== undefined) {
+      if (
+        !Number.isSafeInteger(atMs) ||
+        atMs < 0 ||
+        !db
+          .prepare("SELECT 1 FROM world WHERE logical_ms<=? AND target_ms>=?")
+          .get(atMs, atMs)
+      )
+        throw Error("GAIA_RULE_STATE_INVALID");
+    }
     const row = db
       .prepare(
         `
@@ -111,10 +137,10 @@ export function recordGardenFact(
       const event = db
         .prepare(
           `INSERT INTO events(at_ms,type,place_id,rule,payload)
-        SELECT logical_ms,'garden.fact',CASE WHEN ?='private_gift' THEN NULL ELSE 'garden' END,'garden.history','{}' FROM world
+        SELECT coalesce(?,logical_ms),'garden.fact',CASE WHEN ?='private_gift' THEN NULL ELSE 'garden' END,'garden.history','{}' FROM world
         RETURNING seq`,
         )
-        .get(type);
+        .get(atMs ?? null, type);
       if (!event) throw Error("GAIA_HOST_UNAVAILABLE");
       db.prepare("UPDATE history_garden_facts SET event_seq=? WHERE id=?").run(
         event.seq,

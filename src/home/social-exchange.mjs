@@ -48,7 +48,7 @@ export class SocialExchange {
         if (
           this.db
             .prepare(
-              "SELECT 1 FROM home_social_windows w JOIN home_social_visits v ON v.id=w.visit_id WHERE w.status IN ('proposed','active') AND (v.host_generation IN (?,?) OR v.guest_generation IN (?,?))",
+              "SELECT 1 FROM habitat_social_windows w JOIN habitat_social_visits v ON v.id=w.visit_id WHERE w.status IN ('proposed','active') AND (v.host_generation IN (?,?) OR v.guest_generation IN (?,?))",
             )
             .get(
               visit.host_generation,
@@ -109,7 +109,7 @@ export class SocialExchange {
           expiresAt = terms.consentExpiresAt;
         this.db
           .prepare(
-            "INSERT INTO home_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,consent,effective_limits,policy_revision,created_at,expires_at) VALUES(?,?,?,'proposed',?,?,?,?,?,?,?)",
+            "INSERT INTO habitat_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,consent,effective_limits,policy_revision,created_at,expires_at) VALUES(?,?,?,'proposed',?,?,?,?,?,?,?)",
           )
           .run(
             id,
@@ -137,7 +137,7 @@ export class SocialExchange {
   window(ctx, id, active = false) {
     const b = this.binding(ctx),
       w = this.db
-        .prepare("SELECT * FROM home_social_windows WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
         .get(id);
     if (!w || b.target.kind !== "visit" || w.visit_id !== b.target.id)
       throw Error("IDENTITY_DENIED");
@@ -182,12 +182,12 @@ export class SocialExchange {
           };
         this.db
           .prepare(
-            "UPDATE home_social_windows SET consent=?,revision=revision+1 WHERE id=?",
+            "UPDATE habitat_social_windows SET consent=?,revision=revision+1 WHERE id=?",
           )
           .run(JSON.stringify(consent), w.id);
         return this.activate(
           this.db
-            .prepare("SELECT * FROM home_social_windows WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
             .get(w.id),
           now,
         );
@@ -224,11 +224,11 @@ export class SocialExchange {
     );
     this.db
       .prepare(
-        "UPDATE home_social_windows SET status='active',revision=revision+1,started_at=?,deadline=?,effective_limits=? WHERE id=? AND status='proposed'",
+        "UPDATE habitat_social_windows SET status='active',revision=revision+1,started_at=?,deadline=?,effective_limits=? WHERE id=? AND status='proposed'",
       )
       .run(now, deadline, JSON.stringify(limits), w.id);
     const active = this.db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(w.id);
     this.enqueue(
       identity,
@@ -273,7 +273,9 @@ export class SocialExchange {
   enqueue(identity, target, mode, w, now, dedupe) {
     if (!this.db.isTransaction) throw Error("SOCIAL_TRANSACTION_REQUIRED");
     const prior = this.db
-      .prepare("SELECT turn_id FROM home_social_dispatches WHERE dedupe_key=?")
+      .prepare(
+        "SELECT turn_id FROM habitat_social_dispatches WHERE dedupe_key=?",
+      )
       .get(dedupe);
     if (prior) return { turnId: prior.turn_id, historicalReplay: true };
     const b = this.service.targetBinding(identity, target),
@@ -285,7 +287,7 @@ export class SocialExchange {
       deadline = Math.min(b.deadline, w?.deadline || b.deadline);
     this.db
       .prepare(
-        "INSERT INTO home_social_turns(id,visit_id,window_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)",
+        "INSERT INTO habitat_social_turns(id,visit_id,window_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)",
       )
       .run(
         turnId,
@@ -305,7 +307,7 @@ export class SocialExchange {
       );
     this.db
       .prepare(
-        "INSERT INTO home_social_dispatches(id,dedupe_key,turn_id,visit_id,window_id,actor_generation,target_kind,target_id,target_host_generation,target_guest_generation,mode,status,epoch,fence,not_before,deadline,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)",
+        "INSERT INTO habitat_social_dispatches(id,dedupe_key,turn_id,visit_id,window_id,actor_generation,target_kind,target_id,target_host_generation,target_guest_generation,mode,status,epoch,fence,not_before,deadline,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)",
       )
       .run(
         id,
@@ -327,7 +329,7 @@ export class SocialExchange {
       );
     this.db
       .prepare(
-        "INSERT INTO home_social_outbox(id,dedupe_key,entity_id,type,metadata,status,epoch,fence,created_at) VALUES(?,?,?,'social-dispatch',?,'pending',?,?,?)",
+        "INSERT INTO habitat_social_outbox(id,dedupe_key,entity_id,type,metadata,status,epoch,fence,created_at) VALUES(?,?,?,'social-dispatch',?,'pending',?,?,?)",
       )
       .run(
         randomUUID(),
@@ -400,7 +402,7 @@ export class SocialExchange {
       apply: (/** @type {any} */ { now }) => {
         const w = this.window(ctx, args.windowId, true),
           turn = this.db
-            .prepare("SELECT * FROM home_social_turns WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
             .get(b.turnId);
         if (
           w.status !== "active" ||
@@ -415,7 +417,7 @@ export class SocialExchange {
         if (args.handoff !== undefined)
           saveSocialHandoff(this.runtime, ctx, args.handoff, now);
         this.db
-          .prepare("UPDATE home_social_turns SET batch_sealed=1 WHERE id=?")
+          .prepare("UPDATE habitat_social_turns SET batch_sealed=1 WHERE id=?")
           .run(turn.id);
         ctx.socialYielded = true;
         // Scheduling waits until the current physical model context is disposed.
@@ -431,12 +433,12 @@ export class SocialExchange {
   /** @param {any} turn @param {number} now */
   finishBatch(turn, now) {
     const w = this.db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(turn.window_id);
     if (!w || w.status !== "active") return;
     const limits = this.effective(w);
     const visit = this.db
-      .prepare("SELECT * FROM home_social_visits WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
       .get(w.visit_id);
     const next =
       turn.actor_generation === visit.host_generation
@@ -456,7 +458,7 @@ export class SocialExchange {
     };
     const candidates = this.db
       .prepare(
-        "SELECT m.* FROM home_social_events e JOIN home_social_messages m ON m.id=json_extract(e.metadata,'$.messageId') WHERE e.type='message_committed' AND json_extract(e.metadata,'$.turnId')=? AND m.visit_id=? AND m.retracted_at IS NULL AND m.hidden_at IS NULL AND m.body_cleared_at IS NULL",
+        "SELECT m.* FROM habitat_social_events e JOIN habitat_social_messages m ON m.id=json_extract(e.metadata,'$.messageId') WHERE e.type='message_committed' AND json_extract(e.metadata,'$.turnId')=? AND m.visit_id=? AND m.retracted_at IS NULL AND m.hidden_at IS NULL AND m.body_cleared_at IS NULL",
       )
       .all(turn.id, w.visit_id);
     const readable = candidates.some((/** @type {any} */ row) => {

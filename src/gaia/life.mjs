@@ -60,7 +60,7 @@ const prompts = {
 /** @typedef {{world:{db:Db},worldId:string,generation:string,memory:Memory}} Scope */
 /** @typedef {{place:{id:string},avatar:{id:string},entities:{id:string}[]}} View */
 /** @typedef {{source:"world"|"garden",seq:number,type:string,rootSeq?:number}} Ref */
-/** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null,rootSeq?:number,relation?:"public"|"participant"}} Source */
+/** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null,rootSeq?:number,journalType?:string,relation?:"public"|"participant"}} Source */
 /** @typedef {{key:string,priority:number,prompt:keyof typeof prompts,intentIds:string[]}} Relevance */
 /** @typedef {{id:string,key:string,source:Ref,priority:number,readyAt:number,expiresAt:number,attempts:number,status:"pending"|"reserved"|"unknown"|"presented",intentIds?:string[],turnId?:string,settledAt?:number}} Candidate */
 /** @typedef {{worldId:string,generation:string,worldSeq:number,gardenSeq:number,epoch:string,nextAt:number,queue:Candidate[]}} Queue */
@@ -68,7 +68,7 @@ const prompts = {
 const worldRows =
   "SELECT seq,type,entity_id AS entityId,place_id AS placeId,cause_seq AS causeSeq,request_id AS requestId,payload FROM events";
 const gardenRows =
-  "SELECT id AS seq,type,plants,clock,CASE WHEN actor_kind='agent' THEN actor_id END AS actorId FROM garden_facts";
+  "SELECT id AS seq,type,plants,clock,CASE WHEN actor_kind='agent' THEN actor_id END AS actorId FROM history_garden_facts";
 
 /** @param {Db} db @param {"world"|"garden"} source */
 function head(db, source) {
@@ -77,7 +77,7 @@ function head(db, source) {
       .prepare(
         source === "world"
           ? "SELECT coalesce(max(seq),0) AS seq FROM events"
-          : "SELECT coalesce(max(id),0) AS seq FROM garden_facts",
+          : "SELECT coalesce((SELECT last_id FROM history_garden_cut WHERE id=1),0) AS seq",
       )
       .get()?.seq,
   );
@@ -86,16 +86,35 @@ function head(db, source) {
 /** @param {Db} db @param {number} after */
 function gardenPage(db, after) {
   return /** @type {Source[]} */ (
-    db.prepare(gardenRows + " WHERE id>? ORDER BY id LIMIT ?").all(after, PAGE)
+    db
+      .prepare(
+        gardenRows +
+          " WHERE id>? AND id<=(SELECT last_id FROM history_garden_cut WHERE id=1) AND event_seq IS NULL ORDER BY id LIMIT ?",
+      )
+      .all(after, PAGE)
   );
 }
 
 /** @param {Scope} scope @param {Ref} ref */
 function sourceFact(scope, ref) {
+  if (ref.source === "world" && ref.type === "garden.fact") {
+    const fact = scope.world.db
+      .prepare(gardenRows + " WHERE event_seq=? AND type<>'private_gift'")
+      .get(ref.seq);
+    return (
+      fact &&
+      /** @type {Source} */ ({
+        ...fact,
+        seq: ref.seq,
+        type: ref.type,
+        journalType: String(fact.type),
+      })
+    );
+  }
   const row =
     ref.source === "world"
       ? scope.world.db.prepare(worldRows + " WHERE seq=?").get(ref.seq)
-      : scope.memory.db
+      : scope.world.db
           .prepare(gardenRows + " WHERE id=? AND type<>'private_gift'")
           .get(ref.seq);
   return row?.type === ref.type ? /** @type {Source} */ (row) : undefined;
@@ -200,7 +219,8 @@ export class GaiaLife {
 
   /** @param {Scope} scope @param {Agent} agent @param {View} view @param {Ref["source"]} source @param {Source} event @returns {Relevance|undefined} */
   #relevance(scope, agent, view, source, event) {
-    const { type } = event;
+    const type = event.journalType ?? event.type;
+    if (event.journalType) source = "garden";
     let own,
       ordinary,
       entityId = event.entityId ?? null,
@@ -289,7 +309,7 @@ export class GaiaLife {
     if (
       !state ||
       state.worldSeq > head(scope.world.db, "world") ||
-      state.gardenSeq > head(scope.memory.db, "garden")
+      state.gardenSeq > head(scope.world.db, "garden")
     )
       return undefined;
     try {
@@ -338,7 +358,7 @@ export class GaiaLife {
     const r = this.runtime,
       now = r.now();
     const worldHead = head(scope.world.db, "world"),
-      gardenHead = head(scope.memory.db, "garden");
+      gardenHead = head(scope.world.db, "garden");
     const stored = this.#state(scope);
     if (
       stored?.epoch === this.#epoch &&
@@ -388,7 +408,7 @@ export class GaiaLife {
           return event ? [event] : [];
         },
       );
-      const garden = gardenPage(scope.memory.db, state.gardenSeq);
+      const garden = gardenPage(scope.world.db, state.gardenSeq);
       if (world.length || garden.length) {
         const view = this.#view(agent);
         for (const source of /** @type {const} */ (["world", "garden"])) {
