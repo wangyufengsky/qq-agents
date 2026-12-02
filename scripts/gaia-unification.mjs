@@ -10,6 +10,7 @@ import {
   verifyWorldCut,
 } from "../src/gaia/migration-snapshot.mjs";
 
+import { probeInstalledWorld } from "../src/updates/world-preflight.mjs";
 import { retireWorldSource } from "../src/gaia/migration-retire.mjs";
 import {
   publishWorldCut,
@@ -20,6 +21,10 @@ import {
 /** @typedef {{data:string,config?:string,snapshot:string,destination:string}} Inputs */
 /** @type {Record<string,{required:(keyof Inputs)[],optional?:(keyof Inputs)[],run:(options:Inputs)=>unknown}>} */
 const commands = {
+  "runtime-probe": {
+    required: ["data"],
+    run: ({ data }) => probeInstalledWorld(data),
+  },
   inventory: {
     required: ["data"],
     optional: ["config"],

@@ -7,6 +7,7 @@
 //   node src/cli/setup.mjs unpause --confirm [--data dir]  (console running with --live)
 //
 // Every command prints one JSON object and never prints a secret value.
+import { selectedWorldPaths } from "../gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -224,7 +225,7 @@ export function init({
   env = process.env,
 }) {
   assertStopped(root);
-  const configFile = path.join(root, "config.json");
+  const configFile = selectedWorldPaths(root).config;
   if (fs.existsSync(configFile) && !force) throw Error("CONFIG_EXISTS");
   const config = buildConfig(answers);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -305,7 +306,7 @@ export function init({
 
 export function goLive({ root }) {
   assertStopped(root);
-  const file = path.join(root, "config.json");
+  const file = selectedWorldPaths(root).config;
   const config = validatePersistedConfig(
     JSON.parse(fs.readFileSync(file, "utf8")),
   );
@@ -334,7 +335,7 @@ export function goLive({ root }) {
 
 export async function unpause({ root, fetchImpl = fetch, wait = 30000 }) {
   const config = JSON.parse(
-    fs.readFileSync(path.join(root, "config.json"), "utf8"),
+    fs.readFileSync(selectedWorldPaths(root).config, "utf8"),
   );
   const token = fs.readFileSync(path.join(root, "admin-token"), "utf8").trim();
   const base = `http://127.0.0.1:${config.port}`;
@@ -442,7 +443,7 @@ async function main(argv) {
     const policy = all
       ? undefined
       : validatePersistedConfig(
-          JSON.parse(fs.readFileSync(path.join(root, "config.json"), "utf8")),
+          JSON.parse(fs.readFileSync(selectedWorldPaths(root).config, "utf8")),
         ).desktopHome;
     return prepareDesktopDependencies({ root, policy, all });
   }

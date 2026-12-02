@@ -21,6 +21,7 @@ import { importWorldSocial } from "./habitat-social-import.mjs";
 import { importGardenAuxiliary } from "./garden-auxiliary-import.mjs";
 import { bindNativeGardenTables } from "./ecology-rule-tables.mjs";
 import { initializeGardenRuleTables } from "./ecology-rule-schema.mjs";
+import { installCultivatedGardenCommands } from "./ecology-garden-commands.mjs";
 import { installCultivatedCalendarQueue } from "./ecology-calendar-queue.mjs";
 import { importGardenHistory } from "./garden-history.mjs";
 
@@ -64,6 +65,7 @@ export function domainImports(memory, previous, world) {
         const cut = readCultivatedCutpoint(memory);
         if (cut) {
           importCultivatedCutpoint(world, cut);
+          installCultivatedGardenCommands(world, cut.settings);
           installCultivatedCalendarQueue(world);
         }
       },

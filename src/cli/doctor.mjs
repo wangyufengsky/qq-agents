@@ -4,6 +4,7 @@
 //
 // Read-only: it never sends a QQ message, never changes config and never
 // prints a secret value. Exit code 1 when any check fails.
+import { selectedWorldPaths } from "../gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -119,7 +120,7 @@ export async function runDoctor({
     );
   }
 
-  const configFile = path.join(root, "config.json");
+  const configFile = selectedWorldPaths(root).config;
   let config;
   try {
     config = validatePersistedConfig(

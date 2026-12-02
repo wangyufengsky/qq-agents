@@ -1,4 +1,5 @@
 // @ts-check
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -30,6 +31,8 @@ async function main([command, ...args]) {
   const { data, backup } = values;
   if (!data?.trim() || !backup?.trim()) throw invalid();
   const root = path.resolve(data);
+  if (selectedWorldPaths(root).current)
+    throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
   const memoryFile = path.join(root, "memory.sqlite");
   const worldFile = path.join(root, "gaia", "gaia.sqlite");
   if (

@@ -1,4 +1,5 @@
 // @ts-check
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { MemoryStore } from "../src/memory/store.mjs";
@@ -17,7 +18,11 @@ if (
 const root = path.resolve(get("--data"));
 if (fs.existsSync(path.join(root, "process.lock")))
   throw Error("STOP_DESTINATION_BEFORE_EXPORT_OR_RESTORE");
-const file = path.join(root, "memory.sqlite");
+const selected = selectedWorldPaths(
+  root,
+  args.includes("--config") ? get("--config") : undefined,
+);
+const file = path.join(selected.data, "memory.sqlite");
 const controller = new AbortController();
 const cancel = () => controller.abort();
 process.once("SIGINT", cancel);
@@ -41,16 +46,14 @@ try {
     await exportToFile({ file }, agentId, get("--file"), {
       offline: true,
       worldFile: path.join(
-        args.includes("--config")
-          ? path.dirname(path.resolve(get("--config")))
-          : root,
+        path.dirname(selected.config),
         "gaia",
         "gaia.sqlite",
       ),
       signal: controller.signal,
     });
     console.log(
-      "Private export written. Referenced media remains in data directory/media; back it up separately.",
+      "Private export written. Back up both media directories in the selected data generation.",
     );
   }
 } finally {

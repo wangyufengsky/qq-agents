@@ -87,7 +87,22 @@ export function selectedWorldPaths(root, config) {
 
 /** @param {ReturnType<typeof selectedWorldPaths>} paths */
 export function checkWorldStartup(paths) {
-  if (paths.current) return;
+  if (paths.current) {
+    const world = new DatabaseSync(
+      path.join(paths.data, "gaia", "gaia.sqlite"),
+      { readOnly: true },
+    );
+    try {
+      if (
+        world.prepare("SELECT id FROM world").get()?.id !==
+        paths.current.worldId
+      )
+        throw conflict();
+    } finally {
+      world.close();
+    }
+    return;
+  }
   const file = path.join(paths.data, "memory.sqlite");
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
   const db = new DatabaseSync(file, { readOnly: true });

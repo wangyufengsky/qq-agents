@@ -4,6 +4,11 @@ import { randomUUID } from "node:crypto";
 import spawn from "cross-spawn";
 import { DatabaseSync } from "node:sqlite";
 import { FrameworkKnowledge } from "../core/framework-knowledge.mjs";
+import { selectedWorldPaths } from "../gaia/generation.mjs";
+import {
+  assertWorldRestoreAllowed,
+  hasPublishedGeneration,
+} from "./world-preflight.mjs";
 import { updateDirectory } from "./paths.mjs";
 import { compareVersions, releaseTag, UPDATE_REPOSITORY } from "./releases.mjs";
 
@@ -211,9 +216,26 @@ export async function stageRelease({
 }
 
 function entries(root) {
+  const cold = new Set([
+    "config.json",
+    "gaia",
+    "memory.sqlite",
+    "memory.sqlite-shm",
+    "memory.sqlite-wal",
+    "media",
+    "world-media",
+    "files",
+    "voices",
+  ]);
+  const selected = hasPublishedGeneration(root);
   return fs
     .readdirSync(root)
-    .filter((name) => name !== updateDirectory && name !== "process.lock");
+    .filter(
+      (name) =>
+        name !== updateDirectory &&
+        name !== "process.lock" &&
+        !(selected && cold.has(name)),
+    );
 }
 function audit(file) {
   const st = fs.lstatSync(file);
@@ -278,6 +300,15 @@ function copySnapshot(source, destination) {
   }
 }
 function validateSnapshot(root) {
+  const selected = selectedWorldPaths(root);
+  if (selected.data !== root) {
+    // Validate the selected payload; the frozen files are offline recovery material.
+    validatePayload(selected.data);
+    return;
+  }
+  validatePayload(root);
+}
+function validatePayload(root) {
   for (const name of [
     "config.json",
     "admin-token",
@@ -330,6 +361,7 @@ export function backupData(root, destination) {
 export function restoreData(root, backup, failed) {
   if (fs.existsSync(path.join(root, "process.lock")))
     throw Error("UPDATE_PROCESS_STILL_RUNNING");
+  assertWorldRestoreAllowed(root, backup);
   audit(backup);
   validateSnapshot(backup);
   fs.mkdirSync(failed, { mode: 0o700 });

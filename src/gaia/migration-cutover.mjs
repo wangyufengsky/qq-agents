@@ -227,14 +227,17 @@ export async function openPublishedWorld({ data, snapshot, now = Date.now }) {
           !Number.isSafeInteger(intent.from) ||
           !Number.isSafeInteger(intent.to) ||
           intent.to < intent.from ||
-          (wall !== intent.from && wall !== intent.to) ||
+          (wall !== (intent.before ?? intent.from) && wall !== intent.to) ||
           databaseFingerprint(db, { wallHigh: intent.from }) !== seal.worldHash
         )
           throw conflict();
+        const to = Math.max(at, wall, intent.to);
+        if (to !== intent.to)
+          writeState(activation, { ...intent, before: wall, to });
         if (
           db
             .prepare("UPDATE world SET wall_high_ms=? WHERE id=?")
-            .run(intent.to, current.worldId).changes !== 1
+            .run(to, current.worldId).changes !== 1
         )
           throw conflict();
       });
