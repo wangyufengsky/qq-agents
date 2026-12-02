@@ -8,7 +8,7 @@ import { updateDirectory } from "./paths.mjs";
 import { compareVersions, releaseTag, UPDATE_REPOSITORY } from "./releases.mjs";
 
 export { updateDirectory } from "./paths.mjs";
-function syncDirectory(directory) {
+export function syncDirectory(directory) {
   let fd;
   try {
     fd = fs.openSync(directory, "r");

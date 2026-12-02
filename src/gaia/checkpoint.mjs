@@ -205,8 +205,29 @@ function closeBackupJournal(file) {
   }
 }
 
-/** @param {{world:string,memory:string,destination:string}} options */
-export async function createGaiaCheckpoint({ world, memory, destination }) {
+/** @template T @param {string[]} sources @param {()=>Promise<T>} capture */
+export async function withSourceWriteLocks(sources, capture) {
+  const locks = [];
+  try {
+    for (const source of [...sources].sort()) {
+      // Read-only backup connections see the same committed cut while writers wait.
+      const db = new DatabaseSync(pathToFileURL(source).href + "?mode=rw");
+      locks.push(db);
+      db.exec("PRAGMA busy_timeout=1500; BEGIN IMMEDIATE");
+    }
+    return await capture();
+  } finally {
+    for (const db of locks.reverse()) db.close();
+  }
+}
+
+/** @param {{world:string,memory:string,destination:string,captureCut?:()=>Promise<void>}} options */
+export async function createGaiaCheckpoint({
+  world,
+  memory,
+  destination,
+  captureCut,
+}) {
   plainFile(world);
   plainFile(memory);
   world = fs.realpathSync(world);
@@ -214,28 +235,19 @@ export async function createGaiaCheckpoint({ world, memory, destination }) {
   if (world === memory) throw Error("BACKUP_SAME_PATH");
 
   return inNewDirectory(destination, async () => {
-    const locks = [];
-    try {
-      for (const source of [world, memory].sort()) {
-        // Own both SQLite writer locks at once. Separate read-only backup
-        // connections can still read the unchanged committed snapshots.
-        const db = new DatabaseSync(pathToFileURL(source).href + "?mode=rw");
-        locks.push(db);
-        db.exec("PRAGMA busy_timeout=1500; BEGIN IMMEDIATE");
-      }
+    await withSourceWriteLocks([world, memory], async () => {
       await backupDatabase(world, path.join(destination, worldFile));
       await backupDatabase(memory, path.join(destination, memoryFile));
-    } finally {
-      for (const db of locks.reverse()) db.close();
-    }
+      await captureCut?.();
+    });
     for (const name of [worldFile, memoryFile])
       closeBackupJournal(path.join(destination, name));
     return complete(destination, await describePair(destination));
   });
 }
 
-/** @param {{source:string,destination:string}} options */
-export async function restoreGaiaCheckpoint({ source, destination }) {
+/** @param {string} source */
+function readCheckpoint(source) {
   if (
     !isDeepStrictEqual(
       fs.readdirSync(source).sort(),
@@ -254,6 +266,19 @@ export async function restoreGaiaCheckpoint({ source, destination }) {
     throw invalid();
   }
 
+  return manifest;
+}
+
+/** @param {string} source */
+export async function verifyGaiaCheckpoint(source) {
+  const expected = readCheckpoint(source);
+  if (!isDeepStrictEqual(await describePair(source), expected)) throw invalid();
+  return expected;
+}
+
+/** @param {{source:string,destination:string}} options */
+export async function restoreGaiaCheckpoint({ source, destination }) {
+  const manifest = readCheckpoint(source);
   return inNewDirectory(destination, async () => {
     for (const name of [worldFile, memoryFile]) {
       const file = path.join(source, name);

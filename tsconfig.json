@@ -63,6 +63,7 @@
     "scripts/backup.mjs",
     "scripts/gaia-backup.mjs",
     "scripts/gaia-layout-migrate.mjs",
+    "scripts/gaia-unification.mjs",
     "scripts/gaia-packs.mjs",
     "scripts/check.mjs",
     "scripts/export.mjs",

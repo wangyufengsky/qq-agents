@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { stageWorldCut } from "../src/gaia/migration-stage.mjs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { config, temp } from "./helpers.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
+import { migrateSharedLayouts } from "../src/gaia/habitat-layout.mjs";
+import {
+  inspectWorldSource,
+  sharedSourceAtCut,
+} from "../src/gaia/migration-inventory.mjs";
+import {
+  snapshotWorldSource,
+  verifyWorldCut,
+} from "../src/gaia/migration-snapshot.mjs";
+
+const cli = fileURLToPath(
+  new URL("../scripts/gaia-unification.mjs", import.meta.url),
+);
+
+function setup(t, { paired = false, externalConfig = false } = {}) {
+  const base = temp(t);
+  const data = path.join(base, "instance");
+  const selected = externalConfig ? path.join(base, "configuration") : data;
+  fs.mkdirSync(data);
+  if (externalConfig) fs.mkdirSync(selected);
+  const policy = path.join(selected, "config.json");
+  fs.writeFileSync(policy, JSON.stringify(config(2)));
+  const memory = new MemoryStore(path.join(data, "memory.sqlite"));
+  t.after(() => memory.close());
+  memory.db.exec(
+    "INSERT INTO home_identities VALUES('agent-0','old-generation',1)",
+  );
+  const worldDir = path.join(selected, "gaia");
+  let world;
+  if (paired) {
+    fs.mkdirSync(worldDir);
+    world = new WorldKernel(path.join(worldDir, "gaia.sqlite"), {
+      create: true,
+      clock: () => 20,
+    });
+    t.after(() => world.close());
+    world.initialize();
+  }
+  return {
+    data,
+    base,
+    config: policy,
+    memory,
+    world,
+    worldDir,
+    destination: path.join(base, "cut"),
+  };
+}
+
+test("inventory reads committed WAL and preserves a legacy-only installation", (t) => {
+  const f = setup(t);
+  const inventory = () => inspectWorldSource(f.data, f.config);
+  const initial = inventory();
+  assert.equal(initial.source, "legacy");
+  assert.equal(initial.memorySchema, 12);
+  assert.equal(initial.worldSchema, null);
+  assert.equal(initial.sharedLayout.authority, "memory");
+  assert.ok(
+    initial.memoryTables.some((row) => row.name === "board_encounters"),
+  );
+  f.memory.db.exec(
+    "UPDATE home_identities SET generation='replacement-generation'",
+  );
+  const revised = inventory();
+  const find = (inv) =>
+    inv.memoryTables.find((row) => row.name === "home_identities");
+  assert.equal(find(initial).count, find(revised).count);
+  assert.notEqual(find(initial).sha256, find(revised).sha256);
+  assert.deepEqual(
+    revised,
+    JSON.parse(
+      execFileSync(process.execPath, [cli, "inventory", "--data", f.data]),
+    ),
+  );
+  assert.equal(fs.existsSync(f.worldDir), false);
+});
+
+test("a cut uses the effective external config and paired authority, preserves media, and rejects drift", async (t) => {
+  const f = setup(t, { paired: true, externalConfig: true });
+  migrateSharedLayouts(f.memory.db, f.world.db);
+  const worldHead = f.world.events().at(-1).seq;
+  const imgDir = path.join(f.data, "media", "agent-0");
+  fs.mkdirSync(imgDir, { recursive: true });
+  const image = Buffer.alloc(170000, 7);
+  fs.writeFileSync(path.join(imgDir, "sample.bin"), image);
+  const source = inspectWorldSource(f.data, f.config);
+  assert.equal(source.sharedLayout.authority, "world");
+  const lock = acquireProcessLock(f.data);
+  try {
+    await assert.rejects(snapshotWorldSource(f), /DATA_DIRECTORY_LOCKED/);
+    assert.equal(fs.existsSync(f.destination), false);
+  } finally {
+    lock.release();
+  }
+  const cut = await snapshotWorldSource(f);
+  assert.equal(cut.source, "paired");
+  assert.equal(f.world.events().at(-1).seq, worldHead);
+  assert.deepEqual(await verifyWorldCut(f.destination), cut);
+  const copied = path.join(
+    f.destination,
+    "resources",
+    "media",
+    "agent-0",
+    "sample.bin",
+  );
+  assert.deepEqual(fs.readFileSync(copied), image);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(f.destination, "inventory.json"))),
+    source,
+  );
+  fs.writeFileSync(copied, Buffer.alloc(image.length, 8));
+  await assert.rejects(
+    verifyWorldCut(f.destination),
+    /BACKUP_INTEGRITY_FAILED/,
+  );
+});
+
+test("legacy-only cut restores committed rows without creating a Gaia database", async (t) => {
+  const f = setup(t);
+  await snapshotWorldSource(f);
+  const db = new DatabaseSync(
+    path.join(f.destination, "database", "memory.sqlite"),
+    { readOnly: true },
+  );
+  try {
+    assert.equal(
+      db.prepare("SELECT generation FROM home_identities").get().generation,
+      "old-generation",
+    );
+  } finally {
+    db.close();
+  }
+  assert.equal(fs.existsSync(f.worldDir), false);
+  assert.equal(
+    fs.existsSync(path.join(f.destination, "database", "gaia.sqlite")),
+    false,
+  );
+  await assert.rejects(
+    snapshotWorldSource({ ...f, destination: path.join(f.data, "cut") }),
+    /BACKUP_SAME_PATH/,
+  );
+});
+
+test("inventory picks the last authoritative shared layout across interrupted imports and rollbacks", (t) => {
+  const f = setup(t, { paired: true });
+  migrateSharedLayouts(f.memory.db, f.world.db);
+  const choose = () => sharedSourceAtCut(f.memory.db, f.world.db).authority;
+  assert.equal(choose(), "world");
+  f.memory.db.exec("UPDATE habitat_layout_source SET phase='frozen'");
+  assert.equal(choose(), "world");
+  f.world.db.exec("UPDATE habitat_layout_target SET phase='sealed'");
+  assert.equal(choose(), "memory");
+  f.memory.db.exec("UPDATE habitat_layout_source SET phase='rollback'");
+  assert.equal(choose(), "world");
+  f.memory.db.exec("UPDATE habitat_layout_source SET phase='legacy'");
+  assert.equal(choose(), "memory");
+  f.world.db.exec(
+    "UPDATE habitat_layout_target SET source_id='different-source'",
+  );
+  assert.throws(choose, /GAIA_HABITAT_MIGRATION_CONFLICT/);
+});
+
+test("new, preconfigured, and missing known world states remain distinguishable", (t) => {
+  const root = temp(t);
+  assert.equal(inspectWorldSource(root).source, "new");
+  fs.writeFileSync(path.join(root, "config.json"), JSON.stringify(config(1)));
+  assert.equal(inspectWorldSource(root).source, "configured");
+  const m = new MemoryStore(path.join(root, "memory.sqlite"));
+  m.db.exec(
+    "CREATE TABLE gaia_host_identity(singleton INTEGER PRIMARY KEY,world_id TEXT); INSERT INTO gaia_host_identity VALUES(1,'known-world')",
+  );
+  m.close();
+  assert.throws(() => inspectWorldSource(root), /GAIA_HOST_UNAVAILABLE/);
+});
+
+test("consistent cuts share an installation and retries cannot re-pair or start a staged world", async (t) => {
+  const f = setup(t);
+  const first = await snapshotWorldSource(f);
+  const second = await snapshotWorldSource({
+    ...f,
+    destination: path.join(f.base, "second-cut"),
+  });
+  assert.equal(first.worldId, second.worldId);
+  assert.equal(first.installationId, second.installationId);
+  const options = {
+    snapshot: f.destination,
+    destination: path.join(f.base, "candidate"),
+  };
+  const stage = await stageWorldCut(options);
+  assert.equal(stage.phase, "staged");
+  assert.equal(stage.worldId, first.worldId);
+  assert.deepEqual(await stageWorldCut(options), stage);
+  const configFile = path.join(options.destination, "config.json");
+  const before = fs.readFileSync(configFile);
+  const child = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/main.mjs", import.meta.url)),
+      "--port",
+      "0",
+      "--data",
+      options.destination,
+      "--upgrade-hold",
+    ],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  assert.equal(child.status, 1);
+  assert.deepEqual(fs.readFileSync(configFile), before);
+  assert.equal(
+    fs.existsSync(path.join(options.destination, "admin-token")),
+    false,
+  );
+  assert.equal(fs.existsSync(f.worldDir), false);
+});
+
+test("source corruption in content-addressed media cannot become a verified cut", async (t) => {
+  const f = setup(t);
+  const dir = path.join(f.data, "media", "agent-0");
+  fs.mkdirSync(dir, { recursive: true });
+  const body = Buffer.from("content-addressed fixture");
+  const id = createHash("sha256").update(body).digest("hex");
+  fs.writeFileSync(
+    path.join(dir, id + ".json"),
+    JSON.stringify({ id, bytes: body.length }),
+  );
+  await assert.rejects(snapshotWorldSource(f), /BACKUP_INTEGRITY_FAILED/);
+  fs.writeFileSync(path.join(dir, id + ".bin"), body);
+  const cut = await snapshotWorldSource({
+    ...f,
+    destination: path.join(f.base, "complete"),
+  });
+  assert.equal(cut.source, "legacy");
+});

@@ -30,6 +30,7 @@ import { createServer } from "./server.mjs";
 import { Lifecycle } from "./transport/lifecycle.mjs";
 import { VoiceStore } from "./tools/voice.mjs";
 import { applyLocalSecrets } from "./core/local-secrets.mjs";
+import { requireOpenGeneration } from "./gaia/migration-stage.mjs";
 import { AutoResume } from "./core/auto-resume.mjs";
 
 const args = process.argv.slice(2),
@@ -64,6 +65,7 @@ try {
     (!Number.isSafeInteger(publicPort) || publicPort < 1 || publicPort > 65535)
   )
     throw Error("INVALID_PUBLIC_PORT");
+  requireOpenGeneration(root);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   // Same rule as scripts/robots.mjs: secrets.json fills variables the shell
   // did not set, so `npm start` works the same on Windows, Linux and Docker.

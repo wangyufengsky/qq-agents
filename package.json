@@ -79,6 +79,7 @@
     "scripts/gaia-packs.mjs",
     "scripts/gaia-backup.mjs",
     "scripts/gaia-layout-migrate.mjs",
+    "scripts/gaia-unification.mjs",
     "NOTICE.md"
   ],
   "qqAgentsUpdateProtocol": 1
