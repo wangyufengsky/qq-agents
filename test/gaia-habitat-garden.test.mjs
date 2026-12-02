@@ -7,6 +7,7 @@ import { Runtime } from "../src/core/runtime.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import test from "node:test";
 import { habitatGardenProjection } from "../src/gaia/habitat-garden.mjs";
+import { installCultivatedGardenCommands } from "../src/gaia/ecology-garden-commands.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import {
   importCultivatedCutpoint,
@@ -800,7 +801,11 @@ test("old garden_act and a Gaia service replay share one committed world economy
   runtime.config.agents[0].tools.push("garden_act");
   runtime.syncGaia();
   const world = runtime.gaia.boundWorld("agent-0");
-  importCultivatedCutpoint(world.db, readCultivatedCutpoint(garden.db));
+  const cutpoint = readCultivatedCutpoint(garden.db);
+  importCultivatedCutpoint(world.db, cutpoint);
+  withImmediateTransaction(world.db, () =>
+    installCultivatedGardenCommands(world.db, cutpoint.settings),
+  );
   withImmediateTransaction(world.db, () =>
     migrateLegacyGardenEconomy(garden.db, world.db),
   );
@@ -862,7 +867,11 @@ test("the administrator can craft and buy in Gaia and immediately gift to a role
     id: "agent-1",
     generation: runtime.home.generation("agent-1"),
   };
-  importCultivatedCutpoint(world.db, readCultivatedCutpoint(garden.db));
+  const cutpoint = readCultivatedCutpoint(garden.db);
+  importCultivatedCutpoint(world.db, cutpoint);
+  withImmediateTransaction(world.db, () =>
+    installCultivatedGardenCommands(world.db, cutpoint.settings),
+  );
   withImmediateTransaction(world.db, () => {
     migrateLegacyGardenEconomy(garden.db, world.db);
     addGardenHarvest(world.db, {

@@ -453,6 +453,24 @@ test("a confirmed public experience survives a move, while new delivery and with
     ).id,
   );
 
+  runtime.config.gaia.avatarRoles = [first, second];
+  runtime.gaia.tick();
+  assert.equal(runtime.gaia.boundWorld(bystander), undefined);
+  assert.ok(await runtime.callTool(later, "memory_read", { id: observed.id }));
+  assert.ok(dream().readLineage(observed.id));
+
+  const generation = runtime.home.generation(bystander);
+  const setGeneration = store.db.prepare(
+    "UPDATE home_identities SET generation=? WHERE agent_id=?",
+  );
+  setGeneration.run(randomUUID(), bystander);
+  await assert.rejects(
+    runtime.callTool(later, "memory_read", { id: observed.id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(dream().readLineage(observed.id), null);
+  setGeneration.run(generation, bystander);
+
   world.db
     .prepare("UPDATE places SET access='private',owner=? WHERE id='garden'")
     .run(first);

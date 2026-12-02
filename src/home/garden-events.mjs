@@ -47,14 +47,14 @@ const trial = weatherTrialInput.extend({
  * {kind:"mystery_box",effect:Extract<EventEffect,{kind:"mystery_box"}>,purchased?:number,available?:boolean}
  * )} GardenEvent */
 export class GardenEvents {
-  constructor(db, changeBalance, journal) {
+  constructor(db, changeBalance, journal, residents) {
     this.db = db;
     this.changeBalance = changeBalance;
     this.journal = journal;
-    this.stories = new GardenStories(db, journal);
+    this.stories = new GardenStories(db, journal, residents);
     this.explorers = new GardenExplorers(db, journal);
-    this.tables = new GardenTables(db, journal);
-    this.memories = new GardenMemories(db, journal);
+    this.tables = new GardenTables(db, journal, residents);
+    this.memories = new GardenMemories(db, journal, residents);
   }
 
   /** @param {number|undefined} day @returns {GardenEvent|null} */

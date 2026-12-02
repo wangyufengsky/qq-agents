@@ -51,7 +51,6 @@ export function restoreAvatarOwnershipForTest(db) {
       DROP TABLE property_garden_craft_facilities;
       DROP TABLE property_garden_craft_sources;
       DROP TABLE property_garden_actions;
-      DROP TABLE property_garden_policy;
       CREATE TABLE society_items_old (
         id TEXT PRIMARY KEY REFERENCES entities, owner TEXT REFERENCES avatars(entity_id),
         placement TEXT NOT NULL CHECK(placement IN ('public','stored')),

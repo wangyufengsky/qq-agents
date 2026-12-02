@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { CultivatedGardenState } from "./ecology-garden-state.mjs";
 import { gardenGifts } from "../../public/garden-art/gifts.js";
 import { gardenFacilityCatalog } from "../home/garden-facilities.mjs";
 import { prepareGardenCraftFromLots } from "../home/garden-craft.mjs";
@@ -47,12 +48,13 @@ const propertyActions = new Set([
 
 /** @param {Db} db */
 export function gardenPropertyPolicy(db) {
-  const row = db
-    .prepare("SELECT settings FROM property_garden_policy WHERE singleton=1")
-    .get();
-  return row
-    ? /** @type {Settings} */ (JSON.parse(String(row.settings)))
-    : undefined;
+  if (
+    !db
+      .prepare("SELECT 1 FROM property_garden_accounts WHERE singleton=1")
+      .get()
+  )
+    return undefined;
+  return new CultivatedGardenState(db).settings();
 }
 
 /** @param {unknown} input */
@@ -500,9 +502,12 @@ export function performGardenPropertyAction(
         throw Error("GARDEN_TURN_LIMIT");
     }
     if (!world.settleActionTime()) return null;
-    const elapsed = db
-      .prepare("SELECT elapsed FROM ecology_garden WHERE id=1")
-      .get()?.elapsed;
+    const settled = db
+      .prepare("SELECT elapsed,world_logical FROM ecology_garden WHERE id=1")
+      .get();
+    const current = db.prepare("SELECT logical_ms FROM world").get();
+    if (settled?.world_logical !== current?.logical_ms) return null;
+    const elapsed = settled?.elapsed;
     const detail = transactGardenProperty(
       db,
       actor,

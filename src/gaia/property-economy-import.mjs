@@ -96,20 +96,6 @@ export function migrateLegacyGardenEconomy(source, destination) {
   const snapshot = readLegacyGardenEconomy(source);
   if (!snapshot) return false;
   importGardenEconomy(destination, snapshot);
-  const hasSettings = source
-    .prepare("PRAGMA table_info(garden_state)")
-    .all()
-    .some(({ name }) => name === "settings");
-  if (hasSettings) {
-    const row = source
-      .prepare("SELECT settings FROM garden_state WHERE id=1")
-      .get();
-    if (!row || typeof row.settings !== "string")
-      throw Error("GAIA_DATABASE_INCOMPATIBLE");
-    destination
-      .prepare("INSERT INTO property_garden_policy VALUES(1,?)")
-      .run(row.settings);
-  }
   if (hasTable(source, "garden_actions")) {
     const save = destination.prepare(
       "INSERT INTO property_garden_actions VALUES(?,?,?,NULL,?,?,?,?,?,?)",

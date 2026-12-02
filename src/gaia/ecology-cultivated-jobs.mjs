@@ -69,7 +69,7 @@ export function scheduleCultivatedGrowth(
 function cultivatedPlant(db, id) {
   const row = db
     .prepare(
-      "SELECT version,state FROM entities WHERE id=? AND kind='cultivated-plant' AND place_id='garden'",
+      "SELECT version,state FROM entities WHERE id=? AND kind='cultivated-plant' AND place_id='garden' AND container_id IS NOT NULL",
     )
     .get(id);
   if (!row) throw Error("GAIA_RULE_STATE_INVALID");
