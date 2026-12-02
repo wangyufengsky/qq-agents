@@ -8,12 +8,19 @@ import {
 } from "../src/gaia/property-economy.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
+  displayGardenProperty,
+  propertyTransferFor,
+  sendGardenProperty,
+  useGardenProperty,
+} from "../src/gaia/property-items.mjs";
+import {
   gardenPropertyEntityId,
   migrateLegacyGardenItems,
 } from "../src/gaia/property-items-import.mjs";
 import {
   propertyPrincipalForAvatar,
   propertyPrincipalKey,
+  registerPropertyPrincipal,
   upgradePropertyOwnership,
 } from "../src/gaia/property-ownership.mjs";
 import { createSocietyItem } from "../src/gaia/society-items.mjs";
@@ -205,4 +212,126 @@ test("legacy ownership imports administrator and non-resident holdings without c
     db.prepare("SELECT used FROM property_garden_gift_spend").get().used,
     4,
   );
+});
+
+test("one property transaction transfers to a non-resident, scopes the note, and clears display when consumed", (t) => {
+  const { db } = fixture(t);
+  upgrade(db);
+  const giver = { ...admin, name: "Administrator" };
+  const recipient = { ...absentee, name: "Recipient" };
+  const entityId = gardenPropertyEntityId("pressed-flower");
+  const id = "private-transfer";
+  const command = {
+    id,
+    itemId: "pressed-flower",
+    giver,
+    recipient,
+    day: 2,
+    at: 20,
+    note: "Private note",
+  };
+  withImmediateTransaction(db, () => {
+    const key = registerPropertyPrincipal(db, giver);
+    db.prepare(
+      "INSERT INTO entities(id,place_id,kind,version,state) VALUES(?,'garden','society-item',1,'{}')",
+    ).run(entityId);
+    db.prepare(
+      "INSERT INTO society_items VALUES(?,?,'stored','pressed-flower',2,1,NULL)",
+    ).run(entityId, key);
+    db.prepare(
+      "INSERT INTO property_garden_items VALUES(?,'pressed-flower','Flower',1,0,NULL,2,'Former display','Former note','',NULL)",
+    ).run(entityId);
+  });
+  assert.throws(
+    () =>
+      withImmediateTransaction(db, () => {
+        sendGardenProperty(db, command);
+        throw Error("rollback following ledger failure");
+      }),
+    /rollback following ledger failure/,
+  );
+  assert.equal(
+    db.prepare("SELECT owner FROM society_items WHERE id=?").get(entityId)
+      .owner,
+    propertyPrincipalKey(giver),
+  );
+  assert.equal(
+    propertyTransferFor(db, id, propertyPrincipalKey(recipient)),
+    undefined,
+  );
+
+  withImmediateTransaction(db, () => {
+    const gift = sendGardenProperty(db, command);
+    assert.equal(gift.transferId, id);
+    assert.equal(
+      db
+        .prepare("SELECT slot FROM property_garden_items WHERE entity_id=?")
+        .get(entityId).slot,
+      null,
+    );
+  });
+  assert.equal(
+    propertyTransferFor(db, id, propertyPrincipalKey(recipient)).note,
+    "Private note",
+  );
+  assert.equal(
+    propertyTransferFor(db, id, propertyPrincipalKey(sender)),
+    undefined,
+  );
+  assert.throws(
+    () =>
+      withImmediateTransaction(db, () =>
+        displayGardenProperty(db, {
+          itemId: command.itemId,
+          owner: giver,
+          slot: 1,
+          publishNote: true,
+        }),
+      ),
+    /GARDEN_ITEM_UNAVAILABLE/,
+  );
+  withImmediateTransaction(db, () =>
+    displayGardenProperty(db, {
+      itemId: command.itemId,
+      owner: recipient,
+      slot: 1,
+      publishNote: false,
+    }),
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT public_note FROM property_garden_items WHERE entity_id=?",
+      )
+      .get(entityId).public_note,
+    "",
+  );
+  withImmediateTransaction(db, () =>
+    displayGardenProperty(db, {
+      itemId: command.itemId,
+      owner: recipient,
+      slot: 1,
+      publishNote: true,
+    }),
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT public_note FROM property_garden_items WHERE entity_id=?",
+      )
+      .get(entityId).public_note,
+    "Private note",
+  );
+  withImmediateTransaction(db, () =>
+    useGardenProperty(db, { itemId: command.itemId, owner: recipient }),
+  );
+  const detail = db
+    .prepare(
+      "SELECT consumed,slot,public_note FROM property_garden_items WHERE entity_id=?",
+    )
+    .get(entityId);
+  assert.equal(detail.consumed, 1);
+  assert.equal(detail.slot, null);
+  assert.equal(detail.public_note, "");
+  assert.equal(db.prepare("SELECT count(*) n FROM avatars").get().n, 2);
 });

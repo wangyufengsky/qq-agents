@@ -1,0 +1,224 @@
+// @ts-check
+import { randomUUID } from "node:crypto";
+import {
+  propertyPrincipalKey,
+  registerPropertyPrincipal,
+} from "./property-ownership.mjs";
+
+/** @typedef {import("node:sqlite").DatabaseSync} Db */
+/** @typedef {Parameters<typeof propertyPrincipalKey>[0] & {name:string}} Person */
+
+/** @param {Db} db */
+function requireWrite(db) {
+  if (!db.isTransaction) throw Error("GAIA_RULE_STATE_INVALID");
+}
+
+/** @param {Db} db @param {string} key */
+function storageFor(db, key) {
+  const row = db
+    .prepare(
+      `SELECT p.identity,p.kind,a.room_id FROM property_principals p
+    LEFT JOIN avatars a ON a.entity_id=p.avatar_id WHERE p.id=?`,
+    )
+    .get(key);
+  if (!row) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+  if (!row.room_id) {
+    db.prepare(
+      "INSERT OR IGNORE INTO places VALUES('property:garden-storage','private',NULL)",
+    ).run();
+    const storage = db
+      .prepare(
+        "SELECT access,owner FROM places WHERE id='property:garden-storage'",
+      )
+      .get();
+    if (storage?.access !== "private" || storage.owner !== null)
+      throw Error("GAIA_RULE_STATE_INVALID");
+  }
+  return {
+    place: row.room_id ?? "property:garden-storage",
+    owner: row.kind === "agent" ? row.identity : null,
+  };
+}
+
+/** @param {Db} db @param {{item:string,giver:string,recipient:string,expectedVersion?:number}} command */
+export function transferPropertyOwnership(
+  db,
+  { item, giver, recipient, expectedVersion },
+) {
+  requireWrite(db);
+  if (giver === recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+  const row = db
+    .prepare(
+      `SELECT e.version,d.consumed,
+    EXISTS(SELECT 1 FROM property_garden_loans WHERE item=i.id) AS loaned
+    FROM society_items i JOIN entities e ON e.id=i.id
+    LEFT JOIN property_garden_items d ON d.entity_id=i.id WHERE i.id=? AND i.owner=?`,
+    )
+    .get(item, giver);
+  if (!row || row.consumed || row.loaned)
+    throw Error("GARDEN_ITEM_UNAVAILABLE");
+  const version = Number(row.version);
+  if (expectedVersion !== undefined && version !== expectedVersion)
+    throw Error("GAIA_VERSION_CONFLICT");
+  const storage = storageFor(db, recipient);
+  db.prepare(
+    "UPDATE society_items SET owner=?,placement='stored' WHERE id=?",
+  ).run(recipient, item);
+  db.prepare(
+    "UPDATE entities SET owner=?,place_id=?,version=version+1 WHERE id=?",
+  ).run(storage.owner, storage.place, item);
+  db.prepare(
+    "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
+  ).run(item);
+  db.prepare(
+    "UPDATE property_garden_items SET slot=NULL,description='',public_note='' WHERE entity_id=?",
+  ).run(item);
+  return version + 1;
+}
+
+/** @param {Db} db @param {{id:string,item:string,giver:string,recipient:string,source:string,result:unknown,at:number}} transfer */
+export function recordPropertyTransfer(
+  db,
+  { id, item, giver, recipient, source, result, at },
+) {
+  requireWrite(db);
+  db.prepare("INSERT INTO property_transfers VALUES(?,?,?,?,?,?,?)").run(
+    id,
+    item,
+    giver,
+    recipient,
+    source,
+    JSON.stringify(result),
+    at,
+  );
+}
+
+/** @param {Db} db @param {string} id @param {string} viewer */
+export function propertyTransferFor(db, id, viewer) {
+  const row = db
+    .prepare(
+      "SELECT result FROM property_transfers WHERE id=? AND (giver=? OR recipient=?)",
+    )
+    .get(id, viewer, viewer);
+  return row && JSON.parse(String(row.result));
+}
+
+/** @param {Db} db @param {string} originalId @param {string} owner */
+function oldItem(db, originalId, owner) {
+  const row = db
+    .prepare(
+      `SELECT d.*,s.item_type FROM property_garden_items d
+    JOIN society_items s ON s.id=d.entity_id WHERE d.original_id=? AND s.owner=? AND d.consumed=0
+    AND NOT EXISTS(SELECT 1 FROM property_garden_loans WHERE item=d.entity_id)`,
+    )
+    .get(originalId, owner);
+  if (!row) throw Error("GARDEN_ITEM_UNAVAILABLE");
+  return row;
+}
+
+/** @param {Person} principal */
+function personSummary({ kind, id, name }) {
+  return { kind, id, name };
+}
+
+/** @param {Db} db @param {{id?:string,itemId:string,giver:Person,recipient:Person,day:number,at:number,note?:string}} command */
+export function sendGardenProperty(
+  db,
+  { id = randomUUID(), itemId, giver, recipient, day, at, note = "" },
+) {
+  requireWrite(db);
+  const source = registerPropertyPrincipal(db, giver);
+  const destination = registerPropertyPrincipal(db, recipient);
+  const item = oldItem(db, itemId, source);
+  const entityId = String(item.entity_id);
+  const giftId = String(item.item_type);
+  const name = String(item.name);
+  transferPropertyOwnership(db, {
+    item: entityId,
+    giver: source,
+    recipient: destination,
+  });
+  recordPropertyTransfer(db, {
+    id,
+    item: entityId,
+    giver: source,
+    recipient: destination,
+    source: "garden",
+    at,
+    result: {
+      id,
+      itemId,
+      giftId,
+      name,
+      giver,
+      recipient,
+      day,
+      at,
+      note,
+      ...(item.craft_meta && {
+        craftMeta: JSON.parse(String(item.craft_meta)),
+      }),
+    },
+  });
+  db.prepare(
+    "UPDATE property_garden_items SET source_id=? WHERE entity_id=?",
+  ).run(id, entityId);
+  return {
+    itemId,
+    giftId,
+    name,
+    recipient: personSummary(recipient),
+    transferId: id,
+  };
+}
+
+/** @param {Db} db @param {{itemId:string,owner:Person}} command */
+export function useGardenProperty(db, { itemId, owner }) {
+  requireWrite(db);
+  const item = oldItem(db, itemId, propertyPrincipalKey(owner));
+  if (!item.usable) throw Error("GARDEN_ITEM_NOT_USABLE");
+  db.prepare(
+    "UPDATE property_garden_items SET consumed=1,slot=NULL,description='',public_note='' WHERE entity_id=?",
+  ).run(item.entity_id);
+  db.prepare("UPDATE society_items SET portable=0 WHERE id=?").run(
+    item.entity_id,
+  );
+  db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(
+    item.entity_id,
+  );
+  return { itemId, giftId: item.item_type, name: item.name };
+}
+
+/** @param {Db} db @param {{owner:Person,slot:number}} command */
+export function withdrawGardenProperty(db, { owner, slot }) {
+  requireWrite(db);
+  db.prepare(
+    `UPDATE property_garden_items SET slot=NULL,description='',public_note=''
+    WHERE slot=? AND entity_id IN (SELECT id FROM society_items WHERE owner=?)`,
+  ).run(slot, propertyPrincipalKey(owner));
+  return { slot };
+}
+
+/** @param {Db} db @param {{itemId:string,owner:Person,slot:number,description?:string,publishNote?:boolean}} command */
+export function displayGardenProperty(
+  db,
+  { itemId, owner, slot, description = "", publishNote = false },
+) {
+  requireWrite(db);
+  const key = propertyPrincipalKey(owner);
+  const item = oldItem(db, itemId, key);
+  const source =
+    publishNote &&
+    item.source_id &&
+    db
+      .prepare(
+        "SELECT result FROM property_transfers WHERE id=? AND recipient=?",
+      )
+      .get(item.source_id, key);
+  const note = source ? (JSON.parse(String(source.result)).note ?? "") : "";
+  withdrawGardenProperty(db, { owner, slot });
+  db.prepare(
+    "UPDATE property_garden_items SET slot=?,description=?,public_note=? WHERE entity_id=?",
+  ).run(slot, description, note, item.entity_id);
+  return { itemId, slot };
+}
