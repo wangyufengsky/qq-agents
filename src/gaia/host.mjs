@@ -28,9 +28,14 @@ import {
 } from "./subworld-game.mjs";
 import { attachWorldEvidence } from "../dream/board-history.mjs";
 import { WorldKernel } from "./kernel.mjs";
-import { sharedLayoutMigration } from "./habitat-layout.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
+import {
+  registeredWorldId,
+  sharedLayoutMigration,
+  sharedLayoutPairMatches,
+  sharedLayoutTarget,
+} from "./habitat-layout.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 
 export class GaiaHost {
@@ -62,12 +67,9 @@ export class GaiaHost {
   readHistory(read) {
     const file = this.#worldFile();
     if (this.#world && this.#sameFile()) return read(this.#world.db);
-    const expected = this.#expectedWorld();
+    const expected = registeredWorldId(this.runtime.memory.db);
     return readWorldDatabase(file, (db) => {
-      this.#assertWorldId(
-        db.prepare("SELECT id FROM world").get()?.id,
-        expected,
-      );
+      this.#assertWorldPair(db, expected);
       return read(db);
     });
   }
@@ -75,6 +77,20 @@ export class GaiaHost {
   /** @param {unknown} id @param {unknown} expected */
   #assertWorldId(id, expected) {
     if (!id || (expected && id !== expected))
+      throw Error("GAIA_DATABASE_INCOMPATIBLE");
+  }
+
+  /** @param {import("node:sqlite").DatabaseSync} db @param {unknown} expected */
+  #assertWorldPair(db, expected) {
+    const id = db.prepare("SELECT id FROM world").get()?.id;
+    this.#assertWorldId(id, expected);
+    if (
+      !sharedLayoutPairMatches(
+        sharedLayoutMigration(this.runtime.memory.db),
+        sharedLayoutTarget(db),
+        id,
+      )
+    )
       throw Error("GAIA_DATABASE_INCOMPATIBLE");
   }
 
@@ -90,37 +106,15 @@ export class GaiaHost {
     );
   }
 
-  #expectedWorld() {
-    const memory = this.runtime.memory.db;
-    if (
-      !memory
-        .prepare(
-          "SELECT 1 FROM sqlite_schema WHERE name='gaia_host_identity' AND type='table'",
-        )
-        .get()
-    )
-      return undefined;
-    return memory
-      .prepare("SELECT world_id FROM gaia_host_identity WHERE singleton=1")
-      .get()?.world_id;
-  }
-
   #open() {
     if (this.#world && this.#sameFile()) return this.#world;
     const file = this.#worldFile();
     this.close();
     const memory = this.runtime.memory.db;
-    memory.exec(`CREATE TABLE IF NOT EXISTS gaia_host_identity(
-      singleton INTEGER PRIMARY KEY CHECK(singleton=1), world_id TEXT NOT NULL
-    )`);
-    const expected = this.#expectedWorld();
+    const expected = registeredWorldId(this.runtime.memory.db);
     const existing = existsSync(file);
     if (existing) {
-      const id = readWorldDatabase(
-        file,
-        (db) => db.prepare("SELECT id FROM world").get()?.id,
-      );
-      this.#assertWorldId(id, expected);
+      readWorldDatabase(file, (db) => this.#assertWorldPair(db, expected));
     } else {
       if (expected || sharedLayoutMigration(memory))
         throw Error("GAIA_NOT_INITIALIZED");
@@ -133,11 +127,14 @@ export class GaiaHost {
     try {
       if (!existing) world.initialize();
       const { worldId } = world.clockState();
-      this.#assertWorldId(worldId, expected);
-      if (!expected)
+      this.#assertWorldPair(world.db, expected);
+      if (!expected) {
+        memory.exec(`CREATE TABLE IF NOT EXISTS gaia_host_identity(
+          singleton INTEGER PRIMARY KEY CHECK(singleton=1),world_id TEXT NOT NULL)`);
         memory
           .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
           .run(worldId);
+      }
       world.setupCommunity();
       initializeWorldLayouts(world.db);
       attachWorldEvidence(
@@ -170,7 +167,7 @@ export class GaiaHost {
   settleDepartures(ids) {
     if (!ids.length) return;
     const file = this.#worldFile();
-    const expected = this.#expectedWorld();
+    const expected = registeredWorldId(this.runtime.memory.db);
     /** @type {WorldKernel | undefined} */
     let temporary;
     try {
