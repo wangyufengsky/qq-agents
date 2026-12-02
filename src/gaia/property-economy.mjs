@@ -7,6 +7,23 @@ import { randomUUID } from "node:crypto";
 /** @typedef {{kind:"seed",id:string,quantity:number}|{kind:"fertilizer",id?:never,quantity:number}} Stock */
 /** @typedef {{id?:string,cropId:string,plantedBy:string,quality:string,quantity:number,harvestedAt:number,plantId?:string|null,harvestMeta?:unknown,lastUse?:string|null}} Harvest */
 
+export const gardenCommandReceiptsSchema = `
+CREATE TABLE property_garden_actions (
+  seq INTEGER PRIMARY KEY,
+  actor_kind TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  actor_generation TEXT,
+  turn_id TEXT,
+  request_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  result TEXT NOT NULL,
+  UNIQUE(actor_kind,actor_id,request_id)
+);
+CREATE INDEX property_garden_actions_turn ON property_garden_actions(actor_id,turn_id);
+`;
+
 export const gardenEconomySchema = `
 CREATE TABLE property_garden_policy (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -26,20 +43,7 @@ CREATE TABLE property_garden_craft_facilities (
 CREATE TABLE property_garden_craft_sources (
   harvest_id TEXT PRIMARY KEY, leaf_shape TEXT, crop_name TEXT, matured_day INTEGER
 );
-CREATE TABLE property_garden_actions (
-  seq INTEGER PRIMARY KEY,
-  actor_kind TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  actor_generation TEXT,
-  turn_id TEXT,
-  request_id TEXT NOT NULL,
-  action TEXT NOT NULL,
-  at INTEGER NOT NULL,
-  digest TEXT NOT NULL,
-  result TEXT NOT NULL,
-  UNIQUE(actor_kind,actor_id,request_id)
-);
-CREATE INDEX property_garden_actions_turn ON property_garden_actions(actor_id,turn_id);
+${gardenCommandReceiptsSchema}
 CREATE TABLE property_garden_accounts (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
   balance INTEGER NOT NULL CHECK(balance>=0)

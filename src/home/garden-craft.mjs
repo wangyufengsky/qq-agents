@@ -149,7 +149,11 @@ function accepts(recipe, lot) {
 
 /** @param {Database} db @param {boolean} hasRack */
 export function gardenCraftRecipes(db, hasRack) {
-  const lots = harvestLots(db);
+  return gardenCraftRecipesFromLots(harvestLots(db), hasRack);
+}
+
+/** @param {Lot[]} lots @param {boolean} hasRack */
+export function gardenCraftRecipesFromLots(lots, hasRack) {
   return Object.entries(recipes).map(([id, recipe]) => {
     const gift = gardenGifts[/** @type {keyof typeof gardenGifts} */ (id)];
     const locked = Boolean(recipe.facility && !hasRack);
