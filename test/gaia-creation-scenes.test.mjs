@@ -334,12 +334,7 @@ test("one pack plant shares the actual garden and its displayed flower never lea
   assert.equal(incoming.label, draft.name);
   assert.equal(incoming.outgoing, false);
   assert.equal(incoming.description, undefined);
-  await invoke(
-    peer,
-    "item.respond",
-    "accept-original",
-    (entry) => entry.target === gift.target && entry.decision === "accept",
-  );
+  assert.equal(incoming.status, "delivered");
   const received = current(peer).creation.items.find(
     ({ id }) => id === display.target,
   );

@@ -1,3 +1,4 @@
+import { legacyPendingGift } from "./fixtures/gaia-pending-gift.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -219,20 +220,12 @@ test("Pack growth pins version, identity, causal root and ownership across retir
   const harvest = { target: flower.id, expectedVersion: flower.version };
   bad(f.act(helper, "item.harvest", harvest), "GAIA_TARGET_UNAVAILABLE");
   const picked = ok(f.act(owner, "item.harvest", harvest));
-  const gift = ok(
+  ok(
     societyAct(f.world, owner, {
       requestId: randomUUID(),
       action: "item.offer",
       ...dto(picked),
       recipient: helper,
-    }),
-  );
-  ok(
-    societyAct(f.world, helper, {
-      requestId: randomUUID(),
-      action: "item.respond",
-      ...dto(gift),
-      decision: "accept",
     }),
   );
   assert.ok(f.view(helper).items.some(({ id }) => id === planted.target));
@@ -269,8 +262,8 @@ test("Transferring a displayed work clears its display until an owner chooses to
         expectedVersion: item(role).version,
       }),
     );
-  const handoff = (sender, recipient, decision) => {
-    const offer = ok(
+  const handoff = (sender, recipient) =>
+    ok(
       societyAct(f.world, sender, {
         action: "item.offer",
         requestId: randomUUID(),
@@ -279,30 +272,29 @@ test("Transferring a displayed work clears its display until an owner chooses to
         recipient,
       }),
     );
-    return ok(
-      societyAct(f.world, recipient, {
-        action: "item.respond",
-        requestId: randomUUID(),
-        ...dto(offer),
-        decision,
-      }),
-    );
-  };
   for (const role of [owner, helper]) {
     if (f.world.observe(role).place.id !== "hall") move(role, "hall");
   }
   move(owner, firstRoom);
   const firstDisplay = display(owner);
   move(owner, "hall");
-  handoff(owner, helper, "decline");
+  const offered = legacyPendingGift(f.world, owner, helper, item(owner));
+  ok(
+    societyAct(f.world, helper, {
+      action: "item.respond",
+      requestId: randomUUID(),
+      ...dto(offered),
+      decision: "decline",
+    }),
+  );
   move(owner, firstRoom);
   assert.equal(item(owner).state.displayed, true);
   move(owner, "hall");
-  handoff(owner, helper, "accept");
+  handoff(owner, helper);
   move(helper, secondRoom);
   assert.equal(item(helper).state.displayed, false);
   move(helper, "hall");
-  handoff(helper, owner, "accept");
+  handoff(helper, owner);
   f.reopen();
   move(owner, firstRoom);
   assert.equal(item(owner).state.displayed, false);

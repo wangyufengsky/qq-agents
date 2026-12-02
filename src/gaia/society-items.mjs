@@ -111,7 +111,7 @@ function itemFact(ctx, item, type, payload = {}) {
 }
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} item @param {string} recipientId */
-function offer(ctx, item, recipientId) {
+function sendGift(ctx, item, recipientId) {
   const { db, actor } = ctx;
   if (
     item.owner !== actor.avatar ||
@@ -124,24 +124,42 @@ function offer(ctx, item, recipientId) {
   const recipient = requireRecipient(ctx, recipientId);
   if (recipient.place !== actor.place) deny();
   const target = outputId("gift");
-  const eventSeq = fact(ctx, "society.item.offered", {
+  const eventSeq = fact(ctx, "society.item.delivered", {
     target,
     members: [actor.avatar, recipient.avatar],
   });
-  const itemVersion = revision(db, item);
+  const itemVersion = transferItem(db, item, recipient);
+  // Keep the existing terminal storage state. The root distinguishes direct delivery from legacy acceptance.
   db.prepare(
     `INSERT INTO society_gifts(id,item,sender,recipient,item_version,status,due_ms,root_seq)
-    VALUES(?,?,?,?,?,'pending',?,?)`,
+    VALUES(?,?,?,?,?,'accepted',?,?)`,
   ).run(
     target,
     item.id,
     actor.avatar,
     recipient.avatar,
     itemVersion,
-    ctx.now + 600_000,
+    ctx.now,
     eventSeq,
   );
   return { target, eventSeq, version: 1 };
+}
+
+/** @param {any} db @param {any} item @param {import("./society-state.mjs").Actor} recipient */
+function transferItem(db, item, recipient) {
+  db.prepare("UPDATE society_items SET owner=? WHERE id=?").run(
+    recipient.avatar,
+    item.id,
+  );
+  db.prepare("UPDATE entities SET owner=?,place_id=? WHERE id=?").run(
+    recipient.agentId,
+    recipient.room,
+    item.id,
+  );
+  db.prepare(
+    "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
+  ).run(item.id);
+  return revision(db, item);
 }
 
 /** @param {import("./society-state.mjs").State} ctx @param {any} gift @param {string} status @param {import("./society-state.mjs").Actor|null} [recipient] */
@@ -150,21 +168,8 @@ function settleGift(ctx, gift, status, recipient) {
   const item = itemRow(db, gift.item);
   if (!item || item.owner !== gift.sender || item.version !== gift.item_version)
     deny("GAIA_SOCIETY_CONFLICT");
-  if (recipient) {
-    db.prepare("UPDATE society_items SET owner=? WHERE id=?").run(
-      recipient.avatar,
-      item.id,
-    );
-    db.prepare("UPDATE entities SET owner=?,place_id=? WHERE id=?").run(
-      recipient.agentId,
-      recipient.room,
-      item.id,
-    );
-    db.prepare(
-      "UPDATE pack_objects SET display_avatar=NULL WHERE entity_id=? AND display_avatar IS NOT NULL",
-    ).run(item.id);
-  }
-  revision(db, item);
+  if (recipient) transferItem(db, item, recipient);
+  else revision(db, item);
   db.prepare(
     "UPDATE society_gifts SET status=?,version=version+1 WHERE id=?",
   ).run(status, gift.id);
@@ -254,7 +259,7 @@ export function itemAction(ctx, args) {
   )
     deny();
   expected(item, args.expectedVersion);
-  if (args.action === "item.offer") return offer(ctx, item, args.recipient);
+  if (args.action === "item.offer") return sendGift(ctx, item, args.recipient);
   if (pending(db, item.id)) deny("GAIA_SOCIETY_CONFLICT");
   if (args.action === "item.place") {
     if (
@@ -390,9 +395,12 @@ export function itemsView(ctx, itemAfter) {
   );
   const gifts = db
     .prepare(
-      `SELECT g.id,g.version,g.status,g.due_ms AS dueMs,g.sender,s.item_type AS kind,
+      `SELECT g.id,g.version,
+      CASE WHEN root.type='society.item.delivered' THEN 'delivered' ELSE g.status END AS status,
+      g.due_ms AS dueMs,g.sender,s.item_type AS kind,
       CASE WHEN p.entity_id IS NOT NULL THEN json_extract(e.state,'$.work.name') END AS label
     FROM society_gifts g JOIN society_items s ON s.id=g.item
+    JOIN events root ON root.seq=g.root_seq
     JOIN entities e ON e.id=g.item
     LEFT JOIN pack_objects p ON p.entity_id=g.item
     WHERE (sender=? OR recipient=?) AND (g.status<>'pending' OR g.due_ms>?)

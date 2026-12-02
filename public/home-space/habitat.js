@@ -38,6 +38,7 @@ const communityNames = {
   voted: "投票",
   claimed: "开始使用",
   released: "结束使用",
+  delivered: "已送达",
   offered: "提出赠送",
   accepted: "接受",
   declined: "婉拒",

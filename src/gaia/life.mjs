@@ -37,6 +37,7 @@ const quietGardenTypes = new Set(["harvest", "water", "planted"]);
 const societyTypes = new Set([
   "society.activity.invited",
   "society.activity.completed",
+  "society.item.delivered",
   "society.item.offered",
   "society.item.accepted",
   "society.item.declined",
