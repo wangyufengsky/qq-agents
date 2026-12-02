@@ -267,7 +267,6 @@ export class Runtime {
   initializeRuntime() {
     if (this.runtimeInitialized) return { initialized: false };
     if (this.closed) throw Error("RUNTIME_CLOSING");
-    if (this.homeSocial) this.homeSocial.store.interruptRuntime(randomUUID());
     try {
       recoverDraftArchives(this.memory, this.drafts);
     } catch (error) {
@@ -303,6 +302,11 @@ export class Runtime {
   }
   syncGaia() {
     try {
+      if (!this.habitatRuntimeReady && this.homeSocial) {
+        this.home.syncAgents();
+        this.homeSocial.store.interruptRuntime(randomUUID());
+        this.habitatRuntimeReady = true;
+      }
       this.gaia.tick();
       this.faults.delete("gaia");
     } catch (error) {

@@ -105,7 +105,7 @@ export function socialContextAllowed(runtime, ctx, sources) {
   )
     return false;
   try {
-    const db = runtime.memory.db;
+    const db = runtime.homeSocial.db;
     const now = runtime.now();
     const retention = runtime.config.homeSocial.retentionDays;
     if (!Number.isInteger(retention) || retention < 1 || retention > 365)
@@ -126,13 +126,13 @@ export function socialContextAllowed(runtime, ctx, sources) {
     };
     if (
       !db
-        .prepare("SELECT enabled FROM home_social_policy WHERE singleton=1")
+        .prepare("SELECT enabled FROM habitat_social_policy WHERE singleton=1")
         .get()?.enabled
     )
       return false;
     const target = db
       .prepare(
-        `SELECT * FROM home_social_${binding.target.kind === "visit" ? "visits" : "invitations"} WHERE id=?`,
+        `SELECT * FROM habitat_social_${binding.target.kind === "visit" ? "visits" : "invitations"} WHERE id=?`,
       )
       .get(binding.target.id);
     if (!target) return false;
@@ -157,7 +157,7 @@ export function socialContextAllowed(runtime, ctx, sources) {
         return false;
       const current = db
         .prepare(
-          "SELECT generation,active FROM home_identities WHERE agent_id=?",
+          "SELECT generation,active FROM habitat_residents WHERE agent_id=?",
         )
         .get(id);
       if (!current?.active || current.generation !== gen) return false;
@@ -165,7 +165,7 @@ export function socialContextAllowed(runtime, ctx, sources) {
     if (
       db
         .prepare(
-          "SELECT 1 FROM home_social_blocks WHERE active=1 AND ((actor_generation=? AND target_generation=?) OR (actor_generation=? AND target_generation=?))",
+          "SELECT 1 FROM habitat_social_blocks WHERE active=1 AND ((actor_generation=? AND target_generation=?) OR (actor_generation=? AND target_generation=?))",
         )
         .get(
           target.host_generation,
@@ -187,7 +187,7 @@ export function socialContextAllowed(runtime, ctx, sources) {
       if (!source) return false;
       if (source.kind === "invitation") {
         const invitation = db
-          .prepare("SELECT * FROM home_social_invitations WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_invitations WHERE id=?")
           .get(source.id);
         if (
           !invitation ||
@@ -209,7 +209,9 @@ export function socialContextAllowed(runtime, ctx, sources) {
           );
         if (invitation.status === "accepted") {
           const acceptedVisit = db
-            .prepare("SELECT * FROM home_social_visits WHERE invitation_id=?")
+            .prepare(
+              "SELECT * FROM habitat_social_visits WHERE invitation_id=?",
+            )
             .get(invitation.id);
           if (
             !acceptedVisit ||
@@ -224,7 +226,7 @@ export function socialContextAllowed(runtime, ctx, sources) {
       if (source.kind === "message") {
         const message = db
           .prepare(
-            "SELECT * FROM home_social_messages WHERE id=? AND visit_id=?",
+            "SELECT * FROM habitat_social_messages WHERE id=? AND visit_id=?",
           )
           .get(source.messageId, visit.id);
         return (
@@ -236,7 +238,7 @@ export function socialContextAllowed(runtime, ctx, sources) {
       }
       if (visit.status !== "active" || visit.expires_at <= now) return false;
       const grant = db
-        .prepare("SELECT * FROM home_social_grants WHERE visit_id=?")
+        .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
         .get(visit.id);
       if (
         !grant ||
@@ -333,8 +335,8 @@ function historyScopeAllowed(runtime, ctx, history = ctx.socialHistory) {
     const visit = runtime.homeSocial.assertVisit(b.actorIdentity, h.visitId, {
       active: true,
     });
-    const window = runtime.memory.db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+    const window = runtime.homeSocial.db
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(h.windowId);
     return (
       !!window &&
@@ -465,7 +467,7 @@ export function socialInputLeaseAllowed(runtime, ctx, guard) {
 function windowMessageLineage(runtime, ctx, message) {
   try {
     const b = ctx.socialBinding,
-      db = runtime.memory.db;
+      db = runtime.homeSocial.db;
     if (
       ctx.runtimeKind !== "subject-social" ||
       b?.target?.kind !== "visit" ||
@@ -476,7 +478,7 @@ function windowMessageLineage(runtime, ctx, message) {
       active: true,
     });
     const window = db
-      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
       .get(b.windowId);
     if (
       !window ||
@@ -487,7 +489,9 @@ function windowMessageLineage(runtime, ctx, message) {
     )
       return null;
     const current = db
-      .prepare("SELECT * FROM home_social_messages WHERE id=? AND visit_id=?")
+      .prepare(
+        "SELECT * FROM habitat_social_messages WHERE id=? AND visit_id=?",
+      )
       .get(message.id, visit.id);
     if (
       !current ||
@@ -500,7 +504,7 @@ function windowMessageLineage(runtime, ctx, message) {
       return null;
     const turn = db
       .prepare(
-        "SELECT t.* FROM home_social_events e JOIN home_social_turns t ON t.id=json_extract(e.metadata,'$.turnId') WHERE e.type='message_committed' AND e.entity_id=? AND json_extract(e.metadata,'$.messageId')=?",
+        "SELECT t.* FROM habitat_social_events e JOIN habitat_social_turns t ON t.id=json_extract(e.metadata,'$.turnId') WHERE e.type='message_committed' AND e.entity_id=? AND json_extract(e.metadata,'$.messageId')=?",
       )
       .get(visit.id, current.id);
     if (
@@ -665,10 +669,10 @@ export function assertSocialSend(runtime, ctx, target) {
  * @param {{hostGeneration:string,slot:string,itemId:string,itemRevision:number}} selected */
 export function assertRoomItemShareable(runtime, ctx, selected) {
   try {
-    const db = runtime.memory.db;
+    const db = runtime.homeSocial.db;
     const identity = db
       .prepare(
-        "SELECT agent_id FROM home_identities WHERE generation=? AND active=1",
+        "SELECT agent_id FROM habitat_residents WHERE generation=? AND active=1",
       )
       .get(selected.hostGeneration);
     const host = runtime.config.agents.find(
@@ -676,7 +680,7 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
     );
     if (!host?.home?.enabled || !host.home.publishing)
       throw Error("SOCIAL_SOURCE_DENIED");
-    const roomDb = runtime.home.rooms.store.db;
+    const roomDb = db;
     const item = roomDb
       .prepare("SELECT * FROM habitat_room_items WHERE generation=? AND slot=?")
       .get(selected.hostGeneration, selected.slot);

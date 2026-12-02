@@ -53,7 +53,7 @@ function setup(t, n = 3) {
       base = s.targetBinding(identity, target);
     s.db
       .prepare(
-        "UPDATE home_social_turns SET status='finished' WHERE actor_generation=? AND status='running'",
+        "UPDATE habitat_social_turns SET status='finished' WHERE actor_generation=? AND status='running'",
       )
       .run(identity.generation);
     const c = f.runtime.makeContext(agentId, "@subject"),
@@ -71,7 +71,7 @@ function setup(t, n = 3) {
     };
     s.db
       .prepare(
-        "INSERT INTO home_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
+        "INSERT INTO habitat_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
       )
       .run(
         turnId,
@@ -156,12 +156,12 @@ test("invitation acceptance creates exactly one visit and preserves accepted sco
     id = inv.result.invitationId;
   const c = f.ctx("agent-1", { kind: "invitation", id }),
     before = f.s.db
-      .prepare("SELECT count(*) n FROM home_social_events")
+      .prepare("SELECT count(*) n FROM habitat_social_events")
       .get().n;
   const view = f.s.invitationRead(c, { invitationId: id });
   assert.equal(view.purpose, "合成邀请");
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_events").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_events").get().n,
     before,
   );
   const args = {
@@ -176,15 +176,15 @@ test("invitation acceptance creates exactly one visit and preserves accepted sco
   assert.equal(replay.operationId, result.operationId);
   assert.deepEqual(result.result.effectiveScope, ["layout"]);
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_visits").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_visits").get().n,
     1,
   );
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_grants").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_grants").get().n,
     1,
   );
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
     0,
   );
 });
@@ -258,7 +258,7 @@ test("cancel, defer, decline cooldown and equal-time expiry have honest effects"
     }),
   );
   assert.equal(
-    g.s.db.prepare("SELECT count(*) n FROM home_social_visits").get().n,
+    g.s.db.prepare("SELECT count(*) n FROM habitat_social_visits").get().n,
     0,
   );
 });
@@ -292,18 +292,20 @@ test("per-message receipts distinguish committed, not_sent and unknown without f
     "unknown",
   );
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
     1,
   );
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get()
+      .n,
     0,
   );
   const b = f.ctx("agent-1", { kind: "visit", id: visitId }),
     view = f.s.visitRead(b, { visitId });
   assert.equal(view.messages[0].body, "第一条合成消息");
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get()
+      .n,
     0,
   );
   f.s.markRead(b, {
@@ -314,12 +316,12 @@ test("per-message receipts distinguish committed, not_sent and unknown without f
   });
   assert.equal(
     f.s.db
-      .prepare("SELECT last_read_sequence FROM home_social_read_cursors")
+      .prepare("SELECT last_read_sequence FROM habitat_social_read_cursors")
       .get().last_read_sequence,
     1,
   );
   const ledger = f.s.db
-    .prepare("SELECT group_concat(result) value FROM home_social_operations")
+    .prepare("SELECT group_concat(result) value FROM habitat_social_operations")
     .get().value;
   assert.equal(ledger.includes("拒绝的合成草稿"), false);
 });
@@ -362,12 +364,14 @@ test("end converges with stale revisions, blocks later sends and permits author 
     expectedMessageRevision: 1,
   });
   assert.equal(
-    f.s.db.prepare("SELECT body FROM home_social_messages").get().body,
+    f.s.db.prepare("SELECT body FROM habitat_social_messages").get().body,
     "",
   );
   assert.equal(
     f.s.db
-      .prepare("SELECT count(*) n FROM home_social_events WHERE type='ended'")
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_events WHERE type='ended'",
+      )
       .get().n,
     1,
   );
@@ -380,7 +384,7 @@ test("grant reduce invalidates cursors and cannot expand or extend", (t) => {
   const room = f.s.roomRead(a, { visitId });
   assert.equal(room.items.length, 0);
   assert.ok(room.layout);
-  const grant = f.s.db.prepare("SELECT * FROM home_social_grants").get();
+  const grant = f.s.db.prepare("SELECT * FROM habitat_social_grants").get();
   assert.throws(
     () =>
       f.s.grantReduce(a, {
@@ -418,16 +422,17 @@ test("administrator reads audit every outcome and audit failure prevents returne
   );
   assert.equal(
     f.s.db
-      .prepare("SELECT count(*) n FROM home_social_admin_access_audit")
+      .prepare("SELECT count(*) n FROM habitat_social_admin_access_audit")
       .get().n,
     2,
   );
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get()
+      .n,
     0,
   );
   f.s.db.exec(
-    "CREATE TRIGGER audit_fail BEFORE INSERT ON home_social_admin_access_audit BEGIN SELECT RAISE(ABORT,'audit test failure'); END",
+    "CREATE TRIGGER audit_fail BEFORE INSERT ON habitat_social_admin_access_audit BEGIN SELECT RAISE(ABORT,'audit test failure'); END",
   );
   assert.throws(
     () => f.s.adminRead(p, { kind: "invitation", id }),
@@ -444,7 +449,7 @@ test("same-ID identity recreation does not inherit visits, grants or prior opera
   await f.runtime.changeConfig(cfg, f.configStore.revision);
   assert.equal(
     f.s.db
-      .prepare("SELECT status FROM home_social_visits WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_visits WHERE id=?")
       .get(visitId).status,
     "invalidated",
   );
@@ -474,7 +479,7 @@ test("budget changes preserve authority and never extend accepted window terms; 
     deadline = f.now() + 600000;
   f.s.db
     .prepare(
-      "INSERT INTO home_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline) VALUES(?,?,?,'active','terms-a','{}',?,?,?, ?,?,?)",
+      "INSERT INTO habitat_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline) VALUES(?,?,?,'active','terms-a','{}',?,?,?, ?,?,?)",
     )
     .run(
       randomUUID(),
@@ -498,14 +503,14 @@ test("budget changes preserve authority and never extend accepted window terms; 
   await f.runtime.changeConfig(next, f.configStore.revision);
   assert.equal(f.s.policy().revision, policy);
   assert.equal(f.s.assertBinding(ctx).agentId, "agent-0");
-  let window = f.s.db.prepare("SELECT * FROM home_social_windows").get();
+  let window = f.s.db.prepare("SELECT * FROM habitat_social_windows").get();
   assert.equal(window.deadline, deadline);
   assert.equal(JSON.parse(window.effective_limits).maxTurns, 12);
   next = structuredClone(f.runtime.config);
   next.homeSocial.durationMinutes = 5;
   next.homeSocial.maxTurns = 6;
   await f.runtime.changeConfig(next, f.configStore.revision);
-  window = f.s.db.prepare("SELECT * FROM home_social_windows").get();
+  window = f.s.db.prepare("SELECT * FROM habitat_social_windows").get();
   assert.equal(window.deadline, f.now() + 300000);
   assert.equal(JSON.parse(window.effective_limits).maxTurns, 6);
   assert.equal(f.s.policy().revision, policy);
@@ -515,7 +520,7 @@ test("budget changes preserve authority and never extend accepted window terms; 
   assert.ok(f.s.policy().revision > policy);
   assert.throws(() => f.s.assertBinding(ctx));
   assert.equal(
-    f.s.db.prepare("SELECT status FROM home_social_windows").get().status,
+    f.s.db.prepare("SELECT status FROM habitat_social_windows").get().status,
     "closed",
   );
 });
@@ -532,7 +537,7 @@ test("blocking cancels both directions without preventing later voluntary unbloc
   });
   assert.equal(
     f.s.db
-      .prepare("SELECT status FROM home_social_visits WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_visits WHERE id=?")
       .get(visitId).status,
     "invalidated",
   );
@@ -546,7 +551,7 @@ test("blocking cancels both directions without preventing later voluntary unbloc
   });
   assert.equal(
     f.s.db
-      .prepare("SELECT status FROM home_social_visits WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_visits WHERE id=?")
       .get(visitId).status,
     "invalidated",
   );
@@ -577,7 +582,7 @@ test("before-input leases reject a reduced room grant and a withdrawn message", 
   }, /AUDIENCE_DENIED/);
   const fresh = f.ctx("agent-1", { kind: "visit", id: visitId });
   f.s.roomRead(fresh, { visitId });
-  const grant = f.s.db.prepare("SELECT * FROM home_social_grants").get();
+  const grant = f.s.db.prepare("SELECT * FROM habitat_social_grants").get();
   f.s.grantReduce(owner, {
     requestId: "reduce-0001",
     visitId,
@@ -616,7 +621,7 @@ test("real source gates preserve invitation/message audiences and close sends af
   });
   assert.equal(reply.status, "committed");
   const row = f.s.db
-    .prepare("SELECT source_labels FROM home_social_messages WHERE id=?")
+    .prepare("SELECT source_labels FROM habitat_social_messages WHERE id=?")
     .get(reply.result.messageId);
   assert.ok(
     JSON.parse(row.source_labels).includes(
@@ -633,7 +638,7 @@ test("real source gates preserve invitation/message audiences and close sends af
   assert.equal(denied.status, "not_sent");
   assert.equal(b.socialSendingClosed, true);
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
     2,
   );
 });
@@ -695,7 +700,7 @@ test("lock-time expiry gives exact not_sent and end convergence without quota mu
   assert.equal(result.status, "not_sent");
   assert.equal(result.result.safeError, "VISIT_CLOSED");
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
     0,
   );
   assert.equal(
@@ -710,7 +715,7 @@ test("lock-time expiry gives exact not_sent and end convergence without quota mu
   assert.equal(ended.result.alreadyClosed, true);
   assert.equal(ended.result.state, "expired");
   assert.equal(
-    f.s.db.prepare("SELECT ended_at FROM home_social_visits").get().ended_at,
+    f.s.db.prepare("SELECT ended_at FROM habitat_social_visits").get().ended_at,
     expires,
   );
 });
@@ -723,7 +728,7 @@ test("expired invitations cool down from their original deadline, not each retry
   assert.equal(f.invite("invite-0002").result.state, "pending");
   assert.equal(
     f.s.db
-      .prepare("SELECT decided_at FROM home_social_invitations WHERE id=?")
+      .prepare("SELECT decided_at FROM habitat_social_invitations WHERE id=?")
       .get(id).decided_at,
     expires,
   );
@@ -740,7 +745,7 @@ test("maintenance and delayed reads apply retention without reviving expired bod
     body: "到期应清理的合成正文",
   });
   const expires = f.s.db
-    .prepare("SELECT expires_at FROM home_social_visits")
+    .prepare("SELECT expires_at FROM habitat_social_visits")
     .get().expires_at;
   f.setNow(expires + 31 * 86400000);
   const before = f.s.adminRead("instance-administrator", {
@@ -750,20 +755,20 @@ test("maintenance and delayed reads apply retention without reviving expired bod
   assert.equal("body" in before.messages[0], false);
   const first = f.s.maintain(),
     events = f.s.db
-      .prepare("SELECT count(*) n FROM home_social_events")
+      .prepare("SELECT count(*) n FROM habitat_social_events")
       .get().n;
   assert.equal(first.visits, 1);
   assert.equal(
-    f.s.db.prepare("SELECT ended_at FROM home_social_visits").get().ended_at,
+    f.s.db.prepare("SELECT ended_at FROM habitat_social_visits").get().ended_at,
     expires,
   );
   assert.equal(
-    f.s.db.prepare("SELECT body FROM home_social_messages").get().body,
+    f.s.db.prepare("SELECT body FROM habitat_social_messages").get().body,
     "",
   );
   f.s.maintain();
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_events").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_events").get().n,
     events,
   );
 });
@@ -787,7 +792,7 @@ test("recovery stays disabled across restart and deliberate re-enable never revi
   );
   assert.equal(
     f.s.db
-      .prepare("SELECT status FROM home_social_visits WHERE id=?")
+      .prepare("SELECT status FROM habitat_social_visits WHERE id=?")
       .get(visitId).status,
     "invalidated",
   );
@@ -824,7 +829,7 @@ test("administrator overview paginates metadata only and moderation never impers
   assert.equal(f.s.moderate(p, args).historicalReplay, true);
   const audit = f.s.db
     .prepare(
-      "SELECT * FROM home_social_admin_access_audit WHERE action='hide-message'",
+      "SELECT * FROM habitat_social_admin_access_audit WHERE action='hide-message'",
     )
     .all();
   assert.equal(audit.length, 2);
@@ -972,7 +977,7 @@ test("inbox scans at most 200 denied tombstones and returns a private continuati
   // Old terminal metadata can outlive body retention and current invitation quotas.
   f.s.store.transaction((now) => {
     const insert = f.s.db.prepare(
-      "INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,'declined',0,?,?,?)",
+      "INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,'declined',0,?,?,?)",
     );
     for (let i = 0; i < 201; i++)
       insert.run(
@@ -1010,7 +1015,9 @@ test("inbox scans at most 200 denied tombstones and returns a private continuati
     prepare = f.s.db.prepare.bind(f.s.db);
   f.s.db.prepare = (sql) => {
     const statement = prepare(sql);
-    return sql.includes("FROM home_social_invitations WHERE (host_generation=")
+    return sql.includes(
+      "FROM habitat_social_invitations WHERE (host_generation=",
+    )
       ? {
           all: (...args) => {
             limits.push(args.at(-1));
@@ -1112,7 +1119,7 @@ test("model input guards revalidate unchanged invitation, messages and room afte
   for (const guard of reader.socialInputLeases) assert.equal(guard(), true);
   // The same captured room input must still fail at the actual grant deadline.
   f.s.db
-    .prepare("UPDATE home_social_grants SET expires_at=? WHERE visit_id=?")
+    .prepare("UPDATE habitat_social_grants SET expires_at=? WHERE visit_id=?")
     .run(f.now(), visitId);
   assert.throws(() => {
     for (const guard of reader.socialInputLeases) guard();
@@ -1126,14 +1133,14 @@ test("model input guards reject actual invitation expiry and message retention c
   f.s.invitationRead(recipient, { invitationId });
   const ticket = f.s.captureInputConsumption(recipient);
   f.s.db
-    .prepare("UPDATE home_social_invitations SET expires_at=? WHERE id=?")
+    .prepare("UPDATE habitat_social_invitations SET expires_at=? WHERE id=?")
     .run(f.now() + 16000, invitationId);
   f.setNow(f.now() + 16000);
   assert.throws(() => f.s.confirmInputConsumed(recipient, ticket));
   assert.equal(
     f.s.db
       .prepare(
-        "SELECT recipient_viewed_at FROM home_social_invitations WHERE id=?",
+        "SELECT recipient_viewed_at FROM habitat_social_invitations WHERE id=?",
       )
       .get(invitationId).recipient_viewed_at,
     null,
@@ -1151,7 +1158,7 @@ test("model input guards reject actual invitation expiry and message retention c
   second.s.visitRead(reader, { visitId });
   second.s.db
     .prepare(
-      "UPDATE home_social_visits SET status='ended',ended_at=? WHERE id=?",
+      "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
     )
     .run(second.now() - 30 * 86400000, visitId);
   assert.throws(() => {
@@ -1167,11 +1174,11 @@ function windowFixture(t) {
   f.s.sources = f.realSources;
   r.config.homeSocial.exchangeEnabled = true;
   const visit = f.s.db
-    .prepare("SELECT * FROM home_social_visits WHERE id=?")
+    .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
     .get(visitId);
   f.s.db
     .prepare(
-      "INSERT INTO home_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline) VALUES(?,?,?,'active','fixture','{}',?,?, ?,?,?,?)",
+      "INSERT INTO habitat_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline) VALUES(?,?,?,'active','fixture','{}',?,?, ?,?,?,?)",
     )
     .run(
       windowId,
@@ -1195,11 +1202,11 @@ function windowFixture(t) {
       windowFence: 0,
     });
     f.s.db
-      .prepare("DELETE FROM home_social_turns WHERE id=?")
+      .prepare("DELETE FROM habitat_social_turns WHERE id=?")
       .run(ctx.socialBinding.turnId);
     f.s.db
       .prepare(
-        "INSERT INTO home_social_turns(id,visit_id,window_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at,started_at) VALUES(?,?,?,'visit',?,?,?,?,'window','running',0,0,?,?,?,?)",
+        "INSERT INTO habitat_social_turns(id,visit_id,window_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at,started_at) VALUES(?,?,?,'visit',?,?,?,?,'window','running',0,0,?,?,?,?)",
       )
       .run(
         ctx.socialBinding.turnId,
@@ -1234,7 +1241,7 @@ test("same-window history permits ordinary replies after room changes without gr
   assert.equal(sources.length, 1);
   f.s.db
     .prepare(
-      "UPDATE home_social_grants SET revision=revision+1,scope='[]',selected_item_revisions='[]' WHERE visit_id=?",
+      "UPDATE habitat_social_grants SET revision=revision+1,scope='[]',selected_item_revisions='[]' WHERE visit_id=?",
     )
     .run(f.visitId);
   assert.equal(socialContextAllowed(f.runtime, a, sources), false);
@@ -1276,7 +1283,7 @@ test("same-window history permits ordinary replies after room changes without gr
   assert.deepEqual(
     JSON.parse(
       f.s.db
-        .prepare("SELECT source_labels FROM home_social_messages WHERE id=?")
+        .prepare("SELECT source_labels FROM habitat_social_messages WHERE id=?")
         .get(sent.result.messageId).source_labels,
     ),
     sources,
@@ -1303,7 +1310,7 @@ for (const changed of ["window", "fence", "pair", "actor", "private", "closed"])
     captureSocialWindowHistory(f.runtime, a);
     f.s.db
       .prepare(
-        "UPDATE home_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
+        "UPDATE habitat_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
       )
       .run(f.visitId);
     if (changed === "window") a.socialHistory.windowId = randomUUID();
@@ -1313,7 +1320,7 @@ for (const changed of ["window", "fence", "pair", "actor", "private", "closed"])
     if (changed === "closed")
       f.s.db
         .prepare(
-          "UPDATE home_social_windows SET status='closed',fence=fence+1 WHERE id=?",
+          "UPDATE habitat_social_windows SET status='closed',fence=fence+1 WHERE id=?",
         )
         .run(f.windowId);
     if (changed === "private") a.privateRead.add("operations");
@@ -1330,7 +1337,7 @@ for (const changed of ["window", "fence", "pair", "actor", "private", "closed"])
     });
     assert.equal(sent.status, "not_sent");
     assert.equal(
-      f.s.db.prepare("SELECT count(*) n FROM home_social_messages").get().n,
+      f.s.db.prepare("SELECT count(*) n FROM habitat_social_messages").get().n,
       0,
     );
   });
@@ -1364,12 +1371,12 @@ for (const change of ["arrival", "retracted", "hidden", "identity", "unseen"])
     if (change === "hidden")
       f.s.db
         .prepare(
-          "UPDATE home_social_messages SET hidden_at=?,revision=revision+1 WHERE id=?",
+          "UPDATE habitat_social_messages SET hidden_at=?,revision=revision+1 WHERE id=?",
         )
         .run(f.now(), first.result.messageId);
     if (change === "identity")
       f.s.db
-        .prepare("UPDATE home_social_messages SET id=? WHERE id=?")
+        .prepare("UPDATE habitat_social_messages SET id=? WHERE id=?")
         .run(randomUUID(), first.result.messageId);
     const args = {
       requestId: randomUUID(),
@@ -1382,7 +1389,7 @@ for (const change of ["arrival", "retracted", "hidden", "identity", "unseen"])
       assert.equal(result.result.lastReadSequence, 1);
       assert.equal(
         f.s.db
-          .prepare("SELECT revision FROM home_social_visits WHERE id=?")
+          .prepare("SELECT revision FROM habitat_social_visits WHERE id=?")
           .get(visitId).revision,
         3,
       );
@@ -1393,13 +1400,13 @@ test("unsubmitted ordinary input cannot borrow window history to survive revoked
   const f = windowFixture(t),
     a = f.actor("agent-0");
   f.s.db
-    .prepare("UPDATE home_social_turns SET started_at=NULL WHERE id=?")
+    .prepare("UPDATE habitat_social_turns SET started_at=NULL WHERE id=?")
     .run(a.socialBinding.turnId);
   f.s.roomRead(a, { visitId: f.visitId });
   assert.equal(a.socialHistory.sources.size, 0);
   f.s.db
     .prepare(
-      "UPDATE home_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
+      "UPDATE habitat_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
     )
     .run(f.visitId);
   assert.equal(
@@ -1423,7 +1430,7 @@ for (const change of ["retracted", "hidden"])
     captureSocialWindowHistory(f.runtime, a);
     f.s.db
       .prepare(
-        "UPDATE home_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
+        "UPDATE habitat_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
       )
       .run(f.visitId);
     const sent = f.s.send(a, {
@@ -1440,7 +1447,7 @@ for (const change of ["retracted", "hidden"])
     const column = change === "retracted" ? "retracted_at" : "hidden_at";
     f.s.db
       .prepare(
-        `UPDATE home_social_messages SET ${column}=?,revision=revision+1 WHERE id=?`,
+        `UPDATE habitat_social_messages SET ${column}=?,revision=revision+1 WHERE id=?`,
       )
       .run(f.now(), id);
     assert.equal(
@@ -1473,7 +1480,7 @@ test("a fresh room read must revalidate its delivery even when an older copy is 
   assert.equal(guards[1].socialHistoryDelivered, false);
   f.s.db
     .prepare(
-      "UPDATE home_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
+      "UPDATE habitat_social_grants SET revision=revision+1,scope='[]' WHERE visit_id=?",
     )
     .run(f.visitId);
   assert.equal(socialInputLeaseAllowed(f.runtime, a, guards[0]), true);
@@ -1581,7 +1588,8 @@ test("room letters filter by host while visit histories include both roles and b
     );
   assert.throws(() => f.s.adminOverview(admin, { kind: "message" }));
   assert.equal(
-    f.s.db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    f.s.db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get()
+      .n,
     0,
   );
 });

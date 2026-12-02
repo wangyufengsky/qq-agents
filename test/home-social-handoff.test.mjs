@@ -31,14 +31,14 @@ function setup(t) {
   const f = fixture(t, { cfg }),
     r = f.runtime,
     s = r.homeSocial,
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   let now = 1800000000000;
   r.now = () => now;
   function ctx(agentId, target) {
     const b = s.targetBinding(s.identity(agentId), target),
       turnId = randomUUID();
     db.prepare(
-      "UPDATE home_social_turns SET status='completed' WHERE actor_generation=? AND status='running'",
+      "UPDATE habitat_social_turns SET status='completed' WHERE actor_generation=? AND status='running'",
     ).run(b.actorIdentity.generation);
     const c = r.makeContext(agentId, `@social:${turnId}`);
     c.runtimeKind = "subject-social";
@@ -53,7 +53,7 @@ function setup(t) {
       fence: 0,
     };
     db.prepare(
-      "INSERT INTO home_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at,started_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?,?)",
+      "INSERT INTO habitat_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at,started_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?,?)",
     ).run(
       turnId,
       b.target.kind === "visit" ? b.target.id : null,
@@ -93,7 +93,7 @@ function setup(t) {
       requestId: randomUUID(),
       visitId,
       expectedVisitRevision: db
-        .prepare("SELECT revision FROM home_social_visits WHERE id=?")
+        .prepare("SELECT revision FROM habitat_social_visits WHERE id=?")
         .get(visitId).revision,
       body,
     }).result.messageId;
@@ -101,19 +101,19 @@ function setup(t) {
   function save(c, handoff) {
     return s.store.transaction((clock) => {
       const result = saveSocialHandoff(r, c, handoff, clock);
-      db.prepare("UPDATE home_social_turns SET batch_sealed=1 WHERE id=?").run(
-        c.socialBinding.turnId,
-      );
+      db.prepare(
+        "UPDATE habitat_social_turns SET batch_sealed=1 WHERE id=?",
+      ).run(c.socialBinding.turnId);
       return result;
     });
   }
   function windowContext(agentId, visitId) {
     const windowId = randomUUID(),
       current = db
-        .prepare("SELECT * FROM home_social_visits WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
         .get(visitId);
     db.prepare(
-      "INSERT INTO home_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline) VALUES(?,?,?,'active','fixture','{}',?,?,?,?,?,?)",
+      "INSERT INTO habitat_social_windows(id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline) VALUES(?,?,?,'active','fixture','{}',?,?,?,?,?,?)",
     ).run(
       windowId,
       visitId,
@@ -127,10 +127,10 @@ function setup(t) {
     );
     const c = ctx(agentId, { kind: "visit", id: visitId }),
       b = c.socialBinding;
-    db.prepare("DELETE FROM home_social_turns WHERE id=?").run(b.turnId);
+    db.prepare("DELETE FROM habitat_social_turns WHERE id=?").run(b.turnId);
     Object.assign(b, { runMode: "window", windowId, windowFence: 0 });
     db.prepare(
-      "INSERT INTO home_social_turns(id,visit_id,window_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at,started_at) VALUES(?,?,?,'visit',?,?,?,?,'window','running',0,0,?,?,?,?)",
+      "INSERT INTO habitat_social_turns(id,visit_id,window_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at,started_at) VALUES(?,?,?,'visit',?,?,?,?,'window','running',0,0,?,?,?,?)",
     ).run(
       b.turnId,
       visitId,
@@ -216,7 +216,7 @@ test("completed actor-specific handoff restores semantic notes with exact refere
   assert.equal(restored.references[0].messageRevision, 1);
   assert.equal(fresh.socialDisplayed, undefined);
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_read_cursors").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_read_cursors").get().n,
     0,
   );
   assert.ok(fresh.privateRead.has(socialMarker(visitId, id)));
@@ -268,7 +268,7 @@ for (const change of ["retracted", "hidden", "cleared", "transitive"])
           : "body_cleared_at";
     f.db
       .prepare(
-        `UPDATE home_social_messages SET ${column}=?,revision=revision+1 WHERE id=?`,
+        `UPDATE habitat_social_messages SET ${column}=?,revision=revision+1 WHERE id=?`,
       )
       .run(f.now(), target);
     assert.equal(readSocialHandoff(f.r, fresh), null);
@@ -290,7 +290,7 @@ test("later failed snapshots cannot overwrite completed handoff and explicit emp
   const failed = f.ctx("agent-0", { kind: "visit", id: visitId });
   f.save(failed, f.note(id, "Failed later note"));
   f.db
-    .prepare("UPDATE home_social_turns SET status='failed' WHERE id=?")
+    .prepare("UPDATE habitat_social_turns SET status='failed' WHERE id=?")
     .run(failed.socialBinding.turnId);
   const fresh = f.ctx("agent-0", { kind: "visit", id: visitId });
   assert.equal(
@@ -313,7 +313,7 @@ test("restored references have a strict delivery lease that rejects later source
   const fresh = f.ctx("agent-0", { kind: "visit", id: visitId });
   readSocialHandoff(f.r, fresh);
   f.db
-    .prepare("UPDATE home_social_messages SET hidden_at=? WHERE id=?")
+    .prepare("UPDATE habitat_social_messages SET hidden_at=? WHERE id=?")
     .run(f.now(), id);
   assert.throws(
     () => [...fresh.socialInputLeases][0](),
@@ -335,13 +335,13 @@ for (const mode of ["generation", "recovery", "retention"])
     if (mode === "retention") {
       f.db
         .prepare(
-          "UPDATE home_social_visits SET status='ended',ended_at=? WHERE id=?",
+          "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
         )
         .run(f.now() - 10000, visitId);
       f.s.store.pruneBodies({ before: f.now() - 1000 });
     }
     assert.equal(
-      f.db.prepare("SELECT count(*) n FROM home_social_handoffs").get().n,
+      f.db.prepare("SELECT count(*) n FROM habitat_social_handoffs").get().n,
       0,
     );
   });
@@ -353,20 +353,20 @@ test("normal restart preserves completed notes but stale pair generations and in
   const id = f.send(writer, visitId);
   f.save(writer, f.note(id));
   f.db
-    .prepare("UPDATE home_social_turns SET status='completed' WHERE id=?")
+    .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
     .run(writer.socialBinding.turnId);
   f.s.store.interruptRuntime(randomUUID());
   const fresh = f.ctx("agent-0", { kind: "visit", id: visitId });
   assert.equal(readSocialHandoff(f.r, fresh).pendingTopics.length, 1);
   f.db
-    .prepare("UPDATE home_social_handoffs SET guest_generation=?")
+    .prepare("UPDATE habitat_social_handoffs SET guest_generation=?")
     .run(randomUUID());
   assert.equal(readSocialHandoff(f.r, fresh), null);
-  f.db.exec("DROP TABLE home_social_handoffs");
+  f.db.exec("DROP TABLE habitat_social_handoffs");
   assert.throws(() => readSocialHandoff(f.r, fresh), /no such table/);
   migrateHomeSocial(f.db);
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_handoffs").get().n,
+    f.db.prepare("SELECT count(*) n FROM habitat_social_handoffs").get().n,
     0,
   );
 });
@@ -383,7 +383,7 @@ for (const delivered of [false, true])
     if (delivered) captureSocialWindowHistory(f.r, fresh);
     f.db
       .prepare(
-        "UPDATE home_social_messages SET hidden_at=?,revision=revision+1 WHERE id=?",
+        "UPDATE habitat_social_messages SET hidden_at=?,revision=revision+1 WHERE id=?",
       )
       .run(f.now(), id);
     const lease = [...fresh.socialInputLeases][0];
@@ -410,7 +410,7 @@ test("an unsealed completed turn is not recovery evidence", (t) => {
   const id = f.send(writer, visitId);
   f.save(writer, f.note(id));
   f.db
-    .prepare("UPDATE home_social_turns SET batch_sealed=0 WHERE id=?")
+    .prepare("UPDATE habitat_social_turns SET batch_sealed=0 WHERE id=?")
     .run(writer.socialBinding.turnId);
   const fresh = f.ctx("agent-0", { kind: "visit", id: visitId });
   assert.equal(readSocialHandoff(f.r, fresh), null);

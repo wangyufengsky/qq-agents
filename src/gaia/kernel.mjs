@@ -128,7 +128,7 @@ export class WorldKernel {
   }
 
   status() {
-    return this.#withSnapshot(() => this.#snapshot());
+    return this.readSnapshot(() => this.#snapshot());
   }
 
   clockState() {
@@ -178,10 +178,14 @@ export class WorldKernel {
     return this.#embodiment.requireAvatar(agentId).visit_id;
   }
 
-  /** @param {string} agentId @param {import("./embodiment.mjs").VisitGrant[]} visits */
+  /** @param {string} agentId @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} visits */
   reconcileVisit(agentId, visits) {
     return withImmediateTransaction(this.db, () =>
-      this.#embodiment.reconcileVisit(this.#world(), agentId, visits),
+      this.#embodiment.reconcileVisit(
+        this.#world(),
+        agentId,
+        typeof visits === "function" ? visits() : visits,
+      ),
     );
   }
 
@@ -196,12 +200,12 @@ export class WorldKernel {
    * @param {import("./embodiment.mjs").VisitGrant[]} [visits]
    */
   observeWith(agentId, project, visits = []) {
-    return this.#withSnapshot(() =>
+    return this.readSnapshot(() =>
       project(this.#embodiment.observe(this.#world(), agentId, visits)),
     );
   }
 
-  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]} [visits] */
+  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} [visits] */
   act(agentId, request, visits = []) {
     const action = normalizeAction(request);
     const result = withImmediateTransaction(this.db, () => {
@@ -225,7 +229,7 @@ export class WorldKernel {
         avatar,
         action,
         replay.digest,
-        visits,
+        typeof visits === "function" ? visits() : visits,
       );
     });
     if (!result) throw Error("GAIA_BACKLOG_PENDING");
@@ -234,7 +238,7 @@ export class WorldKernel {
 
   /** @param {string} agentId @param {string} requestId */
   actionStatus(agentId, requestId) {
-    return this.#withSnapshot(() =>
+    return this.readSnapshot(() =>
       this.#embodiment.actionStatus(this.#world(), agentId, requestId),
     );
   }
@@ -243,7 +247,8 @@ export class WorldKernel {
    * Keep the read-only projection on one committed version across tables.
    * @template T @param {()=>T} read @returns {T}
    */
-  #withSnapshot(read) {
+  readSnapshot(read) {
+    if (this.db.isTransaction) return read();
     this.db.exec("BEGIN");
     try {
       const result = read();

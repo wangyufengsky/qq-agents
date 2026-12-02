@@ -28,6 +28,7 @@ import {
 } from "./subworld-game.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { sharedLayoutMigration } from "./habitat-layout.mjs";
+import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 
@@ -138,6 +139,7 @@ export class GaiaHost {
           .run(worldId);
       world.setupCommunity();
       initializeWorldLayouts(world.db);
+      migrateHomeSocial(world.db);
       const roles = new Set(this.#roles());
       world.releaseResidents((id) => !roles.has(id));
     } catch (error) {
@@ -196,9 +198,7 @@ export class GaiaHost {
     for (const id of roles) {
       this.#bind(world, id);
       if (world.currentVisit(id)) {
-        this.runtime.memory.transaction(() =>
-          world.reconcileVisit(id, habitatVisitGrants(this.runtime, id)),
-        );
+        world.reconcileVisit(id, () => habitatVisitGrants(this.runtime, id));
       }
     }
     world.advance();
@@ -242,6 +242,7 @@ export class GaiaHost {
   boundWorld(agentId) {
     if (
       this.runtime.closed ||
+      !this.#world ||
       !this.#roles().includes(agentId) ||
       this.#bound.get(agentId) !== this.runtime.home.generation(agentId) ||
       !this.#sameFile()
@@ -252,22 +253,11 @@ export class GaiaHost {
 
   /** @template T @param {string} agentId @param {(world:WorldKernel,visits:import("./embodiment.mjs").VisitGrant[])=>T} project */
   #readWithVisits(agentId, project) {
-    const db = this.runtime.memory.db;
-    const read = () => {
-      const world = this.boundWorld(agentId);
-      if (!world) throw Error("GAIA_AVATAR_UNBOUND");
-      return project(world, habitatVisitGrants(this.runtime, agentId));
-    };
-    if (db.isTransaction) return read();
-    db.exec("BEGIN");
-    try {
-      const view = read();
-      db.exec("COMMIT");
-      return view;
-    } catch (error) {
-      if (db.isTransaction) db.exec("ROLLBACK");
-      throw error;
-    }
+    const world = this.boundWorld(agentId);
+    if (!world) throw Error("GAIA_AVATAR_UNBOUND");
+    return world.readSnapshot(() =>
+      project(world, habitatVisitGrants(this.runtime, agentId)),
+    );
   }
 
   /** @param {string} agentId @param {any} [ctx] @param {string} [itemAfter] */
@@ -344,13 +334,13 @@ export class GaiaHost {
 
   /** @param {string} agentId @param {unknown} input */
   societyActFor(agentId, input) {
-    this.worldFor(agentId);
-    return this.#readWithVisits(agentId, (world, visits) => {
-      const eligibleAgentIds = this.#roles().filter(
-        (id) => this.boundWorld(id) === world,
-      );
-      world.observeWith(agentId, () => undefined, visits);
-      return societyAct(world, agentId, input, { eligibleAgentIds });
+    const world = this.worldFor(agentId);
+    const eligibleAgentIds = this.#roles().filter(
+      (id) => this.boundWorld(id) === world,
+    );
+    return societyAct(world, agentId, input, {
+      eligibleAgentIds,
+      authorize: () => this.#authorizeLocalWorldAction(world, agentId),
     });
   }
 
@@ -391,14 +381,17 @@ export class GaiaHost {
             grant.ownerGeneration === room.ownerGeneration,
         );
         if (visit) {
-          return withHabitatVisitGrant(
-            this.runtime,
-            agentId,
-            visit.visitId,
-            room.ownerAgentId,
-            (grant) => world.act(agentId, request, [grant]),
-            request.requestId,
-          );
+          const requestId = request.requestId;
+          return world.act(agentId, request, () => [
+            withHabitatVisitGrant(
+              this.runtime,
+              agentId,
+              visit.visitId,
+              room.ownerAgentId,
+              (grant) => grant,
+              requestId,
+            ),
+          ]);
         }
       }
     }
@@ -421,18 +414,26 @@ export class GaiaHost {
 
   /** @param {string} agentId @param {unknown} input @param {boolean} [scene] */
   creationActFor(agentId, input, scene = false) {
-    this.worldFor(agentId);
-    return this.#readWithVisits(agentId, (world, visits) => {
-      world.observeWith(agentId, () => undefined, visits);
-      return scene
-        ? creationSceneAct(
-            world,
-            agentId,
-            input,
-            this.#roles().filter((id) => this.boundWorld(id) === world),
-          )
-        : creationAct(world, agentId, input);
-    });
+    const world = this.worldFor(agentId);
+    const authorize = () => this.#authorizeLocalWorldAction(world, agentId);
+    return scene
+      ? creationSceneAct(
+          world,
+          agentId,
+          input,
+          this.#roles().filter((id) => this.boundWorld(id) === world),
+          authorize,
+        )
+      : creationAct(world, agentId, input, authorize);
+  }
+
+  /** @param {WorldKernel} world @param {string} agentId */
+  #authorizeLocalWorldAction(world, agentId) {
+    world.observeWith(
+      agentId,
+      () => undefined,
+      habitatVisitGrants(this.runtime, agentId),
+    );
   }
 
   /** @param {string} agentId @param {string} requestId */
@@ -477,6 +478,11 @@ export class GaiaHost {
 
   layoutDatabase() {
     return this.#open().db;
+  }
+
+  /** @template T @param {()=>T} read */
+  readLayoutSnapshot(read) {
+    return this.#open().readSnapshot(read);
   }
 
   hostState() {

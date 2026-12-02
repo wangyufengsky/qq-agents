@@ -20,7 +20,6 @@ import {
   withExportManifest,
 } from "./export-format.mjs";
 import { initializeGardenTables } from "../home/garden-schema.mjs";
-import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeDesktopObservationSummaries } from "./desktop-observation-summaries.mjs";
 import {
   initializeDesktopArchive,
@@ -188,7 +187,6 @@ export class MemoryStore {
       CREATE TABLE IF NOT EXISTS board_restatements(entry_id TEXT PRIMARY KEY,source_id TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS board_threads ON board_entries(post_id,seq);
       CREATE INDEX IF NOT EXISTS board_quota ON board_entries(author_kind,author_id,day);
-      CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS board_reads(agent_id TEXT PRIMARY KEY,seq INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS board_mentions(entry_seq INTEGER NOT NULL,target_kind TEXT NOT NULL,target_id TEXT NOT NULL,PRIMARY KEY(entry_seq,target_kind,target_id));
       CREATE INDEX IF NOT EXISTS board_mention_targets ON board_mentions(target_kind,target_id,entry_seq);
@@ -225,7 +223,6 @@ export class MemoryStore {
           initializeBoardEncounters(this.db);
           this.db.exec(`PRAGMA user_version=${DREAM_SCHEMA_VERSION}`);
         });
-      migrateHomeSocial(this.db);
       initializeDesktopArchive(this.db);
       initializeDesktopObservationSummaries(this.db);
       this.due = new ConversationDue(this.db);
