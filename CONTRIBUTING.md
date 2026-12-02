@@ -25,7 +25,7 @@ npm start
 
 ## 提交前：`npm run verify`
 
-每个 PR 都必须在本机通过 `npm run verify`。Ubuntu 和 macOS 运行完整命令。Windows 将同一批测试按文件分给四台 runner，每个分片独立运行，最后一片还执行完整的测试前后检查和原生桌面检查。Windows 框架预检通过后才启动分片，分支保护要求四个分片全部成功。
+每个 PR 都必须在本机通过 `npm run verify`。Ubuntu 和 macOS 运行完整命令。Windows 将同一批测试按文件分给四台 runner，每个分片先在本机串行验证受管浏览器启动和原生清理，再执行所属测试。最后一片还执行完整的测试前后检查、原生拖放和窗口覆盖检查。Windows 框架预检通过后才启动分片，分支保护要求四个分片全部成功。
 
 `npm run verify` 依次执行：
 

@@ -124,8 +124,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native desktop drag smoke failed: $LASTEXITCODE" }
           node --test --test-timeout=120000 test/desktop-home-windows-coverage.browser.mjs
           if ($LASTEXITCODE -ne 0) { throw "Windows window coverage probe failed: $LASTEXITCODE" }
+      # Each hosted runner has its own cold compiler and native browser environment.
       - name: Preflight Windows owned browser startup and native cleanup
-        if: matrix.shard == strategy.job-total
         timeout-minutes: 4
         run: node --test --test-concurrency=1 --test-timeout=120000 test/home-browser-process.test.mjs test/home-scene-view.test.mjs
       - if: matrix.shard == strategy.job-total

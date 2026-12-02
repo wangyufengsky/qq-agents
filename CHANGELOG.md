@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### Windows 分片浏览器预检（[#479](https://github.com/wangyufengsky/qq-agents/pull/479)）
+
+每台 Windows runner 在并发测试前先串行验证受管浏览器的启动和进程树清理。浏览器进程树测试未观察到子进程就绪时，会报告受控启动阶段。保留原有的冷启动、清理断言和运行时时限。
+
 ### Windows 全量验证分片（[#478](https://github.com/wangyufengsky/qq-agents/pull/478)）
 
 将 Windows 测试分到四台 runner，拆开会话配置矩阵的群聊与自主回合、运行中与空闲用例，缩短单个作业的等待。全部分片、原生桌面预检和静态检查通过后才满足原有分支保护。Windows 原生拖放夹具在目标坐标取得 OLE 复制回执后松键，继续校验实际投递内容。补充 macOS runner 分配失败与执行超时的统计口径。仅涉及验证流程。
