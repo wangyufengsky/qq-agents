@@ -14,9 +14,9 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 /** @typedef {Record<Partition, number>} Watermarks */
 /** @typedef {{id:string, type:DreamSource["type"], revision?:number,key?:string}} SourceRef */
 /** @typedef {{remaining:number, incomplete:boolean, external?:boolean, speaker?:string, testimony?:{id:string,kind:string}, roots:Map<string, SourceRef>}} LineageTrace */
-/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, origin:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
+/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, origin:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, entry_id:string, encounter_kind:"authored"|"preview"|"full", post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{entryId:string,postId:string}|{unavailable:true}} BoardRestatement */
-/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,worldRoots?:string[],board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
+/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,worldRoots?:string[],board?:{entryId:string,postId:string,title:string,encounter:"authored"|"preview"|"full",author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
 
 export const allDreamSources = {
   events: Number.MAX_SAFE_INTEGER,
@@ -287,12 +287,24 @@ export function dreamSources(
       };
     } else if (partition === "board") {
       if (!runtime.config?.board?.enabled) return null;
-      const link = boardRestatement(id);
-      const original = link && get("board", String(link.source_id));
+      const link = boardRestatement(row.entry_id);
+      const original =
+        link &&
+        /** @type {SourceRow|undefined} */ (
+          prepared(
+            db,
+            `SELECT * FROM world_board_evidence
+          WHERE agent_id=? AND entry_id=? AND seq<=?
+          ORDER BY (encounter_kind='preview'),seq LIMIT 1`,
+          ).get(ctx.agentId, link.source_id, limits.board)
+        );
       /** @type {BoardRestatement|undefined} */
       const restatement = link
         ? original && original.seq <= limits.board && original.body.trim()
-          ? { entryId: original.id, postId: original.post_id ?? original.id }
+          ? {
+              entryId: original.entry_id,
+              postId: original.post_id ?? original.entry_id,
+            }
           : { unavailable: true }
         : undefined;
       if (trace && link) {
@@ -322,7 +334,9 @@ export function dreamSources(
       eventFields = {
         kind: row.post_id ? "comment" : "post",
         board: {
-          postId: row.post_id ?? id,
+          entryId: row.entry_id,
+          postId: row.post_id ?? row.entry_id,
+          encounter: row.encounter_kind,
           title: row.title,
           author: { kind: row.author_kind, id: row.author_id },
           ...(restatement && { restatement }),
@@ -448,9 +462,10 @@ export function dreamSources(
     }
     if (!text.trim() && !provenanceOnly) return null;
     if (trace && isRoot) {
-      if (!text.trim() || (!trace.roots.has(id) && trace.roots.size >= 12))
+      const key = partition === "board" ? row.entry_id : id;
+      if (!text.trim() || (!trace.roots.has(key) && trace.roots.size >= 12))
         trace.incomplete = true;
-      else trace.roots.set(id, { id, type });
+      else trace.roots.set(key, { id, type, ...(id !== key && { key }) });
     }
     scopes.add(scopeId);
     const sourceScopes = [...scopes]

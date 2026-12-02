@@ -5,7 +5,11 @@ import { fixture, context, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { boardEvidence } from "../src/gaia/board-evidence.mjs";
+import {
+  boardEvidence,
+  initializeBoardStorage,
+} from "../src/gaia/board-evidence.mjs";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import {
   importWorldBoard,
   reconcileWorldBoard,
@@ -34,6 +38,184 @@ function setup(t, board = {}) {
     f.runtime.callTool(context(f.runtime, agentId, conversation), name, args);
   return f;
 }
+
+async function encodeBoard(value) {
+  const text = JSON.stringify(value);
+  return { text, wire: text };
+}
+
+test("only the exact acknowledged board preview becomes Dream evidence", async (t) => {
+  const f = setup(t);
+  const post = await f.call("agent-0", "board_post", {
+    title: "fixture preview",
+    body: "甲".repeat(120) + "never delivered in the preview",
+  });
+  const db = f.runtime.gaia.layoutDatabase();
+  const ctx = context(f.runtime, "agent-1");
+  const visible = () =>
+    db
+      .prepare(
+        "SELECT * FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
+      )
+      .all("agent-1");
+  const reader = dreamSources(f.runtime, ctx, allDreamSources);
+  const list = () =>
+    f.runtime.callTool(
+      ctx,
+      "board_read",
+      { mode: "posts" },
+      { deferInput: true },
+    );
+  const pending = await list();
+  assert.equal(pending.posts[0].body, "甲".repeat(120));
+  assert.equal(visible().length, 0);
+  const clipped = await f.runtime.finalizeToolOutput(ctx, pending, {
+    encode: (value) =>
+      encodeBoard(value.posts ? { ...value, posts: [] } : value),
+  });
+  assert.equal(clipped.receipt, undefined);
+  assert.equal(visible().length, 0);
+  const encoded = await f.runtime.finalizeToolOutput(ctx, await list(), {
+    encode: encodeBoard,
+  });
+  assert.equal(visible().length, 0);
+  assert.ok(f.runtime.commitToolOutput(ctx, encoded.receipt, encoded.wire));
+  assert.equal(
+    f.runtime.commitToolOutput(ctx, encoded.receipt, encoded.wire),
+    false,
+  );
+  assert.deepEqual(
+    visible().map(({ body }) => body),
+    [pending.posts[0].body],
+  );
+  assert.equal(boardEvidence(db, post.id, "agent-0").body, post.body);
+  assert.equal(boardEvidence(db, post.id, "agent-1"), undefined);
+  const preview = reader.read(visible()[0].id);
+  assert.equal(preview.text, pending.posts[0].body);
+  assert.equal(preview.board.encounter, "preview");
+  assert.equal(reader.read(post.id), undefined);
+  await f.call("agent-1", "board_read", { mode: "posts" });
+  assert.equal(visible().length, 1);
+
+  const full = await f.runtime.callTool(
+    ctx,
+    "board_read",
+    { postId: post.id },
+    { deferInput: true },
+  );
+  const wire = await f.runtime.finalizeToolOutput(ctx, full, {
+    encode: encodeBoard,
+  });
+  assert.ok(f.runtime.commitToolOutput(ctx, wire.receipt, wire.wire));
+  assert.deepEqual(
+    visible().map(({ body }) => body),
+    [pending.posts[0].body, post.body],
+  );
+
+  assert.equal(reader.read(post.id).text, post.body);
+  assert.equal(reader.read(post.id).board.encounter, "full");
+  const late = context(f.runtime, "agent-2");
+  const latePage = await f.runtime.callTool(
+    late,
+    "board_read",
+    { postId: post.id },
+    { deferInput: true },
+  );
+  const lateWire = await f.runtime.finalizeToolOutput(late, latePage, {
+    encode: encodeBoard,
+  });
+  await f.call("agent-0", "board_retract", { id: post.id });
+  assert.equal(
+    f.runtime.commitToolOutput(late, lateWire.receipt, lateWire.wire),
+    false,
+  );
+  assert.equal(reader.read(preview.id), undefined);
+  assert.equal(visible().length, 0);
+});
+
+test("acknowledgment advances only returned pages and replies do not infer knowledge", async (t) => {
+  const f = setup(t);
+  const db = f.runtime.gaia.layoutDatabase();
+  const ctx = context(f.runtime, "agent-1");
+  const first = await f.call("agent-0", "board_post", {
+    title: "first",
+    body: "first fixture",
+    mentions: ["agent-1"],
+  });
+  const second = await f.call("agent-0", "board_comment", {
+    postId: first.id,
+    body: "second fixture",
+    mentions: ["agent-1"],
+  });
+  const own = await f.call("agent-1", "board_comment", {
+    postId: first.id,
+    replyTo: second.id,
+    body: "my authored fixture",
+  });
+  const known = () =>
+    db
+      .prepare(
+        "SELECT entry_id FROM habitat_board_sources WHERE agent_id=? ORDER BY seq",
+      )
+      .all("agent-1")
+      .map(({ entry_id }) => entry_id);
+  assert.deepEqual(known(), [own.id]);
+
+  const pending = await f.runtime.callTool(
+    ctx,
+    "board_read",
+    { limit: 1 },
+    { deferInput: true },
+  );
+  const wire = await f.runtime.finalizeToolOutput(ctx, pending, {
+    encode: encodeBoard,
+  });
+  const unread = () => new Board(db).unseen("agent-1");
+  assert.deepEqual(unread(), { entries: 2, mentions: 2 });
+  assert.equal(
+    f.runtime.commitToolOutput(ctx, wire.receipt, wire.wire + " "),
+    false,
+  );
+  assert.deepEqual(known(), [own.id]);
+  assert.deepEqual(unread(), { entries: 2, mentions: 2 });
+  await f.call("agent-1", "board_read", { limit: 1 });
+  assert.deepEqual(unread(), { entries: 1, mentions: 1 });
+  assert.deepEqual(known(), [own.id, first.id]);
+
+  const partial = await f.runtime.callTool(
+    ctx,
+    "board_read",
+    { postId: first.id, limit: 1, offset: 1 },
+    { deferInput: true },
+  );
+  assert.deepEqual(
+    partial.comments.map(({ id }) => id),
+    [own.id],
+  );
+  const partialWire = await f.runtime.finalizeToolOutput(ctx, partial, {
+    encode: encodeBoard,
+  });
+  assert.ok(
+    f.runtime.commitToolOutput(ctx, partialWire.receipt, partialWire.wire),
+  );
+  assert.deepEqual(known(), [own.id, first.id]);
+
+  const reacted = await f.runtime.callTool(
+    ctx,
+    "board_react",
+    { id: second.id, emoji: "👍" },
+    { deferInput: true },
+  );
+  assert.deepEqual(known(), [own.id, first.id]);
+  const reactionWire = await f.runtime.finalizeToolOutput(ctx, reacted, {
+    encode: encodeBoard,
+  });
+  assert.ok(
+    f.runtime.commitToolOutput(ctx, reactionWire.receipt, reactionWire.wire),
+  );
+  assert.deepEqual(known(), [own.id, first.id, second.id]);
+  assert.deepEqual(unread(), { entries: 1, mentions: 1 });
+});
 
 test("legacy board omission keeps its tools hidden", async (t) => {
   const f = fixture(t);
@@ -1014,6 +1196,51 @@ test("reactions on hidden entries can be taken back and stop counting", async (t
   );
 });
 
+test("opening a pre-receipt world upgrades the board view and authorship trigger", async (t) => {
+  const f = setup(t);
+  const db = f.runtime.gaia.layoutDatabase();
+  const post = await f.call("agent-0", "board_post", {
+    title: "old board fixture",
+    body: "authored text",
+  });
+  db.exec(`
+    DROP VIEW habitat_board_sources;
+    CREATE VIEW habitat_board_sources AS
+      SELECT x.seq,x.agent_id,e.id,e.author_kind,e.author_id,e.post_id,e.title,e.body,e.created_at
+      FROM habitat_board_encounters x JOIN habitat_board_entries e ON e.id=x.entry_id;
+    DROP TRIGGER habitat_board_author_encounter;
+    CREATE TRIGGER habitat_board_author_encounter AFTER INSERT ON habitat_board_entries
+    WHEN NEW.author_kind='agent' BEGIN
+      INSERT OR IGNORE INTO habitat_board_encounters(agent_id,entry_id) VALUES
+        (NEW.author_id,NEW.id),(NEW.author_id,NEW.post_id),(NEW.author_id,NEW.reply_to);
+    END;
+  `);
+  db.prepare(
+    "INSERT INTO habitat_board_encounters(agent_id,entry_id) VALUES(?,?)",
+  ).run("agent-1", post.id);
+  assert.equal(boardEvidence(db, post.id, "agent-1").body, post.body);
+  initializeBoardStorage(db);
+  initializeBoardStorage(db);
+  assert.equal(boardEvidence(db, post.id, "agent-1"), undefined);
+  assert.equal(
+    boardEvidence(db, post.id, "agent-0").encounter_kind,
+    "authored",
+  );
+  const comment = await f.call("agent-2", "board_comment", {
+    postId: post.id,
+    body: "my response",
+  });
+  assert.equal(boardEvidence(db, comment.id, "agent-2").body, comment.body);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT 1 FROM habitat_board_encounters WHERE agent_id=? AND entry_id=?",
+      )
+      .get("agent-2", post.id),
+    undefined,
+  );
+});
+
 test("old board positions survive migration and a withdrawal invalidates exact evidence atomically", async (t) => {
   const f = setup(t);
   const old = new DatabaseSync(":memory:");
@@ -1076,7 +1303,11 @@ test("old board positions survive migration and a withdrawal invalidates exact e
   assert.equal(imported.habitat_board_entries, 2);
   assert.equal(imported.habitat_board_encounters, 1);
   assert.equal(
-    boardEvidence(world, "99999999-2222-4222-8222-222222222222", "agent-2").seq,
+    world
+      .prepare(
+        "SELECT seq FROM habitat_board_legacy_unknown WHERE agent_id=? AND entry_id=?",
+      )
+      .get("agent-2", "99999999-2222-4222-8222-222222222222").seq,
     201,
   );
   assert.equal(
@@ -1114,7 +1345,11 @@ test("old board positions survive migration and a withdrawal invalidates exact e
     /test rollback/,
   );
   assert.ok(
-    boardEvidence(world, "99999999-2222-4222-8222-222222222222", "agent-2"),
+    boardEvidence(
+      world,
+      "board-confirmed:99999999-2222-4222-8222-222222222222",
+      "agent-2",
+    ),
   );
   world.exec("DROP TRIGGER fail_board_purge");
   const result = await f.call("agent-0", "board_retract", {
@@ -1122,7 +1357,11 @@ test("old board positions survive migration and a withdrawal invalidates exact e
   });
   assert.equal(result.body, "");
   assert.equal(
-    boardEvidence(world, "99999999-2222-4222-8222-222222222222", "agent-2"),
+    boardEvidence(
+      world,
+      "board-confirmed:99999999-2222-4222-8222-222222222222",
+      "agent-2",
+    ),
     undefined,
   );
   assert.deepEqual(
