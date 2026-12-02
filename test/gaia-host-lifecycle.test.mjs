@@ -280,3 +280,62 @@ test("first adoption checks legacy layout pairing before registering or upgradin
   runtime.syncGaia();
   assert.equal(runtime.gaia.hostState().worldId, id);
 });
+
+test("the host finishes a first start interrupted after the database schema commits", (t) => {
+  const { runtime, root, store } = fixture(t, { cfg: config(0) });
+  const dir = join(root, "gaia");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "gaia.sqlite");
+  new WorldKernel(file, { create: true }).close();
+  assert.throws(
+    () => runtime.gaia.readHistory(() => true),
+    /GAIA_DATABASE_INCOMPATIBLE/,
+  );
+  runtime.initializeRuntime();
+  const id = runtime.gaia.hostState().worldId;
+  assert.ok(id);
+  assert.equal(
+    store.db.prepare("SELECT world_id FROM gaia_host_identity").get().world_id,
+    id,
+  );
+  runtime.gaia.close();
+  runtime.syncGaia();
+  assert.equal(runtime.gaia.hostState().worldId, id);
+  assert.equal(
+    runtime.gaia.readHistory(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM events WHERE type='world.initialized'",
+          )
+          .get().n,
+    ),
+    1,
+  );
+});
+
+test("an empty replacement for an already registered world stays unavailable", (t) => {
+  const { runtime, root, store } = fixture(t, { cfg: config(0) });
+  runtime.initializeRuntime();
+  const id = runtime.gaia.hostState().worldId;
+  const file = join(root, "gaia", "gaia.sqlite");
+  runtime.gaia.close();
+  renameSync(file, file + ".original");
+  new WorldKernel(file, { create: true }).close();
+  runtime.syncGaia();
+  assert.equal(runtime.gaia.hostState(), null);
+  assert.equal(runtime.faults.get("gaia"), "GAIA_HOST_UNAVAILABLE");
+  assert.equal(
+    store.db.prepare("SELECT world_id FROM gaia_host_identity").get().world_id,
+    id,
+  );
+  const replacement = new WorldKernel(file);
+  try {
+    assert.equal(
+      replacement.db.prepare("SELECT 1 FROM world").get(),
+      undefined,
+    );
+  } finally {
+    replacement.close();
+  }
+});
