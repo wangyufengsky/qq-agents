@@ -238,17 +238,34 @@ body:has(#astral-home:not([hidden])) {
   -webkit-user-drag: none;
   user-select: none;
 }
+.astral-island::before {
+  content: "";
+  position: absolute;
+  inset: auto 12% 21px;
+  height: 35%;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse,
+    #0b091caa 0%,
+    #0b091c56 45%,
+    #0b091c00 72%
+  );
+  pointer-events: none;
+}
+.astral-map-viewport[data-dragging="map"] .astral-plane,
+.astral-island:hover,
+.astral-island[data-moving] {
+  will-change: transform;
+}
 .astral-island > svg {
   width: 100%;
   pointer-events: none;
-  filter: drop-shadow(0 12px 12px #0b091c80);
 }
 .astral-island > svg.astral-area-preview {
   position: absolute;
   right: 0;
   bottom: 22px;
   width: 39%;
-  filter: drop-shadow(0 3px 4px #181324);
 }
 .astral-areas {
   display: flex;

@@ -78,6 +78,7 @@ const hints = {
 };
 let overview = null,
   envelope = null,
+  sceneRevision,
   draft = null,
   route = null,
   dirty = false,
@@ -95,6 +96,8 @@ let overview = null,
   socialView = null,
   pending = null,
   contentTimer,
+  contentDeadline,
+  contentRevision,
   contentTicket = 0;
 let desktopState = null,
   desktopRequest = 0,
@@ -130,17 +133,17 @@ function toast(text) {
 function clearView(message = "登录或连接需要重新验证。") {
   epoch++;
   ticket++;
-  projection.reset();
+  standalonePoll?.reset();
   projectionCredential = undefined;
   overview = null;
   envelope = null;
+  sceneRevision = undefined;
   draft = null;
   pending = null;
   dirty = false;
   blocked = false;
   closeHabitat?.();
-  clearTimeout(contentTimer);
-  contentTicket++;
+  resetContentLease();
   socialView?.close();
   socialView = null;
   boardView?.close();
@@ -190,7 +193,7 @@ function invalidateAccess(message) {
   onInvalid?.();
 }
 
-async function api(url, body, method, signal) {
+async function api(url, body, method, signal, poll) {
   const startEpoch = epoch,
     credential = token();
   if (!credential) {
@@ -201,9 +204,9 @@ async function api(url, body, method, signal) {
     invalidateAccess("登录已变化，请重新读取。");
     throw Error("UNAUTHORIZED");
   }
-  let response;
+  let result;
   try {
-    response = await fetch(url, {
+    const options = {
       method: method || (body === undefined ? "GET" : "POST"),
       headers: {
         "x-admin-token": credential,
@@ -214,16 +217,21 @@ async function api(url, body, method, signal) {
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
         : AbortSignal.timeout(8000),
-    });
+    };
+    result = poll
+      ? await poll.fetch(url, options)
+      : { response: await fetch(url, options) };
   } catch {
     throw Error("连接中断，请重试。");
   }
+  const { response } = result;
   if (startEpoch !== epoch || signal?.aborted) throw Error("HOME_VIEW_EXPIRED");
   if (projectionAccessDenied(response) || credential !== token()) {
     invalidateAccess("登录已失效或当前没有权限，请重新登录。");
     throw Error("UNAUTHORIZED");
   }
-  const value = await response.json();
+  if (response.status === 304) return result;
+  const value = poll && response.ok ? result.value : await response.json();
   if (!response.ok) {
     if (
       method === undefined &&
@@ -235,7 +243,7 @@ async function api(url, body, method, signal) {
     e.code = value.error;
     throw e;
   }
-  return value;
+  return poll ? result : value;
 }
 function parseRoute(info = overview) {
   const parts = location.hash.slice(1).split("/");
@@ -259,7 +267,7 @@ function parseRoute(info = overview) {
       page: Math.max(
         1,
         Math.min(
-          Math.ceil(info.residents.length / 3) || 1,
+          info ? Math.ceil(info.residents.length / 3) || 1 : Infinity,
           Math.trunc(Number(parts[1]) || 1),
         ),
       ),
@@ -577,7 +585,7 @@ function editorFields() {
     root.append(label);
   }
 }
-async function refresh(animate = false, signal) {
+async function refresh(animate = false, signal, projectedPaper) {
   pageTurn.finish();
   $("stage").inert = true;
   $("editor").inert = true;
@@ -588,47 +596,70 @@ async function refresh(animate = false, signal) {
     oldRoute = route,
     oldFocus = returnHall;
   try {
-    const info = await api("/api/home/overview", undefined, undefined, signal);
+    const result =
+      projectedPaper?.overview ??
+      (await api(
+        "/api/home/overview",
+        undefined,
+        undefined,
+        signal,
+        standalonePoll,
+      ));
+    const { paperProjection: paper = projectedPaper, ...info } = standalonePoll
+      ? result.value
+      : result;
     if (request !== ticket || signal?.aborted) return;
-    const nextRoute = astralFacility?.route ?? parseRoute(info),
-      next =
-        nextRoute.type === "study" && !astralMode
-          ? {
-              rosterRevision: info.rosterRevision,
-              layout: makeScene(template(nextRoute), "study"),
-              capabilities: { write: false },
-              layoutRevision: 0,
-            }
-          : await api(sceneURL(nextRoute), undefined, undefined, signal);
+    const nextRoute = astralFacility?.route ?? parseRoute(info);
+    if (paper && paperSceneDenied(paper.scene, nextRoute)) {
+      clearView("当前没有读取此空间的权限。");
+      return;
+    }
+    if (paper?.desktop && !desktopChanging) applyDesktopStatus(paper.desktop);
+    const next =
+      nextRoute.type === "study" && !astralMode
+        ? {
+            rosterRevision: info.rosterRevision,
+            layout: makeScene(template(nextRoute), "study"),
+            capabilities: { write: false },
+            layoutRevision: 0,
+          }
+        : await api(sceneURL(nextRoute), undefined, undefined, signal);
     if (request !== ticket || signal?.aborted) return;
+    if (next.capabilities.read === false) {
+      clearView("当前没有读取此空间的权限。");
+      return;
+    }
     if (next.rosterRevision !== info.rosterRevision)
       throw Error("居民列表已变化，请重试。");
     overview = info;
     $("habitat-open").hidden = !info.habitatResidents?.length;
     route = nextRoute;
+    sceneRevision = paper?.scene?.revision;
     envelope = next;
     draft = structuredClone(next.layout);
     dirty = false;
     blocked = false;
     pending = null;
     projectionCredential = token();
-    projection.renew();
+    if (standalonePoll) {
+      await standalonePoll.accept(result, { paper: false });
+      standalonePoll.renew();
+    }
     if (astralFacility) {
+      const action = astralFacility.action;
       $("stage").inert = false;
       $("editor").inert = false;
       $("editor-more").open = false;
       $("save-status").textContent = "";
       draw();
-      if (astralFacility.action === "edit") editor();
+      if (action === "edit") editor();
+      else if (!readerAction) openReader(action);
       return;
     }
     $("gate").hidden = true;
     $("home-content").hidden = false;
     $("home-tools").hidden = false;
-    if ($("desktop-controls").hidden) {
-      $("desktop-controls").hidden = false;
-      void refreshDesktopControls();
-    }
+    $("desktop-controls").hidden = false;
     if (animate || !next.capabilities.write) editing = false;
     $("editor-more").open = false;
     const drawing = draw(animate ? turnDirection(oldRoute, nextRoute) : 0);
@@ -652,13 +683,14 @@ async function refresh(animate = false, signal) {
       $("title").focus({ preventScroll: true });
       window.scrollTo(0, 0);
     }
-  } catch {
+  } catch (error) {
     if (request === ticket && !signal?.aborted) {
       $("stage").inert = false;
       $("editor").inert = false;
       $("entry-toggle").disabled = false;
       $("edit-toggle").disabled = !envelope?.capabilities.write;
-      projection.failed(() => refresh(animate));
+      if (signal) throw error;
+      activePoll()?.failed(() => refresh(animate));
     }
   }
 }
@@ -699,183 +731,273 @@ async function save(undo = false) {
     draw();
   }
 }
+const roomReaders = ["intro", "works", "gifts"];
+
+function resetContentLease() {
+  clearTimeout(contentTimer);
+  contentDeadline = undefined;
+  contentRevision = undefined;
+  contentTicket++;
+  if (roomReaders.includes(readerAction)) activePoll()?.forget();
+}
+
+function expireContent() {
+  resetContentLease();
+  $("reader-content").replaceChildren(
+    el(
+      "p",
+      "",
+      readerAction === "gifts"
+        ? "展示验证已到期，连接恢复后重新读取。"
+        : "内容验证已到期，已隐藏旧正文；连接恢复后重新读取。",
+    ),
+  );
+}
+
+function contentExpired() {
+  if (contentDeadline === undefined || Date.now() < contentDeadline)
+    return false;
+  expireContent();
+  return true;
+}
+
+function renewContent() {
+  clearTimeout(contentTimer);
+  contentDeadline = Date.now() + 15000;
+  contentTimer = setTimeout(expireContent, 15000);
+}
+
+function renderContentCard(item, proof, value) {
+  const card = el("section", "home-text-card");
+  card.dataset.slot = item.slot;
+  card.dataset.revision = String(item.itemRevision);
+  card.dataset.proof = proof;
+  card.append(
+    el(
+      "h3",
+      "",
+      item.visible
+        ? item.title
+        : item.slot === "tagline"
+          ? "门牌短语"
+          : item.slot === "intro"
+            ? "介绍卡"
+            : `作品 ${item.slot.slice(5)}`,
+    ),
+  );
+  card.append(
+    el(
+      "p",
+      "home-text",
+      item.visible
+        ? item.body
+        : item.state === "hidden"
+          ? "内容已被管理员隐藏。"
+          : item.state === "retracted"
+            ? "主人格已撤回此内容。"
+            : "尚未展示文字。",
+    ),
+  );
+  const management = el("details", "item-management");
+  if (item.source)
+    management.append(
+      el(
+        "p",
+        "display-note",
+        `来源：项目原稿 ${item.source.id} · 固定版本 ${item.source.revision}`,
+      ),
+    );
+  management.append(
+    el("summary", "", "管理这张纸"),
+    el("small", "", `条目版本 ${item.itemRevision}`),
+  );
+  if (item.state === "published" || item.state === "hidden")
+    management.append(
+      button(
+        item.state === "hidden" ? "解除隐藏限制（不恢复正文）" : "隐藏此内容",
+        async () => {
+          if (
+            !confirm(
+              item.state === "hidden"
+                ? "解除后仍为空白，需要主人格重新选择发布，继续吗？"
+                : "隐藏会清除当前展示正文，并阻止普通重发，继续吗？",
+            )
+          )
+            return;
+          redactContentCard(card);
+          contentRevision = undefined;
+          contentTicket++;
+          try {
+            await api(
+              "/api/home/moderate?" +
+                new URLSearchParams({ agentId: value.ownerAgentId }),
+              {
+                identityGeneration: value.identityGeneration,
+                slot: item.slot,
+                expectedItemRevision: item.itemRevision,
+                requestId: crypto.randomUUID(),
+                action: item.state === "hidden" ? "release" : "hide",
+              },
+            );
+          } catch (e) {
+            toast(e.message);
+          }
+          requestContent();
+        },
+      ),
+    );
+  card.append(management);
+  return card;
+}
+
+function redactContentCard(card) {
+  const details = card.querySelector("details");
+  if (!details) return;
+  card.dataset.expanded = String(details.open);
+  card.style.minHeight = card.offsetHeight + "px";
+  card.replaceChildren(el("p", "", "正在确认这张纸的当前版本…"));
+}
+
+function reconcileContent(root, value) {
+  const bounds = root.getBoundingClientRect();
+  const visible = [...root.querySelectorAll(".home-text-card")].filter(
+    (card) => {
+      const box = card.getBoundingClientRect();
+      return box.top < bounds.bottom && box.bottom > bounds.top;
+    },
+  );
+  const anchor =
+    visible.find((card) => card.contains(document.activeElement)) ||
+    visible.find((card) => card.querySelector(".home-text")?.scrollTop > 0) ||
+    (root.scrollTop > 0 && visible[0]);
+  const anchorTop = anchor && anchor.getBoundingClientRect().top;
+  const cards = new Map();
+  let notice;
+  for (const child of root.children) {
+    if (child.dataset.slot) cards.set(child.dataset.slot, child);
+    else if (child.classList.contains("display-note")) notice = child;
+  }
+  for (const child of [...root.children])
+    if (!child.dataset.slot && child !== notice) child.remove();
+  if (value.publishing) {
+    notice?.remove();
+    notice = undefined;
+  } else if (!notice) {
+    notice = el("p", "display-note", "这里暂时安静，等主人放上新的文字。");
+    root.prepend(notice);
+  }
+  const versions = new Map(
+    value.slots.map(({ slot, revision }) => [slot, revision]),
+  );
+  let cursor =
+    notice?.nextElementSibling ?? root.querySelector(".home-text-card");
+  for (const item of value.items) {
+    const previous = cards.get(item.slot);
+    cards.delete(item.slot);
+    const proof = versions.get(item.slot);
+    if (
+      previous &&
+      previous.dataset.proof === proof &&
+      !Object.hasOwn(previous.dataset, "expanded")
+    ) {
+      cursor = previous.nextElementSibling;
+      continue;
+    }
+    const card = renderContentCard(item, proof, value);
+    if (previous) {
+      card.querySelector("details").open =
+        previous.querySelector("details")?.open ??
+        previous.dataset.expanded === "true";
+      previous.replaceWith(card);
+    } else root.insertBefore(card, cursor);
+    cursor = card.nextElementSibling;
+  }
+  for (const card of cards.values()) card.remove();
+  if (anchor?.isConnected)
+    root.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+}
+
+function contentBelongs(value, owner, action) {
+  return (
+    value.ownerAgentId === owner &&
+    value.reader === action &&
+    value.identityGeneration === envelope.identityGeneration
+  );
+}
+
 async function loadContent(signal) {
+  const request = ++contentTicket;
+  const page = ticket;
+  const owner = route.agentId;
+  const action = readerAction;
+  const value = await api(
+    "/api/home/content?" +
+      new URLSearchParams({ agentId: owner, reader: action }),
+    undefined,
+    undefined,
+    signal,
+  );
   if (
-    !overview ||
-    route?.type !== "room" ||
-    !["intro", "works", "gifts"].includes(readerAction)
+    request !== contentTicket ||
+    page !== ticket ||
+    signal?.aborted ||
+    !$("reader").open ||
+    contentExpired()
   )
     return;
-  const request = ++contentTicket,
-    pageTicket = ticket,
-    owner = route.agentId,
-    action = readerAction;
-  try {
-    const value = await api(
-      "/api/home/content?" + new URLSearchParams({ agentId: owner }),
-      undefined,
-      undefined,
-      signal,
-    );
-    if (
-      request !== contentTicket ||
-      pageTicket !== ticket ||
-      signal?.aborted ||
-      !$("reader").open ||
-      readerAction !== action
-    )
-      return;
-    if (value.identityGeneration !== envelope.identityGeneration) {
-      clearView("房间身份已变化，请重新读取。");
-      return;
-    }
-    clearTimeout(contentTimer);
-    const root = $("reader-content");
-    contentTimer = setTimeout(() => {
-      contentTicket++;
-      root.replaceChildren(
-        el(
-          "p",
-          "",
-          action === "gifts"
-            ? "展示验证已到期，连接恢复后重新读取。"
-            : "内容验证已到期，已隐藏旧正文；连接恢复后重新读取。",
-        ),
-      );
-    }, 15000);
-    if (action === "gifts") {
-      renderGiftShelf(root, value.giftShelf || []);
-      return;
-    }
-    const openItems = new Set(
-      [...root.querySelectorAll(".home-text-card")]
-        .filter((card) => card.querySelector("details")?.open)
-        .map((card) => card.dataset.slot),
-    );
-    const readingPositions = new Map(
-      [...root.querySelectorAll(".home-text-card")].map((card) => [
-        card.dataset.slot,
-        {
-          revision: card.dataset.revision,
-          top: card.querySelector(".home-text")?.scrollTop || 0,
-        },
-      ]),
-    );
-    root.replaceChildren();
-    if (!value.publishing)
-      root.append(
-        el("p", "display-note", "这里暂时安静，等主人放上新的文字。"),
-      );
-    const items = value.items.filter((i) =>
-      action === "intro"
-        ? ["intro", "tagline"].includes(i.slot)
-        : i.slot.startsWith("work-"),
-    );
-    for (const item of items) {
-      const card = el("section", "home-text-card");
-      card.dataset.slot = item.slot;
-      card.dataset.revision = String(item.itemRevision);
-      card.append(
-        el(
-          "h3",
-          "",
-          item.visible
-            ? item.title
-            : item.slot === "tagline"
-              ? "门牌短语"
-              : item.slot === "intro"
-                ? "介绍卡"
-                : `作品 ${item.slot.slice(5)}`,
-        ),
-      );
-      card.append(
-        el(
-          "p",
-          "home-text",
-          item.visible
-            ? item.body
-            : item.state === "hidden"
-              ? "内容已被管理员隐藏。"
-              : item.state === "retracted"
-                ? "主人格已撤回此内容。"
-                : "尚未展示文字。",
-        ),
-      );
-      const management = el("details", "item-management");
-      if (item.source)
-        management.append(
-          el(
-            "p",
-            "display-note",
-            `来源：项目原稿 ${item.source.id} · 固定版本 ${item.source.revision}`,
-          ),
-        );
-      management.open = openItems.has(item.slot);
-      management.append(
-        el("summary", "", "管理这张纸"),
-        el("small", "", `条目版本 ${item.itemRevision}`),
-      );
-      if (item.state === "published" || item.state === "hidden")
-        management.append(
-          button(
-            item.state === "hidden"
-              ? "解除隐藏限制（不恢复正文）"
-              : "隐藏此内容",
-            async () => {
-              if (
-                !confirm(
-                  item.state === "hidden"
-                    ? "解除后仍为空白，需要主人格重新选择发布，继续吗？"
-                    : "隐藏会清除当前展示正文，并阻止普通重发，继续吗？",
-                )
-              )
-                return;
-              root.replaceChildren(el("p", "", "正在更新展示状态…"));
-              clearTimeout(contentTimer);
-              contentTicket++;
-              try {
-                await api(
-                  "/api/home/moderate?" +
-                    new URLSearchParams({ agentId: owner }),
-                  {
-                    identityGeneration: value.identityGeneration,
-                    slot: item.slot,
-                    expectedItemRevision: item.itemRevision,
-                    requestId: crypto.randomUUID(),
-                    action: item.state === "hidden" ? "release" : "hide",
-                  },
-                );
-              } catch (e) {
-                toast(e.message);
-              }
-              await loadContent();
-            },
-          ),
-        );
-      card.append(management);
-      root.append(card);
-      // A lease refresh must not move the reader back to the top of unchanged text.
-      const position = readingPositions.get(item.slot);
-      if (position?.revision === card.dataset.revision)
-        card.querySelector(".home-text").scrollTop = position.top;
-    }
-  } catch (e) {
-    if (request === contentTicket && !signal?.aborted) {
-      clearTimeout(contentTimer);
-      $("reader-content").replaceChildren(
-        el("p", "", "无法确认内容状态，已隐藏旧正文。"),
-      );
-      toast(e.message);
-    }
+  if (!contentBelongs(value, owner, action)) {
+    clearView("房间身份已变化，请重新读取。");
+    return;
   }
+
+  const root = $("reader-content");
+  if (action === "gifts") renderGiftShelf(root, value.giftShelf);
+  else reconcileContent(root, value);
+  contentRevision = value.revision;
+  renewContent();
 }
+
+function requestContent() {
+  const owner = route.agentId;
+  const action = readerAction;
+  const active = () =>
+    $("reader").open && readerAction === action && route.agentId === owner;
+  void loadContent().catch(() => {
+    if (active()) activePoll()?.failed(requestContent);
+  });
+}
+
+async function receiveContent(proof, signal) {
+  if (!contentBelongs(proof, route.agentId, readerAction) || contentExpired())
+    return;
+  const root = $("reader-content");
+  const cards = [...root.querySelectorAll(".home-text-card")];
+  const versions = new Map(
+    proof.slots.map(({ slot, revision }) => [slot, revision]),
+  );
+  const matches = ({ dataset }) =>
+    !Object.hasOwn(dataset, "expanded") &&
+    versions.get(dataset.slot) === dataset.proof;
+  if (
+    proof.revision === contentRevision &&
+    cards.length === versions.size &&
+    cards.every(matches)
+  ) {
+    renewContent();
+    return;
+  }
+  for (const card of cards) if (!matches(card)) redactContentCard(card);
+  if (readerAction === "gifts") root.replaceChildren();
+  await loadContent(signal);
+}
+
 function renderDesktopControls(loading = false) {
   const toggle = $("desktop-toggle"),
     reopen = $("desktop-reopen");
   const link = $("desktop-world-room");
   link.hidden = !desktopState?.worldDoor;
   if (!link.hidden)
-    link.textContent = `管理员房间 · ${desktopState.worldDoor.online ? "在线" : "离线"} · ${desktopState.room.residents.length} 人`;
+    link.textContent = `管理员房间 · ${desktopState.worldDoor.online ? "在线" : "离线"} · ${desktopState.residentCount} 人`;
   toggle.disabled = desktopChanging || loading;
   toggle.textContent = desktopState
     ? desktopState.enabled
@@ -895,6 +1017,15 @@ function renderDesktopControls(loading = false) {
       opening: "打开中…",
       failed: "重试打开",
     }[desktopState?.window] ?? "打开窗口";
+}
+
+function applyDesktopStatus(status) {
+  const { room, residentCount, ...state } = status;
+  desktopState = {
+    ...state,
+    residentCount: room ? room.residents.length : residentCount,
+  };
+  renderDesktopControls();
 }
 
 async function refreshDesktopControls(enabled) {
@@ -925,7 +1056,7 @@ async function refreshDesktopControls(enabled) {
           : "桌面小窝已关闭。",
       );
     }
-    desktopState = next;
+    applyDesktopStatus(next);
   } catch (error) {
     if (changing && request === desktopRequest)
       toast(
@@ -937,11 +1068,8 @@ async function refreshDesktopControls(enabled) {
     if (request === desktopRequest) {
       desktopChanging = false;
       renderDesktopControls();
-      if (!document.hidden)
-        desktopTimer = setTimeout(
-          () => void refreshDesktopControls(),
-          desktopState?.window === "opening" ? 1000 : 10000,
-        );
+      if (!document.hidden && desktopState?.window === "opening")
+        desktopTimer = setTimeout(() => void refreshDesktopControls(), 1000);
     }
   }
 }
@@ -1416,20 +1544,20 @@ function finishAstralFacility(message) {
   astralFacility = undefined;
   closeStoryLibrary?.();
   closeStoryLibrary = undefined;
-  clearTimeout(contentTimer);
-  contentTicket++;
+  resetContentLease();
   socialView?.close();
   socialView = null;
   boardView?.close();
   boardView = null;
   readerAction = "";
   $("reader-content").replaceChildren();
-  projection.reset();
+  current.unregister();
   projectionCredential = undefined;
   ticket++;
   epoch++;
   overview = null;
   envelope = null;
+  sceneRevision = undefined;
   draft = null;
   pending = null;
   dirty = false;
@@ -1445,6 +1573,7 @@ function finishAstralFacility(message) {
 export function openAstralFacility({
   place,
   action,
+  projection,
   preview,
   facility,
   onClose,
@@ -1466,8 +1595,10 @@ export function openAstralFacility({
     place,
     onClose,
     onInvalid,
+    projection,
   };
   astralFacility = current;
+  current.unregister = projection.registerPaper(paperDemand);
   if (action === "edit") {
     $("astral-furniture-status").textContent = "正在读取当前布置…";
     $("astral-furniture").showModal();
@@ -1477,10 +1608,7 @@ export function openAstralFacility({
     $("reader-content").replaceChildren();
     $("reader").showModal();
   }
-  void refresh().then(() => {
-    if (astralFacility === current && overview && action !== "edit")
-      openReader(action);
-  });
+  void projection.refresh();
   return () => {
     if (astralFacility === current) finishAstralFacility();
   };
@@ -1492,8 +1620,7 @@ function openReader(action) {
   $("reader").dataset.kind = action;
   const dialog = $("reader");
   if (!astralMode && !dialog.open) lastFocus = document.activeElement;
-  clearTimeout(contentTimer);
-  contentTicket++;
+  resetContentLease();
   readerAction = action;
   socialView?.close();
   socialView = null;
@@ -1610,7 +1737,7 @@ function openReader(action) {
     boardView.render().catch((e) => toast(e.message));
     return;
   }
-  if (["intro", "works", "gifts"].includes(action)) {
+  if (roomReaders.includes(action)) {
     $("reader-content").append(
       el(
         "p",
@@ -1619,7 +1746,7 @@ function openReader(action) {
       ),
     );
     if (!dialog.open) dialog.showModal();
-    loadContent();
+    requestContent();
     return;
   }
   renderGuide($("reader-content"));
@@ -1629,8 +1756,7 @@ $("reader").addEventListener("close", () => {
   if (astralMode && $("reader").open) return;
   closeHabitat?.();
   closeHabitat = undefined;
-  clearTimeout(contentTimer);
-  contentTicket++;
+  resetContentLease();
   socialView?.close();
   socialView = null;
   boardView?.close();
@@ -1758,38 +1884,90 @@ document.querySelector(".skip").onclick = (e) => {
   if (overview) $("entries").showModal();
 };
 
-const projection = createProjectionPoll({
-  root: $(astralMode ? "astral-home" : "paper-home"),
-  read: pollPaper,
-  clear: clearView,
-  onHide() {
-    pageTurn.finish();
-    clearTimeout(desktopTimer);
-  },
-  onShow() {
-    if (!astralMode && overview) void refreshDesktopControls();
-  },
-});
+const standalonePoll = astralMode
+  ? null
+  : createProjectionPoll({
+      root: $("paper-home"),
+      read: pollPaper,
+      clear: clearView,
+      onHide() {
+        pageTurn.finish();
+        clearTimeout(desktopTimer);
+      },
+    });
 
-async function pollPaper(signal) {
-  if (astralMode && !astralFacility) return;
+function activePoll() {
+  return astralFacility?.projection ?? standalonePoll;
+}
+
+function paperDemand() {
+  const scope = astralFacility?.route ?? parseRoute();
+  const params = new URLSearchParams({ paperType: scope.type });
+  const sameRoom = scope.type === "room" && scope.agentId === route?.agentId;
+  const reader =
+    sameRoom && roomReaders.includes(readerAction) ? readerAction : null;
+  if (scope.type === "room") params.set("paperOwner", scope.agentId);
+  if (reader) params.set("paperReader", reader);
+  const page = ticket;
+  const content = contentTicket;
+  const desktop = desktopRequest;
+  return {
+    params,
+    receive: (value, signal) =>
+      receivePaper(value, signal, page, content, desktop),
+  };
+}
+
+function paperSceneDenied(scene, target) {
+  return scene
+    ? scene.capabilities.read === false
+    : astralMode || target.type !== "study";
+}
+
+async function receivePaper(value, signal, page, content, desktop) {
+  if (page !== ticket || signal?.aborted) return;
+  const { paperProjection: paper, ...body } = value;
+  if (!paper) throw Error("PAPER_PROJECTION_UNAVAILABLE");
+  const info = astralFacility ? paper.overview : body;
   if (!overview || !envelope) {
-    await refresh(false, signal);
+    if (astralFacility) await refresh(false, signal, paper);
     return;
   }
-  const currentTicket = ticket;
-  const info = await api("/api/home/overview", undefined, undefined, signal);
-  if (currentTicket !== ticket || signal.aborted) return;
-  if (info.rosterRevision !== overview.rosterRevision) {
-    clearView("居民列表已变化，正在重新读取。");
-    await refresh();
+  if (paperSceneDenied(paper.scene, route)) {
+    clearView("当前没有读取此空间的权限。");
     return;
   }
-  const next =
-    !dirty && route.type !== "study"
-      ? await api(sceneURL(route), undefined, undefined, signal)
-      : null;
-  if (currentTicket !== ticket || signal.aborted) return;
+  if (
+    (route.type === "room" &&
+      paper.scene?.identityGeneration !== envelope.identityGeneration) ||
+    info.rosterRevision !== overview.rosterRevision
+  ) {
+    const inWorld = astralMode;
+    clearView("房间身份或居民列表已变化，请重新读取。");
+    if (!inWorld) await refresh();
+    return;
+  }
+
+  if (paper.desktop && desktop === desktopRequest && !desktopChanging)
+    applyDesktopStatus(paper.desktop);
+
+  const lostWrite =
+    envelope.capabilities.write &&
+    paper.scene &&
+    !paper.scene.capabilities.write;
+  if (lostWrite) {
+    envelope.capabilities = paper.scene.capabilities;
+    pending = null;
+    dirty = false;
+    draft = structuredClone(envelope.layout);
+    if (astralFacility?.action === "edit") {
+      finishAstralFacility("当前没有修改此空间的权限。");
+      return;
+    }
+    setEditing(false);
+    editor();
+  }
+
   const presentationChanged = JSON.stringify(info) !== JSON.stringify(overview);
   const residentsChanged =
     JSON.stringify(info.habitatResidents) !==
@@ -1797,12 +1975,24 @@ async function pollPaper(signal) {
   overview = info;
   $("habitat-open").hidden = !info.habitatResidents?.length;
   if (residentsChanged && readerAction === "habitat") openReader("habitat");
-  if (["intro", "works", "gifts"].includes(readerAction))
-    await loadContent(signal);
-  if (currentTicket !== ticket || signal.aborted) return;
+  if (paper.content && content === contentTicket && $("reader").open)
+    await receiveContent(paper.content, signal);
+  if (page !== ticket || signal?.aborted) return;
+
   const layoutChanged =
-    next && !dirty && next.layoutRevision !== envelope.layoutRevision;
+    !dirty && paper.scene && paper.scene.revision !== sceneRevision;
   if (layoutChanged) {
+    const next = await api(sceneURL(route), undefined, undefined, signal);
+    if (page !== ticket || signal?.aborted || dirty) return;
+    if (
+      next.capabilities.read === false ||
+      next.identityGeneration !== envelope.identityGeneration ||
+      next.rosterRevision !== overview.rosterRevision
+    ) {
+      clearView("房间身份或居民列表已变化，请重新读取。");
+      return;
+    }
+    sceneRevision = paper.scene.revision;
     envelope = next;
     draft = structuredClone(next.layout);
   }
@@ -1812,11 +2002,24 @@ async function pollPaper(signal) {
     editor();
     window.scrollTo(scrollX, scrollY);
   }
-  projection.renew();
 }
 
-if (!astralMode)
-  projection.refresh().then(() => {
+async function pollPaper(signal) {
+  if (!overview || !envelope) return refresh(false, signal);
+  const result = await api(
+    "/api/home/overview",
+    undefined,
+    undefined,
+    signal,
+    standalonePoll,
+  );
+  await standalonePoll.accept(result);
+  if (!signal.aborted) standalonePoll.renew();
+}
+
+if (standalonePoll) {
+  standalonePoll.registerPaper(paperDemand);
+  standalonePoll.refresh().then(() => {
     const action = new URLSearchParams(location.search).get("open");
     const allowedActions = {
       living: ["board", "guide"],
@@ -1836,6 +2039,7 @@ if (!astralMode)
       } else openReader(action);
     }
   });
+}
 
 $("desktop-toggle").onclick = () =>
   refreshDesktopControls(desktopState ? !desktopState.enabled : undefined);

@@ -7,6 +7,8 @@ import { chromium } from "playwright-core";
 import { createServer } from "../src/server.mjs";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { performGardenAction } from "../src/home/garden-console.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 async function capture(page, name) {
@@ -30,7 +32,18 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const { runtime } = fixture(t, { cfg });
   runtime.syncGaia();
   runtime.gaia.worldFor("agent-0");
-  runtime.home.garden.initialize(runtime.now());
+  runtime.home.garden.initialize(runtime.now(), {
+    ...defaultGardenSettings(),
+    startingWater: 10,
+  });
+  performGardenAction(
+    runtime,
+    { kind: "admin", id: "administrator" },
+    {
+      requestId: "astral-dry-plant",
+      action: { kind: "plant", plot: 1, cropId: "clover" },
+    },
+  );
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token, allowLive: true });
   const base = `http://127.0.0.1:${await app.listen()}`;
@@ -148,6 +161,30 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     await plane.evaluate((node) => node.style.transform),
     transform,
   );
+  const wheelWrites = await map.evaluate(async (viewport) => {
+    const plane = document.getElementById("astral-plane");
+    const records = [];
+    const observer = new window.MutationObserver((entries) =>
+      records.push(...entries),
+    );
+    observer.observe(plane, { attributes: true, attributeFilter: ["style"] });
+    const bounds = viewport.getBoundingClientRect();
+    for (let count = 0; count < 8; count++) {
+      viewport.dispatchEvent(
+        new window.WheelEvent("wheel", {
+          cancelable: true,
+          deltaY: -12,
+          clientX: bounds.left + bounds.width / 2,
+          clientY: bounds.top + bounds.height / 2,
+        }),
+      );
+    }
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    records.push(...observer.takeRecords());
+    observer.disconnect();
+    return records.length;
+  });
+  assert.equal(wheelWrites, 1);
   await page.getByRole("button", { name: "重置布局" }).click();
   assert.equal(await line.getAttribute("x1"), defaultX);
 
@@ -193,8 +230,18 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     .locator("#astral-places")
     .getByRole("link", { name: garden.name })
     .click();
+  const dryPlot = page.locator('#astral-place [data-plot="1"]');
+  assert.equal(await dryPlot.getAttribute("data-soil"), "low");
+  assert.equal(await dryPlot.locator("image").getAttribute("width"), "17");
+  assert.match(
+    await dryPlot.locator("image").getAttribute("href"),
+    /plant-seedling\.webp/,
+  );
+  assert.match(await dryPlot.getAttribute("aria-label"), /三叶草.*缺水/);
   assert.equal(
-    await page.getByRole("link", { name: "第 1 块花圃" }).getAttribute("href"),
+    await page
+      .getByRole("link", { name: /第 1 块花圃.*三叶草.*缺水/ })
+      .getAttribute("href"),
     "/?view=garden&plot=1",
   );
   assert.equal(
@@ -289,21 +336,88 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await tableHotspot.focus();
   const originalHotspot = await tableHotspot.elementHandle();
   const world = runtime.gaia.worldFor("agent-0");
-  const move = world
+  function moveResident(id, target) {
+    const move = world
+      .observe(id)
+      .availableActions.find(
+        ({ action, target: destination }) =>
+          action === "move" && destination === target,
+      );
+    assert.ok(move, `${id} can move to ${target}`);
+    assert.equal(
+      world.act(id, { ...move, requestId: `astral-focus-${id}-${target}` })
+        .status,
+      "succeeded",
+    );
+  }
+  const mapChanges = await page.evaluateHandle(() => {
+    const plane = document.getElementById("astral-plane");
+    const records = [];
+    const observer = new window.MutationObserver((entries) =>
+      records.push(...entries),
+    );
+    observer.observe(plane, { subtree: true, childList: true });
+    return () => {
+      records.push(...observer.takeRecords());
+      observer.disconnect();
+      const changedNodes = records.flatMap(({ addedNodes, removedNodes }) => [
+        ...addedNodes,
+        ...removedNodes,
+      ]);
+      return changedNodes.filter((node) =>
+        node.matches?.(".astral-island, .astral-routes, line"),
+      ).length;
+    };
+  });
+  moveResident("agent-0", "hall");
+  await page.evaluate(() => window.pollAstralWorld());
+  await page
+    .locator("#astral-residents")
+    .getByText("公共客厅 · 门廊")
+    .waitFor({ state: "attached" });
+  assert.equal(await mapChanges.evaluate((read) => read()), 0);
+  assert.equal(
+    await originalHotspot.evaluate((node) => node === document.activeElement),
+    true,
+  );
+
+  moveResident("agent-1", "living");
+  await page.evaluate(() => window.pollAstralWorld());
+  const resident = page.locator(
+    '#astral-place [data-resident-id="agent-1"] [data-astral-pet]',
+  );
+  await resident.waitFor();
+  const stayingPet = await resident.elementHandle();
+  await page.setViewportSize({ width: 1280, height: 540 });
+  await page.evaluate(() => window.scrollTo(0, 75));
+  const scroll = await page.evaluate(() => window.scrollY);
+  assert.ok(scroll > 0);
+  moveResident("agent-0", "garden");
+  const returnToLiving = world
     .observe("agent-0")
     .availableActions.find(
-      ({ action, target }) => action === "move" && target === "hall",
+      ({ action, target }) => action === "move" && target === "living",
     );
+  assert.ok(returnToLiving);
   assert.equal(
-    world.act("agent-0", { ...move, requestId: "astral-focus-porch" }).status,
+    world.act("agent-0", {
+      ...returnToLiving,
+      requestId: "astral-focus-agent-0-join-living",
+    }).status,
     "succeeded",
   );
   await page.evaluate(() => window.pollAstralWorld());
-  await page.waitForFunction((old) => !old.isConnected, originalHotspot);
+  await page.locator('#astral-place [data-resident-id="agent-0"]').waitFor();
   assert.equal(
-    await tableHotspot.evaluate((node) => node === document.activeElement),
+    await resident.evaluate((node, old) => node === old, stayingPet),
     true,
   );
+  assert.equal(
+    await originalHotspot.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.equal(await page.evaluate(() => window.scrollY), scroll);
+  await page.setViewportSize({ width: 1280, height: 870 });
   await page.keyboard.press("Enter");
   await tablePanel.getByText("所在场所 · " + living.name).waitFor();
   await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
@@ -312,7 +426,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   );
 
   await page.goto("about:blank");
-  const worldRoute = "**/api/gaia/astral-world";
+  const worldRoute = (url) => url.pathname === "/api/gaia/astral-world";
   const facilityModule = "**/home-space/app.mjs";
   const releaseWorld = Promise.withResolvers();
   const releaseModule = Promise.withResolvers();
@@ -325,10 +439,14 @@ test("Astral World renders the live graph, preserves a personal layout and opens
       return;
     }
     await releaseWorld.promise;
-    const response = await route.fetch();
+    const headers = route.request().headers();
+    delete headers["if-none-match"];
+    const response = await route.fetch({ headers });
     const next = await response.json();
     next.places.find(({ id }) => id === living.id).description = description;
-    await route.fulfill({ response, json: next });
+    const responseHeaders = response.headers();
+    delete responseHeaders.etag;
+    await route.fulfill({ response, headers: responseHeaders, json: next });
   });
   await page.route(facilityModule, async (route) => {
     await releaseModule.promise;
@@ -585,6 +703,48 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByRole("button", { name: "全景" }).click();
   await capture(page, "1.5-three-expansion-islands");
+
+  const messages = [
+    { eventSeq: 10001, speaker: { administrator: true }, text: "合成桌边便签" },
+  ];
+  await page.route("**/api/gaia/astral-world", async (route) => {
+    const next = await readWorld();
+    const room = next.places.find(({ kind }) => kind === "admin-room");
+    Object.assign(room, {
+      door: { mode: "always", online: true, pending: 0 },
+      connectionId: "fixture-room-connection",
+      messages,
+    });
+    await route.fulfill({ json: next });
+  });
+  await page.goto(base + "/home-space/#place/admin-room");
+  await page.reload();
+  const firstMessage = page.getByText("合成桌边便签");
+  await firstMessage.waitFor();
+  const existingMessage = await firstMessage.elementHandle();
+  const draft = page.getByRole("textbox", { name: "管理员发言" });
+  await draft.fill("本地草稿");
+  const draftNode = await draft.elementHandle();
+  const roomScene = await page
+    .locator("#astral-place .astral-stage > svg")
+    .elementHandle();
+  messages.push({
+    eventSeq: 10002,
+    speaker: { administrator: true },
+    text: "新增合成便签",
+  });
+  await page.evaluate(() => window.pollAstralWorld());
+  await page.getByText("新增合成便签").waitFor();
+  assert.equal(
+    await firstMessage.evaluate((node, old) => node === old, existingMessage),
+    true,
+  );
+  assert.equal(await roomScene.evaluate((node) => node.isConnected), true);
+  assert.equal(
+    await draftNode.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.equal(await draft.inputValue(), "本地草稿");
   assert.deepEqual(errors, []);
 });
 
@@ -836,7 +996,7 @@ test("world and paper projections retain the open draft during interruption and 
 
   for (const variant of [
     {
-      endpoint: "**/api/gaia/astral-world",
+      endpoint: "/api/gaia/astral-world",
       hash: "#place/living",
       view: "#astral-place",
       draft: "textarea[aria-label='星屿图纸 JSON']",
@@ -845,7 +1005,7 @@ test("world and paper projections retain the open draft during interruption and 
       denied: 401,
     },
     {
-      endpoint: "**/api/home/overview",
+      endpoint: "/api/home/overview",
       hash: "#living",
       view: "#home-content",
       draft: "#palette",
@@ -871,7 +1031,8 @@ test("world and paper projections retain the open draft during interruption and 
     }, token);
     let network = "online";
     let checks = 0;
-    await page.route(variant.endpoint, async (route) => {
+    const matches = (url) => url.pathname === variant.endpoint;
+    await page.route(matches, async (route) => {
       checks++;
       if (network === "offline") await route.abort("internetdisconnected");
       else if (network === "denied")
@@ -905,7 +1066,7 @@ test("world and paper projections retain the open draft during interruption and 
     assert.equal(checks, count);
     assert.equal(await element.evaluate((node) => node.isConnected), true);
     await Promise.all([
-      page.waitForResponse(variant.endpoint),
+      page.waitForResponse((response) => matches(new URL(response.url()))),
       page.evaluate(() => window.visibilityForTest(false)),
     ]);
     assert.equal(await field.inputValue(), draftText);
@@ -921,8 +1082,7 @@ test("world and paper projections retain the open draft during interruption and 
 
     for (let index = 0; index < 2; index++) {
       const failed = page.waitForEvent("requestfailed", {
-        predicate: (request) =>
-          request.url().endsWith(variant.endpoint.slice(2)),
+        predicate: (request) => matches(new URL(request.url())),
       });
       await page.clock.runFor(10_001);
       await failed;

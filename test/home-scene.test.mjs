@@ -326,7 +326,7 @@ test("packaged home assets revalidate scripts and styles, and cache only version
     "/",
     "/home-space/",
     "/home-space/stories/",
-    "/api/home/overview",
+    "/api/config",
   ]) {
     const response = await fetch(base + path, {
       headers: { "x-admin-token": token, "if-none-match": "*" },

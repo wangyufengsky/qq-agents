@@ -15,12 +15,14 @@ import { deriveRelayToken } from "./core/relay-auth.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./backends/tool-output.mjs";
 import { disabledMessageTimingSnapshot } from "./core/message-timing.mjs";
 import { operatorGardenJournal } from "./home/garden-journal-console.mjs";
-import {
-  desktopHabitatView,
-  habitatClientView,
-  habitatResidents,
-} from "./gaia/client-view.mjs";
+import { desktopHabitatView, habitatClientView } from "./gaia/client-view.mjs";
 import { desktopGarden } from "./home/desktop-garden.mjs";
+import {
+  paperContent,
+  paperOverview,
+  paperProjection,
+  projectionTag,
+} from "./home/browser-projection.mjs";
 import { isGardenArtResource } from "../public/garden-art/art.js";
 import { adminGardenView, adminGardenWrite } from "./home/garden-console.mjs";
 import { homeModeration } from "./tools/home.mjs";
@@ -263,7 +265,7 @@ export function createServer({
   const handle = async (req, res) => {
     const requestId = randomUUID(),
       startedAt = Date.now();
-    const send = (data, status = 200) => {
+    const send = (data, status = 200, headers = {}) => {
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) {
         res.destroy();
@@ -276,9 +278,36 @@ export function createServer({
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
         "x-request-id": requestId,
+        ...headers,
       });
-      res.end(JSON.stringify(data));
+      res.end(status === 304 ? undefined : JSON.stringify(data));
     };
+    const sendProjection = (data) => {
+      const etag = projectionTag(data);
+      // Only the concrete representation validator authorizes reusing an
+      // in-memory projection. A wildcard cannot renew a reader's lease.
+      return send(data, req.headers["if-none-match"] === etag ? 304 : 200, {
+        etag,
+      });
+    };
+    // Proxied consoles may save the policy. Window launch is loopback-only.
+    const desktopStatus = () => {
+      const launcher = localDesktop() ? desktopLauncher : undefined;
+      const desktop = runtime.desktopVisits;
+      return {
+        enabled: desktop.configured(),
+        canLaunch: Boolean(launcher),
+        window: desktop.connected() ? "open" : (launcher?.state ?? "idle"),
+        ...(desktop.worldDoor.enabled && {
+          worldDoor: desktop.worldDoor.snapshot(),
+          room: desktop.worldRoomState(),
+        }),
+      };
+    };
+    const localDesktop = () =>
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+        req.socket.remoteAddress,
+      );
     let socialReadAudited = false;
     const socialReadRequest =
       req.url?.split("?")[0] === "/api/home-social/read";
@@ -583,24 +612,11 @@ export function createServer({
         });
       }
       if (url.pathname === "/api/desktop-home") {
-        const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
-          req.socket.remoteAddress,
-        );
         if (!equal(req.headers["x-admin-token"], token))
           return deny("UNAUTHORIZED", 401);
-        // Proxied consoles may save the policy. Window launch is loopback-only.
-        const launcher = local ? desktopLauncher : undefined;
+        const launcher = localDesktop() ? desktopLauncher : undefined;
         const desktop = runtime.desktopVisits;
-        const status = () => ({
-          enabled: desktop.configured(),
-          canLaunch: Boolean(launcher),
-          window: desktop.connected() ? "open" : (launcher?.state ?? "idle"),
-          ...(desktop.worldDoor.enabled && {
-            worldDoor: desktop.worldDoor.snapshot(),
-            room: desktop.worldRoomState(),
-          }),
-        });
-        if (req.method === "GET") return send(status());
+        if (req.method === "GET") return send(desktopStatus());
         if (req.method !== "POST") return deny("METHOD", 405);
         const input = z
           .object({ enabled: z.boolean() })
@@ -622,7 +638,7 @@ export function createServer({
         if (!desktop.configured()) desktopLauncher?.cancel();
         else if (enabled && desktop.available() && !desktop.connected())
           launcher?.open(server.address().port);
-        return send(status());
+        return send(desktopStatus());
       }
       if (url.pathname === "/agent/catalog") {
         const ctx = runtime.capability(req.headers["x-agent-capability"]);
@@ -941,11 +957,22 @@ export function createServer({
           throw error;
         }
       }
-      if (url.pathname === "/api/home/overview" && req.method === "GET")
-        return send({
-          ...runtime.home.overview(),
-          habitatResidents: habitatResidents(runtime),
+      if (url.pathname === "/api/home/overview" && req.method === "GET") {
+        const overview = paperOverview(runtime);
+        if (!url.searchParams.has("paperType")) return sendProjection(overview);
+        const { room, worldDoor, ...desktop } = desktopStatus();
+        const paper = paperProjection(runtime, url.searchParams, {
+          standalone: true,
+          desktop: {
+            ...desktop,
+            ...(worldDoor && {
+              worldDoor: { online: worldDoor.online },
+              residentCount: room.residents.length,
+            }),
+          },
         });
+        return sendProjection({ ...overview, paperProjection: paper });
+      }
       if (url.pathname === "/api/home/habitat" && req.method === "GET")
         return send(
           habitatClientView(
@@ -954,10 +981,15 @@ export function createServer({
             url.searchParams.get("itemAfter") ?? undefined,
           ),
         );
-      if (url.pathname === "/api/home/content" && req.method === "GET")
+      if (url.pathname === "/api/home/content" && req.method === "GET") {
+        const agentId = url.searchParams.get("agentId");
+        const reader = url.searchParams.get("reader");
         return send(
-          runtime.home.rooms.display(url.searchParams.get("agentId")),
+          reader === null
+            ? runtime.home.rooms.display(agentId)
+            : paperContent(runtime.home, agentId, reader),
         );
+      }
       if (url.pathname === "/api/home/moderate" && req.method === "POST") {
         try {
           return send(
@@ -1929,8 +1961,17 @@ export function createServer({
         }
         throw Error("INVALID_ACTION");
       }
-      if (req.method === "GET" && url.pathname === "/api/gaia/astral-world")
-        return send(astralWorld(runtime));
+      if (req.method === "GET" && url.pathname === "/api/gaia/astral-world") {
+        const world = astralWorld(runtime);
+        const paper = paperProjection(runtime, url.searchParams, {
+          overview: url.searchParams.has("paperType")
+            ? paperOverview(runtime)
+            : undefined,
+        });
+        return sendProjection(
+          paper ? { ...world, paperProjection: paper } : world,
+        );
+      }
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-topology")
         return send(saveAstralTopology(runtime, await readBody(4096)));
       if (req.method === "PUT" && url.pathname === "/api/gaia/astral-blueprint")

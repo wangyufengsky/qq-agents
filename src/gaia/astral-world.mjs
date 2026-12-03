@@ -6,7 +6,7 @@ import { residentArt } from "../home/resident-art.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
 import { resolveScene } from "../../public/home-preview/scene.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
-import { gardenStageAt } from "../../public/garden-art/stages.js";
+import { gardenPlantSnapshot } from "../../public/garden-art/art.js";
 import { validateSavedBlueprint } from "../home/astral-layout.mjs";
 import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
@@ -80,14 +80,7 @@ function bedsAndServices(db) {
   const plots = readCultivatedPlots(db).map(({ id, plant, sheltered }) => ({
     id,
     sheltered,
-    plant: plant
-      ? {
-          cropId: plant.cropId,
-          name: plant.crop.name,
-          status: plant.status,
-          stage: gardenStageAt(plant),
-        }
-      : null,
+    plant: plant ? gardenPlantSnapshot(plant) : null,
   }));
   const facilities = plots.length
     ? [

@@ -447,7 +447,14 @@
 }
 .garden-map-tile .garden-art-plant {
   filter: drop-shadow(0 2px 1px #593e2a31);
+  transform-origin: center 85%;
   transition: translate 150ms ease;
+}
+.garden-map-tile .garden-art-plant[data-size="17"] {
+  scale: 0.82;
+}
+.garden-map-tile .garden-art-plant[data-size="23"] {
+  scale: 0.94;
 }
 .garden-map-tile[aria-pressed="true"] .garden-art-plant {
   translate: 0 -3px;

@@ -7,6 +7,8 @@ import {
   gardenGifts,
   gardenIconFile,
   gardenLayers,
+  gardenPlantArt,
+  gardenPlantSnapshot,
   isGardenArtImage,
   isGardenArtResource,
 } from "../public/garden-art/art.js";
@@ -63,12 +65,12 @@ test("all runtime garden artwork is WebP and individually allowlisted", async ()
   assert.equal(isGardenArtResource("unlisted.webp"), false);
 });
 
-test("garden artwork layers follow crop stages and omit an unillustrated crop", () => {
+test("garden artwork layers follow crop stages and use shared art for an unillustrated crop", () => {
   const plant = {
     cropId: "clover",
     status: "growing",
     growth: 1,
-    crop: { hours: 12 },
+    crop: { name: "三叶草", hours: 12 },
     water: 9,
     rules: { lowWater: 10 },
   };
@@ -89,16 +91,50 @@ test("garden artwork layers follow crop stages and omit an unillustrated crop", 
     ["soil-saturated.webp", "plant-clover-growing.webp"],
   );
   const custom = gardenLayers({
-    plant: { ...plant, cropId: "new-crop" },
+    plant: { ...plant, cropId: "new-crop", status: "mature" },
     sheltered: false,
   });
   assert.deepEqual(
     custom.map(({ file }) => file),
-    ["soil-low.webp"],
+    ["soil-low.webp", "plant-seedling.webp"],
   );
   assert.equal(
     gardenArtMarkup(custom, () => undefined),
     "",
+  );
+});
+
+test("the shared plant view uses the public variety name, stage, size and soil class", () => {
+  const plant = {
+    cropId: "hydrangea",
+    status: "growing",
+    growth: 1,
+    crop: { name: "蓝雨绣球", hours: 4 },
+    variantName: "雾紫绣球",
+    water: 9,
+    rules: { lowWater: 10 },
+  };
+  const view = gardenPlantSnapshot(plant);
+  assert.deepEqual(gardenPlantArt(view), {
+    file: "plant-hydrangea-seedling.webp",
+    size: 17,
+    soil: "low",
+    label: { name: "雾紫绣球", stage: "发芽", moisture: "缺水" },
+  });
+  assert.deepEqual(
+    gardenPlantSnapshot({ ...plant, water: 2, growth: 1.1 }),
+    view,
+  );
+  assert.deepEqual(
+    gardenPlantArt(
+      gardenPlantSnapshot({ ...plant, status: "mature", water: 100 }),
+    ),
+    {
+      file: "plant-hydrangea-mature.webp",
+      size: 26,
+      soil: "saturated",
+      label: { name: "雾紫绣球", stage: "开花", moisture: "水分饱和" },
+    },
   );
 });
 
@@ -119,7 +155,7 @@ test("every built-in crop resolves to its own installed art through all four sta
         cropId,
         growth,
         status,
-        crop: { hours: 100 },
+        crop: { name: cropId, hours: 100 },
         water: 50,
         rules: { lowWater: 20 },
       };

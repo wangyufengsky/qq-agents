@@ -186,7 +186,7 @@ test("management console opens the garden, edits its catalog and trades from the
     );
   });
   assert.equal(gridFits, true);
-  assert.equal(await secondPlot.locator(".garden-art-plant").count(), 0);
+  await secondPlot.locator('img[src*="/plant-seedling.webp"]').waitFor();
   await page.locator("#garden-page").evaluate((view) => {
     view.style.zoom = "";
   });
