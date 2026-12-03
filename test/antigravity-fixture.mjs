@@ -11,7 +11,10 @@ import { waitForTerminalObservation } from "./antigravity-fixture-terminal.mjs";
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
 const mode = process.env.AGY_FIXTURE_MODE || "success";
-if (args.includes("models")) {
+if (args.includes("conversations") && args.includes("list")) {
+  if (mode === "private-unsupported") process.exitCode = 2;
+  else console.log("No saved conversations found.");
+} else if (args.includes("models")) {
   if (mode === "probe-wait") setInterval(() => {}, 1000);
   else console.log("fixture-model\tFixture model");
 } else {
@@ -47,6 +50,13 @@ if (args.includes("models")) {
   );
   fs.mkdirSync(native, { recursive: true });
   fs.writeFileSync(path.join(native, id + ".db"), "synthetic native session");
+  if (["private-exit-before-init", "private-wait-before-init"].includes(mode)) {
+    fs.writeFileSync(path.join(native, id + ".db-wal"), input);
+    fs.writeFileSync(path.join(native, "private-write-ready"), "");
+    if (mode === "private-exit-before-init") process.exit(17);
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
   const event = (value) => process.stdout.write(JSON.stringify(value) + "\n");
   event({ event: "init", conversation_id: id, init: { agent: "qq-agents" } });
   const result = {

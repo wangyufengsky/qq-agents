@@ -338,7 +338,10 @@ test("both OpenAI mail directions use private preparation without contaminating 
   const sourceCatalog = subjectPreparation[0].tools.find(
     ({ function: definition }) => definition.name === tool,
   );
-  assert.equal(sourceCatalog.function.parameters.properties.text, undefined);
+  assert.doesNotMatch(
+    JSON.stringify(sourceCatalog.function.parameters),
+    /"text"/,
+  );
   assert.equal(JSON.stringify(subjectPreparation).includes(mail.text), false);
   const subjectSession = memory.state(subject).session.id;
   const subjectPublic = readFileSync(backend.file(subjectSession), "utf8");
@@ -457,4 +460,87 @@ test("both OpenAI mail directions use private preparation without contaminating 
       .map(({ text }) => text),
     ["Ordinary public reply"],
   );
+});
+
+test("a Subject draft can individually reference a visible own work note and a same-generation world mailbox receipt", async (t) => {
+  const cfg = policy();
+  cfg.agents[0].subject.inboxEnabled = true;
+  let noteId,
+    mailed,
+    prepareError,
+    prepared = false;
+  const privateInputs = [];
+  const noteText = "主体备忘：菜地编号 M-483。";
+  const mailText = "世界居民递话：水桶编号 W-287。";
+  const { runtime, store } = fixture(t, {
+    cfg,
+    createDesktopHost: createDesktopRoomHost,
+    run: async ({ conversation, prompt, callTool, privateMail }) => {
+      if (privateMail) {
+        privateInputs.push(prompt);
+        return;
+      }
+      if (conversation === WORLD && !mailed) {
+        mailed = await callTool("subject_mail", {
+          action: "send",
+          requestId: "world-note-identifier",
+          text: mailText,
+        });
+        return;
+      }
+      if (conversation !== subject || prepared) return;
+      try {
+        assert.match(prompt, /菜地编号 M-483/);
+        assert.match(prompt, /水桶编号 W-287/);
+        for (const [requestId, sourceId] of [
+          ["transfer-note", noteId],
+          ["transfer-delivered-mail", mailed.id],
+        ]) {
+          assert.equal(
+            (await callTool(tool, { action: "prepare", requestId, sourceId }))
+              .status,
+            "prepared",
+          );
+        }
+      } catch (error) {
+        prepareError = error;
+        throw error;
+      }
+      prepared = true;
+    },
+  });
+  runtime.initializeRuntime();
+  const memory = store.bind(agentId);
+  const evidence = memory.append({
+    conversation: subject,
+    kind: "subject.log",
+    direction: "internal",
+    body: "此前核对过主体自留花园记录。",
+    payload: { summary: "此前核对过主体自留花园记录。" },
+    dedupe: "verified-own-note-evidence",
+  });
+  noteId = memory.identity.saveNote(
+    { body: noteText, evidence: [evidence.id], uncertainty: "编号等待复核。" },
+    subject,
+    runtime.now(),
+  ).id;
+  runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.ok(mailed?.id);
+  if (!prepared) {
+    await runtime.wake(agentId, subject);
+    await settle(runtime);
+  }
+  if (prepareError) throw prepareError;
+  assert.equal(prepared, true);
+  for (let i = 0; i < 2 && privateInputs.length < 2; i++) {
+    await runtime.wake(agentId, subject);
+    await settle(runtime);
+  }
+  assert.equal(privateInputs.length, 2);
+  assert.match(privateInputs[0], /菜地编号 M-483/);
+  assert.doesNotMatch(privateInputs[0], /水桶编号 W-287/);
+  assert.match(privateInputs[1], /水桶编号 W-287/);
+  assert.doesNotMatch(privateInputs[1], /菜地编号 M-483/);
 });

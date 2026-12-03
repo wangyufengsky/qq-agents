@@ -1,6 +1,6 @@
 import { listCreativeIntentions } from "../memory/creative-intentions.mjs";
 import { currentPersonalDraft } from "./project-files.mjs";
-import { CREATIVE_INTENTION } from "../tools/names.mjs";
+import { CREATIVE_INTENTION, DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 export { subjectDreamOpening } from "../dream/consumption.mjs";
 import { adminCloseness, personInteraction } from "./closeness.mjs";
 import { APP_CAPABILITIES } from "../apps/adapter.mjs";
@@ -21,6 +21,8 @@ const clip = (text, max) => {
   const chars = Array.from(text);
   return chars.length > max ? chars.slice(0, max).join("") + "…" : text;
 };
+
+export const subjectMailNoteExcerpt = (text) => clip(text, NOTE_CHARS);
 
 // Enough of a private target's own card to decide whether to reach out; the
 // chat it hands off to shows the whole card. Cards hold no protected material,
@@ -239,6 +241,17 @@ export function subjectMaterials(runtime, ctx) {
   for (const repo of logs.flatMap((l) => l.protectedRepositories || []))
     ctx.privateRead.add(githubMarker(repo));
   ctx.persistTaint?.();
+  const roleMailNotes =
+    ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL) &&
+    runtime.desktopRoleMailbox.unified(a.id)
+      ? m.identity
+          .notes(SUBJECT)
+          .filter((note) =>
+            runtime.desktopRoleMailbox.draftSourceAllowed(ctx, note.id, note),
+          )
+          .slice(0, 4)
+          .map(({ id, body }) => ({ id, text: subjectMailNoteExcerpt(body) }))
+      : [];
   const withheldNotes = allNotes.length - visibleNotes.length;
   const openNotes = {
     notice:
@@ -307,6 +320,7 @@ export function subjectMaterials(runtime, ctx) {
       : "当前上下文已读来源继续生效；历史平台探测成功不代表当前上下文有联网权限。",
     ...(focus ? { focus: { until: focus.until, note: focus.note } } : {}),
     lastLogs: logs.map(strip),
+    ...(roleMailNotes.length && { roleMailNotes }),
     recent: {
       conversations,
       diaryTitles: diaries.map((d) => ({ title: d.title, at: d.updatedAt })),

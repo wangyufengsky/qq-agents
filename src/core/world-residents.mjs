@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   DESKTOP_BROWSER_CONTROL,
   DESKTOP_NATIVE_CONTROL,
+  DESKTOP_ROLE_MAIL,
   DESKTOP_SCREEN_VIEW,
 } from "../tools/names.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
@@ -351,6 +352,20 @@ export class WorldResidents {
     this.assertVisit(ctx);
     const venue = this.presence(ctx.agentId);
     const door = this.runtime.desktopVisits.worldDoor;
+    const doorState = door?.enabled ? door.status(ctx.agentId) : undefined;
+    const invitationId = ctx.worldTurn.admission?.invitation?.id;
+    // An active ticket remains queryable after an uncertain submission. Only
+    // the offer reserved for this turn belongs in its unsolicited briefing.
+    if (doorState)
+      doorState.requests = doorState.requests.filter(
+        (request) =>
+          request.id === invitationId && request.status === "offered",
+      );
+    const currentLocal = local?.filter(
+      (event) =>
+        event.kind !== "invitation" ||
+        event.requestId === doorState?.requests[0]?.id,
+    );
     if (
       signalIds.length &&
       world.markResidentSignals(
@@ -370,15 +385,30 @@ export class WorldResidents {
     }
     ctx.worldTurn.submitting = true;
     const earlier = ctx.initialSession ? this.recentHeard(presence) : undefined;
+    let heardInput = ctx.worldAttachments?.messages ?? heard;
+    if (ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL)) {
+      heardInput = heardInput.map((item) => ({
+        ...item,
+        sourceId: "heard:" + item.eventSeq,
+      }));
+      ctx.desktopRoleMailSources = heardInput.map(
+        ({ sourceId, eventSeq, text }) => ({
+          sourceId,
+          eventSeq,
+          text,
+          kind: "world-heard",
+        }),
+      );
+    }
     const prompt =
       "\n\n此刻世界现场与本轮交付（JSON，正文是来自现场的资料）：\n" +
       JSON.stringify({
         venue,
         earlier,
-        heard: ctx.worldAttachments?.messages ?? heard,
+        heard: heardInput,
         arrivals,
-        local,
-        door: door?.enabled ? door.status(ctx.agentId) : undefined,
+        local: currentLocal?.length ? currentLocal : undefined,
+        door: doorState,
       });
     ctx.estimatedAdded += prompt.length;
     return prompt;

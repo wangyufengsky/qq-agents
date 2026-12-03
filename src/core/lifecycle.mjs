@@ -1,3 +1,4 @@
+import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { gardenGiftSources } from "../home/garden-gift-sources.mjs";
 import { trackPeerQzone } from "./peer-qzone-protection.mjs";
@@ -892,6 +893,25 @@ export class ContextLifecycle {
         ? gardenGiftSources(r, a.id)
         : [];
     if (handoff) dropRepeats(handoff, history, materials, schedule);
+    if (
+      materials &&
+      ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL) &&
+      r.desktopRoleMailbox.unified(a.id)
+    )
+      ctx.desktopRoleMailSources = [
+        ...materials.lastLogs
+          .filter(({ protected: restricted }) => !restricted)
+          .map(({ id, summary }) => ({
+            kind: "subject-log",
+            sourceId: id,
+            text: summary,
+          })),
+        ...(materials.roleMailNotes ?? []).map(({ id, text }) => ({
+          kind: "subject-note",
+          sourceId: id,
+          text,
+        })),
+      ];
     const replay =
       handoff && /^(group|private):/.test(ctx.conversation)
         ? chatRecall(

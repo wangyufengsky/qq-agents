@@ -11,7 +11,7 @@ import { runNativeSocial } from "./native-social.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import { z } from "zod";
@@ -1089,28 +1089,112 @@ export class AntigravityBackend {
 
   /** @param {RunParams} params */
   async run(params) {
-    if (params.privateMail) {
-      if (params.session || params.recovery)
-        throw Error("SESSION_REQUIRES_HANDOFF");
-      const conversation = "private-mail/" + randomUUID();
-      /** @type {import("./session-contract.mjs").StoredSession|null|undefined} */
-      let session;
-      try {
-        return await this.runInWorkspace({
-          ...params,
-          privateMail: false,
-          dream: true,
-          conversation,
-          saveSession: (value) => {
-            if (value) session = value;
-          },
-        });
-      } finally {
-        await this.disposeIsolatedSession(session, conversation);
-      }
-    }
-    return this.runInWorkspace(params);
+    return params.privateMail
+      ? this.runPrivateMail(params)
+      : this.runInWorkspace(params);
   }
+
+  /** @param {RunParams} params */
+  async runPrivateMail(params) {
+    if (params.session || params.recovery)
+      throw Error("SESSION_REQUIRES_HANDOFF");
+    if (this.closing) throw Error("ANTIGRAVITY_CLOSED");
+    if (params.signal.aborted) throw Error("ABORTED");
+    const root = fs.mkdtempSync(path.join(this.root, "private-mail-"));
+    const controller = new AbortController();
+    const signal = AbortSignal.any([params.signal, controller.signal]);
+    /** @type {AntigravityBackend|undefined} */
+    let scoped;
+    /** @type {Set<Promise<void>>} */
+    const running = new Set();
+    let finish = () => {};
+    const done = new Promise((resolve) => {
+      finish = () => resolve(undefined);
+    });
+    const abort = () => {
+      controller.abort();
+      // The capability probe has not installed the normal turn abort handler.
+      void scoped?.cancel().catch(() => controller.abort());
+    };
+    const entry = { abort, done };
+    this.active.add(entry);
+    params.signal.addEventListener("abort", abort, { once: true });
+    let failed = false;
+    let failure;
+    try {
+      const temporary = privateDirectory(path.join(root, "tmp"));
+      scoped = new AntigravityBackend(this.config, this.agent, {
+        root,
+        spawn: /** @type {typeof crossSpawn} */ (
+          (command, args, options) => {
+            const child = this.spawn(command, args, {
+              ...options,
+              env: {
+                ...options?.env,
+                TMPDIR: temporary,
+                TMP: temporary,
+                TEMP: temporary,
+              },
+            });
+            // A process may still write after stdin failure or cancellation.
+            // Wait for its actual close before removing the isolated data root.
+            const closed = new Promise((resolve) => {
+              child.once("close", () => resolve(undefined));
+            });
+            running.add(closed);
+            void closed.then(() => running.delete(closed));
+            return child;
+          }
+        ),
+        stop: this.stop,
+      });
+      try {
+        // Check both routing flags without giving an incompatible CLI any mail.
+        // The fresh profile has no conversations of its own to resume.
+        const listing = await scoped.command(["conversations", "list"]);
+        if (listing.trim() !== "No saved conversations found.")
+          throw Error("ANTIGRAVITY_PROBE_FAILED");
+      } catch (error) {
+        if (signal.aborted) throw Error("ABORTED", { cause: error });
+        throw new SessionPreparationFailure(
+          Error("GAIA_WORLD_PRIVATE_UNAVAILABLE", { cause: error }),
+        );
+      }
+      if (signal.aborted) throw Error("ABORTED");
+      await scoped.runInWorkspace({
+        ...params,
+        signal,
+        dream: true,
+        conversation: "private-mail",
+        saveSession() {},
+      });
+    } catch (error) {
+      failed = true;
+      failure = error;
+    }
+    params.signal.removeEventListener("abort", abort);
+    let teardownError;
+    try {
+      await scoped?.close();
+    } catch (error) {
+      teardownError = error;
+    }
+    try {
+      await Promise.all(running);
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      teardownError ??= error;
+    } finally {
+      this.active.delete(entry);
+      finish();
+    }
+    if (teardownError)
+      throw Error("SOCIAL_CONTEXT_FINALIZATION_FAILED", {
+        cause: teardownError,
+      });
+    if (failed) throw failure;
+  }
+
   /** @param {RunParams} params */
   async runInWorkspace(params) {
     if (
@@ -1152,7 +1236,10 @@ export class AntigravityBackend {
     const diagnosticEvent = (/** @type {Record<string, unknown>} */ value) =>
       diagnosticActive && antigravityDiagnostic(params, timingStart, value);
     const acp = this.config.cliProtocol === "acp";
-    const media = new AntigravityMedia(undefined, acp);
+    const media = new AntigravityMedia(
+      params.privateMail ? this.root : undefined,
+      acp,
+    );
     const names = new Set(params.tools.map((tool) => tool.name));
     // ACP can offload MCP images, and an ACP session exposes no native file reader.
     // Only the bridge's ACP client can claim the frame for its next native prompt.

@@ -442,18 +442,30 @@ async function openWorld() {
   }
 
   async function openFacility(place, { action, facility }, trigger) {
+    if (!placePage.contains(trigger)) return;
+    const landmark = trigger.dataset.instance
+      ? `[data-instance="${CSS.escape(trigger.dataset.instance)}"]`
+      : `[data-astral-facility="${CSS.escape(trigger.dataset.astralFacility || action)}"]`;
+    const route = routePlace();
+    const worldId = snapshot?.worldId;
     const { openAstralFacility } = await import("./app.mjs");
     if (
       !ready ||
       closeEditor ||
       document.hidden ||
-      !placePage.contains(trigger)
+      routePlace() !== route ||
+      snapshot?.worldId !== worldId
     )
       return;
-    const landmark = trigger.dataset.instance
-      ? `[data-instance="${CSS.escape(trigger.dataset.instance)}"]`
-      : `[data-astral-facility="${CSS.escape(trigger.dataset.astralFacility || action)}"]`;
-    const route = routePlace();
+    // A world poll can replace the scene while the facility module loads.
+    trigger = placePage.querySelector(landmark);
+    place = places.get(place.id);
+    if (!trigger || !place) return;
+    if (facility) {
+      const facilityId = facility.id;
+      facility = place.facilities?.find(({ id }) => id === facilityId);
+      if (!facility) return;
+    }
     const editor = openAstralFacility({
       place,
       action: action === "read-story" ? "library" : action,

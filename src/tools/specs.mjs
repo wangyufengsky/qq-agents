@@ -2,7 +2,7 @@
 import { dreamReadDefinitions } from "./dream.mjs";
 import { z } from "zod";
 import { functionalResultSchemaConditions } from "./functional-result.mjs";
-import { definitions } from "./definitions.mjs";
+import { definitions, desktopRoleMailSourceId } from "./definitions.mjs";
 import {
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_BODY_CONTROL,
@@ -106,10 +106,14 @@ export function toolSpecs(
               }),
               z.strictObject({ action: z.literal("status"), requestId }),
             ])
-          : z.strictObject({
-              action: z.enum(["prepare", "status"]),
-              requestId,
-            });
+          : z.discriminatedUnion("action", [
+              z.strictObject({
+                action: z.literal("prepare"),
+                requestId,
+                sourceId: desktopRoleMailSourceId.optional(),
+              }),
+              z.strictObject({ action: z.literal("status"), requestId }),
+            ]);
         const inputSchema = z.toJSONSchema(schema, {
           target: "draft-7",
           io: "input",
@@ -120,7 +124,7 @@ export function toolSpecs(
           name,
           description: privateMail
             ? "私下用 send 填 requestId 与正文 text。填写已准备的嘱托须使用原 requestId。status 可检查送达状态。"
-            : "用 prepare 和新 requestId 安排一次私人嘱托回合。届时用同一 requestId 私下填写正文。status 用原 requestId 检查准备和送达情况。",
+            : "用 prepare 和新 requestId 安排一次私人嘱托回合。不填正文；sourceId 可指定本轮已呈现且可转述的现场发言、主人格日志、同场景备忘或同代递话。choices 提供可选引用。sourceId=none 表示不依赖原话。届时用同一 requestId 私下填写正文。status 用原 requestId 检查准备和送达情况。",
           inputSchema,
         };
       }
