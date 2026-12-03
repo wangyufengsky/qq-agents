@@ -311,50 +311,61 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     () => document.activeElement.dataset.instance === "society:table:living",
   );
 
-  const replaced = await tableHotspot.evaluate(async (trigger) => {
-    const fetch = window.fetch;
-    let releaseGraph;
-    let graphRequested;
-    const responseReady = new Promise((resolve) => (graphRequested = resolve));
-    const graphReady = new Promise((resolve) => (releaseGraph = resolve));
-    window.fetch = async (input, options) => {
-      const response = await fetch(input, options);
-      if (input !== "/api/gaia/astral-world") return response;
-      const graph = await response.json();
-      return {
-        status: response.status,
-        ok: response.ok,
-        json() {
-          graphRequested(graph);
-          return graphReady;
-        },
-      };
-    };
-    try {
-      window.pollAstralWorld();
-      const graph = await responseReady;
-      releaseGraph({ ...graph, refreshed: true });
-      // Run the queued world refresh before the facility's dynamic import resumes.
-      trigger.dispatchEvent(
-        new window.KeyboardEvent("keydown", {
-          key: "Enter",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      await new Promise((resolve) => window.requestAnimationFrame(resolve));
-      return !trigger.isConnected;
-    } finally {
-      window.fetch = fetch;
+  await page.goto("about:blank");
+  const worldRoute = "**/api/gaia/astral-world";
+  const facilityModule = "**/home-space/app.mjs";
+  const releaseWorld = Promise.withResolvers();
+  const releaseModule = Promise.withResolvers();
+  const description = "客厅场景已有更新。";
+  let initialWorldRead = true;
+  await page.route(worldRoute, async (route) => {
+    if (initialWorldRead) {
+      initialWorldRead = false;
+      await route.continue();
+      return;
     }
+    await releaseWorld.promise;
+    const response = await route.fetch();
+    const next = await response.json();
+    next.places.find(({ id }) => id === living.id).description = description;
+    await route.fulfill({ response, json: next });
   });
-  assert.equal(replaced, true);
-  await tablePanel.getByText("所在场所 · " + living.name).waitFor();
-  assert.equal(new URL(page.url()).hash, livingHash);
-  await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
-  await page.waitForFunction(
-    () => document.activeElement.dataset.instance === "society:table:living",
-  );
+  await page.route(facilityModule, async (route) => {
+    await releaseModule.promise;
+    await route.continue();
+  });
+  try {
+    // Start with a cold facility module, then keep it pending through the redraw.
+    await page.goto(base + "/home-space/" + livingHash);
+    await tableHotspot.waitFor();
+    const staleTrigger = await tableHotspot.elementHandle();
+    await Promise.all([
+      page.waitForRequest(facilityModule),
+      staleTrigger.press("Enter"),
+    ]);
+    releaseWorld.resolve();
+    await page.evaluate(() => window.pollAstralWorld());
+    await page.locator("#astral-place").getByText(description).waitFor();
+    assert.equal(
+      await staleTrigger.evaluate((node) => node.isConnected),
+      false,
+    );
+    assert.equal(await tablePanel.isVisible(), false);
+    const newTrigger = await tableHotspot.elementHandle();
+
+    releaseModule.resolve();
+    await tablePanel.getByText("所在场所 · " + living.name).waitFor();
+    assert.equal(new URL(page.url()).hash, livingHash);
+    await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
+    await page.waitForFunction(
+      (node) => document.activeElement === node,
+      newTrigger,
+    );
+  } finally {
+    releaseWorld.resolve();
+    releaseModule.resolve();
+    await Promise.all([page.unroute(worldRoute), page.unroute(facilityModule)]);
+  }
 
   const furnishing = page.getByRole("button", { name: "布置空间" });
   await furnishing.click();
