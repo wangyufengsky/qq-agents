@@ -1,10 +1,11 @@
-import { CREATIVE_INTENTION } from "./names.mjs";
+import { CREATIVE_INTENTION, DESKTOP_ROLE_MAIL } from "./names.mjs";
 import {
   adoptCreativeIntention,
   listCreativeIntentions,
   saveCreativeIntention,
   setCreativeIntentionState,
 } from "../memory/creative-intentions.mjs";
+import { subjectLogDraftText } from "../core/subject-materials.mjs";
 import { assertPersonalDraft } from "../core/project-files.mjs";
 import { homeDefinitions } from "./home.mjs";
 import { homeGeneration, homeRevision } from "../home/policy.mjs";
@@ -100,7 +101,7 @@ export const mindDefinitions = {
     z.object({ id: text, expectedRevision: version }).strict(),
   ],
   work_note: [
-    "保存或更新有来源的未完成话题/约定；不是日记或客观事实。答应某个人的事、和某人的共同经历或相处边界改用 person_item，它跟着这个人走，到别的聊天也看得到。允许保存受保护内容，自动继承且保留上下文及来源的保护标记；保存不授予对外披露权限。完成/更正后更新状态，事件时间从原始来源读取。",
+    "保存或更新有来源的未完成话题/约定；不是日记或客观事实。答应某个人的事、和某人的共同经历或相处边界改用 person_item，它跟着这个人走，到别的聊天也看得到。允许保存受保护内容，自动继承且保留上下文及来源的保护标记；保存不授予对外披露权限。返回笔记 ID 和正文。完成/更正后更新状态，事件时间从原始来源读取。",
     z
       .object({
         id: text.optional(),
@@ -289,7 +290,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   subject_log: [
-    "空闲时间结束前记一笔：做了什么、发现了什么、下次想接着做什么。下次空闲时间会先看到最近几条，管理员也能看到。选择休息也要记录原因。found 可附上浏览/读取工具返回的 sourceRecordId。",
+    "空闲时间结束前记一笔：做了什么、发现了什么、下次想接着做什么。下次空闲时间会先看到最近几条，管理员也能看到。选择休息也要记录原因。found 可附上浏览/读取工具返回的 sourceRecordId。返回日志 ID、摘要及已填写的下一步。",
     z
       .object({
         did: z.enum([
@@ -846,7 +847,12 @@ function executeMindTool(runtime, ctx, name, args) {
       },
     });
     ctx.subjectLogged = true;
-    return { id: record.id, recorded: true };
+    return {
+      id: record.id,
+      recorded: true,
+      summary: args.summary,
+      ...(args.next && { next: args.next }),
+    };
   }
   if (name === "subject_mail") return runtime.subjectMail.tool(ctx, args);
   if (name === "subject_inbox_submit")
@@ -929,6 +935,48 @@ export function mindTool(runtime, ctx, name, args) {
           ctx.privateRead.add(ref.id);
       }
     }
+  }
+  if (
+    ctx.conversation === "@subject" &&
+    ["subject_log", "work_note", "work_notes"].includes(name) &&
+    ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL) &&
+    runtime.desktopRoleMailbox.unified(ctx.agentId)
+  ) {
+    const sources =
+      name === "subject_log"
+        ? [
+            {
+              kind: "subject-log",
+              sourceId: result.id,
+              text: subjectLogDraftText(result),
+            },
+          ]
+        : (name === "work_note" ? [result] : result.items)
+            .filter(
+              (row) => row.status === "open" && typeof row.body === "string",
+            )
+            .map(({ id, body }) => ({
+              kind: "subject-note",
+              sourceId: id,
+              text: body,
+            }));
+    if (sources.length)
+      runtime.stageToolOutput(ctx, result, [
+        {
+          value: result,
+          expected: JSON.parse(JSON.stringify(result)),
+          // The backend confirms this exact result before a later tool can select it.
+          commit() {
+            const replaced = new Set(sources.map(({ sourceId }) => sourceId));
+            ctx.desktopRoleMailSources = [
+              ...(ctx.desktopRoleMailSources ?? []).filter(
+                ({ sourceId }) => !replaced.has(sourceId),
+              ),
+              ...sources,
+            ];
+          },
+        },
+      ]);
   }
   ctx.persistTaint?.();
   return result;

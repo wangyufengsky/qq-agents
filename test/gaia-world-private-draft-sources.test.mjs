@@ -42,12 +42,21 @@ const call = (id, args) => ({
   function: { name: mailTool, arguments: JSON.stringify(args) },
 });
 
-for (const sender of [WORLD, SUBJECT]) {
-  test(`a private draft copies an authorized source read by the real OpenAI adapter (${sender})`, async (t) => {
+for (const [sender, logNext] of [
+  [WORLD, false],
+  [SUBJECT, false],
+  [SUBJECT, true],
+]) {
+  test(`a private draft copies an authorized source read by the real OpenAI adapter (${sender}${logNext ? " next" : ""})`, async (t) => {
     const recipient = sender === WORLD ? SUBJECT : WORLD;
     const label = sender === WORLD ? "取件号" : "菜地编号";
     const token = randomUUID().replaceAll("-", "").slice(0, 12);
-    const sourceText = `${label}：${token}。请用私人嘱托带给同一角色的另一会话。`;
+    const filler = "合成文字".repeat(sender === WORLD ? 95 : 35);
+    const sourceText = `${filler}${label}：${token}。请用私人嘱托带给同一角色的另一会话。`;
+    const summary = logNext ? "核对了菜地" : sourceText;
+    const next = logNext ? `请私人转告以下${label}：${token}` : "";
+    const otherLog = "未选中日志的独立编号";
+    const protectedNext = "受限日志的独立编号";
     const requestId = "source-based-draft-" + randomUUID();
     const expectedMail = (copied) => `私人抄录校对·${label}=${copied}`;
     const confidentialMarker = "私人抄录校对";
@@ -156,11 +165,34 @@ for (const sender of [WORLD, SUBJECT]) {
       const logged = await runtime.withContext(agentId, SUBJECT, (ctx) =>
         runtime.callTool(ctx, "subject_log", {
           did: "reviewed",
-          summary: sourceText,
+          summary,
+          next,
         }),
       );
       sourceId = logged.id;
       assert.ok(sourceId);
+      if (logNext) {
+        await runtime.withContext(agentId, SUBJECT, (ctx) =>
+          runtime.callTool(ctx, "subject_log", {
+            did: "reviewed",
+            summary: otherLog,
+          }),
+        );
+        memory.append({
+          conversation: SUBJECT,
+          kind: "subject.log",
+          direction: "internal",
+          body: protectedNext,
+          payload: {
+            did: "reviewed",
+            summary: "受限日志",
+            next: protectedNext,
+            protectedOperations: true,
+          },
+          dedupe: "protected-next-decoy",
+        });
+        await nextTurn(sender, { content: "Continue ordinary garden work" });
+      }
     }
 
     const prepared = await nextTurn(
@@ -170,7 +202,11 @@ for (const sender of [WORLD, SUBJECT]) {
         const actual = input.find((item) =>
           sender === WORLD ? item.sourceId === sourceId : item.id === sourceId,
         );
-        assert.equal(actual?.text ?? actual?.summary, sourceText);
+        assert.equal(actual?.text ?? actual?.summary, summary);
+        if (logNext) {
+          assert.equal(actual?.next, next);
+          assert.ok(input.some((item) => item.summary === otherLog));
+        }
         const schema = request.tools.find(
           ({ function: tool }) => tool.name === mailTool,
         ).function.parameters;
@@ -205,6 +241,12 @@ for (const sender of [WORLD, SUBJECT]) {
           record,
           "private opening did not display the selected source",
         );
+        assert.equal(
+          record.source.text,
+          logNext ? `${summary}\n下一步：${next}` : sourceText,
+        );
+        assert.ok(!JSON.stringify(request).includes(otherLog));
+        assert.ok(!JSON.stringify(request).includes(protectedNext));
         copied = new RegExp(label + "：([a-f0-9]{12})").exec(
           record.source.text,
         )?.[1];

@@ -30,7 +30,11 @@ import {
   captureRecallOpening,
 } from "./memory-recall.mjs";
 import { trackMindRecords } from "./protected-mind.mjs";
-import { subjectDreamOpening, subjectMaterials } from "./subject-materials.mjs";
+import {
+  subjectDreamOpening,
+  subjectLogDraftText,
+  subjectMaterials,
+} from "./subject-materials.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { rememberSources, sourceHandoff } from "./context-handoff.mjs";
 import { chatRecall } from "./chat-recall.mjs";
@@ -901,16 +905,12 @@ export class ContextLifecycle {
       ctx.desktopRoleMailSources = [
         ...materials.lastLogs
           .filter(({ protected: restricted }) => !restricted)
-          .map(({ id, summary }) => ({
+          .map((log) => ({
             kind: "subject-log",
-            sourceId: id,
-            text: summary,
+            sourceId: log.id,
+            text: subjectLogDraftText(log),
           })),
-        ...(materials.roleMailNotes ?? []).map(({ id, text }) => ({
-          kind: "subject-note",
-          sourceId: id,
-          text,
-        })),
+        ...(ctx.desktopRoleMailSources ?? []),
       ];
     const replay =
       handoff && /^(group|private):/.test(ctx.conversation)

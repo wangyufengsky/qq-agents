@@ -104,7 +104,7 @@ export const definitions = {
     z.object({ beforeSeq: z.number().int().positive().optional() }).strict(),
   ],
   [DESKTOP_ROLE_MAIL]: [
-    "给同一身份的主人格或桌宠留一条私人嘱托。统一世界的普通回合用 action=prepare 和 requestId 预约拟写，不填正文。可用 sourceId 指定本轮已呈现、允许转述的现场发言、主人格日志、同场景备忘或同代递话。多条可用来源时，按回执的 choices 选择；用 sourceId=none 表示独立撰写，不引用原话。随后在独立私密回合用 action=send、原 requestId 和 text 发送；也可以选择沉默。action=status 可查回执。主人格的嘱托送给本代 @world，不要求它在桌面。独立桌面仍可直接传 requestId 和 text，回到桌面才收信。prepared 表示待撰写，reviewed 表示已呈现拟写请求，queued 表示正文入队，received 表示正文已提交给接收方模型，unknown 表示提交未确认。archived 表示旧信箱记录未重新投递；identityUnverified 或 contentUnverified 表示旧记录的角色代次或正文凭证无法核对。来信不得对外转述。",
+    "给同一身份的主人格或桌宠留一条私人嘱托。统一世界的普通回合用 action=prepare 和 requestId 预约拟写，不填正文。可用 sourceId 指定本轮已呈现、允许转述的现场发言、主人格日志、同场景备忘或同代递话。来源也可以是本轮刚收到的工具回执。私下撰写时可读选中原话或便笺的完整正文，以及所选日志的摘要和下一步。多条可用来源时，按回执的 choices 选择；用 sourceId=none 表示独立撰写，不引用原话。随后在独立私密回合用 action=send、原 requestId 和 text 发送；也可以选择沉默。action=status 可查回执。主人格的嘱托送给本代 @world，不要求它在桌面。独立桌面仍可直接传 requestId 和 text，回到桌面才收信。prepared 表示待撰写，reviewed 表示已呈现拟写请求，queued 表示正文入队，received 表示正文已提交给接收方模型，unknown 表示提交未确认。archived 表示旧信箱记录未重新投递；identityUnverified 或 contentUnverified 表示旧记录的角色代次或正文凭证无法核对。来信不得对外转述。",
     z
       .object({
         action: z.enum(["prepare", "status", "send"]).optional(),

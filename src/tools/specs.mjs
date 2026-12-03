@@ -123,8 +123,8 @@ export function toolSpecs(
         return {
           name,
           description: privateMail
-            ? "私下用 send 填 requestId 与正文 text。填写已准备的嘱托须使用原 requestId。status 可检查送达状态。"
-            : "用 prepare 和新 requestId 安排一次私人嘱托回合。不填正文；sourceId 可指定本轮已呈现且可转述的现场发言、主人格日志、同场景备忘或同代递话。choices 提供可选引用。sourceId=none 表示不依赖原话。届时用同一 requestId 私下填写正文。status 用原 requestId 检查准备和送达情况。",
+            ? "私下用 send 填 requestId 与正文 text。引用来源时可读本封选定的完整现场原话、便笺、递话或日志的摘要和下一步。填写已准备的嘱托须使用原 requestId。status 可检查送达状态。"
+            : "用 prepare 和新 requestId 安排一次私人嘱托回合。不填正文；sourceId 可指定本轮已呈现且可转述的现场发言、主人格日志、同场景备忘或同代递话。开场和本轮工具回执中已收到的材料都可选。choices 提供可选编号。sourceId=none 表示不依赖原话。届时用同一 requestId 私下填写正文。status 用原 requestId 检查准备和送达情况。",
           inputSchema,
         };
       }

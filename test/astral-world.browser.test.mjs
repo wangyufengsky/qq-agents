@@ -37,7 +37,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.addInitScript(() => {
     const setInterval = window.setInterval.bind(window);
     window.setInterval = (callback, delay, ...args) => {
-      if (delay === 10_000) window.pollAstralWorld = callback;
+      if (delay === 10_000) window.pollAstralWorld ??= callback;
       return setInterval(callback, delay, ...args);
     };
   });
@@ -274,6 +274,32 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const tableHotspot = page.locator(
     '#astral-place [data-instance="society:table:living"]',
   );
+  const tablePanel = page.getByRole("dialog", { name: table.label });
+  await tableHotspot.focus();
+  const originalHotspot = await tableHotspot.elementHandle();
+  const world = runtime.gaia.worldFor("agent-0");
+  const move = world
+    .observe("agent-0")
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === "hall",
+    );
+  assert.equal(
+    world.act("agent-0", { ...move, requestId: "astral-focus-porch" }).status,
+    "succeeded",
+  );
+  await page.evaluate(() => window.pollAstralWorld());
+  await page.waitForFunction((old) => !old.isConnected, originalHotspot);
+  assert.equal(
+    await tableHotspot.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Enter");
+  await tablePanel.getByText("所在场所 · " + living.name).waitFor();
+  await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "society:table:living",
+  );
+
   const replaced = await tableHotspot.evaluate(async (trigger) => {
     const fetch = window.fetch;
     let releaseGraph;
@@ -312,7 +338,6 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     }
   });
   assert.equal(replaced, true);
-  const tablePanel = page.getByRole("dialog", { name: table.label });
   await tablePanel.getByText("所在场所 · " + living.name).waitFor();
   assert.equal(new URL(page.url()).hash, livingHash);
   await tablePanel.getByRole("button", { name: "返回当前场景" }).click();

@@ -468,16 +468,43 @@ test("a Subject draft can individually reference a visible own work note and a s
   let noteId,
     mailed,
     prepareError,
+    draftError,
+    evidenceId,
     prepared = false;
   const privateInputs = [];
-  const noteText = "主体备忘：菜地编号 M-483。";
-  const mailText = "世界居民递话：水桶编号 W-287。";
+  const noteText = "主体备忘：" + "合成内容".repeat(95) + "菜地编号 M-483。";
+  const mailText =
+    "世界居民递话：" + "合成内容".repeat(95) + "水桶编号 W-287。";
   const { runtime, store } = fixture(t, {
     cfg,
     createDesktopHost: createDesktopRoomHost,
     run: async ({ conversation, prompt, callTool, privateMail }) => {
       if (privateMail) {
         privateInputs.push(prompt);
+        if (!prompt.includes("transfer-note")) return;
+        try {
+          store.bind(agentId).identity.saveNote(
+            {
+              id: noteId,
+              body: noteText.replace("M-483", "M-484"),
+              evidence: [evidenceId],
+              uncertainty: "编号等待复核。",
+            },
+            subject,
+            runtime.now(),
+          );
+          await assert.rejects(
+            callTool(tool, {
+              action: "send",
+              requestId: "transfer-note",
+              text: "旧编号 M-483",
+            }),
+            /RECALL_SOURCE_NOT_ALLOWED/,
+          );
+        } catch (error) {
+          draftError = error;
+          throw error;
+        }
         return;
       }
       if (conversation === WORLD && !mailed) {
@@ -490,7 +517,11 @@ test("a Subject draft can individually reference a visible own work note and a s
       }
       if (conversation !== subject || prepared) return;
       try {
-        assert.match(prompt, /菜地编号 M-483/);
+        const preview = prompt
+          .split("\n")
+          .find((line) => line.startsWith("空闲时间素材："));
+        assert.match(preview, /主体备忘：合成内容/);
+        assert.doesNotMatch(preview, /菜地编号 M-483/);
         assert.match(prompt, /水桶编号 W-287/);
         for (const [requestId, sourceId] of [
           ["transfer-note", noteId],
@@ -519,6 +550,7 @@ test("a Subject draft can individually reference a visible own work note and a s
     payload: { summary: "此前核对过主体自留花园记录。" },
     dedupe: "verified-own-note-evidence",
   });
+  evidenceId = evidence.id;
   noteId = memory.identity.saveNote(
     { body: noteText, evidence: [evidence.id], uncertainty: "编号等待复核。" },
     subject,
@@ -538,6 +570,7 @@ test("a Subject draft can individually reference a visible own work note and a s
     await runtime.wake(agentId, subject);
     await settle(runtime);
   }
+  if (draftError) throw draftError;
   assert.equal(privateInputs.length, 2);
   assert.match(privateInputs[0], /菜地编号 M-483/);
   assert.doesNotMatch(privateInputs[0], /水桶编号 W-287/);

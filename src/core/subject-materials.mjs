@@ -22,7 +22,9 @@ const clip = (text, max) => {
   return chars.length > max ? chars.slice(0, max).join("") + "…" : text;
 };
 
-export const subjectMailNoteExcerpt = (text) => clip(text, NOTE_CHARS);
+export function subjectLogDraftText({ summary, next }) {
+  return next ? `${summary}\n下一步：${next}` : summary;
+}
 
 // Enough of a private target's own card to decide whether to reach out; the
 // chat it hands off to shows the whole card. Cards hold no protected material,
@@ -250,8 +252,15 @@ export function subjectMaterials(runtime, ctx) {
             runtime.desktopRoleMailbox.draftSourceAllowed(ctx, note.id, note),
           )
           .slice(0, 4)
-          .map(({ id, body }) => ({ id, text: subjectMailNoteExcerpt(body) }))
       : [];
+  // Only the preview enters the ordinary prompt. Keep the selected source's
+  // observed version available to the tool for an exact digest comparison.
+  if (roleMailNotes.length)
+    ctx.desktopRoleMailSources = roleMailNotes.map(({ id, body }) => ({
+      kind: "subject-note",
+      sourceId: id,
+      text: body,
+    }));
   const withheldNotes = allNotes.length - visibleNotes.length;
   const openNotes = {
     notice:
@@ -320,7 +329,12 @@ export function subjectMaterials(runtime, ctx) {
       : "当前上下文已读来源继续生效；历史平台探测成功不代表当前上下文有联网权限。",
     ...(focus ? { focus: { until: focus.until, note: focus.note } } : {}),
     lastLogs: logs.map(strip),
-    ...(roleMailNotes.length && { roleMailNotes }),
+    ...(roleMailNotes.length && {
+      roleMailNotes: roleMailNotes.map(({ id, body }) => ({
+        id,
+        text: clip(body, NOTE_CHARS),
+      })),
+    }),
     recent: {
       conversations,
       diaryTitles: diaries.map((d) => ({ title: d.title, at: d.updatedAt })),

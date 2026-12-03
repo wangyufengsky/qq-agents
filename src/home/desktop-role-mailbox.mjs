@@ -1,5 +1,5 @@
 import { HomeSourceDenied } from "./rooms.mjs";
-import { subjectMailNoteExcerpt } from "../core/subject-materials.mjs";
+import { subjectLogDraftText } from "../core/subject-materials.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { retireSession } from "../core/session-records.mjs";
 import { WORLD } from "../core/world-scope.mjs";
@@ -16,8 +16,6 @@ const draftScope = (identity, source) =>
   worldScope(identity, "draft:" + source);
 
 // Drafts retain a verified reference and digest. The source remains in its own archive.
-const sourceLimit = 320;
-const shortSource = (text) => Array.from(text).slice(0, sourceLimit).join("");
 const sourceDigest = (text) => createHash("sha256").update(text).digest("hex");
 
 export class DesktopRoleMailbox {
@@ -122,7 +120,7 @@ export class DesktopRoleMailbox {
     const { runtime } = this;
     if (source.kind === "subject-mail") {
       // The ordinary mailbox drops bodies on acknowledgement. Revalidate its
-      // receipt; only an explicitly selected, bounded excerpt survives in the draft.
+      // receipt; only the explicitly selected message survives in the draft.
       const receipt = runtime.subjectMail
         .records(ctx.agentId)
         .find(({ id }) => id === source.sourceId);
@@ -134,6 +132,7 @@ export class DesktopRoleMailbox {
         receipt.receivedAt != null &&
         !receipt.privateScopes?.length &&
         receipt.digest === source.receiptDigest &&
+        !source.truncated &&
         typeof source.excerpt === "string" &&
         sourceDigest(source.excerpt) === source.digest
       )
@@ -141,7 +140,6 @@ export class DesktopRoleMailbox {
           sourceId: source.sourceId,
           kind: source.kind,
           text: source.excerpt,
-          ...(source.truncated && { truncated: true }),
         };
       return;
     }
@@ -179,17 +177,15 @@ export class DesktopRoleMailbox {
       source.kind === "world-heard"
         ? event.body
         : source.kind === "subject-note"
-          ? payload.status === "open" && subjectMailNoteExcerpt(payload.body)
-          : payload.summary;
+          ? payload.status === "open" && payload.body
+          : subjectLogDraftText(payload);
     if (typeof text !== "string" || !text.trim()) return;
-    const excerpt = shortSource(text);
-    if (source.digest !== sourceDigest(excerpt)) return;
+    if (source.digest !== sourceDigest(text)) return;
     if (!this.draftSourceAllowed(ctx, event.id, payload)) return;
     return {
       sourceId: source.sourceId,
       kind: source.kind,
-      text: excerpt,
-      ...(excerpt !== text && { truncated: true }),
+      text,
       ...(source.kind === "world-heard" && {
         placeId: payload.placeId,
         speaker: payload.speaker.administrator
@@ -206,10 +202,9 @@ export class DesktopRoleMailbox {
         if (typeof text !== "string" || !text.trim()) return [];
         const source = {
           ...candidate,
-          digest: sourceDigest(shortSource(text)),
+          digest: sourceDigest(text),
           ...(candidate.kind === "subject-mail" && {
-            excerpt: shortSource(text),
-            ...(shortSource(text) !== text && { truncated: true }),
+            excerpt: text,
           }),
         };
         return this.readDraftSource(ctx, current, source) ? [source] : [];

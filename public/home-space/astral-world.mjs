@@ -114,6 +114,13 @@ function placeActions(place) {
   return actions;
 }
 
+function facilityLandmark(node) {
+  if (node.dataset.instance)
+    return `[data-instance="${CSS.escape(node.dataset.instance)}"]`;
+  if (node.dataset.astralFacility)
+    return `[data-astral-facility="${CSS.escape(node.dataset.astralFacility)}"]`;
+}
+
 function facilityHref(type) {
   if (type === "warehouse") return "/?view=garden&facility=warehouse";
   if (["craft", "crafting", "craft-table", "craft-facility"].includes(type))
@@ -443,9 +450,7 @@ async function openWorld() {
 
   async function openFacility(place, { action, facility }, trigger) {
     if (!placePage.contains(trigger)) return;
-    const landmark = trigger.dataset.instance
-      ? `[data-instance="${CSS.escape(trigger.dataset.instance)}"]`
-      : `[data-astral-facility="${CSS.escape(trigger.dataset.astralFacility || action)}"]`;
+    const landmark = facilityLandmark(trigger);
     const route = routePlace();
     const worldId = snapshot?.worldId;
     const { openAstralFacility } = await import("./app.mjs");
@@ -466,6 +471,7 @@ async function openWorld() {
       facility = place.facilities?.find(({ id }) => id === facilityId);
       if (!facility) return;
     }
+    const previousFocus = document.activeElement;
     const editor = openAstralFacility({
       place,
       action: action === "read-story" ? "library" : action,
@@ -505,16 +511,21 @@ async function openWorld() {
           );
           if (feedback) feedback.textContent = message;
         }
-        (trigger.isConnected
-          ? trigger
-          : placePage.querySelector(landmark)
-        )?.focus({ preventScroll: true });
+        if (
+          document.activeElement === document.body ||
+          document.activeElement === previousFocus
+        )
+          (trigger.isConnected
+            ? trigger
+            : placePage.querySelector(landmark)
+          )?.focus({ preventScroll: true });
       },
     });
     if (editor) closeEditor = editor;
   }
 
   function renderPlace(place) {
+    placePage.dataset.placeId = place?.id || "";
     const header = element("header");
     const back = element(
       "a",
@@ -1000,6 +1011,12 @@ async function openWorld() {
         suspendedDesign = undefined;
       if (nextKey !== layoutKey) fitted = true;
       layoutKey = nextKey;
+      // Capture the active facility at redraw time, even if focus moved during the fetch.
+      const landmark =
+        snapshot?.worldId === value.worldId &&
+        placePage.dataset.placeId === routePlace() &&
+        placePage.contains(document.activeElement) &&
+        facilityLandmark(document.activeElement);
       snapshot = value;
       places = new Map(value.places.map((place) => [place.id, place]));
       const saved = getStorage(layoutKey);
@@ -1011,6 +1028,8 @@ async function openWorld() {
       ready = true;
       signature = nextSignature;
       renderRoute();
+      if (landmark && document.activeElement === document.body)
+        placePage.querySelector(landmark)?.focus({ preventScroll: true });
     } catch {
       if (current === ticket)
         hideWorld("读取世界时连接中断，请重试。", {
