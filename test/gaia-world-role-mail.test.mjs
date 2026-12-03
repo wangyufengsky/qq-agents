@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { OpenAIBackend } from "../src/backends/openai.mjs";
 import path from "node:path";
 import test from "node:test";
 import { ConfigStore } from "../src/core/config.mjs";
@@ -38,18 +40,34 @@ function write(runtime, message) {
 test("private commissions wake an off-desktop world resident and preserve two-way receipts and sources", async (t) => {
   let now = Date.UTC(2026, 8, 2, 9);
   const incoming = [];
-  let sent, answered, callbackError;
+  let prepared, sent, answered, callbackError;
   const { runtime, store } = fixture(t, {
     cfg: policy(),
     clock: () => new Date(now),
     createDesktopHost: createDesktopRoomHost,
-    run: async ({ agent, callTool, conversation, prompt, tools }) => {
+    run: async ({
+      agent,
+      callTool,
+      conversation,
+      prompt,
+      tools,
+      privateMail,
+    }) => {
       try {
         incoming.push({ id: agent.id, conversation, prompt });
         assert.ok(tools.some(({ name }) => name === tool));
         if (agent.id !== agentId) return;
-        if (conversation === subject && !sent)
-          sent = await callTool(tool, mail);
+        if (conversation === subject && !sent) {
+          if (!privateMail)
+            prepared = await callTool(tool, {
+              action: "prepare",
+              requestId: mail.requestId,
+            });
+          else {
+            assert.match(prompt, new RegExp(mail.requestId));
+            sent = await callTool(tool, { action: "send", ...mail });
+          }
+        }
         if (conversation === WORLD && prompt.includes(mail.text)) {
           await assert.rejects(
             callTool("gaia_say", {
@@ -72,6 +90,12 @@ test("private commissions wake an off-desktop world resident and preserve two-wa
   assert.ok(
     !runtime.toolsFor(runtime.agent("agent-2"), subject).includes(tool),
   );
+  await runtime.wake(agentId, subject);
+  assert.deepEqual(prepared, {
+    requestId: mail.requestId,
+    recipient: WORLD,
+    status: "prepared",
+  });
   await runtime.wake(agentId, subject);
   assert.deepEqual(sent, {
     requestId: mail.requestId,
@@ -108,10 +132,10 @@ test("private commissions wake an off-desktop world resident and preserve two-wa
     0,
   );
   assert.ok(
-    store
+    !store
       .bind(agentId)
       .state(WORLD)
-      .disclosureTaint.some((id) =>
+      .disclosureTaint?.some((id) =>
         id.startsWith("operations:desktop-role-mail:"),
       ),
   );
@@ -231,4 +255,206 @@ test("a restart does not replay acknowledged or uncertain private mail and a rep
     /Private (garden commission|commission with uncertain submission|commission for prior identity)/,
   );
   assert.equal((await write(restarted, mail)).status, "queued");
+});
+
+test("both OpenAI mail directions use private preparation without contaminating existing public sessions", async (t) => {
+  const cfg = policy();
+  cfg.backends = [
+    {
+      id: "fixture",
+      type: "openai",
+      label: "Fixture",
+      model: "fixture",
+      contextWindow: 128000,
+      baseUrl: "https://unreachable.example.test/v1/",
+    },
+  ];
+  let now = Date.UTC(2026, 8, 2, 9);
+  const { root, runtime, store } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+    createDesktopHost: createDesktopRoomHost,
+  });
+  const sentBodies = [];
+  const toolCall = (id, name, args) => ({
+    id,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  });
+  const replies = [];
+  const backend = new OpenAIBackend(
+    runtime.config.backends[0],
+    runtime.agent(agentId),
+    {
+      root,
+      fetch: async (_url, init) => {
+        sentBodies.push(JSON.parse(init.body));
+        const message = replies.shift();
+        assert.ok(message);
+        return new Response(
+          JSON.stringify({
+            choices: [{ message }],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          }),
+        );
+      },
+    },
+  );
+  runtime.backends.set(agentId, backend);
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(agentId);
+  const memory = store.bind(agentId);
+  const next = async (conversation, ...messages) => {
+    assert.equal(replies.length, 0);
+    replies.push(...messages);
+    now += 31_000;
+    const start = sentBodies.length;
+    if (conversation === subject) await runtime.wake(agentId, subject);
+    else {
+      runtime.worldResidents.tick();
+      await settle(runtime);
+    }
+    assert.equal(replies.length, 0);
+    return sentBodies.slice(start);
+  };
+
+  runtime.worldResidents.wake(agentId, { kind: "fixture-owner-interaction" });
+  await next(WORLD, { content: "World public baseline" });
+  const worldSession = memory.state(WORLD).session.id;
+  const worldPublic = readFileSync(backend.file(worldSession), "utf8");
+
+  const subjectPreparation = await next(
+    subject,
+    {
+      tool_calls: [
+        toolCall("prepare", tool, {
+          action: "prepare",
+          requestId: mail.requestId,
+        }),
+      ],
+    },
+    { content: "Subject public baseline" },
+  );
+  const sourceCatalog = subjectPreparation[0].tools.find(
+    ({ function: definition }) => definition.name === tool,
+  );
+  assert.equal(sourceCatalog.function.parameters.properties.text, undefined);
+  assert.equal(JSON.stringify(subjectPreparation).includes(mail.text), false);
+  const subjectSession = memory.state(subject).session.id;
+  const subjectPublic = readFileSync(backend.file(subjectSession), "utf8");
+
+  const subjectSending = await next(
+    subject,
+    {
+      content: "Derived subject confidential note",
+      tool_calls: [toolCall("send-mail", tool, { action: "send", ...mail })],
+    },
+    { content: "Private draft complete" },
+  );
+  assert.ok(subjectSending.every(({ store }) => store === false));
+  assert.match(
+    JSON.stringify(subjectSending[0].messages),
+    /待撰写.*first-commission/,
+  );
+  assert.ok(
+    subjectSending[1].messages.some(
+      ({ role, content }) => role === "tool" && content.includes("queued"),
+    ),
+  );
+  assert.equal(memory.state(subject).session.id, subjectSession);
+  assert.equal(
+    readFileSync(backend.file(subjectSession), "utf8"),
+    subjectPublic,
+  );
+
+  const worldReceiving = await next(
+    WORLD,
+    {
+      content: "Derived world confidential note",
+      tool_calls: [
+        toolCall("blocked-copy", "gaia_say", {
+          requestId: "forbidden",
+          text: mail.text,
+        }),
+        toolCall("private-reply", tool, { action: "send", ...reply }),
+      ],
+    },
+    { content: "Private acknowledgment complete" },
+  );
+  assert.ok(worldReceiving.every(({ store }) => store === false));
+  assert.ok(JSON.stringify(worldReceiving[0].messages).includes(mail.text));
+  assert.ok(
+    worldReceiving[0].tools.every(({ function: definition }) =>
+      [tool, "gaia_observe"].includes(definition.name),
+    ),
+  );
+  assert.ok(
+    worldReceiving[1].messages.some(
+      ({ role, content }) =>
+        role === "tool" && content.includes("RECALL_SOURCE_NOT_ALLOWED"),
+    ),
+  );
+  assert.ok(
+    worldReceiving[1].messages.some(
+      ({ role, content }) => role === "tool" && content.includes("queued"),
+    ),
+  );
+  assert.equal((await write(runtime, mail)).status, "received");
+  assert.equal(memory.state(WORLD).session.id, worldSession);
+  assert.equal(readFileSync(backend.file(worldSession), "utf8"), worldPublic);
+
+  const subjectReceiving = await next(subject, {
+    content: "Derived private acknowledgment",
+  });
+  assert.equal(subjectReceiving[0].store, false);
+  assert.ok(JSON.stringify(subjectReceiving).includes(reply.text));
+  assert.equal(memory.state(subject).session.id, subjectSession);
+  assert.equal(
+    readFileSync(backend.file(subjectSession), "utf8"),
+    subjectPublic,
+  );
+
+  runtime.worldResidents.wake(agentId, { kind: "fixture-owner-interaction" });
+  const worldNext = await next(
+    WORLD,
+    {
+      tool_calls: [
+        toolCall("ordinary", "gaia_say", {
+          requestId: "fresh-public-reply",
+          text: "Ordinary public reply",
+        }),
+      ],
+    },
+    { content: "Public world turn complete" },
+  );
+  const subjectNext = await next(subject, {
+    content: "Continue public subject work",
+  });
+  assert.equal(memory.state(WORLD).session.id, worldSession);
+  assert.equal(memory.state(subject).session.id, subjectSession);
+  assert.match(JSON.stringify(worldNext), /World public baseline/);
+  assert.match(JSON.stringify(subjectNext), /Subject public baseline/);
+  for (const artifact of [
+    JSON.stringify(worldNext),
+    JSON.stringify(subjectNext),
+    readFileSync(backend.file(worldSession), "utf8"),
+    readFileSync(backend.file(subjectSession), "utf8"),
+    JSON.stringify(store.db.prepare("SELECT body,payload FROM events").all()),
+    JSON.stringify(
+      store.db
+        .prepare("SELECT value FROM runtime WHERE conversation IN (?,?)")
+        .all(WORLD, subject),
+    ),
+  ])
+    assert.doesNotMatch(
+      artifact,
+      /Private garden commission|Private resident acknowledgment|Derived (subject|world|private)|Private draft complete/,
+    );
+  assert.deepEqual(
+    world.db
+      .prepare("SELECT text FROM resident_speech ORDER BY event_seq")
+      .all()
+      .map(({ text }) => text),
+    ["Ordinary public reply"],
+  );
 });

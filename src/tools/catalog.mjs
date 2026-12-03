@@ -116,6 +116,7 @@ export function scopedCatalog(runtime, ctx, input) {
   return {
     network: {
       autonomous:
+        !ctx.desktopRoleMailPrivate &&
         ctx.runtimeKind !== "functional-agent" &&
         !isDreamKind(ctx.runtimeKind) &&
         (ctx.runtimeKind !== "desktop" || ctx.desktopUnified) &&
@@ -123,9 +124,12 @@ export function scopedCatalog(runtime, ctx, input) {
     },
     tools: (restricted
       ? names.map((name) => restricted.find((spec) => spec.name === name))
-      : toolSpecs(
-          names,
-          ctx.runtimeKind === "dream-cognitive"
+      : toolSpecs(names, {
+          worldMail:
+            (ctx.conversation === WORLD || ctx.conversation === "@subject") &&
+            runtime.desktopRoleMailbox.unified(a.id),
+          privateMail: Boolean(ctx.desktopRoleMailPrivate),
+          ...(ctx.runtimeKind === "dream-cognitive"
             ? { dream: true }
             : ctx.desktopUnified || ctx.worldTurn
               ? desktopSessionSpecOptions
@@ -141,8 +145,8 @@ export function scopedCatalog(runtime, ctx, input) {
                   desktopWindowApproach: Boolean(
                     runtime.desktopVisits.body.windowApproachGrant(ctx),
                   ),
-                },
-        )
+                }),
+        })
     ).map((s) =>
       args.names ? s : { name: s.name, description: s.description },
     ),

@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { SessionPreparationFailure } from "../src/backends/turn-failure.mjs";
 import { validateConfig } from "../src/core/config.mjs";
 import { PORCH } from "../src/gaia/resident-signals.mjs";
 import { createDesktopRoomHost } from "../src/home/desktop-host.mjs";
 import { config, fixture, settle } from "./helpers.mjs";
 
-for (const outcome of ["accept", "decline", "silent", "expire", "cancel"]) {
+for (const outcome of [
+  "accept",
+  "decline",
+  "silent",
+  "expire",
+  "cancel",
+  "recover",
+  "unknown",
+]) {
   test(`an invited garden resident gets a fresh porch decision: ${outcome}`, async (t) => {
     const agentId = "agent-0";
     const seed = config(1);
@@ -45,7 +54,10 @@ for (const outcome of ["accept", "decline", "silent", "expire", "cancel"]) {
               stale = error.message;
             }
           } else if (outcome !== "silent") {
-            decisions.push((await decide(outcome === "accept")).status);
+            decisions.push(
+              (await decide(outcome === "accept" || outcome === "recover"))
+                .status,
+            );
           }
         } catch (error) {
           backendError = error;
@@ -76,6 +88,25 @@ for (const outcome of ["accept", "decline", "silent", "expire", "cancel"]) {
     assert.deepEqual(places, ["garden"]);
     assert.equal(stale, "GAIA_RESIDENT_STALE");
     assert.equal(world.residentPresence(agentId).placeId, PORCH);
+    let porchAttempts = 0;
+    if (outcome === "recover" || outcome === "unknown") {
+      const backend = runtime.backendConnections.adapter(
+        runtime.agent(agentId),
+      );
+      const run = backend.run.bind(backend);
+      backend.run = async (params) => {
+        if (++porchAttempts === 1) {
+          if (outcome === "recover")
+            throw new SessionPreparationFailure(
+              Error("temporary preparation failure"),
+            );
+          await params.beforeInputSubmitted?.();
+          params.appendPrompt?.();
+          throw Error("uncertain input handoff");
+        }
+        return run(params);
+      };
+    }
     if (outcome === "cancel")
       command("knock-answer", { ...credentials, accept: false });
     const until = now + (outcome === "expire" ? 305_000 : 6_000);
@@ -86,12 +117,15 @@ for (const outcome of ["accept", "decline", "silent", "expire", "cancel"]) {
     await tick();
     now += 6_000;
     await tick();
-    if (outcome === "accept" || outcome === "decline") {
+    if (outcome === "recover" || outcome === "unknown") {
+      assert.equal(porchAttempts, outcome === "recover" ? 2 : 1);
+    }
+    if (["accept", "decline", "recover"].includes(outcome)) {
       assert.deepEqual(places, ["garden", PORCH]);
       assert.deepEqual(decisions, [
-        outcome === "accept" ? "accepted" : "declined",
+        outcome === "decline" ? "declined" : "accepted",
       ]);
-      if (outcome === "accept") {
+      if (outcome !== "decline") {
         const admitted = command(
           "world-door-confirm",
           credentials,
@@ -114,7 +148,11 @@ for (const outcome of ["accept", "decline", "silent", "expire", "cancel"]) {
       assert.deepEqual(decisions, []);
       assert.equal(
         host.worldDoor.status(agentId, requestId).status,
-        outcome === "cancel" ? "declined" : "expired",
+        outcome === "cancel"
+          ? "declined"
+          : outcome === "unknown"
+            ? "offered"
+            : "expired",
       );
     }
   });

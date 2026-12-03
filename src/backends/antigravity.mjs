@@ -11,7 +11,7 @@ import { runNativeSocial } from "./native-social.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import { z } from "zod";
@@ -1057,33 +1057,62 @@ export class AntigravityBackend {
     return runNativeSocial(
       this,
       params,
-      async (session, conversation) => {
-        const key = createHash("sha256").update(conversation).digest("hex");
-        try {
-          fs.rmSync(path.join(this.root, "workspaces", key), {
-            recursive: true,
-            force: true,
-          });
-          if (session)
-            for (const suffix of ["", "-wal", "-shm"])
-              fs.rmSync(
-                path.join(
-                  this.profile,
-                  "cli",
-                  "conversations",
-                  session.id + ".db" + suffix,
-                ),
-                { force: true },
-              );
-        } catch {
-          throw Error("SOCIAL_CONTEXT_FINALIZATION_FAILED");
-        }
-      },
+      (session, conversation) =>
+        this.disposeIsolatedSession(session, conversation),
       surface,
     );
   }
+
+  /** @param {import("./session-contract.mjs").StoredSession|null|undefined} session @param {string} conversation */
+  async disposeIsolatedSession(session, conversation) {
+    const key = createHash("sha256").update(conversation).digest("hex");
+    try {
+      fs.rmSync(path.join(this.root, "workspaces", key), {
+        recursive: true,
+        force: true,
+      });
+      if (session)
+        for (const suffix of ["", "-wal", "-shm"])
+          fs.rmSync(
+            path.join(
+              this.profile,
+              "cli",
+              "conversations",
+              session.id + ".db" + suffix,
+            ),
+            { force: true },
+          );
+    } catch {
+      throw Error("SOCIAL_CONTEXT_FINALIZATION_FAILED");
+    }
+  }
+
   /** @param {RunParams} params */
   async run(params) {
+    if (params.privateMail) {
+      if (params.session || params.recovery)
+        throw Error("SESSION_REQUIRES_HANDOFF");
+      const conversation = "private-mail/" + randomUUID();
+      /** @type {import("./session-contract.mjs").StoredSession|null|undefined} */
+      let session;
+      try {
+        return await this.runInWorkspace({
+          ...params,
+          privateMail: false,
+          dream: true,
+          conversation,
+          saveSession: (value) => {
+            if (value) session = value;
+          },
+        });
+      } finally {
+        await this.disposeIsolatedSession(session, conversation);
+      }
+    }
+    return this.runInWorkspace(params);
+  }
+  /** @param {RunParams} params */
+  async runInWorkspace(params) {
     if (
       this.config.cliProtocol !== "acp" &&
       !params.social &&

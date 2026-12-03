@@ -135,22 +135,19 @@ export class WorldResidents {
       if (invitation)
         local.push({ kind: "invitation", requestId: invitation.id });
       const explicitWake = local.length > 0;
-      const { heard, arrivals } = world.pendingResidentSignals(
+      const adminSpeech = world.pendingResidentSignals(
         agent.id,
         presence.generation,
-      );
+        modelBatchSize,
+        { administratorOnly: true },
+      ).heard;
       const policy = r.config.desktopHome;
-      // Only unpresented administrator speech can interrupt a resident's rest.
-      const administrator = heard.some(({ speaker }) => speaker.administrator);
+      const administrator = adminSpeech.length > 0;
       const ownerInteraction = local.some(
         ({ kind }) => kind === "owner-pet" || kind === "owner-move",
       );
-      if (
-        now < (state.worldRestUntil ?? 0) &&
-        !administrator &&
-        !ownerInteraction
-      )
-        continue;
+      const resting = now < (state.worldRestUntil ?? 0);
+      if (resting && !administrator && !ownerInteraction) continue;
       const mode = residentLifeMode(r.config.gaia, agent.id);
       const worldLife = mode === "world";
       const optedIn =
@@ -170,15 +167,44 @@ export class WorldResidents {
       const autonomous =
         (worldLife || inDesktop) &&
         now >= (state.worldAutonomyAt ?? now + policy.autonomyMinutes * 60_000);
-      if (!optedIn && !inDesktop && !explicitWake && !subjectMail) continue;
+      if (
+        !optedIn &&
+        !inDesktop &&
+        !explicitWake &&
+        !subjectMail &&
+        !administrator
+      )
+        continue;
       const since = state.worldBudgetAt ?? now;
       const expired =
         policy.refreshMinutes > 0 &&
         now - since >= policy.refreshMinutes * 60_000;
       const used = expired || administrator ? 0 : (state.worldBudgetUsed ?? 0);
       const useSharedModelBudget = !administrator && !explicitWake;
-      if (useSharedModelBudget && !r.subject.worldModelBudgetAvailable(agent))
-        continue;
+      const ordinaryEligible =
+        !resting && r.subject.worldModelBudgetAvailable(agent);
+      if (useSharedModelBudget && !ordinaryEligible) continue;
+      // The exemption pays for the administrator's actual message. Include
+      // older ordinary signals only when the resident could process them now.
+      const batch =
+        ordinaryEligible && adminSpeech.length < modelBatchSize
+          ? world.pendingResidentSignals(
+              agent.id,
+              presence.generation,
+              modelBatchSize,
+            )
+          : { heard: [], arrivals: [] };
+      const ordinary = [
+        ...batch.heard.filter((m) => !m.speaker.administrator),
+        ...batch.arrivals,
+      ]
+        .sort((a, b) => a.eventSeq - b.eventSeq)
+        .slice(0, modelBatchSize - adminSpeech.length);
+      const heard = [
+        ...adminSpeech,
+        ...batch.heard.filter((item) => ordinary.includes(item)),
+      ].sort((a, b) => a.eventSeq - b.eventSeq);
+      const arrivals = batch.arrivals.filter((item) => ordinary.includes(item));
       const life =
         useSharedModelBudget && worldLife && r.subject.lifeHasPriority(agent)
           ? r.gaiaLife.next(agent)
@@ -195,16 +221,10 @@ export class WorldResidents {
         continue;
       const limit = policy.maxTurns;
       if (used >= limit && !explicitWake) continue;
-      const signals = [...heard, ...arrivals]
-        .sort((a, b) => a.eventSeq - b.eventSeq)
-        .slice(0, modelBatchSize);
       r.memory.bind(agent.id).setState(WORLD, {
         ...state,
         worldNextWakeAt: now + admissionCooldownMs,
-        worldBudgetAt: used ? since : now,
-        worldBudgetUsed: Math.min(limit, used + 1),
         worldAutonomyAt: now + policy.autonomyMinutes * 60_000,
-        ...(invitation && { worldInvitation: invitation }),
       });
       if (explicitWake) this.wakes.delete(agent.id);
       const turn = {
@@ -212,9 +232,16 @@ export class WorldResidents {
         presence,
         local: explicitWake ? local : undefined,
         useSharedModelBudget,
-        heard: heard.filter((item) => signals.includes(item)),
-        arrivals: arrivals.filter((item) => signals.includes(item)),
-        signalIds: signals.map(({ eventSeq }) => eventSeq),
+        heard,
+        arrivals,
+        signalIds: [...heard, ...arrivals].map(({ eventSeq }) => eventSeq),
+        admission: {
+          used,
+          budgetAt: used ? since : now,
+          limit,
+          invitation,
+          previousInvitation: state.worldInvitation,
+        },
       };
       r.trackJob(
         r.wake(agent.id, WORLD, {
@@ -226,6 +253,46 @@ export class WorldResidents {
         agent.id,
       );
     }
+  }
+
+  reserveAdmission(turn) {
+    if (!turn?.admission) return;
+    const memory = this.runtime.memory.bind(turn.presence.agentId);
+    const state = memory.state(WORLD);
+    if (!sameIdentity(state.worldIdentity, turn.presence))
+      throw Error("GAIA_RESIDENT_MISSING");
+    const { used, budgetAt, limit, invitation } = turn.admission;
+    memory.setState(WORLD, {
+      ...state,
+      worldBudgetAt: budgetAt,
+      worldBudgetUsed: Math.min(limit, used + 1),
+      ...(invitation && { worldInvitation: invitation }),
+    });
+    turn.admission.reserved = true;
+  }
+
+  finishAdmission(ctx, sharedCheckAt) {
+    const turn = ctx.worldTurn;
+    if (!turn || turn.admissionFinished) return;
+    turn.admissionFinished = true;
+    if (
+      turn.presented ||
+      !(ctx.inputNotSubmitted || ctx.worldInputWithheld || !ctx.backendEntered)
+    )
+      return;
+    if (sharedCheckAt != null)
+      this.runtime.subject.refundWorldModel(ctx.agentId, sharedCheckAt);
+    if (!turn.admission?.reserved) return;
+    turn.admission.reserved = false;
+    const memory = this.runtime.memory.bind(ctx.agentId);
+    const state = memory.state(WORLD);
+    if (!sameIdentity(state.worldIdentity, turn.presence)) return;
+    const { used, invitation, previousInvitation } = turn.admission;
+    memory.setState(WORLD, {
+      ...state,
+      worldBudgetUsed: used,
+      ...(invitation && { worldInvitation: previousInvitation }),
+    });
   }
 
   prepareIdentity(agentId, presence) {
@@ -341,6 +408,8 @@ export class WorldResidents {
       presence.generation,
       {
         after: state.worldArchiveThrough ?? 0,
+        afterAdministrator:
+          state.worldArchiveAdminThrough ?? state.worldArchiveThrough ?? 0,
       },
     );
     if (!heard.length) return;
@@ -364,7 +433,16 @@ export class WorldResidents {
       }
       memory.setState(WORLD, {
         ...state,
-        worldArchiveThrough: heard.at(-1).eventSeq,
+        worldArchiveThrough:
+          heard.filter((item) => !item.speaker.administrator).at(-1)
+            ?.eventSeq ??
+          state.worldArchiveThrough ??
+          0,
+        worldArchiveAdminThrough:
+          heard.filter((item) => item.speaker.administrator).at(-1)?.eventSeq ??
+          state.worldArchiveAdminThrough ??
+          state.worldArchiveThrough ??
+          0,
       });
     });
   }

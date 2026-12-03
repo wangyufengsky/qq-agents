@@ -1903,3 +1903,15 @@ test("a failed submitted-input observer retires the already-used native session"
   assert.equal(sessions.at(-1), null);
   assert.equal(backend.active.size, 0);
 });
+
+test("Antigravity private mail disposes its workspace and native transcript without publishing a handle", async (t) => {
+  const f = setup(t);
+  await f.backend.run({ ...f.params, privateMail: true });
+  assert.deepEqual(f.sessions, []);
+  assert.equal(f.calls[0]?.name, "probe");
+  assert.deepEqual(fs.readdirSync(path.join(f.backend.root, "workspaces")), []);
+  assert.deepEqual(
+    fs.readdirSync(path.join(f.backend.profile, "cli", "conversations")),
+    [],
+  );
+});

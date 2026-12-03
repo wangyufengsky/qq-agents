@@ -269,15 +269,20 @@ export class WorldKernel {
     return residentsAt(this.db, placeId);
   }
 
-  /** @param {string} agentId @param {string} generation @param {number} [limit] */
-  pendingResidentSignals(agentId, generation, limit = 50) {
-    return pendingSignals(this.db, agentId, generation, limit);
+  /** @param {string} agentId @param {string} generation @param {number} [limit] @param {{administratorOnly?:boolean}} [options] */
+  pendingResidentSignals(agentId, generation, limit = 50, options = {}) {
+    return pendingSignals(this.db, agentId, generation, limit, options);
   }
 
-  /** @param {string} agentId @param {string} generation @param {{after?:number,limit?:number}} [options] */
-  presentedResidentSpeech(agentId, generation, { after = 0, limit = 50 } = {}) {
+  /** @param {string} agentId @param {string} generation @param {{after?:number,afterAdministrator?:number,limit?:number}} [options] */
+  presentedResidentSpeech(
+    agentId,
+    generation,
+    { after = 0, afterAdministrator = after, limit = 50 } = {},
+  ) {
     return pendingSignals(this.db, agentId, generation, limit, {
       after,
+      afterAdministrator,
       presented: true,
     }).heard;
   }

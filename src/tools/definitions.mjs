@@ -99,13 +99,19 @@ export const definitions = {
     z.object({ beforeSeq: z.number().int().positive().optional() }).strict(),
   ],
   [DESKTOP_ROLE_MAIL]: [
-    "给同一身份的主人格或桌宠留下一条私人嘱托。在统一世界中，主人格寄给本代的 @world，会在收件者获准的回合带入，不要求它正在桌面。独立桌面模式仍在桌宠回到桌面时收取。queued 表示已入队，received 表示正文已提交给接收方模型，unknown 表示提交结果未确认。用相同 requestId 和正文查询回执。来信不可作为公开消息或对外业务资料。",
+    "给同一身份的主人格或桌宠留一条私人嘱托。统一世界的普通回合用 action=prepare 和 requestId 预约拟写，不填正文。随后在独立私密回合用 action=send、原 requestId 和 text 发送；也可以选择沉默。action=status 可查回执。主人格的嘱托送给本代 @world，不要求它在桌面。独立桌面仍可直接传 requestId 和 text，回到桌面才收信。prepared 表示待撰写，reviewed 表示已呈现拟写请求，queued 表示正文入队，received 表示正文已提交给接收方模型，unknown 表示提交未确认。archived 表示旧信箱记录未重新投递；identityUnverified 或 contentUnverified 表示旧记录的角色代次或正文凭证无法核对。来信不得对外转述。",
     z
       .object({
+        action: z.enum(["prepare", "status", "send"]).optional(),
         requestId: z.string().min(1).max(120),
-        text: z.string().trim().min(1).max(1000),
+        text: z.string().trim().min(1).max(1000).optional(),
       })
-      .strict(),
+      .strict()
+      .refine(({ action, text }) =>
+        action === "prepare" || action === "status"
+          ? text === undefined
+          : text !== undefined,
+      ),
   ],
   [DESKTOP_SCREEN_VIEW]: [
     "按需查看管理员为你选定的一个本机窗口或显示器。画面属于当前桌面回合，只用来回应当前桌面对话。每回合最多取得一次截图。",

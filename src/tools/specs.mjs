@@ -7,6 +7,7 @@ import {
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_BODY_CONTROL,
   DESKTOP_DECISION,
+  DESKTOP_ROLE_MAIL,
   DESKTOP_BROWSER_CONTROL,
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
@@ -37,6 +38,8 @@ export function toolSpecs(
     context = false,
     dream = false,
     desktopUnified = false,
+    worldMail = false,
+    privateMail = false,
     desktopBodyV2 = true,
     desktopBodyCrossDisplay = false,
     desktopBodyInteractions = false,
@@ -92,6 +95,35 @@ export function toolSpecs(
               windowApproachAction,
             ])
           : undefined;
+      if (name === DESKTOP_ROLE_MAIL && (worldMail || privateMail)) {
+        const requestId = z.string().min(1).max(120);
+        const schema = privateMail
+          ? z.discriminatedUnion("action", [
+              z.strictObject({
+                action: z.literal("send"),
+                requestId,
+                text: z.string().trim().min(1).max(1000),
+              }),
+              z.strictObject({ action: z.literal("status"), requestId }),
+            ])
+          : z.strictObject({
+              action: z.enum(["prepare", "status"]),
+              requestId,
+            });
+        const inputSchema = z.toJSONSchema(schema, {
+          target: "draft-7",
+          io: "input",
+        });
+        delete inputSchema.$schema;
+        inputSchema.type = "object";
+        return {
+          name,
+          description: privateMail
+            ? "私下用 send 填 requestId 与正文 text。填写已准备的嘱托须使用原 requestId。status 可检查送达状态。"
+            : "用 prepare 和新 requestId 安排一次私人嘱托回合。届时用同一 requestId 私下填写正文。status 用原 requestId 检查准备和送达情况。",
+          inputSchema,
+        };
+      }
       const inputSchema = z.toJSONSchema(
         /** @type {import("zod").ZodType} */ (
           desktopUnified

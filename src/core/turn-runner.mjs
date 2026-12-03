@@ -1,3 +1,5 @@
+import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
+import { DisclosureReads } from "./disclosure-reads.mjs";
 import { requestWorldProposalDispatch } from "./world-proposal-dispatch.mjs";
 import { startTypingIndicator } from "./typing-indicator.mjs";
 import { prepareMessageImages } from "./message-images.mjs";
@@ -81,7 +83,7 @@ export class TurnRunner {
         lifeAdmission,
         worldTurn,
       });
-      completed = result?.status === "completed-no-send";
+      completed = result?.status === "completed-no-send" && !result.privateMail;
       if (!result) this.runtime.messageTiming?.finish(timingId, "skipped");
       return result;
     } catch (error) {
@@ -121,6 +123,94 @@ export class TurnRunner {
       requestWorldProposalDispatch(this.runtime, agentId);
     }
   }
+  async runPrivateRoleMail(
+    agent,
+    { agentId, conversation, worldTurn, allowedTools },
+  ) {
+    const runtime = this.runtime;
+    const memory = runtime.memory.bind(agentId);
+    const ctx = runtime.makeContext(agentId, conversation);
+    ctx.worldTurn = worldTurn;
+    ctx.desktopRoleMailPrivate = true;
+    ctx.privateRead = new DisclosureReads();
+    ctx.persistTaint = () => {};
+    ctx.requiresInputSubmission = true;
+    ctx.turnId = randomUUID();
+    ctx.turnStartedAt = runtime.now();
+    ctx.allowedTools = allowedTools.filter(
+      (name) =>
+        name === DESKTOP_ROLE_MAIL ||
+        (conversation === WORLD && name === "gaia_observe"),
+    );
+    if (worldTurn)
+      ctx.assertCurrent = () => runtime.worldResidents.assertIdentity(ctx);
+    const { controller } = ctx;
+    const key = agentId + "|" + conversation;
+    const done = Promise.withResolvers();
+    ctx.done = done.promise;
+    runtime.running.set(key, ctx);
+    const timer = setTimeout(
+      () => runtime.abortContext(ctx, "turn-timeout"),
+      agent.behavior.turnTimeoutMs,
+    );
+    let checkAt;
+    try {
+      const self = memory.identity.current();
+      const prepared = {
+        instructions: `你是 ${agent.name}，稳定身份 ${agentId}。遵循当前 Self：
+  ${self.body}`,
+      };
+      const backend = runtime.backendConnections.adapter(agent);
+      const tools = toolSpecs(ctx.allowedTools, { privateMail: true });
+      const params = conversationExchange(runtime, ctx, {
+        prepared,
+        tools,
+        memory,
+      });
+      if (worldTurn?.useSharedModelBudget) {
+        checkAt = runtime.subject.reserveWorldModel(agent);
+        if (checkAt === null) return { status: "queued", privateMail: true };
+      }
+      runtime.worldResidents.reserveAdmission(ctx.worldTurn);
+      ctx.backendEntered = true;
+      await backend.run({
+        ...params,
+        privateMail: true,
+        session: null,
+        agent,
+        conversation,
+        signal: controller.signal,
+        saveSession() {},
+      });
+      await ctx.desktopToolTail;
+      return {
+        status: controller.signal.aborted ? "cancelled" : "completed-no-send",
+        privateMail: true,
+      };
+    } catch (error) {
+      ctx.inputNotSubmitted = sessionWasUnchanged(error);
+      if (!controller.signal.aborted)
+        runtime.diagnostics.report(Error("BACKEND_TURN_FAILED"), {
+          component: "runtime",
+          agentId,
+          conversation,
+        });
+      return {
+        status: controller.signal.aborted ? "cancelled" : "failed",
+        privateMail: true,
+      };
+    } finally {
+      try {
+        runtime.worldResidents.finishAdmission(ctx, checkAt);
+        runtime.desktopRoleMailbox.finish(ctx);
+      } finally {
+        clearTimeout(timer);
+        runtime.capabilities.delete(ctx.token);
+        if (runtime.running.get(key) === ctx) runtime.running.delete(key);
+        done.resolve();
+      }
+    }
+  }
   async runOrdinaryTurn(
     agentId,
     conversation,
@@ -149,6 +239,16 @@ export class TurnRunner {
     const runKey = agentId + "|" + conversation;
     if (runtime.running.has(runKey)) return;
     if (runtime.games.busy(a.backendId)) throw Error("GAME_BACKEND_BUSY");
+    runtime.desktopRoleMailbox.prepareIdentity(agentId, conversation);
+    const allowedTools = runtime.toolsFor(a, conversation);
+    const privateCandidate = { agentId, conversation, worldTurn, allowedTools };
+    if (
+      worldTurn?.useSharedModelBudget !== false &&
+      !reasons.some(({ subjectReminderId }) => subjectReminderId) &&
+      runtime.desktopRoleMailbox.hasPendingFor(privateCandidate)
+    ) {
+      return this.runPrivateRoleMail(a, privateCandidate);
+    }
     const reminder = reasons.find((reason) => reason.subjectReminderId);
     if (conversation === SUBJECT && reminder) {
       const briefing = runtime.subject.beginReminder(
@@ -232,7 +332,7 @@ export class TurnRunner {
                 run.status === "queued",
             ),
       );
-    ctx.allowedTools = runtime.toolsFor(a, conversation);
+    ctx.allowedTools = allowedTools;
     runtime.running.set(runKey, ctx);
     runtime.messageTiming?.mark(timingId, "processingStarted");
     runtime.conversations.timing?.occupy(agentId, conversation);
@@ -256,6 +356,7 @@ export class TurnRunner {
       backend = runtime.backendConnections.adapter(a);
       const tools = toolSpecs(ctx.allowedTools, {
         desktopUnified: Boolean(worldTurn),
+        worldMail: runtime.desktopRoleMailbox.unified(agentId),
       });
       // A voice still being transcribed gets a short, bounded wait so the
       // turn reads what was said rather than a placeholder.
@@ -368,6 +469,7 @@ export class TurnRunner {
         worldCheckAt = runtime.subject.reserveWorldModel(a);
         if (worldCheckAt === null) return { status: "queued" };
       }
+      runtime.worldResidents.reserveAdmission(ctx.worldTurn);
       ctx.backendEntered = true;
       const result = await this.runBackend(ctx, backend, params);
       if (ctx.worldTurn) await ctx.desktopToolTail;
@@ -449,13 +551,7 @@ export class TurnRunner {
         );
     } finally {
       try {
-        if (
-          worldCheckAt != null &&
-          (!ctx.backendEntered ||
-            ctx.inputNotSubmitted ||
-            ctx.worldInputWithheld)
-        )
-          runtime.subject.refundWorldModel(agentId, worldCheckAt);
+        runtime.worldResidents.finishAdmission(ctx, worldCheckAt);
         if (ctx.gaiaLifeId)
           runtime.subject.finishLife(
             agentId,

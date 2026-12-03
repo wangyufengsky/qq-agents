@@ -16,7 +16,11 @@ const agentId = "agent-0";
 const peer = "agent-1";
 const day = 24 * 60 * 60_000;
 
-function fixture(t, run, { desktop = false, lifeTool = false } = {}) {
+function fixture(
+  t,
+  run,
+  { desktop = false, lifeTool = false, maxTurns, refreshMinutes } = {},
+) {
   const root = temp(t);
   const cfg = config(2);
   cfg.gaia = {
@@ -29,6 +33,9 @@ function fixture(t, run, { desktop = false, lifeTool = false } = {}) {
   if (lifeTool) cfg.agents[0].tools.push("gaia_observe");
   cfg.agents[1].paused = true;
   cfg.desktopHome.enabled = desktop;
+  if (maxTurns !== undefined) cfg.desktopHome.maxTurns = maxTurns;
+  if (refreshMinutes !== undefined)
+    cfg.desktopHome.refreshMinutes = refreshMinutes;
   let now = Date.UTC(2026, 7, 5, 10);
   const memory = new MemoryStore(path.join(root, "memory.sqlite"));
   const configStore = new ConfigStore(path.join(root, "config.json"), cfg);
@@ -174,7 +181,7 @@ test("known pre-input failures refund a shared world check, but uncertain delive
   f.advance(10 * 60_000);
   await dispatch(f);
   assert.equal(attempted, 2);
-  assert.equal(f.memory.state(WORLD).worldBudgetUsed, 2);
+  assert.equal(f.memory.state(WORLD).worldBudgetUsed, 1);
 });
 
 for (const mode of ["touch", "speech", "both"]) {
@@ -279,3 +286,214 @@ test("a coalesced Gaia Life candidate and a resident utterance spend one shared 
     "presented",
   );
 });
+
+function hearing(prompt) {
+  const line = prompt.split("\n").find((part) => part.startsWith('{"venue":'));
+  assert.ok(line, "missing world opening");
+  return JSON.parse(line).heard;
+}
+
+function move(world, target, requestId) {
+  const action = world
+    .observe(agentId)
+    .availableActions.find(
+      (entry) => entry.action === "move" && entry.target === target,
+    );
+  assert.ok(action, target);
+  const receipt = world.act(agentId, { ...action, requestId });
+  assert.equal(receipt.status, "succeeded");
+}
+
+function openRoom(f, world) {
+  move(world, PORCH, "walk-to-porch");
+  const host = f.runtime.desktopVisits;
+  const client = randomUUID();
+  const command = (action, data, options) =>
+    host.command({ client, action, data }, options);
+  const {
+    worldDoor: { connectionId, version },
+  } = command("sync", true, { worldDoorProtocol: 1 });
+  command("door-mode", { connectionId, version, mode: "always" });
+  const requestId = randomUUID();
+  host.worldDoor.request(agentId, { requestId, kind: "enter" });
+  command("world-door-confirm", {
+    requestId,
+    connectionId,
+    version: version + 1,
+  });
+  return {
+    say(text) {
+      const receipt = command("send", {
+        requestId: randomUUID(),
+        connectionId,
+        text,
+      }).worldReceipt;
+      assert.equal(receipt?.status, "succeeded");
+      return receipt;
+    },
+  };
+}
+
+function signalStates(world) {
+  return world.db
+    .prepare(
+      `SELECT event_seq AS eventSeq,state FROM resident_signals
+      WHERE listener_agent=? AND event_seq IN (SELECT event_seq FROM resident_speech)
+      ORDER BY event_seq`,
+    )
+    .all(agentId)
+    .map(({ eventSeq, state }) => ({ eventSeq, state }));
+}
+
+function heardArchive(f) {
+  return f.memory.db
+    .prepare(
+      `SELECT json_extract(payload,'$.eventSeq') AS eventSeq,body FROM events
+      WHERE agent_id=? AND conversation=? AND kind='gaia.heard' ORDER BY seq`,
+    )
+    .all(agentId, WORLD)
+    .map(({ eventSeq, body }) => ({ eventSeq, body }));
+}
+
+for (const backlog of [0, 12, 51]) {
+  test(`administrator speech alone bypasses rest and exhausted quota behind ${backlog} garden utterances`, async (t) => {
+    const turns = [];
+    const f = fixture(
+      t,
+      async (params) => {
+        await params.beforeInputSubmitted?.();
+        turns.push(hearing(submit(params)));
+      },
+      { desktop: true },
+    );
+    const world = f.runtime.gaia.worldFor(agentId);
+    const old = Array.from({ length: backlog }, (_, i) =>
+      publish(f, `garden-old-${i}`, `Garden backlog utterance ${i}`),
+    );
+    const room = openRoom(f, world);
+    const presence = world.residentPresence(agentId);
+    const state = f.runtime.worldResidents.prepareIdentity(agentId, presence);
+    const restUntil = f.now + 20 * 60_000;
+    f.memory.setState(WORLD, { ...state, worldRestUntil: restUntil });
+    assert.equal(
+      f.runtime.subject.reserveWorldModel(f.runtime.agent(agentId)),
+      f.now,
+    );
+    const before = f.now;
+    const adminText = "Administrator attending to this turn";
+    const admin = room.say(adminText);
+
+    await dispatch(f);
+    assert.equal(turns.length, 1);
+    assert.deepEqual(
+      turns[0].map(({ eventSeq, text }) => ({ eventSeq, text })),
+      [{ eventSeq: admin.eventSeq, text: adminText }],
+    );
+    assert.equal(f.memory.state(WORLD).worldRestUntil, restUntil);
+    assert.deepEqual(f.memory.state("@subject").checks, [before]);
+    assert.deepEqual(signalStates(world), [
+      ...old.map(({ eventSeq }) => ({ eventSeq, state: "pending" })),
+      { eventSeq: admin.eventSeq, state: "presented" },
+    ]);
+    assert.deepEqual(heardArchive(f), [
+      { eventSeq: admin.eventSeq, body: adminText },
+    ]);
+
+    move(world, PORCH, "leave-admin-room");
+    move(world, "garden", "return-to-garden");
+    const laterText = "Garden utterance after administrator speech";
+    const later = publish(f, "garden-after-admin", laterText);
+    const expected = [...old, later];
+    let ordinary = [];
+    for (
+      let attempt = 0;
+      ordinary.length < expected.length && attempt < expected.length + 2;
+      attempt++
+    ) {
+      f.advance(day);
+      await dispatch(f);
+      ordinary = turns.slice(1).flat();
+    }
+    assert.deepEqual(
+      ordinary.map(({ eventSeq }) => eventSeq),
+      expected.map(({ eventSeq }) => eventSeq),
+    );
+    assert.deepEqual(signalStates(world), [
+      ...old.map(({ eventSeq }) => ({ eventSeq, state: "presented" })),
+      { eventSeq: admin.eventSeq, state: "presented" },
+      { eventSeq: later.eventSeq, state: "presented" },
+    ]);
+    assert.deepEqual(heardArchive(f), [
+      { eventSeq: admin.eventSeq, body: adminText },
+      ...old.map(({ eventSeq }, i) => ({
+        eventSeq,
+        body: `Garden backlog utterance ${i}`,
+      })),
+      { eventSeq: later.eventSeq, body: laterText },
+    ]);
+  });
+}
+
+for (const outcome of ["presented", "unknown"]) {
+  test(`zero-refresh world quota refunds a definite preflight failure and charges the next ${outcome} batch once`, async (t) => {
+    const batches = [];
+    let attempts = 0;
+    const f = fixture(
+      t,
+      async (params) => {
+        attempts++;
+        if (attempts === 1)
+          throw new SessionPreparationFailure(Error("fixture-before-input"));
+        await params.beforeInputSubmitted?.();
+        const prompt = params.appendPrompt?.() ?? "";
+        batches.push(hearing(prompt));
+        if (outcome === "unknown") throw Error("fixture-unknown-submission");
+        params.onInputSubmitted?.();
+      },
+      { maxTurns: 1, refreshMinutes: 0 },
+    );
+    const world = f.runtime.gaia.worldFor(agentId);
+    const first = publish(f, "one-ordinary", "First ordinary utterance");
+    await dispatch(f);
+    assert.equal(attempts, 1);
+    assert.equal(f.memory.state(WORLD).worldBudgetUsed, 0);
+    assert.deepEqual(f.memory.state("@subject").checks, []);
+    assert.deepEqual(signalStates(world), [
+      { eventSeq: first.eventSeq, state: "pending" },
+    ]);
+
+    const second = publish(f, "two-ordinary", "Second ordinary utterance");
+    f.advance(6000);
+    await dispatch(f);
+    assert.equal(attempts, 2);
+    assert.deepEqual(
+      batches.map((batch) => batch.map(({ eventSeq }) => eventSeq)),
+      [[first.eventSeq, second.eventSeq]],
+    );
+    assert.equal(f.memory.state(WORLD).worldBudgetUsed, 1);
+    assert.deepEqual(
+      signalStates(world),
+      [first, second].map(({ eventSeq }) => ({ eventSeq, state: outcome })),
+    );
+    assert.deepEqual(
+      heardArchive(f),
+      outcome === "unknown"
+        ? []
+        : [
+            { eventSeq: first.eventSeq, body: "First ordinary utterance" },
+            { eventSeq: second.eventSeq, body: "Second ordinary utterance" },
+          ],
+    );
+
+    const third = publish(f, "three-ordinary", "Third ordinary utterance");
+    await f.restart();
+    f.advance(day);
+    await dispatch(f);
+    assert.equal(attempts, 2);
+    assert.equal(f.memory.state(WORLD).worldBudgetUsed, 1);
+    assert.deepEqual(signalStates(f.runtime.gaia.worldFor(agentId)), [
+      ...[first, second].map(({ eventSeq }) => ({ eventSeq, state: outcome })),
+      { eventSeq: third.eventSeq, state: "pending" },
+    ]);
+  });
+}

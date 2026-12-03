@@ -346,13 +346,18 @@ export function residentSpeechWasPresented(db, agentId, occurrence, body) {
   );
 }
 
-/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,presented?:boolean}} [options] */
+/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,afterAdministrator?:number,presented?:boolean,administratorOnly?:boolean}} [options] */
 export function pendingSignals(
   db,
   agentId,
   generation,
   limit,
-  { after = 0, presented = false } = {},
+  {
+    after = 0,
+    afterAdministrator = after,
+    presented = false,
+    administratorOnly = false,
+  } = {},
 ) {
   const rows =
     /** @type {(Signal & {senderId:string|null,senderGeneration:string|null,text:string|null,attachments:string|null,wallMs:number|null,replyTo:number|null,arrivedAgent:string|null,arrivedGeneration:string|null})[]} */ (
@@ -366,15 +371,18 @@ export function pendingSignals(
       JOIN events e ON e.seq=s.event_seq LEFT JOIN resident_speech m USING(event_seq)
       WHERE a.agent_id=? AND a.generation=? AND a.resident_active=1
         AND s.listener_generation=a.generation AND s.state=?
-        AND s.event_seq>? AND (?=0 OR m.event_seq IS NOT NULL)
+        AND s.event_seq > CASE WHEN m.sender_id='' THEN ? ELSE ? END
+        AND (?=0 OR m.event_seq IS NOT NULL) AND (?=0 OR m.sender_id='')
       ORDER BY s.event_seq LIMIT ?`,
         )
         .all(
           agentId,
           generation,
           presented ? "presented" : "pending",
+          afterAdministrator,
           after,
           Number(presented),
+          Number(administratorOnly),
           limit,
         )
     );

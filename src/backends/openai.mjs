@@ -407,6 +407,7 @@ export class OpenAIBackend {
   /** @param {RunParams} params */
   async run({
     dream = false,
+    privateMail = false,
     conversation,
     prompt,
     instructions,
@@ -425,6 +426,7 @@ export class OpenAIBackend {
     privateContinuation,
     recovery,
   }) {
+    const volatile = dream || privateMail;
     const signature = this.sessionSignature(tools);
     assertSession(session, "openai", signature);
     if (!this.config.model) throw Error("OPENAI_MODEL_REQUIRED");
@@ -432,7 +434,8 @@ export class OpenAIBackend {
     await beforeSessionInput(session, async () => this.headers());
     /** @type {OpenAISession} */
     let state;
-    if (dream && (session || recovery)) throw Error("SESSION_REQUIRES_HANDOFF");
+    if (volatile && (session || recovery))
+      throw Error("SESSION_REQUIRES_HANDOFF");
     if (session) {
       try {
         state = this.load(session.id);
@@ -457,7 +460,7 @@ export class OpenAIBackend {
           },
         ],
       };
-      if (!dream) {
+      if (!volatile) {
         this.store(state);
         saveSession({ backend: "openai", id: state.id, signature });
       }
@@ -492,7 +495,7 @@ export class OpenAIBackend {
       });
       // World signals whose submission is still unknown must never reappear
       // as history. A valid response commits the first completed public step.
-      if (!dream && conversation !== WORLD) this.store(state);
+      if (!volatile && conversation !== WORLD) this.store(state);
       for (let round = 0; ; round++) {
         const privateSpecs = privateStep
           ? privateContinuation?.tools()
@@ -538,6 +541,7 @@ export class OpenAIBackend {
           signal: controller.signal,
           body: {
             model: this.config.model,
+            ...(privateMail && { store: false }),
             messages: state.messages,
             ...(privateStep
               ? {
@@ -629,7 +633,7 @@ export class OpenAIBackend {
           );
           if (answer.privateResult && !privateStep) {
             privateStep = true;
-            if (!dream) {
+            if (!volatile) {
               // Close the public request before any private result can reach the
               // provider. Keep prior public actions paired with their receipts.
               const [assistant, ...receipts] = step;
@@ -659,7 +663,7 @@ export class OpenAIBackend {
         if (images.length) step.push({ role: "user", content: images });
         if (controller.signal.aborted) throw Error("ABORTED");
         state.messages.push(...step);
-        if (!dream && !privateStep) this.store(state);
+        if (!volatile && !privateStep) this.store(state);
         if (!calls.length) return;
       }
     } catch (/** @type {any} */ e) {
@@ -671,7 +675,8 @@ export class OpenAIBackend {
           ["authentication", "quota", "rate-limit"].includes(e.category))
       )
         e.sessionReusable = true;
-      if (!dream && (!e.sessionReusable || signal.aborted)) saveSession(null);
+      if (!volatile && (!e.sessionReusable || signal.aborted))
+        saveSession(null);
       throw e;
     } finally {
       signal.removeEventListener("abort", abort);

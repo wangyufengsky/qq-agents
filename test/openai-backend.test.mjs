@@ -429,6 +429,114 @@ test("a private desktop result reaches only this inference, and its reply cannot
   );
 });
 
+test("private mail uses an unretained OpenAI inference and leaves the public session byte-identical", async (t) => {
+  const server = scripted([
+    reply({ content: "public history" }),
+    reply({
+      tool_calls: [
+        call("mail", "desktop_role_mail_send", {
+          action: "send",
+          requestId: "private",
+          text: "private reply body",
+        }),
+      ],
+    }),
+    reply({ content: "private draft response" }),
+    reply({ content: "ordinary later" }),
+  ]);
+  const backend = new OpenAIBackend(
+    backendConfig({ apiKeyEnv: undefined }),
+    { id: "resident" },
+    { root: temp(t), fetch: server.fetch },
+  );
+  const ordinary = params();
+  await backend.run(ordinary.value);
+  const [session] = ordinary.saved;
+  const contents = () => fs.readFileSync(backend.file(session.id), "utf8");
+  const before = contents();
+  const sent = [];
+  const mail = params({
+    privateMail: true,
+    prompt: "private incoming body",
+    tools: [
+      { name: "desktop_role_mail_send", inputSchema: { type: "object" } },
+    ],
+    callTool: async (name, args) => {
+      sent.push({ name, args });
+      return { status: "queued" };
+    },
+  });
+  await backend.run(mail.value);
+  assert.deepEqual(mail.saved, []);
+  assert.deepEqual(sent, [
+    {
+      name: "desktop_role_mail_send",
+      args: {
+        action: "send",
+        requestId: "private",
+        text: "private reply body",
+      },
+    },
+  ]);
+  assert.equal(contents(), before);
+  assert.equal(
+    fs.readdirSync(path.dirname(backend.file(session.id))).length,
+    1,
+  );
+  for (const request of server.requests.slice(1, 3))
+    assert.equal(request.body.store, false);
+  assert.doesNotMatch(
+    JSON.stringify(server.requests[1].body.messages),
+    /public history/,
+  );
+  await backend.run({
+    ...ordinary.value,
+    session,
+    prompt: "continue ordinary",
+  });
+  assert.match(
+    JSON.stringify(server.requests[3].body.messages),
+    /public history/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(server.requests[3].body.messages),
+    /private .* body|private draft response/,
+  );
+});
+
+test("a failed private OpenAI invocation leaves the known public session and its bytes intact", async (t) => {
+  const server = scripted([
+    reply({ content: "ordinary before" }),
+    status(429, { error: { code: "rate_limit_exceeded" } }),
+    reply({ content: "ordinary after" }),
+  ]);
+  const backend = new OpenAIBackend(
+    backendConfig({ apiKeyEnv: undefined }),
+    { id: "resident" },
+    { root: temp(t), fetch: server.fetch },
+  );
+  const ordinary = params();
+  await backend.run(ordinary.value);
+  const [session] = ordinary.saved;
+  const before = fs.readFileSync(backend.file(session.id), "utf8");
+  const mail = params({
+    privateMail: true,
+    prompt: "private body must not persist",
+  });
+  await assert.rejects(backend.run(mail.value), BackendTurnFailure);
+  assert.deepEqual(mail.saved, []);
+  assert.equal(fs.readFileSync(backend.file(session.id), "utf8"), before);
+  await backend.run({ ...ordinary.value, session });
+  assert.match(
+    JSON.stringify(server.requests.at(-1).body.messages),
+    /ordinary before/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(server.requests.at(-1).body.messages),
+    /private body/,
+  );
+});
+
 test(
   "world window observation authorizes a volatile scroll and leaving fences later private operations",
   { timeout: 7000 },
