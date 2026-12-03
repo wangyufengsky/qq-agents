@@ -198,3 +198,31 @@ test("an owner palette remains cosmetic and an explicit blueprint can replace it
     "#adbceb",
   );
 });
+
+test("the public study shows the reading and writing furnishings with their established actions", () => {
+  const place = {
+    kind: "study",
+    name: "公共书房",
+    layout: makeScene(createTemplate("study"), "study"),
+  };
+  const calls = [];
+  const scene = renderAstralScene(place, {
+    document,
+    onActivate: (action) => calls.push(action),
+  });
+  for (const [id, ref] of [
+    ["desk", "study-writing-desk"],
+    ["shelf", "study-library"],
+    ["living-entry", "star-gate"],
+  ]) {
+    const object = find(scene, "data-instance", id);
+    assert.equal(object.attributes.get("data-ref"), ref);
+    object.listeners.get("click")();
+  }
+  assert.deepEqual(calls, ["write-story", "read-story", "living"]);
+  const preview = renderAstralScene(place, { document, preview: true });
+  assert.equal(
+    find(preview, "data-instance", "desk").attributes.get("data-ref"),
+    "study-writing-desk",
+  );
+});

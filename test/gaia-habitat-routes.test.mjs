@@ -67,7 +67,7 @@ test("the connected community enforces room generations and checks occurrence lo
   assert.equal(runtime.gaia.observeFor(host.agentId).place.id, "garden");
   assert.deepEqual(
     runtime.gaia.observeFor(host.agentId).exits.map(({ id }) => id),
-    ["hall"],
+    ["hall", "living"],
   );
   await move(runtime, host, "hall", "host-hall");
   await move(runtime, guest, "hall", "guest-hall");

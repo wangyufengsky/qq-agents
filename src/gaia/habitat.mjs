@@ -37,6 +37,7 @@ const labels = {
   garden: "花园",
   hall: "走廊",
   living: "客厅",
+  study: "公共书房",
 };
 /** @param {string} id */
 const placeLabel = (id) => labels[id] || "自己的房间";
@@ -181,8 +182,8 @@ export function projectHabitat(runtime, agentId, view, ctx) {
         gardenOperations,
       );
     }
-  } else if (placeId === "hall" || placeId === "living" || privateOwner) {
-    const type = placeId === "hall" || placeId === "living" ? placeId : "room";
+  } else if (["hall", "living", "study"].includes(placeId) || privateOwner) {
+    const type = privateOwner ? "room" : placeId;
     /** @type {{layoutRevision:number,objects:{id:string,name:string,hidden?:boolean,asset:string,instanceId:string}[]}|undefined} */
     const scene = runtime.home.habitatScene(type, {
       ...(type === "room" && {

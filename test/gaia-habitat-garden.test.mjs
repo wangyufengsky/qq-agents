@@ -124,6 +124,39 @@ test("the Habitat view reads old plots and stock without projecting a future dat
   );
 });
 
+test("a booted admin garden writes the blackboard and receives daily events only after a world tick", (t) => {
+  const { runtime, garden, advance } = setup(t);
+  const opened = adminGardenView(runtime);
+  assert.equal(opened.running, true);
+  assert.equal(opened.pauseReason, null);
+  action(runtime, "booted-garden-blackboard", {
+    kind: "set_board_note",
+    scope: "garden",
+    text: "日初记在黑板上",
+  });
+  const { settings, settingsRevision } = garden.requireState();
+  settings.events.rate = 1;
+  for (const [id, entry] of Object.entries(settings.events.entries))
+    entry.enabled = id === "thief";
+  garden.configure(runtime.now(), settingsRevision, settings);
+  advance(DAY);
+  const stillCommitted = adminGardenView(runtime);
+  assert.equal(stillCommitted.day, 1);
+  assert.equal(stillCommitted.event, null);
+  assert.equal(stillCommitted.boardNotes.garden.text, "日初记在黑板上");
+
+  runtime.syncGaia();
+  const nextDay = adminGardenView(runtime);
+  assert.equal(nextDay.day, 2);
+  assert.equal(nextDay.event.id, "2:thief");
+  const before = nextDay.balance;
+  action(runtime, "booted-garden-thief", {
+    kind: "chase_thief",
+    eventId: nextDay.event.id,
+  });
+  assert.equal(adminGardenView(runtime).balance, before + 15);
+});
+
 test("the same World Loop retries failed checkpoints and preserves legacy global pause and restart time", (t) => {
   const { runtime, garden, advance } = setup(t);
   advance(20_000);

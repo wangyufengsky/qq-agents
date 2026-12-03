@@ -357,6 +357,10 @@ function snapshot(runtime, ctx, type, page = 1, style = "astral") {
     type,
     style,
     ...(place ? { place } : {}),
+    ...(place?.id === "study" && {
+      placePath: "/home-space/#place/study",
+      islandSource: { worldId: place.sourceWorldId, placeId: "study" },
+    }),
     view,
     ...scenePage,
     identityGeneration: runtime.home.generation(a.id),

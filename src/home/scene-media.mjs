@@ -13,8 +13,10 @@ export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
     snapshot.type === "room" && snapshot.view.ownerAgentId === a.id;
   const publicPhoto =
     snapshot.style === "astral" &&
-    ["hall", "living", "current"].includes(snapshot.type);
+    ["hall", "living", "study", "current"].includes(snapshot.type);
   const islandPhoto = publicPhoto && snapshot.type === "current";
+  const boundPublicPhoto =
+    islandPhoto || (publicPhoto && snapshot.type === "study");
   if (ctx.runtimeKind === "subject-social" || (!ownRoom && !publicPhoto))
     throw Error("HOME_SOURCE_DENIED");
   const resident = snapshot.residents.find(
@@ -39,12 +41,12 @@ export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
     version: 1,
     ownerAgentId: a.id,
     identityGeneration: snapshot.identityGeneration,
-    layoutRevision: islandPhoto
+    layoutRevision: boundPublicPhoto
       ? snapshot.place.blueprintRevision
       : snapshot.view.layoutRevision,
     tagline,
     ...(publicPhoto ? { placeType: snapshot.type } : {}),
-    ...(islandPhoto ? { islandSource: snapshot.islandSource } : {}),
+    ...(boundPublicPhoto ? { islandSource: snapshot.islandSource } : {}),
   };
   assertHomeSceneMedia(runtime, ctx, { homeScene });
   if (!runtime.media) throw Error("MEDIA_UNAVAILABLE");
@@ -54,9 +56,9 @@ export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
     title: publicPhoto
       ? islandPhoto
         ? snapshot.place.name
-        : snapshot.type === "hall"
-          ? "星屿走廊"
-          : "星屿客厅"
+        : { hall: "星屿走廊", living: "星屿客厅", study: "星屿书房" }[
+            String(snapshot.type)
+          ]
       : "我的小窝",
     createdAt: capturedAt,
     homeScene,
@@ -80,7 +82,7 @@ export function assertHomeSceneMedia(
   if (
     source?.version !== 1 ||
     (source.placeType !== undefined &&
-      (!["hall", "living", "current"].includes(source.placeType) ||
+      (!["hall", "living", "study", "current"].includes(source.placeType) ||
         source.tagline !== null)) ||
     source.ownerAgentId !== a.id ||
     source.identityGeneration !== runtime.home.generation(a.id) ||

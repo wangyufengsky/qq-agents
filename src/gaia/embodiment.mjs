@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { connectLivingToRoom } from "./community-routes.mjs";
 
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/;
 const CARE_MS = 1000;
@@ -139,6 +140,7 @@ export class Embodiment {
       this.db
         .prepare("INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)")
         .run(hub, roomId, roomId, hub);
+      if (hub === "hall") connectLivingToRoom(this.db, roomId);
       this.db
         .prepare(
           "INSERT INTO entities(id,place_id,kind,version,state,owner,container_id) VALUES(?,'garden','avatar',1,'{}',?,NULL)",
