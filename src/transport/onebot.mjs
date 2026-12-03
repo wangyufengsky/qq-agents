@@ -73,7 +73,7 @@ export function normalizeEvent(raw, connection) {
   )
     return null;
   // String CQ content is kept as text; no untrusted CQ string is executed on output.
-  const segments = Array.isArray(message)
+  let segments = Array.isArray(message)
     ? message
     : message
       ? [{ type: "text", data: { text: String(message) } }]
@@ -93,6 +93,14 @@ export function normalizeEvent(raw, connection) {
                 : `[${s.type}; 尚未识别内容]`,
     )
     .join("");
+  // Some gateway records have no message content. They must not create human
+  // input, advance conversation watermarks or grant reply authority.
+  if (["message", "message_sent"].includes(raw.post_type) && !body.trim()) {
+    if (typeof raw.raw_message !== "string" || !raw.raw_message.trim())
+      return null;
+    body = raw.raw_message;
+    segments = [{ type: "text", data: { text: body } }];
+  }
   const poke = raw.notice_type === "notify" && raw.sub_type === "poke";
   const targetId = poke && raw.target_id != null ? String(raw.target_id) : null;
   const join = raw.notice_type === "group_increase";
