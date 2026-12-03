@@ -2,6 +2,8 @@
 
 本路线以 [v0.2 设计纲领](gaia-manifesto-v0.2.md) 为依据。源码审计基线为 0.6.0（a948adc）。Genesis 实施记录见 [#453](https://github.com/wangyufengsky/qq-agents/issues/453)，后续五个阶段和最终验收由 [#456](https://github.com/wangyufengsky/qq-agents/issues/456) 跟踪。[认知和基础设施审计](gaia-psyche-audit.md)与[既有场景审计](gaia-habitat-audit.md)记录状态源、证据和迁移约束。
 
+花园、客厅、门廊及管理员房间的在场、广播和门禁遵循[统一空间与角色世界会话（目标设计）](gaia-world-sessions.md)。下列六阶段记录提供其依赖和现行实现基线。
+
 ## 状态权威与依赖
 
 ```mermaid
