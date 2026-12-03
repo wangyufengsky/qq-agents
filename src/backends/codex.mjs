@@ -558,9 +558,12 @@ export class CodexBackend {
     game = false,
     social = false,
     dream = false,
+    privateMail = false,
     desktop = false,
   }) {
-    const isolatedTools = social || dream;
+    if (privateMail && (session || recovery))
+      throw Error("SESSION_REQUIRES_HANDOFF");
+    const isolatedTools = social || dream || privateMail;
     const policy =
       protectedWork || game || isolatedTools
         ? {
@@ -663,6 +666,7 @@ export class CodexBackend {
     else {
       const r = await this.rpc.request("thread/start", {
         cwd: this.root,
+        ...(privateMail && { ephemeral: true }),
         sandbox: "read-only",
         approvalPolicy: "never",
         ...(this.config.model ? { model: this.config.model } : {}),
@@ -686,12 +690,13 @@ export class CodexBackend {
         experimentalRawEvents: false,
       });
       threadId = /** @type {string} */ (r.thread.id);
-      saveSession({
-        backend: "codex",
-        id: threadId,
-        signature,
-        ...(nativeSignature && { nativeSignature }),
-      });
+      if (!privateMail)
+        saveSession({
+          backend: "codex",
+          id: threadId,
+          signature,
+          ...(nativeSignature && { nativeSignature }),
+        });
     }
     if (desktopUnified && session)
       await beforeSessionInput(session, async () => {
@@ -855,6 +860,7 @@ export class CodexBackend {
         active.turnId = null;
       }
     } catch (/** @type {any} */ e) {
+      if (privateMail) throw e;
       if (!signal.aborted && e instanceof BackendTurnFailure && e.recoverable)
         e.sessionReusable = await this.recoveryReady(threadId, e).catch(
           () => false,
@@ -869,6 +875,10 @@ export class CodexBackend {
       signal.removeEventListener("abort", abort);
       if (bridgeTurn) bridgeTurn.turn = undefined;
       this.active.delete(threadId);
+      if (privateMail)
+        await this.rpc
+          .request("thread/unsubscribe", { threadId })
+          .catch(() => {});
     }
   }
   /** A local abort is not terminal proof; match the exact native turn on the server.

@@ -1,3 +1,4 @@
+import { WORLD } from "./world-scope.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { roleRest, roleTurnBusy, subjectInboxEnabled } from "./role-rest.mjs";
 import { rhythmStatus } from "./rhythm.mjs";
@@ -10,11 +11,15 @@ const queued = new WeakMap();
 export function acceptsWorldProposalFeedback(runtime, agent, source) {
   return (
     subjectInboxEnabled(agent) &&
-    (source === DESKTOP_CONVERSATION || CHAT.test(source)) &&
+    (source === WORLD ||
+      source === DESKTOP_CONVERSATION ||
+      CHAT.test(source)) &&
     runtime.writable(agent, source) &&
-    (source === DESKTOP_CONVERSATION
-      ? Boolean(runtime.desktopVisits?.proposalFeedbackVisit?.(agent.id))
-      : runtime.transports.get(agent.connectionId)?.connected === true)
+    (source === WORLD
+      ? Boolean(runtime.worldResidents.presence(agent.id))
+      : source === DESKTOP_CONVERSATION
+        ? Boolean(runtime.desktopVisits?.proposalFeedbackVisit?.(agent.id))
+        : runtime.transports.get(agent.connectionId)?.connected === true)
   );
 }
 
@@ -45,6 +50,7 @@ export function dispatchWorldProposalFeedback(runtime, agent) {
   const now = runtime.now();
   const memory = runtime.memory.bind(agent.id);
   for (const source of feedbackSources(runtime, agent)) {
+    if (source === WORLD) continue; // The resident scheduler coalesces these with world signals.
     if (!acceptsWorldProposalFeedback(runtime, agent, source)) continue;
     const state = memory.state(source);
     if (source !== DESKTOP_CONVERSATION && state.pendingWakes?.length) {

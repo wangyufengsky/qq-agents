@@ -2,6 +2,8 @@ import {
   requestWorldProposalDispatch,
   SUBJECT_SOURCE_FEEDBACK_WAKE,
 } from "../core/world-proposal-dispatch.mjs";
+import { worldRequestIdPattern } from "../gaia/request-id.mjs";
+import { WorldDoor } from "../gaia/world-door.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -28,7 +30,8 @@ import {
 import { DesktopVisits } from "./desktop-visits.mjs";
 import { DesktopPersonal } from "./desktop-personal.mjs";
 import { DesktopInvitations } from "./desktop-invitations.mjs";
-import { LiveRoom } from "./desktop-room.mjs";
+import { LiveRoom, PUBLIC_BUBBLE_DISPLAY_MS } from "./desktop-room.mjs";
+import { PUBLIC_BUBBLE_REPLY_LIMIT } from "./desktop-perception.mjs";
 import { QueuedDesktopRoom } from "./desktop-queued-room.mjs";
 import { DesktopTurnQueue } from "./desktop-turn-queue.mjs";
 import { runDesktopTurn } from "./desktop-unified-turn.mjs";
@@ -127,6 +130,7 @@ const syncDataSchema = z
           .max(48)
           .optional(),
         desktopOwnerEvents: z.array(desktopOwnerEvent).max(48).optional(),
+        worldDoorProtocol: z.literal(1).optional(),
         desktopCaptureProtocol: z.literal(1).optional(),
         desktopOwnerInputProtocol: z.literal(1).optional(),
         bodyProtocol: z.literal(2).optional(),
@@ -163,18 +167,56 @@ const textDataSchema = z.string().max(1000);
 const batch = (schema) => z.array(schema).min(1).max(24);
 const revisioned = (schema) =>
   schema.extend({ modeRevision: z.number().int().nonnegative().optional() });
+const worldMutation = { requestId: z.uuid(), connectionId: z.uuid() };
+const worldDoorRequestId = z.string().regex(worldRequestIdPattern);
+const worldDoorVersion = {
+  connectionId: z.uuid(),
+  version: z.number().int().positive(),
+};
+const worldRoleMutation = z.strictObject({
+  ...worldMutation,
+  agentId: z.string().min(1).max(64),
+});
+const worldSendSchema = z.strictObject({
+  ...worldMutation,
+  text: z.string().trim().min(1).max(1000),
+});
 const actionDataSchemas = {
   sync: syncDataSchema,
-  invite: textDataSchema,
-  leave: textDataSchema,
-  send: textDataSchema,
-  "bubble-reply": z.strictObject({
-    roomEpoch: z.uuid(),
-    bubbleId: z.uuid(),
-    text: z.string().trim().min(1).max(1000),
+  invite: z.union([textDataSchema, worldRoleMutation]),
+  leave: z.union([textDataSchema, worldRoleMutation]),
+  send: z.union([textDataSchema, worldSendSchema]),
+  "bubble-reply": z.union([
+    z.strictObject({
+      roomEpoch: z.uuid(),
+      bubbleId: z.uuid(),
+      text: z.string().trim().min(1).max(1000),
+    }),
+    worldSendSchema.extend({
+      roomEpoch: z.uuid(),
+      bubbleId: z.string().regex(/^world:[1-9][0-9]{0,15}$/),
+    }),
+  ]),
+  "door-mode": z.union([
+    textDataSchema,
+    z.strictObject({
+      ...worldDoorVersion,
+      mode: z.enum(["off", "welcome", "always", "busy"]),
+    }),
+  ]),
+  "knock-answer": z.union([
+    z.boolean(),
+    z.strictObject({
+      ...worldDoorVersion,
+      requestId: worldDoorRequestId,
+      accept: z.boolean(),
+    }),
+  ]),
+  "world-door-confirm": z.strictObject({
+    ...worldDoorVersion,
+    requestId: worldDoorRequestId,
   }),
-  "door-mode": textDataSchema,
-  "knock-answer": z.boolean(),
+  "world-door-status": z.strictObject({ requestId: worldDoorRequestId }),
   disconnect: z.undefined(),
   "activity-pause": z.boolean(),
   "mode-set": z.enum(["privacy", "presence", "work"]),
@@ -290,6 +332,7 @@ export class DesktopHost {
     this.eventSubscribers = new Map();
     this.eventSequence = 0;
     this.archive = new DesktopArchive(runtime.memory);
+    this.worldDoor = new WorldDoor(this);
     this.visits = new Map();
     this.activityStarts = new Map();
     this.invitations = new DesktopInvitations(this);
@@ -335,10 +378,18 @@ export class DesktopHost {
     queueMicrotask(() => {
       this.eventQueued = false;
       if (!this.eventSubscribers.size) return;
-      const state =
-        this.live && this.client
-          ? this.pushSnapshot()
-          : { enabled: false, reconnect: true };
+      let state;
+      try {
+        this.syncWorldRoom();
+        state =
+          this.live && this.client
+            ? this.pushSnapshot()
+            : { enabled: false, reconnect: true };
+      } catch (cause) {
+        this.runtime.diagnostics.report(cause, { component: "desktop-home" });
+        this.reset();
+        return;
+      }
       const content = JSON.stringify(state);
       if (content === this.lastEventContent) return;
       this.lastEventContent = content;
@@ -389,7 +440,7 @@ export class DesktopHost {
   unsubscribe(client, epoch, subscriber) {
     if (!this.eventSubscribers.delete(subscriber)) return;
     if (
-      !this.createTurnQueue &&
+      (!this.createTurnQueue || this.worldDoor.enabled) &&
       !this.eventSubscribers.size &&
       this.client?.id === client &&
       this.live?.room.epoch === epoch
@@ -411,13 +462,19 @@ export class DesktopHost {
     );
     if (
       Object.hasOwn(defaultArt, backend?.type) &&
+      (backend.type !== "openai" || this.worldDoor.enabled) &&
       (backend.type !== "dsh" || backend.preset === "qq-unified")
     )
       return backend;
   }
 
   catalog() {
-    return this.runtime.config.agents.flatMap((agent) => {
+    const { config } = this.runtime;
+    const grouped = this.worldDoor.enabled
+      ? new Set(config.gaia.avatarRoles)
+      : null;
+    return config.agents.flatMap((agent) => {
+      if (grouped && !grouped.has(agent.id)) return [];
       const backend = this.backendFor(agent);
       if (!backend) return [];
       const style = residentArt(agent, backend);
@@ -457,6 +514,7 @@ export class DesktopHost {
 
   allows(agent, conversation) {
     return (
+      !this.worldDoor.enabled &&
       conversation === "@subject" &&
       this.configured() &&
       Boolean(this.backendFor(agent))
@@ -464,7 +522,7 @@ export class DesktopHost {
   }
 
   doorStatus(id) {
-    return this.visit(id).doorStatus();
+    return this.worldDoor.enabled ? undefined : this.visit(id).doorStatus();
   }
   request(ctx) {
     if (!this.allows(this.runtime.agent(ctx.agentId), ctx.conversation))
@@ -527,7 +585,12 @@ export class DesktopHost {
   }
 
   proposalFeedbackVisit(id) {
-    if (this.desktopUnified && this.connected() && this.live?.visits.has(id))
+    if (
+      !this.worldDoor.enabled &&
+      this.desktopUnified &&
+      this.connected() &&
+      this.live?.visits.has(id)
+    )
       return this.live.queue.visit(id);
   }
 
@@ -543,6 +606,8 @@ export class DesktopHost {
     this.notify();
     const now = this.runtime.now();
     if (!this.desktopUnified) this.observation.maintain();
+    if (this.live && this.live.worldProjection !== this.worldDoor.enabled)
+      this.reset();
     if (!this.configured() || !this.operational()) {
       this.reset();
       return false;
@@ -553,9 +618,11 @@ export class DesktopHost {
     if (this.signature !== signature) this.suspendedResidents = undefined;
     if (this.client && this.signature !== signature) this.reset();
     else if (this.client && now >= this.client.expiresAt) {
-      // Presence can survive sleep. Visit IDs, queued actions and grants cannot.
+      // The old local room can restore its roster after sleep. A Gaia
+      // resident must be admitted again by the newly connected client.
       const residents =
         this.desktopUnified &&
+        !this.worldDoor.enabled &&
         this.client.instance &&
         !this.runtime.updateMaintenance
           ? {
@@ -566,6 +633,8 @@ export class DesktopHost {
       this.reset();
       this.suspendedResidents = residents;
     }
+    this.worldDoor.reconcile();
+    this.syncWorldRoom();
     if (this.runtime.updateMaintenance) this.suspendedResidents = undefined;
     // Maintenance keeps existing turn capabilities alive and stops admission.
     if (this.runtime.updateMaintenance) {
@@ -584,7 +653,7 @@ export class DesktopHost {
         for (const [id, active] of this.live.activities)
           if (Object.hasOwn(active.turn, "idle")) this.live.cancelActivity(id);
       }
-      for (const role of roles) {
+      for (const role of this.worldDoor.enabled ? [] : roles) {
         if (
           this.runtime.blockers(
             this.runtime.agent(role.id),
@@ -617,8 +686,10 @@ export class DesktopHost {
       this.live.maintainInteraction();
       if (this.windowTask?.current() === false)
         this.stopWindowTask("target-unavailable");
-      this.live.tick(now);
-      this.invitations.dispatch();
+      if (!this.worldDoor.enabled) {
+        this.live.tick(now);
+        this.invitations.dispatch();
+      }
       this.screen.state();
       this.native.state();
       this.browser.state();
@@ -779,6 +850,7 @@ export class DesktopHost {
 
   open(client) {
     const roles = this.catalog();
+    const worldProjection = this.worldDoor.enabled;
     const policy = this.runtime.config.desktopHome;
     const ids = roles.map(({ id }) => id);
     const room = createRoom(
@@ -792,56 +864,70 @@ export class DesktopHost {
       ...message,
       id: ++room.sequence,
     }));
+    // Keep historical desktop entries visible to the operator without
+    // creating resident signals or copying any model session history.
+    if (worldProjection)
+      room.legacyMessages = room.messages.map((message) => ({
+        ...message,
+        historical: true,
+      }));
     room.archiveSeq = room.messages.at(-1)?.seq ?? 0;
-    room.opening = (agentId, afterSeq) =>
-      this.archive.opening(agentId, afterSeq);
-    room.publishMessage = (
-      actor,
-      text,
-      now,
-      attachments,
-      turnId,
-      speakerType,
-      explicitTarget,
-      present,
-    ) => {
-      const here = room.roles.filter(({ id }) =>
-        present ? present.includes(id) : room.members[id] === "here",
-      );
-      const audience = [{ id: DESKTOP_ADMINISTRATOR, name: "管理员" }, ...here];
-      const targets =
-        explicitTarget && here.some(({ id }) => id === explicitTarget)
-          ? [explicitTarget]
-          : explicitTargets(text, audience);
-      const identities = Object.fromEntries(
-        here.map(({ id }) => [
-          id,
-          this.runtime.connection(this.runtime.agent(id).connectionId)
-            .accountId,
-        ]),
-      );
-      const administratorQq = this.runtime.config.desktopHome.administratorQq;
-      if (administratorQq) identities[DESKTOP_ADMINISTRATOR] = administratorQq;
-      const archived = this.archive.publish({
+    if (!worldProjection)
+      room.opening = (agentId, afterSeq) =>
+        this.archive.opening(agentId, afterSeq);
+    if (!worldProjection)
+      room.publishMessage = (
         actor,
-        speakerType,
-        speaker:
-          speakerType === "administrator"
-            ? "管理员"
-            : (here.find(({ id }) => id === actor)?.name ?? actor),
         text,
         now,
-        present: here.map(({ id }) => id),
-        identities,
-        targets,
         attachments,
         turnId,
-      });
-      room.archiveSeq = archived.seq;
-      return { ...archived, targets };
-    };
+        speakerType,
+        explicitTarget,
+        present,
+      ) => {
+        const here = room.roles.filter(({ id }) =>
+          present ? present.includes(id) : room.members[id] === "here",
+        );
+        const audience = [
+          { id: DESKTOP_ADMINISTRATOR, name: "管理员" },
+          ...here,
+        ];
+        const targets =
+          explicitTarget && here.some(({ id }) => id === explicitTarget)
+            ? [explicitTarget]
+            : explicitTargets(text, audience);
+        const identities = Object.fromEntries(
+          here.map(({ id }) => [
+            id,
+            this.runtime.connection(this.runtime.agent(id).connectionId)
+              .accountId,
+          ]),
+        );
+        const administratorQq = this.runtime.config.desktopHome.administratorQq;
+        if (administratorQq)
+          identities[DESKTOP_ADMINISTRATOR] = administratorQq;
+        const archived = this.archive.publish({
+          actor,
+          speakerType,
+          speaker:
+            speakerType === "administrator"
+              ? "管理员"
+              : (here.find(({ id }) => id === actor)?.name ?? actor),
+          text,
+          now,
+          present: here.map(({ id }) => id),
+          identities,
+          targets,
+          attachments,
+          turnId,
+        });
+        room.archiveSeq = archived.seq;
+        return { ...archived, targets };
+      };
     this.attachments = new DesktopAttachments({ unified: this.desktopUnified });
-    const Room = this.createTurnQueue ? QueuedDesktopRoom : LiveRoom;
+    const Room =
+      this.createTurnQueue && !worldProjection ? QueuedDesktopRoom : LiveRoom;
     const chatReady = (id) =>
       !this.visit(id).desktop &&
       !roleTurnBusy(this.runtime, id) &&
@@ -900,13 +986,15 @@ export class DesktopHost {
         requestInvitation: (request, signal) =>
           this.invitations.request(request, signal),
         run: (request, signal, canStart) => this.run(request, signal, canStart),
-        setDoor: (open, epoch, actor, direct) =>
-          this.visit(actor).setDoor(open, epoch, direct),
+        setDoor: (open, epoch, actor, direct) => {
+          if (!worldProjection) this.visit(actor).setDoor(open, epoch, direct);
+        },
         close: async () => {},
       },
       () => this.notify(),
-      this.createTurnQueue?.(this.runtime),
+      !worldProjection && this.createTurnQueue?.(this.runtime),
     );
+    this.live.worldProjection = worldProjection;
     this.signature = JSON.stringify(roles);
     this.client = { id: client, expiresAt: this.runtime.now() + CLIENT_LEASE };
   }
@@ -941,6 +1029,13 @@ export class DesktopHost {
   }
 
   reset() {
+    if (this.live?.worldProjection || this.worldDoor.enabled) {
+      try {
+        this.worldDoor.reconcile({ disconnected: true });
+      } catch (cause) {
+        this.runtime.diagnostics.report(cause, { component: "desktop-home" });
+      }
+    }
     this.suspendedResidents = undefined;
     this.modeRevision++;
     this.personal.clear();
@@ -975,11 +1070,75 @@ export class DesktopHost {
     void previous.close();
   }
 
-  command(input, { heartbeat = false, epoch, instance } = {}) {
+  canReadRoom(client, epoch) {
+    return (
+      this.isReadOnlyRoom(epoch) ||
+      (this.connected() &&
+        this.client?.id === client &&
+        this.live?.room.epoch === epoch)
+    );
+  }
+
+  isReadOnlyRoom(epoch) {
+    return Boolean(
+      this.worldDoor.enabled &&
+      epoch &&
+      epoch === this.readOnlyRoomEpoch &&
+      this.configured() &&
+      this.available(),
+    );
+  }
+
+  readOnlySnapshot() {
+    this.readOnlyRoomEpoch ??= randomUUID();
+    const { mode, version, online } = this.worldDoor.snapshot();
+    const projection = this.worldRoomState();
+    const notice = "当前版本只能查看。请升级桌面小窝后再发言、邀请或授权。";
+    return {
+      enabled: true,
+      desktopUpgradeRequired: true,
+      room: {
+        roomEpoch: this.readOnlyRoomEpoch,
+        desktopUpgradeRequired: true,
+        desktopUnified: true,
+        subjectKnocks: false,
+        live: true,
+        roles: [],
+        habitatResidents: habitatResidents(this.runtime),
+        messages: this.worldMessages(projection.messages),
+        bubbles: {},
+        budget: projection.quota.remaining,
+        nextRefill: projection.quota.nextRefill,
+        maxTurns: this.runtime.config.desktopHome.maxTurns,
+        minutes: this.runtime.config.desktopHome.refreshMinutes,
+        doorMode: mode,
+        worldDoor: { mode, version, online, requests: [] },
+        notice,
+      },
+    };
+  }
+
+  command(
+    input,
+    { heartbeat = false, epoch, instance, worldDoorProtocol } = {},
+  ) {
     const parsed = requestSchema.safeParse(input);
     if (!parsed.success) throw Error("INVALID_REQUEST");
     const { client, action } = parsed.data;
     let { data } = parsed.data;
+    const doorProtocol = worldDoorProtocol ?? data?.worldDoorProtocol;
+    const upgradedClient =
+      this.client?.id === client && this.client.worldDoorProtocol === 1;
+    // Old sync clients never claim or renew the native lease. Their view
+    // carries a separate epoch that only explicitly read-only endpoints accept.
+    if (this.worldDoor.enabled && !upgradedClient && doorProtocol !== 1) {
+      if (!this.configured() || !this.operational())
+        return { enabled: false, closed: !this.configured() };
+      if (action === "disconnect")
+        return { enabled: true, desktopUpgradeRequired: true };
+      if (action !== "sync") throw Error("DESKTOP_CLIENT_UPGRADE_REQUIRED");
+      return this.readOnlySnapshot();
+    }
     if (heartbeat && (action !== "sync" || !this.hasStream(client, epoch)))
       return this.configured()
         ? { enabled: true, reconnect: true }
@@ -1005,7 +1164,13 @@ export class DesktopHost {
       const suspended = this.suspendedResidents;
       this.suspendedResidents = undefined;
       this.open(client);
-      if (this.desktopUnified && z.uuid().safeParse(instance).success) {
+      this.client.worldDoorProtocol = doorProtocol;
+      this.syncWorldRoom();
+      if (
+        this.desktopUnified &&
+        !this.worldDoor.enabled &&
+        z.uuid().safeParse(instance).success
+      ) {
         this.client.instance = instance;
         if (suspended?.instance === instance)
           for (const role of this.live.room.roles) {
@@ -1023,7 +1188,11 @@ export class DesktopHost {
       }
     }
     if (this.desktopUnified) {
-      if (legacyDesktopActions.has(action)) throw Error("TOOL_DISABLED");
+      if (
+        legacyDesktopActions.has(action) &&
+        !(action === "bubble-reply" && this.worldDoor.enabled)
+      )
+        throw Error("TOOL_DISABLED");
       if (action === "native-grant" && !data.targetId)
         throw Error("DESKTOP_NATIVE_UNAVAILABLE");
       if (action === "browser-grant" && !data.targetId)
@@ -1059,7 +1228,10 @@ export class DesktopHost {
             ? clean
             : clean[0];
     }
-    if (!this.runtime.updateMaintenance || action === "sync")
+    if (
+      (!this.worldDoor.enabled || action === "sync") &&
+      (!this.runtime.updateMaintenance || action === "sync")
+    )
       this.client.expiresAt = this.runtime.now() + CLIENT_LEASE;
     const { live } = this;
     if (this.runtime.updateMaintenance && action === "bubble-reply")
@@ -1176,7 +1348,7 @@ export class DesktopHost {
             roomEpoch === live.room.epoch &&
             visit &&
             this.body.visitId(visit) === visitId &&
-            live.ownerEvent(agentId, visit, event)
+            this.ownerEvent(agentId, visit, event)
           )
             ownerEventIds.push(event.eventId);
         }
@@ -1184,7 +1356,8 @@ export class DesktopHost {
       if (!this.createTurnQueue && !visible && this.mode !== null)
         this.invalidateMode();
       if (!visible && this.windowTask) this.stopWindowTask("hidden");
-      if (visible === true) void live.advanceActivity(this.runtime.now());
+      if (visible === true && !this.worldDoor.enabled)
+        void live.advanceActivity(this.runtime.now());
     }
     if (action === "activity-pause" && typeof data === "boolean") {
       live.pauseActivity(data);
@@ -1193,29 +1366,34 @@ export class DesktopHost {
         this.stopWindowTask("stopped");
       }
     }
-    const role = live.room.roles.find(({ id }) => id === data);
-    if (action === "invite" && role) void live.invite(role);
-    if (action === "leave" && role) live.leave(role);
-    if (
-      action === "send" &&
-      typeof data === "string" &&
-      !containsCredential(data)
-    ) {
-      if (!this.createTurnQueue) this.stopWindowTask("stopped");
-      live.send(data);
-    }
-    if (action === "bubble-reply") {
+    const worldCommand = this.worldDoor.enabled
+      ? this.worldCommand(action, data)
+      : undefined;
+    if (!this.worldDoor.enabled) {
+      const role = live.room.roles.find(({ id }) => id === data);
+      if (action === "invite" && role) void live.invite(role);
+      if (action === "leave" && role) live.leave(role);
       if (
-        data.roomEpoch !== live.room.epoch ||
-        containsCredential(data.text) ||
-        !live.replyToBubble(data.bubbleId, data.text)
-      )
-        throw Error("DESKTOP_VISIT_UNAVAILABLE");
+        action === "send" &&
+        typeof data === "string" &&
+        !containsCredential(data)
+      ) {
+        if (!this.createTurnQueue) this.stopWindowTask("stopped");
+        live.send(data);
+      }
+      if (action === "bubble-reply") {
+        if (
+          data.roomEpoch !== live.room.epoch ||
+          containsCredential(data.text) ||
+          !live.replyToBubble(data.bubbleId, data.text)
+        )
+          throw Error("DESKTOP_VISIT_UNAVAILABLE");
+      }
+      if (action === "door-mode" && typeof data === "string")
+        live.setDoorMode(data);
+      if (action === "knock-answer" && typeof data === "boolean")
+        live.answerKnock(data);
     }
-    if (action === "door-mode" && typeof data === "string")
-      live.setDoorMode(data);
-    if (action === "knock-answer" && typeof data === "boolean")
-      live.answerKnock(data);
     if (
       this.mode !== null &&
       [
@@ -1399,12 +1577,251 @@ export class DesktopHost {
         ...(bodyRequests.length && { bodyRequests }),
       };
     }
+    if (
+      this.worldDoor.enabled &&
+      (["send", "bubble-reply"].includes(action) || ownerEventIds?.length)
+    )
+      this.syncWorldRoom();
     const state = this.clientSnapshot();
-    if (action !== "sync") return state;
+    if (action !== "sync")
+      return {
+        ...state,
+        ...(worldCommand !== undefined && { worldReceipt: worldCommand }),
+      };
     return {
       ...this.pushSnapshot(state, bodyResultAcks),
       ...(ownerInput && { desktopOwnerInput: ownerInput }),
     };
+  }
+
+  worldCommand(action, data) {
+    const door = this.worldDoor;
+    if (action === "world-door-status")
+      return door.administratorStatus(data.requestId);
+    if (action === "world-door-confirm") return door.confirm(data);
+    if (
+      ["invite", "leave", "send", "door-mode", "knock-answer"].includes(
+        action,
+      ) &&
+      (!data ||
+        typeof data !== "object" ||
+        data.connectionId !== door.connectionId())
+    )
+      throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    if (action === "invite")
+      return door.request(data.agentId, {
+        requestId: data.requestId,
+        kind: "invite",
+      });
+    if (action === "leave") return door.leave(data);
+    if (action === "send") return this.publishWorldMessage(data);
+    if (action === "bubble-reply") return this.replyToWorldBubble(data);
+    if (action === "door-mode") return door.setMode(data);
+    if (action === "knock-answer") return door.answer(data);
+  }
+
+  sendWorldMessage(input) {
+    const parsed = worldSendSchema.safeParse(input);
+    if (!parsed.success) throw Error("INVALID_REQUEST");
+    this.refresh();
+    return this.publishWorldMessage(parsed.data);
+  }
+
+  replyToWorldBubble(data) {
+    const { roomEpoch, bubbleId, connectionId } = data;
+    if (
+      !connectionId ||
+      connectionId !== roomEpoch ||
+      roomEpoch !== this.live?.room.epoch
+    )
+      throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    const replyTo = Number(bubbleId.slice(6));
+    return this.publishWorldMessage(data, {
+      replyTo,
+      authorize: () => {
+        const bubble = this.worldBubbles(this.worldRoomState()).find(
+          (entry) => entry.bubbleId === bubbleId,
+        );
+        if (!bubble?.canReply) throw Error("DESKTOP_VISIT_UNAVAILABLE");
+      },
+    });
+  }
+
+  publishWorldMessage(
+    { requestId, text, connectionId },
+    { attachments, replyTo, authorize } = {},
+  ) {
+    const door = this.worldDoor;
+    if (
+      !door.enabled ||
+      !connectionId ||
+      connectionId !== door.connectionId() ||
+      this.runtime.updateMaintenance
+    )
+      throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    if (containsCredential(text)) throw Error("SENSITIVE_OUTPUT_BLOCKED");
+    const receipt = door
+      .world()
+      .publishAdministratorSpeech(
+        { requestId, text, attachments, replyTo },
+        () => {
+          if (connectionId !== door.connectionId())
+            throw Error("DESKTOP_VISIT_UNAVAILABLE");
+          authorize?.();
+        },
+      );
+    this.notify();
+    return receipt;
+  }
+
+  ownerEvent(agentId, visit, event) {
+    if (!this.worldDoor.enabled)
+      return this.live.ownerEvent(agentId, visit, event);
+    if (
+      !this.worldDoor.isHere(agentId) ||
+      this.live.visits.get(agentId) !== visit ||
+      !this.runtime.worldResidents
+    )
+      return false;
+    const events = (this.client.worldOwnerEvents ??= new Map());
+    const refilled = events.get(event.eventId);
+    if (refilled) return true;
+    if (refilled === undefined) {
+      const queued = this.runtime.worldResidents.wake(agentId, {
+        ...event,
+        kind: event.kind === "drag" ? "owner-move" : "owner-pet",
+      });
+      if (!queued) return false;
+      events.set(event.eventId, false);
+    }
+    // A retried event may finish a failed budget update without waking twice.
+    this.worldDoor.world().refillAdminSpeechBudget();
+    events.set(event.eventId, true);
+    return true;
+  }
+
+  worldRoomState() {
+    const door = this.worldDoor;
+    if (!door.enabled) return;
+    const world = door.world();
+    return world.readSnapshot(() => {
+      const room = world.administratorRoom();
+      return {
+        ...room,
+        residents: room.residents.filter((presence) =>
+          door.isHere(presence.agentId, presence),
+        ),
+      };
+    });
+  }
+
+  syncWorldRoom() {
+    const { live, worldDoor } = this;
+    if (!live?.worldProjection || !worldDoor.enabled) return;
+    const projected = this.worldRoomState();
+    const residents = new Map(
+      projected.residents.map((presence) => [presence.agentId, presence]),
+    );
+    const state = worldDoor.snapshot();
+    const { room } = live;
+    if (projected.quota) {
+      room.budget = projected.quota.remaining;
+      room.nextRefill = projected.quota.nextRefill;
+    }
+    for (const role of room.roles) {
+      const current = residents.get(role.id);
+      const before = live.visits.get(role.id);
+      if (current) {
+        room.members[role.id] = "here";
+        if (
+          before?.worldVisitEpoch !== current.visitEpoch ||
+          before.worldGeneration !== current.generation
+        )
+          live.visits.set(role.id, {
+            worldVisitEpoch: current.visitEpoch,
+            worldGeneration: current.generation,
+          });
+      } else live.visits.delete(role.id);
+      if (!current) {
+        room.members[role.id] = state.requests.some(
+          ({ agentId, kind }) => agentId === role.id && kind === "invite",
+        )
+          ? "invited"
+          : "home";
+      }
+    }
+    live.doorMode = state.mode;
+    const pending = state.requests.find(({ status }) => status === "pending");
+    live.knock = pending && {
+      ...pending,
+      actor: pending.agentId,
+      name: room.roles.find(({ id }) => id === pending.agentId)?.name,
+      text: "申请来访，想来桌边坐一会儿。",
+    };
+    room.messages = [
+      ...room.legacyMessages,
+      ...this.worldMessages(projected.messages, room.legacyMessages.length),
+    ].slice(-160);
+    room.recentWorldBubbles = this.worldBubbles(projected);
+    room.bubbles = Object.fromEntries(
+      room.recentWorldBubbles
+        .filter(
+          ({ current, expiresAt }) => current && expiresAt > this.runtime.now(),
+        )
+        .map(({ current: _, ...bubble }) => [bubble.actor, bubble]),
+    );
+  }
+
+  worldMessages(messages, offset = 0) {
+    const names = new Map(
+      this.runtime.config.agents.map(({ id, name }) => [id, name]),
+    );
+    return messages.map((message) => ({
+      id: offset + message.eventSeq,
+      messageId: "world:" + message.eventSeq,
+      actor: message.speaker.agentId ?? "admin",
+      speakerType: message.speaker.administrator ? "administrator" : "agent",
+      speaker: message.speaker.administrator
+        ? "管理员"
+        : (names.get(message.speaker.agentId) ?? message.speaker.agentId),
+      text: message.text,
+      now: message.wallMs,
+      ...(message.attachments && { attachments: message.attachments }),
+    }));
+  }
+
+  worldBubbles(projected) {
+    const policy = this.runtime.config.desktopHome.publicPerception;
+    const now = this.runtime.now();
+    const since = now - policy.recentMinutes * 60_000;
+    const residents = new Map(
+      projected.residents.map((entry) => [entry.agentId, entry]),
+    );
+    return projected.messages
+      .filter(
+        ({ speaker, text, wallMs }) =>
+          speaker.agentId && text && wallMs > since,
+      )
+      .slice(-policy.recentLimit)
+      .map((message) => {
+        const actor = message.speaker.agentId;
+        const presence = residents.get(actor);
+        const current =
+          presence?.generation === message.speaker.generation &&
+          presence.visitEpoch === message.speakerVisitEpoch;
+        return {
+          bubbleId: "world:" + message.eventSeq,
+          id: message.eventSeq,
+          actor,
+          text: message.text,
+          now: message.wallMs,
+          expiresAt: message.wallMs + PUBLIC_BUBBLE_DISPLAY_MS,
+          current,
+          canReply: Boolean(
+            current && message.replyCount < PUBLIC_BUBBLE_REPLY_LIMIT,
+          ),
+        };
+      });
   }
 
   pushSnapshot(state = this.clientSnapshot(), bodyResultAcks) {
@@ -1477,6 +1894,12 @@ export class DesktopHost {
     }
     return {
       ...room,
+      ...(this.worldDoor.enabled && {
+        worldDoor: this.worldDoor.snapshot(),
+        recentBubbles: (this.live.room.recentWorldBubbles ?? []).map(
+          ({ current: _, ...bubble }) => bubble,
+        ),
+      }),
       ...(this.createTurnQueue && {
         desktopUnified: true,
         desktopObservationEnabled: runtime.config.desktopHome.observeDesktop,
@@ -1491,7 +1914,9 @@ export class DesktopHost {
       ...(this.windowTaskStatus && { windowTaskStatus: this.windowTaskStatus }),
       roles: room.roles.map((role) => {
         const { id } = role;
-        const desktop = runtime.running.get(`${id}|${DESKTOP_CONVERSATION}`);
+        const desktop = runtime.running.get(
+          `${id}|${this.worldDoor.enabled ? "@world" : DESKTOP_CONVERSATION}`,
+        );
         const agent = runtime.agent(id);
         const rhythm = rhythmStatus(runtime, agent);
         let activity = "idle";
@@ -1521,7 +1946,8 @@ export class DesktopHost {
         const paused =
           runtime.config.globalPaused ||
           agent.paused ||
-          memory.state(DESKTOP_CONVERSATION).paused ||
+          memory.state(this.worldDoor.enabled ? "@world" : DESKTOP_CONVERSATION)
+            .paused ||
           (!this.desktopUnified &&
             memory.state(DESKTOP_ACTIVITY_CONVERSATION).paused);
         const resting =
@@ -1591,6 +2017,7 @@ export class DesktopHost {
     }
     return {
       enabled: true,
+      ...(this.worldDoor.enabled && { worldDoor: this.worldDoor.snapshot() }),
       frameReceipts: this.frameReceipts.filter((receipt) => {
         const visit = this.live?.visits.get(receipt.agentId);
         return (
@@ -1625,7 +2052,10 @@ export class DesktopHost {
       .strictObject({
         client: z.uuid(),
         roomEpoch: z.uuid(),
-        messageId: z.uuid(),
+        messageId: z.union([
+          z.uuid(),
+          z.string().regex(/^world:[1-9][0-9]{0,15}$/),
+        ]),
       })
       .parse(input);
     if (
@@ -1650,6 +2080,27 @@ export class DesktopHost {
     return { data: saved.data, mimeType: saved.mimeType };
   }
 
+  previousAttachment(upload) {
+    if (!this.worldDoor.enabled) return;
+    if (!upload.requestId || upload.roomEpoch !== this.worldDoor.connectionId())
+      throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
+    return this.worldDoor
+      .world()
+      .administratorSpeechStatus("attachment:" + upload.requestId);
+  }
+
+  publishAttachment(upload, metadata) {
+    if (!this.worldDoor.enabled) return this.live.send("", [metadata]);
+    return this.publishWorldMessage(
+      {
+        requestId: "attachment:" + upload.requestId,
+        text: "",
+        connectionId: upload.roomEpoch,
+      },
+      { attachments: [metadata] },
+    );
+  }
+
   async attach(input) {
     const upload = parseDesktopAttachment(input);
     const live = this.live;
@@ -1665,6 +2116,8 @@ export class DesktopHost {
         throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
     };
     check();
+    const prior = this.previousAttachment(upload);
+    if (prior) return { ...this.clientSnapshot(), worldReceipt: prior };
     if (attachments.busy) throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
     attachments.busy = true;
     this.notify();
@@ -1675,11 +2128,22 @@ export class DesktopHost {
         live.here(),
       );
       check();
-      attachments.publish(entry, this.runtime.config, live.visits, (metadata) =>
-        live.send("", [metadata]),
+      let receipt;
+      attachments.publish(
+        entry,
+        this.runtime.config,
+        live.visits,
+        (metadata) => {
+          receipt = this.publishAttachment(upload, metadata);
+          return receipt;
+        },
       );
       this.client.expiresAt = this.runtime.now() + CLIENT_LEASE;
-      return this.clientSnapshot();
+      this.syncWorldRoom();
+      return {
+        ...this.clientSnapshot(),
+        ...(this.worldDoor.enabled && { worldReceipt: receipt }),
+      };
     } finally {
       attachments.busy = false;
       this.notify();
@@ -1704,6 +2168,8 @@ export class DesktopHost {
         throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
     };
     check();
+    const prior = this.previousAttachment(upload);
+    if (prior) return { ...this.clientSnapshot(), worldReceipt: prior };
     if (attachments.busy) throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
     attachments.busy = true;
     this.notify();
@@ -1717,11 +2183,17 @@ export class DesktopHost {
           ([id, visit]) => live.visits.get(id) === visit,
         ),
       );
-      attachments.publish(entry, this.runtime.config, visits, (metadata) =>
-        live.send("", [metadata]),
-      );
+      let receipt;
+      attachments.publish(entry, this.runtime.config, visits, (metadata) => {
+        receipt = this.publishAttachment(upload, metadata);
+        return receipt;
+      });
       published = true;
-      return this.clientSnapshot();
+      this.syncWorldRoom();
+      return {
+        ...this.clientSnapshot(),
+        ...(this.worldDoor.enabled && { worldReceipt: receipt }),
+      };
     } finally {
       attachments.busy = false;
       this.notify();
@@ -1735,6 +2207,7 @@ export class DesktopHost {
   }
 
   async runModel(request, signal, canStart) {
+    if (this.worldDoor.enabled) throw Error("DESKTOP_VISIT_UNAVAILABLE");
     if (request.desktopUnified) return runDesktopTurn(this, request, signal);
     const { actor, kind } = request;
     const activity = kind === "activity";

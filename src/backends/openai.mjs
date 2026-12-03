@@ -1,6 +1,7 @@
 // @ts-check
+import { WORLD } from "../core/world-scope.mjs";
 import { closeSocialSessions, socialSessionPool } from "./social-sessions.mjs";
-import { mediaLease } from "../tools/media-lease.mjs";
+import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
 import { runOpenAISocial } from "./openai-social.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -74,6 +75,8 @@ function forgetSentImages(messages) {
 // so there is no remote session to verify: a step is persisted only once the
 // assistant message and every tool result for it are complete.
 export class OpenAIBackend {
+  worldPrivateToolResults = true;
+
   /** @param {{windowId?: string, actorGeneration?: string}} [filter] */
   async closeSocialSessions(filter = {}) {
     await closeSocialSessions(this, filter);
@@ -328,6 +331,10 @@ export class OpenAIBackend {
       );
       return { wire, text: wire.tool.content };
     };
+    const privateResult =
+      typeof original === "object" &&
+      original !== null &&
+      Reflect.get(original, privateTurnResult) === true;
     try {
       const { wire, receipt } = finalizeToolOutput
         ? await finalizeToolOutput(original, {
@@ -336,12 +343,17 @@ export class OpenAIBackend {
           })
         : { wire: encode(original).wire, receipt: undefined };
       if (signal.aborted) throw Error("ABORTED");
-      return { ...wire, receipt };
+      return {
+        ...wire,
+        receipt,
+        privateResult,
+      };
     } catch (error) {
       if (signal.aborted) throw Error("ABORTED", { cause: error });
       return {
         ...this.encodeToolMessages(call, encodeError(safeToolFailure(error))),
         receipt: undefined,
+        privateResult,
       };
     }
   }
@@ -395,6 +407,8 @@ export class OpenAIBackend {
   /** @param {RunParams} params */
   async run({
     dream = false,
+    privateMail = false,
+    conversation,
     prompt,
     instructions,
     onUsage,
@@ -409,8 +423,10 @@ export class OpenAIBackend {
     commitToolOutput,
     beforeInputSubmitted,
     appendPrompt,
+    privateContinuation,
     recovery,
   }) {
+    const volatile = dream || privateMail;
     const signature = this.sessionSignature(tools);
     assertSession(session, "openai", signature);
     if (!this.config.model) throw Error("OPENAI_MODEL_REQUIRED");
@@ -418,7 +434,8 @@ export class OpenAIBackend {
     await beforeSessionInput(session, async () => this.headers());
     /** @type {OpenAISession} */
     let state;
-    if (dream && (session || recovery)) throw Error("SESSION_REQUIRES_HANDOFF");
+    if (volatile && (session || recovery))
+      throw Error("SESSION_REQUIRES_HANDOFF");
     if (session) {
       try {
         state = this.load(session.id);
@@ -443,7 +460,7 @@ export class OpenAIBackend {
           },
         ],
       };
-      if (!dream) {
+      if (!volatile) {
         this.store(state);
         saveSession({ backend: "openai", id: state.id, signature });
       }
@@ -455,16 +472,20 @@ export class OpenAIBackend {
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
     this.active.add(controller);
-    const specs = tools.map((t) => ({
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.inputSchema,
-      },
-    }));
+    /** @param {import("./session-contract.mjs").ToolSpec[]} catalogue */
+    const toolCatalogue = (catalogue) =>
+      catalogue.map((t) => ({
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema,
+        },
+      }));
+    const specs = toolCatalogue(tools);
     const pendingResults = [];
     let inputSubmitted = false;
+    let privateStep = false;
     try {
       await beforeInputSubmitted?.();
       if (controller.signal.aborted) throw Error("ABORTED");
@@ -472,8 +493,14 @@ export class OpenAIBackend {
         role: "user",
         content: prompt + (appendPrompt?.() || ""),
       });
-      if (!dream) this.store(state);
+      // World signals whose submission is still unknown must never reappear
+      // as history. A valid response commits the first completed public step.
+      if (!volatile && conversation !== WORLD) this.store(state);
       for (let round = 0; ; round++) {
+        const privateSpecs = privateStep
+          ? privateContinuation?.tools()
+          : undefined;
+        if (privateStep && privateSpecs === null) return;
         if (controller.signal.aborted) throw Error("ABORTED");
         if (round >= this.config.maxToolRounds)
           throw new BackendTurnFailure(
@@ -514,8 +541,19 @@ export class OpenAIBackend {
           signal: controller.signal,
           body: {
             model: this.config.model,
+            ...(privateMail && { store: false }),
             messages: state.messages,
-            ...(specs.length ? { tools: specs, tool_choice: "auto" } : {}),
+            ...(privateStep
+              ? {
+                  store: false,
+                  ...(privateSpecs?.length && {
+                    tools: toolCatalogue(privateSpecs),
+                    tool_choice: "auto",
+                  }),
+                }
+              : specs.length
+                ? { tools: specs, tool_choice: "auto" }
+                : {}),
             ...(this.config.sendEffort && this.config.effort
               ? { reasoning_effort: this.config.effort }
               : {}),
@@ -547,19 +585,22 @@ export class OpenAIBackend {
         for (const { receipt, text } of submittedResults)
           commitToolOutput?.(receipt, text);
         const u = result.usage;
-        if (Number.isFinite(u?.prompt_tokens))
+        if (!privateStep && Number.isFinite(u?.prompt_tokens))
           onUsage?.({
             source: "measured",
             contextTokens: u.prompt_tokens + (u.completion_tokens || 0),
             capacityTokens,
             basis: "last chat completion prompt plus completion tokens",
           });
+        // A response to a private observation may quote the screen in either
+        // prose or tool arguments. Its public turn is already closed on disk.
+        if (privateStep && (!privateContinuation || !calls.length)) return;
         /** @type {ChatMessage[]} */
         const step = [
           {
             role: "assistant",
             content:
-              typeof message.content === "string"
+              !privateStep && typeof message.content === "string"
                 ? message.content
                 : calls.length
                   ? null
@@ -570,15 +611,47 @@ export class OpenAIBackend {
         // Chat Completions tool messages carry text only, and every pending
         // call must be answered before another user message: images go last.
         const images = [];
+        const privateRound = privateStep;
+        const mutationNames = new Set(privateSpecs?.map(({ name }) => name));
         for (const call of calls) {
           if (controller.signal.aborted) throw Error("ABORTED");
           const answer = await this.toolMessages(
             call,
-            callTool,
+            privateStep
+              ? async (name, args) => {
+                  if (
+                    !privateRound ||
+                    !mutationNames.has(name) ||
+                    !privateContinuation?.allows(name, args)
+                  )
+                    throw Error("GAIA_WORLD_PRIVATE_UNAVAILABLE");
+                  return callTool(name, args);
+                }
+              : callTool,
             controller.signal,
             finalizeToolOutput,
           );
-          if (answer.receipt)
+          if (answer.privateResult && !privateStep) {
+            privateStep = true;
+            if (!volatile) {
+              // Close the public request before any private result can reach the
+              // provider. Keep prior public actions paired with their receipts.
+              const [assistant, ...receipts] = step;
+              const messages = [...state.messages];
+              if (receipts.length) {
+                messages.push(
+                  { ...assistant, tool_calls: calls.slice(0, receipts.length) },
+                  ...receipts,
+                );
+              }
+              messages.push({
+                role: "assistant",
+                content: "本次现场请求的公开处理已结束。",
+              });
+              this.store({ ...state, messages });
+            }
+          }
+          if (answer.receipt && !answer.privateResult)
             pendingResults.push({
               receipt: answer.receipt,
               tool: answer.tool,
@@ -590,7 +663,7 @@ export class OpenAIBackend {
         if (images.length) step.push({ role: "user", content: images });
         if (controller.signal.aborted) throw Error("ABORTED");
         state.messages.push(...step);
-        if (!dream) this.store(state);
+        if (!volatile && !privateStep) this.store(state);
         if (!calls.length) return;
       }
     } catch (/** @type {any} */ e) {
@@ -602,7 +675,8 @@ export class OpenAIBackend {
           ["authentication", "quota", "rate-limit"].includes(e.category))
       )
         e.sessionReusable = true;
-      if (!dream && (!e.sessionReusable || signal.aborted)) saveSession(null);
+      if (!volatile && (!e.sessionReusable || signal.aborted))
+        saveSession(null);
       throw e;
     } finally {
       signal.removeEventListener("abort", abort);

@@ -1,7 +1,12 @@
 import { roleBackendConfig } from "../core/functional-agents.mjs";
 import { roles as art } from "./desktop-room-state.mjs";
 
-export const defaultArt = { dsh: "fish", codex: "dragon", antigravity: "cat" };
+export const defaultArt = {
+  dsh: "fish",
+  codex: "dragon",
+  antigravity: "cat",
+  openai: "dragon",
+};
 
 export function residentArt(agent, backend) {
   const { model, provider } = roleBackendConfig(agent, backend);

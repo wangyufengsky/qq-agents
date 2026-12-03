@@ -5,3 +5,6 @@ export const mediaLease = Symbol("mediaLease");
 
 // Called only when an adapter proves submission of this exact image.
 export const mediaSubmitted = Symbol("mediaSubmitted");
+
+// Taints the rest of this inference, including any model-derived text.
+export const privateTurnResult = Symbol("privateTurnResult");

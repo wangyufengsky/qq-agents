@@ -93,10 +93,43 @@ function checkExperienceCut(db, world) {
   }
 }
 
+/** @param {DatabaseSync} memory @param {string} worldPath @param {string} worldId */
+function checkHeardCut(memory, worldPath, worldId) {
+  const heard = memory.prepare(`SELECT agent_id, payload FROM events
+    WHERE kind='gaia.heard' AND conversation='@world'
+      AND json_extract(payload,'$.worldId')=?`);
+  const archive = heard.iterate(worldId);
+  let row = archive.next();
+  if (row.done) return;
+  const world = new DatabaseSync(
+    pathToFileURL(worldPath).href + "?mode=ro&immutable=1",
+    { readOnly: true },
+  );
+  try {
+    const presented = world.prepare(`SELECT 1 FROM resident_signals s
+      JOIN resident_speech m USING(event_seq)
+      WHERE s.event_seq=? AND s.listener_agent=? AND s.listener_generation=?
+        AND s.state='presented'`);
+    do {
+      const { eventSeq, generation } = JSON.parse(String(row.value.payload));
+      if (
+        !Number.isSafeInteger(eventSeq) ||
+        eventSeq < 1 ||
+        typeof generation !== "string" ||
+        !presented.get(eventSeq, row.value.agent_id, generation)
+      )
+        throw invalid();
+    } while (!(row = archive.next()).done);
+  } finally {
+    archive.return?.();
+    world.close();
+  }
+}
+
 /**
  * @param {string} file
  * @param {"world"|"memory"} kind
- * @param {{worldId:unknown,descriptor:{eventSeq:number},layoutTarget:ReturnType<typeof sharedLayoutTarget>,binding:ReturnType<typeof importedWorldBinding>}} [world]
+ * @param {{worldId:unknown,descriptor:{eventSeq:number},file:string,layoutTarget:ReturnType<typeof sharedLayoutTarget>,binding:ReturnType<typeof importedWorldBinding>}} [world]
  */
 async function describe(file, kind, world) {
   const bytes = plainFile(file).size;
@@ -142,6 +175,7 @@ async function describe(file, kind, world) {
         )
           throw invalid();
         checkExperienceCut(db, world);
+        checkHeardCut(db, world.file, String(world.worldId));
         if (
           !sharedLayoutPairMatches(
             sharedLayoutMigration(db),
@@ -154,6 +188,7 @@ async function describe(file, kind, world) {
     }
     return {
       worldId,
+      file,
       layoutTarget,
       binding,
       descriptor: { bytes, sha256, schemaVersion: version, eventSeq },

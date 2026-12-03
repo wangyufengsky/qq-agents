@@ -141,7 +141,9 @@ export class GaiaHost {
           .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
           .run(worldId);
       }
+      world.configureAdminSpeechBudget(() => this.runtime.config.desktopHome);
       world.setupCommunity();
+      world.recoverResidentSignalSubmissions();
       initializeWorldLayouts(world.db);
       attachWorldEvidence(
         this.runtime.memory.db,

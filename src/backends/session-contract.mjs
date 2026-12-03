@@ -26,7 +26,7 @@ export { canonical } from "../core/canonical-value.mjs";
  * @typedef {{eventId: string, index: number, label: string, mediaId?: string, data?: string, mimeType?: string}} InputImage
  * @typedef {Readonly<{provider: string, model: string, effort: string}>} ModelSelection
  * @typedef {{inputImages?: InputImage[], conversation?: string, game?: boolean, protectedWork?: boolean, social?: boolean, dream?: boolean, desktop?: boolean, desktopUnified?: boolean, desktopBridgeContext?: string, prompt: string, instructions?: string,
- *   modelSelection?: ModelSelection, effort?: string,
+ *   modelSelection?: ModelSelection, effort?: string, privateMail?: boolean,
  *   onUsage?: (usage: UsageReport) => void, signal: AbortSignal, tools: ToolSpec[],
  *   callTool: (name: string, args: any) => Promise<unknown>, session?: StoredSession | null,
  *   saveSession: (session: StoredSession | null) => void,
@@ -36,6 +36,10 @@ export { canonical } from "../core/canonical-value.mjs";
  *   commitToolOutput?: (receipt: string | undefined, observedText: string | undefined) => boolean | void,
  *   beforeInputSubmitted?: () => Promise<void>,
  *   appendPrompt?: () => string,
+ *   privateContinuation?: {
+ *     tools: () => ToolSpec[] | null,
+ *     allows: (name: string, args: unknown) => boolean,
+ *   },
  *   onTiming?: (timing: {phase: string, elapsedMs: number, processReused?: boolean}) => void,
  *   onDiagnostic?: (event: unknown, attempt?: number) => void,
  *   recovery?: import("./turn-failure.mjs").RecoveryFailure,

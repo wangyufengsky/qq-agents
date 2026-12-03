@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { ADMIN_ROOM, PORCH, recordResidentMove } from "./resident-signals.mjs";
 import { connectLivingToRoom } from "./community-routes.mjs";
 
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/;
@@ -154,6 +155,12 @@ export class Embodiment {
       this.hooks.event(world.logical_ms, "avatar.bound", { entityId: id });
       avatar = this.requireAvatar(agentId);
     }
+    this.db
+      .prepare(
+        `UPDATE avatars SET resident_active=1,visit_epoch=visit_epoch+1
+      WHERE entity_id=? AND resident_active=0`,
+      )
+      .run(avatar.id);
     return {
       worldId: world.id,
       avatarId: avatar.id,
@@ -164,13 +171,12 @@ export class Embodiment {
 
   /** @param {World} world @param {(id:string)=>boolean} departed */
   releaseResidents(world, departed) {
-    // Inspect durable in-flight work on reopen: a resident can leave while the host is offline.
+    // Reopening must remove departed residents from the live roster even when
+    // they have no in-flight work to settle.
     const pending = this.db
       .prepare(
         `
-      SELECT agent_id FROM avatars WHERE generation IS NOT NULL AND (
-        visit_id IS NOT NULL OR entity_id IN (SELECT avatar_id FROM activities WHERE status='running')
-      )
+      SELECT agent_id FROM avatars WHERE generation IS NOT NULL AND resident_active=1
     `,
       )
       .all();
@@ -178,7 +184,14 @@ export class Embodiment {
       const id = String(row.agent_id);
       if (!departed(id)) continue;
       const avatar = this.requireAvatar(id);
-      this.#relocate(world, avatar, avatar.visit_id ? "hall" : avatar.place_id);
+      this.#deactivate(avatar);
+      const place =
+        avatar.place_id === ADMIN_ROOM
+          ? PORCH
+          : avatar.visit_id
+            ? "hall"
+            : avatar.place_id;
+      this.#relocate(world, avatar, place);
     }
   }
 
@@ -192,7 +205,11 @@ export class Embodiment {
 
   /** @param {World} world @param {Avatar} avatar */
   #retire(world, avatar) {
-    this.#relocate(world, avatar, "hall");
+    this.#deactivate(avatar);
+    const hub = this.db.prepare("SELECT 1 FROM places WHERE id='hall'").get()
+      ? "hall"
+      : "garden";
+    this.#relocate(world, avatar, hub);
     const retired = "retired:" + avatar.id;
     this.db
       .prepare("UPDATE avatars SET agent_id=? WHERE entity_id=?")
@@ -205,8 +222,15 @@ export class Embodiment {
       .run(retired, avatar.room_id);
   }
 
-  /** @param {World} world @param {Avatar} avatar @param {string} placeId */
-  #relocate(world, avatar, placeId) {
+  /** @param {Avatar} avatar */
+  #deactivate(avatar) {
+    this.db
+      .prepare("UPDATE avatars SET resident_active=0 WHERE entity_id=?")
+      .run(avatar.id);
+  }
+
+  /** @param {World} world @param {Avatar} avatar @param {string} placeId @param {string} [requestId] */
+  #relocate(world, avatar, placeId, requestId) {
     const activity = this.#ownActivity(avatar.id);
     if (activity) this.#finish(activity, "interrupted", world.logical_ms, {});
     this.db
@@ -216,10 +240,21 @@ export class Embodiment {
     this.db
       .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
       .run(placeId, avatar.id);
-    this.hooks.event(world.logical_ms, "avatar.relocated", {
+    const eventSeq = this.hooks.event(world.logical_ms, "avatar.relocated", {
       entityId: avatar.id,
+      requestId,
       payload: { from: avatar.place_id, to: placeId },
     });
+    recordResidentMove(this.db, avatar.id, placeId, eventSeq);
+    return eventSeq;
+  }
+
+  /** @param {World} world @param {string} agentId @param {string} destination @param {string} requestId */
+  moveDoorResident(world, agentId, destination, requestId) {
+    const avatar = this.requireAvatar(agentId);
+    if (destination === ADMIN_ROOM && this.#ownActivity(avatar.id))
+      throw Error("GAIA_ACTIVITY_BUSY");
+    return this.#relocate(world, avatar, destination, requestId);
   }
 
   /** @param {string} placeId */
@@ -274,9 +309,10 @@ export class Embodiment {
         )
         .all(avatar.place_id)
     ).flatMap(({ id, access, owner, label }) =>
-      access === "public" ||
-      (access === "private" &&
-        (owner === agentId || this.#grant(avatar, agentId, id, visits)))
+      id !== ADMIN_ROOM &&
+      (access === "public" ||
+        (access === "private" &&
+          (owner === agentId || this.#grant(avatar, agentId, id, visits))))
         ? [{ id, ...(label !== null && { label }) }]
         : [],
     );
@@ -335,7 +371,8 @@ export class Embodiment {
     const visit = readable
       ? undefined
       : this.#grant(avatar, agentId, avatar.place_id, visits, avatar.visit_id);
-    if (!readable && !visit) throw Error("GAIA_TARGET_UNAVAILABLE");
+    if (!readable && !visit && avatar.place_id !== ADMIN_ROOM)
+      throw Error("GAIA_TARGET_UNAVAILABLE");
     const exits = this.#exits(avatar, agentId, visits);
     const entities = this.#visibleEntities(avatar, agentId);
     const activity = this.#ownActivity(avatar.id);
@@ -526,6 +563,7 @@ export class Embodiment {
         requestId,
         payload: { from: avatar.place_id, to: target },
       });
+      recordResidentMove(this.db, avatar.id, target, eventSeq);
       return { status: "succeeded", eventSeq };
     }
     const [entity] = this.#visibleEntities(avatar, agentId, target);

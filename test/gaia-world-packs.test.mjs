@@ -25,6 +25,7 @@ import {
 import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
 import {
   downgradeWorldSchemaForTest,
+  dropResidentSchemaForTest,
   restoreAvatarOwnershipForTest,
 } from "./fixtures/gaia-schema.mjs";
 
@@ -471,7 +472,7 @@ test("Pack v5 migration keeps the world and existing Society tables intact", (t)
   downgradeWorldSchemaForTest(f.world.db, 4);
   f.reopen();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 8);
+  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 9);
   assert.equal(
     societyEventsFor(f.world, owner, preexisting.eventSeq - 1, 1).events[0].seq,
     preexisting.eventSeq,
@@ -515,6 +516,7 @@ test("v5 migrates an existing plant and a watered pack object without replaying 
     CREATE INDEX scheduled_rules_due ON scheduled_rules(due_ms,id);
     PRAGMA user_version=5;
   `);
+  dropResidentSchemaForTest(f.world.db);
   f.reopen();
   assert.deepEqual(f.world.status(), before);
   assert.deepEqual(f.world.events(), events);

@@ -12,9 +12,12 @@ import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
 import { astralTopologySchema } from "./astral-topology.mjs";
 
+import { residentSchema } from "./resident-signals.mjs";
+import { worldDoorSchema } from "./world-door.mjs";
+
 const applicationId = 0x47414941;
-// Version 8 persists generic plant stage deadlines which older writers cannot dispatch.
-const schemaVersion = 8;
+// Version 9 binds world speech and resident delivery to durable visit epochs.
+const schemaVersion = 9;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -198,6 +201,7 @@ export function openWorldDatabase(
             db.exec(gardenEconomySchema);
             upgradePropertyOwnership(db);
           }
+          if (info.version < 9) db.exec(residentSchema + worldDoorSchema);
           db.exec(
             `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
           );

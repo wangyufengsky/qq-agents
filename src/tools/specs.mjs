@@ -2,11 +2,12 @@
 import { dreamReadDefinitions } from "./dream.mjs";
 import { z } from "zod";
 import { functionalResultSchemaConditions } from "./functional-result.mjs";
-import { definitions } from "./definitions.mjs";
+import { definitions, desktopRoleMailSourceId } from "./definitions.mjs";
 import {
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_BODY_CONTROL,
   DESKTOP_DECISION,
+  DESKTOP_ROLE_MAIL,
   DESKTOP_BROWSER_CONTROL,
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
@@ -37,6 +38,8 @@ export function toolSpecs(
     context = false,
     dream = false,
     desktopUnified = false,
+    worldMail = false,
+    privateMail = false,
     desktopBodyV2 = true,
     desktopBodyCrossDisplay = false,
     desktopBodyInteractions = false,
@@ -92,6 +95,39 @@ export function toolSpecs(
               windowApproachAction,
             ])
           : undefined;
+      if (name === DESKTOP_ROLE_MAIL && (worldMail || privateMail)) {
+        const requestId = z.string().min(1).max(120);
+        const schema = privateMail
+          ? z.discriminatedUnion("action", [
+              z.strictObject({
+                action: z.literal("send"),
+                requestId,
+                text: z.string().trim().min(1).max(1000),
+              }),
+              z.strictObject({ action: z.literal("status"), requestId }),
+            ])
+          : z.discriminatedUnion("action", [
+              z.strictObject({
+                action: z.literal("prepare"),
+                requestId,
+                sourceId: desktopRoleMailSourceId.optional(),
+              }),
+              z.strictObject({ action: z.literal("status"), requestId }),
+            ]);
+        const inputSchema = z.toJSONSchema(schema, {
+          target: "draft-7",
+          io: "input",
+        });
+        delete inputSchema.$schema;
+        inputSchema.type = "object";
+        return {
+          name,
+          description: privateMail
+            ? "私下用 send 填 requestId 与正文 text。引用来源时可读本封选定的完整现场原话、便笺、递话或日志的摘要和下一步。填写已准备的嘱托须使用原 requestId。status 可检查送达状态。"
+            : "用 prepare 和新 requestId 安排一次私人嘱托回合。不填正文；sourceId 可指定本轮已呈现且可转述的现场发言、主人格日志、同场景备忘或同代递话。开场和本轮工具回执中已收到的材料都可选。choices 提供可选编号。sourceId=none 表示不依赖原话。届时用同一 requestId 私下填写正文。status 用原 requestId 检查准备和送达情况。",
+          inputSchema,
+        };
+      }
       const inputSchema = z.toJSONSchema(
         /** @type {import("zod").ZodType} */ (
           desktopUnified

@@ -2724,9 +2724,11 @@ function conversationsSummary(rows) {
     .join(" · ");
 }
 const conversationLabel = (conversation) =>
-  conversation === "@desktop"
-    ? "桌面小窝"
-    : conversation.replace(/^group:/, "群 ").replace(/^private:/, "私聊 ");
+  conversation === "@world"
+    ? "星屿世界"
+    : conversation === "@desktop"
+      ? "桌面小窝"
+      : conversation.replace(/^group:/, "群 ").replace(/^private:/, "私聊 ");
 function conversationStateText(c) {
   if (!c) return "尚无会话状态，按角色设置参与";
   return (
@@ -2751,8 +2753,8 @@ const memorySource = () =>
     : $("#memory-source").value;
 function requireSource() {
   const conversation = memorySource();
-  if (!/^(group|private):\d+$/.test(conversation))
-    throw Error("请先选择来源，或手动填写 group:群号 / private:QQ 号");
+  if (conversation !== "@world" && !/^(group|private):\d+$/.test(conversation))
+    throw Error("请先选择角色的世界、群聊或私聊来源");
   return conversation;
 }
 // A chosen source shows its state and what can be done to it; "all
@@ -2764,7 +2766,9 @@ function renderSourceState() {
     ? `${conversationLabel(conversation)}：${conversationStateText(known)}`
     : "选择来源后可暂停、解除暂停或重置其模型上下文。";
   const bar = $("#memory-source-bar");
-  if (bar) bar.hidden = !/^(group|private):\d+$/.test(conversation);
+  if (bar)
+    bar.hidden =
+      conversation !== "@world" && !/^(group|private):\d+$/.test(conversation);
 }
 async function loadConversations() {
   const agentId = $("#memory-agent").value,
@@ -2778,6 +2782,7 @@ async function loadConversations() {
   )
     return;
   const allowed = new Set([
+    ...(config.gaia?.avatarRoles.includes(agentId) ? ["@world"] : []),
     ...allowedGroupIds(a).map((x) => "group:" + x),
     ...a.allow.users.map((x) => "private:" + x),
   ]);

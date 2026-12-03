@@ -138,7 +138,13 @@ async function startBridge(t, data, archived, report) {
   const token = fs.readFileSync(path.join(data, "admin-token"), "utf8").trim();
   function call(
     route,
-    { body, desktop = false, method, authorized = true } = {},
+    {
+      body,
+      desktop = false,
+      worldDoorProtocol,
+      method,
+      authorized = true,
+    } = {},
   ) {
     const headers = {
       ...(authorized &&
@@ -146,6 +152,9 @@ async function startBridge(t, data, archived, report) {
           ? { "x-desktop-home-token": desktopToken(token) }
           : { "x-admin-token": token })),
       ...(body !== undefined && { "content-type": "application/json" }),
+      ...(worldDoorProtocol && {
+        "x-desktop-world-door": String(worldDoorProtocol),
+      }),
     };
     return fetch(origin + route, {
       headers,
@@ -288,9 +297,31 @@ for (const paired of [false, true]) {
         const client = randomUUID();
         const { value } = await call("/api/desktop-home/client", {
           desktop: true,
-          body: { client, action: "sync", data: false },
+          worldDoorProtocol: 1,
+          body: {
+            client,
+            action: "sync",
+            data: { visible: false, dragged: [], bodyProtocol: 2 },
+          },
         });
+        assert.equal(value.desktopPush, true);
+        assert.notEqual(value.desktopUpgradeRequired, true);
         const roomEpoch = value.room.roomEpoch;
+        assert.ok(roomEpoch);
+        if (paired) {
+          const { connectionId, online, version } = value.room.worldDoor;
+          assert.equal(connectionId, roomEpoch);
+          assert.equal(online, true);
+          const { value: answer } = await call("/api/desktop-home/client", {
+            desktop: true,
+            body: {
+              client,
+              action: "door-mode",
+              data: { connectionId, version, mode: "welcome" },
+            },
+          });
+          assert.equal(answer.room.worldDoor.mode, "welcome");
+        }
         const web = await call("/api/home/habitat?agentId=agent-0");
         const desk = await call("/api/desktop-home/habitat", {
           desktop: true,

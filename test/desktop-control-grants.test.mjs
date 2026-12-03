@@ -492,3 +492,85 @@ test("owner decisions are queryable only by the requesting resident during this 
   f.visits.set(owner, {});
   assert.equal((await receipts(owner)).requests, undefined);
 });
+
+test("target grants in the world room cannot cross generations or inherit an unknown generation", (t) => {
+  const f = fixture(t);
+  const native = new DesktopNative(f.host);
+  const legacy = f.grant(owner);
+  native.change(false, legacy);
+  f.host.live.worldProjection = true;
+  f.host.worldDoor = { isHere: () => true };
+  f.host.runtime.config.agents = [{ id: owner }, { id: peer }];
+  let generation = "owner-generation-1";
+  f.host.runtime.home.generation = () => generation;
+  assert.equal(native.state().grants[0].requiresRenewal, true);
+  assert.equal(native.unified.get(legacy.grantId, owner), undefined);
+
+  const granted = f.grant(owner, legacy.targetId);
+  native.change(false, granted);
+  assert.equal(
+    native.unified.current(native.unified.get(granted.grantId, owner)),
+    true,
+  );
+  generation = "owner-generation-2";
+  f.visits.set(owner, {});
+  const reopened = new DesktopNative(f.host);
+  assert.equal(reopened.unified.get(granted.grantId, owner), undefined);
+  assert.equal(
+    reopened.state().grants.find(({ grantId }) => grantId === granted.grantId)
+      .requiresRenewal,
+    true,
+  );
+  const renewed = f.grant(owner, legacy.targetId);
+  reopened.change(false, renewed);
+  assert.equal(
+    reopened.unified.current(reopened.unified.get(renewed.grantId, owner)),
+    true,
+  );
+});
+
+test("volatile browser clicks stay on the granted target and never authorize network requests", async (t) => {
+  const f = fixture(t);
+  const ref = randomUUID();
+  const grant = f.grant(owner);
+  let outbound = 0;
+  f.host.runtime.authorizeExternal = () => outbound++;
+  const browser = new DesktopBrowser(f.host, {
+    managedDriver: {
+      async open() {
+        return {
+          async navigate() {
+            return { elements: [{ ref }] };
+          },
+          async click(target, _signal, authorize) {
+            assert.equal(target, ref);
+            authorize(origin);
+            assert.throws(
+              () => authorize(origin, undefined, "network"),
+              /DESKTOP_BROWSER_DENIED/,
+            );
+            assert.equal(authorize.post, undefined);
+            return { title: "local panel expanded" };
+          },
+          async close() {},
+        };
+      },
+    },
+  });
+  browser.change("browser-grant", grant);
+  const ctx = f.ctx(owner);
+  await browser.run(ctx, {
+    action: "navigate",
+    url: origin,
+    grantId: grant.grantId,
+  });
+  const before = outbound;
+  ctx.worldRestrictedRead = true;
+  const result = await browser.run(ctx, {
+    action: "click",
+    ref,
+    grantId: grant.grantId,
+  });
+  assert.equal(result.title, "local panel expanded");
+  assert.equal(outbound, before);
+});

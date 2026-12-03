@@ -44,6 +44,10 @@ export function createFrameworkStateController({
       context.recoveryPositionPending = context.bodyProtocol;
       screenRequest(value, action);
       nativeControl?.update(value, action);
+      if (context.remoteState.worldDoor) {
+        for (const role of context.roles) animateHome(role);
+        room.members = {};
+      }
       context.remoteState = {
         ...context.remoteState,
         connected: false,
@@ -62,6 +66,10 @@ export function createFrameworkStateController({
         notice: "与管理台断开，正在重连。若持续断开，请确认管理台正在运行。",
         roles: context.remoteState.roles.map((role) => ({
           ...role,
+          ...(context.remoteState.worldDoor && {
+            state: "home",
+            bodyVisitId: undefined,
+          }),
           activity: "idle",
           bodyStatus: { state: "idle", reason: "disconnect" },
         })),

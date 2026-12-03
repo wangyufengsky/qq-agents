@@ -1196,3 +1196,45 @@ for (const kind of ["codex", "dsh"])
     await running;
     assert.equal(toolCalls, 0);
   });
+
+test("DSH private mail runs in an invocation-owned session and never parks a model handle", async (t) => {
+  const { client, push } = dshFake();
+  const backend = new DshBackend(
+    {
+      id: "dsh",
+      preset: "qq-unified",
+      provider: "fixture",
+      model: "fixture",
+      effort: "low",
+    },
+    config().agents[0],
+    { root: temp(t), client },
+  );
+  t.after(() => backend.close());
+  const stopped = [];
+  client.stopSessionWork = async (id) => stopped.push(id);
+  const run = backend.run({
+    privateMail: true,
+    conversation: "@world",
+    prompt: "Private synthetic commission",
+    tools: [],
+    signal: new AbortController().signal,
+    saveSession: () =>
+      assert.fail("private mail cannot publish a session handle"),
+  });
+  await tick();
+  const { sessionId } = client.calls.find(({ name }) => name === "create").args;
+  assert.match(sessionId, /^session-/);
+  push({
+    payload: {
+      type: "session/event",
+      sessionId,
+      event: {
+        type: "turn/end",
+        data: { turn: "t", reason: { kind: "completed" } },
+      },
+    },
+  });
+  await run;
+  assert.deepEqual(stopped, [sessionId]);
+});

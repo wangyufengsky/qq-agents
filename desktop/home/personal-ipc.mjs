@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { basename, extname } from "node:path";
 import {
   MAX_DESKTOP_VIDEO_BYTES,
@@ -252,6 +253,9 @@ export function registerPersonalIpc({
       (!availability?.text && !availability?.image && !availability?.video)
     )
       return "unavailable";
+    const identity = context.remoteState.worldDoor
+      ? { requestId: randomUUID() }
+      : {};
     const imageExtensions = ["png", "jpg", "jpeg", "webp"];
     const extensions = [
       ...(availability.text ? ["txt", "md", "csv", "json"] : []),
@@ -290,7 +294,7 @@ export function registerPersonalIpc({
           });
           try {
             await context.framework.attachVideo(
-              { roomEpoch, name },
+              { roomEpoch, name, ...identity },
               { stream, bytes: stat.size },
             );
             return "sent";
@@ -311,6 +315,7 @@ export function registerPersonalIpc({
         }
         if (!length || length > maxBytes) return "invalid";
         await context.framework.attach({
+          ...identity,
           roomEpoch,
           name,
           data: buffer.subarray(0, length).toString("base64"),

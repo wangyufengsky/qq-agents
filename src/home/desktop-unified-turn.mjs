@@ -3,6 +3,7 @@ import {
   SUBJECT_SOURCE_FEEDBACK_WAKE,
   worldProposalFeedbackPending,
 } from "../core/world-proposal-dispatch.mjs";
+import { gardenSnapshotAttachment } from "./desktop-attachments.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { beginDesktopContext } from "./desktop-context.mjs";
 import { roleRest } from "../core/role-rest.mjs";
@@ -18,30 +19,6 @@ function activityChoice(args) {
     Number.isSafeInteger(Date.now() + args.waitMinutes * 60_000)
   )
     return { action: args.action, waitMinutes: args.waitMinutes };
-}
-
-function publicAttachments(runtime, ctx, mediaId) {
-  if (!mediaId) return [];
-  const media = runtime.media.metadata(ctx.agentId, mediaId);
-  if (
-    media?.kind !== "garden-snapshot" ||
-    media.mimeType !== "image/png" ||
-    media.bytes > 2 * 1024 * 1024 ||
-    !media.sources?.some(
-      ({ conversation }) => conversation === DESKTOP_CONVERSATION,
-    )
-  )
-    throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
-  recallBoundary(runtime, ctx, { publicOnly: true }).assert(media);
-  return [
-    {
-      id: media.id,
-      name: media.title + ".png",
-      mimeType: media.mimeType,
-      bytes: media.bytes,
-      kind: "garden-snapshot",
-    },
-  ];
 }
 
 export async function runDesktopTurn(host, request, sourceSignal) {
@@ -108,7 +85,7 @@ export async function runDesktopTurn(host, request, sourceSignal) {
           return live.say(
             actor,
             choice.text ?? "",
-            publicAttachments(runtime, ctx, choice.mediaId),
+            gardenSnapshotAttachment(runtime, ctx, choice.mediaId),
             ctx.turnId,
           );
         }

@@ -50,6 +50,7 @@ export class DesktopPersonal {
       host.live?.room.epoch !== input.roomEpoch ||
       !visit ||
       host.body.visitId(visit) !== input.visitId ||
+      (host.live?.worldProjection && !host.worldDoor.isHere(input.agentId)) ||
       (entry && entry.visit !== visit)
     )
       throw Error("DESKTOP_VISIT_UNAVAILABLE");

@@ -1,6 +1,23 @@
+export function dropResidentSchemaForTest(db) {
+  db.exec(`
+    DROP TABLE IF EXISTS resident_door_exits;
+    DROP TABLE IF EXISTS resident_door_occupancy;
+    DROP TABLE IF EXISTS resident_door_requests;
+    DROP TABLE IF EXISTS resident_door;
+    DROP TABLE resident_signals;
+    DROP TABLE resident_speech;
+    DROP INDEX resident_bubble_replies;
+    DROP TABLE resident_admin_receipts;
+    DROP TABLE resident_admin_budget;
+    ALTER TABLE avatars DROP COLUMN visit_epoch;
+    ALTER TABLE avatars DROP COLUMN resident_active;
+  `);
+}
+
 // Fixtures start from today's schema. Remove the newer tables as well as the
 // version marker so migration tests faithfully exercise an older empty shape.
 export function downgradeWorldSchemaForTest(db, version) {
+  dropResidentSchemaForTest(db);
   restoreAvatarOwnershipForTest(db);
   db.exec(`
     DROP TABLE ecology_garden_days; DROP TABLE ecology_garden;

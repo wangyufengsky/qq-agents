@@ -11,6 +11,7 @@ import { z } from "zod";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
 import { videoVision } from "../video/policy.mjs";
 import { containsCredential } from "../core/secrets.mjs";
+import { recallBoundary } from "../core/recall-boundary.mjs";
 import { imagePreview } from "../tools/image-preview.mjs";
 import { imageMime } from "../tools/media.mjs";
 import {
@@ -32,6 +33,7 @@ const videoUploadSchema = z
   .object({
     client: z.string().uuid(),
     roomEpoch: z.string().uuid(),
+    requestId: z.uuid().optional(),
     name: z.string().min(1).max(120),
   })
   .strict();
@@ -51,6 +53,7 @@ export function parseDesktopVideo(headers) {
   const data = videoUploadSchema.safeParse({
     client: headers["x-desktop-client"],
     roomEpoch: headers["x-desktop-room-epoch"],
+    requestId: headers["x-desktop-request-id"],
     name,
   });
   const extension = extname(name).slice(1).toLowerCase();
@@ -128,6 +131,7 @@ const uploadSchema = z
   .object({
     client: z.string().uuid(),
     roomEpoch: z.string().uuid(),
+    requestId: z.uuid().optional(),
     name: z.string().min(1).max(120),
     data: z
       .string()
@@ -139,7 +143,7 @@ const uploadSchema = z
 export function parseDesktopAttachment(input) {
   const parsed = uploadSchema.safeParse(input);
   if (!parsed.success) throw Error("DESKTOP_ATTACHMENT_INVALID");
-  const { client, roomEpoch, name, data } = parsed.data;
+  const { client, roomEpoch, requestId, name, data } = parsed.data;
   const mimeType = formats.get(extname(name).toLowerCase());
   if (!mimeType || /[/\\\p{Cc}\p{Cf}]/u.test(name) || containsCredential(name))
     throw Error("DESKTOP_ATTACHMENT_INVALID");
@@ -150,7 +154,7 @@ export function parseDesktopAttachment(input) {
     source.toString("base64") !== data
   )
     throw Error("DESKTOP_ATTACHMENT_INVALID");
-  return { client, roomEpoch, name, mimeType, source };
+  return { client, roomEpoch, requestId, name, mimeType, source };
 }
 
 export class DesktopAttachments {
@@ -387,4 +391,28 @@ export class DesktopAttachments {
       },
     };
   }
+}
+
+export function gardenSnapshotAttachment(runtime, ctx, mediaId) {
+  if (!mediaId) return [];
+  const media = runtime.media.metadata(ctx.agentId, mediaId);
+  if (
+    media?.kind !== "garden-snapshot" ||
+    media.mimeType !== "image/png" ||
+    media.bytes > 2 * 1024 * 1024 ||
+    !media.sources?.some(
+      ({ conversation }) => conversation === ctx.conversation,
+    )
+  )
+    throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
+  recallBoundary(runtime, ctx, { publicOnly: true }).assert(media);
+  return [
+    {
+      id: media.id,
+      name: media.title + ".png",
+      mimeType: media.mimeType,
+      bytes: media.bytes,
+      kind: "garden-snapshot",
+    },
+  ];
 }

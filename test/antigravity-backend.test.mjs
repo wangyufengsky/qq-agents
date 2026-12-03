@@ -1903,3 +1903,139 @@ test("a failed submitted-input observer retires the already-used native session"
   assert.equal(sessions.at(-1), null);
   assert.equal(backend.active.size, 0);
 });
+
+function setUpOrdinaryHistory(f) {
+  const directory = path.join(f.backend.profile, "cli", "conversations");
+  fs.mkdirSync(directory, { recursive: true });
+  const session = path.join(directory, "ordinary.db");
+  fs.writeFileSync(session, "ordinary session preserved");
+  const workspace = path.join(f.backend.root, "workspaces", "ordinary");
+  fs.mkdirSync(workspace, { recursive: true });
+  const file = path.join(workspace, "keep");
+  fs.writeFileSync(file, "ordinary workspace preserved");
+  return [session, file];
+}
+
+function assertPrivateMailReclaimed(f, [session, file]) {
+  assert.equal(fs.readFileSync(session, "utf8"), "ordinary session preserved");
+  assert.equal(fs.readFileSync(file, "utf8"), "ordinary workspace preserved");
+  assert.deepEqual(fs.readdirSync(path.dirname(session)), ["ordinary.db"]);
+  assert.deepEqual(fs.readdirSync(path.dirname(path.dirname(file))), [
+    "ordinary",
+  ]);
+  assert.ok(
+    !fs
+      .readdirSync(f.backend.root)
+      .some((name) => name.startsWith("private-mail-")),
+  );
+  assert.deepEqual(f.sessions, []);
+  assert.equal(f.backend.active.size, 0);
+}
+
+function privateProfile(f, protocol) {
+  const probe = f.launches[0];
+  assert.deepEqual(probe.args.slice(-2), ["conversations", "list"]);
+  assert.equal(probe.options.stdio[0], "ignore");
+  const checked = probe.args[probe.args.indexOf("--gemini_dir") + 1];
+  assert.notEqual(checked, f.backend.profile);
+  assert.ok(path.relative(f.backend.root, checked).startsWith("private-mail-"));
+  const request = f.launches[1];
+  if (request) {
+    const sent =
+      protocol === "acp"
+        ? JSON.parse(request.args[1]).profile
+        : request.args[request.args.indexOf("--gemini_dir") + 1];
+    assert.equal(checked, sent);
+    const temporary = request.options.env.TMPDIR;
+    assert.ok(
+      path.relative(f.backend.root, temporary).startsWith("private-mail-"),
+    );
+    assert.equal(temporary, request.options.env.TEMP);
+  }
+  return checked;
+}
+
+for (const protocol of ["headless", "acp"]) {
+  test(`Antigravity private mail (${protocol}) isolates and reclaims its native history after success`, async (t) => {
+    const f = setup(
+      t,
+      "success",
+      temp(t),
+      protocol === "acp" ? { cliProtocol: "acp" } : {},
+    );
+    const ordinary = setUpOrdinaryHistory(f);
+    await f.backend.run({ ...f.params, privateMail: true });
+    assert.equal(f.calls[0]?.name, "probe");
+    assert.equal(fs.existsSync(privateProfile(f, protocol)), false);
+    assertPrivateMailReclaimed(f, ordinary);
+  });
+}
+
+test("Antigravity private mail reclaims an early native write even when init never arrives", async (t) => {
+  const f = setup(t, "private-exit-before-init");
+  const ordinary = setUpOrdinaryHistory(f);
+  await assert.rejects(f.backend.run({ ...f.params, privateMail: true }));
+  assert.equal(f.launches.length, 2);
+  assert.equal(fs.existsSync(privateProfile(f, "headless")), false);
+  assertPrivateMailReclaimed(f, ordinary);
+});
+
+test("Antigravity private mail cancellation waits for native exit and reclaims the private profile", async (t) => {
+  const f = setup(t, "private-wait-before-init");
+  const ordinary = setUpOrdinaryHistory(f);
+  const result = assert.rejects(
+    f.backend.run({ ...f.params, privateMail: true }),
+    /ABORTED/,
+  );
+  const deadline = Date.now() + 3000;
+  let profile;
+  while (Date.now() < deadline) {
+    if (f.launches.length === 2) {
+      profile = privateProfile(f, "headless");
+      if (
+        fs.existsSync(
+          path.join(profile, "cli", "conversations", "private-write-ready"),
+        )
+      )
+        break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(profile);
+  const databaseDirectory = path.join(profile, "cli", "conversations");
+  const wal = fs
+    .readdirSync(databaseDirectory)
+    .find((name) => name.endsWith(".db-wal"));
+  assert.ok(wal);
+  assert.match(
+    fs.readFileSync(path.join(databaseDirectory, wal), "utf8"),
+    /PRIVATE_SYNTHETIC_PROMPT/,
+  );
+  await f.backend.cancel();
+  await result;
+  assert.equal(fs.existsSync(profile), false);
+  assertPrivateMailReclaimed(f, ordinary);
+});
+
+test("Antigravity private mail refuses unsupported profile flags before offering any prompt", async (t) => {
+  const f = setup(t, "private-unsupported");
+  const ordinary = setUpOrdinaryHistory(f);
+  let offered = false;
+  await assert.rejects(
+    f.backend.run({
+      ...f.params,
+      privateMail: true,
+      appendPrompt() {
+        offered = true;
+        return "must not leave";
+      },
+    }),
+    (error) =>
+      error instanceof SessionPreparationFailure &&
+      error.message === "GAIA_WORLD_PRIVATE_UNAVAILABLE",
+  );
+  assert.equal(offered, false);
+  assert.equal(f.launches.length, 1);
+  assert.equal(fs.existsSync(privateProfile(f, "headless")), false);
+  assertPrivateMailReclaimed(f, ordinary);
+});

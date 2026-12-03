@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer as createHttpServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,7 +9,7 @@ import { createFrameworkClient } from "../desktop/home/framework-client.mjs";
 import { createDesktopRoomHost } from "../src/home/desktop-host.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
-import { config, fixture } from "./helpers.mjs";
+import { config, fixture, temp } from "./helpers.mjs";
 
 async function waitFor(condition) {
   const deadline = Date.now() + 6000;
@@ -328,3 +329,104 @@ test("desktop flower card reads have time to render without extending ordinary g
   releaseCard.resolve();
   await revoked;
 });
+
+for (const firstConfirmationCommitted of [false, true]) {
+  test(`native queries an ambiguous confirmation before considering replay (committed=${firstConfirmationCommitted})`, async (t) => {
+    const root = temp(t);
+    await writeFile(
+      join(root, "desktop-home-token"),
+      randomBytes(32).toString("hex"),
+    );
+    const connectionId = randomUUID();
+    const requestId = "native.retry:knock-1";
+    const version = 7;
+    let commits = 0;
+    let attempts = 0;
+    let events;
+    let sequence = 0;
+    const history = [];
+    const value = () => ({
+      enabled: true,
+      desktopPush: true,
+      room: {
+        roomEpoch: connectionId,
+        desktopUnified: true,
+        worldDoor: {
+          connectionId,
+          version,
+          online: true,
+          requests: commits ? [] : [{ id: requestId, status: "accepted" }],
+        },
+        roles: [{ id: "resident", state: commits ? "here" : "home" }],
+      },
+    });
+    const push = () =>
+      events.write(
+        `data: ${JSON.stringify({ ...value(), sequence: ++sequence })}\n\n`,
+      );
+    const body = (res, data) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    const server = createHttpServer(async (req, res) => {
+      if (req.url.startsWith("/api/desktop-home/events?")) {
+        events = res;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        push();
+        return;
+      }
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { action, data } = JSON.parse(Buffer.concat(chunks).toString());
+      if (req.url === "/api/desktop-home/heartbeat")
+        return body(res, { enabled: true });
+      if (action === "world-door-confirm") {
+        history.push({ action, data });
+        attempts++;
+        if (attempts === 1) {
+          if (firstConfirmationCommitted) commits++;
+          req.socket.destroy();
+          return;
+        }
+        commits++;
+        push();
+        return body(res, { ...value(), worldReceipt: { status: "admitted" } });
+      }
+      if (action === "world-door-status") {
+        history.push({ action, data });
+        if (commits) push();
+        return body(res, {
+          ...value(),
+          worldReceipt: { status: commits ? "admitted" : "accepted" },
+        });
+      }
+      return body(res, value());
+    });
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    let last;
+    const client = createFrameworkClient(
+      root,
+      (state) => {
+        last = state;
+      },
+      server.address().port,
+      () => ({ visible: true, dragged: [] }),
+    );
+    t.after(async () => {
+      await client.close();
+      events?.end();
+      await new Promise((done) => server.close(done));
+    });
+    await waitFor(() => last?.room?.roles[0].state === "here");
+    const expected = [
+      {
+        action: "world-door-confirm",
+        data: { requestId, connectionId, version },
+      },
+      { action: "world-door-status", data: { requestId } },
+    ];
+    if (!firstConfirmationCommitted) expected.push(expected[0]);
+    assert.deepEqual(history, expected);
+    assert.equal(commits, 1);
+  });
+}

@@ -35,7 +35,8 @@ import { desktopSessionToolAuthorized } from "../tools/catalog.mjs";
 /** @type {Record<string,string>} */
 const labels = {
   garden: "花园",
-  hall: "走廊",
+  hall: "门廊",
+  "admin-room": "管理员房间",
   living: "客厅",
   study: "公共书房",
 };

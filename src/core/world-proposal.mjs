@@ -188,9 +188,10 @@ function sourceOperation(proposal) {
 
 /** @param {any} runtime @param {any} actor @param {Proposal} proposal @param {any} [ctx] */
 function assertToolPermission(runtime, actor, proposal, ctx) {
-  const tools = runtime.toolsFor(actor, "@subject");
-  const current =
-    ctx?.conversation === "@subject" ? ctx.allowedTools : undefined;
+  const scope =
+    ctx?.worldTurn || ctx?.recipient === "@world" ? "@world" : "@subject";
+  const tools = runtime.toolsFor(actor, scope);
+  const current = ctx?.conversation === scope ? ctx.allowedTools : undefined;
   const operation = sourceOperation(proposal);
   const required = [proposal.tool, operation];
   if (operation === "room_scene_patch") required.push("room_scene_read");
@@ -217,7 +218,17 @@ export function validateWorldProposal(runtime, ctx, input) {
   const actor = runtime.assertActive(ctx);
   let proposal = parseProposal(input);
   assertSource(runtime, ctx, actor);
-  assertToolPermission(runtime, actor, proposal);
+  if (
+    ctx.conversation === "@subject" &&
+    !runtime.worldResidents?.presence(actor.id)
+  )
+    throw Error("GAIA_AVATAR_UNBOUND");
+  assertToolPermission(
+    runtime,
+    actor,
+    proposal,
+    ctx.conversation === "@subject" ? { recipient: "@world" } : undefined,
+  );
   runtime.assertSafeOutput(ctx, JSON.stringify(proposal));
   const operations = roomOperations(proposal);
   if (hasWorldProposalGeometry(operations)) {
@@ -543,7 +554,7 @@ export async function executeWorldProposal(runtime, ctx, item) {
   try {
     const actor = runtime.assertActive(ctx);
     if (
-      ctx.conversation !== "@subject" ||
+      (ctx.conversation !== "@subject" && !ctx.worldTurn) ||
       ctx.runtimeKind ||
       ctx.intentOnly ||
       ctx.scheduleRunId

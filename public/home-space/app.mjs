@@ -852,6 +852,10 @@ async function loadContent() {
 function renderDesktopControls(loading = false) {
   const toggle = $("desktop-toggle"),
     reopen = $("desktop-reopen");
+  const link = $("desktop-world-room");
+  link.hidden = !desktopState?.worldDoor;
+  if (!link.hidden)
+    link.textContent = `管理员房间 · ${desktopState.worldDoor.online ? "在线" : "离线"} · ${desktopState.room.residents.length} 人`;
   toggle.disabled = desktopChanging || loading;
   toggle.textContent = desktopState
     ? desktopState.enabled

@@ -22,6 +22,7 @@ export function bindThread(thread, message, clock, getRoom) {
       speakerType === "administrator" ? "message mine" : "message",
     );
     row.dataset.actor = entry.actor;
+    if (entry.messageId) row.dataset.messageId = entry.messageId;
     const words = element("div", "words");
     const author = element(
       "span",

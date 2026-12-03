@@ -1,5 +1,6 @@
 /* global document, window */
 import test, { after } from "node:test";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -2975,4 +2976,69 @@ test("the shared Habitat renderer starts at the new location and drops a stale r
     1,
   );
   assert.deepEqual(requests.at(-1), [second, "garden", null]);
+});
+
+test("取消来访邀请只向当前门牌发送本次邀请的拒绝", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const connectionId = randomUUID();
+  const requestId = randomUUID();
+  const version = 4;
+  const room = {
+    live: true,
+    connected: true,
+    framework: true,
+    desktopUnified: true,
+    roles: [
+      {
+        id: "fish",
+        name: "小鱼",
+        color: "mint",
+        state: "invited",
+        available: true,
+      },
+    ],
+    messages: [],
+    maxTurns: 6,
+    budget: 5,
+    nextRefill: null,
+    worldDoor: {
+      connectionId,
+      version,
+      mode: "welcome",
+      online: true,
+      requests: [
+        { id: requestId, agentId: "fish", kind: "invite", status: "offered" },
+      ],
+    },
+  };
+  await page.addInitScript((data) => {
+    window.testActions = [];
+    window.nest = {
+      get: async () => ({ data, section: "visits" }),
+      onRoom: (update) => (window.testRoom = update),
+      onSection() {},
+      act: (...args) => window.testActions.push(args),
+    };
+  }, room);
+  await page.goto(pageUrl("type=panel"));
+  const cancel = page.getByRole("button", { name: "取消邀请 · 小鱼" });
+  await cancel.click();
+  assert.deepEqual(await page.evaluate(() => window.testActions), [
+    ["knock-answer", { requestId, accept: false, connectionId, version }],
+  ]);
+  await page.evaluate((next) => window.testRoom(next), {
+    ...room,
+    worldDoor: { ...room.worldDoor, version: version + 1, requests: [] },
+  });
+  await cancel.click();
+  assert.equal(await page.evaluate(() => window.testActions.length), 1);
 });

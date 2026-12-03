@@ -18,7 +18,7 @@ const TURN_ACTION_LIMIT = 8;
 const INTERACTIVE_ACTIONS = new Set(["gesture", "interaction", "window-task"]);
 
 function canAct(runtime, agent, ctx) {
-  if (ctx.desktopUnified)
+  if (ctx.desktopUnified || ctx.worldTurn)
     return runtime.toolsForContext(agent, ctx).includes(DESKTOP_BODY_CONTROL);
   const { state } = rhythmStatus(runtime, agent);
   return (
@@ -29,7 +29,11 @@ function canAct(runtime, agent, ctx) {
 }
 
 function interactiveAvailable(host, ctx, action, greeting, interaction) {
-  if (ctx.desktopUnified && action.type === "gesture" && !greeting)
+  if (
+    (ctx.desktopUnified || ctx.worldTurn) &&
+    action.type === "gesture" &&
+    !greeting
+  )
     return host.client?.bodyInteractions === true;
   return greeting
     ? host.publicBodyAvailable()
@@ -135,7 +139,9 @@ export class DesktopBody {
       host.runtime.updateMaintenance ||
       !host.connected(ctx) ||
       live.visits.get(ctx.agentId) !== visit ||
-      live.turnFor(ctx.agentId) !== entry.turn ||
+      (ctx.worldTurn
+        ? !host.runtime.worldResidents.desktopCurrent(ctx)
+        : live.turnFor(ctx.agentId) !== entry.turn) ||
       (entry.greeting &&
         ((!ctx.desktopUnified && !live.publicEnabled()) ||
           live.visits.get(entry.greeting.recipient) !== entry.greeting.visit ||
@@ -383,11 +389,16 @@ export class DesktopBody {
     const agent = host.runtime.assertActive(ctx);
     const { live, client } = host;
     const visit = live?.visits.get(ctx.agentId);
-    const turn = live?.turnFor(ctx.agentId);
-    const inputAt = ctx.desktopBodyInputAt;
+    const turn = ctx.worldTurn
+      ? { actor: ctx.agentId }
+      : live?.turnFor(ctx.agentId);
+    const inputAt = ctx.worldTurn ? ctx.turnStartedAt : ctx.desktopBodyInputAt;
     if (
-      ctx.runtimeKind !== "desktop" ||
-      !isDesktopConversation(ctx.conversation) ||
+      (ctx.worldTurn
+        ? !host.runtime.worldResidents.desktopCurrent(ctx) ||
+          action.type === "window-task"
+        : ctx.runtimeKind !== "desktop" ||
+          !isDesktopConversation(ctx.conversation)) ||
       !host.connected(ctx) ||
       host.runtime.updateMaintenance ||
       !visit ||
@@ -400,7 +411,7 @@ export class DesktopBody {
 
     if (
       action.type === "small-action" &&
-      (!ctx.desktopUnified || !client.smallActions)
+      (!(ctx.desktopUnified || ctx.worldTurn) || !client.smallActions)
     )
       throw Error("DESKTOP_BODY_UNAVAILABLE");
     const pending = this.pending.get(agent.id);
@@ -527,7 +538,9 @@ export class DesktopBody {
       live.interruptInteractionMovement(agent.id);
     const timeout =
       (action.type === "small-action" && action.operation === "play") ||
-      (ctx.desktopUnified && client.smallActions && action.type === "gesture")
+      ((ctx.desktopUnified || ctx.worldTurn) &&
+        client.smallActions &&
+        action.type === "gesture")
         ? 20000
         : ctx.desktopUnified &&
             ["move", "interaction", "window-task", "approach-window"].includes(

@@ -292,7 +292,8 @@ export function panel(root) {
     edition.textContent = room.live ? "隔离试聊" : "模拟样机";
     if (room.live) {
       select(".door-settings").hidden = false;
-      select("#door-mode").value = room.doorMode ?? "off";
+      select("#door-mode").value =
+        room.worldDoor?.mode ?? room.doorMode ?? "off";
       select("#door-mode").disabled = room.framework && !room.connected;
       const trial = select(".knock-trial");
       trial.hidden = room.subjectKnocks;
@@ -308,11 +309,17 @@ export function panel(root) {
         : room.doorMode === "always"
           ? "试一次来访"
           : "试一次敲门";
-      select(".knock-card").hidden = !room.knock || room.connectionLost;
-      if (room.knock && !room.connectionLost) {
-        const role = room.roles.find(({ id }) => id === room.knock.actor);
+      const pending = room.worldDoor?.requests.find(
+        (request) => request.status === "pending",
+      );
+      const knock = room.worldDoor
+        ? pending && { actor: pending.agentId, text: "" }
+        : room.knock;
+      select(".knock-card").hidden = !knock || room.connectionLost;
+      if (knock && !room.connectionLost) {
+        const role = room.roles.find(({ id }) => id === knock.actor);
         select(".knock-label").textContent =
-          `${role.name}敲门了。${room.knock.text}`;
+          `${role?.name ?? knock.actor}在门廊敲门。${knock.text}`;
       }
     }
     for (const [id, { node, activityCard }] of guests) {
@@ -552,7 +559,17 @@ export function panel(root) {
       taskScope.value = "";
       clearWindowGrant();
       refreshWindowTask();
-    } else window.nest.act("send", text);
+    } else
+      window.nest.act(
+        "send",
+        room.worldDoor
+          ? {
+              requestId: window.crypto.randomUUID(),
+              text,
+              connectionId: room.worldDoor.connectionId,
+            }
+          : text,
+      );
     message.value = "";
     message.focus();
   });
@@ -578,17 +595,36 @@ export function panel(root) {
   });
 
   select("#door-mode").addEventListener("change", (event) =>
-    window.nest.act("door-mode", event.target.value),
+    window.nest.act(
+      "door-mode",
+      room.worldDoor
+        ? {
+            mode: event.target.value,
+            version: room.worldDoor.version,
+            connectionId: room.worldDoor.connectionId,
+          }
+        : event.target.value,
+    ),
   );
   select(".knock-trial").addEventListener("click", () =>
     window.nest.act("knock-trial"),
   );
-  select(".knock-accept").addEventListener("click", () =>
-    window.nest.act("knock-answer", true),
-  );
-  select(".knock-dismiss").addEventListener("click", () =>
-    window.nest.act("knock-answer", false),
-  );
+  function answerKnock(accept) {
+    const door = room.worldDoor;
+    if (!door) return window.nest.act("knock-answer", accept);
+    const pending = door.requests.find(
+      (request) => request.status === "pending",
+    );
+    if (pending)
+      window.nest.act("knock-answer", {
+        requestId: pending.id,
+        accept,
+        connectionId: door.connectionId,
+        version: door.version,
+      });
+  }
+  select(".knock-accept").addEventListener("click", () => answerKnock(true));
+  select(".knock-dismiss").addEventListener("click", () => answerKnock(false));
 
   window.nest.onRoom(update);
   window.nest.onSection(switchSection);

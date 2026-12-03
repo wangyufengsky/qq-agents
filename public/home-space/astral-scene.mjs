@@ -14,7 +14,13 @@ import { renderAstralResident } from "./astral-pet.mjs";
 const svgNamespace = "http://www.w3.org/2000/svg";
 let sceneNumber = 0;
 const viewBox = "-175 -154 350 266";
-const interiors = new Set(["living", "room", "study", "workshop"]);
+const interiors = new Set([
+  "living",
+  "room",
+  "study",
+  "workshop",
+  "admin-room",
+]);
 const roomPalettes = {
   blue: { fabric: "#627f98", paper: "#e0e6dc" },
   rose: { fabric: "#aa7677", paper: "#eee0ce" },

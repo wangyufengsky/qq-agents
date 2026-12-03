@@ -520,6 +520,7 @@ export class DshBackend {
     conversation,
     desktop,
     dream,
+    privateMail,
     desktopUnified,
     prompt,
     inputImages = [],
@@ -552,8 +553,11 @@ export class DshBackend {
       if (session || recovery) throw Error("SESSION_REQUIRES_HANDOFF");
       if (signal.aborted) throw Error("ABORTED");
     }
-    const standalone = Boolean(selection || dream);
-    if (dream && (session || recovery || this.config.preset !== "qq-unified"))
+    const standalone = Boolean(selection || dream || privateMail);
+    if (
+      (dream || privateMail) &&
+      (session || recovery || this.config.preset !== "qq-unified")
+    )
       throw Error("FUNCTIONAL_AGENT_BACKEND_UNSUPPORTED");
     const signature = this.sessionSignature(tools, selection);
     assertSession(session, "dsh", signature);
@@ -609,7 +613,8 @@ export class DshBackend {
         }),
         "session",
       ).sessionId;
-      if (!selection) saveSession({ backend: "dsh", id: sessionId, signature });
+      if (!selection && !privateMail)
+        saveSession({ backend: "dsh", id: sessionId, signature });
     }
     const { promise: done, resolve, reject } = deferred();
     const {
@@ -820,7 +825,7 @@ export class DshBackend {
       ]);
       return { streamReattached: active.interrupted };
     } catch (/** @type {any} */ e) {
-      if (selection) throw e;
+      if (selection || privateMail) throw e;
       if (
         !signal.aborted &&
         (e === unverified ||

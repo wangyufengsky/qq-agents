@@ -34,6 +34,13 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const errors = [];
   page.setDefaultTimeout(8000);
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const setInterval = window.setInterval.bind(window);
+    window.setInterval = (callback, delay, ...args) => {
+      if (delay === 10_000) window.pollAstralWorld ??= callback;
+      return setInterval(callback, delay, ...args);
+    };
+  });
   await page.goto(base + "/home-space/");
   await page.getByRole("link", { name: "前往管理台登录" }).waitFor();
   assert.equal(await page.locator(".astral-island").count(), 0);
@@ -267,8 +274,70 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const tableHotspot = page.locator(
     '#astral-place [data-instance="society:table:living"]',
   );
-  await tableHotspot.press("Enter");
   const tablePanel = page.getByRole("dialog", { name: table.label });
+  await tableHotspot.focus();
+  const originalHotspot = await tableHotspot.elementHandle();
+  const world = runtime.gaia.worldFor("agent-0");
+  const move = world
+    .observe("agent-0")
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === "hall",
+    );
+  assert.equal(
+    world.act("agent-0", { ...move, requestId: "astral-focus-porch" }).status,
+    "succeeded",
+  );
+  await page.evaluate(() => window.pollAstralWorld());
+  await page.waitForFunction((old) => !old.isConnected, originalHotspot);
+  assert.equal(
+    await tableHotspot.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Enter");
+  await tablePanel.getByText("所在场所 · " + living.name).waitFor();
+  await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "society:table:living",
+  );
+
+  const replaced = await tableHotspot.evaluate(async (trigger) => {
+    const fetch = window.fetch;
+    let releaseGraph;
+    let graphRequested;
+    const responseReady = new Promise((resolve) => (graphRequested = resolve));
+    const graphReady = new Promise((resolve) => (releaseGraph = resolve));
+    window.fetch = async (input, options) => {
+      const response = await fetch(input, options);
+      if (input !== "/api/gaia/astral-world") return response;
+      const graph = await response.json();
+      return {
+        status: response.status,
+        ok: response.ok,
+        json() {
+          graphRequested(graph);
+          return graphReady;
+        },
+      };
+    };
+    try {
+      window.pollAstralWorld();
+      const graph = await responseReady;
+      releaseGraph({ ...graph, refreshed: true });
+      // Run the queued world refresh before the facility's dynamic import resumes.
+      trigger.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      return !trigger.isConnected;
+    } finally {
+      window.fetch = fetch;
+    }
+  });
+  assert.equal(replaced, true);
   await tablePanel.getByText("所在场所 · " + living.name).waitFor();
   assert.equal(new URL(page.url()).hash, livingHash);
   await tablePanel.getByRole("button", { name: "返回当前场景" }).click();

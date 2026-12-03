@@ -79,7 +79,8 @@ function setup(
           AGY_STREAM_FIXTURE_CONTROL: controlFile,
         },
       });
-      launches.push({ child, args, logFile, controlFile });
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      launches.push({ child, args, logFile, controlFile, closed });
       return child;
     },
     ...(fakeWorkers
@@ -92,6 +93,8 @@ function setup(
   });
   t.after(async () => {
     await backend.close();
+    // A retired fixture process may still be flushing its final event log.
+    await Promise.all(launches.map((launch) => launch.closed));
     fs.rmSync(root, { recursive: true, force: true });
   });
 

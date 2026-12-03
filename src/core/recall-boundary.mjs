@@ -10,6 +10,8 @@ import {
   isWorldExperience,
   worldExperienceSocietySource,
 } from "../memory/world-experience.mjs";
+import { WORLD } from "./world-scope.mjs";
+import { residentSpeechWasPresented } from "../gaia/resident-signals.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import {
@@ -94,6 +96,52 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     return ["operations", "private-repository"].includes(classes.get(id));
   }
   const worldSourcesCurrent = new Map();
+  const residentSourcesCurrent = new Map();
+  const desktopArchive = /^@desktop(?:$|-)/;
+  const hideLegacyDesktop =
+    !desktopArchive.test(ctx.conversation) &&
+    (runtime.worldResidents?.enabled(ctx.agentId) ||
+      runtime.memory.bind(ctx.agentId).state(WORLD).worldIdentity);
+  function hiddenResidentSource(id) {
+    if (!residentSourcesCurrent.has(id)) {
+      const stored = prepared(
+        runtime.memory.db,
+        `SELECT conversation,origin,direction,kind,payload,body FROM events WHERE agent_id=? AND id=?
+          AND (kind='gaia.heard' OR conversation='@desktop' OR conversation LIKE '@desktop-%')`,
+      ).get(ctx.agentId, id);
+      let current = true;
+      if (stored && desktopArchive.test(stored.conversation))
+        current = !hideLegacyDesktop;
+      else if (stored) {
+        current = false;
+        if (
+          stored.conversation === "@world" &&
+          stored.origin === "gaia" &&
+          stored.direction === "in"
+        ) {
+          try {
+            const source = JSON.parse(stored.payload);
+            const presence = runtime.worldResidents?.presence(ctx.agentId);
+            current =
+              presence?.worldId === source.worldId &&
+              presence?.generation === source.generation &&
+              runtime.gaia.readHistory((db) =>
+                residentSpeechWasPresented(
+                  db,
+                  ctx.agentId,
+                  source,
+                  stored.body,
+                ),
+              );
+          } catch {
+            current = false;
+          }
+        }
+      }
+      residentSourcesCurrent.set(id, current);
+    }
+    return !residentSourcesCurrent.get(id);
+  }
   /** @param {any} runtime @param {string} agentId @param {any} value */
   function propertyGiftStillReadable(runtime, agentId, value) {
     const ref = propertyGiftRef(value.propertyGift);
@@ -216,6 +264,9 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         s.recordId,
       ]),
     ].filter((id) => typeof id === "string");
+    if (hideLegacyDesktop && desktopArchive.test(row?.conversation))
+      return false;
+    if (ids.some(hiddenResidentSource)) return false;
     if (ids.some(hiddenWorldSource)) return false;
     const values = [
       row,

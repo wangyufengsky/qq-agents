@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { WORLD } from "../src/core/world-scope.mjs";
+import { recallBoundary } from "../src/core/recall-boundary.mjs";
+import { config, fixture, settle } from "./helpers.mjs";
+
+function move(world, agentId, target, requestId) {
+  const action = world
+    .observe(agentId)
+    .availableActions.find(
+      (entry) => entry.action === "move" && entry.target === target,
+    );
+  assert.ok(action);
+  assert.equal(
+    world.act(agentId, { ...action, requestId }).status,
+    "succeeded",
+  );
+}
+
+test("real world turns retain venue-labelled hearing, reject late speech, and fence replacement identity", async (t) => {
+  const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
+  const cfg = config(3);
+  cfg.gaia = {
+    ...cfg.gaia,
+    avatarRoles: [a, b, c],
+    lifeEnabled: true,
+    lifeRoles: { [a]: "world", [b]: "world", [c]: "world" },
+  };
+  let now = Date.UTC(2026, 7, 5, 10);
+  let world;
+  let spoken;
+  let phase = "first";
+  const inputs = new Map();
+  const turnActions = [];
+  const { runtime, store } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+    run: async ({
+      agent,
+      callTool,
+      conversation,
+      prompt,
+      saveSession,
+      onUsage,
+      session,
+    }) => {
+      assert.equal(conversation, WORLD);
+      inputs.set(agent.id, { prompt, session });
+      const view = await callTool("gaia_observe", {});
+      if (agent.id === a && phase === "first") {
+        assert.equal(view.place.id, "garden");
+        spoken = await callTool("gaia_say", {
+          requestId: "first-flower",
+          text: "The first flower opened",
+        });
+      }
+      if (agent.id === b && phase === "hearing") {
+        assert.equal(view.place.id, "hall");
+        move(world, b, "garden", "b-reenter");
+        move(world, b, "hall", "b-return-hall");
+        await assert.rejects(
+          callTool("gaia_say", { requestId: "too-late", text: "Late speech" }),
+          /GAIA_VERSION_CONFLICT/,
+        );
+        turnActions.push("stale-rejected");
+      }
+      onUsage({
+        source: "measured",
+        contextTokens: 1200,
+        capacityTokens: 128000,
+      });
+      saveSession({ backend: "codex", id: `world-session-${agent.id}` });
+      return { text: "A draft is not a broadcast" };
+    },
+  });
+  runtime.initializeRuntime();
+  world = runtime.gaia.worldFor(a);
+  const firstB = world.residentPresence(b);
+  move(world, c, "hall", "c-start-elsewhere");
+  const releaseB = runtime.subjectExecution.acquire(b, {});
+  runtime.worldResidents.wake(a, { kind: "fixture-owner-pet" });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(spoken?.status, "succeeded");
+  assert.equal(inputs.has(b), false);
+  assert.doesNotMatch(inputs.get(c).prompt, /first flower opened/);
+
+  move(world, b, "hall", "b-goes-hall");
+  move(world, c, "garden", "c-enters-late");
+  releaseB();
+  phase = "hearing";
+  now += 6_000;
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  const bPrompt = inputs.get(b).prompt;
+  assert.match(bPrompt, /"venue":\{[^\n]*?"placeId":"hall"/);
+  assert.match(
+    bPrompt,
+    new RegExp(
+      `"placeId":"garden","visitEpoch":${firstB.visitEpoch}[^\\n]*The first flower opened`,
+    ),
+  );
+  assert.doesNotMatch(inputs.get(c).prompt, /first flower opened/);
+  assert.deepEqual(turnActions, ["stale-rejected"]);
+  assert.throws(
+    () => world.actionStatus(b, "too-late"),
+    /GAIA_ACTION_NOT_FOUND/,
+  );
+  const memory = store.bind(b);
+  const [heard] = memory.search(
+    { conversation: WORLD, type: "event", q: "flower" },
+    WORLD,
+  ).items;
+  assert.equal(heard.body, "The first flower opened");
+  assert.equal(world.presentedResidentSpeech(b, firstB.generation).length, 1);
+  assert.equal(
+    world.pendingResidentSignals(b, firstB.generation).heard.length,
+    0,
+  );
+
+  phase = "continue";
+  now += 6_000;
+  runtime.worldResidents.wake(b, { kind: "fixture-owner-pet" });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(inputs.get(b).session?.id, "world-session-agent-1");
+  assert.doesNotMatch(inputs.get(b).prompt, /first flower opened/);
+
+  world.bindAvatar(b, "replacement");
+  now += 6_000;
+  runtime.worldResidents.wake(b, { kind: "fixture-owner-pet" });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(inputs.get(b).session?.id, undefined);
+  assert.doesNotMatch(inputs.get(b).prompt, /first flower opened/);
+  assert.equal(
+    recallBoundary(runtime, { agentId: b, conversation: "@subject" }).allowed(
+      heard,
+    ),
+    false,
+  );
+});
+
+test("resident mode and zero-refresh enforce opt-in and bounded autonomous activation", async (t) => {
+  const [a, b, c, d] = ["agent-0", "agent-1", "agent-2", "agent-3"];
+  const cfg = config(4);
+  cfg.gaia = {
+    ...cfg.gaia,
+    avatarRoles: [a, b, c, d],
+    lifeEnabled: true,
+    lifeRoles: { [a]: "world", [b]: "subject", [d]: "subject" },
+  };
+  cfg.agents[1].subject.enabled = true;
+  cfg.desktopHome.maxTurns = 1;
+  cfg.desktopHome.refreshMinutes = 0;
+  let now = Date.UTC(2026, 7, 5, 10);
+  const ran = [];
+  const { runtime } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+    run: async ({ agent }) => {
+      ran.push(agent.id);
+    },
+  });
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(a);
+  world.publishResidentSpeech(world.residentPresence(a), {
+    requestId: "first",
+    text: "First",
+  });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.deepEqual(ran, [b]);
+  assert.equal(
+    world.pendingResidentSignals(c, world.residentPresence(c).generation).heard
+      .length,
+    1,
+  );
+  assert.equal(
+    world.pendingResidentSignals(d, world.residentPresence(d).generation).heard
+      .length,
+    1,
+  );
+
+  now += 60 * 60_000;
+  world.publishResidentSpeech(world.residentPresence(a), {
+    requestId: "second",
+    text: "Second",
+  });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(ran.filter((id) => id === b).length, 1);
+  assert.equal(
+    world.pendingResidentSignals(b, world.residentPresence(b).generation).heard
+      .length,
+    1,
+  );
+});
+
+test("the subject proposes and the resident explicitly decides through the world action authority", async (t) => {
+  const [agent] = ["agent-0"];
+  const cfg = config(1);
+  cfg.gaia = {
+    ...cfg.gaia,
+    avatarRoles: [agent],
+    lifeEnabled: true,
+    lifeRoles: { [agent]: "world" },
+  };
+  cfg.agents[0].subject.enabled = true;
+  cfg.agents[0].subject.inboxEnabled = true;
+  cfg.agents[0].tools.push("gaia_act", "gaia_action_status");
+  let world;
+  let receipt;
+  const { runtime } = fixture(t, {
+    cfg,
+    run: async ({ callTool, conversation, prompt }) => {
+      assert.equal(conversation, WORLD);
+      assert.match(prompt, /head-to-hall/);
+      receipt = await callTool("subject_inbox_decide", {
+        id: proposal.id,
+        action: "accept",
+        reason: "I want to see who is there.",
+        expectedRevision: proposal.revision,
+      });
+    },
+  });
+  runtime.initializeRuntime();
+  world = runtime.gaia.worldFor(agent);
+  const action = world
+    .observe(agent)
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === "hall",
+    );
+  assert.ok(action);
+  const proposal = await runtime.withContext(agent, "@subject", (ctx) =>
+    runtime.callTool(ctx, "subject_inbox_submit", {
+      requestId: "head-to-hall",
+      proposal: {
+        kind: "world-action",
+        tool: "gaia_act",
+        parameters: action,
+        note: "head-to-hall",
+      },
+    }),
+  );
+  assert.equal(proposal.status, "pending");
+  assert.equal(world.residentPresence(agent).placeId, "garden");
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(receipt?.status, "executed");
+  assert.equal(world.residentPresence(agent).placeId, "hall");
+});
+
+test("explicit desktop pause carries across cutover and QQ waits for the resident model to finish", async (t) => {
+  const id = "agent-0";
+  const cfg = config(1);
+  cfg.gaia = {
+    ...cfg.gaia,
+    avatarRoles: [id],
+    lifeEnabled: true,
+    lifeRoles: { [id]: "world" },
+  };
+  const input = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  t.after(() => finish.resolve());
+  const calls = [];
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run: async ({ conversation }) => {
+      calls.push(conversation);
+      if (conversation === WORLD) {
+        input.resolve();
+        await finish.promise;
+      }
+    },
+  });
+  const memory = store.bind(id);
+  memory.setState("@desktop", { paused: true });
+  runtime.initializeRuntime();
+  runtime.worldResidents.wake(id, { kind: "fixture-owner-pet" });
+  runtime.worldResidents.tick();
+  assert.equal(memory.state(WORLD).paused, true);
+  assert.deepEqual(calls, []);
+
+  memory.setState(WORLD, { ...memory.state(WORLD), paused: false });
+  runtime.worldResidents.tick();
+  await input.promise;
+  const status = runtime.conversations.request(id, "private:30000", "private", {
+    immediate: true,
+  });
+  assert.equal(status.queued, true);
+  assert.deepEqual(calls, [WORLD]);
+  finish.resolve();
+  await settle(runtime);
+  runtime.conversations.tick();
+  await settle(runtime);
+  assert.deepEqual(calls, [WORLD, "private:30000"]);
+});
