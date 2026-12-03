@@ -1,5 +1,10 @@
 import { openHabitat } from "./habitat.js";
-import { areaAction, areaActions, areaKind } from "./area-kinds.mjs";
+import {
+  areaAction,
+  areaActions,
+  areaKind,
+  usesPackagedPaperScene,
+} from "./area-kinds.mjs";
 import { createSocialView } from "./social.mjs";
 import { decorateSceneObject } from "./scene-decoration.mjs";
 import { catalog, paperAssetUrl } from "../home-preview/catalog.mjs";
@@ -577,10 +582,10 @@ async function refresh(animate = false, signal, projectedPaper) {
     }
     if (paper?.desktop && !desktopChanging) applyDesktopStatus(paper.desktop);
     const next =
-      areaKind(nextRoute.type).route.paper.synthetic && !astralMode
+      !astralMode && usesPackagedPaperScene(nextRoute.type)
         ? {
             rosterRevision: info.rosterRevision,
-            layout: makeScene(template(nextRoute), "study"),
+            layout: makeScene(template(nextRoute), nextRoute.type),
             capabilities: { write: false },
             layoutRevision: 0,
           }
@@ -1870,7 +1875,7 @@ function paperDemand() {
 function paperSceneDenied(scene, target) {
   return scene
     ? scene.capabilities.read === false
-    : astralMode || !areaKind(target.type).route.paper.synthetic;
+    : astralMode || !usesPackagedPaperScene(target.type);
 }
 
 async function receivePaper(value, signal, page, content, desktop) {

@@ -1,6 +1,9 @@
 // @ts-check
 import { createHash } from "node:crypto";
-import { areaKind } from "../../public/home-space/area-kinds.mjs";
+import {
+  areaKind,
+  usesPackagedPaperScene,
+} from "../../public/home-space/area-kinds.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 
 /** @param {object} value */
@@ -69,16 +72,12 @@ export function paperProjection(
   if (type === null) return undefined;
   const owner = query.get("paperOwner");
   const reader = query.get("paperReader");
-  if (
-    !["living", "hall", "room", "study"].includes(type) ||
-    (type === "room" ? !owner : owner !== null || reader !== null)
-  )
+  const { paper, ownedRoom } = areaKind(type).route;
+  if (!paper || (ownedRoom ? !owner : owner !== null || reader !== null))
     throw Error("INVALID_REQUEST");
 
-  // The standalone study uses a packaged paper scene. World facilities read
-  // their actual scene through the existing server policy.
   let scene = null;
-  if (!(standalone && areaKind(type).route.paper.synthetic)) {
+  if (!(standalone && usesPackagedPaperScene(type))) {
     try {
       scene = runtime.home.read(type, owner ?? undefined);
     } catch (error) {

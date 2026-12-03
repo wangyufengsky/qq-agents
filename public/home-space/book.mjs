@@ -33,11 +33,10 @@ export function renderBookScene(options) {
 /** @param {BookRoute | null} from @param {BookRoute} to */
 export function turnDirection(from, to) {
   if (!from) return 0;
-  const nextOrder = areaKind(to.type).route.paper.order;
-  const previousOrder = areaKind(from.type).route.paper.order;
-  return Math.sign(
-    nextOrder - previousOrder || (to.page || 1) - (from.page || 1),
-  );
+  const next = areaKind(to.type).route.paper;
+  const previous = areaKind(from.type).route.paper;
+  const areaChange = next && previous ? next.order - previous.order : 0;
+  return Math.sign(areaChange || (to.page || 1) - (from.page || 1));
 }
 
 /** @param {HTMLElement} stage */
