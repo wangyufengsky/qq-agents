@@ -29,7 +29,8 @@ import { storyAdmin, storyInput } from "./home/story-circle.mjs";
 import { contactItems } from "./core/subject-inbox-sources.mjs";
 import { residentArt } from "./home/resident-art.mjs";
 import { roleRest, subjectInboxEnabled } from "./core/role-rest.mjs";
-import { serveHomePreview } from "./home/static.mjs";
+import { serveHomePreview, servePackagedFile } from "./home/static.mjs";
+import { assetQuery } from "./home/static-response.mjs";
 import { serveAstralPetAssets } from "./home/astral-pet-assets.mjs";
 import { withInteraction } from "./core/closeness.mjs";
 import { readFileText } from "./tools/file-text.mjs";
@@ -250,6 +251,7 @@ export function createServer({
 }) {
   const relayToken = deriveRelayToken(token);
   const desktopKey = desktopToken(token);
+  const buildQuery = assetQuery(runtime.framework?.version.buildDigest);
   let stopping = false,
     closing;
   const requests = new Set();
@@ -330,13 +332,13 @@ export function createServer({
     try {
       if (stopping || runtime.closed) throw Error("RUNTIME_CLOSING");
       const url = new URL(req.url, "http://" + req.headers.host);
-      if (await serveAstralPetAssets(req, res, url.pathname)) return;
-      if (serveHomePreview(req, res, url.pathname)) return;
+      if (await serveAstralPetAssets(req, res, url, buildQuery)) return;
+      if (await serveHomePreview(req, res, url, buildQuery)) return;
       const gardenResource =
         url.pathname.startsWith("/garden-art/") &&
         isGardenArtResource(url.pathname.slice("/garden-art/".length));
       if (
-        req.method === "GET" &&
+        ["GET", "HEAD"].includes(req.method) &&
         (gardenResource ||
           [
             "/",
@@ -380,21 +382,20 @@ export function createServer({
           url.pathname === "/" ? "index.html" : url.pathname.slice(1);
         const resource = path.join(publicDir, file);
         if (!fs.existsSync(resource)) return deny("NOT_FOUND", 404);
-        res.writeHead(200, {
-          "content-type": file.endsWith(".webp")
-            ? "image/webp"
-            : file.endsWith(".html")
-              ? "text/html; charset=utf-8"
-              : file.endsWith(".js")
-                ? "text/javascript; charset=utf-8"
-                : "text/css; charset=utf-8",
-          "cache-control": "no-store",
-          "referrer-policy": "no-referrer",
-          "x-content-type-options": "nosniff",
-          "content-security-policy":
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        });
-        res.end(fs.readFileSync(resource));
+        await servePackagedFile(
+          req,
+          res,
+          url,
+          file,
+          {
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+            "x-content-type-options": "nosniff",
+            "content-security-policy":
+              "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+          },
+          buildQuery,
+        );
         return;
       }
       if (url.pathname === "/api/desktop-home/events") {

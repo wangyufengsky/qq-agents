@@ -1,3 +1,4 @@
+import { projectionAccessDenied } from "./projection-poll.mjs";
 import {
   checkAstralBlueprintSize,
   validateAstralBlueprint,
@@ -19,10 +20,10 @@ function button(label) {
 export function openAstralDesign({
   place,
   token,
-  draft,
   loadLatest,
   onSaved,
   onClose,
+  onInvalid,
 }) {
   const dialog = node("dialog");
   dialog.className = "astral-dialog astral-design";
@@ -36,7 +37,7 @@ export function openAstralDesign({
   const formatted = (blueprint) =>
     blueprint ? JSON.stringify(blueprint, null, 2) : "";
   let original = formatted(place.blueprint);
-  field.value = draft?.text ?? original;
+  field.value = original;
   const hint = node("p", "粘贴或编辑 JSON。存储上限为 64,000 字节（UTF-8）。");
   const stage = node("div");
   stage.className = "astral-stage astral-design-preview";
@@ -59,10 +60,9 @@ export function openAstralDesign({
   document.getElementById("astral-home").append(dialog);
 
   const controller = new AbortController();
-  let pending = draft?.pending;
+  let pending;
   let sending = false;
-  let conflict = Boolean(draft && draft.revision !== place.blueprintRevision);
-  let authLost = false;
+  let conflict = false;
   let committed;
   function paint(blueprint) {
     stage.replaceChildren(renderAstralScene({ ...place, blueprint }));
@@ -90,7 +90,7 @@ export function openAstralDesign({
     clear.disabled =
       sending || conflict || committed !== undefined || !place.blueprint;
     close.disabled = sending;
-    reload.hidden = !conflict || authLost;
+    reload.hidden = !conflict;
     reload.disabled = sending;
   }
 
@@ -118,16 +118,7 @@ export function openAstralDesign({
         cache: "no-store",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
       });
-      if ([401, 403].includes(response.status)) {
-        authLost = true;
-        conflict = true;
-        field.value = original = "";
-        current.textContent = "";
-        stage.replaceChildren();
-        pending = undefined;
-        status.textContent = "图纸权限已变化，请关闭后重新登录。";
-        return;
-      }
+      if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
         if (
@@ -222,10 +213,6 @@ export function openAstralDesign({
   }
   dialog.addEventListener("close", releaseDialog);
   paint(place.blueprint);
-  if (conflict) {
-    showCurrent();
-    status.textContent = "草稿已恢复。场所图纸已变化，请重新读取当前版本。";
-  } else if (draft) status.textContent = "已恢复尚未保存的草稿。";
   updateControls();
   dialog.showModal();
   const dispose = () => {
@@ -234,9 +221,5 @@ export function openAstralDesign({
     releaseDialog();
   };
   dispose.approveClose = canClose;
-  dispose.captureDraft = () =>
-    !authLost && committed === undefined && field.value !== original
-      ? { text: field.value, revision: place.blueprintRevision, pending, token }
-      : undefined;
   return dispose;
 }

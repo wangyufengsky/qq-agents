@@ -9,12 +9,14 @@ import {
 import { astralPet } from "../public/home-space/astral-pet.mjs";
 
 test("bundled astral pets expose the same packs and assets without runtime access", async (t) => {
+  const buildQuery = "?v=5970bd4ced8a48f9";
   const server = createServer(async (req, res) => {
     if (
       await serveAstralPetAssets(
         req,
         res,
-        new URL(req.url, "http://local").pathname,
+        new URL(req.url, "http://local"),
+        buildQuery,
       )
     )
       return;
@@ -27,6 +29,7 @@ test("bundled astral pets expose the same packs and assets without runtime acces
     "http://127.0.0.1:" + server.address().port + "/home-space/pet-assets/";
   const response = await fetch(base + "catalog.json");
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
   const { packs, frame, attribution } = await response.json();
   assert.deepEqual(Object.keys(packs).sort(), ["cat", "dragon", "fish"]);
   assert.deepEqual(frame, { width: 640, height: 360, columns: 8 });
@@ -34,14 +37,32 @@ test("bundled astral pets expose the same packs and assets without runtime acces
   for (const [role, pack] of Object.entries(packs)) {
     assert.ok(pack.actions.some(({ name }) => name === pack.idle));
     assert.ok(pack.actions.some(({ category }) => category === "小动作"));
-    const portrait = await fetch(base + role + "/idle.webp");
+    assert.ok(pack.portrait.endsWith(buildQuery));
+    const portrait = await fetch(new URL(pack.portrait, base));
     assert.equal(portrait.headers.get("content-type"), "image/webp");
+    assert.equal(
+      portrait.headers.get("cache-control"),
+      "public, max-age=31536000, immutable",
+    );
+    const unversioned = await fetch(base + role + "/idle.webp", {
+      method: "HEAD",
+    });
+    assert.equal(unversioned.headers.get("cache-control"), "no-cache");
+    const revalidated = await fetch(base + role + "/idle.webp", {
+      headers: { "if-none-match": portrait.headers.get("etag") },
+    });
+    assert.equal(revalidated.status, 304);
     const bytes = Buffer.from(await portrait.arrayBuffer());
     assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
     assert.ok(bytes.length < 100_000);
     const idle = pack.actions.find(({ name }) => name === pack.idle);
+    assert.ok(idle.url.endsWith(buildQuery));
     const sheet = await fetch(new URL(idle.url, base), { method: "HEAD" });
     assert.equal(sheet.status, 200);
+    assert.equal(
+      sheet.headers.get("cache-control"),
+      "public, max-age=31536000, immutable",
+    );
     assert.ok(Number(sheet.headers.get("content-length")) > bytes.length);
     assert.equal((await sheet.arrayBuffer()).byteLength, 0);
   }

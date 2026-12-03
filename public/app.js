@@ -256,6 +256,7 @@ $("#token").onkeydown = (e) => {
   if (e.key === "Enter") $("#login-button").click();
 };
 $("#logout").onclick = () => {
+  if (!leaveGarden()) return;
   if (typeof closeVisits === "function") closeVisits();
   sessionStorage.removeItem("qq-unified-token");
   location.reload();
@@ -645,7 +646,16 @@ const lastPage = {};
 const validPage = (p) =>
   Object.values(sections).some((s) => s.pages.includes(p));
 if (!validPage(tab)) tab = "overview";
-let currentLocationKey, requestedTranscriptFilter;
+let currentLocationKey, requestedTranscriptFilter, gardenPage;
+let consolePosition = 0;
+let consoleUrl;
+function leaveGarden(nextPage) {
+  if (nextPage === "garden" || !gardenPage) return true;
+  if (!gardenPage.confirmLeave()) return false;
+  gardenPage.dispose();
+  gardenPage = undefined;
+  return true;
+}
 function syncConsoleLocation(section) {
   if (!globalThis.history || !config) return;
   const scoped = ["role", "dreams", "transcripts"].includes(section);
@@ -660,25 +670,53 @@ function syncConsoleLocation(section) {
   requestedTranscriptFilter = undefined;
   if (agent) url.searchParams.set("agentId", agent);
   else url.searchParams.delete("agentId");
-  if (currentLocationKey === undefined)
-    history.replaceState({ ...history.state, consolePage: true }, "", url);
-  else {
+  if (currentLocationKey === undefined) {
+    consolePosition = history.state?.consolePosition ?? 0;
+    history.replaceState(
+      { ...history.state, consolePage: true, consolePosition },
+      "",
+      url,
+    );
+  } else {
     history.replaceState({ ...history.state, scroll: globalThis.scrollY }, "");
-    history.pushState({ consolePage: true, fromConsole: true }, "", url);
+    history.pushState(
+      {
+        consolePage: true,
+        fromConsole: true,
+        consolePosition: ++consolePosition,
+      },
+      "",
+      url,
+    );
     globalThis.scrollTo(0, 0);
   }
+  consoleUrl = url;
   currentLocationKey = key;
 }
 globalThis.addEventListener?.("popstate", () => {
   if (!config) return;
   const q = new URLSearchParams(location.search);
   const page = q.get("view");
-  tab =
+  const nextPage =
     page === "memory" && q.get("type") === "diary"
       ? "diary"
       : validPage(page)
         ? page
         : "overview";
+  if (!leaveGarden(nextPage)) {
+    // Undo the history traversal so the destination keeps its own entry.
+    const distance = consolePosition - history.state?.consolePosition;
+    if (distance) history.go(distance);
+    else
+      history.replaceState(
+        { consolePage: true, consolePosition },
+        "",
+        consoleUrl,
+      );
+    return;
+  }
+  if (nextPage === "garden" && gardenPage) return;
+  tab = nextPage;
   roleId = q.get("agentId") || roleId;
   if ($("#editor").open) $("#editor").close();
   currentLocationKey = undefined;
@@ -815,6 +853,10 @@ function renderSectionBar(section) {
   if (add) add.onclick = () => action(() => operate("add", "agents"));
 }
 function render() {
+  if (!leaveGarden(tab)) {
+    tab = "garden";
+    return;
+  }
   memorySearchRequest++;
   memoryReaderRequest++;
   if (typeof closeVisits === "function") closeVisits();
@@ -878,7 +920,8 @@ function render() {
     return;
   }
   if (tab === "garden") {
-    renderGarden();
+    if (gardenPage) gardenPage.refresh();
+    else gardenPage = renderGarden();
     return;
   }
   if (tab === "dreams") {

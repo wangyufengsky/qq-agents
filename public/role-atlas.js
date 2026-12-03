@@ -1,4 +1,5 @@
 // Each destination keeps its existing data owner and administrative controls.
+const bundledArtQuery = "";
 const atlasGroups = [
   ["自我与内心", ["appearance", "mind", "subject", "mood", "dreams"]],
   ["经历与相处", ["activity", "diary", "memory", "people", "visits"]],
@@ -30,7 +31,7 @@ function renderAtlas() {
   }
   const h = homeData?.agents?.find((x) => x.agentId === role.id);
   const portrait = ["fish", "dragon", "cat"].includes(h?.portrait)
-    ? `<img alt="" src="/role-art/${h.portrait}.webp">`
+    ? `<img alt="" src="/role-art/${h.portrait}.webp${bundledArtQuery}">`
     : `<span class="atlas-monogram">${esc(avatarChar(role.name))}</span>`;
   const node = (page, sub) =>
     atlasLink(

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { frameworkBuildDigest } from "../src/core/framework-knowledge.mjs";
 import { catalog } from "../public/home-preview/catalog.mjs";
 import { createTemplate } from "../public/home-preview/templates.mjs";
 import {
@@ -189,13 +191,6 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
   assert.equal(image.status, 200);
   assert.equal(image.headers.get("content-type"), "image/webp");
   assert.equal(await image.text(), "");
-  const font = await fetch(base + "/home-space/paper-nest-hand-v1.530.woff2", {
-    method: "HEAD",
-  });
-  assert.equal(font.status, 200);
-  assert.equal(font.headers.get("content-type"), "font/woff2");
-  assert.match(font.headers.get("cache-control"), /immutable/);
-  assert.equal(await font.text(), "");
   assert.equal((await fetch(base + "/home-space/unknown.woff2")).status, 404);
   assert.equal(
     (await fetch(base + "/home-space/")).headers.get("cache-control"),
@@ -233,4 +228,112 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
   });
   assert.equal(foreignHost, 403);
   assert.equal((await fetch(base + "/api/config")).status, 401);
+});
+
+test("packaged home assets revalidate scripts and styles, and cache only versioned images and fonts indefinitely", async (t) => {
+  const f = fixture(t);
+  const token = "test-admin-token-placeholder";
+  const buildDigest = frameworkBuildDigest(
+    fileURLToPath(new URL("..", import.meta.url)),
+  );
+  f.runtime.framework = { version: { buildDigest } };
+  const app = createServer({ runtime: f.runtime, token });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+  for (const path of [
+    "/home-space/astral-world.mjs",
+    "/home-space/paper-font.css",
+    "/garden-art/art.js",
+    "/garden-art/art.css",
+    "/role-atlas.js",
+    "/dream.css",
+  ]) {
+    const first = await fetch(base + path);
+    assert.equal(first.status, 200, path);
+    assert.equal(first.headers.get("cache-control"), "no-cache", path);
+    const etag = first.headers.get("etag");
+    assert.ok(etag, path);
+    await first.arrayBuffer();
+
+    const second = await fetch(base + path, {
+      headers: { "if-none-match": `"outdated", W/${etag}` },
+    });
+    assert.equal(second.status, 304, path);
+    assert.equal(second.headers.get("etag"), etag, path);
+    assert.equal((await second.arrayBuffer()).byteLength, 0, path);
+  }
+
+  const fontCss = await (
+    await fetch(base + "/home-space/paper-font.css")
+  ).text();
+  const fontPath = fontCss.match(
+    /paper-nest-hand-common\.woff2\?v=[a-f0-9]+/,
+  )[0];
+  const gardenCss = await (await fetch(base + "/garden-art/art.css")).text();
+  const query = "?v=" + buildDigest.slice(0, 16);
+  assert.ok(gardenCss.includes("paper.webp" + query));
+  assert.ok(
+    (await (await fetch(base + "/garden-art/art.js")).text()).includes(
+      `const bundledArtQuery = "${query}";`,
+    ),
+  );
+  assert.ok(
+    (await (await fetch(base + "/dream.css")).text()).includes(
+      "moon-lake.webp" + query,
+    ),
+  );
+  assert.ok(
+    (await (await fetch(base + "/role-atlas.js")).text()).includes(
+      `const bundledArtQuery = "${query}";`,
+    ),
+  );
+  const storyCss = await (await fetch(base + "/home-space/stories.css")).text();
+  const storyArt = storyCss.match(/story-header\.webp\?v=[a-f0-9]+/)[0];
+  for (const [path, type] of [
+    ["/home-space/" + fontPath, "font/woff2"],
+    ["/home-space/" + storyArt, "image/webp"],
+    ["/garden-art/soil-normal.webp" + query, "image/webp"],
+    ["/garden-art/paper.webp" + query, "image/webp"],
+    ["/dream-art/moon-lake.webp" + query, "image/webp"],
+    ["/role-art/fish.webp" + query, "image/webp"],
+    [
+      `/home-preview/${catalog.door.file}?v=${catalog.door.sha256.slice(0, 16)}`,
+      "image/webp",
+    ],
+  ]) {
+    const response = await fetch(base + path, { method: "HEAD" });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("content-type"), type, path);
+    assert.equal(
+      response.headers.get("cache-control"),
+      "public, max-age=31536000, immutable",
+      path,
+    );
+    if (type === "font/woff2") {
+      const length = Number(response.headers.get("content-length"));
+      assert.ok(length > 0 && length <= 1_500_000);
+    }
+    assert.equal((await response.arrayBuffer()).byteLength, 0, path);
+
+    const unversioned = path.split("?")[0];
+    for (const url of [unversioned, unversioned + "?v=outdated"]) {
+      const legacy = await fetch(base + url, { method: "HEAD" });
+      assert.equal(legacy.status, 200, url);
+      assert.equal(legacy.headers.get("cache-control"), "no-cache", url);
+    }
+  }
+  for (const path of [
+    "/",
+    "/home-space/",
+    "/home-space/stories/",
+    "/api/home/overview",
+  ]) {
+    const response = await fetch(base + path, {
+      headers: { "x-admin-token": token, "if-none-match": "*" },
+    });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("cache-control"), "no-store", path);
+    assert.equal(response.headers.get("etag"), null, path);
+    await response.arrayBuffer();
+  }
 });

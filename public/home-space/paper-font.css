@@ -1,0 +1,12 @@
+@font-face {
+  font-family: "Paper Nest Hand";
+  src: url("./paper-nest-hand-common.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --paper-hand:
+    "Paper Nest Hand", "Kaiti SC", "STKaiti", KaiTi, "Songti SC", SimSun, serif;
+}

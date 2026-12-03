@@ -192,12 +192,18 @@ try {
   }
   await go();
   check(
-    "local handwriting font loaded",
-    await page.evaluate(
-      () =>
-        document.fonts.check('18px "Paper Nest Hand"', "纸页小窝") &&
-        getComputedStyle(document.body).fontFamily.includes("Paper Nest Hand"),
-    ),
+    "local handwriting font is used for paper titles",
+    await page.locator("#brand-home").evaluate(async (brand) => {
+      await document.fonts.ready;
+      return (
+        [...document.fonts].some(
+          (font) =>
+            font.family === "Paper Nest Hand" && font.status === "loaded",
+        ) &&
+        getComputedStyle(brand).fontFamily.includes("Paper Nest Hand") &&
+        !getComputedStyle(document.body).fontFamily.includes("Paper Nest Hand")
+      );
+    }),
   );
   check(
     "separate console return and no example entry",
@@ -420,7 +426,9 @@ try {
         return (
           images.length === 2 &&
           images.every((img) => img.complete && img.naturalWidth > 0) &&
-          images.some((img) => img.src.endsWith("/gift-origami-dragon.webp"))
+          images.some((img) =>
+            new URL(img.src).pathname.endsWith("/gift-origami-dragon.webp"),
+          )
         );
       });
       check(`shelf uses loaded gift stickers at ${width}px`, true);

@@ -1,12 +1,6 @@
-@font-face {
-  font-family: "Paper Nest Hand";
-  src: url("/home-space/paper-nest-hand-v1.530.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
+@import "./paper-font.css";
+
 :root {
-  --hand: "Paper Nest Hand", "Kaiti SC", KaiTi, cursive;
   --wood: #bc8750;
   --wood-edge: #9c6e3c;
   --wood-grain: repeating-linear-gradient(
@@ -16,9 +10,23 @@
     transparent 5px 12px
   );
 }
-body,
-body * {
-  font-family: var(--hand) !important;
+#paper-home
+  :is(
+    .brand,
+    h1,
+    h2,
+    h3,
+    .home-text,
+    .guide-cover p,
+    .guide-page p,
+    .board-note-body,
+    .board-body,
+    .board-text,
+    .letter-address strong,
+    .letter-title,
+    .social-letters .social-body
+  ) {
+  font-family: var(--paper-hand);
   font-synthesis: none;
 }
 body {
@@ -31,10 +39,7 @@ select,
 textarea {
   font-size: inherit;
 }
-h1,
-h2,
-h3,
-strong {
+#paper-home :is(h1, h2, h3) {
   font-weight: 400;
 }
 .masthead {

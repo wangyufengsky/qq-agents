@@ -1,3 +1,4 @@
+import { catalog, paperAssetUrl } from "../home-preview/catalog.mjs";
 import { paperElement as el } from "../home-preview/paper-board.mjs";
 
 const states = {
@@ -541,10 +542,7 @@ export function createSocialView({
         envelope.className = "letter-envelope";
         envelope.dataset.letterId = item.id;
         envelope.setAttribute("aria-label", `展开${letterTitle(item)}`);
-        art.src = new URL(
-          "../home-preview/assets/envelope.webp",
-          import.meta.url,
-        ).href;
+        art.src = paperAssetUrl(catalog.envelope);
         art.alt = "";
         art.draggable = false;
         const title = el("strong", "", letterTitle(item));

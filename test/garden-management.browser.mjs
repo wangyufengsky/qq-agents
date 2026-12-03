@@ -114,10 +114,11 @@ test("management console opens the garden, edits its catalog and trades from the
         globalThis.document.querySelectorAll(".garden-art-soil"),
       ).filter((img) => img.complete && img.naturalWidth > 0).length === 9,
   );
-  const seedling = "**/garden-art/plant-seedling.webp";
+  const seedling = /\/garden-art\/plant-seedling\.webp(?:\?.*)?$/;
   await page.route(seedling, (route) => route.abort());
   const failedImage = page.waitForEvent("requestfailed", {
-    predicate: (req) => req.url().endsWith("/plant-seedling.webp"),
+    predicate: (req) =>
+      new URL(req.url()).pathname.endsWith("/plant-seedling.webp"),
   });
   const detail = page.locator(".garden-inspector");
   await detail.getByRole("button", { name: "播种" }).click();
@@ -277,7 +278,7 @@ test("management console opens the garden, edits its catalog and trades from the
   await secondPlot.getByText("雾紫绣球", { exact: true }).waitFor();
   await secondPlot.getByText("开花", { exact: true }).waitFor();
   await secondPlot
-    .locator('img[src$="/plant-hydrangea-mature.webp"]')
+    .locator('img[src*="/plant-hydrangea-mature.webp"]')
     .evaluate((image) => image.decode());
   await detail.getByRole("button", { name: "看这株 · 生长手帐" }).click();
   await journal.getByText(/雾紫绣球/).waitFor();
@@ -470,11 +471,11 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
     2,
   );
   const candy = shelf.locator("article", { hasText: "薄荷糖罐" });
-  await candy.locator('img[src$="/gift-catnip-candy.webp"]').waitFor();
+  await candy.locator('img[src*="/gift-catnip-candy.webp"]').waitFor();
   await page.waitForFunction(() =>
     Array.from(
       globalThis.document.querySelectorAll(
-        '.garden-merchant img[src$="/gift-catnip-candy.webp"]',
+        '.garden-merchant img[src*="/gift-catnip-candy.webp"]',
       ),
     ).some((img) => img.complete && img.naturalWidth > 0),
   );
@@ -634,7 +635,7 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
   await page.getByRole("button", { name: "我的物品", exact: true }).click();
   const sketch = page.locator(".garden-good").filter({ hasText: "花园速写画" });
   await sketch.waitFor();
-  await sketch.locator("img[src$='/gift-wrapped.webp']").waitFor();
+  await sketch.locator("img[src*='/gift-wrapped.webp']").waitFor();
   await sketch.getByText("查看物品", { exact: true }).click();
   await sketch.getByText("花园纪念品", { exact: true }).waitFor();
   await sketch.getByText(/速写师画下了.*薄荷盆栽.*樱桃小萝卜/).waitFor();
@@ -661,7 +662,7 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
   const feather = page
     .locator(".garden-good")
     .filter({ hasText: "候鸟羽毛书签" });
-  await feather.locator("img[src$='/gift-wrapped.webp']").waitFor();
+  await feather.locator("img[src*='/gift-wrapped.webp']").waitFor();
 
   assert.deepEqual(errors, []);
 });

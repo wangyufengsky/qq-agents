@@ -310,6 +310,28 @@ export function isPublicAstralIslandSource(runtime, source) {
   });
 }
 
+/** @param {Db} db */
+function mapSlots(db) {
+  const builtIn = ["living", "garden", "study", PORCH, ADMIN_ROOM];
+  const slots = new Map(builtIn.map((id, index) => [id, index]));
+  // Keep a place's position when its owner leaves and reserve slots for both
+  // construction paths. Their creation records remain in the world database.
+  const rooms = db.prepare("SELECT room_id FROM avatars ORDER BY rowid").all();
+  const islands = db
+    .prepare(
+      `SELECT place_id,event_seq FROM habitat_world_islands
+    UNION ALL SELECT place_id,event_seq FROM creation_spaces ORDER BY event_seq`,
+    )
+    .all();
+  rooms.forEach(({ room_id }, index) =>
+    slots.set(String(room_id), builtIn.length + index * 2),
+  );
+  islands.forEach(({ place_id }, index) =>
+    slots.set(String(place_id), builtIn.length + index * 2 + 1),
+  );
+  return slots;
+}
+
 /** @param {any} runtime */
 export function astralWorld(runtime) {
   // Cold identity initialization writes and must precede the read snapshot.
@@ -330,6 +352,7 @@ export function astralWorld(runtime) {
       ).length,
     };
     const roles = occupants(runtime, db);
+    const slots = mapSlots(db);
     const rooms = new Map(
       [...roles.values()].map((v) => [v.roomId, v.resident]),
     );
@@ -360,6 +383,7 @@ export function astralWorld(runtime) {
           ? furnishings(runtime, kind, owner?.id, undefined)
           : {};
         const garden = kind === "garden" ? bedsAndServices(db) : undefined;
+        const mapSlot = slots.get(id);
         return [
           {
             id,
@@ -370,6 +394,7 @@ export function astralWorld(runtime) {
               : adminRoom
                 ? {}
                 : { canDesign: true, ...publicDesign(db, id) }),
+            ...(mapSlot !== undefined && { mapSlot }),
             ...(doorSign && (id === PORCH || adminRoom) && { door: doorSign }),
             ...(adminRoom &&
               room && {

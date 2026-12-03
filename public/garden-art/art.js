@@ -170,11 +170,16 @@ export function gardenIconFile(group, kind) {
   return kinds.includes(kind) ? `${group}-${kind}.webp` : null;
 }
 
+// The HTTP server sets this to the current build's asset query.
+const bundledArtQuery = "";
+
 /** @param {string} file */
-const browserUrl = (file) => new URL(file, import.meta.url).href;
+export function gardenArtUrl(file) {
+  return new URL(file + bundledArtQuery, import.meta.url).href;
+}
 
 /** @param {Layer[]} layers @param {(file:string)=>string|undefined} [url] */
-export function gardenArtMarkup(layers, url = browserUrl) {
+export function gardenArtMarkup(layers, url = gardenArtUrl) {
   const images = layers
     .map(({ file, layer }) => {
       const src = url(file);
@@ -189,7 +194,7 @@ export function gardenArtMarkup(layers, url = browserUrl) {
 }
 
 /** @param {"weather"|"event"|"gift"|"crop"|"supply"} group @param {string} kind @param {(file:string)=>string|undefined} [url] */
-export function gardenIconMarkup(group, kind, url = browserUrl) {
+export function gardenIconMarkup(group, kind, url = gardenArtUrl) {
   const file = gardenIconFile(group, kind);
   const src = file && url(file);
   return src

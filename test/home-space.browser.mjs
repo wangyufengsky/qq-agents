@@ -6,6 +6,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 import { fixture, config, context } from "./helpers.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
+import { performGardenAction } from "../src/home/garden-console.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { createServer } from "../src/server.mjs";
 if (!process.env.CHROME_PATH) throw Error("CHROME_PATH_REQUIRED");
@@ -23,6 +24,18 @@ const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
 f.runtime.transports.get("qq-2").connected = false;
 f.runtime.syncGaia();
 const world = f.runtime.gaia.worldFor("agent-0");
+f.runtime.home.garden.initialize(f.runtime.now());
+const plant = performGardenAction(
+  f.runtime,
+  {
+    kind: "admin",
+    id: "administrator",
+  },
+  {
+    requestId: "paper-world-plant",
+    action: { kind: "plant", plot: 1, cropId: "clover" },
+  },
+);
 const manifest = JSON.parse(
   await fs.readFile(
     new URL("../src/gaia/packs/rose.json", import.meta.url),
@@ -115,7 +128,9 @@ try {
     "world inspector renders the bound avatar and committed plant",
     (await page.locator("#reader-content select").inputValue()) === "agent-0" &&
       (await page
-        .locator('#reader-content [data-entity-id="plant"]')
+        .locator(
+          `#reader-content [data-entity-id="garden-plant:${plant.plantId}"]`,
+        )
         .isVisible()),
   );
   check(
@@ -383,7 +398,10 @@ try {
     body: "浏览留言不唤醒角色。",
     requestId: "browser-seed-post",
   });
-  const reads = f.store.db.prepare("SELECT * FROM board_reads").all();
+  const boardReads = world.db.prepare(
+    "SELECT * FROM habitat_board_reads ORDER BY agent_id",
+  );
+  const reads = boardReads.all();
   await page.click("#entry-toggle");
   await page
     .locator("#scene-actions button")
@@ -407,10 +425,7 @@ try {
     !f.runtime.config.board.enabled &&
       (await request(`/api/board/post?id=${post.id}`)).total === 1,
   );
-  assert.deepEqual(
-    f.store.db.prepare("SELECT * FROM board_reads").all(),
-    reads,
-  );
+  assert.deepEqual(boardReads.all(), reads);
   check(
     "board browsing leaves agent cursors and jobs alone",
     f.runtime.jobs.size === 0,
@@ -489,14 +504,17 @@ try {
   await page.route("**/api/home/overview", (r) => r.abort());
   await page.click("#menu-toggle");
   await page.click("#refresh");
-  await page.waitForFunction(
-    () => document.getElementById("home-content").hidden,
-  );
+  const warning = page.locator(".home-connection-notice");
+  await warning.getByText(/连接不稳/).waitFor();
   check(
-    "network failure clears private scene",
-    (await page.locator("#stage").textContent()) === "",
+    "one network failure leaves the validated scene in place",
+    (await page.locator("#home-content").isVisible()) &&
+      (await page.locator("#stage").textContent()) !== "",
   );
   await page.unroute("**/api/home/overview");
+  await warning.getByRole("button", { name: "重试" }).click();
+  await warning.waitFor({ state: "hidden" });
+  await ready(page, "#hall/1");
   await page.goto(base + "/?view=board");
   await page.locator("[data-board-open]").first().waitFor();
   check(

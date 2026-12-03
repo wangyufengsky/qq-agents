@@ -1,8 +1,4 @@
-@font-face {
-  font-family: "Paper Nest";
-  src: url("/home-space/paper-nest-hand-v1.530.woff2") format("woff2");
-  font-display: swap;
-}
+@import "./paper-font.css";
 
 @scope (.story-surface) {
   :scope {
@@ -14,7 +10,6 @@
     --fern-dark: #344c25;
     --rule: #d8c9b3;
     --quiet: #eee4d1;
-    --hand: "Paper Nest", "Songti SC", SimSun, serif;
     color: var(--ink);
     background: #e8dbbe;
     font:
@@ -50,8 +45,7 @@
 
   .story-masthead {
     min-height: 75px;
-    background: url("/home-space/story-header.webp") right center / auto 100%
-      no-repeat;
+    background: url("./story-header.webp") right center / auto 100% no-repeat;
   }
 
   h1,
@@ -59,7 +53,7 @@
   h3,
   .paragraph-text,
   .book-title {
-    font-family: var(--hand);
+    font-family: var(--paper-hand);
   }
 
   h1,
@@ -235,7 +229,7 @@
     background: #52705a;
     color: #f9e7c8;
     box-shadow: inset -3px 0 #fff2;
-    font: 1.55rem var(--hand);
+    font: 1.55rem var(--paper-hand);
   }
 
   .book-title {

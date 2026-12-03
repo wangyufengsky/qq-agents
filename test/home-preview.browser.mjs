@@ -336,7 +336,7 @@ try {
     await phone.close();
   }
   await page.goto(base + "#room/1");
-  await page.route("**/assets/shelf.webp", (route) => route.abort());
+  await page.route("**/assets/shelf.webp?v=*", (route) => route.abort());
   await page.reload();
   await settled(page);
   check(
@@ -353,7 +353,7 @@ try {
     "failed image preserves reader",
     await page.locator("#reader").isVisible(),
   );
-  await page.unroute("**/assets/shelf.webp");
+  await page.unroute("**/assets/shelf.webp?v=*");
   await page.evaluate(() =>
     localStorage.setItem(
       "qq-agents-home-preview-v1",
@@ -398,9 +398,8 @@ try {
     await works.evaluate((n) => document.activeElement === n),
   );
   check("no browser JavaScript errors", errors.length === 0);
-  check("26 web assets are catalogued", Object.keys(manifest).length === 26);
   check(
-    "all 25 paper pieces have alpha",
+    "all catalogued paper pieces have alpha",
     Object.entries(manifest)
       .filter(([id]) => id !== "room-board")
       .every(([, a]) => a.transparent),

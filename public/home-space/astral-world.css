@@ -771,3 +771,57 @@ body:has(#astral-home:not([hidden])) {
     max-height: 34svh;
   }
 }
+
+.home-connection-notice {
+  position: fixed;
+  z-index: 15;
+  inset: auto 1rem 1rem auto;
+  max-width: calc(100vw - 2rem);
+  padding: 0.6rem 0.85rem;
+  border: 1px solid #a87b42;
+  border-radius: 6px;
+  background: #fff1d6;
+  color: #583721;
+  box-shadow: 0 3px 12px #291b3040;
+}
+:is(#astral-home, #paper-home) .home-connection-notice button,
+#astral-home [data-astral-facility-feedback] button,
+#astral-home #astral-scene-status button,
+#astral-home #astral-topology-status button {
+  margin-inline-start: 0.45rem;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+#astral-topology-status:empty,
+#astral-scene-status:empty {
+  display: none;
+}
+.astral-new {
+  display: inline-block;
+  margin-inline-start: 0.4em;
+  padding: 0 0.32em;
+  border-radius: 0.35em;
+  background: #efcb8c;
+  color: #422a30;
+  font-size: 0.75em;
+  font-weight: 700;
+}
+
+[data-background] * {
+  animation-play-state: paused !important;
+}
+
+.astral-list .astral-new {
+  color: #422a30;
+}
+
+[data-connection-hidden] * {
+  visibility: hidden !important;
+}
+[data-connection-hidden] .home-connection-notice,
+[data-connection-hidden] .home-connection-notice * {
+  visibility: visible !important;
+}
