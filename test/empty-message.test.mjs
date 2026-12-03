@@ -33,6 +33,19 @@ test("content-free gateway message events are ignored in both directions and cha
         );
 });
 
+test("raw-only content is preserved as literal text in both directions", () => {
+  const text = "  hello [CQ:at,qq=all]  ";
+  for (const post_type of ["message", "message_sent"])
+    for (const message of emptyMessages) {
+      const event = normalizeEvent(
+        raw(1, { post_type, message, raw_message: text }),
+        config(1).connections[0],
+      );
+      assert.equal(event?.body, text);
+      assert.deepEqual(event.segments, [{ type: "text", data: { text } }]);
+    }
+});
+
 test("media, files, references and unknown structured segments remain observable without text", () => {
   for (const segment of [
     { type: "image", data: { file: "synthetic.png" } },
@@ -44,7 +57,7 @@ test("media, files, references and unknown structured segments remain observable
   ]) {
     const segments = [segment];
     const event = normalizeEvent(
-      raw(1, { message: segments }),
+      raw(1, { message: segments, raw_message: "raw representation" }),
       config(1).connections[0],
     );
     assert.equal(event.kind, "message.received");
