@@ -1,3 +1,7 @@
+import {
+  requestWorldProposalDispatch,
+  SUBJECT_SOURCE_FEEDBACK_WAKE,
+} from "../core/world-proposal-dispatch.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -522,6 +526,18 @@ export class DesktopHost {
     );
   }
 
+  proposalFeedbackVisit(id) {
+    if (this.desktopUnified && this.connected() && this.live?.visits.has(id))
+      return this.live.queue.visit(id);
+  }
+
+  requestProposalFeedback(id) {
+    if (!this.proposalFeedbackVisit(id)) return false;
+    return this.live.ownerEvent(id, this.live.visits.get(id), {
+      kind: SUBJECT_SOURCE_FEEDBACK_WAKE,
+    });
+  }
+
   refresh({ syncingClient } = {}) {
     this.fullDesktop.maintain();
     this.notify();
@@ -869,6 +885,8 @@ export class DesktopHost {
         ...legacyRunner,
         pending: (id, trigger) => this.archive.pending(id, trigger),
         continuity: (id) => this.archive.delivered(id),
+        resumeSubjectFeedback: (id) =>
+          requestWorldProposalDispatch(this.runtime, id),
         roleMail: (id) =>
           this.runtime.desktopRoleMailbox?.pending(id, DESKTOP_CONVERSATION)[0]
             ?.requestId,

@@ -8,6 +8,7 @@ import { SubjectExecution } from "./subject-execution.mjs";
 import { SocialRuntime } from "../home/social-runtime.mjs";
 import { DesktopHost } from "../home/desktop-host.mjs";
 import { DesktopRoleMailbox } from "../home/desktop-role-mailbox.mjs";
+import { SubjectMail } from "./subject-mail.mjs";
 import {
   DESKTOP_OBSERVATION_CONVERSATION,
   DESKTOP_WINDOW_TASK_CONVERSATION,
@@ -212,6 +213,7 @@ export class Runtime {
     this.generatedImages = new GeneratedImages(this);
     this.subject = new SubjectCoordinator(this);
     this.subjectInbox = new SubjectInbox(this);
+    this.subjectMail = new SubjectMail(this);
     this.transcripts = new VoiceTranscription(this);
     this.games = new GameHost(this);
     this.gaia = new GaiaHost(this);
@@ -622,6 +624,7 @@ export class Runtime {
         "file_revise",
         "subject_inbox_submit",
         "subject_inbox_list",
+        "subject_mail",
       ]);
       const gardenOpen = this.home?.garden.initialized();
       if (gardenOpen) candidates.add("garden_read");

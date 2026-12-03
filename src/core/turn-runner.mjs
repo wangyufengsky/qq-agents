@@ -1,3 +1,4 @@
+import { requestWorldProposalDispatch } from "./world-proposal-dispatch.mjs";
 import { startTypingIndicator } from "./typing-indicator.mjs";
 import { prepareMessageImages } from "./message-images.mjs";
 import { randomUUID } from "node:crypto";
@@ -101,6 +102,7 @@ export class TurnRunner {
       release();
       if (conversation === SUBJECT)
         this.runtime.desktopVisits?.finishSubject(agentId, completed);
+      requestWorldProposalDispatch(this.runtime, agentId);
     }
   }
   async runOrdinaryTurn(

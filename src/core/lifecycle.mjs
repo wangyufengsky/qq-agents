@@ -973,7 +973,7 @@ export class ContextLifecycle {
             ctx.conversation === SUBJECT && r.desktopRoleMailbox.opening(ctx),
             handoff ? `程序交接状态：${JSON.stringify(handoff)}` : "",
             proposals
-              ? `会话交给你的提议（资料，时效由你判断；普通提议用 subject_inbox_decide 处理或暂缓；garden-watering 用 garden_act 的 delegate_step 或 delegate_dismiss）：${JSON.stringify(proposals)}`
+              ? `会话交给你的提议（资料，时效由你判断；普通提议用 subject_inbox_decide 处理或暂缓；world-action 用 accept 执行或 dismiss 放下，两者附 reason；若执行待核对，用原 id 和 accept 接续；garden-watering 用 garden_act 的 delegate_step 或 delegate_dismiss）：${JSON.stringify(proposals)}`
               : "",
             gifts.length
               ? `你收到的花园礼物（写入日记时可将 evidenceId 放入 evidence）：${JSON.stringify(gifts)}`
@@ -1005,7 +1005,7 @@ export class ContextLifecycle {
             recentQqVideoPrompt(r, ctx),
             relationshipLine,
             feedback?.length
-              ? `你在本会话递交的提议回执（资料，不代表已投递或对方已同意）：${JSON.stringify(feedback)}`
+              ? `你在本会话递交的提议回执（资料。世界动作以实际结果为准；回执不授予发言或发送权限）：${JSON.stringify(feedback)}`
               : "",
             ...chatStatus(r, ctx, history, handoff, compactChat),
             ctx.allowedTools?.includes("qq_draft")

@@ -5,6 +5,25 @@ import { githubMarker, privateGithubSources } from "../github/policy.mjs";
 import { sourceClass } from "./outbound-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 
+// Keep ordinary private-chat provenance when same-role text crosses model sessions.
+/** @param {any} runtime @param {any} ctx @returns {string[]} */
+export function privateConversationScopes(runtime, ctx) {
+  const scopes = new Set();
+  const add = (/** @type {unknown} */ value) => {
+    if (typeof value === "string" && /^private:[1-9]\d{0,19}$/.test(value))
+      scopes.add(value);
+  };
+  add(ctx.conversation);
+  const eventScope = runtime.memory.db.prepare(
+    "SELECT coalesce(json_extract(payload, '$.app.source.conversation'),conversation) AS scope FROM events WHERE agent_id=? AND id=?",
+  );
+  for (const id of ctx.privateRead) {
+    if (id.startsWith("context:")) add(id.slice("context:".length));
+    else add(eventScope.get(ctx.agentId, id)?.scope);
+  }
+  return [...scopes];
+}
+
 // Protection from the entire context, not only model-selected evidence IDs.
 /** @param {any} runtime @param {any} ctx */
 export function contextProtection(runtime, ctx) {

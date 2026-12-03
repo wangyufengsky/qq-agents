@@ -120,6 +120,24 @@ CHROME_PATH="<浏览器可执行文件绝对路径>" node test/home-book.browser
 
 提议默认有效 7 天、最多 20 项待处理、每日 UTC 最多提交 20 次；接受后的项目也占待处理额度。`home.intents.hints` 默认 true，但仅通道开启时在已运行且来源允许的主体上下文提供真实待处理数量、布局版本和当前可见已发布槽位数。提示本身只提供数量；角色启用 `subject.inboxEnabled` 后，普通聊天提交的小窝提议会进入统一收件箱并及时安排主人格查看。来源会话的下一次正常开场会收到状态回执。
 
+如果希望从已获准的群聊、私聊或桌面建议调整自己房间的家具，也可向统一收件箱递交 `world-action`。用 `room_scene_read` 确认当前布置修订，再填写以下参数。版本号以当次读取为准。
+
+```json
+{
+  "requestId": "choose-room-palette-01",
+  "proposal": {
+    "kind": "world-action",
+    "tool": "room_scene_patch",
+    "parameters": {
+      "expectedLayoutRevision": 2,
+      "operations": [{ "action": "palette", "palette": "blue" }]
+    }
+  }
+}
+```
+
+这个入口沿用房主自主写入、管理员只读私房布局的原有权限。主体用 `accept` 带理由决定并执行，框架再核对房间身份代次与当前布局修订。提议只覆盖家具及布局，原创文字发布继续使用本节的房间发布提议。提议与回执查询见[会话递交世界动作](SELF-CONTEXT.md#会话递交世界动作)。
+
 ## 二期私密社交来源边界
 
 社交来源保护是邀请与交流服务的前置边界，不会自动启用社交。私密消息、邀请目的与可见理由、临时房间授权资料分别以服务端生成的消息标识、邀请版本、grant 版本保存 `protectedSocialSources`；日记、笔记、意图及派生主体记录继承完整上下文标记，删除原事件、去掉证据或改写正文都不能解除保护。
