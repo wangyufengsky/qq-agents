@@ -7,6 +7,19 @@ import { initializeStoryTables } from "../home/story-circle.mjs";
 /** @param {Db} db */
 export function initializeWorldLayouts(db) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS habitat_world_proposals(
+      id TEXT PRIMARY KEY, generation TEXT NOT NULL, source TEXT NOT NULL,
+      request_id TEXT NOT NULL, digest TEXT NOT NULL, nonce TEXT NOT NULL,
+      created_at INTEGER NOT NULL, useful_until INTEGER, desktop_unified INTEGER NOT NULL,
+      kind TEXT NOT NULL, proposal TEXT, status TEXT NOT NULL,
+      revision INTEGER NOT NULL, review_at INTEGER, decided_at INTEGER,
+      reason TEXT, reason_sources TEXT, receipt TEXT, receipt_shown INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(generation,source,request_id)
+    );
+    CREATE INDEX IF NOT EXISTS habitat_world_proposal_review
+      ON habitat_world_proposals(generation,status,review_at);
+    CREATE INDEX IF NOT EXISTS habitat_world_proposal_feedback
+      ON habitat_world_proposals(generation,source,receipt_shown,decided_at);
     CREATE TABLE IF NOT EXISTS habitat_scene_layouts(
       scene_key TEXT NOT NULL,
       revision INTEGER NOT NULL,
@@ -38,6 +51,15 @@ export function initializeWorldLayouts(db) {
     content_hash TEXT NOT NULL, source_ids TEXT NOT NULL, created_at INTEGER NOT NULL,
     PRIMARY KEY(generation,item_id,item_revision), UNIQUE(generation,slot));
   `);
+  if (
+    !db
+      .prepare("PRAGMA table_info(habitat_world_proposals)")
+      .all()
+      .some((column) => column.name === "reason_sources")
+  )
+    db.exec(
+      "ALTER TABLE habitat_world_proposals ADD COLUMN reason_sources TEXT",
+    );
   initializeStoryTables(db);
   initializeBoardStorage(db);
 }

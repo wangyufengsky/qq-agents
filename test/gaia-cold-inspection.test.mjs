@@ -297,3 +297,35 @@ test("a registered standalone inspector refuses a database from a different worl
     );
   assert.deepEqual(bytes(directory), before);
 });
+
+test("inspection retries a WAL commit during snapshot copy without touching the live sidecars", (t) => {
+  const directory = temp(t);
+  const file = path.join(directory, "gaia.sqlite");
+  const world = new WorldKernel(file, { create: true, clock: () => 100 });
+  t.after(() => world.close());
+  world.initialize();
+  const copy = fs.copyFileSync;
+  let written;
+  const intercepted = t.mock.method(
+    fs,
+    "copyFileSync",
+    (source, target, flags) => {
+      copy(source, target, flags);
+      if (!written && path.basename(source) === "gaia.sqlite") {
+        world.command("admin", {
+          type: "pause",
+          requestId: "fixture-copy-wal-race",
+        });
+        written = bytes(directory);
+      }
+    },
+  );
+  const read = openOfflineWorld(directory, false, true);
+  try {
+    assert.equal(read.world.status().paused, true);
+    assert.ok(intercepted.mock.calls.length >= 4);
+    assert.deepEqual(bytes(directory), written);
+  } finally {
+    read.close();
+  }
+});

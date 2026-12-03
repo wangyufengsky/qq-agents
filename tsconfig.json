@@ -11,6 +11,8 @@
   },
   "include": [
     "src/core/sqlite-transaction.mjs",
+    "src/core/world-proposal.mjs",
+    "src/home/world-proposal-geometry.mjs",
     "src/core/canonical-value.mjs",
     "src/core/sqlite-fingerprint.mjs",
     "src/core/state-file.mjs",

@@ -22,25 +22,41 @@ export function copyInspectionSnapshot(file) {
   if (!revision(file)) throw Error("GAIA_NOT_INITIALIZED");
   const main = fs.realpathSync(file);
   const files = [main, main + "-wal", main + "-journal"];
-  const before = files.map(revision);
-  if (!before[0]) throw Error("GAIA_NOT_INITIALIZED");
-  const directory = fs.mkdtempSync(path.join(tmpdir(), "gaia-inspection-"));
-  const close = () => fs.rmSync(directory, { recursive: true, force: true });
-  try {
-    for (const [index, source] of files.entries())
-      if (before[index])
-        fs.copyFileSync(
-          source,
-          path.join(directory, path.basename(source)),
-          fs.constants.COPYFILE_FICLONE,
-        );
-    if (!isDeepStrictEqual(before, files.map(revision)))
-      throw Error("DATABASE_UNAVAILABLE");
-    return { file: path.join(directory, path.basename(main)), close };
-  } catch (error) {
-    close();
-    throw error;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const before = files.map(revision);
+    if (!before[0]) throw Error("GAIA_NOT_INITIALIZED");
+    const directory = fs.mkdtempSync(path.join(tmpdir(), "gaia-inspection-"));
+    const close = () => fs.rmSync(directory, { recursive: true, force: true });
+    let stable = false;
+    try {
+      for (const [index, source] of files.entries())
+        if (before[index])
+          fs.copyFileSync(
+            source,
+            path.join(directory, path.basename(source)),
+            fs.constants.COPYFILE_FICLONE,
+          );
+      stable = isDeepStrictEqual(before, files.map(revision));
+      if (stable)
+        return { file: path.join(directory, path.basename(main)), close };
+    } catch (error) {
+      // A checkpoint may remove a sidecar between stat and copy. Only retry
+      // when the source actually changed; surface other I/O failures.
+      if (
+        !(
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "ENOENT"
+        ) ||
+        isDeepStrictEqual(before, files.map(revision))
+      )
+        throw error;
+    } finally {
+      if (!stable) close();
+    }
   }
+  throw Error("DATABASE_UNAVAILABLE");
 }
 
 /** @template T @param {string} file @param {(db:DatabaseSync)=>T} read */

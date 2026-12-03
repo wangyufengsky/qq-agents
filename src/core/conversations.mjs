@@ -1,4 +1,8 @@
 import {
+  SUBJECT_SOURCE_FEEDBACK_WAKE,
+  worldProposalFeedbackPending,
+} from "./world-proposal-dispatch.mjs";
+import {
   readRecallMessage,
   waitingRecall,
   recallMessageNotice,
@@ -9,7 +13,7 @@ import {
   presentationCheckpoint,
 } from "./input-review.mjs";
 import { deferForRhythm, refreshAgentRhythm } from "./rhythm.mjs";
-import { interruptRoleRest, roleRest } from "./role-rest.mjs";
+import { interruptRoleRest, roleRest, roleTurnBusy } from "./role-rest.mjs";
 import { recallPage } from "./recall-boundary.mjs";
 import { looksLikeUnfinished } from "../../vendor/legacy/v2-wait.js";
 import { allowed, isPrivateLikeGroup } from "./config.mjs";
@@ -438,7 +442,16 @@ export class ConversationEngine {
       this.write(id, conversation, state);
       return { queued: true, rateLimited: true };
     }
+    if (
+      state.pendingWakes.every(
+        ({ reason }) => reason === SUBJECT_SOURCE_FEEDBACK_WAKE,
+      ) &&
+      roleTurnBusy(runtime, id)
+    )
+      return { queued: true };
     const pending = state.pendingWakes.filter((x) => {
+      if (x.reason === SUBJECT_SOURCE_FEEDBACK_WAKE)
+        return worldProposalFeedbackPending(runtime, a, conversation);
       if (x.recall)
         return Boolean(
           readRecallMessage(runtime, { agentId: id, conversation }, x.recall),

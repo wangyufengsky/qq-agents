@@ -1,3 +1,4 @@
+import { dispatchWorldProposalFeedback } from "./world-proposal-dispatch.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { needsSubjectReview } from "./subject-inbox-sources.mjs";
 import { refreshAgentRhythm, rhythmStatus } from "./rhythm.mjs";
@@ -934,7 +935,9 @@ export class SubjectCoordinator {
           });
         }
       }
-      if (r.subjectInbox.dispatch(a)) continue;
+      if (subjectInboxEnabled(a)) r.subjectInbox.worldProposals.pollRunning(a);
+      if (r.subjectInbox.dispatch(a) || dispatchWorldProposalFeedback(r, a))
+        continue;
       if (!r.writable(a, SUBJECT)) {
         this.dispatchLife(a);
         continue;

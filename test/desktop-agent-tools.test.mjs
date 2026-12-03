@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assertSocialToolResult } from "../src/backends/native-social.mjs";
+import { desktopSessionToolAuthorized } from "../src/tools/catalog.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
 const desktop = "@desktop";
@@ -58,6 +59,7 @@ test("desktop capabilities are limited by the role's opt-in and existing permiss
     "file_revise",
     "subject_inbox_submit",
     "subject_inbox_list",
+    "subject_mail",
   ]);
   assert.deepEqual(runtime.toolsFor(second, desktop), [
     "desktop_room_decide",
@@ -66,6 +68,20 @@ test("desktop capabilities are limited by the role's opt-in and existing permiss
     "memory_read",
     "desktop_role_mail_send",
   ]);
+  assert.equal(
+    desktopSessionToolAuthorized(first, "subject_mail", runtime.config),
+    true,
+  );
+  first.subject.inboxEnabled = false;
+  assert.equal(
+    runtime.toolsFor(first, desktop).includes("subject_mail"),
+    false,
+  );
+  assert.equal(
+    desktopSessionToolAuthorized(first, "subject_mail", runtime.config),
+    false,
+  );
+  first.subject.inboxEnabled = true;
   first.files.receive = true;
   assert(runtime.toolsFor(first, desktop).includes("file_download"));
   assert(runtime.toolsFor(first, owner).includes("qq_send"));

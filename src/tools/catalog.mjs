@@ -203,7 +203,11 @@ export function desktopSessionToolAuthorized(agent, name, config) {
     return Boolean(backend && supportsMessageImages(backend));
   }
   if (desktopLocalTools.has(name)) return true;
-  if (name === "subject_inbox_submit" || name === "subject_inbox_list")
+  if (
+    ["subject_inbox_submit", "subject_inbox_list", "subject_mail"].includes(
+      name,
+    )
+  )
     return subjectInboxEnabled(agent);
   if (name.startsWith("board_") && !config.board.enabled) return false;
   const configured =
@@ -296,6 +300,12 @@ export function toolAvailable(
     return (
       conversation === "@subject" &&
       (agent.subject.enabled || agent.behavior.proactive.enabled)
+    );
+  if (name === "subject_mail")
+    return (
+      subjectInboxEnabled(agent) &&
+      (conversation === "@subject" ||
+        /^(group|private):\d+$/.test(conversation))
     );
   if (name.startsWith("subject_inbox_") || name === "subject_rest")
     return (

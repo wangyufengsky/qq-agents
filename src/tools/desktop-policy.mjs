@@ -39,6 +39,7 @@ const desktopToolNames = new Set([
   "file_revise",
   "subject_inbox_submit",
   "subject_inbox_list",
+  "subject_mail",
 ]);
 
 export function desktopRoleToolsEnabled(config, agent) {
@@ -90,6 +91,7 @@ export function desktopToolAvailable(agent, name, config) {
   if (name === "file_read" && agent.tools.includes("file_list")) return true;
   if (name === "file_revise" && agent.tools.includes("file_create"))
     return true;
-  if (name.startsWith("subject_inbox_")) return subjectInboxEnabled(agent);
+  if (name.startsWith("subject_inbox_") || name === "subject_mail")
+    return subjectInboxEnabled(agent);
   return agent.tools.includes(name);
 }

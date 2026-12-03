@@ -150,6 +150,8 @@ const inputSchema = z.strictObject({
   ]),
 });
 
+export const gardenActionSchema = inputSchema.shape.action;
+
 /** @param {unknown} input */
 export function parseGardenAction(input) {
   const command = inputSchema.parse(input);

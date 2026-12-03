@@ -1,3 +1,4 @@
+import { SUBJECT_SOURCE_FEEDBACK_WAKE } from "../core/world-proposal-dispatch.mjs";
 import { randomUUID } from "node:crypto";
 import { DESKTOP_ADMINISTRATOR } from "./desktop-archive.mjs";
 
@@ -47,6 +48,14 @@ export class DesktopTurnQueue {
   enqueue(actor, event, visitId = this.visit(actor)) {
     const visit = this.#visits.get(actor);
     if (!visit || visit.id !== visitId) return false;
+    if (
+      event.kind === SUBJECT_SOURCE_FEEDBACK_WAKE &&
+      (visit.events.some(({ kind }) => kind === event.kind) ||
+        this.#running
+          .get(actor)
+          ?.events.some(({ kind }) => kind === event.kind))
+    )
+      return true;
     if (event.eventId && visit.accepted.has(event.eventId)) return true;
     if (event.eventId) visit.accepted.add(event.eventId);
     if (event.kind === "pet" || event.kind === "drag")
@@ -150,7 +159,13 @@ export class DesktopTurnQueue {
     if (this.#running.get(turn.actor) !== turn) return false;
     if (!submitted && this.current(turn)) {
       const visit = this.#visits.get(turn.actor);
-      visit.events = [...turn.events, ...visit.events];
+      // Durable unseen receipts retry on their own cooldown, even if no input reached the provider.
+      visit.events = [
+        ...turn.events.filter(
+          ({ kind }) => kind !== SUBJECT_SOURCE_FEEDBACK_WAKE,
+        ),
+        ...visit.events,
+      ];
     }
     this.#running.delete(turn.actor);
     return true;

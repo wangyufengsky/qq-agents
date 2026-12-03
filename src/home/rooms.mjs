@@ -13,6 +13,7 @@ import {
   validateLayout,
 } from "./layout.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
+import { isApprovedWorldProposalGeometry } from "./world-proposal-geometry.mjs";
 import { contextProtection } from "../core/protected-mind.mjs";
 import { ownedStoryReceipt, sourceClass } from "../core/outbound-policy.mjs";
 const NOTICE =
@@ -262,7 +263,10 @@ export class HomeRooms {
           op.action === "blueprint" && op.value !== null,
       )
     ) {
-      this.shareable(ctx, true);
+      if (
+        !isApprovedWorldProposalGeometry(ctx, args.requestId, args.operations)
+      )
+        this.shareable(ctx, true);
       this.runtime.assertSafeOutput(ctx, JSON.stringify(args.operations));
     }
     if (name === "room_publish") {

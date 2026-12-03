@@ -1,5 +1,12 @@
+import {
+  requestWorldProposalDispatch,
+  SUBJECT_SOURCE_FEEDBACK_WAKE,
+  worldProposalFeedbackPending,
+} from "../core/world-proposal-dispatch.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { beginDesktopContext } from "./desktop-context.mjs";
+import { roleRest } from "../core/role-rest.mjs";
+import { rhythmStatus } from "../core/rhythm.mjs";
 import { DESKTOP_CONVERSATION, readDecision } from "./desktop-decision.mjs";
 
 function activityChoice(args) {
@@ -56,13 +63,22 @@ export async function runDesktopTurn(host, request, sourceSignal) {
     host.live === live &&
     live?.visits.get(actor) === visit &&
     request.isCurrent();
+  const feedbackOnly =
+    request.events?.length > 0 &&
+    request.events.every(({ kind }) => kind === SUBJECT_SOURCE_FEEDBACK_WAKE) &&
+    !request.messages?.length;
   let ctx;
   const check = () => {
     controller.signal.throwIfAborted();
     if (
       !current() ||
       !host.connected(ctx) ||
-      runtime.blockers(agent, conversation, ctx).length
+      runtime.blockers(agent, conversation, ctx).length ||
+      (!ctx &&
+        feedbackOnly &&
+        (roleRest(runtime, agent) ||
+          rhythmStatus(runtime, agent, true).state === "sleeping" ||
+          !worldProposalFeedbackPending(runtime, agent, conversation)))
     )
       throw Error("DESKTOP_VISIT_UNAVAILABLE");
   };
@@ -167,6 +183,7 @@ export async function runDesktopTurn(host, request, sourceSignal) {
       external.removeEventListener("abort", abort);
       release?.();
       done.resolve();
+      requestWorldProposalDispatch(runtime, actor);
     }
   }
 }
