@@ -10,7 +10,10 @@ import {
   DREAM_SUBMIT,
 } from "../src/tools/names.mjs";
 import { registry } from "../src/tools/registry.mjs";
-import { scopedCatalog } from "../src/tools/catalog.mjs";
+import {
+  scopedCatalog,
+  desktopSessionSpecOptions,
+} from "../src/tools/catalog.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 test("every advertised tool has exactly one schema and handler, and unknown/prototype names fail closed", async (t) => {
@@ -247,4 +250,47 @@ test("world proposal input uses the original typed action, and legacy decisions 
         false,
       );
   }
+});
+
+test("native and scoped room discovery teach the same v1 design without changing who can write", (t) => {
+  const cfg = config(1);
+  const names = ["room_scene_read", "room_scene_view", "room_scene_patch"];
+  cfg.agents[0].subject.enabled = true;
+  cfg.agents[0].home = { enabled: true, sceneView: { enabled: true } };
+  cfg.agents[0].tools.push(...names);
+  const { runtime } = fixture(t, { cfg });
+  const owner = runtime.makeContext("agent-0", "@subject");
+  const native = toolSpecs(names);
+  assert.deepEqual(toolSpecs(names, desktopSessionSpecOptions), native);
+  assert.deepEqual(scopedCatalog(runtime, owner, { names }).tools, native);
+  for (const [index, pattern] of [
+    [0, /designGuide:true.*墙面坐标.*纹样参数.*家具 skins.*preset/],
+    [1, /房间主题、墙面与 skins 请用 style=astral/],
+    [2, /surface.*params.*固定渐变.*skins.*preset.*默认主题/],
+  ])
+    assert.match(native[index].description, pattern);
+  const [read, view, patch] = native.map(({ inputSchema }) => inputSchema);
+  assert.deepEqual(read.required ?? [], []);
+  assert.match(read.properties.designGuide.description, /墙面挂画.*固定渐变/);
+  assert.match(
+    view.properties.style.description,
+    /astral.*星屿主题.*paper.*旧纸页/,
+  );
+  const blueprint = patch.properties.operations.items.oneOf.find(
+    ({ properties }) => properties.action.const === "blueprint",
+  );
+  assert.match(
+    blueprint.properties.value.description,
+    /surface.*params.*preset.*null/,
+  );
+  assert.deepEqual(blueprint.required, ["action", "value"]);
+  const ordinary = runtime.makeContext("agent-0", "group:20000");
+  assert.deepEqual(
+    scopedCatalog(runtime, ordinary, { names: names.slice(0, 2) }).tools,
+    native.slice(0, 2),
+  );
+  assert.throws(
+    () => scopedCatalog(runtime, ordinary, { names: ["room_scene_patch"] }),
+    /TOOL_DISABLED/,
+  );
 });

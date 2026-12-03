@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   astralDesignGuide,
+  astralPatternSpecs,
   validateAstralBlueprint,
 } from "../public/home-space/astral-blueprint.mjs";
 import { renderAstralScene } from "../public/home-space/astral-scene.mjs";
@@ -239,7 +240,15 @@ test("legacy room layout still controls furniture shifts, variants and visibilit
 });
 
 test("an owner palette remains cosmetic and an explicit blueprint can replace its colors", () => {
-  const place = { kind: "room", ownerArt: "cat" };
+  const legacy = {
+    version: 1,
+    base: "room-shell",
+    palette: {},
+    definitions: [],
+    objects: [],
+    anchors: [],
+  };
+  const place = { kind: "room", ownerArt: "cat", blueprint: legacy };
   function wallColor(scene) {
     const defs = scene.children.find(({ tagName }) => tagName === "defs");
     const shell = defs.children.find(({ attributes }) =>
@@ -257,8 +266,7 @@ test("an owner palette remains cosmetic and an explicit blueprint can replace it
     ),
     false,
   );
-  const blueprint = structuredClone(astralDesignGuide.example);
-  blueprint.palette.wall = "#adbceb";
+  const blueprint = { ...legacy, palette: { wall: "#adbceb" } };
   assert.equal(
     wallColor(renderAstralScene({ ...place, blueprint }, { document })),
     "#adbceb",
@@ -291,4 +299,141 @@ test("the public study shows the reading and writing furnishings with their esta
     find(preview, "data-instance", "desk").attributes.get("data-ref"),
     "study-writing-desk",
   );
+});
+
+test("wall patterns, clipped wall art and furniture skins use the existing scene and interactions", () => {
+  const layout = {
+    ...makeScene(createTemplate("room"), "room"),
+    kind: "scene-layout",
+  };
+  const layers = Object.keys(astralPatternSpecs).map((ref, index) => ({
+    id: "pattern-" + index,
+    name: ref,
+    ref,
+    ...(ref === "floor-caustics" || ref === "window-light"
+      ? { surface: "floor", at: [3, 3] }
+      : { surface: index % 2 ? "wall-right" : "wall-left", at: [0, 46] }),
+    ...(ref === "window-light" && { params: { color: "$glow-cool" } }),
+  }));
+  const place = {
+    kind: "room",
+    layout,
+    blueprint: {
+      version: 1,
+      base: "room-shell",
+      palette: { glass: "#467bbc", wall: "#547834" },
+      definitions: [
+        {
+          id: "poster",
+          parts: [{ shape: "ellipse", rx: 8, ry: 6, fill: "$glow-warm" }],
+        },
+      ],
+      objects: [
+        ...layers,
+        {
+          id: "left-poster",
+          name: "挂画",
+          ref: "poster",
+          at: [0.5, 12],
+          surface: "wall-left",
+        },
+        {
+          id: "right-poster",
+          name: "挂画",
+          ref: "poster",
+          at: [0.5, 12],
+          surface: "wall-right",
+        },
+      ],
+      anchors: [],
+      skins: { bed: "hammock", shelf: "open-shelf" },
+    },
+  };
+  const actions = [];
+  const scene = renderAstralScene(place, {
+    document,
+    onActivate(action) {
+      actions.push(action);
+    },
+  });
+  const all = (node) => [node, ...node.children.flatMap(all)];
+  const nodes = all(scene);
+  for (const { id, ref } of layers) {
+    const decal = nodes.find(
+      (node) => node.attributes.get("data-instance") === id,
+    );
+    assert.equal(decal.attributes.get("data-ref"), ref);
+    assert.ok(
+      decal.children.find((node) => node.tagName === "g").children.length > 0,
+    );
+  }
+  const wall = (side) =>
+    scene.children.find((node) =>
+      node.attributes.get("clip-path")?.endsWith(":" + side + ")"),
+    );
+  for (const [side, x, direction] of [
+    ["wall-left", -74.5, -1],
+    ["wall-right", 74, 1],
+  ]) {
+    const poster = find(
+      wall(side),
+      "data-instance",
+      side.replace("wall-", "") + "-poster",
+    );
+    const components = poster.attributes
+      .get("transform")
+      .slice(7, -1)
+      .split(" ")
+      .map(Number);
+    assert.equal(components[0], direction);
+    assert.ok(components[1] > 0.48 && components[1] < 0.5);
+    assert.deepEqual(components.slice(2), [0, 1, x, -50.5]);
+  }
+  assert.ok(
+    scene.children.indexOf(wall("wall-left")) <
+      scene.children.indexOf(find(scene, "data-instance", "bed")),
+  );
+  assert.deepEqual(
+    nodes
+      .filter((node) => node.tagName === "linearGradient")
+      .map(({ attributes }) => attributes.get("id").split(":").at(-1))
+      .sort(),
+    ["glow-cool", "glow-warm"],
+  );
+  assert.equal(
+    find(scene, "data-instance", "bed").attributes.get("data-ref"),
+    "hammock",
+  );
+  const shelf = find(scene, "data-instance", "shelf");
+  assert.equal(shelf.attributes.get("data-ref"), "open-shelf");
+  shelf.listeners.get("click")();
+  assert.deepEqual(actions, ["works"]);
+});
+
+test("old v1 custom names still take priority over new patterns, artwork and gradient tokens", () => {
+  const blueprint = {
+    version: 1,
+    base: "room-shell",
+    palette: { "glow-warm": "#6b46ae" },
+    definitions: ["wallpaper-stripes", "hammock"].map((id) => ({
+      id,
+      parts: [{ shape: "ellipse", rx: 6, ry: 3, fill: "$glow-warm" }],
+    })),
+    objects: ["wallpaper-stripes", "hammock"].map((ref, index) => ({
+      id: "legacy-" + index,
+      name: ref,
+      ref,
+      at: [1 + index, 2],
+    })),
+    anchors: [],
+  };
+  const scene = renderAstralScene({ kind: "room", blueprint }, { document });
+  const defs = scene.children.find(({ tagName }) => tagName === "defs");
+  assert.ok(defs.children.every(({ tagName }) => tagName !== "linearGradient"));
+  for (const { id } of blueprint.definitions) {
+    const part = defs.children.find(({ attributes }) =>
+      attributes.get("id").endsWith("-" + id),
+    );
+    assert.equal(part.children[0].attributes.get("fill"), "#6b46ae");
+  }
 });

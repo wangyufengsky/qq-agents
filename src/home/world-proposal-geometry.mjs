@@ -58,6 +58,11 @@ function projectBlueprint(value) {
       object.id = "wo-" + (index + 1);
       object.name = "摆件 " + (index + 1);
       object.ref = reference(object.ref);
+      if (object.params) {
+        for (const key of ["color", "accent"])
+          if (object.params[key] !== undefined)
+            object.params[key] = paint(object.params[key]);
+      }
     },
   );
   for (const anchor of blueprint.anchors)

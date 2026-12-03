@@ -1,4 +1,5 @@
 // Isometric drawing primitives and terrain from the Astral Resident Studio prototype.
+import { themeArt } from "./astral-theme-art.mjs";
 const palette = {
   grass: "#94ad73",
   moss: "#65865e",
@@ -1141,4 +1142,26 @@ Object.assign(library, {
   ],
 });
 
-export { palette, library };
+Object.assign(library, themeArt, {
+  hammock: [
+    plank(-21, -18, -21, 1, 2.2, "$timber"),
+    plank(21, -18, 21, 1, 2.2, "$timber"),
+    path(
+      [["M", -20, -14], ["Q", 0, 1, 20, -14], ["Q", 0, 13, -20, -14], ["Z"]],
+      "$fabric",
+      "$timber",
+      1,
+    ),
+    curve(
+      [
+        ["M", -20, -13],
+        ["Q", 0, 7, 20, -13],
+      ],
+      "$paper",
+      1.2,
+    ),
+  ],
+});
+
+const astralNewPartIds = new Set(["hammock", ...Object.keys(themeArt)]);
+export { palette, library, astralNewPartIds };

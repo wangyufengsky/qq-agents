@@ -187,6 +187,8 @@
     "test/fixtures/home-cdp-relay.mjs",
     "src/tools/media-lease.mjs",
     "public/home-space/area-kinds.mjs",
+    "public/home-space/astral-patterns.mjs",
+    "public/home-space/room-presets.mjs",
     "public/home-space/scene-decoration.mjs",
     "src/home/project-snapshots.mjs",
     "src/home/intents.mjs",

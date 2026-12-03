@@ -1,5 +1,6 @@
 // @ts-check
 import { z } from "zod";
+import { astralRoomDesignInput } from "../../public/home-space/astral-blueprint.mjs";
 export const HOME_INTENT_TOOLS = Object.freeze([
   "room_intent_submit",
   "room_intent_list",
@@ -142,9 +143,7 @@ export const homeDesignPatch = z
         value: z
           .record(z.string(), z.unknown())
           .nullable()
-          .describe(
-            "星屿 v1 图纸对象；null 恢复基础场景。先用 room_scene_read({designGuide:true}) 读取字段说明和完整示例。",
-          ),
+          .describe(astralRoomDesignInput),
       }),
     ]),
   )

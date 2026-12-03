@@ -10,6 +10,9 @@ import {
 const origin = "http://astral-photo.invalid";
 const scripts = new Set([
   "/home-space/area-kinds.mjs",
+  "/home-space/astral-patterns.mjs",
+  "/home-space/astral-theme-art.mjs",
+  "/home-space/room-presets.mjs",
   ...["art", "blueprint", "pet", "scene"].map(
     (name) => "/home-space/astral-" + name + ".mjs",
   ),

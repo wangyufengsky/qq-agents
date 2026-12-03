@@ -10,7 +10,13 @@ import {
 import {
   astralDesignGuide,
   checkAstralBlueprintSize,
+  validateAstralBlueprint,
 } from "../public/home-space/astral-blueprint.mjs";
+import {
+  roomPresets,
+  resolveRoomBlueprint,
+} from "../public/home-space/room-presets.mjs";
+import { projectWorldProposalGeometry } from "../src/home/world-proposal-geometry.mjs";
 
 function setup(t) {
   const cfg = config(2);
@@ -124,4 +130,200 @@ test("the shared design size limit counts original JSON's UTF-8 bytes", () => {
     () => checkAstralBlueprintSize(JSON.stringify("字".repeat(22000))),
     /64,000 字节/,
   );
+});
+
+test("bounded wall and pattern fields preserve complete v1 drawings and reject unsafe paint", () => {
+  const blueprint = structuredClone(astralDesignGuide.example);
+  const picture = astralDesignGuide.wallExample;
+  const wallpaper = {
+    id: "stripes",
+    name: "条纹墙纸",
+    ref: "wallpaper-stripes",
+    surface: "wall-right",
+    at: [1, 46],
+    params: {
+      width: 140,
+      height: 40,
+      count: 12,
+      color: "$paper",
+      accent: "$amber",
+    },
+  };
+  blueprint.objects.push(picture, wallpaper, {
+    ...wallpaper,
+    id: "light",
+    ref: "window-light",
+    params: { color: "$glow-cool" },
+  });
+  blueprint.definitions[0].parts[0].fill = "$glow-warm";
+  assert.equal(validateAstralBlueprint(blueprint), blueprint);
+  // Old v1 artists may already use new built-in names or paint keys.
+  const legacy = structuredClone(astralDesignGuide.example);
+  legacy.definitions[0].id = "hammock";
+  legacy.objects[0].ref = "hammock";
+  legacy.palette["glow-warm"] = "#123456";
+  legacy.definitions[0].parts[0].fill = "$glow-warm";
+  assert.equal(validateAstralBlueprint(legacy), legacy);
+  legacy.definitions[0].id = "wallpaper-stripes";
+  legacy.objects[0].ref = "wallpaper-stripes";
+  assert.equal(validateAstralBlueprint(legacy), legacy);
+  assert.throws(
+    () =>
+      validateAstralBlueprint({
+        ...legacy,
+        objects: [{ ...legacy.objects[0], params: { width: 30 } }],
+      }),
+    /仅内置纹样/,
+  );
+  for (const [object, error] of [
+    [{ ...picture, surface: "ceiling" }, /surface/],
+    [{ ...picture, at: [1.01, 10] }, /t 须在/],
+    [{ ...picture, at: [0.5, 46.01] }, /高度/],
+    [{ ...wallpaper, params: null }, /需要对象/],
+    [{ ...wallpaper, params: { count: 24.1 } }, /整数/],
+    [{ ...wallpaper, params: { height: 101 } }, /高度范围/],
+    [{ ...wallpaper, params: { width: 3 } }, /宽度范围/],
+    [{ ...wallpaper, params: { href: "https://example.invalid" } }, /未定义/],
+    [{ ...wallpaper, params: { color: "url(#anything)" } }, /色板/],
+    [{ ...wallpaper, params: { accent: "$glow-cool" } }, /色板/],
+  ])
+    assert.throws(
+      () => validateAstralBlueprint({ ...blueprint, objects: [object] }),
+      error,
+    );
+});
+
+test("room presets retain raw overrides and current room identity and revision checks", async (t) => {
+  const { runtime, call } = setup(t);
+  for (const [preset, { blueprint }] of Object.entries(roomPresets)) {
+    const choice = { version: 1, preset };
+    assert.equal(validateAstralBlueprint(choice), choice);
+    assert.equal(validateAstralBlueprint(blueprint), blueprint);
+    assert.ok(Buffer.byteLength(JSON.stringify(blueprint)) <= 8000);
+  }
+  const before = await call("room_scene_read", { designGuide: true });
+  assert.deepEqual(before.designGuide.presets.toSorted(), [
+    "star",
+    "sun",
+    "tide",
+  ]);
+  const { objects } = roomPresets.tide.blueprint;
+  const override = { ...objects[0], name: "房主自己微调的纹样" };
+  const raw = {
+    version: 1,
+    preset: "tide",
+    palette: { amber: "#f0c871" },
+    objects: [override, astralDesignGuide.wallExample],
+    skins: { bed: "hammock", shelf: "open-shelf" },
+  };
+  assert.equal(validateAstralBlueprint(raw), raw);
+  const shown = resolveRoomBlueprint(raw);
+  assert.equal(
+    shown.objects.find(({ id }) => id === override.id).name,
+    override.name,
+  );
+  assert.equal(shown.objects.length, objects.length + 1);
+  assert.equal(shown.skins.bed, "hammock");
+  assert.throws(
+    () => validateAstralBlueprint({ ...raw, objects: [override, override] }),
+    /重复的预设覆盖项/,
+  );
+  assert.throws(
+    () => validateAstralBlueprint({ version: 1, preset: "missing" }),
+    /请选择/,
+  );
+  const payload = {
+    identityGeneration: before.identityGeneration,
+    expectedLayoutRevision: before.layoutRevision,
+    requestId: randomUUID(),
+    operations: [{ action: "blueprint", value: raw }],
+  };
+  await assert.rejects(
+    call("room_scene_patch", {
+      ...payload,
+      requestId: randomUUID(),
+      dryRun: true,
+      operations: [
+        {
+          action: "blueprint",
+          value: { ...raw, objects: [{ ...override, params: { count: 25 } }] },
+        },
+      ],
+    }),
+    { message: "HOME_SCENE_INVALID" },
+  );
+  const preview = await call("room_scene_patch", { ...payload, dryRun: true });
+  assert.equal(preview.committed, false);
+  assert.deepEqual(preview.layout.astralBlueprint, raw);
+  assert.equal(
+    astralHomePlace(runtime, "room", "agent-0").blueprint,
+    undefined,
+  );
+  const stale = context(runtime, "agent-0", "@subject");
+  await runtime.executeTool(stale, "room_scene_read", {});
+  await call("room_scene_patch", payload);
+  assert.deepEqual(astralHomePlace(runtime, "room", "agent-0").blueprint, raw);
+  assert.equal(
+    astralHomePlace(runtime, "room", "agent-1").blueprint,
+    undefined,
+  );
+  await assert.rejects(
+    runtime.executeTool(stale, "room_scene_patch", {
+      ...payload,
+      requestId: randomUUID(),
+    }),
+    /HOME_REVISION_CONFLICT/,
+  );
+  assert.throws(
+    () =>
+      savePublicBlueprint(runtime, {
+        placeId: "garden",
+        expectedRevision: 0,
+        requestId: randomUUID(),
+        blueprint: raw,
+      }),
+    /HOME_SCENE_INVALID/,
+  );
+  const saved = await call("room_scene_read", {});
+  await call("room_scene_patch", {
+    ...payload,
+    expectedLayoutRevision: saved.layoutRevision,
+    requestId: randomUUID(),
+    operations: [{ action: "blueprint", value: null }],
+  });
+  assert.equal(
+    astralHomePlace(runtime, "room", "agent-0").blueprint,
+    undefined,
+  );
+});
+
+test("world geometry proposals sanitize the palette references in pattern parameters", () => {
+  const blueprint = structuredClone(astralDesignGuide.example);
+  blueprint.palette["private-paint-name"] = "#487983";
+  blueprint.objects.push({
+    id: "wall-stripes",
+    name: "条纹",
+    ref: "wallpaper-stripes",
+    surface: "wall-left",
+    at: [0.4, 21],
+    params: { color: "$private-paint-name", accent: "$amber" },
+  });
+  const output = projectWorldProposalGeometry([
+    { action: "blueprint", value: blueprint },
+  ]);
+  const projected = output[0].value;
+  assert.ok(!JSON.stringify(projected).includes("private-paint-name"));
+  assert.deepEqual(projected.objects[1].params, {
+    color: "$wc-2",
+    accent: "$wc-1",
+  });
+  assert.deepEqual(projectWorldProposalGeometry(output), output);
+  for (const value of [
+    { version: 1, preset: "tide" },
+    { ...blueprint, skins: { bed: "hammock" } },
+  ])
+    assert.throws(
+      () => projectWorldProposalGeometry([{ action: "blueprint", value }]),
+      /HOME_SCENE_INVALID/,
+    );
 });
