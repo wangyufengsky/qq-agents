@@ -77,7 +77,7 @@ export function openAstralDesign({
       throw Error("请输入有效的 JSON。");
     }
     checkAstralBlueprintSize(JSON.stringify(blueprint));
-    return validateAstralBlueprint(blueprint);
+    return validateAstralBlueprint(blueprint, { allowPreset: false });
   }
   function showError(error) {
     status.textContent = error.message;

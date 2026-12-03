@@ -4,7 +4,17 @@ import { resolveScene } from "../home-preview/scene.mjs";
 import { createTemplate } from "../home-preview/templates.mjs";
 import { palette as defaultPalette, library } from "./astral-art.mjs";
 import { areaKind, areaFurniture, facilityDefinition } from "./area-kinds.mjs";
-import { validateAstralBlueprint } from "./astral-blueprint.mjs";
+import {
+  astralGradientTokens,
+  astralPatternSpecs,
+  validateAstralBlueprint,
+} from "./astral-blueprint.mjs";
+import {
+  astralWallPlane,
+  projectAstralWall,
+  renderAstralPattern,
+} from "./astral-patterns.mjs";
+import { resolveRoomBlueprint } from "./room-presets.mjs";
 import { renderAstralResident } from "./astral-pet.mjs";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
@@ -35,10 +45,19 @@ function paletteVariable(color) {
   return color.startsWith("$") ? `var(--astral-${color.slice(1)})` : color;
 }
 
-function partRenderer({ element, prefix, defs, fill, shapes, sharedPart }) {
+function partRenderer({
+  element,
+  prefix,
+  defs,
+  fill,
+  shapes,
+  sharedPart,
+  custom,
+}) {
   const compiled = new Set();
   function part(ref) {
-    if (sharedPart && Object.hasOwn(library, ref)) return sharedPart(ref);
+    if (sharedPart && !custom.has(ref) && Object.hasOwn(library, ref))
+      return sharedPart(ref);
     if (!compiled.has(ref)) {
       compiled.add(ref);
       const symbol = element("g", { id: prefix + ref });
@@ -183,9 +202,10 @@ export function renderAstralScene(
   const kind = place.kind ?? place.id;
   const titleText = place.name ?? place.label ?? "";
   if (!preview) root.setAttribute("aria-label", titleText);
-  const blueprint =
-    place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
   const area = areaKind(kind);
+  const saved =
+    place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
+  const blueprint = resolveRoomBlueprint(saved, area.presets?.[place.ownerArt]);
   const appearance = blueprint ? undefined : area.appearance?.(place.id);
   const colors = {
     ...defaultPalette,
@@ -194,7 +214,7 @@ export function renderAstralScene(
     ...blueprint?.palette,
   };
   // Scene exports retain their own definitions and concrete palette values.
-  const fill = shared
+  const paletteColor = shared
     ? paletteVariable
     : (color) => (color.startsWith("$") ? colors[color.slice(1)] : color);
   if (shared) {
@@ -205,14 +225,59 @@ export function renderAstralScene(
     (blueprint?.definitions ?? []).map(({ id, parts }) => [id, parts]),
   );
   const defs = element("defs");
-  if (!shared || custom.size) root.append(defs);
+  let hasLocalDefs = !shared || custom.size > 0;
+  if (hasLocalDefs) root.append(defs);
+  function defineLocal(node) {
+    if (!hasLocalDefs) {
+      root.append(defs);
+      hasLocalDefs = true;
+    }
+    defs.append(node);
+  }
+  const prefix = "astral-" + ++sceneNumber + "-";
+  const gradients = new Map();
+  function fill(color) {
+    if (
+      !astralGradientTokens.has(color) ||
+      Object.hasOwn(colors, color.slice(1))
+    )
+      return paletteColor(color);
+    if (!gradients.has(color)) {
+      const id = prefix + "gradient:" + color.slice(1);
+      const gradient = element("linearGradient", {
+        id,
+        x1: "50%",
+        y1: "0%",
+        x2: "50%",
+        y2: "100%",
+      });
+      gradient.append(
+        element("stop", {
+          offset: "0%",
+          "stop-color": paletteColor(
+            color === "$glow-warm" ? "$gold" : "$glass",
+          ),
+          "stop-opacity": 0.72,
+        }),
+        element("stop", {
+          offset: "100%",
+          "stop-color": paletteColor("$paper"),
+          "stop-opacity": 0,
+        }),
+      );
+      defineLocal(gradient);
+      gradients.set(color, `url(#${id})`);
+    }
+    return gradients.get(color);
+  }
   const part = partRenderer({
     element,
-    prefix: "astral-" + ++sceneNumber + "-",
+    prefix,
     defs,
     fill,
     shapes: (ref) => custom.get(ref) ?? library[ref],
     sharedPart: shared ? librarySprite(document, element) : undefined,
+    custom,
   });
   const title = element("title");
   title.textContent = titleText;
@@ -227,6 +292,7 @@ export function renderAstralScene(
       id,
       name,
       at,
+      surface,
       scale = 1,
       flip = false,
       floor = false,
@@ -237,11 +303,25 @@ export function renderAstralScene(
     },
     ...parts
   ) {
-    const [x, y] = project(at);
+    const wall = astralWallPlane[surface];
+    const [x, y] = wall ? projectAstralWall(wall, at) : project(at);
+    const along = flip ? -scale : scale;
+    const transform = wall
+      ? `matrix(${[
+          wall.direction * along,
+          (wall.rise / wall.span) * along,
+          0,
+          scale,
+          x,
+          y,
+        ]
+          .map((value) => Number(value.toFixed(5)))
+          .join(" ")})`
+      : `translate(${p([x, y - elevation])}) scale(${along} ${scale})`;
     const node = element("g", {
       "data-instance": id,
       ...attributes,
-      transform: `translate(${p([x, y - elevation])}) scale(${flip ? -scale : scale} ${scale})`,
+      transform,
     });
     if (name && !preview) {
       const label = element("title");
@@ -264,16 +344,55 @@ export function renderAstralScene(
     return { group: node, floor: Number(!floor), depth: y + order * 0.5 };
   }
   const placeNode = (...args) => layers.push(makeLayer(...args));
-  const addPart = (object, ...details) =>
-    placeNode(
+  const wallGroups = new Map();
+  function drawOnWall(surface, group) {
+    if (!wallGroups.has(surface)) {
+      const id = prefix + "clip:" + surface;
+      const clip = element("clipPath", { id });
+      const outline = [
+        [0, 0],
+        [1, 0],
+        [1, 46],
+        [0, 46],
+      ];
+      const plane = astralWallPlane[surface];
+      clip.append(
+        element("polygon", {
+          points: outline
+            .map((at) => p(projectAstralWall(plane, at)))
+            .join(" "),
+        }),
+      );
+      defineLocal(clip);
+      const wall = element("g", { "clip-path": `url(#${id})` });
+      wallGroups.set(surface, wall);
+      root.append(wall);
+    }
+    wallGroups.get(surface).append(group);
+  }
+  function addPart(object, ...details) {
+    const { ref, surface, params } = object;
+    const wall = astralWallPlane[surface];
+    const pattern = Object.hasOwn(astralPatternSpecs, ref) && !custom.has(ref);
+    const layer = makeLayer(
       {
         ...object,
-        floor: object.layer === "floor" || object.ref === "round-rug",
-        attributes: { "data-ref": object.ref },
+        floor:
+          object.layer === "floor" ||
+          ref === "round-rug" ||
+          (pattern &&
+            object.layer !== "standing" &&
+            ["floor-caustics", "window-light"].includes(ref)),
+        attributes: { "data-ref": ref, "data-surface": surface },
       },
-      part(object.ref),
+      pattern
+        ? renderAstralPattern(element, fill, ref, params, !wall)
+        : part(ref),
       ...details,
     );
+    if (wall) drawOnWall(surface, layer.group);
+    else layers.push(layer);
+  }
   for (const object of blueprint?.objects ??
     appearance?.decorations ??
     area.decorations.base)
@@ -295,7 +414,11 @@ export function renderAstralScene(
       hallIds.length,
     );
     if (!style) continue;
-    const [u, v, scale, ref, action] = style;
+    const [u, v, scale, baseRef, action] = style;
+    const ref =
+      blueprint?.skins && Object.hasOwn(blueprint.skins, id)
+        ? blueprint.skins[id]
+        : baseRef;
     const dx =
       finite(object.x, 0) - finite(object.base?.x, finite(object.x, 0));
     const dy =
@@ -306,7 +429,7 @@ export function renderAstralScene(
       id === "nameplate" || id.startsWith("sign-")
         ? 27
         : ["card", "guide", "lamp", "manuscript"].includes(id) &&
-            ref !== "standing-lamp"
+            baseRef !== "standing-lamp"
           ? 14
           : ["window", "curtains", "art", "envelope"].includes(id)
             ? 17

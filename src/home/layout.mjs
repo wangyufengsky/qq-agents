@@ -51,7 +51,10 @@ export function applyRoomPatch(layout, operations) {
   for (const op of operations) {
     if (op.action === "blueprint") {
       if (op.value === null) delete layout.astralBlueprint;
-      else layout.astralBlueprint = validateSavedBlueprint(op.value);
+      else
+        layout.astralBlueprint = validateSavedBlueprint(op.value, {
+          allowPreset: true,
+        });
     } else if (op.action === "palette") layout.palette = op.palette;
     else {
       if (!ids.has(op.instanceId)) throw Error("HOME_SCENE_INVALID");
@@ -73,7 +76,9 @@ export function validateLayout(value, type, ids = []) {
   if (value?.kind !== "scene-layout" || value?.sceneId !== type)
     throw Error("HOME_SCENE_INVALID");
   if (value.astralBlueprint !== undefined)
-    validateSavedBlueprint(value.astralBlueprint);
+    validateSavedBlueprint(value.astralBlueprint, {
+      allowPreset: type === "room",
+    });
   const templates =
     type === "hall"
       ? Array.from({ length: Math.max(1, Math.ceil(ids.length / 3)) }, (_, i) =>

@@ -121,6 +121,9 @@ const previewFiles = new Set([
 ]);
 const liveFiles = new Set([
   "area-kinds.mjs",
+  "astral-patterns.mjs",
+  "astral-theme-art.mjs",
+  "room-presets.mjs",
   ...["world", "design", "art", "blueprint", "scene", "topology", "pet"].map(
     (name) => `astral-${name}.mjs`,
   ),

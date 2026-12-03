@@ -1,4 +1,70 @@
-import { palette as basePalette, library } from "./astral-art.mjs";
+import {
+  palette as basePalette,
+  library,
+  astralNewPartIds,
+} from "./astral-art.mjs";
+import { areaKind } from "./area-kinds.mjs";
+import { roomPresets, resolveRoomBlueprint } from "./room-presets.mjs";
+
+export const astralGradientTokens = new Set(["$glow-warm", "$glow-cool"]);
+export const astralPatternSpecs = Object.freeze({
+  "wallpaper-stripes": {
+    width: 140,
+    height: 45,
+    count: 9,
+    color: "$paper",
+    accent: "$wall",
+  },
+  "wallpaper-dots": {
+    width: 140,
+    height: 45,
+    count: 16,
+    color: "$wall",
+    accent: "$paper",
+  },
+  "wall-stars": {
+    width: 140,
+    height: 45,
+    count: 18,
+    color: "$gold",
+    accent: "$light",
+  },
+  wainscot: {
+    width: 140,
+    height: 16,
+    count: 7,
+    color: "$wood",
+    accent: "$timber",
+  },
+  bunting: {
+    width: 112,
+    height: 12,
+    count: 7,
+    color: "$rose",
+    accent: "$gold",
+  },
+  "window-light": {
+    width: 48,
+    height: 28,
+    count: 3,
+    color: "$glow-warm",
+    accent: "$paper",
+  },
+  "floor-caustics": {
+    width: 82,
+    height: 42,
+    count: 7,
+    color: "$glass",
+    accent: "$light",
+  },
+  "rope-molding": {
+    width: 136,
+    height: 6,
+    count: 18,
+    color: "$honey",
+    accent: "$timber",
+  },
+});
 
 export const astralBlueprintByteLimit = 64_000;
 
@@ -48,9 +114,44 @@ const types = {
   use: ["ref"],
 };
 const arities = { M: 2, L: 2, Q: 4, C: 6, Z: 0 };
-export function validateAstralBlueprint(doc) {
+const sceneCollections = {
+  definitions: { key: "id", max: 60 },
+  objects: { key: "id", max: 120 },
+  anchors: { key: "slot", max: 120 },
+};
+function presetOverrides(input) {
+  need(
+    typeof input.preset === "string" && own(roomPresets, input.preset),
+    "preset",
+    "请选择 tide、sun 或 star 房间主题",
+  );
+  for (const name of ["palette", "skins"])
+    if (input[name] !== undefined) need(plain(input[name]), name, "需要对象");
+  for (const [name, { key, max }] of Object.entries(sceneCollections)) {
+    if (input[name] === undefined) continue;
+    const entries = input[name];
+    need(
+      Array.isArray(entries) && entries.length <= max,
+      name,
+      "数组太长或格式无效",
+    );
+    const seen = new Set();
+    for (const entry of entries) {
+      need(
+        plain(entry) && typeof entry[key] === "string",
+        name,
+        "无效的预设覆盖项",
+      );
+      need(!seen.has(entry[key]), name + "." + key, "重复的预设覆盖项");
+      seen.add(entry[key]);
+    }
+  }
+  return resolveRoomBlueprint(input);
+}
+
+export function validateAstralBlueprint(input, { allowPreset = true } = {}) {
   fields(
-    doc,
+    input,
     [
       "version",
       "base",
@@ -59,10 +160,13 @@ export function validateAstralBlueprint(doc) {
       "objects",
       "anchors",
       "skins",
+      "preset",
     ],
     "图纸",
   );
-  need(doc.version === 1, "version", "本工坊图纸需要 version 1");
+  need(input.version === 1, "version", "本工坊图纸需要 version 1");
+  need(allowPreset || input.preset === undefined, "preset", "仅房间使用主题");
+  const doc = input.preset === undefined ? input : presetOverrides(input);
   need(
     plain(doc.palette) && Object.keys(doc.palette).length <= 64,
     "palette",
@@ -75,15 +179,37 @@ export function validateAstralBlueprint(doc) {
   const palette = { ...basePalette, ...doc.palette };
   const refs = new Map(Object.entries(library)),
     custom = new Set();
-  function color(v, p) {
+  const palettePaint = (v) =>
+    typeof v === "string" && v[0] === "$" && own(palette, v.slice(1));
+  function color(v, p, gradient = false) {
     need(
       v === "none" ||
-        (typeof v === "string" &&
-          (/^#[a-f\d]{6}$/i.test(v) ||
-            (v[0] === "$" && own(palette, v.slice(1))))),
+        (typeof v === "string" && /^#[a-f\d]{6}$/i.test(v)) ||
+        palettePaint(v) ||
+        (gradient && astralGradientTokens.has(v)),
       p,
       "未知颜色",
     );
+  }
+  function patternCost(o, spec, p) {
+    const { params = {} } = o;
+    fields(params, ["width", "height", "count", "color", "accent"], p);
+    const { width, height, count, color, accent } = { ...spec, ...params };
+    need(number(width, 4, 160), p + ".width", "宽度范围为 4～160");
+    need(number(height, 4, 100), p + ".height", "高度范围为 4～100");
+    need(
+      Number.isInteger(count) && number(count, 1, 24),
+      p + ".count",
+      "需要 1～24 的整数",
+    );
+    for (const [name, value] of Object.entries({ color, accent }))
+      need(
+        palettePaint(value) ||
+          (o.ref === "window-light" && astralGradientTokens.has(value)),
+        p + "." + name,
+        "需要当前色板的颜色引用，window-light 可用预置渐变",
+      );
+    return count + 3;
   }
   function shape(s, p) {
     need(plain(s) && own(types, s.shape), p, "未知图元");
@@ -112,10 +238,10 @@ export function validateAstralBlueprint(doc) {
         p + ".faces",
         "需要顶、左、右三面颜色",
       );
-      s.faces.forEach((v) => color(v, p));
+      s.faces.forEach((v) => color(v, p, true));
       return;
     }
-    color(s.fill, p + ".fill");
+    color(s.fill, p + ".fill", true);
     if (s.stroke !== undefined) color(s.stroke, p + ".stroke");
     if (s.shape === "ellipse") {
       need(number(s.rx, 0.1, 400) && number(s.ry, 0.1, 400), p, "椭圆半径无效");
@@ -148,7 +274,13 @@ export function validateAstralBlueprint(doc) {
   doc.definitions.forEach((d, i) => {
     const p = "definitions[" + i + "]";
     fields(d, ["id", "parts"], p);
-    need(idOK(d.id) && !refs.has(d.id), p + ".id", "部件名无效或重复");
+    need(
+      idOK(d.id) &&
+        !custom.has(d.id) &&
+        (!refs.has(d.id) || astralNewPartIds.has(d.id)),
+      p + ".id",
+      "部件名无效或重复",
+    );
     need(
       Array.isArray(d.parts) && d.parts.length > 0 && d.parts.length <= 240,
       p + ".parts",
@@ -195,7 +327,21 @@ export function validateAstralBlueprint(doc) {
   );
   doc.objects.forEach((o, i) => {
     const p = "objects[" + i + "]";
-    fields(o, ["id", "name", "ref", "at", "scale", "flip", "layer"], p);
+    fields(
+      o,
+      [
+        "id",
+        "name",
+        "ref",
+        "at",
+        "scale",
+        "flip",
+        "layer",
+        "surface",
+        "params",
+      ],
+      p,
+    );
     if (o.layer !== undefined)
       need(
         ["floor", "standing"].includes(o.layer),
@@ -209,9 +355,30 @@ export function validateAstralBlueprint(doc) {
       p + ".name",
       "需要名字",
     );
-    vec(o.at, 2, -1, 7, p + ".at");
+    if (o.surface !== undefined)
+      need(
+        ["floor", "wall-left", "wall-right"].includes(o.surface),
+        p + ".surface",
+        "未知摆放表面",
+      );
+    if (o.surface === "wall-left" || o.surface === "wall-right")
+      need(
+        Array.isArray(o.at) &&
+          o.at.length === 2 &&
+          number(o.at[0], 0, 1) &&
+          number(o.at[1], 0, 46),
+        p + ".at",
+        "墙沿坐标 t 须在 0～1，高度 h 须在 0～46",
+      );
+    else vec(o.at, 2, -1, 7, p + ".at");
     need(idOK(o.ref), p + ".ref", "无效引用");
-    total += size(o.ref);
+    // Custom v1 drawings can already use these names for their own parts.
+    const pattern = refs.has(o.ref) ? undefined : astralPatternSpecs[o.ref];
+    if (pattern) total += patternCost(o, pattern, p + ".params");
+    else {
+      need(o.params === undefined, p + ".params", "仅内置纹样支持参数");
+      total += size(o.ref);
+    }
     if (o.scale !== undefined)
       need(number(o.scale, 0.1, 3), p + ".scale", "缩放范围为 0.1～3");
     if (o.flip !== undefined)
@@ -254,35 +421,63 @@ export function validateAstralBlueprint(doc) {
     }
   });
   need(total <= 18000, "图纸", "展开后的图元过多");
-  return doc;
+  return input;
 }
+
+const patternNames = Object.keys(astralPatternSpecs);
+const presetNames = Object.keys(roomPresets);
+const roomSkinIds = areaKind("room")
+  .furniture.paper()
+  .objects.map(({ id }) => id);
+export const astralRoomDesignInput =
+  "房间星屿 v1 图纸对象。可用墙面 surface、内置纹样 params、固定渐变、skins 或 preset。null 清除自定义，按房主形象恢复默认主题（若有）。先用 room_scene_read({designGuide:true}) 获取完整字段、限制和例子。";
 
 export const astralDesignGuide = Object.freeze({
   version: 1,
   documentation: "docs/ASTRAL-DESIGN.md",
   fields: {
     version:
-      "固定为 1。完整图纸包含 base、palette、definitions、objects、anchors，可附 skins。压缩为 JSON 后最多 64,000 字节（UTF-8）。",
+      "固定为 1。旧图纸继续使用 base、palette、definitions、objects、anchors，可附 skins。房间可以用 preset 及选填覆盖简写。压缩为 JSON 后最多 64,000 字节（UTF-8）。",
     base: "地台引用，常用 room-shell、cottage、glasshouse、hall-deck、field-island、meadow。",
     palette:
       "至多 64 项，以小写色名映射六位十六进制色值。在图元中写 $色名来引用色板。",
     definitions:
       "至多 60 个自定义部件，每个 1 至 240 个图元。可引用已有部件，禁止循环。",
     objects:
-      "至多 120 件视觉摆件。每件含 id、name、ref、at，可加 scale、flip、layer。原家具仍按布局显示。",
+      "至多 120 件视觉摆件。每件含 id、name、ref、at，可加 scale、flip、layer、surface。内置纹样可附 params。原家具仍按布局显示。",
     anchors:
       "至多 120 个位置。给已存在的 plot.1–plot.9、visitor.1–visitor.999、facility.<kind> 定坐标。地块和设施可用 ref 选择外观。",
     skins:
-      "可选。按作物 cropId 或实际设施 kind 替换其图元外观。居民用桌宠形象。",
+      "可选。按房间家具 id、作物 cropId 或实际设施 kind 选本地图元外观。家具仍保留已有入口与动作；居民继续用桌宠形象。",
     coordinates:
-      "at 是 [u,v]，轴沿菱形两边，范围各 -1 至 7。靠近 3,3 为场中央。图元 xy 是局部屏幕坐标，x 向右、y 向下。",
+      "surface 省略或为 floor 时用 at:[u,v]，轴沿菱形两边，各 -1 至 7，3,3 附近为中央。wall-left 或 wall-right 用 at:[t,h]，t 从内角（0）往外缘（1），h 从地面（0）到墙顶（46）。图元 xy 是局部坐标，x 向右、y 向下。",
+    params:
+      "仅内置纹样允许可选 params。width 为 4～160、height 为 4～100、count 为 1～24 的整数；color 与 accent 引用 $色板名，window-light 也可用固定渐变。省略参数沿用纹样默认值。",
+    gradients:
+      "内置 $glow-warm、$glow-cool 可用于图元填色和 window-light。旧图纸声明了同名色板色时仍使用该颜色。不可传入 SVG、url() 或自定义渐变。",
+    preset:
+      "仅房间使用 tide、sun 或 star。用 version:1 与 preset 选择完整预设，可加覆盖：palette/skins 按键，definitions/objects 按 id，anchors 按 slot。旧显式图纸若省略 preset 仍使用原图；清除自定义后按角色形象恢复默认主题（若有）。",
     primitives:
       "ellipse: rx/ry/fill，path: d/fill（绝对 M/L/Q/C/Z），block: size=[宽,深,高]/faces=[顶,左,右]，use: ref。共用可选 xy/rotate/scale/opacity；ellipse/path 可加 stroke/weight。",
     renderingLimits:
       "引用深度最多 13 层。每部件展开至多 7000 个图元，整张图纸展开计数至多 18000。",
   },
-  parts: Object.keys(library),
+  parts: [...Object.keys(library), ...patternNames],
   colors: Object.keys(basePalette),
+  gradients: [...astralGradientTokens],
+  presets: presetNames,
+  presetTitles: Object.fromEntries(
+    Object.entries(roomPresets).map(([id, { title }]) => [id, title]),
+  ),
+  roomFurniture: roomSkinIds,
+  patterns: astralPatternSpecs,
+  wallExample: {
+    id: "wall-picture",
+    name: "挂画",
+    ref: "wall-print",
+    surface: "wall-left",
+    at: [0.5, 30],
+  },
   example: {
     version: 1,
     base: "room-shell",

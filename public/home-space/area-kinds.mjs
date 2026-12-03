@@ -51,6 +51,7 @@
  * @property {{paper?:PaperRoute,worldDestination?:boolean,ownedRoom?:boolean}} route
  * @property {{base:Decoration[],always:Decoration[],tagline?:boolean,paper?:{nameplate?:(owner:ResidentLabel|undefined)=>string,residentDoors?:boolean}}} decorations
  * @property {(id:string) => IslandAppearance} [appearance]
+ * @property {Record<string,import("./room-presets.mjs").RoomPresetId>} [presets]
  */
 
 const storyPath = "/home-space/stories/";
@@ -597,6 +598,7 @@ export const areaKinds = {
     label: "居民房间",
     surface: "room-shell",
     palette: ownerPalette,
+    presets: { fish: "tide", cat: "sun", dragon: "star" },
     furniture: {
       paper: roomPaper,
       world: worldFurniture.room,
