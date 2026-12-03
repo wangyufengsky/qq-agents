@@ -4,6 +4,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -14,11 +15,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createGaiaCheckpoint,
   restoreGaiaCheckpoint,
 } from "../src/gaia/checkpoint.mjs";
+import { ConfigStore } from "../src/core/config.mjs";
+import { GaiaHost } from "../src/gaia/host.mjs";
+import { migrateHomeSocial } from "../src/home/social-schema.mjs";
+import {
+  DesktopArchive,
+  initializeDesktopArchive,
+} from "../src/home/desktop-archive.mjs";
+import { dropResidentSchemaForTest } from "./fixtures/gaia-schema.mjs";
+import { config } from "./helpers.mjs";
 import { offerWorldExperience } from "../src/gaia/experience.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
@@ -342,4 +352,252 @@ test("a checkpoint refuses a different registered world without layout or experi
     ).worldId,
     f.status.worldId,
   );
+});
+
+test("paired v8 desktop rollback preserves explicit policy, scoped archive and both pauses", async (t) => {
+  const temp = temporary(t);
+  const oldWorld = temp.file("legacy-world.sqlite");
+  const oldMemory = temp.file("legacy-memory.sqlite");
+  const now = () => 60_000;
+  const legacyKernel = process.env.GAIA_V8_FIXTURE_ROOT
+    ? (
+        await import(
+          pathToFileURL(
+            path.join(process.env.GAIA_V8_FIXTURE_ROOT, "src/gaia/kernel.mjs"),
+          ).href
+        )
+      ).WorldKernel
+    : WorldKernel;
+  const oldKernel = temp.keep(
+    new legacyKernel(oldWorld, { create: true, clock: now }),
+  );
+  const oldStore = temp.keep(new MemoryStore(oldMemory));
+  const value = config(3);
+  value.gaia.avatarRoles = ["agent-0", "agent-1", "agent-2"];
+  value.globalPaused = true;
+  value.agents[2].paused = true;
+  value.desktopHome.enabled = true;
+  value.desktopHome.observeDesktop = true;
+  value.desktopHome.maxTurns = 3;
+  value.desktopHome.refreshMinutes = 19;
+  value.desktopHome.toolRoles = ["agent-0"];
+  const configuration = new ConfigStore(temp.file("config.json"), value);
+  const savedConfig = readFileSync(configuration.file);
+  const { worldId } = oldKernel.initialize();
+  oldKernel.setupCommunity();
+  migrateHomeSocial(oldKernel.db);
+  const generations = new Map(
+    value.gaia.avatarRoles.map((id) => [id, `${id}-legacy-generation`]),
+  );
+  for (const [id, generation] of generations) {
+    oldKernel.bindAvatar(id, generation);
+    oldKernel.db
+      .prepare("INSERT INTO habitat_residents VALUES (?,?,1)")
+      .run(id, generation);
+  }
+  const move = oldKernel
+    .observe("agent-1")
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === "hall",
+    );
+  assert.equal(
+    oldKernel.act("agent-1", { ...move, requestId: "existing-location" })
+      .status,
+    "succeeded",
+  );
+  const location = oldKernel.observe("agent-1").avatar;
+  const pause = oldKernel.command("admin", {
+    type: "pause",
+    requestId: "existing-pause",
+  });
+  oldStore.db.exec(
+    "CREATE TABLE gaia_host_identity(singleton INTEGER PRIMARY KEY,world_id TEXT NOT NULL)",
+  );
+  oldStore.db
+    .prepare("INSERT INTO gaia_host_identity VALUES (1,?)")
+    .run(worldId);
+  oldStore.bind("agent-1").setState("@desktop", { paused: true });
+  initializeDesktopArchive(oldStore.db);
+  const archive = new DesktopArchive(oldStore);
+  const legacySpeech = {
+    actor: "agent-0",
+    speaker: "Fixture",
+    speakerType: "agent",
+    now: now(),
+    present: ["agent-0", "agent-1"],
+    identities: {},
+    targets: [],
+  };
+  const heard = archive.publish({
+    ...legacySpeech,
+    text: "Previously presented",
+  });
+  archive.commitOpening("agent-1", archive.pending("agent-1"), undefined);
+  const pending = archive.publish({
+    ...legacySpeech,
+    text: "Previously pending",
+  });
+  assert.deepEqual(
+    archive.pending("agent-1").map(({ messageId }) => messageId),
+    [pending.messageId],
+  );
+  assert.deepEqual(archive.pending("agent-2"), []);
+  if (legacyKernel === WorldKernel) {
+    dropResidentSchemaForTest(oldKernel.db);
+    oldKernel.db.exec(`DELETE FROM connections WHERE from_id='admin-room';
+      DELETE FROM places WHERE id='admin-room'; PRAGMA user_version=8`);
+  }
+  const checkpoint = temp.file("v8-cut");
+  const legacyCut = await createGaiaCheckpoint({
+    world: oldWorld,
+    memory: oldMemory,
+    destination: checkpoint,
+  });
+  assert.equal(legacyCut.world.schemaVersion, 8);
+
+  const restored = temp.file("v9-candidate");
+  await restoreGaiaCheckpoint({ source: checkpoint, destination: restored });
+  const candidateConfig = path.join(restored, "config.json");
+  writeFileSync(candidateConfig, savedConfig);
+  mkdirSync(path.join(restored, "gaia"));
+  const candidateWorldPath = path.join(restored, "gaia", "gaia.sqlite");
+  copyFileSync(path.join(restored, "gaia.sqlite"), candidateWorldPath);
+  const candidateMemoryPath = path.join(restored, "memory.sqlite");
+  const candidateStore = temp.keep(new MemoryStore(candidateMemoryPath));
+  const configStore = new ConfigStore(candidateConfig);
+  const candidateHost = temp.keep(
+    new GaiaHost({
+      config: configStore.value,
+      configStore,
+      memory: candidateStore,
+      now,
+    }),
+  );
+  const world = candidateHost.publicWorld();
+  assert.equal(world.db.prepare("PRAGMA user_version").get().user_version, 9);
+  assert.equal(world.clockState().paused, true);
+  assert.deepEqual(world.observe("agent-1").avatar, location);
+  assert.equal(
+    world.residentPresence("agent-1").generation,
+    generations.get("agent-1"),
+  );
+  const locationRoom = world.residentPresence("agent-1").placeId;
+  assert.equal(locationRoom, "hall");
+  assert.deepEqual(world.administratorRoom().messages, []);
+  assert.deepEqual(world.administratorRoom().residents, []);
+  assert.equal(world.administratorRoom().quota.remaining, 3);
+  assert.equal(
+    world.db.prepare("SELECT COUNT(*) AS count FROM resident_signals").get()
+      .count,
+    0,
+  );
+  assert.equal(
+    candidateStore.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM events WHERE conversation='@world'",
+      )
+      .get().count,
+    0,
+  );
+  assert.ok(
+    world.db.prepare("SELECT 1 FROM places WHERE id='admin-room'").get(),
+  );
+  assert.equal(candidateStore.bind("agent-1").state("@desktop").paused, true);
+  assert.deepEqual(new DesktopArchive(candidateStore).history(), [
+    heard,
+    pending,
+  ]);
+  assert.deepEqual(
+    new DesktopArchive(candidateStore)
+      .pending("agent-1")
+      .map(({ messageId }) => messageId),
+    [pending.messageId],
+  );
+  assert.deepEqual(new DesktopArchive(candidateStore).pending("agent-2"), []);
+  assert.deepEqual(readFileSync(candidateConfig), savedConfig);
+  assert.equal(configStore.value.globalPaused, true);
+  assert.equal(configStore.value.agents[2].paused, true);
+
+  const newer = temp.file("v9-cut");
+  const nextCut = await createGaiaCheckpoint({
+    world: candidateWorldPath,
+    memory: candidateMemoryPath,
+    destination: newer,
+  });
+  assert.equal(nextCut.world.schemaVersion, 9);
+  assert.equal(nextCut.worldId, legacyCut.worldId);
+  assert.equal(nextCut.memory.eventSeq, legacyCut.memory.eventSeq);
+  assert.equal(nextCut.world.eventSeq, pause.eventSeq);
+
+  const rollback = temp.file("v8-rollback");
+  assert.deepEqual(
+    await restoreGaiaCheckpoint({ source: checkpoint, destination: rollback }),
+    legacyCut,
+  );
+  for (const name of ["gaia.sqlite", "memory.sqlite"])
+    assert.deepEqual(
+      readFileSync(path.join(rollback, name)),
+      readFileSync(path.join(checkpoint, name)),
+    );
+  const restoredConfig = path.join(rollback, "config.json");
+  writeFileSync(restoredConfig, savedConfig);
+  assert.deepEqual(
+    new ConfigStore(restoredConfig).value.desktopHome,
+    value.desktopHome,
+  );
+  const legacy = temp.keep(
+    new DatabaseSync(path.join(rollback, "gaia.sqlite"), { readOnly: true }),
+  );
+  assert.equal(legacy.prepare("PRAGMA user_version").get().user_version, 8);
+  assert.equal(legacy.prepare("SELECT paused FROM world").get().paused, 1);
+  const rollbackStore = temp.keep(
+    new MemoryStore(path.join(rollback, "memory.sqlite")),
+  );
+  assert.equal(rollbackStore.bind("agent-1").state("@desktop").paused, true);
+  assert.deepEqual(new DesktopArchive(rollbackStore).history(), [
+    heard,
+    pending,
+  ]);
+});
+
+test("paired checkpoint requires new resident memory to reference a presented signal for that generation", async (t) => {
+  const f = fixture(t);
+  const { kernel, store, status } = f;
+  kernel.bindAvatar("agent-a", "generation-a");
+  kernel.bindAvatar("agent-b", "generation-b");
+  const receipt = kernel.publishResidentSpeech(
+    kernel.residentPresence("agent-a"),
+    { requestId: "new-world-speech", text: "A witnessed sentence" },
+  );
+  store.bind("agent-b").append({
+    dedupe: "world-heard",
+    kind: "gaia.heard",
+    conversation: "@world",
+    direction: "in",
+    origin: "gaia",
+    body: "A witnessed sentence",
+    payload: {
+      worldId: status.worldId,
+      eventSeq: receipt.eventSeq,
+      generation: "generation-b",
+    },
+  });
+  const destination = f.file("pending-cut");
+  const source = { world: f.world, memory: f.memory, destination };
+  await assert.rejects(createGaiaCheckpoint(source), /BACKUP_INTEGRITY_FAILED/);
+  kernel.markResidentSignals(
+    "agent-b",
+    "generation-b",
+    [receipt.eventSeq],
+    "submitting",
+  );
+  kernel.markResidentSignals(
+    "agent-b",
+    "generation-b",
+    [receipt.eventSeq],
+    "presented",
+  );
+  kernel.bindAvatar("agent-b", "generation-b-2");
+  const cut = await createGaiaCheckpoint(source);
+  assert.equal(cut.world.eventSeq >= receipt.eventSeq, true);
 });

@@ -49,12 +49,18 @@ export function registerRoomIpc({
       (entry.type === "sprite" && entry.bubbleReply !== data.bubbleId)
     )
       return false;
+    const door = context.remoteState.worldDoor;
+    if (door && !door.online) return false;
     try {
       return Boolean(
         await context.framework.command("bubble-reply", {
           roomEpoch: data.roomEpoch,
           bubbleId: data.bubbleId,
           text: data.text,
+          ...(door && {
+            connectionId: door.connectionId,
+            requestId: data.requestId,
+          }),
         }),
       );
     } catch {
@@ -75,7 +81,7 @@ export function registerRoomIpc({
       !roomEpoch ||
       context.remoteState.roomEpoch !== roomEpoch ||
       typeof messageId !== "string" ||
-      messageId.length !== 36
+      (messageId.length !== 36 && !/^world:[1-9]\d{0,15}$/.test(messageId))
     )
       return null;
     try {

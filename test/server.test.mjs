@@ -1044,6 +1044,52 @@ test("pausing one conversation stops only that conversation's turn", async (t) =
   runtime.running.delete("agent-0|group:20000");
 });
 
+test("the administrator can pause, inspect, resume and retire a bound world conversation", async (t) => {
+  const { request, runtime, store } = await setup(t);
+  const agentId = "agent-0",
+    conversation = "@world";
+  await runtime.changeConfig(
+    {
+      ...runtime.config,
+      gaia: { ...runtime.config.gaia, avatarRoles: [agentId] },
+    },
+    runtime.configStore.revision,
+  );
+  runtime.syncGaia();
+  const mutate = (path, body) =>
+    request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const state = (paused) =>
+    mutate("/api/conversation/state", { agentId, conversation, paused });
+  assert.equal((await state(true)).status, 200);
+  assert.equal(store.bind(agentId).state(conversation).paused, true);
+  const sources = await (
+    await request("/api/conversations?agentId=agent-0")
+  ).json();
+  assert.equal(
+    sources.find((s) => s.conversation === conversation).paused,
+    true,
+  );
+  assert.equal((await state(false)).status, 200);
+  assert.equal(
+    (await mutate("/api/session/reset", { agentId, conversation })).status,
+    200,
+  );
+  assert.notEqual(
+    (
+      await mutate("/api/conversation/state", {
+        agentId: "agent-1",
+        conversation,
+        paused: true,
+      })
+    ).status,
+    200,
+  );
+});
+
 test("protected work creation and exact-result release require administrator credentials", async (t) => {
   const f = await setup(t);
   const body = { agentId: "agent-0", instruction: "PRIVATE_TASK" };

@@ -8,8 +8,9 @@ import {
 } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import { HABITAT_OPERATIONS } from "../gaia/habitat-operations.mjs";
+import { WORLD } from "../core/world-scope.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
-import { GAIA_TOOLS } from "./names.mjs";
+import { GAIA_TOOLS, GAIA_WORLD_TOOLS } from "./names.mjs";
 
 const requestId = z
   .string()
@@ -44,6 +45,37 @@ export const gaiaObservationSchema = z.strictObject({
 });
 
 export const gaiaDefinitions = {
+  gaia_say: [
+    "在本次 @world 回合开始时所在的地点发表正文。提交时仍须处于同一次在场。世界按提交瞬间同地居民确定听众；不能指定收件人。自然语言回答不会发表，也可以沉默。管理员房间可附自己的花园快照 mediaId。回执丢失时用相同 requestId、正文和附件重查；也可用 gaia_action_status 确认。",
+    z.strictObject({
+      requestId,
+      text: z.string().trim().max(1000),
+      mediaId: z.string().uuid().optional(),
+    }),
+  ],
+  gaia_rest: [
+    "为自己的世界会话安排休息或等待，minutes 为 1 至 1440 分钟。休息期间世界保留已经固定给你的待收发言，醒来后按普通额度处理。主人格与其他场景会话按各自规则运行。",
+    z.strictObject({ minutes: z.number().int().min(1).max(1440) }),
+  ],
+  gaia_door: [
+    "查看门廊门牌、桌面在线状态和自己的来访。status 查看状态；request 选择 knock 敲门或 enter 请求入场；decide 回应管理员的本次邀请。请进或接受后仍须等待原生端确认与世界位置回执。",
+    z.discriminatedUnion("action", [
+      z.strictObject({
+        action: z.literal("status"),
+        requestId: requestId.optional(),
+      }),
+      z.strictObject({
+        action: z.literal("request"),
+        kind: z.enum(["knock", "enter"]),
+        requestId,
+      }),
+      z.strictObject({
+        action: z.literal("decide"),
+        requestId,
+        accept: z.boolean(),
+      }),
+    ]),
+  ],
   gaia_observe: [
     "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，公开活动及个人受邀、礼物、约定与获准历史在 society。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。实际收到现场作品观察后，可在 @gaia 按名称查询有可见事实来源的作品，并核对当时可见的描述、创作者化身和状态。这里观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
     gaiaObservationSchema,
@@ -92,15 +124,18 @@ export function gaiaToolAvailable(
   config,
   desktopUnified = false,
 ) {
-  if (!GAIA_TOOLS.includes(name)) return false;
-  const policy = config?.gaia;
-  if (
-    !agent ||
-    !policy ||
-    !policy.avatarRoles.includes(agent.id) ||
-    !agent.tools.includes(name)
-  )
+  if (!GAIA_TOOLS.includes(name) && !GAIA_WORLD_TOOLS.includes(name))
     return false;
+  const policy = config?.gaia;
+  if (!agent || !policy || !policy.avatarRoles.includes(agent.id)) return false;
+  if (GAIA_WORLD_TOOLS.includes(name)) return conversation === WORLD;
+  if (conversation === WORLD)
+    return (
+      name === "gaia_observe" ||
+      name === "gaia_action_status" ||
+      agent.tools.includes(name)
+    );
+  if (!agent.tools.includes(name)) return false;
   if (conversation === DESKTOP_CONVERSATION)
     return (
       config?.desktopHome.enabled === true &&

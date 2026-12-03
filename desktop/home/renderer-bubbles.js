@@ -21,6 +21,7 @@ export function bindBubbleComposer(container, floating = false) {
   let active;
   let opening;
   let room;
+  let attempt;
 
   function canReply(target, snapshot = room) {
     return (
@@ -34,7 +35,7 @@ export function bindBubbleComposer(container, floating = false) {
 
   function close() {
     const wasOpen = active || opening;
-    active = opening = undefined;
+    active = opening = attempt = undefined;
     form.hidden = true;
     input.value = "";
     status.textContent = "";
@@ -80,8 +81,19 @@ export function bindBubbleComposer(container, floating = false) {
     if (!text || !target || submit.disabled) return;
     if (!canReply(target)) return close();
     submit.disabled = true;
+    if (
+      target.bubbleId.startsWith("world:") &&
+      (attempt?.target !== target || attempt.text !== text)
+    )
+      attempt = { target, text, requestId: window.crypto.randomUUID() };
     try {
-      if (await window.nest.bubbleReply("send", { ...target, text })) {
+      if (
+        await window.nest.bubbleReply("send", {
+          ...target,
+          text,
+          ...(attempt?.target === target && { requestId: attempt.requestId }),
+        })
+      ) {
         if (active === target) close();
         return;
       }

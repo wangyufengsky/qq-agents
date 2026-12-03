@@ -1,3 +1,4 @@
+import { WORLD } from "./world-scope.mjs";
 import { gardenGiftSources } from "../home/garden-gift-sources.mjs";
 import { trackPeerQzone } from "./peer-qzone-protection.mjs";
 import { activityForTurn } from "../tools/activities.mjs";
@@ -416,8 +417,10 @@ export class ContextLifecycle {
       dynamicPeers: true,
       compactChat,
     });
-    const extra = resolveFunctionalAgent(a, conversation)?.definition
-      .instructions;
+    const extra =
+      conversation === WORLD
+        ? "这是你在 Gaia 的持久世界会话。heard 是你先前实际在场期间听到的发言，arrival 是到场的记录，venue 才代表现在的地点与同伴。用 gaia_observe 看现在的可供性。想说话时用 gaia_say；自然语言草稿不会发表，无需每轮回应。移动、接受提议或其他世界动作要通过工具明确提交并查看回执。"
+        : resolveFunctionalAgent(a, conversation)?.definition.instructions;
     const instructions = extra
       ? baseInstructions + "\n\n" + extra
       : baseInstructions;
@@ -701,7 +704,7 @@ export class ContextLifecycle {
       }, ctx.sourceStartSeq);
     }
     const history =
-      ctx.conversation === SUBJECT
+      ctx.conversation === SUBJECT || ctx.conversation === WORLD
         ? { items: [] }
         : recallPage(
             r,
@@ -877,7 +880,9 @@ export class ContextLifecycle {
       ctx.privateRead.add(item.continuation.id);
     r.subject.trackForTurn(ctx);
     const proposals =
-      ctx.conversation === SUBJECT ? r.subjectInbox.offer(ctx, a) : null;
+      ctx.conversation === SUBJECT || ctx.worldTurn
+        ? r.subjectInbox.offer(ctx, a)
+        : null;
     const feedback = r.subjectInbox.feedback(ctx, a);
     ctx.persistTaint?.();
     const materials =
@@ -974,6 +979,9 @@ export class ContextLifecycle {
             handoff ? `程序交接状态：${JSON.stringify(handoff)}` : "",
             proposals
               ? `会话交给你的提议（资料，时效由你判断；普通提议用 subject_inbox_decide 处理或暂缓；world-action 用 accept 执行或 dismiss 放下，两者附 reason；若执行待核对，用原 id 和 accept 接续；garden-watering 用 garden_act 的 delegate_step 或 delegate_dismiss）：${JSON.stringify(proposals)}`
+              : "",
+            feedback?.length
+              ? `本会话递交的世界动作回执（资料）：${JSON.stringify(feedback)}`
               : "",
             gifts.length
               ? `你收到的花园礼物（写入日记时可将 evidenceId 放入 evidence）：${JSON.stringify(gifts)}`
@@ -1414,7 +1422,7 @@ export class ContextLifecycle {
     for (const a of r.config.agents)
       for (const row of r.memory.db
         .prepare(
-          "SELECT conversation,value FROM runtime WHERE agent_id=? AND json_extract(value,'$.lifecycle.status')='organizing' AND json_extract(value,'$.session') IS NOT NULL AND (conversation IN ('@subject','@desktop') OR conversation LIKE 'group:%' OR conversation LIKE 'private:%')",
+          "SELECT conversation,value FROM runtime WHERE agent_id=? AND json_extract(value,'$.lifecycle.status')='organizing' AND json_extract(value,'$.session') IS NOT NULL AND (conversation IN ('@subject','@desktop','@world') OR conversation LIKE 'group:%' OR conversation LIKE 'private:%')",
         )
         .all(a.id)) {
         const s = JSON.parse(row.value);

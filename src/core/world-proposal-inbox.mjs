@@ -1,3 +1,4 @@
+import { WORLD } from "./world-scope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   contextProtection,
@@ -163,13 +164,13 @@ export class WorldProposalInbox {
       };
     });
   }
-  pending(a) {
+  pending(a, resident = false) {
     if (!this.runtime.gaia.hostState()) return [];
     return this.db
       .prepare(
-        `SELECT * FROM ${TABLE} WHERE generation=? AND status IN ('pending','executing') ORDER BY created_at,id`,
+        `SELECT * FROM ${TABLE} WHERE generation=? AND status IN ('pending','executing') AND (source='@subject')=? ORDER BY created_at,id`,
       )
-      .all(this.generation(a))
+      .all(this.generation(a), resident ? 1 : 0)
       .map((row) => itemView(row, true));
   }
   viewed(a, item) {
@@ -270,10 +271,15 @@ export class WorldProposalInbox {
   }
   lookup(ctx, a, id) {
     const row = this.byId(a, id);
-    const subject = ctx.conversation === "@subject";
+    const review =
+      ctx.conversation === "@subject"
+        ? row?.source !== "@subject"
+        : ctx.conversation === WORLD &&
+          ctx.worldTurn &&
+          row?.source === "@subject";
     if (
       !row ||
-      (!subject && row.source !== ctx.conversation) ||
+      (!review && row.source !== ctx.conversation) ||
       !this.runtime.subjectInbox.sourceAllowed(
         a,
         row.source,
@@ -290,10 +296,10 @@ export class WorldProposalInbox {
       );
       if (this.recordCompletion(row, receipt)) return this.lookup(ctx, a, id);
     }
-    const item = itemView(row, subject);
-    if (!subject) this.trackReason(ctx, a, item);
+    const item = itemView(row, Boolean(review));
+    if (!review) this.trackReason(ctx, a, item);
     return {
-      items: [subject ? item : worldSourceReceipt(item)],
+      items: [review ? item : worldSourceReceipt(item)],
       nextOffset: null,
     };
   }
@@ -304,6 +310,7 @@ export class WorldProposalInbox {
     const row = this.byId(a, id);
     if (
       !row ||
+      (row.source === "@subject") !== (ctx.conversation === WORLD) ||
       !this.runtime.subjectInbox.sourceAllowed(
         a,
         row.source,

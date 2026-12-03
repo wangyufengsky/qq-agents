@@ -104,7 +104,9 @@ export async function videoTool(runtime, ctx, _name, args) {
   if (active >= 2 || ctx.videoBusy || ctx.videoFramesPending)
     throw Error("VIDEO_BUSY");
   const desktop =
-    ctx.runtimeKind === "desktop" && ctx.conversation === DESKTOP_CONVERSATION;
+    Boolean(ctx.worldTurn) ||
+    (ctx.runtimeKind === "desktop" &&
+      ctx.conversation === DESKTOP_CONVERSATION);
   const subject = ctx.conversation === "@subject";
   if (subject && (linkIndex !== 0 || requestId !== undefined))
     throw Error("VIDEO_SOURCE_DENIED");
@@ -128,6 +130,8 @@ export async function videoTool(runtime, ctx, _name, args) {
     if (ctx.inputEpoch !== epoch || !tools.includes(VIDEO_READ))
       throw Error("VIDEO_SOURCE_DENIED");
     if (desktop) {
+      if (ctx.worldTurn && !runtime.worldResidents.desktopCurrent(ctx))
+        throw Error("VIDEO_SOURCE_DENIED");
       if ((!ctx.desktopVideoIds?.has(sourceId) && !followup) || linkIndex !== 0)
         throw Error("VIDEO_SOURCE_DENIED");
       return runtime.desktopVisits.attachments?.videoFor(

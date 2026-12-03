@@ -146,7 +146,9 @@ export class DesktopFullDesktop {
       try {
         runtime.assertActive(ctx);
         return (
-          ctx.runtimeKind === "desktop" &&
+          (ctx.worldTurn
+            ? runtime.worldResidents.desktopCurrent(ctx)
+            : ctx.runtimeKind === "desktop") &&
           ctx.inputEpoch === epoch &&
           this.revision === revision &&
           this.isEnabled() &&

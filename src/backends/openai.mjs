@@ -1,6 +1,6 @@
 // @ts-check
 import { closeSocialSessions, socialSessionPool } from "./social-sessions.mjs";
-import { mediaLease } from "../tools/media-lease.mjs";
+import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
 import { runOpenAISocial } from "./openai-social.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -74,6 +74,8 @@ function forgetSentImages(messages) {
 // so there is no remote session to verify: a step is persisted only once the
 // assistant message and every tool result for it are complete.
 export class OpenAIBackend {
+  worldPrivateToolResults = true;
+
   /** @param {{windowId?: string, actorGeneration?: string}} [filter] */
   async closeSocialSessions(filter = {}) {
     await closeSocialSessions(this, filter);
@@ -336,12 +338,20 @@ export class OpenAIBackend {
           })
         : { wire: encode(original).wire, receipt: undefined };
       if (signal.aborted) throw Error("ABORTED");
-      return { ...wire, receipt };
+      return {
+        ...wire,
+        receipt,
+        privateResult:
+          typeof original === "object" &&
+          original !== null &&
+          Reflect.get(original, privateTurnResult) === true,
+      };
     } catch (error) {
       if (signal.aborted) throw Error("ABORTED", { cause: error });
       return {
         ...this.encodeToolMessages(call, encodeError(safeToolFailure(error))),
         receipt: undefined,
+        privateResult: false,
       };
     }
   }
@@ -409,6 +419,7 @@ export class OpenAIBackend {
     commitToolOutput,
     beforeInputSubmitted,
     appendPrompt,
+    privateContinuation,
     recovery,
   }) {
     const signature = this.sessionSignature(tools);
@@ -455,16 +466,20 @@ export class OpenAIBackend {
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
     this.active.add(controller);
-    const specs = tools.map((t) => ({
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.inputSchema,
-      },
-    }));
+    /** @param {import("./session-contract.mjs").ToolSpec[]} catalogue */
+    const toolCatalogue = (catalogue) =>
+      catalogue.map((t) => ({
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema,
+        },
+      }));
+    const specs = toolCatalogue(tools);
     const pendingResults = [];
     let inputSubmitted = false;
+    let privateStep = false;
     try {
       await beforeInputSubmitted?.();
       if (controller.signal.aborted) throw Error("ABORTED");
@@ -474,6 +489,10 @@ export class OpenAIBackend {
       });
       if (!dream) this.store(state);
       for (let round = 0; ; round++) {
+        const privateSpecs = privateStep
+          ? privateContinuation?.tools()
+          : undefined;
+        if (privateStep && privateSpecs === null) return;
         if (controller.signal.aborted) throw Error("ABORTED");
         if (round >= this.config.maxToolRounds)
           throw new BackendTurnFailure(
@@ -515,7 +534,17 @@ export class OpenAIBackend {
           body: {
             model: this.config.model,
             messages: state.messages,
-            ...(specs.length ? { tools: specs, tool_choice: "auto" } : {}),
+            ...(privateStep
+              ? {
+                  store: false,
+                  ...(privateSpecs?.length && {
+                    tools: toolCatalogue(privateSpecs),
+                    tool_choice: "auto",
+                  }),
+                }
+              : specs.length
+                ? { tools: specs, tool_choice: "auto" }
+                : {}),
             ...(this.config.sendEffort && this.config.effort
               ? { reasoning_effort: this.config.effort }
               : {}),
@@ -547,19 +576,22 @@ export class OpenAIBackend {
         for (const { receipt, text } of submittedResults)
           commitToolOutput?.(receipt, text);
         const u = result.usage;
-        if (Number.isFinite(u?.prompt_tokens))
+        if (!privateStep && Number.isFinite(u?.prompt_tokens))
           onUsage?.({
             source: "measured",
             contextTokens: u.prompt_tokens + (u.completion_tokens || 0),
             capacityTokens,
             basis: "last chat completion prompt plus completion tokens",
           });
+        // A response to a private observation may quote the screen in either
+        // prose or tool arguments. The pre-observation session is already saved.
+        if (privateStep && (!privateContinuation || !calls.length)) return;
         /** @type {ChatMessage[]} */
         const step = [
           {
             role: "assistant",
             content:
-              typeof message.content === "string"
+              !privateStep && typeof message.content === "string"
                 ? message.content
                 : calls.length
                   ? null
@@ -570,15 +602,28 @@ export class OpenAIBackend {
         // Chat Completions tool messages carry text only, and every pending
         // call must be answered before another user message: images go last.
         const images = [];
+        const privateRound = privateStep;
+        const mutationNames = new Set(privateSpecs?.map(({ name }) => name));
         for (const call of calls) {
           if (controller.signal.aborted) throw Error("ABORTED");
           const answer = await this.toolMessages(
             call,
-            callTool,
+            privateStep
+              ? async (name, args) => {
+                  if (
+                    !privateRound ||
+                    !mutationNames.has(name) ||
+                    !privateContinuation?.allows(name, args)
+                  )
+                    throw Error("GAIA_WORLD_PRIVATE_UNAVAILABLE");
+                  return callTool(name, args);
+                }
+              : callTool,
             controller.signal,
             finalizeToolOutput,
           );
-          if (answer.receipt)
+          if (answer.privateResult) privateStep = true;
+          if (answer.receipt && !answer.privateResult)
             pendingResults.push({
               receipt: answer.receipt,
               tool: answer.tool,
@@ -590,7 +635,7 @@ export class OpenAIBackend {
         if (images.length) step.push({ role: "user", content: images });
         if (controller.signal.aborted) throw Error("ABORTED");
         state.messages.push(...step);
-        if (!dream) this.store(state);
+        if (!dream && !privateStep) this.store(state);
         if (!calls.length) return;
       }
     } catch (/** @type {any} */ e) {

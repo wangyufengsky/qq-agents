@@ -300,6 +300,9 @@ const AGENT_TOOL_GROUPS = [
     tools: {
       gaia_observe: "观察化身所在的世界",
       gaia_act: "执行模拟世界行动",
+      gaia_say: "和同地居民说话",
+      gaia_door: "在门廊查看门牌和处理来访",
+      gaia_rest: "安排世界会话休息",
       gaia_action_status: "查询自己的世界行动",
       garden_read: "查看共享花园与照料提示",
       garden_act: "主人格经营共享花园",

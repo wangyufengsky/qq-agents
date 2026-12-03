@@ -49,25 +49,39 @@ export function conversationExchange(
   let submittedCognition, submittedRecalls;
   return {
     inputImages: imageInput.images,
-    beforeInputSubmitted: ctx.gaiaLifeId
-      ? async () => {
-          await imageInput.beforeSubmit();
-          runtime.assertActive(ctx);
-          if (
-            !runtime.subject.lifeHasPriority(runtime.agent(ctx.agentId), ctx) ||
-            !runtime.gaiaLife.current(
-              runtime.agent(ctx.agentId),
-              ctx.gaiaLifeId,
-            )
-          ) {
-            ctx.gaiaLifeWithheld = true;
-            throw Error("GAIA_LIFE_UNAVAILABLE");
+    ...(ctx.worldTurn && {
+      privateContinuation: {
+        tools: () => runtime.worldResidents.privateTools(ctx),
+        allows: (name, args) =>
+          runtime.worldResidents.allowsPrivateAction(ctx, name, args),
+      },
+    }),
+    beforeInputSubmitted:
+      ctx.worldTurn || ctx.gaiaLifeId
+        ? async () => {
+            await imageInput.beforeSubmit();
+            runtime.assertActive(ctx);
+            if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
+            if (
+              ctx.gaiaLifeId &&
+              (!runtime.subject.lifeHasPriority(
+                runtime.agent(ctx.agentId),
+                ctx,
+              ) ||
+                !runtime.gaiaLife.current(
+                  runtime.agent(ctx.agentId),
+                  ctx.gaiaLifeId,
+                ))
+            ) {
+              ctx.gaiaLifeWithheld = true;
+              throw Error("GAIA_LIFE_UNAVAILABLE");
+            }
           }
-        }
-      : imageInput.beforeSubmit,
+        : imageInput.beforeSubmit,
     effort: ctx.functionalAgent?.definition.effort,
     prompt: prepared.prompt,
-    ...((ctx.recallOpening ||
+    ...((ctx.worldTurn ||
+      ctx.recallOpening ||
       ctx.cognitionOpening ||
       ctx.recallWakes?.length ||
       ctx.allowedTools?.includes("subject_mail")) && {
@@ -82,6 +96,7 @@ export function conversationExchange(
         submittedCognition = ctx.cognitionOpening?.refresh();
         const mail = runtime.subjectMail.opening(ctx);
         return (
+          (ctx.worldTurn ? runtime.worldResidents.appendPrompt(ctx) : "") +
           recall +
           (mail ? "\n\n" + mail : "") +
           (submittedRecalls.length
@@ -98,12 +113,13 @@ export function conversationExchange(
     tools,
     session: prepared.session,
     callTool: (name, args) =>
-      runtime.callTool(ctx, name, args, { deferInput: true }),
+      runtime.callModelTool(ctx, name, args, { deferInput: true }),
     ...toolOutputReceipts(runtime, ctx),
     onInputSubmitted: () => {
       if (runtime.stopped || ctx.controller.signal.aborted) return;
       if (ctx.gaiaLifeId)
         runtime.subject.submitLife(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
+      if (ctx.worldTurn) runtime.worldResidents.submitted(ctx);
       runtime.contexts.commitOpening(ctx);
       commitCognitionContext(memory, ctx, submittedCognition);
       submittedCognition = null;

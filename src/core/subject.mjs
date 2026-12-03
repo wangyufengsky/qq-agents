@@ -314,6 +314,7 @@ export class SubjectCoordinator {
     const r = this.runtime;
     if (
       !this.lifeAvailable(a) ||
+      residentLifeMode(r.config.gaia, a.id) === "world" ||
       r.faults.has("gaia-life:" + a.id) ||
       r.subjectExecution.busy(a.id)
     )

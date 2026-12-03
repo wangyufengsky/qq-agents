@@ -24,6 +24,18 @@ import {
 } from "./ecology-calendar-queue.mjs";
 import { retireGenesisPot, genesisFixtureEnabled } from "./ecology-storage.mjs";
 import { completeGrowth, STAGE_TRANSITION_RULE } from "./ecology-growth.mjs";
+import {
+  ADMIN_ROOM,
+  PORCH,
+  administratorMessages,
+  adminSpeechQuota,
+  updateAdminSpeechBudget,
+  markSignals,
+  pendingSignals,
+  publishSpeech,
+  residentPresence,
+  residentsAt,
+} from "./resident-signals.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 
 const MAX_BATCH = 1000;
@@ -74,6 +86,8 @@ function normalizeCommand(input) {
 export class WorldKernel {
   #embodiment;
   #islandLabels;
+  /** @type {()=>import("./resident-signals.mjs").AdminBudgetPolicy} */
+  #adminBudget = () => ({ maxTurns: 6, refreshMinutes: 10 });
   /** @type {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime|undefined} */
   #cultivatedCalendar;
 
@@ -163,7 +177,10 @@ export class WorldKernel {
     return withImmediateTransaction(this.db, () => {
       const world = this.#world();
       this.db.exec(`
-        INSERT OR IGNORE INTO places(id,access) VALUES('hall','public'),('living','public');
+        INSERT OR IGNORE INTO places(id,access) VALUES
+          ('hall','public'),('living','public'),('admin-room','administrator');
+        INSERT OR IGNORE INTO connections(from_id,to_id) VALUES
+          ('admin-room','hall');
         INSERT OR IGNORE INTO connections(from_id,to_id) VALUES
           ('garden','hall'),('hall','garden'),('hall','living'),('living','hall');
         DELETE FROM connections WHERE
@@ -238,6 +255,165 @@ export class WorldKernel {
     return withImmediateTransaction(this.db, () =>
       this.#embodiment.releaseResidents(this.#world(), departed),
     );
+  }
+
+  /** @param {string} agentId */
+  residentPresence(agentId) {
+    return this.readSnapshot(() =>
+      residentPresence(this.db, this.#world().id, agentId),
+    );
+  }
+
+  /** @param {string} placeId */
+  residentsAt(placeId) {
+    return residentsAt(this.db, placeId);
+  }
+
+  /** @param {string} agentId @param {string} generation @param {number} [limit] */
+  pendingResidentSignals(agentId, generation, limit = 50) {
+    return pendingSignals(this.db, agentId, generation, limit);
+  }
+
+  /** @param {string} agentId @param {string} generation @param {{after?:number,limit?:number}} [options] */
+  presentedResidentSpeech(agentId, generation, { after = 0, limit = 50 } = {}) {
+    return pendingSignals(this.db, agentId, generation, limit, {
+      after,
+      presented: true,
+    }).heard;
+  }
+
+  /** @param {string} agentId @param {string} generation @param {number[]} signalIds @param {import("./resident-signals.mjs").DeliveryState} state */
+  markResidentSignals(agentId, generation, signalIds, state) {
+    return withImmediateTransaction(this.db, () =>
+      markSignals(this.db, agentId, generation, signalIds, state),
+    );
+  }
+
+  recoverResidentSignalSubmissions() {
+    this.db.exec(
+      "UPDATE resident_signals SET state='unknown' WHERE state='submitting'",
+    );
+  }
+
+  /** @param {()=>import("./resident-signals.mjs").AdminBudgetPolicy} policy */
+  configureAdminSpeechBudget(policy) {
+    this.#adminBudget = policy;
+  }
+
+  /** Owner interactions refresh the same durable quota as owner speech. */
+  refillAdminSpeechBudget() {
+    return withImmediateTransaction(this.db, () =>
+      updateAdminSpeechBudget(this.db, this.clock(), this.#adminBudget(), true),
+    );
+  }
+
+  /** @param {import("./resident-signals.mjs").ResidentPresence} presence @param {import("./resident-signals.mjs").Speech} speech @param {()=>void} [authorize] */
+  publishResidentSpeech(presence, speech, authorize = () => {}) {
+    return withImmediateTransaction(this.db, () =>
+      publishSpeech(
+        this.db,
+        this.#world(),
+        speech,
+        presence,
+        worldTime(this.clock()),
+        () => {
+          authorize();
+          if (presence.placeId === ADMIN_ROOM)
+            updateAdminSpeechBudget(
+              this.db,
+              this.clock(),
+              this.#adminBudget(),
+              false,
+            );
+        },
+      ),
+    );
+  }
+
+  /** @param {import("./resident-signals.mjs").Speech} speech @param {()=>void} authorize */
+  publishAdministratorSpeech(speech, authorize) {
+    return withImmediateTransaction(this.db, () =>
+      publishSpeech(
+        this.db,
+        this.#world(),
+        speech,
+        null,
+        worldTime(this.clock()),
+        () => {
+          authorize();
+          updateAdminSpeechBudget(
+            this.db,
+            this.clock(),
+            this.#adminBudget(),
+            true,
+          );
+        },
+      ),
+    );
+  }
+
+  /** @param {string} requestId @returns {import("./resident-signals.mjs").SpeechReceipt|undefined} */
+  administratorSpeechStatus(requestId) {
+    const row = this.db
+      .prepare("SELECT result FROM resident_admin_receipts WHERE request_id=?")
+      .get(requestId);
+    return row && JSON.parse(String(row.result));
+  }
+
+  /** @param {number} after @param {number} limit */
+  administratorRoom(after = 0, limit = 100) {
+    if (
+      !nonNegativeInteger(after) ||
+      !nonNegativeInteger(limit) ||
+      limit < 1 ||
+      limit > 500
+    )
+      throw Error("GAIA_EVENT_PAGE_INVALID");
+    return this.readSnapshot(() => ({
+      worldId: this.#world().id,
+      residents: this.residentsAt(ADMIN_ROOM),
+      quota: adminSpeechQuota(this.db, this.clock(), this.#adminBudget()),
+      messages: administratorMessages(this.db, after, limit),
+    }));
+  }
+
+  /**
+   * Native admission validates and stores its ticket in the same transaction.
+   * @param {string} agentId @param {string} generation @param {number} expectedVisitEpoch
+   * @param {"enter"|"exit"} direction @param {string} requestId
+   */
+  moveDoorResident(
+    agentId,
+    generation,
+    expectedVisitEpoch,
+    direction,
+    requestId,
+  ) {
+    if (!this.db.isTransaction) throw Error("GAIA_RULE_STATE_INVALID");
+    const world = this.#world();
+    const current = residentPresence(this.db, world.id, agentId);
+    const [from, to] =
+      direction === "enter" ? [PORCH, ADMIN_ROOM] : [ADMIN_ROOM, PORCH];
+    if (
+      current.generation !== generation ||
+      current.visitEpoch !== expectedVisitEpoch ||
+      current.placeId !== from
+    )
+      throw Error("GAIA_VERSION_CONFLICT");
+    const eventSeq = this.#embodiment.moveDoorResident(
+      world,
+      agentId,
+      to,
+      requestId,
+    );
+    return {
+      ...residentPresence(this.db, world.id, agentId),
+      requestId,
+      action: "move",
+      status: "succeeded",
+      logicalMs: world.logical_ms,
+      eventSeq,
+    };
   }
 
   /** @param {string} placeId */
@@ -357,6 +533,7 @@ export class WorldKernel {
               typeof event.type === "string" &&
               !event.type.startsWith("society.") &&
               !event.type.startsWith("creation.") &&
+              !event.type.startsWith("resident.") &&
               event.placeId === view.place.id &&
               (event.entityId === null ||
                 visible.has(/** @type {string} */ (event.entityId))),

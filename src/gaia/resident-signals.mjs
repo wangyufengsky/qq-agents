@@ -1,0 +1,461 @@
+// @ts-check
+import { createHash } from "node:crypto";
+
+/** @typedef {import("node:sqlite").DatabaseSync} Database */
+/** @typedef {{agentId:string,generation:string,visitEpoch:number}} Resident */
+/** @typedef {Resident & {worldId:string,placeId:string,residents:Resident[]}} ResidentPresence */
+/** @typedef {{id:string,name:string,mimeType:string,bytes:number,kind?:"garden-snapshot"}} Attachment */
+/** @typedef {{requestId:string,text:string,attachments?:Attachment[],replyTo?:number}} Speech */
+/** @typedef {"submitting"|"pending"|"presented"|"unknown"} DeliveryState */
+/** @typedef {{eventSeq:number,placeId:string,visitEpoch:number,generation:string,atMs:number}} Signal */
+/** @typedef {{agentId:string,generation:string}|{administrator:true}} Speaker */
+/** @typedef {{eventSeq:number,requestId:string,placeId:string,atMs:number,wallMs:number,speaker:Speaker,text:string,attachments?:Attachment[],speakerVisitEpoch?:number,replyCount?:number,replyTo?:number}} Message */
+/** @typedef {{worldId:string,requestId:string,action:"speak",status:"succeeded",eventSeq:number,placeId:string,logicalMs:number}} SpeechReceipt */
+
+export const PORCH = "hall";
+export const ADMIN_ROOM = "admin-room";
+
+export const residentSchema = `
+ALTER TABLE avatars ADD COLUMN visit_epoch INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE avatars ADD COLUMN resident_active INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE resident_speech (
+  event_seq INTEGER PRIMARY KEY REFERENCES events(seq),
+  sender_id TEXT NOT NULL,
+  sender_generation TEXT NOT NULL,
+  text TEXT NOT NULL,
+  attachments TEXT NOT NULL,
+  wall_ms INTEGER NOT NULL
+);
+CREATE TABLE resident_admin_budget (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  used INTEGER NOT NULL,
+  refreshed_ms INTEGER NOT NULL
+);
+CREATE TABLE resident_admin_receipts (
+  request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL
+);
+CREATE TABLE resident_signals (
+  event_seq INTEGER NOT NULL REFERENCES events(seq),
+  listener_id TEXT NOT NULL REFERENCES avatars(entity_id),
+  listener_agent TEXT NOT NULL,
+  listener_generation TEXT NOT NULL,
+  listener_epoch INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK(state IN ('pending','submitting','presented','unknown')),
+  arrived_agent TEXT,
+  arrived_generation TEXT,
+  PRIMARY KEY(listener_id,event_seq)
+);
+CREATE INDEX resident_pending_signals ON resident_signals(listener_id,state,event_seq);
+CREATE INDEX resident_bubble_replies ON events(cause_seq)
+  WHERE type='resident.spoke' AND cause_seq IS NOT NULL;
+`;
+
+const roster = `SELECT a.agent_id AS agentId, a.generation, a.visit_epoch AS visitEpoch, e.place_id AS placeId
+  FROM avatars a JOIN entities e ON e.id=a.entity_id
+  WHERE a.resident_active=1 AND a.generation IS NOT NULL`;
+
+/** @param {Database} db @param {string} placeId @returns {Resident[]} */
+export function residentsAt(db, placeId) {
+  return /** @type {Resident[]} */ (
+    db.prepare(roster + " AND e.place_id=? ORDER BY a.agent_id").all(placeId)
+  ).map(({ agentId, generation, visitEpoch }) => ({
+    agentId,
+    generation,
+    visitEpoch,
+  }));
+}
+
+/** @param {Database} db @param {string} worldId @param {string} agentId @returns {ResidentPresence} */
+export function residentPresence(db, worldId, agentId) {
+  const row = /** @type {(Resident & {placeId:string})|undefined} */ (
+    db.prepare(roster + " AND a.agent_id=?").get(agentId)
+  );
+  if (!row) throw Error("GAIA_AVATAR_UNBOUND");
+  return { ...row, worldId, residents: residentsAt(db, row.placeId) };
+}
+
+/** @param {ResidentPresence} current @param {ResidentPresence} expected */
+export function assertPresence(current, expected) {
+  if (
+    current.generation !== expected.generation ||
+    current.visitEpoch !== expected.visitEpoch ||
+    current.placeId !== expected.placeId ||
+    current.worldId !== expected.worldId
+  )
+    throw Error("GAIA_VERSION_CONFLICT");
+}
+
+const attachmentMimes = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "video/x-matroska",
+]);
+
+/** @param {Speech} speech @param {string} placeId @param {boolean} agent */
+function normalizeSpeech(speech, placeId, agent) {
+  const { requestId, text, attachments = [], replyTo } = speech;
+  if (
+    typeof requestId !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(requestId) ||
+    typeof text !== "string" ||
+    text.length > 4000 ||
+    !Array.isArray(attachments) ||
+    attachments.length > 4 ||
+    (!text.trim() && !attachments.length) ||
+    (attachments.length && placeId !== ADMIN_ROOM) ||
+    (replyTo !== undefined &&
+      (agent || !Number.isSafeInteger(replyTo) || replyTo < 1))
+  )
+    throw Error("GAIA_ACTION_INVALID");
+  // Store descriptors from the authorized publisher. Media bytes belong to
+  // their existing desktop source and must never enter the speech ledger.
+  const metadata = attachments.map(({ id, name, mimeType, bytes, kind }) => {
+    if (
+      typeof id !== "string" ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(id) ||
+      typeof name !== "string" ||
+      !name.length ||
+      name.length > 120 ||
+      /[/\\\p{Cc}\p{Cf}]/u.test(name) ||
+      !attachmentMimes.has(mimeType) ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 1 ||
+      (agent
+        ? kind !== "garden-snapshot" || !mimeType.startsWith("image/")
+        : kind !== undefined)
+    )
+      throw Error("DESKTOP_ATTACHMENT_INVALID");
+    return { id, name, mimeType, bytes, ...(kind && { kind }) };
+  });
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify(
+        replyTo === undefined
+          ? ["speak", text, metadata]
+          : ["speak", text, metadata, replyTo],
+      ),
+    )
+    .digest("hex");
+  return { digest, attachments: JSON.stringify(metadata) };
+}
+
+/** @param {Database} db @param {string} placeId @param {number} eventSeq @param {string|null} senderAvatar @param {{agentId:string,generation:string}} [arrival] */
+function enqueueSignal(db, placeId, eventSeq, senderAvatar, arrival) {
+  db.prepare(
+    `INSERT INTO resident_signals
+    (event_seq, listener_id, listener_agent, listener_generation, listener_epoch, arrived_agent, arrived_generation)
+    SELECT ?,a.entity_id,a.agent_id,a.generation,a.visit_epoch,?,? FROM avatars a
+    JOIN entities e ON e.id=a.entity_id
+    WHERE a.resident_active=1 AND a.generation IS NOT NULL AND e.place_id=?
+      AND (? IS NULL OR a.entity_id<>?)`,
+  ).run(
+    eventSeq,
+    arrival?.agentId ?? null,
+    arrival?.generation ?? null,
+    placeId,
+    senderAvatar,
+    senderAvatar,
+  );
+}
+
+/** @param {Database} db @param {string} avatarId @param {string} placeId @param {number} eventSeq */
+export function recordResidentMove(db, avatarId, placeId, eventSeq) {
+  const mover = db
+    .prepare(
+      `UPDATE avatars SET visit_epoch=visit_epoch+1 WHERE entity_id=?
+    RETURNING agent_id AS agentId,generation,resident_active AS active`,
+    )
+    .get(avatarId);
+  if (mover?.active && typeof mover.generation === "string")
+    enqueueSignal(db, placeId, eventSeq, null, {
+      agentId: String(mover.agentId),
+      generation: mover.generation,
+    });
+}
+
+/**
+ * Caller holds the world writer transaction. The avatar receipt key participates
+ * in the same request namespace as movement, facility and habitat actions.
+ * @param {Database} db @param {{id:string,logical_ms:number}} world
+ * @param {Speech} speech @param {ResidentPresence|null} expected
+ * @param {number} wallMs @param {()=>void} authorize @returns {SpeechReceipt}
+ */
+export function publishSpeech(db, world, speech, expected, wallMs, authorize) {
+  const placeId = expected?.placeId ?? ADMIN_ROOM;
+  const { digest, attachments } = normalizeSpeech(
+    speech,
+    placeId,
+    Boolean(expected),
+  );
+  const sender =
+    expected &&
+    db
+      .prepare(
+        `SELECT entity_id AS id FROM avatars
+    WHERE agent_id=? AND generation=? AND resident_active=1`,
+      )
+      .get(expected.agentId, expected.generation);
+  if (expected && (!sender || expected.worldId !== world.id))
+    throw Error("GAIA_AVATAR_UNBOUND");
+  const senderAvatar = sender ? String(sender.id) : null;
+  const previous = senderAvatar
+    ? db
+        .prepare(
+          "SELECT digest,result FROM avatar_receipts WHERE avatar_id=? AND request_id=?",
+        )
+        .get(senderAvatar, speech.requestId)
+    : db
+        .prepare(
+          "SELECT digest,result FROM resident_admin_receipts WHERE request_id=?",
+        )
+        .get(speech.requestId);
+  if (previous) {
+    if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+    return JSON.parse(String(previous.result));
+  }
+  if (expected) {
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM habitat_requests WHERE avatar_id=? AND request_id=?",
+        )
+        .get(senderAvatar, speech.requestId)
+    )
+      throw Error("GAIA_REQUEST_CONFLICT");
+    assertPresence(residentPresence(db, world.id, expected.agentId), expected);
+  }
+  authorize();
+  const eventSeq = Number(
+    db
+      .prepare(
+        `INSERT INTO events(at_ms,type,entity_id,place_id,request_id,cause_seq,payload)
+    VALUES(?,'resident.spoke',?,?,?,?,?)`,
+      )
+      .run(
+        world.logical_ms,
+        senderAvatar,
+        placeId,
+        speech.requestId,
+        speech.replyTo ?? null,
+        JSON.stringify(
+          expected ? { speakerVisitEpoch: expected.visitEpoch } : {},
+        ),
+      ).lastInsertRowid,
+  );
+  db.prepare("INSERT INTO resident_speech VALUES(?,?,?,?,?,?)").run(
+    eventSeq,
+    expected?.agentId ?? "",
+    expected?.generation ?? "",
+    speech.text,
+    attachments,
+    wallMs,
+  );
+  enqueueSignal(db, placeId, eventSeq, senderAvatar);
+  const receipt = /** @type {const} */ ({
+    worldId: world.id,
+    requestId: speech.requestId,
+    action: "speak",
+    status: "succeeded",
+    eventSeq,
+    placeId,
+    logicalMs: world.logical_ms,
+  });
+  if (senderAvatar)
+    db.prepare("INSERT INTO avatar_receipts VALUES(?,?,?,?)").run(
+      senderAvatar,
+      speech.requestId,
+      digest,
+      JSON.stringify(receipt),
+    );
+  else
+    db.prepare("INSERT INTO resident_admin_receipts VALUES(?,?,?)").run(
+      speech.requestId,
+      digest,
+      JSON.stringify(receipt),
+    );
+  return receipt;
+}
+
+/** @typedef {{maxTurns:number,refreshMinutes:number}} AdminBudgetPolicy */
+
+/** @param {Database} db @param {number} now @param {AdminBudgetPolicy} policy */
+export function adminSpeechQuota(db, now, policy) {
+  const row = /** @type {{used:number,refreshed_ms:number}|undefined} */ (
+    db.prepare("SELECT used,refreshed_ms FROM resident_admin_budget").get()
+  );
+  const interval = policy.refreshMinutes * 60_000;
+  const fresh = row && (!interval || now < row.refreshed_ms + interval);
+  const used = fresh ? row.used : 0;
+  const refreshedAt = fresh ? row.refreshed_ms : now;
+  return {
+    used,
+    refreshedAt,
+    remaining: Math.max(0, policy.maxTurns - used),
+    nextRefill: interval ? refreshedAt + interval : null,
+  };
+}
+
+/** @param {Database} db @param {number} now @param {AdminBudgetPolicy} policy @param {boolean} owner */
+export function updateAdminSpeechBudget(db, now, policy, owner) {
+  const quota = adminSpeechQuota(db, now, policy);
+  if (!owner && !quota.remaining) throw Error("DESKTOP_BUDGET_EXHAUSTED");
+  db.prepare(
+    `INSERT INTO resident_admin_budget VALUES(1,?,?)
+    ON CONFLICT(singleton) DO UPDATE SET used=excluded.used,refreshed_ms=excluded.refreshed_ms`,
+  ).run(owner ? 0 : quota.used + 1, owner ? now : quota.refreshedAt);
+}
+
+/** @param {string|null} id @param {string|null} generation @returns {Speaker} */
+function speaker(id, generation) {
+  return id && generation
+    ? { agentId: id, generation }
+    : { administrator: true };
+}
+
+/** @param {Database} db @param {string} agentId @param {{worldId:string,generation:string,eventSeq:number,placeId:string,visitEpoch:number}} occurrence @param {string} body */
+export function residentSpeechWasPresented(db, agentId, occurrence, body) {
+  const { worldId, generation, eventSeq, placeId, visitEpoch } = occurrence;
+  if (
+    typeof worldId !== "string" ||
+    typeof generation !== "string" ||
+    typeof placeId !== "string" ||
+    !Number.isSafeInteger(eventSeq) ||
+    !Number.isSafeInteger(visitEpoch)
+  )
+    return false;
+  return Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM resident_signals s
+    JOIN resident_speech m USING(event_seq)
+    JOIN events e ON e.seq=s.event_seq
+    WHERE s.event_seq=? AND s.listener_agent=? AND s.listener_generation=?
+      AND e.place_id=? AND s.listener_epoch=? AND s.state='presented' AND m.text=?
+      AND EXISTS (SELECT 1 FROM world WHERE id=?)`,
+      )
+      .get(eventSeq, agentId, generation, placeId, visitEpoch, body, worldId),
+  );
+}
+
+/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,presented?:boolean}} [options] */
+export function pendingSignals(
+  db,
+  agentId,
+  generation,
+  limit,
+  { after = 0, presented = false } = {},
+) {
+  const rows =
+    /** @type {(Signal & {senderId:string|null,senderGeneration:string|null,text:string|null,attachments:string|null,wallMs:number|null,replyTo:number|null,arrivedAgent:string|null,arrivedGeneration:string|null})[]} */ (
+      db
+        .prepare(
+          `SELECT event_seq AS eventSeq, place_id AS placeId,
+      listener_epoch AS visitEpoch, listener_generation AS generation, at_ms AS atMs,
+      sender_id AS senderId, sender_generation AS senderGeneration, text, attachments, wall_ms AS wallMs,
+      e.cause_seq AS replyTo, arrived_agent AS arrivedAgent,arrived_generation AS arrivedGeneration
+      FROM resident_signals s JOIN avatars a ON a.entity_id=s.listener_id
+      JOIN events e ON e.seq=s.event_seq LEFT JOIN resident_speech m USING(event_seq)
+      WHERE a.agent_id=? AND a.generation=? AND a.resident_active=1
+        AND s.listener_generation=a.generation AND s.state=?
+        AND s.event_seq>? AND (?=0 OR m.event_seq IS NOT NULL)
+      ORDER BY s.event_seq LIMIT ?`,
+        )
+        .all(
+          agentId,
+          generation,
+          presented ? "presented" : "pending",
+          after,
+          Number(presented),
+          limit,
+        )
+    );
+  /** @type {(Signal & {speaker:Speaker,text:string,wallMs:number,attachments?:Attachment[],replyTo?:number})[]} */
+  const heard = [];
+  /** @type {(Signal & {resident:{agentId:string,generation:string}})[]} */
+  const arrivals = [];
+  for (const {
+    senderId,
+    senderGeneration,
+    text,
+    attachments,
+    wallMs,
+    replyTo,
+    arrivedAgent,
+    arrivedGeneration,
+    ...signal
+  } of rows) {
+    if (text !== null && wallMs !== null)
+      heard.push({
+        ...signal,
+        speaker: speaker(senderId, senderGeneration),
+        text,
+        wallMs,
+        ...(replyTo !== null && { replyTo }),
+        ...attachmentProjection(attachments),
+      });
+    else if (arrivedAgent && arrivedGeneration)
+      arrivals.push({
+        ...signal,
+        resident: { agentId: arrivedAgent, generation: arrivedGeneration },
+      });
+  }
+  return { heard, arrivals };
+}
+
+/** @param {Database} db @param {string} agentId @param {string} generation @param {number[]} ids @param {DeliveryState} state */
+export function markSignals(db, agentId, generation, ids, state) {
+  const update = db.prepare(`UPDATE resident_signals SET state=?
+    WHERE event_seq=? AND listener_id=(SELECT entity_id FROM avatars
+      WHERE agent_id=? AND generation=? AND resident_active=1)
+    AND listener_generation=? AND state=?`);
+  let changes = 0;
+  for (const id of new Set(ids))
+    changes += Number(
+      update.run(
+        state,
+        id,
+        agentId,
+        generation,
+        generation,
+        state === "submitting" ? "pending" : "submitting",
+      ).changes,
+    );
+  return changes;
+}
+
+/** @param {string|null} raw @returns {{attachments?:Attachment[]}} */
+function attachmentProjection(raw) {
+  return raw && raw !== "[]" ? { attachments: JSON.parse(raw) } : {};
+}
+
+/** @param {Database} db @param {number} after @param {number} limit @returns {Message[]} */
+export function administratorMessages(db, after, limit) {
+  const rows =
+    /** @type {(Omit<Message,"speaker"|"attachments"> & {senderId:string,senderGeneration:string,attachments:string})[]} */ (
+      db
+        .prepare(
+          `SELECT e.seq AS eventSeq,e.request_id AS requestId,e.place_id AS placeId,e.at_ms AS atMs,
+      m.sender_id AS senderId,m.sender_generation AS senderGeneration,m.text,m.attachments,m.wall_ms AS wallMs,
+      json_extract(e.payload,'$.speakerVisitEpoch') AS speakerVisitEpoch,
+      (SELECT count(*) FROM events reply WHERE reply.type='resident.spoke' AND reply.cause_seq=e.seq) AS replyCount
+      FROM resident_speech m JOIN events e ON e.seq=m.event_seq
+      WHERE e.place_id=? AND e.seq>? ORDER BY e.seq ${after ? "ASC" : "DESC"} LIMIT ?`,
+        )
+        .all(ADMIN_ROOM, after, limit)
+    );
+  if (!after) rows.reverse();
+  return rows.map(({ senderId, senderGeneration, attachments, ...row }) => ({
+    ...row,
+    speaker: speaker(senderId, senderGeneration),
+    ...attachmentProjection(attachments),
+  }));
+}

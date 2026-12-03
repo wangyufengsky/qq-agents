@@ -14,6 +14,7 @@ import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import {
   downgradeWorldSchemaForTest,
+  dropResidentSchemaForTest,
   restoreAvatarOwnershipForTest,
 } from "./fixtures/gaia-schema.mjs";
 import { temp } from "./helpers.mjs";
@@ -78,6 +79,7 @@ for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
       );
       const packs = db.prepare("SELECT * FROM world_packs").all();
       if (version < 6) downgradeWorldSchemaForTest(db, version);
+      else dropResidentSchemaForTest(db);
       if (version === 2) {
         db.exec(
           "DROP INDEX place_entity_events; ALTER TABLE events DROP COLUMN place_id",

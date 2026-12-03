@@ -1,3 +1,4 @@
+import { dropResidentSchemaForTest } from "./fixtures/gaia-schema.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -51,6 +52,7 @@ async function paired(t, observed, historical) {
   const { worldId } = world.initialize();
   if (!historical) {
     seedGenesisPlant(world);
+    dropResidentSchemaForTest(world.db);
     world.db.exec(
       "DROP TABLE IF EXISTS test_genesis_fixture; PRAGMA user_version=7",
     );
@@ -106,7 +108,7 @@ async function migrate(source) {
 
 function inspectPlant(world, source, observed) {
   const { db } = world;
-  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 8);
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 9);
   const plant = world.status().entities.find(({ id }) => id === "plant");
   assert.equal(plant.containerId, source.oldPlant.containerId);
   assert.equal(
@@ -314,6 +316,7 @@ test("the normal Gaia tool observes and tends an adopted pot alongside the culti
   runtime.gaia
     .boundWorld(role)
     .db.exec("DROP TABLE test_genesis_fixture; PRAGMA user_version=7");
+  dropResidentSchemaForTest(runtime.gaia.boundWorld(role).db);
   runtime.gaia.close();
   const settings = defaultGardenSettings();
   settings.roles = { [role]: runtime.home.generation(role) };

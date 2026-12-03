@@ -163,7 +163,7 @@ export const definitions = {
   ...storyDefinitions,
   ...socialDefinitions,
   memory_search: [
-    "聊天屏蔽词显示为 ****。检索自己的跨会话经历/日记，私聊也能回忆自己的普通群聊记录。conversationType=group/private筛选聊天类型；conversation仅接受具体来源键。省略来源筛选会跨会话搜索。hasMore时用continueWith续查，不能将第一页当成全部记忆。相邻发言不等于同一话题，按ID展开原文并判断适合表达的回忆。",
+    "聊天屏蔽词显示为 ****。检索自己的跨会话经历/日记，私聊也能回忆自己的普通群聊记录。conversationType=group/private筛选聊天类型；conversation仅接受具体来源键。省略来源筛选会跨会话搜索。@world 的听闻按本人实际收到时的地点和在场轮次归档，需属于当前身份代次；加入统一世界后的旧桌面档案仍从原入口查阅。hasMore时用continueWith续查，不能将第一页当成全部记忆。相邻发言不等于同一话题，按ID展开原文并判断适合表达的回忆。",
     z
       .object({
         query: str.max(200).optional(),
@@ -238,7 +238,7 @@ export const definitions = {
       .strict(),
   ],
   memory_read: [
-    "聊天屏蔽词显示为 ****。按ID分页展开自己的记录，可读日记历史版本。",
+    "聊天屏蔽词显示为 ****。按ID分页展开本人有权读取的记录，可读日记历史版本。@world 的听闻保留事件、发言者、地点和实际交付时间。",
     z
       .object({
         id: str,
@@ -249,7 +249,7 @@ export const definitions = {
       .strict(),
   ],
   conversation_read: [
-    "聊天屏蔽词显示为 ****。按具体conversation来源键读取账本；省略时仅读当前聊天。查找其他群聊/私聊先用memory_search，不能填写group/private代替具体来源键。aroundId按可靠消息时间展开（同时间按UUID），不能用时间邻文更新已读水位。用nextAroundBefore/After作为aroundCursor继续，保持aroundId和contextSeconds；观察/未知时间只返回锚点，明确引用用memory_related。顺序分页用 nextAfterSeq；当前聊天的 readThroughSeq 是本轮可提交的连续水位，readGap 指出补读入口。",
+    "聊天屏蔽词显示为 ****。按具体conversation来源键读取账本；省略时仅读当前聊天。读取 @world 只呈现本代实际收到的听闻，按原地点标记。查找其他群聊/私聊先用memory_search，不能填写group/private代替具体来源键。aroundId按可靠消息时间展开（同时间按UUID），不能用时间邻文更新已读水位。用nextAroundBefore/After作为aroundCursor继续，保持aroundId和contextSeconds；观察/未知时间只返回锚点，明确引用用memory_related。顺序分页用 nextAfterSeq；当前聊天的 readThroughSeq 是本轮可提交的连续水位，readGap 指出补读入口。",
     z
       .object({
         conversation: str.optional(),

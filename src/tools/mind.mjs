@@ -321,7 +321,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   subject_mail: [
-    "给同一角色的另一会话递一句话，可以回应也可以沉默。send 填本次 requestId 和 text。群、私聊、在场桌面默认寄给主人格；主人格发送时用 target 指定自己的已知、获准会话，回复时可用对方传来并且已收取的 id 作为 replyTo，自动找回来源。list 分页或按 id 查本会话往来元数据和交付状态，正文随接收方获准的开场出现。queued 是已入队，received 是接收方模型已收到；原 requestId 与原参数可重试。递话无需审批，只在框架内交付，不发送 QQ、不发布桌边消息、不执行世界动作。首封与首个回话可及时安排，后续主动续聊通常等 30 秒，仍按原有暂停、休息和唤醒额度调度。没有新 send 就停。",
+    "给同一角色的另一会话递一句话，可以回应也可以沉默。send 填本次 requestId 和 text。群、私聊、在场桌面和 @world 默认寄给主人格；主人格发送时用 target 指定自己的已知、获准会话，回复时可用对方传来并且已收取的 id 作为 replyTo，自动找回来源。list 分页或按 id 查本会话往来元数据和交付状态，正文随接收方获准的开场出现。queued 是已入队，received 是接收方模型已收到；原 requestId 与原参数可重试。递话无需审批，只在框架内交付，不发送 QQ、不发布桌边消息、不执行世界动作。首封与首个回话可及时安排，后续主动续聊通常等 30 秒，仍按原有暂停、休息和唤醒额度调度。没有新 send 就停。",
     z.discriminatedUnion("action", [
       z.strictObject({
         action: z.literal("send"),
@@ -329,7 +329,9 @@ export const mindDefinitions = {
         text: z.string().trim().min(1).max(800),
         target: z
           .string()
-          .regex(/^(?:@subject|@desktop|(?:group|private):[1-9]\d{0,19})$/)
+          .regex(
+            /^(?:@subject|@desktop|@world|(?:group|private):[1-9]\d{0,19})$/,
+          )
           .optional(),
         replyTo: z.uuid().optional(),
       }),
@@ -341,7 +343,7 @@ export const mindDefinitions = {
     ]),
   ],
   subject_inbox_submit: [
-    "把一项提议交给同一角色的主人格。获准的 QQ 群聊、私聊和桌面可递交 world-action：proposal 填 kind、tool（gaia_act、garden_act 或 room_scene_patch）、parameters 和可选 note。parameters 按当前可操作对象、版本和结构化字段填写。不传角色、会话或内部 requestId。只排队等待主人格判断；不代表执行、投递或获得新授权。普通聊天也可提议休息、联系、工作接力、小窝布置或发布等。管理员明确托付 QQ 定时提醒时用 reminder，eventId 填本轮展示的原始来信 ID，minutes 从来信算起，note 写清事项。桌面也可提议联系和工作接力。usefulUntil 表示有用期限；同一来源重试请保留外层 requestId 与原参数。",
+    "把一项提议交给同一角色的主人格。获准的 QQ 群聊、私聊、桌面和 @world 可递交 world-action：proposal 填 kind、tool（gaia_act、garden_act 或 room_scene_patch）、parameters 和可选 note。parameters 按当前可操作对象、版本和结构化字段填写。不传角色、会话或内部 requestId。从主人格递交的 world-action 交给你的 @world 现场决定；其他会话递交的提议交给主人格。只排队等待接收会话判断；不代表执行、投递或获得新授权。普通聊天也可提议休息、联系、工作接力、小窝布置或发布等。管理员明确托付 QQ 定时提醒时用 reminder，eventId 填本轮展示的原始来信 ID，minutes 从来信算起，note 写清事项。桌面也可提议联系和工作接力。usefulUntil 表示有用期限；同一来源重试请保留外层 requestId 与原参数。",
     z
       .object({
         requestId: text.regex(/^[A-Za-z0-9_-]{1,100}$/),
@@ -414,7 +416,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   subject_inbox_list: [
-    "主人格用 offset 分页查看当前提议；来源聊天或桌面只看该会话自己的回执。查询某项 world-action 时用 id=world:<uuid>，可读到审批进度、主人格的理由、实际结果和当时的世界状态。长时照料先返回 running，结束后会用同一提议 ID 再反馈。主人格还可回查审批细节。",
+    "主人格和 @world 用 offset 分页查看各自收到的当前提议；按 id 也能查看自己提交的提议回执。来源聊天或桌面只看该会话自己的回执。查询某项 world-action 时用 id=world:<uuid>，可读到审批进度、主人格的理由、实际结果和当时的世界状态。长时照料先返回 running，结束后会用同一提议 ID 再反馈。主人格还可回查审批细节。",
     z
       .object({
         offset: z.number().int().min(0).default(0),
@@ -423,7 +425,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   subject_inbox_decide: [
-    "主人格处理提议。world-action 用 accept 决定并执行一项世界动作，或用 dismiss 放下，两者都要带简短理由 reason（1 至 240 字）。执行状态为 executing 或待核对时，用原提议 id、当前版本和 accept 完成先前决定，不另开新动作。提交、采纳和真实执行结果分别判断。rest 选休息时长；focus 选专注时长；take 接下工作或相处回顾；social 排队串门或共同活动；accept 也可采纳 QQ 托付提醒、原有联系或小窝提议。批准提醒前用 memory_read 核对原始托付。旧小窝提议用 execute 并传当前版本。contact 另设联系有效期；defer 指定再看时间。",
+    "主人格和 @world 各自处理收到的提议。@world 只处理主人格递交的 world-action。world-action 用 accept 决定并执行一项世界动作，或用 dismiss 放下，两者都要带简短理由 reason（1 至 240 字）。执行状态为 executing 或待核对时，用原提议 id、当前版本和 accept 完成先前决定，不另开新动作。提交、采纳和真实执行结果分别判断。rest 选休息时长；focus 选专注时长；take 接下工作或相处回顾；social 排队串门或共同活动；accept 也可采纳 QQ 托付提醒、原有联系或小窝提议。批准提醒前用 memory_read 核对原始托付。旧小窝提议用 execute 并传当前版本。contact 另设联系有效期；defer 指定再看时间。",
     z.discriminatedUnion("action", [
       z
         .object({

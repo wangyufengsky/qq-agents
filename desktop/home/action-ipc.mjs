@@ -363,9 +363,10 @@ export function registerActionIpc({
           "activity-pause",
         ].includes(action)
       ) {
-        if (action === "leave" && role) {
-          stopLocalWindowTask("inactive", role.id);
-          body.stop(role.id, "inactive");
+        if (action === "leave" && (role || data?.agentId)) {
+          const agentId = role?.id ?? data.agentId;
+          stopLocalWindowTask("inactive", agentId);
+          body.stop(agentId, "inactive");
         }
         if ((action === "activity-pause" && data === true) || action === "send")
           stopLocalWindowTask("stopped");

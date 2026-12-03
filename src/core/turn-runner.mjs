@@ -2,6 +2,7 @@ import { requestWorldProposalDispatch } from "./world-proposal-dispatch.mjs";
 import { startTypingIndicator } from "./typing-indicator.mjs";
 import { prepareMessageImages } from "./message-images.mjs";
 import { randomUUID } from "node:crypto";
+import { WORLD } from "./world-scope.mjs";
 import { SUBJECT } from "./lifecycle.mjs";
 import { prepareRecallOpening, finishRecallOpening } from "./memory-recall.mjs";
 import {
@@ -48,14 +49,28 @@ export class TurnRunner {
   constructor(runtime) {
     this.runtime = runtime;
   }
-  async runTurn(agentId, conversation, { reasons = [], timingId } = {}) {
-    if (conversation !== SUBJECT) this.runtime.socialRuntime?.preempt(agentId);
+  async runTurn(
+    agentId,
+    conversation,
+    { reasons = [], timingId, worldTurn } = {},
+  ) {
+    if (conversation === WORLD && !worldTurn)
+      throw Error("GAIA_RESIDENT_MISSING");
+    if (conversation !== SUBJECT && conversation !== WORLD) {
+      const resident = this.runtime.running.get(agentId + "|" + WORLD);
+      if (resident) await resident.done;
+    }
+    if (conversation !== SUBJECT && conversation !== WORLD)
+      this.runtime.socialRuntime?.preempt(agentId);
     const release =
-      conversation === SUBJECT
+      conversation === SUBJECT || conversation === WORLD
         ? this.runtime.subjectExecution.acquire(agentId, {})
         : () => {};
     if (!release) return { status: "queued" };
-    const qq = this.runtime.desktopVisits?.claimQq(agentId, conversation);
+    const qq =
+      conversation === WORLD
+        ? null
+        : this.runtime.desktopVisits?.claimQq(agentId, conversation);
     let completed = false;
     const lifeAdmission = {};
     try {
@@ -64,6 +79,7 @@ export class TurnRunner {
         reasons,
         timingId,
         lifeAdmission,
+        worldTurn,
       });
       completed = result?.status === "completed-no-send";
       if (!result) this.runtime.messageTiming?.finish(timingId, "skipped");
@@ -108,13 +124,13 @@ export class TurnRunner {
   async runOrdinaryTurn(
     agentId,
     conversation,
-    { reasons = [], timingId, lifeAdmission } = {},
+    { reasons = [], timingId, lifeAdmission, worldTurn } = {},
   ) {
     const runtime = this.runtime;
     if (runtime.closed) throw Error("RUNTIME_CLOSING");
     const a = runtime.agent(agentId);
     const lifeReason =
-      conversation === SUBJECT &&
+      (conversation === SUBJECT || conversation === WORLD) &&
       reasons.find((reason) => reason.reason === "gaia-life");
     if (
       !runtime.writable(
@@ -126,6 +142,7 @@ export class TurnRunner {
       throw Error("AGENT_PAUSED");
     if (
       conversation !== SUBJECT &&
+      conversation !== WORLD &&
       !runtime.transports.get(a.connectionId)?.connected
     )
       throw Error("QQ_NOT_CONNECTED");
@@ -178,6 +195,10 @@ export class TurnRunner {
     );
     const ctx = runtime.makeContext(agentId, conversation),
       { controller } = ctx;
+    if (conversation === WORLD) {
+      ctx.worldTurn = worldTurn;
+      ctx.assertCurrent = () => runtime.worldResidents.assertIdentity(ctx);
+    }
     ctx.recallWakes = reasons.filter((r) => r.recall).map((r) => r.recall);
     ctx.memoryOnlyWake =
       ctx.recallWakes.length > 0 && ctx.recallWakes.length === reasons.length;
@@ -231,7 +252,9 @@ export class TurnRunner {
     if (lifeCandidate) lifeAdmission.id = undefined;
     try {
       backend = runtime.backendConnections.adapter(a);
-      const tools = toolSpecs(ctx.allowedTools);
+      const tools = toolSpecs(ctx.allowedTools, {
+        desktopUnified: Boolean(worldTurn),
+      });
       // A voice still being transcribed gets a short, bounded wait so the
       // turn reads what was said rather than a placeholder.
       const transcribing = runtime.transcripts.settle(ctx);
@@ -242,16 +265,45 @@ export class TurnRunner {
       if (ctx.initialSession)
         ctx.estimatedAdded += JSON.stringify(tools).length;
       // Keep the existing synchronous admission path when automatic media is off.
-      const imageInput = a.behavior.imageInput.enabled
-        ? await prepareMessageImages(
-            runtime,
-            ctx,
-            backend.config
-              ? backend
-              : runtime.config.backends.find((b) => b.id === a.backendId),
-            prepared,
-          )
-        : { images: [], beforeSubmit() {}, submitted() {} };
+      if (worldTurn?.heard.some(({ attachments }) => attachments?.length)) {
+        const host = runtime.desktopVisits;
+        ctx.worldAttachments = host.attachments?.project(
+          worldTurn.heard,
+          runtime.config,
+          a,
+          host.live?.visits.get(agentId),
+        );
+        ctx.desktopVideoIds = ctx.worldAttachments?.videoIds;
+      }
+      if (worldTurn && runtime.worldResidents.desktopCurrent(ctx)) {
+        const host = runtime.desktopVisits;
+        ctx.desktopRecentVideo = host.attachments?.recentVideo(
+          runtime.config,
+          a,
+          host.live?.visits.get(agentId),
+        );
+      }
+      const imageInput =
+        conversation !== WORLD && a.behavior.imageInput.enabled
+          ? await prepareMessageImages(
+              runtime,
+              ctx,
+              backend.config
+                ? backend
+                : runtime.config.backends.find((b) => b.id === a.backendId),
+              prepared,
+            )
+          : {
+              images: ctx.worldAttachments?.images ?? [],
+              beforeSubmit() {
+                ctx.worldAttachments?.assertCurrent(
+                  runtime.config,
+                  runtime.agent(agentId),
+                  runtime.desktopVisits.live?.visits.get(agentId),
+                );
+              },
+              submitted() {},
+            };
       runtime.assertActive(ctx);
       if (ctx.recallOpening) await prepareRecallOpening(runtime, ctx);
       runtime.assertActive(ctx);
@@ -308,6 +360,7 @@ export class TurnRunner {
       };
       ctx.backendEntered = true;
       const result = await this.runBackend(ctx, backend, params);
+      if (ctx.worldTurn) await ctx.desktopToolTail;
       if (result?.streamReattached && ctx.pendingDeliveries) {
         // The native terminal and an already accepted HTTP tool request can
         // settle independently. Keep this turn alive for its existing receipt.
@@ -406,6 +459,7 @@ export class TurnRunner {
       await ctx.videoSource?.dispose?.().catch(() => {});
       try {
         try {
+          if (ctx.worldTurn) runtime.worldResidents.finish(ctx);
           runtime.subject.finish(ctx, outcome);
           runtime.subjectInbox.finish(ctx, outcome);
           if (ctx.turnId) await runtime.contexts.finish(ctx, outcome, backend);
@@ -438,7 +492,8 @@ export class TurnRunner {
           !controller.signal.aborted &&
           !runtime.closed &&
           runtime.config.agents.some((a) => a.id === agentId) &&
-          conversation !== SUBJECT
+          conversation !== SUBJECT &&
+          conversation !== WORLD
         )
           runtime.conversations.finish(ctx);
       } finally {
@@ -560,7 +615,7 @@ export class TurnRunner {
     const stopTyping = startTypingIndicator(runtime, ctx);
     try {
       const result = await runWithRecovery(backend, params, {
-        retry: !checklist && !ctx.gaiaLifeId,
+        retry: !checklist && !ctx.gaiaLifeId && !ctx.worldTurn,
         // A late native reference is useful as history but never owns the turn.
         onLateSession: (session) => {
           if (runtime.stopped) return;

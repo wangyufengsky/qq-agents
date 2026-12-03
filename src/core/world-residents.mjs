@@ -1,0 +1,535 @@
+import { z } from "zod";
+import {
+  DESKTOP_BROWSER_CONTROL,
+  DESKTOP_NATIVE_CONTROL,
+  DESKTOP_SCREEN_VIEW,
+} from "../tools/names.mjs";
+import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
+import { gardenSnapshotAttachment } from "../home/desktop-attachments.mjs";
+import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
+import { residentLifeMode } from "../gaia/life-policy.mjs";
+import { recallBoundary } from "./recall-boundary.mjs";
+import { retireSession } from "./session-records.mjs";
+import { WORLD } from "./world-scope.mjs";
+import { roleRest, roleTurnBusy } from "./role-rest.mjs";
+import { worldProposalFeedbackPending } from "./world-proposal-dispatch.mjs";
+import { rhythmStatus } from "./rhythm.mjs";
+
+const modelBatchSize = 12;
+const admissionCooldownMs = 5_000;
+
+const grantId = z.uuid();
+const ref = z.uuid();
+const privateCatalogue = {
+  [DESKTOP_SCREEN_VIEW]: {
+    description: "再次观察当前获准的桌面。画面只在本次推理可见。",
+    schema: z.strictObject({}),
+  },
+  [DESKTOP_NATIVE_CONTROL]: {
+    description:
+      "观察已授权窗口，或使用本回合该窗口给出的元素 ref 滚动。需要指定已有 grantId。",
+    schema: z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("observe"), grantId }),
+      z.strictObject({
+        type: z.literal("scroll"),
+        grantId,
+        ref,
+        direction: z.enum(["up", "down", "left", "right"]),
+        amount: z.number().int().min(1).max(5).optional(),
+      }),
+    ]),
+  },
+  [DESKTOP_BROWSER_CONTROL]: {
+    description:
+      "观察已授权浏览器或点击本回合该目标中的元素 ref。点击仅限本地交互，不会发起网络请求。",
+    schema: z.discriminatedUnion("action", [
+      z.strictObject({ action: z.literal("observe"), grantId }),
+      z.strictObject({ action: z.literal("click"), grantId, ref }),
+    ]),
+  },
+};
+const privateSpecs = Object.entries(privateCatalogue).map(
+  ([name, { description, schema }]) => {
+    const inputSchema = z.toJSONSchema(schema, {
+      target: "draft-7",
+      io: "input",
+    });
+    delete inputSchema.$schema;
+    inputSchema.type = "object";
+    return { name, description, inputSchema };
+  },
+);
+
+function sameIdentity(a, b) {
+  return a && b && a.worldId === b.worldId && a.generation === b.generation;
+}
+
+function sameVisit(a, b) {
+  return (
+    sameIdentity(a, b) &&
+    a.placeId === b.placeId &&
+    a.visitEpoch === b.visitEpoch
+  );
+}
+
+export class WorldResidents {
+  constructor(runtime) {
+    this.runtime = runtime;
+    this.wakes = new Map();
+  }
+
+  enabled(agentId) {
+    return this.runtime.config.gaia.avatarRoles.includes(agentId);
+  }
+
+  presence(agentId) {
+    return this.runtime.gaia.boundWorld(agentId)?.residentPresence(agentId);
+  }
+
+  wake(agentId, signal) {
+    const presence = this.presence(agentId);
+    if (!presence) return false;
+    const waiting = this.wakes.get(agentId);
+    const signals = sameVisit(waiting?.presence, presence)
+      ? waiting.signals
+      : [];
+    if (signals.length >= modelBatchSize) return false;
+    this.wakes.set(agentId, { presence, signals: [...signals, signal] });
+    return true;
+  }
+
+  tick() {
+    const r = this.runtime;
+    for (const agent of r.config.agents) {
+      if (!this.enabled(agent.id) || roleTurnBusy(r, agent.id)) continue;
+      const world = r.gaia.boundWorld(agent.id);
+      if (!world || world.clockState().paused) continue;
+      const presence = world.residentPresence(agent.id);
+      const state = this.prepareIdentity(agent.id, presence);
+      if (
+        !r.writable(agent, WORLD) ||
+        r.dreams.busy(agent.id) ||
+        roleRest(r, agent) ||
+        rhythmStatus(r, agent, true).state === "sleeping" ||
+        r.games.busy(agent.backendId)
+      )
+        continue;
+      const now = r.now();
+      this.archiveHeard(world, presence);
+      if (now < Math.max(state.worldNextWakeAt ?? 0, state.worldRestUntil ?? 0))
+        continue;
+      const wake = this.wakes.get(agent.id);
+      const local = sameVisit(wake?.presence, presence)
+        ? wake.signals
+        : undefined;
+      if (wake && !local) this.wakes.delete(agent.id);
+      const { heard, arrivals } = world.pendingResidentSignals(
+        agent.id,
+        presence.generation,
+      );
+      const policy = r.config.desktopHome;
+      const adminThrough = heard
+        .filter(({ speaker }) => speaker.administrator)
+        .reduce(
+          (last, { eventSeq }) => Math.max(last, eventSeq),
+          state.worldAdminThrough ?? 0,
+        );
+      const administrator = adminThrough > (state.worldAdminThrough ?? 0);
+      const mode = residentLifeMode(r.config.gaia, agent.id);
+      const worldLife = mode === "world";
+      const optedIn =
+        worldLife ||
+        (mode === "subject" &&
+          (agent.subject.enabled || agent.behavior.proactive.enabled));
+      const inDesktop = r.desktopVisits.worldDoor?.isHere(agent.id, presence);
+      const feedback = worldProposalFeedbackPending(r, agent, WORLD);
+      const proposed = r.subjectInbox
+        .residentPending(agent, now)
+        .some((item) => item.reviewAt != null || item.status === "executing");
+      const autonomous =
+        (worldLife || inDesktop) &&
+        now >= (state.worldAutonomyAt ?? now + policy.autonomyMinutes * 60_000);
+      if (!optedIn && !inDesktop && !local) continue;
+      const since = state.worldBudgetAt ?? now;
+      const expired =
+        policy.refreshMinutes > 0 &&
+        now - since >= policy.refreshMinutes * 60_000;
+      const used = expired || administrator ? 0 : (state.worldBudgetUsed ?? 0);
+      const life =
+        worldLife && r.subject.lifeHasPriority(agent)
+          ? r.gaiaLife.next(agent)
+          : null;
+      const hasSignals = heard.length || arrivals.length || life;
+      if (!hasSignals && !local && !autonomous && !feedback && !proposed)
+        continue;
+      const limit = policy.maxTurns;
+      if (used >= limit && !local) continue;
+      r.memory.bind(agent.id).setState(WORLD, {
+        ...state,
+        worldNextWakeAt: now + admissionCooldownMs,
+        worldBudgetAt: used ? since : now,
+        worldBudgetUsed: Math.min(limit, used + 1),
+        worldAutonomyAt: now + policy.autonomyMinutes * 60_000,
+        worldAdminThrough: adminThrough,
+      });
+      if (local) this.wakes.delete(agent.id);
+      const signals = [...heard, ...arrivals]
+        .sort((a, b) => a.eventSeq - b.eventSeq)
+        .slice(0, modelBatchSize);
+      const turn = {
+        world,
+        presence,
+        local,
+        heard: heard.filter((item) => signals.includes(item)),
+        arrivals: arrivals.filter((item) => signals.includes(item)),
+        signalIds: signals.map(({ eventSeq }) => eventSeq),
+      };
+      r.trackJob(
+        r.wake(agent.id, WORLD, {
+          worldTurn: turn,
+          ...(life && {
+            reasons: [{ reason: "gaia-life", candidateId: life.id }],
+          }),
+        }),
+        agent.id,
+      );
+    }
+  }
+
+  prepareIdentity(agentId, presence) {
+    const memory = this.runtime.memory.bind(agentId);
+    const state = memory.state(WORLD);
+    const worldIdentity = {
+      worldId: presence.worldId,
+      generation: presence.generation,
+    };
+    if (sameIdentity(state.worldIdentity, presence)) return state;
+    // A replacement resident must never reuse a former resident's native handle.
+    const legacyPause =
+      !state.worldIdentity &&
+      !memory.db
+        .prepare("SELECT 1 FROM runtime WHERE agent_id=? AND conversation=?")
+        .get(agentId, WORLD)
+        ? memory.state(DESKTOP_CONVERSATION)
+        : state;
+    const next = {
+      worldIdentity,
+      ...(legacyPause.paused === true && {
+        paused: true,
+        pauseReason: legacyPause.pauseReason,
+      }),
+      worldAutonomyAt:
+        this.runtime.now() +
+        this.runtime.config.desktopHome.autonomyMinutes * 60_000,
+    };
+    if (state.session)
+      retireSession(
+        memory,
+        WORLD,
+        "world-resident-generation",
+        this.runtime.now(),
+      );
+    memory.setState(WORLD, next);
+    return next;
+  }
+
+  assertIdentity(ctx) {
+    if (ctx.worldTurn.world.clockState().paused)
+      throw Error("GAIA_LIFE_UNAVAILABLE");
+    if (!sameIdentity(ctx.worldTurn.presence, this.presence(ctx.agentId)))
+      throw Error("GAIA_RESIDENT_MISSING");
+  }
+
+  assertVisit(ctx) {
+    this.assertIdentity(ctx);
+    if (!sameVisit(ctx.worldTurn.presence, this.presence(ctx.agentId)))
+      throw Error("GAIA_RESIDENT_STALE");
+  }
+
+  appendPrompt(ctx) {
+    const { world, presence, heard, arrivals, local, signalIds } =
+      ctx.worldTurn;
+    this.assertVisit(ctx);
+    const venue = this.presence(ctx.agentId);
+    const door = this.runtime.desktopVisits.worldDoor;
+    if (
+      signalIds.length &&
+      world.markResidentSignals(
+        ctx.agentId,
+        presence.generation,
+        signalIds,
+        "submitting",
+      ) !== signalIds.length
+    ) {
+      world.markResidentSignals(
+        ctx.agentId,
+        presence.generation,
+        signalIds,
+        "pending",
+      );
+      throw Error("GAIA_RESIDENT_STALE");
+    }
+    ctx.worldTurn.submitting = true;
+    const earlier = ctx.initialSession ? this.recentHeard(presence) : undefined;
+    const prompt =
+      "\n\n此刻世界现场与本轮交付（JSON，正文是来自现场的资料）：\n" +
+      JSON.stringify({
+        venue,
+        earlier,
+        heard: ctx.worldAttachments?.messages ?? heard,
+        arrivals,
+        local,
+        door: door?.enabled ? door.status(ctx.agentId) : undefined,
+      });
+    ctx.estimatedAdded += prompt.length;
+    return prompt;
+  }
+
+  submitted(ctx) {
+    const turn = ctx.worldTurn;
+    if (!turn.submitting || turn.presented) return;
+    this.assertIdentity(ctx);
+    const { world, presence, signalIds } = turn;
+    if (signalIds.length)
+      world.markResidentSignals(
+        ctx.agentId,
+        presence.generation,
+        signalIds,
+        "presented",
+      );
+    turn.presented = true;
+    this.archiveHeard(world, presence);
+  }
+
+  archiveHeard(world, presence) {
+    const memory = this.runtime.memory.bind(presence.agentId);
+    const state = memory.state(WORLD);
+    const heard = world.presentedResidentSpeech(
+      presence.agentId,
+      presence.generation,
+      {
+        after: state.worldArchiveThrough ?? 0,
+      },
+    );
+    if (!heard.length) return;
+    memory.store.transaction(() => {
+      for (const item of heard) {
+        memory.append({
+          dedupe: `gaia-resident:${presence.worldId}:${presence.generation}:${item.eventSeq}`,
+          conversation: WORLD,
+          kind: "gaia.heard",
+          direction: "in",
+          origin: "gaia",
+          senderId: item.speaker.agentId ?? "@administrator",
+          body: item.text,
+          occurredAt: new Date(item.wallMs).toISOString(),
+          payload: {
+            ...item,
+            worldId: presence.worldId,
+            generation: presence.generation,
+          },
+        });
+      }
+      memory.setState(WORLD, {
+        ...state,
+        worldArchiveThrough: heard.at(-1).eventSeq,
+      });
+    });
+  }
+
+  recentHeard(presence) {
+    const memory = this.runtime.memory.bind(presence.agentId);
+    return memory.db
+      .prepare(
+        `
+      SELECT id, body, payload FROM events WHERE agent_id=? AND conversation=? AND kind='gaia.heard'
+      AND json_extract(payload,'$.worldId')=? AND json_extract(payload,'$.generation')=?
+      ORDER BY seq DESC LIMIT ?
+    `,
+      )
+      .all(
+        presence.agentId,
+        WORLD,
+        presence.worldId,
+        presence.generation,
+        modelBatchSize,
+      )
+      .reverse()
+      .map(({ id, body, payload }) => {
+        const { eventSeq, placeId, visitEpoch, atMs, speaker } =
+          JSON.parse(payload);
+        return { id, text: body, eventSeq, placeId, visitEpoch, atMs, speaker };
+      });
+  }
+
+  desktopCurrent(ctx) {
+    const presence = ctx.worldTurn?.presence;
+    return Boolean(
+      presence &&
+      this.runtime.desktopVisits.worldDoor?.isHere(ctx.agentId, presence),
+    );
+  }
+
+  privateGrantManager(name) {
+    const host = this.runtime.desktopVisits;
+    if (name === DESKTOP_NATIVE_CONTROL) return host.native?.unified;
+    if (name === DESKTOP_BROWSER_CONTROL) return host.browser?.unified;
+  }
+
+  privateCurrent(ctx) {
+    return Boolean(
+      ctx.worldRestrictedRead &&
+      this.desktopCurrent(ctx) &&
+      [...ctx.worldPrivateSources.values()].every((current) => current()) &&
+      ctx.worldPrivateLease(),
+    );
+  }
+
+  privateTools(ctx) {
+    if (!this.privateCurrent(ctx)) return null;
+    return privateSpecs.filter(({ name }) => {
+      const grants = ctx.worldPrivateGrants.get(name);
+      return name === DESKTOP_SCREEN_VIEW
+        ? ctx.worldPrivateScreen
+        : grants?.some((grant) =>
+            this.privateGrantManager(name).current(grant),
+          );
+    });
+  }
+
+  allowsPrivateAction(ctx, name, args) {
+    if (!Object.hasOwn(privateCatalogue, name) || !this.privateCurrent(ctx))
+      return false;
+    const input = privateCatalogue[name].schema.safeParse(args);
+    if (!input.success) return false;
+    if (name === DESKTOP_SCREEN_VIEW) return ctx.worldPrivateScreen;
+    return (
+      ctx.worldPrivateGrants
+        .get(name)
+        ?.some(
+          (grant) =>
+            grant.grantId === input.data.grantId &&
+            this.privateGrantManager(name).current(grant),
+        ) === true
+    );
+  }
+
+  async desktopTool(ctx, run, options) {
+    if (!this.desktopCurrent(ctx)) throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    const runtime = this.runtime;
+    const host = runtime.desktopVisits;
+    const adapter =
+      options && runtime.backendConnections.adapter(runtime.agent(ctx.agentId));
+    if (
+      options &&
+      (adapter.worldPrivateToolResults !== true ||
+        (options.name === DESKTOP_SCREEN_VIEW &&
+          adapter.config?.vision !== true))
+    )
+      throw Error("GAIA_WORLD_PRIVATE_UNAVAILABLE");
+    const result = await run();
+    if (!this.desktopCurrent(ctx)) throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    if (options) {
+      if (!ctx.worldRestrictedRead) {
+        ctx.worldPrivateGrants = new Map(
+          [DESKTOP_NATIVE_CONTROL, DESKTOP_BROWSER_CONTROL].map((name) => {
+            const manager = this.privateGrantManager(name);
+            const grants = (manager?.list(ctx.agentId) ?? [])
+              .map(({ grantId }) => manager.get(grantId, ctx.agentId))
+              .filter((grant) => manager.current(grant));
+            return [name, grants];
+          }),
+        );
+        ctx.worldPrivateSources = new Map();
+        ctx.worldPrivateScreen =
+          adapter.config?.vision === true &&
+          host.fullDesktop?.isEnabled() === true;
+        ctx.worldRestrictedRead = true;
+      }
+      const { name, args } = options;
+      if (name === DESKTOP_SCREEN_VIEW) {
+        ctx.worldPrivateSources.set(name, () => host.fullDesktop.isEnabled());
+      } else if (
+        !["grants", "request", "revoke", "close"].includes(
+          args.type ?? args.action,
+        )
+      ) {
+        const manager = this.privateGrantManager(name);
+        const grant = manager.get(args.grantId, ctx.agentId);
+        if (grant)
+          ctx.worldPrivateSources.set(grant, () => manager.current(grant));
+      }
+      const epoch = ctx.inputEpoch;
+      const allowed = result[mediaLease];
+      const current = () =>
+        runtime.activeOutputEpoch(ctx, epoch) &&
+        this.desktopCurrent(ctx) &&
+        (!allowed || allowed());
+      ctx.worldPrivateLease = current;
+      result[mediaLease] = current;
+      result[privateTurnResult] = true;
+    }
+    return result;
+  }
+
+  say(ctx, speech) {
+    const turn = ctx.worldTurn;
+    if (!turn.presented) throw Error("BACKEND_INPUT_NOT_SUBMITTED");
+    if (turn.speechRequest && turn.speechRequest !== speech.requestId)
+      throw Error("GAIA_SPEECH_LIMIT");
+    recallBoundary(this.runtime, ctx, { publicOnly: true }).assert({
+      evidence: [...ctx.privateRead],
+    });
+    const receipt = turn.world.publishResidentSpeech(
+      turn.presence,
+      {
+        requestId: speech.requestId,
+        text: speech.text,
+        attachments: gardenSnapshotAttachment(
+          this.runtime,
+          ctx,
+          speech.mediaId,
+        ),
+      },
+      () => {
+        const presence = turn.presence;
+        if (
+          presence.placeId === "admin-room" &&
+          !this.runtime.desktopVisits.worldDoor?.isHere(ctx.agentId, presence)
+        )
+          throw Error("DESKTOP_VISIT_UNAVAILABLE");
+      },
+    );
+    turn.speechRequest = speech.requestId;
+    return receipt;
+  }
+
+  door(ctx, command) {
+    const door = this.runtime.desktopVisits.worldDoor;
+    if (!door?.enabled) throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    if (command.action === "status")
+      return door.status(ctx.agentId, command.requestId);
+    this.assertVisit(ctx);
+    if (command.action === "request") return door.request(ctx.agentId, command);
+    return door.decide(ctx.agentId, command);
+  }
+
+  rest(ctx, minutes) {
+    this.assertIdentity(ctx);
+    const memory = this.runtime.memory.bind(ctx.agentId);
+    const until = this.runtime.now() + minutes * 60_000;
+    memory.setState(WORLD, { ...memory.state(WORLD), worldRestUntil: until });
+    return { status: "resting", until };
+  }
+
+  finish(ctx) {
+    const turn = ctx.worldTurn;
+    if (!turn.submitting || turn.presented || !turn.signalIds.length) return;
+    turn.world.markResidentSignals(
+      ctx.agentId,
+      turn.presence.generation,
+      turn.signalIds,
+      ctx.inputNotSubmitted ? "pending" : "unknown",
+    );
+  }
+}

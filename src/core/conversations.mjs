@@ -1,3 +1,4 @@
+import { WORLD } from "./world-scope.mjs";
 import {
   SUBJECT_SOURCE_FEEDBACK_WAKE,
   worldProposalFeedbackPending,
@@ -386,6 +387,7 @@ export class ConversationEngine {
       !runtime.writable(a, conversation) ||
       !runtime.transports.get(a.connectionId)?.connected ||
       runtime.running.has(id + "|" + conversation) ||
+      runtime.running.has(id + "|" + WORLD) ||
       runtime.games.busy(a.backendId)
     )
       return { queued: true };

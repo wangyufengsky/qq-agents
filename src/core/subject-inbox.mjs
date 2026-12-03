@@ -1,3 +1,4 @@
+import { WORLD } from "./world-scope.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import {
   isDesktopToolContext,
@@ -56,6 +57,9 @@ export class SubjectInbox {
     this.runtime.memory.bind(agentId).setState(INBOX, state);
   }
   sourceAllowed(agent, source, unifiedDesktop = false) {
+    if (source === SUBJECT)
+      return this.runtime.worldResidents.enabled(agent.id);
+    if (source === WORLD) return this.runtime.worldResidents.enabled(agent.id);
     return source === DESKTOP_CONVERSATION
       ? unifiedDesktop
         ? this.runtime.config.desktopHome.enabled === true
@@ -67,8 +71,10 @@ export class SubjectInbox {
     if (
       !subjectInboxEnabled(a) ||
       (subject
-        ? ctx.conversation !== SUBJECT
-        : !chat.test(ctx.conversation) &&
+        ? ctx.conversation !== SUBJECT && !ctx.worldTurn
+        : ctx.conversation !== SUBJECT &&
+          !ctx.worldTurn &&
+          !chat.test(ctx.conversation) &&
           !(
             isDesktopToolContext(ctx) &&
             this.sourceAllowed(a, ctx.conversation, ctx.desktopUnified)
@@ -119,8 +125,10 @@ export class SubjectInbox {
       now = this.runtime.now();
     this.assertSource(a, ctx);
     if (
-      isDesktopToolContext(ctx) &&
-      !["contact", "handoff", "world-action"].includes(proposal.kind)
+      ((ctx.worldTurn || ctx.conversation === SUBJECT) &&
+        proposal.kind !== "world-action") ||
+      (isDesktopToolContext(ctx) &&
+        !["contact", "handoff", "world-action"].includes(proposal.kind))
     )
       throw Error("TOOL_DISABLED");
     const state = this.state(a.id);
@@ -267,6 +275,15 @@ export class SubjectInbox {
         this.sourceAllowed(a, item.source, item.desktopUnified),
     );
   }
+  residentPending(agent, now = this.runtime.now()) {
+    return this.worldProposals
+      .pending(agent, true)
+      .filter(
+        (item) =>
+          (item.reviewAt == null || item.reviewAt <= now) &&
+          this.runtime.writable(agent, item.source),
+      );
+  }
   view(ctx, items, now) {
     return items.map((item) => {
       if (item.proposal.kind === "world-action")
@@ -291,23 +308,26 @@ export class SubjectInbox {
     this.assertSource(a, ctx);
     if (id) {
       const result = this.worldProposals.lookup(ctx, a, id);
-      if (subject)
+      if (result.items[0]?.proposal)
         return { ...result, items: this.view(ctx, result.items, now) };
       return result;
     }
     const items = subject
       ? this.pending(a, this.state(a.id), now)
-      : this.feedbackItems(
-          a,
-          ctx.conversation,
-          now,
-          this.gardenFeedbackAllowed(ctx),
-        );
+      : ctx.worldTurn
+        ? this.residentPending(a, now)
+        : this.feedbackItems(
+            a,
+            ctx.conversation,
+            now,
+            this.gardenFeedbackAllowed(ctx),
+          );
     const page = items.slice(offset, offset + BATCH);
     return {
-      items: subject
-        ? this.view(ctx, page, now)
-        : page.map((item) => this.sourceReceipt(a, item, ctx)),
+      items:
+        subject || ctx.worldTurn
+          ? this.view(ctx, page, now)
+          : page.map((item) => this.sourceReceipt(a, item, ctx)),
       nextOffset: offset + BATCH < items.length ? offset + BATCH : null,
     };
   }
@@ -315,7 +335,9 @@ export class SubjectInbox {
     if (!ctx.allowedTools?.includes("subject_inbox_decide")) return null;
     const now = this.runtime.now(),
       state = this.state(a.id);
-    const pending = this.pending(a, state, now);
+    const pending = ctx.worldTurn
+      ? this.residentPending(a, now)
+      : this.pending(a, state, now);
     const due = pending
       .filter((item) => item.reviewAt != null)
       .sort((a, b) => a.reviewAt - b.reviewAt);
@@ -423,7 +445,9 @@ export class SubjectInbox {
   }
   feedback(ctx, a) {
     if (
-      (!chat.test(ctx.conversation) &&
+      (ctx.conversation !== SUBJECT &&
+        !ctx.worldTurn &&
+        !chat.test(ctx.conversation) &&
         !(
           isDesktopToolContext(ctx) &&
           this.sourceAllowed(a, ctx.conversation, ctx.desktopUnified)
@@ -757,6 +781,7 @@ export class SubjectInbox {
         requestWorldProposalDispatch(r, a.id);
         return receipt;
       });
+    if (ctx.worldTurn) throw Error("TOOL_DISABLED");
     if (args.id.startsWith("room:")) return this.decideRoom(ctx, a, args, now);
     if (args.id.startsWith("contact:"))
       return this.decideContact(ctx, a, args, now);

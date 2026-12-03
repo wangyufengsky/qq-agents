@@ -41,6 +41,8 @@ import {
 import { ownsReactionTarget } from "./reactions.mjs";
 import { GaiaLife } from "../gaia/life.mjs";
 import { GaiaHost } from "../gaia/host.mjs";
+import { WORLD } from "./world-scope.mjs";
+import { WorldResidents } from "./world-residents.mjs";
 import { GameHost, sensitiveGameMessage } from "../games/framework/host.mjs";
 import { ProtectedWork, isWorkScope } from "./protected-work.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -93,6 +95,7 @@ import {
 import {
   desktopSessionToolAuthorized,
   DESKTOP_SESSION_TOOLS,
+  WORLD_SESSION_TOOLS,
   toolAvailable,
 } from "../tools/catalog.mjs";
 import { appsPolicySchema } from "../apps/policy.mjs";
@@ -218,6 +221,7 @@ export class Runtime {
     this.games = new GameHost(this);
     this.gaia = new GaiaHost(this);
     this.gaiaLife = new GaiaLife(this);
+    this.worldResidents = new WorldResidents(this);
     this.protectedWork = new ProtectedWork(this);
     this.protectedWork.recover();
     for (const a of this.config.agents) {
@@ -369,6 +373,7 @@ export class Runtime {
     this.contexts.tick();
     this.subject.tick();
     this.conversations.tick();
+    this.worldResidents.tick();
     this.semanticRecall.tick();
     this.scheduler.tick();
     this.dreamScheduler.tick();
@@ -513,6 +518,7 @@ export class Runtime {
   }
   toolsForContext(agent, ctx) {
     if (isDreamKind(ctx.runtimeKind)) return ctx.allowedTools;
+    if (ctx.worldTurn) return this.toolsFor(agent, WORLD);
     if (ctx.desktopUnified) return ctx.allowedTools;
     if (ctx.desktopPublicResting)
       return this.toolsFor(agent, ctx.conversation).filter(
@@ -580,6 +586,12 @@ export class Runtime {
     return c;
   }
   toolsFor(a, conversation) {
+    if (conversation === WORLD) {
+      if (!this.worldResidents.enabled(a.id)) return [];
+      return WORLD_SESSION_TOOLS.filter((name) =>
+        toolAvailable(a, name, conversation, this.config),
+      );
+    }
     if (conversation === DESKTOP_WINDOW_TASK_CONVERSATION) {
       if (!this.config.desktopHome.interactionsEnabled) return [];
       const names = [
@@ -683,6 +695,8 @@ export class Runtime {
               ...BOARD_TOOLS,
             ]),
           ];
+    if (conversation === SUBJECT && this.worldResidents.enabled(a.id))
+      selected.push("subject_inbox_submit");
     // Opening the garden changes this declaration once. Settings and grants are checked at call time.
     const gardenOpen =
       gardenPublicScope(conversation) && this.home?.gardenAvailable();
@@ -793,7 +807,9 @@ export class Runtime {
       isDesktopConversation(conversation)
         ? !this.desktopVisits.configured() ||
           (this.updateMaintenance && !this.maintenance.allows(ctx))
-        : !allowed(a, conversation, this.config)
+        : conversation === WORLD
+          ? !this.worldResidents.enabled(a.id)
+          : !allowed(a, conversation, this.config)
     )
       codes.push("NOT_ALLOWED");
     const state = this.memory.bind(a.id).state(conversation);
@@ -1292,7 +1308,12 @@ export class Runtime {
   }
   async resetSession(agentId, conversation) {
     const a = this.agent(agentId);
-    if (conversation !== SUBJECT && !allowed(a, conversation, this.config))
+    if (
+      conversation !== SUBJECT &&
+      !(conversation === WORLD
+        ? this.worldResidents.enabled(agentId)
+        : allowed(a, conversation, this.config))
+    )
       throw Error("INVALID_CONVERSATION");
     this.revokeCapabilities(agentId, conversation, "administrator-reset");
     const ctx = this.running.get(agentId + "|" + conversation);
@@ -1514,7 +1535,8 @@ export class Runtime {
     return this.trackWork(this.runTool(...args));
   }
   callModelTool(ctx, name, args, options) {
-    if (!ctx.desktopUnified) return this.callTool(ctx, name, args, options);
+    if (!ctx.desktopUnified && !ctx.worldTurn)
+      return this.callTool(ctx, name, args, options);
     const epoch = ctx.inputEpoch;
     // Queue both native and relay requests at entry. Tool-internal calls may
     // invoke another tool and must finish inside the current queue item.
@@ -1532,6 +1554,7 @@ export class Runtime {
   // results), so a turn's actual activity can be measured afterwards.
   async runTool(ctx, name, args = {}, { deferInput = false } = {}) {
     const epoch = ctx.inputEpoch;
+    const portable = !ctx.worldRestrictedRead;
     const startedAt = Date.now(),
       calls = (ctx.toolCalls ||= []);
     const checklist = ctx.subjectChecklist;
@@ -1559,10 +1582,14 @@ export class Runtime {
           throw Error("SUBJECT_TOOL_BUDGET");
         ctx.subjectToolReservations = (ctx.subjectToolReservations || 0) + 1;
       }
-      const recordStatusCard = this.desktopVisits.captureStatusCard?.(
-        ctx,
-        name,
-      );
+      const recordStatusCard = portable
+        ? this.desktopVisits.captureStatusCard?.(ctx, name)
+        : undefined;
+      if (
+        ctx.worldRestrictedRead &&
+        !this.worldResidents.allowsPrivateAction(ctx, name, args)
+      )
+        throw Error("GAIA_WORLD_PRIVATE_UNAVAILABLE");
       const result = await this.executeTool(ctx, name, args);
       if (
         ctx.runtimeKind === "functional-agent" ||
@@ -1581,7 +1608,7 @@ export class Runtime {
         this.messageTiming.stop(ctx.messageTimingId, reason);
       }
       noteChecklistTool(ctx, name, args, result);
-      if (calls.length < 50)
+      if (portable && calls.length < 50)
         calls.push({ name, ok: true, ms: Date.now() - startedAt });
       return deferInput ? result : await this.directToolOutput(ctx, result);
     } catch (error) {
@@ -1590,7 +1617,7 @@ export class Runtime {
       if (!deferInput) await this.directToolOutput(ctx, error);
       if (tracedSend)
         ctx.messageTimingToolOutcome = timedDeliveryFailure(error);
-      if (calls.length < 50)
+      if (portable && calls.length < 50)
         calls.push({
           name,
           ok: false,

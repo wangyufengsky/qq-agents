@@ -9,13 +9,14 @@ import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import {
+  gaiaDefinitions,
   gaiaObservationSchema,
   gaiaToolAvailable,
   habitatCommandSchema,
 } from "./gaia-definitions.mjs";
 
 /** @typedef {import("zod").infer<typeof import("../core/config.mjs").configSchema>} Config */
-/** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean}} ctx @param {string} name @param {unknown} args */
+/** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean,worldTurn?:any}} ctx @param {string} name @param {unknown} args */
 export function gaiaTool(runtime, ctx, name, args) {
   const available = () =>
     gaiaToolAvailable(
@@ -37,6 +38,26 @@ export function gaiaTool(runtime, ctx, name, args) {
   )
     runtime.assertSafeOutput(ctx, args.requestId);
   const world = runtime.gaia.worldFor(ctx.agentId);
+  if (name === "gaia_say") {
+    const command = gaiaDefinitions.gaia_say[1];
+    if (typeof command === "string" || !ctx.worldTurn)
+      throw Error("TOOL_DISABLED");
+    const speech = command.parse(args);
+    runtime.assertSafeOutput(ctx, speech.text);
+    return runtime.worldResidents.say(ctx, speech);
+  }
+  if (name === "gaia_rest") {
+    const command = gaiaDefinitions.gaia_rest[1];
+    if (typeof command === "string" || !ctx.worldTurn)
+      throw Error("TOOL_DISABLED");
+    return runtime.worldResidents.rest(ctx, command.parse(args).minutes);
+  }
+  if (name === "gaia_door") {
+    const command = gaiaDefinitions.gaia_door[1];
+    if (typeof command === "string" || !ctx.worldTurn)
+      throw Error("TOOL_DISABLED");
+    return runtime.worldResidents.door(ctx, command.parse(args));
+  }
   if (
     name === "gaia_act" &&
     args &&

@@ -54,7 +54,8 @@ const kindLabels = {
   room: "居民房间",
   living: "公共客厅",
   study: "公共书房",
-  hall: "公共走廊",
+  hall: "门廊",
+  "admin-room": "桌面小窝",
 };
 const labels = {
   board: "打开留言板",
@@ -275,6 +276,7 @@ async function openWorld() {
     sceneCleanup,
     closeEditor,
     suspendedDesign;
+  let roomComposer;
 
   function announce(text) {
     byId("astral-announcement").textContent = text;
@@ -582,6 +584,106 @@ async function openWorld() {
     stage.append(scene);
     sceneCleanup = bindAstralPets(scene);
     const aside = element("aside", { class: "astral-place-aside" });
+    if (place.door) {
+      const section = panel("管理员门牌");
+      const mode = {
+        off: "关闭",
+        welcome: "欢迎敲门",
+        always: "随时欢迎",
+        busy: "勿扰",
+      }[place.door.mode];
+      section.append(
+        element(
+          "p",
+          {},
+          [
+            mode,
+            place.door.online ? "桌面在线" : "桌面离线",
+            place.door.pending ? `${place.door.pending} 位居民正在敲门` : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+      aside.append(section);
+    }
+    if (place.kind === "admin-room") {
+      const chat = panel("桌边对话");
+      const list = element("ul", { class: "astral-list" });
+      for (const message of place.messages ?? []) {
+        const actor = message.speaker.administrator
+          ? "管理员"
+          : (snapshot.places
+              .flatMap((p) => p.residents)
+              .find((r) => r.id === message.speaker.agentId)?.name ??
+            message.speaker.agentId);
+        const item = element("li", { "data-event": message.eventSeq });
+        item.append(
+          element("strong", {}, actor),
+          element("p", {}, message.text),
+        );
+        list.append(item);
+      }
+      chat.append(list);
+      if (place.door?.online) {
+        const key = [snapshot.worldId, credential(), place.connectionId].join(
+          "|",
+        );
+        if (roomComposer?.key !== key) {
+          const form = element("form", { class: "astral-actions" });
+          const input = element("textarea", {
+            "aria-label": "管理员发言",
+            maxlength: "1000",
+            required: "",
+            placeholder: "对屋里的居民说…",
+          });
+          const send = element("button", { type: "submit" }, "发言");
+          const status = element("p", { role: "status" });
+          let requestId;
+          input.oninput = () => {
+            requestId = undefined;
+            status.textContent = "";
+          };
+          form.append(input, send, status);
+          form.onsubmit = async (event) => {
+            event.preventDefault();
+            const text = input.value.trim();
+            if (!text || send.disabled) return;
+            send.disabled = input.disabled = true;
+            requestId ??= crypto.randomUUID();
+            try {
+              const response = await fetch("/api/desktop-home/message", {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "x-admin-token": credential(),
+                },
+                body: JSON.stringify({
+                  requestId,
+                  text,
+                  connectionId: place.connectionId,
+                }),
+              });
+              const result = await response.json();
+              if (!response.ok || result.worldReceipt?.status !== "succeeded")
+                throw Error();
+              input.value = "";
+              requestId = undefined;
+              status.textContent = "已发表。";
+              await refresh();
+            } catch {
+              status.textContent =
+                "尚未确认发表。保留原文重试会查询同一笔发言。";
+            } finally {
+              send.disabled = input.disabled = false;
+            }
+          };
+          roomComposer = { key, form };
+        }
+        chat.append(roomComposer.form);
+      } else roomComposer = undefined;
+      aside.append(chat);
+    }
     const actions = placeActions(place);
     const canDesign = place.canDesign === true;
     if (actions.length || canDesign) {
@@ -695,9 +797,10 @@ async function openWorld() {
       facilities.append(links);
       aside.append(facilities);
     }
-    if (place.residents?.length) {
+    if (place.residents?.length || place.kind === "admin-room") {
       const section = panel("当前在场");
       const list = element("ul", { class: "astral-list" });
+      if (!place.residents.length) row(list, "屋内暂无居民");
       for (const resident of place.residents) {
         const id = resident.id || resident.agentId;
         row(

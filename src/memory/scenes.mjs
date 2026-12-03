@@ -26,6 +26,14 @@ export function provenance(row) {
       connectionId: row.connection_id,
       name,
       nameObservedAt: name ? row.observed_at : null,
+      ...(row.kind === "gaia.heard" &&
+        row.conversation === "@world" &&
+        row.origin === "gaia" && {
+          worldId: p.worldId,
+          placeId: p.placeId,
+          eventSeq: p.eventSeq,
+          visitEpoch: p.visitEpoch,
+        }),
     },
     senderName: string(raw.sender?.card || raw.sender?.nickname) || null,
     replyToMessageIds: [

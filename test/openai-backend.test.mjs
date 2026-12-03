@@ -1,3 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { Runtime } from "../src/core/runtime.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { createDesktopRoomHost } from "../src/home/desktop-host.mjs";
+import { PORCH } from "../src/gaia/resident-signals.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,9 +19,16 @@ import {
   BackendTurnFailure,
   runWithRecovery,
 } from "../src/backends/turn-failure.mjs";
-import { mediaLease } from "../src/tools/media-lease.mjs";
-import { validateConfig } from "../src/core/config.mjs";
-import { fixture, config, raw, settle, temp } from "./helpers.mjs";
+import { mediaLease, privateTurnResult } from "../src/tools/media-lease.mjs";
+import { ConfigStore, validateConfig } from "../src/core/config.mjs";
+import {
+  FakeTransport,
+  fixture,
+  config,
+  raw,
+  settle,
+  temp,
+} from "./helpers.mjs";
 
 const reply = (
   message,
@@ -353,6 +365,263 @@ test("an image is sent once, then the history keeps only a note", async (t) => {
   );
   assert.equal(fs.readFileSync(file, "utf8").includes("IMG1"), false);
 });
+
+test("a private desktop result reaches only this inference, and its reply cannot publish or resume", async (t) => {
+  const server = scripted([
+    reply({ tool_calls: [call("observe", "desktop_screen_view", {})] }),
+    reply({
+      content: "derived-window-text",
+      tool_calls: [call("send", "gaia_say", { text: "derived-window-text" })],
+    }),
+    reply({ content: "继续在花园生活" }),
+  ]);
+  const backend = new OpenAIBackend(
+    backendConfig({ apiKeyEnv: undefined, vision: true }),
+    { id: "resident" },
+    { root: temp(t), fetch: server.fetch },
+  );
+  const p = params({
+    callTool: async (name) => {
+      assert.equal(name, "desktop_screen_view");
+      return {
+        [privateTurnResult]: true,
+        [mediaLease]: () => true,
+        content: [
+          { type: "text", text: "restricted-window-title" },
+          { type: "image", mimeType: "image/png", data: "SCREENFRAME" },
+        ],
+      };
+    },
+  });
+  await backend.run(p.value);
+  assert.match(JSON.stringify(server.requests[1].body.messages), /SCREENFRAME/);
+  assert.equal(server.requests[1].body.tools, undefined);
+  const history = fs.readFileSync(backend.file(p.saved[0].id), "utf8");
+  assert.doesNotMatch(history, /SCREENFRAME|restricted-window|derived-window/);
+  await backend.run({
+    ...p.value,
+    session: p.saved[0],
+    prompt: "在花园听到一句话",
+  });
+  assert.doesNotMatch(
+    JSON.stringify(server.requests[2].body.messages),
+    /SCREENFRAME|restricted-window|derived-window/,
+  );
+});
+
+test(
+  "world window observation authorizes a volatile scroll and leaving fences later private operations",
+  { timeout: 7000 },
+  async (t) => {
+    const root = temp(t);
+    const agentId = "agent-0";
+    const cfg = config(1);
+    cfg.gaia = {
+      ...cfg.gaia,
+      avatarRoles: [agentId],
+      lifeEnabled: true,
+      lifeRoles: { [agentId]: "world" },
+    };
+    cfg.desktopHome.enabled = true;
+    cfg.backends[0] = {
+      id: "fixture",
+      type: "openai",
+      model: "fixture",
+      label: "Fixture",
+      baseUrl: "https://api.example.test/v1",
+      contextWindow: 128000,
+    };
+    const ref = randomUUID();
+    const grantId = randomUUID();
+    const server = scripted([
+      reply({
+        tool_calls: [
+          call("observe", "desktop_native_control", {
+            type: "observe",
+            grantId,
+          }),
+        ],
+      }),
+      reply({
+        content: "derived-sensitive-plan",
+        tool_calls: [
+          call("send", "gaia_say", {
+            requestId: "unexpected",
+            text: "derived-sensitive-plan",
+          }),
+          call("write", "desktop_native_control", {
+            type: "set-value",
+            grantId,
+            ref,
+            text: "derived-sensitive-plan",
+          }),
+          call("new-grant", "desktop_native_control", {
+            type: "request",
+            target: "window",
+          }),
+          call("scroll", "desktop_native_control", {
+            type: "scroll",
+            grantId,
+            ref,
+            direction: "down",
+          }),
+        ],
+      }),
+      () => {
+        command("disconnect");
+        return reply({
+          tool_calls: [
+            call("late-scroll", "desktop_native_control", {
+              type: "scroll",
+              grantId,
+              ref,
+              direction: "up",
+            }),
+          ],
+        });
+      },
+      reply({ content: "在门廊继续生活" }),
+    ]);
+    const store = new MemoryStore(path.join(root, "memory.sqlite"));
+    let now = Date.UTC(2026, 7, 5, 10);
+    let backend;
+    const runtime = new Runtime({
+      memory: store,
+      configStore: new ConfigStore(
+        path.join(root, "config.json"),
+        validateConfig(cfg),
+      ),
+      backendFactory: (options, agent) =>
+        (backend = new OpenAIBackend(options, agent, {
+          root,
+          fetch: server.fetch,
+        })),
+      transportFactory: () => new FakeTransport(),
+      createDesktopHost: createDesktopRoomHost,
+      clock: () => new Date(now),
+    });
+    t.after(async () => {
+      await runtime.close();
+      store.close();
+    });
+    runtime.initializeRuntime();
+    const world = runtime.gaia.worldFor(agentId);
+    const walk = world
+      .observe(agentId)
+      .availableActions.find(
+        ({ action, target }) => action === "move" && target === PORCH,
+      );
+    world.act(agentId, { ...walk, requestId: randomUUID() });
+    const host = runtime.desktopVisits;
+    const client = randomUUID();
+    const command = (action, data, options) =>
+      host.command({ client, action, data }, options);
+    const {
+      worldDoor: { connectionId, version },
+    } = command("sync", true, { worldDoorProtocol: 1 });
+    command("door-mode", { connectionId, version, mode: "always" });
+    const requestId = randomUUID();
+    host.worldDoor.request(agentId, { requestId, kind: "enter" });
+    command("world-door-confirm", {
+      requestId,
+      connectionId,
+      version: version + 1,
+    });
+    host.native.change(false, {
+      roomEpoch: host.live.room.epoch,
+      grantId,
+      agentId,
+      targetId: randomUUID(),
+    });
+    command("send", {
+      requestId: randomUUID(),
+      connectionId,
+      text: "请看此窗口并向下滚动",
+    });
+    runtime.worldResidents.tick();
+
+    const waitNative = async () => {
+      for (let i = 0; i < 100; i++) {
+        const [request] = host.native.clientWork().nativeRequests ?? [];
+        if (request) return request;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.fail("native command was not offered");
+    };
+    const nativeIdentity = ({ roomEpoch, requestId }) => ({
+      client,
+      grantId,
+      roomEpoch,
+      requestId,
+    });
+    const observed = await waitNative();
+    assert.deepEqual(observed.action, { type: "observe" });
+    host.native.receive({
+      ...nativeIdentity(observed),
+      result: {
+        elements: [
+          { role: "scrollarea", label: "sensitive-window-label", ref },
+        ],
+      },
+    });
+    const scroll = await waitNative();
+    assert.deepEqual(scroll.action, {
+      type: "scroll",
+      ref,
+      direction: "down",
+      amount: 1,
+    });
+    assert.equal(host.native.claim(nativeIdentity(scroll)).accepted, true);
+    host.native.receive({
+      ...nativeIdentity(scroll),
+      result: { ok: true, delivery: "delivered_verified" },
+    });
+    await settle(runtime);
+
+    assert.equal(world.residentPresence(agentId).placeId, PORCH);
+    assert.equal(server.requests.length, 3);
+    assert.equal(world.administratorRoom().messages.length, 1);
+    assert.equal(host.native.controlRequests.size, 0);
+    const restricted = server.requests[1].body;
+    assert.equal(restricted.store, false);
+    assert.deepEqual(
+      restricted.tools.map((tool) => tool.function.name),
+      ["desktop_native_control"],
+    );
+    assert.match(JSON.stringify(restricted.messages), /sensitive-window-label/);
+    assert.doesNotMatch(
+      JSON.stringify(restricted.tools),
+      /"set-value"|"request"|"navigate"/,
+    );
+    assert.equal(server.requests[2].body.store, false);
+    assert.match(
+      JSON.stringify(server.requests[2].body.messages),
+      /delivered_verified/,
+    );
+    assert.equal(host.native.clientWork().nativeRequests, undefined);
+
+    const reference = store.bind(agentId).state("@world").session;
+    assert.ok(reference);
+    const [record] = store.bind(agentId).identity.list("model_turns");
+    assert.deepEqual(
+      record.toolCalls.map(({ name }) => name),
+      ["desktop_native_control"],
+    );
+    const persisted = () => fs.readFileSync(backend.file(reference.id), "utf8");
+    const secrets =
+      /sensitive-window-label|derived-sensitive-plan|delivered_verified|late-scroll/;
+    assert.doesNotMatch(persisted(), secrets);
+    now += 6_000;
+    runtime.worldResidents.wake(agentId, { kind: "fixture-owner-event" });
+    runtime.worldResidents.tick();
+    await settle(runtime);
+    assert.equal(store.bind(agentId).state("@world").session.id, reference.id);
+    const ordinary = server.requests[3].body;
+    assert.ok(ordinary.tools.some((tool) => tool.function.name === "gaia_say"));
+    assert.doesNotMatch(JSON.stringify(ordinary.messages), secrets);
+    assert.doesNotMatch(persisted(), secrets);
+  },
+);
 
 test("an unset context window comes from the model list, else a small fallback", async (t) => {
   const models = (data) =>

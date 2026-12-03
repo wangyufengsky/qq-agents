@@ -36,6 +36,10 @@ export { canonical } from "../core/canonical-value.mjs";
  *   commitToolOutput?: (receipt: string | undefined, observedText: string | undefined) => boolean | void,
  *   beforeInputSubmitted?: () => Promise<void>,
  *   appendPrompt?: () => string,
+ *   privateContinuation?: {
+ *     tools: () => ToolSpec[] | null,
+ *     allows: (name: string, args: unknown) => boolean,
+ *   },
  *   onTiming?: (timing: {phase: string, elapsedMs: number, processReused?: boolean}) => void,
  *   onDiagnostic?: (event: unknown, attempt?: number) => void,
  *   recovery?: import("./turn-failure.mjs").RecoveryFailure,

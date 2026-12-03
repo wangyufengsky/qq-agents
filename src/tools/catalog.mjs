@@ -1,3 +1,4 @@
+import { WORLD } from "../core/world-scope.mjs";
 import { gaiaIntentionAvailable } from "./gaia-intention.mjs";
 import { gaiaToolAvailable } from "./gaia-definitions.mjs";
 import { gardenPublicScope } from "./garden.mjs";
@@ -35,6 +36,7 @@ import {
   DREAM_SUBMIT,
   TOOL_NAMES,
   GAIA_TOOLS,
+  GAIA_WORLD_TOOLS,
   GAIA_INTENTION,
 } from "./names.mjs";
 import { memoryRecallPolicy } from "../core/functional-agents.mjs";
@@ -99,7 +101,12 @@ export const desktopSessionSpecOptions = Object.freeze({
 export function scopedCatalog(runtime, ctx, input) {
   const args = discoveryInput.parse(input),
     a = runtime.assertActive(ctx);
-  const current = runtime.toolsForContext(a, ctx);
+  const restricted = ctx.worldRestrictedRead
+    ? (runtime.worldResidents.privateTools(ctx) ?? [])
+    : undefined;
+  const current = restricted
+    ? restricted.map(({ name }) => name)
+    : runtime.toolsForContext(a, ctx);
   const allowed = (ctx.allowedTools || current).filter((n) =>
     current.includes(n),
   );
@@ -114,23 +121,28 @@ export function scopedCatalog(runtime, ctx, input) {
         (ctx.runtimeKind !== "desktop" || ctx.desktopUnified) &&
         a.network?.autonomous === true,
     },
-    tools: toolSpecs(
-      names,
-      ctx.runtimeKind === "dream-cognitive"
-        ? { dream: true }
-        : ctx.desktopUnified
-          ? desktopSessionSpecOptions
-          : {
-              desktopBodyV2: runtime.desktopVisits.client?.bodyProtocol === 2,
-              desktopBodyCrossDisplay:
-                runtime.desktopVisits.client?.bodyCrossDisplay === true,
-              desktopBodyInteractions:
-                runtime.desktopVisits.interactionsAvailable(),
-              desktopPublicWave: runtime.desktopVisits.publicBodyAvailable(),
-              desktopWindowApproach: Boolean(
-                runtime.desktopVisits.body.windowApproachGrant(ctx),
-              ),
-            },
+    tools: (restricted
+      ? names.map((name) => restricted.find((spec) => spec.name === name))
+      : toolSpecs(
+          names,
+          ctx.runtimeKind === "dream-cognitive"
+            ? { dream: true }
+            : ctx.desktopUnified || ctx.worldTurn
+              ? desktopSessionSpecOptions
+              : {
+                  desktopBodyV2:
+                    runtime.desktopVisits.client?.bodyProtocol === 2,
+                  desktopBodyCrossDisplay:
+                    runtime.desktopVisits.client?.bodyCrossDisplay === true,
+                  desktopBodyInteractions:
+                    runtime.desktopVisits.interactionsAvailable(),
+                  desktopPublicWave:
+                    runtime.desktopVisits.publicBodyAvailable(),
+                  desktopWindowApproach: Boolean(
+                    runtime.desktopVisits.body.windowApproachGrant(ctx),
+                  ),
+                },
+        )
     ).map((s) =>
       args.names ? s : { name: s.name, description: s.description },
     ),
@@ -167,9 +179,10 @@ const otherScopeTools = new Set([
   "protected_work_submit",
   "intent_decide",
   "subject_log",
-  "subject_inbox_decide",
   "subject_next_wake",
+  "subject_inbox_decide",
   "subject_rest",
+  ...GAIA_WORLD_TOOLS,
   "self_review",
   "story_circle",
   "room_intent_resolve",
@@ -193,6 +206,32 @@ export const DESKTOP_SESSION_TOOLS = Object.freeze(
       ),
     ]),
   ].sort(),
+);
+
+export const WORLD_DESKTOP_TOOLS = Object.freeze([
+  DESKTOP_SCREEN_VIEW,
+  DESKTOP_NATIVE_CONTROL,
+  DESKTOP_BROWSER_CONTROL,
+  DESKTOP_BODY_CONTROL,
+]);
+export const WORLD_SESSION_TOOLS = Object.freeze(
+  [
+    ...new Set([
+      ...DESKTOP_SESSION_TOOLS,
+      ...GAIA_TOOLS,
+      ...GAIA_WORLD_TOOLS,
+      "subject_inbox_decide",
+    ]),
+  ].filter(
+    (name) =>
+      ![
+        DESKTOP_DECISION,
+        DESKTOP_ACTIVITY_DECISION,
+        DESKTOP_HISTORY,
+        DESKTOP_ROLE_MAIL,
+        "qq_image_read",
+      ].includes(name),
+  ),
 );
 
 export function desktopSessionToolAuthorized(agent, name, config) {
@@ -236,6 +275,19 @@ export function toolAvailable(
   config,
   unifiedDesktop = false,
 ) {
+  if (conversation === WORLD) {
+    if (
+      !config?.gaia?.avatarRoles.includes(agent.id) ||
+      !WORLD_SESSION_TOOLS.includes(name)
+    )
+      return false;
+    if (GAIA_TOOLS.includes(name) || GAIA_WORLD_TOOLS.includes(name))
+      return gaiaToolAvailable(agent, name, conversation, config);
+    if (WORLD_DESKTOP_TOOLS.includes(name)) return true;
+    if (name === "subject_inbox_decide") return subjectInboxEnabled(agent);
+    return desktopSessionToolAuthorized(agent, name, config);
+  }
+  if (GAIA_WORLD_TOOLS.includes(name)) return false;
   if (name === GAIA_INTENTION)
     return gaiaIntentionAvailable(agent, conversation, config);
   if (GAIA_TOOLS.includes(name))
@@ -311,7 +363,9 @@ export function toolAvailable(
     return (
       subjectInboxEnabled(agent) &&
       (name === "subject_inbox_submit"
-        ? /^(group|private):\d+$/.test(conversation)
+        ? /^(group|private):\d+$/.test(conversation) ||
+          (conversation === "@subject" &&
+            config?.gaia?.avatarRoles.includes(agent.id))
         : name === "subject_inbox_list"
           ? conversation === "@subject" ||
             /^(group|private):\d+$/.test(conversation)

@@ -1,3 +1,4 @@
+import { WORLD } from "./world-scope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { allowed } from "./policy.mjs";
@@ -71,6 +72,8 @@ export class SubjectMail {
   scope(agent, conversation) {
     return (
       conversation === subject ||
+      (conversation === WORLD &&
+        this.runtime.worldResidents.enabled(agent.id)) ||
       (conversation === DESKTOP_CONVERSATION
         ? this.runtime.config.desktopHome?.enabled === true
         : chat.test(conversation) &&
@@ -84,13 +87,24 @@ export class SubjectMail {
       !ctx.intentOnly &&
       !ctx.scheduleRunId &&
       this.scope(agent, ctx.conversation) &&
-      (ctx.conversation === DESKTOP_CONVERSATION
-        ? ctx.runtimeKind === "desktop" && ctx.desktopRoleMailCurrent?.()
-        : !ctx.runtimeKind)
+      (ctx.conversation === WORLD
+        ? Boolean(ctx.worldTurn)
+        : ctx.conversation === DESKTOP_CONVERSATION
+          ? ctx.runtimeKind === "desktop" && ctx.desktopRoleMailCurrent?.()
+          : !ctx.runtimeKind)
     );
   }
 
   accessible(agent, row) {
+    if (row.source === WORLD || row.target === WORLD) {
+      const current = this.runtime.worldResidents.presence(agent.id);
+      if (
+        !current ||
+        current.generation !== row.worldGeneration ||
+        current.worldId !== row.worldId
+      )
+        return false;
+    }
     return this.scope(agent, row.source) && this.scope(agent, row.target);
   }
 
@@ -130,6 +144,8 @@ export class SubjectMail {
 
   knownTarget(agent, target, records) {
     if (target === DESKTOP_CONVERSATION) return true;
+    if (target === WORLD)
+      return Boolean(this.runtime.worldResidents.presence(agent.id));
     if (records.some((row) => row.source === target)) return true;
     const memory = this.runtime.memory.bind(agent.id);
     return Boolean(
@@ -176,7 +192,10 @@ export class SubjectMail {
     }
 
     const previous = records.find(
-      (row) => row.source === source && row.requestId === input.requestId,
+      (row) =>
+        row.source === source &&
+        row.requestId === input.requestId &&
+        this.accessible(agent, row),
     );
     const recipient = records.find(
       (row) =>
@@ -234,8 +253,16 @@ export class SubjectMail {
       threadCount + 1,
       immediateMessagesPerThread,
     );
+    const world =
+      source === WORLD || target === WORLD
+        ? runtime.worldResidents.presence(agent.id)
+        : undefined;
     const message = {
       id,
+      ...(world && {
+        worldGeneration: world.generation,
+        worldId: world.worldId,
+      }),
       thread,
       threadWakeCount,
       wake,

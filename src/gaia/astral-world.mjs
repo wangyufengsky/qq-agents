@@ -1,4 +1,5 @@
 // @ts-check
+import { ADMIN_ROOM, PORCH } from "./resident-signals.mjs";
 import { z } from "zod";
 import { HomeStore } from "../home/store.mjs";
 import { residentArt } from "../home/resident-art.mjs";
@@ -15,6 +16,7 @@ import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 /** @type {Record<string,string>} */
 const placeNames = {
   hall: "门廊",
+  [ADMIN_ROOM]: "管理员房间",
   living: "公共客厅",
   garden: "公共花园",
   study: "公共书房",
@@ -312,9 +314,21 @@ export function isPublicAstralIslandSource(runtime, source) {
 export function astralWorld(runtime) {
   // Cold identity initialization writes and must precede the read snapshot.
   runtime.home.rosterRevision();
+  const door = runtime.desktopVisits?.worldDoor;
+  const world = door?.enabled ? door.world() : undefined;
   return runtime.gaia.readLayoutSnapshot(() => {
     /** @type {Db} */
     const db = runtime.gaia.layoutDatabase();
+    const threshold = world && door.snapshot();
+    const room = world && runtime.desktopVisits.worldRoomState();
+    const doorSign = threshold && {
+      mode: threshold.mode,
+      online: threshold.online,
+      pending: threshold.requests.filter(
+        (/** @type {{status:string}} */ request) =>
+          request.status === "pending",
+      ).length,
+    };
     const roles = occupants(runtime, db);
     const rooms = new Map(
       [...roles.values()].map((v) => [v.roomId, v.resident]),
@@ -332,7 +346,8 @@ export function astralWorld(runtime) {
       .flatMap((row) => {
         const id = String(row.id),
           owner = rooms.get(id);
-        if (row.access !== "public" && !owner) return [];
+        const adminRoom = id === ADMIN_ROOM && row.access === "administrator";
+        if (row.access !== "public" && !owner && !adminRoom) return [];
         const kind = owner
           ? "room"
           : Object.hasOwn(placeNames, id)
@@ -352,12 +367,27 @@ export function astralWorld(runtime) {
             name,
             ...(owner
               ? { ownerAgentId: owner.id, ownerArt: owner.art }
-              : { canDesign: true, ...publicDesign(db, id) }),
+              : adminRoom
+                ? {}
+                : { canDesign: true, ...publicDesign(db, id) }),
+            ...(doorSign && (id === PORCH || adminRoom) && { door: doorSign }),
+            ...(adminRoom &&
+              room && {
+                connectionId: threshold.connectionId,
+                messages: room.messages,
+              }),
             ...(kind === "hall" && livingExists && { parentPlaceId: "living" }),
             ...layout,
             ...garden,
             facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
-            residents: atPlace(roles, id),
+            residents: adminRoom
+              ? (room?.residents ?? []).flatMap(
+                  (/** @type {{agentId:string}} */ occupant) =>
+                    roles.has(occupant.agentId)
+                      ? [roles.get(occupant.agentId)?.resident]
+                      : [],
+                )
+              : atPlace(roles, id),
           },
         ];
       });

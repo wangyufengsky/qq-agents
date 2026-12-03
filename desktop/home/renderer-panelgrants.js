@@ -62,7 +62,11 @@ export function bindUnifiedGrants(select, getRoom) {
     list.replaceChildren(
       ...grants.map((grant) => {
         const label = `${name(grant.agentId)} · ${targetLabel(grant)}`;
-        const row = element("li", null, label);
+        const row = element(
+          "li",
+          null,
+          grant.requiresRenewal ? label + " · 当前居民需重新授权" : label,
+        );
         const revoke = element("button", "quiet", "撤销");
         revoke.type = "button";
         revoke.disabled = choosing;

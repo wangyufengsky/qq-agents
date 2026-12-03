@@ -44,6 +44,12 @@ import { socialDefinitions, socialTool } from "./home-social.mjs";
 import { storyDefinitions, storyTool } from "./story-circle.mjs";
 import { boardDefinitions, boardTool } from "./board.mjs";
 
+function desktopWorldTool(runtime, ctx, run, options) {
+  return ctx.worldTurn
+    ? runtime.worldResidents.desktopTool(ctx, run, options)
+    : run();
+}
+
 // Discovery and dispatch use this same registry. Fail at load time on drift.
 const handlers = {
   ...coreHandlers,
@@ -52,17 +58,35 @@ const handlers = {
   [DESKTOP_HISTORY]: (runtime, ctx, args) =>
     runtime.desktopVisits.history(ctx, args),
   [DESKTOP_BODY_CONTROL]: (runtime, ctx, args) =>
-    runtime.desktopVisits.body.run(ctx, args),
+    desktopWorldTool(
+      runtime,
+      ctx,
+      () => runtime.desktopVisits.body.run(ctx, args),
+      undefined,
+    ),
   [DESKTOP_BROWSER_CONTROL]: (runtime, ctx, args) =>
-    runtime.desktopVisits.browser.run(ctx, args),
+    desktopWorldTool(
+      runtime,
+      ctx,
+      () => runtime.desktopVisits.browser.run(ctx, args),
+      { name: DESKTOP_BROWSER_CONTROL, args },
+    ),
   [DESKTOP_NATIVE_CONTROL]: (runtime, ctx, args) =>
-    runtime.desktopVisits.native.run(ctx, args),
+    desktopWorldTool(
+      runtime,
+      ctx,
+      () => runtime.desktopVisits.native.run(ctx, args),
+      { name: DESKTOP_NATIVE_CONTROL, args },
+    ),
   [DESKTOP_SCREEN_VIEW]: (runtime, ctx) => {
-    const access = ctx.desktopUnified
-      ? runtime.desktopVisits.fullDesktop
-      : runtime.desktopVisits.screen;
+    const access =
+      ctx.desktopUnified || ctx.worldTurn
+        ? runtime.desktopVisits.fullDesktop
+        : runtime.desktopVisits.screen;
     if (!access) throw Error("DESKTOP_SCREEN_UNAVAILABLE");
-    return access.view(ctx);
+    return desktopWorldTool(runtime, ctx, () => access.view(ctx), {
+      name: DESKTOP_SCREEN_VIEW,
+    });
   },
   memory_recall: recallFromChat,
   [DESKTOP_ACTIVITY_DECISION]: (_runtime, ctx, args) => {

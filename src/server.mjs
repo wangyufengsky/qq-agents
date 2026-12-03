@@ -1,3 +1,4 @@
+import { WORLD } from "./core/world-scope.mjs";
 import { reconcileBoardWithdrawals } from "./dream/board-history.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
 import { astralWorld, savePublicBlueprint } from "./gaia/astral-world.mjs";
@@ -461,6 +462,8 @@ export function createServer({
         if (stopping || runtime.closed) throw Error("RUNTIME_CLOSING");
         const state = runtime.desktopVisits.command(input, {
           instance: req.headers["x-desktop-instance"],
+          worldDoorProtocol:
+            req.headers["x-desktop-world-door"] === "1" ? 1 : undefined,
         });
         if (state.room) desktopLauncher?.connected();
         return send(state);
@@ -566,6 +569,17 @@ export function createServer({
           ),
         );
       }
+      if (url.pathname === "/api/desktop-home/message") {
+        if (req.method !== "POST") return deny("METHOD", 405);
+        if (!equal(req.headers["x-admin-token"], token))
+          return deny("UNAUTHORIZED", 401);
+        if (stopping || runtime.closed) throw Error("RUNTIME_CLOSING");
+        return send({
+          worldReceipt: runtime.desktopVisits.sendWorldMessage(
+            await readBody(8192),
+          ),
+        });
+      }
       if (url.pathname === "/api/desktop-home") {
         const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
           req.socket.remoteAddress,
@@ -579,6 +593,10 @@ export function createServer({
           enabled: desktop.configured(),
           canLaunch: Boolean(launcher),
           window: desktop.connected() ? "open" : (launcher?.state ?? "idle"),
+          ...(desktop.worldDoor.enabled && {
+            worldDoor: desktop.worldDoor.snapshot(),
+            room: desktop.worldRoomState(),
+          }),
         });
         if (req.method === "GET") return send(status());
         if (req.method !== "POST") return deny("METHOD", 405);
@@ -1404,7 +1422,7 @@ export function createServer({
           turns: m.identity.list("model_turns").slice(0, 50),
           sessions: m.db
             .prepare(
-              "SELECT conversation,value FROM runtime WHERE agent_id=? AND (conversation IN ('@subject','@desktop') OR conversation LIKE 'group:%' OR conversation LIKE 'private:%')",
+              "SELECT conversation,value FROM runtime WHERE agent_id=? AND (conversation IN ('@subject','@desktop','@world') OR conversation LIKE 'group:%' OR conversation LIKE 'private:%')",
             )
             .all(a.id)
             .map((r) => ({
@@ -1838,7 +1856,7 @@ export function createServer({
         return send(
           mem.db
             .prepare(
-              "SELECT conversation,value FROM runtime WHERE agent_id=? AND (conversation LIKE 'group:%' OR conversation LIKE 'private:%') ORDER BY conversation",
+              "SELECT conversation,value FROM runtime WHERE agent_id=? AND (conversation='@world' OR conversation LIKE 'group:%' OR conversation LIKE 'private:%') ORDER BY conversation",
             )
             .all(id)
             .map((r) => ({
@@ -2056,10 +2074,17 @@ export function createServer({
         const data = await readBody();
         runtime.agent(data.agentId);
         if (
-          !/^(group|private):\d+$/.test(data.conversation) ||
+          !(data.conversation === WORLD
+            ? runtime.worldResidents.enabled(data.agentId)
+            : /^(group|private):\d+$/.test(data.conversation)) ||
           typeof data.paused !== "boolean"
         )
           throw Error("INVALID_CONVERSATION_STATE");
+        if (data.conversation === WORLD) {
+          const presence = runtime.worldResidents.presence(data.agentId);
+          if (!presence) throw Error("GAIA_AVATAR_UNBOUND");
+          runtime.worldResidents.prepareIdentity(data.agentId, presence);
+        }
         const mem = runtime.memory.bind(data.agentId);
         // Persist first: the stopping turn then cannot send, and state written
         // while it finishes is not overwritten by a stale copy.

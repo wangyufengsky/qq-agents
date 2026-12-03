@@ -1,3 +1,4 @@
+import { mediaLease } from "../tools/media-lease.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { recallBoundary } from "../core/recall-boundary.mjs";
@@ -349,6 +350,8 @@ export class DesktopNative extends DesktopLocalGrant {
         this.host.runtime.assertActive(ctx);
         return (
           ctx.inputEpoch === epoch &&
+          (!ctx.worldTurn ||
+            this.host.runtime.worldResidents.desktopCurrent(ctx)) &&
           this.host.client === client &&
           this.host.live?.visits.get(agent.id) === visit &&
           this.current(grant)
@@ -365,9 +368,10 @@ export class DesktopNative extends DesktopLocalGrant {
     const { runtime } = this.host;
     const agent = runtime.assertActive(ctx);
     const unified =
-      ctx.desktopUnified &&
-      ctx.runtimeKind === "desktop" &&
-      ctx.conversation === DESKTOP_CONVERSATION;
+      ctx.worldTurn ||
+      (ctx.desktopUnified &&
+        ctx.runtimeKind === "desktop" &&
+        ctx.conversation === DESKTOP_CONVERSATION);
     if (action.type === "request") {
       if (!unified || !this.unified.eligible().includes(agent.id))
         throw Error(this.unavailable);
@@ -472,6 +476,7 @@ export class DesktopNative extends DesktopLocalGrant {
         result.delivery === "delivered_verified"
       )
         ctx.desktopWindowTaskUsed = true;
+      if (ctx.worldTurn) result[mediaLease] = current;
       runtime.stageToolOutput(ctx, result, [{ value: result, current }]);
       return result;
     } finally {

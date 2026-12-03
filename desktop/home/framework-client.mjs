@@ -124,11 +124,13 @@ export function createFrameworkClient(
           : "application/json",
         ...((action === "sync" || (stopped && action === "disconnect")) && {
           "x-desktop-instance": instance,
+          "x-desktop-world-door": "1",
         }),
         ...(heartbeat && { "x-desktop-room-epoch": heartbeat.roomEpoch }),
         ...(upload && {
           "content-length": String(upload.bytes),
           "x-video-name": encodeURIComponent(data.name),
+          ...(data.requestId && { "x-desktop-request-id": data.requestId }),
           "x-desktop-client": clientId,
           "x-desktop-room-epoch": data.roomEpoch,
         }),
@@ -160,6 +162,82 @@ export function createFrameworkClient(
     return result;
   };
 
+  // Rendering waits for committed membership. A lost response is resolved
+  // by reading the same ticket before repeating a native confirmation.
+  const admissions = new Map();
+  let nativeDoor;
+
+  function attemptAdmission(entry) {
+    const { requestId, connectionId, version } = entry;
+    const current = () =>
+      !stopped &&
+      entry.client === client &&
+      nativeDoor?.connectionId === connectionId &&
+      nativeDoor.version === version;
+    if (!current() || entry.inFlight || entry.done) return;
+    entry.inFlight = true;
+    void enqueue(async () => {
+      if (!current()) return;
+      if (entry.uncertain) {
+        const { worldReceipt } = await request("world-door-status", {
+          requestId,
+        });
+        if (!current()) return;
+        if (!worldReceipt) throw Error("DESKTOP_CONNECTION_FAILED");
+        if (worldReceipt.status !== "accepted") {
+          entry.done = true;
+          return;
+        }
+      }
+      entry.uncertain = true;
+      const { worldReceipt } = await request("world-door-confirm", {
+        requestId,
+        connectionId,
+        version,
+      });
+      if (worldReceipt?.status !== "admitted")
+        throw Error("DESKTOP_CONNECTION_FAILED");
+      entry.done = true;
+    })
+      .catch(() => {})
+      .finally(() => {
+        entry.inFlight = false;
+      });
+  }
+
+  function acceptAdmissions(value) {
+    nativeDoor = value.room?.worldDoor;
+    if (!nativeDoor?.online) {
+      admissions.clear();
+      return;
+    }
+    const { connectionId, version, requests } = nativeDoor;
+    const accepted = new Set(
+      requests
+        .filter(({ status }) => status === "accepted")
+        .map(({ id }) => id),
+    );
+    for (const [id, entry] of admissions) {
+      if (
+        entry.client !== client ||
+        entry.connectionId !== connectionId ||
+        entry.version !== version ||
+        (!accepted.has(id) && (!entry.uncertain || entry.done))
+      )
+        admissions.delete(id);
+    }
+    for (const requestId of accepted) {
+      if (admissions.has(requestId)) continue;
+      const entry = { requestId, connectionId, version, client };
+      admissions.set(requestId, entry);
+      attemptAdmission(entry);
+    }
+  }
+
+  function retryAdmissions() {
+    for (const entry of admissions.values()) attemptAdmission(entry);
+  }
+
   function schedule(interval) {
     clearInterval(timer);
     timer = setInterval(sync, interval);
@@ -178,6 +256,8 @@ export function createFrameworkClient(
       return;
     }
     client = randomUUID();
+    admissions.clear();
+    nativeDoor = undefined;
     onState({ offline: true }, "sync");
     schedule(LEGACY_POLL_MS);
     // A failed handshake may have opened the old room without a live stream.
@@ -230,6 +310,7 @@ export function createFrameworkClient(
             schedule(HEARTBEAT_MS);
           }
           onState(value, "sync");
+          acceptAdmissions(value);
         });
       } finally {
         clearTimeout(timeout);
@@ -259,6 +340,7 @@ export function createFrameworkClient(
         if (value.enabled !== true || value.busy || value.reconnect)
           return endStream(activeStream);
         activeStream.missedHeartbeats = 0;
+        retryAdmissions();
         if (value.refreshActivity) {
           activeStream.lastActivity = undefined;
           syncAgain = true;
@@ -275,7 +357,11 @@ export function createFrameworkClient(
       if (stopped || activeClient !== client) return;
       if (value.desktopPush === true && value.room)
         startStream(value.room.roomEpoch);
-      else onState(value, "sync");
+      else {
+        onState(value, "sync");
+        acceptAdmissions(value);
+        retryAdmissions();
+      }
     };
     // A slow upload or command receipt must not expire an otherwise live room.
     void (activeStream ? synchronize() : enqueue(synchronize))

@@ -1,3 +1,4 @@
+import { mediaLease } from "../tools/media-lease.mjs";
 import { z } from "zod";
 import {
   DesktopControlGrants,
@@ -284,9 +285,10 @@ export class DesktopBrowser {
     if (!parsed.success) throw denied();
     const input = parsed.data;
     const unified =
-      ctx.desktopUnified &&
-      ctx.runtimeKind === "desktop" &&
-      ctx.conversation === DESKTOP_CONVERSATION;
+      ctx.worldTurn ||
+      (ctx.desktopUnified &&
+        ctx.runtimeKind === "desktop" &&
+        ctx.conversation === DESKTOP_CONVERSATION);
     const agent = unified ? runtime.assertActive(ctx) : undefined;
     if (input.action === "grants" || input.action === "revoke") {
       if (!unified) throw unavailable();
@@ -304,8 +306,10 @@ export class DesktopBrowser {
       try {
         const agent = runtime.assertActive(ctx);
         return (
-          ctx.runtimeKind === "desktop" &&
-          ctx.conversation === DESKTOP_CONVERSATION &&
+          (ctx.worldTurn
+            ? runtime.worldResidents.desktopCurrent(ctx)
+            : ctx.runtimeKind === "desktop" &&
+              ctx.conversation === DESKTOP_CONVERSATION) &&
           ctx.inputEpoch === epoch &&
           (!unified ||
             (this.host.client === client &&
@@ -392,23 +396,29 @@ export class DesktopBrowser {
       if (!outputCurrent() || signal.aborted) throw unavailable();
       if (outbound) runtime.authorizeExternal(ctx, outbound);
       let mutationOrigin;
-      const authorize = unified
-        ? (url, text, source) => {
-            if (!outputCurrent() || signal.aborted) throw unavailable();
-            if (input.action === "click" && text === undefined && !source)
-              mutationOrigin = approvedOrigin(url);
-            if (text !== undefined) this.assertManagedTextSource(ctx);
-            runtime.authorizeExternal(ctx, {
-              tool: DESKTOP_BROWSER_CONTROL,
-              args: {
-                url,
-                action: input.action,
-                ...(text !== undefined && { text }),
-              },
-            });
+      const privateLocal = Boolean(ctx.worldRestrictedRead);
+      const authorize = privateLocal
+        ? (_url, _text, source) => {
+            if (source === "network" || !outputCurrent() || signal.aborted)
+              throw denied();
           }
-        : undefined;
-      if (unified && input.action === "click")
+        : unified
+          ? (url, text, source) => {
+              if (!outputCurrent() || signal.aborted) throw unavailable();
+              if (input.action === "click" && text === undefined && !source)
+                mutationOrigin = approvedOrigin(url);
+              if (text !== undefined) this.assertManagedTextSource(ctx);
+              runtime.authorizeExternal(ctx, {
+                tool: DESKTOP_BROWSER_CONTROL,
+                args: {
+                  url,
+                  action: input.action,
+                  ...(text !== undefined && { text }),
+                },
+              });
+            }
+          : undefined;
+      if (unified && !privateLocal && input.action === "click")
         authorize.post = (request) => {
           if (!outputCurrent() || signal.aborted || !mutationOrigin)
             throw unavailable();
@@ -428,6 +438,7 @@ export class DesktopBrowser {
         source: "untrusted-public-web",
         notice: "网页内容来自外部站点。仅在当前获授权的桌面对话使用。",
       };
+      if (ctx.worldTurn) result[mediaLease] = outputCurrent;
       runtime.stageToolOutput(ctx, result, [
         { value: result, current: outputCurrent },
       ]);

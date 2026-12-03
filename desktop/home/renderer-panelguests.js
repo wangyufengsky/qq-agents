@@ -103,9 +103,33 @@ export function bindGuests(
       info.append(name, state);
       const action = button("secondary");
       action.addEventListener("click", () => {
-        if (getRoom().connectionLost) return;
-        const current = getRoom().roles.find(({ id }) => id === role.id);
-        window.nest.act(current.state === "here" ? "leave" : "invite", role.id);
+        const room = getRoom();
+        const current = room.roles.find(({ id }) => id === role.id);
+        if (!current || room.connectionLost || room.worldDoor?.online === false)
+          return;
+        const action = current.state === "here" ? "leave" : "invite";
+        const door = room.worldDoor;
+        if (!door) return window.nest.act(action, role.id);
+        const card = door.requests.find(
+          (request) =>
+            current.state === "invited" &&
+            request.kind === "invite" &&
+            request.agentId === role.id &&
+            ["offered", "accepted"].includes(request.status),
+        );
+        if (card)
+          return window.nest.act("knock-answer", {
+            requestId: card.id,
+            accept: false,
+            connectionId: door.connectionId,
+            version: door.version,
+          });
+        if (current.state === "invited") return;
+        window.nest.act(action, {
+          requestId: window.crypto.randomUUID(),
+          agentId: role.id,
+          connectionId: door.connectionId,
+        });
       });
       const decline = button("quiet", "模拟婉拒", `模拟婉拒 · ${role.name}`);
       decline.addEventListener("click", () =>
