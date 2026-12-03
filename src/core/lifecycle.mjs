@@ -402,7 +402,7 @@ export class ContextLifecycle {
       anchors = r.memory.bind(a.id).identity.anchors(a),
       identity = identityAnchors(r.config, a),
       backendType = r.config.backends.find((b) => b.id === a.backendId)?.type,
-      options = { backendType, toolNames },
+      options = { backendType, toolNames, world: conversation === WORLD },
       subject = conversation === SUBJECT,
       compactChat =
         conversation.startsWith("group:") &&

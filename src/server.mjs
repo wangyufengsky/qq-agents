@@ -465,7 +465,8 @@ export function createServer({
           worldDoorProtocol:
             req.headers["x-desktop-world-door"] === "1" ? 1 : undefined,
         });
-        if (state.room) desktopLauncher?.connected();
+        if (state.room && !state.desktopUpgradeRequired)
+          desktopLauncher?.connected();
         return send(state);
       }
       if (

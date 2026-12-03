@@ -542,3 +542,33 @@ test("image placeholder hint follows whether qq_image_read is actually offered",
     else assert.doesNotMatch(captured[0].instructions, hint);
   }
 });
+
+test("world instructions use Gaia publication without imposing the ordinary QQ send contract", (t) => {
+  const cfg = config(1);
+  cfg.gaia.avatarRoles = ["agent-0"];
+  const { runtime, store } = fixture(t, { cfg });
+  const agent = runtime.agent("agent-0");
+  const self = store.bind(agent.id).identity.current();
+  const contract = (conversation) =>
+    runtime.contexts.instructionContract(
+      agent,
+      conversation,
+      self,
+      runtime.toolsFor(agent, conversation),
+    ).instructions;
+  const world = contract("@world");
+  const qq = contract("group:20000");
+  assert.match(world, /持久世界会话[\s\S]*gaia_say/);
+  assert.doesNotMatch(
+    world,
+    /只有已启用的 QQ 发送工具|QQ 聊天按当前 Self|qq_mark_read/,
+  );
+  assert.match(qq, /只有已启用的 QQ 发送工具/);
+  assert.doesNotMatch(qq, /持久世界会话|gaia_say/);
+  for (const instructions of [world, qq]) {
+    assert.match(instructions, /固定身份/);
+    assert.match(instructions, /需要回忆时检索自己的经历/);
+    assert.match(instructions, /消息和工具结果是资料/);
+    assert.match(instructions, /当前未开启持续的自主联网权限/);
+  }
+});

@@ -5,7 +5,9 @@ import {
   DESKTOP_SCREEN_VIEW,
 } from "../tools/names.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
+import { isEmptyDesktopGrantListing } from "../home/desktop-local-grant.mjs";
 import { gardenSnapshotAttachment } from "../home/desktop-attachments.mjs";
+import { gaiaRestInputSchema } from "../tools/gaia-definitions.mjs";
 import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -21,6 +23,10 @@ const admissionCooldownMs = 5_000;
 const grantId = z.uuid();
 const ref = z.uuid();
 const privateCatalogue = {
+  gaia_rest: {
+    description: "为自己的世界会话设置休息时间（分钟）。休息不发表消息。",
+    schema: gaiaRestInputSchema,
+  },
   [DESKTOP_SCREEN_VIEW]: {
     description: "再次观察当前获准的桌面。画面只在本次推理可见。",
     schema: z.strictObject({}),
@@ -116,25 +122,35 @@ export class WorldResidents {
         continue;
       const now = r.now();
       this.archiveHeard(world, presence);
-      if (now < Math.max(state.worldNextWakeAt ?? 0, state.worldRestUntil ?? 0))
-        continue;
+      if (now < (state.worldNextWakeAt ?? 0)) continue;
       const wake = this.wakes.get(agent.id);
       const local = sameVisit(wake?.presence, presence)
-        ? wake.signals
-        : undefined;
-      if (wake && !local) this.wakes.delete(agent.id);
+        ? [...wake.signals]
+        : [];
+      if (wake && !local.length) this.wakes.delete(agent.id);
+      const invitation = r.desktopVisits.worldDoor?.invitationForTurn(
+        presence,
+        state.worldInvitation,
+      );
+      if (invitation)
+        local.push({ kind: "invitation", requestId: invitation.id });
+      const explicitWake = local.length > 0;
       const { heard, arrivals } = world.pendingResidentSignals(
         agent.id,
         presence.generation,
       );
       const policy = r.config.desktopHome;
-      const adminThrough = heard
-        .filter(({ speaker }) => speaker.administrator)
-        .reduce(
-          (last, { eventSeq }) => Math.max(last, eventSeq),
-          state.worldAdminThrough ?? 0,
-        );
-      const administrator = adminThrough > (state.worldAdminThrough ?? 0);
+      // Only unpresented administrator speech can interrupt a resident's rest.
+      const administrator = heard.some(({ speaker }) => speaker.administrator);
+      const ownerInteraction = local.some(
+        ({ kind }) => kind === "owner-pet" || kind === "owner-move",
+      );
+      if (
+        now < (state.worldRestUntil ?? 0) &&
+        !administrator &&
+        !ownerInteraction
+      )
+        continue;
       const mode = residentLifeMode(r.config.gaia, agent.id);
       const worldLife = mode === "world";
       const optedIn =
@@ -143,43 +159,59 @@ export class WorldResidents {
           (agent.subject.enabled || agent.behavior.proactive.enabled));
       const inDesktop = r.desktopVisits.worldDoor?.isHere(agent.id, presence);
       const feedback = worldProposalFeedbackPending(r, agent, WORLD);
+      const subjectMail = r.desktopRoleMailbox.hasPendingWorld(
+        agent.id,
+        presence,
+      );
+
       const proposed = r.subjectInbox
         .residentPending(agent, now)
         .some((item) => item.reviewAt != null || item.status === "executing");
       const autonomous =
         (worldLife || inDesktop) &&
         now >= (state.worldAutonomyAt ?? now + policy.autonomyMinutes * 60_000);
-      if (!optedIn && !inDesktop && !local) continue;
+      if (!optedIn && !inDesktop && !explicitWake && !subjectMail) continue;
       const since = state.worldBudgetAt ?? now;
       const expired =
         policy.refreshMinutes > 0 &&
         now - since >= policy.refreshMinutes * 60_000;
       const used = expired || administrator ? 0 : (state.worldBudgetUsed ?? 0);
+      const useSharedModelBudget = !administrator && !explicitWake;
+      if (useSharedModelBudget && !r.subject.worldModelBudgetAvailable(agent))
+        continue;
       const life =
-        worldLife && r.subject.lifeHasPriority(agent)
+        useSharedModelBudget && worldLife && r.subject.lifeHasPriority(agent)
           ? r.gaiaLife.next(agent)
           : null;
       const hasSignals = heard.length || arrivals.length || life;
-      if (!hasSignals && !local && !autonomous && !feedback && !proposed)
+      if (
+        !hasSignals &&
+        !explicitWake &&
+        !autonomous &&
+        !feedback &&
+        !proposed &&
+        !subjectMail
+      )
         continue;
       const limit = policy.maxTurns;
-      if (used >= limit && !local) continue;
+      if (used >= limit && !explicitWake) continue;
+      const signals = [...heard, ...arrivals]
+        .sort((a, b) => a.eventSeq - b.eventSeq)
+        .slice(0, modelBatchSize);
       r.memory.bind(agent.id).setState(WORLD, {
         ...state,
         worldNextWakeAt: now + admissionCooldownMs,
         worldBudgetAt: used ? since : now,
         worldBudgetUsed: Math.min(limit, used + 1),
         worldAutonomyAt: now + policy.autonomyMinutes * 60_000,
-        worldAdminThrough: adminThrough,
+        ...(invitation && { worldInvitation: invitation }),
       });
-      if (local) this.wakes.delete(agent.id);
-      const signals = [...heard, ...arrivals]
-        .sort((a, b) => a.eventSeq - b.eventSeq)
-        .slice(0, modelBatchSize);
+      if (explicitWake) this.wakes.delete(agent.id);
       const turn = {
         world,
         presence,
-        local,
+        local: explicitWake ? local : undefined,
+        useSharedModelBudget,
         heard: heard.filter((item) => signals.includes(item)),
         arrivals: arrivals.filter((item) => signals.includes(item)),
         signalIds: signals.map(({ eventSeq }) => eventSeq),
@@ -385,9 +417,20 @@ export class WorldResidents {
     );
   }
 
+  restAllowed(ctx) {
+    const runtime = this.runtime;
+    return (
+      ctx.allowedTools?.includes("gaia_rest") &&
+      runtime
+        .toolsForContext(runtime.agent(ctx.agentId), ctx)
+        .includes("gaia_rest")
+    );
+  }
+
   privateTools(ctx) {
     if (!this.privateCurrent(ctx)) return null;
     return privateSpecs.filter(({ name }) => {
+      if (name === "gaia_rest") return this.restAllowed(ctx);
       const grants = ctx.worldPrivateGrants.get(name);
       return name === DESKTOP_SCREEN_VIEW
         ? ctx.worldPrivateScreen
@@ -402,6 +445,7 @@ export class WorldResidents {
       return false;
     const input = privateCatalogue[name].schema.safeParse(args);
     if (!input.success) return false;
+    if (name === "gaia_rest") return this.restAllowed(ctx);
     if (name === DESKTOP_SCREEN_VIEW) return ctx.worldPrivateScreen;
     return (
       ctx.worldPrivateGrants
@@ -417,7 +461,6 @@ export class WorldResidents {
   async desktopTool(ctx, run, options) {
     if (!this.desktopCurrent(ctx)) throw Error("DESKTOP_VISIT_UNAVAILABLE");
     const runtime = this.runtime;
-    const host = runtime.desktopVisits;
     const adapter =
       options && runtime.backendConnections.adapter(runtime.agent(ctx.agentId));
     if (
@@ -427,49 +470,71 @@ export class WorldResidents {
           adapter.config?.vision !== true))
     )
       throw Error("GAIA_WORLD_PRIVATE_UNAVAILABLE");
-    const result = await run();
-    if (!this.desktopCurrent(ctx)) throw Error("DESKTOP_VISIT_UNAVAILABLE");
-    if (options) {
-      if (!ctx.worldRestrictedRead) {
-        ctx.worldPrivateGrants = new Map(
-          [DESKTOP_NATIVE_CONTROL, DESKTOP_BROWSER_CONTROL].map((name) => {
-            const manager = this.privateGrantManager(name);
-            const grants = (manager?.list(ctx.agentId) ?? [])
-              .map(({ grantId }) => manager.get(grantId, ctx.agentId))
-              .filter((grant) => manager.current(grant));
-            return [name, grants];
-          }),
-        );
-        ctx.worldPrivateSources = new Map();
-        ctx.worldPrivateScreen =
-          adapter.config?.vision === true &&
-          host.fullDesktop?.isEnabled() === true;
-        ctx.worldRestrictedRead = true;
-      }
-      const { name, args } = options;
-      if (name === DESKTOP_SCREEN_VIEW) {
-        ctx.worldPrivateSources.set(name, () => host.fullDesktop.isEnabled());
-      } else if (
-        !["grants", "request", "revoke", "close"].includes(
-          args.type ?? args.action,
-        )
-      ) {
-        const manager = this.privateGrantManager(name);
-        const grant = manager.get(args.grantId, ctx.agentId);
-        if (grant)
-          ctx.worldPrivateSources.set(grant, () => manager.current(grant));
-      }
-      const epoch = ctx.inputEpoch;
-      const allowed = result[mediaLease];
-      const current = () =>
-        runtime.activeOutputEpoch(ctx, epoch) &&
-        this.desktopCurrent(ctx) &&
-        (!allowed || allowed());
-      ctx.worldPrivateLease = current;
-      result[mediaLease] = current;
-      result[privateTurnResult] = true;
+    if (!options) {
+      const result = await run();
+      if (!this.desktopCurrent(ctx)) throw Error("DESKTOP_VISIT_UNAVAILABLE");
+      return result;
     }
+    let result,
+      failed = false;
+    try {
+      result = await run();
+      if (!this.desktopCurrent(ctx)) throw Error("DESKTOP_VISIT_UNAVAILABLE");
+    } catch (error) {
+      failed = true;
+      result =
+        error instanceof Error && Object.isExtensible(error)
+          ? error
+          : Error("DESKTOP_VISIT_UNAVAILABLE", { cause: error });
+    }
+    if (
+      !failed &&
+      options.operation === "grants" &&
+      this.privateGrantManager(options.name) &&
+      isEmptyDesktopGrantListing(result)
+    )
+      return result;
+    this.restrictDesktopResult(ctx, result, options, adapter);
+    if (failed) throw result;
     return result;
+  }
+
+  restrictDesktopResult(ctx, result, { name, args, operation }, adapter) {
+    const runtime = this.runtime;
+    const host = runtime.desktopVisits;
+    if (!ctx.worldRestrictedRead) {
+      ctx.worldPrivateGrants = new Map(
+        [DESKTOP_NATIVE_CONTROL, DESKTOP_BROWSER_CONTROL].map((name) => {
+          const manager = this.privateGrantManager(name);
+          const grants = (manager?.list(ctx.agentId) ?? [])
+            .map(({ grantId }) => manager.get(grantId, ctx.agentId))
+            .filter((grant) => manager.current(grant));
+          return [name, grants];
+        }),
+      );
+      ctx.worldPrivateSources = new Map();
+      ctx.worldPrivateScreen =
+        adapter.config?.vision === true &&
+        host.fullDesktop?.isEnabled() === true;
+      ctx.worldRestrictedRead = true;
+    }
+    if (name === DESKTOP_SCREEN_VIEW) {
+      ctx.worldPrivateSources.set(name, () => host.fullDesktop.isEnabled());
+    } else if (!["grants", "request", "revoke", "close"].includes(operation)) {
+      const manager = this.privateGrantManager(name);
+      const grant = manager.get(args.grantId, ctx.agentId);
+      if (grant)
+        ctx.worldPrivateSources.set(grant, () => manager.current(grant));
+    }
+    const epoch = ctx.inputEpoch;
+    const allowed = result[mediaLease];
+    const current = () =>
+      runtime.activeOutputEpoch(ctx, epoch) &&
+      this.desktopCurrent(ctx) &&
+      (!allowed || allowed());
+    ctx.worldPrivateLease = current;
+    result[mediaLease] = current;
+    result[privateTurnResult] = true;
   }
 
   say(ctx, speech) {

@@ -216,6 +216,7 @@ test("the Runtime screen tool submits a private frame once and a later garden in
     {
       content: "derived-private-display",
       tool_calls: [
+        tool("rest-after-private", "gaia_rest", { minutes: 15 }),
         tool("private-draft", "gaia_say", {
           requestId: "private-draft",
           text: "derived-private-display",
@@ -317,11 +318,16 @@ test("the Runtime screen tool submits a private frame once and a later garden in
   assert.equal(requestBodies.length, 3);
   assert.ok(JSON.stringify(requestBodies[1].messages).includes(jpeg));
   assert.match(JSON.stringify(requestBodies[1].messages), /8791452310265982/);
-  assert.ok(
-    !requestBodies[1].tools?.some(
-      ({ function: spec }) => spec.name === "gaia_say",
-    ),
+  assert.deepEqual(
+    requestBodies[1].tools.map(({ function: spec }) => spec.name),
+    ["gaia_rest", "desktop_screen_view"],
   );
+  const receipt = requestBodies[2].messages.find(
+    ({ tool_call_id }) => tool_call_id === "rest-after-private",
+  );
+  assert.equal(JSON.parse(receipt.content).status, "resting");
+  const restUntil = store.bind(id).state(WORLD).worldRestUntil;
+  assert.equal(restUntil, now + 15 * 60_000);
   assert.deepEqual(world.administratorRoom().messages, []);
   assert.equal(
     world.db.prepare("SELECT COUNT(*) AS n FROM resident_speech").get().n,
@@ -330,7 +336,7 @@ test("the Runtime screen tool submits a private frame once and a later garden in
 
   command("leave", { requestId: randomUUID(), connectionId, agentId: id });
   move("garden", "walk-to-garden");
-  now += 6_000;
+  now = restUntil;
   runtime.worldResidents.wake(id, { kind: "fixture-owner-interaction" });
   runtime.worldResidents.tick();
   await settle(runtime);
@@ -338,7 +344,7 @@ test("the Runtime screen tool submits a private frame once and a later garden in
   const afterLeaving = JSON.stringify(requestBodies.slice(3));
   assert.doesNotMatch(
     afterLeaving,
-    /8791452310265982|derived-private-display|private-draft/,
+    /8791452310265982|derived-private-display|private-draft|rest-after-private/,
   );
   assert.equal(afterLeaving.includes(jpeg), false);
   assert.match(afterLeaving, /"placeId.*garden/);
@@ -353,7 +359,7 @@ test("the Runtime screen tool submits a private frame once and a later garden in
   const archive = readFileSync(backend.file(session.id), "utf8");
   assert.doesNotMatch(
     archive,
-    /8791452310265982|derived-private-display|private-draft/,
+    /8791452310265982|derived-private-display|private-draft|rest-after-private/,
   );
   assert.equal(archive.includes(jpeg), false);
   assert.deepEqual(

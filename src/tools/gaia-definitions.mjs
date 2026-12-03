@@ -7,6 +7,7 @@ import {
   societyItemCursor,
 } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
+import { worldRequestIdPattern } from "../gaia/request-id.mjs";
 import { HABITAT_OPERATIONS } from "../gaia/habitat-operations.mjs";
 import { WORLD } from "../core/world-scope.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
@@ -14,11 +15,11 @@ import { GAIA_TOOLS, GAIA_WORLD_TOOLS } from "./names.mjs";
 
 const requestId = z
   .string()
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/)
+  .regex(worldRequestIdPattern)
   .describe("新行动使用新标识。回执丢失时用同一标识查询，不换标识重做。");
 const target = z
   .string()
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/)
+  .regex(worldRequestIdPattern)
   .describe("从观察、可供性或自己的活动回执取得的目标 ID。");
 const expectedVersion = z
   .number()
@@ -44,6 +45,10 @@ export const gaiaObservationSchema = z.strictObject({
     .describe("上一页 society.itemPage.nextAfter。首次观察或重新查找时省略。"),
 });
 
+export const gaiaRestInputSchema = z.strictObject({
+  minutes: z.number().int().min(1).max(1440),
+});
+
 export const gaiaDefinitions = {
   gaia_say: [
     "在本次 @world 回合开始时所在的地点发表正文。提交时仍须处于同一次在场。世界按提交瞬间同地居民确定听众；不能指定收件人。自然语言回答不会发表，也可以沉默。管理员房间可附自己的花园快照 mediaId。回执丢失时用相同 requestId、正文和附件重查；也可用 gaia_action_status 确认。",
@@ -54,11 +59,11 @@ export const gaiaDefinitions = {
     }),
   ],
   gaia_rest: [
-    "为自己的世界会话安排休息或等待，minutes 为 1 至 1440 分钟。休息期间世界保留已经固定给你的待收发言，醒来后按普通额度处理。主人格与其他场景会话按各自规则运行。",
-    z.strictObject({ minutes: z.number().int().min(1).max(1440) }),
+    "为自己的世界会话安排休息或等待，minutes 为 1 至 1440 分钟。休息期间世界保留已经固定给你的待收发言，普通唤醒在休息结束后恢复。管理员的发言、抚摸和拖动可在互动冷却后唤醒一次，原定休息时间仍有效。主人格与其他场景会话按各自规则运行。",
+    gaiaRestInputSchema,
   ],
   gaia_door: [
-    "查看门廊门牌、桌面在线状态和自己的来访。status 查看状态；request 选择 knock 敲门或 enter 请求入场；decide 回应管理员的本次邀请。请进或接受后仍须等待原生端确认与世界位置回执。",
+    "查看门廊门牌、桌面在线状态和自己的来访。status 查看状态；request 选择 knock 敲门或 enter 请求入场；decide 回应管理员的本次邀请。身处别处时可婉拒，也可先 move 到门廊，在门廊的新回合决定是否接受。请进或接受后仍须等待原生端确认与世界位置回执。",
     z.discriminatedUnion("action", [
       z.strictObject({
         action: z.literal("status"),

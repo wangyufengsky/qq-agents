@@ -2,6 +2,20 @@ import { z } from "zod";
 import { DesktopGrantLease } from "./desktop-grant-lease.mjs";
 import { DESKTOP_CONVERSATION } from "./desktop-decision.mjs";
 
+const emptyGrantListings = new WeakSet();
+
+export function desktopGrantListing(grants, requests = []) {
+  if (grants.length || requests.length)
+    return { grants, ...(requests.length && { requests }) };
+  const result = Object.freeze({ grants: Object.freeze([]) });
+  emptyGrantListings.add(result);
+  return result;
+}
+
+export function isEmptyDesktopGrantListing(result) {
+  return emptyGrantListings.has(result);
+}
+
 const uuid = z.string().uuid();
 export const localRevokeSchema = z
   .object({ roomEpoch: uuid, grantId: uuid })

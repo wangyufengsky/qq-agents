@@ -228,7 +228,6 @@ export const WORLD_SESSION_TOOLS = Object.freeze(
         DESKTOP_DECISION,
         DESKTOP_ACTIVITY_DECISION,
         DESKTOP_HISTORY,
-        DESKTOP_ROLE_MAIL,
         "qq_image_read",
       ].includes(name),
   ),
@@ -285,6 +284,7 @@ export function toolAvailable(
       return gaiaToolAvailable(agent, name, conversation, config);
     if (WORLD_DESKTOP_TOOLS.includes(name)) return true;
     if (name === "subject_inbox_decide") return subjectInboxEnabled(agent);
+    if (name === DESKTOP_ROLE_MAIL) return config.desktopHome?.enabled === true;
     return desktopSessionToolAuthorized(agent, name, config);
   }
   if (GAIA_WORLD_TOOLS.includes(name)) return false;

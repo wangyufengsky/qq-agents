@@ -338,7 +338,7 @@ for (const firstConfirmationCommitted of [false, true]) {
       randomBytes(32).toString("hex"),
     );
     const connectionId = randomUUID();
-    const requestId = randomUUID();
+    const requestId = "native.retry:knock-1";
     const version = 7;
     let commits = 0;
     let attempts = 0;

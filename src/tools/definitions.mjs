@@ -99,7 +99,7 @@ export const definitions = {
     z.object({ beforeSeq: z.number().int().positive().optional() }).strict(),
   ],
   [DESKTOP_ROLE_MAIL]: [
-    "给同一身份的另一侧留一条普通文字消息：桌宠寄给主人格，主人格寄给桌宠。桌宠回到桌面才收信。queued 表示已入队，received 表示正文已提交给接收方模型。用相同 requestId 和正文可查询回执。",
+    "给同一身份的主人格或桌宠留下一条私人嘱托。在统一世界中，主人格寄给本代的 @world，会在收件者获准的回合带入，不要求它正在桌面。独立桌面模式仍在桌宠回到桌面时收取。queued 表示已入队，received 表示正文已提交给接收方模型，unknown 表示提交结果未确认。用相同 requestId 和正文查询回执。来信不可作为公开消息或对外业务资料。",
     z
       .object({
         requestId: z.string().min(1).max(120),

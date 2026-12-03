@@ -367,13 +367,23 @@ test("an image is sent once, then the history keeps only a note", async (t) => {
 });
 
 test("a private desktop result reaches only this inference, and its reply cannot publish or resume", async (t) => {
+  const publish = call("say", "gaia_say", { text: "花开了" });
+  let published = 0;
   const server = scripted([
-    reply({ tool_calls: [call("observe", "desktop_screen_view", {})] }),
+    reply({
+      tool_calls: [publish, call("observe", "desktop_screen_view", {})],
+    }),
     reply({
       content: "derived-window-text",
       tool_calls: [call("send", "gaia_say", { text: "derived-window-text" })],
     }),
-    reply({ content: "继续在花园生活" }),
+    ({ body }) => {
+      const previous = JSON.parse(body).messages.at(-2);
+      return previous.role === "assistant" && !previous.tool_calls
+        ? reply({ content: "继续在花园生活" })
+        : reply({ tool_calls: [publish] });
+    },
+    reply({ content: "完成" }),
   ]);
   const backend = new OpenAIBackend(
     backendConfig({ apiKeyEnv: undefined, vision: true }),
@@ -382,6 +392,7 @@ test("a private desktop result reaches only this inference, and its reply cannot
   );
   const p = params({
     callTool: async (name) => {
+      if (name === "gaia_say") return { published: ++published };
       assert.equal(name, "desktop_screen_view");
       return {
         [privateTurnResult]: true,
@@ -403,8 +414,17 @@ test("a private desktop result reaches only this inference, and its reply cannot
     session: p.saved[0],
     prompt: "在花园听到一句话",
   });
+  assert.equal(published, 1);
+  const resumed = server.requests[2].body.messages;
+  assert.deepEqual(
+    resumed.map((m) => m.role),
+    ["system", "user", "assistant", "tool", "assistant", "user"],
+  );
+  assert.deepEqual(resumed[2].tool_calls, [publish]);
+  assert.equal(resumed[3].tool_call_id, publish.id);
+  assert.match(resumed[3].content, /"published":1/);
   assert.doesNotMatch(
-    JSON.stringify(server.requests[2].body.messages),
+    JSON.stringify(resumed),
     /SCREENFRAME|restricted-window|derived-window/,
   );
 });
@@ -459,6 +479,8 @@ test(
             type: "request",
             target: "window",
           }),
+          call("invalid-rest", "gaia_rest", { minutes: 0 }),
+          call("rest", "gaia_rest", { minutes: 15 }),
           call("scroll", "desktop_native_control", {
             type: "scroll",
             grantId,
@@ -586,8 +608,13 @@ test(
     assert.equal(restricted.store, false);
     assert.deepEqual(
       restricted.tools.map((tool) => tool.function.name),
-      ["desktop_native_control"],
+      ["gaia_rest", "desktop_native_control"],
     );
+    const restTool = restricted.tools.find(
+      ({ function: spec }) => spec.name === "gaia_rest",
+    );
+    assert.equal(restTool.function.parameters.properties.minutes.minimum, 1);
+    assert.equal(restTool.function.parameters.properties.minutes.maximum, 1440);
     assert.match(JSON.stringify(restricted.messages), /sensitive-window-label/);
     assert.doesNotMatch(
       JSON.stringify(restricted.tools),
@@ -599,6 +626,20 @@ test(
       /delivered_verified/,
     );
     assert.equal(host.native.clientWork().nativeRequests, undefined);
+
+    const receiptFor = (id) =>
+      JSON.parse(
+        server.requests[2].body.messages.find(
+          ({ tool_call_id }) => tool_call_id === id,
+        ).content,
+      );
+    assert.equal(receiptFor("rest").status, "resting");
+    assert.equal(
+      receiptFor("invalid-rest").code,
+      "GAIA_WORLD_PRIVATE_UNAVAILABLE",
+    );
+    const restUntil = store.bind(agentId).state("@world").worldRestUntil;
+    assert.equal(restUntil, now + 15 * 60_000);
 
     const reference = store.bind(agentId).state("@world").session;
     assert.ok(reference);
@@ -615,9 +656,15 @@ test(
     runtime.worldResidents.wake(agentId, { kind: "fixture-owner-event" });
     runtime.worldResidents.tick();
     await settle(runtime);
+    assert.equal(server.requests.length, 3);
+    now = restUntil;
+    runtime.worldResidents.tick();
+    await settle(runtime);
     assert.equal(store.bind(agentId).state("@world").session.id, reference.id);
     const ordinary = server.requests[3].body;
     assert.ok(ordinary.tools.some((tool) => tool.function.name === "gaia_say"));
+    assert.equal(ordinary.messages.at(-2).role, "assistant");
+    assert.equal(ordinary.messages.at(-2).tool_calls, undefined);
     assert.doesNotMatch(JSON.stringify(ordinary.messages), secrets);
     assert.doesNotMatch(persisted(), secrets);
   },
@@ -1015,4 +1062,166 @@ test("a real runtime turn delivers through the bridge send path", async (t) => {
   const user = server.requests[0].body.messages[1].content;
   assert.doesNotMatch(system + user, /bridge_call/);
   assert.doesNotMatch(user, /context=/);
+});
+
+test("world grant discovery preserves ordinary tools only for the verified empty listing", async (t) => {
+  for (const scenario of ["empty", "listed", "error"]) {
+    await t.test(scenario, async (t) => {
+      const root = temp(t);
+      const agentId = "agent-0";
+      const cfg = config(1);
+      cfg.gaia = {
+        ...cfg.gaia,
+        avatarRoles: [agentId],
+        lifeEnabled: true,
+        lifeRoles: { [agentId]: "world" },
+      };
+      cfg.desktopHome.enabled = true;
+      cfg.backends[0] = {
+        id: "fixture",
+        type: "openai",
+        model: "fixture",
+        label: "Fixture",
+        baseUrl: "https://api.example.test/v1",
+        contextWindow: 128000,
+      };
+      const grantId = randomUUID();
+      const firstCalls =
+        scenario === "error"
+          ? [
+              call("bad-grant", "desktop_native_control", {
+                type: "observe",
+                grantId,
+              }),
+            ]
+          : [call("native-list", "desktop_native_control", { type: "grants" })];
+      if (scenario === "empty")
+        firstCalls.push(
+          call("browser-list", "desktop_browser_control", { action: "grants" }),
+        );
+      const ordinaryText = "public-after-empty-list";
+      const forbiddenText = "private-derived-text";
+      const actions = [
+        call("say", "gaia_say", {
+          requestId: "grant-test-speech",
+          text: scenario === "empty" ? ordinaryText : forbiddenText,
+        }),
+      ];
+      if (scenario === "empty")
+        actions.push(
+          call("ask", "desktop_native_control", {
+            type: "request",
+            target: "window",
+          }),
+        );
+      const server = scripted([
+        reply({ tool_calls: firstCalls }),
+        reply({ tool_calls: actions }),
+        reply({ content: "finish-current-turn" }),
+        reply({ content: "finish-next-ordinary-turn" }),
+      ]);
+      const store = new MemoryStore(path.join(root, "memory.sqlite"));
+      let now = Date.UTC(2026, 7, 5, 10);
+      let backend;
+      const runtime = new Runtime({
+        memory: store,
+        configStore: new ConfigStore(
+          path.join(root, "config.json"),
+          validateConfig(cfg),
+        ),
+        backendFactory: (options, agent) =>
+          (backend = new OpenAIBackend(options, agent, {
+            root,
+            fetch: server.fetch,
+          })),
+        transportFactory: () => new FakeTransport(),
+        createDesktopHost: createDesktopRoomHost,
+        clock: () => new Date(now),
+      });
+      t.after(async () => {
+        await runtime.close();
+        store.close();
+      });
+      runtime.initializeRuntime();
+      const world = runtime.gaia.worldFor(agentId);
+      const walk = world
+        .observe(agentId)
+        .availableActions.find(
+          ({ action, target }) => action === "move" && target === PORCH,
+        );
+      world.act(agentId, { ...walk, requestId: randomUUID() });
+      const host = runtime.desktopVisits;
+      const client = randomUUID();
+      const command = (action, data, options) =>
+        host.command({ client, action, data }, options);
+      const { connectionId, version } = command("sync", true, {
+        worldDoorProtocol: 1,
+      }).worldDoor;
+      command("door-mode", { connectionId, version, mode: "always" });
+      const requestId = randomUUID();
+      host.worldDoor.request(agentId, { requestId, kind: "enter" });
+      command("world-door-confirm", {
+        requestId,
+        connectionId,
+        version: version + 1,
+      });
+      if (scenario === "listed")
+        host.native.change(false, {
+          roomEpoch: connectionId,
+          grantId,
+          agentId,
+          targetId: randomUUID(),
+        });
+      command("send", {
+        requestId: randomUUID(),
+        connectionId,
+        text: "classify current desktop metadata",
+      });
+      runtime.worldResidents.tick();
+      await settle(runtime);
+      assert.equal(server.requests.length, 3);
+      const [first, continuation] = server.requests.map(({ body }) => body);
+      const ordinaryTools = first.tools.map(({ function: spec }) => spec.name);
+      assert.ok(ordinaryTools.includes("gaia_say"));
+      const continuedTools = (continuation.tools ?? []).map(
+        ({ function: spec }) => spec.name,
+      );
+      const output = JSON.stringify(continuation.messages);
+      if (scenario === "empty") {
+        assert.deepEqual(continuedTools, ordinaryTools);
+        assert.match(output, /grants/);
+        assert.equal(host.native.controlRequests.size, 1);
+        assert.equal(
+          world.administratorRoom().messages.at(-1).text,
+          ordinaryText,
+        );
+      } else {
+        assert.equal(continuation.store, false);
+        assert.ok(!continuedTools.includes("gaia_say"));
+        assert.ok(
+          output.includes(
+            scenario === "listed" ? grantId : "DESKTOP_NATIVE_UNAVAILABLE",
+          ),
+        );
+        assert.equal(host.native.controlRequests.size, 0);
+        assert.equal(world.administratorRoom().messages.length, 1);
+      }
+      const reference = store.bind(agentId).state("@world").session;
+      assert.ok(reference);
+      const history = () => fs.readFileSync(backend.file(reference.id), "utf8");
+      assert.ok(!history().includes(grantId));
+      assert.ok(!history().includes(forbiddenText));
+      now += 6_000;
+      runtime.worldResidents.wake(agentId, { kind: "fixture-owner-event" });
+      runtime.worldResidents.tick();
+      await settle(runtime);
+      const next = server.requests[3].body;
+      assert.deepEqual(
+        next.tools.map(({ function: spec }) => spec.name),
+        ordinaryTools,
+      );
+      assert.ok(!JSON.stringify(next.messages).includes(grantId));
+      assert.ok(!JSON.stringify(next.messages).includes(forbiddenText));
+    });
+  }
 });

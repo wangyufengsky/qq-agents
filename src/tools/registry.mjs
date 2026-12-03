@@ -69,14 +69,14 @@ const handlers = {
       runtime,
       ctx,
       () => runtime.desktopVisits.browser.run(ctx, args),
-      { name: DESKTOP_BROWSER_CONTROL, args },
+      { name: DESKTOP_BROWSER_CONTROL, operation: args.action, args },
     ),
   [DESKTOP_NATIVE_CONTROL]: (runtime, ctx, args) =>
     desktopWorldTool(
       runtime,
       ctx,
       () => runtime.desktopVisits.native.run(ctx, args),
-      { name: DESKTOP_NATIVE_CONTROL, args },
+      { name: DESKTOP_NATIVE_CONTROL, operation: args.type, args },
     ),
   [DESKTOP_SCREEN_VIEW]: (runtime, ctx) => {
     const access =

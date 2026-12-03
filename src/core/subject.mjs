@@ -22,6 +22,12 @@ const terminal = new Set([
 ]);
 const checksWithinDay = (state, at) =>
   (state.checks || []).filter((t) => t > at - 86400000);
+function removeCheck(checks, at) {
+  const current = [...(checks || [])];
+  const index = current.lastIndexOf(at);
+  if (index !== -1) current.splice(index, 1);
+  return current;
+}
 const norm = (s) => s.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 export class SubjectCoordinator {
   constructor(runtime) {
@@ -230,6 +236,33 @@ export class SubjectCoordinator {
     m.setState(SUBJECT, { ...state, nextCheckAt, nextCheckNote: note });
     return { nextCheckAt };
   }
+  worldModelBudgetAvailable(a) {
+    return (
+      checksWithinDay(this.memory(a.id).state(SUBJECT), this.runtime.now())
+        .length < a.subject.maxChecksPerDay
+    );
+  }
+  reserveWorldModel(a) {
+    const memory = this.memory(a.id);
+    return memory.store.transaction(() => {
+      const state = memory.state(SUBJECT);
+      const at = this.runtime.now();
+      const checks = checksWithinDay(state, at);
+      if (checks.length >= a.subject.maxChecksPerDay) return null;
+      memory.setState(SUBJECT, { ...state, checks: [...checks, at] });
+      return at;
+    });
+  }
+  refundWorldModel(agentId, at) {
+    const memory = this.memory(agentId);
+    memory.store.transaction(() => {
+      const state = memory.state(SUBJECT);
+      memory.setState(SUBJECT, {
+        ...state,
+        checks: removeCheck(state.checks, at),
+      });
+    });
+  }
   lifeAvailable(a) {
     const r = this.runtime;
     return (
@@ -379,10 +412,7 @@ export class SubjectCoordinator {
       state.nextCheckNote === budget.note;
     if (sameAppointment && outcome === "submitted") delete state.nextCheckNote;
     if (outcome === "not-submitted") {
-      const checks = [...(state.checks || [])];
-      const index = checks.lastIndexOf(budget.checkAt);
-      if (index !== -1) checks.splice(index, 1);
-      state.checks = checks;
+      state.checks = removeCheck(state.checks, budget.checkAt);
       if (sameAppointment) {
         if (budget.priorNextCheckAt === undefined) delete state.nextCheckAt;
         else state.nextCheckAt = budget.priorNextCheckAt;

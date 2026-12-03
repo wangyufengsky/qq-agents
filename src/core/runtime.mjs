@@ -741,6 +741,8 @@ export class Runtime {
             ? configured.includes("project") && configured.includes("projects")
             : configured.includes(name))) &&
         (!gardenToolNames.includes(name) || gardenOpen) &&
+        (name !== DESKTOP_ROLE_MAIL ||
+          this.desktopRoleMailbox.available(a.id)) &&
         toolAvailable(a, name, conversation, this.config) &&
         (!name.startsWith("game_") || this.config.games.enabled) &&
         // Every chat and free-time session may use the board once it is on;

@@ -2,6 +2,7 @@ import {
   requestWorldProposalDispatch,
   SUBJECT_SOURCE_FEEDBACK_WAKE,
 } from "../core/world-proposal-dispatch.mjs";
+import { worldRequestIdPattern } from "../gaia/request-id.mjs";
 import { WorldDoor } from "../gaia/world-door.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 import { randomUUID } from "node:crypto";
@@ -167,6 +168,7 @@ const batch = (schema) => z.array(schema).min(1).max(24);
 const revisioned = (schema) =>
   schema.extend({ modeRevision: z.number().int().nonnegative().optional() });
 const worldMutation = { requestId: z.uuid(), connectionId: z.uuid() };
+const worldDoorRequestId = z.string().regex(worldRequestIdPattern);
 const worldDoorVersion = {
   connectionId: z.uuid(),
   version: z.number().int().positive(),
@@ -206,15 +208,15 @@ const actionDataSchemas = {
     z.boolean(),
     z.strictObject({
       ...worldDoorVersion,
-      requestId: z.uuid(),
+      requestId: worldDoorRequestId,
       accept: z.boolean(),
     }),
   ]),
   "world-door-confirm": z.strictObject({
     ...worldDoorVersion,
-    requestId: z.uuid(),
+    requestId: worldDoorRequestId,
   }),
-  "world-door-status": z.strictObject({ requestId: z.uuid() }),
+  "world-door-status": z.strictObject({ requestId: worldDoorRequestId }),
   disconnect: z.undefined(),
   "activity-pause": z.boolean(),
   "mode-set": z.enum(["privacy", "presence", "work"]),
@@ -1068,6 +1070,54 @@ export class DesktopHost {
     void previous.close();
   }
 
+  canReadRoom(client, epoch) {
+    return (
+      this.isReadOnlyRoom(epoch) ||
+      (this.connected() &&
+        this.client?.id === client &&
+        this.live?.room.epoch === epoch)
+    );
+  }
+
+  isReadOnlyRoom(epoch) {
+    return Boolean(
+      this.worldDoor.enabled &&
+      epoch &&
+      epoch === this.readOnlyRoomEpoch &&
+      this.configured() &&
+      this.available(),
+    );
+  }
+
+  readOnlySnapshot() {
+    this.readOnlyRoomEpoch ??= randomUUID();
+    const { mode, version, online } = this.worldDoor.snapshot();
+    const projection = this.worldRoomState();
+    const notice = "当前版本只能查看。请升级桌面小窝后再发言、邀请或授权。";
+    return {
+      enabled: true,
+      desktopUpgradeRequired: true,
+      room: {
+        roomEpoch: this.readOnlyRoomEpoch,
+        desktopUpgradeRequired: true,
+        desktopUnified: true,
+        subjectKnocks: false,
+        live: true,
+        roles: [],
+        habitatResidents: habitatResidents(this.runtime),
+        messages: this.worldMessages(projection.messages),
+        bubbles: {},
+        budget: projection.quota.remaining,
+        nextRefill: projection.quota.nextRefill,
+        maxTurns: this.runtime.config.desktopHome.maxTurns,
+        minutes: this.runtime.config.desktopHome.refreshMinutes,
+        doorMode: mode,
+        worldDoor: { mode, version, online, requests: [] },
+        notice,
+      },
+    };
+  }
+
   command(
     input,
     { heartbeat = false, epoch, instance, worldDoorProtocol } = {},
@@ -1076,6 +1126,19 @@ export class DesktopHost {
     if (!parsed.success) throw Error("INVALID_REQUEST");
     const { client, action } = parsed.data;
     let { data } = parsed.data;
+    const doorProtocol = worldDoorProtocol ?? data?.worldDoorProtocol;
+    const upgradedClient =
+      this.client?.id === client && this.client.worldDoorProtocol === 1;
+    // Old sync clients never claim or renew the native lease. Their view
+    // carries a separate epoch that only explicitly read-only endpoints accept.
+    if (this.worldDoor.enabled && !upgradedClient && doorProtocol !== 1) {
+      if (!this.configured() || !this.operational())
+        return { enabled: false, closed: !this.configured() };
+      if (action === "disconnect")
+        return { enabled: true, desktopUpgradeRequired: true };
+      if (action !== "sync") throw Error("DESKTOP_CLIENT_UPGRADE_REQUIRED");
+      return this.readOnlySnapshot();
+    }
     if (heartbeat && (action !== "sync" || !this.hasStream(client, epoch)))
       return this.configured()
         ? { enabled: true, reconnect: true }
@@ -1098,9 +1161,6 @@ export class DesktopHost {
     }
     if (!this.client) {
       if (action !== "sync") return { enabled: true, reconnect: true };
-      const doorProtocol = worldDoorProtocol ?? data?.worldDoorProtocol;
-      if (this.worldDoor.enabled && doorProtocol !== 1)
-        return { enabled: true, desktopUpgradeRequired: true };
       const suspended = this.suspendedResidents;
       this.suspendedResidents = undefined;
       this.open(client);
@@ -1517,7 +1577,10 @@ export class DesktopHost {
         ...(bodyRequests.length && { bodyRequests }),
       };
     }
-    if (["send", "bubble-reply"].includes(action) && this.worldDoor.enabled)
+    if (
+      this.worldDoor.enabled &&
+      (["send", "bubble-reply"].includes(action) || ownerEventIds?.length)
+    )
       this.syncWorldRoom();
     const state = this.clientSnapshot();
     if (action !== "sync")
@@ -1620,15 +1683,20 @@ export class DesktopHost {
       !this.runtime.worldResidents
     )
       return false;
-    const events = (this.client.worldOwnerEvents ??= new Set());
-    if (events.has(event.eventId)) return true;
-    const queued = this.runtime.worldResidents.wake(agentId, {
-      ...event,
-      kind: event.kind === "drag" ? "owner-move" : "owner-pet",
-    });
-    if (queued === false) return false;
-    events.add(event.eventId);
-    if (events.size > 256) events.delete(events.values().next().value);
+    const events = (this.client.worldOwnerEvents ??= new Map());
+    const refilled = events.get(event.eventId);
+    if (refilled) return true;
+    if (refilled === undefined) {
+      const queued = this.runtime.worldResidents.wake(agentId, {
+        ...event,
+        kind: event.kind === "drag" ? "owner-move" : "owner-pet",
+      });
+      if (!queued) return false;
+      events.set(event.eventId, false);
+    }
+    // A retried event may finish a failed budget update without waking twice.
+    this.worldDoor.world().refillAdminSpeechBudget();
+    events.set(event.eventId, true);
     return true;
   }
 
@@ -1692,19 +1760,7 @@ export class DesktopHost {
     };
     room.messages = [
       ...room.legacyMessages,
-      ...projected.messages.map((message) => ({
-        id: room.legacyMessages.length + message.eventSeq,
-        messageId: "world:" + message.eventSeq,
-        actor: message.speaker.agentId ?? "admin",
-        speakerType: message.speaker.administrator ? "administrator" : "agent",
-        speaker: message.speaker.administrator
-          ? "管理员"
-          : (room.roles.find(({ id }) => id === message.speaker.agentId)
-              ?.name ?? message.speaker.agentId),
-        text: message.text,
-        now: message.wallMs,
-        ...(message.attachments && { attachments: message.attachments }),
-      })),
+      ...this.worldMessages(projected.messages, room.legacyMessages.length),
     ].slice(-160);
     room.recentWorldBubbles = this.worldBubbles(projected);
     room.bubbles = Object.fromEntries(
@@ -1714,6 +1770,24 @@ export class DesktopHost {
         )
         .map(({ current: _, ...bubble }) => [bubble.actor, bubble]),
     );
+  }
+
+  worldMessages(messages, offset = 0) {
+    const names = new Map(
+      this.runtime.config.agents.map(({ id, name }) => [id, name]),
+    );
+    return messages.map((message) => ({
+      id: offset + message.eventSeq,
+      messageId: "world:" + message.eventSeq,
+      actor: message.speaker.agentId ?? "admin",
+      speakerType: message.speaker.administrator ? "administrator" : "agent",
+      speaker: message.speaker.administrator
+        ? "管理员"
+        : (names.get(message.speaker.agentId) ?? message.speaker.agentId),
+      text: message.text,
+      now: message.wallMs,
+      ...(message.attachments && { attachments: message.attachments }),
+    }));
   }
 
   worldBubbles(projected) {

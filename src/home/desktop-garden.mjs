@@ -62,18 +62,17 @@ function operatorView(garden) {
 export function desktopGarden(runtime, input) {
   const { client, roomEpoch, action, journal } = inputSchema.parse(input);
   const host = runtime.desktopVisits;
-  if (
-    !host.connected() ||
-    host.client?.id !== client ||
-    host.live?.room.epoch !== roomEpoch
-  )
+  if (!host.canReadRoom(client, roomEpoch))
     throw Error("DESKTOP_VISIT_UNAVAILABLE");
+  const readOnly = host.isReadOnlyRoom(roomEpoch);
+  if (readOnly && action !== undefined)
+    throw Error("DESKTOP_CLIENT_UPGRADE_REQUIRED");
   if (journal !== undefined) {
     if (action !== undefined) throw Error("INVALID_REQUEST");
-    return operatorGardenJournal(runtime, journal);
+    return operatorGardenJournal(runtime, journal, { readOnly });
   }
   if (action === undefined)
-    return { garden: operatorView(adminGardenView(runtime, true)) };
+    return { garden: operatorView(adminGardenView(runtime, !readOnly)) };
   try {
     const result = adminGardenWrite(runtime, "act", action);
     if (!("receipt" in result) || !result.garden)

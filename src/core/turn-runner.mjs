@@ -189,6 +189,7 @@ export class TurnRunner {
     }
     const mem = runtime.memory.bind(agentId);
     runtime.protectedWork.prepareDaily(agentId, conversation);
+    runtime.desktopRoleMailbox.prepareIdentity(agentId, conversation);
     const freshSubject = runtime.contexts.startFreshSubject(
       agentId,
       conversation,
@@ -246,7 +247,8 @@ export class TurnRunner {
       runtime.abortContext(ctx, "turn-timeout");
     }, a.behavior.turnTimeoutMs);
     let outcome = "completed-no-send",
-      backend;
+      backend,
+      worldCheckAt;
     // Once the normal turn finalizer owns the reservation, the outer handler
     // must not infer that a backend error means input was never submitted.
     if (lifeCandidate) lifeAdmission.id = undefined;
@@ -358,6 +360,14 @@ export class TurnRunner {
           }
         },
       };
+      if (
+        worldTurn &&
+        worldTurn.useSharedModelBudget !== false &&
+        !ctx.gaiaLifeId
+      ) {
+        worldCheckAt = runtime.subject.reserveWorldModel(a);
+        if (worldCheckAt === null) return { status: "queued" };
+      }
       ctx.backendEntered = true;
       const result = await this.runBackend(ctx, backend, params);
       if (ctx.worldTurn) await ctx.desktopToolTail;
@@ -439,12 +449,22 @@ export class TurnRunner {
         );
     } finally {
       try {
+        if (
+          worldCheckAt != null &&
+          (!ctx.backendEntered ||
+            ctx.inputNotSubmitted ||
+            ctx.worldInputWithheld)
+        )
+          runtime.subject.refundWorldModel(agentId, worldCheckAt);
         if (ctx.gaiaLifeId)
           runtime.subject.finishLife(
             agentId,
             ctx.gaiaLifeId,
             ctx.turnId,
-            !ctx.backendEntered || ctx.inputNotSubmitted || ctx.gaiaLifeWithheld
+            !ctx.backendEntered ||
+              ctx.inputNotSubmitted ||
+              ctx.worldInputWithheld ||
+              ctx.gaiaLifeWithheld
               ? "not-submitted"
               : "unknown",
           );
@@ -460,6 +480,7 @@ export class TurnRunner {
       try {
         try {
           if (ctx.worldTurn) runtime.worldResidents.finish(ctx);
+          runtime.desktopRoleMailbox.finish(ctx);
           runtime.subject.finish(ctx, outcome);
           runtime.subjectInbox.finish(ctx, outcome);
           if (ctx.turnId) await runtime.contexts.finish(ctx, outcome, backend);

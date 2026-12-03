@@ -237,6 +237,37 @@ export class WorldDoor {
     };
   }
 
+  /** @param {Presence} presence @param {{id:string,porchEpoch:number|null}|undefined} previous */
+  invitationForTurn(presence, previous) {
+    const connectionId = this.connectionId();
+    if (!connectionId) return;
+    const world = this.world();
+    const row = /** @type {DoorRequest|undefined} */ (
+      world.db
+        .prepare(
+          `SELECT r.* FROM resident_door_requests r JOIN resident_door d ON r.version=d.version
+         WHERE r.agent_id=? AND r.generation=? AND r.connection_id=? AND r.kind='invite'
+           AND r.status='offered' AND r.expires_at>?`,
+        )
+        .get(
+          presence.agentId,
+          presence.generation,
+          connectionId,
+          this.runtime.now(),
+        )
+    );
+    if (!row) return;
+    const porchEpoch = presence.placeId === PORCH ? presence.visitEpoch : null;
+    if (row.porch_epoch !== null && row.porch_epoch !== porchEpoch) return;
+    if (previous?.id === row.id && previous.porchEpoch === porchEpoch) return;
+    // Once the resident reaches the porch, leaving invalidates this offer.
+    if (porchEpoch !== null && row.porch_epoch === null)
+      world.db
+        .prepare("UPDATE resident_door_requests SET porch_epoch=? WHERE id=?")
+        .run(porchEpoch, row.id);
+    return { id: row.id, porchEpoch };
+  }
+
   /** @param {string} agentId @param {string} [requestId] */
   status(agentId, requestId) {
     if (!requestId) {
@@ -376,8 +407,6 @@ export class WorldDoor {
       );
     });
     this.host.notify();
-    if (result.status === "offered")
-      runtime.worldResidents?.wake(agentId, { kind: "invitation", requestId });
     return result;
   }
 

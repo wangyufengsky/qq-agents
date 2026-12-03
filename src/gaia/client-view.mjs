@@ -47,11 +47,7 @@ export function desktopHabitatView(runtime, input) {
     })
     .parse(input);
   const host = runtime.desktopVisits;
-  if (
-    !host.connected() ||
-    host.client?.id !== client ||
-    host.live?.room.epoch !== roomEpoch
-  )
+  if (!host.canReadRoom(client, roomEpoch))
     throw Error("DESKTOP_VISIT_UNAVAILABLE");
   return habitatClientView(runtime, agentId, itemAfter);
 }

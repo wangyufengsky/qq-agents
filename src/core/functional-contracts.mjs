@@ -29,7 +29,11 @@ function toolOutputReceipts(runtime, ctx) {
 }
 
 function commitInputSubmission(runtime, ctx, memory) {
-  if (!ctx.desktopRoleMailIds?.length && !ctx.subjectMailOffered?.length) {
+  if (
+    !ctx.desktopRoleMailIds?.length &&
+    !ctx.subjectMailOffered?.length &&
+    !ctx.desktopRoleMailWorld
+  ) {
     recordInputSubmission(memory, ctx.turnId);
     return;
   }
@@ -59,9 +63,14 @@ export function conversationExchange(
     beforeInputSubmitted:
       ctx.worldTurn || ctx.gaiaLifeId
         ? async () => {
-            await imageInput.beforeSubmit();
-            runtime.assertActive(ctx);
-            if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
+            try {
+              await imageInput.beforeSubmit();
+              runtime.assertActive(ctx);
+              if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
+            } catch (error) {
+              if (ctx.worldTurn) ctx.worldInputWithheld = true;
+              throw error;
+            }
             if (
               ctx.gaiaLifeId &&
               (!runtime.subject.lifeHasPriority(
@@ -84,7 +93,8 @@ export function conversationExchange(
       ctx.recallOpening ||
       ctx.cognitionOpening ||
       ctx.recallWakes?.length ||
-      ctx.allowedTools?.includes("subject_mail")) && {
+      ctx.allowedTools?.includes("subject_mail") ||
+      ctx.allowedTools?.includes("desktop_role_mail_send")) && {
       appendPrompt: () => {
         const recall = ctx.recallOpening
           ? renderRecallOpening(runtime, ctx)
@@ -94,9 +104,14 @@ export function conversationExchange(
           return material ? [{ packet, material }] : [];
         });
         submittedCognition = ctx.cognitionOpening?.refresh();
+        const worldOpening = ctx.worldTurn
+          ? runtime.worldResidents.appendPrompt(ctx)
+          : "";
+        const roleMail = runtime.desktopRoleMailbox.worldOpening(ctx);
         const mail = runtime.subjectMail.opening(ctx);
         return (
-          (ctx.worldTurn ? runtime.worldResidents.appendPrompt(ctx) : "") +
+          worldOpening +
+          (roleMail ? "\n\n" + roleMail : "") +
           recall +
           (mail ? "\n\n" + mail : "") +
           (submittedRecalls.length

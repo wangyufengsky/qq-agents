@@ -47,6 +47,7 @@ test("desktop commands validate action data before refreshing state", () => {
   };
   let refreshes = 0;
   const host = {
+    worldDoor: { enabled: false },
     refresh() {
       refreshes++;
       return false;

@@ -10,22 +10,21 @@ import { Runtime } from "../src/core/runtime.mjs";
 import { CodexBackend } from "../src/backends/codex.mjs";
 
 test(
-  "real Codex resident replies to a garden message from its persistent world session",
+  "real Codex resident discovers world speech with the default tool catalogue",
   { skip: !process.env.QQ_TEST_CODEX_AUTH, timeout: 180000 },
   async (t) => {
     const root = temp(t);
-    const cfg = config(2);
+    const cfg = config(3);
     cfg.gaia = {
-      avatarRoles: ["agent-0", "agent-1"],
+      avatarRoles: ["agent-0", "agent-1", "agent-2"],
       lifeEnabled: true,
       lifeRoles: { "agent-1": "world" },
     };
     cfg.backends[0].model = process.env.QQ_TEST_CODEX_MODEL || "gpt-6.2-sol";
     cfg.backends[0].effort = "low";
     cfg.agents[0].paused = true;
-    cfg.agents[1].persona =
-      "你是花园验收居民。听到花开的消息，先用 gaia_observe 看花园，再用 gaia_say 告诉同伴你听到了，把花的名字写出来。";
-    cfg.agents[1].tools.push("gaia_observe", "gaia_act", "gaia_action_status");
+    cfg.agents[2].paused = true;
+    delete cfg.agents[1].tools;
     const store = new MemoryStore(path.join(root, "memory.sqlite"));
     const runtime = new Runtime({
       memory: store,
@@ -47,13 +46,24 @@ test(
     try {
       for (const c of cfg.connections)
         runtime.transports.set(c.id, new FakeTransport());
+      assert.ok(runtime.agent("agent-1").tools.includes("gaia_act"));
       runtime.syncGaia();
       const world = runtime.gaia.worldFor("agent-0");
+      const leave = world
+        .observe("agent-2")
+        .availableActions.find(
+          ({ action, target }) => action === "move" && target === "hall",
+        );
+      assert.ok(leave);
+      assert.equal(
+        world.act("agent-2", { ...leave, requestId: randomUUID() }).status,
+        "succeeded",
+      );
       const first = world.publishResidentSpeech(
         world.residentPresence("agent-0"),
         {
           requestId: randomUUID(),
-          text: "风铃草开了，你听到我说的是哪一种花吗？",
+          text: "刚才开的是风铃草，我怕回去记岔了。你还记得我们刚看见的那种花叫什么吗？",
         },
       );
       runtime.worldResidents.tick();
@@ -66,10 +76,47 @@ test(
       assert.match(response[0].text, /风铃草/);
       assert.equal(response[0].placeId, "garden");
       assert.ok(response[0].eventSeq > first.eventSeq);
-      assert.ok(store.bind("agent-1").state("@world").session);
-      assert.equal(
-        [...runtime.transports.values()].flatMap((x) => x.sent).length,
-        0,
+      const roleMemory = store.bind("agent-1");
+      assert.ok(roleMemory.state("@world").session);
+      const turns = roleMemory.identity.list("model_turns");
+      assert.equal(turns.length, 1);
+      const selected = turns[0].toolCalls.filter(
+        ({ name, ok }) => name === "gaia_say" && ok,
+      );
+      assert.equal(selected.length, 1);
+      const event = world.db
+        .prepare("SELECT request_id FROM events WHERE seq=?")
+        .get(response[0].eventSeq);
+      const receipt = world.actionStatus("agent-1", event.request_id);
+      assert.equal(receipt.status, "succeeded");
+      assert.equal(receipt.eventSeq, response[0].eventSeq);
+      const listeners = cfg.agents
+        .filter(({ id }) =>
+          world
+            .pendingResidentSignals(id, runtime.home.generation(id))
+            .heard.some(({ eventSeq }) => eventSeq === receipt.eventSeq),
+        )
+        .map(({ id }) => id);
+      assert.deepEqual(listeners, ["agent-0"]);
+      const qqSends = [...runtime.transports.values()].flatMap(
+        (x) => x.sent,
+      ).length;
+      assert.equal(qqSends, 0);
+      const qqDeliveries = store.db
+        .prepare("SELECT count(*) AS n FROM deliveries")
+        .get().n;
+      assert.equal(qqDeliveries, 0);
+      t.diagnostic(
+        JSON.stringify({
+          model: cfg.backends[0].model,
+          turn: turns[0].id,
+          tools: turns[0].toolCalls,
+          receipt,
+          listeners,
+          reply: response[0].text,
+          qqSends,
+          qqDeliveries,
+        }),
       );
     } finally {
       await runtime.close();

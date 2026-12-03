@@ -9,6 +9,7 @@ import {
 } from "./desktop-decision.mjs";
 import {
   DesktopControlGrants,
+  desktopGrantListing,
   DesktopLocalGrant,
 } from "./desktop-local-grant.mjs";
 
@@ -398,10 +399,7 @@ export class DesktopNative extends DesktopLocalGrant {
         const requests = this.requestReceipts().filter(
           (item) => item.agentId === agent.id,
         );
-        return {
-          grants: this.unified.list(agent.id),
-          ...(requests.length && { requests }),
-        };
+        return desktopGrantListing(this.unified.list(agent.id), requests);
       }
       return { revoked: this.revokeUnified(action.grantId, agent.id) };
     }

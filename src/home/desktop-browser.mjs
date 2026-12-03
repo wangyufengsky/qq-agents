@@ -2,6 +2,7 @@ import { mediaLease } from "../tools/media-lease.mjs";
 import { z } from "zod";
 import {
   DesktopControlGrants,
+  desktopGrantListing,
   localControlTargetId,
 } from "./desktop-local-grant.mjs";
 import { DesktopGrantLease } from "./desktop-grant-lease.mjs";
@@ -292,7 +293,8 @@ export class DesktopBrowser {
     const agent = unified ? runtime.assertActive(ctx) : undefined;
     if (input.action === "grants" || input.action === "revoke") {
       if (!unified) throw unavailable();
-      if (input.action === "grants") return { grants: this.grants(agent.id) };
+      if (input.action === "grants")
+        return desktopGrantListing(this.grants(agent.id));
       return { revoked: this.revokeUnified(input.grantId, agent.id) };
     }
     if (!unified && input.grantId) throw unavailable();

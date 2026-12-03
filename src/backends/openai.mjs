@@ -1,4 +1,5 @@
 // @ts-check
+import { WORLD } from "../core/world-scope.mjs";
 import { closeSocialSessions, socialSessionPool } from "./social-sessions.mjs";
 import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
 import { runOpenAISocial } from "./openai-social.mjs";
@@ -330,6 +331,10 @@ export class OpenAIBackend {
       );
       return { wire, text: wire.tool.content };
     };
+    const privateResult =
+      typeof original === "object" &&
+      original !== null &&
+      Reflect.get(original, privateTurnResult) === true;
     try {
       const { wire, receipt } = finalizeToolOutput
         ? await finalizeToolOutput(original, {
@@ -341,17 +346,14 @@ export class OpenAIBackend {
       return {
         ...wire,
         receipt,
-        privateResult:
-          typeof original === "object" &&
-          original !== null &&
-          Reflect.get(original, privateTurnResult) === true,
+        privateResult,
       };
     } catch (error) {
       if (signal.aborted) throw Error("ABORTED", { cause: error });
       return {
         ...this.encodeToolMessages(call, encodeError(safeToolFailure(error))),
         receipt: undefined,
-        privateResult: false,
+        privateResult,
       };
     }
   }
@@ -405,6 +407,7 @@ export class OpenAIBackend {
   /** @param {RunParams} params */
   async run({
     dream = false,
+    conversation,
     prompt,
     instructions,
     onUsage,
@@ -487,7 +490,9 @@ export class OpenAIBackend {
         role: "user",
         content: prompt + (appendPrompt?.() || ""),
       });
-      if (!dream) this.store(state);
+      // World signals whose submission is still unknown must never reappear
+      // as history. A valid response commits the first completed public step.
+      if (!dream && conversation !== WORLD) this.store(state);
       for (let round = 0; ; round++) {
         const privateSpecs = privateStep
           ? privateContinuation?.tools()
@@ -584,7 +589,7 @@ export class OpenAIBackend {
             basis: "last chat completion prompt plus completion tokens",
           });
         // A response to a private observation may quote the screen in either
-        // prose or tool arguments. The pre-observation session is already saved.
+        // prose or tool arguments. Its public turn is already closed on disk.
         if (privateStep && (!privateContinuation || !calls.length)) return;
         /** @type {ChatMessage[]} */
         const step = [
@@ -622,7 +627,26 @@ export class OpenAIBackend {
             controller.signal,
             finalizeToolOutput,
           );
-          if (answer.privateResult) privateStep = true;
+          if (answer.privateResult && !privateStep) {
+            privateStep = true;
+            if (!dream) {
+              // Close the public request before any private result can reach the
+              // provider. Keep prior public actions paired with their receipts.
+              const [assistant, ...receipts] = step;
+              const messages = [...state.messages];
+              if (receipts.length) {
+                messages.push(
+                  { ...assistant, tool_calls: calls.slice(0, receipts.length) },
+                  ...receipts,
+                );
+              }
+              messages.push({
+                role: "assistant",
+                content: "本次现场请求的公开处理已结束。",
+              });
+              this.store({ ...state, messages });
+            }
+          }
           if (answer.receipt && !answer.privateResult)
             pendingResults.push({
               receipt: answer.receipt,

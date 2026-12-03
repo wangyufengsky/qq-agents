@@ -8,6 +8,7 @@ import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { ADMIN_ROOM, PORCH } from "../src/gaia/resident-signals.mjs";
 import { WorldDoor } from "../src/gaia/world-door.mjs";
 import { createServer } from "../src/server.mjs";
+import { desktopToken } from "../src/home/desktop-auth.mjs";
 
 import { createDesktopRoomHost } from "../src/home/desktop-host.mjs";
 import {
@@ -97,7 +98,7 @@ test("a knock requires both an owner answer and current native confirmation", (t
   const f = fixture(t);
   f.move("a", PORCH);
   f.setMode("welcome");
-  const requestId = randomUUID();
+  const requestId = "resident.knock:porch-1";
   const credentials = { requestId, ...f.credentials() };
   const knock = f.door.request("a", { requestId, kind: "knock" });
   assert.equal(knock.status, "pending");
@@ -204,10 +205,11 @@ test("desktop host requires the native protocol and uses Gaia as the only room w
   const client = randomUUID();
   const command = (action, data, options) =>
     host.command({ client, action, data }, options);
-  assert.deepEqual(command("sync", true), {
-    enabled: true,
-    desktopUpgradeRequired: true,
-  });
+  const readOnly = command("sync", true);
+  assert.equal(readOnly.desktopUpgradeRequired, true);
+  assert.equal(readOnly.room.worldDoor.online, false);
+  assert.equal(host.client, undefined);
+  assert.equal(host.live, undefined);
   const opened = command("sync", true, { worldDoorProtocol: 1 });
   const { connectionId, version } = opened.worldDoor;
   command("door-mode", { connectionId, version, mode: "always" });
@@ -520,4 +522,279 @@ test("native bubble reply is a world speech linked to a current visit, with an i
     () => route("bubble-reply", { ...reply, requestId: randomUUID() }),
     /DESKTOP_VISIT_UNAVAILABLE/,
   );
+});
+
+test("the old native HTTP client can read without claiming an upgraded room or writing to it", async (t) => {
+  const cfg = runtimeConfig(1);
+  cfg.desktopHome.enabled = true;
+  cfg.gaia.avatarRoles = ["agent-0"];
+  const { runtime } = runtimeFixture(t, {
+    cfg,
+    createDesktopHost: createDesktopRoomHost,
+  });
+  runtime.gaia.worldFor("agent-0");
+  runtime.home.garden.initialize(runtime.now());
+  const token = randomUUID();
+  const server = createServer({ runtime, token, allowLive: true });
+  const port = await server.listen();
+  t.after(() => server.close());
+  const desktopKey = desktopToken(token);
+  const post = async (endpoint, data, protocol) => {
+    const response = await fetch(
+      `http://127.0.0.1:${port}/api/desktop-home/${endpoint}`,
+      {
+        method: "POST",
+        headers: {
+          "x-desktop-home-token": desktopKey,
+          "content-type": "application/json",
+          ...(protocol && { "x-desktop-world-door": "1" }),
+        },
+        body: JSON.stringify(data),
+      },
+    );
+    return { status: response.status, value: await response.json() };
+  };
+  const old = randomUUID();
+  const native = randomUUID();
+  const act = (client, action, data, protocol) =>
+    post("client", { client, action, data }, protocol);
+  const first = await act(old, "sync", false);
+  assert.equal(first.status, 200);
+  assert.equal(first.value.desktopUpgradeRequired, true);
+  assert.equal(first.value.room.worldDoor.online, false);
+  assert.equal(first.value.room.roles.length, 0);
+  const oldEpoch = first.value.room.roomEpoch;
+  assert.ok(oldEpoch);
+  const desk = await post("habitat", {
+    client: old,
+    roomEpoch: oldEpoch,
+    agentId: "agent-0",
+  });
+  assert.equal(desk.status, 200);
+  assert.equal(desk.value.available, true);
+  const gardenRead = t.mock.method(
+    runtime.home.garden,
+    "read",
+    runtime.home.garden.read,
+  );
+  const read = await post("garden", { client: old, roomEpoch: oldEpoch });
+  assert.equal(read.status, 200);
+  assert.equal(gardenRead.mock.calls.length, 1);
+  assert.equal(gardenRead.mock.calls[0].arguments[1], undefined);
+  assert.equal(
+    (
+      await post("garden", {
+        client: old,
+        roomEpoch: oldEpoch,
+        journal: { view: "timeline" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await post("garden", { client: old, roomEpoch: oldEpoch, action: {} }))
+      .value.error,
+    "DESKTOP_CLIENT_UPGRADE_REQUIRED",
+  );
+  assert.equal(
+    (
+      await post("garden", {
+        client: old,
+        roomEpoch: oldEpoch,
+        journal: { view: "ack", through: 0 },
+      })
+    ).value.error,
+    "DESKTOP_CLIENT_UPGRADE_REQUIRED",
+  );
+
+  const upgraded = await act(native, "sync", false, true);
+  assert.equal(upgraded.status, 200);
+  const { connectionId, version } = upgraded.value.room.worldDoor;
+  assert.notEqual(connectionId, oldEpoch);
+  assert.equal(upgraded.value.room.worldDoor.online, true);
+  const sameRead = await act(old, "sync", false);
+  assert.equal(sameRead.value.room.roomEpoch, oldEpoch);
+  assert.equal(sameRead.value.room.worldDoor.online, true);
+  for (const [action, data] of [
+    ["send", "do not send"],
+    ["invite", "agent-0"],
+    ["world-door-confirm", { requestId: randomUUID(), connectionId, version }],
+    ["door-mode", { mode: "always", connectionId, version }],
+  ]) {
+    assert.equal(
+      (await act(old, action, data)).value.error,
+      "DESKTOP_CLIENT_UPGRADE_REQUIRED",
+    );
+  }
+  const oldUpload = await post("attachment", {
+    client: old,
+    roomEpoch: oldEpoch,
+    name: "test.txt",
+    data: Buffer.from("test").toString("base64"),
+  });
+  assert.equal(oldUpload.value.error, "DESKTOP_ATTACHMENT_UNAVAILABLE");
+  assert.equal(
+    (
+      await act(native, "send", {
+        requestId: randomUUID(),
+        text: "wrong epoch",
+        connectionId: oldEpoch,
+      })
+    ).value.error,
+    "DESKTOP_VISIT_UNAVAILABLE",
+  );
+  await act(old, "disconnect");
+  const stillLive = await act(native, "sync", false);
+  assert.equal(stillLive.value.room.worldDoor.connectionId, connectionId);
+  const world = runtime.gaia.publicWorld();
+  assert.equal(world.administratorRoom().messages.length, 0);
+  assert.equal(world.administratorRoom().residents.length, 0);
+  assert.equal(runtime.desktopVisits.live.queue, undefined);
+
+  const walk = world
+    .observe("agent-0")
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === PORCH,
+    );
+  world.act("agent-0", { ...walk, requestId: randomUUID() });
+  const current = await act(native, "door-mode", {
+    mode: "welcome",
+    connectionId,
+    version,
+  });
+  const doorVersion = current.value.room.worldDoor.version;
+  const requestId = "role.knock:" + "a".repeat(117);
+  assert.equal(requestId.length, 128);
+  const request = { requestId, connectionId, version: doorVersion };
+  for (const invalid of [
+    requestId + "a",
+    "-leading",
+    "space in it",
+    "no/slash",
+    "invalid:访客",
+  ]) {
+    assert.equal(
+      (await act(native, "world-door-status", { requestId: invalid })).value
+        .error,
+      "INVALID_REQUEST",
+    );
+  }
+  assert.equal(
+    runtime.desktopVisits.worldDoor.request("agent-0", {
+      requestId,
+      kind: "knock",
+    }).status,
+    "pending",
+  );
+  assert.equal(
+    (await act(native, "world-door-status", { requestId })).value.worldReceipt
+      .status,
+    "pending",
+  );
+  assert.equal(
+    (await act(native, "knock-answer", { ...request, accept: true })).value
+      .worldReceipt.status,
+    "accepted",
+  );
+  const admitted = (await act(native, "world-door-confirm", request)).value
+    .worldReceipt;
+  assert.equal(admitted.status, "admitted");
+  assert.equal(admitted.id, requestId);
+  assert.deepEqual(
+    (await act(native, "world-door-confirm", request)).value.worldReceipt,
+    admitted,
+  );
+  assert.deepEqual(
+    (await act(native, "world-door-status", { requestId })).value.worldReceipt,
+    admitted,
+  );
+});
+
+test("native pet and drag refill the room quota once per accepted event", async (t) => {
+  const cfg = runtimeConfig(1);
+  cfg.desktopHome.enabled = true;
+  cfg.gaia.avatarRoles = ["agent-0"];
+  const { runtime } = runtimeFixture(t, {
+    cfg,
+    createDesktopHost: createDesktopRoomHost,
+  });
+  const host = runtime.desktopVisits;
+  const agentId = "agent-0";
+  const world = runtime.gaia.worldFor(agentId);
+  const walk = world
+    .observe(agentId)
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === PORCH,
+    );
+  world.act(agentId, { ...walk, requestId: randomUUID() });
+  const client = randomUUID();
+  const token = randomUUID();
+  const server = createServer({ runtime, token, allowLive: true });
+  const port = await server.listen();
+  t.after(() => server.close());
+  const command = async (action, data, protocol) => {
+    const response = await fetch(
+      `http://127.0.0.1:${port}/api/desktop-home/client`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-desktop-home-token": desktopToken(token),
+          ...(protocol && { "x-desktop-world-door": "1" }),
+        },
+        body: JSON.stringify({ client, action, data }),
+      },
+    );
+    const value = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(value));
+    return value;
+  };
+  const { connectionId, version } = (await command("sync", true, 1)).worldDoor;
+  await command("door-mode", { connectionId, version, mode: "always" });
+  const requestId = randomUUID();
+  host.worldDoor.request(agentId, { requestId, kind: "enter" });
+  const joined = await command("world-door-confirm", {
+    requestId,
+    connectionId,
+    version: version + 1,
+  });
+  const { bodyVisitId } = joined.room.roles[0];
+  const touch = (kind, eventId, visitId = bodyVisitId) =>
+    command("sync", {
+      visible: true,
+      dragged: [],
+      desktopOwnerInputProtocol: 1,
+      desktopOwnerEvents: [
+        {
+          eventId,
+          roomEpoch: connectionId,
+          agentId,
+          visitId,
+          kind,
+          ...(kind === "drag" && { from: { x: 1, y: 2 }, to: { x: 3, y: 4 } }),
+        },
+      ],
+    });
+  const exhaustOne = () =>
+    world.publishResidentSpeech(world.residentPresence(agentId), {
+      requestId: randomUUID(),
+      text: "a charged resident reply",
+    });
+  const { maxTurns } = cfg.desktopHome;
+  for (const kind of ["pet", "drag"]) {
+    const eventId = randomUUID();
+    exhaustOne();
+    const before = world.administratorRoom().quota.remaining;
+    const invalid = await touch(kind, eventId, randomUUID());
+    assert.equal(invalid.room.budget, before);
+    assert.deepEqual(invalid.desktopOwnerInput.acknowledged, []);
+    const accepted = await touch(kind, eventId);
+    assert.equal(accepted.room.budget, maxTurns);
+    assert.deepEqual(accepted.desktopOwnerInput.acknowledged, [eventId]);
+    exhaustOne();
+    const repeated = await touch(kind, eventId);
+    assert.equal(repeated.room.budget, maxTurns - 1);
+    assert.deepEqual(repeated.desktopOwnerInput.acknowledged, [eventId]);
+  }
+  assert.equal(runtime.worldResidents.wakes.get(agentId).signals.length, 2);
 });

@@ -45,8 +45,14 @@ const request = z.discriminatedUnion("view", [
 const admin = { kind: "admin", id: "administrator", generation: "instance" };
 
 /** @param {any} runtime @param {unknown} input */
-export async function operatorGardenJournal(runtime, input) {
+export async function operatorGardenJournal(
+  runtime,
+  input,
+  { readOnly = false } = {},
+) {
   const { view, ...query } = request.parse(input);
+  if (readOnly && view === "ack")
+    throw Error("DESKTOP_CLIENT_UPGRADE_REQUIRED");
   const garden = runtime.home.garden;
   if (!garden.initialized()) throw Error("GARDEN_NOT_INITIALIZED");
   if (view === "timeline") return garden.timeline(query);
