@@ -1,4 +1,5 @@
 import { openHabitat } from "./habitat.js";
+import { areaAction, areaActions, areaKind } from "./area-kinds.mjs";
 import { createSocialView } from "./social.mjs";
 import { decorateSceneObject } from "./scene-decoration.mjs";
 import { catalog, paperAssetUrl } from "../home-preview/catalog.mjs";
@@ -21,47 +22,10 @@ const $ = (id) => document.getElementById(id),
 const astralMode = $("astral-home")?.hidden === false;
 let astralFacility;
 let closeStoryLibrary;
-const labels = {
-  living: "返回客厅",
-  study: "去书房",
-  "write-story": "写书",
-  "read-story": "读书",
-  hall: "去房间走廊",
-  back: "返回走廊",
-  board: "打开留言板",
-  guide: "翻开参观小册",
-  intro: "查看介绍卡",
-  works: "查看作品展示",
-  letters: "查看往来信件",
-};
-const pages = {
-  living: {
-    folio: "01",
-    title: "客厅",
-    chapter: "第 一 页",
-    corner: ["去书房", "study"],
-  },
-  study: {
-    folio: "02",
-    title: "书房",
-    chapter: "第 二 页",
-    corner: ["去走廊", "hall"],
-    back: ["← 客厅", "living"],
-  },
-  hall: {
-    folio: "03",
-    title: "走廊",
-    chapter: "第 三 页",
-    corner: ["回书房", "study"],
-    back: ["← 书房", "study"],
-  },
-  room: {
-    folio: "04",
-    chapter: "第 四 页",
-    corner: ["回走廊", "back"],
-    back: ["← 走廊", "back"],
-  },
-};
+const hallPageSize = areaKind("hall").route.paper.residentsPerPage;
+const shelfTabs = Object.entries(areaActions).filter(
+  ([, action]) => action.shelfLabel,
+);
 const hints = {
   HOME_REVISION_CONFLICT:
     "布局已有新版本，请重读后核对，旧草稿没有覆盖新布置。",
@@ -246,69 +210,74 @@ async function api(url, body, method, signal, poll) {
   return poll ? result : value;
 }
 function parseRoute(info = overview) {
-  const parts = location.hash.slice(1).split("/");
-  if (parts[0] === "room") {
-    let id = "";
+  const [type, value] = location.hash.slice(1).split("/");
+  const { paper, ownedRoom } = areaKind(type).route;
+  if (!paper) return { type: "living" };
+  if (ownedRoom) {
+    let agentId = "";
     try {
-      id = decodeURIComponent(parts[1] || "");
+      agentId = decodeURIComponent(value || "");
     } catch {
       /* Invalid links never select another owner. */
     }
-    return { type: "room", agentId: id };
+    return { type, agentId };
   }
-  if (parts[0] === "study")
+  if (paper.residentsPerPage)
     return {
-      type: "study",
-      focus: ["desk", "shelf"].includes(parts[1]) ? parts[1] : null,
-    };
-  if (parts[0] === "hall")
-    return {
-      type: "hall",
+      type,
       page: Math.max(
         1,
         Math.min(
-          info ? Math.ceil(info.residents.length / 3) || 1 : Infinity,
-          Math.trunc(Number(parts[1]) || 1),
+          info
+            ? Math.ceil(info.residents.length / paper.residentsPerPage) || 1
+            : Infinity,
+          Math.trunc(Number(value) || 1),
         ),
       ),
     };
-  return { type: "living" };
+  return {
+    type,
+    ...(paper.focus && { focus: paper.focus.includes(value) ? value : null }),
+  };
 }
 function sceneURL(r) {
   return (
     "/api/home/scene?" +
     new URLSearchParams({
       type: r.type,
-      ...(r.type === "room" ? { agentId: r.agentId } : {}),
+      ...(areaKind(r.type).route.ownedRoom ? { agentId: r.agentId } : {}),
     })
   );
 }
 function template(r = route) {
-  const scene = createTemplate(
+  const { residentsPerPage, hotspotOverrides } = areaKind(r.type).route.paper;
+  const residents = residentsPerPage
+    ? overview.residents.map(({ id }) => id)
+    : null;
+  const result = createTemplate(
     r.type,
-    r.type === "hall" ? overview.residents.length : 3,
+    residents ? residents.length : hallPageSize,
     r.page || 1,
-    r.type === "hall"
-      ? overview.residents.map((resident) => resident.id)
-      : null,
+    residents,
   );
-  if (r.type === "living") scene.hotspots.door = "study";
-  return scene;
+  if (hotspotOverrides) Object.assign(result.hotspots, hotspotOverrides);
+  return result;
 }
 function name(id) {
   return overview?.residents.find((r) => r.id === id)?.name || "房间已不存在";
 }
 function actionLabel(action) {
-  return action.startsWith("room:")
-    ? `进入 ${overview.residents[Number(action.slice(5)) - 1]?.name || "住户"} 的房间`
-    : labels[action];
+  if (action.startsWith("room:"))
+    return `进入 ${overview.residents[Number(action.slice(5)) - 1]?.name || "住户"} 的房间`;
+  const entry = areaAction(action);
+  return entry.paperLabel ?? entry.label;
 }
 function navigate(hash) {
   if (`#${hash}` === location.hash) return;
   if (dirty && !confirm("离开后会放弃尚未保存的草稿，继续吗？")) return;
-  if (route?.type === "hall" && hash.startsWith("room/"))
+  if (route?.page && hash.startsWith("room/"))
     returnHall = {
-      hash: `#hall/${route.page}`,
+      hash: `#${route.type}/${route.page}`,
       y: scrollY,
       id: decodeURIComponent(hash.slice(5)),
     };
@@ -316,16 +285,13 @@ function navigate(hash) {
 }
 function act(action) {
   if ($("entries").open) $("entries").close();
-  if (["living", "study", "hall"].includes(action))
-    navigate(action === "hall" ? "hall/1" : action);
-  else if (action === "write-story" || action === "read-story")
-    location.assign(
-      "/home-space/stories/" +
-        (action === "read-story" ? "?shelf=library" : ""),
-    );
+  const destination = areaKind(action).route.paper?.path;
+  const href = areaAction(action)?.paperHref;
+  if (destination) navigate(destination);
+  else if (href) location.assign(href);
   else if (action === "back") {
     const at = overview.residents.findIndex((r) => r.id === route.agentId);
-    navigate(`hall/${Math.max(1, Math.floor(at / 3) + 1)}`);
+    navigate(`hall/${Math.max(1, Math.floor(at / hallPageSize) + 1)}`);
   } else if (action.startsWith("room:")) {
     const r = overview.residents[Number(action.slice(5)) - 1];
     if (r) navigate("room/" + encodeURIComponent(r.id));
@@ -398,13 +364,15 @@ function draw(direction = 0) {
     "editing",
     editing && envelope.capabilities.write,
   );
+  const paper = areaKind(route.type).route.paper;
   const {
     chapter,
     title: roomTitle,
     corner: nextPage,
     folio,
     back,
-  } = pages[route.type];
+    residentsPerPage,
+  } = paper;
   const title = roomTitle || `${name(route.agentId)} 的房间`;
   const heading = el("div", "book-heading");
   heading.append(el("span", "", chapter), el("h2", "", title));
@@ -413,7 +381,7 @@ function draw(direction = 0) {
   corner.setAttribute("aria-label", `翻页${corner.textContent}`);
   face.append(scene, heading, corner);
   page.append(face);
-  if (route.type === "hall" && !overview.residents.length) {
+  if (residentsPerPage && !overview.residents.length) {
     const note = el("div", "board-note");
     note.append(
       el("strong", "", "走廊还很安静"),
@@ -424,39 +392,32 @@ function draw(direction = 0) {
   stage.dataset.route = location.hash || "#living";
   $("title").textContent = title;
   $("folio").textContent = `${folio} / ${title}`;
-  for (const type of ["living", "study", "hall"]) {
-    const active =
-      route.type === type || (type === "hall" && route.type === "room");
-    if (active) $("bookmark-" + type).setAttribute("aria-current", "page");
-    else $("bookmark-" + type).removeAttribute("aria-current");
+  for (const bookmark of $("bookmarks").children) {
+    if (bookmark.id === "bookmark-" + paper.bookmark)
+      bookmark.setAttribute("aria-current", "page");
+    else bookmark.removeAttribute("aria-current");
   }
   $("page-back").hidden = !back;
   $("page-back").textContent = back?.[0] || "";
   $("page-back").onclick = back ? () => act(back[1]) : null;
-  $("subtitle").textContent =
-    route.type === "hall"
-      ? `${overview.residents.length} 位居民 · 离线也保留房间`
-      : route.type === "room"
-        ? "房间由主人格布置，介绍和作品只展示主人格明确发布的文字。"
-        : overview.boardEnabled
-          ? "翻翻留言，再去走廊逛一逛。"
-          : "留言板对角色暂未开放；管理员仍可浏览和管理。";
+  $("subtitle").textContent = paper.subtitle(overview);
   const nav = $("scene-actions");
-  nav.replaceChildren();
-  const actions =
-    route.type === "living"
-      ? ["board", "guide", "study"]
-      : route.type === "study"
-        ? ["write-story", "read-story", "living", "hall"]
-        : route.type === "hall"
-          ? ["study", ...new Set(Object.values(t.hotspots))]
-          : ["back", "living", "intro", "works", "letters"];
-  actions.forEach((a) => nav.append(button(actionLabel(a), () => act(a))));
+  const actions = [
+    ...paper.actions,
+    ...(residentsPerPage ? new Set(Object.values(t.hotspots)) : []),
+  ];
+  nav.replaceChildren(
+    ...actions.map((action) => button(actionLabel(action), () => act(action))),
+  );
   $("pagination").replaceChildren();
-  if (route.type === "hall" && overview.residents.length > 3) {
-    const max = Math.max(1, Math.ceil(overview.residents.length / 3)),
-      prev = button("← 上一段走廊", () => navigate(`hall/${route.page - 1}`)),
-      next = button("下一段走廊 →", () => navigate(`hall/${route.page + 1}`));
+  if (residentsPerPage && overview.residents.length > residentsPerPage) {
+    const max = Math.ceil(overview.residents.length / residentsPerPage);
+    const prev = button("← 上一段走廊", () =>
+      navigate(`${route.type}/${route.page - 1}`),
+    );
+    const next = button("下一段走廊 →", () =>
+      navigate(`${route.type}/${route.page + 1}`),
+    );
     prev.disabled = route.page <= 1;
     next.disabled = route.page >= max;
     $("pagination").append(
@@ -616,7 +577,7 @@ async function refresh(animate = false, signal, projectedPaper) {
     }
     if (paper?.desktop && !desktopChanging) applyDesktopStatus(paper.desktop);
     const next =
-      nextRoute.type === "study" && !astralMode
+      areaKind(nextRoute.type).route.paper.synthetic && !astralMode
         ? {
             rosterRevision: info.rosterRevision,
             layout: makeScene(template(nextRoute), "study"),
@@ -671,12 +632,12 @@ async function refresh(animate = false, signal, projectedPaper) {
     $("entry-toggle").disabled = false;
     $("edit-toggle").disabled = false;
     $("save-status").textContent = "";
-    if (oldRoute?.type === "room" && oldFocus?.hash === location.hash) {
+    if (oldRoute?.agentId && oldFocus?.hash === location.hash) {
       document
         .querySelector(`[data-instance="${CSS.escape("door-" + oldFocus.id)}"]`)
         ?.focus({ preventScroll: true });
       window.scrollTo(0, oldFocus.y);
-    } else if (nextRoute.type === "study" && nextRoute.focus) {
+    } else if (nextRoute.focus) {
       $("stage").querySelector(`[data-instance="${nextRoute.focus}"]`)?.focus();
     } else {
       $("title").tabIndex = -1;
@@ -731,14 +692,12 @@ async function save(undo = false) {
     draw();
   }
 }
-const roomReaders = ["intro", "works", "gifts"];
-
 function resetContentLease() {
   clearTimeout(contentTimer);
   contentDeadline = undefined;
   contentRevision = undefined;
   contentTicket++;
-  if (roomReaders.includes(readerAction)) activePoll()?.forget();
+  if (areaAction(readerAction)?.roomContent) activePoll()?.forget();
 }
 
 function expireContent() {
@@ -1581,9 +1540,7 @@ export function openAstralFacility({
 }) {
   if (!astralMode || astralFacility) return;
   const route = {
-    type: ["living", "hall", "room"].includes(place.kind)
-      ? place.kind
-      : "study",
+    type: areaKind(place.kind).openParams.sceneType,
     agentId: place.ownerAgentId,
     page: 1,
   };
@@ -1628,14 +1585,12 @@ function openReader(action) {
   boardView = null;
   $("reader-content").replaceChildren();
   const shelfPages = $("shelf-pages");
-  shelfPages.hidden = !["works", "gifts"].includes(action);
+  const panel = areaAction(action);
+  shelfPages.hidden = !panel?.shelfLabel;
   shelfPages.replaceChildren();
   if (!shelfPages.hidden) {
-    for (const [page, label] of [
-      ["works", "作品"],
-      ["gifts", "礼物"],
-    ]) {
-      const tab = button(label, () => {
+    for (const [page, { shelfLabel }] of shelfTabs) {
+      const tab = button(shelfLabel, () => {
         if (readerAction === page) return;
         openReader(page);
         shelfPages.querySelector('[aria-current="page"]')?.focus();
@@ -1644,22 +1599,14 @@ function openReader(action) {
       shelfPages.append(tab);
     }
   }
-  $("reader-title").textContent = {
-    habitat: "居民所在地",
-    board: "客厅留言板",
-    guide: "参观小册",
-    intro: "介绍卡",
-    works: "作品展示",
-    gifts: "礼物展示",
-    social: "往来管理",
-    desktop: "桌面小窝设置",
-    letters: `${name(route.agentId)}的信件`,
-    library: "故事书架",
-    facility:
-      astralFacility?.facility?.label ||
-      astralFacility?.facility?.name ||
-      "场所摆件",
-  }[action];
+  $("reader-title").textContent =
+    action === "letters"
+      ? `${name(route.agentId)}的信件`
+      : action === "facility"
+        ? astralFacility.facility.label ||
+          astralFacility.facility.name ||
+          "场所摆件"
+        : panel.title;
   if (action === "library") {
     openStoryLibrary();
     return;
@@ -1737,7 +1684,7 @@ function openReader(action) {
     boardView.render().catch((e) => toast(e.message));
     return;
   }
-  if (roomReaders.includes(action)) {
+  if (panel?.roomContent) {
     $("reader-content").append(
       el(
         "p",
@@ -1783,7 +1730,8 @@ $("paper-world").onclick = $("console-return").onclick = (event) => {
 };
 $("bookmark-living").onclick = () => act("living");
 $("bookmark-study").onclick = () => act("study");
-$("bookmark-hall").onclick = () => act(route.type === "room" ? "back" : "hall");
+$("bookmark-hall").onclick = () =>
+  act(areaKind(route.type).route.ownedRoom ? "back" : "hall");
 $("entry-toggle").onclick = () => $("entries").showModal();
 $("menu-toggle").onclick = () => $("menu").showModal();
 for (const id of ["entries", "menu"]) {
@@ -1903,10 +1851,11 @@ function activePoll() {
 function paperDemand() {
   const scope = astralFacility?.route ?? parseRoute();
   const params = new URLSearchParams({ paperType: scope.type });
-  const sameRoom = scope.type === "room" && scope.agentId === route?.agentId;
+  const { ownedRoom } = areaKind(scope.type).route;
+  const sameRoom = ownedRoom && scope.agentId === route?.agentId;
   const reader =
-    sameRoom && roomReaders.includes(readerAction) ? readerAction : null;
-  if (scope.type === "room") params.set("paperOwner", scope.agentId);
+    sameRoom && areaAction(readerAction)?.roomContent ? readerAction : null;
+  if (ownedRoom) params.set("paperOwner", scope.agentId);
   if (reader) params.set("paperReader", reader);
   const page = ticket;
   const content = contentTicket;
@@ -1921,7 +1870,7 @@ function paperDemand() {
 function paperSceneDenied(scene, target) {
   return scene
     ? scene.capabilities.read === false
-    : astralMode || target.type !== "study";
+    : astralMode || !areaKind(target.type).route.paper.synthetic;
 }
 
 async function receivePaper(value, signal, page, content, desktop) {
@@ -1938,8 +1887,8 @@ async function receivePaper(value, signal, page, content, desktop) {
     return;
   }
   if (
-    (route.type === "room" &&
-      paper.scene?.identityGeneration !== envelope.identityGeneration) ||
+    (areaKind(route.type).route.ownedRoom &&
+      paper.scene.identityGeneration !== envelope.identityGeneration) ||
     info.rosterRevision !== overview.rosterRevision
   ) {
     const inWorld = astralMode;
@@ -2021,13 +1970,10 @@ if (standalonePoll) {
   standalonePoll.registerPaper(paperDemand);
   standalonePoll.refresh().then(() => {
     const action = new URLSearchParams(location.search).get("open");
-    const allowedActions = {
-      living: ["board", "guide"],
-      room: ["intro", "works", "gifts", "letters"],
-    };
     if (
       overview &&
-      (action === "edit" || allowedActions[route.type]?.includes(action))
+      (action === "edit" ||
+        areaKind(route.type).route.paper.openActions?.includes(action))
     ) {
       history.replaceState(
         null,

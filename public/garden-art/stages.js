@@ -44,15 +44,24 @@ export function gardenStageAt(plant) {
   );
 }
 
+/** @param {string} cropId @returns {Record<string,string>} */
+export function gardenCropStages(cropId) {
+  return {
+    empty: "空地",
+    planted: "已播种",
+    withered: "已枯萎",
+    ...Object.fromEntries(
+      gardenGrowthStages.map(({ type, label }, index) => [
+        type,
+        cropStages[cropId]?.[index] ?? label,
+      ]),
+    ),
+  };
+}
+
 /** @param {string} cropId @param {string} type */
 export function gardenStageLabel(cropId, type) {
-  if (type === "empty") return "空地";
-  if (type === "planted") return "已播种";
-  if (type === "withered") return "已枯萎";
-  const index = gardenGrowthStages.findIndex((stage) => stage.type === type);
-  return index < 0
-    ? undefined
-    : (cropStages[cropId]?.[index] ?? gardenGrowthStages[index].label);
+  return gardenCropStages(cropId)[type];
 }
 
 /** @param {ReturnType<typeof gardenStageAt>} type */

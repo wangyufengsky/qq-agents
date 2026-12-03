@@ -55,7 +55,7 @@ import {
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const quantity = z.number().int().min(1).max(1_000_000);
 const quotedPrice = z.number().int().min(0);
-const plot = z.number().int().min(1).max(PLOT_COUNT);
+const plot = z.number().int().positive();
 const plantId = z.uuid();
 const eventId = z.string().regex(/^\d+:[a-z][a-z0-9-]{0,39}$/);
 const person = z.strictObject({ kind: z.enum(["admin", "agent"]), id });
@@ -575,6 +575,12 @@ export class GardenService {
       validate?.(action);
       let state = this.requireState();
       if (
+        "plot" in action &&
+        action.plot !== undefined &&
+        !state.plots.some(({ id }) => id === action.plot)
+      )
+        throw Error("INVALID_REQUEST");
+      if (
         !state.settings.enabled ||
         !this.runtimeActive ||
         native.world.clockState().paused
@@ -760,7 +766,9 @@ export class GardenService {
       case "gift":
         throw Error("GAIA_ACTION_INVALID");
       default: {
-        const entry = state.plots[action.plot - 1];
+        const entry = /** @type {Plot} */ (
+          state.plots.find(({ id }) => id === action.plot)
+        );
         if (action.kind === "plant_mystery_seed") {
           if (entry.plant) throw Error("GARDEN_PLOT_OCCUPIED");
           const { cropId, crop, bagId, rules } = this.calendar.events.openBag();

@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 
 /** @param {object} value */
@@ -77,7 +78,7 @@ export function paperProjection(
   // The standalone study uses a packaged paper scene. World facilities read
   // their actual scene through the existing server policy.
   let scene = null;
-  if (!(type === "study" && standalone)) {
+  if (!(standalone && areaKind(type).route.paper.synthetic)) {
     try {
       scene = runtime.home.read(type, owner ?? undefined);
     } catch (error) {

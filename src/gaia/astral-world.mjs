@@ -6,7 +6,9 @@ import { residentArt } from "../home/resident-art.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
 import { resolveScene } from "../../public/home-preview/scene.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
-import { gardenPlantSnapshot } from "../../public/garden-art/art.js";
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
+import { defaultGarden } from "../../public/garden-art/garden.js";
+import { gardenPlantSnapshot } from "../home/garden-catalog.mjs";
 import { validateSavedBlueprint } from "../home/astral-layout.mjs";
 import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
@@ -91,7 +93,14 @@ function bedsAndServices(db) {
           .map((row) => ({ id: row.id, kind: row.id, label: row.name })),
       ]
     : [];
-  return { initialized: plots.length > 0, plots, facilities };
+  const { gardenId, gardenName } = defaultGarden;
+  return {
+    gardenId,
+    gardenName,
+    initialized: plots.length > 0,
+    plots,
+    facilities,
+  };
 }
 
 /** @param {any} runtime @param {string} kind @param {string|undefined} owner @param {number|undefined} page */
@@ -222,12 +231,21 @@ export function astralGardenPlace(runtime) {
   });
 }
 
-/** @param {Db} db @param {string} id @param {string} name @param {ReturnType<typeof occupants>} roles */
-function publicIsland(db, id, name, roles) {
+/** @param {string} id @param {unknown} label */
+function publicArea(id, label) {
+  const area = areaKind(id);
+  const kind = area.label && !area.route.ownedRoom ? id : "island";
+  const name = String(
+    label ?? placeNames[id] ?? (kind === "island" ? id : area.label),
+  );
+  return { kind, name };
+}
+
+/** @param {Db} db @param {string} id @param {unknown} label @param {ReturnType<typeof occupants>} roles */
+function publicIsland(db, id, label, roles) {
   return {
     id,
-    kind: "island",
-    name,
+    ...publicArea(id, label),
     ...publicDesign(db, id),
     residents: atPlace(roles, id),
     facilities: placedItems(db, id),
@@ -240,7 +258,7 @@ function expansionIsland(db, id) {
   return db
     .prepare(
       `
-    SELECT COALESCE(i.label, s.label, p.id) AS label FROM places p
+    SELECT COALESCE(i.label, s.label) AS label FROM places p
     LEFT JOIN creation_spaces s ON s.place_id=p.id
     LEFT JOIN habitat_world_islands i ON i.place_id=p.id
     WHERE p.id=? AND p.access='public'`,
@@ -270,12 +288,7 @@ export function astralCurrentPublicIsland(runtime, agentId) {
     if (!island) throw Error("HOME_SOURCE_DENIED");
     const worldId = String(db.prepare("SELECT id FROM world").get()?.id);
     return {
-      place: publicIsland(
-        db,
-        id,
-        String(island.label),
-        occupants(runtime, db, id),
-      ),
+      place: publicIsland(db, id, island.label, occupants(runtime, db, id)),
       islandSource: { worldId, placeId: id },
       locationVersion: Number(location.version),
     };
@@ -364,14 +377,9 @@ export function astralWorld(runtime) {
           owner = rooms.get(id);
         const adminRoom = id === ADMIN_ROOM && row.access === "administrator";
         if (row.access !== "public" && !owner && !adminRoom) return [];
-        const kind = owner
-          ? "room"
-          : Object.hasOwn(placeNames, id)
-            ? id
-            : "island";
-        const name = owner
-          ? owner.name + "的房间"
-          : String(row.label ?? placeNames[id] ?? id);
+        const { kind, name } = owner
+          ? { kind: "room", name: owner.name + "的房间" }
+          : publicArea(id, row.label);
         const layout = ["room", "hall", "living", "study"].includes(kind)
           ? furnishings(runtime, kind, owner?.id, undefined)
           : {};

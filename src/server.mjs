@@ -23,6 +23,7 @@ import {
   paperProjection,
   projectionTag,
 } from "./home/browser-projection.mjs";
+import { defaultGarden } from "../public/garden-art/garden.js";
 import { isGardenArtResource } from "../public/garden-art/art.js";
 import { adminGardenView, adminGardenWrite } from "./home/garden-console.mjs";
 import { homeModeration } from "./tools/home.mjs";
@@ -900,17 +901,21 @@ export function createServer({
           runtime.home.stories.perform(storyAdmin, args, runtime.now()),
         );
       }
-      if (url.pathname === "/api/home-garden") {
-        if (req.method !== "GET") return deny("METHOD", 405);
-        return send(adminGardenView(runtime, true));
-      }
-      if (url.pathname === "/api/home-garden/journal") {
-        if (req.method !== "POST") return deny("METHOD", 405);
-        return send(await operatorGardenJournal(runtime, await readBody(8192)));
-      }
-      if (url.pathname.startsWith("/api/home-garden/")) {
-        if (req.method !== "POST") return deny("METHOD", 405);
-        const operation = url.pathname.slice("/api/home-garden/".length);
+      const gardenRoute =
+        /^\/api\/(?:home-garden|home-gardens\/([^/]+))(?:\/(.*))?$/.exec(
+          url.pathname,
+        );
+      if (gardenRoute) {
+        const [, gardenId = defaultGarden.gardenId, operation] = gardenRoute;
+        if (gardenId !== defaultGarden.gardenId) return deny("NOT_FOUND", 404);
+        if (req.method !== (operation === undefined ? "GET" : "POST"))
+          return deny("METHOD", 405);
+        if (operation === undefined)
+          return send(adminGardenView(runtime, true));
+        if (operation === "journal")
+          return send(
+            await operatorGardenJournal(runtime, await readBody(8192)),
+          );
         if (
           ![
             "initialize",

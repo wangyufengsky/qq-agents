@@ -16,6 +16,9 @@ function operatorView(garden) {
   if (!("plots" in garden)) return { initialized: false };
   return {
     initialized: true,
+    gardenId: garden.gardenId,
+    gardenName: garden.gardenName,
+    catalog: { crops: garden.catalog.crops },
     plots: garden.plots,
     boardNotes: garden.boardNotes,
     priorities: garden.priorities,

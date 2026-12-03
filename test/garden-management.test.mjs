@@ -1,6 +1,7 @@
 import { keepNeutralWeather } from "./garden-fixtures.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { get } from "node:http";
 import test from "node:test";
 import { createServer } from "../src/server.mjs";
 import { toolSpecs } from "../src/tools/specs.mjs";
@@ -22,14 +23,20 @@ async function setup(t, run) {
   const server = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => server.close());
   const url = `http://127.0.0.1:${await server.listen()}`;
-  const http = async (suffix = "", payload, token = admin) => {
-    const response = await fetch(url + gardenBase + suffix, {
+  const http = async (
+    suffix = "",
+    payload,
+    token = admin,
+    { base = gardenBase, origin } = {},
+  ) => {
+    const response = await fetch(url + base + suffix, {
       method: payload === undefined ? "GET" : "POST",
       // Advancing the fake clock can outlive an idle pooled connection on a slow runner.
       headers: {
         "x-admin-token": token,
         "content-type": "application/json",
         connection: "close",
+        ...(origin && { origin }),
       },
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
     });
@@ -50,8 +57,62 @@ async function setup(t, run) {
     now += milliseconds;
     runtime.syncGardenClock();
   };
-  return { runtime, http, act, modify, advance };
+  const invalidHost = (base) =>
+    new Promise((resolve, reject) =>
+      get(
+        url + base,
+        { headers: { host: "foreign.test", "x-admin-token": admin } },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      ).on("error", reject),
+    );
+  return { runtime, http, act, modify, advance, invalidHost };
 }
+
+test("the named garden and its old URL share authorization and reject an unknown garden", async (t) => {
+  const f = await setup(t);
+  const scoped = { base: "/api/home-gardens/garden" };
+  for (const route of [{ base: gardenBase }, scoped]) {
+    assert.equal((await f.http("", undefined, "invalid", route)).status, 401);
+    assert.equal((await f.http("/act", {}, "invalid", route)).status, 401);
+    assert.equal(await f.invalidHost(route.base), 403);
+    assert.equal(
+      (
+        await f.http("", undefined, undefined, {
+          ...route,
+          origin: "http://foreign.test",
+        })
+      ).status,
+      403,
+    );
+  }
+  const unknown = { base: "/api/home-gardens/unknown-garden" };
+  assert.equal((await f.http("", undefined, undefined, unknown)).status, 404);
+  assert.equal(
+    (await f.http("/initialize", { initialBalance: 42 }, undefined, unknown))
+      .status,
+    404,
+  );
+  assert.equal((await f.http()).body.initialized, false);
+  const created = await f.http(
+    "/initialize",
+    { initialBalance: 42 },
+    undefined,
+    scoped,
+  );
+  assert.equal(created.status, 200);
+  assert.equal(created.body.gardenId, "garden");
+  assert.equal(created.body.balance, 42);
+  assert.equal((await f.http()).body.balance, 42);
+  const action = {
+    requestId: randomUUID(),
+    action: { kind: "plant", plot: 12, cropId: "clover" },
+  };
+  assert.equal((await f.http("/act", action, undefined, scoped)).status, 400);
+  assert.equal((await f.http()).body.plots.length, 9);
+});
 
 test("administrator API initializes explicitly, hot-edits revisions and honors crop history and price changes", async (t) => {
   const f = await setup(t);

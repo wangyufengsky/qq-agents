@@ -242,11 +242,11 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     await page
       .getByRole("link", { name: /第 1 块花圃.*三叶草.*缺水/ })
       .getAttribute("href"),
-    "/?view=garden&plot=1",
+    "/?view=garden&gardenId=garden&plot=1",
   );
   assert.equal(
     await page.getByRole("link", { name: "公共仓库" }).getAttribute("href"),
-    "/?view=garden&facility=warehouse",
+    "/?view=garden&gardenId=garden&facility=warehouse",
   );
   await page.getByRole("link", { name: "返回星图" }).click();
   await page
@@ -689,9 +689,14 @@ test("Astral World renders the live graph, preserves a personal layout and opens
             ids.includes(node.closest("button").dataset.placeId),
           )
           .map((node) =>
-            node
-              .querySelector("defs")
-              .innerHTML.replace(/astral-\d+-/g, "scene-"),
+            JSON.stringify([
+              node.querySelector(":scope > use").getAttribute("href"),
+              node.style.cssText,
+              Array.from(
+                node.querySelectorAll("[data-ref]"),
+                (part) => part.dataset.ref,
+              ),
+            ]),
           ),
       islandIds.map(({ id }) => id),
     );
@@ -1182,4 +1187,134 @@ test("a failed facility entry retries with a fresh URL and a failed dependency o
     assert.deepEqual(errors, []);
     await page.close();
   }
+});
+
+test("20 Astral previews share stock definitions and keep their own colors and exportable geometry", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const { runtime } = fixture(t, { cfg: config(0) });
+  const token = "test-admin-token-placeholder";
+  const server = createServer({ runtime, token });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+  });
+  page.setDefaultTimeout(8000);
+  await page.addInitScript((admin) => {
+    sessionStorage.setItem("qq-unified-token", admin);
+  }, token);
+  let count = 1;
+  const colors = ["#6aabb9", "#996bb8", "#e06849"];
+  const fixturePlace = (index) => ({
+    id: "island:fixture-" + index,
+    kind: "island",
+    mapSlot: index,
+    name: "合成星屿 " + (index + 1),
+    canDesign: true,
+    blueprintRevision: 1,
+    residents: [],
+    facilities: [],
+    blueprint: {
+      version: 1,
+      base: "meadow",
+      palette: { grass: colors[index % 2] },
+      definitions: [],
+      anchors: [],
+      objects: [{ id: "tree", ref: "tree", name: "合成树", at: [1.6, 2.7] }],
+    },
+  });
+  await page.route("**/api/gaia/astral-world", (route) =>
+    route.fulfill({
+      json: {
+        worldId: "synthetic-shared-sprite",
+        entryPlaceId: null,
+        places: Array.from({ length: count }, (_, index) =>
+          fixturePlace(index),
+        ),
+        edges: [],
+      },
+    }),
+  );
+  await page.goto(base + "/home-space/");
+  await page.locator("#astral-world").waitFor();
+  const stock = page.locator(".astral-library defs *");
+  const initialDefinitions = await stock.count();
+  assert.ok(initialDefinitions > 0);
+  count = 20;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const scene = page.locator("#astral-plane .astral-island > svg");
+  await scene.nth(19).waitFor();
+  assert.equal(await stock.count(), initialDefinitions);
+  assert.equal(await page.locator("#astral-plane defs").count(), 0);
+  assert.equal(
+    await scene.nth(0).locator(":scope > use").getAttribute("href"),
+    await scene.nth(1).locator(":scope > use").getAttribute("href"),
+  );
+
+  const exported = await browser.newPage();
+  async function hasGrass(locator, hex) {
+    const png = (await locator.screenshot()).toString("base64");
+    return exported.evaluate(
+      async ({ png, hex }) => {
+        const bytes = Uint8Array.from(window.atob(png), (character) =>
+          character.charCodeAt(0),
+        );
+        const image = await window.createImageBitmap(
+          new window.Blob([bytes], { type: "image/png" }),
+        );
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const color = Number.parseInt(hex.slice(1), 16);
+        let matches = 0;
+        for (let index = 0; index < pixels.length; index += 4)
+          if (
+            ((pixels[index] << 16) |
+              (pixels[index + 1] << 8) |
+              pixels[index + 2]) ===
+            color
+          )
+            matches++;
+        return matches > 10;
+      },
+      { png, hex },
+    );
+  }
+  await page.getByRole("button", { name: "全景" }).click();
+  assert.equal(await hasGrass(scene.nth(0), colors[0]), true);
+  assert.equal(await hasGrass(scene.nth(1), colors[1]), true);
+  await scene
+    .nth(0)
+    .evaluate(
+      (svg, grass) => svg.style.setProperty("--astral-grass", grass),
+      colors[2],
+    );
+  assert.equal(await hasGrass(scene.nth(0), colors[2]), true);
+  assert.equal(await hasGrass(scene.nth(1), colors[1]), true);
+  await capture(page, "3.3-shared-palette");
+
+  const standalone = await page.evaluate(async (place) => {
+    const { renderAstralScene } = await import("/home-space/astral-scene.mjs");
+    return new window.XMLSerializer().serializeToString(
+      renderAstralScene(place, { preview: true }),
+    );
+  }, fixturePlace(0));
+  await exported.setContent(standalone);
+  assert.equal(await exported.locator(".astral-library").count(), 0);
+  assert.equal(
+    await exported.locator("svg defs *").count(),
+    initialDefinitions,
+  );
+  assert.equal(await hasGrass(exported.locator("svg"), colors[0]), true);
 });

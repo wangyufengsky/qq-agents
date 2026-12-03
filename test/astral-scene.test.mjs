@@ -80,12 +80,37 @@ test("one garden renderer shares authoritative crops, facilities and residents w
   const place = {
     kind: "garden",
     name: "<公共花园>",
-    plots: [
-      { id: 2, sheltered: true, plant: { cropId: "mint", stage: "mature" } },
-      { id: 3, plant: null },
-    ],
+    plots: Array.from({ length: 12 }, (_, index) => ({
+      id: index + 1,
+      sheltered: index === 1,
+      plant:
+        index === 1
+          ? {
+              cropId: "mint",
+              name: "薄荷",
+              art: "mint",
+              stage: "mature",
+              soil: "normal",
+            }
+          : index === 11
+            ? {
+                cropId: "syntheticCrop",
+                name: "太空蒿",
+                art: "generic",
+                stage: "developed",
+                stageLabel: "长高",
+                soil: "low",
+              }
+            : null,
+    })),
     facilities: [{ id: "actual-warehouse", kind: "warehouse", label: "仓库" }],
-    residents: [{ id: "fish", name: "小鱼" }],
+    residents: [
+      { id: "fish", name: "小鱼" },
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: "resident-" + index,
+        name: "居民" + index,
+      })),
+    ],
   };
   const calls = [];
   const scene = renderAstralScene(place, {
@@ -93,12 +118,38 @@ test("one garden renderer shares authoritative crops, facilities and residents w
     onActivate: (...args) => calls.push(args),
   });
   const preview = renderAstralScene(place, { document, preview: true });
+  const designed = renderAstralScene(
+    {
+      ...place,
+      blueprint: {
+        version: 1,
+        base: "field-island",
+        palette: {},
+        definitions: [],
+        anchors: [{ slot: "plot.2", at: [1, 1] }],
+        objects: [],
+        skins: { mint: "rose-bush" },
+      },
+    },
+    { document },
+  );
+  const anchoredMint = find(designed, "data-plot", "2");
+  assert.match(
+    anchoredMint.attributes.get("transform"),
+    /^translate\(0 -46\.4\)/,
+  );
+  assert.ok(
+    anchoredMint.children.some((node) =>
+      node.attributes.get("href")?.endsWith("-rose-bush"),
+    ),
+  );
+  assert.ok(anchoredMint.children.every((node) => node.tagName !== "image"));
   assert.equal(scene.children[0].textContent, "<公共花园>");
   for (const root of [scene, preview]) {
     assert.equal(
       root.children.filter(({ attributes }) => attributes.has("data-plot"))
         .length,
-      9,
+      12,
     );
     const mature = find(root, "data-plot", "2");
     assert.equal(mature.attributes.get("data-stage"), "mature");
@@ -113,9 +164,21 @@ test("one garden renderer shares authoritative crops, facilities and residents w
       find(root, "data-plot", "3").attributes.get("data-stage"),
       "empty",
     );
+    const custom = find(root, "data-plot", "12");
+    assert.equal(custom.attributes.get("data-soil"), "low");
+    assert.match(
+      custom.children
+        .find((child) => child.tagName === "image")
+        .attributes.get("href"),
+      /plant-seedling\.webp$/,
+    );
+    const residents = root.children.filter(({ attributes }) =>
+      attributes.has("data-resident-id"),
+    );
     assert.equal(
-      find(root, "data-plot", "4").attributes.get("data-stage"),
-      "unavailable",
+      new Set(residents.map(({ attributes }) => attributes.get("transform")))
+        .size,
+      6,
     );
     assert.deepEqual(
       root.children
@@ -126,9 +189,12 @@ test("one garden renderer shares authoritative crops, facilities and residents w
     assert.ok(find(root, "data-resident-id", "fish"));
   }
   assert.equal(find(preview, "data-plot", "2").listeners.size, 0);
-  assert.equal(find(scene, "data-plot", "4").listeners.size, 0);
   find(scene, "data-plot", "2").listeners.get("click")();
-  assert.equal(calls[0][0], "plot:2");
+  find(scene, "data-plot", "12").listeners.get("click")();
+  assert.deepEqual(
+    calls.map(([action]) => action),
+    ["plot:2", "plot:12"],
+  );
   assert.notEqual(
     scene.children[1].children[0].attributes.get("id"),
     preview.children[1].children[0].attributes.get("id"),

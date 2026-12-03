@@ -1,5 +1,6 @@
 // @ts-check
 import { catalogVersion } from "./catalog.mjs";
+import { areaKind } from "../home-space/area-kinds.mjs";
 
 /** @typedef {{x:number,y:number,w:number}} Anchor */
 /** @typedef {{id:string,asset:string,anchorId:string,parentId:string|null,base:Anchor,phone:Anchor|null,z:number,zone:string,variants:string[]}} Instance */
@@ -40,6 +41,16 @@ function invalid() {
   throw Error("HOME_SCENE_INVALID");
 }
 
+/** @param {string} id @param {unknown} kind */
+function sceneType(id, kind) {
+  if (kind === "scene-preview-only" && /^room-[1-8]$/.test(id)) return "room";
+  const area = areaKind(id);
+  return area.furniture.paper &&
+    (kind === "scene-layout" || !area.route.ownedRoom)
+    ? id
+    : null;
+}
+
 /**
  * Preview layouts are deliberately bounded; this is not a room write permission check.
  * Template anchors and semantic actions cannot be replaced by stored preferences.
@@ -47,8 +58,10 @@ function invalid() {
  * @returns {Scene}
  */
 export function validateScene(value, template, catalog) {
+  if (!record(value)) return invalid();
+  const type =
+    typeof value.sceneId === "string" && sceneType(value.sceneId, value.kind);
   if (
-    !record(value) ||
     !onlyKeys(value, [
       "schemaVersion",
       "kind",
@@ -63,13 +76,9 @@ export function validateScene(value, template, catalog) {
     ]) ||
     value.schemaVersion !== 1 ||
     !["scene-preview-only", "scene-layout"].includes(String(value.kind)) ||
-    typeof value.sceneId !== "string" ||
-    !(value.kind === "scene-layout"
-      ? /^(living|hall|room|study)$/.test(value.sceneId)
-      : /^(living|study|hall|room-[1-8])$/.test(value.sceneId)) ||
+    !type ||
     value.templateId !== template.templateId ||
-    value.templateId !==
-      `paperbook-${value.sceneId.startsWith("room-") ? "room" : value.sceneId}-v1` ||
+    value.templateId !== `paperbook-${type}-v1` ||
     value.assetCatalogVersion !== catalogVersion ||
     typeof value.palette !== "string" ||
     !["cream", "blue", "rose"].includes(value.palette) ||
@@ -79,7 +88,7 @@ export function validateScene(value, template, catalog) {
   // Hall pages share one preference map, but unknown instances are never accepted.
   const validIds =
     template.allInstanceIds ||
-    (template.templateId === "paperbook-hall-v1"
+    (areaKind(type).route.paper.residentsPerPage
       ? [
           "plant",
           ...Array.from({ length: 7 }, (_, i) => [

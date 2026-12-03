@@ -9,7 +9,7 @@ import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
-async function openPreparedGarden(t, { configure, beforeLogin } = {}) {
+async function openPreparedGarden(t, { configure, prepare, beforeLogin } = {}) {
   let executablePath;
   try {
     executablePath = findScreenshotBrowser();
@@ -27,6 +27,7 @@ async function openPreparedGarden(t, { configure, beforeLogin } = {}) {
   settings.events.rate = 0;
   configure?.(settings);
   runtime.home.garden.initialize(now, settings);
+  prepare?.(runtime);
   const token = randomUUID();
   const server = createServer({ runtime, token, allowLive: true });
   t.after(() => server.close());
@@ -166,7 +167,7 @@ test("the garden workspace reports a loading failure, retries, and shows a missi
   const prepared = await openPreparedGarden(t, {
     async beforeLogin(page) {
       await page.route(workspace, (route) => route.abort(), { times: 1 });
-      await page.route("**/api/home-garden", async (route) => {
+      await page.route("**/api/home-gardens/garden", async (route) => {
         const response = await route.fetch();
         const garden = await response.json();
         delete garden.weather.name;
@@ -206,7 +207,7 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
     },
     async beforeLogin(page) {
       await page.clock.install();
-      await page.route("**/api/home-garden", async (route) => {
+      await page.route("**/api/home-gardens/garden", async (route) => {
         reads++;
         if (failNext) {
           failNext = false;
@@ -230,7 +231,8 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
   const status = garden.locator("[data-garden-refresh-status]");
   const refreshResponse = () =>
     page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/home-garden",
+      (response) =>
+        new URL(response.url()).pathname === "/api/home-gardens/garden",
     );
   const setHidden = (hidden) =>
     page.evaluate((hidden) => {
@@ -288,7 +290,7 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
   assert.equal(reads, 5);
   const aborted = page.waitForEvent("requestfailed", {
     predicate: (request) =>
-      new URL(request.url()).pathname === "/api/home-garden",
+      new URL(request.url()).pathname === "/api/home-gardens/garden",
   });
   await setHidden(true);
   await aborted;
@@ -328,22 +330,66 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
   assert.deepEqual(errors, []);
 });
 
-test("one plant uses the same art and labels in the console, Astral garden and compact garden", async (t) => {
+test("a saved custom crop in the twelfth bed has the same art and labels in every garden view", async (t) => {
   const crop = { id: "test-custom-clover", name: "试种三叶草" };
   const prepared = await openPreparedGarden(t, {
     configure(settings) {
       settings.startingWater = 10;
-      settings.crops[crop.id] = { ...settings.crops.clover, name: crop.name };
+    },
+    prepare(runtime) {
+      const insert = runtime.gaia
+        .layoutDatabase()
+        .prepare(
+          "INSERT INTO entities(id,place_id,kind,version,state) VALUES(?,'garden','garden-plot',1,?)",
+        );
+      for (const plot of [10, 11, 12])
+        insert.run(
+          "garden-plot:" + plot,
+          JSON.stringify({ plot, sheltered: false }),
+        );
     },
   });
   if (!prepared) return;
   const { page, errors } = prepared;
-  const detail = page.locator(".garden-inspector");
-  await detail.getByLabel("第 1 块的作物").selectOption(crop.id);
-  await detail.getByRole("button", { name: "播种" }).click();
-  const tileSelector = '.garden-map-tile[data-plot="1"]';
+  const settingsTab = page
+    .locator(".garden-nav")
+    .getByRole("button", { name: "花园设置", exact: true });
+  await settingsTab.click();
+  await page.locator('[data-fold="garden-settings"] > summary').click();
+  const settings = page.locator("[data-garden-settings]");
+  await settings.locator("[data-crop-id]").fill(crop.id);
+  await settings.getByRole("button", { name: "新增作物" }).click();
+  await settings
+    .locator(`[data-crop="${crop.id}"]`)
+    .getByLabel("名称", { exact: true })
+    .fill(crop.name);
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/home-gardens/garden/settings",
+  );
+  await settings.getByRole("button", { name: "保存花园设置" }).click();
+  const configured = await (await saved).json();
+  assert.equal(configured.catalog.crops[crop.id].art, "generic");
+  assert.equal(configured.catalog.crops[crop.id].stages.sprouted, "发芽");
+  assert.equal(
+    configured.catalog.crops["sweet-corn"].harvestStages.tender,
+    "嫩棒",
+  );
+  assert.equal(configured.catalog.eventKinds.merchant, "流浪商人");
+  assert.equal(configured.plotCount, 12);
+  await page.getByText("设置已保存", { exact: true }).waitFor();
+  await page
+    .locator(".garden-nav")
+    .getByRole("button", { name: "花圃", exact: true })
+    .click();
+  const tileSelector = '.garden-map-tile[data-plot="12"]';
   const consolePlot = page.locator(tileSelector);
+  await consolePlot.click();
+  const detail = page.locator(".garden-inspector");
+  await detail.getByLabel("第 12 块的作物").selectOption(crop.id);
+  await detail.getByRole("button", { name: "播种" }).click();
   await consolePlot.getByText(crop.name, { exact: true }).waitFor();
+  assert.equal(await page.locator(".garden-map-tile").count(), 12);
   const origin = new URL(page.url()).origin;
   const token = await page.evaluate(() =>
     globalThis.sessionStorage.getItem("qq-unified-token"),
@@ -357,13 +403,13 @@ test("one plant uses the same art and labels in the console, Astral garden and c
     token,
   );
   await world.goto(origin + "/home-space/#place/garden");
-  const astralPlot = world.locator('#astral-place svg [data-plot="1"]');
+  const astralPlot = world.locator('#astral-place svg [data-plot="12"]');
   await astralPlot.waitFor();
   const astralPlant = astralPlot.locator('image[href*="/plant-seedling.webp"]');
   const label = crop.name + " · 已播种 · 缺水";
   assert.equal(
     await astralPlot.getAttribute("aria-label"),
-    "第 1 块地 · " + label,
+    "第 12 块地 · " + label,
   );
   assert.equal(await astralPlot.getAttribute("data-soil"), "low");
   await world
@@ -390,6 +436,7 @@ test("one plant uses the same art and labels in the console, Astral garden and c
     });
     bindGardenWorkspace(globalThis.document.querySelector("#garden"), {
       compact: true,
+      initialPlot: 12,
     }).draw(await result.json());
   }, token);
   const compactPlot = compact.locator(tileSelector);
@@ -424,19 +471,58 @@ test("one plant uses the same art and labels in the console, Astral garden and c
   }
   assert.equal(scales[0], scales[1]);
   assert.ok(scales[0] > 0 && scales[0] < 1);
+  assert.equal(await compact.locator(".garden-map-tile").count(), 12);
+  assert.equal(
+    await world.locator("#astral-place svg [data-plot]").count(),
+    12,
+  );
 
   const screenshots = process.env.QQ_TEST_GARDEN_SCREENSHOTS;
   if (screenshots) {
-    await consolePlot.scrollIntoViewIfNeeded();
+    await page.evaluate(() => globalThis.scrollTo(0, 0));
     await page.screenshot({
       path: join(screenshots, "garden-shared-admin.png"),
+      fullPage: true,
     });
     await world.screenshot({
       path: join(screenshots, "garden-shared-astral.png"),
+      fullPage: true,
     });
     await compact.screenshot({
       path: join(screenshots, "garden-shared-compact.png"),
+      fullPage: true,
     });
   }
+  const link = world.getByRole("link", { name: /^第 12 块花圃/ });
+  assert.equal(
+    await link.getAttribute("href"),
+    "/?view=garden&gardenId=garden&plot=12",
+  );
+  await link.click();
+  await world
+    .locator('.garden-inspector[data-garden-detail="12"]')
+    .getByRole("heading", { name: crop.name })
+    .waitFor();
+  assert.equal(
+    await world.locator("#subtitle").textContent(),
+    "一起照料 12 块共享花圃。",
+  );
+  await world
+    .locator(".garden-nav")
+    .getByRole("button", { name: "花园记录", exact: true })
+    .click();
+  const journal = world.locator("[data-journal-body]");
+  await journal.getByLabel("地块", { exact: true }).selectOption("12");
+  const timeline = world.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/home-gardens/garden/journal" &&
+      response.request().postDataJSON()?.plot === 12,
+  );
+  await journal.getByRole("button", { name: "筛选", exact: true }).click();
+  assert.equal((await timeline).status(), 200);
+  await journal
+    .getByRole("button", { name: crop.name + "手帐 ↗" })
+    .first()
+    .waitFor();
   assert.deepEqual(errors, []);
 });

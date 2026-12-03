@@ -1,3 +1,9 @@
+.astral-library {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 body:has(#astral-home:not([hidden])) {
   margin: 0;
   background: #161526;

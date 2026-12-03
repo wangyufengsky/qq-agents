@@ -12,6 +12,7 @@ import {
   gardenStageAt,
   gardenStageLabel,
 } from "../../public/garden-art/stages.js";
+import { gardenPlantSnapshot as plantAppearance } from "./garden-catalog.mjs";
 import { floodRisk, gardenHours } from "./garden-risks.mjs";
 import {
   DAY,
@@ -92,9 +93,9 @@ export function gardenPublicSnapshot(state, { running, now }) {
   const descriptions = plots.map(
     (p) => `第 ${p.plot} 块：${p.name ? p.name + " · " : ""}${plotCaption(p)}`,
   );
-  const rows = [0, 3, 6].map((start) =>
-    descriptions.slice(start, start + 3).join("；"),
-  );
+  const rows = descriptions
+    .filter((_, index) => index % 3 === 0)
+    .map((_, index) => descriptions.slice(index * 3, index * 3 + 3).join("；"));
   return {
     capturedAt: new Date(now).toISOString(),
     day: state.day,
@@ -108,7 +109,9 @@ export function gardenPublicSnapshot(state, { running, now }) {
     plots,
     text: [heading, ...rows, state.echoScent?.text].filter(Boolean).join("\n"),
     [eventArtwork]: state.event ? gardenEventArtId(state.event) : null,
-    [artwork]: state.plots.map((plot) => gardenLayers(plot)),
+    [artwork]: state.plots.map(({ plant, sheltered }) =>
+      gardenLayers({ plant: plant ? plantAppearance(plant) : null, sheltered }),
+    ),
   };
 }
 
@@ -456,7 +459,7 @@ export function gardenPlantSnapshot(state, detail, { running, now, plot }) {
       .filter(Boolean)
       .join("\n"),
     [artwork]: gardenLayers({
-      plant,
+      plant: plant ? plantAppearance(plant) : null,
       sheltered: sheltered ?? false,
     }),
   };

@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { defaultGarden } from "../../public/garden-art/garden.js";
 import {
   defaultEvents,
   eventPoolStructure,
@@ -32,7 +33,7 @@ export {
   projectPlant,
   qualityOf,
 } from "../gaia/ecology-cultivated.mjs";
-export const PLOT_COUNT = 9;
+export const PLOT_COUNT = defaultGarden.plotCount;
 
 const count = z.number().int().min(0).max(1_000_000);
 const water = z.number().min(0).max(100);

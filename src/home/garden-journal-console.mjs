@@ -8,6 +8,7 @@ import {
 
 const id = z.string().min(1).max(200);
 const day = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const plotId = z.number().int().positive();
 const page = {
   cursor: z.string().min(1).max(2048).optional(),
   limit: z.number().int().min(1).max(100).optional(),
@@ -20,7 +21,7 @@ const request = z.discriminatedUnion("view", [
     type: id.optional(),
     actorId: id.optional(),
     cropId: id.optional(),
-    plot: z.number().int().min(1).max(9).optional(),
+    plot: plotId.optional(),
     ...page,
   }),
   z.strictObject({ view: z.literal("plant_history"), plantId: id, ...page }),
@@ -29,7 +30,7 @@ const request = z.discriminatedUnion("view", [
       view: z.literal("plant_image"),
       plantId: id.optional(),
       referenceDay: day.optional(),
-      plot: z.number().int().min(1).max(9).optional(),
+      plot: plotId.optional(),
     })
     .refine(({ plantId, referenceDay, plot }) =>
       plantId

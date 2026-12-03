@@ -1,4 +1,5 @@
 import { bindAstralPets } from "./astral-pet.mjs";
+import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import { gardenPlantArt } from "../garden-art/art.js";
 import {
   createProjectionPoll,
@@ -111,70 +112,30 @@ function topologyOf(value) {
 
 const worldEndpoint = "/api/gaia/astral-world";
 const placeHref = (id) => "#place/" + encodeURIComponent(id);
-const kindLabels = {
-  garden: "公共花园",
-  island: "公共星屿",
-  room: "居民房间",
-  living: "公共客厅",
-  study: "公共书房",
-  hall: "门廊",
-  "admin-room": "桌面小窝",
-};
-const labels = {
-  board: "打开留言板",
-  guide: "打开参观小册",
-  intro: "查看介绍卡",
-  works: "查看作品",
-  gifts: "查看礼物",
-  letters: "查看信件",
-  "read-story": "阅读故事",
-  "write-story": "写故事",
-};
-
-const localRoomActions = new Set([
-  "board",
-  "guide",
-  "intro",
-  "works",
-  "gifts",
-  "letters",
-  "read-story",
-  "edit",
-]);
-
 function placeActions(place) {
-  const actions = [];
-  if (place.kind === "garden") actions.push(["打开花园", "/?view=garden"]);
-  for (const facility of place.facilities || []) {
-    const type = facility.kind || facility.id;
-    const label = facility.label || facility.name;
-    if (!label) continue;
-    actions.push([
-      label,
-      place.kind === "garden"
-        ? facilityHref(type)
-        : { action: "facility", facility },
-    ]);
-  }
-  if (["living", "hall", "room"].includes(place.kind))
-    actions.push([
-      place.kind === "room" ? "查看布置" : "布置空间",
-      {
-        action: "edit",
-      },
-    ]);
-  const keys =
-    {
-      living: ["board", "guide"],
-      study: ["read-story", "write-story"],
-      room: ["intro", "works", "gifts", "letters"],
-    }[place.kind] || [];
-  for (const action of keys)
-    actions.push([
-      labels[action],
-      localRoomActions.has(action) ? { action } : actionHref(place, action),
-    ]);
-  return actions;
+  const area = areaKind(place.kind);
+  const actions = area.actions.map((action) => [
+    action === "edit" ? area.openParams.editLabel : areaAction(action).label,
+    { action, href: actionHref(place, action) },
+  ]);
+  const facilities = place.facilities.flatMap((facility) => {
+    const label = facility.label ?? facility.name;
+    if (!label) return [];
+    const type = facility.kind ?? facility.id;
+    return [
+      [
+        label,
+        {
+          action: "facility",
+          facility,
+          href: actionHref(place, "facility:" + type),
+        },
+      ],
+    ];
+  });
+  return area.openParams.facility === "garden"
+    ? [...actions, ...facilities]
+    : [...facilities, ...actions];
 }
 
 function facilityLandmark(node) {
@@ -194,32 +155,27 @@ function placeLandmark(node) {
     return `a[href="${CSS.escape(node.getAttribute("href"))}"]`;
 }
 
-function facilityHref(type) {
-  if (type === "warehouse") return "/?view=garden&facility=warehouse";
-  if (["craft", "crafting", "craft-table", "craft-facility"].includes(type))
-    return "/?view=garden&facility=craft";
-  return "/?view=garden&facility=facilities";
+function gardenHref(place) {
+  return (
+    areaAction("garden").href +
+    "&gardenId=" +
+    encodeURIComponent(place.gardenId)
+  );
 }
 
 function actionHref(place, action) {
-  if (
-    place.kind === "garden" &&
-    action.startsWith("plot:") &&
-    /^\d+$/.test(action.slice(5))
-  )
-    return "/?view=garden&plot=" + action.slice(5);
-  if (action.startsWith("facility:") && place.kind === "garden")
-    return facilityHref(action.slice(9));
+  const area = areaKind(place.kind);
+  if (area.panels.plots && action.startsWith("plot:"))
+    return gardenHref(place) + "&plot=" + encodeURIComponent(action.slice(5));
+  if (area.openParams.facility === "garden" && action.startsWith("facility:"))
+    return (
+      gardenHref(place) +
+      "&facility=" +
+      facilityDefinition(action.slice(9)).gardenView
+    );
   if (action.startsWith("resident:"))
     return "/?view=atlas&agentId=" + encodeURIComponent(action.slice(9));
-  switch (action) {
-    case "garden":
-      return "/?view=garden";
-    case "write-story":
-      return "/home-space/stories/?return=astral-study";
-    default:
-      return null;
-  }
+  return action === "garden" ? gardenHref(place) : areaAction(action)?.href;
 }
 
 function getStorage(key) {
@@ -559,7 +515,7 @@ async function openWorld() {
         list,
         place.name,
         placeHref(place.id),
-        kindLabels[place.kind],
+        areaKind(place.kind).label,
       );
       if (newIslands.has(place.id))
         entry.querySelector("small").append(newBadge());
@@ -585,7 +541,10 @@ async function openWorld() {
   }
 
   function previewScene(place) {
-    const scene = module.renderAstralScene(place, { preview: true });
+    const scene = module.renderAstralScene(place, {
+      preview: true,
+      shared: true,
+    });
     if (places.has(place.parentPlaceId))
       scene.classList.add("astral-area-preview");
     previews.set(place.id, scene);
@@ -660,7 +619,7 @@ async function openWorld() {
     const previousFocus = document.activeElement;
     const editor = loaded.openAstralFacility({
       place,
-      action: action === "read-story" ? "library" : action,
+      action: areaAction(action)?.panel ?? action,
       facility,
       projection,
       onInvalid: hideAccess,
@@ -684,7 +643,7 @@ async function openWorld() {
               sceneObjects: descriptions,
               residentIds: overview.residents.map(({ id }) => id),
             },
-            { preview: true },
+            { preview: true, shared: true },
           ),
         );
       },
@@ -804,7 +763,7 @@ async function openWorld() {
           href: "/?view=atlas&agentId=" + encodeURIComponent(id),
         })),
       );
-      attendees.hidden = !place.residents.length && place.kind !== "admin-room";
+      attendees.hidden = !place.residents.length && !placeView.chat;
       nobody.hidden = Boolean(place.residents.length);
       placeView.residents = residents;
     }
@@ -885,6 +844,7 @@ async function openWorld() {
     if (!place) return title;
     if (place.description) header.append(element("p", {}, place.description));
     const { parent, areas, neighbors } = navigation;
+    const area = areaKind(place.kind);
     if (areas.length) {
       title.textContent = parent.name;
       const nav = element("nav", {
@@ -902,15 +862,19 @@ async function openWorld() {
     const grid = element("div", { class: "astral-place-grid" });
     const stage = element("div", { class: "astral-stage" });
     const scene = module.renderAstralScene(place, {
+      shared: true,
       onActivate(action, detail) {
         const trigger = stage.querySelector(
           `[data-instance="${CSS.escape(detail?.id || "")}"]`,
         );
-        if (localRoomActions.has(action)) {
+        if (areaAction(action)?.local) {
           void openFacility(place, { action }, trigger);
           return;
         }
-        if (action.startsWith("facility:") && place.kind !== "garden") {
+        if (
+          action.startsWith("facility:") &&
+          area.openParams.facility === "local"
+        ) {
           const facility = place.facilities?.find(
             ({ id }) => id === detail?.id,
           );
@@ -924,9 +888,10 @@ async function openWorld() {
         const destination = owner
           ? [...places.values()].find(
               (target) =>
-                target.kind === "room" && target.ownerAgentId === owner,
+                areaKind(target.kind).route.ownedRoom &&
+                target.ownerAgentId === owner,
             )
-          : ["living", "study", "hall"].includes(destinationId)
+          : areaKind(places.get(destinationId)?.kind).route.worldDestination
             ? places.get(destinationId)
             : undefined;
         const href = destination
@@ -955,7 +920,7 @@ async function openWorld() {
     const residentList = element("ul", { class: "astral-list" });
     attendees.append(nobody, residentList);
     placeView = { scene, door, sign, attendees, nobody, residentList };
-    if (place.kind === "admin-room") {
+    if (area.panels.roomChat) {
       const chat = panel("桌边对话");
       const messagesList = element("ul", { class: "astral-list" });
       chat.append(messagesList);
@@ -968,15 +933,13 @@ async function openWorld() {
       const facilities = panel("场所功能");
       const links = element("div", { class: "astral-actions" });
       for (const [label, target] of actions) {
-        if (typeof target === "string") {
+        if (target.href) {
           links.append(
             element(
               "a",
               {
-                href: target,
-                ...(label === labels["write-story"] && {
-                  "data-astral-facility": "write-story",
-                }),
+                href: target.href,
+                "data-astral-facility": target.action,
               },
               label,
             ),
@@ -1073,8 +1036,8 @@ async function openWorld() {
       aside.append(facilities);
     }
     aside.append(attendees);
-    const plots = place.plots || [];
-    if (plots.length) {
+    if (area.panels.plots && place.plots.length) {
+      const plots = place.plots;
       const section = panel("花圃");
       const list = element("ul", { class: "astral-list" });
       for (const plot of plots) {
@@ -1167,7 +1130,11 @@ async function openWorld() {
 
     const storyReturn =
       new URLSearchParams(location.search).get("focus") === "write-story";
-    if (storyReturn && close && routePlace() === "study") {
+    if (
+      storyReturn &&
+      close &&
+      areaKind(places.get(routePlace())?.kind).actions.includes("write-story")
+    ) {
       const desk =
         placePage.querySelector('[data-instance="desk"][role="button"]') ||
         placePage.querySelector('[data-astral-facility="write-story"]');

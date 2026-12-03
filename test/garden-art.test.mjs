@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { gardenPlantSnapshot } from "../src/home/garden-catalog.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import {
   gardenArtMarkup,
@@ -8,7 +9,6 @@ import {
   gardenIconFile,
   gardenLayers,
   gardenPlantArt,
-  gardenPlantSnapshot,
   isGardenArtImage,
   isGardenArtResource,
 } from "../public/garden-art/art.js";
@@ -75,7 +75,9 @@ test("garden artwork layers follow crop stages and use shared art for an unillus
     rules: { lowWater: 10 },
   };
   assert.deepEqual(
-    gardenLayers({ plant, sheltered: true }).map(({ file }) => file),
+    gardenLayers({ plant: gardenPlantSnapshot(plant), sheltered: true }).map(
+      ({ file }) => file,
+    ),
     [
       "soil-low.webp",
       "shelter-back.webp",
@@ -85,13 +87,17 @@ test("garden artwork layers follow crop stages and use shared art for an unillus
   );
   assert.deepEqual(
     gardenLayers({
-      plant: { ...plant, growth: 9, water: 100 },
+      plant: gardenPlantSnapshot({ ...plant, growth: 9, water: 100 }),
       sheltered: false,
     }).map(({ file }) => file),
     ["soil-saturated.webp", "plant-clover-growing.webp"],
   );
   const custom = gardenLayers({
-    plant: { ...plant, cropId: "new-crop", status: "mature" },
+    plant: gardenPlantSnapshot({
+      ...plant,
+      cropId: "new-crop",
+      status: "mature",
+    }),
     sheltered: false,
   });
   assert.deepEqual(
@@ -160,9 +166,10 @@ test("every built-in crop resolves to its own installed art through all four sta
         rules: { lowWater: 20 },
       };
       assert.equal(
-        gardenLayers({ plant, sheltered: false }).find(
-          (layer) => layer.layer === "plant",
-        )?.file,
+        gardenLayers({
+          plant: gardenPlantSnapshot(plant),
+          sheltered: false,
+        }).find((layer) => layer.layer === "plant")?.file,
         file,
       );
       assert.ok(assets.has(file), file);
