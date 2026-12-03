@@ -1,3 +1,4 @@
+import { projectionAccessDenied } from "./projection-poll.mjs";
 function create(tag, text) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -23,7 +24,14 @@ function options(select, entries) {
   );
 }
 
-export function openAstralTopology({ places, edges, token, onSaved, onClose }) {
+export function openAstralTopology({
+  places,
+  edges,
+  token,
+  onSaved,
+  onClose,
+  onInvalid,
+}) {
   const available = places.filter((place) => place.canDesign === true);
   const placeOptions = available.map(({ id, name }) => [id, name]);
   const neighbors = new Map(available.map(({ id }) => [id, new Set()]));
@@ -125,13 +133,12 @@ export function openAstralTopology({ places, edges, token, onSaved, onClose }) {
         cache: "no-store",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
       });
+      if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) {
         status.textContent =
           response.status === 409
             ? "地图已有更新，请关闭后重新打开扩建面板。"
-            : [401, 403].includes(response.status)
-              ? "扩建权限已变化，请关闭后重新读取。"
-              : "世界未更新。请检查岛屿名称或航路后重试。";
+            : "世界未更新。请检查岛屿名称或航路后重试。";
         return;
       }
       const result = await response.json();

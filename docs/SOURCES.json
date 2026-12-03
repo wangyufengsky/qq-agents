@@ -33,7 +33,7 @@
       "repository": "https://github.com/lxgw/LxgwWenKai",
       "commit": "4becfb4d5cf0c92cfdb60a6e9b504bda43315325",
       "license": "OFL-1.1",
-      "note": "LXGW WenKai Regular v1.530, renamed to Paper Nest Hand and converted to WOFF2 for local web delivery. Glyph outlines unchanged."
+      "note": "LXGW WenKai Regular v1.530, subsetted for local web delivery under the additional OFL permission. Reserved family names removed in Paper Nest Hand."
     }
   ],
   "vendoredFiles": [
@@ -164,12 +164,16 @@
       "modification": "JavaScript port of read API signature algorithm; compatibility vectors retained in app-adapters tests."
     },
     {
-      "path": "public/home-space/paper-nest-hand-v1.530.woff2",
+      "path": "public/home-space/paper-nest-hand-common.woff2",
       "origin": "lxgw/LxgwWenKai",
       "sourcePath": "release v1.530/LXGWWenKai-Regular.ttf",
-      "sha256": "22d510156a20f65aef8504580905045fed4be344b97f04a1776375850136912d",
+      "sha256": "4fb06e8b77e7ed71e3eab444f6ff14669791122aecf589bcd44730817bda9299",
+      "sourceWebFontSha256": "22d510156a20f65aef8504580905045fed4be344b97f04a1776375850136912d",
+      "characterSetStandard": "https://www.moe.gov.cn/jyb_xwfb/moe_2082/siju/yywzxxgls/ztzl_yywzgfbz/201306/t20130601_186002.html",
+      "characterSetSource": "https://zh.wikisource.org/wiki/通用规范汉字表#一级字表",
+      "characterSetSha256": "be6a1aa43b1cf5234b42c8187ca6d568c54ff5cda9c44600ce653a4b20d8dc9d",
       "upstreamSha256": "2d73eea94ad808999d90c0000c239a84a33b09d4bc6ab6c5b8bbf1eda8a7fc8b",
-      "modification": "Full glyph set retained; family names changed to Paper Nest Hand to respect reserved names; WOFF2 conversion with fontTools 4.68.0. Original OFL retained in vendor/fonts/LXGW-OFL.txt."
+      "modification": "Subset of the previously renamed full Paper Nest Hand webfont using pyftsubset (fontTools 4.68.0). The character set is the 3,500 level-one characters of the 2013 official table, in table order (UTF-8 with no separators), plus glyphs available in U+0020–007E, U+00A0–00FF, U+2000–206F, U+2190–21FF, U+3000–303F, U+FF01–FF60. Subsetting retains name records, with reserved family names removed from font names. The original OFL and its web subset permission are retained in vendor/fonts/LXGW-OFL.txt."
     }
   ],
   "desktopPetAnimations": {

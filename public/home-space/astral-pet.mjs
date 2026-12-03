@@ -1,5 +1,6 @@
 const namespace = "http://www.w3.org/2000/svg";
 const base = "/home-space/pet-assets/";
+const bundledArtQuery = "";
 const roles = new Set(["fish", "cat", "dragon"]);
 let catalogRequest;
 
@@ -26,7 +27,7 @@ export function astralPet(
   if (!roles.has(art)) {
     return `<g transform="translate(${Number(x)} ${Number(y)})"><title>${xml(name)}</title><circle cx="${Number(width) / 2}" cy="${Number(height) / 2}" r="${Math.min(Number(width), Number(height)) / 4}" fill="#ffedd2" stroke="#9e7352" /><text x="${Number(width) / 2}" y="${Number(height) / 2}" text-anchor="middle" dominant-baseline="central" fill="#684737" font-size="${Number(height) / 4}">${xml(Array.from(String(name))[0] ?? "•")}</text></g>`;
   }
-  return `<svg x="${Number(x)}" y="${Number(y)}" width="${Number(width)}" height="${Number(height)}" viewBox="140 0 360 360" overflow="hidden"${preview ? "" : ` data-astral-pet="${art}"`}><title>${xml(name)}</title><image data-astral-pet-portrait="" width="640" height="360" href="${base + art}/idle.webp"/></svg>`;
+  return `<svg x="${Number(x)}" y="${Number(y)}" width="${Number(width)}" height="${Number(height)}" viewBox="140 0 360 360" overflow="hidden"${preview ? "" : ` data-astral-pet="${art}"`}><title>${xml(name)}</title><image data-astral-pet-portrait="" width="640" height="360" href="${base + art}/idle.webp${bundledArtQuery}"/></svg>`;
 }
 
 export function renderAstralResident(

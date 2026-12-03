@@ -282,7 +282,7 @@ test("a full synthetic bundle restores content, intent receipts, policy and exac
     "NOTICE.md",
     "docs/SOURCES.json",
     "vendor/fonts/LXGW-OFL.txt",
-    "public/home-space/paper-nest-hand-v1.530.woff2",
+    "public/home-space/paper-nest-hand-common.woff2",
   ];
   for (const file of packaged) {
     const destination = path.join(bundle, "release", file);

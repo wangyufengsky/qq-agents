@@ -174,8 +174,9 @@ try {
     document.dispatchEvent(new Event("visibilitychange"));
   });
   check(
-    "backgrounding clears the turning scene",
-    (await page.locator("#stage").textContent()) === "",
+    "backgrounding settles the animation and preserves the current scene",
+    (await page.locator("#stage").textContent()) !== "" &&
+      (await page.locator(".book-turning").count()) === 0,
   );
   await page.evaluate(() => {
     delete document.hidden;

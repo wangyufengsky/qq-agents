@@ -1,4 +1,4 @@
-import { cropArtIds } from "../garden-art/art.js";
+import { cropArtIds, gardenArtUrl } from "../garden-art/art.js";
 import {
   gardenMachineStage,
   gardenStageAt,
@@ -34,6 +34,46 @@ const gardenDecorations = [
   { id: "canopy", ref: "tree", at: [0.45, 3.65], scale: 1.16 },
   { id: "sapling", ref: "tree", at: [0.1, 0.2], scale: 1.05 },
 ];
+const islandSurfaces = ["meadow", "deck", "hall-deck", "field-island"];
+const islandPalettes = [
+  { grass: "#99ba8d", moss: "#4f8d83", wood: "#a88862", leaf: "#4b887a" },
+  { grass: "#b09ab9", moss: "#87728f", wood: "#8b7699", leaf: "#776582" },
+  { grass: "#c9ac7b", moss: "#ad8258", wood: "#bc8862", leaf: "#ad6857" },
+  { grass: "#89afb3", moss: "#5a7c96", wood: "#789199", leaf: "#498e91" },
+  { grass: "#b8bc87", moss: "#817a55", wood: "#a29362", leaf: "#8a984a" },
+];
+const islandDecor = [
+  "tree",
+  "planter-box",
+  "star-chart",
+  "wood-bench",
+  "birdbath",
+  "rose-bush",
+];
+
+function islandStyle(id) {
+  let seed = 2166136261;
+  for (const char of id) seed = Math.imul(seed ^ char.codePointAt(0), 16777619);
+  seed >>>= 0;
+  return {
+    surface: islandSurfaces[seed % islandSurfaces.length],
+    colors: islandPalettes[(seed >>> 3) % islandPalettes.length],
+    decorations: [
+      {
+        id: "island-landmark",
+        ref: islandDecor[(seed >>> 8) % islandDecor.length],
+        at: [1.1 + ((seed >>> 14) % 23) / 20, 1.95],
+        scale: 1.22,
+      },
+      {
+        id: "island-accent",
+        ref: islandDecor[(seed >>> 21) % islandDecor.length],
+        at: [4.4, 3.25 + ((seed >>> 27) % 21) / 20],
+        scale: 0.94,
+      },
+    ],
+  };
+}
 const roomFurniture = {
   living: {
     door: [5.1, 0.5, 1.05, "star-gate", "hall"],
@@ -286,6 +326,7 @@ export function renderAstralScene(
   if (!preview) root.setAttribute("aria-label", titleText);
   const blueprint =
     place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
+  const island = kind === "island" && !blueprint ? islandStyle(place.id) : null;
   const palette = {
     ...defaultPalette,
     fabric: kind === "living" ? "#778d6d" : "#8a9876",
@@ -296,6 +337,7 @@ export function renderAstralScene(
       paper: "#f2dfb6",
     }),
     ...roomPalettes[place.layout?.palette],
+    ...island?.colors,
     ...blueprint?.palette,
   };
   const entries = new Map([
@@ -316,6 +358,7 @@ export function renderAstralScene(
   root.prepend(title);
   const surface =
     blueprint?.base ??
+    island?.surface ??
     (kind === "garden"
       ? "field-island"
       : kind === "hall"
@@ -380,6 +423,7 @@ export function renderAstralScene(
       ...details,
     );
   if (blueprint) blueprint.objects.forEach(addPart);
+  else if (island) island.decorations.forEach(addPart);
   else if (kind === "garden" || (!interiors.has(kind) && kind !== "hall"))
     gardenDecorations.forEach(addPart);
 
@@ -488,7 +532,7 @@ export function renderAstralScene(
             cropStage === "mature" ? 26 : cropStage === "seedling" ? 17 : 23;
           parts.push(
             element("image", {
-              href: new URL("../garden-art/" + file, import.meta.url).pathname,
+              href: gardenArtUrl(file),
               x: -size / 2,
               y: 1 - size,
               width: size,

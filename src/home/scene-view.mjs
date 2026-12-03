@@ -22,7 +22,7 @@ import {
   astralHomePlace,
 } from "../gaia/astral-world.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
-import { catalog } from "../../public/home-preview/catalog.mjs";
+import { catalog, paperAssetUrl } from "../../public/home-preview/catalog.mjs";
 
 const origin = "http://home-scene.invalid";
 const allowed = new Map(
@@ -36,9 +36,10 @@ const allowed = new Map(
     ["/home-preview/style.css", "text/css"],
     ["/home-space/style.css", "text/css"],
     ["/home-space/interiors.css", "text/css"],
-    ["/home-space/paper-nest-hand-v1.530.woff2", "font/woff2"],
-    ...Object.values(catalog).map((a) => [
-      `/home-preview/${a.file}`,
+    ["/home-space/paper-font.css", "text/css"],
+    ["/home-space/paper-nest-hand-common.woff2", "font/woff2"],
+    ...Object.values(catalog).map((asset) => [
+      paperAssetUrl(asset, origin + "/home-preview/").slice(origin.length),
       "image/webp",
     ]),
   ]),
@@ -181,18 +182,14 @@ export function renderHomeScene(
     async (context) => {
       await context.route("**/*", async (route) => {
         const u = new URL(route.request().url());
-        if (
-          u.origin !== origin ||
-          route.request().method() !== "GET" ||
-          u.search
-        )
+        if (u.origin !== origin || route.request().method() !== "GET")
           return route.abort();
-        if (u.pathname === "/")
+        if (u.pathname === "/" && !u.search)
           return route.fulfill({
             contentType: "text/html",
             body: '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/home-preview/style.css"><link rel="stylesheet" href="/home-space/style.css"><link rel="stylesheet" href="/home-space/interiors.css"><body><div id="stage"><div class="book-page"><div class="book-face" id="scene"></div></div></div>',
           });
-        const contentType = allowed.get(u.pathname);
+        const contentType = allowed.get(u.pathname + u.search);
         if (!contentType) return route.abort();
         try {
           return await route.fulfill({

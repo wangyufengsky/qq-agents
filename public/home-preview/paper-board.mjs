@@ -1,4 +1,4 @@
-import { catalog } from "./catalog.mjs";
+import { catalog, paperAssetUrl } from "./catalog.mjs";
 import { resolveScene } from "./scene.mjs";
 export function paperElement(tag, className = "", text) {
   const node = document.createElement(tag);
@@ -27,7 +27,7 @@ export function renderPaperBoard({
   const el = paperElement,
     board = el("div", `board ${kind}`),
     base = el("img", "board-base");
-  base.src = new URL(catalog[template.boardAssetId].file, import.meta.url).href;
+  base.src = paperAssetUrl(catalog[template.boardAssetId]);
   base.alt = "暖纸纹房间纸板";
   base.draggable = false;
   board.append(base);
@@ -60,7 +60,7 @@ export function renderPaperBoard({
         img = el("img");
       art.style.aspectRatio = `${w}/${h}`;
       img.alt = "";
-      img.src = new URL(a.file, import.meta.url).href;
+      img.src = paperAssetUrl(a);
       img.draggable = false;
       img.style.width = `${(a.width / w) * 100}%`;
       img.style.height = `${(a.height / h) * 100}%`;

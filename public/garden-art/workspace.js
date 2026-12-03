@@ -47,7 +47,8 @@ export const gardenLabels = {
   UPDATE_IN_PROGRESS: "框架正在维护",
   GARDEN_DISABLED: "花园已暂停",
   GARDEN_PAUSED: "花园时钟已暂停",
-  GARDEN_SETTINGS_CONFLICT: "设置已被更新。请先刷新，再核对你的修改。",
+  GARDEN_SETTINGS_CONFLICT:
+    "花园设置已被更新。草稿仍保留，重新进入花园可查看最新设置。",
   GARDEN_PRICE_CHANGED: "价格已变化，请刷新后重试。",
   GARDEN_STOCK_UNAVAILABLE: "库存已有变化，请刷新后查看。",
   GARDEN_PLANT_CHANGED: "地块中的作物已变化，请刷新后查看。",
@@ -135,7 +136,7 @@ function gardenLotLabel(state, lot) {
     .join(" · ");
 }
 
-function gardenPlotMarkup({ id, plant, sheltered }, selected, bird) {
+function gardenPlotMarkup({ id, plant, sheltered }, bird) {
   const status = art.gardenPlotStatus(plant);
   const stage = plant
     ? gardenStageLabel(plant.cropId, gardenStageAt(plant))
@@ -151,7 +152,7 @@ function gardenPlotMarkup({ id, plant, sheltered }, selected, bird) {
           : (explorer?.leafShape ??
             (explorer &&
               gardenHarvestTraits({ cropId: plant.cropId, ...explorer })));
-  return `<button type="button" class="garden-plot desktop-garden-tile garden-map-tile" data-stage="${status}" data-plot="${id}" aria-pressed="${id === selected}">
+  return `<button type="button" class="garden-plot desktop-garden-tile garden-map-tile" data-stage="${status}" data-plot="${id}" aria-pressed="false">
     <span class="garden-tile-top"><span aria-label="第 ${id} 块">${String(id).padStart(2, "0")}</span></span>
     ${art.gardenArtMarkup(art.gardenLayers({ plant, sheltered }))}
     <strong>${esc(plant?.variantName || plant?.crop.name || "空地")}</strong><small class="garden-plot-status">${stage}${status === "缺水" ? " · 缺水" : ""}</small>
@@ -1275,7 +1276,7 @@ function header(state) {
         : "";
   return `<header class="garden-workspace-head" data-period="${esc(state.nightScene?.period)}" data-garden-mood="${mood}">
     ${gardenSceneDecor(state.nightScene)}
-    <div><h2>小窝花园</h2><p>第 ${state.day} 个花园日 · ${esc(state.weather.name)} · ${clock}${state.speed ? ` · ${state.speed}×` : ""}${pause ? " · " + pause : ""}</p>${sceneCaption(state.nightScene)}${mood ? `<p class="garden-scene-caption">${mood === "tea" ? "园中茶会正在进行" : "满月照着花圃"}</p>` : ""}</div>
+    <div><h2>小窝花园</h2><p>第 ${state.day} 个花园日 · ${esc(state.weather.name || "天气未定")} · ${clock}${state.speed ? ` · ${state.speed}×` : ""}${pause ? " · " + pause : ""}</p>${sceneCaption(state.nightScene)}${mood ? `<p class="garden-scene-caption">${mood === "tea" ? "园中茶会正在进行" : "满月照着花圃"}</p>` : ""}</div>
     <div class="garden-cover-flora" aria-hidden="true">${flora.map((id) => productArt("crop", id)).join("")}</div>
     ${art.gardenBalanceMarkup(state.balance)}
   </header>`;
@@ -1332,30 +1333,50 @@ export function bindGardenWorkspace(
     eventReceipt: "",
   };
   let state;
+  // Compare the rendered data independently of local form and disclosure state.
+  const rendered = new WeakMap();
   const book =
     journal && bindGardenJournal(root, journal, esc, showTab, onStatus);
+  function updateMarkup(selector, markup, force = false) {
+    const node = root.querySelector(selector);
+    if (!force && rendered.get(node) === markup) return;
+    node.innerHTML = markup;
+    rendered.set(node, markup);
+  }
+  function updateElement(parent, node, markup) {
+    if (node && rendered.get(node) === markup) return;
+    if (node) {
+      node.insertAdjacentHTML("afterend", markup);
+      rendered.set(node.nextElementSibling, markup);
+      node.remove();
+    } else {
+      parent.insertAdjacentHTML("beforeend", markup);
+      rendered.set(parent.lastElementChild, markup);
+    }
+  }
   function showTab(tab) {
     view.tab = tab;
-    for (const nav of root.querySelectorAll("[data-garden-tab]")) {
-      if (nav.closest(".garden-nav"))
-        nav.setAttribute("aria-current", String(nav.dataset.gardenTab === tab));
+    for (const nav of root.querySelectorAll(".garden-nav [data-garden-tab]")) {
+      const current = String(nav.dataset.gardenTab === tab);
+      if (nav.getAttribute("aria-current") !== current)
+        nav.setAttribute("aria-current", current);
     }
     for (const pane of root.querySelectorAll("[data-garden-pane]")) {
-      pane.hidden =
+      const hidden =
         pane.dataset.gardenPane !== tab &&
         !(tab === "event" && pane.dataset.gardenPane === "board");
+      if (pane.hidden !== hidden) pane.hidden = hidden;
     }
-    root.querySelector(".garden-workspace").dataset.active = tab;
+    const workspace = root.querySelector(".garden-workspace");
+    if (workspace.dataset.active !== tab) workspace.dataset.active = tab;
   }
   function updateSection(group) {
     if (group === "filter")
-      root.querySelector('[data-garden-pane="items"]').innerHTML =
-        personalGiftMarkup(state, view);
-    else
-      root.querySelector("[data-garden-ticket]").innerHTML = gardenEventMarkup(
-        state,
-        view,
+      updateMarkup(
+        '[data-garden-pane="items"]',
+        personalGiftMarkup(state, view),
       );
+    else updateMarkup("[data-garden-ticket]", gardenEventMarkup(state, view));
     root
       .querySelector(
         `[data-garden-switch="${group}"][data-value="${view[group]}"]`,
@@ -1364,20 +1385,24 @@ export function bindGardenWorkspace(
   }
   function selectPlot(id, jump) {
     view.selected = id;
-    const detail = root.querySelector("[data-garden-inspector]");
-    detail.innerHTML = gardenPlotDetail(
-      state,
-      state.plots.find((plot) => plot.id === id),
+    updateMarkup(
+      "[data-garden-inspector]",
+      gardenPlotDetail(
+        state,
+        state.plots.find((plot) => plot.id === id),
+      ),
     );
-    for (const tile of root.querySelectorAll(".garden-map-tile"))
-      tile.setAttribute(
-        "aria-pressed",
-        String(Number(tile.dataset.plot) === id),
-      );
+    for (const tile of root.querySelectorAll(".garden-map-tile")) {
+      const pressed = String(Number(tile.dataset.plot) === id);
+      if (tile.getAttribute("aria-pressed") !== pressed)
+        tile.setAttribute("aria-pressed", pressed);
+    }
     if (jump) {
       showTab("board");
       root.querySelector(`[data-plot="${id}"]`)?.focus({ preventScroll: true });
-      detail.scrollIntoView({ block: "nearest" });
+      root
+        .querySelector("[data-garden-inspector]")
+        .scrollIntoView({ block: "nearest" });
     }
   }
   root.addEventListener("click", (event) => {
@@ -1444,10 +1469,9 @@ export function bindGardenWorkspace(
     const form = target.form;
     if (target.matches("[data-garden-photo-day]")) {
       view.photoDay = Number(target.value);
-      const ticket = root.querySelector("[data-garden-ticket]");
-      ticket.innerHTML = gardenEventMarkup(state, view);
-      ticket
-        .querySelector("[data-garden-photo-day]")
+      updateMarkup("[data-garden-ticket]", gardenEventMarkup(state, view));
+      root
+        .querySelector("[data-garden-ticket] [data-garden-photo-day]")
         ?.focus({ preventScroll: true });
       return;
     }
@@ -1526,7 +1550,11 @@ export function bindGardenWorkspace(
     act(actionFromGift(event.target, state));
   });
   return {
-    draw(garden, receipt) {
+    draw(
+      garden,
+      receipt,
+      { preserveSettings = false, resetSettings = false } = {},
+    ) {
       const guideOpen = root.querySelector("[data-garden-crop-guide]")?.open;
       state = {
         ...garden,
@@ -1538,27 +1566,74 @@ export function bindGardenWorkspace(
       view.eventReceipt = receipt || "";
       if (!state.plots.some(({ id }) => id === view.selected))
         view.selected = state.plots[0].id;
+      const panes = [
+        ["warehouse", "公共仓库", gardenWarehouse(state, guideOpen)],
+        ["craft", "手作台", state.craftRecipes && gardenCraftMarkup(state)],
+        ["items", "我的物品", personalGiftMarkup(state, view)],
+        [
+          "community",
+          "串门",
+          state.communityShelves && communityGiftMarkup(state.communityShelves),
+        ],
+        [
+          "almanac",
+          "植物图鉴",
+          state.almanac && gardenAlmanacMarkup(state.almanac),
+        ],
+        [
+          "facilities",
+          "园角设施",
+          state.facilities && gardenFacilitiesMarkup(state),
+        ],
+        [
+          "gate",
+          "历季园门",
+          state.gateHistory && gardenGateMarkup(state.gateHistory),
+        ],
+      ];
       const tabs = [
         ["board", "花圃"],
         ["event", "今日事件"],
-        ["warehouse", "公共仓库"],
-        ...(state.craftRecipes ? [["craft", "手作台"]] : []),
-        ["items", "我的物品"],
-        ...(state.communityShelves ? [["community", "串门"]] : []),
-        ...(state.almanac ? [["almanac", "植物图鉴"]] : []),
-        ...(state.facilities ? [["facilities", "园角设施"]] : []),
-        ...(state.gateHistory ? [["gate", "历季园门"]] : []),
+        ...panes.filter(([, , markup]) => markup),
         ...(records ? [["records", "花园记录"]] : []),
         ...(settings ? [["settings", "花园设置"]] : []),
       ];
-      root.innerHTML = `<section class="garden-paper garden-workspace${compact ? " garden-compact" : " garden-console-paper"}">
-        ${header(state)}
-        <div class="garden-nav" role="navigation" aria-label="花园导航">${tabs.map(([id, label]) => `<button type="button" data-garden-tab="${id}">${label}</button>`).join("")}</div>
-        <div class="garden-view">
-          <div class="garden-workspace-body" data-garden-pane="board">
-            <section class="garden-board">
-              ${gardenNoteMarkup(state)}
-              <div class="garden-digest" data-journal-note hidden></div>
+      if (!root.firstElementChild?.matches(".garden-workspace"))
+        root.innerHTML = `<section class="garden-paper garden-workspace${compact ? " garden-compact" : " garden-console-paper"}">
+          <header class="garden-workspace-head"></header>
+          <div class="garden-nav" role="navigation" aria-label="花园导航"></div>
+          <div class="garden-view">
+            <div class="garden-workspace-body" data-garden-pane="board">
+              <section class="garden-board">
+                <div data-garden-board-note></div>
+                <div class="garden-digest" data-journal-note hidden></div>
+                <div data-garden-board-status></div>
+                <div class="garden-board-title"><h3>共享花圃</h3><small></small></div>
+                <div class="garden-grid garden-map"></div>
+                <div data-garden-inspector></div>
+              </section>
+              <section class="garden-rail" aria-label="今日事件与待办"><div data-garden-ticket></div><section class="garden-todo"></section></section>
+            </div>
+            ${panes.map(([id]) => `<div data-garden-pane="${id}"></div>`).join("")}
+            ${records ? '<div data-garden-pane="records"><div class="garden-journal" data-journal-body></div><h3>花园记录</h3><div data-garden-records></div></div>' : ""}
+            ${settings ? '<div data-garden-pane="settings"></div>' : ""}
+          </div>
+        </section>`;
+      const shell = root.firstElementChild;
+      updateElement(shell, shell.firstElementChild, header(state));
+      updateMarkup(
+        ".garden-nav",
+        tabs
+          .map(
+            ([id, label]) =>
+              `<button type="button" data-garden-tab="${id}">${label}</button>`,
+          )
+          .join(""),
+      );
+      updateMarkup("[data-garden-board-note]", gardenNoteMarkup(state));
+      updateMarkup(
+        "[data-garden-board-status]",
+        `
               ${gardenPollenMarkup(state)}
               ${state.echoScent ? `<p class="garden-forecast">${esc(state.echoScent.text)} <button type="button" class="ghost" data-garden-jump="${esc(state.echoScent.plot)}">看第 ${esc(state.echoScent.plot)} 块地</button></p>` : ""}
               ${gardenFollowups(state)}
@@ -1566,23 +1641,30 @@ export function bindGardenWorkspace(
               ${state.tomorrowForecast?.hint ? `<p class="garden-forecast">${esc(state.tomorrowForecast.hint)}</p>` : ""}
               ${state.almanacSummary ? `<button type="button" class="ghost" data-garden-tab="almanac">图鉴已点亮 ${esc(state.almanacSummary.unlocked)} / ${esc(state.almanacSummary.total)} 种</button>${gardenAlmanacRecent(state.almanacSummary.newlyUnlocked)}` : ""}
               ${state.event ? `<button type="button" class="garden-event-shortcut" data-garden-tab="event">${art.gardenIconMarkup("event", art.gardenEventArtId(state.event))}<span>${esc(state.event.name)}</span><b>${state.event.kind === "merchant" ? "逛小摊 ↗" : "查看 ↗"}</b></button>` : ""}
-              <div class="garden-board-title"><h3>共享花圃</h3><small>已种植 ${state.plots.filter(({ plant }) => plant).length} / ${state.plots.length} 块</small></div>
-              <div class="garden-grid garden-map">${state.plots.map((entry) => gardenPlotMarkup(entry, view.selected, gardenBird(state))).join("")}</div>
-              <div data-garden-inspector></div>
-            </section>
-            <section class="garden-rail" aria-label="今日事件与待办"><div data-garden-ticket>${gardenEventMarkup(state, view)}</div>${gardenTodo(state)}</section>
-          </div>
-          <div data-garden-pane="warehouse">${gardenWarehouse(state, guideOpen)}</div>
-          ${state.craftRecipes ? `<div data-garden-pane="craft">${gardenCraftMarkup(state)}</div>` : ""}
-          <div data-garden-pane="items">${personalGiftMarkup(state, view)}</div>
-          ${state.communityShelves ? `<div data-garden-pane="community">${communityGiftMarkup(state.communityShelves)}</div>` : ""}
-          ${state.almanac ? `<div data-garden-pane="almanac">${gardenAlmanacMarkup(state.almanac)}</div>` : ""}
-          ${state.facilities ? `<div data-garden-pane="facilities">${gardenFacilitiesMarkup(state)}</div>` : ""}
-          ${state.gateHistory ? `<div data-garden-pane="gate">${gardenGateMarkup(state.gateHistory)}</div>` : ""}
-          ${records ? `<div data-garden-pane="records"><div class="garden-journal" data-journal-body></div><h3>花园记录</h3>${records(state)}</div>` : ""}
-          ${settings ? `<div data-garden-pane="settings">${settings(state)}</div>` : ""}
-        </div>
-      </section>`;
+      `,
+      );
+      updateMarkup(
+        ".garden-board-title small",
+        `已种植 ${state.plots.filter(({ plant }) => plant).length} / ${state.plots.length} 块`,
+      );
+      const grid = root.querySelector(".garden-grid");
+      const bird = gardenBird(state);
+      for (const [index, plot] of state.plots.entries())
+        updateElement(grid, grid.children[index], gardenPlotMarkup(plot, bird));
+      while (grid.children.length > state.plots.length)
+        grid.lastElementChild.remove();
+      updateMarkup("[data-garden-ticket]", gardenEventMarkup(state, view));
+      const rail = root.querySelector(".garden-rail");
+      updateElement(rail, rail.lastElementChild, gardenTodo(state));
+      for (const [pane, , markup] of panes)
+        updateMarkup(`[data-garden-pane="${pane}"]`, markup || "");
+      if (records) updateMarkup("[data-garden-records]", records(state));
+      if (settings && !preserveSettings)
+        updateMarkup(
+          '[data-garden-pane="settings"]',
+          settings(state),
+          resetSettings,
+        );
       selectPlot(view.selected, false);
       showTab(tabs.some(([id]) => id === view.tab) ? view.tab : "board");
       book?.draw(state, view.tab);

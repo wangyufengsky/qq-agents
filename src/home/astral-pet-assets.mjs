@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream";
+import { writeStaticHeaders } from "./static-response.mjs";
 import { petPacks } from "../../public/home-space/pet-packs.js";
 
 const base = "/home-space/pet-assets/";
@@ -48,19 +49,11 @@ const packs = Object.fromEntries(
     return [role, { portrait, idle: states.idle, actions }];
   }),
 );
-const catalog = Buffer.from(
-  JSON.stringify({
-    version: 1,
-    frame: { width: 640, height: 360, columns: 8 },
-    attribution: astralPetAttribution,
-    packs,
-  }),
-);
-
-export async function serveAstralPetAssets(req, res, pathname) {
+export async function serveAstralPetAssets(req, res, url, buildQuery) {
+  const { pathname } = url;
   if (!pathname.startsWith(base)) return false;
   const headers = {
-    "cache-control": "public, max-age=86400",
+    "cache-control": "no-store",
     "x-content-type-options": "nosniff",
   };
   if (!["GET", "HEAD"].includes(req.method)) {
@@ -69,6 +62,26 @@ export async function serveAstralPetAssets(req, res, pathname) {
     return true;
   }
   if (pathname === base + "catalog.json") {
+    const catalog = Buffer.from(
+      JSON.stringify({
+        version: 1,
+        frame: { width: 640, height: 360, columns: 8 },
+        attribution: astralPetAttribution,
+        packs: Object.fromEntries(
+          Object.entries(packs).map(([role, pack]) => [
+            role,
+            {
+              ...pack,
+              portrait: pack.portrait + buildQuery,
+              actions: pack.actions.map((action) => ({
+                ...action,
+                url: action.url + buildQuery,
+              })),
+            },
+          ]),
+        ),
+      }),
+    );
     res.writeHead(200, {
       ...headers,
       "content-type": "application/json; charset=utf-8",
@@ -84,12 +97,16 @@ export async function serveAstralPetAssets(req, res, pathname) {
     res.end();
     return true;
   }
-  res.writeHead(200, {
-    ...headers,
-    "content-type": "image/webp",
-    "content-length": info.size,
-  });
-  if (req.method === "HEAD") res.end();
-  else pipeline(createReadStream(file), res, () => {});
+  if (
+    writeStaticHeaders(req, res, {
+      headers: { ...headers, "content-type": "image/webp" },
+      size: info.size,
+      etag: `W/"${buildQuery}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}"`,
+      immutable: !!buildQuery && url.search === buildQuery,
+    })
+  ) {
+    if (req.method === "HEAD") res.end();
+    else pipeline(createReadStream(file), res, () => {});
+  }
   return true;
 }

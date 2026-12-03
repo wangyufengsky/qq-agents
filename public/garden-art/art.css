@@ -239,7 +239,7 @@
   --garden-olive: #355b46;
   --garden-line: #c8c7a9;
   --garden-muted: #5c6351;
-  background: linear-gradient(#faf8edf4, #faf8edf4), url("paper.webp");
+  background: linear-gradient(#faf8edf4, #faf8edf4), url("./paper.webp");
   border: 1px solid #c8c7a9;
   border-radius: 15px;
   color: var(--garden-ink);

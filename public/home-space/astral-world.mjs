@@ -1,4 +1,8 @@
 import { bindAstralPets } from "./astral-pet.mjs";
+import {
+  createProjectionPoll,
+  projectionAccessDenied,
+} from "./projection-poll.mjs";
 
 const byId = (id) => document.getElementById(id);
 const paperRoute = () =>
@@ -14,9 +18,10 @@ const shell = byId("astral-home");
 shell.hidden = initialPaper;
 paper.hidden = !initialPaper;
 
-window.addEventListener("hashchange", () => {
-  // Each shell owns its data refresh timers and focus lifecycle.
+let changeWorldRoute;
+window.addEventListener("hashchange", (event) => {
   if (initialPaper !== paperRoute()) location.reload();
+  else changeWorldRoute?.(event);
 });
 
 function element(tag, attributes = {}, text) {
@@ -51,6 +56,7 @@ const worldEndpoint = "/api/gaia/astral-world";
 const placeHref = (id) => "#place/" + encodeURIComponent(id);
 const kindLabels = {
   garden: "公共花园",
+  island: "公共星屿",
   room: "居民房间",
   living: "公共客厅",
   study: "公共书房",
@@ -165,53 +171,59 @@ function savedPoint(saved, id) {
   return { x: point[0], y: point[1] };
 }
 
+function spiralPoint(slot) {
+  if (!slot) return { x: 0, y: 0 };
+  const ring = Math.ceil((Math.sqrt(slot + 1) - 1) / 2);
+  const side = ring * 2;
+  const offset = slot - (side - 1) ** 2;
+  const step = offset % side;
+  const [x, y] = [
+    [ring, 1 - ring + step],
+    [ring - 1 - step, ring],
+    [-ring, ring - 1 - step],
+    [1 - ring + step, -ring],
+  ][Math.floor(offset / side)];
+  return { x: x * 256, y: y * 206 };
+}
+
 function arrange(places) {
-  const columns = Math.ceil(Math.sqrt(places.length * 1.25));
   return new Map(
-    places.map(({ id }, index) => {
-      const line = Math.floor(index / columns);
-      const column = index % columns;
-      const count = Math.min(columns, places.length - line * columns);
-      return [
-        id,
-        {
-          x: (column - (count - 1) / 2) * 256,
-          y: line * 206 + (column % 2) * 25,
-        },
-      ];
+    places.map(({ id, mapSlot }) => {
+      let seed = 0;
+      for (const char of id) seed = Math.imul(seed, 31) + char.codePointAt(0);
+      return [id, spiralPoint(mapSlot ?? 18 + ((seed >>> 0) % 40))];
     }),
   );
 }
 
-// Keep existing personal positions when a new room occupies the same default slot.
-function restorePositions(defaults, saved) {
+// Personal positions and existing islands take priority over new default slots.
+function restorePositions(defaults, saved, previous) {
   const result = new Map();
   for (const id of defaults.keys()) {
-    const point = savedPoint(saved, id);
+    const point = previous?.get(id) ?? savedPoint(saved, id);
     if (point) result.set(id, point);
   }
-  if (!result.size) return new Map(defaults);
   const available = (point) =>
     [...result.values()].every(
       (other) =>
         Math.abs(other.x - point.x) >= 210 ||
         Math.abs(other.y - point.y) >= 165,
     );
-  const displaced = [];
   for (const [id, point] of defaults) {
     if (result.has(id)) continue;
-    if (available(point)) result.set(id, point);
-    else displaced.push(id);
-  }
-  for (const id of displaced) {
-    const open = [...defaults.values()].find(available);
-    const point = open ?? {
-      x: 0,
-      y: Math.max(...[...result.values()].map((p) => p.y)) + 206,
-    };
-    result.set(id, point);
+    if (available(point)) {
+      result.set(id, point);
+      continue;
+    }
+    let slot = 0;
+    while (!available(spiralPoint(slot))) slot++;
+    result.set(id, spiralPoint(slot));
   }
   return result;
+}
+
+function newBadge() {
+  return element("small", { class: "astral-new", "aria-hidden": "true" }, "新");
 }
 
 function routePlace() {
@@ -265,6 +277,11 @@ async function openWorld() {
     worldPage = byId("astral-world"),
     placePage = byId("astral-place"),
     root = byId("astral-content");
+  const facilityFeedback = element("p", {
+    role: "status",
+    class: "astral-facility-feedback",
+    "data-astral-facility-feedback": "",
+  });
   let snapshot,
     signature,
     module,
@@ -277,13 +294,13 @@ async function openWorld() {
     camera = { x: 0, y: 0, scale: 1 },
     fitted = true,
     ready = false,
-    ticket = 0,
+    activeToken,
     gesture,
     suppressClick = false,
     sceneCleanup,
-    closeEditor,
-    suspendedDesign;
+    closeEditor;
   let roomComposer;
+  const newIslands = new Set();
 
   function announce(text) {
     byId("astral-announcement").textContent = text;
@@ -413,10 +430,19 @@ async function openWorld() {
       });
       const scene = module.renderAstralScene(place, { preview: true });
       scene.setAttribute("aria-hidden", "true");
-      island.append(scene, element("span", {}, place.name));
+      const name = element("span", {}, place.name);
+      if (newIslands.has(place.id)) name.append(newBadge());
+      island.append(scene, name);
       islands.set(place.id, island);
       plane.append(island);
-      row(list, place.name, placeHref(place.id), kindLabels[place.kind]);
+      const entry = row(
+        list,
+        place.name,
+        placeHref(place.id),
+        kindLabels[place.kind],
+      );
+      if (newIslands.has(place.id))
+        entry.querySelector("small").append(newBadge());
     }
     for (const area of places.values()) {
       const island = islands.get(area.parentPlaceId);
@@ -452,30 +478,41 @@ async function openWorld() {
     if (!placePage.contains(trigger)) return;
     const landmark = facilityLandmark(trigger);
     const route = routePlace();
-    const worldId = snapshot?.worldId;
-    const { openAstralFacility } = await import("./app.mjs");
-    if (
-      !ready ||
-      closeEditor ||
-      document.hidden ||
-      routePlace() !== route ||
-      snapshot?.worldId !== worldId
-    )
-      return;
+    const worldId = snapshot.worldId;
+    const active = () =>
+      ready && routePlace() === route && snapshot.worldId === worldId;
+    const retry = () =>
+      openFacility(
+        place,
+        { action, facility },
+        placePage.querySelector(landmark),
+      );
+    const loaded = await globalThis.loadOptionalModule(
+      new URL("./app.mjs", import.meta.url),
+      {
+        status: facilityFeedback,
+        message: "暂时无法打开场所功能。",
+        retry,
+        active,
+      },
+    );
+    if (!loaded || closeEditor || document.hidden) return;
+    if (credential() !== activeToken) return hideAccess();
     // A world poll can replace the scene while the facility module loads.
     trigger = placePage.querySelector(landmark);
     place = places.get(place.id);
     if (!trigger || !place) return;
     if (facility) {
       const facilityId = facility.id;
-      facility = place.facilities?.find(({ id }) => id === facilityId);
+      facility = place.facilities.find(({ id }) => id === facilityId);
       if (!facility) return;
     }
     const previousFocus = document.activeElement;
-    const editor = openAstralFacility({
+    const editor = loaded.openAstralFacility({
       place,
       action: action === "read-story" ? "library" : action,
       facility,
+      onInvalid: hideAccess,
       preview(layout, overview) {
         const root = byId("astral-furniture-content");
         let stage = root.querySelector(".astral-furniture-preview");
@@ -687,6 +724,7 @@ async function openWorld() {
                   connectionId: place.connectionId,
                 }),
               });
+              if (projectionAccessDenied(response)) return hideAccess();
               const result = await response.json();
               if (!response.ok || result.worldReceipt?.status !== "succeeded")
                 throw Error();
@@ -739,40 +777,44 @@ async function openWorld() {
         trigger.onclick = () => void openFacility(place, target, trigger);
         links.append(trigger);
       }
-      facilities.append(
-        element("p", {
-          role: "status",
-          class: "astral-facility-feedback",
-          "data-astral-facility-feedback": "",
-        }),
-      );
+      facilities.append(facilityFeedback);
       if (canDesign) {
         const design = element(
           "button",
           { type: "button", "data-astral-design-trigger": "" },
           "编辑星屿图纸",
         );
-        const openDesign = async (draft) => {
-          const { openAstralDesign } = await import("./astral-design.mjs");
+        const worldId = snapshot.worldId;
+        const openDesign = async () => {
+          const active = () =>
+            ready &&
+            snapshot.worldId === worldId &&
+            routePlace() === place.id &&
+            places.get(place.id).canDesign;
+          const loaded = await globalThis.loadOptionalModule(
+            new URL("./astral-design.mjs", import.meta.url),
+            {
+              status: facilityFeedback,
+              message: "暂时无法打开星屿图纸。",
+              retry: openDesign,
+              active,
+            },
+          );
+          if (!loaded || closeEditor || document.hidden) return;
           const token = credential();
-          if (
-            !token ||
-            closeEditor ||
-            document.hidden ||
-            places.get(routePlace()) !== place
-          )
-            return;
-          const worldId = snapshot.worldId;
-          const editor = openAstralDesign({
-            place,
+          if (token !== activeToken) return hideAccess();
+          const editor = loaded.openAstralDesign({
+            place: places.get(place.id),
             token,
-            draft,
+            onInvalid: hideAccess,
             loadLatest: async (signal) => {
               const response = await fetch(worldEndpoint, {
                 headers: { "x-admin-token": token },
                 cache: "no-store",
                 signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
               });
+              if (projectionAccessDenied(response) || credential() !== token)
+                hideAccess();
               if (!response.ok || credential() !== token) throw Error();
               const data = await response.json();
               const latest =
@@ -797,8 +839,10 @@ async function openWorld() {
             onClose: (conflict) => {
               if (closeEditor !== editor) return;
               closeEditor = undefined;
-              if (design.isConnected) {
-                design.focus();
+              if (routePlace() === place.id) {
+                placePage
+                  .querySelector("[data-astral-design-trigger]")
+                  ?.focus();
                 if (conflict) void refresh();
               }
             },
@@ -806,15 +850,6 @@ async function openWorld() {
           closeEditor = editor;
         };
         design.onclick = () => void openDesign();
-        if (suspendedDesign?.placeId === place.id) {
-          const saved = suspendedDesign;
-          suspendedDesign = undefined;
-          if (
-            saved.token === credential() &&
-            saved.worldId === snapshot.worldId
-          )
-            void openDesign(saved.draft);
-        }
         links.append(design);
       }
       facilities.append(links);
@@ -878,7 +913,10 @@ async function openWorld() {
 
   function renderRoute(focus = false) {
     if (!ready || paperRoute()) return;
-    if (focus) closeEditor?.();
+    if (focus) {
+      closeEditor?.();
+      facilityFeedback.replaceChildren();
+    }
     sceneCleanup?.();
     sceneCleanup = undefined;
     const close = location.hash.startsWith("#place/");
@@ -911,21 +949,10 @@ async function openWorld() {
     }
   }
 
-  function hideWorld(
-    message,
-    { login = false, retry = false, preserveDraft = false } = {},
-  ) {
-    if (preserveDraft) {
-      const draft = closeEditor?.captureDraft?.();
-      if (draft && draft.token === credential() && snapshot)
-        suspendedDesign = {
-          draft,
-          worldId: snapshot.worldId,
-          placeId: routePlace(),
-          token: draft.token,
-        };
-    } else suspendedDesign = undefined;
-    ticket++;
+  function hideWorld(message, { login = false, retry = false } = {}) {
+    roomComposer = undefined;
+    activeToken = undefined;
+    newIslands.clear();
     if (gesture) {
       if (map.hasPointerCapture(gesture.pointer))
         map.releasePointerCapture(gesture.pointer);
@@ -947,6 +974,9 @@ async function openWorld() {
     closeEditor?.();
     closeEditor = undefined;
     plane.replaceChildren();
+    facilityFeedback.replaceChildren();
+    byId("astral-topology-status").replaceChildren();
+    byId("astral-scene-status").replaceChildren();
     for (const id of ["astral-place", "astral-places", "astral-residents"])
       byId(id).replaceChildren();
     gate.hidden = false;
@@ -965,78 +995,111 @@ async function openWorld() {
     }
   }
 
-  async function refresh() {
+  function hideAccess() {
+    projection.invalidate("登录已失效或当前没有权限。", { login: true });
+  }
+
+  const projection = createProjectionPoll({
+    root: shell,
+    clear: hideWorld,
+    read: readWorld,
+  });
+  const { refresh } = projection;
+
+  async function readWorld(signal) {
     const token = credential();
     if (!token) {
-      hideWorld("请先在管理台登录。", { login: true });
+      projection.invalidate("请先在管理台登录。", { login: true });
       return;
     }
-    const current = ++ticket;
-    try {
-      const response = await fetch(worldEndpoint, {
-        headers: { "x-admin-token": token },
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
-      });
-      if (current !== ticket || document.hidden) return;
-      if ([401, 403].includes(response.status) || credential() !== token) {
-        hideWorld("登录已失效或当前没有权限。", { login: true });
-        return;
-      }
-      const value = await response.json();
-      if (!response.ok) {
-        hideWorld(
-          value.error === "GAIA_ACTIVATION_REQUIRED"
-            ? "Gaia 世界尚未启用。"
-            : "暂时无法读取 Gaia 世界。",
-          { retry: true, preserveDraft: true },
-        );
-        return;
-      }
-      const nextSignature = JSON.stringify(value);
-      if (nextSignature === signature || gesture || closeEditor) return;
-      module ??= await import("./astral-scene.mjs");
-      if (current !== ticket || document.hidden || credential() !== token)
-        return;
-      const nextKey = "qq-agents:astral-layout:" + value.worldId;
-      if (
-        suspendedDesign &&
-        (suspendedDesign.token !== token ||
-          suspendedDesign.worldId !== value.worldId ||
-          suspendedDesign.placeId !== routePlace() ||
-          !value.places.some(
-            (place) => place.id === suspendedDesign.placeId && place.canDesign,
-          ))
-      )
-        suspendedDesign = undefined;
-      if (nextKey !== layoutKey) fitted = true;
-      layoutKey = nextKey;
-      // Capture the active facility at redraw time, even if focus moved during the fetch.
-      const landmark =
-        snapshot?.worldId === value.worldId &&
-        placePage.dataset.placeId === routePlace() &&
-        placePage.contains(document.activeElement) &&
-        facilityLandmark(document.activeElement);
-      snapshot = value;
-      places = new Map(value.places.map((place) => [place.id, place]));
-      const saved = getStorage(layoutKey);
-      startPositions = arrange(
-        value.places.filter((place) => !places.has(place.parentPlaceId)),
-      );
-      positions = restorePositions(startPositions, saved);
-      renderMap();
-      ready = true;
-      signature = nextSignature;
-      renderRoute();
-      if (landmark && document.activeElement === document.body)
-        placePage.querySelector(landmark)?.focus({ preventScroll: true });
-    } catch {
-      if (current === ticket)
-        hideWorld("读取世界时连接中断，请重试。", {
-          retry: true,
-          preserveDraft: true,
-        });
+    if (activeToken && activeToken !== token) {
+      hideAccess();
+      return;
     }
+    const response = await fetch(worldEndpoint, {
+      headers: { "x-admin-token": token },
+      cache: "no-store",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    });
+    if (projectionAccessDenied(response) || credential() !== token) {
+      hideAccess();
+      return;
+    }
+    const value = await response.json();
+    if (signal.aborted) return;
+    if (!response.ok) {
+      if (value.error === "GAIA_ACTIVATION_REQUIRED") {
+        projection.invalidate("Gaia 世界尚未启用。", { retry: true });
+        return;
+      }
+      throw Error("ASTRAL_WORLD_UNAVAILABLE");
+    }
+    const current = snapshot?.places.find(({ id }) => id === routePlace());
+    const next = value.places.find(({ id }) => id === routePlace());
+    if (
+      (snapshot && snapshot.worldId !== value.worldId) ||
+      (current && (!next || current.ownerAgentId !== next.ownerAgentId))
+    ) {
+      projection.invalidate("星屿世界已更新，请重新读取。", { retry: true });
+      return;
+    }
+    if (!module) {
+      const status = byId("astral-scene-status");
+      module = await globalThis.loadOptionalModule(
+        new URL("./astral-scene.mjs", import.meta.url),
+        {
+          status,
+          message: "暂时无法加载星屿画面。",
+          retry: refresh,
+          active: () => !signal.aborted,
+        },
+      );
+      if (!module) byId("astral-status").textContent = "";
+    }
+    if (!module || signal.aborted) return;
+    activeToken = token;
+    projection.renew();
+    const nextSignature = JSON.stringify(value);
+    if (nextSignature === signature || gesture || closeEditor) return;
+    const nextKey = "qq-agents:astral-layout:" + value.worldId;
+    const added = snapshot
+      ? value.places.filter(
+          ({ id, kind }) => kind === "island" && !places.has(id),
+        )
+      : [];
+    for (const { id } of added) newIslands.add(id);
+    if (nextKey !== layoutKey) fitted = true;
+    else if (added.length && !worldPage.hidden) fitted = false;
+    layoutKey = nextKey;
+    // Capture the active facility at redraw time, even if focus moved during the fetch.
+    const landmark =
+      snapshot &&
+      placePage.dataset.placeId === routePlace() &&
+      placePage.contains(document.activeElement) &&
+      facilityLandmark(document.activeElement);
+    const previous = snapshot && positions;
+    snapshot = value;
+    places = new Map(value.places.map((place) => [place.id, place]));
+    startPositions = arrange(
+      value.places.filter((place) => !places.has(place.parentPlaceId)),
+    );
+    positions = restorePositions(
+      startPositions,
+      getStorage(layoutKey),
+      previous,
+    );
+    renderMap();
+    ready = true;
+    signature = nextSignature;
+    const { scrollX, scrollY } = window;
+    renderRoute();
+    window.scrollTo(scrollX, scrollY);
+    if (added.length)
+      announce(
+        "新增公共星屿：" + added.map(({ name }) => name).join("、") + "。",
+      );
+    if (landmark && document.activeElement === document.body)
+      placePage.querySelector(landmark)?.focus({ preventScroll: true });
   }
 
   map.addEventListener("click", (event) => {
@@ -1174,26 +1237,29 @@ async function openWorld() {
     fit();
   };
   const expand = byId("astral-expand");
-  expand.onclick = async () => {
-    const { openAstralTopology } = await import("./astral-topology.mjs");
+  async function openExpansion() {
+    const loaded = await globalThis.loadOptionalModule(
+      new URL("./astral-topology.mjs", import.meta.url),
+      {
+        status: byId("astral-topology-status"),
+        message: "暂时无法打开扩建面板。",
+        retry: openExpansion,
+        active: () => ready && !worldPage.hidden,
+      },
+    );
+    if (!loaded || closeEditor || document.hidden) return;
     const token = credential();
-    if (!token || closeEditor || !ready || worldPage.hidden) return;
-    closeEditor = openAstralTopology({
+    if (token !== activeToken) return hideAccess();
+    closeEditor = loaded.openAstralTopology({
       places: [...places.values()].filter(
         (place) => !places.has(place.parentPlaceId),
       ),
       edges: snapshot.edges,
       token,
-      onSaved: async ({ action, placeId, name }) => {
+      onInvalid: hideAccess,
+      onSaved: async ({ action }) => {
         await refresh();
-        fit();
-        if (action === "create-island")
-          islands.get(placeId)?.focus({ preventScroll: true });
-        announce(
-          action === "connect"
-            ? "已新增双向航路。"
-            : `已新增公共岛屿「${name}」。`,
-        );
+        if (action === "connect") announce("已新增双向航路。");
       },
       onClose: (saved) => {
         closeEditor = undefined;
@@ -1203,7 +1269,8 @@ async function openWorld() {
         }
       },
     });
-  };
+  }
+  expand.onclick = openExpansion;
   byId("astral-retry").onclick = () => void refresh();
   shell.querySelector(".astral-skip").onclick = (event) => {
     event.preventDefault();
@@ -1212,31 +1279,13 @@ async function openWorld() {
   new ResizeObserver(() => {
     if (fitted) fit();
   }).observe(map);
-  window.addEventListener("hashchange", (event) => {
-    if (
-      !paperRoute() &&
-      closeEditor?.approveClose &&
-      !closeEditor.approveClose()
-    ) {
+  changeWorldRoute = (event) => {
+    if (closeEditor?.approveClose && !closeEditor.approveClose()) {
       history.replaceState(null, "", event.oldURL);
       return;
     }
     renderRoute(true);
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden)
-      hideWorld("正在重新验证连接…", { preserveDraft: true });
-    else void refresh();
-  });
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) {
-      hideWorld("正在重新验证连接…", { preserveDraft: true });
-      void refresh();
-    }
-  });
-  setInterval(() => {
-    if (!document.hidden && ready) void refresh();
-  }, 10000);
+  };
   await refresh();
 }
 
@@ -1244,7 +1293,14 @@ if (initialPaper) {
   document.title = "纸页小窝";
   for (const style of document.querySelectorAll("[data-paper-style]"))
     style.media = "all";
-  await import("./app.mjs");
+  const status = byId("gate").querySelector("p");
+  const loadPaper = () =>
+    globalThis.loadOptionalModule(new URL("./app.mjs", import.meta.url), {
+      status,
+      message: "暂时无法打开纸页小窝。",
+      retry: loadPaper,
+    });
+  await loadPaper();
 } else {
   for (const style of document.querySelectorAll("[data-astral-shared]"))
     style.media = "all";

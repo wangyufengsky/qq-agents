@@ -1,10 +1,21 @@
 /* global document, window */
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { createServer } from "../src/server.mjs";
+import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { config, fixture } from "./helpers.mjs";
+
+async function capture(page, name) {
+  const directory = process.env.XINGYU_SCREENSHOT_DIR;
+  if (directory) {
+    await mkdir(directory, { recursive: true });
+    await page.screenshot({ path: path.join(directory, name + ".png") });
+  }
+}
 
 test("Astral World renders the live graph, preserves a personal layout and opens the room on desktop and mobile", async (t) => {
   let executablePath;
@@ -35,10 +46,10 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   page.setDefaultTimeout(8000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
-    const setInterval = window.setInterval.bind(window);
-    window.setInterval = (callback, delay, ...args) => {
+    const setTimeout = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => {
       if (delay === 10_000) window.pollAstralWorld ??= callback;
-      return setInterval(callback, delay, ...args);
+      return setTimeout(callback, delay, ...args);
     };
   });
   await page.goto(base + "/home-space/");
@@ -300,50 +311,61 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     () => document.activeElement.dataset.instance === "society:table:living",
   );
 
-  const replaced = await tableHotspot.evaluate(async (trigger) => {
-    const fetch = window.fetch;
-    let releaseGraph;
-    let graphRequested;
-    const responseReady = new Promise((resolve) => (graphRequested = resolve));
-    const graphReady = new Promise((resolve) => (releaseGraph = resolve));
-    window.fetch = async (input, options) => {
-      const response = await fetch(input, options);
-      if (input !== "/api/gaia/astral-world") return response;
-      const graph = await response.json();
-      return {
-        status: response.status,
-        ok: response.ok,
-        json() {
-          graphRequested(graph);
-          return graphReady;
-        },
-      };
-    };
-    try {
-      window.pollAstralWorld();
-      const graph = await responseReady;
-      releaseGraph({ ...graph, refreshed: true });
-      // Run the queued world refresh before the facility's dynamic import resumes.
-      trigger.dispatchEvent(
-        new window.KeyboardEvent("keydown", {
-          key: "Enter",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      await new Promise((resolve) => window.requestAnimationFrame(resolve));
-      return !trigger.isConnected;
-    } finally {
-      window.fetch = fetch;
+  await page.goto("about:blank");
+  const worldRoute = "**/api/gaia/astral-world";
+  const facilityModule = "**/home-space/app.mjs";
+  const releaseWorld = Promise.withResolvers();
+  const releaseModule = Promise.withResolvers();
+  const description = "客厅场景已有更新。";
+  let initialWorldRead = true;
+  await page.route(worldRoute, async (route) => {
+    if (initialWorldRead) {
+      initialWorldRead = false;
+      await route.continue();
+      return;
     }
+    await releaseWorld.promise;
+    const response = await route.fetch();
+    const next = await response.json();
+    next.places.find(({ id }) => id === living.id).description = description;
+    await route.fulfill({ response, json: next });
   });
-  assert.equal(replaced, true);
-  await tablePanel.getByText("所在场所 · " + living.name).waitFor();
-  assert.equal(new URL(page.url()).hash, livingHash);
-  await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
-  await page.waitForFunction(
-    () => document.activeElement.dataset.instance === "society:table:living",
-  );
+  await page.route(facilityModule, async (route) => {
+    await releaseModule.promise;
+    await route.continue();
+  });
+  try {
+    // Start with a cold facility module, then keep it pending through the redraw.
+    await page.goto(base + "/home-space/" + livingHash);
+    await tableHotspot.waitFor();
+    const staleTrigger = await tableHotspot.elementHandle();
+    await Promise.all([
+      page.waitForRequest(facilityModule),
+      staleTrigger.press("Enter"),
+    ]);
+    releaseWorld.resolve();
+    await page.evaluate(() => window.pollAstralWorld());
+    await page.locator("#astral-place").getByText(description).waitFor();
+    assert.equal(
+      await staleTrigger.evaluate((node) => node.isConnected),
+      false,
+    );
+    assert.equal(await tablePanel.isVisible(), false);
+    const newTrigger = await tableHotspot.elementHandle();
+
+    releaseModule.resolve();
+    await tablePanel.getByText("所在场所 · " + living.name).waitFor();
+    assert.equal(new URL(page.url()).hash, livingHash);
+    await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
+    await page.waitForFunction(
+      (node) => document.activeElement === node,
+      newTrigger,
+    );
+  } finally {
+    releaseWorld.resolve();
+    releaseModule.resolve();
+    await Promise.all([page.unroute(worldRoute), page.unroute(facilityModule)]);
+  }
 
   const furnishing = page.getByRole("button", { name: "布置空间" });
   await furnishing.click();
@@ -441,20 +463,50 @@ test("Astral World renders the live graph, preserves a personal layout and opens
       await route.abort("connectionreset");
     } else await route.continue();
   });
+  const islandPositions = () =>
+    scene.evaluateAll((nodes) =>
+      Object.fromEntries(
+        nodes.map((node) => [
+          node.dataset.placeId,
+          [node.style.left, node.style.top],
+        ]),
+      ),
+    );
+  const originalPositions = await islandPositions();
+  const originalCamera = await plane.evaluate((node) => node.style.transform);
   await expand.click();
   const appendIsland = expansion.getByRole("button", { name: "新增岛屿" });
   assert.equal(await appendIsland.isEnabled(), false);
   await expansion.getByRole("textbox", { name: "岛屿名称" }).fill("观星岛");
   await expansion.getByLabel("相连的公共岛屿").selectOption(garden.id);
+  await page.evaluate(() => {
+    const restore = window.crypto.randomUUID.bind(window.crypto);
+    window.crypto.randomUUID = () => {
+      window.crypto.randomUUID = restore;
+      return "10000000-0000-4000-8000-000000000002";
+    };
+  });
   await appendIsland.click();
   await expansion.getByText("暂时无法确认更新结果，可重试相同内容。").waitFor();
   await appendIsland.click();
   await expansion.waitFor({ state: "hidden" });
   assert.deepEqual(drafts[1], drafts[0]);
-  await page
+  const newEntry = page
     .locator("#astral-places")
-    .getByRole("link", { name: "观星岛" })
+    .getByRole("link", { name: /观星岛/ });
+  await newEntry.getByText("公共星屿").waitFor();
+  assert.equal(await newEntry.locator(".astral-new").textContent(), "新");
+  await page
+    .locator("#astral-announcement")
+    .getByText("新增公共星屿：观星岛。")
     .waitFor();
+  const currentPositions = await islandPositions();
+  for (const [id, point] of Object.entries(originalPositions))
+    assert.deepEqual(currentPositions[id], point);
+  assert.equal(
+    await plane.evaluate((node) => node.style.transform),
+    originalCamera,
+  );
   const expanded = await readWorld();
   const added = expanded.places.filter(({ name }) => name === "观星岛");
   assert.equal(added.length, 1);
@@ -499,6 +551,40 @@ test("Astral World renders the live graph, preserves a personal layout and opens
         ({ from, to }) => from === edge.from && to === edge.to,
       ),
     );
+  for (const [index, name] of ["风铃岛", "云杉岛"].entries())
+    saveAstralTopology(runtime, {
+      action: "create-island",
+      requestId: "10000000-0000-4000-8000-00000000000" + index,
+      name,
+      from: garden.id,
+    });
+  await page.evaluate(() => window.pollAstralWorld());
+  const fresh = await readWorld();
+  const islandIds = fresh.places.filter(({ kind }) => kind === "island");
+  assert.equal(islandIds.length, 3);
+  const styles = await page
+    .locator(".astral-island svg.astral-scene")
+    .evaluateAll(
+      (nodes, ids) =>
+        nodes
+          .filter((node) =>
+            ids.includes(node.closest("button").dataset.placeId),
+          )
+          .map((node) =>
+            node
+              .querySelector("defs")
+              .innerHTML.replace(/astral-\d+-/g, "scene-"),
+          ),
+      islandIds.map(({ id }) => id),
+    );
+  assert.equal(styles.length, 3);
+  assert.equal(new Set(styles).size, 3);
+  const afterRemoteExpansion = await islandPositions();
+  for (const [id, point] of Object.entries(originalPositions))
+    assert.deepEqual(afterRemoteExpansion[id], point);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole("button", { name: "全景" }).click();
+  await capture(page, "1.5-three-expansion-islands");
   assert.deepEqual(errors, []);
 });
 
@@ -554,12 +640,18 @@ test("public design protects drafts, reconciles concurrent changes and restores 
   });
   await page.waitForFunction(() => window.location.hash === "#place/living");
   assert.equal(await field.inputValue(), JSON.stringify(draft));
+  await page.clock.install();
+  const originalField = await field.elementHandle();
   await page.evaluate(() => window.setHiddenForTest(true));
-  await dialog.waitFor({ state: "hidden" });
-  assert.equal(await page.locator("#astral-place").isHidden(), true);
-  await page.evaluate(() => window.setHiddenForTest(false));
-  await dialog.getByText("已恢复尚未保存的草稿。").waitFor();
+  await page.clock.fastForward(30_000);
+  assert.equal(await page.locator("#astral-place").isVisible(), true);
+  assert.equal(await dialog.isVisible(), true);
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/gaia/astral-world")),
+    page.evaluate(() => window.setHiddenForTest(false)),
+  ]);
   assert.equal(await field.inputValue(), JSON.stringify(draft));
+  assert.equal(await originalField.evaluate((node) => node.isConnected), true);
 
   const tooLarge = {
     ...draft,
@@ -720,4 +812,214 @@ test("root login opens Astral World and the explicit console survives history an
   await deep.locator("#content").waitFor();
   assert.equal(deep.url(), base + "/?view=links");
   assert.deepEqual(errors, []);
+});
+
+test("world and paper projections retain the open draft during interruption and clear it on expiry or authorization loss", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const cfg = config(2);
+  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
+  const { runtime } = fixture(t, { cfg });
+  runtime.syncGaia();
+  runtime.gaia.worldFor("agent-0");
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+
+  for (const variant of [
+    {
+      endpoint: "**/api/gaia/astral-world",
+      hash: "#place/living",
+      view: "#astral-place",
+      draft: "textarea[aria-label='星屿图纸 JSON']",
+      launcher: "编辑星屿图纸",
+      status: "#astral-status",
+      denied: 401,
+    },
+    {
+      endpoint: "**/api/home/overview",
+      hash: "#living",
+      view: "#home-content",
+      draft: "#palette",
+      launcher: "布置",
+      status: "#gate p",
+      denied: 403,
+    },
+  ]) {
+    const page = await browser.newPage({
+      viewport: { width: 420, height: 620 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(8000);
+    await page.clock.install();
+    await page.addInitScript((admin) => {
+      sessionStorage.setItem("qq-unified-token", admin);
+      let hidden = false;
+      Object.defineProperty(document, "hidden", { get: () => hidden });
+      window.visibilityForTest = (value) => {
+        hidden = value;
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+    }, token);
+    let network = "online";
+    let checks = 0;
+    await page.route(variant.endpoint, async (route) => {
+      checks++;
+      if (network === "offline") await route.abort("internetdisconnected");
+      else if (network === "denied")
+        await route.fulfill({
+          status: variant.denied,
+          json: { error: "UNAUTHORIZED" },
+        });
+      else await route.continue();
+    });
+    await page.goto(base + "/home-space/" + variant.hash);
+    const view = page.locator(variant.view);
+    await view.waitFor();
+    const launch = page.getByRole("button", {
+      name: variant.launcher,
+      exact: true,
+    });
+    await launch.click();
+    const field = page.locator(variant.draft);
+    const draftText = variant.denied === 401 ? "本地草稿" : "rose";
+    if (variant.denied === 401) await field.fill(draftText);
+    else await field.selectOption(draftText);
+    await page.evaluate(() => window.scrollTo(0, 75));
+    const scroll = await page.evaluate(() => window.scrollY);
+    const element = await (
+      variant.denied === 401 ? field : page.locator("#stage .book-page")
+    ).elementHandle();
+
+    const count = checks;
+    await page.evaluate(() => window.visibilityForTest(true));
+    await page.clock.fastForward(30_000);
+    assert.equal(checks, count);
+    assert.equal(await element.evaluate((node) => node.isConnected), true);
+    await Promise.all([
+      page.waitForResponse(variant.endpoint),
+      page.evaluate(() => window.visibilityForTest(false)),
+    ]);
+    assert.equal(await field.inputValue(), draftText);
+
+    const notice = page.locator(".home-connection-notice");
+    network = "offline";
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await notice.getByText(/连接不稳/).waitFor();
+    assert.equal(await view.isVisible(), true);
+    assert.equal(await field.inputValue(), draftText);
+    if (variant.denied === 401)
+      await capture(page, "1.2-short-interruption-with-draft");
+
+    for (let index = 0; index < 2; index++) {
+      const failed = page.waitForEvent("requestfailed", {
+        predicate: (request) =>
+          request.url().endsWith(variant.endpoint.slice(2)),
+      });
+      await page.clock.runFor(10_001);
+      await failed;
+    }
+    await notice.getByText(/已暂时隐藏页面/).waitFor();
+    await view.waitFor({ state: "hidden" });
+    assert.equal(await element.evaluate((node) => node.isConnected), true);
+
+    network = "online";
+    await notice.getByRole("button", { name: "重试" }).click();
+    await notice.waitFor({ state: "hidden" });
+    assert.equal(await view.isVisible(), true);
+    assert.equal(await field.inputValue(), draftText);
+    assert.equal(new URL(page.url()).hash, variant.hash);
+    assert.equal(await page.evaluate(() => window.scrollY), scroll);
+
+    await page.evaluate(() => window.visibilityForTest(true));
+    await page.clock.fastForward(45_100);
+    await page
+      .locator(variant.status)
+      .getByText(/连接验证已到期/)
+      .waitFor();
+    assert.equal(await element.evaluate((node) => node.isConnected), false);
+    network = "online";
+    await page.evaluate(() => window.visibilityForTest(false));
+    await view.waitFor();
+
+    network = "denied";
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page
+      .locator(variant.status)
+      .getByText(/登录已失效/)
+      .waitFor();
+    await view.waitFor({ state: "hidden" });
+    await page.close();
+  }
+});
+
+test("a failed facility entry retries with a fresh URL and a failed dependency offers complete reload", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const cfg = config(1);
+  cfg.gaia = { avatarRoles: ["agent-0"] };
+  const { runtime } = fixture(t, { cfg });
+  runtime.syncGaia();
+  runtime.gaia.worldFor("agent-0");
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+
+  for (const module of ["app.mjs", "book.mjs"]) {
+    const page = await browser.newPage({
+      viewport: { width: 1150, height: 840 },
+      reducedMotion: "reduce",
+    });
+    await page.addInitScript((admin) => {
+      sessionStorage.setItem("qq-unified-token", admin);
+    }, token);
+    page.setDefaultTimeout(8000);
+    let continueAfterFailure = module === "app.mjs";
+    const requests = [];
+    const errors = [];
+    page.on("pageerror", ({ message }) => errors.push(message));
+    await page.route(
+      (url) => url.pathname === "/home-space/" + module,
+      async (route) => {
+        requests.push(route.request().url());
+        if (requests.length > 1 && continueAfterFailure) await route.continue();
+        else await route.abort("internetdisconnected");
+      },
+    );
+    await page.goto(base + "/home-space/#place/living");
+    const open = page.getByRole("button", { name: "打开留言板", exact: true });
+    await open.click();
+    const notice = page.locator("[data-astral-facility-feedback]");
+    await notice.getByText(/暂时无法打开场所功能/).waitFor();
+    if (module === "app.mjs") await capture(page, "1.6-facility-retry");
+    await notice.getByRole("button", { name: "重试", exact: true }).click();
+    if (module === "book.mjs") {
+      const reload = notice.getByRole("button", { name: "重新载入页面" });
+      await reload.waitFor();
+      continueAfterFailure = true;
+      await Promise.all([page.waitForNavigation(), reload.click()]);
+      assert.equal(new URL(page.url()).hash, "#place/living");
+      await open.click();
+    } else
+      assert.ok(requests.some((url) => new URL(url).searchParams.has("retry")));
+    await page.getByRole("dialog", { name: "客厅留言板" }).waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });

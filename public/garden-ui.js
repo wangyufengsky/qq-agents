@@ -181,14 +181,31 @@ function renderGarden() {
   const page = $("#garden-page");
   const panel = page.querySelector("[data-garden-body]");
   const message = page.querySelector("[data-garden-status]");
-  let state,
+  let settingsBase,
     shared,
     workspace,
     busy = false,
-    pendingAction;
-  const show = (next, receipt) => {
+    pendingAction,
+    settingsDirty = false;
+  const beforeUnload = (event) => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const setSettingsDirty = (dirty) => {
+    if (settingsDirty === dirty) return;
+    settingsDirty = dirty;
+    if (dirty) globalThis.addEventListener("beforeunload", beforeUnload);
+    else globalThis.removeEventListener("beforeunload", beforeUnload);
+  };
+  // Catalog and condition buttons can edit the form without an input event.
+  const settingsObserver = new MutationObserver(() => setSettingsDirty(true));
+  const trackSettingsEdit = ({ target }) => {
+    if (target.closest("[data-garden-settings]")) setSettingsDirty(true);
+  };
+  page.addEventListener("input", trackSettingsEdit);
+  page.addEventListener("change", trackSettingsEdit);
+  const show = (next, receipt, resetSettings = false) => {
     if (!page.isConnected) return;
-    state = next;
     if (!next.initialized) {
       panel.innerHTML = gardenInitializeMarkup(next);
       return;
@@ -208,7 +225,18 @@ function renderGarden() {
         ${gardenEventTrialMarkup(current.settings.weather)}`,
       onStatus: (text) => (message.textContent = text),
     });
-    workspace.draw(next, receipt);
+    workspace.draw(next, receipt, {
+      preserveSettings: settingsDirty,
+      resetSettings,
+    });
+    if (!settingsDirty) {
+      settingsBase = next;
+      settingsObserver.disconnect();
+      settingsObserver.observe(panel.querySelector("[data-garden-settings]"), {
+        childList: true,
+        subtree: true,
+      });
+    }
   };
   const run = async (operation, success = "") => {
     if (busy) return;
@@ -237,18 +265,37 @@ function renderGarden() {
       page.removeAttribute("aria-busy");
     }
   };
-  const refresh = async () => show(await api("/api/home-garden"));
+  const refresh = (success = "") =>
+    void run(async () => {
+      if (!shared) {
+        const loading = globalThis.loadOptionalModule(
+          "/garden-art/workspace.js",
+          {
+            status: message,
+            message: "花园工作台加载失败。",
+            retry: () => refresh(success),
+            active: () => page.isConnected,
+          },
+        );
+        message.textContent = "读取花园…";
+        shared = await loading;
+        if (!shared || !page.isConnected) return;
+        message.textContent = "";
+      }
+      show(await api("/api/home-garden"));
+      return success;
+    });
   page.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button || busy) return;
     if (button.hasAttribute("data-garden-refresh"))
-      return void run(refresh, "花园已刷新");
+      return refresh("花园已刷新");
     if (button.hasAttribute("data-add-crop")) {
       const form = button.form;
       if (!form.reportValidity()) return;
       const id = form.querySelector("[data-crop-id]").value.trim();
       const key = form.querySelector("[data-crop-parent]").value;
-      const { settings } = gardenFormSettings(form, state);
+      const { settings } = gardenFormSettings(form, settingsBase);
       if (
         !/^[a-z][a-z0-9-]{0,39}$/.test(id) ||
         Object.hasOwn(settings.crops, id)
@@ -339,19 +386,30 @@ function renderGarden() {
         "已开园",
       );
     if (form.hasAttribute("data-garden-settings"))
-      void run(
-        async () =>
-          show(
-            await api(
-              "/api/home-garden/settings",
-              gardenFormSettings(form, state),
-            ),
-          ),
-        "设置已保存",
-      );
+      void run(async () => {
+        form.inert = true;
+        try {
+          const next = await api(
+            "/api/home-garden/settings",
+            gardenFormSettings(form, settingsBase),
+          );
+          setSettingsDirty(false);
+          show(next, "", true);
+          return "设置已保存";
+        } finally {
+          form.inert = false;
+        }
+      });
   });
-  void run(async () => {
-    shared = await import("/garden-art/workspace.js");
-    await refresh();
-  });
+  refresh();
+  return {
+    refresh,
+    confirmLeave: () =>
+      !settingsDirty ||
+      globalThis.confirm("花园设置有未保存的修改，确定离开花园？"),
+    dispose() {
+      settingsObserver.disconnect();
+      setSettingsDirty(false);
+    },
+  };
 }

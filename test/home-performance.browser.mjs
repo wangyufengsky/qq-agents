@@ -111,7 +111,11 @@ try {
           ) &&
           performance
             .getEntriesByType("resource")
-            .some((r) => r.name.endsWith(".woff2") && r.encodedBodySize > 0),
+            .some(
+              (r) =>
+                new URL(r.name).pathname.endsWith(".woff2") &&
+                r.encodedBodySize > 0,
+            ),
       ),
     );
     const cold = await page.evaluate(() => {
@@ -129,6 +133,13 @@ try {
       `${scenario.name}: first page does not load every furniture variant`,
       cold.resources.filter((r) => r.path.includes("/assets/")).length <
         Object.keys(catalog).length,
+    );
+    check(
+      `${scenario.name}: cold page transfers at most 1.5 MB of fonts`,
+      cold.resources
+        .filter((resource) => resource.path.endsWith(".woff2"))
+        .reduce((total, resource) => total + resource.transferred, 0) <=
+        1_500_000,
     );
     check(
       `${scenario.name}: cold page remains within the measured 12 MiB resource budget`,
@@ -238,7 +249,9 @@ try {
           .getEntriesByType("resource")
           .slice(start)
           .filter(
-            (r) => r.name.includes("/assets/") || r.name.endsWith(".woff2"),
+            (r) =>
+              r.name.includes("/assets/") ||
+              new URL(r.name).pathname.endsWith(".woff2"),
           )
           .reduce((n, r) => n + r.transferSize, 0),
       warmStart,
@@ -272,8 +285,8 @@ try {
     (value) => sessionStorage.setItem("qq-unified-token", value),
     token,
   );
-  await context.route("**/*.woff2", (r) => r.abort());
-  await context.route("**/assets/door.webp", (r) => r.abort());
+  await context.route("**/*.woff2?v=*", (r) => r.abort());
+  await context.route("**/assets/door.webp?v=*", (r) => r.abort());
   const page = await context.newPage();
   await page.goto(base + "/home-space/#hall/1");
   await ready(page, "#hall/1");

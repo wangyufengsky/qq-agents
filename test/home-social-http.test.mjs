@@ -190,7 +190,7 @@ test("home social scripts and styles are served from the fixed packaged whitelis
     const res = await f.request("/home-space/" + file);
     assert.equal(res.status, 200);
     assert.ok(res.headers.get("content-type").startsWith(type));
-    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal(res.headers.get("cache-control"), "no-cache");
   }
   assert.equal(
     (await f.request("/home-space/private-social.json")).status,

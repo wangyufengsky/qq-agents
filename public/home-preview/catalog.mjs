@@ -477,3 +477,8 @@ export const catalog = {
       "QQ Agents commissioned AI artwork; see docs/AI-HOME-ASSETS.md",
   },
 };
+
+/** @param {{file:string,sha256:string}} asset */
+export function paperAssetUrl(asset, base = import.meta.url) {
+  return new URL(`${asset.file}?v=${asset.sha256.slice(0, 16)}`, base).href;
+}
