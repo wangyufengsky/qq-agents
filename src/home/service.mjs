@@ -148,7 +148,7 @@ export class HomeService {
   }
   /** @param {string} type @param {string} [agentId] */
   target(type, agentId) {
-    if (!["living", "hall", "room"].includes(type))
+    if (!["living", "hall", "room", "study"].includes(type))
       throw Error("HOME_SCENE_INVALID");
     if (type === "room") return "room:" + this.generation(agentId || "");
     if (agentId !== undefined) throw Error("HOME_SCENE_INVALID");
@@ -156,6 +156,14 @@ export class HomeService {
   }
   /** @param {string} type @param {string} [agentId] */
   read(type, agentId) {
+    if (
+      type === "study" &&
+      !this.runtime.gaia
+        .layoutDatabase()
+        .prepare("SELECT 1 FROM places WHERE id='study' AND access='public'")
+        .get()
+    )
+      throw Error("HOME_SOURCE_DENIED");
     const key = this.target(type, agentId),
       result =
         type === "room"
@@ -174,7 +182,11 @@ export class HomeService {
           ? this.rooms.store.revision(this.generation(agentId || ""))
           : 0,
       rosterRevision: this.rosterRevision(),
-      capabilities: { read: true, write: type !== "room", publish: false },
+      capabilities: {
+        read: true,
+        write: type === "living" || type === "hall",
+        publish: false,
+      },
     };
   }
   /** @template T @param {(store:HomeStore,options?:Parameters<HomeStore["commit"]>[5])=>T} use */

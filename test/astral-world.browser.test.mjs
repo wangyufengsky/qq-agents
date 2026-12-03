@@ -58,15 +58,33 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.reload();
   await page.locator("#astral-world").waitFor();
   const scene = page.locator(".astral-island");
-  assert.equal(await scene.count(), graph.places.length);
+  const visiblePlaces = graph.places.filter((place) => !place.parentPlaceId);
+  assert.equal(await scene.count(), visiblePlaces.length);
+  assert.ok(visiblePlaces.some((place) => place.id === "study"));
+  const hall = graph.places.find((place) => place.id === "hall");
+  assert.equal(hall.parentPlaceId, "living");
+  assert.equal(
+    await page.locator('.astral-island[data-place-id="hall"]').count(),
+    0,
+  );
+  assert.equal(
+    await page
+      .locator('.astral-island[data-place-id="living"] > .astral-area-preview')
+      .count(),
+    1,
+  );
+  const visibleIds = new Set(visiblePlaces.map((place) => place.id));
+  const visibleEdges = graph.edges.filter(
+    ({ from, to }) => visibleIds.has(from) && visibleIds.has(to),
+  );
   const routeCount = (edges) =>
     new Set(edges.map(({ from, to }) => JSON.stringify([from, to].sort())))
       .size;
   assert.equal(
     await page.locator(".astral-routes line").count(),
-    routeCount(graph.edges),
+    routeCount(visibleEdges),
   );
-  const connected = graph.places.find(({ id }) => id === graph.edges[0].from);
+  const connected = visiblePlaces.find(({ id }) => id === visibleEdges[0].from);
   assert.ok(connected);
   const island = page.getByRole("button", {
     name: connected.name,
@@ -115,6 +133,25 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.getByRole("button", { name: "重置布局" }).click();
   assert.equal(await line.getAttribute("x1"), defaultX);
 
+  // A pre-upgrade personal position can occupy the new study's default slot.
+  const studyIsland = page.locator('.astral-island[data-place-id="study"]');
+  const studyPosition = () =>
+    studyIsland.evaluate((node) => [
+      parseFloat(node.style.left),
+      parseFloat(node.style.top),
+    ]);
+  const studyDefault = await studyPosition();
+  await page.evaluate(
+    ({ key, id, position }) => {
+      localStorage.setItem(key, JSON.stringify({ [id]: position }));
+    },
+    { key: storageKey, id: connected.id, position: studyDefault },
+  );
+  await page.reload();
+  await studyIsland.waitFor();
+  assert.equal(Number(await line.getAttribute("x1")), studyDefault[0]);
+  assert.notDeepEqual(await studyPosition(), studyDefault);
+  await page.getByRole("button", { name: "重置布局" }).click();
   await island.focus();
   await page.keyboard.press("Shift+ArrowRight");
   assert.equal(Number(await line.getAttribute("x1")), Number(defaultX) + 24);
@@ -151,6 +188,22 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     .locator("#astral-places")
     .getByRole("link", { name: living.name })
     .click();
+  const areas = page.getByRole("navigation", { name: living.name + "区域" });
+  await areas.getByRole("link", { name: hall.name }).click();
+  await page.waitForURL(base + "/home-space/#place/hall");
+  assert.equal(
+    await page.locator("#astral-place h1").textContent(),
+    living.name,
+  );
+  await page.reload();
+  await areas.getByRole("link", { name: hall.name }).waitFor();
+  assert.equal(
+    await areas
+      .getByRole("link", { name: hall.name })
+      .getAttribute("aria-current"),
+    "page",
+  );
+  await areas.getByRole("link", { name: living.name }).click();
   const design = page.getByRole("button", { name: "编辑星屿图纸" });
   await design.click();
   const dialog = page.getByRole("dialog", { name: "星屿图纸" });
@@ -198,10 +251,110 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     undefined,
   );
 
-  await page.getByRole("link", { name: "布置空间" }).click();
-  await page.locator("#editor").waitFor();
-  assert.equal(new URL(page.url()).hash, "#living");
-  await page.locator("#paper-world").click();
+  const livingHash = "#place/" + living.id;
+  const boardHotspot = page.locator('#astral-place [data-instance="board"]');
+  await boardHotspot.press("Enter");
+  const board = page.getByRole("dialog", { name: "客厅留言板" });
+  await board.locator(".board-wall").waitFor();
+  assert.equal(new URL(page.url()).hash, livingHash);
+  await board.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "board",
+  );
+
+  const table = living.facilities.find(({ kind }) => kind === "table");
+  assert.ok(table);
+  const tableHotspot = page.locator(
+    '#astral-place [data-instance="society:table:living"]',
+  );
+  await tableHotspot.press("Enter");
+  const tablePanel = page.getByRole("dialog", { name: table.label });
+  await tablePanel.getByText("所在场所 · " + living.name).waitFor();
+  assert.equal(new URL(page.url()).hash, livingHash);
+  await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "society:table:living",
+  );
+
+  const furnishing = page.getByRole("button", { name: "布置空间" });
+  await furnishing.click();
+  const editor = page.getByRole("dialog", { name: "室内布置" });
+  await editor.locator("#editor").waitFor();
+  await editor.locator("#palette").selectOption("blue");
+  await editor.getByRole("button", { name: "保存布置" }).click();
+  await editor.getByText("布置已保存。").waitFor();
+  await editor.getByRole("button", { name: "关闭布置" }).click();
+  assert.equal(new URL(page.url()).hash, livingHash);
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "edit",
+  );
+  assert.equal(
+    (await readWorld()).places.find(({ id }) => id === living.id).layout
+      .palette,
+    "blue",
+  );
+
+  const room = graph.places.find(({ kind }) => kind === "room");
+  assert.ok(room);
+  await page.goto(base + "/home-space/#place/" + encodeURIComponent(room.id));
+  const intro = page.getByRole("button", { name: "查看介绍卡" });
+  await intro.click();
+  const introDialog = page.getByRole("dialog", { name: "介绍卡" });
+  await introDialog.locator(".home-text-card").first().waitFor();
+  await introDialog.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "intro",
+  );
+  await page.getByRole("button", { name: "查看礼物" }).click();
+  const gifts = page.getByRole("dialog", { name: "礼物展示" });
+  await gifts.locator(".gift-shelf").waitFor();
+  await gifts.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("button", { name: "查看信件" }).click();
+  const letters = page.getByRole("dialog", { name: /的信件/ });
+  await letters.locator(".social-letters").waitFor();
+  await letters.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("button", { name: "查看布置" }).click();
+  await editor
+    .getByText("这间房由房主自主布置。这里可以查看当前摆设。")
+    .waitFor();
+  assert.equal(
+    await editor.getByRole("button", { name: "保存布置" }).count(),
+    0,
+  );
+  await editor.getByRole("button", { name: "关闭布置" }).click();
+
+  await page.goto(base + "/home-space/#place/study");
+  const shelf = page.locator('#astral-place [data-instance="shelf"]');
+  await shelf.press("Enter");
+  const library = page.getByRole("dialog", { name: "故事书架" });
+  await library.getByLabel("搜书名或作者").waitFor();
+  assert.equal(new URL(page.url()).hash, "#place/study");
+  await library.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "shelf",
+  );
+
+  await page.getByRole("link", { name: "写故事" }).click();
+  await page.getByRole("button", { name: "＋ 开一本书" }).click();
+  await page.getByLabel("书名", { exact: true }).fill("桌上的星图");
+  await page.getByLabel("第一段").fill("她在书房窗边铺开星图。");
+  await page.getByRole("button", { name: "保存开篇" }).click();
+  await page.getByLabel("接着写下去").fill("星图带他们看到了归航的小船。");
+  await page.getByRole("button", { name: "提出结尾" }).click();
+  await page.getByRole("button", { name: "预览入馆" }).click();
+  await page.getByLabel("简介", { exact: true }).fill("书房里的故事。");
+  await page.getByRole("button", { name: "确认入馆" }).click();
+  await page.getByText("已入馆", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "返回书房" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "desk",
+  );
+  assert.equal(new URL(page.url()).hash, "#place/study");
+  await page.getByRole("button", { name: "阅读故事" }).click();
+  await library.getByRole("button", { name: /桌上的星图/ }).click();
+  await library.getByText("她在书房窗边铺开星图。").waitFor();
+  await library.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("link", { name: "返回星图" }).click();
   await page.locator("#astral-world").waitFor();
   assert.ok(
     await page.evaluate(
@@ -265,7 +418,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const connectedWorld = await readWorld();
   assert.equal(
     await page.locator(".astral-routes line").count(),
-    routeCount(graph.edges) + 2,
+    routeCount(visibleEdges) + 2,
   );
   assert.equal(connectedWorld.places.length, expanded.places.length);
   for (const edge of [
@@ -476,12 +629,14 @@ test("root login opens Astral World and the explicit console survives history an
   await page.goto(base + "/");
   await page.waitForURL(base + "/home-space/");
   await page.goto(base + "/home-space/#place/living");
-  await page.getByRole("link", { name: "打开参观小册" }).click();
-  await page.locator("#reader").waitFor();
-  assert.equal(new URL(page.url()).hash, "#living");
-  await page.goBack();
-  await page.locator("#astral-place").waitFor();
+  await page.getByRole("button", { name: "打开参观小册" }).click();
+  const guide = page.getByRole("dialog", { name: "参观小册" });
+  await guide.waitFor();
   assert.equal(new URL(page.url()).hash, "#place/living");
+  await guide.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "guide",
+  );
   await page.goto(base + "/home-space/?open=guide");
   await page.locator("#reader").waitFor();
   assert.equal(new URL(page.url()).hash, "#living");

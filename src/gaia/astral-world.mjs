@@ -13,7 +13,12 @@ import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
 /** @type {Record<string,string>} */
-const placeNames = { hall: "门廊", living: "公共客厅", garden: "公共花园" };
+const placeNames = {
+  hall: "门廊",
+  living: "公共客厅",
+  garden: "公共花园",
+  study: "公共书房",
+};
 /** @type {Record<string,string>} */
 const facilityNames = { bench: "长椅", table: "公共桌" };
 
@@ -177,10 +182,21 @@ export function astralHomePlace(
     const roles = occupants(runtime, db);
     const owner = type === "room" ? runtime.agent(ownerAgentId) : undefined;
     const id = owner ? roles.get(owner.id)?.roomId : type;
+    const worldId =
+      type === "study"
+        ? db
+            .prepare(
+              "SELECT w.id FROM world w JOIN places p ON p.id='study' AND p.access='public'",
+            )
+            .get()?.id
+        : undefined;
+    if (type === "study" && typeof worldId !== "string")
+      throw Error("HOME_SOURCE_DENIED");
     return {
       id: id ?? "room",
       kind: type,
       name: owner ? owner.name + "的房间" : placeNames[type],
+      ...(typeof worldId === "string" && { sourceWorldId: worldId }),
       ...(owner
         ? {
             ownerAgentId: owner.id,
@@ -279,7 +295,15 @@ export function isPublicAstralIslandSource(runtime, source) {
     const db = runtime.gaia.layoutDatabase();
     return (
       db.prepare("SELECT id FROM world").get()?.id === source.worldId &&
-      Boolean(expansionIsland(db, source.placeId))
+      Boolean(
+        source.placeId === "study"
+          ? db
+              .prepare(
+                "SELECT 1 FROM places WHERE id='study' AND access='public'",
+              )
+              .get()
+          : expansionIsland(db, source.placeId),
+      )
     );
   });
 }
@@ -295,6 +319,9 @@ export function astralWorld(runtime) {
     const rooms = new Map(
       [...roles.values()].map((v) => [v.roomId, v.resident]),
     );
+    const livingExists = db
+      .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
+      .get();
     const places = db
       .prepare(
         `SELECT p.id,p.access,COALESCE(i.label,s.label) AS label FROM places p
@@ -314,7 +341,7 @@ export function astralWorld(runtime) {
         const name = owner
           ? owner.name + "的房间"
           : String(row.label ?? placeNames[id] ?? id);
-        const layout = ["room", "hall", "living"].includes(kind)
+        const layout = ["room", "hall", "living", "study"].includes(kind)
           ? furnishings(runtime, kind, owner?.id, undefined)
           : {};
         const garden = kind === "garden" ? bedsAndServices(db) : undefined;
@@ -326,6 +353,7 @@ export function astralWorld(runtime) {
             ...(owner
               ? { ownerAgentId: owner.id, ownerArt: owner.art }
               : { canDesign: true, ...publicDesign(db, id) }),
+            ...(kind === "hall" && livingExists && { parentPlaceId: "living" }),
             ...layout,
             ...garden,
             facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
@@ -344,6 +372,7 @@ export function astralWorld(runtime) {
       .map((row) => ({ from: String(row.from_id), to: String(row.to_id) }));
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
+      entryPlaceId: visible.has("living") ? "living" : null,
       places,
       edges,
     };

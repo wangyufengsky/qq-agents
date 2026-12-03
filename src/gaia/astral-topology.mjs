@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { connectLivingToHallNeighbors } from "./community-routes.mjs";
 import { z } from "zod";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 
@@ -103,6 +104,8 @@ export function saveAstralTopology(runtime, input) {
     `,
       )
       .run(action.from, placeId, placeId, action.from);
+    if (action.from === "hall" || placeId === "hall")
+      connectLivingToHallNeighbors(db);
     if (action.action === "connect" && link.changes)
       event.run(
         "habitat.astral-route-created",

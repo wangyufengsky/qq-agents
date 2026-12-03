@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { connectLivingToHallNeighbors } from "./community-routes.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
   activityAction,
@@ -150,6 +151,7 @@ function build(ctx, row) {
   ctx.db
     .prepare("INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)")
     .run(row.place_id, id, id, row.place_id);
+  if (row.place_id === "hall") connectLivingToHallNeighbors(ctx.db);
   ctx.db
     .prepare("INSERT INTO creation_spaces VALUES(?,?,?,?,?,?,?,?)")
     .run(

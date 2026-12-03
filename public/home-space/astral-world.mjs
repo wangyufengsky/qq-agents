@@ -67,38 +67,49 @@ const labels = {
   "write-story": "写故事",
 };
 
-function paperHref(place, action) {
-  let route = place.kind;
-  if (route === "room") {
-    if (!place.ownerAgentId) return null;
-    route += "/" + encodeURIComponent(place.ownerAgentId);
-  } else if (!["living", "hall", "study"].includes(route)) return null;
-  return "/home-space/" + (action ? "?open=" + action : "") + "#" + route;
-}
+const localRoomActions = new Set([
+  "board",
+  "guide",
+  "intro",
+  "works",
+  "gifts",
+  "letters",
+  "read-story",
+  "edit",
+]);
 
 function placeActions(place) {
-  const actions = new Map();
-  if (place.kind === "garden") {
-    actions.set("打开花园", "/?view=garden");
-    for (const facility of place.facilities || []) {
-      const type = facility.kind || facility.id;
-      const label = facility.label || facility.name;
-      if (label) actions.set(label, facilityHref(type));
-    }
+  const actions = [];
+  if (place.kind === "garden") actions.push(["打开花园", "/?view=garden"]);
+  for (const facility of place.facilities || []) {
+    const type = facility.kind || facility.id;
+    const label = facility.label || facility.name;
+    if (!label) continue;
+    actions.push([
+      label,
+      place.kind === "garden"
+        ? facilityHref(type)
+        : { action: "facility", facility },
+    ]);
   }
-  const legacy = paperHref(place);
-  if (legacy) {
-    actions.set("打开纸页场景", legacy);
-    if (place.kind !== "study")
-      actions.set("布置空间", paperHref(place, "edit"));
-  }
+  if (["living", "hall", "room"].includes(place.kind))
+    actions.push([
+      place.kind === "room" ? "查看布置" : "布置空间",
+      {
+        action: "edit",
+      },
+    ]);
   const keys =
     {
       living: ["board", "guide"],
       study: ["read-story", "write-story"],
       room: ["intro", "works", "gifts", "letters"],
     }[place.kind] || [];
-  for (const key of keys) actions.set(labels[key], actionHref(place, key));
+  for (const action of keys)
+    actions.push([
+      labels[action],
+      localRoomActions.has(action) ? { action } : actionHref(place, action),
+    ]);
   return actions;
 }
 
@@ -110,25 +121,23 @@ function facilityHref(type) {
 }
 
 function actionHref(place, action) {
-  if (action.startsWith("plot:") && /^\d+$/.test(action.slice(5)))
+  if (
+    place.kind === "garden" &&
+    action.startsWith("plot:") &&
+    /^\d+$/.test(action.slice(5))
+  )
     return "/?view=garden&plot=" + action.slice(5);
-  if (action.startsWith("facility:")) return facilityHref(action.slice(9));
+  if (action.startsWith("facility:") && place.kind === "garden")
+    return facilityHref(action.slice(9));
   if (action.startsWith("resident:"))
     return "/?view=atlas&agentId=" + encodeURIComponent(action.slice(9));
   switch (action) {
-    case "living":
-    case "study":
-    case "hall":
-    case "back":
-      return "/home-space/#" + (action === "back" ? "hall" : action);
     case "garden":
       return "/?view=garden";
-    case "read-story":
-      return "/home-space/stories/?shelf=library";
     case "write-story":
-      return "/home-space/stories/";
+      return "/home-space/stories/?return=astral-study";
     default:
-      return Object.hasOwn(labels, action) ? paperHref(place, action) : null;
+      return null;
   }
 }
 
@@ -164,6 +173,37 @@ function arrange(places) {
       ];
     }),
   );
+}
+
+// Keep existing personal positions when a new room occupies the same default slot.
+function restorePositions(defaults, saved) {
+  const result = new Map();
+  for (const id of defaults.keys()) {
+    const point = savedPoint(saved, id);
+    if (point) result.set(id, point);
+  }
+  if (!result.size) return new Map(defaults);
+  const available = (point) =>
+    [...result.values()].every(
+      (other) =>
+        Math.abs(other.x - point.x) >= 210 ||
+        Math.abs(other.y - point.y) >= 165,
+    );
+  const displaced = [];
+  for (const [id, point] of defaults) {
+    if (result.has(id)) continue;
+    if (available(point)) result.set(id, point);
+    else displaced.push(id);
+  }
+  for (const id of displaced) {
+    const open = [...defaults.values()].find(available);
+    const point = open ?? {
+      x: 0,
+      y: Math.max(...[...result.values()].map((p) => p.y)) + 206,
+    };
+    result.set(id, point);
+  }
+  return result;
 }
 
 function routePlace() {
@@ -332,7 +372,7 @@ async function openWorld() {
     lines = [];
     const drawn = new Set();
     for (const { from, to } of snapshot.edges) {
-      if (from === to || !places.has(from) || !places.has(to)) continue;
+      if (from === to || !positions.has(from) || !positions.has(to)) continue;
       // A round trip shares one visible route while Gaia retains both directions.
       const pair = JSON.stringify([from, to].sort());
       if (drawn.has(pair)) continue;
@@ -348,6 +388,15 @@ async function openWorld() {
     const residents = panel("居民所在地");
     const directory = element("ul", { class: "astral-list" });
     for (const place of places.values()) {
+      const parent = places.get(place.parentPlaceId);
+      for (const resident of place.residents || [])
+        row(
+          directory,
+          resident.name,
+          placeHref(place.id),
+          parent ? parent.name + " · " + place.name : place.name,
+        );
+      if (parent) continue;
       const island = element("button", {
         type: "button",
         class: "astral-island",
@@ -359,8 +408,14 @@ async function openWorld() {
       islands.set(place.id, island);
       plane.append(island);
       row(list, place.name, placeHref(place.id), kindLabels[place.kind]);
-      for (const resident of place.residents || [])
-        row(directory, resident.name, placeHref(place.id), place.name);
+    }
+    for (const area of places.values()) {
+      const island = islands.get(area.parentPlaceId);
+      if (!island) continue;
+      const inset = module.renderAstralScene(area, { preview: true });
+      inset.classList.add("astral-area-preview");
+      inset.setAttribute("aria-hidden", "true");
+      island.append(inset);
     }
     const residentArea = byId("astral-residents");
     residentArea.replaceChildren();
@@ -371,8 +426,8 @@ async function openWorld() {
     byId("astral-expand").hidden = ![...places.values()].some(
       (place) => place.canDesign === true,
     );
-    byId("astral-world-summary").textContent = places.size
-      ? `${places.size} 个地点 · ${lines.length} 条航路`
+    byId("astral-world-summary").textContent = islands.size
+      ? `${islands.size} 个地点 · ${lines.length} 条航路`
       : "世界暂时没有场所。";
     for (const selector of [
       "#astral-zoom-out",
@@ -382,6 +437,67 @@ async function openWorld() {
     ])
       document.querySelector(selector).disabled = !places.size;
     renderCoordinates();
+  }
+
+  async function openFacility(place, { action, facility }, trigger) {
+    const { openAstralFacility } = await import("./app.mjs");
+    if (
+      !ready ||
+      closeEditor ||
+      document.hidden ||
+      !placePage.contains(trigger)
+    )
+      return;
+    const landmark = trigger.dataset.instance
+      ? `[data-instance="${CSS.escape(trigger.dataset.instance)}"]`
+      : `[data-astral-facility="${CSS.escape(trigger.dataset.astralFacility || action)}"]`;
+    const route = routePlace();
+    const editor = openAstralFacility({
+      place,
+      action: action === "read-story" ? "library" : action,
+      facility,
+      preview(layout, overview) {
+        const root = byId("astral-furniture-content");
+        let stage = root.querySelector(".astral-furniture-preview");
+        if (!stage) {
+          stage = element("div", {
+            class: "astral-stage astral-furniture-preview",
+          });
+          root.prepend(stage);
+        }
+        const descriptions = place.sceneObjects?.length
+          ? place.sceneObjects.map(({ id, name }) => ({ id, name }))
+          : undefined;
+        stage.replaceChildren(
+          module.renderAstralScene(
+            {
+              ...place,
+              layout,
+              sceneObjects: descriptions,
+              residentIds: overview.residents.map(({ id }) => id),
+            },
+            { preview: true },
+          ),
+        );
+      },
+      async onClose({ message, modified }) {
+        if (closeEditor !== editor) return;
+        closeEditor = undefined;
+        if (modified && !document.hidden) await refresh();
+        if (routePlace() !== route || !ready) return;
+        if (message) {
+          const feedback = placePage.querySelector(
+            "[data-astral-facility-feedback]",
+          );
+          if (feedback) feedback.textContent = message;
+        }
+        (trigger.isConnected
+          ? trigger
+          : placePage.querySelector(landmark)
+        )?.focus({ preventScroll: true });
+      },
+    });
+    if (editor) closeEditor = editor;
   }
 
   function renderPlace(place) {
@@ -400,22 +516,67 @@ async function openWorld() {
     placePage.replaceChildren(header);
     if (!place) return title;
     if (place.description) header.append(element("p", {}, place.description));
+    const parent = places.get(place.parentPlaceId) ?? place;
+    const areas = [...places.values()].filter(
+      (area) => area.parentPlaceId === parent.id,
+    );
+    if (areas.length) {
+      title.textContent = parent.name;
+      const nav = element("nav", {
+        class: "astral-areas",
+        "aria-label": parent.name + "区域",
+      });
+      for (const area of [parent, ...areas]) {
+        const link = element("a", { href: placeHref(area.id) }, area.name);
+        if (area.id === place.id) link.setAttribute("aria-current", "page");
+        nav.append(link);
+      }
+      header.append(nav);
+    }
 
     const grid = element("div", { class: "astral-place-grid" });
     const stage = element("div", { class: "astral-stage" });
     const scene = module.renderAstralScene(place, {
-      onActivate(action) {
-        const owner = action.startsWith("room:") ? action.slice(5) : null;
-        const destinationKind = action === "back" ? "hall" : action;
-        const destination = [...places.values()].find((target) =>
-          owner
-            ? target.kind === "room" && target.ownerAgentId === owner
-            : target.kind === destinationKind,
+      onActivate(action, detail) {
+        const trigger = stage.querySelector(
+          `[data-instance="${CSS.escape(detail?.id || "")}"]`,
         );
+        if (localRoomActions.has(action)) {
+          void openFacility(place, { action }, trigger);
+          return;
+        }
+        if (action.startsWith("facility:") && place.kind !== "garden") {
+          const facility = place.facilities?.find(
+            ({ id }) => id === detail?.id,
+          );
+          if (facility)
+            void openFacility(place, { action: "facility", facility }, trigger);
+          return;
+        }
+        const owner = action.startsWith("room:") ? action.slice(5) : null;
+        const destinationId =
+          action === "back" ? snapshot.entryPlaceId : action;
+        const destination = owner
+          ? [...places.values()].find(
+              (target) =>
+                target.kind === "room" && target.ownerAgentId === owner,
+            )
+          : ["living", "study", "hall"].includes(destinationId)
+            ? places.get(destinationId)
+            : undefined;
         const href = destination
           ? placeHref(destination.id)
           : actionHref(place, action);
-        if (href) location.assign(href);
+        if (href) {
+          location.assign(href);
+          return;
+        }
+        const message = "这个入口目前没有可用地点。";
+        const feedback = placePage.querySelector(
+          "[data-astral-facility-feedback]",
+        );
+        if (feedback) feedback.textContent = message;
+        else announce(message);
       },
     });
     stage.append(scene);
@@ -423,11 +584,43 @@ async function openWorld() {
     const aside = element("aside", { class: "astral-place-aside" });
     const actions = placeActions(place);
     const canDesign = place.canDesign === true;
-    if (actions.size || canDesign) {
+    if (actions.length || canDesign) {
       const facilities = panel("场所功能");
       const links = element("div", { class: "astral-actions" });
-      for (const [label, href] of actions)
-        links.append(element("a", { href }, label));
+      for (const [label, target] of actions) {
+        if (typeof target === "string") {
+          links.append(
+            element(
+              "a",
+              {
+                href: target,
+                ...(label === labels["write-story"] && {
+                  "data-astral-facility": "write-story",
+                }),
+              },
+              label,
+            ),
+          );
+          continue;
+        }
+        const trigger = element(
+          "button",
+          {
+            type: "button",
+            "data-astral-facility": target.facility?.id || target.action,
+          },
+          label,
+        );
+        trigger.onclick = () => void openFacility(place, target, trigger);
+        links.append(trigger);
+      }
+      facilities.append(
+        element("p", {
+          role: "status",
+          class: "astral-facility-feedback",
+          "data-astral-facility-feedback": "",
+        }),
+      );
       if (canDesign) {
         const design = element(
           "button",
@@ -530,11 +723,18 @@ async function openWorld() {
       section.append(list);
       aside.append(section);
     }
-    const neighbors = new Set();
-    for (const edge of lines) {
-      if (edge.from === place.id) neighbors.add(edge.to);
-      if (edge.to === place.id) neighbors.add(edge.from);
-    }
+    // Areas keep their own routes. Gaia lists exits in the direction a resident can travel.
+    const neighbors = new Set(
+      snapshot.edges
+        .filter(
+          ({ from, to }) =>
+            from === place.id &&
+            to !== parent.id &&
+            places.has(to) &&
+            !places.get(to).parentPlaceId,
+        )
+        .map(({ to }) => to),
+    );
     const routes = panel("相邻航路");
     if (neighbors.size) {
       const list = element("ul", { class: "astral-list" });
@@ -567,6 +767,18 @@ async function openWorld() {
       ? renderPlace(places.get(routePlace()))
       : byId("astral-world-title");
     if (!close && fitted) fit();
+    const storyReturn =
+      new URLSearchParams(location.search).get("focus") === "write-story";
+    if (storyReturn && close && routePlace() === "study") {
+      const desk =
+        placePage.querySelector('[data-instance="desk"][role="button"]') ||
+        placePage.querySelector('[data-astral-facility="write-story"]');
+      if (desk) {
+        history.replaceState(null, "", "/home-space/" + location.hash);
+        desk.focus();
+        return;
+      }
+    }
     if (focus) {
       window.scrollTo(0, 0);
       heading.focus({ preventScroll: true });
@@ -676,13 +888,10 @@ async function openWorld() {
       snapshot = value;
       places = new Map(value.places.map((place) => [place.id, place]));
       const saved = getStorage(layoutKey);
-      startPositions = arrange([...places.values()]);
-      positions = new Map(
-        [...startPositions].map(([id, point]) => [
-          id,
-          savedPoint(saved, id) || point,
-        ]),
+      startPositions = arrange(
+        value.places.filter((place) => !places.has(place.parentPlaceId)),
       );
+      positions = restorePositions(startPositions, saved);
       renderMap();
       ready = true;
       signature = nextSignature;
@@ -836,7 +1045,9 @@ async function openWorld() {
     const token = credential();
     if (!token || closeEditor || !ready || worldPage.hidden) return;
     closeEditor = openAstralTopology({
-      places: [...places.values()],
+      places: [...places.values()].filter(
+        (place) => !places.has(place.parentPlaceId),
+      ),
       edges: snapshot.edges,
       token,
       onSaved: async ({ action, placeId, name }) => {
@@ -901,6 +1112,8 @@ if (initialPaper) {
     style.media = "all";
   await import("./app.mjs");
 } else {
+  for (const style of document.querySelectorAll("[data-astral-shared]"))
+    style.media = "all";
   setupAttribution();
   await openWorld();
 }

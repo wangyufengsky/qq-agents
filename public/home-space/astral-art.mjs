@@ -889,6 +889,28 @@ Object.assign(library, {
     plank(1, -6, -1, 2, 0.8, "$honey"),
     plank(3, -3, 7, -1, 0.45, "$wood"),
   ],
+  "study-writing-desk": [
+    use("light-desk", 0, 0, 1.12),
+    poly(
+      [
+        [-12, -10],
+        [6, -5],
+        [6, 0],
+        [-12, -5],
+      ],
+      "$wood",
+      "$timber",
+    ),
+    el(-5, -5, 1.05, 0.75, "$gold"),
+    use("paper-book", 5, -13, 0.65),
+    el(10, -13, 1.4, 1.1, "$ink"),
+    plank(11, -13, 14, -19, 0.7, "$gold"),
+  ],
+  "study-library": [
+    use("bookcase", 0, 0, 1.05),
+    use("bookcase", 22, 9, 0.93),
+    use("paper-book", 9, 5, 0.58),
+  ],
   "standing-lamp": [
     el(0, 0, 6, 2.6, "$wood"),
     plank(0, 0, 0, -22, 2, "$timber"),

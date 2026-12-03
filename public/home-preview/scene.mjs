@@ -65,7 +65,7 @@ export function validateScene(value, template, catalog) {
     !["scene-preview-only", "scene-layout"].includes(String(value.kind)) ||
     typeof value.sceneId !== "string" ||
     !(value.kind === "scene-layout"
-      ? /^(living|hall|room)$/.test(value.sceneId)
+      ? /^(living|hall|room|study)$/.test(value.sceneId)
       : /^(living|study|hall|room-[1-8])$/.test(value.sceneId)) ||
     value.templateId !== template.templateId ||
     value.templateId !==

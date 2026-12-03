@@ -11,7 +11,13 @@
       data-paper-style
       href="/home-preview/style.css"
     />
-    <link rel="stylesheet" media="not all" data-paper-style href="/board.css" />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      data-astral-shared
+      href="/board.css"
+    />
     <link
       rel="stylesheet"
       media="not all"
@@ -22,6 +28,7 @@
       rel="stylesheet"
       media="not all"
       data-paper-style
+      data-astral-shared
       href="/garden-art/art.css"
     />
     <link
@@ -34,14 +41,17 @@
       rel="stylesheet"
       media="not all"
       data-paper-style
+      data-astral-shared
       href="/home-space/social.css"
     />
     <link
       rel="stylesheet"
       media="not all"
       data-paper-style
+      data-astral-shared
       href="/home-space/letters.css"
     />
+    <link rel="stylesheet" href="/home-space/stories.css" />
     <script src="/board-ui.js" defer></script>
     <script type="module" src="/home-space/astral-world.mjs"></script>
   </head>
@@ -265,6 +275,24 @@
         </section>
         <section id="astral-place" class="astral-place" hidden></section>
       </main>
+      <dialog
+        id="astral-furniture"
+        class="astral-dialog"
+        aria-labelledby="astral-furniture-title"
+      >
+        <div class="astral-room-dialog-head">
+          <h2 id="astral-furniture-title">室内布置</h2>
+          <button
+            id="astral-close-furniture"
+            type="button"
+            aria-label="关闭布置"
+          >
+            ×
+          </button>
+        </div>
+        <div id="astral-furniture-content"></div>
+        <p id="astral-furniture-status" role="status"></p>
+      </dialog>
       <footer class="astral-footer">
         <details id="astral-pet-attribution">
           <summary>桌宠素材署名</summary>

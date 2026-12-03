@@ -60,10 +60,10 @@ const roomFurniture = {
     nameplate: [2.5, 0, 0.72, "nameplate"],
     window: [1.1, 0, 1.3, "wood-window"],
     curtains: [1.1, 0, 1.3, "wood-curtains"],
-    desk: [1.3, 2.2, 1.5, "workbench", "write-story"],
-    lamp: [1.15, 2.2, 0.8, "desk-lamp"],
-    manuscript: [1.45, 2.15, 0.84, "paper-book"],
-    shelf: [4.7, 0.8, 1.5, "bookcase", "read-story"],
+    desk: [1.55, 2.55, 1.5, "study-writing-desk", "write-story"],
+    lamp: [1.25, 2.55, 0.8, "desk-lamp"],
+    manuscript: [1.7, 2.55, 0.84, "paper-book"],
+    shelf: [4.05, 0.9, 1.25, "study-library", "read-story"],
     rug: [3.3, 3.35, 1.58, "round-rug"],
   },
 };
@@ -284,6 +284,11 @@ export function renderAstralScene(
     ...defaultPalette,
     fabric: kind === "living" ? "#778d6d" : "#8a9876",
     ...(kind === "room" ? ownerPalettes[place.ownerArt] : null),
+    ...(kind === "study" && {
+      fabric: "#7d6787",
+      wall: "#cfc1ba",
+      paper: "#f2dfb6",
+    }),
     ...roomPalettes[place.layout?.palette],
     ...blueprint?.palette,
   };
@@ -372,6 +377,15 @@ export function renderAstralScene(
   else if (kind === "garden" || (!interiors.has(kind) && kind !== "hall"))
     gardenDecorations.forEach(addPart);
 
+  if (kind === "study")
+    addPart({
+      id: "living-entry",
+      name: "回公共客厅",
+      ref: "star-gate",
+      at: [5.25, 3.65],
+      scale: 0.9,
+      action: "living",
+    });
   const actualFurniture = furniture(place);
   const hallIds = actualFurniture
     .map(({ instanceId, id }) => instanceId ?? id)

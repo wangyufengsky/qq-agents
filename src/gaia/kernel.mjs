@@ -1,4 +1,8 @@
 // @ts-check
+import {
+  connectLivingToHallNeighbors,
+  connectLivingToRoom,
+} from "./community-routes.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { ownerForBoundAvatar } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
@@ -157,7 +161,7 @@ export class WorldKernel {
 
   setupCommunity() {
     return withImmediateTransaction(this.db, () => {
-      this.#world();
+      const world = this.#world();
       this.db.exec(`
         INSERT OR IGNORE INTO places(id,access) VALUES('hall','public'),('living','public');
         INSERT OR IGNORE INTO connections(from_id,to_id) VALUES
@@ -168,6 +172,29 @@ export class WorldKernel {
         INSERT OR IGNORE INTO connections(from_id,to_id) SELECT 'hall',room_id FROM avatars;
         INSERT OR IGNORE INTO connections(from_id,to_id) SELECT room_id,'hall' FROM avatars;
       `);
+      const study = this.db
+        .prepare(
+          "INSERT OR IGNORE INTO places(id,access) VALUES('study','public')",
+        )
+        .run();
+      if (
+        this.db
+          .prepare("SELECT 1 FROM places WHERE id='study' AND access='public'")
+          .get()
+      ) {
+        this.db.exec(
+          `INSERT OR IGNORE INTO connections(from_id,to_id) VALUES ('living','study'),('study','living');`,
+        );
+      }
+      if (study.changes)
+        this.#event(world.logical_ms, "habitat.study-opened", {
+          placeId: "study",
+        });
+      connectLivingToHallNeighbors(this.db);
+      for (const { room_id } of this.db
+        .prepare("SELECT room_id FROM avatars")
+        .all())
+        connectLivingToRoom(this.db, String(room_id));
       ensureFacilities(state(this));
     });
   }

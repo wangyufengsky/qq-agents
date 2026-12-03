@@ -21,7 +21,7 @@ export function homeSceneIslandSources(scene) {
     throw Error("HOME_SOURCE_DENIED");
   return [
     ...(scene?.islandSources ?? []),
-    ...(scene?.placeType === "current"
+    ...(["current", "study"].includes(scene?.placeType)
       ? [
           {
             worldId: scene.islandSource?.worldId,
