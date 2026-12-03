@@ -120,6 +120,7 @@ const previewFiles = new Set([
   ...Object.values(catalog).map((asset) => asset.file),
 ]);
 const liveFiles = new Set([
+  "area-kinds.mjs",
   ...["world", "design", "art", "blueprint", "scene", "topology", "pet"].map(
     (name) => `astral-${name}.mjs`,
   ),

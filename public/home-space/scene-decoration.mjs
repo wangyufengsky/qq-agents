@@ -1,4 +1,6 @@
 // @ts-check
+import { areaKind } from "./area-kinds.mjs";
+
 // Both the interactive page and the isolated snapshot decorate the same paper objects.
 /** @param {HTMLElement} node @param {{id:string}} object
  * @param {{type:string,ownerAgentId?:string,residents:{id:string,name:string,state:string,tagline?:string}[]}} options */
@@ -14,11 +16,12 @@ export function decorateSceneObject(
     if (text !== undefined) n.textContent = text;
     return n;
   };
-  if (type !== "hall") {
-    if (object.id === "nameplate") {
+  const decoration = areaKind(type).decorations.paper;
+  if (!decoration) return;
+  if (!decoration.residentDoors) {
+    if (object.id === "nameplate" && decoration.nameplate) {
       const owner = residents.find((r) => r.id === ownerAgentId);
-      const text =
-        type === "room" ? owner?.tagline || owner?.name || "房间" : "书房";
+      const text = decoration.nameplate(owner);
       const ink = el("object-ink ink-nameplate", text);
       ink.title = text;
       node.append(ink);

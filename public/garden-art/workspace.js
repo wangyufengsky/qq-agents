@@ -3,6 +3,7 @@ import { gardenCraftOrigin, giftShelfSlots } from "./gifts.js";
 import * as art from "./art.js";
 
 export { gardenGifts } from "./art.js";
+export { gardenApiPath } from "./garden.js";
 
 export const gardenActions = {
   initialize: "开园",
@@ -94,27 +95,11 @@ const gardenCropName = (state, id) => state.crops[id]?.name || id;
 const gardenButton = (kind, text, main = false, disabled = false) =>
   `<button type="button" class="ghost${main ? " garden-main-action" : ""}" data-garden-act="${kind}"${disabled ? " disabled" : ""}>${text}</button>`;
 
-function gardenHarvestTraits({
-  cropId,
-  harvestStage,
-  ear,
-  leafFront,
-  leafBack,
-}) {
-  const stage = {
-    tender:
-      cropId === "sweet-corn"
-        ? "嫩棒"
-        : cropId === "drift-gourd"
-          ? "嫩葫芦"
-          : "嫩瓜",
-    floating: "可漂流",
-    bloom: "正开花",
-    green: "青荚",
-    silver: "银荚",
-    dry: "干棒",
-    hard: "硬壳",
-  }[harvestStage];
+function gardenHarvestTraits(
+  state,
+  { cropId, harvestStage, ear, leafFront, leafBack },
+) {
+  const stage = state.catalog.crops[cropId].harvestStages[harvestStage];
   return [
     ear == null ? "" : `第 ${ear} 茬`,
     stage,
@@ -127,7 +112,7 @@ function gardenHarvestTraits({
 function gardenLotLabel(state, lot) {
   return [
     gardenCropName(state, lot.cropId),
-    gardenHarvestTraits(lot),
+    gardenHarvestTraits(state, lot),
     gardenQuality[lot.quality],
     `余 ${lot.quantity} 份`,
   ]
@@ -135,8 +120,11 @@ function gardenLotLabel(state, lot) {
     .join(" · ");
 }
 
-function gardenPlotMarkup({ id, plant, sheltered }, bird) {
-  const plantView = plant ? art.gardenPlantSnapshot(plant) : null;
+const cropArt = (state, cropId) =>
+  productArt("crop", state.catalog.crops[cropId].art ?? "generic");
+
+function gardenPlotMarkup(state, { id, plant, sheltered }, bird) {
+  const plantView = plant ? plant.appearance : null;
   const appearance = plantView && art.gardenPlantArt(plantView);
   const status = art.gardenPlotStatus(plantView);
   const label = appearance
@@ -152,10 +140,13 @@ function gardenPlotMarkup({ id, plant, sheltered }, bird) {
           ? "绒叶带银珠"
           : (explorer?.leafShape ??
             (explorer &&
-              gardenHarvestTraits({ cropId: plant.cropId, ...explorer })));
+              gardenHarvestTraits(state, {
+                cropId: plant.cropId,
+                ...explorer,
+              })));
   return `<button type="button" class="garden-plot desktop-garden-tile garden-map-tile" data-stage="${status}" data-soil="${appearance ? appearance.soil : "normal"}" data-plot="${id}" aria-pressed="false">
     <span class="garden-tile-top"><span aria-label="第 ${id} 块">${String(id).padStart(2, "0")}</span></span>
-    ${art.gardenArtMarkup(art.gardenLayers({ plant, sheltered }))}
+    ${art.gardenArtMarkup(art.gardenLayers({ plant: plantView, sheltered }))}
     <strong>${esc(label.name)}</strong><small class="garden-plot-status">${[label.stage, label.moisture].filter(Boolean).join(" · ")}</small>
     ${condition ? `<small class="garden-plot-condition">${esc(condition)}</small>` : ""}
     ${bird?.plot === id && bird.plantId === plant?.id ? '<small class="garden-bird">候鸟歇脚</small>' : ""}
@@ -201,7 +192,7 @@ function gardenPlotDetail(state, plot) {
     100,
     Math.floor((100 * plant.growth) / plant.crop.hours),
   );
-  const { label, soil } = art.gardenPlantArt(art.gardenPlantSnapshot(plant));
+  const { label, soil } = art.gardenPlantArt(plant.appearance);
   return `<article class="garden-inspector" data-garden-detail="${id}">
     <small>第 ${id} 块地</small><h3>${esc(label.name)}</h3><button type="button" data-journal-plant="${esc(plant.id)}">看这株 · 生长手帐</button>
     <p>${sheltered ? "有棚" : "露天"} · ${label.stage}${plant.quality ? " · " + gardenQuality[plant.quality] : ""}</p>
@@ -261,7 +252,7 @@ function gardenWarehouse(state, guideOpen) {
         .filter(([, count]) => count > 0)
         .map(
           ([id, count]) =>
-            `<div class="garden-good" data-search-stock>${productArt("crop", id)}<strong>${esc(gardenCropName(state, id))}</strong><span>${count} 颗</span></div>`,
+            `<div class="garden-good" data-search-stock>${cropArt(state, id)}<strong>${esc(gardenCropName(state, id))}</strong><span>${count} 颗</span></div>`,
         )
         .join("") || "<p>种子库存为空。</p>"
     }</div>
@@ -278,7 +269,7 @@ function gardenWarehouse(state, guideOpen) {
           (
             item,
           ) => `<article class="garden-good garden-harvest" data-search-stock data-harvest="${esc(item.id)}">
-      ${productArt("crop", item.cropId)}<p><strong>${esc(gardenCropName(state, item.cropId))}</strong> · ${item.harvestStage || item.leafFront ? `${esc(gardenHarvestTraits(item))} · ` : ""}${gardenQuality[item.quality]} · 库存 ${item.quantity} · 单价约 ${gardenMoney(item.saleRate)}/份</p>
+      ${cropArt(state, item.cropId)}<p><strong>${esc(gardenCropName(state, item.cropId))}</strong> · ${item.harvestStage || item.leafFront ? `${esc(gardenHarvestTraits(state, item))} · ` : ""}${gardenQuality[item.quality]} · 库存 ${item.quantity} · 单价约 ${gardenMoney(item.saleRate)}/份</p>
       <fieldset${state.pauseReason ? " disabled" : ""}>
         <label>数量<input data-garden-sale-count type="number" required min="1" max="${item.quantity}" step="1" value="1"/></label>
         <p>总价 <output data-sale-total>${gardenMoney(Math.round(item.saleRate))}</output></p>
@@ -450,16 +441,14 @@ function merchantShelf(state, view) {
         return `<small>${gardenQuality[quality]} · ${gardenMoney(Math.round(price))} · 库存 ${lots.reduce((sum, item) => sum + item.quantity, 0)}</small>
           ${buttons("merchant_sell", ({ harvestId }) => lots.some((item) => item.id === harvestId), `卖 1 份${gardenQuality[quality]}`)}`;
       });
-      return `<article class="garden-good">${productArt("crop", offer.cropId)}<strong>${esc(offer.name)}</strong>${tiers.join("")}</article>`;
+      return `<article class="garden-good">${cropArt(state, offer.cropId)}<strong>${esc(offer.name)}</strong>${tiers.join("")}</article>`;
     });
   } else if (view.goods === "gifts" && gifts.length) {
     goods = gifts.map((offer, index) => giftOffer(state, offer, index));
   } else {
     goods = [
       ...buys.map(
-        (
-          offer,
-        ) => `<article class="garden-good">${productArt("crop", offer.cropId)}
+        (offer) => `<article class="garden-good">${cropArt(state, offer.cropId)}
         <strong>${esc(offer.name)}种子</strong>${rate(offer.rate, offer.originalRate)}
         ${buttons("merchant_buy", ({ cropId }) => cropId === offer.cropId, offer.rate > state.balance ? "余额不足" : "买 1 颗")}</article>`,
       ),
@@ -475,30 +464,6 @@ function merchantShelf(state, view) {
   return `${tabs}${sub}<div class="garden-shelf">${goods.join("") || "<p>这个货架暂无商品。</p>"}</div>
     <p class="garden-receipt" role="status">${esc(view.eventReceipt || "营业至本花园日结束。")}</p>`;
 }
-
-const kindLabels = {
-  merchant: "商人来访",
-  visitor: "花园访客",
-  thief: "捣蛋事件",
-  nuisance: "捣蛋事件",
-  blessing: "花园祝福",
-  weather_flip: "天气变化",
-  harvest_bonus: "园艺奖励",
-  mystery_box: "种子盲盒",
-  choice: "花园抉择",
-  story: "花园小景",
-  explorer: "花园探索",
-  table: "花园小聚",
-  memory: "花园现场记忆",
-};
-const effectCopy = {
-  cat: "日终仍未哄走时，它会撤掉一座现有的棚。",
-  aphids: "虫害期间生长减慢，日终仍未除虫时会损失品质。",
-  meteor: "流星划过时，生长中的作物获得成长与品质加成。",
-  dew: "清晨的露水滋润了田间的幼苗。",
-  firefly: "喜阴植物沐浴在萤火虫的微光里。",
-  sketch: "让不同的作物同时出现在花圃里，达标后可领奖。",
-};
 
 const gardenInteractiveEvents = new Set([
   "choice",
@@ -805,7 +770,7 @@ function gardenEventMarkup(state, view) {
   if (!event)
     return '<article class="garden-ticket"><h3>今日事件</h3><p>今天没有特殊事件。</p></article>';
   const image =
-    productArt("event", art.gardenEventArtId(event)) ||
+    productArt("event", event.presentation.art) ||
     (event.kind === "weather_flip"
       ? art.gardenIconMarkup("weather", state.weather.kind)
       : art.gardenIconMarkup(
@@ -814,9 +779,9 @@ function gardenEventMarkup(state, view) {
             ? event.kind
             : "visitor",
         ));
-  const copy = event.description ?? effectCopy[event.effect?.effect];
+  const { description: copy, label } = event.presentation;
   return `<article class="garden-ticket${event.kind === "merchant" ? " garden-merchant" : ""}">
-    <header>${image}<div><small>今日事件 · ${kindLabels[event.kind] || "花园日常"}</small><h3>${esc(event.name)}</h3>${copy ? `<p>${esc(copy)}</p>` : ""}</div></header>
+    <header>${image}<div><small>今日事件 · ${esc(label)}</small><h3>${esc(event.name)}</h3>${copy ? `<p>${esc(copy)}</p>` : ""}</div></header>
     ${eventBody(state, view)}
   </article>`;
 }
@@ -998,7 +963,10 @@ function gardenAlmanacRecent(entries = []) {
     : "";
 }
 
-function gardenAlmanacMarkup({ entries, unlocked, total, newlyUnlocked }) {
+function gardenAlmanacMarkup(
+  state,
+  { entries, unlocked, total, newlyUnlocked },
+) {
   return `<h3>植物图鉴</h3><p>已点亮 ${esc(unlocked)} / ${esc(total)} 种</p>
     ${gardenAlmanacRecent(newlyUnlocked)}
     <div class="garden-shelf">${
@@ -1007,7 +975,7 @@ function gardenAlmanacMarkup({ entries, unlocked, total, newlyUnlocked }) {
           (
             entry,
           ) => `<article class="garden-good" data-almanac-crop="${esc(entry.cropId)}">
-      ${productArt("crop", entry.cropId)}<h4>${esc(entry.name)}</h4>
+      ${cropArt(state, entry.cropId)}<h4>${esc(entry.name)}</h4>
       <p>种植 ${esc(entry.plantedCount)} 株 · 收成 ${esc(entry.harvestCount)} 次</p>
       ${entry.firstDiscoveredDay != null ? `<p>第 ${esc(entry.firstDiscoveredDay)} 天首次点亮</p>` : ""}
       ${entry.bestQuality ? `<p>最佳品质 · ${esc(gardenQuality[entry.bestQuality])}</p>` : ""}
@@ -1237,17 +1205,17 @@ function gardenCropGuide(state, guideOpen) {
       ${regular
         .map(
           ([id, crop]) => `<article class="garden-crop-guide-entry">
-            ${productArt("crop", id)}
+            ${cropArt(state, id)}
             <div><h4>${esc(crop.name)}</h4><p>${esc(crop.description)}</p></div>
           </article>`,
         )
         .join("")}
       <article class="garden-crop-guide-entry">
-        ${productArt("crop", "catnip")}
+        ${cropArt(state, "catnip")}
         <div><h4>${esc(catnip.name)}</h4><p>${esc(catnip.description)}</p></div>
       </article>
       <article class="garden-crop-guide-entry" data-discovered="${Boolean(revealed)}">
-        ${productArt("crop", "mistbell")}
+        ${cropArt(state, "mistbell")}
         <div><h4>${revealed ? esc(mistbell.name) : "未知邻株种子"}</h4><p>${revealed ? esc(mistbell.description) : "留意相邻地块之间飘起的花粉。"}</p></div>
       </article>
     </div>
@@ -1277,8 +1245,8 @@ function header(state) {
         : "";
   return `<header class="garden-workspace-head" data-period="${esc(state.nightScene?.period)}" data-garden-mood="${mood}">
     ${gardenSceneDecor(state.nightScene)}
-    <div><h2>小窝花园</h2><p>第 ${state.day} 个花园日 · ${esc(state.weather.name || "天气未定")} · ${clock}${state.speed ? ` · ${state.speed}×` : ""}${pause ? " · " + pause : ""}</p>${sceneCaption(state.nightScene)}${mood ? `<p class="garden-scene-caption">${mood === "tea" ? "园中茶会正在进行" : "满月照着花圃"}</p>` : ""}</div>
-    <div class="garden-cover-flora" aria-hidden="true">${flora.map((id) => productArt("crop", id)).join("")}</div>
+    <div><h2>${esc(state.gardenName)}</h2><p>第 ${state.day} 个花园日 · ${esc(state.weather.name || "天气未定")} · ${clock}${state.speed ? ` · ${state.speed}×` : ""}${pause ? " · " + pause : ""}</p>${sceneCaption(state.nightScene)}${mood ? `<p class="garden-scene-caption">${mood === "tea" ? "园中茶会正在进行" : "满月照着花圃"}</p>` : ""}</div>
+    <div class="garden-cover-flora" aria-hidden="true">${flora.map((id) => cropArt(state, id)).join("")}</div>
     ${art.gardenBalanceMarkup(state.balance)}
   </header>`;
 }
@@ -1579,7 +1547,7 @@ export function bindGardenWorkspace(
         [
           "almanac",
           "植物图鉴",
-          state.almanac && gardenAlmanacMarkup(state.almanac),
+          state.almanac && gardenAlmanacMarkup(state, state.almanac),
         ],
         [
           "facilities",
@@ -1641,7 +1609,7 @@ export function bindGardenWorkspace(
               ${gardenProjects(state)}
               ${state.tomorrowForecast?.hint ? `<p class="garden-forecast">${esc(state.tomorrowForecast.hint)}</p>` : ""}
               ${state.almanacSummary ? `<button type="button" class="ghost" data-garden-tab="almanac">图鉴已点亮 ${esc(state.almanacSummary.unlocked)} / ${esc(state.almanacSummary.total)} 种</button>${gardenAlmanacRecent(state.almanacSummary.newlyUnlocked)}` : ""}
-              ${state.event ? `<button type="button" class="garden-event-shortcut" data-garden-tab="event">${art.gardenIconMarkup("event", art.gardenEventArtId(state.event))}<span>${esc(state.event.name)}</span><b>${state.event.kind === "merchant" ? "逛小摊 ↗" : "查看 ↗"}</b></button>` : ""}
+              ${state.event ? `<button type="button" class="garden-event-shortcut" data-garden-tab="event">${art.gardenIconMarkup("event", state.event.presentation.art)}<span>${esc(state.event.name)}</span><b>${state.event.kind === "merchant" ? "逛小摊 ↗" : "查看 ↗"}</b></button>` : ""}
       `,
       );
       updateMarkup(
@@ -1651,7 +1619,11 @@ export function bindGardenWorkspace(
       const grid = root.querySelector(".garden-grid");
       const bird = gardenBird(state);
       for (const [index, plot] of state.plots.entries())
-        updateElement(grid, grid.children[index], gardenPlotMarkup(plot, bird));
+        updateElement(
+          grid,
+          grid.children[index],
+          gardenPlotMarkup(state, plot, bird),
+        );
       while (grid.children.length > state.plots.length)
         grid.lastElementChild.remove();
       updateMarkup("[data-garden-ticket]", gardenEventMarkup(state, view));

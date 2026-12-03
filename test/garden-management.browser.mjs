@@ -491,7 +491,7 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
   await fish.getByText(/用公共金币 12 元，送给角色0/).waitFor();
 
   let attempts = 0;
-  const routePattern = "**/api/home-garden/act";
+  const routePattern = "**/api/home-gardens/garden/act";
   await page.route(routePattern, (route) => {
     attempts++;
     return route.fulfill({
@@ -505,7 +505,7 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
   assert.equal(attempts, 1);
   await page.unroute(routePattern);
   const response = page.waitForResponse((entry) =>
-    entry.url().endsWith("/api/home-garden/act"),
+    entry.url().endsWith("/api/home-gardens/garden/act"),
   );
   await fish.getByRole("button", { name: "确认购买" }).evaluate((button) => {
     button.click();
@@ -782,7 +782,7 @@ test("the management garden builds facilities, crafts with two selected species 
   const privateNote = "只有收礼人可见的花束赠言";
   await bouquet.getByLabel("赠言（可选）").fill(privateNote);
   const receipt = page.waitForResponse((response) =>
-    response.url().endsWith("/api/home-garden/act"),
+    response.url().endsWith("/api/home-gardens/garden/act"),
   );
   const beforeBouquet = currentBalance();
   await bouquet.getByRole("button", { name: "制作", exact: true }).click();
@@ -894,7 +894,7 @@ async function openEventSettings(t, prepare) {
     row: (id) => form.locator(`[data-event-entry="${id}"]`),
     save: async () => {
       const response = page.waitForResponse((item) =>
-        item.url().endsWith("/api/home-garden/settings"),
+        item.url().endsWith("/api/home-gardens/garden/settings"),
       );
       await form.getByRole("button", { name: "保存花园设置" }).click();
       assert.equal((await response).status(), 200);

@@ -218,9 +218,9 @@ function gardenWeatherEdit(event, show) {
   return true;
 }
 
-async function gardenRunWeatherTrial(form) {
+async function gardenRunWeatherTrial(form, gardenApi) {
   const { balance, previousId, streak } = form.elements;
-  const result = await api("/api/home-garden/weather-trial", {
+  const result = await gardenApi("weather-trial", {
     ...(balance.value !== "" && { balance: balance.valueAsNumber }),
     ...(previousId.value && {
       previousId: previousId.value,
@@ -275,21 +275,6 @@ function gardenReadPoolCondition(node) {
     }),
   };
 }
-const gardenEventKinds = {
-  blessing: "地块祝福",
-  nuisance: "捣蛋来客",
-  weather_flip: "天气反转",
-  harvest_bonus: "收获与写生",
-  mystery_box: "周末盲盒",
-  merchant: "流浪商人",
-  thief: "小偷",
-  visitor: "幸运访客",
-  choice: "花园抉择",
-  story: "花园小景",
-  explorer: "花园探索",
-  table: "花园小聚",
-  memory: "花园现场记忆",
-};
 const gardenEventCapacity = 78;
 const gardenStoryKinds = {
   choice: {
@@ -510,14 +495,14 @@ function gardenEventEffect(kind, effect, crops, weatherIds, catalog) {
   );
 }
 
-function gardenEventEntry(id, entry, weatherIds, crops, catalog) {
+function gardenEventEntry(id, entry, weatherIds, crops, catalog, kinds) {
   return `<details class="card" data-event-entry="${esc(id)}"><summary>${esc(entry.name)} · ${esc(id)}${entry.enabled ? "" : " · 已停用"}</summary>
     <div class="garden-settings-grid">
       <label>事件名称<input name="eventName" value="${esc(entry.name)}" maxlength="40" required/></label>
       <label><input type="checkbox" name="eventEnabled"${entry.enabled ? " checked" : ""}/>启用事件</label>
       ${gardenEventNumber(["weight", "事件权重", 0, 10000, "any"], entry.weight)}
       ${gardenWeatherSelect("eventMode", "组合条件", { all: "全部满足", any: "任一满足" }, entry.mode)}
-      ${gardenWeatherSelect("eventKind", "事件类型", gardenEventKinds, entry.effect.kind)}
+      ${gardenWeatherSelect("eventKind", "事件类型", kinds, entry.effect.kind)}
     </div>
     <div class="garden-settings-grid" data-event-effect>${gardenEventEffect(entry.effect.kind, entry.effect, crops, weatherIds, catalog)}</div>
     <div data-event-conditions>${entry.conditions.map((row) => gardenWeatherConditionRow(row, weatherIds, crops, true)).join("")}</div>
@@ -530,13 +515,12 @@ function gardenEventSettingsMarkup(
   weather,
   crops,
   catalog,
+  { eventKinds: kinds, events },
   presets = [],
 ) {
-  const ids = Object.keys(pool.entries);
+  const ids = Object.keys(events);
   const capacity = Math.max(gardenEventCapacity, ids.length);
-  const names = Object.fromEntries(
-    ids.map((id) => [id, pool.entries[id].name]),
-  );
+  const names = Object.fromEntries(ids.map((id) => [id, events[id].name]));
   const options = { "": "新建默认条目", ...names };
   return fold(
     "garden-event-settings",
@@ -557,7 +541,7 @@ function gardenEventSettingsMarkup(
       })
       .join("")}
     <button type="button" class="ghost" data-import-event-presets>把选中预设加入表单</button></details>
-    <div data-event-entries data-capacity="${capacity}">${ids.map((id) => gardenEventEntry(id, pool.entries[id], Object.keys(weather.entries), crops, catalog)).join("")}</div>
+    <div data-event-entries data-capacity="${capacity}">${ids.map((id) => gardenEventEntry(id, pool.entries[id], Object.keys(weather.entries), crops, catalog, kinds)).join("")}</div>
     `,
     { summary: "保存后次日生效" },
   );
@@ -655,7 +639,7 @@ function gardenReadEvents(form) {
   return { rate: form.elements.eventRate.valueAsNumber, entries };
 }
 
-function gardenEventEdit(event, show, catalog) {
+function gardenEventEdit(event, show, catalog, kinds) {
   const node = event.target;
   const form = node.closest("[data-garden-settings]");
   const row = node.closest("[data-event-entry]");
@@ -710,7 +694,7 @@ function gardenEventEdit(event, show, catalog) {
         entry = JSON.parse(input.dataset.template);
       container.insertAdjacentHTML(
         "beforeend",
-        gardenEventEntry(id, entry, weather, crops, catalog),
+        gardenEventEntry(id, entry, weather, crops, catalog, kinds),
       );
       form.elements.eventParent.add(new Option(entry.name, id));
       input.checked = false;
@@ -803,7 +787,14 @@ function gardenEventEdit(event, show, catalog) {
   const target = form.querySelector("[data-event-entries]");
   target.insertAdjacentHTML(
     "beforeend",
-    gardenEventEntry(id, { ...entry, name: id }, weather, crops, catalog),
+    gardenEventEntry(
+      id,
+      { ...entry, name: id },
+      weather,
+      crops,
+      catalog,
+      kinds,
+    ),
   );
   target.lastElementChild.open = true;
   form.elements.eventParent.add(new Option(id, id));
@@ -834,9 +825,9 @@ function gardenEventTrialMarkup(weather) {
   );
 }
 
-async function gardenRunEventTrial(form) {
+async function gardenRunEventTrial(form, gardenApi) {
   const { todayId, previousId, streak, balance, day } = form.elements;
-  const result = await api("/api/home-garden/event-trial", {
+  const result = await gardenApi("event-trial", {
     ...(day.value && { day: day.valueAsNumber }),
     ...(todayId.value && { todayId: todayId.value }),
     ...(previousId.value && {

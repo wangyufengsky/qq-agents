@@ -1,10 +1,9 @@
 // @ts-check
-import { gardenStageAt, gardenStageLabel } from "./stages.js";
 import { gardenGifts, isGardenMerchantGift } from "./gifts.js";
 
 export { gardenGifts };
 
-export const cropArtIds = [
+const cropArtIds = [
   "clover",
   "radish",
   "sunflower",
@@ -97,6 +96,7 @@ export const isGardenArtImage = (file) => artwork.has(file);
 /** @param {string} file */
 export const isGardenArtResource = (file) =>
   file === "art.js" ||
+  file === "garden.js" ||
   file === "gifts.js" ||
   file === "workspace.js" ||
   file === "journal.js" ||
@@ -105,25 +105,7 @@ export const isGardenArtResource = (file) =>
   isGardenArtImage(file);
 
 /** @typedef {{file:string, layer:"soil"|"rear"|"plant"|"roof", size?:number}} Layer */
-/** @typedef {{cropId:string,status:string,growth:number,variantName?:string,crop:{name:string,hours:number},water:number,rules:{lowWater:number}}} Plant */
-
-/** Keep the visible plant state stable between changes in stage or soil moisture.
- * @param {Plant} plant
- */
-export function gardenPlantSnapshot(plant) {
-  return {
-    cropId: plant.cropId,
-    name: plant.variantName || plant.crop.name,
-    status: plant.status,
-    stage: gardenStageAt(plant),
-    soil:
-      plant.water < plant.rules.lowWater
-        ? "low"
-        : plant.water === 100
-          ? "saturated"
-          : "normal",
-  };
-}
+/** @typedef {{name:string,status:string,stage:string,stageLabel:string,art:string,soil:"low"|"saturated"|"normal"}} PlantAppearance */
 
 /** @type {Record<string, {art:string,size:number}>} */
 const plantStages = {
@@ -134,28 +116,34 @@ const plantStages = {
   withered: { art: "withered", size: 23 },
 };
 
-/** @param {ReturnType<typeof gardenPlantSnapshot>} plant */
-export function gardenPlantArt({ cropId, name, stage, soil }) {
-  const { art, size } = plantStages[stage];
+/** @param {PlantAppearance} plant */
+export function gardenPlantArt({
+  art = "generic",
+  name,
+  stage,
+  stageLabel,
+  soil,
+}) {
+  const { art: stageArt, size } = plantStages[stage];
   const file =
-    stage === "planted" || !cropArtIds.includes(cropId)
+    stage === "planted" || art === "generic"
       ? "plant-seedling.webp"
-      : `plant-${cropId}-${art}.webp`;
+      : `plant-${art}-${stageArt}.webp`;
   return {
     file,
     size,
     soil,
     label: {
       name,
-      stage: gardenStageLabel(cropId, stage),
+      stage: stageLabel,
       moisture: { low: "缺水", saturated: "水分饱和", normal: "" }[soil],
     },
   };
 }
 
-/** @param {{plant?:Plant|null, sheltered:boolean}} plot @returns {Layer[]} */
+/** @param {{plant:PlantAppearance|null, sheltered:boolean}} plot @returns {Layer[]} */
 export function gardenLayers({ plant, sheltered }) {
-  const appearance = plant && gardenPlantArt(gardenPlantSnapshot(plant));
+  const appearance = plant && gardenPlantArt(plant);
   /** @type {Layer[]} */
   const layers = [
     {
@@ -195,8 +183,11 @@ export function gardenIconFile(group, kind) {
         ? `gift-${kind}.webp`
         : "gift-wrapped.webp"
       : null;
-  if (group === "crop")
-    return cropArtIds.includes(kind) ? "plant-" + kind + "-mature.webp" : null;
+  if (group === "crop") {
+    const file =
+      kind === "generic" ? "plant-seedling.webp" : `plant-${kind}-mature.webp`;
+    return isGardenArtImage(file) ? file : null;
+  }
   if (group === "supply")
     return kind === "fertilizer" ? "supply-fertilizer.webp" : null;
   if (group === "event") kind = eventIcons.get(kind) ?? kind;
@@ -248,7 +239,7 @@ export function hideFailedGardenArt(root) {
   );
 }
 
-/** @param {ReturnType<typeof gardenPlantSnapshot>|null} plant */
+/** @param {PlantAppearance|null} plant */
 export function gardenPlotStatus(plant) {
   if (!plant) return "可播种";
   if (plant.status === "mature") return "可收成";

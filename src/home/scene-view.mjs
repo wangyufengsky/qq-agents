@@ -31,6 +31,7 @@ const allowed = new Map(
       `/home-preview/${n}.mjs`,
       "text/javascript",
     ]),
+    ["/home-space/area-kinds.mjs", "text/javascript"],
     ["/home-space/book.mjs", "text/javascript"],
     ["/home-space/scene-decoration.mjs", "text/javascript"],
     ["/home-preview/style.css", "text/css"],

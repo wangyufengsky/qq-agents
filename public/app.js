@@ -57,7 +57,7 @@ const titles = {
   voices: ["语音库", "导入、试听和管理每个角色自己的语音素材。"],
   operations: ["受保护工作", "独立处理私有仓库与运维，审阅结果后再交回聊天。"],
   overview: ["首页", "在一个地方，照看每个独立的 AI。"],
-  garden: ["小窝花园", "一起照料九块共享花圃。"],
+  garden: ["花园", "一起照料共享花圃。"],
   links: [
     "连接",
     "QQ 账号与 AI 后端。连接前核对登录账号，后端可单独检测与恢复。",
@@ -854,6 +854,15 @@ function renderSectionBar(section) {
   const add = bar.querySelector?.("[data-role-add]");
   if (add) add.onclick = () => action(() => operate("add", "agents"));
 }
+function setConsoleTitle(title, subtitle) {
+  $("#title").textContent = title;
+  $("#crumb").textContent = title;
+  $("#subtitle").textContent = subtitle;
+  document.title = `${title} · QQ Agents`;
+}
+const gardenTitle = ({ gardenName, plotCount }) =>
+  setConsoleTitle(gardenName, `一起照料 ${plotCount} 块共享花圃。`);
+
 function render() {
   if (!leaveGarden(tab)) {
     tab = "garden";
@@ -884,11 +893,13 @@ function render() {
   syncConsoleLocation(section);
   const role = section === "role" && config && find("agents", roleId);
   const [pageTitle, subtitle] = titles[tab];
-  const title = role ? `${role.name} · ${pageLabels[tab]}` : pageTitle;
-  $("#title").textContent = title;
-  $("#crumb").textContent = title;
-  $("#subtitle").textContent = subtitle;
-  document.title = `${title} · QQ Agents`;
+  if (tab === "garden" && gardenPage?.information)
+    gardenTitle(gardenPage.information);
+  else
+    setConsoleTitle(
+      role ? `${role.name} · ${pageLabels[tab]}` : pageTitle,
+      subtitle,
+    );
   document
     .querySelectorAll("nav button")
     .forEach((b) =>
@@ -923,7 +934,7 @@ function render() {
   }
   if (tab === "garden") {
     if (gardenPage) gardenPage.refresh();
-    else gardenPage = renderGarden();
+    else gardenPage = renderGarden(gardenTitle);
     return;
   }
   if (tab === "dreams") {

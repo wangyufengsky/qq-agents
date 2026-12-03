@@ -9,6 +9,7 @@ import {
 
 const origin = "http://astral-photo.invalid";
 const scripts = new Set([
+  "/home-space/area-kinds.mjs",
   ...["art", "blueprint", "pet", "scene"].map(
     (name) => "/home-space/astral-" + name + ".mjs",
   ),

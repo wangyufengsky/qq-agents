@@ -1,3 +1,4 @@
+import { gardenPlantSnapshot as plantAppearance } from "../src/home/garden-catalog.mjs";
 import { gardenLayers } from "../public/garden-art/art.js";
 import { fixedWeather, keepNeutralWeather } from "./garden-fixtures.mjs";
 import assert from "node:assert/strict";
@@ -723,7 +724,8 @@ test("sunflower milestones align between the timeline, whole garden, individual 
     assert.equal(card.stage, stage);
     assert.equal(whole.plots[0].stageLabel, label);
     assert.equal(card.stageLabel, label);
-    const layers = gardenLayers(garden.read(now).plots[0]);
+    const { plant, sheltered } = garden.read(now).plots[0];
+    const layers = gardenLayers({ plant: plantAppearance(plant), sheltered });
     assert.equal(layers.find(({ layer }) => layer === "plant").file, sticker);
     if (milestone !== "planted") {
       const timeline = await runtime.callTool(ctx, "garden_read", {

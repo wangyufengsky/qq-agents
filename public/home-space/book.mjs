@@ -1,20 +1,16 @@
 // @ts-check
+import { areaKind } from "./area-kinds.mjs";
 import { renderPaperBoard } from "../home-preview/paper-board.mjs";
 
-/** @typedef {{type: "living" | "study" | "hall" | "room", page?: number}} BookRoute */
+/** @typedef {{type:string, page?:number}} BookRoute */
 
 // The portrait presentation uses the same saved overrides and asset catalog.
 // Keep attached papers on their furniture when the page becomes taller.
 /** @param {Parameters<typeof renderPaperBoard>[0]} options */
 export function renderBookScene(options) {
   const { template, mobile, kind } = options;
-  if (!mobile || kind === "living" || kind === "study")
-    return renderPaperBoard(options);
-  const attachedY = /** @type {Record<string, number>} */ ({
-    lamp: 71,
-    card: 71,
-    nameplate: 64,
-  });
+  const phoneY = areaKind(kind ?? "").route.paper?.phoneY;
+  if (!mobile || !phoneY) return renderPaperBoard(options);
   const portrait = {
     ...template,
     objects: template.objects.map(
@@ -22,12 +18,7 @@ export function renderBookScene(options) {
         ...o,
         phone: {
           ...o.base,
-          y:
-            kind === "hall" && o.id.startsWith("sign-")
-              ? 64
-              : kind === "room"
-                ? (attachedY[o.id] ?? o.base.y)
-                : o.base.y,
+          y: phoneY(o),
         },
       }),
     ),
@@ -42,10 +33,10 @@ export function renderBookScene(options) {
 /** @param {BookRoute | null} from @param {BookRoute} to */
 export function turnDirection(from, to) {
   if (!from) return 0;
-  const rank = { living: 0, study: 1, hall: 2, room: 3 };
-  return Math.sign(
-    rank[to.type] - rank[from.type] || (to.page || 1) - (from.page || 1),
-  );
+  const next = areaKind(to.type).route.paper;
+  const previous = areaKind(from.type).route.paper;
+  const areaChange = next && previous ? next.order - previous.order : 0;
+  return Math.sign(areaChange || (to.page || 1) - (from.page || 1));
 }
 
 /** @param {HTMLElement} stage */

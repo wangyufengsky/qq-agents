@@ -61,7 +61,10 @@ function gardenCropEditor(id, crop) {
     </div></details>`;
 }
 
-function gardenSettingsMarkup(state, catalog) {
+function gardenSettingsMarkup(state, gifts) {
+  const crops = Object.fromEntries(
+    Object.entries(state.catalog.crops).map(([id, crop]) => [id, crop.name]),
+  );
   const roles = state.roles.filter(({ kind }) => kind === "agent");
   const budgets = state.settings.giftBudgets;
   return fold(
@@ -109,8 +112,8 @@ function gardenSettingsMarkup(state, catalog) {
     ${Object.entries(state.settings.crops)
       .map(([id, crop]) => gardenCropEditor(id, crop))
       .join("")}
-    ${gardenWeatherSettingsMarkup(state.settings.weather, Object.fromEntries(Object.entries(state.settings.crops).map(([id, crop]) => [id, crop.name])))}
-    ${gardenEventSettingsMarkup(state.settings.events, state.settings.weather, Object.fromEntries(Object.entries(state.settings.crops).map(([id, crop]) => [id, crop.name])), catalog, state.eventPresets)}
+    ${gardenWeatherSettingsMarkup(state.settings.weather, crops)}
+    ${gardenEventSettingsMarkup(state.settings.events, state.settings.weather, crops, gifts, state.catalog, state.eventPresets)}
     <button type="submit" class="primary">保存花园设置</button>
   </form>`,
     {
@@ -121,7 +124,7 @@ function gardenSettingsMarkup(state, catalog) {
 
 function gardenInitializeMarkup(state) {
   if (!state.initialized)
-    return `<section class="card"><h2>小窝花园</h2><p>开园后建立九块共享花圃。首次开园时，受影响的主人格会话可能交接一次。</p>
+    return `<section class="card"><h2>${esc(state.gardenName)}</h2><p>开园后建立 ${state.plotCount} 块共享花圃。首次开园时，受影响的主人格会话可能交接一次。</p>
       <form data-garden-initialize><label>初始资金<input name="initialBalance" type="number" value="1000" min="0" max="1000000" required /></label>
         <button type="submit" class="primary">开园</button></form></section>`;
 }
@@ -174,15 +177,20 @@ function gardenFormSettings(form, state) {
   };
 }
 
-function renderGarden() {
+function renderGarden(onTitle) {
   const content = $("#content");
   content.innerHTML =
-    '<section id="garden-page" class="garden-page"><a class="ghost" href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><p role="status" data-garden-refresh-status></p><div data-garden-body></div></section>';
+    '<section id="garden-page" class="garden-page"><a class="ghost" data-garden-back href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><p role="status" data-garden-refresh-status></p><div data-garden-body></div></section>';
   const page = $("#garden-page");
   const panel = page.querySelector("[data-garden-body]");
   const message = page.querySelector("[data-garden-status]");
   const refreshNotice = page.querySelector("[data-garden-refresh-status]");
-  let pollTimer,
+  const route = new URLSearchParams(location.search);
+  const gardenId = route.get("gardenId") || undefined;
+  const gardenApi = (operation, data, signal) =>
+    api(shared.gardenApiPath(gardenId, operation), data, undefined, signal);
+  let information,
+    pollTimer,
     pollRequest,
     settingsBase,
     shared,
@@ -210,6 +218,16 @@ function renderGarden() {
   const show = (next, receipt, resetSettings = false) => {
     if (!page.isConnected) return;
     refreshNotice.replaceChildren();
+    if (
+      !information ||
+      information.gardenName !== next.gardenName ||
+      information.plotCount !== next.plotCount
+    ) {
+      information = { gardenName: next.gardenName, plotCount: next.plotCount };
+      onTitle(information);
+    }
+    page.querySelector("[data-garden-back]").href =
+      "/home-space/#place/" + encodeURIComponent(next.gardenId);
     if (!next.initialized) {
       if (!panel.querySelector("[data-garden-initialize]"))
         panel.innerHTML = gardenInitializeMarkup(next);
@@ -217,11 +235,9 @@ function renderGarden() {
     }
     workspace ||= shared.bindGardenWorkspace(panel, {
       act,
-      initialTab:
-        new URLSearchParams(location.search).get("facility") || "board",
-      initialPlot:
-        Number(new URLSearchParams(location.search).get("plot")) || 1,
-      journal: (query) => api("/api/home-garden/journal", query),
+      initialTab: route.get("facility") || "board",
+      initialPlot: Number(route.get("plot")) || 1,
+      journal: (query) => gardenApi("journal", query),
       records: (current) => shared.gardenRecordsMarkup(current, fold),
       settings: (
         current,
@@ -272,7 +288,7 @@ function renderGarden() {
   }
   async function readGarden(signal) {
     try {
-      const next = await api("/api/home-garden", undefined, undefined, signal);
+      const next = await gardenApi(undefined, undefined, signal);
       if (!page.isConnected || signal?.aborted) return false;
       show(next);
       return true;
@@ -383,6 +399,7 @@ function renderGarden() {
         event,
         (text) => (message.textContent = text),
         shared?.gardenGifts,
+        settingsBase?.catalog.eventKinds,
       )
     )
       return;
@@ -395,7 +412,7 @@ function renderGarden() {
     if (pendingAction?.payload !== payload)
       pendingAction = { payload, requestId: crypto.randomUUID() };
     void run(async () => {
-      const { garden, receipt } = await api("/api/home-garden/act", {
+      const { garden, receipt } = await gardenApi("act", {
         requestId: pendingAction.requestId,
         action,
       });
@@ -419,6 +436,7 @@ function renderGarden() {
         event,
         (text) => (message.textContent = text),
         shared?.gardenGifts,
+        settingsBase?.catalog.eventKinds,
       ) || gardenWeatherEdit(event, (text) => (message.textContent = text)),
   );
   page.addEventListener(
@@ -434,14 +452,14 @@ function renderGarden() {
     if (busy) return;
     const form = event.target;
     if (form.hasAttribute("data-garden-event-trial"))
-      return void run(() => gardenRunEventTrial(form));
+      return void run(() => gardenRunEventTrial(form, gardenApi));
     if (form.hasAttribute("data-garden-weather-trial"))
-      return void run(() => gardenRunWeatherTrial(form));
+      return void run(() => gardenRunWeatherTrial(form, gardenApi));
     if (form.hasAttribute("data-garden-initialize"))
       void run(
         async () =>
           show(
-            await api("/api/home-garden/initialize", {
+            await gardenApi("initialize", {
               initialBalance: form.elements.initialBalance.valueAsNumber,
             }),
           ),
@@ -451,8 +469,8 @@ function renderGarden() {
       void run(async () => {
         form.inert = true;
         try {
-          const next = await api(
-            "/api/home-garden/settings",
+          const next = await gardenApi(
+            "settings",
             gardenFormSettings(form, settingsBase),
           );
           setSettingsDirty(false);
@@ -466,6 +484,9 @@ function renderGarden() {
   document.addEventListener("visibilitychange", onVisibilityChange);
   refresh();
   return {
+    get information() {
+      return information;
+    },
     refresh,
     confirmLeave: () =>
       !settingsDirty ||

@@ -15,12 +15,16 @@ import { StoryCircle } from "./story-circle.mjs";
 import { createCultivatedGardenService } from "../gaia/ecology-garden-runtime.mjs";
 import { GardenDelegations } from "./garden-delegations.mjs";
 import { HomeStore } from "./store.mjs";
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import {
   defaultLayout,
   describeHomeScene,
   validateLayout,
   homeTemplate,
 } from "./layout.mjs";
+
+const writableSharedScenes = new Set(["living", "hall"]);
+
 export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
@@ -148,7 +152,8 @@ export class HomeService {
   }
   /** @param {string} type @param {string} [agentId] */
   target(type, agentId) {
-    if (!["living", "hall", "room", "study"].includes(type))
+    const { route } = areaKind(type);
+    if (!route.paper || (route.ownedRoom && type !== "room"))
       throw Error("HOME_SCENE_INVALID");
     if (type === "room") return "room:" + this.generation(agentId || "");
     if (agentId !== undefined) throw Error("HOME_SCENE_INVALID");
@@ -156,21 +161,23 @@ export class HomeService {
   }
   /** @param {string} type @param {string} [agentId] */
   read(type, agentId) {
-    if (
-      type === "study" &&
-      !this.runtime.gaia
-        .layoutDatabase()
-        .prepare("SELECT 1 FROM places WHERE id='study' AND access='public'")
-        .get()
-    )
-      throw Error("HOME_SOURCE_DENIED");
-    const key = this.target(type, agentId),
-      result =
-        type === "room"
-          ? this.rooms.store.layouts.read(key, defaultLayout(type))
-          : this.withSharedLayout((store) =>
-              store.read(key, defaultLayout(type)),
-            );
+    const key = this.target(type, agentId);
+    const writable = writableSharedScenes.has(type);
+    const result =
+      type === "room"
+        ? this.rooms.store.layouts.read(key, defaultLayout(type))
+        : this.withSharedLayout((store) => {
+            // Additional paper templates can display an existing public place.
+            // The living and hall layouts also serve existing standalone readers.
+            if (
+              !writable &&
+              !store.db
+                .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+                .get(type)
+            )
+              throw Error("HOME_SOURCE_DENIED");
+            return store.read(key, defaultLayout(type));
+          });
     result.layout = this.visibleLayout(result.layout, type);
     return {
       ...result,
@@ -184,7 +191,7 @@ export class HomeService {
       rosterRevision: this.rosterRevision(),
       capabilities: {
         read: true,
-        write: type === "living" || type === "hall",
+        write: writable,
         publish: false,
       },
     };
@@ -263,7 +270,7 @@ export class HomeService {
   }
   /** @param {string} type @param {any} data */
   saveShared(type, data) {
-    if (!["living", "hall"].includes(type)) throw Error("HOME_WRITE_DENIED");
+    if (!writableSharedScenes.has(type)) throw Error("HOME_WRITE_DENIED");
     if (
       this.runtime.closed ||
       this.runtime.updateMaintenance ||

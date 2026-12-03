@@ -31,6 +31,12 @@ import {
 } from "./garden-rules.mjs";
 import { gardenGiftSources } from "./garden-gift-sources.mjs";
 import { defaultEvents, validEventReferences } from "./garden-event-rules.mjs";
+import { defaultGarden } from "../../public/garden-art/garden.js";
+import {
+  gardenCatalog,
+  gardenEventPresentation,
+  gardenPlantSnapshot,
+} from "./garden-catalog.mjs";
 import { giftShelfCapacity } from "../../public/garden-art/gifts.js";
 import { giftBudgetLimits } from "./garden-items.mjs";
 import { floodRisk } from "./garden-risks.mjs";
@@ -322,7 +328,8 @@ export function adminGardenView(runtime, collectVisitor = false) {
   /** @type {import("./garden-service.mjs").GardenService} */
   const garden = runtime.home.garden;
   const roles = recipients(runtime);
-  if (!garden.initialized()) return { initialized: false, roles };
+  if (!garden.initialized())
+    return { ...defaultGarden, initialized: false, roles };
   const state = garden.read(
     runtime.now(),
     collectVisitor && !gardenPauseReason(runtime) ? instanceAdmin : undefined,
@@ -357,14 +364,22 @@ export function adminGardenView(runtime, collectVisitor = false) {
     )
     .map((role) => role.id);
   return {
+    ...defaultGarden,
     initialized: true,
     ...state,
+    plotCount: state.plots.length,
+    catalog: gardenCatalog(settings),
+    event: state.event && {
+      ...state.event,
+      presentation: gardenEventPresentation(state.event),
+    },
     ...gardenWorkshop(runtime, state),
     almanac: garden.almanac(),
     plots: state.plots.map((plot) => ({
       ...plot,
       plant: plot.plant && {
         ...plot.plant,
+        appearance: gardenPlantSnapshot(plot.plant),
         neighborBuffs: neighborBuffs(state, plot.id),
       },
     })),
