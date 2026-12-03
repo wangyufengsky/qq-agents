@@ -8,16 +8,16 @@ import {
   defaultGardenSettings,
   gardenSettings,
 } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 
 const admin = { kind: "admin", id: "administrator" };
 
 function setup(t, rules) {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   let now = 0;
   garden.initialize(now, rules);
   garden.syncClock(now, true);
@@ -147,7 +147,7 @@ test("legacy migration adds each missing story exactly once and retains 40 custo
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(settings));
   store.db.prepare("DELETE FROM garden_story_presets").run();
-  const reopened = new GardenService(store);
+  const reopened = new LegacyGardenService(store);
   const expanded = reopened.requireState();
   assert.equal(Object.keys(expanded.settings.events.entries).length, 48);
   for (const [id, entry] of Object.entries(old))
@@ -155,7 +155,8 @@ test("legacy migration adds each missing story exactly once and retains 40 custo
   delete expanded.settings.events.entries["fence-note"];
   expanded.settings.events.entries["full-moon-night"].enabled = false;
   reopened.configure(0, expanded.settingsRevision, expanded.settings);
-  const final = new GardenService(store).requireState().settings.events.entries;
+  const final = new LegacyGardenService(store).requireState().settings.events
+    .entries;
   assert.equal(Object.hasOwn(final, "fence-note"), false);
   assert.equal(final["full-moon-night"].enabled, false);
 });
@@ -173,7 +174,7 @@ test("a preexisting disabled story ID is preserved during migration", (t) => {
     .prepare("UPDATE garden_state SET settings=? WHERE id=1")
     .run(JSON.stringify(settings));
   store.db.prepare("DELETE FROM garden_story_presets").run();
-  const reopened = new GardenService(store);
+  const reopened = new LegacyGardenService(store);
   assert.deepEqual(
     reopened.requireState().settings.events.entries["full-moon-night"],
     disabled,
@@ -295,6 +296,6 @@ test("full moon adds shade quality once and doubles only that night's pair trial
   assert.equal(night.plots[5].plant.qualityAdjustment, undefined);
   assert.equal(f.read().plots[4].plant.qualityAdjustment, 15);
   f.act({ kind: "water", plot: 5, plantId: night.plots[4].plant.id });
-  const reopened = new GardenService(f.store).read(13 * DAY + 21 * HOUR);
+  const reopened = new LegacyGardenService(f.store).read(13 * DAY + 21 * HOUR);
   assert.equal(reopened.plots[4].plant.qualityAdjustment, 15);
 });

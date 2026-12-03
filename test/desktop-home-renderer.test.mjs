@@ -2852,7 +2852,7 @@ test("the shared Habitat renderer starts at the new location and drops a stale r
   }
   const cfg = config(2);
   const [first, second] = cfg.agents.map(({ id }) => id);
-  cfg.gaia = { enabled: true, avatarRoles: [first, second] };
+  cfg.gaia = { avatarRoles: [first, second] };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
   const { runtime } = fixture(t, { cfg });
   runtime.initializeRuntime();
@@ -2917,7 +2917,13 @@ test("the shared Habitat renderer starts at the new location and drops a stale r
   await next.click();
   await previous.click();
   await next.click();
-  const cursor = requests[1][2];
+  // The controls are replaced after the asynchronous page read. Wait until
+  // that page has rendered before moving the resident in the world.
+  await previous.waitFor();
+  assert.equal(await previous.isEnabled(), true);
+  const [resident, oldPlace, cursor] = requests.at(-1);
+  assert.equal(resident, first);
+  assert.equal(oldPlace, "garden");
   assert.ok(cursor);
   for (const target of ["hall", "living"]) {
     const current = await runtime.callTool(actor, "gaia_observe", {});
@@ -2935,7 +2941,9 @@ test("the shared Habitat renderer starts at the new location and drops a stale r
     );
   }
   await refresh.click();
-  await panel.getByText("纪念物 · 使用中 0/2").waitFor({ timeout: 5000 });
+  const living = habitatClientView(runtime, first).view.place.label;
+  await panel.getByRole("heading", { name: living, exact: true }).waitFor();
+  await panel.getByText("纪念物 · 使用中 0/2", { exact: true }).waitFor();
   assert.deepEqual(requests.slice(-2), [
     [first, "living", cursor],
     [first, "living", null],
@@ -2947,6 +2955,7 @@ test("the shared Habitat renderer starts at the new location and drops a stale r
 
   const pending = Promise.withResolvers();
   const gate = Promise.withResolvers();
+  t.after(gate.resolve);
   slow = { started: pending.resolve, release: gate.promise };
   await refresh.click();
   await pending.promise;

@@ -26,10 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # Allow the filesystem-heavy Windows suite to finish on slower runners.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 15 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 15 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,8 +53,34 @@ jobs:
       - name: Install media test tools on macOS
         if: runner.os == 'macOS'
         run: brew install ffmpeg
+      - run: npm ci
+      - name: Compile the macOS capture helper
+        if: runner.os == 'macOS'
+        run: swiftc desktop/home/macos-window-frame.swift -o "$RUNNER_TEMP/desktop-home-window-frame"
+      - name: Set public CI commit identity for privacy checks
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Smoke-test the first owned scene render on Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: node test/home-scene-cold.browser.mjs
+      - run: npm run verify
+  windows-tests:
+    needs: framework-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
       - name: Install media test tools on Windows
-        if: runner.os == 'Windows'
         timeout-minutes: 8
         run: |
           # The package CDN remains available when the NuGet query feed returns 503/504.
@@ -72,8 +97,12 @@ jobs:
           ffmpeg -version | Select-Object -First 1
           ffprobe -version | Select-Object -First 1
       - run: npm ci
+      - name: Set public CI commit identity for privacy checks
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Smoke-test Windows native drag and technical window coverage
-        if: runner.os == 'Windows'
+        if: matrix.shard == strategy.job-total
         timeout-minutes: 6
         shell: pwsh
         run: |
@@ -95,22 +124,85 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native desktop drag smoke failed: $LASTEXITCODE" }
           node --test --test-timeout=120000 test/desktop-home-windows-coverage.browser.mjs
           if ($LASTEXITCODE -ne 0) { throw "Windows window coverage probe failed: $LASTEXITCODE" }
-      - name: Compile the macOS capture helper
-        if: runner.os == 'macOS'
-        run: swiftc desktop/home/macos-window-frame.swift -o "$RUNNER_TEMP/desktop-home-window-frame"
-      - name: Set public CI commit identity for privacy checks
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-      - name: Smoke-test the first owned scene render on Linux
-        if: runner.os == 'Linux'
-        timeout-minutes: 3
-        run: node test/home-scene-cold.browser.mjs
+      # Each hosted runner has its own cold compiler and native browser environment.
       - name: Preflight Windows owned browser startup and native cleanup
-        if: runner.os == 'Windows'
         timeout-minutes: 4
         run: node --test --test-concurrency=1 --test-timeout=120000 test/home-browser-process.test.mjs test/home-scene-view.test.mjs
-      - run: npm run verify
+      - if: matrix.shard == strategy.job-total
+        run: npm run verify:before-tests
+      - name: Run Windows test shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+        run: npm run test:files -- --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/*.test.mjs"
+      - if: matrix.shard == strategy.job-total
+        run: npm run verify:after-tests
+  verify-windows:
+    # Branch protection requires this context, including when a shard or its preflight fails.
+    name: verify (windows-latest)
+    needs: windows-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require every Windows shard to succeed
+        env:
+          WINDOWS_RESULT: ${{ needs.windows-tests.result }}
+        run: test "$WINDOWS_RESULT" = success
+  gaia-unification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: b6d6570e3ccca00ac12b78cb6701db63a58d18a7
+          path: gaia-legacy-baseline
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 1542590b58647d5d84ef63df0574d5aa88abbd9b
+          path: gaia-legacy-release
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d4aee842bdb217161600a1e485e1c11e28cb82b8
+          path: gaia-preweather-baseline
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            gaia-legacy-baseline/package-lock.json
+            gaia-legacy-release/package-lock.json
+            gaia-preweather-baseline/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts
+        working-directory: gaia-legacy-baseline
+      - run: npm ci --ignore-scripts
+        working-directory: gaia-legacy-release
+      - run: npm ci --ignore-scripts
+        working-directory: gaia-preweather-baseline
+      - name: Reconcile real legacy garden and board formats
+        env:
+          GAIA_GARDEN_LEGACY_RELEASE: ${{ github.workspace }}/gaia-legacy-release
+          GAIA_GARDEN_PREWEATHER: ${{ github.workspace }}/gaia-preweather-baseline
+          GAIA_UNIFICATION_TEST_BASELINE: ${{ github.workspace }}/gaia-legacy-baseline
+        run: |
+          test "$(git -C "$GAIA_GARDEN_LEGACY_RELEASE" rev-parse HEAD)" = 1542590b58647d5d84ef63df0574d5aa88abbd9b
+          test "$(git -C "$GAIA_GARDEN_PREWEATHER" rev-parse HEAD)" = d4aee842bdb217161600a1e485e1c11e28cb82b8
+          node --test --test-timeout=120000 test/gaia-legacy-garden-formats.test.mjs
+      - name: Install the locked Playwright Chromium
+        timeout-minutes: 8
+        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Exercise both real legacy cutovers and the migrated browser
+        env:
+          GAIA_UNIFICATION_TEST_BASELINE: ${{ github.workspace }}/gaia-legacy-baseline
+          GAIA_UNIFICATION_TEST_BROWSER: "1"
+        run: |
+          test "$(git -C "$GAIA_UNIFICATION_TEST_BASELINE" rev-parse HEAD)" = b6d6570e3ccca00ac12b78cb6701db63a58d18a7
+          export QQ_SCREENSHOT_BROWSER="$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath())')"
+          test -x "$QQ_SCREENSHOT_BROWSER"
+          node --test --test-timeout=120000 test/gaia-unification-acceptance.test.mjs test/gaia-world-resource-links.test.mjs test/gaia-genesis-retirement.test.mjs
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -132,6 +224,10 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: 192.0.2.1:3210' http://127.0.0.1:3210/api/status)" = 403
       - name: Verify the bundled offline world pack
         run: docker exec qq-agents-ci node scripts/gaia-packs.mjs verify --manifest src/gaia/packs/rose.json
+      - name: Verify the installed world migration entry point
+        run: |
+          docker exec qq-agents-ci mkdir /tmp/gaia-empty-installation
+          docker exec qq-agents-ci node scripts/gaia-unification.mjs inventory --data /tmp/gaia-empty-installation
       - if: failure()
         run: docker logs qq-agents-ci
       - name: Build and start the pinned NapCat gateway with an empty profile

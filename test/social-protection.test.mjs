@@ -38,19 +38,20 @@ function setup(t) {
     a.home.social.enabled = true;
   }
   const f = fixture(t, { cfg }),
-    db = f.store.db;
+    db = f.runtime.homeSocial.db;
   const visitId = randomUUID(),
     messageId = randomUUID();
   const host = f.runtime.home.generation("agent-0"),
     guest = f.runtime.home.generation("agent-1");
   assert.equal(
-    db.prepare("SELECT enabled FROM home_social_policy WHERE singleton=1").get()
-      .enabled,
+    db
+      .prepare("SELECT enabled FROM habitat_social_policy WHERE singleton=1")
+      .get().enabled,
     1,
   );
   const invitationId = randomUUID();
   db.prepare(
-    "INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,'accepted',0,?,?)",
+    "INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,'accepted',0,?,?)",
   ).run(
     invitationId,
     "agent-0",
@@ -66,7 +67,7 @@ function setup(t) {
     Date.now() + 60000,
   );
   db.prepare(
-    "INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,?,?,?,?,?,?,'active',0,?,?)",
+    "INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,?,?,?,?,?,?,'active',0,?,?)",
   ).run(
     visitId,
     invitationId,
@@ -80,7 +81,7 @@ function setup(t) {
     Date.now() + 60000,
   );
   db.prepare(
-    "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,source_labels,audience,created_at) VALUES(?,?,?,?,1,'[]',?,?)",
+    "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,source_labels,audience,created_at) VALUES(?,?,?,?,1,'[]',?,?)",
   ).run(
     messageId,
     visitId,
@@ -173,32 +174,34 @@ test("social derived records require current same-visit authority, including ter
     false,
   );
   for (const status of ["ended", "expired"]) {
-    f.db.prepare("UPDATE home_social_visits SET status=?").run(status);
+    f.db.prepare("UPDATE habitat_social_visits SET status=?").run(status);
     assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), true);
   }
-  f.db.prepare("UPDATE home_social_visits SET status='invalidated'").run();
+  f.db.prepare("UPDATE habitat_social_visits SET status='invalidated'").run();
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), false);
 });
 
 test("revocation, block, generation replacement and tombstones close derived reads", (t) => {
   const f = setup(t);
   for (const column of ["retracted_at", "hidden_at", "body_cleared_at"]) {
-    f.db.exec(`UPDATE home_social_messages SET ${column}=1`);
+    f.db.exec(`UPDATE habitat_social_messages SET ${column}=1`);
     assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), false);
-    f.db.exec(`UPDATE home_social_messages SET ${column}=NULL`);
+    f.db.exec(`UPDATE habitat_social_messages SET ${column}=NULL`);
   }
   const { host_generation: host, guest_generation: guest } = f.db
-    .prepare("SELECT * FROM home_social_visits")
+    .prepare("SELECT * FROM habitat_social_visits")
     .get();
   f.db
     .prepare(
-      "INSERT INTO home_social_blocks(actor_generation,target_generation,revision,active,created_at) VALUES(?,?,1,1,0)",
+      "INSERT INTO habitat_social_blocks(actor_generation,target_generation,revision,active,created_at) VALUES(?,?,1,1,0)",
     )
     .run(host, guest);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), false);
-  f.db.exec("DELETE FROM home_social_blocks");
+  f.db.exec("DELETE FROM habitat_social_blocks");
   f.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id='agent-1'")
+    .prepare(
+      "UPDATE habitat_residents SET generation=? WHERE agent_id='agent-1'",
+    )
     .run(randomUUID());
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), false);
 });
@@ -220,7 +223,7 @@ test("persisted social taint survives deleted sources and defeats ordinary grant
   trackMindRecords(f.runtime, f.ctx, [
     { id: "frozen-note", protectedSocialSources: [f.marker] },
   ]);
-  f.db.prepare("DELETE FROM events WHERE id=?").run(event.id);
+  f.store.db.prepare("DELETE FROM events WHERE id=?").run(event.id);
   assert.deepEqual(contextProtection(f.runtime, f.ctx).protectedSocialSources, [
     f.marker,
   ]);
@@ -303,7 +306,7 @@ test("unavailable social authority tables fail closed", (t) => {
   const f = fixture(t),
     ctx = context(f.runtime, "agent-0", "@subject");
   f.runtime.config.homeSocial.enabled = true;
-  f.store.db.exec("DROP TABLE home_social_policy");
+  f.runtime.homeSocial.db.exec("DROP TABLE habitat_social_policy");
   ctx.runtimeKind = "subject-social";
   ctx.socialBinding = {
     target: { kind: "visit", id: randomUUID() },
@@ -409,10 +412,12 @@ test("invitation purpose derives protected diary and cannot cross visits or revi
     },
   };
   assert.equal(recallBoundary(f.runtime, other).allowed(row), false);
-  f.db.prepare("UPDATE home_social_invitations SET revision=2").run();
+  f.db.prepare("UPDATE habitat_social_invitations SET revision=2").run();
   assert.equal(recallBoundary(f.runtime, f.ctx).allowed(row), false);
   f.db
-    .prepare("UPDATE home_social_invitations SET revision=1,body_cleared_at=1")
+    .prepare(
+      "UPDATE habitat_social_invitations SET revision=1,body_cleared_at=1",
+    )
     .run();
   assert.equal(
     socialContextAllowed(f.runtime, invitationContext, [marker]),
@@ -429,7 +434,7 @@ function installGrant(f, selected = []) {
   const scope = ["layout", ...selected.map((item) => item.slot)];
   f.db
     .prepare(
-      "INSERT INTO home_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,selected_item_revisions,revision,policy_revision,expires_at,revoked_at) VALUES(?,?,?,?,?,?,?,1,0,?,NULL)",
+      "INSERT INTO habitat_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,selected_item_revisions,revision,policy_revision,expires_at,revoked_at) VALUES(?,?,?,?,?,?,?,1,0,?,NULL)",
     )
     .run(
       f.visitId,
@@ -465,18 +470,20 @@ test("grant derives protected note and revocation, limits or terminal visit inva
     status: "open",
   });
   assert.equal(recallBoundary(f.runtime, f.ctx).allowed(note), true);
-  f.db.prepare("UPDATE home_social_grants SET revision=2").run();
+  f.db.prepare("UPDATE habitat_social_grants SET revision=2").run();
   assert.equal(recallBoundary(f.runtime, f.ctx).allowed(note), false);
-  f.db.prepare("UPDATE home_social_grants SET revision=1,revoked_at=1").run();
-  assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
   f.db
-    .prepare("UPDATE home_social_grants SET revoked_at=NULL,expires_at=0")
+    .prepare("UPDATE habitat_social_grants SET revision=1,revoked_at=1")
     .run();
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
   f.db
-    .prepare("UPDATE home_social_grants SET expires_at=?")
+    .prepare("UPDATE habitat_social_grants SET revoked_at=NULL,expires_at=0")
+    .run();
+  assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
+  f.db
+    .prepare("UPDATE habitat_social_grants SET expires_at=?")
     .run(Date.now() + 60000);
-  f.db.prepare("UPDATE home_social_visits SET status='ended'").run();
+  f.db.prepare("UPDATE habitat_social_visits SET status='ended'").run();
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
   const raw = JSON.stringify(f.store.bind("agent-0").export());
   assert.equal(raw.includes("GRANT_SECRET"), false);
@@ -537,16 +544,16 @@ test("grant exact fixed-draft proof rejects unknown originals, replacement and u
   );
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), true);
   for (const sql of [
-    "UPDATE home_items SET state='retracted'",
-    "UPDATE home_items SET revision=2",
-    "UPDATE home_items SET item_id='replacement'",
-    "UPDATE home_items SET body='forged bytes'",
+    "UPDATE habitat_room_items SET state='retracted'",
+    "UPDATE habitat_room_items SET revision=2",
+    "UPDATE habitat_room_items SET item_id='replacement'",
+    "UPDATE habitat_room_items SET body='forged bytes'",
   ]) {
-    f.db.exec(sql);
+    f.runtime.home.rooms.store.db.exec(sql);
     assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
-    f.db
+    f.runtime.home.rooms.store.db
       .prepare(
-        "UPDATE home_items SET item_id=?,revision=1,state='published',body='original fixed bytes'",
+        "UPDATE habitat_room_items SET item_id=?,revision=1,state='published',body='original fixed bytes'",
       )
       .run(item.itemId);
   }
@@ -556,18 +563,20 @@ test("grant exact fixed-draft proof rejects unknown originals, replacement and u
   f.runtime.config.agents[0].home.publishing = false;
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
   f.runtime.config.agents[0].home.publishing = true;
-  const storedSource = f.db
+  const storedSource = f.runtime.home.rooms.store.db
     .prepare(
-      "SELECT value FROM home_item_sources WHERE generation=? AND slot='work-1'",
+      "SELECT value FROM habitat_room_item_sources WHERE generation=? AND slot='work-1'",
     )
     .get(f.host).value;
-  f.db.prepare("DELETE FROM home_item_sources WHERE generation=?").run(f.host);
+  f.runtime.home.rooms.store.db
+    .prepare("DELETE FROM habitat_room_item_sources WHERE generation=?")
+    .run(f.host);
   assert.throws(
     () => assertRoomItemShareable(f.runtime, f.ctx, selected),
     /SOCIAL_SOURCE_DENIED/,
   );
-  f.db
-    .prepare("INSERT INTO home_item_sources VALUES(?,'work-1',?)")
+  f.runtime.home.rooms.store.db
+    .prepare("INSERT INTO habitat_room_item_sources VALUES(?,'work-1',?)")
     .run(f.host, storedSource);
   const original = m.identity.project(project.id);
   m.db
@@ -656,25 +665,31 @@ test("new original attestation is exact, transactional and never inherited by le
     assertRoomItemShareable(f.runtime, f.ctx, selected),
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_item_proofs").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_proofs")
+      .get().n,
     1,
   );
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_item_sources").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_sources")
+      .get().n,
     0,
   );
   const marker = installGrant(f, [
     { slot: item.slot, itemId: item.itemId, itemRevision: item.itemRevision },
   ]);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), true);
-  const saved = f.db.prepare("SELECT * FROM home_social_item_proofs").get();
-  f.db.exec("DELETE FROM home_social_item_proofs");
+  const saved = f.runtime.home.rooms.store.db
+    .prepare("SELECT * FROM habitat_room_item_proofs")
+    .get();
+  f.runtime.home.rooms.store.db.exec("DELETE FROM habitat_room_item_proofs");
   assert.throws(
     () => assertRoomItemShareable(f.runtime, f.ctx, selected),
     /SOCIAL_SOURCE_DENIED/,
   );
-  f.db
-    .prepare("INSERT INTO home_social_item_proofs VALUES(?,?,?,?,?,?,?,?)")
+  f.runtime.home.rooms.store.db
+    .prepare("INSERT INTO habitat_room_item_proofs VALUES(?,?,?,?,?,?,?,?)")
     .run(
       saved.generation,
       saved.slot,
@@ -692,7 +707,9 @@ test("new original attestation is exact, transactional and never inherited by le
     requestId: "original-proof-retract",
   });
   assert.equal(
-    f.db.prepare("SELECT count(*) n FROM home_social_item_proofs").get().n,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT count(*) n FROM habitat_room_item_proofs")
+      .get().n,
     0,
   );
   await publish(2, "original-proof-republish");
@@ -700,29 +717,32 @@ test("new original attestation is exact, transactional and never inherited by le
   assert.doesNotThrow(() =>
     assertRoomItemShareable(f.runtime, f.ctx, { ...selected, itemRevision: 3 }),
   );
-  f.db.exec(
-    "CREATE TRIGGER original_proof_failure BEFORE INSERT ON home_social_item_proofs BEGIN SELECT RAISE(ABORT,'synthetic-proof'); END",
+  f.runtime.home.rooms.store.db.exec(
+    "CREATE TRIGGER original_proof_failure BEFORE INSERT ON habitat_room_item_proofs BEGIN SELECT RAISE(ABORT,'synthetic-proof'); END",
   );
   await assert.rejects(publish(3, "original-proof-failure"), /synthetic-proof/);
   assert.equal(
-    f.db.prepare("SELECT revision FROM home_items WHERE slot='intro'").get()
-      .revision,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT revision FROM habitat_room_items WHERE slot='intro'")
+      .get().revision,
     3,
   );
   assert.equal(
-    f.db.prepare("SELECT item_revision FROM home_social_item_proofs").get()
-      .item_revision,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT item_revision FROM habitat_room_item_proofs")
+      .get().item_revision,
     3,
   );
-  f.db.exec("DROP TRIGGER original_proof_failure");
+  f.runtime.home.rooms.store.db.exec("DROP TRIGGER original_proof_failure");
   author.privateRead.add("peer-qzone:30000");
   await assert.rejects(
     publish(3, "original-proof-restricted"),
     /HOME_SOURCE_DENIED/,
   );
   assert.equal(
-    f.db.prepare("SELECT item_revision FROM home_social_item_proofs").get()
-      .item_revision,
+    f.runtime.home.rooms.store.db
+      .prepare("SELECT item_revision FROM habitat_room_item_proofs")
+      .get().item_revision,
     3,
   );
 });
@@ -832,25 +852,27 @@ test("source reads enforce retention deadlines before delayed cleanup materializ
   const invitation = socialInvitationMarker(f.invitationId, 1);
   f.db
     .prepare(
-      "UPDATE home_social_visits SET status='ended',started_at=?,ended_at=?,expires_at=?",
+      "UPDATE habitat_social_visits SET status='ended',started_at=?,ended_at=?,expires_at=?",
     )
     .run(now - 31 * day, now - 30 * day + 1, now + day);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), true);
-  f.db.prepare("UPDATE home_social_visits SET ended_at=?").run(now - 30 * day);
+  f.db
+    .prepare("UPDATE habitat_social_visits SET ended_at=?")
+    .run(now - 30 * day);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), false);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [invitation]), false);
   f.db
     .prepare(
-      "UPDATE home_social_visits SET status='active',ended_at=NULL,expires_at=?",
+      "UPDATE habitat_social_visits SET status='active',ended_at=NULL,expires_at=?",
     )
     .run(now - 30 * day);
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [f.marker]), false);
   f.db
-    .prepare("UPDATE home_social_visits SET status='active',expires_at=?")
+    .prepare("UPDATE habitat_social_visits SET status='active',expires_at=?")
     .run(now + day);
   f.db
     .prepare(
-      "UPDATE home_social_invitations SET status='declined',decided_at=?",
+      "UPDATE habitat_social_invitations SET status='declined',decided_at=?",
     )
     .run(now - 30 * day);
   const invitationContext = {
@@ -865,7 +887,7 @@ test("source reads enforce retention deadlines before delayed cleanup materializ
     false,
   );
   assert.equal(
-    f.db.prepare("SELECT body_cleared_at FROM home_social_messages").get()
+    f.db.prepare("SELECT body_cleared_at FROM habitat_social_messages").get()
       .body_cleared_at,
     null,
   );
@@ -879,12 +901,12 @@ test("accepted invitation retention follows its associated visit termination", (
   const marker = socialInvitationMarker(f.invitationId, 1);
   f.db
     .prepare(
-      "UPDATE home_social_invitations SET created_at=?,decided_at=?,expires_at=?",
+      "UPDATE habitat_social_invitations SET created_at=?,decided_at=?,expires_at=?",
     )
     .run(now - 60 * day, now - 59 * day, now - 57 * day);
   f.db
     .prepare(
-      "UPDATE home_social_visits SET status='ended',started_at=?,ended_at=?,expires_at=?",
+      "UPDATE habitat_social_visits SET status='ended',started_at=?,ended_at=?,expires_at=?",
     )
     .run(now - 59 * day, now - 29 * day, now - 29 * day);
   const invitationContext = {
@@ -906,7 +928,7 @@ test("accepted invitation retention follows its associated visit termination", (
   );
   assert.equal(socialContextAllowed(f.runtime, f.ctx, [marker]), false);
   assert.equal(
-    f.db.prepare("SELECT body_cleared_at FROM home_social_invitations").get()
+    f.db.prepare("SELECT body_cleared_at FROM habitat_social_invitations").get()
       .body_cleared_at,
     null,
   );

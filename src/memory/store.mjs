@@ -1,10 +1,18 @@
+import { withGardenExportPrivacy } from "./garden-export-privacy.mjs";
+import { registeredWorldId } from "../gaia/host-identity.mjs";
+import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
+import {
+  attachWorldEvidence,
+  worldEvidenceConnection,
+  initializeWorldEvidence,
+  reconcileBoardWithdrawals,
+} from "../dream/board-history.mjs";
 import { recordCognitionContext } from "../dream/influence.mjs";
 import { chatText, chatDisplayFields } from "./chat-word-mask.mjs";
 import { initializeDreamPurge, reconcileDreamPurges } from "../dream/purge.mjs";
 import {
   DREAM_SCHEMA_VERSION,
   upgradeDreamProvenance,
-  initializeBoardEncounters,
   exportDreamCheckpoint,
   initializeDreamTables,
 } from "../dream/schema.mjs";
@@ -19,9 +27,6 @@ import {
   exportHeader,
   withExportManifest,
 } from "./export-format.mjs";
-import { initializeStoryTables } from "../home/story-circle.mjs";
-import { initializeGardenTables } from "../home/garden-schema.mjs";
-import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeDesktopObservationSummaries } from "./desktop-observation-summaries.mjs";
 import {
   initializeDesktopArchive,
@@ -137,7 +142,7 @@ export function assertMemoryAgentId(agentId) {
   if (!/^[a-z][a-z0-9_-]{0,63}$/.test(agentId)) throw Error("INVALID_AGENT");
 }
 export class MemoryStore {
-  constructor(file) {
+  constructor(file, { worldFile, worldId } = {}) {
     this.file = file === ":memory:" ? file : path.resolve(file);
     if (file !== ":memory:")
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -185,36 +190,11 @@ export class MemoryStore {
       CREATE TABLE IF NOT EXISTS creative_intentions(agent_id TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(agent_id,id));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_inspiration ON creative_intentions(agent_id,json_extract(value,'$.inspiration.dreamId'),json_extract(value,'$.inspiration.index'));
       CREATE UNIQUE INDEX IF NOT EXISTS creative_intentions_project ON creative_intentions(agent_id,json_extract(value,'$.projectId'));
-      CREATE TABLE IF NOT EXISTS board_entries(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,post_id TEXT,reply_to TEXT,author_kind TEXT NOT NULL,author_id TEXT NOT NULL,request_id TEXT,title TEXT NOT NULL,body TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,removed_at TEXT,UNIQUE(author_kind,author_id,request_id));
-      CREATE TABLE IF NOT EXISTS board_restatements(entry_id TEXT PRIMARY KEY,source_id TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS board_threads ON board_entries(post_id,seq);
-      CREATE INDEX IF NOT EXISTS board_quota ON board_entries(author_kind,author_id,day);
-      CREATE TABLE IF NOT EXISTS home_item_sources(generation TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(generation,slot));
-      CREATE TABLE IF NOT EXISTS home_intents (
-      generation TEXT NOT NULL, id TEXT PRIMARY KEY, request_id TEXT NOT NULL,
-      digest TEXT NOT NULL, source_session TEXT NOT NULL, state TEXT NOT NULL,
-      proposal TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-      last_viewed_at INTEGER, resolved_at INTEGER, last_attempt_at INTEGER, last_attempt_error TEXT, operation_request_id TEXT, receipt TEXT,
-      UNIQUE(generation,request_id));
-      CREATE TABLE IF NOT EXISTS home_rooms(generation TEXT PRIMARY KEY,content_revision INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS home_items(generation TEXT NOT NULL,slot TEXT NOT NULL,item_id TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(generation,slot));
-      CREATE TABLE IF NOT EXISTS home_write_usage(generation TEXT NOT NULL,day TEXT NOT NULL,writes INTEGER NOT NULL,PRIMARY KEY(generation,day));
-      CREATE TABLE IF NOT EXISTS home_identities(agent_id TEXT PRIMARY KEY,generation TEXT NOT NULL,active INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS home_layouts(scene_key TEXT NOT NULL,revision INTEGER NOT NULL,layout TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(scene_key,revision));
-      CREATE TABLE IF NOT EXISTS home_operations(scene_key TEXT NOT NULL,request_id TEXT NOT NULL,digest TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(scene_key,request_id));
-      CREATE TABLE IF NOT EXISTS board_reads(agent_id TEXT PRIMARY KEY,seq INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_mentions(entry_seq INTEGER NOT NULL,target_kind TEXT NOT NULL,target_id TEXT NOT NULL,PRIMARY KEY(entry_seq,target_kind,target_id));
-      CREATE INDEX IF NOT EXISTS board_mention_targets ON board_mentions(target_kind,target_id,entry_seq);
-      CREATE TABLE IF NOT EXISTS board_pins(post_id TEXT PRIMARY KEY,pinned_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_mention_seen(agent_id TEXT NOT NULL,entry_seq INTEGER NOT NULL,PRIMARY KEY(agent_id,entry_seq));
-      CREATE TABLE IF NOT EXISTS board_reactions(entry_seq INTEGER NOT NULL,actor_kind TEXT NOT NULL,actor_id TEXT NOT NULL,emoji TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(entry_seq,actor_kind,actor_id,emoji));
-      CREATE INDEX IF NOT EXISTS board_reaction_quota ON board_reactions(actor_kind,actor_id,day);
-      CREATE TABLE IF NOT EXISTS board_removals(entry_seq INTEGER PRIMARY KEY,by_kind TEXT NOT NULL,by_id TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS board_post_tags(entry_seq INTEGER PRIMARY KEY,tag TEXT NOT NULL);
       `),
       );
       // agentId|eventId of voice messages whose transcript is still running.
       this.transcribing = new Set();
+      initializeWorldEvidence(this.db);
       migrateSearch(this.db, version);
       if (version < 4) this.transaction(() => migrateIdentity(this.db));
       initializeRecallHealth(this.db);
@@ -235,10 +215,8 @@ export class MemoryStore {
         this.transaction(() => {
           initializeDreamTables(this.db);
           if (version < 10) upgradeDreamProvenance(this.db);
-          initializeBoardEncounters(this.db);
           this.db.exec(`PRAGMA user_version=${DREAM_SCHEMA_VERSION}`);
         });
-      migrateHomeSocial(this.db);
       initializeDesktopArchive(this.db);
       initializeDesktopObservationSummaries(this.db);
       this.due = new ConversationDue(this.db);
@@ -250,15 +228,30 @@ export class MemoryStore {
           )
           .get();
         initializeDreamPurge(this.db);
-        if (!hadDreamPurge)
-          for (const { agent_id } of this.db
+        if (!hadDreamPurge) {
+          const agents = this.db
             .prepare(
               "SELECT agent_id FROM cognition_evidence UNION SELECT agent_id FROM memory_corrections",
             )
-            .all())
-            reconcileDreamPurges(this.bind(agent_id));
-        initializeGardenTables(this.db);
-        initializeStoryTables(this.db);
+            .all();
+          if (agents.length) {
+            const registered = registeredWorldId(this.db);
+            if (worldId && registered && worldId !== registered)
+              throw Error("GAIA_HOST_UNAVAILABLE");
+            const expected = registered ?? worldId;
+            if (expected) {
+              // Historical privacy repair must see the same board that supports these citations.
+              attachWorldEvidence(
+                this.db,
+                worldFile ??
+                  path.join(path.dirname(file), "gaia", "gaia.sqlite"),
+                String(expected),
+              );
+            }
+            for (const { agent_id } of agents)
+              reconcileDreamPurges(this.bind(agent_id));
+          }
+        }
       });
     } catch (error) {
       this.db.close();
@@ -280,8 +273,14 @@ export class MemoryStore {
   transaction(fn) {
     return withImmediateTransaction(this.db, fn);
   }
-  bind(agentId) {
+  bind(agentId, { reconcileBoard = true } = {}) {
     assertMemoryAgentId(agentId);
+    try {
+      if (reconcileBoard) reconcileBoardWithdrawals(this.db);
+    } catch (error) {
+      // An unavailable world must fail its evidence reads, independently of chat memory.
+      if (error?.message !== "GAIA_HOST_UNAVAILABLE") throw error;
+    }
     return new AgentMemory(this, agentId);
   }
 }
@@ -293,13 +292,12 @@ class AgentMemory {
     this.identity = new IdentityMemory(this);
     this.corrections = new Corrections(this);
   }
-  append(e) {
+  append(e, id = randomUUID()) {
     if (!e.dedupe || !e.conversation || !e.kind)
       throw Error("EVENT_IDENTITY_REQUIRED");
     const observedMessage = observeKnownMessage(this, e);
     if (observedMessage) return observedMessage;
-    const id = randomUUID(),
-      observed = e.observedAt || now();
+    const observed = e.observedAt || now();
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO events(id,agent_id,dedupe,connection_id,conversation,kind,direction,status,message_id,sender_id,occurred_at,observed_at,body,payload,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1531,6 +1529,16 @@ class AgentMemory {
       );
   }
   export() {
+    reconcileBoardWithdrawals(this.db);
+    const evidence = worldEvidenceConnection(this.db);
+    return withGardenExportPrivacy(
+      this.db,
+      this.agentId,
+      Boolean(evidence),
+      () => this.#exportTables(evidence?.worldId),
+    );
+  }
+  #exportTables(worldId) {
     const tables = {};
     // Restore reassigns seq in export order; keep it ascending so equal-time order survives.
     for (const name of EXPORT_TABLES) {
@@ -1541,6 +1549,9 @@ class AgentMemory {
         )
         .all(this.agentId);
     }
+    tables.events = tables.events.filter((row) =>
+      gardenEvidenceAllowed(this.db, row, Boolean(worldId)),
+    );
     tables.person_notes = tables.person_notes.map((row) => ({
       ...row,
       value: json(withoutClosenessCache(parse(row.value))),
@@ -1555,6 +1566,14 @@ class AgentMemory {
     );
     for (const [table, rows] of Object.entries(tables))
       tables[table] = rows.map((row) => socialSafeExportRow(table, row));
-    return withExportManifest(exportHeader(this.agentId, now()), tables);
+    const boardWorldId = tables.cognition_evidence.some(
+      (row) => row.source_type === "board",
+    )
+      ? worldId
+      : undefined;
+    return withExportManifest(
+      exportHeader(this.agentId, now(), boardWorldId),
+      tables,
+    );
   }
 }

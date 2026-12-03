@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { canonical } from "../core/canonical-value.mjs";
+export { canonical } from "../core/canonical-value.mjs";
 
 /**
  * Parsed config shapes (src/core/config.mjs); schema defaults are always present.
@@ -42,20 +44,6 @@ import { isDeepStrictEqual } from "node:util";
  *   onImageError?: () => void}} RunParams
  */
 
-// JSON object order is not protocol semantics. Array order remains significant,
-// except for the tool catalogue, which is a set keyed by name.
-/** @param {any} value @returns {any} */
-export function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .filter((k) => value[k] !== undefined)
-        .map((k) => [k, canonical(value[k])]),
-    );
-  return value;
-}
 /** @param {unknown} value */
 const digest = (value) =>
   createHash("sha256")

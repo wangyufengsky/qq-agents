@@ -196,8 +196,12 @@ export function turnEnvironment(runtime, agent, ctx, backendType) {
   if (ctx.allowedTools?.includes("subject_inbox_submit"))
     parts.push(
       ctx.compactChat
-        ? "需要主人格决定时用 subject_inbox_submit 提议，决定会在后续开场显示。"
-        : "可用 subject_inbox_submit 把休息、联系、管理员托付的 QQ 提醒、工作接力、专注、相处回顾、串门和共同活动、小窝布置或发布提议交给主人格。决定回执在本会话之后的开场可见；先把当前聊天自然收好。",
+        ? "希望由主人格稍后判断时，用 subject_inbox_submit 提议；世界动作可填 world-action，决定与行动回执会在后续开场显示。"
+        : "可用 subject_inbox_submit 把休息、联系、管理员托付的 QQ 提醒、工作接力、专注、相处回顾、串门和共同活动、小窝布置或发布提议交给主人格。想稍后由主人格决定的世界动作，可传 world-action 及当前可操作对象与版本。获准的原工具仍可直接使用；决定与行动回执在本会话后续开场可见。",
+    );
+  if (ctx.allowedTools?.includes("subject_mail"))
+    parts.push(
+      "可以用 subject_mail 给自己的另一会话递话，按兴趣回复或保持沉默。递话只在框架内部交付，不发送 QQ、不执行世界动作。",
     );
   if (ctx.allowedTools?.includes("subject_next_wake"))
     parts.push(

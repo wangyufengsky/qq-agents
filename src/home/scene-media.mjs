@@ -1,4 +1,6 @@
 // @ts-check
+import { homeSceneIslandSources } from "../core/media-record.mjs";
+import { isPublicAstralIslandSource } from "../gaia/astral-world.mjs";
 import { describeHomeScene } from "./layout.mjs";
 import { assertRoomItemShareable } from "../core/social-protection.mjs";
 
@@ -7,13 +9,22 @@ import { assertRoomItemShareable } from "../core/social-protection.mjs";
  * @param {Buffer} buffer @param {string} capturedAt */
 export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
   const a = runtime.assertActive(ctx);
-  if (snapshot.type !== "room" || snapshot.view.ownerAgentId !== a.id)
+  const ownRoom =
+    snapshot.type === "room" && snapshot.view.ownerAgentId === a.id;
+  const publicPhoto =
+    snapshot.style === "astral" &&
+    ["hall", "living", "study", "current"].includes(snapshot.type);
+  const islandPhoto = publicPhoto && snapshot.type === "current";
+  const boundPublicPhoto =
+    islandPhoto || (publicPhoto && snapshot.type === "study");
+  if (ctx.runtimeKind === "subject-social" || (!ownRoom && !publicPhoto))
     throw Error("HOME_SOURCE_DENIED");
   const resident = snapshot.residents.find(
     (/** @type {any} */ r) => r.id === a.id,
   );
   let tagline = null;
   if (
+    ownRoom &&
     resident?.tagline &&
     describeHomeScene(snapshot.view.layout, snapshot.template).objects.some(
       (object) => object.id === "nameplate" && !object.hidden,
@@ -30,15 +41,25 @@ export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
     version: 1,
     ownerAgentId: a.id,
     identityGeneration: snapshot.identityGeneration,
-    layoutRevision: snapshot.view.layoutRevision,
+    layoutRevision: boundPublicPhoto
+      ? snapshot.place.blueprintRevision
+      : snapshot.view.layoutRevision,
     tagline,
+    ...(publicPhoto ? { placeType: snapshot.type } : {}),
+    ...(boundPublicPhoto ? { islandSource: snapshot.islandSource } : {}),
   };
   assertHomeSceneMedia(runtime, ctx, { homeScene });
   if (!runtime.media) throw Error("MEDIA_UNAVAILABLE");
   const saved = runtime.media.put(a.id, buffer, "image/png", {
     saved: true,
     kind: "room-scene",
-    title: "我的小窝",
+    title: publicPhoto
+      ? islandPhoto
+        ? snapshot.place.name
+        : { hall: "星屿走廊", living: "星屿客厅", study: "星屿书房" }[
+            String(snapshot.type)
+          ]
+      : "我的小窝",
     createdAt: capturedAt,
     homeScene,
   });
@@ -60,10 +81,26 @@ export function assertHomeSceneMedia(
     a = runtime.agent(ctx.agentId);
   if (
     source?.version !== 1 ||
+    (source.placeType !== undefined &&
+      (!["hall", "living", "study", "current"].includes(source.placeType) ||
+        source.tagline !== null)) ||
     source.ownerAgentId !== a.id ||
     source.identityGeneration !== runtime.home.generation(a.id) ||
     a.home?.enabled !== true ||
     a.home.sceneView?.enabled !== true
+  )
+    throw Error("HOME_SOURCE_DENIED");
+  const islands = homeSceneIslandSources(source);
+  if (
+    islands.length &&
+    (ctx.runtimeKind === "subject-social" ||
+      islands.some(
+        (island) =>
+          typeof island?.worldId !== "string" ||
+          typeof island?.placeId !== "string" ||
+          island?.identityGeneration !== source.identityGeneration ||
+          !isPublicAstralIslandSource(runtime, island),
+      ))
   )
     throw Error("HOME_SOURCE_DENIED");
   if (!source.tagline) return;

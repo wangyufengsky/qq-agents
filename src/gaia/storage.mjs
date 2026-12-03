@@ -2,13 +2,19 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { gardenEconomySchema } from "./property-economy.mjs";
+import { upgradePropertyOwnership } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { societySchema } from "./society-state.mjs";
 import { creationExtensionSchema } from "./creation-extension-schema.mjs";
+import { migrateEcology } from "./ecology-storage.mjs";
+import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
+import { astralTopologySchema } from "./astral-topology.mjs";
 
 const applicationId = 0x47414941;
-const schemaVersion = 5;
+// Version 8 persists generic plant stage deadlines which older writers cannot dispatch.
+const schemaVersion = 8;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -93,22 +99,55 @@ function check(info, create) {
 /**
  * Historical evidence can consult an existing authority without initializing,
  * migrating or starting its world.
- * @template T @param {string} file @param {(db:DatabaseSync)=>T} read
+ * Only the owner of a reserved initialization may inspect an empty database.
+ * @template T @param {string} file @param {(db:DatabaseSync,info:ReturnType<typeof identity>)=>T} read
+ * @param {{allowEmpty?:boolean}} [options]
  */
-export function readWorldDatabase(file, read) {
+export function readWorldDatabase(file, read, { allowEmpty = false } = {}) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    check(identity(db), false);
-    return read(db);
+    const info = identity(db);
+    check(info, allowEmpty);
+    return read(db, info);
   } finally {
     db.close();
   }
 }
 
+export class WorldIdentityMismatch extends Error {
+  constructor() {
+    super("GAIA_DATABASE_INCOMPATIBLE");
+  }
+}
+
+/** @param {DatabaseSync} db @param {string|undefined} expectedWorldId */
+function checkWorldId(db, expectedWorldId) {
+  if (
+    expectedWorldId !== undefined &&
+    db.prepare("SELECT id FROM world").get()?.id !== expectedWorldId
+  )
+    throw new WorldIdentityMismatch();
+}
+
 /** One explicitly selected file owns one world. Only initialization can adopt an empty file.
- * @param {string} file @param {{create?:boolean}} [options]
+ * @param {string} file @param {{create?:boolean,readOnly?:boolean,expectedWorldId?:string}} [options]
  */
-export function openWorldDatabase(file, { create = false } = {}) {
+export function openWorldDatabase(
+  file,
+  { create = false, readOnly = false, expectedWorldId } = {},
+) {
+  if (readOnly) {
+    if (!fs.existsSync(file)) throw Error("GAIA_NOT_INITIALIZED");
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      check(identity(db), false);
+      checkWorldId(db, expectedWorldId);
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   if (file !== ":memory:") {
     if (create) {
       try {
@@ -126,18 +165,22 @@ export function openWorldDatabase(file, { create = false } = {}) {
   try {
     db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
     check(identity(db), create);
+    checkWorldId(db, expectedWorldId);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
     if (identity(db).version !== schemaVersion) {
-      withImmediateTransaction(db, () => {
-        const info = identity(db);
-        check(info, create);
-        if (info.version === schemaVersion) return;
-        if (info.version === 0) db.exec(schema);
-        if (info.version < 2) db.exec(embodimentSchema);
-        // Prior snapshots have no reliable occurrence location. Keep their
-        // administrator history but leave them out of resident projections.
-        if (info.version < 3)
-          db.exec(`ALTER TABLE events ADD COLUMN place_id TEXT REFERENCES places;
+      // Rebuilding referenced item tables needs foreign_keys disabled before BEGIN.
+      db.exec("PRAGMA foreign_keys=OFF");
+      try {
+        withImmediateTransaction(db, () => {
+          const info = identity(db);
+          check(info, create);
+          if (info.version === schemaVersion) return;
+          if (info.version === 0) db.exec(schema);
+          if (info.version < 2) db.exec(embodimentSchema);
+          // Prior snapshots have no reliable occurrence location. Keep their
+          // administrator history but leave them out of resident projections.
+          if (info.version < 3)
+            db.exec(`ALTER TABLE events ADD COLUMN place_id TEXT REFERENCES places;
           CREATE INDEX place_entity_events ON events(place_id,entity_id,seq);
           ALTER TABLE avatars ADD COLUMN generation TEXT;
           ALTER TABLE avatars ADD COLUMN visit_id TEXT;
@@ -148,13 +191,22 @@ export function openWorldDatabase(file, { create = false } = {}) {
             generation TEXT NOT NULL, source_key TEXT NOT NULL,
             PRIMARY KEY(avatar_id,request_id)
           )`);
-        if (info.version < 4) db.exec(societySchema);
-        if (info.version < 5) db.exec(packSchema + creationExtensionSchema);
-        db.exec(
-          `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
-        );
-      });
+          if (info.version < 4) db.exec(societySchema);
+          if (info.version < 5) db.exec(packSchema + creationExtensionSchema);
+          if (info.version < 6) migrateEcology(db);
+          if (info.version < 7) {
+            db.exec(gardenEconomySchema);
+            upgradePropertyOwnership(db);
+          }
+          db.exec(
+            `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
+          );
+        });
+      } finally {
+        db.exec("PRAGMA foreign_keys=ON");
+      }
     }
+    db.exec(gardenHistorySchema + astralTopologySchema);
     return db;
   } catch (error) {
     db.close();

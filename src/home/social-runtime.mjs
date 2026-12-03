@@ -78,18 +78,18 @@ export class SocialRuntime {
     this.service.assertActor(identity, { write: false });
     const count = this.db
       .prepare(
-        "SELECT count(*) AS n FROM home_social_invitations WHERE recipient_generation=? AND status='pending' AND expires_at>?",
+        "SELECT count(*) AS n FROM habitat_social_invitations WHERE recipient_generation=? AND status='pending' AND expires_at>?",
       )
       .get(identity.generation, this.runtime.now()).n;
     const pendingTargets = this.db
       .prepare(
-        "SELECT id FROM home_social_invitations WHERE recipient_generation=? AND status='pending' AND expires_at>? ORDER BY created_at LIMIT 20",
+        "SELECT id FROM habitat_social_invitations WHERE recipient_generation=? AND status='pending' AND expires_at>? ORDER BY created_at LIMIT 20",
       )
       .all(identity.generation, this.runtime.now())
       .map((/** @type {any} */ row) => ({ kind: "invitation", id: row.id }));
     const activeTargets = this.db
       .prepare(
-        "SELECT id FROM home_social_visits WHERE (host_generation=? OR guest_generation=?) AND status='active' AND expires_at>? ORDER BY started_at LIMIT 20",
+        "SELECT id FROM habitat_social_visits WHERE (host_generation=? OR guest_generation=?) AND status='active' AND expires_at>? ORDER BY started_at LIMIT 20",
       )
       .all(identity.generation, identity.generation, this.runtime.now())
       .map((/** @type {any} */ row) => ({ kind: "visit", id: row.id }));
@@ -177,7 +177,7 @@ export class SocialRuntime {
       this.store.transaction((/** @type {number} */ now) => {
         this.db
           .prepare(
-            "INSERT OR IGNORE INTO home_social_outbox(id,dedupe_key,entity_id,type,metadata,status,epoch,fence,created_at) VALUES(?,?,?,'social-receipt',?,'recorded',?,?,?)",
+            "INSERT OR IGNORE INTO habitat_social_outbox(id,dedupe_key,entity_id,type,metadata,status,epoch,fence,created_at) VALUES(?,?,?,'social-receipt',?,'recorded',?,?,?)",
           )
           .run(
             key,
@@ -219,7 +219,7 @@ export class SocialRuntime {
       this.store.transaction(() => {
         const row = this.db
           .prepare(
-            "SELECT metadata FROM home_social_outbox WHERE dedupe_key=? AND entity_id=? AND type='social-receipt'",
+            "SELECT metadata FROM habitat_social_outbox WHERE dedupe_key=? AND entity_id=? AND type='social-receipt'",
           )
           .get(key, b.target.id);
         if (row) {
@@ -230,7 +230,7 @@ export class SocialRuntime {
           )
             this.db
               .prepare(
-                "UPDATE home_social_outbox SET metadata=? WHERE dedupe_key=?",
+                "UPDATE habitat_social_outbox SET metadata=? WHERE dedupe_key=?",
               )
               .run(JSON.stringify({ ...metadata, status: result.status }), key);
         }
@@ -242,7 +242,7 @@ export class SocialRuntime {
     const b = this.assertContext(ctx);
     return this.db
       .prepare(
-        "SELECT metadata FROM home_social_outbox WHERE type='social-receipt' AND entity_id=? ORDER BY created_at DESC LIMIT 50",
+        "SELECT metadata FROM habitat_social_outbox WHERE type='social-receipt' AND entity_id=? ORDER BY created_at DESC LIMIT 50",
       )
       .all(b.target.id)
       .map((/** @type {any} */ row) => JSON.parse(row.metadata))
@@ -284,7 +284,7 @@ export class SocialRuntime {
     return ctx.socialBinding.windowId
       ? this.exchange.effective(
           this.db
-            .prepare("SELECT * FROM home_social_windows WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
             .get(ctx.socialBinding.windowId),
         )
       : c;
@@ -294,7 +294,7 @@ export class SocialRuntime {
     this.service.assertBinding(ctx);
     const b = ctx.socialBinding,
       t = this.db
-        .prepare("SELECT * FROM home_social_turns WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
         .get(b.turnId);
     if (
       this.runtime.capabilities.get(ctx.token) !== ctx ||
@@ -323,12 +323,12 @@ export class SocialRuntime {
     const day = new Date(this.runtime.now()).toISOString().slice(0, 10),
       usage = this.db
         .prepare(
-          "SELECT used,reserved FROM home_social_usage WHERE actor_generation=? AND day=? AND scope='social' AND kind='tokens'",
+          "SELECT used,reserved FROM habitat_social_usage WHERE actor_generation=? AND day=? AND scope='social' AND kind='tokens'",
         )
         .get(b.actorIdentity.generation, day);
     const requests = this.db
       .prepare(
-        "SELECT count(*) n FROM home_social_inference_reservations WHERE run_id=? AND status<>'not_started'",
+        "SELECT count(*) n FROM habitat_social_inference_reservations WHERE run_id=? AND status<>'not_started'",
       )
       .get(b.runId).n;
     if (
@@ -374,23 +374,23 @@ export class SocialRuntime {
       captureSocialWindowHistory(this.runtime, ctx);
       const b = ctx.socialBinding;
       const turn = this.db
-        .prepare("SELECT * FROM home_social_turns WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
         .get(b.turnId);
       if (turn.started_at !== null)
         return { started: false, historicalReplay: true };
       const dispatch = this.db
-        .prepare("SELECT status FROM home_social_dispatches WHERE turn_id=?")
+        .prepare("SELECT status FROM habitat_social_dispatches WHERE turn_id=?")
         .get(turn.id);
       if (dispatch?.status !== "claimed") throw Error("SOCIAL_TURN_CLOSED");
       this.db
         .prepare(
-          "UPDATE home_social_turns SET started_at=? WHERE id=? AND started_at IS NULL",
+          "UPDATE habitat_social_turns SET started_at=? WHERE id=? AND started_at IS NULL",
         )
         .run(now, turn.id);
       if (turn.window_id)
         this.db
           .prepare(
-            "UPDATE home_social_windows SET turns_reserved=max(0,turns_reserved-1),turns_used=turns_used+1 WHERE id=?",
+            "UPDATE habitat_social_windows SET turns_reserved=max(0,turns_reserved-1),turns_used=turns_used+1 WHERE id=?",
           )
           .run(turn.window_id);
       return { started: true };
@@ -440,7 +440,7 @@ export class SocialRuntime {
     try {
       const pending = this.db
         .prepare(
-          "SELECT d.*,i.agent_id FROM home_social_dispatches d JOIN home_identities i ON i.generation=d.actor_generation AND i.active=1 WHERE d.status='queued' ORDER BY d.created_at,d.id LIMIT 50",
+          "SELECT d.*,i.agent_id FROM habitat_social_dispatches d JOIN habitat_residents i ON i.generation=d.actor_generation AND i.active=1 WHERE d.status='queued' ORDER BY d.created_at,d.id LIMIT 50",
         )
         .all();
       const seen = new Set();
@@ -470,12 +470,12 @@ export class SocialRuntime {
     this.store.transaction((/** @type {number} */ now) => {
       for (const w of this.db
         .prepare(
-          "SELECT * FROM home_social_windows WHERE status IN ('proposed','active')",
+          "SELECT * FROM habitat_social_windows WHERE status IN ('proposed','active')",
         )
         .all()) {
         try {
           const v = this.db
-            .prepare("SELECT * FROM home_social_visits WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
             .get(w.visit_id);
           this.service.assertVisit(
             { agentId: v.host_agent_id, generation: v.host_generation },
@@ -532,7 +532,7 @@ export class SocialRuntime {
     try {
       const binding = this.store.transaction((/** @type {number} */ now) => {
         const current = this.db
-          .prepare("SELECT * FROM home_social_dispatches WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_dispatches WHERE id=?")
           .get(d.id);
         if (
           current.status !== "queued" ||
@@ -548,7 +548,7 @@ export class SocialRuntime {
         this.assertBackendBudget(d.agent_id);
         if (d.window_id) {
           const w = this.db
-              .prepare("SELECT * FROM home_social_windows WHERE id=?")
+              .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
               .get(d.window_id),
             limits = this.exchange.effective(w);
           if (
@@ -564,25 +564,27 @@ export class SocialRuntime {
             throw Error("SOCIAL_WINDOW_CLOSED");
           this.db
             .prepare(
-              "UPDATE home_social_windows SET turns_reserved=turns_reserved+1 WHERE id=?",
+              "UPDATE habitat_social_windows SET turns_reserved=turns_reserved+1 WHERE id=?",
             )
             .run(w.id);
         }
         this.db
           .prepare(
-            "UPDATE home_social_dispatches SET status='claimed',claimed_at=? WHERE id=?",
+            "UPDATE habitat_social_dispatches SET status='claimed',claimed_at=? WHERE id=?",
           )
           .run(now, d.id);
         this.db
-          .prepare("UPDATE home_social_turns SET status='running' WHERE id=?")
+          .prepare(
+            "UPDATE habitat_social_turns SET status='running' WHERE id=?",
+          )
           .run(d.turn_id);
         this.db
           .prepare(
-            "UPDATE home_social_outbox SET status='claimed',claimed_at=? WHERE dedupe_key=? AND status='pending'",
+            "UPDATE habitat_social_outbox SET status='claimed',claimed_at=? WHERE dedupe_key=? AND status='pending'",
           )
           .run(now, d.dedupe_key);
         const turn = this.db
-          .prepare("SELECT * FROM home_social_turns WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
           .get(d.turn_id);
         return {
           runId: turn.id,
@@ -630,7 +632,7 @@ export class SocialRuntime {
             throw Error("SOCIAL_WINDOW_CLOSED");
           const previous = this.db
             .prepare(
-              "SELECT status,batch_sealed FROM home_social_turns WHERE id=?",
+              "SELECT status,batch_sealed FROM habitat_social_turns WHERE id=?",
             )
             .get(session.lastCompletedTurnId);
           // Only a confirmed, sealed turn may cross an idle adapter reconnect.
@@ -664,7 +666,7 @@ export class SocialRuntime {
       ctx.socialYielded = false;
       const inherited = this.db
         .prepare(
-          "SELECT source_labels FROM home_social_contexts WHERE actor_generation=? AND target_kind=? AND target_id=? AND target_host_generation=? AND target_guest_generation=? ORDER BY updated_at DESC LIMIT 1",
+          "SELECT source_labels FROM habitat_social_contexts WHERE actor_generation=? AND target_kind=? AND target_id=? AND target_host_generation=? AND target_guest_generation=? ORDER BY updated_at DESC LIMIT 1",
         )
         .get(
           binding.actorIdentity.generation,
@@ -682,7 +684,7 @@ export class SocialRuntime {
       );
       this.db
         .prepare(
-          "INSERT INTO home_social_contexts(id,actor_generation,invitation_id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,binding_epoch,fence,epoch,status,policy_revision,config_revision,source_labels,audience,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'running',?,?,?,?,?)",
+          "INSERT INTO habitat_social_contexts(id,actor_generation,invitation_id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,binding_epoch,fence,epoch,status,policy_revision,config_revision,source_labels,audience,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'running',?,?,?,?,?)",
         )
         .run(
           binding.runId,
@@ -708,7 +710,7 @@ export class SocialRuntime {
       ctx.persistTaint = () =>
         this.db
           .prepare(
-            "UPDATE home_social_contexts SET source_labels=?,updated_at=? WHERE id=?",
+            "UPDATE habitat_social_contexts SET source_labels=?,updated_at=? WHERE id=?",
           )
           .run(JSON.stringify([...ctx.privateRead]), r.now(), binding.runId);
       let resolveDone = () => {};
@@ -781,7 +783,7 @@ export class SocialRuntime {
           binding.target.kind === "visit"
             ? this.db
                 .prepare(
-                  "SELECT id,status,revision,terms_revision,terms,effective_limits,deadline FROM home_social_windows WHERE visit_id=? AND status IN ('proposed','active')",
+                  "SELECT id,status,revision,terms_revision,terms,effective_limits,deadline FROM habitat_social_windows WHERE visit_id=? AND status IN ('proposed','active')",
                 )
                 .all(binding.target.id)
             : [];
@@ -905,11 +907,11 @@ export class SocialRuntime {
         try {
           this.store.transaction((/** @type {number} */ now) => {
             const turn = this.db
-              .prepare("SELECT * FROM home_social_turns WHERE id=?")
+              .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
               .get(d.turn_id);
             const dispatch = this.db
               .prepare(
-                "SELECT claimed_at FROM home_social_dispatches WHERE id=?",
+                "SELECT claimed_at FROM habitat_social_dispatches WHERE id=?",
               )
               .get(d.id);
             if (
@@ -919,12 +921,12 @@ export class SocialRuntime {
             )
               this.db
                 .prepare(
-                  "UPDATE home_social_windows SET turns_reserved=max(0,turns_reserved-1) WHERE id=?",
+                  "UPDATE habitat_social_windows SET turns_reserved=max(0,turns_reserved-1) WHERE id=?",
                 )
                 .run(turn.window_id);
             this.db
               .prepare(
-                "UPDATE home_social_turns SET status=?,finished_at=?,safe_error=? WHERE id=? AND status IN ('running','queued')",
+                "UPDATE habitat_social_turns SET status=?,finished_at=?,safe_error=? WHERE id=? AND status IN ('running','queued')",
               )
               .run(
                 completed ? "completed" : "failed",
@@ -934,18 +936,18 @@ export class SocialRuntime {
               );
             this.db
               .prepare(
-                "UPDATE home_social_dispatches SET status=?,finished_at=? WHERE id=? AND status IN ('queued','claimed')",
+                "UPDATE habitat_social_dispatches SET status=?,finished_at=? WHERE id=? AND status IN ('queued','claimed')",
               )
               .run(completed ? "completed" : "failed", now, d.id);
             this.db
               .prepare(
-                "UPDATE home_social_outbox SET status='completed',finished_at=? WHERE dedupe_key=? AND status IN ('pending','claimed')",
+                "UPDATE habitat_social_outbox SET status='completed',finished_at=? WHERE dedupe_key=? AND status IN ('pending','claimed')",
               )
               .run(now, d.dedupe_key);
             if (ctx)
               this.db
                 .prepare(
-                  "UPDATE home_social_contexts SET status='disposed',updated_at=? WHERE id=? AND status='running'",
+                  "UPDATE habitat_social_contexts SET status='disposed',updated_at=? WHERE id=? AND status='running'",
                 )
                 .run(now, turn.id);
             if (turn.window_id) {
@@ -953,14 +955,16 @@ export class SocialRuntime {
                 try {
                   this.exchange.finishBatch(
                     this.db
-                      .prepare("SELECT * FROM home_social_turns WHERE id=?")
+                      .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
                       .get(turn.id),
                     now,
                   );
                 } catch {
                   this.store.closeWindow(
                     this.db
-                      .prepare("SELECT * FROM home_social_windows WHERE id=?")
+                      .prepare(
+                        "SELECT * FROM habitat_social_windows WHERE id=?",
+                      )
                       .get(turn.window_id),
                     now,
                     "authorization_changed",
@@ -968,7 +972,7 @@ export class SocialRuntime {
                 }
               } else {
                 const w = this.db
-                  .prepare("SELECT * FROM home_social_windows WHERE id=?")
+                  .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
                   .get(turn.window_id);
                 this.store.closeWindow(w, now, "turn_failed");
               }
@@ -981,18 +985,18 @@ export class SocialRuntime {
             this.store.transaction((/** @type {number} */ now) => {
               this.db
                 .prepare(
-                  "UPDATE home_social_turns SET status='interrupted',safe_error=?,finished_at=? WHERE id=?",
+                  "UPDATE habitat_social_turns SET status='interrupted',safe_error=?,finished_at=? WHERE id=?",
                 )
                 .run(failureCode, now, d.turn_id);
               this.db
                 .prepare(
-                  "UPDATE home_social_dispatches SET status='interrupted',safe_error=?,finished_at=? WHERE id=?",
+                  "UPDATE habitat_social_dispatches SET status='interrupted',safe_error=?,finished_at=? WHERE id=?",
                 )
                 .run(failureCode, now, d.id);
               if (d.window_id)
                 this.store.closeWindow(
                   this.db
-                    .prepare("SELECT * FROM home_social_windows WHERE id=?")
+                    .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
                     .get(d.window_id),
                   now,
                   "finalization_failed",
@@ -1082,7 +1086,7 @@ export class SocialRuntime {
       const b = session.binding;
       try {
         const w = this.db
-          .prepare("SELECT * FROM home_social_windows WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
           .get(b.windowId);
         if (
           !w ||
@@ -1106,7 +1110,7 @@ export class SocialRuntime {
         continue;
       } catch {
         const w = this.db
-          .prepare("SELECT * FROM home_social_windows WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
           .get(b.windowId);
         if (w?.status === "active")
           this.store.transaction((/** @type {number} */ now) =>
@@ -1139,7 +1143,7 @@ export class SocialRuntime {
     this.store.transaction((/** @type {number} */ now) => {
       for (const w of this.db
         .prepare(
-          "SELECT * FROM home_social_windows WHERE status IN ('proposed','active')",
+          "SELECT * FROM habitat_social_windows WHERE status IN ('proposed','active')",
         )
         .all())
         this.store.closeWindow(w, now, reason);
@@ -1154,7 +1158,7 @@ export class SocialRuntime {
     this.store.transaction((/** @type {number} */ now) => {
       for (const w of this.db
         .prepare(
-          "SELECT w.* FROM home_social_windows w JOIN home_social_visits v ON v.id=w.visit_id WHERE w.status='active' AND (v.host_generation=? OR v.guest_generation=?)",
+          "SELECT w.* FROM habitat_social_windows w JOIN habitat_social_visits v ON v.id=w.visit_id WHERE w.status='active' AND (v.host_generation=? OR v.guest_generation=?)",
         )
         .all(generation, generation))
         this.store.closeWindow(w, now, "human_priority");

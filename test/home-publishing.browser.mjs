@@ -46,7 +46,7 @@ try {
     page = await browserContext.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => d.accept());
-  await page.goto(base + "/home-space/");
+  await page.goto(base + "/home-space/#living");
   await page.evaluate(
     (t) => sessionStorage.setItem("qq-unified-token", t),
     token,

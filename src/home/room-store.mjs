@@ -1,5 +1,4 @@
 // @ts-check
-import { migrateSocialItemProofs } from "../core/social-protection.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { HomeStore } from "./store.mjs";
 import { defaultLayout, validateLayout } from "./layout.mjs";
@@ -17,17 +16,23 @@ const canonical = (v) =>
       : v;
 /** Stores only current display text. Receipts and tombstones never retain withdrawn bodies. */
 export class RoomStore {
-  /** @param {any} db */
-  constructor(db) {
-    this.db = db;
-    migrateSocialItemProofs(db);
-    this.layouts = new HomeStore(db);
+  /** @param {()=>any} worldDatabase */
+  constructor(worldDatabase) {
+    this.worldDatabase = worldDatabase;
+  }
+  get db() {
+    return this.worldDatabase();
+  }
+  get layouts() {
+    return new HomeStore(this.db);
   }
   /** @param {string} generation */
   revision(generation) {
     return (
       this.db
-        .prepare("SELECT content_revision n FROM home_rooms WHERE generation=?")
+        .prepare(
+          "SELECT content_revision n FROM habitat_rooms WHERE generation=?",
+        )
         .get(generation)?.n || 0
     );
   }
@@ -38,7 +43,7 @@ export class RoomStore {
   /** @param {string} generation @param {string} slot */
   item(generation, slot) {
     return this.db
-      .prepare("SELECT * FROM home_items WHERE generation=? AND slot=?")
+      .prepare("SELECT * FROM habitat_room_items WHERE generation=? AND slot=?")
       .get(generation, slot);
   }
   /** @param {string} generation @param {boolean} visible */
@@ -49,7 +54,7 @@ export class RoomStore {
         const row = this.item(generation, slot),
           source = this.db
             .prepare(
-              "SELECT value FROM home_item_sources WHERE generation=? AND slot=?",
+              "SELECT value FROM habitat_room_item_sources WHERE generation=? AND slot=?",
             )
             .get(generation, slot),
           shown =
@@ -76,7 +81,7 @@ export class RoomStore {
   receipt(generation, requestId) {
     const row = this.db
       .prepare(
-        "SELECT result FROM home_operations WHERE scene_key=? AND request_id=?",
+        "SELECT result FROM habitat_scene_operations WHERE scene_key=? AND request_id=?",
       )
       .get("room:" + generation, requestId);
     return row ? JSON.parse(row.result) : null;
@@ -92,7 +97,7 @@ export class RoomStore {
     try {
       const prior = this.db
         .prepare(
-          "SELECT digest,result FROM home_operations WHERE scene_key=? AND request_id=?",
+          "SELECT digest,result FROM habitat_scene_operations WHERE scene_key=? AND request_id=?",
         )
         .get(key, args.requestId);
       if (prior) {
@@ -110,7 +115,7 @@ export class RoomStore {
         const n =
           this.db
             .prepare(
-              "SELECT writes FROM home_write_usage WHERE generation=? AND day=?",
+              "SELECT writes FROM habitat_room_write_usage WHERE generation=? AND day=?",
             )
             .get(generation, day)?.writes || 0;
         if (n >= quota) throw Error("HOME_WRITE_LIMIT");
@@ -125,13 +130,13 @@ export class RoomStore {
       };
       this.db
         .prepare(
-          "INSERT INTO home_operations(scene_key,request_id,digest,result) VALUES(?,?,?,?)",
+          "INSERT INTO habitat_scene_operations(scene_key,request_id,digest,result) VALUES(?,?,?,?)",
         )
         .run(key, args.requestId, digest, JSON.stringify(result));
       if (quota !== null)
         this.db
           .prepare(
-            "INSERT INTO home_write_usage(generation,day,writes) VALUES(?,?,1) ON CONFLICT(generation,day) DO UPDATE SET writes=writes+1",
+            "INSERT INTO habitat_room_write_usage(generation,day,writes) VALUES(?,?,1) ON CONFLICT(generation,day) DO UPDATE SET writes=writes+1",
           )
           .run(generation, day);
       intent?.after(result);
@@ -151,7 +156,7 @@ export class RoomStore {
     const revision = expected + 1;
     this.db
       .prepare(
-        "INSERT INTO home_layouts(scene_key,revision,layout,created_at) VALUES(?,?,?,?)",
+        "INSERT INTO habitat_scene_layouts(scene_key,revision,layout,created_at) VALUES(?,?,?,?)",
       )
       .run(
         "room:" + generation,
@@ -169,7 +174,7 @@ export class RoomStore {
     if (revision === 0) return defaultLayout("room");
     const row = this.db
       .prepare(
-        "SELECT layout FROM home_layouts WHERE scene_key=? AND revision=?",
+        "SELECT layout FROM habitat_scene_layouts WHERE scene_key=? AND revision=?",
       )
       .get("room:" + generation, revision);
     if (!row) throw Error("HOME_REVISION_NOT_FOUND");
@@ -184,7 +189,7 @@ export class RoomStore {
       contentRevision = this.revision(generation) + 1;
     this.db
       .prepare(
-        "INSERT INTO home_items(generation,slot,item_id,revision,state,title,body,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(generation,slot) DO UPDATE SET revision=excluded.revision,state=excluded.state,title=excluded.title,body=excluded.body,updated_at=excluded.updated_at",
+        "INSERT INTO habitat_room_items(generation,slot,item_id,revision,state,title,body,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(generation,slot) DO UPDATE SET revision=excluded.revision,state=excluded.state,title=excluded.title,body=excluded.body,updated_at=excluded.updated_at",
       )
       .run(
         generation,
@@ -198,19 +203,21 @@ export class RoomStore {
       );
     this.db
       .prepare(
-        "DELETE FROM home_social_item_proofs WHERE generation=? AND slot=?",
+        "DELETE FROM habitat_room_item_proofs WHERE generation=? AND slot=?",
       )
       .run(generation, slot);
     this.db
-      .prepare("DELETE FROM home_item_sources WHERE generation=? AND slot=?")
+      .prepare(
+        "DELETE FROM habitat_room_item_sources WHERE generation=? AND slot=?",
+      )
       .run(generation, slot);
     if (source)
       this.db
-        .prepare("INSERT INTO home_item_sources VALUES(?,?,?)")
+        .prepare("INSERT INTO habitat_room_item_sources VALUES(?,?,?)")
         .run(generation, slot, JSON.stringify(source));
     this.db
       .prepare(
-        "INSERT INTO home_rooms(generation,content_revision) VALUES(?,?) ON CONFLICT(generation) DO UPDATE SET content_revision=excluded.content_revision",
+        "INSERT INTO habitat_rooms(generation,content_revision) VALUES(?,?) ON CONFLICT(generation) DO UPDATE SET content_revision=excluded.content_revision",
       )
       .run(generation, contentRevision);
     return { slot, itemId, itemRevision, contentRevision, state };

@@ -1,3 +1,16 @@
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
+import { installCultivatedGardenCommands } from "../src/gaia/ecology-garden-commands.mjs";
+import {
+  importCultivatedCutpoint,
+  readCultivatedCutpoint,
+} from "../src/gaia/ecology-import.mjs";
+import { migrateLegacyGardenEconomy } from "../src/gaia/property-economy-import.mjs";
+import { importGardenAuxiliary } from "../src/gaia/garden-auxiliary-import.mjs";
+import { initializeGardenRuleTables } from "../src/gaia/ecology-rule-schema.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -9,8 +22,6 @@ import {
 } from "../src/home/garden-console.mjs";
 import { gardenPlantSnapshot } from "../src/home/garden-public.mjs";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { initializeGardenTables } from "../src/home/garden-schema.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -19,7 +30,8 @@ const admin = { kind: "admin", id: "administrator" };
 function setup(t, weather = "cloud", customize = () => {}) {
   const cfg = config(2);
   for (const role of cfg.agents) role.subject.enabled = true;
-  const { runtime, store } = fixture(t, { cfg });
+  let now = Date.UTC(2026, 0, 1);
+  const { runtime, store } = fixture(t, { cfg, clock: () => new Date(now) });
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather(weather);
   settings.events.rate = 0;
@@ -36,8 +48,6 @@ function setup(t, weather = "cloud", customize = () => {}) {
   };
   settings.giftBudgetGenerations = settings.roles;
   customize(settings);
-  let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
   let garden = runtime.home.garden;
   garden.initialize(now, settings);
   garden.syncClock(now, true);
@@ -81,7 +91,8 @@ function setup(t, weather = "cloud", customize = () => {}) {
     },
     reopen() {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
   };
@@ -209,28 +220,47 @@ test("the second corn ear can be harvested tender before the dry threshold", (t)
 });
 
 test("opening old crop settings and an old harvest schema retains preexisting lots and custom presets", (t) => {
-  const f = setup(t, "cloud", (settings) => {
-    settings.crops.clover.hours = 4;
-    settings.crops.clover.name = "花园三叶草";
+  const old = new LegacyGardenMemory(":memory:");
+  const world = new WorldKernel(":memory:", { create: true, clock: () => 0 });
+  t.after(() => {
+    old.close();
+    world.close();
   });
-  const plantId = f.sow(1, "clover");
-  f.advance(8);
-  const { harvestId } = f.harvest(1, plantId);
-  const { settings } = f.garden.requireState();
+  const legacy = new LegacyGardenService(old);
+  const settings = defaultGardenSettings();
+  settings.weather = fixedWeather("cloud");
+  settings.events.rate = 0;
+  settings.crops.clover.hours = 4;
+  settings.crops.clover.name = "花园三叶草";
+  legacy.initialize(0, settings);
+  legacy.syncClock(0, true);
+  const actor = { kind: "admin", id: "administrator" };
+  const act = (now, action) =>
+    legacy.act(now, actor, { requestId: randomUUID(), action });
+  const { plantId } = act(0, { kind: "plant", plot: 1, cropId: "clover" });
+  const { harvestId } = act(8 * HOUR, { kind: "harvest", plot: 1, plantId });
   for (const id of ["perilla", "sweet-corn", "pocket-pumpkin"])
     delete settings.crops[id];
-  f.store.db
+  old.db
     .prepare("UPDATE garden_state SET settings=?")
     .run(JSON.stringify(settings));
-  f.store.db.exec("ALTER TABLE garden_harvests DROP COLUMN harvest_meta");
-  initializeGardenTables(f.store.db);
-  initializeGardenTables(f.store.db);
-  f.reopen();
-  assert.equal(f.read().settings.crops.clover.name, "花园三叶草");
-  assert.equal(f.read().settings.crops["sweet-corn"].maxHarvests, 2);
-  assert.equal(f.read().settings.crops.perilla.market, true);
-  assert.equal(f.read().settings.crops["pocket-pumpkin"].market, true);
-  assert.equal(f.read().harvests[0].id, harvestId);
-  assert.equal(f.read().harvests[0].plant_id, plantId);
-  assert.equal(f.read().harvests[0].harvest_meta, null);
+  old.db.exec("ALTER TABLE garden_harvests DROP COLUMN harvest_meta");
+  world.initialize();
+  const cutpoint = readCultivatedCutpoint(old.db);
+  importCultivatedCutpoint(world.db, cutpoint);
+  withImmediateTransaction(world.db, () => {
+    installCultivatedGardenCommands(world.db, cutpoint.settings);
+    migrateLegacyGardenEconomy(old.db, world.db);
+    initializeGardenRuleTables(world.db);
+    importGardenAuxiliary(old.db, world.db);
+  });
+  const garden = createCultivatedGardenService(world);
+  const native = garden.read(0);
+  assert.equal(native.settings.crops.clover.name, "花园三叶草");
+  assert.equal(native.settings.crops["sweet-corn"].maxHarvests, 2);
+  assert.equal(native.settings.crops.perilla.market, true);
+  assert.equal(native.settings.crops["pocket-pumpkin"].market, true);
+  assert.equal(native.harvests[0].id, harvestId);
+  assert.equal(native.harvests[0].plant_id, plantId);
+  assert.equal(native.harvests[0].harvest_meta, null);
 });

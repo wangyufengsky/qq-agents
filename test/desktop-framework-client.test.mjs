@@ -240,3 +240,91 @@ test("a transient heartbeat or stream interruption preserves an invitation in th
   host.reset();
   await waitFor(() => room.roles[0].state === "home");
 });
+
+test("desktop flower card reads have time to render without extending ordinary garden requests", async (t) => {
+  const cfg = config(1);
+  cfg.desktopHome.enabled = true;
+  const { runtime, root } = fixture(t, { cfg });
+  const admin = randomBytes(32).toString("hex");
+  await writeFile(join(root, "desktop-home-token"), desktopToken(admin));
+  const app = createServer({ runtime, token: admin, allowLive: true });
+  const port = await app.listen();
+  const pendingCard = Promise.withResolvers();
+  const releaseCard = Promise.withResolvers();
+  const handle = app.server.listeners("request")[0];
+  app.server.off("request", handle);
+  app.server.on("request", async (req, res) => {
+    if (req.url !== "/api/desktop-home/garden") return handle(req, res);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (body.journal?.referenceDay === 2) {
+      pendingCard.resolve();
+      await releaseCard.promise;
+    } else if (body.journal || body.action) await delay(9000);
+    res.setHeader("content-type", "application/json");
+    res.end(
+      body.journal?.view === "plant_image"
+        ? '{"text":"Fixture flower card","png":"AA=="}'
+        : '{"garden":{"initialized":true}}',
+    );
+  });
+  const client = createFrameworkClient(
+    root,
+    () => {},
+    port,
+    () => ({ visible: false, dragged: [] }),
+  );
+  t.after(async () => {
+    releaseCard.resolve();
+    await client.close();
+    await app.close();
+  });
+
+  const roomEpoch = "fixture";
+  const [card, timeline, write, mixed] = await Promise.allSettled([
+    client.personal("garden", {
+      roomEpoch,
+      journal: { view: "plant_image", referenceDay: 1, plot: 1 },
+    }),
+    client.personal("garden", { roomEpoch, journal: { view: "timeline" } }),
+    client.personal("garden", {
+      roomEpoch,
+      action: {
+        requestId: "fixture-water",
+        action: { kind: "water", plot: 1 },
+      },
+    }),
+    client.personal("garden", {
+      roomEpoch,
+      action: {
+        requestId: "fixture-mixed",
+        action: { kind: "water", plot: 1 },
+      },
+      journal: { view: "plant_image", referenceDay: 1, plot: 1 },
+    }),
+  ]);
+  assert.deepEqual(card, {
+    status: "fulfilled",
+    value: { text: "Fixture flower card", png: "AA==" },
+  });
+  for (const result of [timeline, write, mixed]) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.name, "TimeoutError");
+  }
+  assert.deepEqual(await client.personal("garden", { roomEpoch }), {
+    garden: { initialized: true },
+  });
+
+  const revoked = assert.rejects(
+    client.personal("garden", {
+      roomEpoch,
+      journal: { view: "plant_image", referenceDay: 2, plot: 1 },
+    }),
+    /DESKTOP_CONNECTION_FAILED/,
+  );
+  await pendingCard.promise;
+  await client.close();
+  releaseCard.resolve();
+  await revoked;
+});

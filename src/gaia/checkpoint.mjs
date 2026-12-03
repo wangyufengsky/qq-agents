@@ -1,4 +1,10 @@
 // @ts-check
+import {
+  assertPersonalWorldBinding,
+  generationBindingTable,
+  registeredWorldId,
+} from "./host-identity.mjs";
+import { worldEventPage } from "./event-page.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { backupDatabase } from "../memory/backup.mjs";
+import { importedWorldBinding } from "./generation.mjs";
 import {
   sharedLayoutMigration,
   sharedLayoutPairMatches,
@@ -89,7 +96,7 @@ function checkExperienceCut(db, world) {
 /**
  * @param {string} file
  * @param {"world"|"memory"} kind
- * @param {{worldId:unknown,descriptor:{eventSeq:number},layoutTarget:ReturnType<typeof sharedLayoutTarget>}} [world]
+ * @param {{worldId:unknown,descriptor:{eventSeq:number},layoutTarget:ReturnType<typeof sharedLayoutTarget>,binding:ReturnType<typeof importedWorldBinding>}} [world]
  */
 async function describe(file, kind, world) {
   const bytes = plainFile(file).size;
@@ -104,7 +111,7 @@ async function describe(file, kind, world) {
     const eventSeq = Number(
       db.prepare("SELECT coalesce(max(seq),0) AS seq FROM events").get()?.seq,
     );
-    let worldId, layoutTarget;
+    let worldId, layoutTarget, binding;
     if (kind === "world") {
       if (
         db.prepare("PRAGMA application_id").get()?.application_id !==
@@ -115,6 +122,7 @@ async function describe(file, kind, world) {
       if (rows.length !== 1) throw invalid();
       worldId = rows[0].id;
       layoutTarget = sharedLayoutTarget(db);
+      binding = importedWorldBinding(db);
     } else {
       // A memory store has role-bound events. A world or an arbitrary SQLite
       // database with an events table is not a valid substitute.
@@ -122,6 +130,17 @@ async function describe(file, kind, world) {
         "SELECT agent_id,dedupe,conversation,payload FROM events LIMIT 0",
       );
       if (world) {
+        const expected = registeredWorldId(db);
+        if (expected && expected !== world.worldId) throw invalid();
+        if (world.binding) assertPersonalWorldBinding(db, world.binding);
+        else if (
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'",
+            )
+            .get(generationBindingTable)
+        )
+          throw invalid();
         checkExperienceCut(db, world);
         if (
           !sharedLayoutPairMatches(
@@ -136,6 +155,7 @@ async function describe(file, kind, world) {
     return {
       worldId,
       layoutTarget,
+      binding,
       descriptor: { bytes, sha256, schemaVersion: version, eventSeq },
     };
   } catch (error) {
@@ -205,8 +225,29 @@ function closeBackupJournal(file) {
   }
 }
 
-/** @param {{world:string,memory:string,destination:string}} options */
-export async function createGaiaCheckpoint({ world, memory, destination }) {
+/** @template T @param {string[]} sources @param {()=>Promise<T>} capture */
+export async function withSourceWriteLocks(sources, capture) {
+  const locks = [];
+  try {
+    for (const source of [...sources].sort()) {
+      // Read-only backup connections see the same committed cut while writers wait.
+      const db = new DatabaseSync(pathToFileURL(source).href + "?mode=rw");
+      locks.push(db);
+      db.exec("PRAGMA busy_timeout=1500; BEGIN IMMEDIATE");
+    }
+    return await capture();
+  } finally {
+    for (const db of locks.reverse()) db.close();
+  }
+}
+
+/** @param {{world:string,memory:string,destination:string,captureCut?:()=>Promise<void>}} options */
+export async function createGaiaCheckpoint({
+  world,
+  memory,
+  destination,
+  captureCut,
+}) {
   plainFile(world);
   plainFile(memory);
   world = fs.realpathSync(world);
@@ -214,28 +255,19 @@ export async function createGaiaCheckpoint({ world, memory, destination }) {
   if (world === memory) throw Error("BACKUP_SAME_PATH");
 
   return inNewDirectory(destination, async () => {
-    const locks = [];
-    try {
-      for (const source of [world, memory].sort()) {
-        // Own both SQLite writer locks at once. Separate read-only backup
-        // connections can still read the unchanged committed snapshots.
-        const db = new DatabaseSync(pathToFileURL(source).href + "?mode=rw");
-        locks.push(db);
-        db.exec("PRAGMA busy_timeout=1500; BEGIN IMMEDIATE");
-      }
+    await withSourceWriteLocks([world, memory], async () => {
       await backupDatabase(world, path.join(destination, worldFile));
       await backupDatabase(memory, path.join(destination, memoryFile));
-    } finally {
-      for (const db of locks.reverse()) db.close();
-    }
+      await captureCut?.();
+    });
     for (const name of [worldFile, memoryFile])
       closeBackupJournal(path.join(destination, name));
     return complete(destination, await describePair(destination));
   });
 }
 
-/** @param {{source:string,destination:string}} options */
-export async function restoreGaiaCheckpoint({ source, destination }) {
+/** @param {string} source */
+function readCheckpoint(source) {
   if (
     !isDeepStrictEqual(
       fs.readdirSync(source).sort(),
@@ -254,6 +286,54 @@ export async function restoreGaiaCheckpoint({ source, destination }) {
     throw invalid();
   }
 
+  return manifest;
+}
+
+/** @param {string} source */
+export async function verifyGaiaCheckpoint(source) {
+  const expected = readCheckpoint(source);
+  if (!isDeepStrictEqual(await describePair(source), expected)) throw invalid();
+  return expected;
+}
+
+/** A sealed restore has a flat layout and no writable control root. Verify
+ * both halves and open only its immutable world for the requested projection.
+ * @param {string} directory @param {"status"|"events"} command @param {number} after @param {number} limit */
+export async function inspectGaiaCheckpoint(directory, command, after, limit) {
+  const manifest = await verifyGaiaCheckpoint(directory);
+  const db = new DatabaseSync(
+    pathToFileURL(path.join(directory, worldFile)).href +
+      "?mode=ro&immutable=1",
+    { readOnly: true },
+  );
+  try {
+    const row = db
+      .prepare(
+        "SELECT id AS worldId,logical_ms AS logicalMs,target_ms AS targetMs,wall_high_ms AS wallHighMs,paused,rule_version AS ruleVersion FROM world",
+      )
+      .get();
+    if (row?.worldId !== manifest.worldId) throw invalid();
+    if (command === "events") return worldEventPage(db, after, limit);
+    return {
+      ...row,
+      paused: Boolean(row.paused),
+      eventSeq: manifest.world.eventSeq,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/** @param {string} directory */
+export function isGaiaCheckpoint(directory) {
+  return Boolean(
+    fs.lstatSync(path.join(directory, manifestFile), { throwIfNoEntry: false }),
+  );
+}
+
+/** @param {{source:string,destination:string}} options */
+export async function restoreGaiaCheckpoint({ source, destination }) {
+  const manifest = readCheckpoint(source);
   return inNewDirectory(destination, async () => {
     for (const name of [worldFile, memoryFile]) {
       const file = path.join(source, name);

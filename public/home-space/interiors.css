@@ -1296,3 +1296,22 @@ body.editing {
     padding: 3px 8px;
   }
 }
+
+.paper-return {
+  display: grid;
+  justify-items: end;
+  gap: 0.15rem;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+@media (max-width: 740px) {
+  .paper-return {
+    display: flex;
+    align-items: center;
+    grid-column: 2;
+    grid-row: 2;
+    gap: 8px;
+    font-size: 12px;
+  }
+}

@@ -198,9 +198,10 @@ const AGENT_TOOL_GROUPS = [
     id: "subject-inbox",
     builtin: true,
     builtinLabel: "在「空闲时间」页开关",
-    title: "会话提议与自主休息",
-    desc: "普通会话递交提议，主人格决定是否休息、联系或接力。",
+    title: "会话提议、递话与自主休息",
+    desc: "获准会话可给主人格递交提议，也可与主人格双向递话。",
     tools: {
+      subject_mail: "同角色会话双向递话",
       subject_inbox_submit: "递交会话提议",
       subject_inbox_list: "查看会话提议",
       subject_inbox_decide: "处理会话提议",

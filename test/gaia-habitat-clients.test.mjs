@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { actor as societyActor } from "../src/gaia/society-state.mjs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { createServer } from "../src/server.mjs";
@@ -10,7 +12,7 @@ import { config, context, fixture } from "./helpers.mjs";
 test("Web and desktop read the same committed resident and room without generating personal experiences", async (t) => {
   const cfg = config(2);
   cfg.desktopHome.enabled = true;
-  cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+  cfg.gaia = { avatarRoles: ["agent-0"] };
   cfg.agents[0].tools.push(...GAIA_TOOLS);
   const { runtime, store } = fixture(t, { cfg });
   runtime.clock = () => new Date(100);
@@ -88,7 +90,49 @@ test("Web and desktop read the same committed resident and room without generati
       .get().n,
     0,
   );
+  runtime.config.gaia.avatarRoles.push("agent-1");
+  runtime.syncGaia();
   const ctx = context(runtime);
+  const world = runtime.gaia.boundWorld("agent-0");
+  const keepsake = createSocietyItem(
+    { db: world.db },
+    {
+      itemType: "memento",
+      owner: societyActor(world.db, "agent-0"),
+    },
+  );
+  const beforeGift = await web("agent-0");
+  const giftAction = beforeGift.value.view.availableActions.find(
+    ({ action, target, recipient }) =>
+      action === "item.offer" && target === keepsake && recipient === "agent-1",
+  );
+  assert.ok(giftAction);
+  const gifted = await runtime.callTool(ctx, "gaia_act", {
+    ...giftAction,
+    requestId: "client-view-gift",
+  });
+  assert.equal(gifted.status, "succeeded");
+  const recipientWeb = (await web("agent-1")).value;
+  const recipientDesktop = (
+    await post("habitat", { roomEpoch, agentId: "agent-1" })
+  ).value;
+  assert.deepEqual(recipientDesktop, recipientWeb);
+  assert.ok(
+    recipientWeb.view.society.items.some(
+      ({ id, owned }) => id === keepsake && owned,
+    ),
+  );
+  assert.ok(
+    recipientWeb.view.society.gifts.some(
+      ({ id, status }) => id === gifted.target && status === "delivered",
+    ),
+  );
+  const senderWeb = (await web("agent-0")).value;
+  assert.deepEqual((await desk()).value, senderWeb);
+  assert.equal(
+    senderWeb.view.society.items.some(({ id }) => id === keepsake),
+    false,
+  );
   const move = async (target, requestId) => {
     const view = (await web("agent-0")).value.view;
     const opportunity = view.availableActions.find(
@@ -112,6 +156,14 @@ test("Web and desktop read the same committed resident and room without generati
   );
   assert.deepEqual((await desk()).value, left);
 
+  // The equivalent old tables in both runtime databases can be unavailable.
+  store.db.exec(
+    "DROP TABLE IF EXISTS home_layouts; DROP TABLE IF EXISTS home_operations",
+  );
+  const worldDb = runtime.gaia.layoutDatabase();
+  worldDb.exec(
+    `CREATE TABLE home_layouts(id INTEGER); CREATE TABLE home_operations(id INTEGER)`,
+  );
   const sceneUrl = "/api/home/scene?type=living";
   const editHeaders = {
     "x-admin-token": token,
@@ -129,6 +181,22 @@ test("Web and desktop read the same committed resident and room without generati
     }),
   });
   assert.equal(changed.status, 200);
+  assert.equal(
+    worldDb.prepare("SELECT count(*) AS n FROM home_layouts").get().n,
+    0,
+  );
+  assert.equal(
+    worldDb.prepare("SELECT count(*) AS n FROM home_operations").get().n,
+    0,
+  );
+  assert.equal(
+    worldDb
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE type='habitat.layout-changed'",
+      )
+      .get().n,
+    1,
+  );
   const refreshed = (await web("agent-0")).value;
   assert.deepEqual((await desk()).value, refreshed);
   const beforeFurniture = left.view.entities.filter(

@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { GardenService } from "../src/home/garden-service.mjs";
+import { LegacyGardenService } from "./fixtures/legacy-garden-service.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
-import { MemoryStore } from "../src/memory/store.mjs";
+import { LegacyGardenMemory } from "./fixtures/legacy-garden-memory.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture, temp } from "./helpers.mjs";
 
@@ -16,9 +16,9 @@ const recipient = { kind: "agent", id: "agent-1" };
 const LEASE = 15_000;
 
 function setup(t, update = () => {}) {
-  const store = new MemoryStore(":memory:");
+  const store = new LegacyGardenMemory(":memory:");
   t.after(() => store.close());
-  const garden = new GardenService(store);
+  const garden = new LegacyGardenService(store);
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
   settings.events.rate = 0;
@@ -54,8 +54,8 @@ test("an existing memory database opens without initializing a garden and backup
     );
     legacy.close();
   }
-  const store = new MemoryStore(file);
-  const garden = new GardenService(store);
+  const store = new LegacyGardenMemory(file);
+  const garden = new LegacyGardenService(store);
   try {
     assert.throws(() => garden.read(0), /GARDEN_NOT_INITIALIZED/);
     assert.equal(
@@ -78,9 +78,9 @@ test("an existing memory database opens without initializing a garden and backup
   } finally {
     store.close();
   }
-  const restored = new MemoryStore(copy);
+  const restored = new LegacyGardenMemory(copy);
   try {
-    const garden = new GardenService(restored);
+    const garden = new LegacyGardenService(restored);
     const state = garden.initialize(DAY);
     assert.equal(state.clock, 5000);
     assert.equal(state.running, false);
@@ -301,8 +301,8 @@ test("the live garden grows before desktop connection, after disconnect and beyo
   const cfg = config(2);
   cfg.desktopHome.enabled = true;
   let now = Date.UTC(2026, 0, 1);
-  const { runtime } = fixture(t, { cfg });
-  runtime.clock = () => now;
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const { garden } = runtime.home;
   garden.initialize(now);
   const client = randomUUID();
@@ -321,9 +321,11 @@ test("the live garden grows before desktop connection, after disconnect and beyo
   now += 2000;
   desktop("disconnect");
   now += HOUR;
+  runtime.tick();
   assert.equal(elapsed(), 2 * HOUR + 2000);
   desktop();
   now += LEASE + HOUR;
+  runtime.tick();
   runtime.desktopVisits.refresh();
   assert.equal(runtime.desktopVisits.connected(), false);
   const afterExpiry = 3 * HOUR + 2000 + LEASE;
@@ -347,17 +349,22 @@ test("the live garden grows before desktop connection, after disconnect and beyo
   now += 500;
   await runtime.close();
   now += HOUR;
-  assert.equal(elapsed(), beforePause + 500);
+  assert.equal(
+    runtime.gaia.readHistory(
+      (db) => db.prepare("SELECT elapsed FROM ecology_garden").get().elapsed,
+    ),
+    beforePause + 500,
+  );
 });
 
 test("a failed garden checkpoint leaves global pause available and retries the frozen progress", async (t) => {
-  const { runtime } = fixture(t);
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime } = fixture(t, { clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const { garden } = runtime.home;
   garden.initialize(now);
   garden.db.exec(
-    "CREATE TRIGGER reject_clock BEFORE UPDATE OF clock ON garden_state BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    "CREATE TRIGGER reject_clock BEFORE UPDATE OF elapsed ON ecology_garden BEGIN SELECT RAISE(ABORT, 'fixture'); END",
   );
   now += 20_000;
   await runtime.pause("all", true);
@@ -372,9 +379,9 @@ test("a failed garden checkpoint leaves global pause available and retries the f
 test("an interrupted framework reopens at the last durable clock checkpoint", (t) => {
   const root = temp(t);
   const file = path.join(root, "memory.sqlite");
-  let store = new MemoryStore(file);
+  let store = new LegacyGardenMemory(file);
   try {
-    let garden = new GardenService(store);
+    let garden = new LegacyGardenService(store);
     garden.initialize(0);
     garden.syncClock(0, true);
     garden.syncClock(10_000, true);
@@ -382,8 +389,8 @@ test("an interrupted framework reopens at the last durable clock checkpoint", (t
     garden.syncClock(22_000, true);
     assert.equal(garden.read(22_000).clock, 22_000);
     store.close();
-    store = new MemoryStore(file);
-    garden = new GardenService(store);
+    store = new LegacyGardenMemory(file);
+    garden = new LegacyGardenService(store);
     assert.equal(garden.read(DAY).clock, 20_000);
     garden.syncClock(DAY, true);
     garden.syncClock(DAY + 5000, true);

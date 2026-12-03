@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
 import { DreamScheduler } from "../dream/scheduler.mjs";
@@ -7,6 +8,7 @@ import { SubjectExecution } from "./subject-execution.mjs";
 import { SocialRuntime } from "../home/social-runtime.mjs";
 import { DesktopHost } from "../home/desktop-host.mjs";
 import { DesktopRoleMailbox } from "../home/desktop-role-mailbox.mjs";
+import { SubjectMail } from "./subject-mail.mjs";
 import {
   DESKTOP_OBSERVATION_CONVERSATION,
   DESKTOP_WINDOW_TASK_CONVERSATION,
@@ -151,6 +153,7 @@ export class Runtime {
   constructor({
     configStore,
     memory,
+    installationRoot = dirname(memory.file),
     backendFactory,
     transportFactory = (c) => new OneBot(c),
     clock = () => new Date(),
@@ -162,6 +165,7 @@ export class Runtime {
     Object.assign(this, {
       configStore,
       memory,
+      installationRoot,
       backendFactory,
       transportFactory,
       clock,
@@ -209,6 +213,7 @@ export class Runtime {
     this.generatedImages = new GeneratedImages(this);
     this.subject = new SubjectCoordinator(this);
     this.subjectInbox = new SubjectInbox(this);
+    this.subjectMail = new SubjectMail(this);
     this.transcripts = new VoiceTranscription(this);
     this.games = new GameHost(this);
     this.gaia = new GaiaHost(this);
@@ -220,7 +225,6 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
-    this.syncGardenClock();
     this.homeSocialSources = {
       assertSend: assertSocialSend,
       trackSource: trackSocial,
@@ -267,14 +271,13 @@ export class Runtime {
   initializeRuntime() {
     if (this.runtimeInitialized) return { initialized: false };
     if (this.closed) throw Error("RUNTIME_CLOSING");
-    if (this.homeSocial) this.homeSocial.store.interruptRuntime(randomUUID());
     try {
       recoverDraftArchives(this.memory, this.drafts);
     } catch (error) {
       this.diagnostics.report(error, { component: "runtime" });
     }
-    this.syncGaia();
     this.runtimeInitialized = true;
+    this.syncGaia();
     return { initialized: true };
   }
   startTimers() {
@@ -303,6 +306,22 @@ export class Runtime {
   }
   syncGaia() {
     try {
+      if (!this.habitatStorageReady && this.homeSocial) {
+        // Bind the calendar before admitting the offline parent interval.
+        this.home.garden.syncClock(this.now(), false, false);
+        this.home.syncAgents();
+        this.habitatStorageReady = true;
+      }
+      if (
+        this.runtimeInitialized &&
+        !this.habitatRuntimeReady &&
+        this.homeSocial
+      ) {
+        // Configuration refreshes can open storage, but only the owning process
+        // startup retires in-flight work left by a previous process.
+        this.homeSocial.store.interruptRuntime(randomUUID());
+        this.habitatRuntimeReady = true;
+      }
       this.gaia.tick();
       this.faults.delete("gaia");
     } catch (error) {
@@ -605,6 +624,7 @@ export class Runtime {
         "file_revise",
         "subject_inbox_submit",
         "subject_inbox_list",
+        "subject_mail",
       ]);
       const gardenOpen = this.home?.garden.initialized();
       if (gardenOpen) candidates.add("garden_read");
@@ -665,7 +685,7 @@ export class Runtime {
           ];
     // Opening the garden changes this declaration once. Settings and grants are checked at call time.
     const gardenOpen =
-      gardenPublicScope(conversation) && this.home?.garden.initialized();
+      gardenPublicScope(conversation) && this.home?.gardenAvailable();
     if (gardenOpen) {
       selected.push("garden_read");
       if (conversation === SUBJECT || gardenDelegationScope(conversation))
@@ -1867,7 +1887,7 @@ export class Runtime {
       this.abortContext(ctx, "service-stop");
     this.capabilities.clear();
     this.pending.clear();
-    await cleanup(() => advanceHabitatGarden(this));
+    await cleanup(() => this.home.finishGardenClock());
     // Pending handshakes cannot carry a delivery, and must settle before HTTP drains.
     for (const id of this.connecting)
       await cleanup(() => this.transports.get(id)?.close());

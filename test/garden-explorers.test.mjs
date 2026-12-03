@@ -7,7 +7,6 @@ import {
   performGardenAction,
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
 import {
   DAY,
   HOUR,
@@ -25,9 +24,12 @@ function setup(t, eventId, { weather = "cloud", run, customize } = {}) {
     role.subject.enabled = true;
     role.subject.maxToolCallsPerTurn = 20;
   }
-  const { runtime, store } = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
   let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.initialBalance = 1500;
@@ -62,7 +64,7 @@ function setup(t, eventId, { weather = "cloud", run, customize } = {}) {
       return garden;
     },
     get db() {
-      return store.db;
+      return garden.db;
     },
     sow: (plot, cropId) =>
       act({
@@ -77,7 +79,8 @@ function setup(t, eventId, { weather = "cloud", run, customize } = {}) {
     },
     reopen: () => {
       garden.syncClock(now, false);
-      garden = runtime.home.garden = new GardenService(store);
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
     subject: (actor = actors[0]) =>
@@ -367,7 +370,8 @@ test("weather chime preview rolls back a simulated shadow comparison until the e
   f.choose("measure", { plot: 1 });
   f.advance(DAY - HOUR);
   const comparison = () =>
-    f.db.prepare("SELECT result FROM garden_explorer_comparisons").get().result;
+    f.db.prepare("SELECT result FROM ecology_garden_explorer_comparisons").get()
+      .result;
   assert.equal(comparison(), null);
   assert.ok(f.view().tomorrowForecast?.hint);
   assert.ok(f.garden.observe(f.runtime.now()).tomorrowForecast?.hint);

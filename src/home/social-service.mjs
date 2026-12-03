@@ -68,18 +68,20 @@ export class HomeSocialService {
   constructor(runtime, home, sources = {}) {
     this.runtime = runtime;
     this.home = home;
-    this.store = new SocialStore(runtime.memory.db, {
+    this.store = new SocialStore(() => runtime.gaia.layoutDatabase(), {
       clock: () => runtime.now(),
     });
-    /** @type {any} */
-    this.db = this.store.db;
     this.cursorSecret = randomBytes(32);
     this.inboxCursorSecret = randomBytes(32);
     this.sources = sources;
   }
+  /** @returns {any} */
+  get db() {
+    return this.store.db;
+  }
   policy() {
     return this.db
-      .prepare("SELECT * FROM home_social_policy WHERE singleton=1")
+      .prepare("SELECT * FROM habitat_social_policy WHERE singleton=1")
       .get();
   }
   /** @param {any} identity @param {{write?:boolean}} [options] */
@@ -114,7 +116,7 @@ export class HomeSocialService {
   identityGeneration(generation) {
     const row = this.db
       .prepare(
-        "SELECT agent_id FROM home_identities WHERE generation=? AND active=1",
+        "SELECT agent_id FROM habitat_residents WHERE generation=? AND active=1",
       )
       .get(generation);
     if (!row) throw Error("IDENTITY_DENIED");
@@ -126,7 +128,7 @@ export class HomeSocialService {
       a === b ||
       this.db
         .prepare(
-          "SELECT 1 FROM home_social_blocks WHERE active=1 AND ((actor_generation=? AND target_generation=?) OR (actor_generation=? AND target_generation=?))",
+          "SELECT 1 FROM habitat_social_blocks WHERE active=1 AND ((actor_generation=? AND target_generation=?) OR (actor_generation=? AND target_generation=?))",
         )
         .get(a, b, b, a)
     )
@@ -143,7 +145,7 @@ export class HomeSocialService {
     this.assertActor(identity, { write: active });
     const row = this.db
       .prepare(
-        "SELECT * FROM home_social_visits WHERE id=? AND (host_generation=? OR guest_generation=?)",
+        "SELECT * FROM habitat_social_visits WHERE id=? AND (host_generation=? OR guest_generation=?)",
       )
       .get(visitId, identity.generation, identity.generation);
     if (!row) throw Error("AUDIENCE_DENIED");
@@ -157,7 +159,7 @@ export class HomeSocialService {
     this.assertActor(identity, { write: false });
     const row = this.db
       .prepare(
-        "SELECT * FROM home_social_invitations WHERE id=? AND (host_generation=? OR guest_generation=?)",
+        "SELECT * FROM habitat_social_invitations WHERE id=? AND (host_generation=? OR guest_generation=?)",
       )
       .get(invitationId, identity.generation, identity.generation);
     if (!row) throw Error("AUDIENCE_DENIED");
@@ -165,7 +167,7 @@ export class HomeSocialService {
     if (row.status === "invalidated") throw Error("AUDIENCE_DENIED");
     if (row.status === "accepted") {
       const visit = this.db
-        .prepare("SELECT * FROM home_social_visits WHERE invitation_id=?")
+        .prepare("SELECT * FROM habitat_social_visits WHERE invitation_id=?")
         .get(row.id);
       if (
         !visit ||
@@ -287,7 +289,7 @@ export class HomeSocialService {
         throw Error("IDENTITY_DENIED");
     }
     const turn = this.db
-      .prepare("SELECT * FROM home_social_turns WHERE id=?")
+      .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
       .get(b.turnId);
     if (
       !turn ||
@@ -368,7 +370,7 @@ export class HomeSocialService {
   event(kind, id, actor, now, metadata = {}) {
     this.db
       .prepare(
-        "INSERT INTO home_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO habitat_social_events(id,entity_id,actor_generation,type,created_at,metadata) VALUES(?,?,?,?,?,?)",
       )
       .run(randomUUID(), id, actor, kind, now, JSON.stringify(metadata));
   }
@@ -377,7 +379,7 @@ export class HomeSocialService {
     return (
       this.db
         .prepare(
-          "SELECT used FROM home_social_usage WHERE actor_generation=? AND day=? AND scope=? AND kind=?",
+          "SELECT used FROM habitat_social_usage WHERE actor_generation=? AND day=? AND scope=? AND kind=?",
         )
         .get(generation, day(now), scope, kind)?.used || 0
     );
@@ -386,7 +388,7 @@ export class HomeSocialService {
   charge(generation, scope, kind, now) {
     this.db
       .prepare(
-        "INSERT INTO home_social_usage VALUES(?,?,?,?,1,0) ON CONFLICT(actor_generation,day,scope,kind) DO UPDATE SET used=used+1",
+        "INSERT INTO habitat_social_usage VALUES(?,?,?,?,1,0) ON CONFLICT(actor_generation,day,scope,kind) DO UPDATE SET used=used+1",
       )
       .run(generation, day(now), scope, kind);
   }
@@ -490,7 +492,7 @@ export class HomeSocialService {
     if (invitation.body_cleared_at) return false;
     if (invitation.status === "accepted") {
       const visit = this.db
-        .prepare("SELECT * FROM home_social_visits WHERE invitation_id=?")
+        .prepare("SELECT * FROM habitat_social_visits WHERE invitation_id=?")
         .get(invitation.id);
       return !!visit && this.retained(visit);
     }
@@ -691,13 +693,13 @@ export class HomeSocialService {
         throw Error("RATE_LIMITED");
       const prior = this.db
         .prepare(
-          "SELECT * FROM home_social_invitations WHERE initiator_generation=? AND recipient_generation=? ORDER BY created_at DESC LIMIT 1",
+          "SELECT * FROM habitat_social_invitations WHERE initiator_generation=? AND recipient_generation=? ORDER BY created_at DESC LIMIT 1",
         )
         .get(identity.generation, other.generation);
       if (prior?.status === "pending" && now >= prior.expires_at)
         this.db
           .prepare(
-            "UPDATE home_social_invitations SET status='expired',revision=revision+1,decided_at=?,closed_reason='expired' WHERE id=?",
+            "UPDATE habitat_social_invitations SET status='expired',revision=revision+1,decided_at=?,closed_reason='expired' WHERE id=?",
           )
           .run(prior.expires_at, prior.id);
       const latest =
@@ -725,7 +727,7 @@ export class HomeSocialService {
         expiresAt = now + cfg.invitationTtlHours * HOUR;
       this.db
         .prepare(
-          "INSERT INTO home_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,purpose,source_labels,audience,requested_scope,effective_scope,status,policy_revision,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
+          "INSERT INTO habitat_social_invitations(id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,purpose,source_labels,audience,requested_scope,effective_scope,status,policy_revision,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
         )
         .run(
           id,
@@ -804,7 +806,7 @@ export class HomeSocialService {
       scanLimit = 200;
     const rows = this.db
       .prepare(
-        "SELECT rowid AS cursor_key,id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,status,revision,created_at,expires_at,recipient_viewed_at,requested_scope,effective_scope FROM home_social_invitations WHERE (host_generation=? OR guest_generation=?) AND rowid>? ORDER BY rowid LIMIT ?",
+        "SELECT rowid AS cursor_key,id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,status,revision,created_at,expires_at,recipient_viewed_at,requested_scope,effective_scope FROM habitat_social_invitations WHERE (host_generation=? OR guest_generation=?) AND rowid>? ORDER BY rowid LIMIT ?",
       )
       .all(identity.generation, identity.generation, after, scanLimit + 1);
     const items = [];
@@ -852,7 +854,7 @@ export class HomeSocialService {
         row.status === "accepted"
           ? this.db
               .prepare(
-                "SELECT id FROM home_social_visits WHERE invitation_id=?",
+                "SELECT id FROM habitat_social_visits WHERE invitation_id=?",
               )
               .get(row.id)
           : null;
@@ -967,7 +969,7 @@ export class HomeSocialService {
         if (identity.generation !== row.recipient_generation) continue;
         this.db
           .prepare(
-            "UPDATE home_social_invitations SET recipient_viewed_at=coalesce(recipient_viewed_at,?) WHERE id=? AND revision=? AND recipient_generation=?",
+            "UPDATE habitat_social_invitations SET recipient_viewed_at=coalesce(recipient_viewed_at,?) WHERE id=? AND revision=? AND recipient_generation=?",
           )
           .run(now, item.id, item.revision, identity.generation);
         if (row.recipient_viewed_at === null) confirmed++;
@@ -1004,7 +1006,7 @@ export class HomeSocialService {
       if (a.decision === "defer") {
         this.db
           .prepare(
-            "UPDATE home_social_invitations SET next_eligible_at=? WHERE id=?",
+            "UPDATE habitat_social_invitations SET next_eligible_at=? WHERE id=?",
           )
           .run(Math.min(row.expires_at, now + HOUR), row.id);
         return {
@@ -1019,7 +1021,7 @@ export class HomeSocialService {
         const state = a.decision === "decline" ? "declined" : "cancelled";
         this.db
           .prepare(
-            "UPDATE home_social_invitations SET status=?,revision=revision+1,decided_at=?,reason=?,closed_reason=? WHERE id=?",
+            "UPDATE habitat_social_invitations SET status=?,revision=revision+1,decided_at=?,reason=?,closed_reason=? WHERE id=?",
           )
           .run(state, now, a.reasonVisible ? a.reason : "", state, row.id);
         this.event(state, row.id, identity.generation, now);
@@ -1058,7 +1060,7 @@ export class HomeSocialService {
       const pair = [row.host_generation, row.guest_generation].sort().join(":"),
         existing = this.db
           .prepare(
-            "SELECT * FROM home_social_visits WHERE pair_key=? AND status='active'",
+            "SELECT * FROM habitat_social_visits WHERE pair_key=? AND status='active'",
           )
           .get(pair);
       if (existing) {
@@ -1070,7 +1072,7 @@ export class HomeSocialService {
         expiresAt = now + this.runtime.config.homeSocial.visitTtlHours * HOUR;
       this.db
         .prepare(
-          "INSERT INTO home_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,?,?,?,?,?,?,'active',?,?,?)",
+          "INSERT INTO habitat_social_visits(id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at) VALUES(?,?,?,?,?,?,?,?,'active',?,?,?)",
         )
         .run(
           id,
@@ -1087,7 +1089,7 @@ export class HomeSocialService {
         );
       this.db
         .prepare(
-          "INSERT INTO home_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,selected_item_revisions,policy_revision,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO habitat_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,selected_item_revisions,policy_revision,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",
         )
         .run(
           id,
@@ -1102,7 +1104,7 @@ export class HomeSocialService {
         );
       this.db
         .prepare(
-          "UPDATE home_social_invitations SET status='accepted',revision=revision+1,decided_at=?,effective_scope=? WHERE id=?",
+          "UPDATE habitat_social_invitations SET status='accepted',revision=revision+1,decided_at=?,effective_scope=? WHERE id=?",
         )
         .run(now, JSON.stringify({ scope, selectedItems: selected }), row.id);
       this.event("accepted", id, identity.generation, now, {
@@ -1128,26 +1130,26 @@ export class HomeSocialService {
     const result = this.store.transaction((now) => {
       const invitations = this.db
         .prepare(
-          "SELECT * FROM home_social_invitations WHERE status='pending' AND expires_at<=?",
+          "SELECT * FROM habitat_social_invitations WHERE status='pending' AND expires_at<=?",
         )
         .all(now);
       for (const row of invitations) {
         this.db
           .prepare(
-            "UPDATE home_social_invitations SET status='expired',revision=revision+1,decided_at=expires_at,closed_reason='expired' WHERE id=?",
+            "UPDATE habitat_social_invitations SET status='expired',revision=revision+1,decided_at=expires_at,closed_reason='expired' WHERE id=?",
           )
           .run(row.id);
         this.event("invitation_expired", row.id, "system", now);
       }
       const visits = this.db
         .prepare(
-          "SELECT * FROM home_social_visits WHERE status='active' AND expires_at<=?",
+          "SELECT * FROM habitat_social_visits WHERE status='active' AND expires_at<=?",
         )
         .all(now);
       for (const visit of visits) this.closeVisit(visit, now, "expired", null);
       for (const window of this.db
         .prepare(
-          "SELECT * FROM home_social_windows WHERE (status='proposed' AND expires_at<=?) OR (status='active' AND deadline<=?)",
+          "SELECT * FROM habitat_social_windows WHERE (status='proposed' AND expires_at<=?) OR (status='active' AND deadline<=?)",
         )
         .all(now, now))
         this.store.closeWindow(window, now, "expired");
@@ -1165,12 +1167,12 @@ export class HomeSocialService {
     if (row.status !== "active") return false;
     this.db
       .prepare(
-        "UPDATE home_social_visits SET status=?,revision=revision+1,fence=fence+1,ended_at=?,ended_by=?,closed_reason=? WHERE id=? AND status='active'",
+        "UPDATE habitat_social_visits SET status=?,revision=revision+1,fence=fence+1,ended_at=?,ended_by=?,closed_reason=? WHERE id=? AND status='active'",
       )
       .run(state, Math.min(now, row.expires_at), actor, state, row.id);
     this.db
       .prepare(
-        "UPDATE home_social_grants SET revoked_at=?,revision=revision+1,fence=fence+1 WHERE visit_id=? AND revoked_at IS NULL",
+        "UPDATE habitat_social_grants SET revoked_at=?,revision=revision+1,fence=fence+1 WHERE visit_id=? AND revoked_at IS NULL",
       )
       .run(now, row.id);
     const scope = { visitId: row.id };
@@ -1190,7 +1192,7 @@ export class HomeSocialService {
       limits = window ? parse(window.effective_limits) : cfg;
     const rows = this.db
       .prepare(
-        "SELECT actor_generation,mode,resources_used,resources_reserved,started_at,(SELECT count(*) FROM home_social_inference_reservations i WHERE i.turn_id=home_social_turns.id) AS metered FROM home_social_turns WHERE visit_id=?",
+        "SELECT actor_generation,mode,resources_used,resources_reserved,started_at,(SELECT count(*) FROM habitat_social_inference_reservations i WHERE i.turn_id=habitat_social_turns.id) AS metered FROM habitat_social_turns WHERE visit_id=?",
       )
       .all(visit.id);
     const sum = (/** @type {string} */ key, /** @type {string} */ mode) =>
@@ -1215,7 +1217,7 @@ export class HomeSocialService {
       window &&
       this.db
         .prepare(
-          "SELECT count(*) n FROM home_social_turns t WHERE t.window_id=? AND t.started_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM home_social_inference_reservations i WHERE i.turn_id=t.id)",
+          "SELECT count(*) n FROM habitat_social_turns t WHERE t.window_id=? AND t.started_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM habitat_social_inference_reservations i WHERE i.turn_id=t.id)",
         )
         .get(window.id).n > 0;
     const participants = viewer
@@ -1273,7 +1275,7 @@ export class HomeSocialService {
       after = this.after(a.cursor, binding);
     const rows = this.db
         .prepare(
-          "SELECT * FROM home_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
+          "SELECT * FROM habitat_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
         )
         .all(row.id, after, a.limit + 1),
       items = rows
@@ -1319,7 +1321,7 @@ export class HomeSocialService {
             continue;
           const current = this.db
             .prepare(
-              "SELECT revision,retracted_at,hidden_at,body_cleared_at FROM home_social_messages WHERE id=? AND visit_id=?",
+              "SELECT revision,retracted_at,hidden_at,body_cleared_at FROM habitat_social_messages WHERE id=? AND visit_id=?",
             )
             .get(old.id, row.id);
           if (
@@ -1356,7 +1358,7 @@ export class HomeSocialService {
       Math.max(ctx.socialDisplayed.get(row.id) || 0, max),
     );
     const grant = this.db
-        .prepare("SELECT * FROM home_social_grants WHERE visit_id=?")
+        .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
         .get(row.id),
       now = this.runtime.now();
     return {
@@ -1401,7 +1403,7 @@ export class HomeSocialService {
         identity.generation,
         this.db
           .prepare(
-            "SELECT * FROM home_social_windows WHERE visit_id=? ORDER BY created_at DESC LIMIT 1",
+            "SELECT * FROM habitat_social_windows WHERE visit_id=? ORDER BY created_at DESC LIMIT 1",
           )
           .get(row.id),
       ),
@@ -1426,7 +1428,7 @@ export class HomeSocialService {
         shown &&
         this.db
           .prepare(
-            "SELECT id,revision,retracted_at,hidden_at,body_cleared_at FROM home_social_messages WHERE visit_id=? AND sequence=?",
+            "SELECT id,revision,retracted_at,hidden_at,body_cleared_at FROM habitat_social_messages WHERE visit_id=? AND sequence=?",
           )
           .get(row.id, a.lastDisplayedSequence);
       if (
@@ -1442,14 +1444,14 @@ export class HomeSocialService {
         throw Error("AUDIENCE_DENIED");
       this.db
         .prepare(
-          "INSERT INTO home_social_read_cursors VALUES(?,?,?,?) ON CONFLICT(viewer_generation,visit_id) DO UPDATE SET last_read_sequence=max(last_read_sequence,excluded.last_read_sequence),updated_at=excluded.updated_at",
+          "INSERT INTO habitat_social_read_cursors VALUES(?,?,?,?) ON CONFLICT(viewer_generation,visit_id) DO UPDATE SET last_read_sequence=max(last_read_sequence,excluded.last_read_sequence),updated_at=excluded.updated_at",
         )
         .run(identity.generation, row.id, a.lastDisplayedSequence, now);
       return {
         visitId: row.id,
         lastReadSequence: this.db
           .prepare(
-            "SELECT last_read_sequence FROM home_social_read_cursors WHERE viewer_generation=? AND visit_id=?",
+            "SELECT last_read_sequence FROM habitat_social_read_cursors WHERE viewer_generation=? AND visit_id=?",
           )
           .get(identity.generation, row.id).last_read_sequence,
       };
@@ -1466,7 +1468,7 @@ export class HomeSocialService {
             now,
           }),
           turn = this.db
-            .prepare("SELECT * FROM home_social_turns WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_turns WHERE id=?")
             .get(ctx.socialBinding.turnId),
           cfg = this.runtime.config.homeSocial;
         if (row.revision !== a.expectedVisitRevision)
@@ -1475,7 +1477,7 @@ export class HomeSocialService {
           throw Error("SOCIAL_TURN_CLOSED");
         if (turn.mode === "window") {
           const window = this.db
-            .prepare("SELECT * FROM home_social_windows WHERE id=?")
+            .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
             .get(turn.window_id);
           if (
             !window ||
@@ -1500,7 +1502,7 @@ export class HomeSocialService {
           sequence = nextSequence(row.id);
         this.db
           .prepare(
-            "INSERT INTO home_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO habitat_social_messages(id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
           )
           .run(
             messageId,
@@ -1515,12 +1517,12 @@ export class HomeSocialService {
           );
         this.db
           .prepare(
-            "UPDATE home_social_visits SET revision=revision+1 WHERE id=?",
+            "UPDATE habitat_social_visits SET revision=revision+1 WHERE id=?",
           )
           .run(row.id);
         this.db
           .prepare(
-            "UPDATE home_social_turns SET message_count=message_count+1 WHERE id=?",
+            "UPDATE habitat_social_turns SET message_count=message_count+1 WHERE id=?",
           )
           .run(turn.id);
         this.charge(identity.generation, row.id, "message", now);
@@ -1615,7 +1617,7 @@ export class HomeSocialService {
       identity = this.assertBinding(ctx),
       message = this.db
         .prepare(
-          "SELECT * FROM home_social_messages WHERE id=? AND author_generation=?",
+          "SELECT * FROM habitat_social_messages WHERE id=? AND author_generation=?",
         )
         .get(a.messageId, identity.generation);
     if (!message) throw Error("AUDIENCE_DENIED");
@@ -1623,7 +1625,7 @@ export class HomeSocialService {
     return this.execute(ctx, "retract", a, ({ now }) => {
       this.assertVisit(identity, message.visit_id);
       const row = this.db
-        .prepare("SELECT * FROM home_social_messages WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_messages WHERE id=?")
         .get(message.id);
       if (row.revision !== a.expectedMessageRevision)
         throw Error("REVISION_CONFLICT");
@@ -1635,7 +1637,7 @@ export class HomeSocialService {
         };
       this.db
         .prepare(
-          "UPDATE home_social_messages SET body='',revision=revision+1,retracted_at=?,body_cleared_at=? WHERE id=?",
+          "UPDATE habitat_social_messages SET body='',revision=revision+1,retracted_at=?,body_cleared_at=? WHERE id=?",
         )
         .run(now, now, row.id);
       this.event("message_retracted", row.visit_id, identity.generation, now, {
@@ -1652,7 +1654,7 @@ export class HomeSocialService {
   assertGrant(identity, visitId, now) {
     const visit = this.assertVisit(identity, visitId, { active: true, now }),
       grant = this.db
-        .prepare("SELECT * FROM home_social_grants WHERE visit_id=?")
+        .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
         .get(visitId);
     if (
       !grant ||
@@ -1780,7 +1782,7 @@ export class HomeSocialService {
           now,
         }),
         grant = this.db
-          .prepare("SELECT * FROM home_social_grants WHERE visit_id=?")
+          .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
           .get(visit.id);
       if (
         identity.generation !== visit.host_generation ||
@@ -1806,7 +1808,7 @@ export class HomeSocialService {
         throw Error("AUDIENCE_DENIED");
       this.db
         .prepare(
-          "UPDATE home_social_grants SET scope=?,selected_item_revisions=?,revision=revision+1,fence=fence+1,expires_at=? WHERE visit_id=?",
+          "UPDATE habitat_social_grants SET scope=?,selected_item_revisions=?,revision=revision+1,fence=fence+1,expires_at=? WHERE visit_id=?",
         )
         .run(
           JSON.stringify(a.scope),
@@ -1843,13 +1845,13 @@ export class HomeSocialService {
         throw Error("REVISION_CONFLICT");
       this.db
         .prepare(
-          "INSERT INTO home_social_blocks VALUES(?,?,1,?,?) ON CONFLICT(actor_generation,target_generation) DO UPDATE SET active=excluded.active,revision=revision+1",
+          "INSERT INTO habitat_social_blocks VALUES(?,?,1,?,?) ON CONFLICT(actor_generation,target_generation) DO UPDATE SET active=excluded.active,revision=revision+1",
         )
         .run(identity.generation, other.generation, a.blocked ? 1 : 0, now);
       if (a.blocked) {
         const visits = this.db
           .prepare(
-            "SELECT * FROM home_social_visits WHERE status='active' AND ((host_generation=? AND guest_generation=?) OR (host_generation=? AND guest_generation=?))",
+            "SELECT * FROM habitat_social_visits WHERE status='active' AND ((host_generation=? AND guest_generation=?) OR (host_generation=? AND guest_generation=?))",
           )
           .all(
             identity.generation,
@@ -1861,7 +1863,7 @@ export class HomeSocialService {
           this.closeVisit(visit, now, "invalidated", identity.generation);
         this.db
           .prepare(
-            "UPDATE home_social_invitations SET status='invalidated',revision=revision+1,decided_at=?,closed_reason='permission_changed' WHERE status='pending' AND ((host_generation=? AND guest_generation=?) OR (host_generation=? AND guest_generation=?))",
+            "UPDATE habitat_social_invitations SET status='invalidated',revision=revision+1,decided_at=?,closed_reason='permission_changed' WHERE status='pending' AND ((host_generation=? AND guest_generation=?) OR (host_generation=? AND guest_generation=?))",
           )
           .run(
             now,
@@ -1873,7 +1875,7 @@ export class HomeSocialService {
       }
       this.db
         .prepare(
-          "UPDATE home_social_policy SET revision=revision+1 WHERE singleton=1",
+          "UPDATE habitat_social_policy SET revision=revision+1 WHERE singleton=1",
         )
         .run();
       return { blocked: a.blocked, policyRevision: p.revision + 1 };
@@ -1896,7 +1898,7 @@ export class HomeSocialService {
     if (!reference && result.turnId) {
       const turn = this.db
         .prepare(
-          "SELECT * FROM home_social_turns WHERE id=? AND actor_generation=?",
+          "SELECT * FROM habitat_social_turns WHERE id=? AND actor_generation=?",
         )
         .get(result.turnId, identity.generation);
       if (turn)
@@ -1911,11 +1913,11 @@ export class HomeSocialService {
       invitationId = result.invitationId;
     if (result.messageId)
       visitId = this.db
-        .prepare("SELECT visit_id FROM home_social_messages WHERE id=?")
+        .prepare("SELECT visit_id FROM habitat_social_messages WHERE id=?")
         .get(result.messageId)?.visit_id;
     if (!visitId && result.windowId)
       visitId = this.db
-        .prepare("SELECT visit_id FROM home_social_windows WHERE id=?")
+        .prepare("SELECT visit_id FROM habitat_social_windows WHERE id=?")
         .get(result.windowId)?.visit_id;
     if (!visitId && reference?.target.kind === "visit")
       visitId = reference.target.id;
@@ -2005,7 +2007,7 @@ export class HomeSocialService {
     this.store.transaction((now) => {
       this.db
         .prepare(
-          "INSERT INTO home_social_admin_access_audit VALUES(?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO habitat_social_admin_access_audit VALUES(?,?,?,?,?,?,?,?,?)",
         )
         .run(
           id,
@@ -2055,9 +2057,9 @@ export class HomeSocialService {
       order = a.kind === "visit" ? "created_at DESC,id" : "kind,id";
     // List pages select metadata only; neither invitation prose nor message bodies enter memory.
     const from = `WITH overview AS (
-      SELECT 'invitation' AS kind,id,revision,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,status,created_at,expires_at,requested_scope,effective_scope,initiator_generation,recipient_generation,NULL AS invitation_id,NULL AS started_at,NULL AS ended_at,NULL AS closed_reason FROM home_social_invitations
+      SELECT 'invitation' AS kind,id,revision,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,status,created_at,expires_at,requested_scope,effective_scope,initiator_generation,recipient_generation,NULL AS invitation_id,NULL AS started_at,NULL AS ended_at,NULL AS closed_reason FROM habitat_social_invitations
       UNION ALL
-      SELECT 'visit',id,revision,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,status,started_at,expires_at,NULL,NULL,NULL,NULL,invitation_id,started_at,ended_at,closed_reason FROM home_social_visits
+      SELECT 'visit',id,revision,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,status,started_at,expires_at,NULL,NULL,NULL,NULL,invitation_id,started_at,ended_at,closed_reason FROM habitat_social_visits
     ) SELECT * FROM overview`;
     const rows = this.db
         .prepare(from + filter + " ORDER BY " + order + " LIMIT ? OFFSET ?")
@@ -2093,7 +2095,7 @@ export class HomeSocialService {
       const now = this.runtime.now();
       if (a.kind === "invitation") {
         const row = this.db
-          .prepare("SELECT * FROM home_social_invitations WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_invitations WHERE id=?")
           .get(a.id);
         if (!row || !this.invitationRetained(row))
           throw Error("AUDIENCE_DENIED");
@@ -2106,7 +2108,7 @@ export class HomeSocialService {
         };
       } else {
         const row = this.db
-          .prepare("SELECT * FROM home_social_visits WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
           .get(a.id);
         if (!row) throw Error("AUDIENCE_DENIED");
         const binding = {
@@ -2118,7 +2120,7 @@ export class HomeSocialService {
           after = this.after(a.cursor, binding),
           rows = this.db
             .prepare(
-              "SELECT * FROM home_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
+              "SELECT * FROM habitat_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
             )
             .all(a.id, after, a.limit + 1),
           items = rows
@@ -2127,11 +2129,11 @@ export class HomeSocialService {
               this.retained(row) ? m : { ...m, body: "", body_cleared_at: now },
             );
         const grant = this.db
-            .prepare("SELECT * FROM home_social_grants WHERE visit_id=?")
+            .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
             .get(a.id),
           window = this.db
             .prepare(
-              "SELECT * FROM home_social_windows WHERE visit_id=? ORDER BY created_at DESC LIMIT 1",
+              "SELECT * FROM habitat_social_windows WHERE visit_id=? ORDER BY created_at DESC LIMIT 1",
             )
             .get(a.id);
         output = {
@@ -2167,7 +2169,7 @@ export class HomeSocialService {
           requestedScope: parse(
             this.db
               .prepare(
-                "SELECT requested_scope FROM home_social_invitations WHERE id=?",
+                "SELECT requested_scope FROM habitat_social_invitations WHERE id=?",
               )
               .get(row.invitation_id).requested_scope,
           ).scope,
@@ -2259,7 +2261,7 @@ export class HomeSocialService {
         throw Error("REVISION_CONFLICT");
       if (a.action === "hide-message") {
         const row = this.db
-          .prepare("SELECT * FROM home_social_messages WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_messages WHERE id=?")
           .get(a.targetId);
         if (!row) throw Error("AUDIENCE_DENIED");
         if (row.revision !== a.expectedRevision)
@@ -2272,7 +2274,7 @@ export class HomeSocialService {
           };
         this.db
           .prepare(
-            "UPDATE home_social_messages SET body='',hidden_at=?,body_cleared_at=?,revision=revision+1 WHERE id=?",
+            "UPDATE habitat_social_messages SET body='',hidden_at=?,body_cleared_at=?,revision=revision+1 WHERE id=?",
           )
           .run(now, now, row.id);
         this.event("message_hidden", row.visit_id, admin.generation, now, {
@@ -2286,7 +2288,7 @@ export class HomeSocialService {
       }
       if (a.action === "terminate-visit") {
         const row = this.db
-          .prepare("SELECT * FROM home_social_visits WHERE id=?")
+          .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
           .get(a.targetId);
         if (!row) throw Error("AUDIENCE_DENIED");
         if (row.status !== "active")
@@ -2311,7 +2313,7 @@ export class HomeSocialService {
         };
       }
       const row = this.db
-        .prepare("SELECT * FROM home_social_windows WHERE id=?")
+        .prepare("SELECT * FROM habitat_social_windows WHERE id=?")
         .get(a.targetId);
       if (!row) throw Error("AUDIENCE_DENIED");
       if (!["proposed", "active"].includes(row.status))
@@ -2335,13 +2337,13 @@ export class HomeSocialService {
           .digest("hex"),
         prior = this.db
           .prepare(
-            "SELECT * FROM home_social_operations WHERE actor_generation=? AND request_id=?",
+            "SELECT * FROM habitat_social_operations WHERE actor_generation=? AND request_id=?",
           )
           .get(identity.generation, input.requestId);
       const audit = () =>
         this.db
           .prepare(
-            "INSERT INTO home_social_admin_access_audit VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO habitat_social_admin_access_audit VALUES(?,?,?,?,?,?,?,?,?)",
           )
           .run(
             randomUUID(),
@@ -2363,7 +2365,9 @@ export class HomeSocialService {
         operationId = randomUUID();
       audit();
       this.db
-        .prepare("INSERT INTO home_social_operations VALUES(?,?,?,?,?,?,?,?,?)")
+        .prepare(
+          "INSERT INTO habitat_social_operations VALUES(?,?,?,?,?,?,?,?,?)",
+        )
         .run(
           identity.generation,
           identity.agentId,
@@ -2447,7 +2451,7 @@ export class HomeSocialService {
       if (!enabled || !a.home?.enabled || !a.home?.social?.enabled) {
         const row = this.db
           .prepare(
-            "SELECT generation FROM home_identities WHERE agent_id=? AND active=1",
+            "SELECT generation FROM habitat_residents WHERE agent_id=? AND active=1",
           )
           .get(a.id);
         if (row)
@@ -2466,14 +2470,14 @@ export class HomeSocialService {
       if (exchangeChanged)
         for (const window of this.db
           .prepare(
-            "SELECT * FROM home_social_windows WHERE status IN ('proposed','active')",
+            "SELECT * FROM habitat_social_windows WHERE status IN ('proposed','active')",
           )
           .all())
           this.store.closeWindow(window, now, "permission_changed");
       for (const agentId of changedParticipants) {
         const row = this.db
           .prepare(
-            "SELECT generation FROM home_identities WHERE agent_id=? AND active=1",
+            "SELECT generation FROM habitat_residents WHERE agent_id=? AND active=1",
           )
           .get(agentId);
         if (!row) continue;
@@ -2490,7 +2494,7 @@ export class HomeSocialService {
     // Accepted limits never grow; tightening remains effective without revoking unrelated authority.
     for (const window of this.db
       .prepare(
-        "SELECT * FROM home_social_windows WHERE status IN ('proposed','active')",
+        "SELECT * FROM habitat_social_windows WHERE status IN ('proposed','active')",
       )
       .all()) {
       const old = parse(window.effective_limits),
@@ -2517,14 +2521,14 @@ export class HomeSocialService {
           resources + reserved > limits.resourceBudget.maxTokensPerWindow);
       this.db
         .prepare(
-          "UPDATE home_social_windows SET effective_limits=?,deadline=? WHERE id=?",
+          "UPDATE habitat_social_windows SET effective_limits=?,deadline=? WHERE id=?",
         )
         .run(JSON.stringify(limits), deadline, window.id);
       if (exhausted) this.store.closeWindow(window, now, "limits_reduced");
     }
     this.db
       .prepare(
-        "UPDATE home_social_policy SET revision=revision+?,enabled=?,exchange_enabled=?,recovery_epoch=?,value=? WHERE singleton=1",
+        "UPDATE habitat_social_policy SET revision=revision+?,enabled=?,exchange_enabled=?,recovery_epoch=?,value=? WHERE singleton=1",
       )
       .run(
         rightsChanged ? 1 : 0,

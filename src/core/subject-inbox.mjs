@@ -24,6 +24,14 @@ import {
   subjectInboxEnabled,
 } from "./role-rest.mjs";
 import { rhythmStatus } from "./rhythm.mjs";
+import {
+  WorldProposalInbox,
+  worldSourceReceipt,
+} from "./world-proposal-inbox.mjs";
+import {
+  requestWorldProposalDispatch,
+  confirmSubjectFeedback,
+} from "./world-proposal-dispatch.mjs";
 
 const SUBJECT = "@subject";
 const INBOX = "@subject-inbox";
@@ -39,6 +47,7 @@ const reminderExpired = (item, now) =>
 export class SubjectInbox {
   constructor(runtime) {
     this.runtime = runtime;
+    this.worldProposals = new WorldProposalInbox(runtime);
   }
   state(agentId) {
     return this.runtime.memory.bind(agentId).state(INBOX);
@@ -111,7 +120,7 @@ export class SubjectInbox {
     this.assertSource(a, ctx);
     if (
       isDesktopToolContext(ctx) &&
-      !["contact", "handoff"].includes(proposal.kind)
+      !["contact", "handoff", "world-action"].includes(proposal.kind)
     )
       throw Error("TOOL_DISABLED");
     const state = this.state(a.id);
@@ -120,6 +129,29 @@ export class SubjectInbox {
     );
     const id = `${ctx.conversation}/${requestId}`;
     const old = items.find((item) => item.id === id);
+    if (proposal.kind === "world-action") {
+      if (identityGeneration !== undefined) throw Error("INVALID_REQUEST");
+      if (
+        old ||
+        (a.home?.intents?.enabled &&
+          this.runtime.home.rooms.intents.inboxRequestExists(
+            a.id,
+            ctx.conversation,
+            requestId,
+          ))
+      )
+        throw Error("IDEMPOTENCY_CONFLICT");
+      const receipt = this.worldProposals.submit(
+        ctx,
+        a,
+        { requestId, proposal, usefulUntil },
+        items.filter((item) => item.status === "pending").length,
+      );
+      requestWorldProposalDispatch(this.runtime, a.id);
+      return receipt;
+    }
+    if (this.worldProposals.hasRequest(a, ctx.conversation, requestId))
+      throw Error("IDEMPOTENCY_CONFLICT");
     if (
       proposal.kind === "room_scene_patch" ||
       proposal.kind === "room_publish"
@@ -158,7 +190,11 @@ export class SubjectInbox {
         throw Error("IDEMPOTENCY_CONFLICT");
       return { id, status: old.status, duplicate: true };
     }
-    if (items.filter((item) => item.status === "pending").length >= LIMIT)
+    if (
+      items.filter((item) => item.status === "pending").length +
+        this.worldProposals.pending(a).length >=
+      LIMIT
+    )
       throw Error("SUBJECT_INBOX_FULL");
     if (
       proposal.kind === "contact" &&
@@ -215,20 +251,30 @@ export class SubjectInbox {
   pending(a, state, now) {
     return [
       ...(state.items || []),
+      ...this.worldProposals.pending(a),
       ...contactItems(this.runtime, a, now),
       ...this.runtime.home.gardenDelegations.inbox(a, now),
       ...roomItems(this.runtime, a, state, now),
     ].filter(
       (item) =>
         (item.status === "pending" ||
+          item.status === "executing" ||
           (item.status === "accepted" && item.proposal.kind === "room")) &&
         (item.reviewAt == null || item.reviewAt <= now) &&
         !reminderExpired(item, now) &&
+        (item.proposal.kind !== "world-action" ||
+          this.runtime.writable(a, item.source)) &&
         this.sourceAllowed(a, item.source, item.desktopUnified),
     );
   }
   view(ctx, items, now) {
     return items.map((item) => {
+      if (item.proposal.kind === "world-action")
+        this.worldProposals.trackReason(
+          ctx,
+          this.runtime.agent(ctx.agentId),
+          item,
+        );
       if (item.proposal.kind !== "room")
         ctx.privateRead.add(`context:${item.source}`);
       return {
@@ -238,11 +284,17 @@ export class SubjectInbox {
       };
     });
   }
-  list(ctx, { offset }) {
+  list(ctx, { offset, id }) {
     const subject = ctx.conversation === SUBJECT;
     const a = this.assertScope(ctx, subject),
       now = this.runtime.now();
     this.assertSource(a, ctx);
+    if (id) {
+      const result = this.worldProposals.lookup(ctx, a, id);
+      if (subject)
+        return { ...result, items: this.view(ctx, result.items, now) };
+      return result;
+    }
     const items = subject
       ? this.pending(a, this.state(a.id), now)
       : this.feedbackItems(
@@ -255,7 +307,7 @@ export class SubjectInbox {
     return {
       items: subject
         ? this.view(ctx, page, now)
-        : page.map((item) => this.sourceReceipt(a, item)),
+        : page.map((item) => this.sourceReceipt(a, item, ctx)),
       nextOffset: offset + BATCH < items.length ? offset + BATCH : null,
     };
   }
@@ -282,11 +334,33 @@ export class SubjectInbox {
     if (!items.length) return null;
     ctx.subjectInboxOffered = items;
     return {
-      items: this.view(ctx, items, now),
+      items: this.view(ctx, items, now).map((item) => {
+        if (
+          item.proposal.kind !== "world-action" ||
+          JSON.stringify(item.proposal).length <= 4096
+        )
+          return item;
+        const { tool, parameters, note } = item.proposal;
+        return {
+          ...item,
+          proposal: {
+            kind: "world-action",
+            tool,
+            action: parameters.action,
+            operation: parameters.operation,
+            note,
+            details: "用 subject_inbox_list 按此 id 查看完整的操作和图纸。",
+          },
+        };
+      }),
       more: pending.length - items.length,
     };
   }
-  sourceReceipt(a, item) {
+  sourceReceipt(a, item, ctx) {
+    if (item.proposal.kind === "world-action") {
+      this.worldProposals.trackReason(ctx, a, item);
+      return worldSourceReceipt(item);
+    }
     const feedback = sourceFeedback(item);
     if (item.gardenReceipt) return { ...feedback, ...item.gardenReceipt };
     const reminderId = item.receipt?.reminderIntentId;
@@ -332,6 +406,7 @@ export class SubjectInbox {
     const state = this.state(a.id);
     return [
       ...(state.items || []).filter((item) => item.source === source),
+      ...this.worldProposals.feedback(a, source),
       ...contactItems(this.runtime, a, now, source),
       ...roomItems(this.runtime, a, state, now, source),
       ...(includeGarden
@@ -339,7 +414,11 @@ export class SubjectInbox {
         : []),
     ]
       .filter((item) => item.decidedAt != null)
-      .sort((a, b) => b.decidedAt - a.decidedAt)
+      .sort(
+        (a, b) =>
+          Number(b.feedbackShown === false) -
+            Number(a.feedbackShown === false) || b.decidedAt - a.decidedAt,
+      )
       .slice(0, LIMIT);
   }
   feedback(ctx, a) {
@@ -362,18 +441,22 @@ export class SubjectInbox {
       this.runtime.now(),
       this.gardenFeedbackAllowed(ctx),
     )
-      .filter(
-        (item) =>
-          !shown.has(
-            JSON.stringify([
-              item.id,
-              item.status,
-              item.gardenReceipt?.revision ?? item.decision,
-              item.decidedAt,
-            ]),
-          ),
+      .filter((item) =>
+        item.proposal.kind === "world-action"
+          ? item.feedbackShown === false
+          : !shown.has(
+              JSON.stringify([
+                item.id,
+                item.status,
+                item.gardenReceipt?.revision ?? item.decision,
+                item.decidedAt,
+              ]),
+            ),
       )
       .slice(0, BATCH);
+    ctx.worldProposalFeedbackOffered = items
+      .filter((item) => item.proposal.kind === "world-action")
+      .map(({ id, revision }) => ({ id, revision }));
     ctx.subjectFeedbackOffered = items.map((item) =>
       JSON.stringify([
         item.id,
@@ -382,7 +465,7 @@ export class SubjectInbox {
         item.decidedAt,
       ]),
     );
-    return items.map((item) => this.sourceReceipt(a, item));
+    return items.map((item) => this.sourceReceipt(a, item, ctx));
   }
   finish(ctx, outcome) {
     if (
@@ -391,6 +474,14 @@ export class SubjectInbox {
     )
       return;
     const memory = this.runtime.memory.bind(ctx.agentId);
+    if (ctx.worldProposalFeedbackOffered?.length) {
+      this.worldProposals.delivered(
+        this.runtime.agent(ctx.agentId),
+        ctx.conversation,
+        ctx.worldProposalFeedbackOffered,
+      );
+      confirmSubjectFeedback(this.runtime, ctx.agentId, ctx.conversation);
+    }
     if (ctx.subjectFeedbackOffered?.length) {
       const state = memory.state(ctx.conversation);
       const shown = new Set([
@@ -409,6 +500,8 @@ export class SubjectInbox {
     const due = offered.filter((item) => item.reviewAt != null);
     const roomReview = { ...state.roomReview };
     for (const item of due) {
+      if (item.proposal.kind === "world-action")
+        this.worldProposals.viewed(this.runtime.agent(ctx.agentId), item);
       if (item.proposal.kind === "garden-watering")
         this.runtime.home.gardenDelegations.viewed(
           this.runtime.agent(ctx.agentId),
@@ -636,7 +729,8 @@ export class SubjectInbox {
       state = this.state(a.id);
     if (
       state.retryAt > now ||
-      !this.pending(a, state, now).some((item) => item.reviewAt != null)
+      (!this.pending(a, state, now).some((item) => item.reviewAt != null) &&
+        !r.subjectMail?.pending(a).length)
     )
       return false;
     const attempts = (state.attempts || []).filter((at) => at > now - DAY);
@@ -658,6 +752,11 @@ export class SubjectInbox {
       r = this.runtime,
       now = r.now();
     this.assertSource(a, ctx);
+    if (args.id.startsWith("world:"))
+      return this.worldProposals.decide(ctx, a, args).then((receipt) => {
+        requestWorldProposalDispatch(r, a.id);
+        return receipt;
+      });
     if (args.id.startsWith("room:")) return this.decideRoom(ctx, a, args, now);
     if (args.id.startsWith("contact:"))
       return this.decideContact(ctx, a, args, now);

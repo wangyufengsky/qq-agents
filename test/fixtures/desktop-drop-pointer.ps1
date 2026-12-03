@@ -1,6 +1,7 @@
 # Drives only the isolated Electron fixture on an interactive Windows desktop.
 param(
   [switch]$Probe,
+  [string]$FeedbackId,
   [int]$StartX,
   [int]$StartY,
   [int]$EndX,
@@ -31,6 +32,7 @@ $desktop = [DesktopDropPointer]::OpenInputDesktop(0, $false, 0x0100)
 if ($desktop -eq [IntPtr]::Zero) { throw 'Native drag smoke cannot access the interactive input desktop.' }
 [void][DesktopDropPointer]::CloseDesktop($desktop)
 if ($Probe) { Write-Output 'Interactive input desktop available'; exit 0 }
+if (-not $FeedbackId) { throw 'Supply the isolated OLE feedback identifier.' }
 if (-not ($PSBoundParameters.ContainsKey('StartX') -and $PSBoundParameters.ContainsKey('StartY') -and $PSBoundParameters.ContainsKey('EndX') -and $PSBoundParameters.ContainsKey('EndY'))) {
   throw 'Supply physical pixel coordinates for both drag endpoints.'
 }
@@ -72,11 +74,20 @@ try {
     Move-Pointer $x $y
     Start-Sleep -Milliseconds $StepDelayMs
   }
-  # Let the target window receive drag-over after mouse-through is disabled.
-  foreach ($offset in @(3, 0, 3, 0)) {
-    Move-Pointer ($EndX + $offset) $EndY
-    Start-Sleep -Milliseconds 80
-  }
+  # Chromium negotiates the OLE drop effect asynchronously. Releasing on
+  # elapsed time can turn a valid drag-over into a drag-leave with effect None.
+  Move-Pointer ($EndX + 3) $EndY
+  Start-Sleep -Milliseconds 80
+  $name = "Local\QQAgentsDrop-$FeedbackId-$EndX-$EndY"
+  $ack = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, $name)
+  try {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+      Move-Pointer $EndX $EndY
+      if ($ack.WaitOne(150)) { break }
+      if ($deadline.ElapsedMilliseconds -ge 5000) { throw 'The native OLE source did not confirm Copy at the requested drop point.' }
+    } while ($true)
+  } finally { $ack.Dispose() }
   Confirm-Pointer $EndX $EndY
 } finally {
   if ($pressed) { [DesktopDropPointer]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero) }

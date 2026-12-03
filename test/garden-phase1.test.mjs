@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
+import { commitDream, startDream } from "../src/dream/store.mjs";
+import { withExport } from "../src/memory/export.mjs";
 import {
   adminGardenView,
   adminGardenWrite,
@@ -8,8 +12,7 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
-import { fixedWeather } from "./garden-fixtures.mjs";
+import { fixedWeather, withGardenSubject } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 const admin = { kind: "admin", id: "administrator" };
@@ -29,9 +32,12 @@ function setup(t, settings, run) {
   const [role, other] = cfg.agents;
   role.subject.enabled = true;
   role.subject.maxToolCallsPerTurn = 20;
-  const { runtime, store } = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
   const garden = runtime.home.garden;
   settings.roles = { [role.id]: runtime.home.generation(role.id) };
   garden.initialize(now, settings);
@@ -51,6 +57,10 @@ function setup(t, settings, run) {
     act: (action, author = admin, requestId = randomUUID()) =>
       performGardenAction(runtime, author, { action, requestId }),
     view: () => adminGardenView(runtime),
+    confirm: () =>
+      withGardenSubject(runtime, role.id, (ctx) =>
+        runtime.callTool(ctx, "garden_read", { view: "overview" }),
+      ),
     overview: () => subjectGardenView(runtime, role.id, actor.turnId),
   };
 }
@@ -148,9 +158,9 @@ test("rumors unlock on successful merchant transactions, visitor claims and five
   );
   f.advance(5 * DAY);
   assert.ok(
-    f.store.db
+    f.garden.db
       .prepare(
-        "SELECT 1 FROM garden_rumors WHERE source='calendar' AND unlocked_day=6",
+        "SELECT 1 FROM ecology_garden_rumors WHERE source='calendar' AND unlocked_day=6",
       )
       .get(),
   );
@@ -262,7 +272,7 @@ test("gift highlights are recipient-only and public timelines do not expose the 
   );
 });
 
-test("meteor overview creates one personal, reusable observation; public reads create none", (t) => {
+test("meteor overview creates one personal, reusable observation; public reads create none", async (t) => {
   const settings = options("meteor-shower");
   settings.events.entries["meteor-shower"].conditions = [];
   const f = setup(t, settings);
@@ -290,6 +300,36 @@ test("meteor overview creates one personal, reusable observation; public reads c
     evidenceId: first.evidenceId,
   });
   assert.deepEqual(first, second);
+  await withGardenSubject(f.runtime, f.role.id, async (ctx) => {
+    const projected = await f.runtime.executeTool(ctx, "garden_read", {
+      view: "overview",
+    });
+    const encode = (value) => {
+      const text = JSON.stringify(value);
+      return { wire: text, text };
+    };
+    const confirmed = await f.runtime.finalizeToolOutput(ctx, projected, {
+      encode,
+    });
+    assert.ok(confirmed.receipt);
+    assert.equal(
+      f.runtime.commitToolOutput(ctx, confirmed.receipt, "truncated"),
+      false,
+    );
+  });
+  assert.equal(
+    f.store.db
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE kind='garden.observation'",
+      )
+      .get().n,
+    0,
+  );
+  assert.deepEqual(
+    (await f.confirm()).observations.find(({ kind }) => kind === "meteor"),
+    first,
+  );
+  await f.confirm();
   assert.equal(
     f.store.db
       .prepare(
@@ -300,7 +340,173 @@ test("meteor overview creates one personal, reusable observation; public reads c
   );
 });
 
-test("dusk butterflies and visible pollen grant distinct observations only once per role and day", (t) => {
+test("confirmed garden evidence stays within its world and original resident generation", async (t) => {
+  const settings = options("meteor-shower");
+  settings.events.entries["meteor-shower"].conditions = [];
+  const f = setup(t, settings);
+  f.advance(20 * HOUR);
+  const world = f.garden.db;
+  const worldId = world.prepare("SELECT id FROM world").get().id;
+  const generation = f.runtime.home.generation(f.role.id);
+  const key = f.garden.observe(f.runtime.now()).event.id;
+  const memory = f.store.bind(f.role.id);
+  const foreign = memory.append({
+    dedupe: `garden-observation:${generation}:${key}`,
+    kind: "garden.observation",
+    direction: "internal",
+    origin: "garden",
+    conversation: "@garden",
+    body: "另一个花园的合成观察",
+    payload: { generation, worldId: randomUUID(), observationKey: key },
+  }).id;
+  const available = () =>
+    dreamSources(
+      f.runtime,
+      { agentId: f.role.id, conversation: "@dream" },
+      allDreamSources,
+    );
+  const preview = f
+    .overview()
+    .observations.find(({ kind }) => kind === "meteor");
+  assert.notEqual(preview.evidenceId, foreign);
+  assert.equal(available().read(foreign), null);
+  assert.equal(available().read(preview.evidenceId), undefined);
+  const updateGeneration = (next) =>
+    world
+      .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
+      .run(next, f.role.id);
+  await withGardenSubject(f.runtime, f.role.id, async (ctx) => {
+    const projection = await f.runtime.executeTool(ctx, "garden_read", {
+      view: "overview",
+    });
+    const finalized = await f.runtime.finalizeToolOutput(ctx, projection, {
+      encode(value) {
+        const text = JSON.stringify(value);
+        return { wire: text, text };
+      },
+    });
+    assert.ok(finalized.receipt);
+    updateGeneration(randomUUID());
+    assert.equal(
+      f.runtime.commitToolOutput(ctx, finalized.receipt, finalized.wire),
+      false,
+    );
+    updateGeneration(generation);
+  });
+  assert.equal(available().read(preview.evidenceId), undefined);
+
+  const observed = (await f.confirm()).observations.find(
+    ({ kind }) => kind === "meteor",
+  );
+  assert.equal(observed.evidenceId, preview.evidenceId);
+  await f.confirm();
+  const source = available().read(observed.evidenceId);
+  assert.equal(source.observed, true);
+  assert.deepEqual(source.worldRoots, [
+    `gaia:${worldId}:garden-observation:${key}`,
+  ]);
+  const preserved = "独立聊天形成的认知";
+  const scoped = "这条只引用园艺观察的认知";
+  const independent = memory.append({
+    dedupe: "garden-evidence-independent",
+    kind: "message.received",
+    direction: "in",
+    conversation: "group:20000",
+    connectionId: f.role.connectionId,
+    body: "单独的聊天材料。",
+  }).id;
+  f.runtime.agent(f.role.id).dream.enabled = true;
+  const { snapshot } = startDream(f.runtime, f.role.id, {
+    backendId: "fixture",
+    model: "fixture",
+    batchSize: 100,
+  });
+  const result = commitDream(
+    f.runtime,
+    snapshot,
+    {
+      schemaVersion: 1,
+      operations: [
+        [scoped, observed.evidenceId],
+        [preserved, independent],
+      ].map(([content, evidenceId], i) => ({
+        op: "ADD",
+        category: "topic_thread",
+        scopeId: "global",
+        subjectKey: "garden:test:" + i,
+        content,
+        epistemicStatus: "inferred",
+        importance: 0.4,
+        confidence: 0.5,
+        evidenceIds: [evidenceId],
+        reason: "从本次实际材料记录。",
+      })),
+      awakeningSummary: "",
+      noChangesReason: null,
+    },
+    {
+      privateRead: new Set(snapshot.items.map(({ id }) => id)),
+      fingerprints: new Map(
+        snapshot.items.map(({ id, fingerprint }) => [id, fingerprint]),
+      ),
+      maxOps: 10,
+    },
+  );
+  assert.equal(result.changesCount, 2);
+  const archiveSummary = (archive) => ({
+    observations: archive.tables.events
+      .filter(({ kind }) => kind === "garden.observation")
+      .map(({ id }) => id),
+    containsScoped: JSON.stringify(archive).includes(scoped),
+    containsIndependent: JSON.stringify(archive).includes(preserved),
+  });
+  const exported = () =>
+    withExport(f.store, f.role.id, ({ path }) =>
+      archiveSummary(JSON.parse(readFileSync(path, "utf8"))),
+    );
+  const allowed = {
+    observations: [observed.evidenceId],
+    containsScoped: true,
+    containsIndependent: true,
+  };
+  assert.deepEqual(archiveSummary(memory.export()), allowed);
+  assert.deepEqual(await exported(), allowed);
+  updateGeneration(randomUUID());
+  assert.equal(available().read(observed.evidenceId), null);
+  const filtered = {
+    observations: [],
+    containsScoped: false,
+    containsIndependent: true,
+  };
+  assert.deepEqual(archiveSummary(memory.export()), filtered);
+  assert.deepEqual(await exported(), filtered);
+  // Old installations can lack purge views at the moment an export is requested.
+  const db = f.store.db;
+  db.exec("SAVEPOINT original_export_schema");
+  try {
+    db.exec(
+      "DROP VIEW dream_privacy_purge; DROP VIEW dream_source_dependencies",
+    );
+    assert.deepEqual(archiveSummary(memory.export()), filtered);
+    assert.equal(
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='dream_privacy_purge'")
+        .get(),
+      undefined,
+    );
+  } finally {
+    db.exec(
+      "ROLLBACK TO original_export_schema; RELEASE original_export_schema",
+    );
+  }
+  assert.ok(
+    f.store.db
+      .prepare("SELECT 1 FROM cognitions WHERE agent_id=? AND content=?")
+      .get(f.role.id, scoped),
+  );
+});
+
+test("dusk butterflies and visible pollen grant distinct observations only once per role and day", async (t) => {
   const settings = options();
   for (const id of ["moonflower", "catnip"]) {
     settings.crops[id].hours = 4;
@@ -331,8 +537,8 @@ test("dusk butterflies and visible pollen grant distinct observations only once 
       !draw(candidate, pair, 2) && draw(candidate, "butterflies", 3),
   );
   assert.ok(seed);
-  f.store.db
-    .prepare("UPDATE garden_weather_seed SET seed=? WHERE id=1")
+  f.garden.db
+    .prepare("UPDATE ecology_garden SET weather_seed=? WHERE id=1")
     .run(seed);
   f.advance(2 * DAY + 18 * HOUR);
   const first = f.overview();
@@ -345,7 +551,8 @@ test("dusk butterflies and visible pollen grant distinct observations only once 
     first.observations.map(({ kind }) => kind),
     ["butterflies", "pollen"],
   );
-  assert.deepEqual(f.overview().observations, first.observations);
+  assert.deepEqual((await f.confirm()).observations, first.observations);
+  assert.deepEqual((await f.confirm()).observations, first.observations);
   assert.equal(
     f.store.db
       .prepare(
@@ -423,8 +630,8 @@ test("discovered crops stay known after all stock is sold and the garden reopens
       .readUInt32BE() <
     0x100000000 / 5;
   while (!winningRoll(seed)) seed++;
-  f.store.db
-    .prepare("UPDATE garden_weather_seed SET seed=? WHERE id=1")
+  f.garden.db
+    .prepare("UPDATE ecology_garden SET weather_seed=? WHERE id=1")
     .run(String(seed));
   f.advance(4 * DAY + 8 * HOUR);
   assert.equal(known("sunberry"), true);
@@ -447,7 +654,7 @@ test("discovered crops stay known after all stock is sold and the garden reopens
     });
   assert.deepEqual(f.overview().inventory.harvests, []);
   f.garden.syncClock(f.runtime.now(), false);
-  f.runtime.home.garden = new GardenService(f.store);
+  f.runtime.gaia.close();
   assert.equal(known("sunberry"), true);
   assert.equal(known("four_leaf_clover"), true);
   assert.equal(known("mistbell"), false);

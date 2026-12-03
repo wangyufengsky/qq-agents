@@ -3,143 +3,307 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>纸页小窝</title>
+    <title>星屿世界</title>
+    <link rel="stylesheet" href="/home-space/astral-world.css" />
     <link
-      rel="preload"
-      href="/home-space/paper-nest-hand-v1.530.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      href="/home-preview/style.css"
     />
-    <link rel="stylesheet" href="/home-preview/style.css" />
-    <link rel="stylesheet" href="/board.css" />
-    <link rel="stylesheet" href="/home-space/style.css" />
-    <link rel="stylesheet" href="/garden-art/art.css" />
-    <link rel="stylesheet" href="/home-space/interiors.css" />
-    <link rel="stylesheet" href="/home-space/social.css" />
-    <link rel="stylesheet" href="/home-space/letters.css" />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      data-astral-shared
+      href="/board.css"
+    />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      href="/home-space/style.css"
+    />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      data-astral-shared
+      href="/garden-art/art.css"
+    />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      href="/home-space/interiors.css"
+    />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      data-astral-shared
+      href="/home-space/social.css"
+    />
+    <link
+      rel="stylesheet"
+      media="not all"
+      data-paper-style
+      data-astral-shared
+      href="/home-space/letters.css"
+    />
+    <link rel="stylesheet" href="/home-space/stories.css" />
     <script src="/board-ui.js" defer></script>
-    <script type="module" src="/home-space/app.mjs"></script>
+    <script type="module" src="/home-space/astral-world.mjs"></script>
   </head>
   <body>
-    <a class="skip" href="#scene-actions">跳到本页入口</a>
-    <header class="masthead">
-      <a id="brand-home" class="brand" href="#living"
-        ><span class="nest-seal" aria-hidden="true">窝</span
-        ><span>纸页小窝</span></a
-      >
-      <div id="desktop-controls" hidden>
-        <button id="desktop-toggle" type="button" disabled>桌面小窝</button>
-        <button id="desktop-reopen" type="button" hidden>打开窗口</button>
-      </div>
-      <div id="home-tools" hidden>
-        <button id="edit-toggle" aria-expanded="false" aria-controls="editor">
-          布置
-        </button>
-        <button id="menu-toggle" aria-label="更多入口">···</button>
-      </div>
-      <a id="console-return" href="/" aria-label="返回管理台">← 管理台</a>
-    </header>
-    <main>
-      <section id="gate" role="status">
-        <p>正在验证管理员登录…</p>
-        <a href="/">前往管理台登录</a><button id="retry">重新连接</button
-        ><button id="gate-hall">返回走廊</button>
-      </section>
-      <section id="home-content" hidden>
-        <h1 id="title" class="sr-only"></h1>
-        <div id="scene-column">
-          <div class="book-workspace">
-            <nav id="bookmarks" aria-label="小窝书签">
-              <button id="bookmark-living">客厅</button>
-              <button id="bookmark-study">书房</button>
-              <button id="bookmark-hall">走廊</button>
-            </nav>
-            <section id="stage" aria-label="纸片场景"></section>
-          </div>
-          <footer class="book-footer">
-            <button id="page-back" hidden>← 客厅</button>
-            <span id="folio" aria-live="polite"></span>
-            <button id="entry-toggle">本页入口</button>
-          </footer>
-          <div id="pagination"></div>
-        </div>
-        <aside
-          id="editor"
-          class="settings"
-          aria-labelledby="editor-title"
-          hidden
+    <div id="paper-home" hidden>
+      <a class="skip" href="#scene-actions">跳到本页入口</a>
+      <header class="masthead">
+        <a id="brand-home" class="brand" href="#living"
+          ><span class="nest-seal" aria-hidden="true">窝</span
+          ><span>纸页小窝</span></a
         >
-          <header class="editor-heading">
-            <div>
-              <h2 id="editor-title">布置小窝</h2>
-              <p id="selected-object"></p>
+        <div id="desktop-controls" hidden>
+          <button id="desktop-toggle" type="button" disabled>桌面小窝</button>
+          <button id="desktop-reopen" type="button" hidden>打开窗口</button>
+        </div>
+        <div id="home-tools" hidden>
+          <button id="edit-toggle" aria-expanded="false" aria-controls="editor">
+            布置
+          </button>
+          <button id="menu-toggle" aria-label="更多入口">···</button>
+        </div>
+        <div class="paper-return">
+          <a id="paper-world" href="/home-space/#world">星屿世界</a>
+          <a id="console-return" href="/?view=overview" aria-label="返回管理台"
+            >← 管理台</a
+          >
+        </div>
+      </header>
+      <main>
+        <section id="gate" role="status">
+          <p>正在验证管理员登录…</p>
+          <a href="/?view=overview">前往管理台登录</a
+          ><button id="retry">重新连接</button
+          ><button id="gate-hall">返回走廊</button>
+        </section>
+        <section id="home-content" hidden>
+          <h1 id="title" class="sr-only"></h1>
+          <div id="scene-column">
+            <div class="book-workspace">
+              <nav id="bookmarks" aria-label="小窝书签">
+                <button id="bookmark-living">客厅</button>
+                <button id="bookmark-study">书房</button>
+                <button id="bookmark-hall">走廊</button>
+              </nav>
+              <section id="stage" aria-label="纸片场景"></section>
             </div>
-            <button id="editor-close" aria-label="收起布置面板">收起 ×</button>
-          </header>
-          <div id="editor-body">
-            <p class="toolbox-hint">点选家具，边调边看。</p>
-            <div id="object-strip" role="group" aria-label="选择家具"></div>
-            <label
-              >配色<select id="palette">
-                <option value="cream">暖木奶油</option>
-                <option value="blue">清晨浅蓝</option>
-                <option value="rose">柔和豆沙</option>
-              </select></label
-            >
-            <label class="sr-only"
-              >选择纸片<select id="object-select"></select
-            ></label>
-            <div id="object-editor"></div>
+            <footer class="book-footer">
+              <button id="page-back" hidden>← 客厅</button>
+              <span id="folio" aria-live="polite"></span>
+              <button id="entry-toggle">本页入口</button>
+            </footer>
+            <div id="pagination"></div>
           </div>
-          <footer class="settings-footer">
-            <p id="layout-status" role="status"></p>
-            <div class="editor-actions">
-              <button id="save" class="primary">保存布置</button>
-              <details id="editor-more">
-                <summary>更多操作</summary>
-                <div>
-                  <button id="undo">撤销最近一次保存</button>
-                  <button id="reset">恢复默认草稿</button>
-                  <button id="discard">放弃草稿并重读</button>
-                </div>
-              </details>
+          <aside
+            id="editor"
+            class="settings"
+            aria-labelledby="editor-title"
+            hidden
+          >
+            <header class="editor-heading">
+              <div>
+                <h2 id="editor-title">布置小窝</h2>
+                <p id="selected-object"></p>
+              </div>
+              <button id="editor-close" aria-label="收起布置面板">
+                收起 ×
+              </button>
+            </header>
+            <div id="editor-body">
+              <p class="toolbox-hint">点选家具，边调边看。</p>
+              <div id="object-strip" role="group" aria-label="选择家具"></div>
+              <label
+                >配色<select id="palette">
+                  <option value="cream">暖木奶油</option>
+                  <option value="blue">清晨浅蓝</option>
+                  <option value="rose">柔和豆沙</option>
+                </select></label
+              >
+              <label class="sr-only"
+                >选择纸片<select id="object-select"></select
+              ></label>
+              <div id="object-editor"></div>
             </div>
-            <p id="save-status" role="status"></p>
-          </footer>
-        </aside>
-      </section>
-    </main>
-    <dialog id="entries" class="paper-dialog" aria-labelledby="entries-title">
-      <div class="reader-head">
-        <h2 id="entries-title">本页入口</h2>
-        <button id="close-entries" aria-label="收起本页入口">×</button>
-      </div>
-      <p id="subtitle"></p>
-      <nav id="scene-actions" aria-label="场景文字入口"></nav>
-    </dialog>
-    <dialog id="menu" class="paper-dialog" aria-labelledby="menu-title">
-      <div class="reader-head">
-        <h2 id="menu-title">小窝目录</h2>
-        <button id="close-menu" aria-label="收起小窝目录">×</button>
-      </div>
-      <nav class="paper-links" aria-label="小窝操作">
-        <button id="habitat-open" hidden>居民所在地</button>
-        <button id="social-open">往来管理</button>
-        <button id="desktop-open">桌面小窝设置</button>
-        <a href="/?view=garden">小窝花园</a>
-        <button id="refresh">刷新当前页面</button>
-      </nav>
-    </dialog>
-    <dialog id="reader" class="paper-dialog" aria-labelledby="reader-title">
-      <div class="reader-head">
-        <h2 id="reader-title"></h2>
-        <button id="close-reader" aria-label="关闭面板">×</button>
-      </div>
-      <nav id="shelf-pages" aria-label="展示架页签" hidden></nav>
-      <div id="reader-content"></div>
-      <button id="reader-back">返回当前场景</button>
-    </dialog>
-    <div id="toast" role="status" aria-live="polite"></div>
+            <footer class="settings-footer">
+              <p id="layout-status" role="status"></p>
+              <div class="editor-actions">
+                <button id="save" class="primary">保存布置</button>
+                <details id="editor-more">
+                  <summary>更多操作</summary>
+                  <div>
+                    <button id="undo">撤销最近一次保存</button>
+                    <button id="reset">恢复默认草稿</button>
+                    <button id="discard">放弃草稿并重读</button>
+                  </div>
+                </details>
+              </div>
+              <p id="save-status" role="status"></p>
+            </footer>
+          </aside>
+        </section>
+      </main>
+      <dialog id="entries" class="paper-dialog" aria-labelledby="entries-title">
+        <div class="reader-head">
+          <h2 id="entries-title">本页入口</h2>
+          <button id="close-entries" aria-label="收起本页入口">×</button>
+        </div>
+        <p id="subtitle"></p>
+        <nav id="scene-actions" aria-label="场景文字入口"></nav>
+      </dialog>
+      <dialog id="menu" class="paper-dialog" aria-labelledby="menu-title">
+        <div class="reader-head">
+          <h2 id="menu-title">小窝目录</h2>
+          <button id="close-menu" aria-label="收起小窝目录">×</button>
+        </div>
+        <nav class="paper-links" aria-label="小窝操作">
+          <button id="habitat-open" hidden>居民所在地</button>
+          <button id="social-open">往来管理</button>
+          <button id="desktop-open">桌面小窝设置</button>
+          <a href="/?view=garden">小窝花园</a>
+          <button id="refresh">刷新当前页面</button>
+        </nav>
+      </dialog>
+      <dialog id="reader" class="paper-dialog" aria-labelledby="reader-title">
+        <div class="reader-head">
+          <h2 id="reader-title"></h2>
+          <button id="close-reader" aria-label="关闭面板">×</button>
+        </div>
+        <nav id="shelf-pages" aria-label="展示架页签" hidden></nav>
+        <div id="reader-content"></div>
+        <button id="reader-back">返回当前场景</button>
+      </dialog>
+      <div id="toast" role="status" aria-live="polite"></div>
+    </div>
+    <div id="astral-home">
+      <a class="astral-skip" href="#astral-content">跳到内容</a>
+      <header class="astral-header">
+        <a class="astral-signature" href="#world" aria-label="返回星屿世界">
+          <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true">
+            <circle cx="19" cy="19" r="12" fill="none" stroke="currentColor" />
+            <ellipse
+              cx="19"
+              cy="19"
+              rx="18"
+              ry="5.6"
+              transform="rotate(-35 19 19)"
+              fill="none"
+              stroke="currentColor"
+            />
+            <path
+              d="M19 11q0 8 8 8q-8 0-8 8q0-8-8-8q8 0 8-8"
+              fill="currentColor"
+            />
+          </svg>
+          <span><strong>星屿</strong><small>GAIA HORIZON</small></span>
+        </a>
+        <nav aria-label="星屿导航">
+          <a id="astral-world-link" href="#world">星屿世界</a>
+          <a href="/?view=atlas">角色图谱</a>
+          <a href="/home-space/stories/?shelf=library">故事书架</a>
+        </nav>
+        <a class="astral-console" href="/?view=overview">管理台</a>
+      </header>
+      <main id="astral-content" tabindex="-1">
+        <section id="astral-gate" class="astral-gate">
+          <h1>星屿世界</h1>
+          <p id="astral-status" role="status">正在读取世界…</p>
+          <div class="astral-actions">
+            <button id="astral-retry" type="button" hidden>重新读取</button>
+            <a id="astral-login" href="/?view=overview" hidden
+              >前往管理台登录</a
+            >
+            <a href="#living">打开纸页小窝</a>
+          </div>
+        </section>
+        <section id="astral-world" class="astral-world" hidden>
+          <div class="astral-map-panel">
+            <header class="astral-map-header">
+              <h1 id="astral-world-title" tabindex="-1">星屿世界</h1>
+              <p id="astral-world-summary"></p>
+            </header>
+            <div
+              class="astral-map-viewport"
+              id="astral-map"
+              tabindex="0"
+              role="group"
+              aria-label="星图"
+              aria-describedby="astral-map-help"
+            >
+              <div class="astral-plane" id="astral-plane"></div>
+            </div>
+            <div class="astral-map-toolbar">
+              <div class="astral-actions" role="group" aria-label="星图操作">
+                <button id="astral-zoom-out" type="button" aria-label="缩小">
+                  −
+                </button>
+                <button id="astral-zoom-in" type="button" aria-label="放大">
+                  +
+                </button>
+                <button id="astral-fit" type="button">全景</button>
+                <button id="astral-reset" type="button">重置布局</button>
+              </div>
+              <p id="astral-map-help">
+                拖动空白处平移，拖动岛屿重新摆放。方向键可平移星图，聚焦岛屿时按住
+                Shift 使用方向键摆放。
+              </p>
+            </div>
+          </div>
+          <aside class="astral-sidebar" aria-labelledby="astral-places-heading">
+            <div class="astral-directory-heading">
+              <h2 id="astral-places-heading">地点目录</h2>
+              <div class="astral-actions">
+                <button id="astral-expand" type="button" hidden>
+                  扩建世界
+                </button>
+              </div>
+            </div>
+            <ul id="astral-places" class="astral-list"></ul>
+            <div id="astral-residents"></div>
+            <a class="astral-paper-link" href="#living">打开纸页小窝 ↗</a>
+          </aside>
+        </section>
+        <section id="astral-place" class="astral-place" hidden></section>
+      </main>
+      <dialog
+        id="astral-furniture"
+        class="astral-dialog"
+        aria-labelledby="astral-furniture-title"
+      >
+        <div class="astral-room-dialog-head">
+          <h2 id="astral-furniture-title">室内布置</h2>
+          <button
+            id="astral-close-furniture"
+            type="button"
+            aria-label="关闭布置"
+          >
+            ×
+          </button>
+        </div>
+        <div id="astral-furniture-content"></div>
+        <p id="astral-furniture-status" role="status"></p>
+      </dialog>
+      <footer class="astral-footer">
+        <details id="astral-pet-attribution">
+          <summary>桌宠素材署名</summary>
+          <div id="astral-attribution-content" aria-live="polite"></div>
+        </details>
+      </footer>
+      <p
+        class="astral-visually-hidden"
+        id="astral-announcement"
+        role="status"
+      ></p>
+    </div>
   </body>
 </html>

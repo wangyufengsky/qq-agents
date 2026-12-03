@@ -5,7 +5,7 @@ import { societyItemCursor } from "./society-protocol.mjs";
 /** @param {any} runtime */
 export function habitatResidents(runtime) {
   const { gaia, agents } = runtime.config;
-  if (!gaia?.enabled) return [];
+  if (!gaia) return [];
   return agents
     .filter((/** @type {{id:string}} */ agent) =>
       gaia.avatarRoles.includes(agent.id),

@@ -6,6 +6,7 @@ import {
 import { chatText } from "../memory/chat-word-mask.mjs";
 
 import { hasRecallNotice } from "../memory/recalls.mjs";
+import { reconcileBoardWithdrawals } from "./board-history.mjs";
 import { createHash } from "node:crypto";
 import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 
@@ -13,9 +14,9 @@ import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 /** @typedef {Record<Partition, number>} Watermarks */
 /** @typedef {{id:string, type:DreamSource["type"], revision?:number,key?:string}} SourceRef */
 /** @typedef {{remaining:number, incomplete:boolean, external?:boolean, speaker?:string, testimony?:{id:string,kind:string}, roots:Map<string, SourceRef>}} LineageTrace */
-/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, origin:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, post_id:string|null, created_at:string}} SourceRow */
+/** @typedef {{id:string, seq:number, revision:number,agent_id:string,connection_id:string,message_id:string, conversation:string, kind:string, direction:string, status:string, origin:string, body:string, title:string, sender_id:string|null, occurred_at:string, updated_at:string, written_at:string, payload:string, metadata:string, value:string, author_id:string, author_kind:string, entry_id:string, encounter_kind:"authored"|"preview"|"full", post_id:string|null, created_at:string}} SourceRow */
 /** @typedef {{entryId:string,postId:string}|{unavailable:true}} BoardRestatement */
-/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,worldRoots?:string[],board?:{postId:string,title:string,author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
+/** @typedef {{id:string, type:"event"|"diary"|"correction"|"board", scopeId:string, sourceScopes:string[], seq:number, text:string, time:string, observed:boolean, fingerprint:string, revision?:number, direction?:string, kind?:string, senderId?:string|null,speakerAgentId?:string,worldRoots?:string[],board?:{entryId:string,postId:string,title:string,encounter:"authored"|"preview"|"full",author:{kind:string,id:string},restatement?:BoardRestatement}}} DreamSource */
 
 export const allDreamSources = {
   events: Number.MAX_SAFE_INTEGER,
@@ -36,7 +37,7 @@ export const SOURCES = Object.freeze({
     type: /** @type {const} */ ("diary"),
   },
   board: {
-    from: "dream_board_sources r",
+    from: "world_board_evidence r",
     cursor: "r.seq",
     type: /** @type {const} */ ("board"),
   },
@@ -69,14 +70,36 @@ export function sourceScope(value) {
   return /^(group|private):\d+$/.test(value) ? value : "global";
 }
 
-/** @param {any} runtime @param {{agentId:string, conversation:string}} ctx @param {Watermarks} limits */
-export function dreamSources(runtime, ctx, limits) {
+/** @param {any} runtime @param {{agentId:string, conversation:string}} ctx @param {Watermarks} limits @param {{skipUnavailableBoard?:boolean}} [options] */
+export function dreamSources(
+  runtime,
+  ctx,
+  limits,
+  { skipUnavailableBoard = false } = {},
+) {
   const memory = runtime.memory.bind(ctx.agentId),
     db = memory.db;
+  let boardAvailable = true;
+  function refreshEvidence() {
+    try {
+      reconcileBoardWithdrawals(db);
+      boardAvailable = true;
+    } catch (error) {
+      if (
+        !skipUnavailableBoard ||
+        !(error instanceof Error) ||
+        error.message !== "GAIA_HOST_UNAVAILABLE"
+      )
+        throw error;
+      boardAvailable = false;
+    }
+  }
+  refreshEvidence();
   const boundary = recallBoundary(runtime, ctx, { publicOnly: true });
 
   /** @param {Partition} partition @param {string} id */
   const get = (partition, id) => {
+    if (partition === "board" && !boardAvailable) return;
     const { from, cursor } = SOURCES[partition];
     return /** @type {SourceRow|undefined} */ (
       prepared(
@@ -90,7 +113,7 @@ export function dreamSources(runtime, ctx, limits) {
   const boardRestatement = (id) =>
     prepared(
       db,
-      "SELECT source_id FROM board_restatements WHERE entry_id=?",
+      "SELECT source_id FROM world_board_restatements WHERE entry_id=?",
     ).get(id);
 
   /** @param {string} id @param {number} beforeRevisionRow */
@@ -214,8 +237,23 @@ export function dreamSources(runtime, ctx, limits) {
         if (!source) return null;
         for (const scope of source.sourceScopes) scopes.add(scope);
       }
-      const experience = isWorldExperience(row);
-      const worldRoots = experience ? worldExperienceRoots(payload) : [];
+      const gardenRoot =
+        row.kind === "garden.observation" &&
+        row.origin === "garden" &&
+        row.conversation === "@garden" &&
+        row.direction === "internal" &&
+        row.status === "observed" &&
+        typeof payload.worldId === "string" &&
+        typeof payload.observationKey === "string" &&
+        payload.observationKey
+          ? `gaia:${payload.worldId}:garden-observation:${payload.observationKey}`
+          : undefined;
+      const experience = isWorldExperience(row) || Boolean(gardenRoot);
+      const worldRoots = gardenRoot
+        ? [gardenRoot]
+        : experience
+          ? worldExperienceRoots(payload)
+          : [];
       observed =
         worldRoots.length > 0 ||
         (row.kind === "message.received" &&
@@ -249,12 +287,24 @@ export function dreamSources(runtime, ctx, limits) {
       };
     } else if (partition === "board") {
       if (!runtime.config?.board?.enabled) return null;
-      const link = boardRestatement(id);
-      const original = link && get("board", String(link.source_id));
+      const link = boardRestatement(row.entry_id);
+      const original =
+        link &&
+        /** @type {SourceRow|undefined} */ (
+          prepared(
+            db,
+            `SELECT * FROM world_board_evidence
+          WHERE agent_id=? AND entry_id=? AND seq<=?
+          ORDER BY (encounter_kind='preview'),seq LIMIT 1`,
+          ).get(ctx.agentId, link.source_id, limits.board)
+        );
       /** @type {BoardRestatement|undefined} */
       const restatement = link
         ? original && original.seq <= limits.board && original.body.trim()
-          ? { entryId: original.id, postId: original.post_id ?? original.id }
+          ? {
+              entryId: original.entry_id,
+              postId: original.post_id ?? original.entry_id,
+            }
           : { unavailable: true }
         : undefined;
       if (trace && link) {
@@ -284,7 +334,9 @@ export function dreamSources(runtime, ctx, limits) {
       eventFields = {
         kind: row.post_id ? "comment" : "post",
         board: {
-          postId: row.post_id ?? id,
+          entryId: row.entry_id,
+          postId: row.post_id ?? row.entry_id,
+          encounter: row.encounter_kind,
           title: row.title,
           author: { kind: row.author_kind, id: row.author_id },
           ...(restatement && { restatement }),
@@ -410,9 +462,10 @@ export function dreamSources(runtime, ctx, limits) {
     }
     if (!text.trim() && !provenanceOnly) return null;
     if (trace && isRoot) {
-      if (!text.trim() || (!trace.roots.has(id) && trace.roots.size >= 12))
+      const key = partition === "board" ? row.entry_id : id;
+      if (!text.trim() || (!trace.roots.has(key) && trace.roots.size >= 12))
         trace.incomplete = true;
-      else trace.roots.set(id, { id, type });
+      else trace.roots.set(key, { id, type, ...(id !== key && { key }) });
     }
     scopes.add(scopeId);
     const sourceScopes = [...scopes]
@@ -456,9 +509,13 @@ export function dreamSources(runtime, ctx, limits) {
 
   return {
     /** @param {string} id @param {number} [revision] */
-    read: (id, revision) => read(id, revision),
+    read(id, revision) {
+      refreshEvidence();
+      return read(id, revision);
+    },
     /** @param {string} id @param {number} [revision] @param {string} [kind] */
     readLineage(id, revision, external = false, speaker = "", kind) {
+      refreshEvidence();
       /** @type {LineageTrace} */
       const trace = {
         remaining: 96,
@@ -478,6 +535,8 @@ export function dreamSources(runtime, ctx, limits) {
     },
     /** @param {Partition} partition @param {number} after @param {number} limit @param {string} [needle] */
     *scan(partition, after, limit, needle) {
+      refreshEvidence();
+      if (partition === "board" && !boardAvailable) return;
       const { from, cursor } = SOURCES[partition];
       const rows =
         /** @type {Iterable<SourceRow & {revision:number,latest_revision:number}>} */ (

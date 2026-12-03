@@ -11,7 +11,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 test("actual game-domain observation resolves an unknown original request once, with role and freshness checks", async (t) => {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   cfg.games.enabled = true;
   cfg.agents[0].allow.users.push("30001");
   cfg.desktopHome.enabled = true;

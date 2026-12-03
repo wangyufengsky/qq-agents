@@ -22,10 +22,9 @@ async function setup(t, cfg) {
     );
     return { status: response.status, data: await response.json() };
   };
-  const update = async (residents, enabled = true) => {
+  const update = async (residents) => {
     const { status, data } = await request({
       residents,
-      enabled,
       revision: runtime.configStore.revision,
     });
     assert.equal(status, 200, JSON.stringify(data));
@@ -107,13 +106,14 @@ test("console selections use the real world tools and grant only explicitly sele
     ).status,
     200,
   );
-  assert.equal(runtime.config.gaia.enabled, true);
+  assert.ok((await request()).data.clock.worldId);
+  assert.equal((await request()).data.enabled, undefined);
 });
 
 test("an untouched custom tool selection and an existing subject survive another resident joining", async (t) => {
   const cfg = config(3);
   const [a, b, c] = cfg.agents;
-  cfg.gaia = { enabled: true, lifeEnabled: true, avatarRoles: [a.id, b.id] };
+  cfg.gaia = { lifeEnabled: true, avatarRoles: [a.id, b.id] };
   a.tools.push("gaia_observe");
   a.subject.enabled = true;
   a.subject.offlineReview = true;

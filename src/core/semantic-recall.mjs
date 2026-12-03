@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { allowedGroups } from "./config.mjs";
@@ -63,7 +63,7 @@ export class SemanticRecall {
   constructor(runtime, start = launch) {
     this.runtime = runtime;
     this.start = start;
-    this.root = join(dirname(runtime.memory.file), "semantic-recall");
+    this.root = join(runtime.installationRoot, "semantic-recall");
     this.scopes = new Map();
     this.nextScope = 0;
     this.retryAt = 0;

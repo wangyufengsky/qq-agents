@@ -135,3 +135,81 @@ test("one role exchanges durable ordinary mail through both normal model inputs"
   for (const transport of runtime.transports.values())
     assert.deepEqual(transport.sent, []);
 });
+
+test("subject mail waits through a desktop departure until a model authenticates the input", async (t) => {
+  const cfg = config(1);
+  cfg.desktopHome.enabled = true;
+  Object.assign(cfg.agents[0].subject, { enabled: true, inboxEnabled: true });
+  const subjectPrompts = [];
+  const { runtime } = fixture(t, {
+    cfg,
+    createDesktopHost: createDesktopRoomHost,
+    run: async (params) => {
+      if (params.conversation !== "@subject") return;
+      const invite = /"desktopInvitation":\{"id":"([^"]+)"/.exec(params.prompt);
+      if (invite) {
+        await params.callTool("desktop_invitation_decide", {
+          id: invite[1],
+          action: "accept",
+        });
+      } else subjectPrompts.push(params.prompt);
+    },
+  });
+  const host = runtime.desktopVisits;
+  const agent = runtime.agent("agent-0");
+  const client = randomUUID();
+  const command = (action, data) => host.command({ client, action, data });
+  command("sync");
+  const mail = await runtime.callTool(
+    context(runtime, agent.id, "@subject"),
+    "subject_mail",
+    {
+      action: "send",
+      requestId: "desk-note",
+      target: "@desktop",
+      text: "桌边若安静，我们就慢慢看星星。",
+    },
+  );
+  assert.equal(host.live.visits.has(agent.id), false);
+  assert.equal(runtime.subjectMail.unread(agent, "@desktop").length, 1);
+
+  const backend = runtime.backendConnections.adapter(agent);
+  let failBeforeInput = true;
+  let deskPrompt, reply;
+  backend.runDesktop = async (params) => {
+    params.beforeInput();
+    deskPrompt = params.prompt + (params.appendPrompt?.() || "");
+    if (failBeforeInput) throw Error("BACKEND_UNAVAILABLE");
+    params.onInputSubmitted();
+    if (!reply)
+      reply = await params.callTool("subject_mail", {
+        action: "send",
+        requestId: "desk-reply",
+        replyTo: mail.id,
+        text: "我回到桌边了。",
+      });
+    await params.callTool("desktop_room_decide", { action: "silent" });
+  };
+
+  command("invite", agent.id);
+  await settle(runtime);
+  await new Promise(setImmediate);
+  host.refresh();
+  await host.live.activities.get(agent.id)?.done;
+  assert.match(deskPrompt, /我们就慢慢看星星/);
+  assert.equal(runtime.subjectMail.unread(agent, "@desktop").length, 1);
+  command("leave", agent.id);
+  assert.equal(host.live.visits.has(agent.id), false);
+
+  failBeforeInput = false;
+  command("invite", agent.id);
+  await settle(runtime);
+  await new Promise(setImmediate);
+  host.refresh();
+  await host.live.activities.get(agent.id)?.done;
+  assert.equal(reply.replyTo, mail.id);
+  assert.deepEqual(runtime.subjectMail.unread(agent, "@desktop"), []);
+  for (let i = 0; i < 4; i++) await settle(runtime);
+  assert.match(subjectPrompts.at(-1), /我回到桌边了/);
+  assert.equal(runtime.transports.get("qq-0").sent.length, 0);
+});

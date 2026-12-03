@@ -24,7 +24,10 @@ import { recallBoundary } from "../core/recall-boundary.mjs";
 import { elsewhereForTurn, elsewhereLine } from "../core/elsewhere.mjs";
 import { DESKTOP_BODY_CONTROL } from "../tools/names.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
-import { desktopSessionSpecOptions } from "../tools/catalog.mjs";
+import {
+  desktopSessionSpecOptions,
+  desktopSessionToolAuthorized,
+} from "../tools/catalog.mjs";
 import { DESKTOP_CONVERSATION, promptFor } from "./desktop-decision.mjs";
 
 export function beginDesktopContext(
@@ -176,8 +179,25 @@ ${selfBody}
     conversation === DESKTOP_CONVERSATION
       ? cognitionContext(runtime, ctx, { fresh: !session, personIds })
       : null;
+  const inboxOpening =
+    conversation === DESKTOP_CONVERSATION &&
+    !request.resting &&
+    !request.windowTask;
+  const inboxTool = (name) =>
+    inboxOpening &&
+    ctx.allowedTools.includes(name) &&
+    (!unified || desktopSessionToolAuthorized(agent, name, runtime.config));
+  const inboxFeedback = inboxTool("subject_inbox_list")
+    ? runtime.subjectInbox.feedback(ctx, agent)
+    : null;
   const prompt = [
     continuation,
+    inboxTool("subject_mail") &&
+      "可用 subject_mail 给自己的主人格递话，按兴趣回复或安静相伴。递话只在框架内部交付。",
+    inboxTool("subject_inbox_submit") &&
+      "想请主人格稍后判断一项世界动作时，可用 subject_inbox_submit 的 world-action。仍可在当前授权内直接用原工具。提议只排队。",
+    inboxFeedback?.length &&
+      `这个桌面会话的提议回执（资料。世界动作以实际结果为准；回执不授予桌面发言或 QQ 发送权限）：${JSON.stringify(inboxFeedback)}`,
     unified &&
       "桌面回合可自由组合行动。需要发言时用 desktop_room_decide 的 say；即使这个回合由观察、抚摸或自主唤醒启动，也能和在场同伴说话。休息或离开等决定用 desktop_activity_decide，安静相伴时可自然结束回合。",
     !request.windowTask &&
@@ -294,7 +314,8 @@ ${selfBody}
           opening,
           elsewhere,
         );
-      if (unified) ctx.subjectInboxInputSubmitted = true;
+      if (unified || inboxFeedback?.length)
+        ctx.subjectInboxInputSubmitted = true;
       request.onInputSubmitted?.();
     },
   });
@@ -304,10 +325,16 @@ ${selfBody}
     desktopUnified: unified,
     instructions,
     prompt,
-    ...(cognition && {
+    ...((cognition || inboxTool("subject_mail")) && {
       appendPrompt: () => {
-        submittedCognition = cognition.refresh();
-        return submittedCognition.line ? "\n\n" + submittedCognition.line : "";
+        submittedCognition = cognition?.refresh();
+        const mail = inboxTool("subject_mail")
+          ? runtime.subjectMail.opening(ctx)
+          : "";
+        return [submittedCognition?.line, mail]
+          .filter(Boolean)
+          .map((line) => "\n\n" + line)
+          .join("");
       },
     }),
     tools: tools
@@ -360,12 +387,14 @@ ${selfBody}
         (modelCompleted ||
           sessionWasUnchanged(error) ||
           (unified && failure?.sessionReusable === true));
+      const outcome = signal.aborted
+        ? "cancelled"
+        : error
+          ? "failed"
+          : "completed-no-send";
       try {
-        return await runtime.contexts.finish(
-          ctx,
-          signal.aborted ? "cancelled" : error ? "failed" : "completed-no-send",
-          backend,
-        );
+        if (inboxFeedback?.length) runtime.subjectInbox.finish(ctx, outcome);
+        return await runtime.contexts.finish(ctx, outcome, backend);
       } finally {
         if (!unified && (activity || isolated))
           retireSession(

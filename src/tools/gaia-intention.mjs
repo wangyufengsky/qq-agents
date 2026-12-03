@@ -55,7 +55,7 @@ export const gaiaIntentionDefinitions = {
 export function gaiaIntentionAvailable(agent, conversation, config) {
   return !!(
     conversation === "@subject" &&
-    config?.gaia.enabled &&
+    config?.gaia &&
     agent &&
     config.gaia.avatarRoles.includes(agent.id) &&
     agent.tools.includes(GAIA_INTENTION)

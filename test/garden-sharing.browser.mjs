@@ -17,6 +17,7 @@ import {
   renderGardenPlantSnapshot,
   renderGardenSnapshot,
 } from "../src/home/garden-public.mjs";
+import { performGardenAction } from "../src/home/garden-console.mjs";
 import { createServer } from "../src/server.mjs";
 import { MediaStore } from "../src/tools/media.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
@@ -24,20 +25,20 @@ import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-test("actual Chromium produces a shareable nine-tile PNG and renders the desktop operator surface", async (t) => {
+test("actual Chromium produces a shareable astral garden PNG and renders the desktop operator surface", async (t) => {
   const executablePath = findScreenshotBrowser();
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
-  const f = fixture(t, { cfg });
+  let now = Date.UTC(2026, 0, 1);
+  const f = fixture(t, { cfg, clock: () => new Date(now) });
   const { runtime } = f;
+  runtime.initializeRuntime();
   runtime.media = new MediaStore(path.join(f.root, "media"));
   const admin = randomUUID(),
     client = randomUUID();
   const host = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => host.close());
   const origin = `http://127.0.0.1:${await host.listen()}`;
-  let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
   const garden = runtime.home.garden;
   const rules = defaultGardenSettings();
   rules.careMode = "classic";
@@ -46,6 +47,7 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   for (const [id, event] of Object.entries(rules.events.entries))
     event.enabled = id === "thief";
   garden.initialize(now, rules);
+  runtime.syncGaia();
   const callDesktop = (endpoint, body) =>
     fetch(origin + "/api/desktop-home/" + endpoint, {
       method: "POST",
@@ -160,6 +162,7 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   assert.deepEqual(pageErrors, []);
 
   now += DAY + HOUR;
+  runtime.syncGaia();
   const renewed = await callDesktop("client", { action: "sync", data: false });
   await page.evaluate((room) => window.pushGardenRoom(room), {
     live: true,
@@ -192,7 +195,7 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   assert.equal(payload.plots[0].risk, "critical");
   assert.equal(payload.plots[1].sheltered, true);
   assert.match(payload.text, /暴雨.*本日剩 23 花园小时/);
-  assert.equal(png.readUInt32BE(16), 720);
+  assert.equal(png.readUInt32BE(16), 960);
   assert.doesNotMatch(
     JSON.stringify(payload),
     /plant-clover|soil-normal|cropId|记得看第二块地|下午搭棚/,
@@ -233,6 +236,7 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   ];
   garden.configure(now, garden.requireState().settingsRevision, rules);
   now += DAY;
+  runtime.syncGaia();
   const next = await callDesktop("client", { action: "sync", data: false });
   await page.evaluate(
     (epoch) =>
@@ -367,8 +371,8 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   for (const [id, event] of Object.entries(rules.events.entries))
     event.enabled = id === "rain-cat-shelter";
   garden.configure(now, garden.requireState().settingsRevision, rules);
-  garden.act(
-    now,
+  performGardenAction(
+    runtime,
     { kind: "admin", id: "administrator" },
     {
       requestId: randomUUID(),
@@ -377,6 +381,7 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   );
   const advance = async () => {
     now += DAY;
+    runtime.syncGaia();
     const synced = await callDesktop("client", { action: "sync", data: false });
     await page.evaluate(
       (epoch) =>
@@ -425,8 +430,8 @@ test("actual Chromium produces a shareable nine-tile PNG and renders the desktop
   rules.crops.mint.hours = 1;
   garden.configure(now, garden.requireState().settingsRevision, rules);
   const act = (action) =>
-    garden.act(
-      now,
+    performGardenAction(
+      runtime,
       { kind: "admin", id: "administrator" },
       { requestId: randomUUID(), action },
     );
@@ -518,7 +523,9 @@ test("native Electron garden tab reaches shared state through its focused panel 
   }
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
-  const { runtime, root } = fixture(t, { cfg });
+  let now = Date.UTC(2026, 0, 1);
+  const { runtime, root } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const admin = randomUUID(),
     profile = path.join(root, "electron");
   await mkdir(profile);
@@ -530,12 +537,10 @@ test("native Electron garden tab reaches shared state through its focused panel 
   for (const [id, event] of Object.entries(settings.events.entries))
     event.weight = Number(id === "windmill-search");
   settings.crops.balsam.hours = 1;
-  let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
   garden.initialize(now, settings);
-  garden.syncClock(now, true);
-  garden.act(
-    now,
+  runtime.syncGaia();
+  performGardenAction(
+    runtime,
     { kind: "admin", id: "administrator" },
     {
       requestId: randomUUID(),
@@ -548,7 +553,7 @@ test("native Electron garden tab reaches shared state through its focused panel 
     },
   );
   now += 2 * HOUR;
-  garden.syncClock(now, true);
+  runtime.syncGaia();
   const server = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => server.close());
   const port = await server.listen();
@@ -657,7 +662,9 @@ test("native Electron independently chooses a real harvest and names a table dis
   }
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
-  const { runtime, root } = fixture(t, { cfg });
+  let now = Date.UTC(2026, 0, 1);
+  const { runtime, root } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const admin = randomUUID(),
     profile = path.join(root, "electron");
   await mkdir(profile);
@@ -669,13 +676,11 @@ test("native Electron independently chooses a real harvest and names a table dis
   for (const [id, event] of Object.entries(settings.events.entries))
     event.weight = Number(id === "mixed-menu");
   settings.crops.radish.hours = 1;
-  let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
   garden.initialize(now, settings);
-  garden.syncClock(now, true);
+  runtime.syncGaia();
   const act = (action) =>
-    garden.act(
-      now,
+    performGardenAction(
+      runtime,
       { kind: "admin", id: "administrator" },
       {
         requestId: randomUUID(),
@@ -689,10 +694,10 @@ test("native Electron independently chooses a real harvest and names a table dis
     buyPrice: settings.crops.radish.seedPrice,
   });
   now += 3 * HOUR;
-  garden.syncClock(now, true);
+  runtime.syncGaia();
   act({ kind: "harvest", plot: 1, plantId });
   now += DAY;
-  garden.syncClock(now, true);
+  runtime.syncGaia();
   const server = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => server.close());
   const port = await server.listen();
@@ -762,7 +767,9 @@ test("native Electron opens a real historic nine-grid cell and renders that day'
   }
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
-  const { runtime, root } = fixture(t, { cfg });
+  let now = Date.UTC(2026, 0, 1);
+  const { runtime, root } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const admin = randomUUID(),
     profile = path.join(root, "electron");
   await mkdir(profile);
@@ -774,12 +781,10 @@ test("native Electron opens a real historic nine-grid cell and renders that day'
   for (const [id, event] of Object.entries(settings.events.entries))
     event.weight = Number(id === "old-nine-plot-photo");
   settings.crops.radish.hours = 1;
-  let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
   garden.initialize(now, settings);
-  garden.syncClock(now, true);
-  garden.act(
-    now,
+  runtime.syncGaia();
+  performGardenAction(
+    runtime,
     { kind: "admin", id: "administrator" },
     {
       requestId: randomUUID(),
@@ -792,7 +797,7 @@ test("native Electron opens a real historic nine-grid cell and renders that day'
     },
   );
   now += DAY + 6 * HOUR;
-  garden.syncClock(now, true);
+  runtime.syncGaia();
   const server = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => server.close());
   const port = await server.listen();
@@ -849,17 +854,21 @@ test("native Electron opens a real historic nine-grid cell and renders that day'
 });
 
 test("Chromium renders distinct morning and afternoon flower cards with the same frame and no dedicated sticker", async (t) => {
-  const { runtime } = fixture(t, { cfg: config(1) });
   let now = Date.UTC(2026, 0, 1);
+  const { runtime } = fixture(t, {
+    cfg: config(1),
+    clock: () => new Date(now),
+  });
+  runtime.initializeRuntime();
   const garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather("cloud");
   settings.events.rate = 0;
   settings.crops["morning-glory"].hours = 4;
   garden.initialize(now, settings);
-  garden.syncClock(now, true);
-  const { plantId } = garden.act(
-    now,
+  runtime.syncGaia();
+  const { plantId } = performGardenAction(
+    runtime,
     { kind: "admin", id: "administrator" },
     {
       requestId: randomUUID(),
@@ -874,7 +883,7 @@ test("Chromium renders distinct morning and afternoon flower cards with the same
   const executablePath = findScreenshotBrowser();
   const renderAt = async (elapsed) => {
     now = Date.UTC(2026, 0, 1) + elapsed * HOUR;
-    garden.syncClock(now, true);
+    runtime.syncGaia();
     const state = garden.observe(now);
     const detail = garden.plantHistory({ plantId }, { publicView: true });
     const card = gardenPlantSnapshot(state, detail, { running: true, now });

@@ -74,8 +74,13 @@ export function societyActionStatus(world, agentId, requestId) {
   });
 }
 
-/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[]}} [options] */
-export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void}} [options] */
+export function societyAct(
+  world,
+  agentId,
+  input,
+  { eligibleAgentIds, authorize } = {},
+) {
   const parsed = societyCommandSchema.safeParse(input);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
   const args = parsed.data;
@@ -83,6 +88,7 @@ export function societyAct(world, agentId, input, { eligibleAgentIds } = {}) {
     .update(JSON.stringify(args))
     .digest("hex");
   const outcome = withImmediateTransaction(world.db, () => {
+    authorize?.();
     const { db } = world;
     const actor = requireActor(db, agentId);
     const eligible = eligibleAgentIds ? new Set(eligibleAgentIds) : null;
@@ -364,6 +370,7 @@ function drafts(
     if (
       !entry.owned ||
       !entry.portable ||
+      entry.loaned ||
       entry.reserved ||
       !ctx.actor.publicPlace
     )

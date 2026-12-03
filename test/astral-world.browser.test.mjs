@@ -1,0 +1,654 @@
+/* global document, window */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { createServer } from "../src/server.mjs";
+import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { config, fixture } from "./helpers.mjs";
+
+test("Astral World renders the live graph, preserves a personal layout and opens the room on desktop and mobile", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const cfg = config(2);
+  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
+  const { runtime } = fixture(t, { cfg });
+  runtime.syncGaia();
+  runtime.gaia.worldFor("agent-0");
+  runtime.home.garden.initialize(runtime.now());
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 870 },
+    reducedMotion: "reduce",
+  });
+  const errors = [];
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(base + "/home-space/");
+  await page.getByRole("link", { name: "前往管理台登录" }).waitFor();
+  assert.equal(await page.locator(".astral-island").count(), 0);
+  await page.getByText("桌宠素材署名", { exact: true }).click();
+  await page.getByRole("link", { name: "CC BY-NC-SA 4.0" }).waitFor();
+
+  await page.evaluate(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  const readWorld = async () => {
+    const response = await fetch(base + "/api/gaia/astral-world", {
+      headers: { "x-admin-token": token },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const graph = await readWorld();
+  assert.ok(graph.places.length > 1);
+  assert.ok(graph.edges.length > 0);
+
+  await page.reload();
+  await page.locator("#astral-world").waitFor();
+  const scene = page.locator(".astral-island");
+  const visiblePlaces = graph.places.filter((place) => !place.parentPlaceId);
+  assert.equal(await scene.count(), visiblePlaces.length);
+  assert.ok(visiblePlaces.some((place) => place.id === "study"));
+  const hall = graph.places.find((place) => place.id === "hall");
+  assert.equal(hall.parentPlaceId, "living");
+  assert.equal(
+    await page.locator('.astral-island[data-place-id="hall"]').count(),
+    0,
+  );
+  assert.equal(
+    await page
+      .locator('.astral-island[data-place-id="living"] > .astral-area-preview')
+      .count(),
+    1,
+  );
+  const visibleIds = new Set(visiblePlaces.map((place) => place.id));
+  const visibleEdges = graph.edges.filter(
+    ({ from, to }) => visibleIds.has(from) && visibleIds.has(to),
+  );
+  const routeCount = (edges) =>
+    new Set(edges.map(({ from, to }) => JSON.stringify([from, to].sort())))
+      .size;
+  assert.equal(
+    await page.locator(".astral-routes line").count(),
+    routeCount(visibleEdges),
+  );
+  const connected = visiblePlaces.find(({ id }) => id === visibleEdges[0].from);
+  assert.ok(connected);
+  const island = page.getByRole("button", {
+    name: connected.name,
+    exact: true,
+  });
+  const line = page.locator(".astral-routes line").first();
+  const defaultX = await line.getAttribute("x1");
+  const bounds = await island.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.move(
+    bounds.x + bounds.width / 2,
+    bounds.y + bounds.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    bounds.x + bounds.width / 2 + 51,
+    bounds.y + bounds.height / 2 + 30,
+    {
+      steps: 5,
+    },
+  );
+  await page.mouse.up();
+  assert.equal(new URL(page.url()).hash, "");
+  const savedX = await line.getAttribute("x1");
+  assert.notEqual(savedX, defaultX);
+  const storageKey = "qq-agents:astral-layout:" + graph.worldId;
+  assert.ok(
+    await page.evaluate((key) => localStorage.getItem(key), storageKey),
+  );
+
+  await page.reload();
+  await page.locator("#astral-world").waitFor();
+  assert.equal(await line.getAttribute("x1"), savedX);
+  const plane = page.locator("#astral-plane");
+  const map = page.locator("#astral-map");
+  const previous = await plane.evaluate((node) => node.style.transform);
+  await map.focus();
+  await page.keyboard.press("ArrowDown");
+  const transform = await plane.evaluate((node) => node.style.transform);
+  assert.notEqual(transform, previous);
+  await page.getByRole("button", { name: "放大", exact: true }).click();
+  assert.notEqual(
+    await plane.evaluate((node) => node.style.transform),
+    transform,
+  );
+  await page.getByRole("button", { name: "重置布局" }).click();
+  assert.equal(await line.getAttribute("x1"), defaultX);
+
+  // A pre-upgrade personal position can occupy the new study's default slot.
+  const studyIsland = page.locator('.astral-island[data-place-id="study"]');
+  const studyPosition = () =>
+    studyIsland.evaluate((node) => [
+      parseFloat(node.style.left),
+      parseFloat(node.style.top),
+    ]);
+  const studyDefault = await studyPosition();
+  await page.evaluate(
+    ({ key, id, position }) => {
+      localStorage.setItem(key, JSON.stringify({ [id]: position }));
+    },
+    { key: storageKey, id: connected.id, position: studyDefault },
+  );
+  await page.reload();
+  await studyIsland.waitFor();
+  assert.equal(Number(await line.getAttribute("x1")), studyDefault[0]);
+  assert.notDeepEqual(await studyPosition(), studyDefault);
+  await page.getByRole("button", { name: "重置布局" }).click();
+  await island.focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  assert.equal(Number(await line.getAttribute("x1")), Number(defaultX) + 24);
+  await page.keyboard.press("Enter");
+  await page.locator("#astral-place h1").waitFor();
+  assert.equal(
+    await page.locator("#astral-place h1").textContent(),
+    connected.name,
+  );
+  assert.equal(
+    await page.locator("#astral-place .astral-stage > svg").count(),
+    1,
+  );
+  await page.getByRole("link", { name: "返回星图" }).click();
+
+  const garden = graph.places.find(({ kind }) => kind === "garden");
+  const living = graph.places.find(({ kind }) => kind === "living");
+  assert.ok(garden && living);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page
+    .locator("#astral-places")
+    .getByRole("link", { name: garden.name })
+    .click();
+  assert.equal(
+    await page.getByRole("link", { name: "第 1 块花圃" }).getAttribute("href"),
+    "/?view=garden&plot=1",
+  );
+  assert.equal(
+    await page.getByRole("link", { name: "公共仓库" }).getAttribute("href"),
+    "/?view=garden&facility=warehouse",
+  );
+  await page.getByRole("link", { name: "返回星图" }).click();
+  await page
+    .locator("#astral-places")
+    .getByRole("link", { name: living.name })
+    .click();
+  const areas = page.getByRole("navigation", { name: living.name + "区域" });
+  await areas.getByRole("link", { name: hall.name }).click();
+  await page.waitForURL(base + "/home-space/#place/hall");
+  assert.equal(
+    await page.locator("#astral-place h1").textContent(),
+    living.name,
+  );
+  await page.reload();
+  await areas.getByRole("link", { name: hall.name }).waitFor();
+  assert.equal(
+    await areas
+      .getByRole("link", { name: hall.name })
+      .getAttribute("aria-current"),
+    "page",
+  );
+  await areas.getByRole("link", { name: living.name }).click();
+  const design = page.getByRole("button", { name: "编辑星屿图纸" });
+  await design.click();
+  const dialog = page.getByRole("dialog", { name: "星屿图纸" });
+  const field = dialog.getByRole("textbox", { name: "星屿图纸 JSON" });
+  await field.fill("invalid json");
+  await dialog.getByRole("button", { name: "预览图纸" }).click();
+  assert.match(await dialog.getByRole("status").textContent(), /有效的 JSON/);
+  const blueprint = {
+    version: 1,
+    base: "meadow",
+    palette: {},
+    definitions: [],
+    objects: [],
+    anchors: [],
+  };
+  await field.fill(JSON.stringify(blueprint));
+  await dialog.getByRole("button", { name: "预览图纸" }).click();
+  assert.match(await dialog.getByRole("status").textContent(), /预览已更新/);
+  await dialog.getByRole("button", { name: "保存图纸" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() =>
+    document
+      .getElementById("astral-announcement")
+      .textContent.includes("已保存星屿图纸"),
+  );
+  const changed = await readWorld();
+  assert.deepEqual(
+    changed.places.find(({ id }) => id === living.id).blueprint,
+    blueprint,
+  );
+
+  await design.click();
+  assert.deepEqual(JSON.parse(await field.inputValue()), blueprint);
+  page.once("dialog", (confirmation) => confirmation.accept());
+  await dialog.getByRole("button", { name: "清除图纸" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() =>
+    document
+      .getElementById("astral-announcement")
+      .textContent.includes("已清除星屿图纸"),
+  );
+  const cleared = await readWorld();
+  assert.equal(
+    cleared.places.find(({ id }) => id === living.id).blueprint,
+    undefined,
+  );
+
+  const livingHash = "#place/" + living.id;
+  const boardHotspot = page.locator('#astral-place [data-instance="board"]');
+  await boardHotspot.press("Enter");
+  const board = page.getByRole("dialog", { name: "客厅留言板" });
+  await board.locator(".board-wall").waitFor();
+  assert.equal(new URL(page.url()).hash, livingHash);
+  await board.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "board",
+  );
+
+  const table = living.facilities.find(({ kind }) => kind === "table");
+  assert.ok(table);
+  const tableHotspot = page.locator(
+    '#astral-place [data-instance="society:table:living"]',
+  );
+  await tableHotspot.press("Enter");
+  const tablePanel = page.getByRole("dialog", { name: table.label });
+  await tablePanel.getByText("所在场所 · " + living.name).waitFor();
+  assert.equal(new URL(page.url()).hash, livingHash);
+  await tablePanel.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "society:table:living",
+  );
+
+  const furnishing = page.getByRole("button", { name: "布置空间" });
+  await furnishing.click();
+  const editor = page.getByRole("dialog", { name: "室内布置" });
+  await editor.locator("#editor").waitFor();
+  await editor.locator("#palette").selectOption("blue");
+  await editor.getByRole("button", { name: "保存布置" }).click();
+  await editor.getByText("布置已保存。").waitFor();
+  await editor.getByRole("button", { name: "关闭布置" }).click();
+  assert.equal(new URL(page.url()).hash, livingHash);
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "edit",
+  );
+  assert.equal(
+    (await readWorld()).places.find(({ id }) => id === living.id).layout
+      .palette,
+    "blue",
+  );
+
+  const room = graph.places.find(({ kind }) => kind === "room");
+  assert.ok(room);
+  await page.goto(base + "/home-space/#place/" + encodeURIComponent(room.id));
+  const intro = page.getByRole("button", { name: "查看介绍卡" });
+  await intro.click();
+  const introDialog = page.getByRole("dialog", { name: "介绍卡" });
+  await introDialog.locator(".home-text-card").first().waitFor();
+  await introDialog.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "intro",
+  );
+  await page.getByRole("button", { name: "查看礼物" }).click();
+  const gifts = page.getByRole("dialog", { name: "礼物展示" });
+  await gifts.locator(".gift-shelf").waitFor();
+  await gifts.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("button", { name: "查看信件" }).click();
+  const letters = page.getByRole("dialog", { name: /的信件/ });
+  await letters.locator(".social-letters").waitFor();
+  await letters.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("button", { name: "查看布置" }).click();
+  await editor
+    .getByText("这间房由房主自主布置。这里可以查看当前摆设。")
+    .waitFor();
+  assert.equal(
+    await editor.getByRole("button", { name: "保存布置" }).count(),
+    0,
+  );
+  await editor.getByRole("button", { name: "关闭布置" }).click();
+
+  await page.goto(base + "/home-space/#place/study");
+  const shelf = page.locator('#astral-place [data-instance="shelf"]');
+  await shelf.press("Enter");
+  const library = page.getByRole("dialog", { name: "故事书架" });
+  await library.getByLabel("搜书名或作者").waitFor();
+  assert.equal(new URL(page.url()).hash, "#place/study");
+  await library.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "shelf",
+  );
+
+  await page.getByRole("link", { name: "写故事" }).click();
+  await page.getByRole("button", { name: "＋ 开一本书" }).click();
+  await page.getByLabel("书名", { exact: true }).fill("桌上的星图");
+  await page.getByLabel("第一段").fill("她在书房窗边铺开星图。");
+  await page.getByRole("button", { name: "保存开篇" }).click();
+  await page.getByLabel("接着写下去").fill("星图带他们看到了归航的小船。");
+  await page.getByRole("button", { name: "提出结尾" }).click();
+  await page.getByRole("button", { name: "预览入馆" }).click();
+  await page.getByLabel("简介", { exact: true }).fill("书房里的故事。");
+  await page.getByRole("button", { name: "确认入馆" }).click();
+  await page.getByText("已入馆", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "返回书房" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.instance === "desk",
+  );
+  assert.equal(new URL(page.url()).hash, "#place/study");
+  await page.getByRole("button", { name: "阅读故事" }).click();
+  await library.getByRole("button", { name: /桌上的星图/ }).click();
+  await library.getByText("她在书房窗边铺开星图。").waitFor();
+  await library.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("link", { name: "返回星图" }).click();
+  await page.locator("#astral-world").waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  const expand = page.getByRole("button", { name: "扩建世界" });
+  const expansion = page.getByRole("dialog", { name: "扩建世界" });
+  const drafts = [];
+  await page.route("**/api/gaia/astral-topology", async (route) => {
+    drafts.push(route.request().postDataJSON());
+    if (drafts.length === 1) {
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      await route.abort("connectionreset");
+    } else await route.continue();
+  });
+  await expand.click();
+  const appendIsland = expansion.getByRole("button", { name: "新增岛屿" });
+  assert.equal(await appendIsland.isEnabled(), false);
+  await expansion.getByRole("textbox", { name: "岛屿名称" }).fill("观星岛");
+  await expansion.getByLabel("相连的公共岛屿").selectOption(garden.id);
+  await appendIsland.click();
+  await expansion.getByText("暂时无法确认更新结果，可重试相同内容。").waitFor();
+  await appendIsland.click();
+  await expansion.waitFor({ state: "hidden" });
+  assert.deepEqual(drafts[1], drafts[0]);
+  await page
+    .locator("#astral-places")
+    .getByRole("link", { name: "观星岛" })
+    .waitFor();
+  const expanded = await readWorld();
+  const added = expanded.places.filter(({ name }) => name === "观星岛");
+  assert.equal(added.length, 1);
+  const [newIsland] = added;
+  for (const edge of [
+    { from: newIsland.id, to: garden.id },
+    { from: garden.id, to: newIsland.id },
+  ])
+    assert.ok(
+      expanded.edges.some(
+        ({ from, to }) => from === edge.from && to === edge.to,
+      ),
+    );
+
+  await expand.click();
+  await expansion.getByLabel("操作").selectOption("connect");
+  await expansion.getByLabel("相连的公共岛屿").selectOption(newIsland.id);
+  const destinations = expansion.getByLabel("终点公共岛屿");
+  assert.equal(
+    await destinations
+      .locator("option")
+      .getByText(garden.name, { exact: true })
+      .count(),
+    0,
+  );
+  await destinations.selectOption(living.id);
+  await expansion.getByRole("button", { name: "新增航路" }).click();
+  await expansion.waitFor({ state: "hidden" });
+  await page.getByText("已新增双向航路。", { exact: true }).waitFor();
+  const connectedWorld = await readWorld();
+  assert.equal(
+    await page.locator(".astral-routes line").count(),
+    routeCount(visibleEdges) + 2,
+  );
+  assert.equal(connectedWorld.places.length, expanded.places.length);
+  for (const edge of [
+    { from: newIsland.id, to: living.id },
+    { from: living.id, to: newIsland.id },
+  ])
+    assert.ok(
+      connectedWorld.edges.some(
+        ({ from, to }) => from === edge.from && to === edge.to,
+      ),
+    );
+  assert.deepEqual(errors, []);
+});
+
+test("public design protects drafts, reconciles concurrent changes and restores keyboard focus", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const { runtime } = fixture(t);
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  await page.addInitScript((admin) => {
+    sessionStorage.setItem("qq-unified-token", admin);
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { get: () => hidden });
+    window.setHiddenForTest = (value) => {
+      hidden = value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  }, token);
+  await page.goto(base + "/home-space/#place/living");
+  const launcher = page.getByRole("button", { name: "编辑星屿图纸" });
+  const dialog = page.getByRole("dialog", { name: "星屿图纸" });
+  const field = dialog.getByRole("textbox");
+  const save = dialog.getByRole("button", { name: "保存图纸" });
+  const preview = dialog.getByRole("button", { name: "预览图纸" });
+  const status = dialog.getByRole("status");
+  const draft = {
+    version: 1,
+    base: "meadow",
+    palette: {},
+    definitions: [],
+    objects: [],
+    anchors: [],
+  };
+  await launcher.click();
+  await field.fill(JSON.stringify(draft));
+  page.once("dialog", (prompt) => prompt.dismiss());
+  await page.keyboard.press("Escape");
+  assert.equal(await field.inputValue(), JSON.stringify(draft));
+  page.once("dialog", (prompt) => prompt.dismiss());
+  await page.evaluate(() => {
+    window.location.hash = "#world";
+  });
+  await page.waitForFunction(() => window.location.hash === "#place/living");
+  assert.equal(await field.inputValue(), JSON.stringify(draft));
+  await page.evaluate(() => window.setHiddenForTest(true));
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#astral-place").isHidden(), true);
+  await page.evaluate(() => window.setHiddenForTest(false));
+  await dialog.getByText("已恢复尚未保存的草稿。").waitFor();
+  assert.equal(await field.inputValue(), JSON.stringify(draft));
+
+  const tooLarge = {
+    ...draft,
+    definitions: [
+      {
+        id: "dense",
+        parts: Array.from({ length: 54 }, () => ({
+          shape: "path",
+          fill: "#aabbcc",
+          d: [["M", 0, 0], ...Array.from({ length: 127 }, () => ["L", 0, 0])],
+        })),
+      },
+    ],
+  };
+  const tooLargeResponse = await fetch(base + "/api/gaia/astral-blueprint", {
+    method: "PUT",
+    headers: { "x-admin-token": token, "content-type": "application/json" },
+    body: JSON.stringify({
+      placeId: "living",
+      expectedRevision: 0,
+      requestId: crypto.randomUUID(),
+      blueprint: tooLarge,
+    }),
+  });
+  assert.equal(tooLargeResponse.status, 400);
+  assert.equal((await tooLargeResponse.json()).error, "HOME_SCENE_INVALID");
+  await field.fill(JSON.stringify(tooLarge));
+  await preview.click();
+  assert.match(await status.textContent(), /64,000 字节/);
+  await save.click();
+  assert.match(await status.textContent(), /64,000 字节/);
+  await field.fill(JSON.stringify(draft));
+
+  const concurrent = await fetch(base + "/api/gaia/astral-blueprint", {
+    method: "PUT",
+    headers: { "x-admin-token": token, "content-type": "application/json" },
+    body: JSON.stringify({
+      placeId: "living",
+      expectedRevision: 0,
+      requestId: crypto.randomUUID(),
+      blueprint: { ...draft, base: "cottage" },
+    }),
+  });
+  assert.equal(concurrent.status, 200);
+  const conflictResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/gaia/astral-blueprint") &&
+      response.request().method() === "PUT",
+  );
+  await save.click();
+  assert.equal((await conflictResponse).status(), 409);
+  const reload = dialog.getByRole("button", { name: "重新读取当前版本" });
+  await reload.waitFor();
+  await reload.click();
+  await dialog.getByText("当前已保存的图纸").click();
+  assert.match(await dialog.locator("pre").textContent(), /cottage/);
+  assert.equal(await field.inputValue(), JSON.stringify(draft));
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#astral-announcement")
+      .textContent.includes("已保存星屿图纸"),
+  );
+  assert.equal(
+    await launcher.evaluate((element) => element === document.activeElement),
+    true,
+  );
+
+  await launcher.click();
+  await field.fill("one-login-draft");
+  await page.evaluate(() => {
+    window.setHiddenForTest(true);
+    sessionStorage.removeItem("qq-unified-token");
+    window.setHiddenForTest(false);
+  });
+  await page.getByRole("link", { name: "前往管理台登录" }).waitFor();
+  assert.equal(await page.locator(".astral-design").count(), 0);
+  await page.evaluate((admin) => {
+    sessionStorage.setItem("qq-unified-token", admin);
+    window.setHiddenForTest(false);
+  }, token);
+  await launcher.click();
+  assert.doesNotMatch(await field.inputValue(), /one-login-draft/);
+});
+
+test("root login opens Astral World and the explicit console survives history and deep links", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const cfg = config(1);
+  cfg.mode = "isolated";
+  const { runtime } = fixture(t, { cfg });
+  runtime.initializeRuntime();
+  const token = "synthetic-astral-root-login";
+  const server = createServer({ runtime, token });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await page.goto(base + "/");
+  await page.locator("#token").fill("incorrect-astral-login");
+  await page.locator("#login-button").click();
+  await page.getByText(/令牌不正确/).waitFor();
+  assert.equal(page.url(), base + "/");
+  await page.locator("#token").fill(token);
+  await page.locator("#token").press("Enter");
+  await page.waitForURL(base + "/home-space/");
+  await page.locator("#astral-world").waitFor();
+
+  await page.reload();
+  await page.getByRole("link", { name: "管理台", exact: true }).click();
+  await page.locator("#content").waitFor();
+  assert.equal(page.url(), base + "/?view=overview");
+  await page.locator('[data-section="links"]').click();
+  await page.waitForURL(base + "/?view=links");
+  await page.locator('[data-section="home"]').click();
+  await page.waitForURL(base + "/?view=overview");
+  await page.reload();
+  await page.locator("#content").waitFor();
+  assert.equal(page.url(), base + "/?view=overview");
+  await page.goBack();
+  await page.waitForURL(base + "/?view=links");
+  await page.goForward();
+  await page.waitForURL(base + "/?view=overview");
+
+  await page.goto(base + "/");
+  await page.waitForURL(base + "/home-space/");
+  await page.goto(base + "/home-space/#place/living");
+  await page.getByRole("button", { name: "打开参观小册" }).click();
+  const guide = page.getByRole("dialog", { name: "参观小册" });
+  await guide.waitFor();
+  assert.equal(new URL(page.url()).hash, "#place/living");
+  await guide.getByRole("button", { name: "返回当前场景" }).click();
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "guide",
+  );
+  await page.goto(base + "/home-space/?open=guide");
+  await page.locator("#reader").waitFor();
+  assert.equal(new URL(page.url()).hash, "#living");
+
+  const deep = await browser.newPage();
+  await deep.goto(base + "/home-space/");
+  await deep.getByRole("link", { name: "前往管理台登录" }).click();
+  assert.equal(deep.url(), base + "/?view=overview");
+  await deep.goto(base + "/?view=links");
+  await deep.locator("#token").fill(token);
+  await deep.locator("#login-button").click();
+  await deep.locator("#content").waitFor();
+  assert.equal(deep.url(), base + "/?view=links");
+  assert.deepEqual(errors, []);
+});

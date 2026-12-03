@@ -1,4 +1,6 @@
 // @ts-check
+import { astralDesignGuide } from "../../public/home-space/astral-blueprint.mjs";
+import { worldGardenShelf } from "../gaia/property-garden-view.mjs";
 import { recordSocialItemProof } from "../core/social-protection.mjs";
 import { resolveProjectSnapshot } from "./project-snapshots.mjs";
 import { HomeIntents } from "./intents.mjs";
@@ -11,6 +13,7 @@ import {
   validateLayout,
 } from "./layout.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
+import { isApprovedWorldProposalGeometry } from "./world-proposal-geometry.mjs";
 import { contextProtection } from "../core/protected-mind.mjs";
 import { ownedStoryReceipt, sourceClass } from "../core/outbound-policy.mjs";
 const NOTICE =
@@ -27,7 +30,7 @@ export class HomeRooms {
   constructor(home) {
     this.home = home;
     this.runtime = home.runtime;
-    this.store = new RoomStore(home.runtime.memory.db);
+    this.store = new RoomStore(() => home.runtime.gaia.layoutDatabase());
     this.intents = new HomeIntents(this);
   }
   /** @param {any} ctx @param {boolean} [write] */
@@ -92,28 +95,29 @@ export class HomeRooms {
       a = this.runtime.agent(agentId),
       visible = a.home?.enabled === true && a.home?.publishing === true;
     const db = this.store.db;
+    const owner = /** @type {const} */ ({
+      kind: "agent",
+      id: agentId,
+      generation,
+    });
+    const read = () => ({
+      identityGeneration: generation,
+      ownerAgentId: agentId,
+      audience: HOME_AUDIENCE,
+      enabled: a.home?.enabled === true,
+      publishing: visible,
+      giftShelf: visible ? worldGardenShelf(db, owner) : [],
+      ...this.store.content(
+        generation,
+        visible,
+        a.home?.projectSnapshots?.enabled === true,
+      ),
+      layoutRevision: this.store.layout(generation).layoutRevision,
+    });
+    if (db.isTransaction) return read();
     db.exec("BEGIN");
     try {
-      const value = {
-        identityGeneration: generation,
-        ownerAgentId: agentId,
-        audience: HOME_AUDIENCE,
-        enabled: a.home?.enabled === true,
-        publishing: visible,
-        giftShelf: visible
-          ? this.home.garden.gifts.shelfFor({
-              kind: "agent",
-              id: agentId,
-              generation,
-            })
-          : [],
-        ...this.store.content(
-          generation,
-          visible,
-          a.home?.projectSnapshots?.enabled === true,
-        ),
-        layoutRevision: this.store.layout(generation).layoutRevision,
-      };
+      const value = read();
       db.exec("COMMIT");
       return value;
     } catch (e) {
@@ -199,6 +203,7 @@ export class HomeRooms {
       return {
         ...view,
         notice: NOTICE,
+        ...(args.designGuide && { designGuide: astralDesignGuide }),
         capabilities: {
           read: true,
           write: type === "room" && ctx.conversation === "@subject",
@@ -251,6 +256,19 @@ export class HomeRooms {
       this.assertNoProtectedSource(ctx);
     else if (name !== "room_retract")
       this.shareable(ctx, name === "room_publish");
+    if (
+      name === "room_scene_patch" &&
+      args.operations.some(
+        (/** @type {any} */ op) =>
+          op.action === "blueprint" && op.value !== null,
+      )
+    ) {
+      if (
+        !isApprovedWorldProposalGeometry(ctx, args.requestId, args.operations)
+      )
+        this.shareable(ctx, true);
+      this.runtime.assertSafeOutput(ctx, JSON.stringify(args.operations));
+    }
     if (name === "room_publish") {
       if (
         args.slot === "tagline" &&
@@ -317,7 +335,7 @@ export class HomeRooms {
           snapshot?.source,
         );
         if (name === "room_publish")
-          recordSocialItemProof(this.runtime.memory.db, {
+          recordSocialItemProof(this.store.db, {
             generation,
             slot: args.slot,
             itemId: result.itemId,

@@ -14,6 +14,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Runtime } from "../src/core/runtime.mjs";
 import { ConfigStore } from "../src/core/config.mjs";
+import { DatabaseSync } from "node:sqlite";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { HOME_SOCIAL_DEFAULTS } from "../src/home/social-policy.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
@@ -44,7 +45,7 @@ function socialContext(runtime, service, actorId, target) {
     binding = service.targetBinding(identity, target);
   service.db
     .prepare(
-      "UPDATE home_social_turns SET status='finished' WHERE actor_generation=? AND status='running'",
+      "UPDATE habitat_social_turns SET status='finished' WHERE actor_generation=? AND status='running'",
     )
     .run(identity.generation);
   const ctx = runtime.makeContext(actorId, "@subject"),
@@ -63,7 +64,7 @@ function socialContext(runtime, service, actorId, target) {
   };
   service.db
     .prepare(
-      "INSERT INTO home_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
+      "INSERT INTO habitat_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
     )
     .run(
       turnId,
@@ -86,9 +87,9 @@ if (!isMainThread) {
   const f = runtimeAt(workerData.root, () => Number(Atomics.load(clock, 0)));
   let ctx,
     armed = false;
-  const exec = f.memory.db.exec.bind(f.memory.db);
+  const exec = f.service.db.exec.bind(f.service.db);
   // This latch controls acquisition order, without replacing domain decisions or SQL writes.
-  f.memory.db.exec = (sql) => {
+  f.service.db.exec = (sql) => {
     if (armed && sql === "BEGIN IMMEDIATE") {
       armed = false;
       parentPort.postMessage({ type: "at-lock" });
@@ -227,7 +228,7 @@ if (!isMainThread) {
       clients = [];
     t.after(async () => {
       // All worker connections close before the fixture directory, including on Windows.
-      if (f.memory.db.isTransaction) f.memory.db.exec("ROLLBACK");
+      if (f.service.db.isTransaction) f.service.db.exec("ROLLBACK");
       await Promise.all(clients.map((client) => client.close()));
       await f.runtime.close();
       f.memory.close();
@@ -298,15 +299,17 @@ if (!isMainThread) {
     assert.equal(two.value.result.changed, false);
     assert.equal(two.value.result.alreadyClosed, true);
     assert.equal(
-      f.memory.db
-        .prepare("SELECT count(*) n FROM home_social_events WHERE type='ended'")
+      f.service.db
+        .prepare(
+          "SELECT count(*) n FROM habitat_social_events WHERE type='ended'",
+        )
         .get().n,
       1,
     );
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT count(*) n FROM home_social_operations WHERE kind='end'",
+          "SELECT count(*) n FROM habitat_social_operations WHERE kind='end'",
         )
         .get().n,
       2,
@@ -355,18 +358,21 @@ if (!isMainThread) {
     assert.equal(replay.historicalReplay, true);
     assert.equal(replay.operationId, sent.value.operationId);
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_messages").get()
-        .n,
-      1,
-    );
-    assert.equal(
-      f.memory.db
-        .prepare("SELECT count(*) n FROM home_social_events WHERE type='ended'")
+      f.service.db
+        .prepare("SELECT count(*) n FROM habitat_social_messages")
         .get().n,
       1,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT ended_by FROM home_social_visits").get()
+      f.service.db
+        .prepare(
+          "SELECT count(*) n FROM habitat_social_events WHERE type='ended'",
+        )
+        .get().n,
+      1,
+    );
+    assert.equal(
+      f.service.db.prepare("SELECT ended_by FROM habitat_social_visits").get()
         .ended_by,
       f.service.identity("agent-1").generation,
     );
@@ -395,22 +401,23 @@ if (!isMainThread) {
     assert.ok(late.error || late.value?.status === "not_sent");
     assert.notEqual(late.value?.status, "committed");
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_messages").get()
-        .n,
+      f.service.db
+        .prepare("SELECT count(*) n FROM habitat_social_messages")
+        .get().n,
       0,
     );
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT count(*) n FROM home_social_events WHERE type='message_committed'",
+          "SELECT count(*) n FROM habitat_social_events WHERE type='message_committed'",
         )
         .get().n,
       0,
     );
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT coalesce(sum(used),0) n FROM home_social_usage WHERE kind='message'",
+          "SELECT coalesce(sum(used),0) n FROM habitat_social_usage WHERE kind='message'",
         )
         .get().n,
       0,
@@ -440,24 +447,28 @@ if (!isMainThread) {
     b.release();
     assert.equal((await acceptTwo.outcome).error, "REVISION_CONFLICT");
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_visits").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_visits").get()
+        .n,
       1,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_grants").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_grants").get()
+        .n,
       1,
     );
     assert.deepEqual(
-      f.memory.db
-        .prepare("SELECT status FROM home_social_invitations ORDER BY status")
+      f.service.db
+        .prepare(
+          "SELECT status FROM habitat_social_invitations ORDER BY status",
+        )
         .all()
         .map((row) => row.status),
       ["accepted", "pending"],
     );
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT count(*) n FROM home_social_events WHERE type='accepted'",
+          "SELECT count(*) n FROM habitat_social_events WHERE type='accepted'",
         )
         .get().n,
       1,
@@ -468,11 +479,11 @@ if (!isMainThread) {
     const f = await setup(t),
       visitId = f.visit(),
       a = await f.client("agent-0", { kind: "visit", id: visitId }),
-      expires = f.memory.db
-        .prepare("SELECT expires_at FROM home_social_visits")
+      expires = f.service.db
+        .prepare("SELECT expires_at FROM habitat_social_visits")
         .get().expires_at;
     Atomics.store(f.clock, 0, BigInt(expires - 1));
-    f.memory.db.exec("BEGIN IMMEDIATE");
+    f.service.db.exec("BEGIN IMMEDIATE");
     const waiting = await queued(a, "send", {
       requestId: "clock-send-original",
       visitId,
@@ -482,7 +493,7 @@ if (!isMainThread) {
     a.release();
     await delay(40);
     Atomics.store(f.clock, 0, BigInt(expires));
-    f.memory.db.exec("COMMIT");
+    f.service.db.exec("COMMIT");
     const acquired = await a.event("acquired"),
       outcome = await waiting.outcome;
     assert.ok(
@@ -494,12 +505,14 @@ if (!isMainThread) {
     assert.equal(outcome.value.status, "not_sent");
     assert.equal(outcome.value.result.safeError, "VISIT_CLOSED");
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_messages").get()
-        .n,
+      f.service.db
+        .prepare("SELECT count(*) n FROM habitat_social_messages")
+        .get().n,
       0,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT status FROM home_social_visits").get().status,
+      f.service.db.prepare("SELECT status FROM habitat_social_visits").get()
+        .status,
       "active",
     );
   });
@@ -508,11 +521,11 @@ if (!isMainThread) {
     const f = await setup(t),
       invitationId = f.invitation(),
       a = await f.client("agent-1", { kind: "invitation", id: invitationId }),
-      expires = f.memory.db
-        .prepare("SELECT expires_at FROM home_social_invitations")
+      expires = f.service.db
+        .prepare("SELECT expires_at FROM habitat_social_invitations")
         .get().expires_at;
     Atomics.store(f.clock, 0, BigInt(expires - 1));
-    f.memory.db.exec("BEGIN IMMEDIATE");
+    f.service.db.exec("BEGIN IMMEDIATE");
     const waiting = await queued(a, "decide", {
       requestId: "clock-accept-original",
       invitationId,
@@ -522,18 +535,20 @@ if (!isMainThread) {
     a.release();
     await delay(40);
     Atomics.store(f.clock, 0, BigInt(expires));
-    f.memory.db.exec("COMMIT");
+    f.service.db.exec("COMMIT");
     const acquired = await a.event("acquired"),
       outcome = await waiting.outcome;
     assert.ok(acquired.waitedMs >= 10);
     assert.equal(acquired.gateTime, expires);
     assert.equal(outcome.error, "INVITATION_EXPIRED");
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_visits").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_visits").get()
+        .n,
       0,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_grants").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_grants").get()
+        .n,
       0,
     );
   });
@@ -559,15 +574,16 @@ if (!isMainThread) {
     assert.ok(result.error);
     assert.equal(result.value, undefined);
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT count(*) n FROM home_social_operations WHERE request_id='invalidated-end-original'",
+          "SELECT count(*) n FROM habitat_social_operations WHERE request_id='invalidated-end-original'",
         )
         .get().n,
       0,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT status FROM home_social_visits").get().status,
+      f.service.db.prepare("SELECT status FROM habitat_social_visits").get()
+        .status,
       "invalidated",
     );
   });
@@ -589,16 +605,18 @@ if (!isMainThread) {
     assert.ok(result.error);
     assert.equal(result.value, undefined);
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT count(*) n FROM home_social_operations WHERE request_id='revoked-end-original'",
+          "SELECT count(*) n FROM habitat_social_operations WHERE request_id='revoked-end-original'",
         )
         .get().n,
       0,
     );
     assert.equal(
-      f.memory.db
-        .prepare("SELECT count(*) n FROM home_social_events WHERE type='ended'")
+      f.service.db
+        .prepare(
+          "SELECT count(*) n FROM habitat_social_events WHERE type='ended'",
+        )
         .get().n,
       0,
     );
@@ -617,13 +635,13 @@ if (!isMainThread) {
     a.call("send", args, false, { dropReply: true });
     await a.event("response-lost");
     const snapshot = path.join(f.root, "checkpoint.sqlite");
-    await backupDatabase(f.memory.file, snapshot);
-    const restored = new MemoryStore(snapshot);
+    await backupDatabase(path.join(f.root, "gaia", "gaia.sqlite"), snapshot);
+    const restored = new DatabaseSync(snapshot);
     try {
       const identity = f.service.identity("agent-0"),
-        row = restored.db
+        row = restored
           .prepare(
-            "SELECT * FROM home_social_operations WHERE actor_generation=? AND request_id=?",
+            "SELECT * FROM habitat_social_operations WHERE actor_generation=? AND request_id=?",
           )
           .get(identity.generation, args.requestId);
       const ctx = socialContext(f.runtime, f.service, "agent-0", {
@@ -643,26 +661,27 @@ if (!isMainThread) {
       assert.equal(replay.historicalReplay, true);
       assert.equal(replay.result.messageId, receipt.result.messageId);
       assert.equal(
-        f.memory.db.prepare("SELECT count(*) n FROM home_social_messages").get()
-          .n,
+        f.service.db
+          .prepare("SELECT count(*) n FROM habitat_social_messages")
+          .get().n,
         1,
       );
       assert.equal(
-        f.memory.db
+        f.service.db
           .prepare(
-            "SELECT count(*) n FROM home_social_events WHERE type='message_committed'",
+            "SELECT count(*) n FROM habitat_social_events WHERE type='message_committed'",
           )
           .get().n,
         1,
       );
       assert.equal(
-        f.memory.db
-          .prepare("SELECT used FROM home_social_usage WHERE kind='message'")
+        f.service.db
+          .prepare("SELECT used FROM habitat_social_usage WHERE kind='message'")
           .get().used,
         1,
       );
       assert.equal(
-        restored.db.prepare("PRAGMA integrity_check").get().integrity_check,
+        restored.prepare("PRAGMA integrity_check").get().integrity_check,
         "ok",
       );
     } finally {
@@ -677,8 +696,8 @@ if (!isMainThread) {
         kind: "invitation",
         id,
       });
-    const before = f.memory.db
-      .prepare("SELECT count(*) n FROM home_social_events")
+    const before = f.service.db
+      .prepare("SELECT count(*) n FROM habitat_social_events")
       .get().n;
     f.service.adminRead("instance-administrator", { kind: "invitation", id });
     f.service.inbox(recipient, {});
@@ -686,15 +705,16 @@ if (!isMainThread) {
     const view = f.service.invitationRead(recipient, { invitationId: id });
     assert.equal(view.purpose, "Synthetic independent consent");
     assert.equal(
-      f.memory.db
+      f.service.db
         .prepare(
-          "SELECT recipient_viewed_at FROM home_social_invitations WHERE id=?",
+          "SELECT recipient_viewed_at FROM habitat_social_invitations WHERE id=?",
         )
         .get(id).recipient_viewed_at,
       null,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_events").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_events").get()
+        .n,
       before,
     );
     const ticket = f.service.captureInputConsumption(recipient);
@@ -703,8 +723,8 @@ if (!isMainThread) {
     assert.equal(Object.isFrozen(ticket.invitations[0]), true);
     const confirmed = f.service.confirmInputConsumed(recipient, ticket);
     assert.equal(confirmed.confirmed, 1);
-    const row = f.memory.db
-      .prepare("SELECT * FROM home_social_invitations WHERE id=?")
+    const row = f.service.db
+      .prepare("SELECT * FROM habitat_social_invitations WHERE id=?")
       .get(id);
     assert.equal(row.recipient_viewed_at, INITIAL_TIME);
     assert.equal(row.revision, 1);
@@ -713,12 +733,13 @@ if (!isMainThread) {
       0,
     );
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_events").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_events").get()
+        .n,
       before,
     );
     assert.equal(
-      f.memory.db
-        .prepare("SELECT count(*) n FROM home_social_read_cursors")
+      f.service.db
+        .prepare("SELECT count(*) n FROM habitat_social_read_cursors")
         .get().n,
       0,
     );
@@ -740,8 +761,8 @@ if (!isMainThread) {
       0,
     );
     assert.equal(
-      f.memory.db
-        .prepare("SELECT recipient_viewed_at FROM home_social_invitations")
+      f.service.db
+        .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
         .get().recipient_viewed_at,
       null,
     );
@@ -759,8 +780,8 @@ if (!isMainThread) {
     );
     assert.equal(recipient.socialPendingInvitations.get(id), newer);
     assert.equal(
-      f.memory.db
-        .prepare("SELECT recipient_viewed_at FROM home_social_invitations")
+      f.service.db
+        .prepare("SELECT recipient_viewed_at FROM habitat_social_invitations")
         .get().recipient_viewed_at,
       null,
     );
@@ -777,23 +798,25 @@ if (!isMainThread) {
       f.service.invitationRead(recipient, { invitationId: id });
       const ticket = f.service.captureInputConsumption(recipient);
       if (mode === "version")
-        f.memory.db
+        f.service.db
           .prepare(
-            "UPDATE home_social_invitations SET revision=revision+1 WHERE id=?",
+            "UPDATE habitat_social_invitations SET revision=revision+1 WHERE id=?",
           )
           .run(id);
       if (mode === "expiry") {
-        f.memory.db
-          .prepare("UPDATE home_social_invitations SET expires_at=? WHERE id=?")
+        f.service.db
+          .prepare(
+            "UPDATE habitat_social_invitations SET expires_at=? WHERE id=?",
+          )
           .run(INITIAL_TIME + 15000, id);
         Atomics.store(f.clock, 0, BigInt(INITIAL_TIME + 15000));
       }
       if (mode === "capability") f.runtime.capabilities.delete(recipient.token);
       assert.throws(() => f.service.confirmInputConsumed(recipient, ticket));
       assert.equal(
-        f.memory.db
+        f.service.db
           .prepare(
-            "SELECT recipient_viewed_at FROM home_social_invitations WHERE id=?",
+            "SELECT recipient_viewed_at FROM habitat_social_invitations WHERE id=?",
           )
           .get(id).recipient_viewed_at,
         null,
@@ -816,8 +839,8 @@ if (!isMainThread) {
     };
     recipient.call("decide", args, false, { dropReply: true });
     await recipient.event("response-lost");
-    const visitId = f.memory.db
-      .prepare("SELECT id FROM home_social_visits WHERE invitation_id=?")
+    const visitId = f.service.db
+      .prepare("SELECT id FROM habitat_social_visits WHERE invitation_id=?")
       .get(invitationId).id;
     const visitCtx = socialContext(f.runtime, f.service, "agent-1", {
       kind: "visit",
@@ -849,7 +872,8 @@ if (!isMainThread) {
       }),
     );
     assert.equal(
-      f.memory.db.prepare("SELECT count(*) n FROM home_social_visits").get().n,
+      f.service.db.prepare("SELECT count(*) n FROM habitat_social_visits").get()
+        .n,
       1,
     );
   });
@@ -859,14 +883,14 @@ if (!isMainThread) {
       const f = await setup(t),
         invitationId = f.invitation(),
         actorId = decision === "decline" ? "agent-1" : "agent-0";
-      const expires = f.memory.db
-        .prepare("SELECT expires_at FROM home_social_invitations WHERE id=?")
+      const expires = f.service.db
+        .prepare("SELECT expires_at FROM habitat_social_invitations WHERE id=?")
         .get(invitationId).expires_at;
       let originalKey, originalArgs;
       if (decision === "expired") {
-        originalKey = f.memory.db
+        originalKey = f.service.db
           .prepare(
-            "SELECT request_id FROM home_social_operations WHERE kind='invite'",
+            "SELECT request_id FROM habitat_social_operations WHERE kind='invite'",
           )
           .get().request_id;
         Atomics.store(f.clock, 0, BigInt(expires));
@@ -910,8 +934,8 @@ if (!isMainThread) {
           .status,
         "unknown",
       );
-      const count = f.memory.db
-        .prepare("SELECT count(*) n FROM home_social_operations")
+      const count = f.service.db
+        .prepare("SELECT count(*) n FROM habitat_social_operations")
         .get().n;
       assert.throws(() =>
         f.service.decide(ctx, {
@@ -937,19 +961,22 @@ if (!isMainThread) {
           true,
         );
       assert.equal(
-        f.memory.db
-          .prepare("SELECT count(*) n FROM home_social_operations")
+        f.service.db
+          .prepare("SELECT count(*) n FROM habitat_social_operations")
           .get().n,
         count,
       );
       assert.equal(
-        f.memory.db.prepare("SELECT count(*) n FROM home_social_visits").get()
-          .n,
+        f.service.db
+          .prepare("SELECT count(*) n FROM habitat_social_visits")
+          .get().n,
         0,
       );
       assert.equal(
-        f.memory.db
-          .prepare("SELECT expires_at FROM home_social_invitations WHERE id=?")
+        f.service.db
+          .prepare(
+            "SELECT expires_at FROM habitat_social_invitations WHERE id=?",
+          )
           .get(invitationId).expires_at,
         expires,
       );
@@ -983,15 +1010,15 @@ if (!isMainThread) {
         });
       }
       if (mode === "invalidated")
-        f.memory.db
+        f.service.db
           .prepare(
-            "UPDATE home_social_invitations SET status='invalidated' WHERE id=?",
+            "UPDATE habitat_social_invitations SET status='invalidated' WHERE id=?",
           )
           .run(id);
       if (mode === "generation")
-        f.memory.db
+        f.service.db
           .prepare(
-            "UPDATE home_identities SET generation=? WHERE agent_id='agent-1'",
+            "UPDATE habitat_residents SET generation=? WHERE agent_id='agent-1'",
           )
           .run(randomUUID());
       assert.throws(() =>
@@ -1039,14 +1066,14 @@ if (!isMainThread) {
     assert.equal(acknowledged.error, undefined);
     assert.equal(acknowledged.value.result.lastReadSequence, 1);
     assert.equal(
-      f.memory.db
-        .prepare("SELECT revision FROM home_social_visits WHERE id=?")
+      f.service.db
+        .prepare("SELECT revision FROM habitat_social_visits WHERE id=?")
         .get(visitId).revision,
       3,
     );
     assert.equal(
-      f.memory.db
-        .prepare("SELECT last_read_sequence FROM home_social_read_cursors")
+      f.service.db
+        .prepare("SELECT last_read_sequence FROM habitat_social_read_cursors")
         .get().last_read_sequence,
       1,
     );

@@ -20,6 +20,7 @@ const cleanup = [],
 cfg.agents[0].subject.enabled = true;
 cfg.agents[0].home = { enabled: true, publishing: true, maxWritesPerDay: 20 };
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
+f.runtime.initializeRuntime();
 const token = "test-admin-token-placeholder",
   app = createServer({ runtime: f.runtime, token, allowLive: true });
 const base = `http://127.0.0.1:${await app.listen()}`;
@@ -68,6 +69,7 @@ try {
     });
   const { garden } = f.runtime.home;
   const settings = defaultGardenSettings();
+  settings.roles = { "agent-0": f.runtime.home.generation("agent-0") };
   settings.weather = fixedWeather();
   settings.events.rate = 1;
   for (const [key, entry] of Object.entries(settings.events.entries))
@@ -138,12 +140,15 @@ try {
   );
   const nav = page.locator('a[href="/home-space/"]');
   check(
-    "home replaces the board navigation slot",
+    "Astral World owns the former garden and board navigation slot",
     (await nav.evaluate(
       (n) =>
         n.previousElementSibling?.dataset.section === "links" &&
-        n.nextElementSibling?.dataset.section === "garden",
-    )) && (await page.locator('[data-section="board"]').count()) === 0,
+        n.nextElementSibling?.dataset.section === "transcripts",
+    )) &&
+      (await page
+        .locator('[data-section="board"], [data-section="garden"]')
+        .count()) === 0,
   );
   async function go(route = "living") {
     await page.goto(`${base}/home-space/#${route}`);

@@ -1,10 +1,9 @@
 // @ts-check
-import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { classifyError, Diagnostics } from "../core/diagnostics.mjs";
-import { WorldKernel } from "./kernel.mjs";
+import { isGaiaCheckpoint, inspectGaiaCheckpoint } from "./checkpoint.mjs";
+import { openOfflineWorld } from "./offline-world.mjs";
 
 const argumentsError = () => Error("GAIA_INVALID_ARGUMENTS");
 const commandOptions = {
@@ -42,7 +41,7 @@ function safeError(error) {
   return Error("GAIA_CLI_FAILED", { cause: error });
 }
 
-/** @param {WorldKernel} world */
+/** @param {import("./kernel.mjs").WorldKernel} world */
 async function run(world) {
   const stop = new AbortController();
   const signal = () => stop.abort();
@@ -104,15 +103,29 @@ async function main([command, ...args]) {
   const requestId = values["request-id"] ?? "";
   if (allowed.includes("request-id") && !requestId?.trim())
     throw argumentsError();
-  const dir = resolve(data);
-  if (command === "init") mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const world = new WorldKernel(join(dir, "gaia.sqlite"), {
-    create: command === "init",
-  });
+  if (isGaiaCheckpoint(data)) {
+    if (command !== "status" && command !== "events")
+      throw Error("GAIA_HABITAT_MIGRATION_CONFLICT");
+    output(
+      await inspectGaiaCheckpoint(
+        data,
+        command,
+        integer(values.after ?? "0", 0),
+        integer(values.limit ?? "100", 1),
+      ),
+    );
+    return;
+  }
+  const offline = openOfflineWorld(
+    data,
+    command === "init",
+    command === "status" || command === "events",
+  );
+  const { world } = offline;
   try {
     switch (command) {
       case "init":
-        output(world.initialize());
+        output(offline.initialized);
         break;
       case "run":
         await run(world);
@@ -147,7 +160,7 @@ async function main([command, ...args]) {
         break;
     }
   } finally {
-    world.close();
+    offline.close();
   }
 }
 

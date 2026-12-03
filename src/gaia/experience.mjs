@@ -1,4 +1,10 @@
 // @ts-check
+import { legacyGardenReplay } from "./property-economy.mjs";
+import { offerGardenSurprises } from "./garden-observations.mjs";
+import {
+  deliveredPropertyGift,
+  propertyGiftRef,
+} from "./property-gift-evidence.mjs";
 import {
   currentGardenCareFact,
   currentSocietyFact,
@@ -131,7 +137,7 @@ function experience(tool, view) {
           version: entity.version,
           ...(label && { label }),
         };
-        if (entity.kind !== "plant" && entity.kind !== "garden-plant")
+        if (!["plant", "potted-plant", "garden-plant"].includes(entity.kind))
           return result;
         return {
           ...result,
@@ -250,8 +256,107 @@ export function offerWorldExperience(runtime, ctx, tool, projection, current) {
   );
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} worldId @param {any} ref @param {any} gift */
+function recordPropertyGiftExperience(runtime, ctx, worldId, ref, gift) {
+  const role = runtime.agent(ctx.agentId);
+  const name =
+    visibleText(gift.name, 80) || (ref.kind === "batch" ? "收成" : "物品");
+  runtime.memory.bind(ctx.agentId).append({
+    dedupe: experienceKey([
+      worldId,
+      "property-gift",
+      ref.kind,
+      ref.id,
+      ref.generation,
+    ]),
+    kind: "gaia.experience",
+    direction: "internal",
+    origin: "gaia",
+    status: "observed",
+    conversation: "@gaia",
+    connectionId: role.connectionId,
+    observedAt: new Date(runtime.now()).toISOString(),
+    body: `收到了花园礼物「${name}」。`,
+    payload: { worldId, propertyGift: ref },
+  });
+}
+
+/** @param {any} runtime @param {any} ctx @param {any} projection @param {()=>boolean} current */
+export function offerGardenPropertyGiftExperience(
+  runtime,
+  ctx,
+  projection,
+  current,
+) {
+  const world = runtime.gaia.gardenPropertyWorld();
+  if (!world) return projection;
+  const { id: worldId } = world.db.prepare("SELECT id FROM world").get();
+  const generation = runtime.home.generation(ctx.agentId);
+  const receiver = projection.personalGifts;
+  const refs = [
+    ...(receiver.received ?? []).map((/** @type {any} */ gift) => ({
+      kind: "item",
+      id: gift.id,
+      generation,
+    })),
+    ...(receiver.nativeReceived ?? []).map((/** @type {any} */ gift) => ({
+      kind: "item",
+      id: gift.id,
+      generation,
+      eventSeq: gift.eventSeq,
+    })),
+    ...(receiver.receivedBatches ?? []).map((/** @type {any} */ gift) => ({
+      kind: "batch",
+      id: gift.transferId,
+      generation,
+    })),
+  ].flatMap((raw) => {
+    const ref = propertyGiftRef(raw);
+    return ref && deliveredPropertyGift(world.db, ctx.agentId, ref)
+      ? [ref]
+      : [];
+  });
+  if (!refs.length) return projection;
+  const authorized = () => {
+    try {
+      runtime.assertActive(ctx);
+      return (
+        runtime.gaia.gardenPropertyWorld() === world &&
+        runtime.home.generation(ctx.agentId) === generation &&
+        current() &&
+        refs.every((ref) => deliveredPropertyGift(world.db, ctx.agentId, ref))
+      );
+    } catch {
+      return false;
+    }
+  };
+  runtime.stageToolOutput(ctx, projection, [
+    {
+      value: projection,
+      expected: structuredClone(projection),
+      current: authorized,
+      commit() {
+        if (!authorized()) return false;
+        runtime.memory.transaction(() => {
+          for (const ref of refs) {
+            const gift = deliveredPropertyGift(world.db, ctx.agentId, ref);
+            if (gift)
+              recordPropertyGiftExperience(runtime, ctx, worldId, ref, gift);
+          }
+        });
+        return true;
+      },
+    },
+    { value: { status: "withheld" } },
+  ]);
+  return projection;
+}
+
 /** @param {any} runtime @param {any} ctx @param {any} receipt @param {()=>boolean} current */
 export function offerGardenCareExperience(runtime, ctx, receipt, current) {
+  if (receipt[legacyGardenReplay]) return receipt;
+  if (receipt.surprise)
+    return offerGardenSurprises(runtime, ctx, receipt, current);
   if (!receipt.careFactId) return receipt;
   const world = runtime.gaia.boundWorld(ctx.agentId);
   if (!world) {
@@ -259,7 +364,12 @@ export function offerGardenCareExperience(runtime, ctx, receipt, current) {
     return legacyReceipt;
   }
   const { id: worldId } = world.db.prepare("SELECT id FROM world").get();
-  const fact = gardenCareFact(runtime, ctx.agentId, receipt.careFactId);
+  const fact = gardenCareFact(
+    runtime,
+    ctx.agentId,
+    receipt.careFactId,
+    worldId,
+  );
   if (!fact) return receipt;
   return stageExperiences(
     runtime,
@@ -269,7 +379,7 @@ export function offerGardenCareExperience(runtime, ctx, receipt, current) {
     () =>
       runtime.gaia.boundWorld(ctx.agentId) === world &&
       current() &&
-      currentGardenCareFact(runtime, ctx.agentId, fact),
+      currentGardenCareFact(runtime, ctx.agentId, fact, worldId),
     [],
     [
       {
@@ -376,6 +486,24 @@ function stageExperiences(
         memory.store.transaction(() => {
           const connectionId = runtime.agent(ctx.agentId).connectionId;
           for (const entry of [...entries, ...history]) {
+            const source = societyFact(entry.payload.societyFact);
+            if (source?.type === "society.item.delivered" && source.entityId) {
+              const ref = propertyGiftRef({
+                kind: "item",
+                id: source.entityId,
+                generation: runtime.home.generation(ctx.agentId),
+                eventSeq: source.seq,
+              });
+              const world = runtime.gaia.boundWorld(ctx.agentId);
+              const gift =
+                ref &&
+                world &&
+                deliveredPropertyGift(world.db, ctx.agentId, ref);
+              if (ref && gift) {
+                recordPropertyGiftExperience(runtime, ctx, worldId, ref, gift);
+                continue;
+              }
+            }
             memory.append({
               dedupe: experienceDedupe(
                 memory,

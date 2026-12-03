@@ -13,11 +13,11 @@ async function setup(t, run) {
   const cfg = config(2);
   cfg.desktopHome.enabled = false;
   for (const role of cfg.agents) role.subject.enabled = true;
-  const { runtime } = fixture(t, { cfg, run });
+  let now = 1_800_000_000_000;
+  const { runtime } = fixture(t, { cfg, run, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const { garden } = runtime.home;
   keepNeutralWeather(garden);
-  let now = 1_800_000_000_000;
-  runtime.clock = () => now;
   const admin = randomUUID();
   const server = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => server.close());

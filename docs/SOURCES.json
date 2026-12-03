@@ -180,7 +180,7 @@
       "cat": "pets/gemini",
       "dragon": "pets/gpt"
     },
-    "catalog": "desktop/home/renderer-petpacks.js",
+    "catalog": "public/home-space/pet-packs.js",
     "license": "See NOTICE.md for pack-specific attribution and CC BY-NC-SA 4.0 terms.",
     "modification": "Original eight-column WebP sheets are distributed unchanged, retaining 640x360 frames, transparency and sample rates. File stems are the first twelve hex digits of SHA-256 of the original UTF-8 action ID."
   }

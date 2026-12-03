@@ -117,6 +117,34 @@ test("upgrade persists its commit point before resume and keeps original pause c
     false,
   );
 });
+test("a failed read-only world probe can roll back, but failure after candidate admission keeps the new generation", async (t) => {
+  for (const probed of [false, true]) {
+    const { manager, host, calls, home } = transaction(t);
+    host.preflight = async () => {
+      calls.push("probe");
+      if (!probed) throw Error("UPDATE_HEALTH_FAILED");
+      return true;
+    };
+    const start = host.start;
+    host.start = async (value) => {
+      if (value.version === "2.0.0") {
+        assert.equal(
+          readState(path.join(home, "transaction.json")).committing,
+          true,
+        );
+        throw Error("UPDATE_START_FAILED");
+      }
+      return start(value);
+    };
+    manager.install("v2.0.0");
+    await manager.job;
+    assert.equal(
+      manager.snapshot().phase,
+      probed ? "recovery-required" : "rolled-back",
+    );
+    assert.equal(calls.includes("restore"), !probed);
+  }
+});
 for (const failure of ["stage", "stop", "backup", "start", "health", "resume"])
   test(`failure at ${failure} respects backup and rollback boundaries`, async (t) => {
     const f = transaction(t),
@@ -700,9 +728,9 @@ for (const kind of ["staged", "same-version", "interrupted"])
   });
 
 for (const healthy of [true, false])
-  test(`real child transaction ${healthy ? "resumes" : "rolls back"} on the same port and protects maintenance`, async (t) => {
+  test(`real child transaction ${healthy ? "resumes" : "preserves the opened candidate"} on the same port and protects maintenance`, async (t) => {
     const { ManagedHost } = await import("../src/updates/supervisor.mjs");
-    const { FrameworkKnowledge } =
+    const { FrameworkKnowledge, frameworkBuildDigest } =
       await import("../src/core/framework-knowledge.mjs");
     const root = temp(t),
       home = path.join(root, updateDirectory);
@@ -711,8 +739,26 @@ for (const healthy of [true, false])
       path.join(home, "supervisor.lock"),
       JSON.stringify({ pid: process.pid, owner: "synthetic" }),
     );
-    const codeRoot = fileURLToPath(new URL("..", import.meta.url));
+    // Keep both child launches on the same immutable release identity, even
+    // when another task is committing in the source checkout.
+    const source = fileURLToPath(new URL("..", import.meta.url));
+    const codeRoot = temp(t);
+    for (const name of ["src", "scripts", "public", "vendor", "package.json"])
+      fs.cpSync(path.join(source, name), path.join(codeRoot, name), {
+        recursive: true,
+      });
+    fs.symlinkSync(
+      path.join(source, "node_modules"),
+      path.join(codeRoot, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const commit = "c".repeat(40);
+    fs.writeFileSync(
+      path.join(codeRoot, "framework-build.json"),
+      JSON.stringify({ commit, buildDigest: frameworkBuildDigest(codeRoot) }),
+    );
     const identity = new FrameworkKnowledge({ root: codeRoot }).version;
+    assert.equal(identity.provenance, "verified-build-manifest");
     const installed = {
       codeRoot,
       version: identity.packageVersion,
@@ -756,7 +802,7 @@ for (const healthy of [true, false])
       await manager.job;
       assert.equal(
         manager.snapshot().phase,
-        healthy ? "completed" : "rolled-back",
+        healthy ? "completed" : "recovery-required",
       );
       assert.equal(host.port, port);
       const state = await (
@@ -776,14 +822,7 @@ for (const healthy of [true, false])
       assert.equal(editable.status, 200);
       if (!healthy)
         assert.equal(
-          fs.readFileSync(
-            path.join(
-              home,
-              `failed-${manager.state.id}`,
-              "candidate-event.txt",
-            ),
-            "utf8",
-          ),
+          fs.readFileSync(path.join(root, "candidate-event.txt"), "utf8"),
           "preserved synthetic event",
         );
     } finally {

@@ -1,10 +1,16 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { offerGardenCareExperience } from "./experience.mjs";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import {
+  gardenActionInput,
   gardenManagementTurn,
   validateGardenActionInput,
 } from "../tools/garden.mjs";
+import {
+  allowsGardenPropertyRole,
+  performGardenAction,
+} from "../home/garden-console.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import { definitions } from "../tools/definitions.mjs";
 import {
@@ -16,6 +22,7 @@ import {
 import { gameDefinitions } from "../games/framework/tools.mjs";
 import {
   authoritativeHabitatReceipt,
+  currentGardenReceipt,
   habitatSourceRequest,
   reserveHabitatSource,
 } from "./habitat-requests.mjs";
@@ -30,11 +37,17 @@ const labels = {
   garden: "花园",
   hall: "走廊",
   living: "客厅",
+  study: "公共书房",
 };
 /** @param {string} id */
 const placeLabel = (id) => labels[id] || "自己的房间";
 /** @param {{kind:string}} entity */
-const nativeLabel = ({ kind }) => (kind === "plant" ? "测试植物" : "测试花盆");
+const nativeLabel = ({ kind }) =>
+  kind === "potted-plant"
+    ? "旧花盆里的植物"
+    : kind === "plant"
+      ? "测试植物"
+      : "测试花盆";
 
 /** @param {Runtime} runtime @param {any} ctx @param {string} agentId @param {string} tool */
 function hasTool(runtime, ctx, agentId, tool) {
@@ -42,10 +55,7 @@ function hasTool(runtime, ctx, agentId, tool) {
     tool === "garden_act" &&
     (!ctx ||
       !gardenManagementTurn(runtime, ctx, agentId) ||
-      !runtime.home.garden.allowsRole(
-        agentId,
-        runtime.home.generation(agentId),
-      ))
+      !allowsGardenPropertyRole(runtime, agentId))
   )
     return false;
   if (!ctx) return true;
@@ -144,12 +154,19 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     // Scene observations are public. Management stock is read via the service.
     const garden = habitatGardenProjection(runtime);
     if (garden.initialized) {
-      // The validation plant is a separate fixture, not a second garden plot.
-      entities = [];
-      availableActions = availableActions.filter(
-        ({ action }) => action !== "start-care" && action !== "set-moisture",
+      const potted = new Set(
+        entities
+          .filter(({ kind }) => kind === "potted-plant")
+          .map(({ id }) => id),
       );
-      facts = facts.filter(({ type }) => !type.startsWith("plant."));
+      entities = entities.filter(({ id }) => potted.has(id));
+      availableActions = availableActions.filter(
+        ({ action, target }) =>
+          potted.has(target) ||
+          (action !== "start-care" && action !== "set-moisture"),
+      );
+      if (!potted.size)
+        facts = facts.filter(({ type }) => !type.startsWith("plant."));
       entities.push(
         ...garden.entities.map((entry) => ({
           ...entry,
@@ -165,8 +182,8 @@ export function projectHabitat(runtime, agentId, view, ctx) {
         gardenOperations,
       );
     }
-  } else if (placeId === "hall" || placeId === "living" || privateOwner) {
-    const type = placeId === "hall" || placeId === "living" ? placeId : "room";
+  } else if (["hall", "living", "study"].includes(placeId) || privateOwner) {
+    const type = privateOwner ? "room" : placeId;
     /** @type {{layoutRevision:number,objects:{id:string,name:string,hidden?:boolean,asset:string,instanceId:string}[]}|undefined} */
     const scene = runtime.home.habitatScene(type, {
       ...(type === "room" && {
@@ -212,11 +229,14 @@ export function projectHabitat(runtime, agentId, view, ctx) {
       id: placeId,
       label: privateOwner
         ? runtime.agent(privateOwner).name + "的房间"
-        : placeLabel(placeId),
+        : (view.place.label ?? placeLabel(placeId)),
       ...(privateOwner && { ownerAgentId: privateOwner }),
       ...(view.place.visit && { visited: true }),
     },
-    exits: view.exits.map((exit) => ({ ...exit, label: placeLabel(exit.id) })),
+    exits: view.exits.map((exit) => ({
+      ...exit,
+      label: exit.label ?? placeLabel(exit.id),
+    })),
     entities,
     availableActions,
     facts,
@@ -286,7 +306,10 @@ export function useHabitatService(runtime, ctx, args) {
       if (Object.hasOwn(parameters, "expectedLayoutRevision"))
         throw Error("GAIA_ACTION_INVALID");
       parameters.expectedLayoutRevision = args.expectedVersion - 1;
-    } else if (service.version !== args.expectedVersion) {
+    } else if (
+      name !== "garden_act" &&
+      service.version !== args.expectedVersion
+    ) {
       throw Error("GAIA_VERSION_CONFLICT");
     }
     if (
@@ -303,6 +326,52 @@ export function useHabitatService(runtime, ctx, args) {
     const parsed = schema.parse({ ...parameters, requestId: "gaia_preview" });
     if (name === "garden_act") validateGardenActionInput(parsed);
     const world = runtime.gaia.worldFor(ctx.agentId);
+    if (name === "garden_act") {
+      if (
+        !gardenManagementTurn(runtime, ctx, ctx.agentId) ||
+        !allowsGardenPropertyRole(runtime, ctx.agentId)
+      )
+        throw Error("GARDEN_ROLE_UNAVAILABLE");
+      const generation = runtime.home.generation(ctx.agentId);
+      const existing = habitatSourceRequest(world, ctx.agentId, args.requestId);
+      const committedDirectly =
+        !existing &&
+        currentGardenReceipt(world.db, ctx.agentId, args.requestId, generation);
+      if (
+        service.version !== args.expectedVersion &&
+        !existing &&
+        !committedDirectly
+      )
+        throw Error("GAIA_VERSION_CONFLICT");
+      const perform = (/** @type {string} */ requestId) =>
+        performGardenAction(
+          runtime,
+          { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
+          gardenActionInput({ ...parsed, requestId }),
+        );
+      // Validate the digest of a committed direct action before claiming its
+      // service alias. A mismatched retry must not poison the valid request.
+      const previousReceipt = committedDirectly
+        ? perform(args.requestId)
+        : undefined;
+      const requestId = reserveHabitatSource(
+        world,
+        snapshot,
+        args,
+        ctx.agentId,
+        generation,
+        args.requestId,
+      );
+      const receipt = previousReceipt ?? perform(requestId);
+      return offerGardenCareExperience(
+        runtime,
+        ctx,
+        receipt,
+        () =>
+          gardenManagementTurn(runtime, ctx, ctx.agentId) &&
+          allowsGardenPropertyRole(runtime, ctx.agentId),
+      );
+    }
     parameters.requestId =
       parameters.dryRun === true && name === "room_scene_patch"
         ? "gaia_preview"

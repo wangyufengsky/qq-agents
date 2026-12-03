@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash } from "node:crypto";
 import { DAY } from "./garden-rules.mjs";
 
@@ -48,7 +49,7 @@ export function visitActions(db, event, state, owner) {
   if (!packet) {
     return db
       .prepare(
-        "SELECT id FROM garden_harvests WHERE crop_id='rattle-pea' AND quantity>0 ORDER BY rowid",
+        `SELECT id FROM ${gardenRuleTables(db).garden_harvests} WHERE crop_id='rattle-pea' AND quantity>0 ORDER BY rowid`,
       )
       .all()
       .map((lot) =>
@@ -95,19 +96,25 @@ function sampleWind(event, plot, weather) {
   };
 }
 
-/** @param {Database} db @param {import("./garden-journal.mjs").GardenJournal} _journal @param {Visit} event @param {State} state @param {Choice} choice @param {Owner} owner */
-export function performVisit(db, _journal, event, state, choice, owner) {
+/** @param {Database} db @param {import("./garden-journal.mjs").GardenJournal} _journal @param {Visit} event @param {State} state @param {Choice} choice @param {Owner} owner @param {(day:number)=>import("./garden-weather.mjs").Weather|null} weatherAt */
+export function performVisit(
+  db,
+  _journal,
+  event,
+  state,
+  choice,
+  owner,
+  weatherAt,
+) {
   if (choice.choiceId === "place_pinwheel") {
-    const weather = db
-      .prepare("SELECT weather FROM garden_days WHERE day=?")
-      .get(Math.floor(state.clock / DAY) + 1);
+    const weather = weatherAt(Math.floor(state.clock / DAY) + 1);
     const plot = state.plots.find(({ id }) => id === choice.plot);
     if (!plot || !weather) throw Error("GARDEN_EVENT_CHOICE_INVALID");
-    sampleWind(event, plot, JSON.parse(String(weather.weather)));
+    sampleWind(event, plot, weather);
   } else if (choice.choiceId === "leave_peas") {
     const used = db
       .prepare(
-        "UPDATE garden_harvests SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND crop_id='rattle-pea' AND quantity>0",
+        `UPDATE ${gardenRuleTables(db).garden_harvests} SET quantity=quantity-1,last_use='choose_event' WHERE id=? AND crop_id='rattle-pea' AND quantity>0`,
       )
       .run(String(choice.harvestId));
     if (!used.changes) throw Error("GARDEN_EVENT_CHOICE_INVALID");
@@ -142,7 +149,9 @@ export function performVisit(db, _journal, event, state, choice, owner) {
 /** @param {Database} db @param {import("./garden-journal.mjs").GardenJournal} _journal @param {State} state @param {number} day @param {number} _now @param {{kind:string,name:string}} weather */
 export function settleVisits(db, _journal, state, day, _now, weather) {
   const row = db
-    .prepare("SELECT value FROM garden_events WHERE day=?")
+    .prepare(
+      `SELECT value FROM ${gardenRuleTables(db).garden_events} WHERE day=?`,
+    )
     .get(day);
   if (!row?.value) return;
   const event = JSON.parse(String(row.value));
@@ -161,8 +170,7 @@ export function settleVisits(db, _journal, state, day, _now, weather) {
   sampleWind(event, plot, weather);
   const updated = JSON.stringify(event);
   if (prior !== updated)
-    db.prepare("UPDATE garden_events SET value=? WHERE day=?").run(
-      updated,
-      day,
-    );
+    db.prepare(
+      `UPDATE ${gardenRuleTables(db).garden_events} SET value=? WHERE day=?`,
+    ).run(updated, day);
 }

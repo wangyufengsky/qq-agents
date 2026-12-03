@@ -16,7 +16,7 @@ await fs.mkdir(output, { recursive: true });
 const cleanup = [],
   cfg = config(7);
 cfg.agents[1].paused = true;
-cfg.gaia = { enabled: true, avatarRoles: ["agent-0"] };
+cfg.gaia = { avatarRoles: ["agent-0"] };
 cfg.desktopHome.activityRoles = ["agent-0"];
 cfg.agents[0].tools.push(...GAIA_TOOLS);
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
@@ -89,7 +89,7 @@ try {
     page = await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => d.accept());
-  await page.goto(base + "/home-space/");
+  await page.goto(base + "/home-space/#living");
   await page.waitForFunction(() =>
     document.getElementById("gate").textContent.includes("请先"),
   );

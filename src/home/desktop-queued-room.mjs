@@ -12,6 +12,7 @@ export class QueuedDesktopRoom extends LiveRoom {
     super.admit(role);
     if (!this.visits.has(role.id) || this.queue.visit(role.id)) return;
     this.queue.enter(role.id);
+    this.runner.resumeSubjectFeedback?.(role.id);
     const pending = this.runner.pending(role.id);
     if (pending.length) this.#enqueuePending(role.id, pending);
     this.onChange();

@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -15,7 +16,7 @@ import { config, context, fixture } from "./helpers.mjs";
 
 function gaiaConfig() {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: ["agent-0", "agent-1"] };
+  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
   cfg.desktopHome.enabled = true;
   cfg.desktopHome.toolRoles = ["agent-0"];
   for (const role of cfg.agents) {
@@ -30,14 +31,14 @@ function touchpoints(runtime, ctx) {
   return scopedCatalog(runtime, ctx, { names: GAIA_TOOLS }).tools;
 }
 
-test("unconfigured Gaia opens no world and retains ordinary authorized tools", async (t) => {
+test("an unconfigured resident has no world tools while the world and ordinary tools remain available", async (t) => {
   const cfg = gaiaConfig();
   delete cfg.gaia;
   const { root, runtime } = fixture(t, { cfg });
   runtime.initializeRuntime();
   runtime.syncGaia();
   const ctx = context(runtime);
-  assert.equal(existsSync(join(root, "gaia")), false);
+  assert.equal(existsSync(join(root, "gaia")), true);
   assert.equal(runtime.gaia.boundWorld("agent-0"), undefined);
   assert.throws(() => touchpoints(runtime, ctx), /TOOL_DISABLED/);
   await assert.rejects(
@@ -66,6 +67,7 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
   const { runtime } = fixture(t, { cfg: gaiaConfig() });
   runtime.clock = () => new Date(100);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const app = createServer({ runtime, token: randomBytes(32).toString("hex") });
   const port = await app.listen();
   t.after(() => app.close());
@@ -185,6 +187,7 @@ test("configured host advances the isolated world while roles are paused and reo
   let ms = 100;
   runtime.clock = () => new Date(ms);
   runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(runtime);
   const file = join(root, "gaia", "gaia.sqlite");
   assert.equal(existsSync(file), true);
   const before = runtime.gaia.boundWorld("agent-0").observe("agent-0");

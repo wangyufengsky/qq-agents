@@ -1,10 +1,14 @@
+import {
+  requestWorldProposalDispatch,
+  SUBJECT_SOURCE_FEEDBACK_WAKE,
+} from "../core/world-proposal-dispatch.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { SessionPreparationFailure } from "../backends/turn-failure.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { containsCredential } from "../core/secrets.mjs";
-import { roleBackendConfig } from "../core/functional-agents.mjs";
+import { defaultArt, residentArt } from "./resident-art.mjs";
 import {
   DESKTOP_BODY_CONTROL,
   DESKTOP_BROWSER_CONTROL,
@@ -28,7 +32,7 @@ import { LiveRoom } from "./desktop-room.mjs";
 import { QueuedDesktopRoom } from "./desktop-queued-room.mjs";
 import { DesktopTurnQueue } from "./desktop-turn-queue.mjs";
 import { runDesktopTurn } from "./desktop-unified-turn.mjs";
-import { createRoom, roles as art } from "./desktop-room-state.mjs";
+import { createRoom } from "./desktop-room-state.mjs";
 import { beginDesktopContext } from "./desktop-context.mjs";
 import {
   DESKTOP_ACTIVITY_CONVERSATION,
@@ -243,24 +247,6 @@ const legacyDesktopActions = new Set([
 ]);
 const CLIENT_LEASE = 15_000;
 const ACTIVITY_VISIBILITY_LEASE = 2_500;
-const defaultArt = { dsh: "fish", codex: "dragon", antigravity: "cat" };
-
-export function residentArt(agent, backend) {
-  const { model, provider } = roleBackendConfig(agent, backend);
-  const family = [model, provider]
-    .map((value) =>
-      /(?:^|[/:._-])(deepseek|gemini|codex|gpt)(?=$|[/:._-])/i
-        .exec(value)?.[1]
-        ?.toLowerCase(),
-    )
-    .find(Boolean);
-  const id =
-    { deepseek: "fish", gemini: "cat", codex: "dragon", gpt: "dragon" }[
-      family
-    ] ?? defaultArt[backend.type];
-  return art.find((style) => style.id === id);
-}
-
 function explicitTargets(text, roles) {
   const names = new Map();
   for (const { id, name, title } of roles)
@@ -538,6 +524,18 @@ export class DesktopHost {
       this.available(ctx) &&
       this.client?.expiresAt > this.runtime.now()
     );
+  }
+
+  proposalFeedbackVisit(id) {
+    if (this.desktopUnified && this.connected() && this.live?.visits.has(id))
+      return this.live.queue.visit(id);
+  }
+
+  requestProposalFeedback(id) {
+    if (!this.proposalFeedbackVisit(id)) return false;
+    return this.live.ownerEvent(id, this.live.visits.get(id), {
+      kind: SUBJECT_SOURCE_FEEDBACK_WAKE,
+    });
   }
 
   refresh({ syncingClient } = {}) {
@@ -887,6 +885,8 @@ export class DesktopHost {
         ...legacyRunner,
         pending: (id, trigger) => this.archive.pending(id, trigger),
         continuity: (id) => this.archive.delivered(id),
+        resumeSubjectFeedback: (id) =>
+          requestWorldProposalDispatch(this.runtime, id),
         roleMail: (id) =>
           this.runtime.desktopRoleMailbox?.pending(id, DESKTOP_CONVERSATION)[0]
             ?.requestId,

@@ -1,12 +1,13 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { connectLivingToRoom } from "./community-routes.mjs";
 
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/;
 const CARE_MS = 1000;
 export const CARE_RULE = "activity.care@1";
 
 /** @typedef {import("node:sqlite").DatabaseSync} DatabaseSync */
-/** @typedef {import("./fixture.mjs").Due} Due */
+/** @typedef {import("./ecology-pot.mjs").Due} Due */
 /** @typedef {{entityId?:string,placeId?:string,causeSeq?:number,requestId?:string,rule?:string,payload?:Record<string,unknown>}} EventFields */
 /** @typedef {{id:string,logical_ms:number}} World */
 /** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_id:string|null}} Avatar */
@@ -83,6 +84,7 @@ export class Embodiment {
    * Only the World Kernel runs these operations, inside its own transaction.
    * @param {DatabaseSync} db
    * @param {{
+   *   islandLabels:boolean,
    *   event:(at:number,type:string,fields:EventFields)=>number,
    *   schedule:(due:Due,causeSeq:number)=>void,
    *   setMoisture:(at:number,entityId:string,moist:boolean,fields:EventFields)=>number
@@ -138,6 +140,7 @@ export class Embodiment {
       this.db
         .prepare("INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)")
         .run(hub, roomId, roomId, hub);
+      if (hub === "hall") connectLivingToRoom(this.db, roomId);
       this.db
         .prepare(
           "INSERT INTO entities(id,place_id,kind,version,state,owner,container_id) VALUES(?,'garden','avatar',1,'{}',?,NULL)",
@@ -258,17 +261,23 @@ export class Embodiment {
 
   /** @param {Avatar} avatar @param {string} agentId @param {VisitGrant[]} visits */
   #exits(avatar, agentId, visits) {
-    return /** @type {{id:string,access:string,owner:string|null}[]} */ (
+    return /** @type {{id:string,access:string,owner:string|null,label:string|null}[]} */ (
       this.db
         .prepare(
-          "SELECT places.id,places.access,places.owner FROM connections JOIN places ON to_id=places.id WHERE from_id=? ORDER BY places.id",
+          this.hooks.islandLabels
+            ? `SELECT places.id,places.access,places.owner,islands.label FROM connections
+               JOIN places ON to_id=places.id
+               LEFT JOIN habitat_world_islands islands ON islands.place_id=places.id
+               WHERE from_id=? ORDER BY places.id`
+            : `SELECT places.id,places.access,places.owner,NULL AS label FROM connections
+               JOIN places ON to_id=places.id WHERE from_id=? ORDER BY places.id`,
         )
         .all(avatar.place_id)
-    ).flatMap(({ id, access, owner }) =>
+    ).flatMap(({ id, access, owner, label }) =>
       access === "public" ||
       (access === "private" &&
         (owner === agentId || this.#grant(avatar, agentId, id, visits)))
-        ? [{ id }]
+        ? [{ id, ...(label !== null && { label }) }]
         : [],
     );
   }
@@ -278,7 +287,18 @@ export class Embodiment {
     return /** @type {EntityRow[]} */ (
       this.db
         .prepare(
-          "SELECT entities.id,kind,version,state FROM entities JOIN places ON place_id=places.id WHERE place_id=? AND kind NOT IN ('avatar','society-item') AND (access='public' OR (access='private' AND places.owner=?)) AND (? IS NULL OR entities.id=?) ORDER BY entities.id",
+          `SELECT entities.id,kind,version,
+          CASE WHEN kind='cultivated-plant' THEN json_object(
+            'stage',json_extract(entities.state,'$.status'),
+            'cropId',json_extract(entities.state,'$.cropId'),
+            'moist',json_extract(entities.state,'$.water')>json_extract(entities.state,'$.rules.lowWater')
+          ) WHEN kind='potted-plant' THEN json_remove(entities.state,'$.stageTransitions')
+          ELSE entities.state END AS state
+          FROM entities JOIN places ON place_id=places.id
+          WHERE place_id=? AND kind NOT IN ('avatar','society-item','world-internal','archived-genesis-plant','archived-genesis-pot')
+          AND (kind<>'cultivated-plant' OR container_id IS NOT NULL)
+          AND (access='public' OR (access='private' AND places.owner=?))
+          AND (? IS NULL OR entities.id=?) ORDER BY entities.id`,
         )
         .all(avatar.place_id, agentId, target, target)
     );
@@ -331,7 +351,11 @@ export class Embodiment {
           expectedVersion: avatar.version,
         });
       for (const entity of entities) {
-        if (entity.kind !== "plant" || this.targetBusy(entity.id)) continue;
+        if (
+          !["plant", "potted-plant"].includes(entity.kind) ||
+          this.targetBusy(entity.id)
+        )
+          continue;
         availableActions.push(
           {
             action: "set-moisture",
@@ -357,6 +381,11 @@ export class Embodiment {
         ? [/** @type {{seq:number,type:string,atMs:number}} */ ({ ...row })]
         : [];
     });
+    const island = this.hooks.islandLabels
+      ? this.db
+          .prepare("SELECT label FROM habitat_world_islands WHERE place_id=?")
+          .get(avatar.place_id)
+      : undefined;
     const visible = {
       logicalMs: world.logical_ms,
       avatar: {
@@ -366,6 +395,7 @@ export class Embodiment {
       },
       place: {
         id: avatar.place_id,
+        ...(island && { label: String(island.label) }),
         ...(visit && {
           visit: { id: visit.visitId, ownerAgentId: visit.ownerAgentId },
         }),
@@ -499,7 +529,7 @@ export class Embodiment {
       return { status: "succeeded", eventSeq };
     }
     const [entity] = this.#visibleEntities(avatar, agentId, target);
-    if (!entity || entity.kind !== "plant")
+    if (!entity || !["plant", "potted-plant"].includes(entity.kind))
       return reject("GAIA_TARGET_UNAVAILABLE");
     if (activity || this.targetBusy(entity.id))
       return reject("GAIA_ACTIVITY_BUSY");
@@ -552,7 +582,7 @@ export class Embodiment {
         JOIN entities AS actor ON actor.id=avatars.entity_id
         JOIN entities AS target ON target.id=? AND target.place_id=actor.place_id
         JOIN places ON places.id=actor.place_id
-        WHERE actor.id=? AND actor.place_id=? AND target.kind='plant'
+        WHERE actor.id=? AND actor.place_id=? AND target.kind IN ('plant','potted-plant')
         AND (places.access='public' OR (places.access='private' AND places.owner=avatars.agent_id))`,
       )
       .get(activity.target_id, avatarId, activity.place_id);

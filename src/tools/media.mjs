@@ -1,4 +1,10 @@
 import { mergeProtection } from "../memory/protection.mjs";
+import {
+  isWorldMedia,
+  mergeMediaRecords,
+  syncMediaPath,
+  WORLD_MEDIA_DIR,
+} from "../core/media-record.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -39,17 +45,45 @@ export function imageMime(buffer) {
   throw Error("INVALID_IMAGE");
 }
 export class MediaStore {
-  constructor(root, { fetchBuffer = downloadImage, decode = decodeGif } = {}) {
+  constructor(
+    root,
+    {
+      fetchBuffer = downloadImage,
+      decode = decodeGif,
+      worldRoot = path.join(path.dirname(root), WORLD_MEDIA_DIR),
+    } = {},
+  ) {
     this.root = root;
+    this.worldRoot = worldRoot;
     this.fetchBuffer = fetchBuffer;
     this.decode = decode;
     this.activeAnimations = 0;
     this.activeDownloads = 0;
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   }
-  dir(agentId) {
+  dir(agentId, root = this.root) {
     if (!/^[a-z][a-z0-9_-]{0,63}$/.test(agentId)) throw Error("INVALID_AGENT");
-    return path.join(this.root, agentId);
+    return path.join(root, agentId);
+  }
+  #location(agentId, id) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("INVALID_MEDIA_ID");
+    const world = this.dir(agentId, this.worldRoot);
+    if (
+      [".json", ".bin"].some((ext) => fs.existsSync(path.join(world, id + ext)))
+    )
+      return world;
+    return this.dir(agentId);
+  }
+  #ids(agentId) {
+    const roots = [this.root, this.worldRoot];
+    const ids = new Set();
+    for (const root of roots) {
+      const dir = this.dir(agentId, root);
+      if (!fs.existsSync(dir)) continue;
+      for (const file of fs.readdirSync(dir))
+        if (/^[a-f0-9]{64}\.json$/.test(file)) ids.add(file.slice(0, -5));
+    }
+    return [...ids];
   }
   put(agentId, buffer, mimeType, meta = {}) {
     if (
@@ -65,68 +99,46 @@ export class MediaStore {
       (mimeType === "image/gif" ? MAX_IMAGE_SOURCE_BYTES : MAX_STATIC_BYTES)
     )
       throw Error("IMAGE_TOO_LARGE");
-    const id = createHash("sha256").update(buffer).digest("hex"),
-      dir = this.dir(agentId);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(dir, id + ".bin"), buffer, { mode: 0o600 });
-    const existing = this.metadata(agentId, id);
-    atomicJSON(path.join(dir, id + ".json"), {
-      ...existing,
+    const id = createHash("sha256").update(buffer).digest("hex");
+    const location = this.#location(agentId, id);
+    const world = this.dir(agentId, this.worldRoot);
+    const existing = this.#metadataAt(location, id);
+    if (location !== world && isWorldMedia(existing))
+      throw Error("MEDIA_NOT_FOUND");
+    // A partial world record must not fall back to a less restricted channel
+    // copy or be replaced with ordinary metadata.
+    if (location === world && !existing) throw Error("MEDIA_NOT_FOUND");
+    const record = {
+      ...mergeMediaRecords(existing, meta),
       id,
       mimeType,
       bytes: buffer.length,
-      ...meta,
-      ...mergeProtection(existing, meta),
-      protectedOperations:
-        existing?.protectedOperations || meta.protectedOperations || false,
-      protectedRepositories: [
-        ...new Set([
-          ...(existing?.protectedRepositories || []),
-          ...(meta.protectedRepositories || []),
-        ]),
-      ],
-      sources: [
-        ...(existing?.sources ||
-          (existing?.conversation
-            ? [
-                {
-                  conversation: existing.conversation,
-                  eventId: existing.sourceEventId || null,
-                  type: existing.sourceType,
-                  index: existing.sourceIndex,
-                },
-              ]
-            : [])),
-        ...(meta.sources || []),
-        ...(meta.conversation
-          ? [
-              {
-                conversation: meta.conversation,
-                eventId: meta.sourceEventId || null,
-                type: meta.sourceType,
-                index: meta.sourceIndex,
-              },
-            ]
-          : []),
-      ].filter(
-        (x, i, all) =>
-          all.findIndex(
-            (y) =>
-              y.conversation === x.conversation &&
-              y.eventId === x.eventId &&
-              y.type === x.type &&
-              y.index === x.index,
-          ) === i,
-      ),
-    });
+    };
+    const dir = location === world || isWorldMedia(record) ? world : location;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, id + ".bin"), buffer, { mode: 0o600 });
+    atomicJSON(path.join(dir, id + ".json"), record);
+    if (dir === world && location !== world && existing) {
+      for (const ext of [".bin", ".json"])
+        syncMediaPath(path.join(dir, id + ext));
+      for (const folder of [dir, this.worldRoot, path.dirname(this.worldRoot)])
+        syncMediaPath(folder, true);
+      fs.rmSync(path.join(location, id + ".json"), { force: true });
+      fs.rmSync(path.join(location, id + ".bin"), { force: true });
+      syncMediaPath(location, true);
+    }
     return { id, mimeType, bytes: buffer.length };
   }
   metadata(agentId, id) {
-    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("INVALID_MEDIA_ID");
+    const dir = this.#location(agentId, id);
+    const record = this.#metadataAt(dir, id);
+    return dir !== this.dir(agentId, this.worldRoot) && isWorldMedia(record)
+      ? null
+      : record;
+  }
+  #metadataAt(dir, id) {
     try {
-      return JSON.parse(
-        fs.readFileSync(path.join(this.dir(agentId), id + ".json"), "utf8"),
-      );
+      return JSON.parse(fs.readFileSync(path.join(dir, id + ".json"), "utf8"));
     } catch {
       return null;
     }
@@ -137,7 +149,7 @@ export class MediaStore {
     return {
       type: "image",
       data: fs
-        .readFileSync(path.join(this.dir(agentId), id + ".bin"))
+        .readFileSync(path.join(this.#location(agentId, id), id + ".bin"))
         .toString("base64"),
       mimeType: meta.mimeType,
     };
@@ -146,7 +158,9 @@ export class MediaStore {
     if (signal?.aborted) throw Error("ABORTED");
     const meta = this.metadata(agentId, id);
     if (!meta) throw Error("MEDIA_NOT_FOUND");
-    const data = fs.readFileSync(path.join(this.dir(agentId), id + ".bin"));
+    const data = fs.readFileSync(
+      path.join(this.#location(agentId, id), id + ".bin"),
+    );
     const media = { id, mimeType: meta.mimeType, bytes: data.length };
     if (hasOtherAnimation(data, meta.mimeType))
       throw Error("ANIMATION_FORMAT_UNSUPPORTED_USE_GIF");
@@ -227,11 +241,9 @@ export class MediaStore {
     return { type: "image", data: { file: "base64://" + image.data } };
   }
   cachedSource(agentId, eventId, index) {
-    const dir = this.dir(agentId);
-    if (!eventId || !fs.existsSync(dir)) return null;
-    for (const file of fs.readdirSync(dir)) {
-      if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
-      const meta = this.metadata(agentId, file.slice(0, -5));
+    if (!eventId) return null;
+    for (const id of this.#ids(agentId)) {
+      const meta = this.metadata(agentId, id);
       if (
         meta?.sources?.some(
           (source) =>
@@ -239,7 +251,7 @@ export class MediaStore {
             source.type === "image" &&
             source.index === index,
         ) &&
-        fs.existsSync(path.join(dir, meta.id + ".bin"))
+        fs.existsSync(path.join(this.#location(agentId, id), id + ".bin"))
       )
         return { id: meta.id, mimeType: meta.mimeType, bytes: meta.bytes };
     }
@@ -319,7 +331,7 @@ export class MediaStore {
       tags.some((s) => typeof s !== "string" || s.length > 80)
     )
       throw Error("INVALID_STICKER");
-    atomicJSON(path.join(this.dir(agentId), id + ".json"), {
+    atomicJSON(path.join(this.#location(agentId, id), id + ".json"), {
       ...meta,
       sticker: true,
       title,
@@ -328,24 +340,16 @@ export class MediaStore {
     return { id, title, tags };
   }
   list(agentId, query = "") {
-    const dir = this.dir(agentId);
-    if (!fs.existsSync(dir)) return [];
-    return fs
-      .readdirSync(dir)
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")))
+    return this.#ids(agentId)
+      .map((id) => this.metadata(agentId, id))
       .filter(
-        (x) => x.sticker && JSON.stringify([x.title, x.tags]).includes(query),
+        (x) => x?.sticker && JSON.stringify([x.title, x.tags]).includes(query),
       )
       .slice(0, 30);
   }
   saved(agentId, { query = "", offset = 0, limit = 10 } = {}) {
-    const dir = this.dir(agentId);
-    if (!fs.existsSync(dir)) return { items: [], nextOffset: null };
-    const rows = fs
-      .readdirSync(dir)
-      .filter((f) => /^[a-f0-9]{64}\.json$/.test(f))
-      .map((f) => this.metadata(agentId, f.slice(0, -5)))
+    const rows = this.#ids(agentId)
+      .map((id) => this.metadata(agentId, id))
       .filter(
         (x) =>
           x &&

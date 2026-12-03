@@ -1,6 +1,7 @@
 // @ts-check
+import { gardenReceiptActorMatches } from "./property-economy.mjs";
 import { createHash } from "node:crypto";
-import { canonical } from "../backends/session-contract.mjs";
+import { canonical } from "../core/canonical-value.mjs";
 import { Board } from "../core/board.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 
@@ -26,10 +27,19 @@ export function habitatSourceRequest(world, agentId, requestId) {
 /** @param {import("./kernel.mjs").WorldKernel} world
  * @param {{worldId:string,avatar:{id:string},place:{id:string}}} view
  * @param {{requestId:string,operation:string,target:string,expectedVersion:number,parameters:Record<string,unknown>}} args
- * @param {string} agentId @param {string} generation */
-export function reserveHabitatSource(world, view, args, agentId, generation) {
+ * @param {string} agentId @param {string} generation @param {string} [sharedRequestId] */
+export function reserveHabitatSource(
+  world,
+  view,
+  args,
+  agentId,
+  generation,
+  sharedRequestId,
+) {
   const digest = hash(args);
-  const source = hash([view.worldId, agentId, generation, args.requestId]);
+  const source =
+    sharedRequestId ??
+    hash([view.worldId, agentId, generation, args.requestId]);
   return withImmediateTransaction(world.db, () => {
     if (
       world.db
@@ -68,6 +78,20 @@ export function reserveHabitatSource(world, view, args, agentId, generation) {
   });
 }
 
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} agentId @param {string} requestId @param {string} generation */
+export function currentGardenReceipt(db, agentId, requestId, generation) {
+  const row = db
+    .prepare(
+      `SELECT seq,actor_generation FROM property_garden_actions
+      WHERE actor_kind='agent' AND actor_id=? AND request_id=?`,
+    )
+    .get(agentId, requestId);
+  return row &&
+    gardenReceiptActorMatches(db, agentId, generation, row.actor_generation)
+    ? { seq: row.seq }
+    : undefined;
+}
+
 /** @param {any} runtime @param {SourceRequest} request @param {string} agentId */
 export function authoritativeHabitatReceipt(runtime, request, agentId) {
   switch (request.target) {
@@ -86,13 +110,22 @@ export function authoritativeHabitatReceipt(runtime, request, agentId) {
         : undefined;
     }
     case "service:garden": {
-      const row = runtime.home.garden.db
-        .prepare(
-          `SELECT seq,at,json_extract(result,'$.revision') AS revision FROM garden_actions
-            WHERE actor_kind='agent' AND actor_id=? AND request_id=?`,
-        )
+      const statement =
+        "SELECT seq,at,actor_generation,json_extract(result,'$.revision') AS revision FROM";
+      const predicate =
+        "WHERE actor_kind='agent' AND actor_id=? AND request_id=?";
+      const world = runtime.gaia.gardenPropertyWorld();
+      const row = world?.db
+        .prepare(`${statement} property_garden_actions ${predicate}`)
         .get(agentId, request.source_key);
-      return row
+      return row &&
+        world &&
+        gardenReceiptActorMatches(
+          world.db,
+          agentId,
+          request.generation,
+          row.actor_generation,
+        )
         ? {
             domain: "garden",
             id: String(row.seq),
@@ -102,7 +135,7 @@ export function authoritativeHabitatReceipt(runtime, request, agentId) {
         : undefined;
     }
     case "service:board":
-      return new Board(runtime.memory.db).actionReceipt(
+      return new Board(runtime.gaia.layoutDatabase()).actionReceipt(
         { kind: "agent", id: agentId },
         request.source_key,
       );

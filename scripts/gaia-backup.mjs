@@ -1,4 +1,6 @@
 // @ts-check
+import path from "node:path";
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
 import { parseArgs } from "node:util";
 import { classifyError } from "../src/core/diagnostics.mjs";
 import {
@@ -13,7 +15,7 @@ async function main([command, ...args]) {
   if (command !== "backup" && command !== "restore") throw invalid();
   const names =
     command === "backup"
-      ? ["world", "memory", "destination"]
+      ? ["data", "config", "world", "memory", "destination"]
       : ["source", "destination"];
   /** @type {Record<string,{type:"string"}>} */
   const options = Object.fromEntries(
@@ -27,7 +29,21 @@ async function main([command, ...args]) {
   }
   const { world, memory, source, destination } = values;
   if (!destination?.trim()) throw invalid();
-  if (command === "backup" && world?.trim() && memory?.trim())
+  if (command === "backup" && values.data?.trim() && !world && !memory) {
+    const active = selectedWorldPaths(path.resolve(values.data), values.config);
+    return createGaiaCheckpoint({
+      world: path.join(path.dirname(active.config), "gaia", "gaia.sqlite"),
+      memory: path.join(active.data, "memory.sqlite"),
+      destination,
+    });
+  }
+  if (
+    command === "backup" &&
+    !values.data &&
+    !values.config &&
+    world?.trim() &&
+    memory?.trim()
+  )
     return createGaiaCheckpoint({ world, memory, destination });
   if (command === "restore" && source?.trim())
     return restoreGaiaCheckpoint({ source, destination });

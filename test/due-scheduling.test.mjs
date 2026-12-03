@@ -1,3 +1,7 @@
+import {
+  attachWorldEvidence,
+  worldEvidenceConnection,
+} from "../src/dream/board-history.mjs";
 import { withExportManifest } from "../src/memory/export-format.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -169,10 +173,13 @@ test("legacy chat state upgrades on write, preserves unknown fields and rejects 
 test("a lost derived table is rebuilt from authoritative state without changing export contents", (t) => {
   const f = fixture(t),
     m = f.store.bind("agent-0");
+  f.runtime.gaia.publicWorld();
   m.setState("group:20000", { wakeConfig: { sleepUntil: 100 } });
   const before = m.export().tables;
   f.store.db.exec("DROP TABLE conversation_due");
   const reopened = new MemoryStore(f.store.file);
+  const evidence = worldEvidenceConnection(f.store.db);
+  attachWorldEvidence(reopened.db, evidence.file, evidence.worldId);
   try {
     assert.equal(reopened.due.ready(100).length, 1);
     assert.deepEqual(reopened.bind("agent-0").export().tables, before);

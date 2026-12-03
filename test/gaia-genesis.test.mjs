@@ -1,8 +1,12 @@
+import { readState, writeState } from "../src/core/state-file.mjs";
+import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
+import { realpathSync } from "node:fs";
+import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { execFile, fork, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -11,7 +15,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { RULES } from "../src/gaia/fixture.mjs";
+import { RULES } from "../src/gaia/ecology-pot.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 
 const exec = promisify(execFile);
@@ -59,6 +63,13 @@ function fixture(t, options = {}) {
   });
   const world = connect(file, true);
   world.initialize();
+  writeState(path.join(directory, "standalone-world.json"), {
+    format: 1,
+    phase: "ready",
+    directory: realpathSync(directory),
+    worldId: world.clockState().worldId,
+  });
+  seedGenesisPlant(world);
   return { directory, cleanup, file, world, time, connect, close };
 }
 
@@ -200,7 +211,6 @@ test("Genesis persists topology, ownership, entity versions and rule causality",
   const f = fixture(t);
   const initialized = f.world.status();
   assert.ok(initialized.worldId);
-  assert.equal(initialized.fixture, "genesis");
   const independent = f.connect(path.join(f.directory, "another.sqlite"), true);
   const another = independent.initialize();
   assert.notEqual(another.worldId, initialized.worldId);
@@ -484,12 +494,217 @@ test("Genesis restores a consistent online backup with pending rules and receipt
   assert.equal(plant(restored).state.moist, false);
 });
 
+test("Genesis retries standalone initialization after a hard exit before descriptor publication", async (t) => {
+  const { directory } = tempDir(t);
+  const marker = path.join(directory, "standalone-world.json");
+  const lockFile = path.join(directory, "process.lock");
+  const live = acquireProcessLock(directory);
+  try {
+    const before = readState(lockFile);
+    await assert.rejects(cliJson(directory, "init"), (error) =>
+      /DATA_DIRECTORY_LOCKED/.test(error.stderr),
+    );
+    assert.deepEqual(readState(lockFile), before);
+    assert.equal(existsSync(marker), false);
+  } finally {
+    live.release();
+  }
+  await assert.rejects(
+    exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs";
+         import path from "node:path";
+         import { fileURLToPath } from "node:url";
+         const [directory, cliUrl] = process.argv.slice(1);
+         const rename = fs.renameSync;
+         fs.renameSync = (source, target) => {
+           if (path.basename(target) === "standalone-world.json") process.exit(79);
+           rename(source, target);
+         };
+         process.argv = [process.execPath, fileURLToPath(cliUrl), "init", "--data", directory];
+         await import(cliUrl);`,
+        directory,
+        new URL("../src/gaia/cli.mjs", import.meta.url).href,
+      ],
+      { timeout: 30_000 },
+    ),
+    { code: 79 },
+  );
+  assert.ok(existsSync(lockFile));
+  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(path.join(directory, "gaia.sqlite")), false);
+
+  const recovered = await cliJson(directory, "init");
+  assert.ok(recovered.worldId);
+  assert.deepEqual(readState(marker), {
+    format: 1,
+    phase: "ready",
+    directory: realpathSync(directory),
+    worldId: recovered.worldId,
+  });
+  assert.equal(existsSync(lockFile), false);
+  assert.deepEqual(await cliJson(directory, "init"), recovered);
+});
+
+test("Genesis resumes standalone initialization after a hard exit and honors a live lock", async (t) => {
+  const { directory } = tempDir(t);
+  const marker = path.join(directory, "standalone-world.json");
+  const lockFile = path.join(directory, "process.lock");
+  await assert.rejects(
+    exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs";
+       import path from "node:path";
+       import { fileURLToPath } from "node:url";
+       const [directory, cliUrl] = process.argv.slice(1);
+       const rename = fs.renameSync;
+       fs.renameSync = (source, target) => {
+         rename(source, target);
+         if (path.basename(target) === "standalone-world.json") process.exit(79);
+       };
+       process.argv = [process.execPath, fileURLToPath(cliUrl), "init", "--data", directory];
+       await import(cliUrl);`,
+        directory,
+        new URL("../src/gaia/cli.mjs", import.meta.url).href,
+      ],
+      { timeout: 30_000 },
+    ),
+    { code: 79 },
+  );
+  const interrupted = readState(marker);
+  assert.equal(interrupted.phase, "initializing");
+  assert.ok(existsSync(lockFile));
+  assert.equal(existsSync(path.join(directory, "gaia.sqlite")), false);
+
+  const recovered = await cliJson(directory, "init");
+  assert.equal(recovered.worldId, interrupted.worldId);
+  assert.equal(readState(marker).phase, "ready");
+  assert.equal(existsSync(lockFile), false);
+
+  const live = acquireProcessLock(directory);
+  try {
+    const before = readState(lockFile);
+    await assert.rejects(cliJson(directory, "init"), (error) =>
+      /DATA_DIRECTORY_LOCKED/.test(error.stderr),
+    );
+    assert.deepEqual(readState(lockFile), before);
+  } finally {
+    live.release();
+  }
+  assert.deepEqual(await cliJson(directory, "init"), recovered);
+});
+
+test("Genesis recovers an initializing database left empty by WAL setup", async (t) => {
+  const { directory } = tempDir(t);
+  const marker = path.join(directory, "standalone-world.json");
+  const file = path.join(directory, "gaia.sqlite");
+  await assert.rejects(
+    exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { DatabaseSync } from "node:sqlite";
+         import { fileURLToPath } from "node:url";
+         const [directory, cliUrl] = process.argv.slice(1);
+         const exec = DatabaseSync.prototype.exec;
+         DatabaseSync.prototype.exec = function (sql) {
+           exec.call(this, sql);
+           if (sql === "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL") process.exit(79);
+         };
+         process.argv = [process.execPath, fileURLToPath(cliUrl), "init", "--data", directory];
+         await import(cliUrl);`,
+        directory,
+        new URL("../src/gaia/cli.mjs", import.meta.url).href,
+      ],
+      { timeout: 30_000 },
+    ),
+    { code: 79 },
+  );
+  const interrupted = readState(marker);
+  assert.equal(interrupted.phase, "initializing");
+  assert.ok(readFileSync(file).length > 0);
+  const empty = new DatabaseSync(file, { readOnly: true });
+  try {
+    assert.equal(
+      empty.prepare("PRAGMA application_id").get().application_id,
+      0,
+    );
+    assert.equal(empty.prepare("PRAGMA user_version").get().user_version, 0);
+    assert.deepEqual(empty.prepare("SELECT name FROM sqlite_schema").all(), []);
+  } finally {
+    empty.close();
+  }
+  const recovered = await cliJson(directory, "init");
+  assert.equal(recovered.worldId, interrupted.worldId);
+  assert.equal(readState(marker).phase, "ready");
+  assert.deepEqual(await cliJson(directory, "init"), recovered);
+});
+
+test("Genesis refuses to adopt a populated database during standalone initialization", async (t) => {
+  const { directory } = tempDir(t);
+  const file = path.join(directory, "gaia.sqlite");
+  const marker = path.join(directory, "standalone-world.json");
+  const record = {
+    format: 1,
+    phase: "initializing",
+    directory: realpathSync(directory),
+    worldId: randomUUID(),
+  };
+  writeState(marker, record);
+  const foreign = new DatabaseSync(file);
+  foreign.exec(
+    "CREATE TABLE fixture(id INTEGER); INSERT INTO fixture VALUES(1)",
+  );
+  foreign.close();
+  const original = readFileSync(file);
+  await assert.rejects(cliJson(directory, "init"), (error) =>
+    /GAIA_DATABASE_INCOMPATIBLE/.test(error.stderr),
+  );
+  assert.deepEqual(readFileSync(file), original);
+  assert.deepEqual(readState(marker), record);
+});
+
+test("Genesis refuses an empty replacement at a ready standalone authority", async (t) => {
+  const { directory } = tempDir(t);
+  const file = path.join(directory, "gaia.sqlite");
+  const marker = path.join(directory, "standalone-world.json");
+  const record = {
+    format: 1,
+    phase: "ready",
+    directory: realpathSync(directory),
+    worldId: randomUUID(),
+  };
+  writeState(marker, record);
+  const replacement = new DatabaseSync(file);
+  replacement.exec("PRAGMA journal_mode=WAL");
+  replacement.close();
+  const original = readFileSync(file);
+  assert.ok(original.length > 0);
+  await assert.rejects(cliJson(directory, "init"), (error) =>
+    /GAIA_DATABASE_INCOMPATIBLE/.test(error.stderr),
+  );
+  assert.deepEqual(readFileSync(file), original);
+  assert.deepEqual(readState(marker), record);
+});
+
 test("Genesis runs in a standalone process and survives a forced process exit", async (t) => {
   const temporary = tempDir(t);
   const { directory } = temporary;
   await assert.rejects(cliJson(directory, "status"));
   assert.equal(existsSync(path.join(directory, "gaia.sqlite")), false);
-  await cliJson(directory, "init");
+  const fresh = await cliJson(directory, "init");
+  assert.deepEqual(fresh.entities, []);
+  assert.deepEqual(fresh.pendingRules, []);
+  const kernel = new WorldKernel(path.join(directory, "gaia.sqlite"));
+  seedGenesisPlant(kernel);
+  kernel.close();
   const pause = randomUUID();
   await cliJson(directory, "pause", "--request-id", pause);
   const first = await openRunner(temporary);

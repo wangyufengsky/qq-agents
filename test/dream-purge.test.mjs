@@ -1,3 +1,7 @@
+import {
+  attachWorldEvidence,
+  worldEvidenceConnection,
+} from "../src/dream/board-history.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -271,6 +275,7 @@ test("admin deletion reaches a previously merged destination and its audit histo
 
 test("reopening an existing schema 9 installs diary deletion and sanitizes old dangling evidence", (t) => {
   const { runtime, store } = fixture(t);
+  runtime.gaia.publicWorld();
   const m = store.bind(role);
   const { db } = store;
   const older = append(m, "legacy-deleted", secret);
@@ -303,6 +308,8 @@ test("reopening an existing schema 9 installs diary deletion and sanitizes old d
   );
 
   const reopened = new MemoryStore(store.file);
+  const evidence = worldEvidenceConnection(store.db);
+  attachWorldEvidence(reopened.db, evidence.file, evidence.worldId);
   t.after(() => reopened.close());
   assert.equal(
     reopened.db.prepare("PRAGMA user_version").get().user_version,

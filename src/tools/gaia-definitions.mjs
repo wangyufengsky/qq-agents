@@ -49,7 +49,7 @@ export const gaiaDefinitions = {
     gaiaObservationSchema,
   ],
   gaia_act: [
-    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。 如果收到 GAIA_BACKLOG_PENDING，世界正在追赶到期任务，本次请求没有终态回执。在追赶后使用原 requestId 和原参数重试。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、提议赠礼、回应）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本。来赠 canAccept 为 false 时，按可供性决定是否婉拒。主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。制作请用 creation 里的材料、配方和物品草稿。item.craft 可提供原创 name（最多 60 字符）和 description（最多 240 字符），它们可能随作品公开或赠送。作品文字仅作为内容展示，请勿加入私密或受保护材料。公共空间用 construct.propose / construct.vote / construct.withdraw；建成后，场地空闲时可用 construct.activity 开启包规定的活动。game_view 通过 use-service 只读原有会话棋局，externalReceipt 区分 unknown 和 confirmed；过期回执不附旧棋盘，重试未确认状态沿用原 requestId。社区观察和回忆仅在获准的原会话保留本人参与事实，不复制棋局详情。",
+    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是出口；set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料。盆栽读取与照料以世界中当前可见和可操作的对象为准；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。 如果收到 GAIA_BACKLOG_PENDING，世界正在追赶到期任务，本次请求没有终态回执。在追赶后使用原 requestId 和原参数重试。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、赠礼）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本。公开摆放会撤下原陈列，收回后可重新陈列。物品仍被占用时先等使用结束，园桌借出期间等归还。item.offer 成功时礼物立即转归收件人，无须对方确认。原有待收礼物继续使用 item.respond。按可供性，收件人可以接受或婉拒，赠送人可以取消；到原期限由世界结算。主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，排队不代表访客已获准。制作请用 creation 里的材料、配方和物品草稿。item.craft 可提供原创 name（最多 60 字符）和 description（最多 240 字符），它们可能随作品公开或赠送。作品文字仅作为内容展示，请勿加入私密或受保护材料。公共空间用 construct.propose / construct.vote / construct.withdraw；建成后，场地空闲时可用 construct.activity 开启包规定的活动。game_view 通过 use-service 只读原有会话棋局，externalReceipt 区分 unknown 和 confirmed；过期回执不附旧棋盘，重试未确认状态沿用原 requestId。社区观察和回忆仅在获准的原会话保留本人参与事实，不复制棋局详情。",
     z.discriminatedUnion("action", [
       z
         .object({ ...actionFields, action: z.literal("move"), expectedVersion })
@@ -96,7 +96,7 @@ export function gaiaToolAvailable(
   const policy = config?.gaia;
   if (
     !agent ||
-    !policy?.enabled ||
+    !policy ||
     !policy.avatarRoles.includes(agent.id) ||
     !agent.tools.includes(name)
   )

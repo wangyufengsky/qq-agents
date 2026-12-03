@@ -23,10 +23,10 @@ test("management console opens the garden, edits its catalog and trades from the
   );
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
-  const { runtime } = fixture(t, { cfg });
-  keepNeutralWeather(runtime.home.garden);
   let now = 1_800_000_000_000;
-  runtime.clock = () => now;
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
+  keepNeutralWeather(runtime.home.garden);
   const admin = randomUUID();
   const server = createServer({ runtime, token: admin, allowLive: true });
   t.after(() => server.close());
@@ -37,10 +37,10 @@ test("management console opens the garden, edits its catalog and trades from the
   });
   const jsErrors = [];
   page.on("pageerror", (error) => jsErrors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(admin);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   assert.deepEqual(jsErrors, []);
   await page.getByLabel("初始资金").fill("0");
   await page.getByRole("button", { name: "开园", exact: true }).click();
@@ -190,6 +190,7 @@ test("management console opens the garden, edits its catalog and trades from the
     view.style.zoom = "";
   });
   now += HOUR / 4;
+  runtime.syncGaia();
   await page.getByRole("button", { name: "刷新花园" }).click();
   await page.getByRole("button", { name: /第 2 块 · 可收成/ }).click();
   assert.equal(await detail.getAttribute("data-garden-detail"), "2");
@@ -271,6 +272,7 @@ test("management console opens the garden, edits its catalog and trades from the
   await detail.getByRole("button", { name: "播种" }).click();
   await secondPlot.getByText("蓝雨绣球", { exact: true }).waitFor();
   now += (2 * HOUR) / 4;
+  runtime.syncGaia();
   await page.getByRole("button", { name: "刷新花园" }).click();
   await secondPlot.getByText("雾紫绣球", { exact: true }).waitFor();
   await secondPlot.getByText("开花", { exact: true }).waitFor();
@@ -299,10 +301,10 @@ test("weather form copies a variant, saves conditional weights, and previews exc
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "开园", exact: true }).click();
   await page.getByText("已开园", { exact: true }).waitFor();
   await page.getByRole("button", { name: "花园设置", exact: true }).click();
@@ -353,11 +355,11 @@ test("daily event form saves conditional variants, previews no event, and drives
   assert.ok(executablePath);
   const cfg = config(1);
   cfg.desktopHome.enabled = true;
-  const { runtime } = fixture(t, { cfg });
+  let now = 1_800_000_000_000;
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
   const garden = runtime.home.garden;
   keepNeutralWeather(garden);
-  let now = 1_800_000_000_000;
-  runtime.clock = () => now;
   const token = randomUUID();
   const server = createServer({ runtime, token, allowLive: true });
   t.after(() => server.close());
@@ -366,10 +368,10 @@ test("daily event form saves conditional variants, previews no event, and drives
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "开园", exact: true }).click();
   await page.getByText("已开园", { exact: true }).waitFor();
   const form = page.locator("[data-garden-settings]");
@@ -408,6 +410,9 @@ test("daily event form saves conditional variants, previews no event, and drives
   await trial.getByRole("button", { name: "计算事件概率" }).click();
   await trial.getByText(/小偷踩点.*100%.*入池/).waitFor();
   now += 24 * HOUR;
+  assert.equal(garden.read(now).event, null);
+  runtime.syncGaia();
+  assert.equal(garden.read(now).event?.id, "2:thief");
   await page.getByRole("button", { name: "刷新花园" }).click();
   await page.getByRole("button", { name: "今日事件", exact: true }).click();
   await page.getByRole("button", { name: "驱赶小偷", exact: true }).click();
@@ -419,7 +424,9 @@ test("daily event form saves conditional variants, previews no event, and drives
 test("merchant shelf and gift delivery work at 430 px without exposing the note in shared records", async (t) => {
   const cfg = config(2);
   cfg.desktopHome.enabled = true;
-  const { runtime } = fixture(t, { cfg });
+  const start = 1_800_000_000_000;
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(start) });
+  runtime.initializeRuntime();
   const { garden } = runtime.home;
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();
@@ -431,8 +438,6 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
     { giftId: "dried-fish", stock: 3 },
     { giftId: "catnip-candy", stock: 2 },
   ];
-  const start = 1_800_000_000_000;
-  runtime.clock = () => start;
   garden.initialize(start, settings);
   runtime.desktopVisits.command({
     client: randomUUID(),
@@ -448,10 +453,10 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
   });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 430, height: 800 } });
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "今日事件", exact: true }).click();
   await page.getByRole("button", { name: "小礼物", exact: true }).click();
   const shelf = page.locator(".garden-merchant .garden-shelf");
@@ -580,10 +585,10 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
   const page = await browser.newPage({ viewport: { width: 375, height: 850 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "今日事件", exact: true }).click();
   const ticket = page.locator("[data-garden-ticket]");
   const target = ticket.getByLabel("选择一份收成");
@@ -669,6 +674,7 @@ test("the management garden builds facilities, crafts with two selected species 
   settings.weather = fixedWeather();
   settings.events.rate = 0;
   settings.initialBalance = 3000;
+  settings.roles = { "agent-0": runtime.home.generation("agent-0") };
   const cropIds = [
     "strawberry",
     "sunflower",
@@ -712,10 +718,10 @@ test("the management garden builds facilities, crafts with two selected species 
   const page = await browser.newPage({ viewport: { width: 375, height: 850 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   const tab = (name) =>
     page.locator(".garden-nav").getByRole("button", { name, exact: true });
   const status = page.locator("[data-garden-status]");
@@ -863,10 +869,10 @@ async function openEventSettings(t, prepare) {
   const page = await browser.newPage({ viewport: { width: 430, height: 850 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${await server.listen()}/`);
+  await page.goto(`http://127.0.0.1:${await server.listen()}/?view=garden`);
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
-  await page.getByRole("button", { name: "花园", exact: true }).click();
+  await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "花园设置", exact: true }).click();
   const form = page.locator("[data-garden-settings]");
   const expand = async (name) => {

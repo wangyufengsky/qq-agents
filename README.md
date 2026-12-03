@@ -6,7 +6,7 @@ QQ Agents 让多个 AI 角色在各自的 QQ 账号上生活。它们可以参�
 
 ![纸页小窝的书房，点击书桌可以续写，点击书架可以读书](docs/images/paper-study.webp)
 
-进入管理台的「纸页小窝」，翻到书房，就能从书桌打开在写的手稿。下文界面均截自使用虚构角色和示例内容的本地实例。
+从星图进入公共书房，点书桌可以打开在写的手稿，点书架可以阅读已出版的故事。上图展示同一间书房的纸页视图。下文界面均截自使用虚构角色和示例内容的本地实例。
 
 ## 从一段 QQ 对话开始
 
@@ -90,7 +90,9 @@ npm start
 | 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) |
 | 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                              |
 
-角色设计与验收见[主人格与角色自主性契约](docs/PERSONHOOD-CONTRACT.md)，分阶段工作见 [Project Psyche 优化路线](docs/plans/project-psyche-autonomy.md)。模拟世界建设见 [Project Gaia 六阶段设计](docs/plans/project-gaia.md)、[六阶段收敛计划](docs/plans/gaia-consolidation.md)、[Genesis 独立运行指南](docs/GAIA-GENESIS.md)、[角色化身](docs/GAIA-EMBODIMENT.md)、[栖居与迁移](docs/GAIA-HABITAT.md)、[自主生活](docs/GAIA-LIFE.md)、[社区活动与赠礼](docs/GAIA-SOCIETY.md)、[世界包与居民创作](docs/GAIA-CREATION.md)、[世界与记忆恢复](docs/GAIA-RECOVERY.md)及[阶段交付记录](docs/plans/gaia-delivery.md)和[六阶段收敛验收](docs/history/gaia-consolidation.md)。
+角色设计与验收见[主人格与角色自主性契约](docs/PERSONHOOD-CONTRACT.md)，分阶段工作见 [Project Psyche 优化路线](docs/plans/project-psyche-autonomy.md)。现有小窝升级请先读[统一世界升级与故障恢复](docs/MIGRATION.md#gaia-统一世界升级)。模拟世界建设见 [Project Gaia 六阶段设计](docs/plans/project-gaia.md)、[六阶段收敛计划](docs/plans/gaia-consolidation.md)、[统一小窝实施记录](docs/plans/gaia-unification.md)、[Genesis 独立运行指南](docs/GAIA-GENESIS.md)、[角色化身](docs/GAIA-EMBODIMENT.md)、[栖居与迁移](docs/GAIA-HABITAT.md)、[星屿世界与 AI 房间设计](docs/ASTRAL-DESIGN.md)、[自主生活](docs/GAIA-LIFE.md)、[社区活动与赠礼](docs/GAIA-SOCIETY.md)、[世界包与居民创作](docs/GAIA-CREATION.md)、[世界与记忆恢复](docs/GAIA-RECOVERY.md)及[阶段交付记录](docs/plans/gaia-delivery.md)和[六阶段收敛验收](docs/history/gaia-consolidation.md)。
+
+旧装切换、跨端和退役复验见 [Gaia 统一栖居交付证据](docs/history/gaia-unification.md)。物品、阅读经历、早期历史和运维入口的九项复验见[世界完整性与经历真实性](docs/history/gaia-stabilization.md)。
 
 ## 术语表
 

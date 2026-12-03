@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import {
+  importWorldStories,
+  reconcileWorldStories,
+} from "../src/gaia/habitat-room-import.mjs";
 import { createServer } from "../src/server.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -260,4 +264,62 @@ test("an idle AI opens a book, people and peers add text, and the opener publish
     ),
     /CAPABILITY_EXFILTRATION_BLOCKED/,
   );
+});
+
+test("moving a story and its old request receipt leaves the old tables unnecessary", (t) => {
+  const { runtime, store } = fixture(t);
+  const now = runtime.now();
+  const stories = runtime.home.stories;
+  const actor = { key: "admin", name: "你" };
+  const input = payload("open", {
+    title: "Fixture booklet",
+    text: "Fixture paragraph",
+  });
+  const original = stories.perform(actor, input, now);
+  const db = runtime.gaia.layoutDatabase();
+  store.db.exec(`
+    CREATE TABLE story_books(id TEXT PRIMARY KEY,shelf TEXT,updated_at INTEGER,search_text TEXT,document TEXT);
+    CREATE TABLE story_requests(actor TEXT,request_id TEXT,digest TEXT,receipt TEXT,PRIMARY KEY(actor,request_id));
+  `);
+  const book = db
+    .prepare(
+      "SELECT id,shelf,updated_at,search_text,document FROM habitat_story_books",
+    )
+    .get();
+  store.db
+    .prepare("INSERT INTO story_books VALUES(?,?,?,?,?)")
+    .run(...Object.values(book));
+  const request = db
+    .prepare(
+      "SELECT actor,request_id,digest,receipt FROM habitat_story_requests",
+    )
+    .get();
+  store.db
+    .prepare("INSERT INTO story_requests VALUES(?,?,?,?)")
+    .run(...Object.values(request));
+  db.exec(
+    "DELETE FROM habitat_story_books; DELETE FROM habitat_story_requests",
+  );
+  const imported = importWorldStories(store.db, db);
+  assert.equal(imported.habitat_story_books, 1);
+  assert.equal(imported.habitat_story_requests, 1);
+  assert.deepEqual(importWorldStories(store.db, db), imported);
+  db.exec("PRAGMA query_only=ON");
+  assert.deepEqual(reconcileWorldStories(store.db, db), imported);
+  db.exec("PRAGMA query_only=OFF");
+  store.db.exec("DROP TABLE story_books; DROP TABLE story_requests");
+  runtime.gaia.close();
+  assert.deepEqual(stories.perform(actor, input, now), original);
+  assert.throws(
+    () =>
+      stories.perform(actor, { ...input, text: "Different paragraph" }, now),
+    /STORY_REQUEST_CONFLICT/,
+  );
+  const restored = stories.perform(
+    actor,
+    { kind: "read", bookId: original.bookId },
+    now,
+  );
+  assert.equal(restored.title, "Fixture booklet");
+  assert.equal(restored.paragraphs[0].text, "Fixture paragraph");
 });

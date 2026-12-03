@@ -1,4 +1,5 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { DAY, gardenVariants, perillaVariants } from "./garden-rules.mjs";
 
 /** @typedef {import("./garden-service.mjs").State} State */
@@ -28,7 +29,9 @@ export class GardenAlmanac {
   /** @param {State} state @param {number} now */
   initialize(state, now) {
     const inserted = this.db
-      .prepare("INSERT OR IGNORE INTO garden_almanac_migration VALUES (1)")
+      .prepare(
+        `INSERT OR IGNORE INTO ${gardenRuleTables(this.db).garden_almanac_migration} VALUES (1)`,
+      )
       .run();
     if (!inserted.changes) return;
     /** @type {Map<string,RecordOfCrop>} */
@@ -58,7 +61,7 @@ export class GardenAlmanac {
     const uncertainDates = new Set();
     const archives = this.db
       .prepare(
-        "SELECT plant_id,crop_id,planted_clock,status,snapshot FROM garden_plant_archive",
+        `SELECT plant_id,crop_id,planted_clock,status,snapshot FROM ${gardenRuleTables(this.db).garden_plant_archive}`,
       )
       .all();
     for (const row of archives) {
@@ -73,7 +76,7 @@ export class GardenAlmanac {
     for (const row of this.db
       .prepare(
         `
-      SELECT clock,json_extract(detail,'$.cropId') AS cropId FROM garden_facts
+      SELECT clock,json_extract(detail,'$.cropId') AS cropId FROM ${gardenRuleTables(this.db).garden_facts}
       WHERE type='discovery' AND json_extract(detail,'$.phase')='seed'
     `,
       )
@@ -91,7 +94,7 @@ export class GardenAlmanac {
       SELECT json_extract(result,'$.harvestId') AS harvestId,
              json_extract(result,'$.plantId') AS plantId,
              json_extract(result,'$.variant') AS variant
-      FROM garden_actions WHERE action='harvest'
+      FROM ${gardenRuleTables(this.db).garden_actions} WHERE action='harvest'
     `,
       )
       .all();
@@ -99,7 +102,7 @@ export class GardenAlmanac {
     const facts = this.db
       .prepare(
         `
-      SELECT clock,detail,plants FROM garden_facts WHERE type='harvest' ORDER BY id
+      SELECT clock,detail,plants FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='harvest' ORDER BY id
     `,
       )
       .all();
@@ -122,7 +125,7 @@ export class GardenAlmanac {
     const unlinkedCrops = new Set();
     for (const lot of this.db
       .prepare(
-        "SELECT id,crop_id,quality,plant_id FROM garden_harvests ORDER BY rowid",
+        `SELECT id,crop_id,quality,plant_id FROM ${gardenRuleTables(this.db).garden_harvests} ORDER BY rowid`,
       )
       .all()) {
       const source = sources.get(lot.id);
@@ -197,7 +200,7 @@ export class GardenAlmanac {
     this.db
       .prepare(
         `
-      INSERT INTO garden_almanac VALUES (?,?,?,?,?,?,?)
+      INSERT INTO ${gardenRuleTables(this.db).garden_almanac} VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(crop_id) DO UPDATE SET planted_count=excluded.planted_count,
         harvest_count=excluded.harvest_count,best_quality=excluded.best_quality,
         variants=excluded.variants,first_day=excluded.first_day,updated_at=excluded.updated_at
@@ -219,7 +222,9 @@ export class GardenAlmanac {
   record(state, now, cropId, plants, change) {
     const harvest = change.kind === "harvest" ? change : undefined;
     const existing = this.db
-      .prepare("SELECT * FROM garden_almanac WHERE crop_id=?")
+      .prepare(
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_almanac} WHERE crop_id=?`,
+      )
       .get(cropId);
     const best = validQuality(existing?.best_quality)
       ? existing.best_quality
@@ -290,8 +295,11 @@ export class GardenAlmanac {
       },
     });
     const factId = Number(
-      this.db.prepare("SELECT id FROM garden_facts WHERE unique_key=?").get(key)
-        ?.id,
+      this.db
+        .prepare(
+          `SELECT id FROM ${gardenRuleTables(this.db).garden_facts} WHERE unique_key=?`,
+        )
+        .get(key)?.id,
     );
     return { kind: "almanac_unlock", title, detail, firstTime: true, factId };
   }
@@ -299,7 +307,9 @@ export class GardenAlmanac {
   /** @param {State["settings"]} settings */
   view(settings) {
     const entries = this.db
-      .prepare("SELECT * FROM garden_almanac ORDER BY crop_id")
+      .prepare(
+        `SELECT * FROM ${gardenRuleTables(this.db).garden_almanac} ORDER BY crop_id`,
+      )
       .all()
       .flatMap((row) => {
         const cropId = String(row.crop_id);
@@ -323,7 +333,7 @@ export class GardenAlmanac {
       });
     const newlyUnlocked = this.db
       .prepare(
-        "SELECT clock,detail FROM garden_facts WHERE type='almanac' ORDER BY id DESC LIMIT 4",
+        `SELECT clock,detail FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='almanac' ORDER BY id DESC LIMIT 4`,
       )
       .all()
       .map(({ clock, detail }) => {

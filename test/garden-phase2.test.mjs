@@ -7,8 +7,7 @@ import {
   subjectGardenView,
 } from "../src/home/garden-console.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GardenService } from "../src/home/garden-service.mjs";
-import { fixedWeather } from "./garden-fixtures.mjs";
+import { fixedWeather, withGardenSubject } from "./garden-fixtures.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
 const admin = { kind: "admin", id: "administrator" };
@@ -19,9 +18,12 @@ function setup(t, id, { weather = "cloud", run, customize } = {}) {
     role.subject.enabled = true;
     role.subject.maxToolCallsPerTurn = 20;
   }
-  const { runtime, store } = fixture(t, { cfg, run });
   let now = Date.UTC(2026, 0, 1);
-  runtime.clock = () => now;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run,
+    clock: () => new Date(now),
+  });
   let garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.turnLimit = 30;
@@ -76,9 +78,8 @@ function setup(t, id, { weather = "cloud", run, customize } = {}) {
     },
     reopen: () => {
       garden.syncClock(now, false);
-      const record = garden.calendar.events.stories.recordObservation;
-      garden = runtime.home.garden = new GardenService(store);
-      garden.calendar.events.stories.recordObservation = record;
+      runtime.gaia.close();
+      garden = runtime.home.garden;
       garden.syncClock(now, true);
     },
     overview: (actor = actors[0]) =>
@@ -124,9 +125,9 @@ test("parallel tool choices settle once and a pending cat letter survives reopen
   );
   const { id } = f.view().event;
   assert.equal(
-    f.store.db
+    f.garden.db
       .prepare(
-        "SELECT count(*) AS n FROM garden_event_followups WHERE status='pending'",
+        "SELECT count(*) AS n FROM ecology_garden_event_followups WHERE status='pending'",
       )
       .get().n,
     1,
@@ -137,8 +138,12 @@ test("parallel tool choices settle once and a pending cat letter survives reopen
   assert.equal(f.view().event.kind, "choice");
   assert.equal(f.view().followups.length, 1);
   assert.match(f.view().followups[0].title, /小猫/);
-  const chooser = f.overview(f.actors[0]);
-  const visitor = f.overview(f.actors[1]);
+  const confirm = (actor) =>
+    withGardenSubject(f.runtime, actor.id, (ctx) =>
+      f.runtime.callTool(ctx, "garden_read", { view: "overview" }),
+    );
+  const chooser = await confirm(f.actors[0]);
+  const visitor = await confirm(f.actors[1]);
   assert.equal(chooser.personalGifts.items.length, 1);
   assert.equal(visitor.personalGifts.items.length, 0);
   assert.equal(chooser.highlights[0].type, "event");
@@ -200,12 +205,13 @@ test("recreated actors neither receive the prior generation's cat gift nor inher
   f.act({ kind: "shelter", plot: 1 });
   f.advance(DAY);
   f.choose("share_shelter", f.actors[0]);
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  f.garden.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), f.actors[0].id);
   f.advance(DAY);
   assert.equal(
-    f.store.db.prepare("SELECT count(*) AS n FROM garden_items").get().n,
+    f.garden.db.prepare("SELECT count(*) AS n FROM property_garden_items").get()
+      .n,
     0,
   );
   assert.equal(
@@ -323,9 +329,9 @@ test("a bird grants the administrator only one feather on an undisturbed plot", 
       harvestEarly ? 0 : 1,
     );
     assert.equal(
-      f.store.db
+      f.garden.db
         .prepare(
-          "SELECT status FROM garden_event_followups WHERE trigger_day=3",
+          "SELECT status FROM ecology_garden_event_followups WHERE trigger_day=3",
         )
         .get().status,
       harvestEarly ? "cancelled" : "settled",
@@ -353,8 +359,8 @@ test("fence note evidence is limited to current-generation carers", (t) => {
   assert.ok(
     !f.overview(visitor).observations.some(({ kind }) => kind === "fence_note"),
   );
-  f.store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  f.garden.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run(randomUUID(), helper.id);
   assert.ok(
     !f.overview(helper).observations.some(({ kind }) => kind === "fence_note"),

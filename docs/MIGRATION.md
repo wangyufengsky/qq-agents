@@ -1,6 +1,61 @@
 # 迁移、部署与回退
 
-当前生产实例不由本项目启动、暂停、恢复或替换。本轮不运行任何真实 QQ 发送测试。以下步骤须在明确决定切换后执行。
+已有 QQ Agents 实例升级到统一世界时，先按下节只读盘点，约定维护窗口后再停写。来自其他桥接程序的聊天档案迁入步骤见后文“记忆预检与导入”。
+
+## Gaia 统一世界升级
+
+早于留言遇见表的安装按当时的正式升级规则迁入作者、回复关系、已阅提及和已读水位。保留原来可解释的关系、撤回状态和角色 ID，旧记录没有确认交付的正文范围或代际时继续保留未知。已有遇见表的安装原样对账，包括历史空缺和原序号。迁移核对每个角色到具体留言的来源关系。
+
+已有安装先用目标代码盘点。输出 `new` 或 `configured` 表示没有待迁入的数据库，新版可按原数据目录首次启动。输出 `legacy` 表示只有旧主库，`paired` 表示还要带上已有 Gaia 世界。即使原先关闭 Gaia，已有世界内的资产仍要迁入。公共布局在迁移中断或回退中的安装由工具检查两侧标记并确定最后的写入方。
+
+盘点已开放的安装返回 `active` 和活动世界标识；发布中断返回 `interrupted`，管理员可继续下方的发布与开放步骤。若主库缺失但仍有持久化世界、SQLite 边车或居民媒体等使用痕迹，启动和盘点均报告 `GAIA_MEMORY_DATABASE_MISSING`。保全目录，从同一切点找回 `memory.sqlite` 及其已提交的 WAL，并在独立副本核对。只放入预设素材的配置目录仍可首次启动。
+
+以下命令从目标代码目录运行。将三个环境变量设为私有绝对路径。数据目录指现有部署根目录。快照和候选使用两个尚未创建的目录，父目录须存在；候选和部署数据放在同一文件系统，以便原子发布。旧服务使用外置配置时，在 `inventory`、`snapshot` 和 `publish` 末尾均加相同的 `--config "$GAIA_CONFIG_FILE"`。
+
+```sh
+node scripts/gaia-unification.mjs inventory --data "$GAIA_DATA_ROOT"
+```
+
+### 取得停写切点
+
+按[更新手册](AI-UPDATE.md)记录代码版本、居民身份代际、模型会话、暂停、额度和未确认投递。保留旧发布、部署元数据、登录资料和私有配置的独立恢复副本。排空回合后正常停止 QQ Agents 和任何指向同一世界的独立运行器，确认启动器不会重新拉起旧进程。快照期间工具持有进程锁和数据库写锁，读取 WAL 已提交内容，逐文件核验有效配置、部署记录、图片、语音和本地文件。向其他设备转移证据时应把整个切点保存在私有位置。
+
+```sh
+set -e
+node scripts/gaia-unification.mjs snapshot --data "$GAIA_DATA_ROOT" --destination "$GAIA_CUT_DIR"
+node scripts/gaia-unification.mjs verify --snapshot "$GAIA_CUT_DIR"
+node scripts/gaia-unification.mjs stage --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs migrate --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs reconcile --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs retire --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+```
+
+`migrate` 按领域在候选世界内逐批提交，原请求回执、活动、预算和 Life 水位一并迁入。检查候选的 `reconciliation.json`，其中分别记录生态、财产、活动、房间、布局、故事、布告、历史和资源的对账结果。工具核对逐条内容，并从原切点重建参考世界校验完整候选。快照保留停写时的原配置字节，包括通过 `--config` 指定的外置配置。候选按运行时同一套持久化策略校验整份配置，提前转换旧 Gaia 开关和等时段，保留有效参与、权限、额度和其他显式设置。旧开关关闭时居民名单为空且自主生活关闭。已是有效新格式且无需时段修复的配置按原字节保留。记录中的 `worldId`、`installationId`、`cutId` 要与本次停写切点一致。
+
+`retire` 仅在候选中移除已迁出的旧世界表。保存其 `retirement.json`、原快照和源安装。中断导入或退役后用原快照、原候选重试同一子命令。若资源缺件、身份冲突或对账失败，先定位源对象并保全原件。源数据发生变更后，重新取得切点并使用新的候选目录。缺少的未确认发送附件需找回原件，已明确删除的本地文件按原删除标记迁移。
+
+### 发布、探活与开放
+
+正式部署操作使用维护者批准的停机与切换窗口。先用同一程序在隔离副本完成演练。在确认源安装仍是停写时的内容、候选已经退役后执行发布。发布后普通桥接仍受启动屏障保护，`probe` 只读检查完整的候选配置、世界标识、逻辑时钟和外键。发布和开放还会分别核对候选政策字节与所选快照推导的结果，改写候选配置会阻止这些操作。检查结果吻合后单独执行 `open`。
+
+```sh
+set -e
+node scripts/gaia-unification.mjs publish --data "$GAIA_DATA_ROOT" --snapshot "$GAIA_CUT_DIR" --destination "$GAIA_CANDIDATE_DIR"
+node scripts/gaia-unification.mjs probe --data "$GAIA_DATA_ROOT"
+node scripts/gaia-unification.mjs open --data "$GAIA_DATA_ROOT" --snapshot "$GAIA_CUT_DIR"
+node scripts/gaia-unification.mjs runtime-probe --data "$GAIA_DATA_ROOT"
+```
+
+启动器继续使用原部署根目录。该根目录的 `unification-current.json` 选择 `world-generations/<cutId>` 下的一对数据库、策略和资源。用已核实的本机启动方式启动合并版本，保留原角色和会话暂停。检查实际进程版本、各角色连接、会话及未确认投递，再从 Web 和桌面核对同一件已有物品、同一处布局和一条历史引用。服务稳定后可将旧库和旧资源作为冷备另行保管。离线管理命令使用原部署控制根。配对迁移在源世界目录保留退役标记；外置配置所在的旧世界目录只用于冷备。保留运行根目录中的代次指针、启动凭据与部署记录。
+
+### 恢复边界
+
+- 快照、导入和对账阶段发生故障，源安装仍保存原生活状态。依原停机流程恢复旧代码时，保留失败的候选和日志供核对。源安装一旦重新写入须重新取得快照。
+- 已发布但尚未开放时，先运行 `probe`。发布或开放中断时用原切点和同一子命令恢复；迁移命令会检查本机进程锁，只有原持有者已经退出时才归档旧锁并重新取得写权。存活、无法核实或来自其他主机的锁会阻止续跑。开放重试只接续墙钟高水位，已结算时间、暂停和原到期点均保留。
+- 开放后的礼物、作品、消息投递及经历属于新代次。出现故障时先停写并完整保全当前代次、指针、配置、附件和两份库，再从新代次修复或恢复。旧切点供隔离核对；直接覆盖会丢掉开放后的记录。受管升级会保留可能已写入的候选。
+- 冷备演练使用独立数据目录、模型关闭和 QQ 离线。核对原物、历史、暂停、`unknown` 回执以及旧礼物状态。旧待收礼物继续原流程，新礼物立即送达。角色实际接收材料后，才会留下对应的个人经历。
+
+游戏服务继续使用安装控制目录的 `games/rooms.sqlite`。角色后端目录、原生会话日志以及语义检索环境也留在控制目录。正式备份按现有维护流程保管这些独立资料，世界切点另保管选中代次和媒体。
 
 ## 先准备可回退的新目录
 
@@ -32,14 +87,18 @@ npm run migrate -- --source /path/to/old-instance --agent agent-a --account 1000
 
 ## 导出与恢复
 
-正式桌面小窝首次打开旧库时会添加公开消息表。升级前尚未持久化的窗口消息无法补建。完整 SQLite 一致备份保存房间公开时间线及各角色的已读记录。单角色导出保留该角色的桌面经历和发言回执，恢复时不把这些记录写入目标实例的公开房间。
+真实桌面渠道的公开时间线及各角色已读记录随记忆库保留。升级前尚未持久化的窗口消息无法补建。房间布局、物品及世界活动由同代世界库保存。单角色导出保留该角色的桌面经历和发言回执，恢复时不把这些记录写入目标实例的公开房间。
 
 ```sh
 npm run export -- --data /path/to/new-data --agent agent-a --file /path/to/private-export.json
 npm run export -- --data /path/to/restore-data --agent agent-a --file /path/to/private-export.json --restore
 ```
 
-包含消息草稿的角色归档保留草稿和账本关联。导入的草稿只供查看，未决投递仍需核对。原库序号、发送审阅令牌、旧回合授权都不用于恢复发送。原有未包含草稿的归档仍可恢复。当前数据库结构版本为 8，回退旧代码时使用升级前的一致 SQLite 备份。
+恢复含留言认知来源的归档时，`--data` 指向目标安装的控制目录。活动代次由安装指针选择，外置配置沿用原安装的 `--config`。命令持有该安装的进程锁，并以只读方式连接活动世界库。新导出把这类来源所属的世界 ID 纳入归档校验，恢复这些新归档时使用带此校验的版本。旧归档没有这一字段，恢复仍须在目标世界找到原留言 ID，并沿用对应角色的证据权限。
+
+世界 ID 不匹配时报 `EXPORT_WORLD_MISMATCH`。没有配对世界或原留言缺失时报 `EXPORT_WORLD_EVIDENCE_MISSING`，应使用对应的完整世界备份，再重试同一角色归档。对已知撤回或该角色已无法访问的留言，恢复沿用认知来源清理，保留其余可校验记录。活动代次的选择或绑定损坏时，先修复安装或按成对恢复手册还原。
+
+包含消息草稿的角色归档保留草稿和账本关联。导入的草稿只供查看，未决投递仍需核对。原库序号、发送审阅令牌、旧回合授权都不用于恢复发送。原有未包含草稿的归档仍可恢复。记忆库当前为 schema 12。世界与记忆需要一起恢复，参见[Gaia 成对备份与恢复](GAIA-RECOVERY.md)。
 
 离线导出只读打开现有记忆库，旧版本结构在临时副本上升级。数据目录缺少源库时会报错。恢复会同时映射待处理唤醒的消息序号与已读水位。
 
@@ -139,9 +198,9 @@ schema 6 新增 message_aliases 和 message_observations。明确别名解析统
 
 两个新表随主体 JSON 导出恢复；外键、主体/连接/会话及来源校验均保留。仍须在首次升级前执行只读一致备份（CLI apply 自动先备份），使用实际 schema 5 旧代码读取升级前备份的新路径恢复副本。旧代码不能打开 schema 6；新 schema 备份不能替代升级前回退。媒体、登录、配置和模型 home 不在数据库备份内。
 
-## 小窝布局数据
+## 旧版小窝布局数据的去向
 
-真实小窝增量创建 `home_identities`、`home_layouts`、`home_operations` 三张实例级表，原布局阶段保留现有 schema 版本。文字发布阶段再增量创建 `home_rooms`、`home_items`、`home_write_usage`，并增加默认关闭的 `agents[].home`；旧角色缺省也关闭，已显式配置保持原值。启用时按工具契约交接相关会话。完整 SQLite 在线备份与整体恢复包含这些表；单角色导出不包含布局、公共空间和回执。不要把单角色记忆导出当作完整小窝备份。回退保留升级前备份，详见 [纸页小窝](AI-HOME.md#数据与兼容性)。
+旧布局版本写入主库的 `home_identities`、`home_layouts`、`home_operations` 及房屋、作品和用量表，是统一迁移的输入。候选代次完成对账后，房间、布局、作品、使用记录与回执由世界库保存。原私房及公共空间沿用有效授权。单角色记忆导出用于角色资料；恢复整个小窝需保留同代两库、配置及资源，见[Gaia 恢复指南](GAIA-RECOVERY.md)。
 
 ## 留言板新安装默认值
 
@@ -190,7 +249,7 @@ node scripts/input-state-preflight.mjs preview --data UPGRADED_COPY --manifest B
 node scripts/input-state-preflight.mjs apply --data UPGRADED_COPY --manifest BASELINE_MANIFEST.json --confirm BASELINE_APPROVAL.json
 ```
 
-应用时目标数据目录须停止运行。脚本在单一事务内验证清单、当前角色绑定、所选范围和范围内输入版本。原范围变化时重新预检。预检后新到的输入保持未决，已知缺口和重开的版本继续保留。默认须处理全部待确认聊天。明确接受部分升级时可在批准文件中加入 `"allowPartial": true`，其余聊天保持受限。保留清单和批准文件作为私有运维记录。
+统一世界的安装应给 `--data` 传控制根目录。预检可以在线只读，读取的是当前已开放代次的配置和记忆库，生成的清单绑定该代次。应用时桥接须停止，脚本取得控制根进程锁后重新核对代次配对。脚本在单一事务内验证清单、当前角色绑定、所选范围和范围内输入版本。原范围变化时重新预检。预检后新到的输入保持未决，已知缺口和重开的版本继续保留。默认须处理全部待确认聊天。明确接受部分升级时可在批准文件中加入 `"allowPartial": true`，其余聊天保持受限。保留清单和批准文件作为私有运维记录。
 
 逻辑导出 v3 包含输入算法版本、scope、逐版本事实和完整性清单。支持读取 v1、v2 和 v3。校验和用于检查文件完整性。普通逻辑导入重建待确认的本地基线，保留可映射的已知缺口，历史处置留在源归档供核对。换账号、脱敏或重新计算校验和不会授予处理或发送权限。整库一致备份恢复可保留精确处置。两种恢复都从新的回合重新建立展示证据和发送凭证。
 

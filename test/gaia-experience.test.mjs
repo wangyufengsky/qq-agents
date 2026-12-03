@@ -1,3 +1,4 @@
+import { seedRuntimeGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,11 +10,12 @@ import { config, context, fixture } from "./helpers.mjs";
 
 function experienceFixture(t) {
   const cfg = config(2);
-  cfg.gaia = { enabled: true, avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const role of cfg.agents) role.tools.push(...GAIA_TOOLS);
   const result = fixture(t, { cfg });
   result.runtime.clock = () => new Date(100);
   result.runtime.initializeRuntime();
+  seedRuntimeGenesisPlant(result.runtime);
   return {
     ...result,
     ctx: context(result.runtime),
@@ -451,8 +453,8 @@ test("a public work and its society fact are observable again by a recreated ava
       allDreamSources,
     ).readLineage(archived.id);
   assert.ok(lineage());
-  store.db
-    .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+  runtime.homeSocial.db
+    .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
     .run("synthetic-recreated-role", observer.agentId);
   assert.deepEqual((await lookup()).items, []);
   assert.equal(lineage(), null);

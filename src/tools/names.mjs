@@ -73,6 +73,7 @@ export const TOOL_NAMES = Object.freeze([
   "intent_list",
   "intent_update",
   "subject_log",
+  "subject_mail",
   "subject_inbox_submit",
   "subject_inbox_list",
   "subject_inbox_decide",

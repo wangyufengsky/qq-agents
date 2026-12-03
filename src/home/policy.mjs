@@ -132,3 +132,21 @@ export const homePatch = z
   )
   .min(1)
   .max(24);
+// Only the owner's direct layout tool accepts original free-form designs.
+export const homeDesignPatch = z
+  .array(
+    z.discriminatedUnion("action", [
+      ...homePatch.element.options,
+      z.strictObject({
+        action: z.literal("blueprint"),
+        value: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .describe(
+            "星屿 v1 图纸对象；null 恢复基础场景。先用 room_scene_read({designGuide:true}) 读取字段说明和完整示例。",
+          ),
+      }),
+    ]),
+  )
+  .min(1)
+  .max(24);

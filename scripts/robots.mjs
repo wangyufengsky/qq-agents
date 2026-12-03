@@ -1,3 +1,5 @@
+import { selectedWorldPaths } from "../src/gaia/generation.mjs";
+import { recoverDeadProcessLock } from "../src/core/process-lifecycle.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +23,7 @@ const option = (name) =>
 const root = path.resolve(
   option("--data") || process.env.QQ_UNIFIED_DATA || ".runtime",
 );
-const config = readJson(path.join(root, "config.json"));
+const config = readJson(selectedWorldPaths(root).config);
 const deployment = fs.existsSync(path.join(root, "deployment.json"))
   ? readJson(path.join(root, "deployment.json"))
   : {};
@@ -29,6 +31,7 @@ const codeRoot =
   deployment.codeRoot ||
   path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const base = `http://127.0.0.1:${config.port}`;
+const consoleUrl = base + "/?view=overview";
 const tokenFile = path.join(root, "admin-token");
 const recordFile = path.join(root, "launcher-process.json");
 const nativeFile = path.join(root, "native-profiles.json");
@@ -72,7 +75,7 @@ async function status() {
   const listening = await portBusy(config.port);
   const live = listening ? await api("status") : null;
   return {
-    consoleUrl: base,
+    consoleUrl,
     bridge: live
       ? {
           mode: live.mode,
@@ -135,15 +138,7 @@ async function start() {
     return;
   }
   if (verifiedBridge()) throw Error("BRIDGE_START_IN_PROGRESS");
-  const lock = path.join(root, "process.lock");
-  if (fs.existsSync(lock)) {
-    if (processIdentity(readJson(lock).pid))
-      throw Error("DATA_DIRECTORY_LOCKED");
-    fs.renameSync(
-      lock,
-      path.join(root, `stale-process-lock-${Date.now()}.json`),
-    );
-  }
+  recoverDeadProcessLock(root);
   const entry = path.join(
     codeRoot,
     deployment.managedUpdates === true
@@ -236,7 +231,7 @@ try {
       "Usage: robots.mjs start|stop|restart|status|open|qq-stop --data DIRECTORY [--resume] [--open]",
     );
   if (command === "open" || args.includes("--open"))
-    execFileSync("open", [base]);
+    execFileSync("open", [consoleUrl]);
   console.log(JSON.stringify(await status(), null, 2));
 } catch (e) {
   console.error(e.message);

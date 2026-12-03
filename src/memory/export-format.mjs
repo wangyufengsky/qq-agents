@@ -61,20 +61,22 @@ const ADDED_AFTER_V2 = new Set([
   "qq_draft_items",
 ]);
 
-/** @param {string} agentId @param {string} exportedAt */
-export function exportHeader(agentId, exportedAt) {
+/** @param {string} agentId @param {string} exportedAt @param {string} [boardWorldId] */
+export function exportHeader(agentId, exportedAt, boardWorldId) {
   return {
     version: 3,
     agentId,
     exportedAt,
     inputVersion: INPUT_VERSION_ALGORITHM,
+    ...(boardWorldId === undefined ? {} : { boardWorldId }),
   };
 }
 
-/** @param {{version: number, agentId: string, exportedAt: string, inputVersion?: string}} header */
+/** @param {{version: number, agentId: string, exportedAt: string, inputVersion?: string, boardWorldId?: string}} header */
 export function exportDigest(header) {
   const fields = [header.version, header.agentId, header.exportedAt];
   if (header.version === 3) fields.push(header.inputVersion ?? "");
+  if (header.boardWorldId !== undefined) fields.push(header.boardWorldId);
   return createHash("sha256").update(JSON.stringify(fields) + "\n");
 }
 
@@ -97,6 +99,11 @@ export function withExportManifest(header, tables) {
 
 /** @param {any} data Parsed export file; validated here. */
 export function validateExport(data) {
+  if (
+    data.boardWorldId !== undefined &&
+    (data.version !== 3 || typeof data.boardWorldId !== "string")
+  )
+    throw Error("EXPORT_INTEGRITY_FAILED");
   if (data.version === 1) return; // Explicit compatibility with historical exports.
   if (
     (data.version !== 2 && data.version !== 3) ||

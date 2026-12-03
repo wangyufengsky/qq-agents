@@ -1,5 +1,6 @@
 # Provides an isolated OLE drag source for the native desktop smoke test.
 param(
+  [Parameter(Mandatory = $true)][string]$FeedbackId,
   [Parameter(Mandatory = $true)][int]$X,
   [Parameter(Mandatory = $true)][int]$Y,
   [Parameter(Mandatory = $true)][string]$FilePath,
@@ -36,6 +37,16 @@ function Add-DragRow([int]$top, [string]$label, [string]$kind, [System.Drawing.C
   $row.Size = New-Object System.Drawing.Size(180, 35)
   $row.BackColor = $color
   $row.Tag = $kind
+  $row.Add_GiveFeedback({
+    param($sender, $eventArgs)
+    if (-not ($eventArgs.Effect -band [System.Windows.Forms.DragDropEffects]::Copy)) { return }
+    $pos = [System.Windows.Forms.Cursor]::Position
+    $name = "Local\QQAgentsDrop-$FeedbackId-$($pos.X)-$($pos.Y)"
+    [Threading.EventWaitHandle]$ack = $null
+    if ([Threading.EventWaitHandle]::TryOpenExisting($name, [ref]$ack)) {
+      try { [void]$ack.Set() } finally { $ack.Dispose() }
+    }
+  })
   $row.Add_MouseDown({
     param($sender, $eventArgs)
     if ($eventArgs.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }

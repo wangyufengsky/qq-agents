@@ -1,0 +1,773 @@
+body:has(#astral-home:not([hidden])) {
+  margin: 0;
+  background: #161526;
+}
+
+#astral-home {
+  --astral-ink: #f5edf7;
+  --astral-muted: #bbb0cb;
+  --astral-accent: #ead1f3;
+  --astral-line: #463d59;
+  --astral-panel: #211e34;
+  --astral-gutter: clamp(18px, 4.1vw, 70px);
+  --astral-serif: "Songti SC", "Noto Serif CJK SC", STSong, Georgia, serif;
+  color: var(--astral-ink);
+  color-scheme: dark;
+  background: #161526;
+  min-height: 100svh;
+  font:
+    15px/1.6 "PingFang SC",
+    "Microsoft Yahei",
+    system-ui,
+    sans-serif;
+}
+#astral-home *,
+#astral-home *::before,
+#astral-home *::after {
+  box-sizing: border-box;
+}
+#astral-home [hidden],
+#paper-home[hidden] {
+  display: none !important;
+}
+#paper-home:not([hidden]) {
+  display: contents;
+}
+#astral-home h1,
+#astral-home h2,
+#astral-home p {
+  margin: 0;
+}
+#astral-home h1,
+#astral-home h2 {
+  font-family: var(--astral-serif);
+  font-weight: 600;
+  line-height: 1.2;
+}
+#astral-home h1 {
+  font-size: clamp(2rem, 4.6vw, 3.8rem);
+}
+#astral-home h2 {
+  font-size: 1.38rem;
+}
+#astral-home p {
+  color: var(--astral-muted);
+}
+#astral-home a {
+  color: inherit;
+  text-decoration: none;
+}
+#astral-home button {
+  font: inherit;
+  color: inherit;
+}
+#astral-home :focus-visible {
+  outline: 2px solid #ffdafe;
+  outline-offset: 4px;
+}
+#astral-home .astral-visually-hidden,
+#astral-home .astral-skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#astral-home .astral-skip:focus {
+  position: absolute;
+  z-index: 10;
+  background: var(--astral-panel);
+  padding: 10px;
+  margin: 10px;
+}
+.astral-header {
+  min-height: 76px;
+  padding: 0 var(--astral-gutter);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: clamp(8px, 2vw, 24px);
+  align-items: center;
+  background: #1b182c;
+  border-bottom: 1px solid var(--astral-line);
+}
+.astral-signature {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 10px;
+}
+.astral-signature span {
+  display: grid;
+  line-height: 1.2;
+  gap: 4px;
+}
+.astral-signature strong {
+  font: 600 21px var(--astral-serif);
+  letter-spacing: 0.15em;
+}
+.astral-signature small {
+  color: var(--astral-muted);
+  font-size: 9px;
+  letter-spacing: 0.15em;
+  white-space: nowrap;
+}
+.astral-header nav {
+  display: flex;
+  gap: clamp(10px, 3vw, 34px);
+  align-self: stretch;
+}
+.astral-header nav a {
+  position: relative;
+  display: grid;
+  align-items: center;
+  white-space: nowrap;
+}
+.astral-header nav a[aria-current]::after {
+  content: "";
+  height: 2px;
+  background: var(--astral-accent);
+  position: absolute;
+  inset: auto 0 0;
+}
+.astral-console {
+  justify-self: end;
+  white-space: nowrap;
+}
+.astral-gate,
+.astral-place {
+  padding: clamp(22px, 4vw, 58px) var(--astral-gutter);
+}
+.astral-gate p,
+.astral-place header p {
+  margin-top: 12px !important;
+}
+.astral-gate .astral-actions {
+  margin-top: 24px;
+}
+.astral-world {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(230px, 24vw, 340px);
+}
+.astral-map-panel {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  height: clamp(550px, calc(100svh - 76px), 1080px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background:
+    radial-gradient(ellipse at 48% 63%, #343052, transparent 65%),
+    linear-gradient(155deg, #221e39, #151527 72%);
+}
+.astral-map-panel::before,
+.astral-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, #ede5ffbb 0.8px, transparent 1.6px),
+    radial-gradient(circle, #b1afe5aa 0.65px, transparent 1.5px),
+    radial-gradient(circle, #d9c4fa99 1px, transparent 1.7px);
+  background-size:
+    117px 127px,
+    71px 83px,
+    251px 177px;
+  background-position:
+    25px 33px,
+    62px 70px,
+    125px 110px;
+  opacity: 0.43;
+}
+.astral-map-header {
+  padding: clamp(21px, 3.5vw, 52px) var(--astral-gutter) 0;
+}
+#astral-home .astral-map-header p {
+  margin-top: 8px;
+}
+.astral-map-viewport {
+  position: relative;
+  overflow: clip;
+  touch-action: none;
+  cursor: grab;
+  margin: 6px;
+}
+.astral-map-viewport[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+}
+.astral-map-viewport:focus-visible {
+  outline-offset: -3px !important;
+}
+.astral-plane {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  left: 0;
+  top: 0;
+}
+.astral-routes {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.astral-routes line {
+  stroke: #ae9ad5;
+  stroke-opacity: 0.72;
+  stroke-width: 1.2;
+  stroke-dasharray: 3 6;
+  vector-effect: non-scaling-stroke;
+}
+.astral-island {
+  position: absolute;
+  width: 222px;
+  height: 189px;
+  transform: translate(-50%, -50%);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+.astral-island > svg {
+  width: 100%;
+  pointer-events: none;
+  filter: drop-shadow(0 12px 12px #0b091c80);
+}
+.astral-island > svg.astral-area-preview {
+  position: absolute;
+  right: 0;
+  bottom: 22px;
+  width: 39%;
+  filter: drop-shadow(0 3px 4px #181324);
+}
+.astral-areas {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.astral-areas a {
+  border: 1px solid var(--astral-line);
+  border-radius: 16px;
+  padding: 5px 14px;
+}
+.astral-areas a[aria-current] {
+  border-color: var(--astral-accent);
+  color: var(--astral-accent);
+}
+.astral-island span {
+  position: relative;
+  top: -2px;
+  padding: 2px 12px;
+  max-width: 212px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid #79668e;
+  border-radius: 20px;
+  background: #29223d;
+  color: #f4e8f7;
+  font-size: 15px;
+}
+.astral-island:focus,
+.astral-island:hover,
+.astral-island[data-moving] {
+  z-index: 1;
+}
+.astral-island:focus-visible span,
+.astral-island:hover span {
+  background: #e8d7ef;
+  color: #291f3a;
+}
+.astral-map-toolbar {
+  padding: 8px var(--astral-gutter) 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-top: 1px solid #483e577d;
+}
+#astral-map-help {
+  font-size: 12px;
+  max-width: 390px;
+}
+.astral-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.astral-actions a,
+.astral-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 4px 12px;
+  color: var(--astral-accent);
+  border: 1px solid #6b597d;
+  background: #2a233e;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.astral-actions a:hover,
+.astral-actions button:hover {
+  background: var(--astral-accent);
+  color: #291f3a !important;
+}
+.astral-sidebar,
+.astral-place-aside {
+  padding: clamp(18px, 3vw, 38px);
+  background: var(--astral-panel);
+  min-width: 0;
+  border-left: 1px solid var(--astral-line);
+}
+.astral-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.astral-list li > a,
+.astral-list li > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  min-height: 43px;
+  border-bottom: 1px solid var(--astral-line);
+  overflow-wrap: anywhere;
+}
+.astral-list a:hover,
+#astral-home .astral-paper-link:hover,
+#astral-home .astral-back:hover {
+  color: var(--astral-accent);
+}
+.astral-list small {
+  color: var(--astral-muted);
+  flex: none;
+}
+.astral-paper-link {
+  display: inline-block;
+  margin-top: 24px;
+}
+.astral-place header {
+  margin-bottom: 23px;
+}
+.astral-back {
+  display: inline-block;
+  margin-bottom: 16px;
+}
+.astral-place-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 29vw, 395px);
+  border: 1px solid var(--astral-line);
+}
+.astral-stage {
+  position: relative;
+  min-height: 295px;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 50% 62%, #3b335c, #1a192d 75%);
+}
+.astral-stage > svg {
+  display: block;
+  width: 100%;
+  max-width: 850px;
+  max-height: 67svh;
+}
+.astral-place-aside section + section,
+#astral-residents > section {
+  margin-top: 26px;
+}
+.astral-place-aside .astral-actions,
+.astral-empty {
+  margin-top: 12px;
+}
+@media (max-width: 760px) {
+  .astral-header {
+    grid-template-columns: 1fr auto;
+    gap: 0 12px;
+    padding-top: 11px;
+  }
+  .astral-header nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    min-height: 42px;
+  }
+  .astral-header nav a {
+    font-size: 13px;
+  }
+  .astral-world,
+  .astral-place-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .astral-map-panel {
+    height: clamp(450px, 70svh, 690px);
+  }
+  .astral-map-toolbar {
+    display: grid;
+    gap: 8px;
+  }
+  .astral-sidebar,
+  .astral-place-aside {
+    border-top: 1px solid var(--astral-line);
+    border-left: 0;
+  }
+}
+
+@media (max-height: 600px) and (min-aspect-ratio: 1/1) {
+  .editing .paper-return {
+    grid-column: -2;
+    grid-row: 1;
+  }
+}
+
+.astral-dialog {
+  width: min(850px, calc(100% - 26px));
+  max-height: calc(100svh - 26px);
+  padding: clamp(14px, 3vw, 25px);
+  border: 1px solid var(--astral-line);
+  color: var(--astral-ink);
+  background: var(--astral-panel);
+}
+
+.astral-dialog::backdrop {
+  background: #0c091cc9;
+}
+
+.astral-dialog > * + * {
+  margin-top: 12px;
+}
+
+.astral-design textarea {
+  display: block;
+  width: 100%;
+  min-height: 10rem;
+  resize: vertical;
+  color: var(--astral-ink);
+  background: #191727;
+  border: 1px solid #6b597d;
+  padding: 8px;
+}
+
+.astral-design-current pre {
+  max-height: 30svh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.astral-design-preview {
+  min-height: 0;
+  border: 1px solid var(--astral-line);
+}
+
+.astral-design-preview > svg {
+  max-height: 34svh;
+}
+
+.astral-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.astral-footer {
+  border-top: 1px solid var(--astral-line);
+  padding: 12px var(--astral-gutter);
+  color: var(--astral-muted);
+  font-size: 13px;
+}
+
+.astral-footer summary {
+  width: fit-content;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.astral-footer ul {
+  margin-top: 0;
+  padding-inline-start: 1.25em;
+}
+
+.astral-attribution-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+#astral-home .astral-attribution-links a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.astral-directory-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.astral-directory-heading .astral-actions:has(button[hidden]) {
+  display: none;
+}
+
+.astral-topology {
+  width: min(440px, calc(100% - 26px));
+}
+
+.astral-topology form,
+.astral-topology label {
+  display: grid;
+  gap: 8px;
+}
+
+.astral-topology form {
+  gap: 14px;
+}
+
+.astral-topology select,
+.astral-topology input {
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 8px;
+  color: var(--astral-ink);
+  background: #191727;
+  border: 1px solid #6b597d;
+  font: inherit;
+}
+
+.astral-room-dialog-head,
+#astral-home .astral-room-reader .reader-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+#astral-home :is(.astral-room-reader, #astral-furniture) {
+  --ink: #382c21;
+  --muted: #655341;
+  --line: #bba88a;
+  --fill-1: #f1e8d7;
+  --accent: #4c623f;
+  --accent-fill: #e2ebd8;
+  --accent-line: #718461;
+  --focus-line: #4c623f;
+  --sub: #655341;
+  --paper: #fff9ed;
+  --danger: #982a36;
+  --danger-fill: #fbe3de;
+  --r-md: 4px;
+  --r-lg: 8px;
+  --r-pill: 24px;
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--paper);
+  border-color: #9384a3;
+}
+
+#astral-home :is(.astral-room-reader, #astral-furniture) :focus-visible {
+  outline-color: var(--focus-line);
+}
+
+#astral-home
+  :is(.astral-room-reader, #astral-furniture)
+  :is(button, select, input, textarea) {
+  font: inherit;
+}
+
+#astral-home :is(.astral-room-reader, #astral-furniture) button:not([class]) {
+  min-height: 38px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--fill-1);
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+#astral-home :is(.astral-room-reader, #astral-furniture) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#astral-home :is(.astral-room-reader, #astral-furniture) p {
+  color: inherit;
+}
+
+#astral-home .astral-room-reader #reader-back {
+  margin-top: 14px;
+}
+
+#astral-home .astral-room-reader #shelf-pages {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+#astral-home .astral-room-reader #shelf-pages [aria-current] {
+  background: var(--accent-fill);
+  border-color: var(--accent-line);
+}
+
+.astral-room-reader .home-text-card {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.astral-room-reader .home-text-card :is(h3, p) {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.astral-room-reader .gift-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.astral-room-reader .gift-shelf-card {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.astral-room-reader .gift-shelf-card :is(h3, blockquote) {
+  margin: 4px 0;
+}
+
+.astral-room-reader .gift-shelf-sticker img {
+  width: min(62px, 100%);
+}
+
+#astral-home .astral-story-library {
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+#astral-furniture {
+  width: min(1050px, calc(100% - 26px));
+}
+
+#astral-furniture-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 0.75fr);
+  gap: 12px;
+}
+
+#astral-furniture-content:has(#editor[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.astral-furniture-preview {
+  min-height: 0;
+}
+
+.astral-furniture-preview > svg {
+  max-height: 52svh;
+}
+
+#astral-furniture #editor {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+}
+
+#astral-furniture :is(.editor-heading, .editor-actions, #object-strip) {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: space-between;
+}
+
+#astral-furniture #object-strip {
+  justify-content: flex-start;
+  margin-bottom: 5px;
+}
+
+#astral-furniture #object-strip button {
+  display: grid;
+  justify-items: center;
+  min-height: 60px;
+  padding-inline: 4px;
+  font-size: 12px;
+}
+
+#astral-furniture #object-strip button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--accent-fill);
+  border-color: var(--accent-line);
+}
+
+#astral-furniture #object-strip img {
+  width: 32px;
+  height: 34px;
+  object-fit: contain;
+}
+
+#astral-furniture :is(#editor-body, #object-editor) > label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+#astral-furniture #object-editor input[type="range"] {
+  width: min(100%, 135px);
+}
+
+#astral-furniture .sr-only,
+.astral-facility-feedback:empty {
+  display: none !important;
+}
+
+#astral-home .astral-facility-feedback {
+  margin-top: 10px;
+}
+
+#astral-home #toast:not(.show) {
+  display: none;
+}
+
+#astral-home #toast.show {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  max-width: 85vw;
+  padding: 8px 14px;
+  background: #2a233e;
+  border: 1px solid #6b597d;
+}
+
+@media (max-width: 650px) {
+  #astral-furniture-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .astral-furniture-preview > svg {
+    max-height: 34svh;
+  }
+}

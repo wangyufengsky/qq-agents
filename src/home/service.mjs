@@ -9,12 +9,10 @@ import {
 import { HomeSocialService } from "./social-service.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
-import { dirname, join } from "node:path";
-import { withSharedLayoutAuthority } from "../gaia/habitat-layout.mjs";
+import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
 import { assertHabitatVisitGrant } from "../gaia/habitat-visit.mjs";
 import { StoryCircle } from "./story-circle.mjs";
-import { recordGardenObservation } from "./garden-console.mjs";
-import { GardenService } from "./garden-service.mjs";
+import { createCultivatedGardenService } from "../gaia/ecology-garden-runtime.mjs";
 import { GardenDelegations } from "./garden-delegations.mjs";
 import { HomeStore } from "./store.mjs";
 import {
@@ -27,16 +25,7 @@ export class HomeService {
   /** @param {any} runtime */
   constructor(runtime) {
     this.runtime = runtime;
-    this.store = new HomeStore(runtime.memory.db);
-    this.garden = new GardenService(runtime.memory, (now, sample) =>
-      runtime.gaia.gardenTime(now, sample),
-    );
-    this.garden.calendar.events.stories.recordObservation = (
-      owner,
-      moment,
-      now,
-    ) => recordGardenObservation(runtime, owner.id, moment, now);
-    this.stories = new StoryCircle(runtime.memory);
+    this.stories = new StoryCircle(() => runtime.gaia.layoutDatabase());
     this.gardenDelegations = new GardenDelegations(runtime, this);
     this.identityReady = false;
     this.social = new HomeSocialService(runtime, this, {
@@ -49,16 +38,36 @@ export class HomeService {
         ctx.persistTaint?.();
       },
     });
-    this.syncAgents();
     this.rooms = new HomeRooms(this);
+  }
+  /** @type {ReturnType<typeof createCultivatedGardenService>|undefined} */
+  #garden;
+  get garden() {
+    const world = this.runtime.gaia.publicWorld();
+    if (this.#garden?.native?.world !== world)
+      this.#garden = createCultivatedGardenService(world);
+    return /** @type {ReturnType<typeof createCultivatedGardenService>} */ (
+      this.#garden
+    );
+  }
+  gardenAvailable() {
+    // Tool discovery cannot open a world or block unrelated tools during recovery.
+    const world = this.runtime.gaia.gardenPropertyWorld();
+    return Boolean(
+      world?.db.prepare("SELECT 1 FROM ecology_garden WHERE id=1").get(),
+    );
+  }
+  finishGardenClock() {
+    // A bridge stopped before opening its garden has no online interval to close.
+    this.#garden?.syncClock(this.runtime.now(), false);
   }
   syncAgents() {
     this.identityReady = false;
-    const db = this.runtime.memory.db,
+    const db = this.social.db,
       ids = new Set(this.ids());
     this.social.store.transaction((now) => {
       for (const row of db
-        .prepare("SELECT agent_id,generation,active FROM home_identities")
+        .prepare("SELECT agent_id,generation,active FROM habitat_residents")
         .all())
         if (!ids.has(row.agent_id)) {
           if (row.active)
@@ -68,16 +77,16 @@ export class HomeService {
               now,
             );
           db.prepare(
-            "UPDATE home_identities SET active=0 WHERE agent_id=?",
+            "UPDATE habitat_residents SET active=0 WHERE agent_id=?",
           ).run(row.agent_id);
         }
       for (const id of ids) {
         const prior = db
-          .prepare("SELECT active FROM home_identities WHERE agent_id=?")
+          .prepare("SELECT active FROM habitat_residents WHERE agent_id=?")
           .get(id);
         if (!prior?.active)
           db.prepare(
-            "INSERT OR REPLACE INTO home_identities(agent_id,generation,active) VALUES(?,?,1)",
+            "INSERT OR REPLACE INTO habitat_residents(agent_id,generation,active) VALUES(?,?,1)",
           ).run(id, randomUUID());
       }
       this.social.syncPolicyInTransaction(now);
@@ -89,11 +98,11 @@ export class HomeService {
   }
   /** @param {string} id */
   generation(id) {
-    if (!this.identityReady) throw Error("HOME_UNAVAILABLE");
+    if (!this.identityReady) this.syncAgents();
     if (!this.ids().includes(id)) throw Error("HOME_ROOM_NOT_FOUND");
-    const row = this.runtime.memory.db
+    const row = this.social.db
       .prepare(
-        "SELECT generation FROM home_identities WHERE agent_id=? AND active=1",
+        "SELECT generation FROM habitat_residents WHERE agent_id=? AND active=1",
       )
       .get(id);
     if (!row) throw Error("HOME_UNAVAILABLE");
@@ -139,7 +148,7 @@ export class HomeService {
   }
   /** @param {string} type @param {string} [agentId] */
   target(type, agentId) {
-    if (!["living", "hall", "room"].includes(type))
+    if (!["living", "hall", "room", "study"].includes(type))
       throw Error("HOME_SCENE_INVALID");
     if (type === "room") return "room:" + this.generation(agentId || "");
     if (agentId !== undefined) throw Error("HOME_SCENE_INVALID");
@@ -147,10 +156,18 @@ export class HomeService {
   }
   /** @param {string} type @param {string} [agentId] */
   read(type, agentId) {
+    if (
+      type === "study" &&
+      !this.runtime.gaia
+        .layoutDatabase()
+        .prepare("SELECT 1 FROM places WHERE id='study' AND access='public'")
+        .get()
+    )
+      throw Error("HOME_SOURCE_DENIED");
     const key = this.target(type, agentId),
       result =
         type === "room"
-          ? this.store.read(key, defaultLayout(type))
+          ? this.rooms.store.layouts.read(key, defaultLayout(type))
           : this.withSharedLayout((store) =>
               store.read(key, defaultLayout(type)),
             );
@@ -165,16 +182,17 @@ export class HomeService {
           ? this.rooms.store.revision(this.generation(agentId || ""))
           : 0,
       rosterRevision: this.rosterRevision(),
-      capabilities: { read: true, write: type !== "room", publish: false },
+      capabilities: {
+        read: true,
+        write: type === "living" || type === "hall",
+        publish: false,
+      },
     };
   }
   /** @template T @param {(store:HomeStore,options?:Parameters<HomeStore["commit"]>[5])=>T} use */
   withSharedLayout(use) {
-    return withSharedLayoutAuthority(
-      this.runtime.memory.db,
-      () => join(dirname(this.runtime.configStore.file), "gaia", "gaia.sqlite"),
-      use,
-    );
+    const db = this.runtime.gaia.layoutDatabase();
+    return use(new HomeStore(db), worldLayoutCommitOptions(db));
   }
   /**
    * Callers derive the viewer from a trusted role context. An absent viewer
@@ -182,7 +200,20 @@ export class HomeService {
    * @param {string} type
    * @param {{ownerAgentId?:string,viewerAgentId?:string,visitId?:string}} [audience]
    */
-  habitatScene(type, { ownerAgentId, viewerAgentId, visitId } = {}) {
+  habitatScene(type, audience = {}) {
+    if (
+      type === "room" &&
+      audience.viewerAgentId !== undefined &&
+      audience.viewerAgentId !== audience.ownerAgentId
+    )
+      return this.runtime.gaia.readLayoutSnapshot(() =>
+        this.#habitatScene(type, audience),
+      );
+    return this.#habitatScene(type, audience);
+  }
+
+  /** @param {string} type @param {{ownerAgentId?:string,viewerAgentId?:string,visitId?:string}} audience */
+  #habitatScene(type, { ownerAgentId, viewerAgentId, visitId }) {
     if (
       type === "room" &&
       viewerAgentId !== undefined &&

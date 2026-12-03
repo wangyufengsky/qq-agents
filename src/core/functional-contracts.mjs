@@ -29,7 +29,7 @@ function toolOutputReceipts(runtime, ctx) {
 }
 
 function commitInputSubmission(runtime, ctx, memory) {
-  if (!ctx.desktopRoleMailIds?.length) {
+  if (!ctx.desktopRoleMailIds?.length && !ctx.subjectMailOffered?.length) {
     recordInputSubmission(memory, ctx.turnId);
     return;
   }
@@ -37,6 +37,7 @@ function commitInputSubmission(runtime, ctx, memory) {
   memory.store.transaction(() => {
     recordInputSubmission(memory, ctx.turnId);
     runtime.desktopRoleMailbox.acknowledge(ctx);
+    runtime.subjectMail.acknowledge(ctx);
   });
 }
 
@@ -68,7 +69,8 @@ export function conversationExchange(
     prompt: prepared.prompt,
     ...((ctx.recallOpening ||
       ctx.cognitionOpening ||
-      ctx.recallWakes?.length) && {
+      ctx.recallWakes?.length ||
+      ctx.allowedTools?.includes("subject_mail")) && {
       appendPrompt: () => {
         const recall = ctx.recallOpening
           ? renderRecallOpening(runtime, ctx)
@@ -78,8 +80,10 @@ export function conversationExchange(
           return material ? [{ packet, material }] : [];
         });
         submittedCognition = ctx.cognitionOpening?.refresh();
+        const mail = runtime.subjectMail.opening(ctx);
         return (
           recall +
+          (mail ? "\n\n" + mail : "") +
           (submittedRecalls.length
             ? "\n\n" +
               recallMessageNotice +

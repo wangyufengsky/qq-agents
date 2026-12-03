@@ -152,7 +152,7 @@ test("in-flight results are discarded on revoke, revision changes and cancellati
         f.runtime.agent("agent-0").home.sceneView.enabled = false;
       if (mode === "revision")
         f.runtime.home.rooms.store.db
-          .prepare("UPDATE home_identities SET generation=? WHERE agent_id=?")
+          .prepare("UPDATE habitat_residents SET generation=? WHERE agent_id=?")
           .run("c8b67818-ddae-4d49-a180-d3de77941b21", "agent-0");
       if (mode === "cancel") f.ctx.controller.abort();
       return Buffer.from("discarded-pixels");
@@ -641,7 +641,7 @@ test("shared scene decorations expose only own tagline and bind its independent 
   const before = await homeSceneView(
     f.runtime,
     second,
-    { type: "hall" },
+    { type: "hall", style: "paper" },
     async (snapshot) => {
       hall = snapshot;
       return Buffer.from("synthetic-hall");

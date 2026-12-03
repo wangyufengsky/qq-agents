@@ -19,7 +19,6 @@ const bystander = "agent-2";
 function configuration(count = 3) {
   const cfg = config(count);
   cfg.gaia = {
-    enabled: true,
     avatarRoles: cfg.agents.map(({ id }) => id),
     lifeEnabled: true,
   };
@@ -243,13 +242,13 @@ test("Gaia process-visit affordances use real invitation and consent before issu
   });
   assert.equal(queued.result.queued, true);
   const count = (table) =>
-    f.store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
-  assert.equal(count("home_social_invitations"), 0);
-  assert.equal(count("home_social_visits"), 0);
+    r.homeSocial.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
+  assert.equal(count("habitat_social_invitations"), 0);
+  assert.equal(count("habitat_social_visits"), 0);
   r.socialRuntime.tick();
   await settle(r);
-  assert.equal(count("home_social_invitations"), 1);
-  assert.equal(count("home_social_visits"), 0);
+  assert.equal(count("habitat_social_invitations"), 1);
+  assert.equal(count("habitat_social_visits"), 0);
 
   const offered = societyVisitAffordances(r, receiver).find(
     ({ targetKind }) => targetKind === "invitation",
@@ -259,10 +258,10 @@ test("Gaia process-visit affordances use real invitation and consent before issu
     ...offered,
     requestId: "fixture-accept",
   });
-  assert.equal(count("home_social_visits"), 0);
+  assert.equal(count("habitat_social_visits"), 0);
   r.socialRuntime.tick();
   await settle(r);
-  assert.equal(count("home_social_visits"), 1);
+  assert.equal(count("habitat_social_visits"), 1);
   for (const transport of r.transports.values())
     assert.equal(transport.sent.length, 0);
 });
@@ -350,6 +349,24 @@ test("a real shared activity creates role-scoped life opportunities and confirms
   assert.equal(mine[0].societyFact.rootSeq, create.eventSeq);
   assert.equal(peer[0].societyFact.rootSeq, create.eventSeq);
   assert.notEqual(mine[0].id, peer[0].id);
+  const currentRole = context(runtime, first, "group:20001");
+  const native = runtime.gaia.boundWorld(first);
+  const avatar = native.db
+    .prepare("SELECT entity_id FROM avatars WHERE agent_id=?")
+    .get(first).entity_id;
+  runtime.config.gaia.avatarRoles = [second, bystander];
+  runtime.gaia.tick();
+  assert.equal(runtime.gaia.boundWorld(first), undefined);
+  assert.ok(
+    await runtime.callTool(currentRole, "memory_read", { id: mine[0].id }),
+  );
+  native.db
+    .prepare("DELETE FROM society_event_members WHERE seq=? AND avatar=?")
+    .run(completed.eventSeq, avatar);
+  await assert.rejects(
+    runtime.callTool(currentRole, "memory_read", { id: mine[0].id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
   assert.equal(historyRows(store, bystander).length, 0);
   assert.equal(
     store.db.prepare("SELECT count(*) AS n FROM person_notes").get().n,
@@ -452,6 +469,24 @@ test("a confirmed public experience survives a move, while new delivery and with
       })
     ).id,
   );
+
+  runtime.config.gaia.avatarRoles = [first, second];
+  runtime.gaia.tick();
+  assert.equal(runtime.gaia.boundWorld(bystander), undefined);
+  assert.ok(await runtime.callTool(later, "memory_read", { id: observed.id }));
+  assert.ok(dream().readLineage(observed.id));
+
+  const generation = runtime.home.generation(bystander);
+  const setGeneration = world.db.prepare(
+    "UPDATE habitat_residents SET generation=? WHERE agent_id=?",
+  );
+  setGeneration.run(randomUUID(), bystander);
+  await assert.rejects(
+    runtime.callTool(later, "memory_read", { id: observed.id }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(dream().readLineage(observed.id), null);
+  setGeneration.run(generation, bystander);
 
   world.db
     .prepare("UPDATE places SET access='private',owner=? WHERE id='garden'")

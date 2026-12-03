@@ -1,9 +1,17 @@
 // @ts-check
+import { gardenRuleTables } from "../gaia/ecology-rule-tables.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { canonical } from "../backends/session-contract.mjs";
-import { GardenGifts, giftActions, isGiftAction } from "./garden-items.mjs";
-import { GardenJournal, gardenPlantRef } from "./garden-journal.mjs";
+import {
+  checkCultivatedFertilizer,
+  cultivatedHarvestState,
+  seedPriceForPlanting,
+  sowCultivatedPlant,
+  waterCultivatedPlant,
+} from "../gaia/ecology-care.mjs";
+import { canonical } from "../core/canonical-value.mjs";
+import { giftActions, isGiftAction } from "./garden-items.mjs";
+import { gardenPlantRef } from "./garden-journal.mjs";
 import {
   boardNotes,
   gardenRumors,
@@ -12,19 +20,17 @@ import {
 } from "./garden-companion.mjs";
 import { GardenAlmanac } from "./garden-almanac.mjs";
 import {
-  buildGardenFacility,
   gardenFacilityId,
   gardenForecastHint,
   hasGardenFacility,
   viewGardenFacilities,
 } from "./garden-facilities.mjs";
-import { GardenClock } from "./garden-clock.mjs";
+import {
+  addGardenHarvest,
+  gardenReceiptActorMatches,
+  replayGardenActionReceipt,
+} from "../gaia/property-economy.mjs";
 import { GardenCalendar } from "./garden-calendar.mjs";
-import { defaultWeather } from "./garden-weather.mjs";
-import { memoryPresets } from "./garden-memory-rules.mjs";
-import { tablePresets } from "./garden-table-rules.mjs";
-import { explorerPresets } from "./garden-explorer-rules.mjs";
-import { legacyEvents, withStoryEvents } from "./garden-event-rules.mjs";
 import {
   cropId,
   DAY,
@@ -144,6 +150,8 @@ const inputSchema = z.strictObject({
   ]),
 });
 
+export const gardenActionSchema = inputSchema.shape.action;
+
 /** @param {unknown} input */
 export function parseGardenAction(input) {
   const command = inputSchema.parse(input);
@@ -169,122 +177,34 @@ export function parseGardenAction(input) {
 /** Shared garden persistence. Callers bind and authorize the actor before invoking it. */
 export class GardenService {
   /** @param {{db: import("node:sqlite").DatabaseSync, transaction: <T>(fn: () => T) => T}} store
-   * @param {import("./garden-clock.mjs").GardenTimeSource} [clockSource] */
-  constructor(store, clockSource) {
+   * @param {import("../gaia/ecology-garden-residents.mjs").GardenResidents} residents
+   * @param {import("../gaia/ecology-garden-state.mjs").CultivatedGardenState} statePort
+   * @param {import("../gaia/ecology-garden-climate.mjs").CultivatedGardenClimate} climate
+   * @param {{world:import("../gaia/kernel.mjs").WorldKernel,journal:import("./garden-journal.mjs").WorldGardenJournal}} native */
+  constructor(store, residents, statePort, climate, native) {
+    if (native.world.db !== store.db || native.journal.db !== store.db)
+      throw Error("GAIA_RULE_STATE_INVALID");
+    this.native = native;
+    this.statePort = statePort;
     this.store = store;
     this.db = store.db;
-    this.gifts = new GardenGifts(this.db);
-    this.journal = new GardenJournal(this.db);
+    this.journal = native.journal;
     this.catalog = new GardenAlmanac(this.db, this.journal);
     this.calendar = new GardenCalendar(
       this.db,
       this.changeBalance.bind(this),
       this.journal,
-    );
-    if (!this.db.prepare("SELECT 1 FROM garden_story_presets WHERE id=1").get())
-      store.transaction(() => {
-        const { changes } = this.db
-          .prepare("INSERT OR IGNORE INTO garden_story_presets VALUES (1)")
-          .run();
-        if (!changes) return;
-        const row = this.db
-          .prepare("SELECT settings FROM garden_state WHERE id=1")
-          .get();
-        if (row) {
-          const saved = JSON.parse(String(row.settings));
-          saved.events = withStoryEvents(
-            saved.events ?? legacyEvents,
-            withExpandedCrops(saved.crops),
-          );
-          this.db
-            .prepare(
-              "UPDATE garden_state SET settings=?,settings_revision=settings_revision+1 WHERE id=1",
-            )
-            .run(JSON.stringify(saved));
-        }
-      });
-    // Each edition is added once so that later restarts respect the gardener's edits.
-    const editions = [explorerPresets, tablePresets, memoryPresets];
-    for (const [index, presets] of editions.entries()) {
-      const edition = index + 1;
-      if (
-        this.db
-          .prepare("SELECT 1 FROM garden_explorer_editions WHERE edition=?")
-          .get(edition)
-      )
-        continue;
-      store.transaction(() => {
-        if (
-          !this.db
-            .prepare(
-              "INSERT OR IGNORE INTO garden_explorer_editions VALUES (?)",
-            )
-            .run(edition).changes
-        )
-          return;
-        const row = this.db
-          .prepare("SELECT settings FROM garden_state WHERE id=1")
-          .get();
-        if (!row) return;
-        const saved = JSON.parse(String(row.settings));
-        const pool = saved.events ?? structuredClone(legacyEvents);
-        const missing = Object.entries(presets).filter(
-          ([id]) => !Object.hasOwn(pool.entries, id),
-        );
-        if (!missing.length) return;
-        saved.events = {
-          ...pool,
-          entries: { ...pool.entries, ...Object.fromEntries(missing) },
-        };
-        this.db
-          .prepare(
-            "UPDATE garden_state SET settings=?,settings_revision=settings_revision+1 WHERE id=1",
-          )
-          .run(JSON.stringify(saved));
-      });
-    }
-    const state = this.load();
-    if (state)
-      store.transaction(() => {
-        if (!this.calendar.latest()) this.calendar.initialize(state, true);
-        this.journal.initialize(state, true);
-        this.catalog.initialize(state, Date.now());
-      });
-    this.clock = new GardenClock(
-      state?.clock ?? 0,
-      state?.settings.speed ?? 1,
-      clockSource,
+      residents,
+      this.statePort.closeDays.bind(this.statePort),
+      () => this.statePort.clock(),
+      this.statePort.recordStock.bind(this.statePort),
+      climate,
     );
     this.runtimeActive = false;
-    this.savedClock = this.clock.elapsed;
-    this.enabled = state?.settings.enabled ?? false;
   }
 
-  /** @returns {State | undefined} */
   load() {
-    const row = this.db.prepare("SELECT * FROM garden_state WHERE id=1").get();
-    if (!row) return;
-    const saved = JSON.parse(String(row.settings));
-    return {
-      clock: Number(row.clock),
-      revision: Number(row.revision),
-      settingsRevision: Number(row.settings_revision),
-      settings: {
-        roles: {},
-        giftBudgets: { total: 0, roles: {} },
-        giftBudgetGenerations: {},
-        delegationHours: 24,
-        weather: defaultWeather,
-        events: legacyEvents,
-        careMode: "classic",
-        ...saved,
-        crops: withExpandedCrops(saved.crops),
-      },
-      balance: Number(row.balance),
-      plots: JSON.parse(String(row.plots)),
-      seeds: JSON.parse(String(row.seeds)),
-      fertilizer: Number(row.fertilizer),
-    };
+    return this.statePort.load();
   }
 
   /** @param {number} now @param {unknown} settings */
@@ -298,15 +218,13 @@ export class GardenService {
         sheltered: false,
         plant: null,
       }));
-      this.db
-        .prepare("INSERT INTO garden_state VALUES(1,0,0,0,?,?,?,'{}',0)")
-        .run(JSON.stringify(data), data.initialBalance, JSON.stringify(plots));
+      this.statePort.initialize(data, plots);
       const state = this.requireState();
       this.journal.initialize(state, false);
       this.catalog.initialize(state, now);
       this.calendar.initialize(state);
       unlockGardenRumor(this.db, this.journal, "initial", 1, now);
-      this.recordLedger(
+      this.statePort.recordLedger(
         now,
         { kind: "admin", id: "system" },
         "initialize",
@@ -314,31 +232,16 @@ export class GardenService {
         data.initialBalance,
       );
     });
-    const state = this.requireState();
-    this.enabled = state.settings.enabled;
-    this.clock.speed = state.settings.speed;
-    this.clock.setRunning(
-      now,
-      this.runtimeActive && this.enabled,
-      this.clock.source(now, true),
-    );
     return this.read(now);
   }
 
   initialized() {
-    return Boolean(
-      this.db.prepare("SELECT 1 FROM garden_state WHERE id=1").get(),
-    );
+    return this.statePort.initialized();
   }
 
   /** @param {string} roleId @param {string} generation */
   allowsRole(roleId, generation) {
-    const row = this.db
-      .prepare(
-        "SELECT value FROM garden_state,json_each(settings,'$.roles') WHERE garden_state.id=1 AND key=?",
-      )
-      .get(roleId);
-    return row?.value === generation;
+    return this.statePort.allowsRole(roleId, generation);
   }
 
   /** @param {string} roleId @param {string} turnId */
@@ -346,7 +249,7 @@ export class GardenService {
     return Number(
       this.db
         .prepare(
-          "SELECT count(*) AS count FROM garden_actions WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action!='set_board_note'",
+          `SELECT count(*) AS count FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action!='set_board_note'`,
         )
         .get(roleId, turnId)?.count,
     );
@@ -360,46 +263,20 @@ export class GardenService {
 
   /** @param {number} now @param {boolean} active @param {boolean} [sample] */
   syncClock(now, active, sample = true) {
-    this.runtimeActive = active;
-    const running = active && this.enabled;
-    let point;
     try {
-      point = this.clock.source(now, sample);
-    } catch (error) {
-      // A failed boundary sample must not reopen the previous active window
-      // when the source is available again.
-      this.clock.setRunning(now, running, null);
-      this.checkpoint(now);
-      throw error;
+      if (sample) {
+        this.native.world.sampleTime(now);
+        this.native.world.advance(now);
+      }
+    } finally {
+      this.runtimeActive = active;
     }
-    this.clock.setRunning(now, running, point);
-    // Bound crash loss during normal operation and flush the final partial interval on pause.
-    if (
-      !running ||
-      !point ||
-      point.paused ||
-      this.clock.elapsed - this.savedClock >= 15_000 * this.clock.speed
-    )
-      this.checkpoint(now);
-  }
-
-  /** @param {number} now */
-  checkpoint(now) {
-    if (this.clock.elapsed <= this.savedClock) return;
-    this.store.transaction(() => {
-      const state = this.requireState();
-      const elapsed = Math.max(state.clock, this.clock.elapsed);
-      this.calendar.advance(state, elapsed, now);
-      this.db
-        .prepare("UPDATE garden_state SET clock=MAX(clock,?) WHERE id=1")
-        .run(elapsed);
-    });
-    this.savedClock = this.clock.elapsed;
   }
 
   /** @param {number} now @param {number} expectedRevision @param {unknown} input @param {"future" | "growing"} [scope] */
   configure(now, expectedRevision, input, scope = "future") {
-    const { settings, point } = this.store.transaction(() => {
+    const configured = this.store.transaction(() => {
+      if (!this.native.world.settleActionTime()) return null;
       const current = this.requireState();
       const next = gardenSettingsForPool(
         Object.keys(current.settings.events.entries).length,
@@ -423,12 +300,6 @@ export class GardenService {
         )
       )
         throw Error("GARDEN_CROP_ID_REMOVED");
-      const point = this.clock.source(now, true);
-      this.calendar.advance(
-        current,
-        Math.max(current.clock, this.clock.elapsedAt(now, point)),
-        now,
-      );
       if (next.careMode === "gentle" && scope === "growing") {
         for (const { plant } of current.plots) {
           if (plant?.status !== "growing" || plant.rules.careMode === "gentle")
@@ -437,66 +308,49 @@ export class GardenService {
           this.journal.updatePlant(plant);
         }
       }
-      this.db
-        .prepare(
-          "UPDATE garden_state SET clock=MAX(clock,?),settings_revision=settings_revision+1,settings=?,plots=? WHERE id=1",
-        )
-        .run(
-          current.clock,
-          JSON.stringify(next),
-          JSON.stringify(current.plots),
-        );
-      return { settings: next, point };
+      this.statePort.configure(current, next);
+      return true;
     });
-    this.clock.setRunning(now, this.runtimeActive && settings.enabled, point);
-    this.savedClock = this.clock.elapsed;
-    this.enabled = settings.enabled;
-    this.clock.speed = settings.speed;
+    if (!configured) throw Error("GAIA_BACKLOG_PENDING");
     return this.read(now);
   }
 
-  /** @param {number} now @param {boolean} [live] @param {Actor} [visitorActor] */
-  snapshot(now, live = true, visitorActor) {
+  /** @param {number} now @param {boolean} [_live] @param {Actor} [visitorActor] */
+  snapshot(now, _live = true, visitorActor) {
+    const { world } = this.native;
     const read = () => {
-      const state = this.requireState();
-      const changes = this.db.prepare("SELECT total_changes() AS count");
-      const before = changes.get()?.count;
-      const storedClock = state.clock;
-      const point = this.clock.source(now, false);
-      if (live) this.clock.advance(now, point);
-      const elapsed = Math.max(state.clock, this.clock.elapsed);
-      const current = this.calendar.advance(state, elapsed, now);
-      const running = this.enabled && this.clock.running(now, point);
-      const openVisitor =
+      const { state, current } = this.committedEcology();
+      const running =
+        state.settings.enabled &&
+        this.runtimeActive &&
+        !world.clockState().paused;
+      let claimed;
+      if (
         running &&
         visitorActor &&
-        this.calendar.events.get(current.day)?.status === "open";
-      const claimed =
-        running && visitorActor
-          ? this.calendar.events.claimVisitor(current.day, visitorActor, state)
-          : undefined;
-      if (
-        openVisitor &&
-        claimed?.kind === "visitor" &&
-        claimed.status === "claimed"
-      )
-        unlockGardenRumor(this.db, this.journal, "visitor", current.day, now);
-      // Keep archived changes and their clock in one commit. An uneventful read
-      // still leaves the last durable checkpoint alone.
-      const durable = before === changes.get()?.count ? storedClock : elapsed;
-      if (durable > storedClock)
-        this.db
-          .prepare("UPDATE garden_state SET clock=MAX(clock,?) WHERE id=1")
-          .run(durable);
-      return {
-        view: this.snapshotView(state, current, running, claimed),
-        durable,
-      };
+        this.calendar.events.get(current.day)?.status === "open"
+      ) {
+        claimed = this.calendar.events.claimVisitor(
+          current.day,
+          visitorActor,
+          state,
+        );
+        if (claimed?.kind === "visitor" && claimed.status === "claimed")
+          unlockGardenRumor(this.db, this.journal, "visitor", current.day, now);
+      }
+      return this.snapshotView(state, current, running, claimed);
     };
-    if (this.db.isTransaction) return read().view;
-    const { view, durable } = this.store.transaction(read);
-    this.savedClock = Math.max(this.savedClock, durable);
-    return view;
+    if (this.db.isTransaction) return read();
+    if (visitorActor) return this.store.transaction(read);
+    this.db.exec("BEGIN");
+    try {
+      const view = read();
+      this.db.exec("COMMIT");
+      return view;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** Read one committed ecological snapshot without time projection or rewards. */
@@ -526,12 +380,7 @@ export class GardenService {
 
   /** @param {number} now */
   observe(now) {
-    const { state, current } = this.committedEcology();
-    return this.snapshotView(
-      state,
-      current,
-      this.enabled && this.clock.running(now),
-    );
+    return this.snapshot(now);
   }
 
   /** @param {State} state @param {ReturnType<GardenCalendar["advance"]>} current
@@ -640,8 +489,8 @@ export class GardenService {
     return this.db
       .prepare(
         `SELECT value FROM json_each(?) AS crop
-         WHERE EXISTS (SELECT 1 FROM garden_harvests WHERE crop_id=crop.value)
-            OR EXISTS (SELECT 1 FROM garden_plant_archive WHERE crop_id=crop.value)`,
+         WHERE EXISTS (SELECT 1 FROM ${gardenRuleTables(this.db).garden_harvests} WHERE crop_id=crop.value)
+            OR EXISTS (SELECT 1 FROM ${gardenRuleTables(this.db).garden_plant_archive} WHERE crop_id=crop.value)`,
       )
       .all(JSON.stringify(cropIds))
       .map(({ value }) => String(value));
@@ -653,15 +502,17 @@ export class GardenService {
       ...this.snapshot(now, true, visitorActor),
       harvests: this.db
         .prepare(
-          "SELECT * FROM garden_harvests WHERE quantity>0 ORDER BY rowid",
+          `SELECT * FROM ${gardenRuleTables(this.db).garden_harvests} WHERE quantity>0 ORDER BY rowid`,
         )
         .all(),
       ledger: this.db
-        .prepare("SELECT * FROM garden_ledger ORDER BY seq DESC LIMIT 50")
+        .prepare(
+          `SELECT * FROM ${gardenRuleTables(this.db).garden_ledger} ORDER BY seq DESC LIMIT 50`,
+        )
         .all(),
       activity: this.db
         .prepare(
-          `SELECT actor_kind,actor_id,action,at,result FROM garden_actions
+          `SELECT actor_kind,actor_id,action,at,result FROM ${gardenRuleTables(this.db).garden_actions}
           WHERE action NOT IN ('buy_gift','craft_gift','send_gift','use_gift','display_gift','withdraw_gift')
           ORDER BY seq DESC LIMIT 50`,
         )
@@ -672,26 +523,16 @@ export class GardenService {
         })),
       gifts: this.db
         .prepare(
-          "SELECT g.*, h.crop_id, h.quality FROM garden_gifts g JOIN garden_harvests h ON h.id=g.harvest_id ORDER BY g.rowid DESC LIMIT 50",
+          `SELECT g.*, h.crop_id, h.quality FROM ${gardenRuleTables(this.db).garden_gifts} g JOIN ${gardenRuleTables(this.db).garden_harvests} h ON h.id=g.harvest_id ORDER BY g.rowid DESC LIMIT 50`,
         )
         .all(),
     };
   }
 
-  /** @param {number} now @param {Actor} actor @param {unknown} input @param {(action: Action) => void} [validate] @param {(recipient:{kind:"admin"|"agent",id:string},result:{giftId:string,cropId:string,quantity:number})=>void} [onGift]
+  /** @param {number} now @param {Actor} actor @param {unknown} input @param {(action: Action) => void} [validate] @param {(recipient:{kind:"admin"|"agent",id:string},result:{giftId:string,cropId:string,quantity:number})=>void} [_onGift]
    * @param {import("./garden-items.mjs").GiftContext} [giftContext]
-   * @param {(transfer:import("./garden-items.mjs").Transfer)=>void} [onItemTransfer]
-   * @param {(surprise:{kind:string,title:string,detail:string,factId:number})=>string} [onSurprise] */
-  act(
-    now,
-    actor,
-    input,
-    validate,
-    onGift,
-    giftContext,
-    onItemTransfer,
-    onSurprise,
-  ) {
+   */
+  act(now, actor, input, validate, _onGift, giftContext) {
     const { requestId, action } = parseGardenAction(input);
     const owner =
       giftContext?.owner ??
@@ -710,46 +551,49 @@ export class GardenService {
         ),
       )
       .digest("hex");
-    /** @type {import("./garden-clock.mjs").GardenTime|null|undefined} */
-    let settledPoint;
     const write = () => {
+      const native = this.native;
       const prior = this.db
         .prepare(
-          "SELECT digest,result FROM garden_actions WHERE actor_kind=? AND actor_id=? AND request_id=?",
+          `SELECT digest,result,actor_generation FROM ${gardenRuleTables(this.db).garden_actions} WHERE actor_kind=? AND actor_id=? AND request_id=?`,
         )
         .get(actor.kind, actor.id, requestId);
       if (prior) {
-        if (prior.digest !== digest) throw Error("GARDEN_REQUEST_CONFLICT");
-        const result = JSON.parse(String(prior.result));
-        for (const surprise of result.surprises ?? [result.surprise]) {
-          if (
-            typeof surprise?.evidenceId === "string" &&
-            !this.db
-              .prepare(
-                `SELECT 1 FROM events WHERE id=? AND agent_id=?
-               AND json_extract(payload,'$.generation')=?`,
-              )
-              .get(
-                surprise.evidenceId,
-                actor.id,
-                giftContext?.owner.generation ?? null,
-              )
-          )
-            throw Error("GARDEN_REQUEST_CONFLICT");
-        }
-        return { ...result, replayed: true };
+        if (
+          prior.digest !== digest ||
+          (actor.kind === "agent" &&
+            !gardenReceiptActorMatches(
+              this.db,
+              actor.id,
+              owner?.generation,
+              prior.actor_generation,
+            ))
+        )
+          throw Error("GARDEN_REQUEST_CONFLICT");
+        return replayGardenActionReceipt(prior.result, prior.actor_generation);
       }
-      const state = this.requireState();
-      const clockState = this.clock.source(now, false);
-      if (!state.settings.enabled || !this.clock.running(now, clockState))
+      validate?.(action);
+      let state = this.requireState();
+      if (
+        !state.settings.enabled ||
+        !this.runtimeActive ||
+        native.world.clockState().paused
+      )
         throw Error("GARDEN_PAUSED");
+      if (!native.world.settleActionTime()) return null;
+      state = this.requireState();
+      if (
+        actor.kind === "agent" &&
+        (!owner || state.settings.roles[actor.id] !== owner.generation)
+      )
+        throw Error("GARDEN_ROLE_UNAVAILABLE");
       if (actor.kind === "agent") {
         if (!turnId) throw Error("GARDEN_TURN_REQUIRED");
         if (action.kind === "set_board_note") {
           const count = Number(
             this.db
               .prepare(
-                `SELECT count(*) AS count FROM garden_actions
+                `SELECT count(*) AS count FROM ${gardenRuleTables(this.db).garden_actions}
             WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action='set_board_note'`,
               )
               .get(actor.id, turnId)?.count,
@@ -758,14 +602,6 @@ export class GardenService {
         } else if (this.turnUsed(actor.id, turnId) >= state.settings.turnLimit)
           throw Error("GARDEN_TURN_LIMIT");
       }
-      const point = this.clock.source(now, true);
-      if (!this.clock.running(now, point)) throw Error("GARDEN_PAUSED");
-      this.calendar.advance(
-        state,
-        Math.max(state.clock, this.clock.elapsedAt(now, point)),
-        now,
-      );
-      validate?.(action);
       const day = Math.floor(state.clock / DAY) + 1;
       const harvested =
         action.kind === "harvest" &&
@@ -775,28 +611,8 @@ export class GardenService {
           ? gardenPlantRef(/** @type {number} */ (action.plot), harvested)
           : undefined;
       let result;
-      if (isGiftAction(action)) {
-        if (!giftContext) throw Error("GARDEN_ROLE_UNAVAILABLE");
-        result = this.gifts.apply(
-          action,
-          giftContext,
-          Math.floor(state.clock / DAY) + 1,
-          now,
-          state,
-          this.calendar.events,
-          (price) => this.changeBalance(now, actor, action.kind, state, -price),
-          (transfer) => {
-            this.recordGiftHighlight(
-              transfer.recipient,
-              state.clock,
-              transfer.id,
-            );
-            onItemTransfer?.(transfer);
-          },
-          action.kind === "craft_gift" &&
-            hasGardenFacility(this.db, "drying_rack"),
-        );
-      } else if (action.kind === "set_board_note") {
+      if (isGiftAction(action)) throw Error("GAIA_ACTION_INVALID");
+      if (action.kind === "set_board_note") {
         const scope =
           action.scope === "garden" ? "garden" : `plot:${action.plot}`;
         result = writeBoardNote(
@@ -816,15 +632,6 @@ export class GardenService {
           owner,
         );
       }
-      if (
-        [
-          "merchant_buy",
-          "merchant_buy_fertilizer",
-          "merchant_sell",
-          "buy_gift",
-        ].includes(action.kind)
-      )
-        unlockGardenRumor(this.db, this.journal, "merchant", day, now);
       const { almanacUnlock, ...resultForReceipt } =
         /** @type {typeof result & {almanacUnlock?:ReturnType<GardenAlmanac["record"]>}} */ (
           result
@@ -837,42 +644,8 @@ export class GardenService {
         result,
         harvestedRef,
       );
-      const surprises = [surprise, ...(almanacUnlock ?? [])]
-        .filter(Boolean)
-        .map((item) => ({
-          ...item,
-          evidenceId: onSurprise?.(item) ?? item.factId,
-        }));
-      if (
-        action.kind === "gift" &&
-        "giftId" in result &&
-        result.giftId &&
-        "cropId" in result &&
-        result.cropId
-      ) {
-        const recipient = giftContext?.recipient(action.recipient);
-        if (recipient)
-          this.recordGiftHighlight(
-            recipient,
-            state.clock,
-            String(result.giftId),
-          );
-        onGift?.(
-          action.recipient,
-          /** @type {{giftId:string,cropId:string,quantity:number}} */ (result),
-        );
-      }
-      this.db
-        .prepare(
-          "UPDATE garden_state SET clock=?,revision=revision+1,balance=?,plots=?,seeds=?,fertilizer=? WHERE id=1",
-        )
-        .run(
-          state.clock,
-          state.balance,
-          JSON.stringify(state.plots),
-          JSON.stringify(state.seeds),
-          state.fertilizer,
-        );
+      const surprises = [surprise, ...(almanacUnlock ?? [])].filter(Boolean);
+      this.statePort.commitAction(state);
       const receipt = {
         action: action.kind,
         revision: state.revision + 1,
@@ -883,42 +656,32 @@ export class GardenService {
           ...(surprises.length > 1 && { surprises }),
         }),
       };
+      const common = [
+        actor.kind,
+        actor.id,
+        turnId,
+        requestId,
+        action.kind,
+        now,
+        digest,
+        JSON.stringify(receipt),
+      ];
       this.db
         .prepare(
-          "INSERT INTO garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result) VALUES(?,?,?,?,?,?,?,?)",
+          `
+        INSERT INTO property_garden_actions(actor_kind,actor_id,turn_id,request_id,action,at,digest,result,actor_generation)
+        VALUES(?,?,?,?,?,?,?,?,?)
+      `,
         )
-        .run(
-          actor.kind,
-          actor.id,
-          turnId,
-          requestId,
-          action.kind,
-          now,
-          digest,
-          JSON.stringify(receipt),
-        );
-      settledPoint = point;
+        .run(...common, owner?.generation ?? null);
       return { ...receipt, replayed: false };
     };
     // A delegated action and its progress receipt are committed by the same caller.
-    if (this.db.isTransaction) return write();
-    const response = this.store.transaction(write);
-    if (!response.replayed) {
-      this.clock.advance(now, settledPoint);
-      this.savedClock = this.clock.elapsed;
-    }
+    const response = this.db.isTransaction
+      ? write()
+      : this.store.transaction(write);
+    if (!response) throw Error("GAIA_BACKLOG_PENDING");
     return response;
-  }
-
-  /** @param {import("./garden-journal.mjs").Identity} recipient @param {number} clock @param {string} id */
-  recordGiftHighlight(recipient, clock, id) {
-    this.journal.record({
-      type: "private_gift",
-      clock,
-      source: "action",
-      detail: { reader: this.journal.readerKey(recipient) },
-      key: `received:${id}`,
-    });
   }
 
   /** @param {State} state @param {Actor} actor @param {string} requestId @param {Action} action @param {any} result @param {ReturnType<typeof gardenPlantRef>} [harvestedRef] */
@@ -928,7 +691,7 @@ export class GardenService {
       const name = this.getCrop(state.settings, result.cropId).name;
       const firstTime = !this.db
         .prepare(
-          `SELECT 1 FROM garden_facts WHERE type='event'
+          `SELECT 1 FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='event'
         AND json_extract(detail,'$.kind')='mystery_seed' AND json_extract(detail,'$.cropId')=?`,
         )
         .get(result.cropId);
@@ -964,32 +727,20 @@ export class GardenService {
       },
     });
     const fact = this.db
-      .prepare("SELECT id FROM garden_facts WHERE unique_key=?")
+      .prepare(
+        `SELECT id FROM ${gardenRuleTables(this.db).garden_facts} WHERE unique_key=?`,
+      )
       .get(key);
     return { ...surprise, factId: Number(fact?.id) };
   }
 
   /** @param {number} now @param {Actor} actor @param {Exclude<Action,import("./garden-items.mjs").GiftAction | {kind:"set_board_note"}>} action @param {State} state @param {import("./garden-items.mjs").Owner} [owner] */
   apply(now, actor, action, state, owner) {
-    const rules = state.settings;
     const day = Math.floor(state.clock / DAY) + 1;
     switch (action.kind) {
-      case "build_facility":
-        return buildGardenFacility(
-          this.db,
-          action.facilityId,
-          action.price,
-          day,
-          now,
-          actor,
-          (delta) => this.changeBalance(now, actor, action.kind, state, delta),
-        );
       case "choose_event":
       case "buy_mystery_seed":
-      case "merchant_buy_fertilizer":
       case "resolve_event":
-      case "merchant_buy":
-      case "merchant_sell":
       case "chase_thief":
         return this.calendar.events.perform(
           day,
@@ -999,27 +750,15 @@ export class GardenService {
           state,
           owner,
         );
-      case "buy_seed": {
-        const crop = this.getCrop(rules, action.cropId);
-        if (!crop.market || !crop.enabled)
-          throw Error("GARDEN_SEED_UNAVAILABLE");
-        const price = crop.seedPrice * action.quantity;
-        if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-        this.changeBalance(now, actor, action.kind, state, -price);
-        state.seeds[action.cropId] =
-          this.seedCount(state, action.cropId) + action.quantity;
-        return { cropId: action.cropId, quantity: action.quantity };
-      }
-      case "buy_fertilizer": {
-        const price = rules.fertilizerPrice * action.quantity;
-        if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-        this.changeBalance(now, actor, action.kind, state, -price);
-        state.fertilizer += action.quantity;
-        return { quantity: action.quantity };
-      }
+      case "build_facility":
+      case "merchant_buy_fertilizer":
+      case "merchant_buy":
+      case "merchant_sell":
+      case "buy_seed":
+      case "buy_fertilizer":
       case "sell":
       case "gift":
-        return this.useHarvest(now, actor, action, state);
+        throw Error("GAIA_ACTION_INVALID");
       default: {
         const entry = state.plots[action.plot - 1];
         if (action.kind === "plant_mystery_seed") {
@@ -1049,10 +788,7 @@ export class GardenService {
         const plant = entry.plant;
         switch (action.kind) {
           case "water": {
-            if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
-            if (plant.water >= 100) throw Error("GARDEN_WATER_FULL");
-            plant.water = Math.min(100, plant.water + plant.rules.watering);
-            plant.dry = 0;
+            waterCultivatedPlant(plant);
             const careFactId = this.recordCare(
               action.kind,
               entry.id,
@@ -1068,9 +804,7 @@ export class GardenService {
             };
           }
           case "fertilize": {
-            if (plant.status !== "growing") throw Error("GARDEN_PLANT_STATE");
-            if (plant.fertilizer >= plant.crop.fertilizer)
-              throw Error("GARDEN_FERTILIZER_FULL");
+            checkCultivatedFertilizer(plant);
             const usedEarthworm = this.calendar.events.useEarthworm(
               plant.earthwormDay,
               entry.id,
@@ -1099,8 +833,8 @@ export class GardenService {
             return { plot: entry.id, plantId: plant.id, seedBag: true };
           }
           case "harvest": {
-            if (plant.status !== "mature" || !plant.quality)
-              throw Error("GARDEN_PLANT_STATE");
+            const { harvestCount, maxHarvests, regrowing, next, quality } =
+              cultivatedHarvestState(plant, state.clock);
             const harvestId = randomUUID();
             const harvestMeta = gardenHarvestMeta(plant, state.clock);
             const quantity = this.calendar.events.harvestQuantity(
@@ -1118,54 +852,39 @@ export class GardenService {
               (hiddenCrop || plant.variant) &&
               !this.db
                 .prepare(
-                  `SELECT 1 FROM garden_facts WHERE type='harvest'
+                  `SELECT 1 FROM ${gardenRuleTables(this.db).garden_facts} WHERE type='harvest'
                AND json_extract(detail,'$.cropId')=? AND json_extract(detail,'$.variant') IS ? LIMIT 1`,
                 )
                 .get(cropId, plant.variant ?? null) &&
               (!hiddenCrop ||
                 !this.db
                   .prepare(
-                    "SELECT 1 FROM garden_harvests WHERE crop_id=? LIMIT 1",
+                    `SELECT 1 FROM ${gardenRuleTables(this.db).garden_harvests} WHERE crop_id=? LIMIT 1`,
                   )
                   .get(cropId));
-            const harvestCount = (plant.harvestCount ?? 0) + 1;
-            const maxHarvests = plant.crop.maxHarvests ?? 1;
-            const regrowing = harvestCount < maxHarvests;
             const cropName = state.settings.crops[cropId].name;
             const leafVariants =
               cropId === "perilla" ? Object.keys(perillaVariants) : undefined;
-            this.db
-              .prepare(
-                `INSERT INTO garden_harvests
-                (id,crop_id,planted_by,quality,quantity,harvested_at,plant_id,harvest_meta)
-                VALUES(?,?,?,?,?,?,?,?)`,
-              )
-              .run(
-                harvestId,
-                cropId,
-                plant.actorId,
-                plant.quality,
-                quantity,
-                now,
-                plant.id,
-                Object.keys(harvestMeta).length
-                  ? JSON.stringify(harvestMeta)
-                  : null,
-              );
-            const quality = plant.quality;
-            if (regrowing) {
-              entry.plant = {
-                ...plant,
-                harvestCount,
-                settledAt: state.clock,
-                growth: plant.crop.hours * 0.5,
-                maturedAt: undefined,
-                status: "growing",
-                quality: null,
-              };
-            } else {
-              entry.plant = null;
-            }
+            addGardenHarvest(this.db, {
+              id: harvestId,
+              cropId,
+              plantedBy: plant.actorId,
+              quality,
+              quantity,
+              harvestedAt: now,
+              plantId: plant.id,
+              harvestMeta: Object.keys(harvestMeta).length ? harvestMeta : null,
+              craftSource: {
+                cropName,
+                ...(cropId === LAMBS_EAR && {
+                  leafShape: lambsEarLeafShape(plant),
+                }),
+                ...(plant.maturedAt !== undefined && {
+                  maturedDay: Math.floor(plant.maturedAt / DAY) + 1,
+                }),
+              },
+            });
+            entry.plant = next;
             this.recordCare(
               action.kind,
               entry.id,
@@ -1269,26 +988,10 @@ export class GardenService {
   plant(now, actor, action, entry, state) {
     if (entry.plant) throw Error("GARDEN_PLOT_OCCUPIED");
     const crop = this.getCrop(state.settings, action.cropId);
-    if (!crop.enabled) throw Error("GARDEN_SEED_UNAVAILABLE");
     const count = this.seedCount(state, action.cropId);
-    if (count) {
-      state.seeds[action.cropId] = count - 1;
-    } else {
-      if (
-        !crop.market ||
-        (action.buyPrice === undefined && crop.seedPrice !== 0)
-      )
-        throw Error("GARDEN_SEED_UNAVAILABLE");
-      if ((action.buyPrice ?? 0) !== crop.seedPrice)
-        throw Error("GARDEN_PRICE_CHANGED");
-      this.changeBalance(
-        now,
-        actor,
-        "buy_seed_and_plant",
-        state,
-        -crop.seedPrice,
-      );
-    }
+    const price = seedPriceForPlanting(crop, count, action.buyPrice);
+    if (price === undefined) state.seeds[action.cropId] = count - 1;
+    else this.changeBalance(now, actor, "buy_seed_and_plant", state, -price);
     return this.sow(now, actor, action.cropId, crop, entry, state);
   }
 
@@ -1302,24 +1005,15 @@ export class GardenService {
     state,
     rules = gardenPlantRules(state.settings),
   ) {
-    const plantId = randomUUID();
-    entry.plant = {
-      id: plantId,
+    entry.plant = sowCultivatedPlant({
       cropId,
-      actorId: actor.id,
-      plantedAt: now,
-      sownClock: state.clock,
-      settledAt: state.clock,
-      water: rules.startingWater,
-      growth: 0,
-      dry: 0,
-      low: 0,
-      fertilizer: 0,
-      status: "growing",
-      quality: null,
       crop,
+      actorId: actor.id,
+      at: now,
+      activeMs: state.clock,
       rules: { ...rules, careMode: state.settings.careMode },
-    };
+    });
+    const plantId = entry.plant.id;
     const ref = gardenPlantRef(entry.id, entry.plant);
     this.journal.addPlant(ref, entry.plant, state.clock, actor);
     this.journal.record({
@@ -1349,80 +1043,13 @@ export class GardenService {
     });
   }
 
-  /** @param {number} now @param {Actor} actor @param {Extract<Action, {kind:"sell"|"gift"}>} action @param {State} state */
-  useHarvest(now, actor, action, state) {
-    const harvest = /** @type {Harvest | undefined} */ (
-      this.db
-        .prepare("SELECT * FROM garden_harvests WHERE id=?")
-        .get(action.harvestId)
-    );
-    if (!harvest || harvest.quantity < action.quantity)
-      throw Error("GARDEN_STOCK_UNAVAILABLE", {
-        cause: {
-          available: harvest?.quantity ?? 0,
-          lastUse: harvest?.last_use ?? null,
-        },
-      });
-    let giftId;
-    if (action.kind === "sell") {
-      const crop = this.getCrop(state.settings, harvest.crop_id);
-      const multiplier =
-        harvest.quality === "perfect"
-          ? state.settings.perfectMultiplier
-          : harvest.quality === "fine"
-            ? state.settings.fineMultiplier
-            : 1;
-      const price = Math.round(crop.salePrice * multiplier * action.quantity);
-      if (price !== action.price) throw Error("GARDEN_PRICE_CHANGED");
-      this.changeBalance(now, actor, "sell", state, price);
-    } else {
-      if (
-        action.recipient.kind === actor.kind &&
-        action.recipient.id === actor.id
-      )
-        throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
-      giftId = randomUUID();
-      this.db
-        .prepare("INSERT INTO garden_gifts VALUES(?,?,?,?,?,?,?,?)")
-        .run(
-          giftId,
-          now,
-          harvest.id,
-          actor.kind,
-          actor.id,
-          action.recipient.kind,
-          action.recipient.id,
-          action.quantity,
-        );
-    }
-    this.db
-      .prepare(
-        "UPDATE garden_harvests SET quantity=quantity-?,last_use=? WHERE id=?",
-      )
-      .run(action.quantity, action.kind, harvest.id);
-    return {
-      harvestId: harvest.id,
-      quantity: action.quantity,
-      ...(giftId && { giftId, cropId: harvest.crop_id }),
-    };
-  }
-
   /** @param {number} now @param {Actor} actor @param {string} action @param {State} state @param {number} delta */
   changeBalance(now, actor, action, state, delta) {
     if (!delta) return;
     const balance = state.balance + delta;
     if (balance < 0) throw Error("GARDEN_BALANCE_LOW");
     if (!Number.isSafeInteger(balance)) throw Error("GARDEN_BALANCE_OVERFLOW");
-    this.recordLedger(now, actor, action, delta, balance);
+    this.statePort.recordLedger(now, actor, action, delta, balance);
     state.balance = balance;
-  }
-
-  /** @param {number} now @param {Actor} actor @param {string} action @param {number} delta @param {number} balance */
-  recordLedger(now, actor, action, delta, balance) {
-    this.db
-      .prepare(
-        "INSERT INTO garden_ledger(at,actor_kind,actor_id,action,delta,balance) VALUES(?,?,?,?,?,?)",
-      )
-      .run(now, actor.kind, actor.id, action, delta, balance);
   }
 }

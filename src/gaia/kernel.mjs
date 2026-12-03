@@ -1,30 +1,37 @@
 // @ts-check
+import {
+  connectLivingToHallNeighbors,
+  connectLivingToRoom,
+} from "./community-routes.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { ownerForBoundAvatar } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
-  CONNECTIONS,
-  ENTITIES,
-  INITIAL_DUE,
-  PLACES,
   RULES,
   RULE_VERSION,
-  FIXTURE_NAME,
-  fixtureChange,
-  normalizeFixtureCommand,
-} from "./fixture.mjs";
+  normalizeMoistureCommand,
+  setPotMoisture,
+} from "./ecology-pot.mjs";
 import { CARE_RULE, Embodiment, normalizeAction } from "./embodiment.mjs";
+import { worldEventPage } from "./event-page.mjs";
 import { openWorldDatabase } from "./storage.mjs";
 import { ensureFacilities } from "./society-items.mjs";
 import { state } from "./society-state.mjs";
+import {
+  admitCultivatedTime,
+  CULTIVATED_CALENDAR_JOB,
+  settleCultivatedCalendar,
+} from "./ecology-calendar-queue.mjs";
+import { retireGenesisPot, genesisFixtureEnabled } from "./ecology-storage.mjs";
+import { completeGrowth, STAGE_TRANSITION_RULE } from "./ecology-growth.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 
 const MAX_BATCH = 1000;
-const MAX_EVENT_PAGE = 1000;
 
 /** @typedef {{id:string,logical_ms:number,target_ms:number,wall_high_ms:number,paused:number,rule_version:number}} WorldRow */
 /** @typedef {{id:string,due_ms:number,rule:string,entity_id:string,cause_seq:number}} DueRow */
-/** @typedef {import("./fixture.mjs").Due} Due */
-/** @typedef {import("./fixture.mjs").FixtureCommand} FixtureCommand */
+/** @typedef {import("./ecology-pot.mjs").Due} Due */
+/** @typedef {import("./ecology-pot.mjs").PotCommand} PotCommand */
 
 /** @param {number} value */
 function nonNegativeInteger(value) {
@@ -61,14 +68,27 @@ function normalizeCommand(input) {
       throw Error("GAIA_COMMAND_INVALID");
     return { type, requestId };
   }
-  return { ...normalizeFixtureCommand(fields), requestId };
+  return { ...normalizeMoistureCommand(fields), requestId };
 }
 
 export class WorldKernel {
   #embodiment;
+  #islandLabels;
+  /** @type {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime|undefined} */
+  #cultivatedCalendar;
 
-  /** @param {string} file */
-  constructor(file, { clock = Date.now, batchSize = 32, create = false } = {}) {
+  /** @param {string} file @param {{clock?:()=>number,batchSize?:number,create?:boolean,readOnly?:boolean,expectedWorldId?:string,personalHistory?:import("node:sqlite").DatabaseSync}} [options] */
+  constructor(
+    file,
+    {
+      clock = Date.now,
+      batchSize = 32,
+      create = false,
+      readOnly = false,
+      expectedWorldId,
+      personalHistory,
+    } = {},
+  ) {
     if (
       typeof clock !== "function" ||
       !nonNegativeInteger(batchSize) ||
@@ -76,10 +96,27 @@ export class WorldKernel {
       batchSize > MAX_BATCH
     )
       throw Error("GAIA_OPTIONS_INVALID");
-    this.db = openWorldDatabase(file, { create });
+    this.db = openWorldDatabase(file, { create, readOnly, expectedWorldId });
+    try {
+      if (!readOnly) retireGenesisPot(this.db, personalHistory);
+      // Older read-only snapshots keep their original schema.
+      this.#islandLabels =
+        !readOnly ||
+        Boolean(
+          this.db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='habitat_world_islands'",
+            )
+            .get(),
+        );
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.clock = clock;
     this.batchSize = batchSize;
     this.#embodiment = new Embodiment(this.db, {
+      islandLabels: this.#islandLabels,
       event: (at, type, fields) => this.#event(at, type, fields),
       schedule: (due, causeSeq) => this.#schedule(due, causeSeq),
       setMoisture: (at, target, moist, fields) =>
@@ -91,48 +128,40 @@ export class WorldKernel {
     });
   }
 
+  /** @param {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime} environment */
+  bindCultivatedCalendar(environment) {
+    this.#cultivatedCalendar = environment;
+  }
+
+  cultivatedCalendarBound() {
+    return this.#cultivatedCalendar !== undefined;
+  }
+
   close() {
     this.db.close();
   }
 
-  initialize() {
+  /** @param {string} [worldId] */
+  initialize(worldId) {
     return withImmediateTransaction(this.db, () => {
       if (this.#findWorld()) return this.#snapshot();
       this.db
         .prepare(
           "INSERT INTO world(id,logical_ms,target_ms,wall_high_ms,paused,rule_version) VALUES(?,0,0,?,0,?)",
         )
-        .run(randomUUID(), worldTime(this.clock()), RULE_VERSION);
-      const place = this.db.prepare(
-        "INSERT INTO places(id,access,owner) VALUES(?,?,?)",
-      );
-      for (const entry of PLACES)
-        place.run(entry.id, entry.access, entry.owner);
-      const connection = this.db.prepare(
-        "INSERT INTO connections(from_id,to_id) VALUES(?,?)",
-      );
-      for (const edge of CONNECTIONS) connection.run(edge.from, edge.to);
-      const entity = this.db.prepare(
-        "INSERT INTO entities(id,place_id,kind,version,state,owner,container_id) VALUES(?,?,?,1,?,?,?)",
-      );
-      for (const entry of ENTITIES)
-        entity.run(
-          entry.id,
-          entry.placeId,
-          entry.kind,
-          JSON.stringify(entry.state),
-          entry.owner,
-          entry.containerId,
-        );
-      const causeSeq = this.#event(0, "world.initialized");
-      for (const due of INITIAL_DUE) this.#schedule(due, causeSeq);
+        .run(worldId ?? randomUUID(), worldTime(this.clock()), RULE_VERSION);
+      this.db.exec(`
+        INSERT INTO places(id,access,owner) VALUES('room','private','admin'),('garden','public',NULL);
+        INSERT INTO connections(from_id,to_id) VALUES('room','garden'),('garden','room');
+      `);
+      this.#event(0, "world.initialized");
       return this.#snapshot();
     });
   }
 
   setupCommunity() {
     return withImmediateTransaction(this.db, () => {
-      this.#world();
+      const world = this.#world();
       this.db.exec(`
         INSERT OR IGNORE INTO places(id,access) VALUES('hall','public'),('living','public');
         INSERT OR IGNORE INTO connections(from_id,to_id) VALUES
@@ -143,12 +172,35 @@ export class WorldKernel {
         INSERT OR IGNORE INTO connections(from_id,to_id) SELECT 'hall',room_id FROM avatars;
         INSERT OR IGNORE INTO connections(from_id,to_id) SELECT room_id,'hall' FROM avatars;
       `);
+      const study = this.db
+        .prepare(
+          "INSERT OR IGNORE INTO places(id,access) VALUES('study','public')",
+        )
+        .run();
+      if (
+        this.db
+          .prepare("SELECT 1 FROM places WHERE id='study' AND access='public'")
+          .get()
+      ) {
+        this.db.exec(
+          `INSERT OR IGNORE INTO connections(from_id,to_id) VALUES ('living','study'),('study','living');`,
+        );
+      }
+      if (study.changes)
+        this.#event(world.logical_ms, "habitat.study-opened", {
+          placeId: "study",
+        });
+      connectLivingToHallNeighbors(this.db);
+      for (const { room_id } of this.db
+        .prepare("SELECT room_id FROM avatars")
+        .all())
+        connectLivingToRoom(this.db, String(room_id));
       ensureFacilities(state(this));
     });
   }
 
   status() {
-    return this.#withSnapshot(() => this.#snapshot());
+    return this.readSnapshot(() => this.#snapshot());
   }
 
   clockState() {
@@ -174,9 +226,11 @@ export class WorldKernel {
 
   /** Host provisioning only. Model input never supplies agentId. @param {string} agentId @param {string} [generation] */
   bindAvatar(agentId, generation) {
-    return withImmediateTransaction(this.db, () =>
-      this.#embodiment.bind(this.#world(), agentId, generation),
-    );
+    return withImmediateTransaction(this.db, () => {
+      const result = this.#embodiment.bind(this.#world(), agentId, generation);
+      ownerForBoundAvatar(this.db, result.avatarId);
+      return result;
+    });
   }
 
   /** @param {(id:string)=>boolean} departed */
@@ -196,10 +250,14 @@ export class WorldKernel {
     return this.#embodiment.requireAvatar(agentId).visit_id;
   }
 
-  /** @param {string} agentId @param {import("./embodiment.mjs").VisitGrant[]} visits */
+  /** @param {string} agentId @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} visits */
   reconcileVisit(agentId, visits) {
     return withImmediateTransaction(this.db, () =>
-      this.#embodiment.reconcileVisit(this.#world(), agentId, visits),
+      this.#embodiment.reconcileVisit(
+        this.#world(),
+        agentId,
+        typeof visits === "function" ? visits() : visits,
+      ),
     );
   }
 
@@ -214,13 +272,13 @@ export class WorldKernel {
    * @param {import("./embodiment.mjs").VisitGrant[]} [visits]
    */
   observeWith(agentId, project, visits = []) {
-    return this.#withSnapshot(() =>
+    return this.readSnapshot(() =>
       project(this.#embodiment.observe(this.#world(), agentId, visits)),
     );
   }
 
-  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]} [visits] */
-  act(agentId, request, visits = []) {
+  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} [visits] @param {()=>void} [onSuccess] */
+  act(agentId, request, visits = [], onSuccess) {
     const action = normalizeAction(request);
     const result = withImmediateTransaction(this.db, () => {
       const world = this.#world();
@@ -237,14 +295,16 @@ export class WorldKernel {
       if (replay.result) return replay.result;
       this.#sampleClock(world);
       if (!this.#settleBeforeMutation(world)) return null;
-      return this.#embodiment.act(
+      const receipt = this.#embodiment.act(
         world,
         agentId,
         avatar,
         action,
         replay.digest,
-        visits,
+        typeof visits === "function" ? visits() : visits,
       );
+      if (receipt.status === "succeeded") onSuccess?.();
+      return receipt;
     });
     if (!result) throw Error("GAIA_BACKLOG_PENDING");
     return result;
@@ -252,7 +312,7 @@ export class WorldKernel {
 
   /** @param {string} agentId @param {string} requestId */
   actionStatus(agentId, requestId) {
-    return this.#withSnapshot(() =>
+    return this.readSnapshot(() =>
       this.#embodiment.actionStatus(this.#world(), agentId, requestId),
     );
   }
@@ -261,7 +321,8 @@ export class WorldKernel {
    * Keep the read-only projection on one committed version across tables.
    * @template T @param {()=>T} read @returns {T}
    */
-  #withSnapshot(read) {
+  readSnapshot(read) {
+    if (this.db.isTransaction) return read();
     this.db.exec("BEGIN");
     try {
       const result = read();
@@ -274,28 +335,8 @@ export class WorldKernel {
   }
 
   events(after = 0, limit = 100) {
-    if (
-      !nonNegativeInteger(after) ||
-      !nonNegativeInteger(limit) ||
-      !limit ||
-      limit > MAX_EVENT_PAGE
-    )
-      throw Error("GAIA_EVENT_PAGE_INVALID");
     this.#world();
-    return this.db
-      .prepare("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?")
-      .all(after, limit)
-      .map((row) => ({
-        seq: row.seq,
-        atMs: row.at_ms,
-        type: row.type,
-        entityId: row.entity_id,
-        ...(row.place_id !== null && { placeId: row.place_id }),
-        causeSeq: row.cause_seq,
-        requestId: row.request_id,
-        rule: row.rule,
-        payload: JSON.parse(/** @type {string} */ (row.payload)),
-      }));
+    return worldEventPage(this.db, after, limit);
   }
 
   /** @param {string} agentId @param {number} after @param {number} limit
@@ -335,9 +376,10 @@ export class WorldKernel {
     );
   }
 
-  advance() {
+  /** @param {number} [now] */
+  advance(now) {
     return withImmediateTransaction(this.db, () => {
-      const world = this.#sampleClock(this.#world());
+      const world = this.#sampleClock(this.#world(), now);
       const { processed, backlogged } = this.#advanceRules(world);
       return {
         logicalMs: world.logical_ms,
@@ -403,21 +445,40 @@ export class WorldKernel {
 
   #snapshot() {
     const world = this.#world();
+    const schemaVersion = Number(
+      this.db.prepare("PRAGMA user_version").get()?.user_version,
+    );
+    const unifiedGrowth = schemaVersion >= 6;
+    const pendingRules = this.db.prepare(
+      `SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules
+      ${unifiedGrowth ? "WHERE blocked=0 AND (growth_source IS NULL OR growth_source='genesis' OR rule=?)" : ""}
+      ORDER BY due_ms,id`,
+    );
     return {
       worldId: world.id,
-      fixture: FIXTURE_NAME,
       logicalMs: world.logical_ms,
       targetMs: world.target_ms,
       wallHighMs: world.wall_high_ms,
       paused: Boolean(world.paused),
       backlogMs: world.target_ms - world.logical_ms,
       backlogged: Boolean(
-        nextWorldDeadline(this.db)(world.logical_ms, world.target_ms),
+        nextWorldDeadline(this.db, schemaVersion)(
+          world.logical_ms,
+          world.target_ms,
+        ),
       ),
       ruleVersion: world.rule_version,
       places: this.db
-        .prepare("SELECT id,access,owner FROM places ORDER BY id")
-        .all(),
+        .prepare(
+          this.#islandLabels
+            ? `SELECT p.id,p.access,p.owner,i.label FROM places p
+              LEFT JOIN habitat_world_islands i ON i.place_id=p.id ORDER BY p.id`
+            : "SELECT id,access,owner,NULL AS label FROM places ORDER BY id",
+        )
+        .all()
+        .map(({ label, ...place }) =>
+          label === null ? place : { ...place, label },
+        ),
       connections: this.db
         .prepare(
           "SELECT from_id AS fromId,to_id AS toId FROM connections ORDER BY from_id,to_id",
@@ -432,11 +493,9 @@ export class WorldKernel {
           ...entity,
           state: JSON.parse(/** @type {string} */ (entity.state)),
         })),
-      pendingRules: this.db
-        .prepare(
-          "SELECT id,rule,due_ms AS dueMs,entity_id AS entityId,cause_seq AS causeSeq FROM scheduled_rules ORDER BY due_ms,id",
-        )
-        .all(),
+      pendingRules: unifiedGrowth
+        ? pendingRules.all(STAGE_TRANSITION_RULE)
+        : pendingRules.all(),
     };
   }
 
@@ -450,6 +509,13 @@ export class WorldKernel {
         .prepare("UPDATE world SET wall_high_ms=?,target_ms=? WHERE id=?")
         .run(wallHighMs, targetMs, world.id);
     Object.assign(world, { wall_high_ms: wallHighMs, target_ms: targetMs });
+    if (this.#cultivatedCalendar)
+      admitCultivatedTime(this.db, {
+        targetMs,
+        logicalMs: world.logical_ms,
+        running: this.#cultivatedCalendar.running(),
+        wallMs: wallHighMs,
+      });
     return world;
   }
 
@@ -470,6 +536,16 @@ export class WorldKernel {
             .get(due.id)
         );
         this.#executeRule(native, settledAt);
+      } else if (
+        due.kind === "cultivated" &&
+        due.id === CULTIVATED_CALENDAR_JOB
+      ) {
+        if (!this.#cultivatedCalendar) throw Error("GAIA_RULE_STATE_INVALID");
+        settleCultivatedCalendar(
+          this.db,
+          due.dueMs,
+          this.#cultivatedCalendar.settle,
+        );
       } else {
         // A world created by an older runner can contain a late extension
         // deadline. Recover it without backdating a newly committed event.
@@ -506,6 +582,15 @@ export class WorldKernel {
   /** @param {WorldRow} world @param {string} type @param {string} requestId */
   #setPaused(world, type, requestId) {
     const paused = type === "pause";
+    // Commit the active prefix before closing the world's clock. An unfinished
+    // batch remains retryable under the same request ID.
+    if (
+      paused &&
+      !world.paused &&
+      this.#cultivatedCalendar &&
+      !this.#settleBeforeMutation(world)
+    )
+      return { error: "GAIA_BACKLOG_PENDING" };
     this.db
       .prepare("UPDATE world SET paused=? WHERE id=?")
       .run(Number(paused), world.id);
@@ -529,26 +614,33 @@ export class WorldKernel {
     return !backlogged && world.logical_ms === world.target_ms;
   }
 
-  /** @param {WorldRow} world @param {FixtureCommand & {requestId:string}} command */
+  /** @param {WorldRow} world @param {PotCommand & {requestId:string}} command */
   #applyEntityCommand(world, command) {
     if (!this.#settleBeforeMutation(world))
       return { error: "GAIA_BACKLOG_PENDING" };
-    const entity = this.#entity(command.target);
+    const entity = this.db
+      .prepare(
+        "SELECT id,version FROM entities WHERE id=? AND kind IN ('plant','potted-plant')",
+      )
+      .get(command.target);
+    if (!entity) return { error: "GAIA_TARGET_UNAVAILABLE" };
     if (command.expectedVersion !== entity.version)
       return { error: "GAIA_VERSION_CONFLICT" };
-    if (this.#embodiment.targetBusy(entity.id))
+    if (this.#embodiment.targetBusy(command.target))
       return { error: "GAIA_ACTIVITY_BUSY" };
     return this.#changeMoisture(world.logical_ms, command, {
       requestId: command.requestId,
     });
   }
 
-  /** @param {number} at @param {Pick<FixtureCommand,"type"|"target"|"moist">} command
+  /** @param {number} at @param {Pick<PotCommand,"type"|"target"|"moist">} command
    * @param {import("./embodiment.mjs").EventFields} fields
    */
   #changeMoisture(at, command, fields) {
     const entity = this.#entity(command.target);
-    const change = fixtureChange(command, entity, at);
+    if (entity.kind === "plant" && !genesisFixtureEnabled(this.db))
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+    const change = setPotMoisture(command, entity, at);
     const entityVersion = this.#writeEntity(entity, change.state);
     const related =
       change.relatedDueId === undefined
@@ -579,7 +671,7 @@ export class WorldKernel {
     return { eventSeq, entityVersion };
   }
 
-  /** @param {string} id @returns {import("./fixture.mjs").Entity} */
+  /** @param {string} id @returns {import("./ecology-pot.mjs").Entity} */
   #entity(id) {
     const row =
       /** @type {{id:string,kind:string,version:number,state:string}|undefined} */ (
@@ -594,7 +686,7 @@ export class WorldKernel {
     return { ...row, state };
   }
 
-  /** @param {import("./fixture.mjs").Entity} entity @param {Record<string,unknown>} state */
+  /** @param {import("./ecology-pot.mjs").Entity} entity @param {Record<string,unknown>} state */
   #writeEntity(entity, state) {
     const version = entity.version + 1;
     this.db
@@ -607,9 +699,18 @@ export class WorldKernel {
   #schedule(due, causeSeq) {
     this.db
       .prepare(
-        "INSERT INTO scheduled_rules(id,rule,due_ms,entity_id,cause_seq) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO scheduled_rules(id,rule,due_ms,entity_id,cause_seq,growth_source) VALUES(?,?,?,?,?,CASE WHEN ?='plant.grow@1' THEN 'genesis' WHEN ?=? THEN 'cultivated' END) ON CONFLICT(id) DO NOTHING",
       )
-      .run(due.id, due.rule, worldTime(due.dueMs), due.entityId, causeSeq);
+      .run(
+        due.id,
+        due.rule,
+        worldTime(due.dueMs),
+        due.entityId,
+        causeSeq,
+        due.rule,
+        due.rule,
+        STAGE_TRANSITION_RULE,
+      );
   }
 
   /** @param {DueRow} due @param {number} logicalMs */
@@ -625,22 +726,24 @@ export class WorldKernel {
       return;
     }
     const evaluate = RULES.get(due.rule);
-    if (!evaluate) throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
+    if (!evaluate || !genesisFixtureEnabled(this.db))
+      throw Error("GAIA_RULE_VERSION_UNSUPPORTED");
     const entity = this.#entity(due.entity_id);
     const result = evaluate(entity, due.due_ms);
-    this.db.prepare("DELETE FROM scheduled_rules WHERE id=?").run(due.id);
-    const payload = result.state
-      ? {
-          ...result.payload,
-          entityVersion: this.#writeEntity(entity, result.state),
-        }
-      : result.payload;
-    const eventSeq = this.#event(due.due_ms, result.type, {
-      entityId: entity.id,
-      causeSeq: due.cause_seq,
-      rule: due.rule,
-      payload,
-    });
+    const eventSeq = completeGrowth(
+      this.db,
+      { id: due.id, entityId: entity.id, state: result.state },
+      (entityVersion) =>
+        this.#event(due.due_ms, result.type, {
+          entityId: entity.id,
+          causeSeq: due.cause_seq,
+          rule: due.rule,
+          payload:
+            entityVersion === undefined
+              ? result.payload
+              : { ...result.payload, entityVersion },
+        }),
+    );
     if (result.next) this.#schedule(result.next, eventSeq);
   }
 

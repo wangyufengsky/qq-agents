@@ -20,10 +20,11 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev && npm cache clean --force
 COPY src ./src
 COPY public ./public
+COPY desktop/home/art ./desktop/home/art
 COPY vendor ./vendor
 COPY docs ./docs
 COPY scripts/framework-build.mjs ./scripts/framework-build.mjs
-COPY scripts/gaia-packs.mjs scripts/gaia-backup.mjs scripts/gaia-layout-migrate.mjs ./scripts/
+COPY scripts/gaia-packs.mjs scripts/gaia-backup.mjs scripts/gaia-unification.mjs ./scripts/
 COPY README.md LICENSE NOTICE.md UPSTREAM-NOTICE.md ./
 RUN if [ -n "$SOURCE_COMMIT" ]; then node scripts/framework-build.mjs --commit "$SOURCE_COMMIT"; fi
 

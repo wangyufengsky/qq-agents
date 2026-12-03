@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   cpSync,
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -123,6 +124,49 @@ test("Gaia checkpoint CLI preserves world and confirmed role experience in a new
   assert.deepEqual(
     cli("restore", "--source", checkpoint, "--destination", restored),
     manifest,
+  );
+  const verifyCli = fileURLToPath(
+    new URL("../src/gaia/cli.mjs", import.meta.url),
+  );
+  const run = (operation, ...options) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [verifyCli, operation, "--data", restored, ...options],
+        { encoding: "utf8" },
+      ),
+    );
+  const names = readdirSync(restored).sort();
+  const files = names.map((name) => readFileSync(path.join(restored, name)));
+  const status = run("status");
+  assert.equal(status.worldId, manifest.worldId);
+  assert.equal(status.logicalMs, before.logicalMs);
+  assert.equal(status.wallHighMs, before.wallHighMs);
+  assert.equal(status.paused, before.paused);
+  assert.equal(status.eventSeq, manifest.world.eventSeq);
+  const events = run("events", "--after", "0", "--limit", "1");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "world.initialized");
+  assert.equal(run("events").at(-1).seq, manifest.world.eventSeq);
+  for (const operation of ["init", "run", "pause"]) {
+    const denied = spawnSync(
+      process.execPath,
+      [
+        verifyCli,
+        operation,
+        "--data",
+        restored,
+        ...(operation === "pause" ? ["--request-id", "test-maintenance"] : []),
+      ],
+      { encoding: "utf8", timeout: 3000 },
+    );
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
+  }
+  assert.deepEqual(readdirSync(restored).sort(), names);
+  assert.deepEqual(
+    names.map((name) => readFileSync(path.join(restored, name))),
+    files,
   );
   const world = f.keep(
     new WorldKernel(path.join(restored, "gaia.sqlite"), { clock: () => 100 }),
@@ -264,4 +308,38 @@ test("Gaia checkpoint only checks experience references for the paired active wo
     /BACKUP_INTEGRITY_FAILED/,
   );
   assert.equal(existsSync(invalidDestination), false);
+});
+
+test("a checkpoint refuses a different registered world without layout or experience records", async (t) => {
+  const f = fixture(t);
+  const other = f.keep(
+    new WorldKernel(f.file("other.sqlite"), { create: true }),
+  );
+  other.initialize();
+  f.store.db.exec(
+    "CREATE TABLE gaia_host_identity(singleton INTEGER PRIMARY KEY,world_id TEXT NOT NULL)",
+  );
+  f.store.db
+    .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
+    .run(f.status.worldId);
+  const destination = f.file("checkpoint");
+  await assert.rejects(
+    createGaiaCheckpoint({
+      world: f.file("other.sqlite"),
+      memory: f.memory,
+      destination,
+    }),
+    /BACKUP_INTEGRITY_FAILED/,
+  );
+  assert.equal(existsSync(destination), false);
+  assert.equal(
+    (
+      await createGaiaCheckpoint({
+        world: f.world,
+        memory: f.memory,
+        destination,
+      })
+    ).worldId,
+    f.status.worldId,
+  );
 });

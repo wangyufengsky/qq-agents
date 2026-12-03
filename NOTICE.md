@@ -37,3 +37,5 @@ Current npm dependency licenses are recorded in package-lock.json. Distributed c
 - 小猫、小龙的角色立绘由 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 提供，动作由 hunmer 生成。相应素材及此处改编按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 分享，包括署名、非商业使用和相同方式共享条款。
 
 上述素材单独适用各自条款。代码许可见 LICENSE。
+
+星屿实时使用上述原尺寸图集。静态视图和相片里的角色节选自各自待机图集的第 1 帧，保留原画与透明度，按同一 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 条款提供。星屿相片随图注明所用角色原作者、动画来源与许可。

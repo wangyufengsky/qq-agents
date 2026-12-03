@@ -1,3 +1,4 @@
+import { dispatchWorldProposalFeedback } from "./world-proposal-dispatch.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { needsSubjectReview } from "./subject-inbox-sources.mjs";
 import { refreshAgentRhythm, rhythmStatus } from "./rhythm.mjs";
@@ -232,7 +233,6 @@ export class SubjectCoordinator {
   lifeAvailable(a) {
     const r = this.runtime;
     return (
-      r.config.gaia?.enabled &&
       !!residentLifeMode(r.config.gaia, a.id) &&
       a.tools.includes("gaia_observe") &&
       (resolveFunctionalAgent(a, SUBJECT)?.definition.tools?.includes(
@@ -935,7 +935,9 @@ export class SubjectCoordinator {
           });
         }
       }
-      if (r.subjectInbox.dispatch(a)) continue;
+      if (subjectInboxEnabled(a)) r.subjectInbox.worldProposals.pollRunning(a);
+      if (r.subjectInbox.dispatch(a) || dispatchWorldProposalFeedback(r, a))
+        continue;
       if (!r.writable(a, SUBJECT)) {
         this.dispatchLife(a);
         continue;

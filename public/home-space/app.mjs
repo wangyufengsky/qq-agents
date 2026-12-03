@@ -14,6 +14,9 @@ import {
 const pageTurn = createPageTurn(document.getElementById("stage"));
 const $ = (id) => document.getElementById(id),
   mobile = matchMedia("(max-width:640px)");
+const astralMode = $("astral-home")?.hidden === false;
+let astralFacility;
+let closeStoryLibrary;
 const labels = {
   living: "返回客厅",
   study: "去书房",
@@ -140,6 +143,8 @@ function clearView(message = "登录或连接需要重新验证。") {
   boardView?.close();
   boardView = null;
   if ($("reader").open) $("reader").close();
+  if (astralMode && $("astral-furniture").open) $("astral-furniture").close();
+  if (astralFacility) finishAstralFacility(message);
   readerAction = "";
   pageTurn.clear();
   for (const id of ["entries", "menu"]) if ($(id).open) $(id).close();
@@ -335,8 +340,27 @@ function decorate(node, o) {
     ownerAgentId: route.agentId,
   });
 }
+function drawAstralFurniture() {
+  const { preview, action } = astralFacility;
+  if (action !== "edit") return;
+  const writable = envelope.capabilities.write === true;
+  $("editor").hidden = !writable;
+  $("astral-furniture-status").textContent = writable
+    ? ""
+    : "这间房由房主自主布置。这里可以查看当前摆设。";
+  $("layout-status").textContent = blocked
+    ? "布置已有变化，请重读后核对。"
+    : dirty
+      ? "正在试摆，记得保存。"
+      : "布置已收好。";
+  $("save").disabled = !dirty || blocked;
+  $("undo").disabled = dirty || blocked || envelope.layoutRevision === 0;
+  preview(draft, overview);
+}
+
 function draw(direction = 0) {
   if (!overview || !envelope) return Promise.resolve();
+  if (astralMode) return astralFacility && drawAstralFurniture();
   const t = template(),
     stage = $("stage"),
     page = el("div", "book-page"),
@@ -557,9 +581,9 @@ async function refresh(animate = false) {
     if (request !== ticket) return;
     overview = info;
     $("habitat-open").hidden = !info.habitatResidents?.length;
-    const nextRoute = parseRoute(),
+    const nextRoute = astralFacility?.route ?? parseRoute(),
       next =
-        nextRoute.type === "study"
+        nextRoute.type === "study" && !astralMode
           ? {
               rosterRevision: info.rosterRevision,
               layout: makeScene(template(nextRoute), "study"),
@@ -577,6 +601,15 @@ async function refresh(animate = false) {
     blocked = false;
     pending = null;
     renewLease();
+    if (astralFacility) {
+      $("stage").inert = false;
+      $("editor").inert = false;
+      $("editor-more").open = false;
+      $("save-status").textContent = "";
+      draw();
+      if (astralFacility.action === "edit") editor();
+      return;
+    }
     $("gate").hidden = true;
     $("home-content").hidden = false;
     $("home-tools").hidden = false;
@@ -630,8 +663,11 @@ async function save(undo = false) {
     await api(sceneURL(route), pending, "PUT");
     if (start !== ticket) return;
     pending = null;
+    if (astralFacility) astralFacility.modified = true;
     await refresh();
-    toast(undo ? "已生成撤销后的新版本。" : "布置已保存。");
+    const message = undo ? "已生成撤销后的新版本。" : "布置已保存。";
+    if (astralFacility) $("astral-furniture-status").textContent = message;
+    else toast(message);
   } catch (e) {
     if (start !== ticket) return;
     if (
@@ -1318,12 +1354,107 @@ function legacyDesktopPermissions(form, current, policy) {
 }
 
 let closeHabitat;
+function openStoryLibrary() {
+  const root = $("reader-content");
+  const surface = el("div", "story-surface astral-story-library");
+  const nav = el("nav", "story-nav");
+  nav.setAttribute("aria-label", "书架操作");
+  const refresh = el("button", "refresh", "刷新书架");
+  refresh.type = "button";
+  refresh.dataset.action = "refresh";
+  nav.append(refresh);
+  const workspace = el("div", "", "正在打开故事会…");
+  workspace.id = "story-workspace";
+  const status = el("p");
+  status.id = "story-status";
+  status.setAttribute("role", "status");
+  surface.append(nav, workspace, status);
+  root.append(surface);
+  const current = astralFacility;
+  void import("./stories.mjs")
+    .then(({ mountStories }) => {
+      if (astralFacility === current && surface.isConnected && $("reader").open)
+        closeStoryLibrary = mountStories(surface);
+    })
+    .catch(() => {
+      if (surface.isConnected)
+        workspace.textContent = "暂时无法打开书架，请重新打开。";
+    });
+}
+
+function finishAstralFacility(message) {
+  if (!astralFacility) return;
+  const current = astralFacility;
+  astralFacility = undefined;
+  closeStoryLibrary?.();
+  closeStoryLibrary = undefined;
+  clearTimeout(contentTimer);
+  contentTicket++;
+  socialView?.close();
+  socialView = null;
+  boardView?.close();
+  boardView = null;
+  readerAction = "";
+  $("reader-content").replaceChildren();
+  clearTimeout(leaseTimer);
+  lease = 0;
+  ticket++;
+  epoch++;
+  overview = null;
+  envelope = null;
+  draft = null;
+  pending = null;
+  dirty = false;
+  blocked = false;
+  editing = false;
+  $("editor").hidden = true;
+  $("astral-furniture-content").replaceChildren($("editor"));
+  for (const dialog of [$("reader"), $("astral-furniture")])
+    if (dialog.open) dialog.close();
+  current.onClose({ message, modified: current.modified });
+}
+
+export function openAstralFacility({
+  place,
+  action,
+  preview,
+  facility,
+  onClose,
+}) {
+  if (!astralMode || astralFacility) return;
+  const route = {
+    type: ["living", "hall", "room"].includes(place.kind)
+      ? place.kind
+      : "study",
+    agentId: place.ownerAgentId,
+    page: 1,
+  };
+  const current = { route, action, preview, facility, place, onClose };
+  astralFacility = current;
+  if (action === "edit") {
+    $("astral-furniture-status").textContent = "正在读取当前布置…";
+    $("astral-furniture").showModal();
+  } else {
+    $("reader").dataset.kind = action;
+    $("reader-title").textContent = "正在读取…";
+    $("reader-content").replaceChildren();
+    $("reader").showModal();
+  }
+  void refresh().then(() => {
+    if (astralFacility === current && overview && action !== "edit")
+      openReader(action);
+  });
+  return () => {
+    if (astralFacility === current) finishAstralFacility();
+  };
+}
+
 function openReader(action) {
   closeHabitat?.();
   if (!overview || !envelope || $("stage").inert) return;
   $("reader").dataset.kind = action;
   const dialog = $("reader");
-  if (!dialog.open) lastFocus = document.activeElement;
+  if (!astralMode && !dialog.open) lastFocus = document.activeElement;
   clearTimeout(contentTimer);
   contentTicket++;
   readerAction = action;
@@ -1359,7 +1490,22 @@ function openReader(action) {
     social: "往来管理",
     desktop: "桌面小窝设置",
     letters: `${name(route.agentId)}的信件`,
+    library: "故事书架",
+    facility:
+      astralFacility?.facility?.label ||
+      astralFacility?.facility?.name ||
+      "场所摆件",
   }[action];
+  if (action === "library") {
+    openStoryLibrary();
+    return;
+  }
+  if (action === "facility") {
+    $("reader-content").append(
+      el("p", "", "所在场所 · " + astralFacility.place.name),
+    );
+    return;
+  }
   if (action === "habitat") {
     if (!dialog.open) dialog.showModal();
     closeHabitat = openHabitat($("reader-content"), {
@@ -1423,7 +1569,7 @@ function openReader(action) {
           onError: (error) => toast(error.message),
         }),
     });
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     boardView.render().catch((e) => toast(e.message));
     return;
   }
@@ -1443,6 +1589,7 @@ function openReader(action) {
   if (!dialog.open) dialog.showModal();
 }
 $("reader").addEventListener("close", () => {
+  if (astralMode && $("reader").open) return;
   closeHabitat?.();
   closeHabitat = undefined;
   clearTimeout(contentTimer);
@@ -1453,6 +1600,10 @@ $("reader").addEventListener("close", () => {
   boardView = null;
   readerAction = "";
   $("reader-content").replaceChildren();
+  if (astralMode) {
+    finishAstralFacility();
+    return;
+  }
   if (lastFocus?.isConnected && lastFocus.getClientRects().length)
     lastFocus.focus();
   else if (overview) $("entry-toggle").focus();
@@ -1463,7 +1614,7 @@ $("brand-home").onclick = (e) => {
   e.preventDefault();
   if (overview) act("living");
 };
-$("console-return").onclick = (event) => {
+$("paper-world").onclick = $("console-return").onclick = (event) => {
   if (dirty && !confirm("离开后会放弃尚未保存的草稿，继续吗？"))
     event.preventDefault();
 };
@@ -1497,7 +1648,10 @@ function setEditing(open) {
   } else $("edit-toggle").focus({ preventScroll: true });
 }
 $("edit-toggle").onclick = () => setEditing(!editing);
-$("editor-close").onclick = () => setEditing(false);
+$("editor-close").onclick = () => {
+  if (astralMode) requestFurnitureClose();
+  else setEditing(false);
+};
 $("editor-more").addEventListener("click", (event) => {
   if (event.target.closest("button")) {
     $("editor-more").open = false;
@@ -1549,6 +1703,12 @@ $("gate-hall").onclick = () => {
   else location.hash = "hall/1";
 };
 window.addEventListener("hashchange", () => {
+  if (
+    astralMode ||
+    ["#world", ""].includes(location.hash) ||
+    location.hash.startsWith("#place/")
+  )
+    return;
   if ($("reader").open) $("reader").close();
   refresh(true);
 });
@@ -1561,12 +1721,12 @@ document.querySelector(".skip").onclick = (e) => {
 };
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearView("页面已隐藏，返回后重新验证。");
-  else refresh();
+  else if (!astralMode) refresh();
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
     clearView();
-    refresh();
+    if (!astralMode) refresh();
   }
 });
 window.addEventListener("focus", () => {
@@ -1613,15 +1773,27 @@ setInterval(async () => {
     /* api clears inaccessible content and the lease bounds stale reads. */
   }
 }, 10000);
-refresh().then(() => {
-  if (
-    new URLSearchParams(location.search).get("open") === "board" &&
-    overview
-  ) {
-    history.replaceState(null, "", "/home-space/" + location.hash);
-    openReader("board");
-  }
-});
+if (!astralMode)
+  refresh().then(() => {
+    const action = new URLSearchParams(location.search).get("open");
+    const allowedActions = {
+      living: ["board", "guide"],
+      room: ["intro", "works", "gifts", "letters"],
+    };
+    if (
+      overview &&
+      (action === "edit" || allowedActions[route.type]?.includes(action))
+    ) {
+      history.replaceState(
+        null,
+        "",
+        "/home-space/" + (location.hash || "#living"),
+      );
+      if (action === "edit") {
+        if (!$("edit-toggle").disabled) $("edit-toggle").click();
+      } else openReader(action);
+    }
+  });
 
 $("desktop-toggle").onclick = () =>
   refreshDesktopControls(desktopState ? !desktopState.enabled : undefined);
@@ -1640,3 +1812,20 @@ $("social-open").onclick = () => {
   $("menu").close();
   openReader("social");
 };
+
+function requestFurnitureClose() {
+  if (dirty && !confirm("放弃尚未保存的布置并返回场景？")) return;
+  finishAstralFacility();
+}
+
+if (astralMode) {
+  const shell = $("astral-home");
+  $("reader").classList.add("astral-dialog", "astral-room-reader");
+  shell.append($("reader"), $("toast"));
+  $("astral-furniture-content").append($("editor"));
+  $("astral-close-furniture").onclick = requestFurnitureClose;
+  $("astral-furniture").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    requestFurnitureClose();
+  });
+}

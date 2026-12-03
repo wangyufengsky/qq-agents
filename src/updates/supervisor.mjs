@@ -1,12 +1,15 @@
+import { recoverDeadProcessLock } from "../core/process-lifecycle.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { hasPublishedGeneration } from "./world-preflight.mjs";
 import { UpgradeManager, safeUpdateError } from "./manager.mjs";
 import { updateChannel } from "./managed-client.mjs";
 import { waitForDrain } from "./drain.mjs";
 import {
+  command,
   readState,
   writeState,
   restoreData,
@@ -137,6 +140,24 @@ export class ManagedHost {
     });
     this.notify("ready");
   }
+  async preflight(installation) {
+    const entry = path.join(
+      installation.codeRoot,
+      "scripts",
+      "gaia-unification.mjs",
+    );
+    if (!fs.existsSync(entry)) {
+      if (hasPublishedGeneration(this.root))
+        throw Error("UPDATE_RECOVERY_REQUIRED");
+      return false;
+    }
+    await command(
+      process.execPath,
+      [entry, "runtime-probe", "--data", this.root],
+      { cwd: installation.codeRoot },
+    );
+    return true;
+  }
   async waitStopped() {
     let timer;
     try {
@@ -254,7 +275,9 @@ export async function supervise(argv = process.argv.slice(2)) {
       fs.unlinkSync(lockFile);
   };
   try {
-    reclaim(path.join(root, "process.lock"), home, recover);
+    if (recover) recoverDeadProcessLock(root);
+    else if (fs.existsSync(path.join(root, "process.lock")))
+      throw Error("UPDATE_PROCESS_STILL_RUNNING");
     const {
       current,
       bundled,
