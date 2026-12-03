@@ -150,8 +150,9 @@ function fieldErrorHint(fields) {
       .join("；") + "。"
   );
 }
-async function api(url, data, method) {
+async function api(url, data, method, signal) {
   const r = await fetch(url, {
+    signal,
     method: method || (data ? "POST" : "GET"),
     headers: {
       "x-admin-token": token,
@@ -196,6 +197,7 @@ async function api(url, data, method) {
           : ""),
     );
     error.code = value.error;
+    error.status = r.status;
     if (value.error === "GARDEN_STOCK_UNAVAILABLE") error.stock = value.stock;
     throw error;
   }

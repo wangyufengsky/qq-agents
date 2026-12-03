@@ -175,6 +175,7 @@
     "src/home/rooms.mjs",
     "src/home/scene-view.mjs",
     "src/home/static.mjs",
+    "src/home/browser-projection.mjs",
     "src/home/static-response.mjs",
     "src/home/scene-media.mjs",
     "src/home/browser-process.mjs",

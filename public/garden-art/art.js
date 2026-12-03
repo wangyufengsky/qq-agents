@@ -1,5 +1,5 @@
 // @ts-check
-import { gardenStageAt } from "./stages.js";
+import { gardenStageAt, gardenStageLabel } from "./stages.js";
 import { gardenGifts, isGardenMerchantGift } from "./gifts.js";
 
 export { gardenGifts };
@@ -104,38 +104,72 @@ export const isGardenArtResource = (file) =>
   file === "art.css" ||
   isGardenArtImage(file);
 
-/** @typedef {{file:string, layer:"soil"|"rear"|"plant"|"roof"}} Layer */
-/** @typedef {{cropId:string,status:string,growth:number,crop:{hours:number},water:number,rules:{lowWater:number}}} Plant */
+/** @typedef {{file:string, layer:"soil"|"rear"|"plant"|"roof", size?:number}} Layer */
+/** @typedef {{cropId:string,status:string,growth:number,variantName?:string,crop:{name:string,hours:number},water:number,rules:{lowWater:number}}} Plant */
+
+/** Keep the visible plant state stable between changes in stage or soil moisture.
+ * @param {Plant} plant
+ */
+export function gardenPlantSnapshot(plant) {
+  return {
+    cropId: plant.cropId,
+    name: plant.variantName || plant.crop.name,
+    status: plant.status,
+    stage: gardenStageAt(plant),
+    soil:
+      plant.water < plant.rules.lowWater
+        ? "low"
+        : plant.water === 100
+          ? "saturated"
+          : "normal",
+  };
+}
+
+/** @type {Record<string, {art:string,size:number}>} */
+const plantStages = {
+  planted: { art: "seedling", size: 17 },
+  sprouted: { art: "seedling", size: 17 },
+  developed: { art: "growing", size: 23 },
+  mature: { art: "mature", size: 26 },
+  withered: { art: "withered", size: 23 },
+};
+
+/** @param {ReturnType<typeof gardenPlantSnapshot>} plant */
+export function gardenPlantArt({ cropId, name, stage, soil }) {
+  const { art, size } = plantStages[stage];
+  const file =
+    stage === "planted" || !cropArtIds.includes(cropId)
+      ? "plant-seedling.webp"
+      : `plant-${cropId}-${art}.webp`;
+  return {
+    file,
+    size,
+    soil,
+    label: {
+      name,
+      stage: gardenStageLabel(cropId, stage),
+      moisture: { low: "缺水", saturated: "水分饱和", normal: "" }[soil],
+    },
+  };
+}
 
 /** @param {{plant?:Plant|null, sheltered:boolean}} plot @returns {Layer[]} */
 export function gardenLayers({ plant, sheltered }) {
-  const soil = !plant
-    ? "normal"
-    : plant.water < plant.rules.lowWater
-      ? "low"
-      : plant.water === 100
-        ? "saturated"
-        : "normal";
+  const appearance = plant && gardenPlantArt(gardenPlantSnapshot(plant));
   /** @type {Layer[]} */
-  const layers = [{ file: `soil-${soil}.webp`, layer: "soil" }];
+  const layers = [
+    {
+      file: `soil-${appearance ? appearance.soil : "normal"}.webp`,
+      layer: "soil",
+    },
+  ];
   if (sheltered) layers.push({ file: "shelter-back.webp", layer: "rear" });
-  if (plant && cropArtIds.includes(plant.cropId)) {
-    const milestone = gardenStageAt(plant);
-    const stage =
-      milestone === "sprouted"
-        ? "seedling"
-        : milestone === "developed"
-          ? "growing"
-          : milestone;
-    if (milestone === "planted" || stages.includes(stage))
-      layers.push({
-        file:
-          milestone === "planted"
-            ? "plant-seedling.webp"
-            : `plant-${plant.cropId}-${stage}.webp`,
-        layer: "plant",
-      });
-  }
+  if (appearance)
+    layers.push({
+      file: appearance.file,
+      layer: "plant",
+      size: appearance.size,
+    });
   if (sheltered) layers.push({ file: "shelter-front.webp", layer: "roof" });
   return layers;
 }
@@ -181,10 +215,10 @@ export function gardenArtUrl(file) {
 /** @param {Layer[]} layers @param {(file:string)=>string|undefined} [url] */
 export function gardenArtMarkup(layers, url = gardenArtUrl) {
   const images = layers
-    .map(({ file, layer }) => {
+    .map(({ file, layer, size }) => {
       const src = url(file);
       return src
-        ? `<img class="garden-art-layer garden-art-${layer}" src="${src}" alt="" draggable="false">`
+        ? `<img class="garden-art-layer garden-art-${layer}"${size ? ` data-size="${size}"` : ""} src="${src}" alt="" draggable="false">`
         : "";
     })
     .join("");
@@ -214,13 +248,12 @@ export function hideFailedGardenArt(root) {
   );
 }
 
-/** @param {Plant|null|undefined} plant */
+/** @param {ReturnType<typeof gardenPlantSnapshot>|null} plant */
 export function gardenPlotStatus(plant) {
   if (!plant) return "可播种";
   if (plant.status === "mature") return "可收成";
   if (plant.status === "withered") return "已枯萎";
-  if (plant.water < plant.rules.lowWater) return "缺水";
-  return "生长中";
+  return plant.soil === "low" ? "缺水" : "生长中";
 }
 
 /** @param {number} amount */

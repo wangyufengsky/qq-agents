@@ -177,11 +177,14 @@ function gardenFormSettings(form, state) {
 function renderGarden() {
   const content = $("#content");
   content.innerHTML =
-    '<section id="garden-page" class="garden-page"><a class="ghost" href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><div data-garden-body></div></section>';
+    '<section id="garden-page" class="garden-page"><a class="ghost" href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><p role="status" data-garden-refresh-status></p><div data-garden-body></div></section>';
   const page = $("#garden-page");
   const panel = page.querySelector("[data-garden-body]");
   const message = page.querySelector("[data-garden-status]");
-  let settingsBase,
+  const refreshNotice = page.querySelector("[data-garden-refresh-status]");
+  let pollTimer,
+    pollRequest,
+    settingsBase,
     shared,
     workspace,
     busy = false,
@@ -206,8 +209,10 @@ function renderGarden() {
   page.addEventListener("change", trackSettingsEdit);
   const show = (next, receipt, resetSettings = false) => {
     if (!page.isConnected) return;
+    refreshNotice.replaceChildren();
     if (!next.initialized) {
-      panel.innerHTML = gardenInitializeMarkup(next);
+      if (!panel.querySelector("[data-garden-initialize]"))
+        panel.innerHTML = gardenInitializeMarkup(next);
       return;
     }
     workspace ||= shared.bindGardenWorkspace(panel, {
@@ -238,8 +243,64 @@ function renderGarden() {
       });
     }
   };
+  function clearDenied(error) {
+    if (error.status !== 401 && error.status !== 403) return false;
+    settingsObserver.disconnect();
+    setSettingsDirty(false);
+    workspace?.clear();
+    panel.replaceChildren();
+    return true;
+  }
+  function stopPolling() {
+    clearTimeout(pollTimer);
+    pollRequest?.abort();
+    pollRequest = undefined;
+  }
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    if (
+      !busy &&
+      !document.hidden &&
+      page.isConnected &&
+      panel.firstElementChild
+    )
+      pollTimer = setTimeout(poll, 30000);
+  }
+  function onVisibilityChange() {
+    stopPolling();
+    schedulePoll();
+  }
+  async function readGarden(signal) {
+    try {
+      const next = await api("/api/home-garden", undefined, undefined, signal);
+      if (!page.isConnected || signal?.aborted) return false;
+      show(next);
+      return true;
+    } catch (error) {
+      if (!page.isConnected || signal?.aborted) return false;
+      globalThis.showRetryNotice(
+        refreshNotice,
+        clearDenied(error)
+          ? "花园访问已失效，请检查管理台登录。"
+          : "暂时读不到花园。",
+        () => refresh("花园已刷新"),
+      );
+      return false;
+    }
+  }
+  async function poll() {
+    if (document.hidden) return;
+    const request = new AbortController();
+    pollRequest = request;
+    await readGarden(request.signal);
+    if (pollRequest === request) {
+      pollRequest = undefined;
+      schedulePoll();
+    }
+  }
   const run = async (operation, success = "") => {
     if (busy) return;
+    stopPolling();
     busy = true;
     page.setAttribute("aria-busy", "true");
     message.textContent = "";
@@ -247,6 +308,7 @@ function renderGarden() {
       const status = await operation();
       if (status || success) message.textContent = status || success;
     } catch (error) {
+      clearDenied(error);
       const stock = error.stock;
       message.textContent = stock
         ? "该份收成" +
@@ -263,6 +325,7 @@ function renderGarden() {
     } finally {
       busy = false;
       page.removeAttribute("aria-busy");
+      schedulePoll();
     }
   };
   const refresh = (success = "") =>
@@ -282,8 +345,7 @@ function renderGarden() {
         if (!shared || !page.isConnected) return;
         message.textContent = "";
       }
-      show(await api("/api/home-garden"));
-      return success;
+      if (await readGarden()) return success;
     });
   page.addEventListener("click", (event) => {
     const button = event.target.closest("button");
@@ -401,6 +463,7 @@ function renderGarden() {
         }
       });
   });
+  document.addEventListener("visibilitychange", onVisibilityChange);
   refresh();
   return {
     refresh,
@@ -408,6 +471,8 @@ function renderGarden() {
       !settingsDirty ||
       globalThis.confirm("花园设置有未保存的修改，确定离开花园？"),
     dispose() {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopPolling();
       settingsObserver.disconnect();
       setSettingsDirty(false);
     },

@@ -1,5 +1,4 @@
 import { bindGardenJournal, showGardenCard } from "./journal.js";
-import { gardenStageAt, gardenStageLabel } from "./stages.js";
 import { gardenCraftOrigin, giftShelfSlots } from "./gifts.js";
 import * as art from "./art.js";
 
@@ -137,10 +136,12 @@ function gardenLotLabel(state, lot) {
 }
 
 function gardenPlotMarkup({ id, plant, sheltered }, bird) {
-  const status = art.gardenPlotStatus(plant);
-  const stage = plant
-    ? gardenStageLabel(plant.cropId, gardenStageAt(plant))
-    : status;
+  const plantView = plant ? art.gardenPlantSnapshot(plant) : null;
+  const appearance = plantView && art.gardenPlantArt(plantView);
+  const status = art.gardenPlotStatus(plantView);
+  const label = appearance
+    ? appearance.label
+    : { name: "空地", stage: status, moisture: "" };
   const explorer = plant?.explorer;
   const condition =
     explorer?.bloom === "open"
@@ -152,10 +153,10 @@ function gardenPlotMarkup({ id, plant, sheltered }, bird) {
           : (explorer?.leafShape ??
             (explorer &&
               gardenHarvestTraits({ cropId: plant.cropId, ...explorer })));
-  return `<button type="button" class="garden-plot desktop-garden-tile garden-map-tile" data-stage="${status}" data-plot="${id}" aria-pressed="false">
+  return `<button type="button" class="garden-plot desktop-garden-tile garden-map-tile" data-stage="${status}" data-soil="${appearance ? appearance.soil : "normal"}" data-plot="${id}" aria-pressed="false">
     <span class="garden-tile-top"><span aria-label="第 ${id} 块">${String(id).padStart(2, "0")}</span></span>
     ${art.gardenArtMarkup(art.gardenLayers({ plant, sheltered }))}
-    <strong>${esc(plant?.variantName || plant?.crop.name || "空地")}</strong><small class="garden-plot-status">${stage}${status === "缺水" ? " · 缺水" : ""}</small>
+    <strong>${esc(label.name)}</strong><small class="garden-plot-status">${[label.stage, label.moisture].filter(Boolean).join(" · ")}</small>
     ${condition ? `<small class="garden-plot-condition">${esc(condition)}</small>` : ""}
     ${bird?.plot === id && bird.plantId === plant?.id ? '<small class="garden-bird">候鸟歇脚</small>' : ""}
   </button>`;
@@ -200,10 +201,10 @@ function gardenPlotDetail(state, plot) {
     100,
     Math.floor((100 * plant.growth) / plant.crop.hours),
   );
-  const stage = gardenStageLabel(plant.cropId, gardenStageAt(plant));
+  const { label, soil } = art.gardenPlantArt(art.gardenPlantSnapshot(plant));
   return `<article class="garden-inspector" data-garden-detail="${id}">
-    <small>第 ${id} 块地</small><h3>${esc(plant.variantName || plant.crop.name)}</h3><button type="button" data-journal-plant="${esc(plant.id)}">看这株 · 生长手帐</button>
-    <p>${sheltered ? "有棚" : "露天"} · ${stage}${plant.quality ? " · " + gardenQuality[plant.quality] : ""}</p>
+    <small>第 ${id} 块地</small><h3>${esc(label.name)}</h3><button type="button" data-journal-plant="${esc(plant.id)}">看这株 · 生长手帐</button>
+    <p>${sheltered ? "有棚" : "露天"} · ${label.stage}${plant.quality ? " · " + gardenQuality[plant.quality] : ""}</p>
     ${plant.crop.maxHarvests > 1 ? `<p>已收 ${plant.harvestCount ?? 0} / ${plant.crop.maxHarvests} 茬</p>` : ""}
     ${plant.neighborBuffs?.length ? `<p>${plant.neighborBuffs.map(esc).join(" · ")}</p>` : ""}
     ${plant.explorer?.text && !plant.explorer.leafFront && !plant.explorer.neighbors?.length ? `<p class="garden-plant-clue">${esc(plant.explorer.text)}</p>` : ""}
@@ -214,7 +215,7 @@ function gardenPlotDetail(state, plot) {
     ${
       plant.status === "growing"
         ? `<label>成长 <span>${progress}%</span><progress max="100" value="${progress}"></progress></label>
-    <label>水分 <span>${Math.floor(plant.water)} / 100${plant.water < plant.rules.lowWater ? " · 缺水" : ""}</span><progress class="${plant.water < plant.rules.lowWater ? "garden-dry" : ""}" max="100" value="${plant.water}"></progress></label>
+    <label>水分 <span>${Math.floor(plant.water)} / 100${label.moisture ? " · " + label.moisture : ""}</span><progress class="${soil === "low" ? "garden-dry" : ""}" max="100" value="${plant.water}"></progress></label>
     <p>${plant.water === 0 ? (plant.rules.careMode === "gentle" ? "等水中 · 浇水后继续长" : "已连续无水 " + gardenDuration(plant.dry) + " / " + gardenDuration(plant.rules.dryHours) + " 花园小时") : ""}</p><p>施肥 ${plant.fertilizer}/${plant.crop.fertilizer}</p>`
         : ""
     }

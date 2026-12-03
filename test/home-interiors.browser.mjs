@@ -374,21 +374,20 @@ try {
       const text = page.locator('[data-slot="work-1"] .home-text');
       await text.evaluate((n) => (n.scrollTop = 250));
       const previousParagraph = await text.elementHandle();
-      await page.waitForResponse((response) =>
-        response.url().includes("/api/home/content?"),
-      );
-      await page.waitForFunction(
-        (node) => !node.isConnected,
-        previousParagraph,
-      );
-      await page.waitForFunction(
-        () =>
-          document.querySelector('[data-slot="work-1"] .home-text')
-            .scrollTop === 250,
-      );
+      await page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/home/overview" &&
+          url.searchParams.get("paperReader") === "works" &&
+          response.status() === 304
+        );
+      });
       check(
-        "content refresh preserves long-text reading position",
-        await text.evaluate((n) => n.scrollTop === 250),
+        "validated content keeps the same paragraph and its reading position",
+        await text.evaluate(
+          (node, previous) => node === previous && node.scrollTop === 250,
+          previousParagraph,
+        ),
       );
     }
     if (width === 390 || width === 1440) {

@@ -1,9 +1,4 @@
-import { cropArtIds, gardenArtUrl } from "../garden-art/art.js";
-import {
-  gardenMachineStage,
-  gardenStageAt,
-  gardenStageLabel,
-} from "../garden-art/stages.js";
+import { gardenArtUrl, gardenPlantArt } from "../garden-art/art.js";
 import { catalog } from "../home-preview/catalog.mjs";
 import { resolveScene } from "../home-preview/scene.mjs";
 import { createTemplate } from "../home-preview/templates.mjs";
@@ -13,6 +8,12 @@ import { renderAstralResident } from "./astral-pet.mjs";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
 let sceneNumber = 0;
+const residenceUpdates = new WeakMap();
+const plotTints = { low: "#d1a361", saturated: "#75b0c5" };
+
+export function updateAstralSceneResidents(scene, residents) {
+  residenceUpdates.get(scene)(residents);
+}
 const viewBox = "-175 -154 350 266";
 const interiors = new Set([
   "living",
@@ -371,7 +372,7 @@ export function renderAstralScene(
   const anchors = new Map(
     (blueprint?.anchors ?? []).map((anchor) => [anchor.slot, anchor]),
   );
-  function placeNode(
+  function makeLayer(
     {
       id,
       name,
@@ -410,8 +411,9 @@ export function renderAstralScene(
         }
       });
     }
-    layers.push({ group: node, floor: Number(!floor), depth: y + order * 0.5 });
+    return { group: node, floor: Number(!floor), depth: y + order * 0.5 };
   }
+  const placeNode = (...args) => layers.push(makeLayer(...args));
   const addPart = (object, ...details) =>
     placeNode(
       {
@@ -509,40 +511,47 @@ export function renderAstralScene(
       const slot = "plot." + id;
       const anchor = anchors.get(slot);
       const cropId = plant?.cropId;
-      const stage = plant
-        ? (plant.stage ?? (plant.crop ? gardenStageAt(plant) : plant.status))
-        : undefined;
-      const cropName =
-        plant?.variantName ?? plant?.crop?.name ?? plant?.name ?? cropId;
-      const cropStage = gardenMachineStage(stage);
+      const art = plant && gardenPlantArt(plant);
       const parts = [part(anchor?.ref ?? "bed-soil")];
-      if (plant) {
+      if (art) {
+        const tint = plotTints[art.soil];
+        if (tint && !anchor?.ref)
+          parts.push(
+            element("ellipse", {
+              cx: 0,
+              cy: -5,
+              rx: 8,
+              ry: 3,
+              fill: tint,
+              "fill-opacity": 0.48,
+            }),
+          );
         const skin =
           blueprint?.skins && Object.hasOwn(blueprint.skins, cropId)
             ? blueprint.skins[cropId]
             : undefined;
         if (skin) parts.push(part(skin));
-        else if (cropArtIds.includes(cropId)) {
-          const file = ["growing", "mature", "withered"].includes(cropStage)
-            ? `plant-${cropId}-${cropStage}.webp`
-            : stage === "planted"
-              ? "plant-seedling.webp"
-              : `plant-${cropId}-seedling.webp`;
-          const size =
-            cropStage === "mature" ? 26 : cropStage === "seedling" ? 17 : 23;
+        else {
+          const { size } = art;
           parts.push(
             element("image", {
-              href: gardenArtUrl(file),
+              href: gardenArtUrl(art.file),
               x: -size / 2,
               y: 1 - size,
               width: size,
               height: size,
             }),
           );
-        } else parts.push(part("sprout"));
+        }
       }
       if (plot?.sheltered) parts.push(part("field-shelter"));
-      const stageName = cropId ? gardenStageLabel(cropId, stage) : undefined;
+      const description = art
+        ? [art.label.name, art.label.stage, art.label.moisture]
+            .filter(Boolean)
+            .join(" · ")
+        : plot
+          ? "空地"
+          : "暂无记录";
       placeNode(
         {
           id: slot,
@@ -551,11 +560,12 @@ export function renderAstralScene(
             1.62 + (i % 3) * 1.17,
             1.68 + Math.floor(i / 3) * 1.17,
           ],
-          name: `第 ${id} 块地 · ${[cropName, stageName].filter(Boolean).join(" · ") || (plot ? "空地" : "暂无记录")}`,
+          name: `第 ${id} 块地 · ${description}`,
           attributes: {
             "data-plot": id,
             "data-crop": cropId,
-            "data-stage": plant ? stage : plot ? "empty" : "unavailable",
+            "data-stage": plant ? plant.stage : plot ? "empty" : "unavailable",
+            "data-soil": art?.soil,
             "data-sheltered": plot?.sheltered ? "true" : undefined,
           },
         },
@@ -603,27 +613,76 @@ export function renderAstralScene(
       part(ref),
     );
   }
-  for (const [index, resident] of (place.residents ?? []).entries()) {
-    const slot = "visitor." + (index + 1);
-    const at = resident.at ??
-      anchors.get(slot)?.at ??
-      (kind === "garden" ? gardenResidents : roomResidents)[index] ?? [
-        1.0 + ((index - 2) % 4) * 1.4,
-        5.5 - (Math.floor((index - 2) / 4) % 3) * 1.4,
-      ];
-    placeNode(
-      {
-        id: slot,
-        action: resident.id ? "resident:" + resident.id : undefined,
-        name: resident.name,
-        at,
-        attributes: { "data-resident-id": resident.id },
-      },
-      renderAstralResident(resident, { document, preview }),
+  function residentLayers(residents, previous = new Map()) {
+    return new Map(
+      residents.map((resident, index) => {
+        const slot = "visitor." + (index + 1);
+        const at = resident.at ??
+          anchors.get(slot)?.at ??
+          (kind === "garden" ? gardenResidents : roomResidents)[index] ?? [
+            1.0 + ((index - 2) % 4) * 1.4,
+            5.5 - (Math.floor((index - 2) / 4) % 3) * 1.4,
+          ];
+        const signature = JSON.stringify([resident.name, resident.art]);
+        const position = at.join(",");
+        const previousLayer = previous.get(resident.id);
+        if (previousLayer?.signature === signature) {
+          if (previousLayer.slot !== slot)
+            previousLayer.group.setAttribute("data-instance", slot);
+          if (previousLayer.position !== position) {
+            const [x, y] = project(at);
+            previousLayer.group.setAttribute(
+              "transform",
+              `translate(${p([x, y])}) scale(1 1)`,
+            );
+            previousLayer.depth = y;
+          }
+          return [resident.id, { ...previousLayer, slot, position }];
+        }
+        const layer = makeLayer(
+          {
+            id: slot,
+            action: resident.id ? "resident:" + resident.id : undefined,
+            name: resident.name,
+            at,
+            attributes: { "data-resident-id": resident.id },
+          },
+          renderAstralResident(resident, { document, preview }),
+        );
+        return [
+          resident.id,
+          { ...layer, resident: true, slot, position, signature },
+        ];
+      }),
     );
   }
 
-  layers.sort((a, b) => a.floor - b.floor || a.depth - b.depth);
-  root.append(...layers.map(({ group }) => group));
+  function ordered(residents) {
+    return [...layers, ...residents.values()].sort(
+      (a, b) => a.floor - b.floor || a.depth - b.depth,
+    );
+  }
+
+  let people = residentLayers(place.residents ?? []);
+  root.append(...ordered(people).map(({ group }) => group));
+  residenceUpdates.set(root, (residents) => {
+    const focused = document.activeElement;
+    const next = residentLayers(residents, people);
+    for (const [id, { group }] of people) {
+      if (next.get(id)?.group !== group) group.remove();
+    }
+    people = next;
+    let before = null;
+    for (const { group, resident } of ordered(people).reverse()) {
+      if (
+        resident &&
+        (group.parentNode !== root || group.nextSibling !== before)
+      )
+        root.insertBefore(group, before);
+      before = group;
+    }
+    if (focused !== document.activeElement && root.contains(focused))
+      focused.focus({ preventScroll: true });
+  });
   return root;
 }

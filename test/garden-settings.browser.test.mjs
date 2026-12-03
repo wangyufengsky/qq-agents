@@ -32,9 +32,11 @@ async function openPreparedGarden(t, { configure, beforeLogin } = {}) {
   t.after(() => server.close());
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width: 1080, height: 860 },
   });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await beforeLogin?.(page);
@@ -183,5 +185,258 @@ test("the garden workspace reports a loading failure, retries, and shows a missi
     .waitFor();
   assert.equal(await status.getByRole("button", { name: "重试" }).count(), 0);
   assert.equal(await page.locator(".garden-plot").count(), 9);
+  assert.deepEqual(errors, []);
+});
+
+test("visible garden auto-refresh preserves drafts, retries failures, and stops in the background", async (t) => {
+  let reads = 0;
+  let failNext = false;
+  let delayedRead;
+  function delayNextRead() {
+    delayedRead = {
+      started: Promise.withResolvers(),
+      complete: Promise.withResolvers(),
+    };
+    return delayedRead;
+  }
+  const prepared = await openPreparedGarden(t, {
+    configure(settings) {
+      settings.crops.clover.hours = 1;
+      settings.crops.clover.dailyWater = 0;
+    },
+    async beforeLogin(page) {
+      await page.clock.install();
+      await page.route("**/api/home-garden", async (route) => {
+        reads++;
+        if (failNext) {
+          failNext = false;
+          return route.abort();
+        }
+        if (delayedRead) {
+          const delay = delayedRead;
+          delayedRead = undefined;
+          delay.started.resolve();
+          await delay.complete.promise;
+          if (route.request().failure()) return;
+        }
+        await route.continue();
+      });
+    },
+  });
+  if (!prepared) return;
+  const { page, errors, advance } = prepared;
+  const garden = page.locator("#garden-page");
+  const detail = garden.locator(".garden-inspector");
+  const status = garden.locator("[data-garden-refresh-status]");
+  const refreshResponse = () =>
+    page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/home-garden",
+    );
+  const setHidden = (hidden) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(globalThis.document, "hidden", {
+        configurable: true,
+        value: hidden,
+      });
+      globalThis.document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await detail.getByRole("button", { name: "播种" }).click();
+  await detail.getByRole("button", { name: "浇水" }).waitFor();
+  await garden
+    .locator(".garden-nav")
+    .getByRole("button", { name: "花园设置" })
+    .click();
+  await garden.locator('[data-fold="garden-settings"] > summary').click();
+  const settings = garden.locator("[data-garden-settings]");
+  const originalForm = await settings.elementHandle();
+  const speed = settings.getByLabel("全园速度倍率");
+  await speed.fill("3");
+  const plot = garden.locator('[data-plot="1"]');
+  assert.equal(reads, 1);
+  advance(2);
+
+  let response = refreshResponse();
+  await page.clock.fastForward(30_000);
+  assert.equal((await response).status(), 200);
+  await plot.getByText("成熟", { exact: true }).waitFor({ state: "attached" });
+  assert.equal(reads, 2);
+  assert.equal(await originalForm.evaluate((node) => node.isConnected), true);
+  assert.equal(await speed.inputValue(), "3");
+  const screenshots = process.env.QQ_TEST_GARDEN_SCREENSHOTS;
+  if (screenshots) {
+    await speed.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(screenshots, "garden-auto-draft.png") });
+  }
+
+  failNext = true;
+  await page.clock.fastForward(30_000);
+  await status.getByText("暂时读不到花园。", { exact: false }).waitFor();
+  assert.equal(reads, 3);
+  response = refreshResponse();
+  await status.getByRole("button", { name: "重试" }).click();
+  assert.equal((await response).status(), 200);
+  await status
+    .getByRole("button", { name: "重试" })
+    .waitFor({ state: "detached" });
+  assert.equal(reads, 4);
+  assert.equal(await speed.inputValue(), "3");
+
+  const slowPoll = delayNextRead();
+  await page.clock.fastForward(30_000);
+  await slowPoll.started.promise;
+  await page.clock.fastForward(90_000);
+  assert.equal(reads, 5);
+  const aborted = page.waitForEvent("requestfailed", {
+    predicate: (request) =>
+      new URL(request.url()).pathname === "/api/home-garden",
+  });
+  await setHidden(true);
+  await aborted;
+  slowPoll.complete.resolve();
+  await page.clock.fastForward(90_000);
+  assert.equal(reads, 5);
+
+  await setHidden(false);
+  response = refreshResponse();
+  await page.clock.fastForward(30_000);
+  assert.equal((await response).status(), 200);
+  assert.equal(await speed.inputValue(), "3");
+  assert.equal(reads, 6);
+
+  const manual = delayNextRead();
+  await garden.getByRole("button", { name: "刷新花园", exact: true }).click();
+  await manual.started.promise;
+  await setHidden(true);
+  await setHidden(false);
+  await page.clock.fastForward(30_000);
+  assert.equal(reads, 7);
+  manual.complete.resolve();
+  await garden
+    .locator("[data-garden-status]")
+    .getByText("花园已刷新", { exact: true })
+    .waitFor();
+  response = refreshResponse();
+  await page.clock.fastForward(30_000);
+  assert.equal((await response).status(), 200);
+  assert.equal(reads, 8);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator('nav [data-section="home"]').click();
+  await page.waitForURL("**/?view=overview");
+  await page.clock.fastForward(90_000);
+  assert.equal(reads, 8);
+  assert.deepEqual(errors, []);
+});
+
+test("one plant uses the same art and labels in the console, Astral garden and compact garden", async (t) => {
+  const crop = { id: "test-custom-clover", name: "试种三叶草" };
+  const prepared = await openPreparedGarden(t, {
+    configure(settings) {
+      settings.startingWater = 10;
+      settings.crops[crop.id] = { ...settings.crops.clover, name: crop.name };
+    },
+  });
+  if (!prepared) return;
+  const { page, errors } = prepared;
+  const detail = page.locator(".garden-inspector");
+  await detail.getByLabel("第 1 块的作物").selectOption(crop.id);
+  await detail.getByRole("button", { name: "播种" }).click();
+  const tileSelector = '.garden-map-tile[data-plot="1"]';
+  const consolePlot = page.locator(tileSelector);
+  await consolePlot.getByText(crop.name, { exact: true }).waitFor();
+  const origin = new URL(page.url()).origin;
+  const token = await page.evaluate(() =>
+    globalThis.sessionStorage.getItem("qq-unified-token"),
+  );
+
+  const world = await page.context().newPage();
+  world.setDefaultTimeout(8000);
+  world.on("pageerror", (error) => errors.push(error.message));
+  await world.addInitScript(
+    (token) => globalThis.sessionStorage.setItem("qq-unified-token", token),
+    token,
+  );
+  await world.goto(origin + "/home-space/#place/garden");
+  const astralPlot = world.locator('#astral-place svg [data-plot="1"]');
+  await astralPlot.waitFor();
+  const astralPlant = astralPlot.locator('image[href*="/plant-seedling.webp"]');
+  const label = crop.name + " · 已播种 · 缺水";
+  assert.equal(
+    await astralPlot.getAttribute("aria-label"),
+    "第 1 块地 · " + label,
+  );
+  assert.equal(await astralPlot.getAttribute("data-soil"), "low");
+  await world
+    .locator("#astral-place")
+    .getByText(label, { exact: true })
+    .waitFor();
+
+  const compact = await page.context().newPage();
+  await compact.setViewportSize({ width: 430, height: 780 });
+  compact.setDefaultTimeout(8000);
+  compact.on("pageerror", (error) => errors.push(error.message));
+  const compactUrl = origin + "/?view=compact-garden-test";
+  await compact.route(compactUrl, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/garden-art/art.css"><main id="garden"></main>',
+    }),
+  );
+  await compact.goto(compactUrl);
+  await compact.evaluate(async (token) => {
+    const { bindGardenWorkspace } = await import("/garden-art/workspace.js");
+    const result = await fetch("/api/home-garden", {
+      headers: { "x-admin-token": token },
+    });
+    bindGardenWorkspace(globalThis.document.querySelector("#garden"), {
+      compact: true,
+    }).draw(await result.json());
+  }, token);
+  const compactPlot = compact.locator(tileSelector);
+
+  const expectedFile = new URL(await astralPlant.getAttribute("href")).pathname;
+  assert.equal(expectedFile, "/garden-art/plant-seedling.webp");
+  const scales = [];
+  for (const plot of [consolePlot, compactPlot]) {
+    assert.equal(await plot.getAttribute("data-soil"), "low");
+    assert.equal(await plot.locator("strong").textContent(), crop.name);
+    assert.equal(
+      await plot.locator(".garden-plot-status").textContent(),
+      "已播种 · 缺水",
+    );
+    const img = plot.locator(".garden-art-plant");
+    scales.push(
+      await img.evaluate((node) =>
+        Number(globalThis.getComputedStyle(node).scale),
+      ),
+    );
+    assert.equal(new URL(await img.getAttribute("src")).pathname, expectedFile);
+    assert.equal(
+      await img.getAttribute("data-size"),
+      await astralPlant.getAttribute("width"),
+    );
+    assert.equal(
+      await img.evaluate((img) =>
+        img.decode().then(() => img.naturalWidth > 0),
+      ),
+      true,
+    );
+  }
+  assert.equal(scales[0], scales[1]);
+  assert.ok(scales[0] > 0 && scales[0] < 1);
+
+  const screenshots = process.env.QQ_TEST_GARDEN_SCREENSHOTS;
+  if (screenshots) {
+    await consolePlot.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: join(screenshots, "garden-shared-admin.png"),
+    });
+    await world.screenshot({
+      path: join(screenshots, "garden-shared-astral.png"),
+    });
+    await compact.screenshot({
+      path: join(screenshots, "garden-shared-compact.png"),
+    });
+  }
   assert.deepEqual(errors, []);
 });

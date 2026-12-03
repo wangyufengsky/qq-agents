@@ -501,7 +501,8 @@ try {
     token,
   );
   await go(page, "hall/1");
-  await page.route("**/api/home/overview", (r) => r.abort());
+  const paperOverview = (url) => url.pathname === "/api/home/overview";
+  await page.route(paperOverview, (r) => r.abort());
   await page.click("#menu-toggle");
   await page.click("#refresh");
   const warning = page.locator(".home-connection-notice");
@@ -511,7 +512,7 @@ try {
     (await page.locator("#home-content").isVisible()) &&
       (await page.locator("#stage").textContent()) !== "",
   );
-  await page.unroute("**/api/home/overview");
+  await page.unroute(paperOverview);
   await warning.getByRole("button", { name: "重试" }).click();
   await warning.waitFor({ state: "hidden" });
   await ready(page, "#hall/1");

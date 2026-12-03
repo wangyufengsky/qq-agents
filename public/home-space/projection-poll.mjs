@@ -2,61 +2,103 @@ const interval = 10000;
 const viewLifetime = 45000;
 const reconnect = "连接不稳，恢复后会自动重新验证。";
 const expired = "连接验证已到期，请重新读取。";
-const concealed = new WeakMap();
 
 export function projectionAccessDenied(response) {
   return [401, 403, 410].includes(response.status);
 }
 
-export function createProjectionPoll({ root, read, clear, onHide, onShow }) {
+export function createProjectionPoll({ root, read, clear, onHide }) {
   const notice = document.createElement("aside");
   notice.className = "home-connection-notice";
   notice.setAttribute("role", "status");
   let timer, expiry, deadline, request;
+  let paperDemand, validator;
+  let validation = 0;
   let failures = 0;
-  let blockers = concealed.get(root);
-  if (!blockers) {
-    blockers = new Set();
-    concealed.set(root, blockers);
-    root.addEventListener(
-      "cancel",
-      (event) => {
-        if (blockers.size) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      },
-      true,
-    );
-  }
+  root.addEventListener(
+    "cancel",
+    (event) => {
+      if (root.hasAttribute("data-connection-hidden")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
 
   function conceal(hide) {
-    if (hide) blockers.add(notice);
-    else blockers.delete(notice);
-    root.toggleAttribute("data-connection-hidden", Boolean(blockers.size));
+    root.toggleAttribute("data-connection-hidden", hide);
   }
 
-  function present(node) {
-    const current = root.querySelector(".home-connection-notice");
-    if (current !== node) current?.remove();
-    (root.querySelector("dialog[open]") || root).append(node);
+  function forget() {
+    validator = undefined;
+    validation++;
   }
 
-  function removeNotice() {
-    if (!notice.isConnected) return;
-    notice.remove();
-    if (blockers.size) present(blockers.values().next().value);
+  function abandonRequest() {
+    request?.controller.abort();
+    request = undefined;
+  }
+
+  function registerPaper(demand) {
+    paperDemand = demand;
+    forget();
+    abandonRequest();
+    return () => {
+      paperDemand = undefined;
+      forget();
+    };
+  }
+
+  async function fetchProjection(endpoint, options) {
+    const paper = paperDemand?.();
+    const url = new URL(endpoint, location.href);
+    for (const [key, value] of paper?.params ?? [])
+      url.searchParams.set(key, value);
+    const snapshot = validator?.url === url.href ? validator : undefined;
+    const generation = validation;
+    const headers = new Headers(options.headers);
+    if (snapshot) headers.set("If-None-Match", snapshot.etag);
+    const response = await fetch(url, {
+      ...options,
+      headers,
+      cache: "no-store",
+    });
+    const etag = response.headers.get("etag");
+    if (response.status === 304 && (!snapshot || etag !== snapshot.etag))
+      throw Error("PROJECTION_NOT_VALIDATED");
+    return {
+      response,
+      value:
+        response.status === 304
+          ? snapshot.value
+          : response.ok
+            ? await response.json()
+            : undefined,
+      etag,
+      url: url.href,
+      generation,
+      paper,
+      signal: options.signal,
+    };
+  }
+
+  async function accept(result, { paper = true } = {}) {
+    if (result.generation !== validation || result.signal?.aborted) return;
+    if (result.etag)
+      validator = { url: result.url, etag: result.etag, value: result.value };
+    if (paper) await result.paper?.receive(result.value, result.signal);
   }
 
   function reset() {
+    forget();
     clearTimeout(timer);
     clearTimeout(expiry);
     deadline = undefined;
     failures = 0;
-    request?.controller.abort();
-    request = undefined;
+    abandonRequest();
     conceal(false);
-    removeNotice();
+    notice.remove();
   }
 
   function invalidate(message, options) {
@@ -67,7 +109,7 @@ export function createProjectionPoll({ root, read, clear, onHide, onShow }) {
   function renew() {
     failures = 0;
     conceal(false);
-    removeNotice();
+    notice.remove();
     clearTimeout(expiry);
     deadline = Date.now() + viewLifetime;
     expiry = setTimeout(
@@ -87,13 +129,12 @@ export function createProjectionPoll({ root, read, clear, onHide, onShow }) {
     }
     const hide = ++failures >= 3;
     conceal(hide);
-    const current = root.querySelector(".home-connection-notice");
     globalThis.showRetryNotice(
       notice,
       hide ? "连接中断，已暂时隐藏页面。" : reconnect,
       retry,
     );
-    if (current === notice || !blockers.has(current)) present(notice);
+    (root.querySelector("dialog[open]") || root).append(notice);
   }
 
   async function refresh() {
@@ -125,11 +166,9 @@ export function createProjectionPoll({ root, read, clear, onHide, onShow }) {
     root.toggleAttribute("data-background", document.hidden);
     if (document.hidden) {
       clearTimeout(timer);
-      request?.controller.abort();
-      request = undefined;
+      abandonRequest();
       onHide?.();
     } else {
-      onShow?.();
       void refresh();
     }
   }
@@ -140,5 +179,15 @@ export function createProjectionPoll({ root, read, clear, onHide, onShow }) {
   });
   window.addEventListener("online", visible);
 
-  return { refresh, renew, reset, invalidate, failed };
+  return {
+    refresh,
+    renew,
+    reset,
+    invalidate,
+    failed,
+    fetch: fetchProjection,
+    accept,
+    forget,
+    registerPaper,
+  };
 }

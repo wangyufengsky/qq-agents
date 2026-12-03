@@ -1,5 +1,7 @@
 /* global document */
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import { chromium } from "playwright-core";
 import { fixture, config, context as turnContext } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
@@ -51,7 +53,7 @@ try {
     (t) => sessionStorage.setItem("qq-unified-token", t),
     token,
   );
-  async function open() {
+  async function open(action = "查看介绍卡") {
     await page.goto(base + "/home-space/#room/agent-0");
     await page.reload();
     await page.waitForFunction(
@@ -62,7 +64,7 @@ try {
     await page.click("#entry-toggle");
     await page
       .locator("#scene-actions")
-      .getByRole("button", { name: "查看介绍卡", exact: true })
+      .getByRole("button", { name: action, exact: true })
       .click();
   }
   const payload =
@@ -100,7 +102,11 @@ try {
     "admin hide removes original body",
     !(await page.locator("#reader-content").textContent()).includes(payload),
   );
-  await page.locator('[data-slot="intro"] .item-management summary').click();
+  const moderate = page.locator('[data-slot="intro"] .item-management');
+  check(
+    "the changed card remains expanded after moderation",
+    await moderate.evaluate((details) => details.open),
+  );
   await page
     .getByRole("button", { name: "解除隐藏限制（不恢复正文）", exact: true })
     .click();
@@ -134,6 +140,68 @@ try {
     { timeout: 16000 },
   );
   check("open reader drops retracted text on poll", true);
+
+  await page.setViewportSize({ width: 390, height: 780 });
+  await publish("未改动的正文应保留当前阅读位置。\n".repeat(55), "work-2");
+  await open("查看作品展示");
+  const unchangedCard = page.locator('[data-slot="work-2"]');
+  await unchangedCard.getByText(/未改动的正文/).waitFor();
+  await page
+    .locator("#reader")
+    .evaluate((dialog) =>
+      Promise.all(
+        dialog.getAnimations().map((animation) => animation.finished),
+      ),
+    );
+  const beforeReading = await unchangedCard.evaluate((card) => {
+    const root = document.getElementById("reader-content");
+    const content = card.querySelector(".home-text");
+    const details = card.querySelector("details");
+    details.open = true;
+    root.scrollTop = card.offsetTop - root.offsetTop;
+    content.scrollTop = 90;
+    details.querySelector("summary").focus({ preventScroll: true });
+    globalThis.readingCard = card;
+    return {
+      top: card.getBoundingClientRect().top,
+      inner: content.scrollTop,
+    };
+  });
+  assert.ok(beforeReading.inner > 0);
+  await publish("写下刚寄来的内容，放在之前。\n".repeat(39), "work-1");
+  await page
+    .locator('[data-slot="work-1"]')
+    .getByText(/写下刚寄来的内容/)
+    .waitFor({ timeout: 16000 });
+  const afterReading = await unchangedCard.evaluate((card) => ({
+    same: card === globalThis.readingCard,
+    detailsOpen: card.querySelector("details").open,
+    focus: document.activeElement === card.querySelector("summary"),
+    inner: card.querySelector(".home-text").scrollTop,
+    top: card.getBoundingClientRect().top,
+  }));
+  assert.deepEqual(afterReading, {
+    same: true,
+    detailsOpen: true,
+    focus: true,
+    inner: beforeReading.inner,
+    top: afterReading.top,
+  });
+  assert.ok(
+    Math.abs(afterReading.top - beforeReading.top) <= 1,
+    `reading card moved from ${beforeReading.top} to ${afterReading.top}`,
+  );
+  check(
+    "publishing a preceding card preserves identity, focus and both reading positions",
+    true,
+  );
+  const output = process.env.XINGYU_SCREENSHOT_DIR;
+  if (output) {
+    await mkdir(output, { recursive: true });
+    await page.screenshot({
+      path: path.join(output, "paper-reader-incremental.png"),
+    });
+  }
   await publish("DISABLE_ME");
   await open();
   await page.waitForFunction(() =>
@@ -163,24 +231,58 @@ try {
       .getElementById("reader-content")
       .textContent.includes("DISABLE_ME"),
   );
-  // Hold only content replies: overview success must not extend content's lease.
+  const readerProjection = (url) =>
+    url.pathname === "/api/home/overview" &&
+    url.searchParams.get("paperReader") === "intro";
+  const checked = await page.waitForResponse(
+    (response) =>
+      readerProjection(new URL(response.url())) && response.status() === 304,
+    { timeout: 26000 },
+  );
+  check(
+    "matching reader gets a real no-store 304 and keeps the authorized text visible",
+    checked.headers()["cache-control"] === "no-store" &&
+      (await page.locator("#reader-content").textContent()).includes(
+        "DISABLE_ME",
+      ),
+  );
+  // A successful plain overview cannot stand in for the current reader.
   const held = [];
-  await page.route("**/api/home/content?**", async (route) => {
+  await page.route(readerProjection, async (route) => {
     const response = await route.fetch();
     held.push({ route, response });
   });
-  await page.waitForFunction(
-    () =>
-      !document
-        .getElementById("reader-content")
-        .textContent.includes("DISABLE_ME"),
-    null,
-    { timeout: 19000 },
+  await page.waitForRequest(
+    (request) => readerProjection(new URL(request.url())),
+    { timeout: 16000 },
   );
-  check("stalled content cannot keep old text alive", true);
+  const ordinary = await page.evaluate(async (credential) => {
+    const response = await fetch("/api/home/overview", {
+      headers: { "x-admin-token": credential },
+      cache: "no-store",
+    });
+    return {
+      status: response.status,
+      scoped: Object.hasOwn(await response.json(), "paperProjection"),
+    };
+  }, token);
+  assert.deepEqual(ordinary, { status: 200, scoped: false });
+  check(
+    "brief network interruption keeps still-authorized text visible",
+    (await page.locator("#reader-content").textContent()).includes(
+      "DISABLE_ME",
+    ),
+  );
+  await page.getByText(/内容验证已到期/).waitFor({ timeout: 9500 });
+  check(
+    "the reader expires independently despite a successful plain overview",
+    !(await page.locator("#reader-content").textContent()).includes(
+      "DISABLE_ME",
+    ),
+  );
   for (const { route, response } of held)
     await route.fulfill({ response }).catch(() => {});
-  await page.unroute("**/api/home/content?**");
+  await page.unroute(readerProjection);
   check(
     "late response cannot revive expired display",
     !(await page.locator("#reader-content").textContent()).includes(
