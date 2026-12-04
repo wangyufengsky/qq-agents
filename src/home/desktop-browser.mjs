@@ -8,6 +8,7 @@ import {
 import { DesktopGrantLease } from "./desktop-grant-lease.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { publicUrl } from "../apps/urls.mjs";
+import { publicRequestUrl } from "../core/outbound-policy.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../tools/names.mjs";
 import { DESKTOP_CONVERSATION } from "./desktop-decision.mjs";
 
@@ -27,7 +28,11 @@ export const browserGrantSchema = browserRevokeSchema
   .strict();
 const browserActions = [
   z
-    .object({ action: z.literal("navigate"), url: z.string().min(1).max(2048) })
+    .object({
+      action: z.literal("navigate"),
+      url: z.string().min(1).max(2048),
+      requestEventId: z.string().min(1).max(200).optional(),
+    })
     .strict(),
   z.object({ action: z.literal("observe") }).strict(),
   z.object({ action: z.literal("click"), ref }).strict(),
@@ -65,6 +70,13 @@ function approvedOrigin(raw, scopeOnly = false) {
   }
   if (scopeOnly && url.href !== url.origin + "/") throw denied();
   return url.origin;
+}
+
+function navigateOutbound(url) {
+  return {
+    tool: DESKTOP_BROWSER_CONTROL,
+    args: { url: publicRequestUrl(url), action: "navigate" },
+  };
 }
 
 export class DesktopBrowser {
@@ -338,12 +350,15 @@ export class DesktopBrowser {
     if (target.operation) throw Error("DESKTOP_BROWSER_BUSY");
     if (unified && this.startedTargets.has(grant.targetId) && !target.binding)
       throw unavailable();
-    let outbound;
+    let outbound, outboundOptions;
     if (input.action === "navigate") {
       const origin = approvedOrigin(input.url);
       if (!unified && origin !== grant.origin) throw denied();
-      outbound = { tool: DESKTOP_BROWSER_CONTROL, args: { url: input.url } };
-      runtime.authorizeExternal(ctx, outbound);
+      outbound = navigateOutbound(input.url);
+      outboundOptions = input.requestEventId
+        ? { requestEventId: input.requestEventId }
+        : undefined;
+      runtime.authorizeExternal(ctx, outbound, outboundOptions);
     }
 
     let binding = target.binding;
@@ -396,7 +411,7 @@ export class DesktopBrowser {
         throw Error("DESKTOP_BROWSER_STALE");
       const session = await binding.ready;
       if (!outputCurrent() || signal.aborted) throw unavailable();
-      if (outbound) runtime.authorizeExternal(ctx, outbound);
+      if (outbound) runtime.authorizeExternal(ctx, outbound, outboundOptions);
       let mutationOrigin;
       const privateLocal = Boolean(ctx.worldRestrictedRead);
       const authorize = privateLocal
@@ -410,14 +425,22 @@ export class DesktopBrowser {
               if (input.action === "click" && text === undefined && !source)
                 mutationOrigin = approvedOrigin(url);
               if (text !== undefined) this.assertManagedTextSource(ctx);
-              runtime.authorizeExternal(ctx, {
-                tool: DESKTOP_BROWSER_CONTROL,
-                args: {
-                  url,
-                  action: input.action,
-                  ...(text !== undefined && { text }),
-                },
-              });
+              const readOnlyNavigate =
+                input.action === "navigate" && text === undefined;
+              runtime.authorizeExternal(
+                ctx,
+                readOnlyNavigate
+                  ? navigateOutbound(url)
+                  : {
+                      tool: DESKTOP_BROWSER_CONTROL,
+                      args: {
+                        url: publicRequestUrl(url),
+                        action: input.action,
+                        ...(text !== undefined && { text }),
+                      },
+                    },
+                readOnlyNavigate ? outboundOptions : undefined,
+              );
             }
           : undefined;
       if (unified && !privateLocal && input.action === "click")
@@ -482,7 +505,7 @@ export class DesktopBrowser {
     runtime.assertSafeOutput(ctx, body);
     runtime.authorizeExternal(ctx, {
       tool: DESKTOP_BROWSER_CONTROL,
-      args: { url, method, body },
+      args: { url: publicRequestUrl(url), method, body },
     });
   }
 

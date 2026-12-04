@@ -7,6 +7,8 @@ import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { gif } from "./gif-fixture.mjs";
 import path from "node:path";
 import { MediaStore } from "../src/tools/media.mjs";
+import { FileStore } from "../src/tools/files.mjs";
+import { createHash } from "node:crypto";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -198,8 +200,24 @@ test("images seen in other chats need a disclosure grant before becoming the ava
   });
   assert.equal(ok.status, "sent");
   assert.equal(f.calls.length, 1);
-  // Explicit grant for the group attachment authorizes uploading it as the avatar.
-  f.ctx.grants.add("evt-group");
+  // Explicit console disclosure grant bound to this exact image authorizes uploading it as the avatar.
+  await assert.rejects(
+    update(f, {
+      requestId: "group-avatar-blocked-again",
+      mediaId: groupImg.id,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const pendingGroup = f.ctx.disclosureRequest;
+  assert.equal(pendingGroup?.request?.tool, "qq_profile_update");
+  assert.equal(pendingGroup?.request?.args?.mediaId, groupImg.id);
+  f.runtime.grant({
+    approvalId: pendingGroup.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pendingGroup.records,
+    requestId: pendingGroup.requestId,
+  });
   const granted = await update(f, {
     requestId: "group-avatar-granted",
     mediaId: groupImg.id,
@@ -503,14 +521,343 @@ test("owner private-chat attachments need explicit public disclosure grant befor
   assert.equal(okGen.status, "sent");
   assert.equal(f.calls.length, 1);
 
-  // Explicit disclosure grant authorizes the owner private-chat attachment as public avatar.
-  f.ctx.grants.add(ownerEvent.id);
+  // Explicit exact-image console grant authorizes the owner private-chat attachment as public avatar.
+  await assert.rejects(
+    update(f, { requestId: "owner-chat-avatar-pending", mediaId: ownerImg.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const pendingOwner = f.ctx.disclosureRequest;
+  assert.equal(pendingOwner?.request?.tool, "qq_profile_update");
+  assert.equal(pendingOwner?.request?.args?.action, "public-avatar");
+  assert.equal(pendingOwner?.request?.args?.agentId, "agent-0");
+  assert.equal(pendingOwner?.request?.args?.mediaId, ownerImg.id);
+  assert.equal(
+    pendingOwner?.request?.args?.sha256,
+    createHash("sha256").update(png).digest("hex"),
+  );
+  f.runtime.grant({
+    approvalId: pendingOwner.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pendingOwner.records,
+    requestId: pendingOwner.requestId,
+  });
   const okGranted = await update(f, {
     requestId: "owner-chat-avatar-granted",
     mediaId: ownerImg.id,
   });
   assert.equal(okGranted.status, "sent");
   assert.equal(f.calls.length, 2);
+});
+
+test("public avatar approval binds to exact image (mediaId + sha256 + sources): sibling image in same chat event and expanded scope stay blocked", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const sharedEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30000",
+    body: "[图片][图片]",
+    payload: {
+      segments: [
+        { type: "image", data: {} },
+        { type: "image", data: {} },
+      ],
+    },
+    dedupe: "owner-two-images",
+  });
+  const bytesA = Buffer.concat([png, Buffer.from("image-A")]);
+  const bytesB = Buffer.concat([png, Buffer.from("image-B")]);
+  const imgA = f.runtime.media.put("agent-0", bytesA, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: sharedEvent.id,
+    sourceType: "image",
+    sourceIndex: 0,
+  });
+  const imgB = f.runtime.media.put("agent-0", bytesB, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: sharedEvent.id,
+    sourceType: "image",
+    sourceIndex: 1,
+  });
+
+  // 1. Request avatar with image A -> blocked with exact-image disclosure request.
+  await assert.rejects(
+    update(f, { requestId: "avatar-A-1", mediaId: imgA.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const pendingA = f.ctx.disclosureRequest;
+  assert.equal(pendingA?.request?.tool, "qq_profile_update");
+  assert.equal(pendingA?.request?.args?.action, "public-avatar");
+  assert.equal(pendingA?.request?.args?.agentId, "agent-0");
+  assert.equal(pendingA?.request?.args?.mediaId, imgA.id);
+  assert.equal(
+    pendingA?.request?.args?.sha256,
+    createHash("sha256").update(bytesA).digest("hex"),
+  );
+  assert.deepEqual(pendingA?.request?.args?.sources, [sharedEvent.id]);
+
+  // 2. Approve ONLY image A -> image A uploads, while image B from the SAME chat event is STILL blocked (0 uploads for B).
+  f.runtime.grant({
+    approvalId: pendingA.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pendingA.records,
+    requestId: pendingA.requestId,
+  });
+  const okA = await update(f, { requestId: "avatar-A-ok", mediaId: imgA.id });
+  assert.equal(okA.status, "sent");
+  assert.equal(f.calls.length, 1);
+
+  await assert.rejects(
+    update(f, { requestId: "avatar-B-denied", mediaId: imgB.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
+  assert.notEqual(f.ctx.disclosureRequest?.requestId, pendingA.requestId);
+
+  // 3. Expanding image A's source scope invalidates the prior exact-image grant and requires fresh approval.
+  f.runtime.media.put("agent-0", bytesA, "image/png", {
+    saved: true,
+    conversation: "group:20000",
+    sourceEventId: "evt-extra-group",
+    sourceType: "image",
+  });
+  await assert.rejects(
+    update(f, { requestId: "avatar-A-expanded", mediaId: imgA.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(
+    f.ctx.disclosureRequest?.request?.args?.sources,
+    ["evt-extra-group", sharedEvent.id].sort(),
+  );
+});
+
+test("trusted QQ recall notice arriving while an approved avatar is queued blocks transport upload", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const msgEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-recall-avatar-1",
+    senderId: "30000",
+    body: "[图片]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [{ type: "image", data: {} }],
+    },
+    dedupe: "owner-recalled-avatar-msg",
+  });
+  const bytes = Buffer.concat([png, Buffer.from("recalled-in-queue")]);
+  const avatar = f.runtime.media.put("agent-0", bytes, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: msgEvent.id,
+    sourceType: "image",
+  });
+
+  // Approve this exact avatar first.
+  await assert.rejects(
+    update(f, { requestId: "recalled-preflight", mediaId: avatar.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const pending = f.ctx.disclosureRequest;
+  f.runtime.grant({
+    approvalId: pending.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pending.records,
+    requestId: pending.requestId,
+  });
+
+  // Block the delivery queue behind a nickname change, queue the approved avatar, then record a trusted QQ recall notice.
+  let releaseFirst;
+  const firstEntered = new Promise((resolve) => {
+    const orig = f.transport.updateProfile;
+    f.transport.updateProfile = async (change) => {
+      if (change.nickname === "queue-blocker") {
+        resolve();
+        await new Promise((r) => {
+          releaseFirst = r;
+        });
+      }
+      return orig(change);
+    };
+  });
+  const first = update(f, {
+    requestId: "recall-blocker",
+    nickname: "queue-blocker",
+  });
+  await firstEntered;
+  const queuedAvatar = update(f, {
+    requestId: "recalled-avatar-upload",
+    mediaId: avatar.id,
+  });
+
+  const recallEvt = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.recalled",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    senderId: "30000",
+    body: "[消息已撤回]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      targetMessageId: "msg-recall-avatar-1",
+    },
+    dedupe: "owner-recall-notice-1",
+  });
+  f.mem.db
+    .prepare(
+      "INSERT INTO event_links(agent_id,connection_id,conversation,source_seq,relation,target_message_id) VALUES(?,?,?,?,?,?)",
+    )
+    .run(
+      "agent-0",
+      "qq-0",
+      OWNER,
+      recallEvt.seq,
+      "recall-notice",
+      "msg-recall-avatar-1",
+    );
+
+  releaseFirst();
+  await first;
+  await assert.rejects(queuedAvatar, /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal(
+    f.calls.filter((call) => call.image).length,
+    0,
+    "recalled source event must prevent queued avatar upload",
+  );
+});
+
+test("formal independent public App images work as avatars without approval, while mixed-source and unknown-origin legacy records stay blocked", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const agent = f.runtime.agent("agent-0");
+  agent.apps.enabled = true;
+  agent.apps.platforms = ["zhihu"];
+  agent.files.enabled = true;
+  agent.files.download = true;
+  agent.tools.push("app_image", "file_download");
+  const appBytes = Buffer.concat([png, Buffer.from("independent-app-img")]);
+  f.runtime.files = new FileStore(path.join(f.root, "files"));
+  f.runtime.files.download = async () => ({
+    buffer: appBytes,
+    name: "public-cover.png",
+  });
+
+  // 1. Formal app_image on an independent public App observation in OWNER private chat -> uploads directly without disclosure grant.
+  const appRecord = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "公开文章封面",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "公开文章封面",
+        images: ["https://cdn.example/public-cover.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "public-app-avatar-obs",
+  });
+  f.ctx.allowedTools = [
+    ...f.runtime.toolsFor(agent, OWNER),
+    "app_image",
+    "file_download",
+  ];
+  const savedApp = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: appRecord.id,
+    index: 0,
+  });
+  const okApp = await update(f, {
+    requestId: "app-avatar-ok",
+    mediaId: savedApp.mediaId,
+  });
+  assert.equal(okApp.status, "sent");
+  assert.equal(f.calls.length, 1);
+
+  // 2. Mixed-source image (same bytes ALSO seen as a private chat attachment) -> conservatively blocked (0 extra uploads).
+  f.runtime.media.put("agent-0", appBytes, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: "evt-mixed-chat-source",
+    sourceType: "image",
+  });
+  await assert.rejects(
+    update(f, {
+      requestId: "app-avatar-mixed-blocked",
+      mediaId: savedApp.mediaId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
+
+  // 3. App image whose appRecordId came from a chat share card (app.source present) -> blocked (0 extra uploads).
+  const chatSharedApp = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "群聊分享卡片",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "群聊分享卡片",
+        source: { conversation: "group:20000", eventId: "evt-share-card" },
+        images: ["https://cdn.example/shared.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "chat-shared-app-obs",
+  });
+  const chatAppBytes = Buffer.concat([png, Buffer.from("chat-shared-app")]);
+  const chatAppImg = f.runtime.media.put("agent-0", chatAppBytes, "image/png", {
+    saved: true,
+    kind: "app-image",
+    appRecordId: chatSharedApp.id,
+    conversation: OWNER,
+  });
+  await assert.rejects(
+    update(f, { requestId: "chat-app-blocked", mediaId: chatAppImg.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
+
+  // 4. Legacy unknown-origin media (no conversation, no sources, no verified public origin) -> blocked (0 extra uploads).
+  const unknownLegacy = f.runtime.media.put(
+    "agent-0",
+    Buffer.concat([png, Buffer.from("unknown-legacy-origin")]),
+    "image/png",
+    { saved: true },
+  );
+  await assert.rejects(
+    update(f, {
+      requestId: "unknown-legacy-blocked",
+      mediaId: unknownLegacy.id,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
 });
 
 test("queued avatar upload re-validates full latest media protection and scene sharing before transport send", async (t) => {

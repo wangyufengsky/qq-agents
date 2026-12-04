@@ -221,10 +221,19 @@ export function requestedByHuman(
   matchesHumanInput,
 ) {
   const row = eventId && currentHumanRequest(runtime, ctx, eventId);
-  if (!row) return false;
-  const text = row.body.trim();
+  const desktopText =
+    !row &&
+    typeof eventId === "string" &&
+    request.tool === DESKTOP_BROWSER_CONTROL &&
+    publicUrlRequest(runtime, ctx, request.tool) &&
+    isReadOnlyPublicUrlRequest(request)
+      ? ctx.desktopHumanMessages?.get(eventId)
+      : undefined;
+  if (!row && typeof desktopText !== "string") return false;
+  const text = (row ? row.body : desktopText).trim();
   const { tool, args } = request;
-  if (tool === "video_read") return matchesHumanInput?.(row, args) === true;
+  if (tool === "video_read")
+    return row ? matchesHumanInput?.(row, args) === true : false;
   if (
     (publicUrlRequest(runtime, ctx, tool) &&
       isReadOnlyPublicUrlRequest(request)) ||
@@ -240,6 +249,7 @@ export function requestedByHuman(
       }
     });
   }
+  if (!row) return false;
   const platforms = {
     B站: ["bilibili", "hot"],
     哔哩哔哩: ["bilibili", "hot"],

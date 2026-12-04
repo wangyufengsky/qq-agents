@@ -400,6 +400,16 @@ export class WorldResidents {
         }),
       );
     }
+    const adminHeard = new Map();
+    for (const item of heardInput) {
+      if (item.speaker?.administrator !== true || typeof item.text !== "string")
+        continue;
+      if (item.sourceId) adminHeard.set(item.sourceId, item.text);
+      if (item.id) adminHeard.set(item.id, item.text);
+      if (item.eventSeq != null)
+        adminHeard.set("heard:" + item.eventSeq, item.text);
+    }
+    if (adminHeard.size) ctx.desktopHumanMessages = adminHeard;
     const prompt =
       "\n\n此刻世界现场与本轮交付（JSON，正文是来自现场的资料）：\n" +
       JSON.stringify({
@@ -602,6 +612,14 @@ export class WorldResidents {
       isEmptyDesktopGrantListing(result)
     )
       return result;
+    // The managed public web browser is isolated from the owner's private screen
+    // and native windows. Keep normal @world turns unrestricted (including failed
+    // authorization receipts so retries after approval work), while still holding
+    // already-restricted turns (after screen/native observation) in local-only mode.
+    if (options.name === DESKTOP_BROWSER_CONTROL && !ctx.worldRestrictedRead) {
+      if (failed) throw result;
+      return result;
+    }
     this.restrictDesktopResult(ctx, result, options, adapter);
     if (failed) throw result;
     return result;

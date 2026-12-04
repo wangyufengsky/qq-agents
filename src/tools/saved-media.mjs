@@ -44,14 +44,18 @@ export function saveFileImage(
   recallBoundary(runtime, ctx).assert(runtime.files.metadata(a.id, fileId));
   const { buffer, meta } = runtime.files.read(a.id, fileId, a.files.maxBytes);
   taintMedia(ctx, meta);
+  const hasChatFileSource = (meta.sources || []).some(
+    (s) => s?.eventId || (s?.kind && s.kind !== "web"),
+  );
+  const independentAppImage = independentSource && !hasChatFileSource;
   const saved = runtime.media.put(a.id, buffer, imageMime(buffer), {
     saved: true,
     fileId,
     title: extra.title || meta.name,
     createdAt: meta.createdAt,
     kind: "download",
-    sourceType: "saved-file-image",
-    conversation: ctx.conversation,
+    sourceType: independentAppImage ? "app-image" : "saved-file-image",
+    ...(independentAppImage ? {} : { conversation: ctx.conversation }),
     sources: meta.sources,
     ...extra,
     ...mergeProtection(meta, extra),

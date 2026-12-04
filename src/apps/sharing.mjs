@@ -169,11 +169,21 @@ export async function fetchImage(service, ctx, { recordId, index = 0 }) {
   if (!record.ok || !url) throw Error("APP_IMAGE_UNAVAILABLE");
   const file = await r.callTool(ctx, "file_download", { url });
   service.active(ctx, record.platform);
-  const image = saveFileImage(r, ctx, file.fileId, {
-    title: record.title || "App 图片",
-    kind: "app-image",
-    appRecordId: recordId,
-  });
+  const independentSource =
+    record.origin === "app-browser" &&
+    !record.source &&
+    !(Array.isArray(record.evidence) && record.evidence.length > 0);
+  const image = saveFileImage(
+    r,
+    ctx,
+    file.fileId,
+    {
+      title: record.title || "App 图片",
+      kind: "app-image",
+      appRecordId: recordId,
+    },
+    { independentSource },
+  );
   return {
     ...image,
     id: image.mediaId,

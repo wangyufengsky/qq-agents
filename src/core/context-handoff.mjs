@@ -1,6 +1,9 @@
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { qqFaces } from "../transport/qq-faces.mjs";
-import { PEER_QZONE_NOTICE } from "./peer-qzone-protection.mjs";
+import {
+  PEER_QZONE_NOTICE,
+  peerQzoneSources,
+} from "./peer-qzone-protection.mjs";
 // Retain source handles automatically, independently of optional model-written notes.
 // A bounded excerpt is orientation, never an acknowledgement or a new evidence root.
 function retainedSources(memory, conversation, state) {
@@ -66,9 +69,19 @@ export function sourceHandoff(memory, conversation) {
       };
     const payload = JSON.parse(row.payload || "{}"),
       app = payload.app,
-      peerQzoneTargets = Array.isArray(payload.protectedPeerQzoneTargets)
+      directPeerQzoneTargets = Array.isArray(payload.protectedPeerQzoneTargets)
         ? payload.protectedPeerQzoneTargets
-        : [];
+        : [],
+      peerQzoneTargets = [
+        ...new Set([
+          ...directPeerQzoneTargets,
+          ...peerQzoneSources(
+            { memory: { db: memory.db } },
+            { agentId: memory.agentId },
+            [id],
+          ),
+        ]),
+      ].sort();
     const text = chatText(memory.db, String(app?.text ?? row.body ?? ""));
     const excerpt = text.slice(0, perSource),
       faces = qqFaces(payload.segments);

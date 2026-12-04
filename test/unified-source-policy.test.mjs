@@ -25,8 +25,13 @@ import {
   rememberSources,
 } from "../src/core/context-handoff.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
-import { DESKTOP_BROWSER_CONTROL } from "../src/tools/names.mjs";
+import {
+  DESKTOP_BROWSER_CONTROL,
+  DESKTOP_ROLE_MAIL,
+  DESKTOP_SCREEN_VIEW,
+} from "../src/tools/names.mjs";
 import { grantExternal } from "../src/core/outbound-policy.mjs";
+import { attachDesktopBrowserNetwork } from "../src/home/desktop-browser-network.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { toolSpecs } from "../src/tools/specs.mjs";
 import { chatHandoff } from "../src/core/chat-context.mjs";
@@ -912,6 +917,23 @@ test("console overview keeps Qzone approval cards intact and updates only autono
           request: { tool: "web_fetch", args: { url: "https://example.org/2" } },
           sourceClasses: { "github-private:fixture/repo": "private-repository" },
         },
+        {
+          agentId: "agent-0",
+          conversation: "private:30000",
+          reason: "external-service",
+          records: ["evt-owner-img"],
+          request: {
+            tool: "qq_profile_update",
+            args: {
+              action: "public-avatar",
+              agentId: "agent-0",
+              mediaId: "a".repeat(64),
+              sha256: "b".repeat(64),
+              sources: ["evt-owner-img"],
+            },
+          },
+          sourceClasses: {},
+        },
       ],
       recentErrors: [],
     };
@@ -920,8 +942,8 @@ test("console overview keeps Qzone approval cards intact and updates only autono
     sandbox,
   );
 
-  // Expect 2 Qzone approval cards + 3 disclosure cards = 5 .record cards in order.
-  assert.equal(contentNode.cards.length, 5);
+  // Expect 2 Qzone approval cards + 4 disclosure cards = 6 .record cards in order.
+  assert.equal(contentNode.cards.length, 6);
   // Verify exact reason, scope/account, and action button match for every card.
   assert.match(contentNode.cards[0].strong, /大肥鱼 · 待发布说说/);
   assert.match(contentNode.cards[0].paragraph.textContent, /账号 10000/);
@@ -951,12 +973,25 @@ test("console overview keeps Qzone approval cards intact and updates only autono
   assert.equal(contentNode.cards[3].buttonDo, "grant");
   assert.equal(contentNode.cards[3].buttonId, "1");
 
-  // disclosureRequests[2] (external-service) keeps external-service wording.
+  // disclosureRequests[2] (external-service web_fetch) keeps external-service wording.
   assert.match(contentNode.cards[4].strong, /大肥鱼 → group:20000/);
   assert.match(contentNode.cards[4].paragraph.textContent, /外部服务调用/);
   assert.doesNotMatch(contentNode.cards[4].paragraph.textContent, /自主联网/);
   assert.equal(contentNode.cards[4].buttonDo, "grant");
   assert.equal(contentNode.cards[4].buttonId, "2");
+
+  // disclosureRequests[3] (qq_profile_update public-avatar) gets exact-image public avatar wording.
+  assert.match(contentNode.cards[5].strong, /大肥鱼 → private:30000/);
+  assert.match(
+    contentNode.cards[5].paragraph.textContent,
+    /公开头像上传涉及受限聊天附件或受保护来源/,
+  );
+  assert.match(
+    contentNode.cards[5].paragraph.textContent,
+    /精确图片摘要及完整来源集合有效/,
+  );
+  assert.equal(contentNode.cards[5].buttonDo, "grant");
+  assert.equal(contentNode.cards[5].buttonId, "3");
 });
 
 test("universal disclosure and external authorization (including fixed reads) reject direct and frozen private social sources with zero transport calls", async (t) => {
@@ -1167,17 +1202,43 @@ test("@world managed browser honors configured network.publicUrls and network.au
     return ctx;
   };
 
-  // 1. Without autonomous network or configured publicUrl -> AUTONOMOUS_NETWORK_REQUIRED (0 driver calls).
+  // 1. Without autonomous network or configured publicUrl -> AUTONOMOUS_NETWORK_REQUIRED (0 driver calls),
+  // and failure receipt must NOT lock a normal @world turn into worldRestrictedRead: retrying after approval succeeds via formal callTool!
+  const retryCtx = makeWorldCtx();
   await assert.rejects(
-    f.runtime.callTool(makeWorldCtx(), DESKTOP_BROWSER_CONTROL, {
+    f.runtime.callTool(retryCtx, DESKTOP_BROWSER_CONTROL, {
       action: "navigate",
-      url: "https://public.example/page",
+      url: "https://public.example/retry-page",
       grantId: grantRecord.grantId,
     }),
     /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   assert.equal(driverOpens, 0);
   assert.equal(navigations.length, 0);
+  assert.ok(
+    !retryCtx.worldRestrictedRead,
+    "failed browser authorization must not restrict a normal @world turn",
+  );
+  const retryReq = retryCtx.disclosureRequest;
+  f.runtime.grant({
+    approvalId: retryReq.approvalId,
+    agentId: "agent-0",
+    conversation: WORLD,
+    ids: retryReq.records,
+    requestId: retryReq.requestId,
+  });
+  const retryNav = await f.runtime.callTool(retryCtx, DESKTOP_BROWSER_CONTROL, {
+    action: "navigate",
+    url: "https://public.example/retry-page",
+    grantId: grantRecord.grantId,
+  });
+  assert.equal(retryNav.title, "Public Fixture");
+  assert.equal(driverOpens, 1);
+  assert.deepEqual(navigations, ["https://public.example/retry-page"]);
+  assert.ok(
+    !retryCtx.worldRestrictedRead,
+    "normal managed public web browser navigate must not restrict a normal @world turn",
+  );
 
   // 2. Configured exact publicUrl authorizes read-only navigate/observe only (even with ordinary chat history).
   agent.network.publicUrls = ["https://public.example/page"];
@@ -1194,7 +1255,10 @@ test("@world managed browser honors configured network.publicUrls and network.au
   );
   assert.equal(nav1.title, "Public Fixture");
   assert.equal(driverOpens, 1);
-  assert.deepEqual(navigations, ["https://public.example/page"]);
+  assert.deepEqual(navigations, [
+    "https://public.example/retry-page",
+    "https://public.example/page",
+  ]);
   const obs1 = await f.runtime.callTool(
     withOrdinaryChat,
     DESKTOP_BROWSER_CONTROL,
@@ -1206,15 +1270,9 @@ test("@world managed browser honors configured network.publicUrls and network.au
   assert.equal(obs1.title, "Public Fixture");
 
   // 2b. Body-carrying writes (fill and POST click) on the SAME exact publicUrl are rejected
-  // when network.autonomous=false and no exact per-request grant exists (0 executions / 0 POSTs).
-  // Use a desktop browser turn (non-restricted read) so fill/click reach DesktopBrowser.run() and authorizeExternal().
-  const writeCtx = makeWorldCtx();
-  await browser.run(writeCtx, {
-    action: "observe",
-    grantId: grantRecord.grantId,
-  });
+  // via formal Runtime.callTool when network.autonomous=false and no exact per-request grant exists (0 executions / 0 POSTs).
   await assert.rejects(
-    browser.run(writeCtx, {
+    f.runtime.callTool(withOrdinaryChat, DESKTOP_BROWSER_CONTROL, {
       action: "fill",
       ref: "box-1",
       text: "hello public",
@@ -1223,13 +1281,13 @@ test("@world managed browser honors configured network.publicUrls and network.au
     /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   assert.equal(fills.length, 0);
-  const fillRequest = writeCtx.disclosureRequest;
+  const fillRequest = withOrdinaryChat.disclosureRequest;
   assert.equal(fillRequest?.reason, "autonomous-network-disabled");
   assert.equal(fillRequest?.request?.args?.action, "fill");
   assert.equal(fillRequest?.request?.args?.text, "hello public");
 
   await assert.rejects(
-    browser.run(writeCtx, {
+    f.runtime.callTool(withOrdinaryChat, DESKTOP_BROWSER_CONTROL, {
       action: "click",
       ref: "submit-post",
       grantId: grantRecord.grantId,
@@ -1240,33 +1298,41 @@ test("@world managed browser honors configured network.publicUrls and network.au
   assert.equal(posts.length, 0);
   assert.throws(
     () =>
-      browser.authorizeManagedMutation(writeCtx, "https://public.example", {
-        url: "https://public.example/page",
-        method: "POST",
-        body: "message=hello",
-      }),
+      browser.authorizeManagedMutation(
+        withOrdinaryChat,
+        "https://public.example",
+        {
+          url: "https://public.example/page",
+          method: "POST",
+          body: "message=hello",
+        },
+      ),
     /AUTONOMOUS_NETWORK_REQUIRED/,
   );
-  const postRequest = writeCtx.disclosureRequest;
+  const postRequest = withOrdinaryChat.disclosureRequest;
   assert.equal(postRequest?.request?.args?.method, "POST");
   assert.equal(postRequest?.request?.args?.body, "message=hello");
 
-  // 2c. Exact per-request grants authorize the specific fill and POST click without enabling autonomous network.
-  writeCtx.disclosureRequest = fillRequest;
-  grantExternal(writeCtx, fillRequest.records, fillRequest.requestId);
-  const fillOk = await browser.run(writeCtx, {
-    action: "fill",
-    ref: "box-1",
-    text: "hello public",
-    grantId: grantRecord.grantId,
-  });
+  // 2c. Exact per-request grants authorize the specific fill and POST click via formal Runtime.callTool without enabling autonomous network.
+  withOrdinaryChat.disclosureRequest = fillRequest;
+  grantExternal(withOrdinaryChat, fillRequest.records, fillRequest.requestId);
+  const fillOk = await f.runtime.callTool(
+    withOrdinaryChat,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "fill",
+      ref: "box-1",
+      text: "hello public",
+      grantId: grantRecord.grantId,
+    },
+  );
   assert.equal(fillOk.title, "Filled Fixture");
   assert.deepEqual(fills, [
     { url: "https://public.example/page", ref: "box-1", text: "hello public" },
   ]);
-  // Re-trigger click to capture click grant, then grant both click and POST exact request IDs.
+  // Re-trigger click via formal callTool to capture click grant, then grant both click and POST exact request IDs.
   await assert.rejects(
-    browser.run(writeCtx, {
+    f.runtime.callTool(withOrdinaryChat, DESKTOP_BROWSER_CONTROL, {
       action: "click",
       ref: "submit-post",
       grantId: grantRecord.grantId,
@@ -1274,21 +1340,25 @@ test("@world managed browser honors configured network.publicUrls and network.au
     /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   grantExternal(
-    writeCtx,
-    writeCtx.disclosureRequest.records,
-    writeCtx.disclosureRequest.requestId,
+    withOrdinaryChat,
+    withOrdinaryChat.disclosureRequest.records,
+    withOrdinaryChat.disclosureRequest.requestId,
   );
-  writeCtx.disclosureRequest = postRequest;
-  grantExternal(writeCtx, postRequest.records, postRequest.requestId);
-  const clickGrantOk = await browser.run(writeCtx, {
-    action: "click",
-    ref: "submit-post",
-    grantId: grantRecord.grantId,
-  });
+  withOrdinaryChat.disclosureRequest = postRequest;
+  grantExternal(withOrdinaryChat, postRequest.records, postRequest.requestId);
+  const clickGrantOk = await f.runtime.callTool(
+    withOrdinaryChat,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "click",
+      ref: "submit-post",
+      grantId: grantRecord.grantId,
+    },
+  );
   assert.equal(clickGrantOk.title, "Clicked Fixture");
   assert.equal(posts.length, 1);
 
-  // 3. Another URL still denied when autonomous=false, then navigate + fill + POST click succeed when autonomous=true.
+  // 3. Another URL still denied when autonomous=false, then navigate + fill + POST click succeed via formal Runtime.callTool on ONE @world turn when autonomous=true.
   await assert.rejects(
     f.runtime.callTool(makeWorldCtx(), DESKTOP_BROWSER_CONTROL, {
       action: "navigate",
@@ -1297,42 +1367,75 @@ test("@world managed browser honors configured network.publicUrls and network.au
     }),
     /AUTONOMOUS_NETWORK_REQUIRED/,
   );
-  assert.equal(navigations.length, 1);
+  assert.equal(navigations.length, 2);
 
   agent.network.autonomous = true;
-  const nav2 = await f.runtime.callTool(
-    makeWorldCtx(),
-    DESKTOP_BROWSER_CONTROL,
-    {
-      action: "navigate",
-      url: "https://public.example/other",
-      grantId: grantRecord.grantId,
-    },
-  );
+  const autoTurnCtx = makeWorldCtx();
+  const nav2 = await f.runtime.callTool(autoTurnCtx, DESKTOP_BROWSER_CONTROL, {
+    action: "navigate",
+    url: "https://public.example/other",
+    grantId: grantRecord.grantId,
+  });
   assert.equal(nav2.title, "Public Fixture");
   assert.deepEqual(navigations, [
+    "https://public.example/retry-page",
     "https://public.example/page",
     "https://public.example/other",
   ]);
-  const autoWriteCtx = makeWorldCtx();
-  await browser.run(autoWriteCtx, {
-    action: "observe",
-    grantId: grantRecord.grantId,
-  });
-  const autoFill = await browser.run(autoWriteCtx, {
-    action: "fill",
-    ref: "box-2",
-    text: "autonomous fill",
-    grantId: grantRecord.grantId,
-  });
+  const autoFill = await f.runtime.callTool(
+    autoTurnCtx,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "fill",
+      ref: "box-2",
+      text: "autonomous fill",
+      grantId: grantRecord.grantId,
+    },
+  );
   assert.equal(autoFill.title, "Filled Fixture");
-  const autoPost = await browser.run(autoWriteCtx, {
-    action: "click",
-    ref: "submit-post",
-    grantId: grantRecord.grantId,
-  });
+  const autoPost = await f.runtime.callTool(
+    autoTurnCtx,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "click",
+      ref: "submit-post",
+      grantId: grantRecord.grantId,
+    },
+  );
   assert.equal(autoPost.title, "Clicked Fixture");
   assert.equal(posts.length, 2);
+
+  // 3b. After a genuinely restricted screen observation on the SAME turn, formal callTool blocks browser navigate/fill with GAIA_WORLD_PRIVATE_UNAVAILABLE.
+  agent.tools.push(DESKTOP_SCREEN_VIEW);
+  f.runtime.backendConnections.adapter(agent).config = { vision: true };
+  f.runtime.desktopVisits.fullDesktop = {
+    isEnabled: () => true,
+    view: async () => ({ mediaId: "screen-frame", ok: true }),
+    clear() {},
+  };
+  autoTurnCtx.allowedTools = [
+    ...f.runtime.toolsForContext(agent, autoTurnCtx),
+    DESKTOP_SCREEN_VIEW,
+  ];
+  await f.runtime.callTool(autoTurnCtx, DESKTOP_SCREEN_VIEW, {});
+  assert.equal(autoTurnCtx.worldRestrictedRead, true);
+  await assert.rejects(
+    f.runtime.callTool(autoTurnCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://public.example/after-screen",
+      grantId: grantRecord.grantId,
+    }),
+    /GAIA_WORLD_PRIVATE_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    f.runtime.callTool(autoTurnCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "fill",
+      ref: "box-3",
+      text: "must-not-leak-screen",
+      grantId: grantRecord.grantId,
+    }),
+    /GAIA_WORLD_PRIVATE_UNAVAILABLE/,
+  );
 
   // 4. Protected operations source still blocks with PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED.
   const opsCtx = makeWorldCtx();
@@ -1345,7 +1448,7 @@ test("@world managed browser honors configured network.publicUrls and network.au
     }),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
-  assert.equal(navigations.length, 2);
+  assert.equal(navigations.length, 3);
 
   // 5. Restricted world read denies both formal navigate (GAIA_WORLD_PRIVATE_UNAVAILABLE)
   // and direct external network authorization (AUTONOMOUS_NETWORK_REQUIRED) even when autonomous=true.
@@ -1377,7 +1480,7 @@ test("@world managed browser honors configured network.publicUrls and network.au
       }),
     /AUTONOMOUS_NETWORK_REQUIRED/,
   );
-  assert.equal(navigations.length, 2);
+  assert.equal(navigations.length, 3);
 
   // 6. Stale identity generation denies with DESKTOP_VISIT_UNAVAILABLE (0 driver calls).
   const staleCtx = makeWorldCtx({
@@ -1391,7 +1494,213 @@ test("@world managed browser honors configured network.publicUrls and network.au
     }),
     /DESKTOP_VISIT_UNAVAILABLE/,
   );
-  assert.equal(navigations.length, 2);
+  assert.equal(navigations.length, 3);
+});
+
+test("@desktop managed browser uses one canonical approval across preflight and synthetic CDP network, honors server-verified current human URL, and checks redirects hop-by-hop", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  agent.tools.push(DESKTOP_BROWSER_CONTROL);
+  agent.network.autonomous = false;
+  agent.network.publicUrls = [];
+
+  const roomEpoch = randomUUID();
+  const visit = { agentId: "agent-0", visitId: randomUUID() };
+  f.runtime.desktopVisits.client = { id: "desktop-client", close() {} };
+  f.runtime.desktopVisits.connected = () => true;
+  f.runtime.desktopVisits.live = {
+    room: { epoch: roomEpoch },
+    visits: new Map([["agent-0", visit]]),
+    here: () => [{ id: "agent-0" }],
+    close() {},
+  };
+  f.runtime.desktopVisits.notify = () => {};
+
+  // Build a synthetic CDP session wired to the REAL attachDesktopBrowserNetwork interceptor.
+  const cdpHandlers = new Map();
+  const cdpSent = [];
+  const httpRequests = [];
+  const cdp = {
+    on(event, handler) {
+      cdpHandlers.set(event, handler);
+    },
+    off(event) {
+      cdpHandlers.delete(event);
+    },
+    async send(method, params) {
+      cdpSent.push({ method, params });
+      return {};
+    },
+  };
+  const network = attachDesktopBrowserNetwork(cdp, {
+    validate: async () => ({ addresses: ["93.184.216.34"] }),
+    request: async (url) => {
+      httpRequests.push(url.href);
+      return {
+        status: 200,
+        headers: { "content-type": "text/html" },
+        body: Buffer.from("<html><title>CDP OK</title><body>ok</body></html>"),
+      };
+    },
+  });
+  await network.ready;
+  t.after(() => network.close());
+
+  async function fireCdpGet(reqId, url) {
+    const before = cdpSent.length;
+    const paused = cdpHandlers.get("Fetch.requestPaused");
+    paused({
+      requestId: reqId,
+      request: { url, method: "GET", headers: {} },
+    });
+    for (let i = 0; i < 40 && cdpSent.length === before; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    return cdpSent[cdpSent.length - 1];
+  }
+
+  let nextRedirectUrl = null;
+  const syntheticDriver = {
+    async open() {
+      return {
+        async navigate(url, _signal, authorize) {
+          network.authorize(authorize);
+          try {
+            const first = await fireCdpGet("cdp-1", new URL(url).href);
+            if (first?.method !== "Fetch.fulfillRequest")
+              throw Error("DESKTOP_BROWSER_DENIED");
+            if (nextRedirectUrl) {
+              const hop = await fireCdpGet("cdp-hop", nextRedirectUrl);
+              if (hop?.method !== "Fetch.fulfillRequest")
+                throw Error("DESKTOP_BROWSER_DENIED");
+            }
+            return { title: "CDP OK", url: new URL(url).href };
+          } finally {
+            network.authorize(undefined);
+          }
+        },
+        async fill(ref, text, _signal, authorize) {
+          authorize?.("https://human.example/doc", text);
+          return { title: "Filled", url: "https://human.example/doc" };
+        },
+        async close() {},
+      };
+    },
+  };
+  const browser = new DesktopBrowser(f.runtime.desktopVisits, {
+    managedDriver: syntheticDriver,
+  });
+  f.runtime.desktopVisits.browser = browser;
+  const grantRecord = {
+    grantId: randomUUID(),
+    targetId: randomUUID(),
+    agentId: "agent-0",
+    origin: "https://single.example",
+    roomEpoch,
+  };
+  browser.change("browser-grant", grantRecord);
+
+  const makeDesktopCtx = (extra = {}) => {
+    const ctx = f.runtime.makeContext("agent-0", DESKTOP_CONVERSATION, {
+      visitId: visit.visitId,
+      unified: true,
+      current: () => true,
+      tools: [DESKTOP_BROWSER_CONTROL],
+      controller: new AbortController(),
+    });
+    ctx.inputEpoch = 1;
+    Object.assign(ctx, extra);
+    return ctx;
+  };
+
+  // 1. Single approval covers BOTH preflight AND synthetic CDP network fetch (even when input URL omits trailing slash).
+  const singleCtx = makeDesktopCtx();
+  await assert.rejects(
+    f.runtime.callTool(singleCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://single.example",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.equal(httpRequests.length, 0);
+  const pending = singleCtx.disclosureRequest;
+  assert.equal(pending?.request?.args?.url, "https://single.example/");
+  assert.equal(pending?.request?.args?.action, "navigate");
+  f.runtime.grant({
+    approvalId: pending.approvalId,
+    agentId: "agent-0",
+    conversation: DESKTOP_CONVERSATION,
+    ids: pending.records,
+    requestId: pending.requestId,
+  });
+  const okSingle = await f.runtime.callTool(
+    singleCtx,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "navigate",
+      url: "https://single.example",
+      grantId: grantRecord.grantId,
+    },
+  );
+  assert.equal(okSingle.title, "CDP OK");
+  assert.deepEqual(httpRequests, ["https://single.example/"]);
+  assert.equal(
+    singleCtx.disclosureRequest,
+    undefined,
+    "single approval must complete navigation without requesting a second approval",
+  );
+
+  // 2. Server-verified current human message URL authorizes read-only navigate without approval,
+  // while unverified requestEventId and write actions (fill) remain blocked.
+  const humanCtx = makeDesktopCtx({
+    desktopHumanMessages: new Map([
+      ["admin-msg-1", "请帮我看一下 https://human.example/doc 这篇文章"],
+    ]),
+  });
+  await assert.rejects(
+    f.runtime.callTool(humanCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://human.example/doc",
+      requestEventId: "spoofed-msg-id",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  const okHuman = await f.runtime.callTool(humanCtx, DESKTOP_BROWSER_CONTROL, {
+    action: "navigate",
+    url: "https://human.example/doc",
+    requestEventId: "admin-msg-1",
+    grantId: grantRecord.grantId,
+  });
+  assert.equal(okHuman.title, "CDP OK");
+  assert.deepEqual(httpRequests, [
+    "https://single.example/",
+    "https://human.example/doc",
+  ]);
+  await assert.rejects(
+    f.runtime.callTool(humanCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "fill",
+      ref: "input-1",
+      text: "body write",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+
+  // 3. Redirect hop to an unapproved URL is rejected by synthetic CDP hop-by-hop check (0 HTTP requests to redirect target).
+  nextRedirectUrl = "https://redirected.example/secret";
+  await assert.rejects(
+    f.runtime.callTool(humanCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://human.example/doc",
+      requestEventId: "admin-msg-1",
+      grantId: grantRecord.grantId,
+    }),
+    /DESKTOP_BROWSER_DENIED/,
+  );
+  assert.ok(!httpRequests.includes("https://redirected.example/secret"));
+  assert.equal(cdpSent.at(-1)?.method, "Fetch.failRequest");
+  assert.equal(cdpSent.at(-1)?.params?.errorReason, "BlockedByClient");
 });
 
 test("Qzone approval binds resolved recursive operations sources, publishes once after approval, and rejects newly upgraded protected ancestry", async (t) => {
@@ -1634,27 +1943,43 @@ test("derived archived peer-Qzone records and automatic session handoff retain p
   assert.match(searched.notice || "", new RegExp(PEER_QZONE_NOTICE));
   assert.equal(restrictedSources(f.runtime, ctx).restricted, false);
 
-  // Automatic session handoff preserves provenance/audience and surfaces the soft notice.
+  // Evidence-only derived event (no direct protectedPeerQzoneTargets on its own payload)
+  // MUST also retain audience and PEER_QZONE_NOTICE through sourceHandoff, chatHandoff(replay),
+  // and ContextLifecycle.prepare().
+  const evidenceOnlyDerived = mem.append({
+    dedupe: "peer-qzone-evidence-only-derived",
+    conversation: "group:20000",
+    kind: "external.read",
+    direction: "internal",
+    senderId: "30001",
+    body: "仅保留证据引用的衍生摘要",
+    payload: { evidence: [peerRecord.id] },
+  });
+
+  // Automatic session handoff preserves provenance/audience and surfaces the soft notice
+  // even when only the evidence-only derived record is retained.
   rememberSources(mem, "group:20000", [
     {
-      id: peerRecord.id,
+      id: evidenceOnlyDerived.id,
       conversation: "group:20000",
       direction: "internal",
     },
   ]);
   const handoff = sourceHandoff(mem, "group:20000");
-  const handedSource = handoff.sources.find((s) => s.id === peerRecord.id);
+  const handedSource = handoff.sources.find(
+    (s) => s.id === evidenceOnlyDerived.id,
+  );
   assert.ok(handedSource);
   assert.deepEqual(handedSource.protectedPeerQzoneTargets, ["30001"]);
   assert.match(handedSource.notice || "", new RegExp(PEER_QZONE_NOTICE));
   assert.match(handoff.notice || "", new RegExp(PEER_QZONE_NOTICE));
 
   // Replay projection in chatHandoff() and full ContextLifecycle.prepare() opening prompt
-  // preserve protectedPeerQzoneTargets and PEER_QZONE_NOTICE.
+  // preserve protectedPeerQzoneTargets and PEER_QZONE_NOTICE for the evidence-only derived record.
   const fullHandoff = f.runtime.contexts.handoff("agent-0", "group:20000");
   const projected = chatHandoff(fullHandoff, { replay: true });
   const projectedSource = projected.continuity.sources.find(
-    (s) => s.id === peerRecord.id,
+    (s) => s.id === evidenceOnlyDerived.id,
   );
   assert.ok(projectedSource);
   assert.deepEqual(projectedSource.protectedPeerQzoneTargets, ["30001"]);
@@ -1677,8 +2002,8 @@ test("derived archived peer-Qzone records and automatic session handoff retain p
   // Simulate a prior retired session so ContextLifecycle.prepare() runs the real
   // chatHandoff(handoff, { replay: true }) opening projection path.
   mem.setState("group:20000", {
-    readThroughSeq: peerRecord.seq,
-    seenThroughSeq: peerRecord.seq,
+    readThroughSeq: evidenceOnlyDerived.seq,
+    seenThroughSeq: evidenceOnlyDerived.seq,
     session: { id: "old-session", backendType: "codex" },
   });
   f.runtime.contexts.retire("agent-0", "group:20000", "test-replay");
@@ -1734,6 +2059,18 @@ test("model-exported tool discovery specs match synced network, profile, qzone, 
   assert.ok(legacyBrowser);
   assert.match(legacyBrowser.description, /只读 navigate\/observe/);
   assert.match(legacyBrowser.description, /fill 或触发 POST 的 click/);
+
+  // @world / privateMail DESKTOP_ROLE_MAIL specs align with ordinary chat/desktop observation non-blocking wording.
+  const worldMailSpec = toolSpecs([DESKTOP_ROLE_MAIL], {
+    worldMail: true,
+    context: false,
+  })[0];
+  const privateMailSpec = toolSpecs([DESKTOP_ROLE_MAIL], {
+    privateMail: true,
+    context: false,
+  })[0];
+  assert.match(worldMailSpec.description, /读过普通聊天或桌面观察不阻断嘱托/);
+  assert.match(privateMailSpec.description, /读过普通聊天或桌面观察不阻断嘱托/);
 
   // @subject and private:<owner> formal scopedCatalog export synced web_fetch, qq_profile_update, and qzone_post specs.
   for (const conv of ["@subject", "private:30000"]) {
@@ -1828,9 +2165,75 @@ test("VoiceTranscription blocks recursive protected ancestry in disclosureTaint 
   mem.setState("group:20000", { disclosureTaint: [middleNote.id] });
   assert.equal(vt.blocked(agent, "group:20000"), "VOICE_TRANSCRIPTION_DENIED");
 
-  // Clear conversation taint; content-addressed audio referencing the same recursive ancestor
-  // must STILL reject inside VoiceTranscription.run() before invoking external ASR.
+  // Clear conversation taint; a voice event carrying recursive protected operations ancestry
+  // must be blocked BEFORE triggering ANY QQ download (get_record) or external ASR call.
   mem.setState("group:20000", { disclosureTaint: [] });
+  const protectedVoiceEvent = mem.append({
+    dedupe: "asr-protected-voice-msg",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30001",
+    body: "[语音]",
+    payload: {
+      evidence: [middleNote.id],
+      segments: [{ type: "record", data: { file: "ops.wav" } }],
+    },
+  });
+  let downloadCalls = 0;
+  let asrCalls = 0;
+  f.runtime.voices = {
+    async fromMessage(_agentId, event, _idx, _limits, getRecord) {
+      downloadCalls++;
+      await getRecord?.({ file: "ops.wav" });
+      return {
+        id: "audio-hash-recursive",
+        duration: 2,
+        bytes: 128,
+        sourceEventId:
+          event.id === protectedVoiceEvent.id ? middleNote.id : middleNote.id,
+      };
+    },
+    read() {
+      return { data: "AAAA", mimeType: "audio/wav" };
+    },
+  };
+  f.runtime.backendConnections.adapter(agent).external = {
+    async call() {
+      asrCalls++;
+      return { text: "should not run" };
+    },
+  };
+  const observedProtected = vt.observe(
+    agent,
+    {
+      kind: "message.received",
+      conversation: "group:20000",
+      senderId: "30001",
+      segments: [{ type: "record", data: { file: "ops.wav" } }],
+    },
+    protectedVoiceEvent,
+  );
+  assert.equal(observedProtected, null);
+  await vt.run({
+    key: "agent-0|" + protectedVoiceEvent.id,
+    agentId: "agent-0",
+    conversation: "group:20000",
+    eventId: protectedVoiceEvent.id,
+    seq: protectedVoiceEvent.seq,
+    senderId: "30001",
+    controller: new AbortController(),
+  });
+  assert.equal(
+    downloadCalls,
+    0,
+    "protected voice event must be rejected before QQ audio download",
+  );
+  assert.equal(asrCalls, 0);
+
+  // Post-download re-check still catches content-addressed cached audio retaining protected ancestry
+  // even when the new voice event itself has clean metadata.
   const voiceEvent = mem.append({
     dedupe: "asr-voice-msg",
     conversation: "group:20000",
@@ -1841,7 +2244,6 @@ test("VoiceTranscription blocks recursive protected ancestry in disclosureTaint 
     body: "[语音]",
     payload: { segments: [{ type: "record", data: { file: "a.wav" } }] },
   });
-  let asrCalls = 0;
   f.runtime.voices = {
     async fromMessage() {
       return {
@@ -1853,12 +2255,6 @@ test("VoiceTranscription blocks recursive protected ancestry in disclosureTaint 
     },
     read() {
       return { data: "AAAA", mimeType: "audio/wav" };
-    },
-  };
-  f.runtime.backendConnections.adapter(agent).external = {
-    async call() {
-      asrCalls++;
-      return { text: "should not run" };
     },
   };
   await vt.run({
