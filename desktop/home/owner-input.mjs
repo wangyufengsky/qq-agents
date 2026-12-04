@@ -8,7 +8,7 @@ export function createOwnerInput({ newId = randomUUID } = {}) {
   function update(value, { heartbeat = false } = {}) {
     const input = value.desktopOwnerInput;
     if (heartbeat || value.offline) {
-      if (input?.roomEpoch === roomEpoch)
+      if (input && input.roomEpoch === roomEpoch)
         for (const eventId of input.acknowledged ?? []) pending.delete(eventId);
       return;
     }
