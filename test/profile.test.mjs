@@ -599,7 +599,10 @@ test("public avatar approval binds to exact image (mediaId + sha256 + sources): 
     pendingA?.request?.args?.sha256,
     createHash("sha256").update(bytesA).digest("hex"),
   );
-  assert.deepEqual(pendingA?.request?.args?.sources, [sharedEvent.id]);
+  assert.deepEqual(
+    pendingA?.request?.args?.sources,
+    [imgA.id, sharedEvent.id].sort(),
+  );
 
   // 2. Approve ONLY image A -> image A uploads, while image B from the SAME chat event is STILL blocked (0 uploads for B).
   f.runtime.grant({
@@ -634,7 +637,7 @@ test("public avatar approval binds to exact image (mediaId + sha256 + sources): 
   assert.equal(f.calls.length, 1);
   assert.deepEqual(
     f.ctx.disclosureRequest?.request?.args?.sources,
-    ["evt-extra-group", sharedEvent.id].sort(),
+    ["evt-extra-group", imgA.id, sharedEvent.id].sort(),
   );
 });
 
@@ -1299,6 +1302,293 @@ test("all-public App continuation chains allow avatar upload without approval, w
     }),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
+  assert.equal(f.calls.length, 1);
+});
+
+test("avatar approval key binds full sorted server provenance (including public App ancestors) and content-addressed App saves preserve all App origins", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const agent = f.runtime.agent("agent-0");
+  agent.apps.enabled = true;
+  agent.apps.platforms = ["zhihu"];
+  agent.files.enabled = true;
+  agent.files.download = true;
+  agent.tools.push("app_image", "file_download");
+  f.runtime.files = new FileStore(path.join(f.root, "files"));
+  f.ctx.allowedTools = [
+    ...f.runtime.toolsFor(agent, OWNER),
+    "app_image",
+    "file_download",
+  ];
+
+  // 1. Adding a purely public App ancestor (without changing chat disclosure records)
+  // still changes the full sorted provenance set and invalidates the old grant (0 uploads).
+  const chatEvt = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-dedup-recall-1",
+    senderId: "30001",
+    body: "[群卡片]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [],
+    },
+    dedupe: "full-bound-chat-origin",
+  });
+  const publicAncestor = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "公开父观察",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "公开父观察",
+      },
+    },
+    origin: "app-browser",
+    dedupe: "full-bound-public-parent",
+  });
+  const coverApp = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "带聊天出处的封面",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "带聊天出处的封面",
+        source: { conversation: "group:20000", eventId: chatEvt.id },
+        images: ["https://cdn.example/same-bytes.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "full-bound-cover-app",
+  });
+  const sharedBytes = Buffer.concat([png, Buffer.from("dedup-app-bytes")]);
+  f.runtime.files.download = async () => ({
+    buffer: sharedBytes,
+    name: "same-bytes.png",
+  });
+  const savedFirst = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: coverApp.id,
+    index: 0,
+  });
+
+  await assert.rejects(
+    update(f, { requestId: "full-bound-1", mediaId: savedFirst.mediaId }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const firstPending = f.ctx.disclosureRequest;
+  assert.ok(firstPending?.request?.args?.sources?.includes(coverApp.id));
+  assert.ok(firstPending?.request?.args?.sources?.includes(chatEvt.id));
+  const firstRecords = [...firstPending.records];
+  f.runtime.grant({
+    approvalId: firstPending.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: firstPending.records,
+    requestId: firstPending.requestId,
+  });
+
+  // Add a purely public App ancestor to coverApp: required chat disclosure records stay identical,
+  // but full sorted server provenance changes -> prior grant MUST be invalidated (0 uploads).
+  f.mem.db.prepare("UPDATE events SET payload=? WHERE agent_id=? AND id=?").run(
+    JSON.stringify({
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "带聊天出处的封面",
+        source: { conversation: "group:20000", eventId: chatEvt.id },
+        evidence: [publicAncestor.id],
+        images: ["https://cdn.example/same-bytes.png"],
+      },
+    }),
+    "agent-0",
+    coverApp.id,
+  );
+  await assert.rejects(
+    update(f, {
+      requestId: "full-bound-after-public-ancestor",
+      mediaId: savedFirst.mediaId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  const secondPending = f.ctx.disclosureRequest;
+  assert.deepEqual(
+    secondPending.records,
+    firstRecords,
+    "required disclosure records stayed the same while full provenance grew",
+  );
+  assert.notEqual(secondPending.requestId, firstPending.requestId);
+  assert.ok(secondPending.request.args.sources.includes(publicAncestor.id));
+
+  // 2. Saving IDENTICAL bytes again from an independent public App observation must accumulate
+  // BOTH App record IDs without washing away the earlier chat-derived App origin or its recall status.
+  const secondPublicApp = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "二次独立公开保存",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "二次独立公开保存",
+        images: ["https://cdn.example/same-bytes-again.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "dedup-second-public-app",
+  });
+  const savedSecond = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: secondPublicApp.id,
+    index: 0,
+  });
+  assert.equal(savedSecond.mediaId, savedFirst.mediaId);
+  const mergedMeta = f.runtime.media.metadata("agent-0", savedSecond.mediaId);
+  assert.ok(mergedMeta.appRecordIds.includes(coverApp.id));
+  assert.ok(mergedMeta.appRecordIds.includes(secondPublicApp.id));
+
+  await assert.rejects(
+    update(f, {
+      requestId: "dedup-still-blocked",
+      mediaId: savedSecond.mediaId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  const mergedPending = f.ctx.disclosureRequest;
+  assert.ok(mergedPending.request.args.sources.includes(coverApp.id));
+  assert.ok(mergedPending.request.args.sources.includes(secondPublicApp.id));
+  assert.ok(mergedPending.request.args.sources.includes(chatEvt.id));
+
+  // Recalling the earlier chat event STILL blocks upload even after the second public App save.
+  f.runtime.grant({
+    approvalId: mergedPending.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: mergedPending.records,
+    requestId: mergedPending.requestId,
+  });
+  const recallNotice = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.recalled",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    senderId: "30001",
+    body: "[消息已撤回]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      targetMessageId: "msg-dedup-recall-1",
+    },
+    dedupe: "dedup-recall-notice-1",
+  });
+  f.mem.db
+    .prepare(
+      "INSERT INTO event_links(agent_id,connection_id,conversation,source_seq,relation,target_message_id) VALUES(?,?,?,?,?,?)",
+    )
+    .run(
+      "agent-0",
+      "qq-0",
+      "group:20000",
+      recallNotice.seq,
+      "recall-notice",
+      "msg-dedup-recall-1",
+    );
+  await assert.rejects(
+    update(f, {
+      requestId: "dedup-recalled-blocked",
+      mediaId: savedSecond.mediaId,
+    }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(f.calls.length, 0);
+
+  // 3. Two independent public App observations saving identical bytes accumulate BOTH appRecordIds
+  // and remain directly usable as a public avatar without approval.
+  const pubBytes = Buffer.concat([png, Buffer.from("two-public-apps")]);
+  f.runtime.files.download = async () => ({
+    buffer: pubBytes,
+    name: "two-pub.png",
+  });
+  const pubApp1 = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "公开图1",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "公开图1",
+        images: ["https://cdn.example/pub1.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "two-pub-app-1",
+  });
+  const pubApp2 = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "公开图2",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "公开图2",
+        images: ["https://cdn.example/pub2.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "two-pub-app-2",
+  });
+  const savedPub1 = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: pubApp1.id,
+    index: 0,
+  });
+  const savedPub2 = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: pubApp2.id,
+    index: 0,
+  });
+  assert.equal(savedPub1.mediaId, savedPub2.mediaId);
+  const pubMeta = f.runtime.media.metadata("agent-0", savedPub2.mediaId);
+  assert.deepEqual(
+    [...pubMeta.appRecordIds].sort(),
+    [pubApp1.id, pubApp2.id].sort(),
+  );
+  const okBothPublic = await update(f, {
+    requestId: "two-public-apps-ok",
+    mediaId: savedPub2.mediaId,
+  });
+  assert.equal(okBothPublic.status, "sent");
   assert.equal(f.calls.length, 1);
 });
 

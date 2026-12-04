@@ -507,7 +507,7 @@ QQ 掉线、自动重连用完次数时，管理台会显示，但主人在 QQ �
 - `qq_profile_read` 通过网关 `get_stranger_info` 读取自己的昵称和签名，核对返回的账号与连接一致。
 - `qq_profile_update` 接受 `requestId`，以及 `nickname`（1–24 字）、`signature`（1–80 字）、`mediaId` 三者之一。文字去掉首尾空白，不能含换行或控制字符；头像只能用本角色图片库里的 PNG、JPEG 或 WebP 图片（不超过 5 MB），不接受链接或本机路径。三者分别调用 NapCat 的 `set_qq_profile`、`set_self_longnick`、`set_qq_avatar`。
 
-资料对所有人可见：选作头像的图片若来自私聊（含当前主人私聊）或群聊附件、混有聊天来源或归属不明旧档，或本回合持有运维、私有仓库等受保护来源时，须经管理台按**角色、公开头像动作、精确图片（`mediaId` 与内容 `sha256`）及完整来源集合**单独披露授权（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`；含私密社交来源时直接拒绝 `SOCIAL_SOURCE_DENIED`），同一聊天事件下的其他未审批图片或来源/内容变化后的图片不可复用旧授权；排队发送前会再次复检最新媒体保护、房间照分享权限及原事件可信撤回状态。含疑似凭据的文字被拒绝。修改走统一动作账本：暂停、静默、总分钟/小时发送限速照常生效，不占用或恢复文字回复额度；同一 `requestId` 只返回原回执。网关明确拒绝记为失败，超时或不能确认记为 `unknown`；同一项资料有 `pending` 或 `unknown` 尝试时，新的 `requestId` 也会被拒绝（`PROFILE_UPDATE_UNCONFIRMED`），需管理员在管理台核对。网关不支持时返回 `PROFILE_UNSUPPORTED`。
+资料对所有人可见：选作头像的图片若来自私聊（含当前主人私聊）或群聊附件、混有聊天来源或归属不明旧档，或本回合持有运维、私有仓库等受保护来源时，须经管理台按**角色、公开头像动作、精确图片（`mediaId` 与内容 `sha256`）及完整排序去重后的服务端来源集合**（含全部关联媒体/文件来源、累积保留的 App 观察记录、公开祖先及聊天/受保护来源）单独披露授权（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`；含私密社交来源时直接拒绝 `SOCIAL_SOURCE_DENIED`），同一聊天事件下的其他未审批图片或完整来源集合/内容发生任何变化后的图片不可复用旧授权；排队发送前会再次复检最新媒体保护、房间照分享权限及原事件可信撤回状态（撤回优先于已授予审批）。含疑似凭据的文字被拒绝。修改走统一动作账本：暂停、静默、总分钟/小时发送限速照常生效，不占用或恢复文字回复额度；同一 `requestId` 只返回原回执。网关明确拒绝记为失败，超时或不能确认记为 `unknown`；同一项资料有 `pending` 或 `unknown` 尝试时，新的 `requestId` 也会被拒绝（`PROFILE_UPDATE_UNCONFIRMED`），需管理员在管理台核对。网关不支持时返回 `PROFILE_UNSUPPORTED`。
 
 ## 读取聊天对象的 QQ 空间（实验）
 

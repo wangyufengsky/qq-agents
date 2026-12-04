@@ -442,7 +442,16 @@ export class DesktopBrowser {
                 readOnlyNavigate ? outboundOptions : undefined,
               );
             }
-          : undefined;
+          : (url, _text, source) => {
+              if (!outputCurrent() || signal.aborted) throw unavailable();
+              // Legacy static HTTP browser enforces the same canonical
+              // per-hop read-only navigation authorization as managed CDP.
+              runtime.authorizeExternal(
+                ctx,
+                navigateOutbound(url),
+                source === "redirect" ? undefined : outboundOptions,
+              );
+            };
       if (unified && !privateLocal && input.action === "click")
         authorize.post = (request) => {
           if (!outputCurrent() || signal.aborted || !mutationOrigin)

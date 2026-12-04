@@ -37,22 +37,36 @@ export function homeSceneIslandSources(scene) {
 export function mergeMediaRecords(existing, incoming) {
   /** @param {any} record */
   function sources(record) {
-    return record?.conversation
-      ? [
-          {
-            conversation: record.conversation,
-            eventId: record.sourceEventId || null,
-            type: record.sourceType,
-            index: record.sourceIndex,
-          },
-        ]
-      : [];
+    if (!record?.conversation && !record?.appRecordId) return [];
+    return [
+      {
+        conversation: record.conversation,
+        eventId: record.sourceEventId || null,
+        type: record.sourceType,
+        index: record.sourceIndex,
+        ...(record.appRecordId ? { appRecordId: record.appRecordId } : {}),
+      },
+    ];
   }
   const provenance = [
     ...(existing?.sources || sources(existing)),
     ...(incoming.sources || []),
     ...sources(incoming),
   ];
+  // Accumulate and deduplicate all server-recorded App observation references
+  // across content-addressed merges so a second save of identical bytes never
+  // erases an earlier App origin.
+  const appRecordIds = [
+    ...new Set(
+      [
+        ...(Array.isArray(existing?.appRecordIds) ? existing.appRecordIds : []),
+        existing?.appRecordId,
+        ...(Array.isArray(incoming.appRecordIds) ? incoming.appRecordIds : []),
+        incoming.appRecordId,
+      ].filter((id) => typeof id === "string" && id.length > 0),
+    ),
+  ];
+  const fileId = incoming.fileId ?? existing?.fileId;
   // A second capture of identical bytes cannot clear a previously bound text source.
   const scene =
     existing?.homeScene?.tagline && !incoming.homeScene?.tagline
@@ -78,6 +92,8 @@ export function mergeMediaRecords(existing, incoming) {
     ...existing,
     ...incoming,
     ...mergeProtection(existing, incoming),
+    ...(fileId !== undefined && { fileId }),
+    ...(appRecordIds.length ? { appRecordIds } : {}),
     ...(homeScene !== undefined && { homeScene }),
     ...(existing?.gardenSnapshot === true || incoming.gardenSnapshot === true
       ? { gardenSnapshot: true }
@@ -97,7 +113,9 @@ export function mergeMediaRecords(existing, incoming) {
             y.conversation === x.conversation &&
             y.eventId === x.eventId &&
             y.type === x.type &&
-            y.index === x.index,
+            y.index === x.index &&
+            y.kind === x.kind &&
+            y.appRecordId === x.appRecordId,
         ) === i,
     ),
   };

@@ -78,10 +78,20 @@ export async function readProfile(runtime, ctx) {
 }
 
 /** Build the exact-image disclosure request and deterministic requestId bound to
- * agentId, public-avatar action, mediaId, content sha256, and sorted sources.
- * @param {string} agentId @param {string} mediaId @param {string} sha256 @param {string[]} records */
-function avatarDisclosureBinding(agentId, mediaId, sha256, records) {
-  const sorted = [...new Set(records)].sort();
+ * agentId, public-avatar action, mediaId, content sha256, and the FULL sorted,
+ * deduplicated server provenance set (including media/file sources, App
+ * observations, public ancestors, and restricted chat/protected sources).
+ * @param {string} agentId @param {string} mediaId @param {string} sha256
+ * @param {string[]} requiredRecords @param {string[]} allSources */
+function avatarDisclosureBinding(
+  agentId,
+  mediaId,
+  sha256,
+  requiredRecords,
+  allSources,
+) {
+  const sortedRecords = [...new Set(requiredRecords)].sort();
+  const sortedSources = [...new Set([...allSources, ...sortedRecords])].sort();
   const request = {
     tool: "qq_profile_update",
     args: {
@@ -89,13 +99,13 @@ function avatarDisclosureBinding(agentId, mediaId, sha256, records) {
       agentId,
       mediaId,
       sha256,
-      sources: sorted,
+      sources: sortedSources,
     },
   };
   const requestId = createHash("sha256")
-    .update(stable({ request, records: sorted }))
+    .update(stable({ request, records: sortedRecords }))
     .digest("hex");
-  return { records: sorted, request, requestId };
+  return { records: sortedRecords, request, requestId };
 }
 
 /** Check whether an App observation chain (including continuation evidence links)
@@ -198,6 +208,7 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
   /** @type {Set<string>} */
   const allSourceIds = new Set();
   if (typeof meta.id === "string") allSourceIds.add(meta.id);
+  if (typeof meta.fileId === "string") allSourceIds.add(`file:${meta.fileId}`);
   if (typeof meta.sourceEventId === "string") {
     referencedEventIds.add(meta.sourceEventId);
     allSourceIds.add(meta.sourceEventId);
@@ -209,9 +220,14 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
 
   /** @type {string[]} */
   const appQueue = [];
-  if (typeof meta.appRecordId === "string") {
-    appQueue.push(meta.appRecordId);
-    allSourceIds.add(meta.appRecordId);
+  for (const appId of [
+    meta.appRecordId,
+    ...(Array.isArray(meta.appRecordIds) ? meta.appRecordIds : []),
+  ]) {
+    if (typeof appId === "string" && appId) {
+      appQueue.push(appId);
+      allSourceIds.add(appId);
+    }
   }
   for (const source of entries) {
     if (!source || typeof source !== "object") continue;
@@ -405,7 +421,8 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
     restrictedIds.push(meta.id);
 
   return {
-    records: [...new Set(restrictedIds)].sort(),
+    requiredRecords: [...new Set(restrictedIds)].sort(),
+    boundSources: [...new Set([...allSourceIds, ...restrictedIds])].sort(),
   };
 }
 
@@ -413,7 +430,7 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
  * - recall boundary + room-scene sharing permission
  * - single live full-provenance resolution across media store, file store, and App chains
  * - trusted QQ recall / tombstone precedence over any existing disclosure grant
- * - exact-image disclosure grant bound to (agentId, public-avatar, mediaId, sha256, full resolved sources).
+ * - exact-image disclosure grant bound to (agentId, public-avatar, mediaId, sha256, full resolved provenance).
  * @param {any} runtime @param {any} ctx @param {any} meta @param {Buffer} image */
 function assertAvatarAuthorized(runtime, ctx, meta, image) {
   if (!meta) throw Error("MEDIA_NOT_FOUND");
@@ -422,14 +439,19 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
   recallBoundary(runtime, ctx).assert(meta);
   assertHomeSceneMedia(runtime, ctx, meta, { sharing: true });
 
-  const { records } = resolveAvatarProvenance(runtime, ctx, meta);
-  if (!records.length) return;
+  const { requiredRecords, boundSources } = resolveAvatarProvenance(
+    runtime,
+    ctx,
+    meta,
+  );
+  if (!requiredRecords.length) return;
   const sha256 = createHash("sha256").update(image).digest("hex");
   const binding = avatarDisclosureBinding(
     ctx.agentId,
     meta.id,
     sha256,
-    records,
+    requiredRecords,
+    boundSources,
   );
   if (ctx.externalGrants?.has(binding.requestId)) return;
   runtime.requestDisclosure(ctx, {

@@ -7,6 +7,7 @@ import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { config, fixture, context } from "./helpers.mjs";
 import { DesktopStatusCards } from "../src/home/desktop-status-card.mjs";
 import { DesktopBrowser } from "../src/home/desktop-browser.mjs";
+import { createDesktopBrowserDriver } from "../src/home/desktop-browser-driver.mjs";
 import { runDesktopTurn } from "../src/home/desktop-unified-turn.mjs";
 import { DESKTOP_ADMINISTRATOR } from "../src/home/desktop-archive.mjs";
 import { assertHomeSceneMedia } from "../src/home/scene-media.mjs";
@@ -1109,6 +1110,9 @@ test("universal disclosure and external authorization (including fixed reads) re
 test("@world managed browser honors configured network.publicUrls and network.autonomous via formal desktop_browser_control tool entry while enforcing denials", async (t) => {
   const f = setupFull(t);
   const agent = f.runtime.agent("agent-0");
+  f.runtime.config.desktopHome.enabled = true;
+  f.runtime.config.desktopHome.toolRoles = ["agent-0"];
+  f.runtime.config.desktopHome.browserControl = { enabled: true };
   agent.tools.push(DESKTOP_BROWSER_CONTROL);
   agent.network.autonomous = false;
   agent.network.publicUrls = [];
@@ -1502,6 +1506,9 @@ test("@world managed browser honors configured network.publicUrls and network.au
 test("@desktop managed browser uses one canonical approval across preflight and synthetic CDP network, honors server-verified current human URL, and checks redirects hop-by-hop", async (t) => {
   const f = setupFull(t);
   const agent = f.runtime.agent("agent-0");
+  f.runtime.config.desktopHome.enabled = true;
+  f.runtime.config.desktopHome.toolRoles = ["agent-0"];
+  f.runtime.config.desktopHome.browserControl = { enabled: true };
   agent.tools.push(DESKTOP_BROWSER_CONTROL);
   agent.network.autonomous = false;
   agent.network.publicUrls = [];
@@ -1708,6 +1715,9 @@ test("@desktop managed browser uses one canonical approval across preflight and 
 test("authenticated unified @desktop turn (runDesktopTurn) wires presented administrator messages into desktopHumanMessages without manual ctx injection", async (t) => {
   const f = setupFull(t);
   const agent = f.runtime.agent("agent-0");
+  f.runtime.config.desktopHome.enabled = true;
+  f.runtime.config.desktopHome.toolRoles = ["agent-0"];
+  f.runtime.config.desktopHome.browserControl = { enabled: true };
   agent.tools.push(DESKTOP_BROWSER_CONTROL);
   agent.network.autonomous = false;
   agent.network.publicUrls = [];
@@ -1844,6 +1854,185 @@ test("authenticated unified @desktop turn (runDesktopTurn) wires presented admin
   assert.deepEqual(navigated, ["https://unified-human.example/guide"]);
   assert.match(fillError?.message || "", /AUTONOMOUS_NETWORK_REQUIRED/);
   assert.equal(filled.length, 0);
+});
+
+test("legacy static @desktop HTTP browser driver enforces canonical per-hop role authorization across redirects", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  f.runtime.config.desktopHome.enabled = true;
+  f.runtime.config.desktopHome.toolRoles = ["agent-0"];
+  f.runtime.config.desktopHome.browserControl = { enabled: true };
+  agent.tools.push(DESKTOP_BROWSER_CONTROL);
+  agent.network.autonomous = false;
+  agent.network.publicUrls = ["https://approved.example/start"];
+
+  const roomEpoch = randomUUID();
+  const visit = { agentId: "agent-0", visitId: randomUUID() };
+  const host = f.runtime.desktopVisits;
+  host.client = { id: "legacy-desktop-client", close() {} };
+  host.connected = () => true;
+  host.live = {
+    room: { epoch: roomEpoch },
+    visits: new Map([["agent-0", visit]]),
+    here: () => [{ id: "agent-0" }],
+    close() {},
+  };
+  host.notify = () => {};
+
+  // Build the REAL createDesktopBrowserDriver with a lightweight stub Playwright page
+  // and synthetic request broker so every redirect hop exercises the real broker() loop.
+  const fetchedUrls = [];
+  let redirectTarget = "https://approved.example/unapproved-hop";
+  let routeHandler;
+  const fakePage = {
+    _url: "about:blank",
+    url() {
+      return this._url;
+    },
+    mainFrame() {
+      return "main-frame";
+    },
+    async goto(rendered) {
+      this._url = rendered;
+      let fulfilled = false;
+      await routeHandler({
+        request: () => ({
+          url: () => rendered,
+          method: () => "GET",
+          isNavigationRequest: () => true,
+          frame: () => "main-frame",
+          resourceType: () => "document",
+        }),
+        async fulfill() {
+          fulfilled = true;
+        },
+        async abort() {},
+      });
+      return { ok: () => fulfilled };
+    },
+    async evaluate() {
+      return { title: "Static OK", text: "Redirected Body", elements: [] };
+    },
+  };
+  const fakeLaunch = async () => ({
+    async newContext() {
+      return {
+        async route(_pat, handler) {
+          routeHandler = handler;
+        },
+        async routeWebSocket() {},
+        async newPage() {
+          return fakePage;
+        },
+        on() {},
+      };
+    },
+    async close() {},
+  });
+
+  const legacyDriver = createDesktopBrowserDriver({
+    launch: fakeLaunch,
+    validate: async () => ({ addresses: ["93.184.216.34"] }),
+    request: async (url) => {
+      fetchedUrls.push(url.href);
+      if (url.href === "https://approved.example/start")
+        return { redirect: redirectTarget };
+      return {
+        contentType: "text/html; charset=utf-8",
+        buffer: Buffer.from(
+          "<html><title>Static OK</title><body>ok</body></html>",
+        ),
+      };
+    },
+  });
+
+  const browser = new DesktopBrowser(host, { driver: legacyDriver });
+  host.browser = browser;
+  const grantRecord = {
+    roomEpoch,
+    grantId: randomUUID(),
+    agentId: "agent-0",
+    origin: "https://approved.example",
+  };
+  browser.change("browser-grant", grantRecord);
+
+  const makeLegacyCtx = (extra = {}) => {
+    const ctx = f.runtime.makeContext("agent-0", DESKTOP_CONVERSATION, {
+      visitId: visit.visitId,
+      unified: false,
+      current: () => true,
+      tools: [DESKTOP_BROWSER_CONTROL],
+      controller: new AbortController(),
+    });
+    ctx.inputEpoch = 1;
+    Object.assign(ctx, extra);
+    return ctx;
+  };
+
+  // 1. Same-origin 302 redirect to an unapproved URL is rejected BEFORE DNS/HTTP fetch of the target hop.
+  await assert.rejects(
+    f.runtime.callTool(makeLegacyCtx(), DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://approved.example/start",
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.deepEqual(fetchedUrls, ["https://approved.example/start"]);
+  assert.ok(
+    !fetchedUrls.includes("https://approved.example/unapproved-hop"),
+    "unapproved same-origin redirect hop must have 0 HTTP requests",
+  );
+
+  // 2. Cross-origin 302 redirect is rejected with DESKTOP_BROWSER_DENIED (0 HTTP requests to foreign origin).
+  redirectTarget = "https://foreign.example/escape";
+  await assert.rejects(
+    f.runtime.callTool(makeLegacyCtx(), DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://approved.example/start",
+    }),
+    /DESKTOP_BROWSER_DENIED/,
+  );
+  assert.ok(!fetchedUrls.includes("https://foreign.example/escape"));
+
+  // 3. Human-message requestEventId authorizes initial URL only, NOT an unapproved redirect hop.
+  redirectTarget = "https://approved.example/unapproved-human-hop";
+  const humanCtx = makeLegacyCtx({
+    desktopHumanMessages: new Map([
+      ["legacy-admin-1", "请看 https://approved.example/start"],
+    ]),
+  });
+  agent.network.publicUrls = [];
+  await assert.rejects(
+    f.runtime.callTool(humanCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://approved.example/start",
+      requestEventId: "legacy-admin-1",
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.ok(
+    !fetchedUrls.includes("https://approved.example/unapproved-human-hop"),
+  );
+
+  // 4. When the redirect target IS ALSO explicitly authorized (e.g. listed in network.publicUrls),
+  // the static browser completes the redirect and returns the observation.
+  redirectTarget = "https://approved.example/allowed-hop";
+  agent.network.publicUrls = [
+    "https://approved.example/start",
+    "https://approved.example/allowed-hop",
+  ];
+  const okRedirect = await f.runtime.callTool(
+    makeLegacyCtx(),
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "navigate",
+      url: "https://approved.example/start",
+    },
+  );
+  assert.equal(okRedirect.title, "Static OK");
+  assert.equal(okRedirect.url, "https://approved.example/allowed-hop");
+  assert.ok(fetchedUrls.includes("https://approved.example/allowed-hop"));
+  await browser.clear();
 });
 
 test("Qzone approval binds resolved recursive operations sources, publishes once after approval, and rejects newly upgraded protected ancestry", async (t) => {

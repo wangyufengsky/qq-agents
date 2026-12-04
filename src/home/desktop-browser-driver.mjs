@@ -75,7 +75,7 @@ function mimeType(response) {
   return response.contentType?.split(";", 1)[0].trim().toLowerCase();
 }
 
-function broker(origin, signal, validate, request) {
+function broker(origin, signal, validate, request, authorize) {
   let count = 0;
   let received = 0;
   let queue = Promise.resolve();
@@ -85,6 +85,7 @@ function broker(origin, signal, validate, request) {
       signal.throwIfAborted();
       if (++count > limits.requests || received >= limits.navigationBytes)
         throw failure("LIMIT");
+      authorize?.(url.href, undefined, hop === 0 ? "network" : "redirect");
       const checked = await validateWithSignal(url.href, validate, signal);
       if (!checked.addresses?.length || checked.addresses.some(isPrivateIp))
         throw failure("DENIED");
@@ -280,7 +281,12 @@ export function createDesktopBrowserDriver({
       } catch (error) {
         if (signal?.aborted) signal.throwIfAborted();
         if (combined.aborted) throw failure("UNAVAILABLE");
-        if (/^DESKTOP_BROWSER_[A-Z_]+$/.test(error?.message)) throw error;
+        if (
+          /^(?:DESKTOP_BROWSER_[A-Z_]+|SENSITIVE_OUTPUT_BLOCKED|PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED|AUTONOMOUS_NETWORK_REQUIRED|HOME_SOURCE_DENIED|SOCIAL_SOURCE_DENIED|PROTECTED_WORK_OUTBOUND_DENIED|ACTION_UNCONFIRMED|SOURCE_RESTRICTED)$/.test(
+            error?.message,
+          )
+        )
+          throw error;
         throw failure("UNAVAILABLE");
       } finally {
         action = false;
@@ -353,9 +359,9 @@ export function createDesktopBrowserDriver({
       return { url: currentUrl.href, ...observation };
     }
 
-    async function navigatePage(raw, signal) {
+    async function navigatePage(raw, signal, authorize) {
       refs.clear();
-      const fetch = broker(origin, signal, validate, request);
+      const fetch = broker(origin, signal, validate, request, authorize);
       const response = await fetch(raw);
       if (!documentTypes.has(mimeType(response))) throw failure("DENIED");
       const rendered = renderingUrl(response.url).split("#", 1)[0];
@@ -382,15 +388,19 @@ export function createDesktopBrowserDriver({
     }
 
     return {
-      navigate: (url, signal) =>
-        perform(signal, (combined) => navigatePage(url, combined)),
+      navigate: (url, signal, authorize) =>
+        perform(signal, (combined) => navigatePage(url, combined, authorize)),
       observe: (signal) => perform(signal, observePage),
-      click: (ref, signal) =>
+      click: (ref, signal, authorize) =>
         perform(signal, async (combined) => {
           const element = lookup(ref, ["link", "toggle"]);
           if (refs.get(ref) === "link") {
             const href = await element.evaluate((link) => link.href);
-            return navigatePage(externalUrl(href, origin).href, combined);
+            return navigatePage(
+              externalUrl(href, origin).href,
+              combined,
+              authorize,
+            );
           }
           await element.click({ timeout: limits.deadlineMs });
           return observePage();
