@@ -10,6 +10,10 @@
 
 在 `src/core/protected-mind.mjs` 统一收口 `restrictedSources()` 作为全仓唯一受保护来源检查原语，递归遍历事件、日记、工作笔记、意图、Self 候选及 App 记录内嵌来源（`payload.app.source.eventId`、`payload.app.evidence`），仅拦截受保护工作（`@work:*`）、本地运维输出（`operations:*` / `protectedOperations`）、私有仓库（`github-private:*` / `protectedRepositories`）与私密社交来源（`social:*`，含冻结快照引用，固定外网读取同样遵守此边界），废除带 `chat-source`、`unknown-legacy` 和 `source-limit` 拒绝的 `HomeRooms.shareable()`。小窝发布（`room_publish`）、星屿图纸布置与 `dryRun` 预览（`room_scene_patch`）、小窝提议（`room_intent_submit`）、星屿物品制作（`gaia_act` `item.craft`）、同角色内部嘱托与递话（`desktop_role_mail` / `subject_mail`，含桌面观察后留言）、受管桌面浏览器输入（含已获桌面目标授权的正常 `@world` 接入角色联网策略）、桌面状态卡、项目快照证明、串门交流与带门牌房间照分享，以及 QQ 公开资料修改（公开头像入口继续对受其他聊天受众约束的图片附件单独校验披露授权）和说说发布（待审说说精确绑定审批覆盖的受保护来源集合，批准后可正常发布且仍拦截审批后新增受保护来源），均不再因连续会话读过普通聊天、日记或历史标记而受阻；外网调用将受保护来源拦截与未开启 `network.autonomous` 的自主联网策略（新增 `AUTONOMOUS_NETWORK_REQUIRED`）彻底拆开，管理台首页按记录自身按钮精准渲染联网理由；好友 QQ 空间旧归档及衍生记录在回忆检索与自动会话交接时统一保留出处受众并附软提醒而不触发硬拦截。同步更新 `room_read`/`room_scene_read` 的受限 `capabilities` 字段、`HOME_SOURCE_DENIED` 工具错误提示与相关文档。本次不改变存储格式与既有安全红线，无需数据迁移。
 
+### 修正首页角色的空闲时间显示（[#504](https://github.com/wangyufengsky/qq-agents/pull/504)）
+
+首页使用空闲调度状态判断下次可检查的时间。滚动 24 小时额度用完时，显示额度耗尽及下次可检查的时间。调度规则、配置和数据格式沿用现有实现。
+
 ### 星屿前端优化第八批（[#505](https://github.com/wangyufengsky/qq-agents/pull/505)）
 
 星屿目录提供居民所在地、往来管理和桌面小窝设置。旧客厅、门廊页码、房间、书房及功能书签会转到对应星屿场所。留言板、阅读内容和布置面板由星屿设施模块加载，布置界面使用星屿家具缩略图并沿用原有保存、撤销和授权规则。
