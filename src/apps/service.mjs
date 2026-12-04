@@ -1,10 +1,12 @@
 import { currentHumanRequest } from "../core/input-progress.mjs";
 import { videoLinks } from "../video/bilibili.mjs";
 import { VIDEO_READ } from "../video/policy.mjs";
-import { contextProtection } from "../core/protected-mind.mjs";
+import {
+  contextProtection,
+  restrictedSources,
+} from "../core/protected-mind.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
-import { trackPeerQzone } from "../core/peer-qzone-protection.mjs";
 import { randomUUID } from "node:crypto";
 import { AppCursors } from "./cursors.mjs";
 import { AppAdapter } from "./adapter.mjs";
@@ -12,15 +14,14 @@ import { appInfo, contentIdentity, resolveAppUrl, publicUrl } from "./urls.mjs";
 import { inAppHours, browserCursor, APP_LEDGER } from "./policy.mjs";
 import { parseCards } from "./cards.mjs";
 import { ownedEvent } from "../tools/forward.mjs";
-import { requestedByHuman, sourceClass } from "../core/outbound-policy.mjs";
+import { requestedByHuman } from "../core/outbound-policy.mjs";
 import { allowed } from "../core/config.mjs";
 const LEDGER = APP_LEDGER;
 export function isFixedAppRecord(record) {
   return (
     record?.fixedPublicRead === true &&
     record.origin === "app-browser" &&
-    !record.source &&
-    !record.protectedPeerQzoneTargets?.length
+    !record.source
   );
 }
 
@@ -172,14 +173,7 @@ export class AppBrowsing {
       fixed = false,
     } = {},
   ) {
-    if (
-      (!fixed || sharing) &&
-      [...ctx.privateRead].some((id) =>
-        ["operations", "private-repository", "peer-qzone"].includes(
-          sourceClass(this.runtime, ctx, id),
-        ),
-      )
-    )
+    if ((!fixed || sharing) && restrictedSources(this.runtime, ctx).restricted)
       throw Error("APP_RESTRICTED_CONTEXT");
     const r = this.runtime,
       a = r.assertActive(ctx),
@@ -249,11 +243,6 @@ export class AppBrowsing {
     const payload = JSON.parse(row.payload);
     recallBoundary(this.runtime, ctx).assert({ id: row.id, payload });
     const protection = mergeProtection(payload);
-    trackPeerQzone(ctx, protection);
-    if (protection.protectedPeerQzoneTargets?.length) {
-      ctx.privateRead.add(row.id);
-      ctx.persistTaint?.();
-    }
     const value = payload.app;
     if (!value) throw Error("APP_RECORD_NOT_FOUND");
     if (

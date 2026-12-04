@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { sourceClass } from "../core/outbound-policy.mjs";
+import { restrictedSources } from "../core/protected-mind.mjs";
 import { containsCredential } from "../core/secrets.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { activityVersion } from "../tools/activities.mjs";
@@ -23,43 +23,8 @@ function evidenceIds(record) {
 }
 
 function safeSources(runtime, ctx, record) {
-  const pending = evidenceIds(record);
-  const checked = new Set();
-  const memory = runtime.memory.bind(ctx.agentId);
-  while (pending.length) {
-    const id = pending.pop();
-    if (checked.has(id)) continue;
-    checked.add(id);
-    if (checked.size > 100) return false;
-    const kind = sourceClass(runtime, ctx, id);
-    if (kind === "public-platform") continue;
-    if (kind === "internal") {
-      if (id.startsWith("context:")) {
-        if (id !== "context:@subject") return false;
-        continue;
-      }
-      const source = memory.db
-        .prepare("SELECT payload FROM events WHERE agent_id=? AND id=?")
-        .get(ctx.agentId, id);
-      if (!source) return false;
-      pending.push(...evidenceIds(JSON.parse(source.payload)));
-    } else if (kind === "personal-diary") {
-      // The idle prompt already lists its own diary titles. Keep that useful
-      // while preserving the diary's origin and inherited evidence boundary.
-      const diary = memory.readRecord({ id }, "@subject");
-      if (diary.metadata?.writtenIn?.conversation !== "@subject") return false;
-      pending.push(...evidenceIds(diary));
-    } else if (kind === "personal-mind-record") {
-      const note = memory.db
-        .prepare(
-          "SELECT value FROM work_notes WHERE agent_id=? AND id=? AND conversation='@subject'",
-        )
-        .get(ctx.agentId, id);
-      if (!note) return false;
-      pending.push(...evidenceIds(JSON.parse(note.value)));
-    } else return false;
-  }
-  return true;
+  return !restrictedSources(runtime, ctx, { ids: evidenceIds(record) })
+    .restricted;
 }
 
 function fingerprint(value) {

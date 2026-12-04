@@ -360,10 +360,11 @@ test("preview marks scheduler quiet hours for group targets but not private targ
   );
 });
 
-test("peer-tainted owners cannot persist text or AI tasks even with cross-target scheduling and a disclosure grant", async (t) => {
+test("peer-qzone marks stay non-blocking for scheduling while private-repository marks still block external disclosure", async (t) => {
   const f = setup(t),
     agent = f.runtime.agent("agent-0"),
     owner = context(f.runtime, "agent-0", "private:30000");
+  agent.ownerIds = ["30000"];
   Object.assign(agent.scheduler, {
     allowAiOtherTargets: true,
     confirmAiOtherTargets: false,
@@ -375,43 +376,30 @@ test("peer-tainted owners cannot persist text or AI tasks even with cross-target
   );
   owner.privateRead.add("peer-qzone:30000");
   f.runtime.assertDisclosure(owner);
+  f.runtime.assertDisclosure(owner, { external: true });
+  const created = await f.runtime.callTool(
+    owner,
+    "qq_schedule_create",
+    task({
+      targets: ["private:30000"],
+      kind: "text",
+      text: "PEER_SCHEDULE_ORDINARY_TEXT",
+    }),
+  );
+  assert.ok(created.id);
+  const updated = await f.runtime.callTool(owner, "qq_schedule_update", {
+    id: existing.id,
+    patch: { text: "更新提醒" },
+  });
+  assert.equal(updated.text, "更新提醒");
+  owner.privateRead.delete("peer-qzone:30000");
+  owner.privateRead.add("github-private:fixture/repo");
+  f.runtime.assertDisclosure(owner);
   assert.throws(
     () => f.runtime.assertDisclosure(owner, { external: true }),
     /EXTERNAL_CALL_BLOCKED/,
   );
-  f.runtime.grant(disclosureApproval(owner));
-  for (const targets of [["group:20000"], ["private:30000"]])
-    for (const kind of ["text", "ai"]) {
-      const input = task({
-        targets,
-        kind,
-        text: "PEER_SCHEDULE_PRIVATE_TEXT",
-        instruction: "PEER_SCHEDULE_PRIVATE_INSTRUCTION",
-      });
-      await assert.rejects(
-        f.runtime.callTool(owner, "qq_schedule_create", input),
-        /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
-      );
-      await assert.rejects(
-        f.runtime.callTool(owner, "qq_schedule_update", {
-          id: existing.id,
-          patch: input,
-        }),
-        /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
-      );
-    }
-  assert.equal(f.s.state("agent-0").tasks.length, 1);
-  assert.equal(f.s.state("agent-0").tasks[0].text, "喝水");
-  assert.equal(f.s.list("agent-0", owner).length, 1);
-  f.advance(60001);
-  f.runtime.tick();
-  await settle(f.runtime);
-  const sent = f.runtime.transports.get("qq-0").sent;
-  assert.equal(sent.length, 1);
-  assert.doesNotMatch(
-    JSON.stringify(sent) + JSON.stringify(f.s.state("agent-0")),
-    /PEER_SCHEDULE_PRIVATE/,
-  );
+  assert.ok(disclosureApproval(owner));
 });
 
 test("distant once and leap-day cron reminders retain their next occurrence", (t) => {

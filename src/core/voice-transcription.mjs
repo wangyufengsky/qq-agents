@@ -81,12 +81,9 @@ export class VoiceTranscription {
     // nothing out unprompted, the same as autonomous network grants.
     if (
       (state.disclosureTaint || []).some((id) =>
-        [
-          "operations",
-          "private-repository",
-          "peer-qzone",
-          "social-private",
-        ].includes(sourceClass(r, { agentId: a.id }, id)),
+        ["operations", "private-repository", "social-private"].includes(
+          sourceClass(r, { agentId: a.id }, id),
+        ),
       )
     )
       return "VOICE_TRANSCRIPTION_DENIED";
@@ -201,7 +198,6 @@ export class VoiceTranscription {
       if (
         audio.protectedOperations ||
         audio.protectedRepositories?.length ||
-        audio.protectedPeerQzoneTargets?.length ||
         audio.protectedSocialSources?.length
       )
         throw Error("VOICE_TRANSCRIPTION_DENIED");

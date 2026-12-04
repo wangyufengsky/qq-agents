@@ -1,10 +1,7 @@
 import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
 import { createHash } from "node:crypto";
-import {
-  trackPeerQzone,
-  peerQzoneSources,
-} from "../core/peer-qzone-protection.mjs";
+import { trackPeerQzone } from "../core/peer-qzone-protection.mjs";
 import { readFileText, searchFileText, TEXT_FILE } from "./file-text.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
@@ -246,7 +243,7 @@ export async function fileTool(runtime, ctx, tool, args) {
         { kind: "generated-text", conversation: ctx.conversation },
         restricted,
         privateGithubSources(ctx, runtime),
-        peerQzoneSources(runtime, ctx),
+        [],
       );
       protect(ctx, saved);
       return saved;
@@ -291,7 +288,7 @@ export async function fileTool(runtime, ctx, tool, args) {
             /^(operations|operations-result):/.test(x),
           ),
           protectedRepositories: privateGithubSources(ctx, runtime),
-          protectedPeerQzoneTargets: peerQzoneSources(runtime, ctx),
+          protectedPeerQzoneTargets: [],
         },
       );
       protect(ctx, saved);
@@ -308,18 +305,15 @@ export async function fileTool(runtime, ctx, tool, args) {
       protect(ctx, saved);
       return saved;
     }
-    // Ordinary downloads are covered by the persistent file permission. The
-    // existing operations-content restriction still applies to outbound URLs.
-    runtime.assertDisclosure(ctx);
-    if (
-      (privateGithubSources(ctx, runtime).length ||
-        peerQzoneSources(runtime, ctx).length) &&
-      args.url
-    )
+    // Ordinary downloads are covered by the persistent file permission. Outbound
+    // URLs carrying private repository provenance stay gated by external-call
+    // policy, and operations-content restrictions still apply.
+    if (privateGithubSources(ctx, runtime).length && args.url)
       runtime.authorizeExternal(ctx, {
         tool: "file_download",
         args: { url: args.url },
       });
+    runtime.assertDisclosure(ctx);
     const permission = args.url ? "download" : "receive";
     active(runtime, ctx, permission);
     let url = args.url,
@@ -426,7 +420,7 @@ export async function fileTool(runtime, ctx, tool, args) {
       },
       restricted,
       privateGithubSources(ctx, runtime),
-      peerQzoneSources(runtime, ctx),
+      [],
     );
     recallBoundary(runtime, ctx).assert(saved);
     protect(ctx, saved);

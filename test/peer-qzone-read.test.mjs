@@ -152,10 +152,15 @@ test("reading a real post leaves ordinary actions available in this and the next
     assert.equal(receipt.status, "sent");
   }
   assert.equal(calls.length, 2);
-  await assert.rejects(
-    f.runtime.callTool(ctx, "memory_read", { id: first.source.recordId }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
-  );
+  const reread = await f.runtime.callTool(ctx, "memory_read", {
+    id: first.source.recordId,
+  });
+  assert.match(reread.notice, /不要到处说别人的 QQ 空间帖子/);
+  const afterReread = await f.runtime.send(ctx, {
+    requestId: "after-reread",
+    text: "照常聊天。",
+  });
+  assert.equal(afterReread.status, "sent");
 });
 
 test("schema rejects caller identity, arbitrary URLs and out-of-range limits", async (t) => {
@@ -280,6 +285,7 @@ test("failure classes stay sanitized and a successful empty result is distinct",
   assert(!f.ctx.privateRead.has("peer-qzone:" + person));
   assert(!f.ctx.privateRead.has(result.source.recordId));
   const groupCtx = context(f.runtime, "agent-0", group);
+  f.runtime.agent("agent-0").network.autonomous = true;
   await read(f, { userId: person }, groupCtx);
   for (const turn of [groupCtx, context(f.runtime, "agent-0", group)]) {
     f.runtime.assertDisclosure(turn);
@@ -288,15 +294,13 @@ test("failure classes stay sanitized and a successful empty result is distinct",
         tool: "web_fetch",
         args: { url: "https://example.com/" },
       }).basis,
-      "no-protected-source",
+      "autonomous-network-permission",
     );
   }
+  // Even a legacy peer-qzone marker does not hard-block unrelated actions.
   groupCtx.privateRead.add("peer-qzone:" + person);
   await read(f, { userId: person }, groupCtx);
-  assert.throws(
-    () => f.runtime.assertDisclosure(groupCtx),
-    /REQUIRES_DISCLOSURE_GRANT/,
-  );
+  assert.doesNotThrow(() => f.runtime.assertDisclosure(groupCtx));
 });
 
 test("the core projects transport rows before returning or archiving and rejects invalid rows without taint", async (t) => {

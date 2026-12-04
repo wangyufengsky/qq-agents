@@ -578,7 +578,7 @@ test("F2 review: URL entry plus expanded App is one source; opaque forwards cann
   );
 });
 
-test("F3 review: restore retains frozen counterevidence; cross-chat excerpts remain disclosure-tainted after source deletion", async (t) => {
+test("F3 review: restore retains frozen counterevidence; ordinary chat excerpts stay traceable without blocking external disclosure while protected sources still block", async (t) => {
   const { runtime, store } = fixture(t),
     m = store.bind(id);
   const privateSource = event(m, 1, {
@@ -613,11 +613,14 @@ test("F3 review: restore retains frozen counterevidence; cross-chat excerpts rem
     const result = await runtime.callTool(ctx, name, {});
     assert(JSON.stringify(result).includes("PRIVATE_SOURCE_PLACEHOLDER"));
     assert(ctx.privateRead.has(privateSource.id));
-    assert.throws(
-      () => runtime.assertDisclosure(ctx, { external: true }),
-      /PRIVATE_RECOLLECTION_EXTERNAL/,
-    );
+    runtime.assertDisclosure(ctx, { external: true });
   }
+  const protectedCtx = context(runtime);
+  protectedCtx.privateRead.add("operations:fixture");
+  assert.throws(
+    () => runtime.assertDisclosure(protectedCtx, { external: true }),
+    /PRIVATE_RECOLLECTION_EXTERNAL/,
+  );
 });
 
 test("F5 large restore remaps a deleted boundary beyond the JS call argument limit", (t) => {

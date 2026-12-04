@@ -269,13 +269,13 @@ test("late responses recheck pause, current account and transport without saving
   }
 });
 
-test("group reads retain existing peer-space taint and cannot promote QQ roles to application permissions", async (t) => {
+test("group reads retain existing protected operations taint and cannot promote QQ roles to application permissions", async (t) => {
   const f = setup(t);
-  f.ctx.privateRead.add("peer-qzone:30000");
+  f.ctx.privateRead.add("operations:fixture");
   f.ctx.persistTaint();
   for (const name of [infoTool, membersTool]) await read(f, name);
-  assert(f.ctx.privateRead.has("peer-qzone:30000"));
-  assert(f.m.state(group).disclosureTaint.includes("peer-qzone:30000"));
+  assert(f.ctx.privateRead.has("operations:fixture"));
+  assert(f.m.state(group).disclosureTaint.includes("operations:fixture"));
   assert.throws(
     () => f.runtime.assertDisclosure(f.ctx),
     /REQUIRES_DISCLOSURE_GRANT/,

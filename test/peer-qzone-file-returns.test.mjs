@@ -6,12 +6,13 @@ import { config, fixture, context, temp } from "./helpers.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 
 for (const tool of ["file_create", "file_import", "file_download"])
-  test(`${tool} checks retained metadata before returning and restores permitted owner taint`, async (t) => {
+  test(`${tool} checks retained private-repository metadata before returning while peer-qzone metadata stays non-blocking`, async (t) => {
     const sourceRoot = temp(t),
       buffer = Buffer.from("ordinary shared bytes");
     fs.writeFileSync(path.join(sourceRoot, "ordinary.txt"), buffer);
     const cfg = config(1),
       a = cfg.agents[0];
+    a.ownerIds = ["30000"];
     Object.assign(a.files, {
       enabled: true,
       create: true,
@@ -31,7 +32,7 @@ for (const tool of ["file_create", "file_import", "file_download"])
         url: "https://example.invalid/?private=PEER_FILE_SOURCE_SECRET",
       },
       false,
-      [],
+      ["fixture/repo"],
       ["30000"],
     );
     f.runtime.files.download = async () => ({
@@ -50,20 +51,38 @@ for (const tool of ["file_create", "file_import", "file_download"])
       f.runtime.callTool(group, tool, args),
       /RECALL_SOURCE_NOT_ALLOWED/,
     );
-    assert(!group.privateRead.has("peer-qzone:30000"));
+    assert(!group.privateRead.has("github-private:fixture/repo"));
     const retained = f.runtime.files.metadata("agent-0", file.fileId);
+    assert.deepEqual(retained.protectedRepositories, ["fixture/repo"]);
     assert.deepEqual(retained.protectedPeerQzoneTargets, ["30000"]);
     assert.match(JSON.stringify(retained.sources), /PEER_FILE_SOURCE_SECRET/);
     if (tool === "file_create") assert.deepEqual(retained, before);
-    const owner = context(f.runtime, "agent-0", "private:30000");
-    const result = await f.runtime.callTool(owner, tool, args);
-    assert.equal(result.fileId, file.fileId);
-    assert.match(JSON.stringify(result.sources), /PEER_FILE_SOURCE_SECRET/);
-    assert(owner.privateRead.has("peer-qzone:30000"));
-    assert(
-      f.store
-        .bind("agent-0")
-        .state("private:30000")
-        .disclosureTaint.includes("peer-qzone:30000"),
+
+    // Peer-qzone-only metadata does not block ordinary file operations or inject taint.
+    const peerOnlyBuffer = Buffer.from("peer-qzone ordinary bytes");
+    fs.writeFileSync(path.join(sourceRoot, "peer-only.txt"), peerOnlyBuffer);
+    const peerOnly = f.runtime.files.put(
+      "agent-0",
+      peerOnlyBuffer,
+      "peer-only.txt",
+      f.runtime.agent("agent-0").files,
+      { kind: "web", url: "https://example.invalid/peer-only.txt" },
+      false,
+      [],
+      ["30000"],
     );
+    f.runtime.files.download = async () => ({
+      buffer: peerOnlyBuffer,
+      origin: "https://example.invalid",
+    });
+    const peerArgs =
+      tool === "file_create"
+        ? { name: "peer-only.txt", text: peerOnlyBuffer.toString() }
+        : tool === "file_import"
+          ? { rootIndex: 0, relativePath: "peer-only.txt" }
+          : { url: "https://example.invalid/peer-only.txt" };
+    const result = await f.runtime.callTool(group, tool, peerArgs);
+    assert.equal(result.fileId, peerOnly.fileId);
+    assert.deepEqual(result.protectedPeerQzoneTargets, ["30000"]);
+    assert(!group.privateRead.has("peer-qzone:30000"));
   });

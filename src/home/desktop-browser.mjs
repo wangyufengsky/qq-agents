@@ -466,7 +466,7 @@ export class DesktopBrowser {
     recallBoundary(runtime, ctx, { publicOnly: true }).assert({
       evidence: [...ctx.privateRead],
     });
-    runtime.home.rooms.shareable(ctx);
+    runtime.home.rooms.assertNoProtectedSource(ctx);
   }
 
   authorizeManagedMutation(ctx, actionOrigin, request) {

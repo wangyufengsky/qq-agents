@@ -147,7 +147,7 @@ export class QzoneApprovals {
     // Generic turn-wide grants must not authorize a different public post.
     const probe = { ...ctx, grants: new Set() };
     try {
-      r.assertDisclosure(probe, { external: true, groupCognitionText: true });
+      r.assertDisclosure(probe, { external: true });
       return null;
     } catch (error) {
       if (

@@ -159,8 +159,6 @@ export class SubjectMail {
 
   safeTextSources(ctx, { text, requestId }) {
     const runtime = this.runtime;
-    if (ctx.desktopScreenObserved || ctx.desktopPrivateObservation)
-      throw Error("HOME_SOURCE_DENIED");
     runtime.home.rooms.assertNoProtectedSource(ctx);
     runtime.assertSafeOutput(ctx, JSON.stringify({ text, requestId }));
     return privateConversationScopes(runtime, ctx);

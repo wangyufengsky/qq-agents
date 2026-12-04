@@ -1,4 +1,3 @@
-import { peerQzoneSources } from "./peer-qzone-protection.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { createHash } from "node:crypto";
@@ -54,20 +53,6 @@ export class GeneratedImages {
   }
 
   taint(ctx) {
-    if (ctx.imageSession) {
-      const protection = mergeProtection(
-        this.sessionProtection(ctx.agentId, ctx.imageSession),
-        { protectedPeerQzoneTargets: peerQzoneSources(this.runtime, ctx) },
-      );
-      if (protection.protectedPeerQzoneTargets?.length)
-        // Runtime scopes travel through identity export; native session caches do not.
-        this.runtime.memory
-          .bind(ctx.agentId)
-          .setState(
-            "@image-session-protection:" + ctx.imageSession,
-            protection,
-          );
-    }
     if (ctx.imageSession && protectedRead(ctx))
       this.db
         .prepare(

@@ -32,12 +32,7 @@ import {
   trackSocial,
   assertRoomItemShareable,
 } from "./social-protection.mjs";
-import { contextProtection } from "./protected-mind.mjs";
-import {
-  peerQzoneSources,
-  peerQzoneMarker,
-  peerQzoneContext,
-} from "./peer-qzone-protection.mjs";
+import { contextProtection, restrictedSources } from "./protected-mind.mjs";
 import { ownsReactionTarget } from "./reactions.mjs";
 import { GaiaLife } from "../gaia/life.mjs";
 import { GaiaHost } from "../gaia/host.mjs";
@@ -86,8 +81,6 @@ import { BackendConnections } from "./backend-connections.mjs";
 import { backendCapabilities } from "../backends/capabilities.mjs";
 import { ConnectionRecovery } from "./connection-recovery.mjs";
 import {
-  groupCognitionCitationCheck,
-  ownedStoryReceipt,
   authorizeExternal,
   grantExternal,
   sourceClass,
@@ -438,8 +431,6 @@ export class Runtime {
     ctx.persistTaint = () => {
       for (const marker of socialSources(this, ctx))
         ctx.privateRead.add(marker);
-      for (const id of peerQzoneSources(this, ctx))
-        ctx.privateRead.add(peerQzoneMarker(id));
       const current = mem.state(conversation);
       if ((current.recallRecovery?.generation || 0) !== recallGeneration)
         return;
@@ -1343,7 +1334,7 @@ export class Runtime {
     const before = m.state(conversation);
     if (!before.paused) throw Error("RECOVERY_REQUIRES_PAUSED_CONVERSATION");
     const blocked = (before.disclosureTaint || []).some((id) =>
-      ["operations", "private-repository", "peer-qzone"].includes(
+      ["operations", "private-repository"].includes(
         sourceClass(this, { agentId }, id),
       ),
     );
@@ -1655,8 +1646,6 @@ export class Runtime {
     for (const repo of privateGithubSources(ctx, this))
       ctx.privateRead.add(githubMarker(repo));
     for (const marker of socialSources(this, ctx)) ctx.privateRead.add(marker);
-    for (const id of peerQzoneSources(this, ctx))
-      ctx.privateRead.add(peerQzoneMarker(id));
     ctx.persistTaint?.();
     const scoped =
       isDreamKind(ctx.runtimeKind) ||
@@ -1775,30 +1764,22 @@ export class Runtime {
         : JSON.stringify(result ?? null).length);
     return result;
   }
-  assertDisclosure(ctx, { external = false, groupCognitionText = false } = {}) {
+  assertDisclosure(ctx, { external = false } = {}) {
     assertNoSocialDisclosure(this, ctx);
     if (this.protectedWork?.context(ctx))
       throw Error("PROTECTED_WORK_OUTBOUND_DENIED");
-    for (const repo of privateGithubSources(ctx, this))
+    const restricted = restrictedSources(this, ctx, {
+      allowPrivateRepositoryInContext: !external,
+    });
+    for (const repo of restricted.protectedRepositories)
       ctx.privateRead.add(githubMarker(repo));
-    for (const marker of socialSources(this, ctx)) ctx.privateRead.add(marker);
-    for (const id of peerQzoneSources(this, ctx))
-      ctx.privateRead.add(peerQzoneMarker(id));
+    for (const marker of restricted.protectedSocialSources)
+      ctx.privateRead.add(marker);
     ctx.persistTaint?.();
-    const citationOnly =
-      groupCognitionText && groupCognitionCitationCheck(this, ctx);
-    const ids = [...ctx.privateRead].filter(
-      (id) =>
-        !ctx.grants.has(id) &&
-        !ownedStoryReceipt(this, ctx, id) &&
-        !(citationOnly && citationOnly(id)) &&
-        (external ||
-          /^(operations|operations-result):/.test(id) ||
-          (id.startsWith("peer-qzone:") &&
-            !peerQzoneContext([id.slice(11)], ctx.conversation)) ||
-          (id.startsWith("github-private:") &&
-            !githubPrivateContext(this.agent(ctx.agentId), ctx.conversation))),
-    );
+    const ids = [
+      ...restricted.operationIds,
+      ...restricted.protectedRepositories.map(githubMarker),
+    ].filter((id) => !ctx.grants.has(id));
     if (!ids.length) return;
     this.requestDisclosure(ctx, {
       reason: external ? "external-service" : "operations-content",

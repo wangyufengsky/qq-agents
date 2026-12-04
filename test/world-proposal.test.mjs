@@ -339,10 +339,7 @@ test("a real ordinary QQ wake can propose projected geometry and the subject can
       const chat = r.running.get(agentId + "|" + group);
       if (chat) {
         assert.ok(chat.privateRead.has("context:" + group));
-        await assert.rejects(
-          async () => r.home.rooms.shareable(chat, true),
-          /HOME_SOURCE_DENIED/,
-        );
+        r.home.rooms.assertNoProtectedSource(chat);
         const proposal = validateWorldProposal(r, chat, {
           kind: "world-action",
           tool: "room_scene_patch",
@@ -360,15 +357,15 @@ test("a real ordinary QQ wake can propose projected geometry and the subject can
       const owner = r.running.get(agentId + "|" + subject);
       owner.privateRead.add("context:" + group);
       await r.executeTool(owner, "room_scene_read", { type: "room" });
-      await assert.rejects(
-        r.executeTool(owner, "room_scene_patch", {
-          identityGeneration: prepared.identityGeneration,
-          requestId: randomUUID(),
-          expectedLayoutRevision: 0,
-          operations: [operation],
-        }),
-        /HOME_SOURCE_DENIED/,
-      );
+      // Direct blueprint dryRun also succeeds with ordinary chat provenance.
+      const preview = await r.executeTool(owner, "room_scene_patch", {
+        identityGeneration: prepared.identityGeneration,
+        requestId: randomUUID(),
+        expectedLayoutRevision: 0,
+        operations: [operation],
+        dryRun: true,
+      });
+      assert.equal(preview.preview, true);
       result = await executeWorldProposal(r, owner, prepared);
       retained = owner.privateRead.has("context:" + group);
     },

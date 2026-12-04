@@ -242,7 +242,7 @@ test("persisted social taint survives deleted sources and defeats ordinary grant
     /SOCIAL_SOURCE_DENIED/,
   );
   assert.throws(
-    () => f.runtime.home.rooms.shareable(f.ctx),
+    () => f.runtime.home.rooms.assertNoProtectedSource(f.ctx),
     /HOME_SOURCE_DENIED/,
   );
   await assert.rejects(
@@ -622,14 +622,19 @@ test("social send checks its exact binding and closes sending on restricted reco
   assert.doesNotThrow(() =>
     assertSocialSend(f.runtime, f.ctx, { kind: "visit", id: f.visitId }),
   );
+  f.ctx.privateRead.add("context:private:30000");
   f.ctx.privateRead.add("peer-qzone:30000");
-  f.ctx.grants.add("peer-qzone:30000");
+  assert.doesNotThrow(() =>
+    assertSocialSend(f.runtime, f.ctx, { kind: "visit", id: f.visitId }),
+  );
+  f.ctx.privateRead.add("operations:fixture");
+  f.ctx.grants.add("operations:fixture");
   assert.throws(
     () => assertSocialSend(f.runtime, f.ctx, { kind: "visit", id: f.visitId }),
     /SOCIAL_SOURCE_DENIED/,
   );
   assert.equal(f.ctx.socialSendingClosed, true);
-  f.ctx.privateRead.delete("peer-qzone:30000");
+  f.ctx.privateRead.delete("operations:fixture");
   assert.throws(
     () => assertSocialSend(f.runtime, f.ctx, { kind: "visit", id: f.visitId }),
     /SOCIAL_SOURCE_DENIED/,
@@ -734,7 +739,7 @@ test("new original attestation is exact, transactional and never inherited by le
     3,
   );
   f.runtime.home.rooms.store.db.exec("DROP TRIGGER original_proof_failure");
-  author.privateRead.add("peer-qzone:30000");
+  author.privateRead.add("operations:fixture");
   await assert.rejects(
     publish(3, "original-proof-restricted"),
     /HOME_SOURCE_DENIED/,
@@ -784,7 +789,7 @@ test("QQ forward readers remain unavailable in a subject-social capability scope
   );
 });
 
-test("legacy mixed source metadata cannot hide QQ origin behind a social marker", (t) => {
+test("legacy mixed source metadata allows ordinary QQ origin while blocking protected work/operations behind a social marker", (t) => {
   const f = setup(t),
     m = f.store.bind("agent-0");
   for (const conversation of ["private:30000", "group:20000"]) {
@@ -792,7 +797,7 @@ test("legacy mixed source metadata cannot hide QQ origin behind a social marker"
       dedupe: "mixed-compat:" + conversation,
       conversation,
       kind: "forward.node",
-      body: "PRIVATE_COMPAT_TEXT",
+      body: "ORDINARY_COMPAT_TEXT",
       payload: { protectedSocialSources: [f.marker] },
     });
     const bound = {
@@ -800,22 +805,29 @@ test("legacy mixed source metadata cannot hide QQ origin behind a social marker"
       privateRead: new Set([record.id]),
       socialSendingClosed: false,
     };
-    assert.throws(
-      () =>
-        assertSocialSend(f.runtime, bound, { kind: "visit", id: f.visitId }),
-      /SOCIAL_SOURCE_DENIED/,
+    assert.doesNotThrow(() =>
+      assertSocialSend(f.runtime, bound, { kind: "visit", id: f.visitId }),
     );
   }
-  for (const scope of ["private:30000", "group:20000"]) {
+  for (const [dedupe, payload] of [
+    [
+      "protected-ops-compat",
+      { protectedSocialSources: [f.marker], protectedOperations: true },
+    ],
+    [
+      "protected-repo-compat",
+      {
+        protectedSocialSources: [f.marker],
+        protectedRepositories: ["org/private"],
+      },
+    ],
+  ]) {
     const record = m.append({
-      dedupe: "derived-compat:" + scope,
+      dedupe,
       conversation: "@social:synthetic-run",
       kind: "external.read",
-      body: "PRIVATE_COMPAT_TEXT",
-      payload: {
-        protectedSocialSources: [f.marker],
-        app: { source: { conversation: scope } },
-      },
+      body: "PROTECTED_COMPAT_TEXT",
+      payload,
     });
     const bound = {
       ...f.ctx,

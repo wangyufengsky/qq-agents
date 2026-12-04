@@ -347,12 +347,12 @@ test("cleanup database failure cannot retain actor capability, active ownership 
   f.runtime.homeSocial.db.exec("DROP TRIGGER synthetic_context_failure");
 });
 
-test("legal Self version evidence taints initial instructions and self_read across fresh contexts", async (t) => {
+test("legal Self version evidence blocks home social sending only for genuinely protected sources", async (t) => {
   const f = setup(t),
     r = f.runtime,
     v = await visitFixture(f),
     m = f.store.bind("agent-0");
-  const evidence = m.append({
+  const ordinary = m.append({
     dedupe: "private-self-proof",
     conversation: "private:30000",
     kind: "message.received",
@@ -362,17 +362,17 @@ test("legal Self version evidence taints initial instructions and self_read acro
   });
   m.identity.writeVersion(
     {
-      body: "Synthetic derived private trait",
+      body: "Synthetic derived ordinary trait",
       reason: "Synthetic legal version",
       actor: "administrator",
       expectedVersion: m.identity.current().version,
-      evidence: [evidence.id],
+      evidence: [ordinary.id],
     },
     r.now(),
   );
   const direct = boundContext(f, "agent-0", { kind: "visit", id: v.id });
   await r.executeTool(direct, "self_read", {});
-  assert.equal(direct.privateRead.has(evidence.id), true);
+  assert.equal(direct.privateRead.has(ordinary.id), true);
   r.capabilities.delete(direct.token);
   f.runtime.homeSocial.db
     .prepare("UPDATE habitat_social_turns SET status='completed' WHERE id=?")
@@ -387,7 +387,7 @@ test("legal Self version evidence taints initial instructions and self_read acro
               requestId: randomUUID(),
               visitId: b.target.id,
               expectedVisitRevision: v.revision,
-              body: "Synthetic derived private trait",
+              body: "Synthetic ordinary greeting",
             },
           ],
         ],
@@ -403,30 +403,92 @@ test("legal Self version evidence taints initial instructions and self_read acro
     f.runtime.homeSocial.db
       .prepare("SELECT count(*) n FROM habitat_social_messages")
       .get().n,
-    0,
+    1,
   );
-  const labels = f.runtime.homeSocial.db
+
+  // Now verify genuinely protected Self evidence still blocks home social sending across fresh contexts.
+  const f2 = setup(t),
+    r2 = f2.runtime,
+    v2 = await visitFixture(f2),
+    m2 = f2.store.bind("agent-0");
+  const protectedEvidence = m2.append({
+    dedupe: "protected-self-proof",
+    conversation: "private:30000",
+    kind: "message.received",
+    senderId: "30000",
+    body: "RAW_PROTECTED_SELF_EVIDENCE",
+    payload: {},
+  });
+  m2.identity.writeVersion(
+    {
+      body: "Synthetic derived protected trait",
+      reason: "Synthetic protected version",
+      actor: "administrator",
+      expectedVersion: m2.identity.current().version,
+      evidence: [protectedEvidence.id],
+    },
+    r2.now(),
+  );
+  // First turn consumes Self and persists protectedEvidence.id in source_labels;
+  // once that evidence is marked protectedOperations, subsequent fresh contexts stay blocked
+  // even after a newer safe Self version is written.
+  f2.setScript(() => []);
+  await f2.process("agent-0", { kind: "visit", id: v2.id });
+  await f2.pump();
+  const labels = f2.runtime.homeSocial.db
     .prepare(
       "SELECT source_labels FROM habitat_social_contexts ORDER BY rowid DESC LIMIT 1",
     )
     .get().source_labels;
-  assert.ok(JSON.parse(labels).includes(evidence.id));
-  m.identity.writeVersion(
+  assert.ok(JSON.parse(labels).includes(protectedEvidence.id));
+  m2.db
+    .prepare(
+      "UPDATE events SET payload=json_set(payload, '$.protectedOperations', json('true')) WHERE agent_id=? AND id=?",
+    )
+    .run("agent-0", protectedEvidence.id);
+  f2.setScript((_agent, b, round) =>
+    round
+      ? []
+      : [
+          [
+            "home_visit_send",
+            {
+              requestId: randomUUID(),
+              visitId: b.target.id,
+              expectedVisitRevision: v2.revision,
+              body: "Synthetic protected trait",
+            },
+          ],
+        ],
+  );
+  await f2.process("agent-0", { kind: "visit", id: v2.id });
+  await f2.pump();
+  assert.equal(
+    f2.runtime.homeSocial.db
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+      )
+      .get(v2.id).n,
+    0,
+  );
+  m2.identity.writeVersion(
     {
       body: "Synthetic safe replacement",
       reason: "New version cannot erase earlier consumed provenance",
       actor: "administrator",
-      expectedVersion: m.identity.current().version,
+      expectedVersion: m2.identity.current().version,
       evidence: [],
     },
-    r.now(),
+    r2.now(),
   );
-  await f.process("agent-0", { kind: "visit", id: v.id });
-  await f.pump();
+  await f2.process("agent-0", { kind: "visit", id: v2.id });
+  await f2.pump();
   assert.equal(
-    f.runtime.homeSocial.db
-      .prepare("SELECT count(*) n FROM habitat_social_messages")
-      .get().n,
+    f2.runtime.homeSocial.db
+      .prepare(
+        "SELECT count(*) n FROM habitat_social_messages WHERE visit_id=?",
+      )
+      .get(v2.id).n,
     0,
   );
 });
@@ -437,14 +499,14 @@ for (const reader of ["person_notes", "person_items", "mood_read"])
       const f = setup(t),
         r = f.runtime,
         m = f.store.bind("agent-0"),
-        scope = restricted ? "private:30000" : "@subject";
+        scope = "private:30000";
       const event = m.append({
         dedupe: `source-${reader}`,
         conversation: scope,
-        kind: restricted ? "message.received" : "app.observation",
+        kind: "message.received",
         senderId: "30000",
         body: "SYNTHETIC_MEMORY_FACT",
-        payload: restricted ? {} : { app: { origin: "app-browser" } },
+        payload: {},
       });
       const c = context(r, "agent-0", scope);
       const writer =
@@ -475,6 +537,12 @@ for (const reader of ["person_notes", "person_items", "mood_read"])
                 hours: 1,
               };
       await r.executeTool(c, writer, args);
+      if (restricted)
+        m.db
+          .prepare(
+            "UPDATE events SET payload=json_set(payload, '$.protectedOperations', json('true')) WHERE agent_id=? AND id=?",
+          )
+          .run("agent-0", event.id);
       r.capabilities.delete(c.token);
       const v = await visitFixture(f);
       f.setScript((_agent, b, round) =>

@@ -201,7 +201,7 @@ test("status card endpoint requires the desktop token", async (t) => {
   assert.equal((await response.json()).title, "标题");
 });
 
-test("private, group and unknown source references cannot produce cards", (t) => {
+test("ordinary chat or legacy references still produce cards while genuinely protected sources do not", (t) => {
   const { runtime, store, host, ctx, visit, role } = setup(t);
   const memory = store.bind(role.id);
   const diary = memory.diaryWrite({ title: "标题", body: "内容" }, "ai-diary", {
@@ -214,8 +214,27 @@ test("private, group and unknown source references cannot produce cards", (t) =>
   ]) {
     ctx.privateRead.add(source);
     host.captureStatusCard(ctx, "diary_write")(diary);
-    assert.equal(host.statusCards.snapshot(role.id, visit), undefined);
+    assert.ok(host.statusCards.snapshot(role.id, visit));
     ctx.privateRead.delete(source);
+  }
+  for (const source of [
+    "operations:fixture",
+    "github-private:fixture/repo",
+    "social:visit:fixture",
+  ]) {
+    const fresh = setup(t);
+    const freshMem = fresh.store.bind(fresh.role.id);
+    const freshDiary = freshMem.diaryWrite(
+      { title: "受保护标题", body: "内容" },
+      "ai-diary",
+      { conversation: "@subject" },
+    );
+    fresh.ctx.privateRead.add(source);
+    fresh.host.captureStatusCard(fresh.ctx, "diary_write")(freshDiary);
+    assert.equal(
+      fresh.host.statusCards.snapshot(fresh.role.id, fresh.visit),
+      undefined,
+    );
   }
   host.captureStatusCard(ctx, "diary_write")(diary);
   const card = host.statusCards.snapshot(role.id, visit);
@@ -223,7 +242,7 @@ test("private, group and unknown source references cannot produce cards", (t) =>
     .prepare("SELECT metadata FROM diaries WHERE id=?")
     .get(diary.id);
   const metadata = JSON.parse(row.metadata);
-  metadata.evidence = ["missing-legacy-source"];
+  metadata.protectedOperations = true;
   memory.db
     .prepare("UPDATE diaries SET metadata=? WHERE id=?")
     .run(JSON.stringify(metadata), diary.id);
@@ -254,7 +273,7 @@ test("a safe diary title inherited from the idle prompt is rechecked before open
     .prepare(
       "UPDATE diaries SET metadata=json_set(metadata, '$.evidence', json_array(?)) WHERE id=?",
     )
-    .run("context:private:30000", prior.id);
+    .run("operations:fixture", prior.id);
   assert.throws(
     () => host.statusCards.open(input(card.ref)),
     /DESKTOP_VISIT_UNAVAILABLE/,
@@ -312,7 +331,9 @@ test("work note cards recheck the saved record and source", (t) => {
   const next = host.statusCards.snapshot(role.id, visit);
   assert.ok(updated && next);
   memory.db
-    .prepare("DELETE FROM events WHERE agent_id=? AND id=?")
+    .prepare(
+      "UPDATE events SET payload=json_set(payload, '$.protectedOperations', json('true')) WHERE agent_id=? AND id=?",
+    )
     .run(role.id, source.id);
   assert.throws(
     () => host.statusCards.open(input(next.ref)),

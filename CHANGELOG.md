@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 统一收口受保护来源检查并移除会话级聊天来源一刀切拦截
+
+在 `src/core/protected-mind.mjs` 统一收口 `restrictedSources()` 作为全仓唯一受保护来源检查原语，仅拦截受保护工作（`@work:*`）、本地运维输出（`operations:*` / `protectedOperations`）、私有仓库（`github-private:*` / `protectedRepositories`）与跨窗口私密社交来源（`social:*`），废除带 `chat-source`、`unknown-legacy` 和 `source-limit` 拒绝的 `HomeRooms.shareable()`。小窝发布（`room_publish`）、星屿图纸布置与 `dryRun` 预览（`room_scene_patch`）、小窝提议（`room_intent_submit`）、星屿物品制作（`gaia_act` `item.craft`）、同角色内部嘱托与递话（`desktop_role_mail` / `subject_mail`，含桌面观察后留言）、受管桌面浏览器输入、桌面状态卡、项目快照证明、串门交流与带门牌房间照分享，以及 QQ 公开资料修改和说说发布，均不再因连续会话读过普通聊天、日记或历史标记而受阻；外网调用将受保护来源拦截与未开启 `network.autonomous` 的自主联网策略（新增 `AUTONOMOUS_NETWORK_REQUIRED`）彻底拆开；好友 QQ 空间旧归档回读统一降级为软提醒而不触发硬拦截。同步更新 `room_read`/`room_scene_read` 的受限 `capabilities` 字段、`HOME_SOURCE_DENIED` 工具错误提示与相关文档。本次不改变存储格式与既有安全红线，无需数据迁移。
+
 ### 星屿前端优化第六批（[#502](https://github.com/wangyufengsky/qq-agents/pull/502)）
 
 星图的手势、地图、场所、管理员聊天和数据同步分别维护。纸页的请求与租约、路由和阅读器面板各自管理状态，阅读器关闭和切换时统一释放内容与进行中的请求。前端 lint 拦截新增的未转义 `innerHTML` 写入。桌面小窝收到只含动作请求的合法心跳时继续保持连接，避免公开活动的靠近窗口动作被中断。原入口、快捷操作、授权和存储格式继续适用。

@@ -20,8 +20,8 @@ import {
   socialContextAllowed,
 } from "./social-protection.mjs";
 import {
-  peerQzoneSources,
-  peerQzoneContext,
+  hasPeerQzoneRecord,
+  PEER_QZONE_NOTICE,
 } from "./peer-qzone-protection.mjs";
 import { sourceClass } from "./outbound-policy.mjs";
 
@@ -81,12 +81,6 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
   publicOnly ||= functional;
   const privileged = !publicOnly && !!runtime.protectedWork?.context(ctx);
   const restricted = (value) =>
-    (value?.protectedPeerQzoneTargets?.length > 0 &&
-      (publicOnly ||
-        !peerQzoneContext(
-          value.protectedPeerQzoneTargets,
-          ctx.conversation,
-        ))) ||
     value?.protectedOperations === true ||
     value?.protectedRepositories?.length > 0;
   const classes = new Map();
@@ -289,26 +283,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       (publicOnly || !socialContextAllowed(runtime, ctx, social))
     )
       return false;
-    const targets = peerQzoneSources(runtime, ctx, ids);
-    if (
-      targets.length &&
-      (publicOnly || !peerQzoneContext(targets, ctx.conversation))
-    )
-      return false;
     if (privileged) {
-      if (
-        [
-          row,
-          row?.metadata,
-          row?.payload,
-          ...(row?.sources || []),
-          ...(row?.evidenceSnapshot?.references || []).map((r) => r.metadata),
-          ...(row?.counterEvidenceSnapshot?.references || []).map(
-            (r) => r.metadata,
-          ),
-        ].some((v) => v?.protectedPeerQzoneTargets?.length)
-      )
-        return false;
       return runtime.protectedWork.canRead(ctx, row);
     }
     if (
@@ -387,15 +362,22 @@ export function recallPage(runtime, ctx, page) {
     items.length +
     (page.diaries?.length || 0) -
     (diaries?.length || 0);
+  const peerQzoneReminder = hasPeerQzoneRecord(runtime, ctx, [
+    ...items,
+    ...(diaries || []),
+  ]);
+  const notices = [
+    page.notice || "",
+    withheld
+      ? "Protected records were withheld before reading. Continue with the returned cursor; do not infer their contents."
+      : "",
+    peerQzoneReminder ? PEER_QZONE_NOTICE : "",
+  ].filter(Boolean);
   return {
     ...page,
     items,
     ...(diaries ? { diaries } : {}),
-    ...(withheld
-      ? {
-          withheld,
-          notice: `${page.notice || ""} Protected records were withheld before reading. Continue with the returned cursor; do not infer their contents.`,
-        }
-      : {}),
+    ...(withheld ? { withheld } : {}),
+    ...(notices.length ? { notice: notices.join(" ") } : {}),
   };
 }

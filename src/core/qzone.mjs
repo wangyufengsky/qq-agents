@@ -74,9 +74,9 @@ export async function postQzone(runtime, ctx, args) {
  */
 export async function sendQzone(runtime, ctx, args, validateApproval) {
   const a = active(runtime, ctx);
-  // Everyone who can see the account sees its posts, so recollections from
-  // other chats need the same grant as an external call.
-  runtime.assertDisclosure(ctx, { external: true, groupCognitionText: true });
+  // Public Qzone posts still block genuinely protected sources (operations,
+  // private repositories, social-private, protected work).
+  runtime.assertDisclosure(ctx, { external: true });
   const actionBudget = {
     kind: "qzone",
     maxPerDay: a.behavior.actions.qzoneMaxPerDay,
@@ -96,7 +96,7 @@ export async function sendQzone(runtime, ctx, args, validateApproval) {
         // turn-grant disclosure. Only an approved fixed draft owns its grants.
         runtime.assertDisclosure(
           validateApproval ? ctx : { ...ctx, grants: new Set() },
-          { external: true, groupCognitionText: true },
+          { external: true },
         );
         actionBudget.maxPerDay = active(
           runtime,

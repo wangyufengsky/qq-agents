@@ -3,11 +3,11 @@ import {
   assertNoSocialDisclosure,
   parseSocialMarker,
 } from "./social-protection.mjs";
-import { peerQzoneSources } from "./peer-qzone-protection.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
+import { githubMarker } from "../github/policy.mjs";
 import { createHash } from "node:crypto";
 import { currentHumanRequest } from "./input-progress.mjs";
 import { publicUrl } from "../apps/urls.mjs";
-import { privateGithubSources } from "../github/policy.mjs";
 import { isGroupConversation } from "../home/desktop-archive.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../tools/names.mjs";
 
@@ -334,7 +334,8 @@ export function authorizeExternal(
       requested: requestedByHuman(runtime, ctx, request, requestEventId),
       basis: "fixed-public-read",
     };
-  const githubSources = privateGithubSources(ctx, runtime);
+  const restricted = restrictedSources(runtime, ctx);
+  const githubSources = restricted.protectedRepositories;
   // Public-URL and autonomous grants never authorize exporting private source code.
   // Only a server-validated read back to the same allowlisted repository is exempt.
   const githubRestricted =
@@ -361,11 +362,7 @@ export function authorizeExternal(
       }
     });
   // Fixed reads have no model-controlled outbound text/URLs; only caller-owned provenance may set this flag.
-  if (
-    !githubRestricted &&
-    !peerQzoneSources(runtime, ctx).length &&
-    (fixed || requested || configured)
-  )
+  if (!githubRestricted && (fixed || requested || configured))
     return {
       requested,
       basis: fixed
@@ -374,42 +371,46 @@ export function authorizeExternal(
           ? "human-input"
           : "configured-url",
     };
-  const citationOnly =
-    publicWebRead &&
-    request.tool === "web_fetch" &&
-    groupCognitionCitationCheck(runtime, ctx);
-  const records = [...ctx.privateRead]
-    .filter(
-      (id) =>
-        !ownedStoryReceipt(runtime, ctx, id) &&
-        !(citationOnly && citationOnly(id)) &&
-        sourceClass(runtime, ctx, id) !== "public-platform",
-    )
-    .sort();
-  // This is a persistent administrator grant for ordinary queries/reads, not
-  // a deletion of provenance or permission to disclose operations/media bytes.
-  if (
-    autonomouslyAllowed(runtime, ctx, request) &&
-    !githubRestricted &&
-    !records.some((id) =>
-      ["operations", "peer-qzone"].includes(sourceClass(runtime, ctx, id)),
-    )
-  )
+  // Stage 1: genuinely protected sources (operations / private repositories)
+  // always require an exact console disclosure grant, even with autonomous network on.
+  const protectedRecords = [
+    ...(githubRestricted ? githubSources.map(githubMarker) : []),
+    ...(restricted.protectedOperations ? restricted.operationIds : []),
+  ].sort();
+  if (protectedRecords.length) {
+    const requestId = createHash("sha256")
+      .update(stable({ request, records: protectedRecords }))
+      .digest("hex");
+    if (ctx.externalGrants?.has(requestId))
+      return { requested: false, basis: "exact-request-grant" };
+    runtime.requestDisclosure(ctx, {
+      reason: "external-service",
+      records: protectedRecords,
+      requestId,
+      request,
+    });
+    throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
+  }
+  // Stage 2: autonomous network permission policy (independent of ordinary chat
+  // history, personal diaries, unknown-legacy markers or context:<conversation>).
+  if (autonomouslyAllowed(runtime, ctx, request))
     return { requested: false, basis: "autonomous-network-permission" };
-  if (!records.length)
-    return { requested: false, basis: "no-protected-source" };
+  const mediaRecords =
+    request.tool === "external_tool" && request.args?.audioInput?.audioId
+      ? ["audio:" + request.args.audioInput.audioId]
+      : [];
   const requestId = createHash("sha256")
-    .update(stable({ request, records }))
+    .update(stable({ request, records: mediaRecords }))
     .digest("hex");
   if (ctx.externalGrants?.has(requestId))
     return { requested: false, basis: "exact-request-grant" };
   runtime.requestDisclosure(ctx, {
-    reason: "external-service",
-    records,
+    reason: "autonomous-network-disabled",
+    records: mediaRecords,
     requestId,
     request,
   });
-  throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
+  throw Error("AUTONOMOUS_NETWORK_REQUIRED");
 }
 export function grantExternal(ctx, ids, requestId) {
   const pending = ctx.disclosureRequest;

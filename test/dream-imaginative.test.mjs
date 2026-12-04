@@ -166,7 +166,13 @@ test("imaginative input provides only coarse safe themes; its transaction never 
     append(f, "repository", {
       payload: { protectedRepositories: ["fixture/repository"] },
     }),
-    append(f, "qzone", { payload: { protectedPeerQzoneTargets: ["30000"] } }),
+    append(f, "social", {
+      payload: {
+        protectedSocialSources: [
+          "social:11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222",
+        ],
+      },
+    }),
     append(f, "work", { conversation: "@work:fixture" }),
     append(f, "other-agent", {}, "agent-1"),
   ];

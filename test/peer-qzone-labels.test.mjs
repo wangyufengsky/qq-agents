@@ -12,6 +12,7 @@ const png = Buffer.from(
 );
 function setup(t) {
   const cfg = config(1);
+  cfg.agents[0].ownerIds = ["30000"];
   cfg.agents[0].tools = TOOL_NAMES;
   cfg.agents[0].files.enabled = true;
   const f = fixture(t, { cfg });
@@ -20,55 +21,79 @@ function setup(t) {
   return { ...f, ctx: context(f.runtime, "agent-0", "private:30000") };
 }
 
-test("shared sticker title and tags cannot launder a peer-tainted context", async (t) => {
+test("peer-qzone marks stay non-blocking on sticker collection", async (t) => {
   const f = setup(t);
   const image = f.runtime.media.put("agent-0", png, "image/png", {
     sticker: true,
     title: "ordinary",
   });
   f.ctx.privateRead.add("peer-qzone:30000");
-  await assert.rejects(
-    f.runtime.callTool(f.ctx, "sticker_collect", {
-      mediaId: image.id,
-      title: "PEER_PRIVATE_TITLE",
-      tags: ["PEER_PRIVATE_TAG"],
-    }),
-    /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
+  await f.runtime.callTool(f.ctx, "sticker_collect", {
+    mediaId: image.id,
+    title: "ORDINARY_TITLE",
+    tags: ["ORDINARY_TAG"],
+  });
+  assert.equal(
+    f.runtime.media.metadata("agent-0", image.id).title,
+    "ORDINARY_TITLE",
   );
-  const listed = await f.runtime.callTool(
-    context(f.runtime),
-    "sticker_list",
-    {},
-  );
-  assert.doesNotMatch(JSON.stringify(listed), /PEER_PRIVATE/);
-  assert.equal(f.runtime.media.metadata("agent-0", image.id).title, "ordinary");
 });
 
-test("saving an ordinary image with a private title inherits the entire context", async (t) => {
+test("saving a protected-repository file as an image is rejected in ordinary chats while peer-qzone files remain usable", async (t) => {
   const f = setup(t);
-  const file = f.runtime.files.put(
+  const protectedFile = f.runtime.files.put(
     "agent-0",
     png,
-    "ordinary.png",
+    "private.png",
     f.runtime.agent("agent-0").files,
+    {},
+    false,
+    ["fixture/repo"],
   );
-  f.ctx.privateRead.add("peer-qzone:30000");
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "image_save", {
+      fileId: protectedFile.fileId,
+      title: "PRIVATE_REPO_IMAGE_TITLE",
+    }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const peerFile = f.runtime.files.put(
+    "agent-0",
+    png,
+    "peer.png",
+    f.runtime.agent("agent-0").files,
+    {},
+    false,
+    [],
+    ["30000"],
+  );
+  // Use distinct bytes so content-addressed fileId does not collide with protectedFile.
+  const otherPng = Buffer.concat([png, Buffer.from("0")]);
+  const ordinaryPeerFile = f.runtime.files.put(
+    "agent-0",
+    otherPng,
+    "peer-only.png",
+    f.runtime.agent("agent-0").files,
+    {},
+    false,
+    [],
+    ["30000"],
+  );
+  assert.ok(peerFile.fileId);
   const image = await f.runtime.callTool(f.ctx, "image_save", {
-    fileId: file.fileId,
-    title: "PEER_PRIVATE_IMAGE_TITLE",
+    fileId: ordinaryPeerFile.fileId,
+    title: "PEER_QZONE_IMAGE_TITLE",
   });
   assert.deepEqual(
     f.runtime.media.metadata("agent-0", image.mediaId)
       .protectedPeerQzoneTargets,
     ["30000"],
   );
-  const own = await f.runtime.callTool(f.ctx, "media_list", {});
-  assert.match(JSON.stringify(own), /PEER_PRIVATE_IMAGE_TITLE/);
   const listed = await f.runtime.callTool(context(f.runtime), "media_list", {});
-  assert.doesNotMatch(JSON.stringify(listed), /PEER_PRIVATE_IMAGE_TITLE/);
+  assert.match(JSON.stringify(listed), /PEER_QZONE_IMAGE_TITLE/);
 });
 
-test("official sticker collect and remark reject protected context or protected input even after a grant", async (t) => {
+test("official sticker collect and remark allow peer-qzone marks while enforcing operations disclosure grants", async (t) => {
   const f = setup(t),
     calls = [];
   f.runtime.transports.get("qq-0").call = async (action) => {
@@ -80,44 +105,24 @@ test("official sticker collect and remark reject protected context or protected 
   });
   const image = f.runtime.media.put("agent-0", png, "image/png");
   f.ctx.privateRead.add("peer-qzone:30000");
-  assert.throws(
-    () => f.runtime.assertDisclosure(f.ctx, { external: true }),
-    /EXTERNAL_CALL_BLOCKED/,
-  );
-  f.runtime.grant(disclosureApproval(f.ctx));
-  await assert.rejects(
-    f.runtime.callTool(f.ctx, "qq_official_sticker_remark", {
-      requestId: "remark",
-      id: "face1",
-      remark: "PEER_PRIVATE_REMARK",
-    }),
-    /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
-  );
+  f.runtime.assertDisclosure(f.ctx);
+  f.runtime.assertDisclosure(f.ctx, { external: true });
+  f.ctx.privateRead.add("operations:fixture");
   await assert.rejects(
     f.runtime.callTool(f.ctx, "qq_official_sticker_collect", {
-      requestId: "collect",
+      requestId: "collect-ops",
       mediaId: image.id,
     }),
-    /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
+    /PRIVATE_RECOLLECTION_REQUIRES_DISCLOSURE_GRANT/,
   );
-  f.runtime.media.put("agent-0", png, "image/png", {
-    protectedPeerQzoneTargets: ["30000"],
-  });
-  const fresh = context(f.runtime, "agent-0", "private:30000");
-  await assert.rejects(
-    f.runtime.callTool(fresh, "qq_official_sticker_collect", {
-      requestId: "protected-input",
-      mediaId: image.id,
-    }),
-    /RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED/,
-  );
+  assert.ok(disclosureApproval(f.ctx));
   assert.deepEqual(calls, []);
 });
 
-test("official sticker reads enforce retained image protection and restore owner taint", async (t) => {
+test("official sticker reads enforce retained private-repository protection while allowing peer-qzone metadata", async (t) => {
   const f = setup(t);
   f.runtime.media.put("agent-0", png, "image/png", {
-    protectedPeerQzoneTargets: ["30000"],
+    protectedRepositories: ["fixture/repo"],
   });
   f.runtime.fetchOfficialStickerImage = async () => png;
   f.store.bind("agent-0").setState("@official-stickers", {
@@ -129,10 +134,25 @@ test("official sticker reads enforce retained image protection and restore owner
     }),
     /RECALL_SOURCE_NOT_ALLOWED/,
   );
-  assert(!f.ctx.privateRead.has("peer-qzone:30000"));
-  const result = await f.runtime.callTool(f.ctx, "qq_official_sticker_read", {
-    id: "face1",
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "qq_official_sticker_read", {
+      id: "face1",
+    }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const f2 = setup(t);
+  f2.runtime.media.put("agent-0", png, "image/png", {
+    protectedPeerQzoneTargets: ["30000"],
   });
+  f2.runtime.fetchOfficialStickerImage = async () => png;
+  f2.store.bind("agent-0").setState("@official-stickers", {
+    entries: [{ id: "face1", url: "https://example.invalid/face.png" }],
+  });
+  const result = await f2.runtime.callTool(
+    context(f2.runtime),
+    "qq_official_sticker_read",
+    { id: "face1" },
+  );
   assert(result.content.length);
-  assert(f.ctx.privateRead.has("peer-qzone:30000"));
+  assert(!f2.ctx.privateRead.has("peer-qzone:30000"));
 });

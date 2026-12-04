@@ -3,7 +3,8 @@ import { noteChecklistRead } from "../core/subject-checklist.mjs";
 import { mediaLease } from "./media-lease.mjs";
 import { trackSocial, socialSources } from "../core/social-protection.mjs";
 import {
-  peerQzoneSources,
+  hasPeerQzoneRecord,
+  PEER_QZONE_NOTICE,
   trackPeerQzone,
 } from "../core/peer-qzone-protection.mjs";
 import { withInteraction } from "../core/closeness.mjs";
@@ -145,7 +146,19 @@ async function handle_memory_related(runtime, ctx, args, name) {
     ctx,
     r.items.map((x) => x.record),
   );
-  return functional ? { anchorId: r.anchorId, items: r.items } : r;
+  if (functional) return { anchorId: r.anchorId, items: r.items };
+  if (
+    hasPeerQzoneRecord(
+      runtime,
+      ctx,
+      r.items.map((x) => x.record),
+    )
+  )
+    return {
+      ...r,
+      notice: [r.notice, PEER_QZONE_NOTICE].filter(Boolean).join(" "),
+    };
+  return r;
 }
 async function handle_memory_read(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
@@ -167,6 +180,8 @@ async function handle_memory_read(runtime, ctx, args, name) {
       },
     },
   );
+  if (hasPeerQzoneRecord(runtime, ctx, [item, r]))
+    r.notice = [r.notice, PEER_QZONE_NOTICE].filter(Boolean).join(" ");
   track(ctx, [r]);
   // A delegated read is evidence for the child only, never a QQ input receipt.
   if (functional) return r;
@@ -301,7 +316,7 @@ async function handle_diary_write(runtime, ctx, args, name) {
         },
         protectedOperations,
         privateGithubSources(ctx, runtime),
-        peerQzoneSources(runtime, ctx),
+        [],
         socialSources(runtime, ctx),
         contextCognitions(ctx),
       )
@@ -309,7 +324,7 @@ async function handle_diary_write(runtime, ctx, args, name) {
         args,
         protectedOperations,
         privateGithubSources(ctx, runtime),
-        peerQzoneSources(runtime, ctx),
+        [],
         socialSources(runtime, ctx),
         contextCognitions(ctx),
       );
@@ -425,10 +440,7 @@ async function handle_sticker_collect(runtime, ctx, args, name) {
   const meta = runtime.media.metadata(ctx.agentId, args.mediaId);
   recallBoundary(runtime, ctx).assert(meta);
   taintMedia(ctx, meta);
-  if (
-    socialSources(runtime, ctx).length ||
-    peerQzoneSources(runtime, ctx).length
-  )
+  if (socialSources(runtime, ctx).length)
     throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
   return runtime.media.collect(ctx.agentId, args.mediaId, args);
 }

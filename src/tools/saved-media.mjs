@@ -1,4 +1,3 @@
-import { peerQzoneSources } from "../core/peer-qzone-protection.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
@@ -55,15 +54,7 @@ export function saveFileImage(
     conversation: ctx.conversation,
     sources: meta.sources,
     ...extra,
-    ...mergeProtection(
-      meta,
-      extra,
-      independentSource
-        ? {}
-        : {
-            protectedPeerQzoneTargets: peerQzoneSources(runtime, ctx),
-          },
-    ),
+    ...mergeProtection(meta, extra),
   });
   return {
     mediaId: saved.id,

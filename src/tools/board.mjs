@@ -1,6 +1,5 @@
 import { reconcileBoardWithdrawals } from "../dream/board-history.mjs";
-import { socialSources } from "../core/social-protection.mjs";
-import { peerQzoneSources } from "../core/peer-qzone-protection.mjs";
+import { restrictedSources } from "../core/protected-mind.mjs";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
@@ -166,18 +165,12 @@ function excerpt(item) {
 }
 
 // Writes reach every roommate and the administrator, so they follow the
-// shared-card rule: nothing from protected work, operations or private
-// repositories, whatever the turn has read.
+// shared-card rule: nothing from protected work, operations, private
+// repositories or private social contexts, whatever the turn has read.
 function assertShareable(runtime, ctx) {
   if (runtime.protectedWork?.context(ctx))
     throw Error("PROTECTED_WORK_OUTBOUND_DENIED");
-  if (
-    socialSources(runtime, ctx).length > 0 ||
-    peerQzoneSources(runtime, ctx).length > 0 ||
-    [...ctx.privateRead].some((source) =>
-      /^(operations|operations-result|github-private):/.test(source),
-    )
-  )
+  if (restrictedSources(runtime, ctx).restricted)
     throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
 }
 

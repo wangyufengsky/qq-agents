@@ -102,17 +102,28 @@ test("a group cognition keeps an authorized signature and post available in this
   const later = f.context();
   assert.equal((await f.post(later, "after-post")).status, "sent");
   await assert.rejects(f.post(later, "over-budget"), /QZONE_RATE_LIMITED/);
+  assert.equal(
+    (
+      await f.runtime.callTool(later, "qq_profile_update", {
+        requestId: "other-field",
+        nickname: "春天",
+      })
+    ).status,
+    "sent",
+  );
+  later.privateRead.add("operations:fixture");
   await assert.rejects(
     f.runtime.callTool(later, "qq_profile_update", {
-      requestId: "other-field",
-      nickname: "春天",
+      requestId: "ops-blocked",
+      nickname: "受限",
     }),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
 });
 
-test("a public weather read works before and after a group cognition, including the next turn", async (t) => {
+test("a public weather read works before and after a group cognition, including raw reads when autonomous network is enabled", async (t) => {
   const f = await prepare(t);
+  f.runtime.agent(f.role.id).network.autonomous = true;
   const ctx = f.context();
   const urls = [];
   f.runtime.fetchPublicPage = async (url) => {
@@ -131,14 +142,18 @@ test("a public weather read works before and after a group cognition, including 
   const tool = scopedCatalog(f.runtime, ctx, { names: ["web_fetch"] }).tools[0];
   assert.match(tool.description, /普通群聊认知/);
   await f.runtime.callTool(ctx, "memory_read", { id: f.source });
+  await fetch(f.context());
+  assert.equal(urls.length, 4);
+  const restricted = f.context();
+  restricted.privateRead.add("operations:fixture");
   await assert.rejects(
-    fetch(f.context()),
+    fetch(restricted),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
-  assert.equal(urls.length, 3);
+  assert.equal(urls.length, 4);
 });
 
-test("opening the raw group event before or after seeing its cognition keeps the original disclosure decision", async (t) => {
+test("opening the raw group event before or after seeing its cognition keeps ordinary actions available while protected sources still block", async (t) => {
   for (const rawFirst of [true, false]) {
     const f = await prepare(t);
     const ctx = f.context();
@@ -148,18 +163,21 @@ test("opening the raw group event before or after seeing its cognition keeps the
     if (!rawFirst)
       await f.runtime.callTool(ctx, "memory_read", { id: f.source });
     const later = f.context();
+    assert.equal((await f.signature(later, "direct-read")).status, "sent");
+    assert.equal((await f.post(later, "direct-read-post")).status, "sent");
+    later.privateRead.add("operations:fixture");
     await assert.rejects(
-      f.signature(later, "direct-read"),
+      f.signature(later, "direct-read-ops"),
       /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
     );
     assert.equal(
-      (await f.post(later, "direct-read-post")).status,
+      (await f.post(later, "direct-read-ops-post")).status,
       "awaiting_approval",
     );
   }
 });
 
-test("private cognitions, withdrawn group sources and older unclassified read receipts keep their disclosure behavior", async (t) => {
+test("private cognitions, withdrawn group sources and older unclassified read receipts keep ordinary profile/qzone actions available", async (t) => {
   for (const scenario of ["private", "withdrawn", "old"]) {
     const f = await prepare(t, { privateSource: scenario === "private" });
     const ctx = f.context();
@@ -181,33 +199,24 @@ test("private cognitions, withdrawn group sources and older unclassified read re
       f.runtime.callTool(later, "web_fetch", {
         url: "https://example.org/weather",
       }),
-      /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
-    );
-    await assert.rejects(
-      f.signature(later, "restricted-signature"),
-      /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+      /AUTONOMOUS_NETWORK_REQUIRED/,
     );
     assert.equal(
-      (await f.post(later, "restricted-post")).status,
-      "awaiting_approval",
+      (await f.signature(later, "allowed-signature")).status,
+      "sent",
     );
+    assert.equal((await f.post(later, "allowed-post")).status, "sent");
   }
 });
 
-test("a concurrent raw read takes precedence over an earlier citation-only receipt", async (t) => {
+test("a concurrent raw read preserves provenance without blocking ordinary profile/qzone actions", async (t) => {
   const f = await prepare(t);
   const earlier = f.context();
   await f.runtime.callTool(earlier, "dream_read", { id: f.ref });
   const newer = f.context();
   await f.runtime.callTool(newer, "memory_read", { id: f.source });
-  await assert.rejects(
-    f.signature(earlier, "concurrent-read"),
-    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
-  );
-  assert.equal(
-    (await f.post(f.context(), "concurrent-post")).status,
-    "awaiting_approval",
-  );
+  assert.equal((await f.signature(earlier, "concurrent-read")).status, "sent");
+  assert.equal((await f.post(f.context(), "concurrent-post")).status, "sent");
 });
 
 test("chat openings and the subject's waking summary preserve the same group cognition provenance", async (t) => {
@@ -232,10 +241,8 @@ test("chat openings and the subject's waking summary preserve the same group cog
     assert.ok(opening.evidenceIds.includes(f.source));
     commitCognitionContext(mem, ctx, opening);
     assert.ok(ctx.privateRead.has(f.source));
-    f.runtime.assertDisclosure(ctx, {
-      external: true,
-      groupCognitionText: true,
-    });
+    f.runtime.assertDisclosure(ctx, { external: true });
+    ctx.privateRead.add("operations:fixture");
     assert.throws(
       () => f.runtime.assertDisclosure(ctx, { external: true }),
       /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,

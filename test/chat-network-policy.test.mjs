@@ -262,7 +262,7 @@ test("legacy group taint survives resume yet a configured exact public URL remai
     f.runtime.callTool(resumed, "web_fetch", {
       url: "https://example.com/?q=synthetic-private-information",
     }),
-    /EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   assert.equal(f.calls.length, 1);
 });
@@ -338,10 +338,10 @@ test("visible human URL authorizes only that URL, not model extensions or peer/o
   );
 });
 
-test("exact admin grants bind tool, full arguments and source set, never all future calls", async (t) => {
+test("exact admin grants bind tool, full arguments and protected source set, never all future calls", async (t) => {
   const f = setup(t),
     ctx = context(f.runtime);
-  ctx.privateRead.add("old-private-source");
+  ctx.privateRead.add("operations:fixture");
   const args = {
     serverId: "fixture",
     tool: "search",
@@ -369,7 +369,7 @@ test("exact admin grants bind tool, full arguments and source set, never all fut
     }),
     /EXTERNAL_CALL_BLOCKED/,
   );
-  ctx.privateRead.add("new-source");
+  ctx.privateRead.add("operations:new-source");
   await assert.rejects(
     f.runtime.callTool(ctx, "external_tool", args),
     /EXTERNAL_CALL_BLOCKED/,
@@ -421,7 +421,7 @@ test("fixed platform feed remains available; explicit search only passes its own
       platform: "zhihu",
       query: "private phrase",
     }),
-    /EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   const event = await incoming(f, ctx, "/search zhihu public topic");
   await f.runtime.callTool(ctx, "app_search", {
@@ -435,7 +435,7 @@ test("fixed platform feed remains available; explicit search only passes its own
       query: "public topic private addition",
       requestEventId: event.id,
     }),
-    /EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   assert.equal(f.calls.length, 2);
 });
@@ -565,7 +565,7 @@ test("legacy same-private handoff and resumed backend context conservatively rec
           arguments: { q: "synthetic-private-handoff" },
         },
       }),
-    /EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   const resumed = context(f.runtime, "agent-0", conversation);
   assert(resumed.privateRead.has(source.id));
@@ -677,7 +677,7 @@ test("audio MCP request gets one precise approval after media source is included
   };
   await assert.rejects(
     f.runtime.callTool(ctx, "external_tool", args),
-    /EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   const pending = f.runtime.status().disclosureRequests[0];
   assert(pending.records.includes("audio:" + audio.id));
@@ -688,7 +688,7 @@ test("audio MCP request gets one precise approval after media source is included
   assert.equal(ctx.grants.size, 0);
   await assert.rejects(
     f.runtime.callTool(ctx, "external_tool", { ...args, tool: "publish" }),
-    /EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
 });
 

@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { resolveProjectSnapshot } from "../home/project-snapshots.mjs";
-import { sourceClass } from "./outbound-policy.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 // Markers name server-owned records; no caller-supplied audience grants authority.
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const messagePattern = new RegExp(`^social:(${uuid}):(${uuid})$`, "i");
@@ -572,7 +572,9 @@ export function assertNoSocialDisclosure(runtime, ctx) {
   if (socialSources(runtime, ctx).length) throw Error("SOCIAL_SOURCE_DENIED");
 }
 
-/** Cross-role sending keeps all source protections, including nested evidence.
+/** Cross-role sending keeps genuinely protected source boundaries (operations,
+ * private repositories, protected work, and cross-visit social isolation) while
+ * allowing ordinary chat/diary/mind reads in the social window.
  * The target is supplied by the service after its own operation authorization.
  * @param {any} runtime @param {any} ctx @param {{kind:string,id?:string}} target */
 export function assertSocialSend(runtime, ctx, target) {
@@ -588,76 +590,11 @@ export function assertSocialSend(runtime, ctx, target) {
     const sources = socialSources(runtime, ctx);
     if (!socialWindowHistoryAllowed(runtime, ctx, sources))
       throw Error("SOCIAL_SOURCE_DENIED");
-    const pending = [...(ctx.privateRead || [])],
-      seen = new Set();
-    const lookup = runtime.memory.db.prepare(
-      "SELECT conversation AS origin_conversation,payload AS value FROM events WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL,metadata AS value FROM diaries WHERE agent_id=?1 AND id=?2 UNION ALL SELECT conversation,value FROM work_notes WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL,value FROM intentions WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL,value FROM self_candidates WHERE agent_id=?1 AND id=?2",
-    );
-    while (pending.length) {
-      const id = pending.pop();
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (
-        seen.size > 1000 ||
-        [
-          "operations",
-          "private-repository",
-          "peer-qzone",
-          "private-conversation",
-          "group-conversation",
-          "unknown-legacy",
-        ].includes(sourceClass(runtime, ctx, id))
-      )
-        throw Error("SOCIAL_SOURCE_DENIED");
-      for (const row of lookup.all(ctx.agentId, id)) {
-        const value = JSON.parse(row.value);
-        // Social provenance supplements existing source audiences. It never
-        // replaces the original QQ scope or a frozen derivative's lineage.
-        const scopes = [
-          row.origin_conversation,
-          value.conversation,
-          value.writtenIn?.conversation,
-          value.createdIn?.conversation,
-          value.app?.source?.conversation,
-          value.source?.conversation,
-          ...(value.sources || []).map(
-            (/** @type {any} */ source) => source.conversation,
-          ),
-        ];
-        if (
-          scopes.some(
-            (scope) =>
-              typeof scope === "string" && /^(private|group):/.test(scope),
-          )
-        )
-          throw Error("SOCIAL_SOURCE_DENIED");
-        if (
-          value.protectedOperations ||
-          value.protectedRepositories?.length ||
-          value.protectedPeerQzoneTargets?.length
-        )
-          throw Error("SOCIAL_SOURCE_DENIED");
-        pending.push(
-          ...(value.evidence || []),
-          ...(value.counterEvidence || []),
-          ...[
-            value.rootEventId,
-            value.sourceEventId,
-            value.source?.eventId,
-          ].filter((/** @type {any} */ id) => typeof id === "string"),
-          ...(value.sources || [])
-            .flatMap((/** @type {any} */ source) => [
-              source.eventId,
-              source.sourceEventId,
-              source.recordId,
-            ])
-            .filter((/** @type {any} */ id) => typeof id === "string"),
-          ...(value.evidenceSnapshot?.references || [])
-            .map((/** @type {any} */ reference) => reference.id)
-            .filter((/** @type {any} */ id) => typeof id === "string"),
-        );
-      }
-    }
+    if (
+      restrictedSources(runtime, ctx, { allowCurrentSocialWindow: true })
+        .restricted
+    )
+      throw Error("SOCIAL_SOURCE_DENIED");
   } catch {
     ctx.socialSendingClosed = true;
     throw Error("SOCIAL_SOURCE_DENIED");
@@ -745,7 +682,7 @@ export function assertRoomItemShareable(runtime, ctx, selected) {
     )
       throw Error("SOCIAL_SOURCE_DENIED");
     proofContext.privateRead = new Set(evidence);
-    runtime.home.rooms.shareable(proofContext, true);
+    runtime.home.rooms.assertNoProtectedSource(proofContext);
     runtime.assertSafeOutput(
       proofContext,
       JSON.stringify({ title: item.title, body: item.body }),

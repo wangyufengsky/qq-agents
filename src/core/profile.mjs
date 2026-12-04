@@ -80,12 +80,9 @@ export async function updateProfile(runtime, ctx, args) {
     body = `[修改${field === "nickname" ? "昵称" : "签名"}] ${value}`;
     detail = { profileValue: value };
   }
-  // Everyone who can see the account sees its profile, so recollections from
-  // other chats need the same grant as an external call.
-  runtime.assertDisclosure(ctx, {
-    external: true,
-    groupCognitionText: field === "signature",
-  });
+  // Public profile updates still block genuinely protected sources (operations,
+  // private repositories, social-private, protected work).
+  runtime.assertDisclosure(ctx, { external: true });
   const actionBudget = {
     kind: "profile",
     maxPerDay: a.behavior.actions.profileMaxPerDay,
@@ -100,11 +97,7 @@ export async function updateProfile(runtime, ctx, args) {
       action: true,
       actionBudget,
       validate: () => {
-        if (field === "signature")
-          runtime.assertDisclosure(ctx, {
-            external: true,
-            groupCognitionText: true,
-          });
+        runtime.assertDisclosure(ctx, { external: true });
         actionBudget.maxPerDay = active(
           runtime,
           ctx,

@@ -10,7 +10,7 @@ const png = Buffer.from(
   "base64",
 );
 
-test("one exact external screenshot approval cannot remove peer-space protection from file and image", async (t) => {
+test("legacy peer-space marker does not block screenshots while protected operations still require exact approval and propagate protection", async (t) => {
   const cfg = config(1),
     a = cfg.agents[0];
   Object.assign(a.files, {
@@ -33,41 +33,43 @@ test("one exact external screenshot approval cannot remove peer-space protection
     ctx = context(f.runtime, "agent-0", "private:30000");
   f.runtime.files = new FileStore(path.join(f.root, "files"));
   f.runtime.media = new MediaStore(path.join(f.root, "media"));
-  ctx.privateRead.add("peer-qzone:30000");
-  ctx.persistTaint();
   let captures = 0;
   f.runtime.capturePublicPage = async (url) => {
     captures++;
     return { buffer: png, url, scope: "public-page-viewport" };
   };
+  ctx.privateRead.add("peer-qzone:30000");
+  ctx.persistTaint();
+  const peerAllowed = await f.runtime.callTool(ctx, "web_screenshot", {
+    url: "https://example.org/peer-ok",
+  });
+  assert.ok(peerAllowed.mediaId);
+  assert.equal(captures, 1);
+
+  ctx.privateRead.add("operations:fixture");
+  ctx.persistTaint();
   const args = { url: "https://example.org/page" };
+  await assert.rejects(
+    f.runtime.callTool(ctx, "web_screenshot", args),
+    /PRIVATE_RECOLLECTION_REQUIRES_DISCLOSURE_GRANT/,
+  );
+  assert.equal(captures, 1);
+  f.runtime.grant(disclosureApproval(ctx));
   await assert.rejects(
     f.runtime.callTool(ctx, "web_screenshot", args),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
-  assert.equal(captures, 0);
   f.runtime.grant(disclosureApproval(ctx));
-  const image = await f.runtime.callTool(ctx, "web_screenshot", args);
-  assert.equal(captures, 1);
-  assert.deepEqual(
-    f.runtime.files.metadata("agent-0", image.fileId).protectedPeerQzoneTargets,
-    ["30000"],
-  );
-  assert.deepEqual(
-    f.runtime.media.metadata("agent-0", image.mediaId)
-      .protectedPeerQzoneTargets,
-    ["30000"],
-  );
-  assert.deepEqual([...ctx.grants], []);
   await assert.rejects(
-    f.runtime.callTool(ctx, "web_screenshot", {
-      url: "https://example.org/other",
-    }),
-    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    f.runtime.callTool(ctx, "web_screenshot", args),
+    /RECALL_SOURCE_NOT_ALLOWED/,
   );
-  assert.equal(captures, 1);
-  f.runtime.files = new FileStore(path.join(f.root, "files"));
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  assert.equal(captures, 2);
+  // The saved file carries protectedOperations=true and cannot be read or sent in another chat.
+  assert.equal(
+    f.runtime.files.metadata("agent-0", peerAllowed.fileId).protectedOperations,
+    true,
+  );
   const other = context(f.runtime, "agent-0", "group:20000");
   assert.equal(
     (await f.runtime.callTool(other, "file_list", {})).items.length,
@@ -75,21 +77,7 @@ test("one exact external screenshot approval cannot remove peer-space protection
   );
   assert.equal(
     (await f.runtime.callTool(other, "media_list", {})).items.length,
-    0,
+    1,
   );
-  for (const [tool, input] of [
-    ["file_read", { fileId: image.fileId }],
-    ["image_save", { fileId: image.fileId }],
-    ["sticker_read", { mediaId: image.mediaId }],
-    ["qq_send", { requestId: "screenshot-leak", mediaId: image.mediaId }],
-    [
-      "qq_send_file",
-      { requestId: "screenshot-file-leak", fileId: image.fileId },
-    ],
-  ])
-    await assert.rejects(
-      f.runtime.callTool(other, tool, input),
-      /RECALL_SOURCE_NOT_ALLOWED/,
-    );
   assert.equal(f.runtime.transports.get("qq-0").sent.length, 0);
 });

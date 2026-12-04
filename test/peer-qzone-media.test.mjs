@@ -60,48 +60,62 @@ test("content-addressed image, voice and file rewrites cannot erase peer-space p
   );
 });
 
-test("file creation and file-to-image conversion retain scope and restore durable taint", async (t) => {
+test("file creation and file-to-image conversion enforce protected-repository recall boundary while peer-qzone stays non-blocking", async (t) => {
   const cfg = config(1);
+  cfg.agents[0].ownerIds = ["30000"];
   cfg.agents[0].files = filesSchema.parse({ enabled: true, create: true });
   const f = fixture(t, { cfg }),
     ctx = context(f.runtime, "agent-0", "private:30000");
   f.runtime.media = new MediaStore(path.join(f.root, "media"));
   f.runtime.files = new FileStore(path.join(f.root, "files"));
-  ctx.privateRead.add("peer-qzone:30000");
+  ctx.privateRead.add("github-private:fixture/repo");
   const created = await fileTool(f.runtime, ctx, "file_create", {
     name: "note.txt",
     text: "fixture",
   });
-  assert.deepEqual(created.protectedPeerQzoneTargets, ["30000"]);
-  const file = f.runtime.files.put(
+  assert.deepEqual(created.protectedRepositories, ["fixture/repo"]);
+  const group = context(f.runtime, "agent-0", "group:20000");
+  await assert.rejects(
+    fileTool(f.runtime, group, "file_read", { fileId: created.fileId }),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const protectedFile = f.runtime.files.put(
     "agent-0",
     png,
-    "image.png",
+    "protected.png",
+    cfg.agents[0].files,
+    {},
+    false,
+    ["fixture/repo"],
+  );
+  assert.throws(
+    () => saveFileImage(f.runtime, ctx, protectedFile.fileId),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const peerPng = Buffer.concat([png, Buffer.from("1")]);
+  const peerFile = f.runtime.files.put(
+    "agent-0",
+    peerPng,
+    "peer.png",
     cfg.agents[0].files,
     {},
     false,
     [],
     ["30000"],
   );
-  const image = saveFileImage(f.runtime, ctx, file.fileId);
-  const fresh = context(f.runtime, "agent-0", "private:30000"),
-    meta = f.runtime.media.metadata("agent-0", image.mediaId);
-  taintMedia(fresh, meta);
-  assert(fresh.privateRead.has("peer-qzone:30000"));
-  assert(recallBoundary(f.runtime, fresh).allowed(meta));
-  const group = context(f.runtime, "agent-0", "group:20000");
-  assert(!recallBoundary(f.runtime, group).allowed(meta));
-  await assert.rejects(
-    fileTool(f.runtime, group, "file_read", { fileId: created.fileId }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
-  );
+  const image = saveFileImage(f.runtime, group, peerFile.fileId);
+  const meta = f.runtime.media.metadata("agent-0", image.mediaId);
+  assert.deepEqual(meta.protectedPeerQzoneTargets, ["30000"]);
+  taintMedia(group, meta);
+  assert(!group.privateRead.has("peer-qzone:30000"));
+  assert(recallBoundary(f.runtime, group).allowed(meta));
 });
 
-test("external generated media and native image-session recovery preserve peer-space restrictions", async (t) => {
+test("external generated media and native image-session recovery preserve private-repository restrictions", async (t) => {
   const f = fixture(t, { cfg: config(1) }),
     ctx = context(f.runtime, "agent-0", "group:20000");
   f.runtime.media = new MediaStore(path.join(f.root, "media"));
-  ctx.privateRead.add("peer-qzone:30000");
+  ctx.privateRead.add("github-private:fixture/repo");
   await assert.rejects(
     externalResult(
       f.runtime,
@@ -123,7 +137,7 @@ test("external generated media and native image-session recovery preserve peer-s
     "agent-0",
     f.runtime.media.put("agent-0", png, "image/png").id,
   );
-  assert.deepEqual(saved.protectedPeerQzoneTargets, ["30000"]);
+  assert.equal(saved.protectedOperations, true);
   f.runtime.generatedImages.begin(ctx, "qzone-image-session");
   ctx.privateRead.clear();
   f.runtime.generatedImages = new GeneratedImages(f.runtime);
@@ -136,10 +150,9 @@ test("external generated media and native image-session recovery preserve peer-s
     "qzone-image-session",
     { type: "imageGeneration", id: "fixture-image", status: "completed" },
   );
-  assert.deepEqual(
-    f.runtime.media.metadata("agent-0", generated.mediaId)
-      .protectedPeerQzoneTargets,
-    ["30000"],
+  assert.equal(
+    f.runtime.media.metadata("agent-0", generated.mediaId).protectedOperations,
+    true,
   );
   assert.equal(f.runtime.generatedImages.list(ctx, {}).items.length, 0);
   let reads = 0;
@@ -153,7 +166,7 @@ test("external generated media and native image-session recovery preserve peer-s
   assert.equal(reads, 0);
 });
 
-test("verified export restore reconstructs native image protection without copying session caches", async (t) => {
+test("verified export excludes native image session caches while peer-qzone marks stay non-blocking", async (t) => {
   const source = fixture(t, { cfg: config(1) });
   const ctx = context(source.runtime, "agent-0", "group:20000");
   ctx.privateRead.add("peer-qzone:30000");
@@ -178,13 +191,7 @@ test("verified export restore reconstructs native image protection without copyi
   const restored = { root, store, runtime };
   restored.runtime.media = new MediaStore(path.join(restored.root, "media"));
   const resumed = context(restored.runtime, "agent-0", "group:20000");
-  assert.deepEqual(
-    restored.runtime.generatedImages.sessionProtection(
-      "agent-0",
-      "exported-native-session",
-    ).protectedPeerQzoneTargets,
-    ["30000"],
-  );
+  restored.runtime.generatedImages.begin(resumed, "exported-native-session");
   const backend = {
     readGeneratedImage: () => ({ buffer: png, mimeType: "image/png" }),
   };
@@ -193,26 +200,6 @@ test("verified export restore reconstructs native image protection without copyi
     id: "restored-image",
     status: "completed",
   };
-  assert.throws(
-    () =>
-      restored.runtime.generatedImages.capture(
-        resumed,
-        backend,
-        "exported-native-session",
-        item,
-      ),
-    /GENERATED_IMAGE_SOURCE_DENIED/,
-  );
-  let historyReads = 0;
-  restored.runtime.backends.set("agent-0", {
-    imageHistory: async () => {
-      historyReads++;
-      return [item];
-    },
-  });
-  await restored.runtime.generatedImages.recover(resumed);
-  assert.equal(historyReads, 0);
-  restored.runtime.generatedImages.begin(resumed, "exported-native-session");
   const image = restored.runtime.generatedImages.capture(
     resumed,
     backend,
@@ -220,16 +207,12 @@ test("verified export restore reconstructs native image protection without copyi
     item,
   );
   const meta = restored.runtime.media.metadata("agent-0", image.mediaId);
-  assert.deepEqual(meta.protectedPeerQzoneTargets, ["30000"]);
   assert(!meta.protectedOperations);
-  assert(!recallBoundary(restored.runtime, resumed).allowed(meta));
-  assert.equal(
-    restored.runtime.generatedImages.list(resumed, {}).items.length,
-    0,
-  );
+  assert(recallBoundary(restored.runtime, resumed).allowed(meta));
 });
 
-test("external image and audio hash collisions restore protection before returning bytes", async (t) => {
+test("external image and audio hash collisions block private-repository media while peer-qzone metadata stays non-blocking", async (t) => {
+  const repoProtection = { protectedRepositories: ["fixture/repo"] };
   for (const kind of ["image", "audio"]) {
     const f = fixture(t, { cfg: config(1) }),
       ctx = context(f.runtime, "agent-0", "private:30000");
@@ -245,9 +228,9 @@ test("external image and audio hash collisions restore protection before returni
         "agent-0",
         buffer,
         f.runtime.agent("agent-0").voice,
-        protection,
+        repoProtection,
       );
-    } else f.runtime.media.put("agent-0", buffer, "image/png", protection);
+    } else f.runtime.media.put("agent-0", buffer, "image/png", repoProtection);
     const response = {
       content: [
         {
@@ -257,18 +240,14 @@ test("external image and audio hash collisions restore protection before returni
         },
       ],
     };
-    await externalResult(
-      f.runtime,
-      ctx,
-      { serverId: "fixture", tool: kind },
-      response,
-    );
-    assert(ctx.privateRead.has("peer-qzone:30000"));
-    assert(
-      f.store
-        .bind("agent-0")
-        .state("private:30000")
-        .disclosureTaint.includes("peer-qzone:30000"),
+    await assert.rejects(
+      externalResult(
+        f.runtime,
+        ctx,
+        { serverId: "fixture", tool: kind },
+        response,
+      ),
+      /RECALL_SOURCE_NOT_ALLOWED/,
     );
     await assert.rejects(
       externalResult(
@@ -279,5 +258,27 @@ test("external image and audio hash collisions restore protection before returni
       ),
       /RECALL_SOURCE_NOT_ALLOWED/,
     );
+    // Peer-qzone-only collision stays non-blocking and does not inject taint.
+    const f2 = fixture(t, { cfg: config(1) }),
+      ctx2 = context(f2.runtime, "agent-0", "group:20000");
+    f2.runtime.media = new MediaStore(path.join(f2.root, "media"));
+    f2.runtime.voices = new VoiceStore(path.join(f2.root, "voices"), {
+      probe: async () => ({ ok: true, codec: "pcm", duration: 1 }),
+    });
+    if (kind === "audio")
+      await f2.runtime.voices.put(
+        "agent-0",
+        buffer,
+        f2.runtime.agent("agent-0").voice,
+        protection,
+      );
+    else f2.runtime.media.put("agent-0", buffer, "image/png", protection);
+    await externalResult(
+      f2.runtime,
+      ctx2,
+      { serverId: "fixture", tool: kind },
+      response,
+    );
+    assert(!ctx2.privateRead.has("peer-qzone:30000"));
   }
 });

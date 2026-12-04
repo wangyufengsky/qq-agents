@@ -124,11 +124,7 @@ function subjectLogs(
         found: (p.found || []).map((f) => f.title),
         next: p.next || "",
         restReason: p.restReason || null,
-        protected: !!(
-          p.protectedPeerQzoneTargets?.length ||
-          p.protectedRepositories?.length ||
-          p.protectedOperations
-        ),
+        protected: !!(p.protectedRepositories?.length || p.protectedOperations),
         turnId: p.turnId || null,
       };
     });

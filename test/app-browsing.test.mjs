@@ -538,6 +538,7 @@ test("browser scroll cursors retain cached rows but reject live continuation aft
       },
     };
     const { runtime } = setup(t, adapter.perform);
+    runtime.agent("agent-0").network.autonomous = true;
     runtime.agent("agent-0").apps.platforms = [job.platform];
     const ctx = context(runtime),
       first = await runtime.apps.perform(ctx, job.operation, {
@@ -571,7 +572,7 @@ test("browser scroll cursors retain cached rows but reject live continuation aft
   }
 });
 
-test("private recollection can open fixed feeds but cannot submit query text or board names", async (t) => {
+test("non-autonomous browsing opens fixed feeds and rejects autonomous search/board while protected ops stay restricted", async (t) => {
   const { runtime, store } = setup(t, async () => ({
     items: [{ url, title: "公开推荐" }],
     next: null,
@@ -597,7 +598,7 @@ test("private recollection can open fixed feeds but cannot submit query text or 
   assert.equal(feed.items.length, 1);
   await assert.rejects(
     runtime.callTool(ctx, "app_search", { platform: "zhihu", query: "科技" }),
-    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   await assert.rejects(
     runtime.callTool(ctx, "app_browse", {
@@ -605,7 +606,7 @@ test("private recollection can open fixed feeds but cannot submit query text or 
       entry: "board",
       board: "科技",
     }),
-    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    /AUTONOMOUS_NETWORK_REQUIRED/,
   );
   ctx.privateRead.add("operations:fixture");
   await runtime.callTool(ctx, "app_browse", {
@@ -621,12 +622,13 @@ test("private recollection can open fixed feeds but cannot submit query text or 
   );
 });
 
-test("model app history taints only returned cross-chat QQ sources and persists the restriction", async (t) => {
+test("model app history tracks returned cross-chat QQ provenance without blocking autonomous browsing", async (t) => {
   let calls = 0;
   const { runtime, store } = setup(t, async () => {
     calls++;
     return { items: [], coverage: "listing" };
   });
+  runtime.agent("agent-0").network.autonomous = true;
   runtime.agent("agent-0").tools.push("app_search");
   const m = store.bind("agent-0"),
     privateCtx = context(runtime, "agent-0", "private:30000");
@@ -684,26 +686,23 @@ test("model app history taints only returned cross-chat QQ sources and persists 
   });
   assert.equal(page.items[0].recordId, card.recordId);
   assert.equal(page.items[0].summary, "合成私密摘要");
-  const before = calls;
-  await assert.rejects(
-    runtime.callTool(ctx, "app_search", {
-      platform: "zhihu",
-      query: page.items[0].summary,
-    }),
-    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
-  );
-  assert.equal(calls, before);
   assert(ctx.privateRead.has(card.recordId));
   const resumed = context(runtime);
   assert(resumed.privateRead.has(card.recordId));
+  await runtime.callTool(resumed, "app_search", {
+    platform: "zhihu",
+    query: "普通话题",
+  });
+  assert.equal(calls, 2);
+  resumed.privateRead.add("operations:fixture");
   await assert.rejects(
     runtime.callTool(resumed, "app_search", {
       platform: "zhihu",
-      query: "合成私密摘要",
+      query: "受保护运维",
     }),
-    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    /APP_RESTRICTED_CONTEXT/,
   );
-  assert.equal(calls, before);
+  assert.equal(calls, 2);
   assert.equal(
     (await runtime.callTool(context(runtime, "agent-1"), "app_history", {}))
       .items.length,

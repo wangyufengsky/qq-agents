@@ -183,7 +183,7 @@ test("own recall and diaries permit agent-judged QQ speech across current and la
     /RECORD_NOT_FOUND/,
   );
 });
-test("old persisted recollection marks no longer lock QQ speech, while external disclosure stays scoped", async (t) => {
+test("old persisted recollection marks no longer lock QQ speech or taint external calls, while protected sources remain blocked", async (t) => {
   const { runtime, store } = fixture(t);
   const mem = store.bind("agent-0");
   mem.setState("group:20000", { disclosureTaint: ["old-recollection"] });
@@ -194,6 +194,15 @@ test("old persisted recollection marks no longer lock QQ speech, while external 
     "sent",
   );
   runtime.agent("agent-0").tools.push("external_tool");
+  await assert.rejects(
+    runtime.callTool(ctx, "external_tool", {
+      serverId: "test",
+      tool: "test",
+      arguments: {},
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  ctx.privateRead.add("operations:legacy");
   await assert.rejects(
     runtime.callTool(ctx, "external_tool", {
       serverId: "test",

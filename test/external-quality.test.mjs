@@ -126,6 +126,18 @@ test("owned audio input binds bytes only after independent external disclosure c
         arguments: {},
         audioInput: { audioId: m.id, dataArgument: "audio" },
       }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  const protectedAudio = await runtime.voices.put(a.id, wav(), a.voice, {
+    conversation: "@work:fixture",
+    protectedOperations: true,
+  });
+  assert.throws(
+    () =>
+      externalArguments(runtime, ctx, {
+        arguments: {},
+        audioInput: { audioId: protectedAudio.id, dataArgument: "audio" },
+      }),
     /EXTERNAL_CALL_BLOCKED/,
   );
   assert.throws(

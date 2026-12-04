@@ -987,6 +987,15 @@ function render() {
       grants = status.disclosureRequests.length + posts.length,
       errors = (status.recentErrors || []).length;
     content.innerHTML = `<div class="home${homeEntrance()}">${homeHero(grants + waiting)}<div class="home-roles" id="home-roles">${homeRolesMarkup()}</div>${grants + waiting ? `<div class="section-title" id="home-todo"><h2>需要处理</h2></div>${grants ? `<div class="card"><h3>受限动作授权 · ${grants}</h3>${qzoneApprovalMarkup(posts)}${status.disclosureRequests.map((r, i) => `<div class="record"><strong>${esc(find("agents", r.agentId)?.name)} → ${esc(r.conversation)}</strong><p>${r.records.length} 条资料涉及${r.reason === "external-service" ? "外部服务调用" : "本地运维内容"}。${r.request ? "批准仅对当前回合、所示请求参数及资料集合有效。" : "批准仅对当前回合、当前会话所示资料集合有效。"}</p><p class="mono">${esc(r.records.join("\n"))}</p>${r.request ? `<pre>${esc(JSON.stringify(r.request, null, 2))}</pre><p>${esc(JSON.stringify(r.sourceClasses))}</p>` : ""}<button data-do="grant" data-id="${i}">批准本次披露</button></div>`).join("")}</div>` : ""}${waiting ? `<div class="card"><h3>待核对发送 · ${waiting}</h3><p class="hint">网络结果未知的发送不会自动重发。请在 QQ 中查看对应会话后标记结果。</p><div id="unresolved-deliveries">读取中…</div></div>` : ""}` : ""}</div>`;
+    for (const [i, r] of status.disclosureRequests.entries()) {
+      if (r.reason !== "autonomous-network-disabled") continue;
+      const card = content.querySelectorAll?.(
+        ".card .record > p:first-of-type",
+      )?.[i];
+      if (card)
+        card.textContent =
+          "当前角色未开启自主联网权限（或本次调用含音频外发），需要批准本次精确外部请求。批准仅对当前回合、所示请求参数及资料集合有效。";
+    }
     renderOnboarding(content);
     if (waiting) action(renderUnresolved);
     content.insertAdjacentHTML(

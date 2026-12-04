@@ -10,8 +10,6 @@ import { assertPersonalDraft } from "../core/project-files.mjs";
 import { homeDefinitions } from "./home.mjs";
 import { homeGeneration, homeRevision } from "../home/policy.mjs";
 import { projectSnapshotProof } from "../home/project-snapshots.mjs";
-import { socialSources } from "../core/social-protection.mjs";
-import { peerQzoneSources } from "../core/peer-qzone-protection.mjs";
 import { withInteraction } from "../core/closeness.mjs";
 import {
   activityFields,
@@ -27,10 +25,10 @@ import { worldProposalSchema } from "../core/world-proposal.mjs";
 import { isDesktopToolContext } from "./desktop-policy.mjs";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { privateGithubSources } from "../github/policy.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import {
   contextProtection,
+  restrictedSources,
   trackMindRecords,
   trackSocialMindOutput,
 } from "../core/protected-mind.mjs";
@@ -592,12 +590,7 @@ function executeMindTool(runtime, ctx, name, args) {
           "mood_set",
           "subject_next_wake",
         ].includes(name)) &&
-    (socialSources(runtime, ctx).length > 0 ||
-      peerQzoneSources(runtime, ctx).length > 0 ||
-      privateGithubSources(ctx, runtime).length > 0 ||
-      [...ctx.privateRead].some((id) =>
-        /^(operations|operations-result|github-private):/.test(id),
-      ))
+    restrictedSources(runtime, ctx).restricted
   )
     throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
   if (name in correctionDefinitions)

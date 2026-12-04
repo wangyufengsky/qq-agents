@@ -1,4 +1,4 @@
-import { peerQzoneSources } from "../core/peer-qzone-protection.mjs";
+import { restrictedSources } from "../core/protected-mind.mjs";
 import { taintMedia } from "../tools/legacy.mjs";
 import { createHash } from "node:crypto";
 import { contentIdentity } from "./urls.mjs";
@@ -12,12 +12,7 @@ const terminal = new Set([
 ]);
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 function unrestricted(runtime, ctx) {
-  if (
-    peerQzoneSources(runtime, ctx).length > 0 ||
-    [...ctx.privateRead].some((id) =>
-      /^(operations|operations-result|github-private):/.test(id),
-    )
-  )
+  if (restrictedSources(runtime, ctx).restricted)
     throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
 }
 function attempts(service, agentId) {
