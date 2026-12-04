@@ -1,4 +1,4 @@
-/* global document, getComputedStyle, innerWidth */
+/* global document, innerWidth */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -17,10 +17,13 @@ const output =
 await fs.mkdir(output, { recursive: true });
 const cleanup = [],
   cfg = config(3);
+cfg.gaia = { avatarRoles: ["agent-0"] };
 cfg.agents[0].subject.enabled = true;
 cfg.agents[0].home = { enabled: true, publishing: true, maxWritesPerDay: 20 };
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
 f.runtime.initializeRuntime();
+f.runtime.syncGaia();
+f.runtime.gaia.worldFor("agent-0");
 const token = "test-admin-token-placeholder",
   app = createServer({ runtime: f.runtime, token, allowLive: true });
 const base = `http://127.0.0.1:${await app.listen()}`;
@@ -150,22 +153,17 @@ try {
         .locator('[data-section="board"], [data-section="garden"]')
         .count()) === 0,
   );
-  async function go(route = "living") {
-    await page.goto(`${base}/home-space/#${route}`);
-    await page.reload();
-    await page.waitForFunction(
-      (r) =>
-        document.getElementById("stage").dataset.route === `#${r}` &&
-        !document.getElementById("home-content").hidden &&
-        !document.getElementById("stage").inert,
-      route,
-    );
-    await page.evaluate(() => document.fonts.ready);
+  const graph = await api("/api/gaia/astral-world");
+  const roomId = graph.places.find(
+    ({ ownerAgentId }) => ownerAgentId === "agent-0",
+  ).id;
+  async function go(id = "living") {
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(id));
+    await page.locator("#astral-place").waitFor();
   }
   async function open(name) {
-    await page.click("#entry-toggle");
     await page
-      .locator("#scene-actions")
+      .locator("#astral-place")
       .getByRole("button", { name, exact: true })
       .click();
   }
@@ -179,8 +177,8 @@ try {
     check(
       name,
       await page.evaluate(() => {
-        const d = document.getElementById("reader");
-        const c = document.getElementById("reader-content");
+        const d = document.getElementById("astral-reader");
+        const c = document.getElementById("astral-reader-content");
         return (
           document.documentElement.scrollWidth <= innerWidth &&
           (!d.open ||
@@ -191,46 +189,6 @@ try {
     );
   }
   await go();
-  check(
-    "local handwriting font is used for paper titles",
-    await page.locator("#brand-home").evaluate(async (brand) => {
-      await document.fonts.ready;
-      return (
-        [...document.fonts].some(
-          (font) =>
-            font.family === "Paper Nest Hand" && font.status === "loaded",
-        ) &&
-        getComputedStyle(brand).fontFamily.includes("Paper Nest Hand") &&
-        !getComputedStyle(document.body).fontFamily.includes("Paper Nest Hand")
-      );
-    }),
-  );
-  check(
-    "separate console return and no example entry",
-    (await page.locator("#console-return").isVisible()) &&
-      (await page.locator('a[href="/home-preview/"]').count()) === 0,
-  );
-  for (const id of ["board", "guide"]) {
-    const piece = page.locator(`[data-instance="${id}"]`);
-    await page.mouse.move(0, 0);
-    await page.locator("#brand-home").focus();
-    check(
-      `${id} has no permanent label`,
-      (await piece.locator(".object-ink").count()) === 0 &&
-        !(await piece.locator(".label").isVisible()),
-    );
-    await piece.hover();
-    check(
-      `${id} label appears on hover`,
-      await piece.locator(".label").isVisible(),
-    );
-    await page.mouse.move(0, 0);
-    await piece.focus();
-    check(
-      `${id} label appears on keyboard focus`,
-      await piece.locator(".label").isVisible(),
-    );
-  }
   await open("打开留言板");
   await page.locator("[data-board-open]").first().waitFor();
   check(
@@ -282,7 +240,7 @@ try {
       f.runtime.config.board.dailyComments === 12 &&
       (await page.locator('[name="dailyPosts"]').inputValue()) === "5",
   );
-  await page.click("#close-reader");
+  await page.click("#astral-close-reader");
   await open("打开留言板");
   await page.locator(".board-settings summary").click();
   let release;
@@ -301,16 +259,16 @@ try {
   });
   await page.click('[data-do="board-settings"]');
   await arrival;
-  await page.click("#close-reader");
+  await page.click("#astral-close-reader");
   release();
   await page.waitForResponse((r) => r.url().endsWith("/api/config"));
   check(
     "late settings response cannot reopen a closed reader",
-    !(await page.locator("#reader").evaluate((n) => n.open)) &&
+    !(await page.locator("#astral-reader").evaluate((n) => n.open)) &&
       (await page.locator(".board-preferences").count()) === 0,
   );
   await page.unroute("**/api/config");
-  await open("翻开参观小册");
+  await open("打开参观小册");
   await page.getByRole("button", { name: "后一页 →", exact: true }).click();
   check(
     "booklet advances and keeps keyboard focus",
@@ -321,63 +279,44 @@ try {
   );
   await shot("guide-desktop");
   await page.keyboard.press("Escape");
-  await page.click("#edit-toggle");
-  await page.locator('#object-strip [data-object="board"]').click();
-  check(
-    "toolbox selection retains focus",
-    await page.evaluate(
-      () => document.activeElement.dataset.object === "board",
-    ),
-  );
-  await page.locator('[data-instance="guide"]').focus();
-  await page.keyboard.press("Enter");
-  check(
-    "scene keyboard selects furniture without opening reader",
-    (await page
-      .locator('#object-strip [data-object="guide"]')
-      .getAttribute("aria-pressed")) === "true" &&
-      !(await page.locator("#reader").evaluate((n) => n.open)),
-  );
-  await shot("toolbox-desktop");
   for (const width of [320, 375, 390, 640, 1024, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await go();
-    await page.locator('[data-instance="board"]').hover();
-    await fits(`scene and hover fit ${width}`);
-    await page.click("#edit-toggle");
-    await fits(`toolbox fits ${width}`);
-    if (width === 390) await shot("toolbox-mobile");
-    await page.click("#edit-toggle");
     for (const [name, kind] of [
       ["打开留言板", "board"],
-      ["翻开参观小册", "guide"],
+      ["打开参观小册", "guide"],
     ]) {
       await open(name);
       if (kind === "board")
         await page.locator("[data-board-open]").first().waitFor();
       await fits(`${kind} fits ${width}`);
       if (width === 390) await shot(`${kind}-mobile`);
-      await page.click("#close-reader");
+      await page.click("#astral-close-reader");
     }
-    await go("room/agent-0");
-    await open("查看作品展示");
+    await go(roomId);
+    await open("查看作品");
     await page.locator(".home-text-card").first().waitFor();
     await fits(`works fit ${width}`);
     check(
       `long writing remains scrollable ${width}`,
       await page
-        .locator('[data-slot="work-1"] .home-text')
+        .locator("#astral-reader")
         .evaluate((n) => n.scrollHeight > n.clientHeight),
     );
     if (width === 390 || width === 1440) await shot(`works-${width}`);
     if (width === 1440) {
       const text = page.locator('[data-slot="work-1"] .home-text');
-      await text.evaluate((n) => (n.scrollTop = 250));
+      const scroll = await text.evaluate((n) => {
+        const dialog = n.closest("dialog");
+        dialog.scrollTop = 250;
+        return dialog.scrollTop;
+      });
+      assert.ok(scroll > 0);
       const previousParagraph = await text.elementHandle();
       await page.waitForResponse((response) => {
         const url = new URL(response.url());
         return (
-          url.pathname === "/api/home/overview" &&
+          url.pathname === "/api/gaia/astral-world" &&
           url.searchParams.get("paperReader") === "works" &&
           response.status() === 304
         );
@@ -385,8 +324,9 @@ try {
       check(
         "validated content keeps the same paragraph and its reading position",
         await text.evaluate(
-          (node, previous) => node === previous && node.scrollTop === 250,
-          previousParagraph,
+          (node, { previous, scroll }) =>
+            node === previous && node.closest("dialog").scrollTop === scroll,
+          { previous: previousParagraph, scroll },
         ),
       );
     }
@@ -436,13 +376,13 @@ try {
       await tabs.getByRole("button", { name: "作品", exact: true }).click();
       await page.locator(".home-text-card").first().waitFor();
     }
-    await page.click("#close-reader");
+    await page.click("#astral-close-reader");
   }
   await page.goto(base + "/?view=board");
   await page.locator("[data-board-open]").first().waitFor();
   check(
     "legacy board URL enters the home",
-    page.url().endsWith("/home-space/#living"),
+    page.url().endsWith("/home-space/#place/living"),
   );
   check("no external font or asset requests", external.length === 0);
   check("no script errors", errors.length === 0);

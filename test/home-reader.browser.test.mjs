@@ -63,8 +63,8 @@ test("leaving a pending Astral story library disposes it and reopening mounts it
     await import("/home-space/stories.mjs");
   });
   assert.deepEqual(storyReads, []);
-  assert.equal(await page.locator("#reader-content > *").count(), 0);
-  assert.equal(await page.locator("#reader-title").textContent(), "");
+  assert.equal(await page.locator("#astral-reader-content > *").count(), 0);
+  assert.equal(await page.locator("#astral-reader-title").textContent(), "");
 
   await page.evaluate(() => (location.hash = "place/study"));
   await shelf.press("Enter");

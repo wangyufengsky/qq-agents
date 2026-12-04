@@ -412,6 +412,8 @@ export function renderAstralScene(
     {
       id,
       name,
+      tagline,
+      nameplateBody,
       at,
       surface,
       scale = 1,
@@ -447,16 +449,22 @@ export function renderAstralScene(
       ...attributes,
       transform,
     });
-    if (name && !preview) {
-      const label = element("title");
-      label.textContent = name;
+    if ((name || tagline) && !preview) {
+      const label = element("title", {
+        "data-astral-tagline": tagline ? "" : undefined,
+        "data-astral-nameplate": nameplateBody ? "" : undefined,
+      });
+      label.textContent = nameplateBody || name;
       node.append(label);
     }
     node.append(...parts.filter(Boolean));
     if (!preview && onActivate && action) {
       node.setAttribute("role", "button");
       node.setAttribute("tabindex", "0");
-      node.setAttribute("aria-label", name || action);
+      node.setAttribute(
+        "aria-label",
+        tagline ? name + " · " + tagline : name || action,
+      );
       node.addEventListener("click", () => onActivate(action, { id, name }));
       node.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -526,6 +534,7 @@ export function renderAstralScene(
     .map(({ instanceId, id }) => instanceId ?? id)
     .filter((id) => id.startsWith("door-"))
     .map((id) => id.slice(5));
+  const { ownerName, roomNameplates } = place;
   for (const object of actualFurniture) {
     if (object.hidden) continue;
     const id = object.instanceId ?? object.id;
@@ -545,8 +554,29 @@ export function renderAstralScene(
     const dx = object.x - object.base.x;
     const dy = object.y - object.base.y;
     const ratio = object.w / object.base.w;
+    const hallOwnerId =
+      id.startsWith("door-") || id.startsWith("sign-")
+        ? id.slice(5)
+        : undefined;
+    const hallOwner =
+      roomNameplates &&
+      hallOwnerId &&
+      Object.hasOwn(roomNameplates, hallOwnerId)
+        ? roomNameplates[hallOwnerId]
+        : undefined;
+    const roomNameplate = area.decorations.tagline && id === "nameplate";
+    const hallNameplate = hallOwner && id.startsWith("sign-");
+    const tagline = roomNameplate
+      ? place.roomTagline
+      : hallNameplate
+        ? hallOwner.tagline
+        : undefined;
+    const nameplateBody =
+      tagline ||
+      (roomNameplate ? ownerName : hallNameplate ? hallOwner.name : undefined);
     let nameplateText;
-    if (area.decorations.tagline && id === "nameplate" && place.roomTagline) {
+    // Shared previews can outlive a publication revision.
+    if (nameplateBody && !(preview && shared)) {
       nameplateText = element("text", {
         x: 0,
         y: 7,
@@ -554,11 +584,11 @@ export function renderAstralScene(
         fill: fill("$ink"),
         "font-size": 3.6,
         "font-family": "sans-serif",
-        textLength: Array.from(place.roomTagline).length > 5 ? 17 : undefined,
+        textLength: Array.from(nameplateBody).length > 5 ? 17 : undefined,
         lengthAdjust: "spacingAndGlyphs",
         transform: object.flip ? "scale(-1 1) skewY(-24)" : "skewY(24)",
       });
-      nameplateText.textContent = place.roomTagline;
+      nameplateText.textContent = nameplateBody;
     }
     addPart(
       {
@@ -568,7 +598,10 @@ export function renderAstralScene(
         scale: scale * ratio,
         elevation: worldFurnitureElevation(id, baseRef),
         flip: object.flip,
-        name: object.name ?? catalog[object.asset]?.name ?? id,
+        tagline,
+        nameplateBody,
+        name:
+          hallOwner?.name ?? object.name ?? catalog[object.asset]?.name ?? id,
         at: [u + dx * 0.06 + dy * 0.035, v - dx * 0.06 + dy * 0.035],
         order: object.z,
       },

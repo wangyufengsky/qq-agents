@@ -1,14 +1,8 @@
 import { element as el } from "./dom.mjs";
 import { areaKind } from "./area-kinds.mjs";
 
-export function createDesktopControls({
-  root = document.getElementById("desktop-controls"),
-  api,
-  toast,
-}) {
-  const $ = (id) =>
-    root.querySelector(`[data-desktop-control="${id}"]`) ??
-    root.querySelector("#" + id);
+function createDesktopControls({ root, api, toast }) {
+  const $ = (id) => root.querySelector(`[data-desktop-control="${id}"]`);
   let desktopState = null;
   let desktopRequest = 0;
   let desktopTimer;
@@ -99,17 +93,7 @@ export function createDesktopControls({
     refreshDesktopControls(desktopState ? !desktopState.enabled : undefined);
   $("desktop-reopen").onclick = () => refreshDesktopControls(true);
   return {
-    get revision() {
-      return desktopRequest;
-    },
-    apply(status, revision = desktopRequest) {
-      if (status && revision === desktopRequest && !desktopChanging)
-        applyDesktopStatus(status);
-    },
     refresh: refreshDesktopControls,
-    pause() {
-      clearTimeout(desktopTimer);
-    },
     reset() {
       clearTimeout(desktopTimer);
       desktopRequest++;
@@ -120,10 +104,6 @@ export function createDesktopControls({
 }
 
 export function mountDesktopSettings(root, context) {
-  if (!context.astral) {
-    void desktopSettings(root, context);
-    return;
-  }
   const controlsRoot = el("div", "astral-desktop-controls");
   for (const [tag, id, label] of [
     ["button", "desktop-toggle", "桌面小窝"],

@@ -1420,6 +1420,7 @@ test("20 Astral previews share stock definitions and keep their own colors and e
       json: {
         worldId: "synthetic-shared-sprite",
         entryPlaceId: null,
+        homeRooms: [],
         places: Array.from({ length: count }, (_, index) =>
           fixturePlace(index),
         ),
@@ -1644,7 +1645,7 @@ test("Astral World supports mobile gestures, keyboard island navigation and proj
     ".astral-console",
     ".astral-map-toolbar button",
     ".astral-list a",
-    ".astral-paper-link",
+    "#astral-home-directory summary",
   ];
   async function assertMobileTargets(selectors) {
     assert.equal(

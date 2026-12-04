@@ -32,12 +32,8 @@ body:has(#astral-home:not([hidden])) {
 #astral-home *::after {
   box-sizing: border-box;
 }
-#astral-home [hidden],
-#paper-home[hidden] {
+#astral-home [hidden] {
   display: none !important;
-}
-#paper-home:not([hidden]) {
-  display: contents;
 }
 #astral-home h1,
 #astral-home h2,
@@ -486,12 +482,6 @@ body:has(#astral-home:not([hidden])) {
 .astral-empty {
   margin-top: 12px;
 }
-@media (--home-short-landscape) {
-  .editing .paper-return {
-    grid-column: -2;
-    grid-row: 1;
-  }
-}
 
 .astral-dialog {
   width: min(850px, calc(100% - 26px));
@@ -735,9 +725,7 @@ body:has(#astral-home:not([hidden])) {
   width: min(62px, 100%);
 }
 
-/* Shared facility content also serves the paper shell until it is retired. */
-.astral-room-reader[data-kind="letters"],
-#reader[data-kind="letters"] {
+.astral-room-reader[data-kind="letters"] {
   width: min(760px, calc(100% - 32px));
 }
 
@@ -1011,7 +999,7 @@ body:has(#astral-home:not([hidden])) {
   color: #583721;
   box-shadow: 0 3px 12px #291b3040;
 }
-:is(#astral-home, #paper-home) .home-connection-notice button,
+#astral-home .home-connection-notice button,
 #astral-home [data-astral-facility-feedback] button,
 #astral-home #astral-scene-status button,
 #astral-home #astral-topology-status button {

@@ -42,8 +42,6 @@ const mediaBreakpoints = {
   "--home-compact": "(max-width: 640px)",
   "--home-narrow": "(max-width: 740px)",
   "--home-shell-narrow": "(max-width: 760px)",
-  "--room-medium": "(max-width: 900px) and (min-height: 501px)",
-  "--home-short-landscape": "(max-height: 600px) and (min-aspect-ratio: 1/1)",
   "--stories-compact": "(max-width: 620px)",
   "--stories-narrow": "(max-width: 850px)",
   "--stories-medium": "(max-width: 1480px)",
@@ -124,13 +122,14 @@ export async function servePackagedFile(
 }
 
 // Only packaged shells and assets are served. No user-controlled filesystem paths.
+const liveShells = new Map([
+  ["", "index.html"],
+  ["stories/", "stories.html"],
+]);
 const previewFiles = new Set([
-  "app.mjs",
   "catalog.mjs",
   "scene.mjs",
   "templates.mjs",
-  "paper-board.mjs",
-  "style.css",
   ...Object.values(catalog).map((asset) => asset.file),
 ]);
 const liveFiles = new Set([
@@ -148,9 +147,7 @@ const liveFiles = new Set([
   ...["world", "design", "art", "blueprint", "scene", "topology", "pet"].map(
     (name) => `astral-${name}.mjs`,
   ),
-  "app.mjs",
   "astral-world.css",
-  "book.mjs",
   "dom.mjs",
   "habitat.js",
   "home-api-lease.mjs",
@@ -161,7 +158,6 @@ const liveFiles = new Set([
   "home-panels.mjs",
   "home-reader.mjs",
   "home-router.mjs",
-  "interiors.css",
   "interiors.mjs",
   "lazy-module.js",
   "letters.css",
@@ -169,13 +165,11 @@ const liveFiles = new Set([
   "paper-nest-hand-common.woff2",
   "projection-poll.mjs",
   "responsive.css",
-  "scene-decoration.mjs",
   "social.css",
   "social.mjs",
   "stories.css",
   "stories.mjs",
   "story-header.webp",
-  "style.css",
 ]);
 
 /**
@@ -204,17 +198,12 @@ export async function serveHomePreview(req, res, url, buildQuery) {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { ...headers, allow: "GET, HEAD" });
     res.end();
-  } else if (pathname === prefix) {
+  } else if (live && pathname === prefix) {
     res.writeHead(302, { ...headers, location: prefix + "/" });
     res.end();
   } else {
     const resource = pathname.slice(prefix.length + 1);
-    const shell =
-      resource === ""
-        ? "index.html"
-        : live && resource === "stories/"
-          ? "stories.html"
-          : null;
+    const shell = live ? liveShells.get(resource) : undefined;
     if (!shell && !(live ? liveFiles : previewFiles).has(resource)) {
       res.writeHead(404, headers);
       res.end();

@@ -211,7 +211,7 @@ test("registered public observatory uses real scene furniture, HTTP validators a
       await page.goto(base + "/home-space/#observatory");
       await page.waitForURL(base + "/home-space/#place/observatory");
       assert.equal(await worldTelescope.getAttribute("data-ref"), part);
-      assert.equal(await page.locator("#paper-home").isVisible(), false);
+      assert.equal(await page.locator("#paper-home").count(), 0);
       await worldTelescope.click();
       await dialog.waitFor();
       assert.deepEqual(errors, []);

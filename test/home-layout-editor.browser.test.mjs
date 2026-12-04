@@ -95,7 +95,26 @@ test("the Astral furniture editor persists and undoes a draft, confirms closing 
   );
   assert.equal(runtime.home.read("living").layout.palette, "blue");
 
-  await dialog.locator("summary").click();
+  const more = dialog.locator('[data-home-editor="editor-more"]');
+  async function openMore() {
+    if (!(await more.evaluate((panel) => panel.open)))
+      await more.locator("summary").click();
+  }
+  await openMore();
+  await dialog.getByRole("button", { name: "恢复默认草稿" }).click();
+  assert.equal(await palette.inputValue(), "cream");
+  assert.equal(runtime.home.read("living").layout.palette, "blue");
+  await openMore();
+  const discard = dialog.getByRole("button", { name: "放弃草稿并重读" });
+  page.once("dialog", (message) => message.accept());
+  await discard.click();
+  await page.waitForFunction(
+    () =>
+      window.document.querySelector('[data-home-editor="palette"]').value ===
+      "blue",
+  );
+
+  await openMore();
   await dialog.getByRole("button", { name: "撤销最近一次保存" }).click();
   await dialog.getByText("已生成撤销后的新版本。", { exact: true }).waitFor();
   assert.equal(runtime.home.read("living").layout.palette, "cream");
@@ -115,6 +134,62 @@ test("the Astral furniture editor persists and undoes a draft, confirms closing 
 
   await editorEntry.click();
   await strips.locator("svg").first().waitFor();
+  const previous = runtime.home.read("living");
+  runtime.home.saveShared("living", {
+    layout: { ...previous.layout, palette: "blue" },
+    expectedRevision: previous.layoutRevision,
+    rosterRevision: previous.rosterRevision,
+    requestId: "astral-other-window-edit",
+  });
+  const lateLayout = Promise.withResolvers();
+  await page.route(
+    layoutEndpoint,
+    async (route) => {
+      const response = await route.fetch();
+      await lateLayout.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const isLayout = (request, method) =>
+    new URL(request.url()).pathname === "/api/home/scene" &&
+    request.method() === method;
+  try {
+    await Promise.all([
+      page.waitForRequest((request) => isLayout(request, "GET")),
+      page.evaluate(() => window.dispatchEvent(new Event("online"))),
+    ]);
+    await palette.selectOption("rose");
+    const received = page.waitForResponse((response) =>
+      isLayout(response.request(), "GET"),
+    );
+    lateLayout.resolve();
+    await (await received).finished();
+  } finally {
+    lateLayout.resolve();
+  }
+  const rejectedWrite = page.waitForResponse((response) =>
+    isLayout(response.request(), "PUT"),
+  );
+  await save.click();
+  const rejection = await rejectedWrite;
+  assert.equal(rejection.status(), 409);
+  assert.equal(
+    rejection.request().postDataJSON().expectedRevision,
+    previous.layoutRevision,
+  );
+  await dialog.getByText(/已有新版本/).waitFor();
+  assert.equal(await palette.inputValue(), "rose");
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(runtime.home.read("living").layout.palette, "blue");
+  await openMore();
+  page.once("dialog", (message) => message.accept());
+  await discard.click();
+  await page.waitForFunction(
+    () =>
+      window.document.querySelector('[data-home-editor="palette"]').value ===
+      "blue",
+  );
   await page.route(layoutEndpoint, async (route) => {
     if (route.request().method() === "PUT")
       await route.fulfill({
@@ -123,12 +198,12 @@ test("the Astral furniture editor persists and undoes a draft, confirms closing 
       });
     else await route.continue();
   });
-  await palette.selectOption("blue");
+  await palette.selectOption("rose");
   await save.click();
   await dialog.waitFor({ state: "hidden" });
   await page.locator("#astral-gate").waitFor();
   assert.equal(await strips.locator("svg").count(), 0);
   assert.equal(await dialog.locator(".astral-furniture-preview").count(), 0);
-  assert.equal(runtime.home.read("living").layout.palette, "cream");
+  assert.equal(runtime.home.read("living").layout.palette, "blue");
   assert.deepEqual(errors, []);
 });

@@ -32,15 +32,14 @@ Windows 场景截图用系统 .NET Framework 4.x 编译器从发布中的源码�
 
 ```sh
 node --test --test-timeout=120000 test/home-phase-one.test.mjs
-CHROME_PATH="<浏览器可执行文件>" node test/home-display.browser.mjs
-CHROME_PATH="<浏览器可执行文件>" node test/home-performance.browser.mjs
+QQ_SCREENSHOT_BROWSER="<浏览器可执行文件>" node --test --test-timeout=120000 test/astral-{world,bookmarks,facility-loading,nameplates}.browser.test.mjs test/home-layout-editor.browser.test.mjs
 HOME_BASELINE_ROOT="<升级前精确提交的代码目录>" node test/home-upgrade.mjs
 npm run verify
 ```
 
 `home-upgrade.mjs` 要求旧代码具有可验证且干净的 Git 身份或构建清单，拒绝与当前代码相同的路径、提交或构建摘要，并在报告记录两端身份及当前修改状态。它自动创建合成数据目录，检查旧介绍、布局、非默认额度和留言板升级后保留，新能力保持关闭；保存升级前后两个一致快照，在独立目录恢复旧快照运行旧代码，再从保留的新快照恢复新内容。恢复目录缺少配置时立即失败，不用测试默认值补齐。不会对运行实例执行迁移或回滚。
 
-浏览器脚本的输出目录可通过 `HOME_PERFORMANCE_OUTPUT` 指定，报告只含合成测试结果。资源统计为当前浏览器实际响应的编码字节；耗时包含测试机、本机回环网络和动画，不能外推为真实手机、QQ 内置浏览器或移动网络速度。文字对比度检查覆盖三种配色下选中/未选中书签和页脚入口，并合成透明背景；键盘焦点、窄屏、减少动态、字体/素材失败另外检查。这不是整站 WCAG 认证。
+当前使用临时数据库和合成角色跑 Chromium 回归，覆盖旧书签、设施按需加载和星屿布置。下文的性能、纸页样式及可访问性数据属于当期验收，旧脚本可从[批次 8 合并版本](https://github.com/wangyufengsky/qq-agents/tree/a9adf67f5e2b5a4e324e69845e9060bbf653983d) 复查。
 
 ## 恢复与回滚操作契约
 

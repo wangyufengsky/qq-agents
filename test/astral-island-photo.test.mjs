@@ -157,11 +157,15 @@ test("current island photos are local at capture and remain shareable as histori
   );
 });
 
-test("current island selection rejects a remote ID, paper mode, extra pages and social capture", async (t) => {
+test("current island selection normalizes the legacy style while keeping local authorization", async (t) => {
   const f = setup(t);
   const schema = homeDefinitions.room_scene_view[1];
   assert.equal(schema.safeParse({ ...args, placeId: "garden" }).success, false);
-  assert.equal(schema.safeParse({ ...args, style: "paper" }).success, false);
+  assert.equal(schema.safeParse({ ...args, style: "paper" }).success, true);
+  assert.equal(
+    schema.safeParse({ ...args, style: "paper", page: 2 }).success,
+    false,
+  );
   assert.equal(schema.safeParse({ ...args, page: 2 }).success, false);
   const placeId = newIsland(f.runtime, "星砂岛");
   await act(f, "move", placeId);
@@ -172,10 +176,22 @@ test("current island selection rejects a remote ID, paper mode, extra pages and 
     /HOME_SOURCE_DENIED/,
   );
   f.ctx.runtimeKind = originalKind;
-  await assert.rejects(
-    homeSceneView(f.runtime, f.ctx, { ...args, style: "paper" }),
-    /HOME_SCENE_INVALID/,
+  const result = await homeSceneView(
+    f.runtime,
+    f.ctx,
+    { ...args, style: "paper" },
+    async (scene) => {
+      assert.equal(scene.style, "astral");
+      assert.equal(scene.place.id, placeId);
+      return png;
+    },
   );
+  const photo = result.content ? JSON.parse(result.content[0].text) : result;
+  assert.equal(photo.imageAvailable, true);
+  assert.equal(photo.style, "astral");
+  assert.equal(photo.requestedStyle, "paper");
+  assert.match(photo.notice, /style=paper.*星屿/);
+  assert.equal(photo.mediaId, undefined);
 });
 
 test("leaving and returning to the same island while the renderer runs invalidates the capture", async (t) => {

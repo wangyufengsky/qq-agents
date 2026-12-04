@@ -55,7 +55,6 @@ test("Astral opens every facility and directory panel without loading the paper 
       page.on("request", (request) =>
         requested.add(new URL(request.url()).pathname),
       );
-      await page.route("**/home-space/app.mjs", (route) => route.abort());
       const reader = page.locator("#astral-reader");
       const facilities = page.locator("#astral-place");
       async function assertFits(panel) {
@@ -143,7 +142,7 @@ test("Astral opens every facility and directory panel without loading the paper 
       assert.ok(requested.has("/home-space/astral-facility.mjs"));
       assert.equal(requested.has("/home-space/app.mjs"), false);
       assert.equal(requested.has("/home-preview/paper-board.mjs"), false);
-      assert.equal(await page.locator("#paper-home").isVisible(), false);
+      assert.equal(await page.locator("#paper-home").count(), 0);
       assert.equal(
         await page.evaluate(() => {
           const ids = [...document.querySelectorAll("[id]")].map(

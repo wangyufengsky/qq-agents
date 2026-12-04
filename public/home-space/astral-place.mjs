@@ -76,10 +76,14 @@ function actionHref(place, action) {
   return action === "garden" ? gardenHref(place) : areaAction(action)?.href;
 }
 
-function hallPage(place, requestedPage) {
-  const owners = place.sceneObjects
+function hallOwners(place) {
+  return place.sceneObjects
     .filter(({ id }) => id.startsWith("door-"))
     .map(({ id }) => id.slice(5));
+}
+
+function hallPage(place, requestedPage) {
+  const owners = hallOwners(place);
   const count = Math.max(1, Math.ceil(owners.length / hallPageSize));
   const page = Math.min(requestedPage, count);
   const residentIds = owners.slice(
@@ -93,6 +97,14 @@ function hallPage(place, requestedPage) {
       : true,
   );
   return { page, count, residentIds, sceneObjects };
+}
+
+function roomHallHref(places, ownerAgentId) {
+  const hall = places.get("hall");
+  if (!hall) return;
+  const index = hallOwners(hall).indexOf(ownerAgentId);
+  if (index >= 0)
+    return astralHref(hall.id, { page: Math.floor(index / hallPageSize) + 1 });
 }
 
 export function createAstralPlace({
@@ -119,10 +131,10 @@ export function createAstralPlace({
   let placeView, gardenArt, sceneCleanup, hallPageNumber;
 
   function visit(id, owner) {
-    const { places } = data.current;
+    const { viewPlaces } = data.current;
     const target =
-      places.get(id) ??
-      (id.startsWith("room:") && ownedAstralRoom(places, owner));
+      viewPlaces.get(id) ??
+      (id.startsWith("room:") && ownedAstralRoom(viewPlaces, owner));
     if (target) location.assign(astralHref(target.id));
     else announce("这个入口目前没有可用地点。");
   }
@@ -169,9 +181,9 @@ export function createAstralPlace({
     if (!token) return;
     // A world poll can replace the scene while the facility module loads.
     trigger = findTrigger();
-    const { places, scene } = data.current;
+    const { viewPlaces, scene } = data.current;
     if (!fromDirectory) {
-      place = places.get(place.id);
+      place = viewPlaces.get(place.id);
       if (!trigger || !place) return;
     }
     if (facility) {
@@ -397,7 +409,7 @@ export function createAstralPlace({
       shared: true,
       gardenArt,
       onActivate(action, detail) {
-        const { world, places } = data.current;
+        const { world, places, viewPlaces } = data.current;
         const trigger = stage.querySelector(
           `[data-instance="${CSS.escape(detail?.id || "")}"]`,
         );
@@ -419,13 +431,17 @@ export function createAstralPlace({
         const owner = action.startsWith("room:") ? action.slice(5) : null;
         const destinationId = action === "back" ? world.entryPlaceId : action;
         const destination = owner
-          ? ownedAstralRoom(places, owner)
+          ? ownedAstralRoom(viewPlaces, owner)
           : areaKind(places.get(destinationId)?.kind).route.worldDestination
             ? places.get(destinationId)
             : undefined;
-        const href = destination
-          ? placeHref(destination.id)
-          : actionHref(place, action);
+        const hallHref =
+          action === "back" && !places.has(place.id)
+            ? roomHallHref(places, place.ownerAgentId)
+            : undefined;
+        const href =
+          hallHref ||
+          (destination ? placeHref(destination.id) : actionHref(place, action));
         if (href) {
           location.assign(href);
           return;
@@ -620,7 +636,7 @@ export function createAstralPlace({
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
     let heading;
-    let place = current.places.get(id);
+    let place = current.viewPlaces.get(id);
     if (!place) {
       sceneCleanup?.();
       sceneCleanup = undefined;
