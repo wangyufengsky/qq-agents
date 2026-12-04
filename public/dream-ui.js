@@ -22,7 +22,7 @@ const dreamStatusLabels = {
   RETRY_WAIT: "待重试",
 };
 const dreamInspirationLabels = {
-  home_decor: "纸页小窝布置",
+  home_decor: "星屿小窝布置",
   garden: "花园",
   diary: "日记",
   project: "项目",
@@ -490,7 +490,7 @@ async function renderDreams() {
           const themes = JSON.parse(story.themes_json);
           const inspirations = JSON.parse(story.inspirations_json);
           const published = story.published_room_slot
-            ? `<p class="hint">纸页小窝槽位 ${esc(story.published_room_slot)}${story.published_at ? ` · ${esc(story.published_at)}` : ""}</p>`
+            ? `<p class="hint">星屿小窝槽位 ${esc(story.published_room_slot)}${story.published_at ? ` · ${esc(story.published_at)}` : ""}</p>`
             : "";
           return `<details class="dream-story"><summary>
             <span class="dream-tag">虚构梦境 · 非现实事件</span><strong class="dream-story-title" title="${esc(story.title)}">${esc(story.title)}</strong>

@@ -124,7 +124,7 @@ export function createFrameworkStateController({
         ? "连接管理台失败，正在重试。"
         : value.busy
           ? "另一个桌面小窝正在使用这个实例。"
-          : "请在管理台的纸页小窝里开启桌面小窝。",
+          : "请在管理台「星屿小窝 → 小窝目录 → 桌面小窝设置」中开启桌面小窝。",
     };
     const browserControl = value.room?.browserControl;
     if (value.room?.roomEpoch !== context.remoteState?.roomEpoch)

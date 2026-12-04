@@ -58,7 +58,7 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
   notice.setAttribute("role", "status");
   let timer, request;
   const lease = createVisibleLease(viewLifetime, () => void refresh());
-  let paperDemand, validator;
+  let homeDemand, validator;
   let validation = 0;
   let failures = 0;
   root.addEventListener(
@@ -86,20 +86,20 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
     request = undefined;
   }
 
-  function registerPaper(demand) {
-    paperDemand = demand;
+  function registerHomeProjection(demand) {
+    homeDemand = demand;
     forget();
     abandonRequest();
     return () => {
-      paperDemand = undefined;
+      homeDemand = undefined;
       forget();
     };
   }
 
   async function fetchProjection(endpoint, options) {
-    const paper = paperDemand?.();
+    const home = homeDemand?.();
     const url = new URL(endpoint, location.href);
-    for (const [key, value] of paper?.params ?? [])
+    for (const [key, value] of home?.params ?? [])
       url.searchParams.set(key, value);
     const snapshot = validator?.url === url.href ? validator : undefined;
     const generation = validation;
@@ -124,16 +124,16 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
       etag,
       url: url.href,
       generation,
-      paper,
+      home,
       signal: options.signal,
     };
   }
 
-  async function accept(result, { paper = true } = {}) {
+  async function accept(result) {
     if (result.generation !== validation || result.signal?.aborted) return;
     if (result.etag)
       validator = { url: result.url, etag: result.etag, value: result.value };
-    if (paper) await result.paper?.receive(result.value, result.signal);
+    await result.home?.receive(result.value, result.signal);
   }
 
   function reset() {
@@ -236,6 +236,6 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
     fetch: fetchProjection,
     accept,
     forget,
-    registerPaper,
+    registerHomeProjection,
   };
 }

@@ -73,7 +73,7 @@ export function createHomeReader(dialog, { context, onClose }) {
       scrollContainer: dialog,
       signal: entry.controller.signal,
       active: () => current === entry && dialog.open,
-      setPaperProof: (request) => (entry.paperProof = request),
+      setContentProof: (request) => (entry.contentProof = request),
     });
     if (current === entry) entry.dispose = dispose;
     else dispose?.();
@@ -118,9 +118,9 @@ export function createHomeReader(dialog, { context, onClose }) {
     get action() {
       return current?.action;
     },
-    paperReading() {
+    activeReading() {
       const entry = current;
-      const receive = entry?.paperProof?.();
+      const receive = entry?.contentProof?.();
       if (receive)
         return {
           action: entry.action,

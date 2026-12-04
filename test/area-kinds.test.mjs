@@ -38,7 +38,7 @@ class Element {
   }
 }
 
-test("an observatory can add a paper template, Astral art and an entry by registering one area", (t) => {
+test("an observatory can add a layout template, Astral art and an entry by registering one area", (t) => {
   const kind = "observatory";
   const part = "test-observatory-telescope";
   const asset = "guide";
@@ -68,7 +68,7 @@ test("an observatory can add a paper template, Astral art and an entry by regist
     },
     route: {
       worldDestination: true,
-      paper: { ...areaKind("study").route.paper, path: kind },
+      layout: { ...areaKind("study").route.layout, path: kind },
     },
   };
   t.after(() => {

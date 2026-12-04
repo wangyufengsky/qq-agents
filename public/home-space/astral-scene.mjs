@@ -220,7 +220,7 @@ function furniture(place) {
     return place.sceneObjects ?? [];
   const type = place.layout.sceneId;
   const ids = place.residentIds ?? [];
-  const capacity = areaKind(type).route.paper?.residentsPerPage;
+  const capacity = areaKind(type).route.layout?.residentsPerPage;
   const templates = capacity
     ? Array.from(
         { length: Math.max(1, Math.ceil(ids.length / capacity)) },

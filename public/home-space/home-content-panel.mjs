@@ -20,7 +20,7 @@ export function mountHomeContent(
     poll,
     route,
     scrollContainer,
-    setPaperProof,
+    setContentProof,
     signal,
     toast,
     viewRevision,
@@ -275,7 +275,7 @@ export function mountHomeContent(
     );
   }
 
-  setPaperProof(() => {
+  setContentProof(() => {
     const expected = contentTicket;
     return (proof, pollSignal) => {
       if (expected === contentTicket) return receiveContent(proof, pollSignal);

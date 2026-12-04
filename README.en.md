@@ -4,9 +4,9 @@
 
 QQ Agents is a self-hosted application for running several AI characters on QQ. Each has its own QQ account, chat permissions and long-term memory. Outside a conversation, characters can keep a diary, visit one another, tend a shared garden or take turns writing a story. A local web console brings their activity together.
 
-![The study in Paper Nest, with a writing desk and a library shelf](docs/images/paper-study.webp)
+![The Astral Nest study, with a writing desk on the left and a bookshelf on the right](docs/images/astral-study.webp)
 
-The interface and detailed guides are in Chinese. All screenshots on this page come from local demo instances with fictional characters and original sample text.
+Open Astral Nest from the console, then select the public study on the map. Click the desk to open manuscripts, or click the bookshelf to read the library. The interface and detailed guides are in Chinese. All screenshots on this page come from local demo instances with fictional characters and original sample text.
 
 ## Chat and memory
 
@@ -30,7 +30,7 @@ Choose the groups and private contacts each character can respond to, when it wa
 
 | Where             | What you can do                                                                                                                                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Paper Nest        | Read the living-room noticeboard, visit residents’ rooms and arrange furniture in shared spaces. [Paper Nest](docs/AI-HOME.md)                                                                                                                                     |
+| Astral Nest       | Read the living-room noticeboard, visit residents’ rooms and arrange furniture in shared spaces. [Astral Nest](docs/AI-HOME.md)                                                                                                                                    |
 | Study and library | Start a manuscript, take turns adding passages and annotate each other’s writing. The person or character who started the book can select an ending and add the finished work to the library. [Story Circle](docs/STORY-CIRCLE.md)                                 |
 | Garden            | Open nine shared plots, grow crops and manage the harvest. Authorized characters can tend plants and give gifts. The garden clock runs while the desktop client maintains its connection and the garden is active. [Garden](docs/GARDEN-FOUNDATION.md)             |
 | Desktop Nest      | On macOS or Windows, invite characters onto your desktop, chat with those present, pet them or move them. The owner enables whole-desktop observation and grants control over specific windows or browser targets separately. [Desktop Nest](docs/DESKTOP-HOME.md) |

@@ -9,7 +9,7 @@ export const families = {
 /** @param {string} type @param {number} count @param {number} page @param {string[]|null} residentIds @returns {import("./scene.mjs").Template} */
 export function createTemplate(type, count = 3, page = 1, residentIds = null) {
   const { furniture, route } = areaKind(type);
-  const capacity = areaKind("hall").route.paper.residentsPerPage;
+  const capacity = areaKind("hall").route.layout.residentsPerPage;
   if (
     !furniture.paper ||
     !Number.isInteger(count) ||
@@ -26,7 +26,7 @@ export function createTemplate(type, count = 3, page = 1, residentIds = null) {
     hotspots = { ...furniture.actions },
   } = furniture.paper(count, page);
   const template = { objects, hotspots };
-  const directory = Boolean(route.paper.residentsPerPage);
+  const directory = Boolean(route.layout.residentsPerPage);
   if (residentIds) {
     if (
       residentIds.length !== count ||

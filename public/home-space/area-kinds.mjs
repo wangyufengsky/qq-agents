@@ -19,7 +19,7 @@
  * @property {(id:string,asset:string,index:number,count:number) => WorldFurniture|undefined} [dynamic]
  */
 /**
- * @typedef {Object} PaperRoute
+ * @typedef {Object} LayoutRoute
  * @property {number} [residentsPerPage]
  */
 /**
@@ -32,7 +32,7 @@
  * @property {Point[]} residentSlots
  * @property {{plots?:boolean,roomChat?:boolean}} panels
  * @property {{facility:"local"|"garden",sceneType:string,editLabel?:string}} openParams
- * @property {{paper?:PaperRoute,worldDestination?:boolean,ownedRoom?:boolean}} route
+ * @property {{layout?:LayoutRoute,worldDestination?:boolean,ownedRoom?:boolean}} route
  * @property {{base:Decoration[],always:Decoration[],tagline?:boolean}} decorations
  * @property {(id:string) => IslandAppearance} [appearance]
  * @property {Record<string,import("./room-presets.mjs").RoomPresetId>} [presets]
@@ -474,7 +474,7 @@ export const areaKinds = {
     },
     route: {
       worldDestination: true,
-      paper: {},
+      layout: {},
     },
     decorations: interiorDecorations,
   },
@@ -492,7 +492,7 @@ export const areaKinds = {
     openParams: { ...defaults.openParams, editLabel: "布置空间" },
     route: {
       worldDestination: true,
-      paper: {},
+      layout: {},
     },
     decorations: {
       ...interiorDecorations,
@@ -512,7 +512,7 @@ export const areaKinds = {
     },
     route: {
       worldDestination: true,
-      paper: { residentsPerPage: hallPageSize },
+      layout: { residentsPerPage: hallPageSize },
     },
     decorations: interiorDecorations,
   },
@@ -535,7 +535,7 @@ export const areaKinds = {
     },
     route: {
       ownedRoom: true,
-      paper: {},
+      layout: {},
     },
     decorations: {
       ...interiorDecorations,

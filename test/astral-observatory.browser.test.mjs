@@ -13,8 +13,8 @@ import { config, fixture } from "./helpers.mjs";
 
 const kind = "observatory";
 const worldPath = "/api/gaia/astral-world";
-const worldProjection = worldPath + "?paperType=" + kind;
-const paperProjection = "/api/home/overview?paperType=" + kind;
+const worldProjection = worldPath + "?homeType=" + kind;
+const overviewProjection = "/api/home/overview?homeType=" + kind;
 const scenePath = "/api/home/scene?type=" + kind;
 
 function observatory(findArea, id) {
@@ -65,8 +65,8 @@ function observatory(findArea, id) {
     openParams: { facility: "local", sceneType: id },
     route: {
       worldDestination: true,
-      paper: {
-        ...findArea("living").route.paper,
+      layout: {
+        ...findArea("living").route.layout,
         path: id,
         title: "观景台",
         actions: ["guide"],
@@ -85,7 +85,7 @@ async function capture(page, name) {
   await page.screenshot({ path: path.join(directory, name + ".png") });
 }
 
-test("registered public observatory uses real scene furniture, HTTP validators and paper actions", async (t) => {
+test("registered public observatory uses real scene furniture, HTTP validators and layout actions", async (t) => {
   const { area, part, shapes } = observatory(areaKind, kind);
   areaKinds[kind] = area;
   library[part] = shapes;
@@ -135,10 +135,10 @@ test("registered public observatory uses real scene furniture, HTTP validators a
 
   const tags = new Map();
   let revision;
-  for (const route of [worldProjection, paperProjection]) {
+  for (const route of [worldProjection, overviewProjection]) {
     const response = await read(route);
     assert.equal(response.status, 200);
-    const value = (await response.json()).paperProjection.scene;
+    const value = (await response.json()).homeProjection.scene;
     revision ??= value.revision;
     assert.ok(revision);
     assert.equal(value.revision, revision);
@@ -245,12 +245,12 @@ test("registered public observatory uses real scene furniture, HTTP validators a
   const blocked = await read(scenePath);
   assert.equal(blocked.status, 403);
   assert.equal((await blocked.json()).error, "HOME_SOURCE_DENIED");
-  for (const route of [worldProjection, paperProjection]) {
+  for (const route of [worldProjection, overviewProjection]) {
     const rechecked = await read(route, tags.get(route));
     assert.equal(rechecked.status, 200);
     assert.notEqual(rechecked.headers.get("etag"), tags.get(route));
     const value = await rechecked.json();
-    assert.equal(value.paperProjection.scene, null);
+    assert.equal(value.homeProjection.scene, null);
     if (route === worldProjection)
       assert.equal(
         value.places.some(({ id }) => id === kind),

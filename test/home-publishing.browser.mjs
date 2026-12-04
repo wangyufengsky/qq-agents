@@ -241,7 +241,7 @@ try {
   );
   const readerProjection = (url) =>
     url.pathname === "/api/gaia/astral-world" &&
-    url.searchParams.get("paperReader") === "intro";
+    url.searchParams.get("homeReader") === "intro";
   const checked = await page.waitForResponse(
     (response) =>
       readerProjection(new URL(response.url())) && response.status() === 304,
@@ -271,7 +271,7 @@ try {
     });
     return {
       status: response.status,
-      scoped: Object.hasOwn(await response.json(), "paperProjection"),
+      scoped: Object.hasOwn(await response.json(), "homeProjection"),
     };
   }, token);
   assert.deepEqual(ordinary, { status: 200, scoped: false });
