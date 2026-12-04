@@ -3,7 +3,7 @@ import test from "node:test";
 import { createServer } from "../src/server.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-test("world and paper validate conditional requests for the exact authorized reader", async (t) => {
+test("world and home validate conditional requests for the exact authorized reader", async (t) => {
   const cfg = config(2);
   cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
   cfg.agents[0].subject.enabled = true;
@@ -41,7 +41,7 @@ test("world and paper validate conditional requests for the exact authorized rea
     source: "original-text",
   });
 
-  const scope = "?paperType=room&paperOwner=agent-0&paperReader=intro";
+  const scope = "?homeType=room&homeOwner=agent-0&homeReader=intro";
   const overview = "/api/home/overview";
   const world = "/api/gaia/astral-world";
   const content = "/api/home/content?agentId=agent-0&reader=intro";
@@ -62,7 +62,7 @@ test("world and paper validate conditional requests for the exact authorized rea
     assert.equal(initial.headers.get("cache-control"), "no-store");
     const tag = initial.headers.get("etag");
     const projection = await initial.json();
-    const proof = projection.paperProjection.content;
+    const proof = projection.homeProjection.content;
     assert.equal(proof.revision, body.revision);
     assert.equal(proof.ownerAgentId, body.ownerAgentId);
     assert.equal(proof.identityGeneration, body.identityGeneration);
@@ -113,10 +113,10 @@ test("world and paper validate conditional requests for the exact authorized rea
   assert.equal(changed.status, 200);
   const current = await changed.json();
   assert.equal(
-    current.paperProjection.scene.revision,
-    initial.paperProjection.scene.revision,
+    current.homeProjection.scene.revision,
+    initial.homeProjection.scene.revision,
   );
-  assert.notEqual(current.paperProjection.content.revision, body.revision);
+  assert.notEqual(current.homeProjection.content.revision, body.revision);
   assert.ok(
     !(await read(content).then((r) => r.text())).includes("合成验收正文"),
   );
@@ -125,16 +125,16 @@ test("world and paper validate conditional requests for the exact authorized rea
   const privateView = await read(overview + scope, changed.headers.get("etag"));
   assert.equal(privateView.status, 200);
   const privateTag = privateView.headers.get("etag");
-  const privateProof = (await privateView.json()).paperProjection.content;
+  const privateProof = (await privateView.json()).homeProjection.content;
   assert.notEqual(
     privateProof.revision,
-    current.paperProjection.content.revision,
+    current.homeProjection.content.revision,
   );
 
-  const study = world + "?paperType=study";
+  const study = world + "?homeType=study";
   const openedStudy = await read(study);
   assert.equal(
-    (await openedStudy.json()).paperProjection.scene.capabilities.read,
+    (await openedStudy.json()).homeProjection.scene.capabilities.read,
     true,
   );
   runtime.gaia
@@ -143,10 +143,10 @@ test("world and paper validate conditional requests for the exact authorized rea
     .run();
   const unavailableStudy = await read(study, openedStudy.headers.get("etag"));
   assert.equal(unavailableStudy.status, 200);
-  assert.equal((await unavailableStudy.json()).paperProjection.scene, null);
-  const unavailableInOverview = await read(overview + "?paperType=study");
+  assert.equal((await unavailableStudy.json()).homeProjection.scene, null);
+  const unavailableInOverview = await read(overview + "?homeType=study");
   assert.equal(unavailableInOverview.status, 200);
-  const fallback = (await unavailableInOverview.json()).paperProjection;
+  const fallback = (await unavailableInOverview.json()).homeProjection;
   assert.equal(fallback.scene, null);
   assert.equal(typeof fallback.desktop.enabled, "boolean");
 
@@ -161,12 +161,12 @@ test("world and paper validate conditional requests for the exact authorized rea
   );
   const removed = await read(overview + scope, privateTag);
   assert.equal(removed.status, 200);
-  assert.equal((await removed.json()).paperProjection.content, null);
+  assert.equal((await removed.json()).homeProjection.content, null);
   await runtime.commitConfig(installed, runtime.configStore.revision);
   const replacement = await read(overview + scope, privateTag);
   assert.equal(replacement.status, 200);
   assert.notEqual(
-    (await replacement.json()).paperProjection.content.identityGeneration,
+    (await replacement.json()).homeProjection.content.identityGeneration,
     body.identityGeneration,
   );
 });

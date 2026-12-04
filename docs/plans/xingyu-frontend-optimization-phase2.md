@@ -115,3 +115,11 @@
 | 10.2 | 代码中的 `route.paper` 和 `paperProjection` 改为中性名称，前后端同步修改。                                                                                                                                                                 |
 | 10.3 | 改写 AI-HOME、AI-HOME-PREVIEW 文档和 README 截图（替换 paper-study.webp）；写 CHANGELOG，在其中说明旧书签会自动重定向、`style:"paper"` 进入兼容期。                                                                                        |
 | 10.4 | `room_scene_view` 的 `paper` 兼容别名过一个发布版本后再删除，不放在本批次。                                                                                                                                                                |
+
+验收完成
+
+- [x] 10.1
+- [x] 10.2
+- [x] 10.3
+
+10.4 在一个发布版本的兼容期结束后另行处理。

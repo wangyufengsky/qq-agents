@@ -4,7 +4,7 @@ import { createHomeApi } from "./home-api-lease.mjs";
 import {
   createHomeToast,
   facilityTemplate,
-  paperSceneDemand,
+  homeSceneDemand,
 } from "./home-facility-context.mjs";
 import { createHomeLayoutEditor } from "./home-layout-editor.mjs";
 import { createHomeReader } from "./home-reader.mjs";
@@ -164,15 +164,15 @@ function mountPanels() {
     requestClose();
   });
 
-  async function receive(current, { paperProjection: paper }, signal, reading) {
+  async function receive(current, { homeProjection }, signal, reading) {
     if (active !== current || signal.aborted) return;
-    if (!paper?.scene || !paper.scene.capabilities.read) {
+    if (!homeProjection?.scene || !homeProjection.scene.capabilities.read) {
       close("当前没有读取此空间的权限。");
       return;
     }
     const firstRead = !current.proof;
     const previous = current.proof;
-    const { scene, overview } = paper;
+    const { scene, overview } = homeProjection;
     if (
       !firstRead &&
       (scene.identityGeneration !== previous.identityGeneration ||
@@ -211,16 +211,16 @@ function mountPanels() {
       reader.open(current.action);
     } else if (residentsChanged && current.action === "habitat") {
       reader.open("habitat");
-    } else if (paper.content && reading)
-      await reading.receive(paper.content, signal);
+    } else if (homeProjection.content && reading)
+      await reading.receive(homeProjection.content, signal);
   }
 
   function open(current) {
     active = current;
     access.pinCredential();
-    current.unregister = current.projection.registerPaper(() => {
-      const reading = reader.paperReading();
-      return paperSceneDemand(current.route, reading, (value, signal) =>
+    current.unregister = current.projection.registerHomeProjection(() => {
+      const reading = reader.activeReading();
+      return homeSceneDemand(current.route, reading, (value, signal) =>
         receive(current, value, signal, reading),
       );
     });

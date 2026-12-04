@@ -258,7 +258,7 @@ const AGENT_TOOL_GROUPS = [
     id: "home",
     builtin: true,
     builtinLabel: "由本角色的小窝开关控制",
-    title: "纸页小窝",
+    title: "星屿小窝",
     desc: "默认关闭。启用后所有会话可读自己的展示，只有主人格可布置；文字发布需要另开发布开关。",
     tools: {
       desktop_visit_request: "申请桌面来访",
@@ -888,7 +888,7 @@ const agentForm = {
       ) +
       advanced(
         this.foldTitle(
-          "纸页小窝",
+          "星屿小窝",
           row.home?.enabled
             ? row.home.publishing
               ? "布置与文字发布已开启"

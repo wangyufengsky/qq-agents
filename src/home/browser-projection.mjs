@@ -17,7 +17,7 @@ export function projectionTag(value) {
  * @param {string|null} owner
  * @param {string} reader
  */
-export function paperContent(home, owner, reader) {
+export function homeContentProjection(home, owner, reader) {
   if (!owner || !["intro", "works", "gifts"].includes(reader))
     throw Error("INVALID_REQUEST");
   const view = home.rooms.display(owner);
@@ -51,7 +51,7 @@ export function paperContent(home, owner, reader) {
  * @param {any} runtime
  * @param {ReturnType<import("./service.mjs").HomeService["overview"]>} [overview]
  */
-export function paperOverview(runtime, overview = runtime.home.overview()) {
+export function homeOverview(runtime, overview = runtime.home.overview()) {
   return {
     ...overview,
     habitatResidents: habitatResidents(runtime),
@@ -61,15 +61,15 @@ export function paperOverview(runtime, overview = runtime.home.overview()) {
 /**
  * @param {any} runtime
  * @param {URLSearchParams} query
- * @param {{overview?:ReturnType<typeof paperOverview>,desktop?:object}} [options]
+ * @param {{overview?:ReturnType<typeof homeOverview>,desktop?:object}} [options]
  */
-export function paperProjection(runtime, query, { overview, desktop } = {}) {
-  const type = query.get("paperType");
+export function homeProjection(runtime, query, { overview, desktop } = {}) {
+  const type = query.get("homeType");
   if (type === null) return undefined;
-  const owner = query.get("paperOwner");
-  const reader = query.get("paperReader");
-  const { paper, ownedRoom } = areaKind(type).route;
-  if (!paper || (ownedRoom ? !owner : owner !== null || reader !== null))
+  const owner = query.get("homeOwner");
+  const reader = query.get("homeReader");
+  const { layout, ownedRoom } = areaKind(type).route;
+  if (!layout || (ownedRoom ? !owner : owner !== null || reader !== null))
     throw Error("INVALID_REQUEST");
 
   let scene = null;
@@ -83,7 +83,9 @@ export function paperProjection(runtime, query, { overview, desktop } = {}) {
       throw error;
   }
   const content =
-    scene && reader !== null ? paperContent(runtime.home, owner, reader) : null;
+    scene && reader !== null
+      ? homeContentProjection(runtime.home, owner, reader)
+      : null;
   const sceneVersion = scene && {
     identityGeneration: scene.identityGeneration,
     capabilities: scene.capabilities,

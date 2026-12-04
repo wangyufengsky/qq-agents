@@ -155,7 +155,7 @@ export class HomeService {
   /** @param {string} type @param {string} [agentId] */
   target(type, agentId) {
     const { route } = areaKind(type);
-    if (!route.paper || (route.ownedRoom && type !== "room"))
+    if (!route.layout || (route.ownedRoom && type !== "room"))
       throw Error("HOME_SCENE_INVALID");
     if (type === "room") return "room:" + this.generation(agentId || "");
     if (agentId !== undefined) throw Error("HOME_SCENE_INVALID");
@@ -169,7 +169,7 @@ export class HomeService {
       type === "room"
         ? this.rooms.store.layouts.read(key, defaultLayout(type))
         : this.withSharedLayout((store) => {
-            // Additional paper templates can display an existing public place.
+            // Additional layout templates can display an existing public place.
             // The living and hall layouts also serve existing standalone readers.
             if (
               !writable &&

@@ -317,7 +317,7 @@ try {
         const url = new URL(response.url());
         return (
           url.pathname === "/api/gaia/astral-world" &&
-          url.searchParams.get("paperReader") === "works" &&
+          url.searchParams.get("homeReader") === "works" &&
           response.status() === 304
         );
       });

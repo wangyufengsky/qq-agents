@@ -129,14 +129,14 @@ test("the administrator can inspect non-Gaia rooms and automatically receives on
   assert.ok(!JSON.stringify(tool).includes(independentTagline));
 
   const overviewRead = t.mock.method(runtime.home, "overview");
-  const scoped = await fetch(endpoint + "?paperType=room&paperOwner=agent-1", {
+  const scoped = await fetch(endpoint + "?homeType=room&homeOwner=agent-1", {
     headers: { "x-admin-token": token },
   });
   assert.equal(scoped.status, 200);
   assert.equal(overviewRead.mock.callCount(), 1);
-  const { paperProjection } = await scoped.json();
-  assert.equal(paperProjection.scene.capabilities.read, true);
-  assert.equal(paperProjection.scene.capabilities.write, false);
+  const { homeProjection } = await scoped.json();
+  assert.equal(homeProjection.scene.capabilities.read, true);
+  assert.equal(homeProjection.scene.capabilities.write, false);
 
   await change(independent, "retract");
   await change(real, "hide");

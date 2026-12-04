@@ -89,7 +89,7 @@ export function validateScene(value, template, catalog) {
   // Hall pages share one preference map, but unknown instances are never accepted.
   const validIds =
     template.allInstanceIds ||
-    (areaKind(type).route.paper?.residentsPerPage
+    (areaKind(type).route.layout?.residentsPerPage
       ? [
           "plant",
           ...Array.from({ length: 7 }, (_, i) => [

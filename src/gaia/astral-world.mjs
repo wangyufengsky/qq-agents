@@ -113,14 +113,14 @@ function bedsAndServices(db, includeNoteIndicators = false) {
 }
 
 /** @param {any} runtime @param {string} kind @param {number} [page] */
-function paperTemplates(runtime, kind, page) {
-  const paper = findArea(kind)?.route.paper;
-  if (!paper) return [];
+function layoutTemplates(runtime, kind, page) {
+  const layout = findArea(kind)?.route.layout;
+  if (!layout) return [];
   /** @type {string[] | null} */
-  const ids = paper.residentsPerPage ? runtime.home.ids() : null;
+  const ids = layout.residentsPerPage ? runtime.home.ids() : null;
   const pageCount =
-    ids && paper.residentsPerPage
-      ? Math.max(1, Math.ceil(ids.length / paper.residentsPerPage))
+    ids && layout.residentsPerPage
+      ? Math.max(1, Math.ceil(ids.length / layout.residentsPerPage))
       : 1;
   if (
     page !== undefined &&
@@ -136,7 +136,7 @@ function paperTemplates(runtime, kind, page) {
 
 /** @param {any} runtime @param {string} kind @param {string} [owner] @param {number} [page] */
 function furnishings(runtime, kind, owner, page) {
-  const templates = paperTemplates(runtime, kind, page);
+  const templates = layoutTemplates(runtime, kind, page);
   if (templates.length === 0) return {};
   const { layout, layoutRevision } = runtime.home.read(kind, owner);
   const seen = new Set();
@@ -161,9 +161,9 @@ function furnishings(runtime, kind, owner, page) {
       ];
     });
   });
-  const { astralBlueprint, ...paperLayout } = layout;
+  const { astralBlueprint, ...furnitureLayout } = layout;
   return {
-    layout: paperLayout,
+    layout: furnitureLayout,
     sceneObjects,
     layoutRevision,
     ...(astralBlueprint && { blueprint: astralBlueprint }),
@@ -539,7 +539,7 @@ export function savePublicBlueprint(runtime, input) {
       const kind = findArea(id) ? id : "island";
       return validateSavedBlueprint(value, {
         skinKeys: astralSkinKeys(kind, {
-          furnitureIds: paperTemplates(runtime, kind).flatMap(({ objects }) =>
+          furnitureIds: layoutTemplates(runtime, kind).flatMap(({ objects }) =>
             objects.map(({ id }) => id),
           ),
           cropIds: kind === "garden" ? gardenCropIds(db) : [],

@@ -18,9 +18,9 @@ import { operatorGardenJournal } from "./home/garden-journal-console.mjs";
 import { desktopHabitatView, habitatClientView } from "./gaia/client-view.mjs";
 import { desktopGarden } from "./home/desktop-garden.mjs";
 import {
-  paperContent,
-  paperOverview,
-  paperProjection,
+  homeContentProjection,
+  homeOverview,
+  homeProjection,
   projectionTag,
 } from "./home/browser-projection.mjs";
 import { defaultGarden } from "../public/garden-art/garden.js";
@@ -959,10 +959,10 @@ export function createServer({
         }
       }
       if (url.pathname === "/api/home/overview" && req.method === "GET") {
-        const overview = paperOverview(runtime);
-        if (!url.searchParams.has("paperType")) return sendProjection(overview);
+        const overview = homeOverview(runtime);
+        if (!url.searchParams.has("homeType")) return sendProjection(overview);
         const { room, worldDoor, ...desktop } = desktopStatus();
-        const paper = paperProjection(runtime, url.searchParams, {
+        const projection = homeProjection(runtime, url.searchParams, {
           desktop: {
             ...desktop,
             ...(worldDoor && {
@@ -971,7 +971,7 @@ export function createServer({
             }),
           },
         });
-        return sendProjection({ ...overview, paperProjection: paper });
+        return sendProjection({ ...overview, homeProjection: projection });
       }
       if (url.pathname === "/api/home/habitat" && req.method === "GET")
         return send(
@@ -987,7 +987,7 @@ export function createServer({
         return send(
           reader === null
             ? runtime.home.rooms.display(agentId)
-            : paperContent(runtime.home, agentId, reader),
+            : homeContentProjection(runtime.home, agentId, reader),
         );
       }
       if (url.pathname === "/api/home/moderate" && req.method === "POST") {
@@ -1963,17 +1963,17 @@ export function createServer({
         throw Error("INVALID_ACTION");
       }
       if (req.method === "GET" && url.pathname === "/api/gaia/astral-world") {
-        let homeOverview;
+        let cachedHomeOverview;
         const readHomeOverview = () =>
-          (homeOverview ??= runtime.home.overview());
+          (cachedHomeOverview ??= runtime.home.overview());
         const world = astralWorld(runtime, readHomeOverview);
-        const paper = paperProjection(runtime, url.searchParams, {
-          overview: url.searchParams.has("paperType")
-            ? paperOverview(runtime, readHomeOverview())
+        const projection = homeProjection(runtime, url.searchParams, {
+          overview: url.searchParams.has("homeType")
+            ? homeOverview(runtime, readHomeOverview())
             : undefined,
         });
         return sendProjection(
-          paper ? { ...world, paperProjection: paper } : world,
+          projection ? { ...world, homeProjection: projection } : world,
         );
       }
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-topology")
