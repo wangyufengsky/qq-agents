@@ -122,7 +122,7 @@ function onboardingStep(s, r, liveReady) {
   }[s.id];
   const text = texts ? texts() : [s.id, "", ""];
   const state = s.done ? "done" : s.blocking ? "blocking" : "pending";
-  return `<li class="step ${state}"><span class="step-mark" aria-label="${s.done ? "已完成" : "待处理"}">${s.done ? "✓" : ""}</span><div class="step-body"><strong>${esc(text[0])}</strong>${placeholder ? placeholderPill() : ""}<p class="hint">${text[1]}</p></div>${text[2] ? `<div class="step-fix">${text[2]}</div>` : ""}</li>`;
+  return `<li class="step ${state}"><span class="step-mark" role="img" aria-label="${s.done ? "已完成" : "待处理"}">${s.done ? "✓" : ""}</span><div class="step-body"><strong>${esc(text[0])}</strong>${placeholder ? placeholderPill() : ""}<p class="hint">${text[1]}</p></div>${text[2] ? `<div class="step-fix">${text[2]}</div>` : ""}</li>`;
 }
 function onboardingMarkup() {
   const r = status.readiness;

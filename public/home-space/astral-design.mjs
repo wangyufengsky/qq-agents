@@ -1,4 +1,7 @@
-import { projectionAccessDenied } from "./projection-poll.mjs";
+import {
+  homeRequestSignal,
+  projectionAccessDenied,
+} from "./projection-poll.mjs";
 import {
   checkAstralBlueprintSize,
   validateAstralBlueprint,
@@ -19,6 +22,7 @@ function button(label) {
 
 export function openAstralDesign({
   place,
+  gardenArt,
   token,
   loadLatest,
   onSaved,
@@ -65,7 +69,9 @@ export function openAstralDesign({
   let conflict = false;
   let committed;
   function paint(blueprint) {
-    stage.replaceChildren(renderAstralScene({ ...place, blueprint }));
+    stage.replaceChildren(
+      renderAstralScene({ ...place, blueprint }, { gardenArt }),
+    );
   }
   function read() {
     if (field.value.length > 512 * 1024)
@@ -116,7 +122,7 @@ export function openAstralDesign({
           requestId,
         }),
         cache: "no-store",
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        signal: homeRequestSignal(controller.signal),
       });
       if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) {

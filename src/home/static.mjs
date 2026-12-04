@@ -121,6 +121,7 @@ const previewFiles = new Set([
 ]);
 const liveFiles = new Set([
   "area-kinds.mjs",
+  "astral-garden.mjs",
   "astral-patterns.mjs",
   "astral-theme-art.mjs",
   "room-presets.mjs",
@@ -138,6 +139,7 @@ const liveFiles = new Set([
   "paper-font.css",
   "paper-nest-hand-common.woff2",
   "projection-poll.mjs",
+  "responsive.css",
   "scene-decoration.mjs",
   "social.css",
   "social.mjs",

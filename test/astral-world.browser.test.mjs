@@ -9,6 +9,7 @@ import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
+import { keepNeutralWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 async function capture(page, name) {
@@ -32,6 +33,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const { runtime } = fixture(t, { cfg });
   runtime.syncGaia();
   runtime.gaia.worldFor("agent-0");
+  keepNeutralWeather(runtime.home.garden);
   runtime.home.garden.initialize(runtime.now(), {
     ...defaultGardenSettings(),
     startingWater: 10,
@@ -117,10 +119,10 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   );
   const connected = visiblePlaces.find(({ id }) => id === visibleEdges[0].from);
   assert.ok(connected);
-  const island = page.getByRole("button", {
-    name: connected.name,
-    exact: true,
-  });
+  const island = page.locator(
+    `.astral-island[data-place-id="${connected.id}"]`,
+  );
+  assert.match(await island.getAttribute("aria-label"), /，\d+ 位居民$/);
   const line = page.locator(".astral-routes line").first();
   const defaultX = await line.getAttribute("x1");
   const bounds = await island.boundingBox();
@@ -136,6 +138,12 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     {
       steps: 5,
     },
+  );
+  await page.waitForFunction(
+    (start) =>
+      document.querySelector(".astral-routes line").getAttribute("x1") !==
+      start,
+    defaultX,
   );
   await page.mouse.up();
   assert.equal(new URL(page.url()).hash, "");
@@ -225,25 +233,50 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const garden = graph.places.find(({ kind }) => kind === "garden");
   const living = graph.places.find(({ kind }) => kind === "living");
   assert.ok(garden && living);
-  await page.setViewportSize({ width: 360, height: 740 });
+  await page.setViewportSize({ width: 375, height: 740 });
   await page
     .locator("#astral-places")
     .getByRole("link", { name: garden.name })
     .click();
   const dryPlot = page.locator('#astral-place [data-plot="1"]');
-  assert.equal(await dryPlot.getAttribute("data-soil"), "low");
+  await page
+    .locator('#astral-place [data-plot="1"][data-soil="low"]')
+    .waitFor();
   assert.equal(await dryPlot.locator("image").getAttribute("width"), "17");
   assert.match(
     await dryPlot.locator("image").getAttribute("href"),
     /plant-seedling\.webp/,
   );
   assert.match(await dryPlot.getAttribute("aria-label"), /三叶草.*缺水/);
+  const plotEntry = page.getByRole("button", {
+    name: /第 1 块花圃.*三叶草.*缺水/,
+  });
+  const plotTarget = await plotEntry.boundingBox();
+  assert.ok(plotTarget.width >= 44 && plotTarget.height >= 44);
   assert.equal(
-    await page
-      .getByRole("link", { name: /第 1 块花圃.*三叶草.*缺水/ })
-      .getAttribute("href"),
-    "/?view=garden&gardenId=garden&plot=1",
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    375,
   );
+  await dryPlot.focus();
+  await page.keyboard.press("Space");
+  const plotDialog = page.getByRole("dialog", { name: "第 1 块花圃" });
+  await plotDialog.getByRole("button", { name: "浇水" }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#place/" + garden.id);
+  await page.keyboard.press("Escape");
+  await plotDialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement.dataset.plot === "1");
+  await plotEntry.click();
+  await plotDialog.getByRole("button", { name: "浇水" }).click();
+  await plotDialog.getByText("浇水完成").waitFor();
+  await page
+    .locator('#astral-place [data-plot="1"]:not([data-soil="low"])')
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await plotDialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () => document.activeElement.dataset.astralFacility === "plot:1",
+  );
+  assert.equal(new URL(page.url()).hash, "#place/" + garden.id);
   assert.equal(
     await page.getByRole("link", { name: "公共仓库" }).getAttribute("href"),
     "/?view=garden&gardenId=garden&facility=warehouse",
@@ -318,7 +351,14 @@ test("Astral World renders the live graph, preserves a personal layout and opens
 
   const livingHash = "#place/" + living.id;
   const boardHotspot = page.locator('#astral-place [data-instance="board"]');
-  await boardHotspot.press("Enter");
+  await boardHotspot.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  assert.match(
+    await boardHotspot.evaluate((node) => window.getComputedStyle(node).filter),
+    /drop-shadow/,
+  );
+  await page.keyboard.press("Enter");
   const board = page.getByRole("dialog", { name: "客厅留言板" });
   await board.locator(".board-wall").waitFor();
   assert.equal(new URL(page.url()).hash, livingHash);
@@ -1317,4 +1357,202 @@ test("20 Astral previews share stock definitions and keep their own colors and e
     initialDefinitions,
   );
   assert.equal(await hasGrass(exported.locator("svg"), colors[0]), true);
+});
+
+test("Astral World supports mobile gestures, keyboard island navigation and projection feedback", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const cfg = config(2);
+  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
+  const { runtime } = fixture(t, { cfg });
+  runtime.syncGaia();
+  runtime.gaia.worldFor("agent-0");
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  t.after(() => app.close());
+  const result = await fetch(base + "/api/gaia/astral-world", {
+    headers: { "x-admin-token": token },
+  });
+  const graph = await result.json();
+  const owner = graph.places.find(({ kind }) => kind === "room");
+  owner.ownerStatus = "offline";
+
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  await page.addInitScript((value) => {
+    window.sessionStorage.setItem("qq-unified-token", value);
+    const setTimeout = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => {
+      if (delay === 10_000) window.pollAstralWorld = callback;
+      return setTimeout(callback, delay, ...args);
+    };
+  }, token);
+
+  const request = Promise.withResolvers();
+  t.after(() => request.resolve());
+  let projection = graph;
+  await page.route("**/api/gaia/astral-world", async (route) => {
+    await request.promise;
+    await route.fulfill({ json: projection });
+  });
+  await page.goto(base + "/home-space/", { waitUntil: "commit" });
+  await page.locator('#astral-gate[aria-busy="true"]').waitFor();
+  await page.getByText("正在读取世界…", { exact: true }).waitFor();
+  request.resolve();
+  await page.locator("#astral-world").waitFor();
+  assert.equal(
+    await page.locator("#astral-gate").getAttribute("aria-busy"),
+    null,
+  );
+
+  const map = page.locator("#astral-map");
+  const plane = page.locator("#astral-plane");
+  const camera = () =>
+    plane.evaluate((node) => {
+      const transform = new window.DOMMatrixReadOnly(
+        window.getComputedStyle(node).transform,
+      );
+      return [transform.a, transform.e, transform.f];
+    });
+  const box = await map.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...points) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+    });
+  const [scale, left, top] = await camera();
+  await touch("touchStart", [x - 15, y], [x + 15, y]);
+  await touch("touchMove", [x - 42, y + 12], [x + 42, y + 12]);
+  await touch("touchEnd");
+  const [zoomed, nextLeft, nextTop] = await camera();
+  assert.ok(zoomed > scale * 2, `zoom scaled from ${scale} to ${zoomed}`);
+  assert.ok(
+    Math.abs(
+      (box.width / 2 - left) / scale - (box.width / 2 - nextLeft) / zoomed,
+    ) < 1,
+  );
+  assert.ok(
+    Math.abs(
+      (box.height / 2 - top) / scale - (box.height / 2 + 12 - nextTop) / zoomed,
+    ) < 1,
+  );
+  assert.equal(new URL(page.url()).hash, "");
+
+  await page.getByRole("button", { name: "全景" }).click();
+  const [fitted] = await camera();
+  const blank = await map.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    for (let y = rect.top + 4; y < rect.bottom; y += 8)
+      for (let x = rect.left + 4; x < rect.right; x += 8)
+        if (document.elementFromPoint(x, y) === node) return [x, y];
+  });
+  assert.ok(blank);
+  await page.touchscreen.tap(...blank);
+  await page.touchscreen.tap(...blank);
+  assert.ok((await camera())[0] > fitted, "double tap zooms");
+  await page.getByRole("button", { name: "全景" }).click();
+  await page.mouse.dblclick(...blank);
+  assert.ok((await camera())[0] > fitted, "mouse double click zooms");
+  await page.getByRole("button", { name: "全景" }).click();
+
+  const first = await page
+    .locator(".astral-island")
+    .evaluateAll(
+      (islands) =>
+        islands.sort(
+          (a, b) => parseFloat(a.style.left) - parseFloat(b.style.left),
+        )[0].dataset.placeId,
+    );
+  await page.locator(`.astral-island[data-place-id="${first}"]`).focus();
+  await page.keyboard.press("ArrowRight");
+  const focused = await page.evaluate(
+    () => document.activeElement.dataset.placeId,
+  );
+  assert.ok(focused && focused !== first);
+  await page.keyboard.press("Enter");
+  await page.locator("#astral-place h1:focus").waitFor();
+  assert.equal(
+    new URL(page.url()).hash,
+    "#place/" + encodeURIComponent(focused),
+  );
+  await page.keyboard.press("Shift+Tab");
+  await page.locator(".astral-back:focus").waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator("#astral-world-title:focus").waitFor();
+
+  const targets = [
+    ".astral-header nav a",
+    ".astral-console",
+    ".astral-map-toolbar button",
+    ".astral-list a",
+    ".astral-paper-link",
+  ];
+  async function assertMobileTargets(selectors) {
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      375,
+    );
+    const sizes = await page
+      .locator(selectors.join(", "))
+      .evaluateAll((nodes) =>
+        nodes
+          .filter((node) => node.getClientRects().length)
+          .map((node) => [
+            node.textContent.trim(),
+            node.getBoundingClientRect().width,
+            node.getBoundingClientRect().height,
+          ]),
+      );
+    assert.ok(sizes.length > 0);
+    for (const [label, width, height] of sizes)
+      assert.ok(width >= 44 && height >= 44, `${label}: ${width}×${height}`);
+  }
+  await assertMobileTargets(targets);
+  await capture(page, "5.2-mobile-star-map");
+  const zoomOut = page.getByRole("button", { name: "缩小", exact: true });
+  for (let count = 0; count < 8; count++) await zoomOut.click();
+  await assertMobileTargets(["#astral-places a"]);
+
+  await page
+    .locator("#astral-places")
+    .getByRole("link", { name: owner.name })
+    .click();
+  await page.getByText("房主离线", { exact: true }).waitFor();
+  const room = page.locator("#astral-place .astral-scene");
+  const originalRoom = await room.elementHandle();
+  owner.ownerStatus = "paused";
+  await page.evaluate(() => window.pollAstralWorld());
+  await page.getByText("房主已暂停", { exact: true }).waitFor();
+  assert.equal(
+    await room.evaluate((node, original) => node === original, originalRoom),
+    true,
+  );
+  await assertMobileTargets([
+    ...targets,
+    ".astral-back",
+    ".astral-place-aside .astral-actions button",
+  ]);
+  await capture(page, "5.4-mobile-owner-paused");
+
+  await page.getByRole("link", { name: "返回星图" }).click();
+  projection = { ...graph, entryPlaceId: null, places: [], edges: [] };
+  await page.evaluate(() => window.pollAstralWorld());
+  await page.getByText(/世界暂时没有场所.*扩建世界/).waitFor();
+  await page.getByRole("button", { name: "扩建世界" }).click();
+  await page.getByRole("dialog", { name: "扩建世界" }).waitFor();
 });

@@ -1,7 +1,13 @@
 const interval = 10000;
+const requestTimeout = 8000;
 const viewLifetime = 45000;
 const reconnect = "连接不稳，恢复后会自动重新验证。";
 const expired = "连接验证已到期，请重新读取。";
+
+export function homeRequestSignal(signal) {
+  const timeout = AbortSignal.timeout(requestTimeout);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 export function projectionAccessDenied(response) {
   return [401, 403, 410].includes(response.status);

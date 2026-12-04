@@ -127,7 +127,7 @@ test("management console opens the garden, edits its catalog and trades from the
   await page.unroute(seedling);
   await firstPlot.getByText("野生三叶草", { exact: true }).waitFor();
   const settings = page.locator("[data-garden-settings]");
-  await page.getByRole("button", { name: "花园设置", exact: true }).click();
+  await page.getByRole("tab", { name: "花园设置", exact: true }).click();
   await page.locator("summary").filter({ hasText: "花园设置" }).click();
   for (const field of [
     settings.getByLabel("全园速度倍率"),
@@ -167,7 +167,7 @@ test("management console opens the garden, edits its catalog and trades from the
   assert.deepEqual(garden.read(now).settings.crops["test-clover"].lightRates, {
     high: 1.2,
   });
-  await page.getByRole("button", { name: "花圃", exact: true }).click();
+  await page.getByRole("tab", { name: "花圃", exact: true }).click();
   const secondPlot = page.locator('[data-plot="2"]');
   await secondPlot.click();
   assert.equal(await secondPlot.getAttribute("aria-pressed"), "true");
@@ -197,7 +197,7 @@ test("management console opens the garden, edits its catalog and trades from the
   assert.equal(await detail.getAttribute("data-garden-detail"), "2");
   await detail.getByRole("button", { name: "收成" }).click();
   await page.getByText("收成完成", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "公共仓库", exact: true }).click();
+  await page.getByRole("tab", { name: "公共仓库", exact: true }).click();
   const lot = page.locator("[data-harvest]");
   const recipient = lot.getByLabel("送给");
   const send = lot.getByRole("button", { name: "赠送" });
@@ -216,7 +216,7 @@ test("management console opens the garden, edits its catalog and trades from the
   await page
     .getByText(`已将 1 份${longName}送给角色0。`, { exact: true })
     .waitFor();
-  await page.getByRole("button", { name: "花园记录", exact: true }).click();
+  await page.getByRole("tab", { name: "花园记录", exact: true }).click();
   await page.locator("summary").filter({ hasText: "赠礼记录" }).click();
   await page
     .getByText("管理员 送给 角色0 · " + longName, { exact: false })
@@ -267,7 +267,7 @@ test("management console opens the garden, edits its catalog and trades from the
     await firstPlot.getByText("野生三叶草", { exact: true }).count(),
     1,
   );
-  await page.getByRole("button", { name: "花圃", exact: true }).click();
+  await page.getByRole("tab", { name: "花圃", exact: true }).click();
   await secondPlot.click();
   await detail.getByLabel("第 2 块的作物").selectOption("hydrangea");
   await detail.getByRole("button", { name: "播种" }).click();
@@ -308,7 +308,7 @@ test("weather form copies a variant, saves conditional weights, and previews exc
   await page.locator("#content").waitFor();
   await page.getByRole("button", { name: "开园", exact: true }).click();
   await page.getByText("已开园", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "花园设置", exact: true }).click();
+  await page.getByRole("tab", { name: "花园设置", exact: true }).click();
   await page.locator("summary").filter({ hasText: "花园设置" }).click();
   await page.locator("summary").filter({ hasText: "天气池" }).click();
   const settings = page.locator("[data-garden-settings]");
@@ -376,7 +376,7 @@ test("daily event form saves conditional variants, previews no event, and drives
   await page.getByRole("button", { name: "开园", exact: true }).click();
   await page.getByText("已开园", { exact: true }).waitFor();
   const form = page.locator("[data-garden-settings]");
-  await page.getByRole("button", { name: "花园设置", exact: true }).click();
+  await page.getByRole("tab", { name: "花园设置", exact: true }).click();
   await page.locator("summary").filter({ hasText: "花园设置" }).click();
   await page.locator("summary").filter({ hasText: "每日事件池" }).click();
   await form.getByLabel("每日事件触发率（0–1）").fill("1");
@@ -415,7 +415,7 @@ test("daily event form saves conditional variants, previews no event, and drives
   runtime.syncGaia();
   assert.equal(garden.read(now).event?.id, "2:thief");
   await page.getByRole("button", { name: "刷新花园" }).click();
-  await page.getByRole("button", { name: "今日事件", exact: true }).click();
+  await page.getByRole("tab", { name: "今日事件", exact: true }).click();
   await page.getByRole("button", { name: "驱赶小偷", exact: true }).click();
   await page.getByText("小偷已被驱赶", { exact: true }).waitFor();
   assert.equal(garden.read(now).balance, 1015);
@@ -458,7 +458,7 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
   await page.locator("#content").waitFor();
-  await page.getByRole("button", { name: "今日事件", exact: true }).click();
+  await page.getByRole("tab", { name: "今日事件", exact: true }).click();
   await page.getByRole("button", { name: "小礼物", exact: true }).click();
   const shelf = page.locator(".garden-merchant .garden-shelf");
   assert.equal(
@@ -525,7 +525,7 @@ test("merchant shelf and gift delivery work at 430 px without exposing the note 
   const other = subjectGardenView(runtime, "agent-1", "turn", false);
   assert.equal(JSON.stringify(other).includes(note), false);
   assert.equal(garden.read(start).balance, 988);
-  await page.getByRole("button", { name: "花圃", exact: true }).click();
+  await page.getByRole("tab", { name: "花圃", exact: true }).click();
   assert.equal(await page.locator(".garden-grid").isVisible(), true);
   assert.equal(await page.locator("[data-garden-ticket]").isVisible(), false);
   assert.equal(
@@ -590,7 +590,7 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
   await page.locator("#content").waitFor();
-  await page.getByRole("button", { name: "今日事件", exact: true }).click();
+  await page.getByRole("tab", { name: "今日事件", exact: true }).click();
   const ticket = page.locator("[data-garden-ticket]");
   const target = ticket.getByLabel("选择一份收成");
   const options = await target.locator("option").allTextContents();
@@ -632,7 +632,7 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
     .getByRole("button", { name: "请他画下今天的花园", exact: true })
     .click();
   await ticket.getByText(/速写师画下了.*薄荷盆栽.*樱桃小萝卜/).waitFor();
-  await page.getByRole("button", { name: "我的物品", exact: true }).click();
+  await page.getByRole("tab", { name: "我的物品", exact: true }).click();
   const sketch = page.locator(".garden-good").filter({ hasText: "花园速写画" });
   await sketch.waitFor();
   await sketch.locator("img[src*='/gift-wrapped.webp']").waitFor();
@@ -644,7 +644,7 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
     0,
   );
 
-  await page.getByRole("button", { name: "今日事件", exact: true }).click();
+  await page.getByRole("tab", { name: "今日事件", exact: true }).click();
   await goToNextEvent("migratory-bird", "借宿的候鸟");
   const birdPlot = garden.read(now).event.target.plot;
   await ticket
@@ -658,7 +658,7 @@ test("the management garden trades a selected harvest, hosts tea and keeps a ske
     .locator(".garden-followups")
     .getByText(/候鸟平安飞走/)
     .waitFor();
-  await page.getByRole("button", { name: "我的物品", exact: true }).click();
+  await page.getByRole("tab", { name: "我的物品", exact: true }).click();
   const feather = page
     .locator(".garden-good")
     .filter({ hasText: "候鸟羽毛书签" });
@@ -724,7 +724,7 @@ test("the management garden builds facilities, crafts with two selected species 
   await page.locator("#login-button").click();
   await page.locator("#content").waitFor();
   const tab = (name) =>
-    page.locator(".garden-nav").getByRole("button", { name, exact: true });
+    page.locator(".garden-nav").getByRole("tab", { name, exact: true });
   const status = page.locator("[data-garden-status]");
   const currentBalance = () => garden.read(now).balance;
   await page.getByRole("button", { name: /图鉴已点亮 5/ }).waitFor();
@@ -874,7 +874,7 @@ async function openEventSettings(t, prepare) {
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
   await page.locator("#content").waitFor();
-  await page.getByRole("button", { name: "花园设置", exact: true }).click();
+  await page.getByRole("tab", { name: "花园设置", exact: true }).click();
   const form = page.locator("[data-garden-settings]");
   const expand = async (name) => {
     const summary = page
@@ -981,8 +981,8 @@ test("event settings import missing previews, round-trip optional effects and co
         id === "rain-cat-shelter" ? original.entries[id] : entry,
         id,
       );
-  await v.page.getByRole("button", { name: "花圃", exact: true }).click();
-  await v.page.getByRole("button", { name: "花园设置", exact: true }).click();
+  await v.page.getByRole("tab", { name: "花圃", exact: true }).click();
+  await v.page.getByRole("tab", { name: "花园设置", exact: true }).click();
   await v.expand("花园设置");
   await v.expand("每日事件池");
   const custom = v.row("custom-dew");

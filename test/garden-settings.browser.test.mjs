@@ -71,8 +71,41 @@ test("watering, harvesting and refresh preserve the garden settings draft and co
   const unrelated = garden.locator('[data-plot="2"]');
   const firstNav = page.locator('nav [data-section="home"]');
   const tab = (name) =>
-    garden.locator(".garden-nav").getByRole("button", { name, exact: true });
+    garden.locator(".garden-nav").getByRole("tab", { name, exact: true });
   await detail.getByRole("button", { name: "播种" }).waitFor();
+  const width = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: width.height });
+  const navigation = garden.getByRole("tablist", { name: "花园导航" });
+  const board = navigation.getByRole("tab", { name: "花圃", selected: true });
+  const event = navigation.getByRole("tab", { name: "今日事件" });
+  for (const control of [board, event]) {
+    const { width, height } = await control.boundingBox();
+    assert.ok(width >= 44 && height >= 44);
+  }
+  assert.equal(
+    await page.evaluate(() => globalThis.document.documentElement.scrollWidth),
+    375,
+  );
+  await board.focus();
+  await board.press("ArrowRight");
+  assert.equal(await event.getAttribute("aria-selected"), "true");
+  assert.equal(
+    await event.evaluate((node) => node === node.ownerDocument.activeElement),
+    true,
+  );
+  assert.equal(
+    await garden.getByRole("tabpanel", { name: "今日事件" }).count(),
+    1,
+  );
+  await event.press("End");
+  const configuration = navigation.getByRole("tab", {
+    name: "花园设置",
+    selected: true,
+  });
+  assert.equal(await configuration.getAttribute("tabindex"), "0");
+  await configuration.press("Home");
+  assert.equal(await board.getAttribute("aria-selected"), "true");
+  await page.setViewportSize(width);
   await firstNav.click();
   await page.waitForURL("**/?view=overview");
   await page.evaluate(() => globalThis.history.back());
@@ -246,7 +279,7 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
   await detail.getByRole("button", { name: "浇水" }).waitFor();
   await garden
     .locator(".garden-nav")
-    .getByRole("button", { name: "花园设置" })
+    .getByRole("tab", { name: "花园设置" })
     .click();
   await garden.locator('[data-fold="garden-settings"] > summary').click();
   const settings = garden.locator("[data-garden-settings]");
@@ -312,11 +345,12 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
   await setHidden(false);
   await page.clock.fastForward(30_000);
   assert.equal(reads, 7);
+  assert.equal(
+    await garden.locator("[data-garden-status]").textContent(),
+    "花园已刷新",
+  );
   manual.complete.resolve();
-  await garden
-    .locator("[data-garden-status]")
-    .getByText("花园已刷新", { exact: true })
-    .waitFor();
+  await garden.locator(":scope[aria-busy]").waitFor({ state: "detached" });
   response = refreshResponse();
   await page.clock.fastForward(30_000);
   assert.equal((await response).status(), 200);
@@ -353,7 +387,7 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
   const { page, errors } = prepared;
   const settingsTab = page
     .locator(".garden-nav")
-    .getByRole("button", { name: "花园设置", exact: true });
+    .getByRole("tab", { name: "花园设置", exact: true });
   await settingsTab.click();
   await page.locator('[data-fold="garden-settings"] > summary').click();
   const settings = page.locator("[data-garden-settings]");
@@ -380,7 +414,7 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
   await page.getByText("设置已保存", { exact: true }).waitFor();
   await page
     .locator(".garden-nav")
-    .getByRole("button", { name: "花圃", exact: true })
+    .getByRole("tab", { name: "花圃", exact: true })
     .click();
   const tileSelector = '.garden-map-tile[data-plot="12"]';
   const consolePlot = page.locator(tileSelector);
@@ -404,8 +438,8 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
   );
   await world.goto(origin + "/home-space/#place/garden");
   const astralPlot = world.locator('#astral-place svg [data-plot="12"]');
-  await astralPlot.waitFor();
   const astralPlant = astralPlot.locator('image[href*="/plant-seedling.webp"]');
+  await astralPlant.waitFor();
   const label = crop.name + " · 已播种 · 缺水";
   assert.equal(
     await astralPlot.getAttribute("aria-label"),
@@ -493,12 +527,16 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
       fullPage: true,
     });
   }
-  const link = world.getByRole("link", { name: /^第 12 块花圃/ });
-  assert.equal(
-    await link.getAttribute("href"),
-    "/?view=garden&gardenId=garden&plot=12",
-  );
-  await link.click();
+  await world.getByRole("button", { name: /^第 12 块花圃/ }).click();
+  const dialog = world.getByRole("dialog", {
+    name: "第 12 块花圃",
+    exact: true,
+  });
+  await dialog.getByRole("heading", { name: crop.name }).waitFor();
+  assert.equal(world.url(), origin + "/home-space/#place/garden");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+
+  await world.goto(origin + "/?view=garden&gardenId=garden&plot=12");
   await world
     .locator('.garden-inspector[data-garden-detail="12"]')
     .getByRole("heading", { name: crop.name })
@@ -509,7 +547,7 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
   );
   await world
     .locator(".garden-nav")
-    .getByRole("button", { name: "花园记录", exact: true })
+    .getByRole("tab", { name: "花园记录", exact: true })
     .click();
   const journal = world.locator("[data-journal-body]");
   await journal.getByLabel("地块", { exact: true }).selectOption("12");

@@ -209,7 +209,7 @@ export function gardenArtMarkup(layers, url = gardenArtUrl) {
     .map(({ file, layer, size }) => {
       const src = url(file);
       return src
-        ? `<img class="garden-art-layer garden-art-${layer}"${size ? ` data-size="${size}"` : ""} src="${src}" alt="" draggable="false">`
+        ? `<img class="garden-art-layer garden-art-${layer}"${size ? ` data-size="${size}"` : ""} src="${src}" width="256" height="${layer === "soil" ? 192 : 256}" loading="lazy" decoding="async" alt="" draggable="false">`
         : "";
     })
     .join("");
@@ -223,7 +223,7 @@ export function gardenIconMarkup(group, kind, url = gardenArtUrl) {
   const file = gardenIconFile(group, kind);
   const src = file && url(file);
   return src
-    ? `<img class="garden-art-icon" src="${src}" alt="" draggable="false">`
+    ? `<img class="garden-art-icon" src="${src}" width="24" height="24" loading="lazy" decoding="async" alt="" draggable="false">`
     : "";
 }
 

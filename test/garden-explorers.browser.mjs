@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { chromium } from "playwright-core";
+import { gardenApiPath } from "../public/garden-art/garden.js";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { creditGardenStock } from "../src/gaia/property-economy.mjs";
@@ -143,7 +144,7 @@ test("explorer plants show time-of-day flower cards, play rattles, pop seeds and
   await tile(4).getByText("空地", { exact: true }).waitFor();
   await page
     .locator(".garden-nav")
-    .getByRole("button", { name: "手作台", exact: true })
+    .getByRole("tab", { name: "手作台", exact: true })
     .click();
   const recipe = page.locator(
     '[data-garden-recipe="craft-lambs-ear-bookmark"]',
@@ -155,7 +156,7 @@ test("explorer plants show time-of-day flower cards, play rattles, pop seeds and
     .waitFor();
   await page
     .locator(".garden-nav")
-    .getByRole("button", { name: "我的物品", exact: true })
+    .getByRole("tab", { name: "我的物品", exact: true })
     .click();
   const item = page
     .locator('[data-garden-pane="items"] .garden-good')
@@ -208,7 +209,7 @@ test("all ten explorer stories expose working actions on the 375px garden", asyn
   garden.advance(32);
   const { page, errors } = await openGarden(t, garden.runtime);
   const tab = (name) =>
-    page.locator(".garden-nav").getByRole("button", { name, exact: true });
+    page.locator(".garden-nav").getByRole("tab", { name, exact: true });
   const refresh = async () => {
     await page.getByRole("button", { name: "刷新花园", exact: true }).click();
     await page
@@ -393,7 +394,7 @@ test("second edition plants show both faces and harvest stages at 375px", async 
   garden.advance(3);
   const { page, errors } = await openGarden(t, garden.runtime, true);
   const tab = (name) =>
-    page.locator(".garden-nav").getByRole("button", { name, exact: true });
+    page.locator(".garden-nav").getByRole("tab", { name, exact: true });
   const tile = (plot) => page.locator(`[data-plot="${plot}"]`);
   const detail = page.locator("[data-garden-inspector]");
   const harvest = () =>
@@ -553,7 +554,7 @@ test("all ten second edition stories work for one person, with real ingredients 
   page.setDefaultTimeout(10000);
   const ticket = page.locator("[data-garden-ticket]");
   const tab = (name) =>
-    page.locator(".garden-nav").getByRole("button", { name, exact: true });
+    page.locator(".garden-nav").getByRole("tab", { name, exact: true });
   const view = () => adminGardenView(garden.runtime);
   const refresh = async () => {
     await page.getByRole("button", { name: "刷新花园", exact: true }).click();
@@ -601,8 +602,9 @@ test("all ten second edition stories work for one person, with real ingredients 
       if (await select.count()) await select.selectOption(String(index));
       if (text !== undefined) await form.getByRole("textbox").fill(text);
     }
-    const response = page.waitForResponse((entry) =>
-      entry.url().endsWith("/api/home-garden/act"),
+    const response = page.waitForResponse(
+      (entry) =>
+        new URL(entry.url()).pathname === gardenApiPath(undefined, "act"),
     );
     await (
       isForm
@@ -760,7 +762,7 @@ test("third edition plants show real stages and remember the same opening neighb
   garden.advance(3);
   const { page, errors } = await openGarden(t, garden.runtime, true);
   const tab = (name) =>
-    page.locator(".garden-nav").getByRole("button", { name, exact: true });
+    page.locator(".garden-nav").getByRole("tab", { name, exact: true });
   const tile = (plot) => page.locator(`[data-plot="${plot}"]`);
   const detail = page.locator("[data-garden-inspector]");
   const refresh = () =>
@@ -906,7 +908,7 @@ test("all ten third edition memory events support actual choices and safe cross-
   page.setDefaultTimeout(10000);
   const view = () => adminGardenView(garden.runtime);
   const tab = (name) =>
-    page.locator(".garden-nav").getByRole("button", { name, exact: true });
+    page.locator(".garden-nav").getByRole("tab", { name, exact: true });
   const ticket = page.locator("[data-garden-ticket]");
   const refresh = async () => {
     await page.getByRole("button", { name: "刷新花园", exact: true }).click();
@@ -963,8 +965,9 @@ test("all ten third edition memory events support actual choices and safe cross-
       }
       if (text !== undefined) await form.getByRole("textbox").fill(text);
     }
-    const response = page.waitForResponse((entry) =>
-      entry.url().endsWith("/api/home-garden/act"),
+    const response = page.waitForResponse(
+      (entry) =>
+        new URL(entry.url()).pathname === gardenApiPath(undefined, "act"),
     );
     await (
       filled

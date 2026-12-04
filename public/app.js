@@ -863,6 +863,32 @@ function setConsoleTitle(title, subtitle) {
 const gardenTitle = ({ gardenName, plotCount }) =>
   setConsoleTitle(gardenName, `一起照料 ${plotCount} 块共享花圃。`);
 
+function loadGardenPage(content) {
+  content.innerHTML =
+    '<section id="garden-page" class="garden-page" aria-busy="true"><a class="ghost" data-garden-back href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh disabled>刷新花园</button><p role="status" data-garden-status>读取花园…</p><p role="status" data-garden-refresh-status></p><div data-garden-body></div></section>';
+  const page = $("#garden-page");
+  const message = page.querySelector("[data-garden-status]");
+  async function load() {
+    page.setAttribute("aria-busy", "true");
+    const shared = await globalThis.loadOptionalModule(
+      "/garden-art/workspace.js",
+      {
+        styles: ["/garden-art/art.css", "/garden.css"],
+        scripts: ["/garden-weather-ui.js", "/garden-ui.js"],
+        status: message,
+        message: "花园工作台加载失败。",
+        retry: load,
+      },
+    );
+    page.removeAttribute("aria-busy");
+    if (!shared) return;
+    message.textContent = "读取花园…";
+    page.querySelector("[data-garden-refresh]").disabled = false;
+    gardenPage = renderGarden(page, shared, gardenTitle);
+  }
+  void load();
+}
+
 function render() {
   if (!leaveGarden(tab)) {
     tab = "garden";
@@ -934,7 +960,7 @@ function render() {
   }
   if (tab === "garden") {
     if (gardenPage) gardenPage.refresh();
-    else gardenPage = renderGarden(gardenTitle);
+    else if (!content.querySelector("#garden-page")) loadGardenPage(content);
     return;
   }
   if (tab === "dreams") {

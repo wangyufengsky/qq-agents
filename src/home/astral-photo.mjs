@@ -72,7 +72,15 @@ export async function drawAstralPhoto(context, place, signal) {
       const { renderAstralScene } = await import(
         String("/home-space/astral-scene.mjs")
       );
-      const canvas = renderAstralScene(place, { document, preview: true });
+      const gardenArt =
+        place.kind === "garden"
+          ? await import(String("/garden-art/art.js"))
+          : undefined;
+      const canvas = renderAstralScene(place, {
+        document,
+        preview: true,
+        gardenArt,
+      });
       const root = document.getElementById("photo");
       if (!root) throw Error("photo");
       root.append(canvas);

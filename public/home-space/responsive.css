@@ -1,0 +1,61 @@
+:root {
+  --touch-target: 44px;
+}
+
+.gift-shelf-sticker img {
+  height: 1.5em;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+@media (max-width: 760px) {
+  :root {
+    --astral-columns: minmax(0, 1fr);
+    --astral-map-height: clamp(450px, 70svh, 690px);
+    --astral-furniture-preview-height: 34svh;
+  }
+
+  .astral-header {
+    grid-template-columns: 1fr auto;
+    gap: 0 12px;
+    padding-top: 11px;
+  }
+
+  .astral-header nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    min-height: var(--touch-target);
+  }
+
+  .astral-header nav a {
+    font-size: 13px;
+  }
+
+  .astral-map-toolbar {
+    display: grid;
+    gap: 8px;
+  }
+
+  .astral-sidebar,
+  .astral-place-aside {
+    border-top: 1px solid var(--astral-line);
+    border-left: 0;
+  }
+
+  :is(#paper-home, #reader) :is(button, summary) {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+
+  body > aside nav :is(button, .home-preview-link),
+  body > main .header-actions button,
+  #section-bar button,
+  #onboarding .step-fix button,
+  #login-button,
+  #garden-page label:has(input[type="checkbox"]),
+  #garden-page
+    :is(button, a.ghost, summary, select, input:not([type="checkbox"])) {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+}

@@ -1,4 +1,3 @@
-import { gardenArtUrl, gardenPlantArt } from "../garden-art/art.js";
 import { catalog } from "../home-preview/catalog.mjs";
 import { resolveScene } from "../home-preview/scene.mjs";
 import { createTemplate } from "../home-preview/templates.mjs";
@@ -22,6 +21,11 @@ let sceneNumber = 0;
 const residenceUpdates = new WeakMap();
 const sprites = new WeakMap();
 const plotTints = { low: "#d1a361", saturated: "#75b0c5" };
+const plotBadgeColors = {
+  缺水: "#963e2d",
+  可收成: "#385638",
+  有便签: "#65517c",
+};
 
 export function updateAstralSceneResidents(scene, residents) {
   residenceUpdates.get(scene)(residents);
@@ -187,6 +191,7 @@ export function renderAstralScene(
     document = globalThis.document,
     preview = false,
     shared = false,
+    gardenArt,
     onActivate,
   } = {},
 ) {
@@ -476,10 +481,10 @@ export function renderAstralScene(
       const slot = "plot." + id;
       const anchor = anchors.get(slot);
       const cropId = plant?.cropId;
-      const art = plant && gardenPlantArt(plant);
+      const art = plant && gardenArt?.gardenPlantArt(plant);
       const parts = [part(anchor?.ref ?? "bed-soil")];
-      if (art) {
-        const tint = plotTints[art.soil];
+      if (plant) {
+        const tint = plotTints[plant.soil];
         if (tint && !anchor?.ref)
           parts.push(
             element("ellipse", {
@@ -496,25 +501,61 @@ export function renderAstralScene(
             ? blueprint.skins[cropId]
             : undefined;
         if (skin) parts.push(part(skin));
-        else {
+        else if (art) {
           const { size } = art;
           parts.push(
             element("image", {
-              href: gardenArtUrl(art.file),
+              href: gardenArt.gardenArtUrl(art.file),
               x: -size / 2,
               y: 1 - size,
               width: size,
               height: size,
             }),
           );
-        }
+        } else parts.push(part("sprout"));
       }
       if (plot.sheltered) parts.push(part("field-shelter"));
       const description = art
         ? [art.label.name, art.label.stage, art.label.moisture]
-            .filter(Boolean)
-            .join(" · ")
-        : "空地";
+        : [plant?.name ?? "空地"];
+      if (!preview && gardenArt) {
+        const badges = [
+          gardenArt.gardenPlotStatus(plant),
+          plot.hasNote && "有便签",
+        ].filter((label) => Object.hasOwn(plotBadgeColors, label));
+        description.push(
+          ...badges.filter((label) => !description.includes(label)),
+        );
+        for (const [index, label] of badges.entries()) {
+          const x = 10;
+          const y = -10 - index * 8;
+          const badge = element("g", {
+            "data-plot-badge": label,
+            "aria-hidden": "true",
+          });
+          const width = label.length * 4.5 + 4;
+          badge.append(
+            element("rect", {
+              x: x - width / 2,
+              y: y - 5,
+              width,
+              height: 7,
+              rx: 2,
+              fill: plotBadgeColors[label],
+            }),
+          );
+          const text = element("text", {
+            x,
+            y,
+            fill: "#fff",
+            "text-anchor": "middle",
+            "font-size": 4.5,
+          });
+          text.textContent = label;
+          badge.append(text);
+          parts.push(badge);
+        }
+      }
       placeNode(
         {
           id: slot,
@@ -524,12 +565,12 @@ export function renderAstralScene(
             2.85 + (Math.floor(index / columns) - (rows - 1) / 2) * step,
           ],
           scale: anchor ? 1 : step / 1.17,
-          name: `第 ${id} 块地 · ${description}`,
+          name: `第 ${id} 块地 · ${description.filter(Boolean).join(" · ")}`,
           attributes: {
             "data-plot": id,
             "data-crop": cropId,
             "data-stage": plant ? plant.stage : "empty",
-            "data-soil": art?.soil,
+            "data-soil": plant?.soil,
             "data-sheltered": plot.sheltered ? "true" : undefined,
           },
         },

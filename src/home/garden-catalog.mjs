@@ -7,6 +7,7 @@ import {
   gardenCropStages,
   gardenStageAt,
 } from "../../public/garden-art/stages.js";
+import { PAPER_MOON } from "./garden-rules.mjs";
 
 /** @typedef {import("./garden-rules.mjs").Plant} Plant */
 /** @typedef {import("./garden-rules.mjs").Settings} Settings */
@@ -30,7 +31,7 @@ const harvestStages = /** @type {Record<string, Record<string, string>>} */ ({
   "sweet-corn": { tender: "嫩棒", dry: "干棒" },
   "pocket-pumpkin": { tender: "嫩瓜", hard: "硬壳" },
   "drift-gourd": { tender: "嫩葫芦", floating: "可漂流" },
-  "echo-tuberose": { bloom: "正开花", green: "青荚", silver: "银荚" },
+  [PAPER_MOON]: { bloom: "正开花", green: "青荚", silver: "银荚" },
 });
 
 const effectCopy = /** @type {Record<string,string>} */ ({

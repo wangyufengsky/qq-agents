@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import * as gardenArt from "../public/garden-art/art.js";
 import {
   astralDesignGuide,
   astralPatternSpecs,
@@ -116,9 +117,22 @@ test("one garden renderer shares authoritative crops, facilities and residents w
   const calls = [];
   const scene = renderAstralScene(place, {
     document,
+    gardenArt,
     onActivate: (...args) => calls.push(args),
   });
-  const preview = renderAstralScene(place, { document, preview: true });
+  const preview = renderAstralScene(place, {
+    document,
+    preview: true,
+    gardenArt,
+  });
+  const mapPreview = renderAstralScene(place, { document, preview: true });
+  const mapPlot = find(mapPreview, "data-plot", "2");
+  assert.ok(
+    mapPlot.children.some((node) =>
+      node.attributes.get("href").endsWith("-sprout"),
+    ),
+  );
+  assert.ok(mapPlot.children.every((node) => node.tagName !== "image"));
   const designed = renderAstralScene(
     {
       ...place,
