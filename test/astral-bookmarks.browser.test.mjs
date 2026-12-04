@@ -65,7 +65,7 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
     await page.goto(url);
     await page.waitForURL(home + destination);
     await place.waitFor();
-    assert.equal(await paper.isVisible(), false);
+    assert.equal(await paper.count(), 0);
   }
 
   await go(home + "#living", "#place/living");
@@ -188,7 +188,7 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
       await page.keyboard.press("Enter");
       const dialog = page.getByRole("dialog", { name });
       await dialog.waitFor();
-      assert.equal(await paper.isVisible(), false);
+      assert.equal(await paper.count(), 0);
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
       await page.waitForFunction(

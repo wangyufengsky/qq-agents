@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "../src/server.mjs";
 import { context, config, fixture } from "./helpers.mjs";
 
-test("paper pages take an open draft through overlapping writes, notes and library reading", async (t) => {
+test("Astral study takes an open draft through overlapping writes, notes and library reading", async (t) => {
   const executablePath = process.env.QQ_TEST_STORY_BROWSER;
   assert.ok(
     executablePath,
@@ -32,17 +32,9 @@ test("paper pages take an open draft through overlapping writes, notes and libra
   const page = await session.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(url + "/home-space/#living");
-  await page.getByRole("button", { name: "书房", exact: true }).click();
-  assert.equal(await page.getByRole("link", { name: "故事会" }).count(), 0);
-  const header = await page.locator(".masthead").boundingBox();
-  const admin = await page
-    .getByRole("link", { name: "返回管理台" })
-    .boundingBox();
-  assert.ok(
-    admin.y >= header.y && admin.y + admin.height <= header.y + header.height,
-  );
-  await page.getByRole("button", { name: "写书", exact: true }).click();
+  await page.goto(url + "/home-space/#study/desk");
+  await page.waitForURL(url + "/home-space/?focus=desk#place/study");
+  await page.getByRole("link", { name: "写故事", exact: true }).click();
   await page.getByRole("button", { name: "＋ 开一本书" }).click();
   await page.getByLabel("书名", { exact: true }).fill("纸船和雨");
   await page.getByLabel("第一段").fill("她把纸船放进雨里。");
@@ -80,7 +72,7 @@ test("paper pages take an open draft through overlapping writes, notes and libra
   await page.waitForFunction(
     () => document.activeElement.dataset.instance === "desk",
   );
-  await page.getByRole("button", { name: "读书", exact: true }).click();
+  await page.getByRole("button", { name: "阅读故事", exact: true }).click();
   await page.getByRole("heading", { name: "图书馆", exact: true }).waitFor();
   await page.getByRole("button", { name: /纸船和雨/ }).click();
   await page.getByRole("button", { name: "显示批注" }).click();
@@ -95,10 +87,8 @@ test("paper pages take an open draft through overlapping writes, notes and libra
   await page.getByLabel("搜书名或作者").fill("角色0");
   await page.getByRole("button", { name: "查找", exact: true }).click();
   await page.getByRole("button", { name: /纸船和雨/ }).waitFor();
-  await page.getByRole("link", { name: "返回书房" }).click();
-  await page.waitForFunction(
-    () => document.activeElement.dataset.instance === "shelf",
-  );
+  await page.getByRole("button", { name: "返回当前场景" }).click();
+  await page.getByRole("button", { name: "阅读故事", exact: true }).waitFor();
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth),
     375,

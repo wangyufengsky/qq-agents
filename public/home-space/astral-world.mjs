@@ -109,7 +109,7 @@ async function openWorld() {
 
   function renderRoute(focus = false) {
     if (!data.current) return;
-    const bookmark = readAstralBookmark(data.current.places);
+    const bookmark = readAstralBookmark(data.current.viewPlaces);
     const entered = renderedLocation !== location.href;
     renderedLocation = location.href;
     if (focus) {
@@ -167,7 +167,5 @@ async function openWorld() {
   await data.refresh();
 }
 
-for (const style of document.querySelectorAll("[data-astral-shared]"))
-  style.media = "all";
 setupAttribution();
 await openWorld();

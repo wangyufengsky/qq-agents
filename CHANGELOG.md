@@ -10,6 +10,10 @@
 
 在 `src/core/protected-mind.mjs` 统一收口 `restrictedSources()` 作为全仓唯一受保护来源检查原语，递归遍历事件、日记、工作笔记、意图、Self 候选及 App 记录内嵌来源（`payload.app.source.eventId`、`payload.app.evidence`），并同步接入本地回忆边界（含 `app_record` / `app_history` 多跳溯源）与语音自动转写（`VoiceTranscription`），仅拦截受保护工作（`@work:*`）、本地运维输出（`operations:*` / `protectedOperations`）、私有仓库（`github-private:*` / `protectedRepositories`）与私密社交来源（`social:*`，含冻结快照引用，固定外网读取同样遵守此边界），废除带 `chat-source`、`unknown-legacy` 和 `source-limit` 拒绝的 `HomeRooms.shareable()`。小窝发布（`room_publish`）、星屿图纸布置与 `dryRun` 预览（`room_scene_patch`）、小窝提议（`room_intent_submit`）、星屿物品制作（`gaia_act` `item.craft`）、同角色内部嘱托与递话（`desktop_role_mail` / `subject_mail`，含桌面观察后留言）、受管桌面浏览器输入（含已获桌面目标授权的正常 `@world` 接入角色联网策略；`network.publicUrls` 仅授权只读 `navigate`/`observe`，`fill` 或触发 `POST` 的 `click` 等带正文写入须开启 `network.autonomous` 或当轮精确批准）、桌面状态卡、项目快照证明、串门交流与带门牌房间照分享，以及 QQ 公开资料修改（公开头像入口统一校验服务端媒体与原事件来源，不再因当前主人私聊匹配而免检私聊/群聊附件，并在上传前重验最新媒体保护与房间照分享权限）和说说发布（待审说说精确绑定审批覆盖的受保护来源集合，批准后可正常发布且仍拦截审批后新增受保护来源），均不再因连续会话读过普通聊天、日记或历史标记而受阻；外网调用将受保护来源拦截与未开启 `network.autonomous` 的自主联网策略（新增 `AUTONOMOUS_NETWORK_REQUIRED`）彻底拆开，管理台首页按记录自身按钮精准渲染联网理由；好友 QQ 空间旧归档及衍生记录在回忆检索、自动会话交接与回放开场投影时统一保留出处受众并附软提醒而不触发硬拦截。同步更新模型可见工具说明（`desktop_browser_control`、`web_fetch`、`qq_profile_update`、`qzone_post`）、`room_read`/`room_scene_read` 的受限 `capabilities` 字段、`HOME_SOURCE_DENIED` 工具错误提示与相关文档。本次不改变存储格式与既有安全红线，无需数据迁移。
 
+### 星屿前端优化第九批（[#507](https://github.com/wangyufengsky/qq-agents/pull/507)）
+
+移除纸页界面、独立预览页面和纸页照片渲染。旧小窝书签继续进入对应星屿场所。管理员可从门廊进入未加入 Gaia 的角色房间，门牌短语会随发布、撤回和隐藏自动更新。`room_scene_view` 的 `style: "paper"` 保留一个发布版本，按星屿渲染并在回执注明。继续读取已有图纸、家具布局与历史记录，无需数据库或配置迁移。
+
 ### 修正首页角色的空闲时间显示（[#504](https://github.com/wangyufengsky/qq-agents/pull/504)）
 
 首页使用空闲调度状态判断下次可检查的时间。滚动 24 小时额度用完时，显示额度耗尽及下次可检查的时间。调度规则、配置和数据格式沿用现有实现。

@@ -81,8 +81,10 @@ export function createAstralSync({
     }
     const { paperProjection, ...value } = result.value;
     const placeId = routePlace();
-    const place = current?.places.get(placeId);
-    const next = value.places.find(({ id }) => id === placeId);
+    const place = current?.viewPlaces.get(placeId);
+    const next =
+      value.places.find(({ id }) => id === placeId) ??
+      value.homeRooms.find(({ id }) => id === placeId);
     if (
       (current && current.world.worldId !== value.worldId) ||
       (place && (!next || place.ownerAgentId !== next.ownerAgentId))
@@ -127,12 +129,13 @@ export function createAstralSync({
 
   function applyWorld(world) {
     const previous = current?.places;
-    current = {
-      world,
-      scene,
-      token: activeToken,
-      places: new Map(world.places.map((place) => [place.id, place])),
-    };
+    const places = new Map(world.places.map((place) => [place.id, place]));
+    // Home rooms are readable scenes, so keep the map and topology on real places.
+    const viewPlaces = new Map([
+      ...world.homeRooms.map((place) => [place.id, place]),
+      ...places,
+    ]);
+    current = { world, scene, token: activeToken, places, viewPlaces };
     gate.removeAttribute("aria-busy");
     onWorld(current, previous);
   }

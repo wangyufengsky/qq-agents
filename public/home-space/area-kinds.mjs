@@ -1,11 +1,9 @@
 // @ts-check
-// Presentation and destination policy shared by the paper and Astral views.
+// Presentation and destination policy for Astral scenes.
 // Server authorization still owns which places and objects a viewer receives.
 /** @typedef {[u:number,v:number]} Point */
 /** @typedef {Record<string,string>} Palette */
 /** @typedef {{layout?:{palette?:string,paletteSelected?:true}}} PaletteSource */
-/** @typedef {{name:string,tagline?:string}} ResidentLabel */
-/** @typedef {{boardEnabled:boolean,residents:ResidentLabel[]}} PaperOverview */
 /** @typedef {import("../home-preview/scene.mjs").Anchor} PaperAnchor */
 /** @typedef {{id:string,asset:string,base:PaperAnchor,phone:PaperAnchor|null,z:number,zone:string}} PaperPiece */
 /** @typedef {{objects:PaperPiece[],parents:Record<string,string>,hotspots?:Record<string,string>}} PaperLayout */
@@ -22,21 +20,7 @@
  */
 /**
  * @typedef {Object} PaperRoute
- * @property {string} [path]
- * @property {string} bookmark
- * @property {string} folio
- * @property {number} order
- * @property {string} [title]
- * @property {string} chapter
- * @property {[label:string,action:string]} corner
- * @property {[label:string,action:string]} [back]
- * @property {string[]} actions
- * @property {string[]} [openActions]
- * @property {string[]} [focus]
  * @property {number} [residentsPerPage]
- * @property {Record<string,string>} [hotspotOverrides]
- * @property {(piece:Pick<PaperPiece,"id"|"base">) => number} [phoneY]
- * @property {(overview:PaperOverview) => string} subtitle
  */
 /**
  * @typedef {Object} AreaKind
@@ -49,7 +33,7 @@
  * @property {{plots?:boolean,roomChat?:boolean}} panels
  * @property {{facility:"local"|"garden",sceneType:string,editLabel?:string}} openParams
  * @property {{paper?:PaperRoute,worldDestination?:boolean,ownedRoom?:boolean}} route
- * @property {{base:Decoration[],always:Decoration[],tagline?:boolean,paper?:{nameplate?:(owner:ResidentLabel|undefined)=>string,residentDoors?:boolean}}} decorations
+ * @property {{base:Decoration[],always:Decoration[],tagline?:boolean}} decorations
  * @property {(id:string) => IslandAppearance} [appearance]
  * @property {Record<string,import("./room-presets.mjs").RoomPresetId>} [presets]
  */
@@ -58,34 +42,26 @@ const storyPath = "/home-space/stories/";
 const gardenPath = "/?view=garden";
 const hallPageSize = 3;
 
-/** @type {Record<string, {label?:string,paperLabel?:string,local?:boolean,panel?:string,href?:string,paperHref?:string,title?:string,shelfLabel?:string}>} */
+/** @type {Record<string, {label?:string,local?:boolean,panel?:string,href?:string,title?:string,shelfLabel?:string}>} */
 export const areaActions = {
-  living: { paperLabel: "返回客厅" },
-  study: { paperLabel: "去书房" },
-  hall: { paperLabel: "去房间走廊" },
-  back: { paperLabel: "返回走廊" },
   garden: { label: "打开花园", href: gardenPath },
   board: {
     label: "打开留言板",
-    paperLabel: "打开留言板",
     local: true,
     title: "客厅留言板",
   },
   guide: {
     label: "打开参观小册",
-    paperLabel: "翻开参观小册",
     local: true,
     title: "参观小册",
   },
   intro: {
     label: "查看介绍卡",
-    paperLabel: "查看介绍卡",
     local: true,
     title: "介绍卡",
   },
   works: {
     label: "查看作品",
-    paperLabel: "查看作品展示",
     local: true,
     title: "作品展示",
     shelfLabel: "作品",
@@ -96,19 +72,15 @@ export const areaActions = {
     title: "礼物展示",
     shelfLabel: "礼物",
   },
-  letters: { label: "查看信件", paperLabel: "查看往来信件", local: true },
+  letters: { label: "查看信件", local: true },
   "read-story": {
     label: "阅读故事",
-    paperLabel: "读书",
     local: true,
     panel: "library",
-    paperHref: storyPath + "?shelf=library",
   },
   "write-story": {
     label: "写故事",
-    paperLabel: "写书",
     href: storyPath,
-    paperHref: storyPath,
   },
   habitat: { title: "居民所在地" },
   social: { title: "往来管理" },
@@ -458,18 +430,6 @@ function studyPalette(place) {
   });
 }
 
-// Tall paper pages keep the attached pieces aligned with the base furniture.
-/** @param {Pick<PaperPiece,"id"|"base">} object */
-const hallPhoneY = (object) =>
-  object.id.startsWith("sign-") ? 64 : object.base.y;
-/** @type {Record<string, number>} */
-const attachedRoomPaperY = { lamp: 71, card: 71, nameplate: 64 };
-/** @param {Pick<PaperPiece,"id"|"base">} object */
-const roomPhoneY = (object) => attachedRoomPaperY[object.id] ?? object.base.y;
-
-const deskNameplate = () => "书房";
-/** @param {ResidentLabel|undefined} owner */
-const ownerNameplate = (owner) => owner?.tagline || owner?.name || "房间";
 /** @type {Decoration} */
 const livingEntry = {
   id: "living-entry",
@@ -479,12 +439,6 @@ const livingEntry = {
   scale: 0.9,
   action: "living",
 };
-/** @param {PaperOverview} overview */
-const sharedSubtitle = ({ boardEnabled }) =>
-  boardEnabled
-    ? "翻翻留言，再去走廊逛一逛。"
-    : "留言板对角色暂未开放；管理员仍可浏览和管理。";
-
 /** @type {AreaKind} */
 const defaults = {
   label: "未知区域",
@@ -520,24 +474,9 @@ export const areaKinds = {
     },
     route: {
       worldDestination: true,
-      paper: {
-        path: "living",
-        bookmark: "living",
-        folio: "01",
-        order: 0,
-        title: "客厅",
-        chapter: "第 一 页",
-        corner: ["去书房", "study"],
-        actions: ["board", "guide", "study"],
-        openActions: ["board", "guide"],
-        hotspotOverrides: { door: "study" },
-        subtitle: sharedSubtitle,
-      },
+      paper: {},
     },
-    decorations: {
-      ...interiorDecorations,
-      paper: { nameplate: deskNameplate },
-    },
+    decorations: interiorDecorations,
   },
   study: {
     ...defaults,
@@ -553,24 +492,11 @@ export const areaKinds = {
     openParams: { ...defaults.openParams, editLabel: "布置空间" },
     route: {
       worldDestination: true,
-      paper: {
-        path: "study",
-        bookmark: "study",
-        folio: "02",
-        order: 1,
-        title: "书房",
-        chapter: "第 二 页",
-        corner: ["去走廊", "hall"],
-        back: ["← 客厅", "living"],
-        actions: ["write-story", "read-story", "living", "hall"],
-        focus: ["desk", "shelf"],
-        subtitle: sharedSubtitle,
-      },
+      paper: {},
     },
     decorations: {
       ...interiorDecorations,
       always: [livingEntry],
-      paper: { nameplate: deskNameplate },
     },
   },
   hall: {
@@ -586,23 +512,9 @@ export const areaKinds = {
     },
     route: {
       worldDestination: true,
-      paper: {
-        path: "hall/1",
-        bookmark: "hall",
-        folio: "03",
-        order: 2,
-        phoneY: hallPhoneY,
-        title: "走廊",
-        chapter: "第 三 页",
-        corner: ["回书房", "study"],
-        back: ["← 书房", "study"],
-        actions: ["study"],
-        residentsPerPage: hallPageSize,
-        subtitle: ({ residents }) =>
-          `${residents.length} 位居民 · 离线也保留房间`,
-      },
+      paper: { residentsPerPage: hallPageSize },
     },
-    decorations: { ...interiorDecorations, paper: { residentDoors: true } },
+    decorations: interiorDecorations,
   },
   room: {
     ...defaults,
@@ -623,24 +535,11 @@ export const areaKinds = {
     },
     route: {
       ownedRoom: true,
-      paper: {
-        bookmark: "hall",
-        folio: "04",
-        order: 3,
-        phoneY: roomPhoneY,
-        chapter: "第 四 页",
-        corner: ["回走廊", "back"],
-        back: ["← 走廊", "back"],
-        actions: ["back", "living", "intro", "works", "letters"],
-        openActions: ["intro", "works", "gifts", "letters"],
-        subtitle: () =>
-          "房间由主人格布置，介绍和作品只展示主人格明确发布的文字。",
-      },
+      paper: {},
     },
     decorations: {
       ...interiorDecorations,
       tagline: true,
-      paper: { nameplate: ownerNameplate },
     },
   },
   garden: {
@@ -689,13 +588,6 @@ export function areaKind(kind) {
     console.warn("未知区域类型", kind);
   }
   return defaults;
-}
-
-// The standalone study predates database-backed paper pages. Keep its
-// packaged preview as the only exception to checking a real place.
-/** @param {string} kind */
-export function usesPackagedPaperScene(kind) {
-  return kind === "study";
 }
 
 /** @type {Record<string,string>} */

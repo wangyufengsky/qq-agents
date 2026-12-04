@@ -144,11 +144,11 @@ test("world and paper validate conditional requests for the exact authorized rea
   const unavailableStudy = await read(study, openedStudy.headers.get("etag"));
   assert.equal(unavailableStudy.status, 200);
   assert.equal((await unavailableStudy.json()).paperProjection.scene, null);
-  assert.equal(
-    (await read(overview + "?paperType=study")).status,
-    200,
-    "standalone study still uses the static paper scene",
-  );
+  const unavailableInOverview = await read(overview + "?paperType=study");
+  assert.equal(unavailableInOverview.status, 200);
+  const fallback = (await unavailableInOverview.json()).paperProjection;
+  assert.equal(fallback.scene, null);
+  assert.equal(typeof fallback.desktop.enabled, "boolean");
 
   const installed = runtime.config;
   await runtime.commitConfig(

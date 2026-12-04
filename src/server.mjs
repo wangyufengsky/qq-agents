@@ -963,7 +963,6 @@ export function createServer({
         if (!url.searchParams.has("paperType")) return sendProjection(overview);
         const { room, worldDoor, ...desktop } = desktopStatus();
         const paper = paperProjection(runtime, url.searchParams, {
-          standalone: true,
           desktop: {
             ...desktop,
             ...(worldDoor && {
@@ -1964,10 +1963,13 @@ export function createServer({
         throw Error("INVALID_ACTION");
       }
       if (req.method === "GET" && url.pathname === "/api/gaia/astral-world") {
-        const world = astralWorld(runtime);
+        let homeOverview;
+        const readHomeOverview = () =>
+          (homeOverview ??= runtime.home.overview());
+        const world = astralWorld(runtime, readHomeOverview);
         const paper = paperProjection(runtime, url.searchParams, {
           overview: url.searchParams.has("paperType")
-            ? paperOverview(runtime)
+            ? paperOverview(runtime, readHomeOverview())
             : undefined,
         });
         return sendProjection(

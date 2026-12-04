@@ -6,7 +6,7 @@ import {
   homeSceneView,
   renderHomeScene,
 } from "../src/home/scene-view.mjs";
-import { homeTemplate, defaultLayout } from "../src/home/layout.mjs";
+import { defaultLayout } from "../src/home/layout.mjs";
 import path from "node:path";
 import { MediaStore } from "../src/tools/media.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
@@ -66,8 +66,12 @@ test("formal tool dispatch keeps failed scene descriptions out of MCP content ar
   });
   const result = await f.runtime.callTool(f.ctx, "room_scene_view", {
     type: "room",
+    style: "paper",
   });
   assert.equal(result.imageAvailable, false);
+  assert.equal(result.style, "astral");
+  assert.equal(result.requestedStyle, "paper");
+  assert.match(result.notice, /图片未生成.*style=paper.*星屿/);
   assert.ok(result.roomContent);
   assert.equal(result.content, undefined);
   assert.equal(result.mediaId, undefined);
@@ -84,10 +88,7 @@ test("real browser renders persisted scene with the packaged desktop and mobile 
     return;
   }
   const snapshot = {
-    type: "room",
-    view: { layout: defaultLayout("room") },
-    template: homeTemplate("room"),
-    residents: [],
+    place: { kind: "room", ownerArt: "cat", layout: defaultLayout("room") },
   };
   let desktop, renderFailure;
   const nativeStarted = performance.now();
@@ -133,14 +134,14 @@ test("real browser renders persisted scene with the packaged desktop and mobile 
     throw renderFailure;
   }
   assert.equal(desktop.readUInt32BE(16), 960);
-  assert.equal(desktop.readUInt32BE(20), 640);
-  snapshot.view.layout.palette = "rose";
+  assert.ok(Math.abs(desktop.readUInt32BE(20) - (960 * 266) / 350) < 2);
+  snapshot.place.layout.palette = "blue";
   const mobile = await renderHomeScene(snapshot, {
     executablePath,
     viewport: "mobile",
   });
   assert.equal(mobile.readUInt32BE(16), 390);
-  assert.equal(mobile.readUInt32BE(20), 520);
+  assert.ok(Math.abs(mobile.readUInt32BE(20) - (390 * 266) / 350) < 2);
   assert.notDeepEqual(desktop, mobile);
 });
 
@@ -507,9 +508,7 @@ test(
     );
     const snapshot = {
       type: "room",
-      view: { layout: defaultLayout("room") },
-      template: homeTemplate("room"),
-      residents: [],
+      place: { kind: "room", layout: defaultLayout("room") },
     };
     for (const mode of ["cancel", "timeout", "cancel"]) {
       fs.rmSync(marker, { force: true });
@@ -647,6 +646,11 @@ test("shared scene decorations expose only own tagline and bind its independent 
       return Buffer.from("synthetic-hall");
     },
   );
+  const previous = before.content ? JSON.parse(before.content[0].text) : before;
+  assert.equal(previous.style, "astral");
+  assert.equal(previous.requestedStyle, "paper");
+  assert.equal(previous.mediaId, undefined);
+  assert.equal(hall.place.kind, "hall");
   assert.equal(JSON.stringify(hall).includes(tagA), false);
   assert.equal(
     hall.residents.find((resident) => resident.id === b.id).tagline,

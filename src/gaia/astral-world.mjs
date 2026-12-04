@@ -22,6 +22,16 @@ import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
+/** @typedef {ReturnType<import("../home/service.mjs").HomeService["overview"]>["residents"][number]} HomeResident */
+
+/** @param {any} runtime @param {any} role */
+function ownerArt(runtime, role) {
+  const backend = runtime.config.backends.find(
+    (/** @type {any} */ entry) => entry.id === role.backendId,
+  );
+  return (backend && residentArt(role, backend)?.id) ?? null;
+}
+
 /** Only current identities with a world body have a physical location. An archived
  * avatar or someone whose membership ended must not appear as a resident.
  * @param {any} runtime @param {Db} db @param {string} [placeId] */
@@ -44,12 +54,8 @@ function occupants(runtime, db, placeId) {
     const id = String(row.agent_id);
     const role = byRole.get(id);
     if (!role || !runtime.config.gaia.avatarRoles.includes(id)) continue;
-    const backend = runtime.config.backends.find(
-      (/** @type {any} */ entry) => entry.id === role.backendId,
-    );
-    const art = backend && residentArt(role, backend)?.id;
     roles.set(id, {
-      resident: { id, name: role.name, art: art ?? null },
+      resident: { id, name: role.name, art: ownerArt(runtime, role) },
       roomId: String(row.room_id),
       placeId: String(row.place_id),
     });
@@ -344,8 +350,14 @@ function mapSlots(db) {
   return slots;
 }
 
-/** @param {any} runtime */
-export function astralWorld(runtime) {
+/**
+ * @param {any} runtime
+ * @param {() => ReturnType<import("../home/service.mjs").HomeService["overview"]>} [readOverview]
+ */
+export function astralWorld(
+  runtime,
+  readOverview = () => runtime.home.overview(),
+) {
   // Cold identity initialization writes and must precede the read snapshot.
   runtime.home.rosterRevision();
   const door = runtime.desktopVisits?.worldDoor;
@@ -363,6 +375,16 @@ export function astralWorld(runtime) {
           request.status === "pending",
       ).length,
     };
+    // Only the authenticated world index requests the administrator's room labels.
+    // Photo and resident projections continue to resolve their own audience separately.
+    /** @type {HomeResident[]} */
+    const homeResidents = readOverview().residents;
+    const roomNameplates = Object.fromEntries(
+      homeResidents.map(({ id, name, tagline }) => [
+        id,
+        { name, ...(tagline && { tagline }) },
+      ]),
+    );
     const roles = occupants(runtime, db);
     const slots = mapSlots(db);
     const rooms = new Map(
@@ -390,6 +412,7 @@ export function astralWorld(runtime) {
           kind === "garden" ? bedsAndServices(db, true) : undefined;
         const ownerStatus =
           owner && runtime.home.residentState(runtime.agent(owner.id));
+        const ownerTagline = owner && roomNameplates[owner.id].tagline;
         const mapSlot = slots.get(id);
         return [
           {
@@ -399,7 +422,9 @@ export function astralWorld(runtime) {
             ...(owner
               ? {
                   ownerAgentId: owner.id,
+                  ownerName: owner.name,
                   ownerArt: owner.art,
+                  ...(ownerTagline && { roomTagline: ownerTagline }),
                   ...(ownerStatus !== "online" && { ownerStatus }),
                 }
               : adminRoom
@@ -412,7 +437,10 @@ export function astralWorld(runtime) {
                 connectionId: threshold.connectionId,
                 messages: room.messages,
               }),
-            ...(kind === "hall" && livingExists && { parentPlaceId: "living" }),
+            ...(kind === "hall" && {
+              roomNameplates,
+              ...(livingExists && { parentPlaceId: "living" }),
+            }),
             ...furnishings(runtime, kind, owner?.id),
             ...garden,
             ...(garden && { cropIds: gardenCropIds(db) }),
@@ -428,6 +456,24 @@ export function astralWorld(runtime) {
           },
         ];
       });
+    const projectedOwners = new Set(
+      places.map(({ ownerAgentId }) => ownerAgentId),
+    );
+    const homeRooms = homeResidents
+      .filter(({ id }) => !projectedOwners.has(id))
+      .map(({ id, name, state, tagline }) => ({
+        id: "home-room:" + id,
+        kind: "room",
+        name: name + "的房间",
+        ownerAgentId: id,
+        ownerName: name,
+        ownerArt: ownerArt(runtime, runtime.agent(id)),
+        ownerStatus: state,
+        ...(tagline && { roomTagline: tagline }),
+        ...furnishings(runtime, "room", id),
+        residents: [],
+        facilities: [],
+      }));
     const visible = new Set(places.map((p) => p.id));
     const edges = db
       .prepare("SELECT from_id,to_id FROM connections ORDER BY from_id,to_id")
@@ -441,6 +487,7 @@ export function astralWorld(runtime) {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
       entryPlaceId: visible.has("living") ? "living" : null,
       places,
+      homeRooms,
       edges,
     };
   });

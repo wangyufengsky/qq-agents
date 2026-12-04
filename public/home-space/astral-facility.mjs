@@ -8,7 +8,7 @@ import {
 } from "./home-facility-context.mjs";
 import { createHomeLayoutEditor } from "./home-layout-editor.mjs";
 import { createHomeReader } from "./home-reader.mjs";
-import { sceneURL, visitHomeLocation } from "./home-router.mjs";
+import { sceneURL } from "./home-router.mjs";
 
 const globalActions = new Set(["habitat", "social", "desktop"]);
 let active;
@@ -40,7 +40,6 @@ function mountPanels() {
         overview,
         toast,
         visit,
-        astral: true,
         ownerName: overview.residents.find(({ id }) => id === route.agentId)
           ?.name,
         identityGeneration: proof.identityGeneration,
@@ -258,7 +257,7 @@ export function openAstralFacility({
   facility,
   onClose,
   onInvalid,
-  visit = visitHomeLocation,
+  visit,
 }) {
   if (active) return;
   panels ??= mountPanels();

@@ -70,6 +70,7 @@ export function createHomeReader(dialog, { context, onClose }) {
     const dispose = panel.mount(root, {
       ...ctx,
       action,
+      scrollContainer: dialog,
       signal: entry.controller.signal,
       active: () => current === entry && dialog.open,
       setPaperProof: (request) => (entry.paperProof = request),

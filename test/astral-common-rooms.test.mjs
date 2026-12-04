@@ -160,6 +160,8 @@ test("public study projection, habitat furniture and protected photos follow the
     : rendered;
   assert.equal(photo.placePath, "/home-space/#place/study");
   assert.equal(photo.imageAvailable, true);
+  assert.equal(photo.style, "astral");
+  assert.equal(photo.requestedStyle, undefined);
   const source = runtime.media.metadata(ctx.agentId, photo.mediaId);
   assert.equal(source.homeScene.placeType, "study");
   assert.equal(source.homeScene.layoutRevision, 1);
