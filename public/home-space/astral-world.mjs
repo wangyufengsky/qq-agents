@@ -3,34 +3,10 @@ import { createAstralCamera } from "./astral-camera.mjs";
 import { byId, createAstralMap, element } from "./astral-map.mjs";
 import { createAstralPlace } from "./astral-place.mjs";
 import { createAstralSync } from "./astral-sync.mjs";
+import { astralPlaceId, readAstralBookmark } from "./home-router.mjs";
 import { homeRequestSignal } from "./projection-poll.mjs";
 
-const paperRoute = () =>
-  location.hash
-    ? location.hash !== "#world" && !location.hash.startsWith("#place/")
-    : ["board", "guide", "edit"].includes(
-        new URLSearchParams(location.search).get("open"),
-      );
-
-const initialPaper = paperRoute();
-const paper = byId("paper-home");
 const shell = byId("astral-home");
-shell.hidden = initialPaper;
-paper.hidden = !initialPaper;
-
-let changeWorldRoute;
-window.addEventListener("hashchange", (event) => {
-  if (initialPaper !== paperRoute()) location.reload();
-  else changeWorldRoute?.(event);
-});
-
-function routePlace() {
-  try {
-    return decodeURIComponent(location.hash.slice("#place/".length));
-  } catch {
-    return "";
-  }
-}
 
 function setupAttribution() {
   const details = byId("astral-pet-attribution");
@@ -74,6 +50,8 @@ async function openWorld() {
   const placePage = byId("astral-place");
   const root = byId("astral-content");
   const editorSlot = { close: undefined };
+  const directory = byId("astral-home-directory");
+  let renderedLocation;
 
   function announce(text) {
     byId("astral-announcement").textContent = text;
@@ -82,7 +60,7 @@ async function openWorld() {
   const data = createAstralSync({
     shell,
     gate,
-    routePlace,
+    routePlace: astralPlaceId,
     shouldDefer: () => camera.gesturing,
     onWorld(current, previous) {
       const { scrollX, scrollY } = window;
@@ -92,7 +70,9 @@ async function openWorld() {
         window.scrollTo(scrollX, scrollY);
     },
     onClear() {
-      worldPage.hidden = placePage.hidden = true;
+      worldPage.hidden = placePage.hidden = directory.hidden = true;
+      directory.open = false;
+      renderedLocation = undefined;
       adminChat.clear();
       camera.clear();
       editorSlot.close?.();
@@ -121,20 +101,26 @@ async function openWorld() {
     data,
     editorSlot,
     adminChat,
-    routePlace,
+    routePlace: astralPlaceId,
     announce,
+    directory,
     onAssetsReady: renderRoute,
   });
 
   function renderRoute(focus = false) {
-    if (!data.current || paperRoute()) return;
+    if (!data.current) return;
+    const bookmark = readAstralBookmark(data.current.places);
+    const entered = renderedLocation !== location.href;
+    renderedLocation = location.href;
     if (focus) {
       editorSlot.close?.();
       place.clearFeedback();
     }
-    const inPlace = location.hash.startsWith("#place/");
+    const inPlace = Boolean(bookmark.id);
     const enteringMap = worldPage.hidden && !inPlace;
     gate.hidden = true;
+    directory.hidden = false;
+    if (bookmark.missingRoom) announce("这个书签没有可用的居民房间。");
     worldPage.hidden = inPlace;
     placePage.hidden = !inPlace;
     byId("astral-world-link").setAttribute(
@@ -144,14 +130,24 @@ async function openWorld() {
 
     let heading = byId("astral-world-title");
     if (inPlace) {
-      const id = routePlace();
-      heading = place.update(id, worldMap.residentNames);
-      if (place.focusStory(id)) return;
+      heading = place.update(
+        bookmark.id,
+        worldMap.residentNames,
+        bookmark.page,
+      );
+      if (bookmark.open) place.openBookmark(bookmark.open);
+      if (
+        (entered || focus) &&
+        !bookmark.open &&
+        bookmark.focus &&
+        place.focusStudy(bookmark.focus)
+      )
+        return;
     } else if (enteringMap) {
       place.clear();
       camera.fitIfFitted();
     }
-    if (focus) {
+    if (focus && !bookmark.open) {
       window.scrollTo(0, 0);
       heading.focus({ preventScroll: true });
     }
@@ -161,28 +157,17 @@ async function openWorld() {
     event.preventDefault();
     root.focus();
   };
-  changeWorldRoute = (event) => {
+  window.addEventListener("hashchange", (event) => {
     if (editorSlot.close?.approveClose && !editorSlot.close.approveClose()) {
       history.replaceState(null, "", event.oldURL);
       return;
     }
     renderRoute(true);
-  };
+  });
   await data.refresh();
 }
 
-if (initialPaper) {
-  document.title = "纸页小窝";
-  for (const style of document.querySelectorAll("[data-paper-style]"))
-    style.media = "all";
-  const status = byId("gate").querySelector("p");
-  await globalThis.loadOptionalModule(new URL("./app.mjs", import.meta.url), {
-    status,
-    message: "暂时无法打开纸页小窝。",
-  });
-} else {
-  for (const style of document.querySelectorAll("[data-astral-shared]"))
-    style.media = "all";
-  setupAttribution();
-  await openWorld();
-}
+for (const style of document.querySelectorAll("[data-astral-shared]"))
+  style.media = "all";
+setupAttribution();
+await openWorld();

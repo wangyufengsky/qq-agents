@@ -42,12 +42,12 @@
 .social-settings-fold {
   margin-top: 1.5rem;
 }
-#reader[data-kind="social"] button,
-#reader[data-kind="social"] summary {
+[data-home-reader="reader"][data-kind="social"] button,
+[data-home-reader="reader"][data-kind="social"] summary {
   min-height: 44px;
 }
-#reader[data-kind="social"] p,
-#reader[data-kind="social"] h3 {
+[data-home-reader="reader"][data-kind="social"] p,
+[data-home-reader="reader"][data-kind="social"] h3 {
   overflow-wrap: anywhere;
 }
 @media (--home-compact) {

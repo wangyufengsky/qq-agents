@@ -35,9 +35,15 @@ function referencedEvidence(value) {
   return [
     ...(value.evidence || []),
     ...(value.counterEvidence || []),
-    ...[value.rootEventId, value.sourceEventId, value.source?.eventId].filter(
-      (/** @type {any} */ id) => typeof id === "string",
-    ),
+    ...(value.app?.evidence || []),
+    ...(value.eventIds || []),
+    ...[
+      value.rootEventId,
+      value.sourceEventId,
+      value.confirmedEventId,
+      value.source?.eventId,
+      value.app?.source?.eventId,
+    ].filter((/** @type {any} */ id) => typeof id === "string"),
     ...(value.sources || [])
       .flatMap((/** @type {any} */ source) => [
         source.eventId,
@@ -106,6 +112,7 @@ export function restrictedSources(
         value.conversation,
         value.writtenIn?.conversation,
         value.createdIn?.conversation,
+        value.app?.source?.conversation,
       ];
       if (
         value.protectedOperations === true ||
@@ -226,6 +233,8 @@ export function trackMindRecords(runtime, ctx, notes, kind = "work-note") {
       ...(note.evidence || []),
       ...(note.counterEvidence || []),
       ...(note.metadata?.evidence || []),
+      ...(note.app?.evidence || []),
+      ...(note.payload?.app?.evidence || []),
       ...(note.evidenceSnapshot?.entryIds || []),
       ...(note.counterEvidenceSnapshot?.entryIds || []),
       ...(note.evidenceSnapshot?.references || []).map(
@@ -242,6 +251,8 @@ export function trackMindRecords(runtime, ctx, notes, kind = "work-note") {
       note.eventId,
       note.sourceEventId,
       note.recordId,
+      note.app?.source?.eventId,
+      note.payload?.app?.source?.eventId,
     ].filter((/** @type {any} */ id) => typeof id === "string"))
       ctx.privateRead.add(id);
     for (const reference of [

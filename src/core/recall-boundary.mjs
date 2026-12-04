@@ -249,6 +249,8 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       row?.id,
       ...(row?.evidence || []),
       ...(row?.metadata?.evidence || []),
+      ...(row?.payload?.app?.evidence || []),
+      row?.payload?.app?.source?.eventId,
       ...(row?.counterEvidence || []),
       ...(row?.evidenceSnapshot?.references || []).map((ref) => ref.id),
       ...(row?.counterEvidenceSnapshot?.references || []).map((ref) => ref.id),
@@ -305,6 +307,8 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       ![
         row?.id,
         ...(row?.evidence || []),
+        ...(row?.payload?.app?.evidence || []),
+        row?.payload?.app?.source?.eventId,
         ...(row?.sources || []).flatMap((s) => [
           s.eventId,
           s.sourceEventId,

@@ -10,6 +10,10 @@
 
 在 `src/core/protected-mind.mjs` 统一收口 `restrictedSources()` 作为全仓唯一受保护来源检查原语，仅拦截受保护工作（`@work:*`）、本地运维输出（`operations:*` / `protectedOperations`）、私有仓库（`github-private:*` / `protectedRepositories`）与跨窗口私密社交来源（`social:*`），废除带 `chat-source`、`unknown-legacy` 和 `source-limit` 拒绝的 `HomeRooms.shareable()`。小窝发布（`room_publish`）、星屿图纸布置与 `dryRun` 预览（`room_scene_patch`）、小窝提议（`room_intent_submit`）、星屿物品制作（`gaia_act` `item.craft`）、同角色内部嘱托与递话（`desktop_role_mail` / `subject_mail`，含桌面观察后留言）、受管桌面浏览器输入、桌面状态卡、项目快照证明、串门交流与带门牌房间照分享，以及 QQ 公开资料修改和说说发布，均不再因连续会话读过普通聊天、日记或历史标记而受阻；外网调用将受保护来源拦截与未开启 `network.autonomous` 的自主联网策略（新增 `AUTONOMOUS_NETWORK_REQUIRED`）彻底拆开；好友 QQ 空间旧归档回读统一降级为软提醒而不触发硬拦截。同步更新 `room_read`/`room_scene_read` 的受限 `capabilities` 字段、`HOME_SOURCE_DENIED` 工具错误提示与相关文档。本次不改变存储格式与既有安全红线，无需数据迁移。
 
+### 星屿前端优化第八批（[#505](https://github.com/wangyufengsky/qq-agents/pull/505)）
+
+星屿目录提供居民所在地、往来管理和桌面小窝设置。旧客厅、门廊页码、房间、书房及功能书签会转到对应星屿场所。留言板、阅读内容和布置面板由星屿设施模块加载，布置界面使用星屿家具缩略图并沿用原有保存、撤销和授权规则。
+
 ### 星屿前端优化第七批（[#503](https://github.com/wangyufengsky/qq-agents/pull/503)）
 
 切回星屿时保留已打开的内容和滚动位置，在后台校验登录与访问权限。网络、接口和渲染故障各自显示对应提示，可重试按需加载的设施。房间预设将光纹贴在地板内，并尊重房主主动选择的墙面和布艺配色。区域名称统一由注册表管理，支持第 10 至第 99 块地的图纸锚点，静态资源复用协商缓存。旧图纸 v1 与布局继续可读。

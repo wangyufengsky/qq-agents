@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
 import { randomUUID } from "node:crypto";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { config, fixture, context } from "./helpers.mjs";
@@ -620,4 +622,297 @@ test("security red lines stay strictly enforced across protected work, operation
   const autoHint = safeToolFailure(Error("AUTONOMOUS_NETWORK_REQUIRED"));
   assert.equal(autoHint.code, "AUTONOMOUS_NETWORK_REQUIRED");
   assert.match(autoHint.hint, /Ordinary chat history did not cause this block/);
+});
+
+test("nested app record provenance (app.source.eventId and app.evidence) catches later upgrades to protected operations or private repos", async (t) => {
+  const f = setupFull(t);
+  const mem = f.store.bind("agent-0");
+
+  for (const [label, upgradeField, expectedReason] of [
+    ["operations", { protectedOperations: true }, "operations"],
+    [
+      "private-repo",
+      { protectedRepositories: ["fixture/private-repo"] },
+      "private-repository",
+    ],
+  ]) {
+    const forwardNode = mem.append({
+      dedupe: `app-nested-src-${label}`,
+      conversation: "group:20000",
+      kind: "forward.node",
+      direction: "in",
+      senderId: "30001",
+      body: "普通转发卡片来源",
+      payload: { trustedInput: true },
+    });
+    const appViaSource = mem.append({
+      dedupe: `app-via-source-${label}`,
+      conversation: "@subject",
+      kind: "app.observation",
+      direction: "internal",
+      body: "卡片来源引用",
+      payload: {
+        app: {
+          origin: "app-browser",
+          source: {
+            eventId: forwardNode.id,
+            conversation: "group:20000",
+          },
+        },
+      },
+    });
+    const appViaEvidence = mem.append({
+      dedupe: `app-via-evidence-${label}`,
+      conversation: "@subject",
+      kind: "app.observation",
+      direction: "internal",
+      body: "卡片 evidence 引用",
+      payload: {
+        app: {
+          origin: "app-browser",
+          evidence: [forwardNode.id],
+        },
+      },
+    });
+
+    // Before upgrade, reading either app record is unrestricted.
+    for (const appRec of [appViaSource, appViaEvidence]) {
+      mem.setState("@subject", { disclosureTaint: [] });
+      const ctx = context(f.runtime, "agent-0", "@subject");
+      ctx.privateRead.add(appRec.id);
+      assert.equal(restrictedSources(f.runtime, ctx).restricted, false);
+    }
+
+    // Monotonically upgrade the underlying forward node after the app records were created.
+    mem.db
+      .prepare("UPDATE events SET payload=? WHERE agent_id=? AND id=?")
+      .run(
+        JSON.stringify({ trustedInput: true, ...upgradeField }),
+        "agent-0",
+        forwardNode.id,
+      );
+
+    // A fresh session that holds ONLY the app observation ID in privateRead must still be blocked.
+    for (const [tag, appRec] of [
+      ["source", appViaSource],
+      ["evidence", appViaEvidence],
+    ]) {
+      mem.setState("@subject", { disclosureTaint: [] });
+      const ctx = context(f.runtime, "agent-0", "@subject");
+      ctx.privateRead.add(appRec.id);
+      const check = restrictedSources(f.runtime, ctx);
+      assert.equal(check.restricted, true);
+      assert.ok(check.reasons.includes(expectedReason));
+
+      const room = await f.runtime.callTool(ctx, "room_read", {});
+      assert.equal(room.capabilities.publish, false);
+      assert.equal(room.capabilities.blockedByProtectedSource, true);
+      assert.ok(room.capabilities.blockedReasons.includes(expectedReason));
+
+      await assert.rejects(
+        f.runtime.callTool(ctx, "room_publish", {
+          identityGeneration: room.identityGeneration,
+          requestId: `app-upgraded-pub-${label}-${tag}`,
+          slot: "intro",
+          expectedItemRevision: 0,
+          title: "受保护卡片派生",
+          body: "不应发布",
+          source: "original-text",
+        }),
+        /HOME_SOURCE_DENIED/,
+      );
+      await assert.rejects(
+        f.runtime.callTool(ctx, "web_fetch", {
+          url: "https://example.org/app-upgraded-leak",
+        }),
+        /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+      );
+    }
+  }
+});
+
+test("console overview keeps Qzone approval cards intact and updates only autonomous-network-disabled disclosure cards", () => {
+  // Parse the rendered .record cards into lightweight DOM nodes supporting
+  // querySelector('button[data-do="grant"][data-id="..."]'), closest('.record') and querySelector('p').
+  function buildContentNode() {
+    let html = "";
+    let cards = [];
+    function parseCards(markup) {
+      const parsed = [];
+      const recordRe = /<div class="record">([\s\S]*?)<\/div>/g;
+      let match;
+      while ((match = recordRe.exec(markup))) {
+        const inner = match[1];
+        const firstP = /<p>([\s\S]*?)<\/p>/.exec(inner);
+        const paragraph = { textContent: firstP ? firstP[1] : "" };
+        const grantBtn = /<button data-do="grant" data-id="(\d+)">/.exec(inner);
+        const card = {
+          inner,
+          grantId: grantBtn ? grantBtn[1] : null,
+          paragraph,
+          querySelector(sel) {
+            return sel === "p" ? paragraph : null;
+          },
+        };
+        parsed.push(card);
+      }
+      return parsed;
+    }
+    return {
+      get innerHTML() {
+        return html;
+      },
+      set innerHTML(value) {
+        html = String(value);
+        cards = parseCards(html);
+      },
+      get cards() {
+        return cards;
+      },
+      insertAdjacentHTML() {},
+      querySelector(selector) {
+        const m = /^button\[data-do="grant"\]\[data-id="(\d+)"\]$/.exec(
+          selector,
+        );
+        if (!m) return null;
+        const card = cards.find((c) => c.grantId === m[1]);
+        if (!card) return null;
+        return {
+          closest(sel) {
+            return sel === ".record" ? card : null;
+          },
+        };
+      },
+      querySelectorAll(selector) {
+        if (selector === ".card .record > p:first-of-type")
+          return cards.map((c) => c.paragraph);
+        return [];
+      },
+    };
+  }
+
+  const contentNode = buildContentNode();
+  const nodes = new Map([["#content", contentNode]]);
+  const makeStub = () => ({
+    addEventListener() {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    setAttribute() {},
+    innerHTML: "",
+    textContent: "",
+    value: "",
+  });
+  const sandbox = vm.createContext({
+    console,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    setInterval() {},
+    document: {
+      body: makeStub(),
+      documentElement: makeStub(),
+      querySelector(sel) {
+        if (!nodes.has(sel)) nodes.set(sel, makeStub());
+        return nodes.get(sel);
+      },
+      querySelectorAll: () => [],
+    },
+    window: { location: { hash: "", search: "" }, addEventListener() {} },
+    location: { hash: "", search: "" },
+    sessionStorage: { getItem: () => "", setItem() {} },
+    localStorage: { getItem: () => "", setItem() {} },
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+  });
+  vm.runInContext(
+    fs.readFileSync(new URL("../public/app.js", import.meta.url), "utf8"),
+    sandbox,
+  );
+  vm.runInContext(
+    `
+    tab = "overview";
+    loadHome = () => {};
+    renderOnboarding = () => {};
+    config = {
+      agents: [{ id: "agent-0", name: "大肥鱼" }],
+      connections: [],
+      backends: [],
+    };
+    status = {
+      mode: "live",
+      globalPaused: false,
+      agents: [{ id: "agent-0", blockers: [], unresolvedDeliveries: 0 }],
+      connections: [],
+      backends: [],
+      qzoneApprovals: [
+        {
+          approvalId: "qz-1",
+          agentId: "agent-0",
+          accountId: "10000",
+          digest: "d1",
+          conversation: "@subject",
+          content: "今日份小窝阳光很好",
+          sources: ["operations:qz-1"],
+          expiresAt: Date.now() + 600000,
+          status: "pending",
+        },
+        {
+          approvalId: "qz-2",
+          agentId: "agent-0",
+          accountId: "10000",
+          digest: "d2",
+          conversation: "@subject",
+          content: "第二条待审批说说",
+          sources: ["operations:qz-2"],
+          expiresAt: Date.now() + 600000,
+          status: "pending",
+        },
+      ],
+      disclosureRequests: [
+        {
+          agentId: "agent-0",
+          conversation: "group:20000",
+          reason: "operations-content",
+          records: ["operations:ops-1"],
+        },
+        {
+          agentId: "agent-0",
+          conversation: "group:20000",
+          reason: "autonomous-network-disabled",
+          records: [],
+          request: { tool: "web_fetch", args: { url: "https://example.org" } },
+          sourceClasses: {},
+        },
+        {
+          agentId: "agent-0",
+          conversation: "group:20000",
+          reason: "external-service",
+          records: ["github-private:fixture/repo"],
+          request: { tool: "web_fetch", args: { url: "https://example.org/2" } },
+          sourceClasses: { "github-private:fixture/repo": "private-repository" },
+        },
+      ],
+      recentErrors: [],
+    };
+    render();
+    `,
+    sandbox,
+  );
+
+  // Expect 2 Qzone approval cards + 3 disclosure cards = 5 .record cards in order.
+  assert.equal(contentNode.cards.length, 5);
+  // Both Qzone approval cards must keep their original Qzone copy (never overwritten).
+  assert.doesNotMatch(contentNode.cards[0].paragraph.textContent, /自主联网/);
+  assert.doesNotMatch(contentNode.cards[1].paragraph.textContent, /自主联网/);
+  // disclosureRequests[0] (operations-content) keeps operations wording.
+  assert.match(contentNode.cards[2].paragraph.textContent, /本地运维内容/);
+  assert.doesNotMatch(contentNode.cards[2].paragraph.textContent, /自主联网/);
+  // disclosureRequests[1] (autonomous-network-disabled) gets exact autonomous network wording.
+  assert.match(
+    contentNode.cards[3].paragraph.textContent,
+    /当前角色未开启自主联网权限/,
+  );
+  // disclosureRequests[2] (external-service) keeps external-service wording.
+  assert.match(contentNode.cards[4].paragraph.textContent, /外部服务调用/);
+  assert.doesNotMatch(contentNode.cards[4].paragraph.textContent, /自主联网/);
 });

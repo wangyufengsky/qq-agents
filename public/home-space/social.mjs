@@ -1,5 +1,5 @@
 import { catalog, paperAssetUrl } from "../home-preview/catalog.mjs";
-import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { element as el } from "./dom.mjs";
 
 const states = {
   pending: "待主体决定",
