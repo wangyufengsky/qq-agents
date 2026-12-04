@@ -550,31 +550,6 @@ textarea {
   min-height: 40px;
   font-size: 19px;
 }
-.board-preferences {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-.board-preferences label {
-  display: grid;
-  gap: 5px;
-}
-.board-preferences label:first-child,
-.board-preferences label:has([name="tags"]),
-.board-preferences > p,
-.preference-actions {
-  grid-column: 1 / -1;
-}
-.board-preferences .check {
-  display: flex;
-  align-items: center;
-}
-.preference-actions {
-  display: flex;
-  justify-content: end;
-  gap: 24px;
-}
-
 /* Reading paper rests on the shelves instead of becoming a settings list. */
 #reader:is([data-kind="works"], [data-kind="gifts"]) {
   width: min(1060px, calc(100% - 32px));
@@ -682,86 +657,6 @@ textarea {
   padding: 22px 26px;
   background: #e6d7b5;
 }
-.guide-book {
-  display: grid;
-  grid-template-columns: 0.8fr 1.2fr;
-  min-height: 390px;
-  border-radius: 6px 12px 12px 6px;
-  box-shadow:
-    2px 4px 0 #d1bf98,
-    4px 7px 0 #f8edd1;
-}
-.guide-cover {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 30px 24px;
-  text-align: center;
-  background: linear-gradient(90deg, #f0dfb9, #fff1cf 88%, #c4ae7f);
-  border-radius: 5px 0 0 5px;
-}
-.guide-stamp {
-  color: #84906a;
-  letter-spacing: 7px;
-  border: 1px solid #9caa80;
-  padding: 5px 12px;
-  transform: rotate(-3deg);
-}
-.guide-cover h3 {
-  font-size: 30px;
-  margin: 24px 0 10px;
-}
-.guide-cover p {
-  color: #ad9365;
-  font-size: 16px;
-}
-.guide-page {
-  display: flex;
-  flex-direction: column;
-  padding: 30px 30px 18px;
-  background: linear-gradient(90deg, #d6c5a0, #fff8e7 6%, #fff9ea);
-  border-radius: 0 7px 7px 0;
-  transform-origin: left;
-  animation: turn-leaf 300ms ease-out;
-}
-.guide-page h3 {
-  font-size: 23px;
-  margin: 5px 0 14px;
-}
-.guide-page p {
-  font-size: 18px;
-  line-height: 1.9;
-  margin: 7px 0 14px;
-}
-.guide-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: auto;
-  padding-top: 18px;
-  font-size: 14px;
-}
-.guide-pagination button {
-  padding: 6px 0;
-  border: 0;
-  border-radius: 0;
-  border-bottom: 1px solid #beaa7f;
-  background: transparent;
-  font-size: 15px;
-}
-@keyframes turn-leaf {
-  from {
-    opacity: 0.4;
-    transform: perspective(700px) rotateY(-12deg);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 /* Dock controls beside the scene; only the inspector scrolls while arranging. */
 body.editing {
   height: 100dvh;
@@ -1134,27 +1029,6 @@ body.editing {
     grid-template-columns: 1fr;
     gap: 29px;
   }
-  .guide-book {
-    grid-template-columns: 1fr;
-  }
-  .guide-cover {
-    padding: 15px;
-    gap: 5px;
-  }
-  .guide-cover h3 {
-    margin: 3px 0 0;
-    font-size: 25px;
-  }
-  .guide-cover p {
-    display: none;
-  }
-  .guide-stamp {
-    font-size: 14px;
-    padding: 1px 10px;
-  }
-  .guide-page {
-    padding: 20px;
-  }
 }
 @media (--home-compact) {
   .brand {
@@ -1237,9 +1111,6 @@ body.editing {
   #reader .board-settings-body {
     padding: 15px;
   }
-  .board-preferences {
-    grid-template-columns: 1fr;
-  }
   #reader:is([data-kind="works"], [data-kind="gifts"]) {
     padding: 15px;
   }
@@ -1251,7 +1122,6 @@ body.editing {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .guide-page,
   #editor {
     animation: none;
   }

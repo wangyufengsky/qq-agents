@@ -1,4 +1,4 @@
-import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { element as el } from "./dom.mjs";
 import { createRoomContentLease } from "./home-api-lease.mjs";
 import { renderGiftShelf } from "./interiors.mjs";
 

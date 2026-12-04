@@ -1,7 +1,8 @@
+import { astralHref } from "./home-router.mjs";
 import { areaKind } from "./area-kinds.mjs";
 
 export const byId = (id) => document.getElementById(id);
-export const placeHref = (id) => "#place/" + encodeURIComponent(id);
+export const placeHref = (id) => astralHref(id);
 
 export function element(tag, attributes = {}, text) {
   const node = document.createElement(tag);

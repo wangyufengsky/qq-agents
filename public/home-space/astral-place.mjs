@@ -1,3 +1,4 @@
+import { astralHref, hallPageSize, ownedAstralRoom } from "./home-router.mjs";
 import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import {
@@ -75,6 +76,25 @@ function actionHref(place, action) {
   return action === "garden" ? gardenHref(place) : areaAction(action)?.href;
 }
 
+function hallPage(place, requestedPage) {
+  const owners = place.sceneObjects
+    .filter(({ id }) => id.startsWith("door-"))
+    .map(({ id }) => id.slice(5));
+  const count = Math.max(1, Math.ceil(owners.length / hallPageSize));
+  const page = Math.min(requestedPage, count);
+  const residentIds = owners.slice(
+    (page - 1) * hallPageSize,
+    page * hallPageSize,
+  );
+  const included = new Set(residentIds);
+  const sceneObjects = place.sceneObjects.filter(({ id }) =>
+    id.startsWith("door-") || id.startsWith("sign-")
+      ? included.has(id.slice(5))
+      : true,
+  );
+  return { page, count, residentIds, sceneObjects };
+}
+
 export function createAstralPlace({
   placePage,
   data,
@@ -82,6 +102,7 @@ export function createAstralPlace({
   adminChat,
   routePlace,
   announce,
+  directory,
   onAssetsReady,
 }) {
   const facilityFeedback = element("p", {
@@ -93,20 +114,51 @@ export function createAstralPlace({
     role: "status",
     class: "astral-facility-feedback",
   });
-  let placeView, gardenArt, sceneCleanup;
+  const directoryFeedback = element("p", { role: "status" });
+  directory.append(directoryFeedback);
+  let placeView, gardenArt, sceneCleanup, hallPageNumber;
+
+  function visit(id, owner) {
+    const { places } = data.current;
+    const target =
+      places.get(id) ??
+      (id.startsWith("room:") && ownedAstralRoom(places, owner));
+    if (target) location.assign(astralHref(target.id));
+    else announce("这个入口目前没有可用地点。");
+  }
+
+  for (const trigger of directory.querySelectorAll(
+    "[data-astral-directory-action]",
+  )) {
+    trigger.onclick = () =>
+      void openFacility(
+        undefined,
+        {
+          action: trigger.dataset.astralDirectoryAction,
+        },
+        trigger,
+      );
+  }
 
   async function openFacility(place, { action, facility }, trigger) {
-    if (!placePage.contains(trigger)) return;
-    const landmark = facilityLandmark(trigger);
+    const fromDirectory = directory.contains(trigger);
+    if (!fromDirectory && !placePage.contains(trigger)) return;
+    const feedback = fromDirectory ? directoryFeedback : facilityFeedback;
+    const landmark = fromDirectory ? null : facilityLandmark(trigger);
+    const findTrigger = () =>
+      landmark ? placePage.querySelector(landmark) : trigger;
     const route = routePlace();
     const worldId = data.current.world.worldId;
     const active = () =>
       routePlace() === route && data.current?.world.worldId === worldId;
     const plot = action.startsWith("plot:");
     const loaded = await globalThis.loadOptionalModule(
-      new URL(plot ? "./astral-garden.mjs" : "./app.mjs", import.meta.url),
+      new URL(
+        plot ? "./astral-garden.mjs" : "./astral-facility.mjs",
+        import.meta.url,
+      ),
       {
-        status: facilityFeedback,
+        status: feedback,
         message: plot ? "暂时无法打开花圃。" : "暂时无法打开场所功能。",
         ...(plot && { styles: gardenStyles }),
         active,
@@ -116,10 +168,12 @@ export function createAstralPlace({
     const token = data.authorizedToken();
     if (!token) return;
     // A world poll can replace the scene while the facility module loads.
-    trigger = placePage.querySelector(landmark);
+    trigger = findTrigger();
     const { places, scene } = data.current;
-    place = places.get(place.id);
-    if (!trigger || !place) return;
+    if (!fromDirectory) {
+      place = places.get(place.id);
+      if (!trigger || !place) return;
+    }
     if (facility) {
       const facilityId = facility.id;
       facility = place.facilities.find(({ id }) => id === facilityId);
@@ -132,15 +186,14 @@ export function createAstralPlace({
       editorSlot.close = undefined;
       if (modified && !document.hidden) await data.refresh();
       if (routePlace() !== route || !data.current) return;
-      if (message) facilityFeedback.textContent = message;
+      if (message) feedback.textContent = message;
       if (
         document.activeElement === document.body ||
         document.activeElement === previousFocus
       )
-        (trigger.isConnected
-          ? trigger
-          : placePage.querySelector(landmark)
-        )?.focus({ preventScroll: true });
+        (trigger.isConnected ? trigger : findTrigger())?.focus({
+          preventScroll: true,
+        });
     };
     if (plot) {
       editor = loaded.openAstralGardenPlot({
@@ -154,13 +207,17 @@ export function createAstralPlace({
       editorSlot.close = editor;
       return;
     }
+    const hall =
+      place?.kind === "hall" ? hallPage(place, hallPageNumber) : undefined;
     editor = loaded.openAstralFacility({
       place,
+      page: hall?.page,
       action: areaAction(action)?.panel ?? action,
       facility,
       projection: data.projection,
+      visit,
       onInvalid: data.hideAccess,
-      preview(layout, overview) {
+      preview(layout) {
         const root = byId("astral-furniture-content");
         let stage = root.querySelector(".astral-furniture-preview");
         if (!stage) {
@@ -169,16 +226,16 @@ export function createAstralPlace({
           });
           root.prepend(stage);
         }
-        const descriptions = place.sceneObjects?.length
-          ? place.sceneObjects.map(({ id, name }) => ({ id, name }))
-          : undefined;
+        const descriptions = (hall?.sceneObjects ?? place.sceneObjects)?.map(
+          ({ id, name }) => ({ id, name }),
+        );
         stage.replaceChildren(
           scene.renderAstralScene(
             {
               ...place,
               layout,
               sceneObjects: descriptions,
-              residentIds: overview.residents.map(({ id }) => id),
+              residentIds: hall?.residentIds,
             },
             { preview: true, shared: true },
           ),
@@ -269,7 +326,7 @@ export function createAstralPlace({
     placeView.updateChat?.(place, world.worldId, token, residentNames);
   }
 
-  function renderPlace(place, navigation) {
+  function renderPlace(place, navigation, hall) {
     placePage.dataset.placeId = place?.id || "";
     const header = element("header");
     const back = element(
@@ -303,6 +360,37 @@ export function createAstralPlace({
       header.append(nav);
     }
 
+    if (hall && hall.count > 1) {
+      const pager = element("nav", {
+        class: "astral-areas",
+        "aria-label": "门廊分页",
+      });
+      if (hall.page > 1)
+        pager.append(
+          element(
+            "a",
+            { href: astralHref(place.id, { page: hall.page - 1 }) },
+            "上一页",
+          ),
+        );
+      pager.append(
+        element(
+          "span",
+          { "aria-current": "page" },
+          `第 ${hall.page} / ${hall.count} 页`,
+        ),
+      );
+      if (hall.page < hall.count)
+        pager.append(
+          element(
+            "a",
+            { href: astralHref(place.id, { page: hall.page + 1 }) },
+            "下一页",
+          ),
+        );
+      header.append(pager);
+    }
+
     const grid = element("div", { class: "astral-place-grid" });
     const stage = element("div", { class: "astral-stage" });
     const scene = data.current.scene.renderAstralScene(place, {
@@ -331,11 +419,7 @@ export function createAstralPlace({
         const owner = action.startsWith("room:") ? action.slice(5) : null;
         const destinationId = action === "back" ? world.entryPlaceId : action;
         const destination = owner
-          ? [...places.values()].find(
-              (target) =>
-                areaKind(target.kind).route.ownedRoom &&
-                target.ownerAgentId === owner,
-            )
+          ? ownedAstralRoom(places, owner)
           : areaKind(places.get(destinationId)?.kind).route.worldDestination
             ? places.get(destinationId)
             : undefined;
@@ -532,17 +616,23 @@ export function createAstralPlace({
     onAssetsReady();
   }
 
-  function update(id, residentNames) {
+  function update(id, residentNames, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
     let heading;
-    const place = current.places.get(id);
+    let place = current.places.get(id);
     if (!place) {
       sceneCleanup?.();
       sceneCleanup = undefined;
       placeView = undefined;
       heading = renderPlace();
     } else {
+      const hall =
+        place.kind === "hall" ? hallPage(place, requestedPage) : undefined;
+      if (hall) {
+        hallPageNumber = hall.page;
+        place = { ...place, sceneObjects: hall.sceneObjects };
+      }
       const navigation = placeNavigation(place, current);
       const garden = areaKind(place.kind).panels.plots;
       const {
@@ -555,6 +645,8 @@ export function createAstralPlace({
       } = place;
       const structure = JSON.stringify([
         layout,
+        hall?.page,
+        hall?.count,
         garden && Boolean(gardenArt),
         navigation.parent.name,
         navigation.areas.map(({ id, name }) => [id, name]),
@@ -567,7 +659,7 @@ export function createAstralPlace({
           placeLandmark(document.activeElement);
         sceneCleanup?.();
         sceneCleanup = undefined;
-        heading = renderPlace(place, navigation);
+        heading = renderPlace(place, navigation, hall);
         placeView.structure = structure;
         if (placeView.scene.querySelector("[data-astral-pet]"))
           sceneCleanup = bindAstralPets(placeView.scene);
@@ -581,29 +673,26 @@ export function createAstralPlace({
     return heading;
   }
 
-  function focusStory(id) {
-    const storyReturn =
-      new URLSearchParams(location.search).get("focus") === "write-story";
-    if (
-      storyReturn &&
-      areaKind(data.current.places.get(id)?.kind).actions.includes(
-        "write-story",
-      )
-    ) {
-      const desk =
-        placePage.querySelector('[data-instance="desk"][role="button"]') ||
-        placePage.querySelector('[data-astral-facility="write-story"]');
-      if (desk) {
-        history.replaceState(null, "", "/home-space/" + location.hash);
-        desk.focus();
-        return true;
-      }
-    }
-    return false;
+  function openBookmark(action) {
+    placePage.querySelector(`[data-astral-facility="${action}"]`)?.click();
+  }
+
+  function focusStudy(target) {
+    const hotspot = placePage.querySelector(
+      `[data-instance="${target}"][role="button"]`,
+    );
+    const action = target === "desk" ? "write-story" : "read-story";
+    const trigger = hotspot?.getClientRects().length
+      ? hotspot
+      : placePage.querySelector(`[data-astral-facility="${action}"]`);
+    if (!trigger) return false;
+    trigger.focus();
+    return true;
   }
 
   function clearFeedback() {
     globalThis.clearOptionalModuleNotice(facilityFeedback);
+    globalThis.clearOptionalModuleNotice(directoryFeedback);
     globalThis.clearOptionalModuleNotice(gardenArtFeedback);
   }
 
@@ -614,5 +703,5 @@ export function createAstralPlace({
     placePage.replaceChildren();
   }
 
-  return { update, clear, clearFeedback, focusStory };
+  return { update, clear, clearFeedback, focusStudy, openBookmark };
 }

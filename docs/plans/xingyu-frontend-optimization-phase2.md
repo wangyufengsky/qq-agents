@@ -32,6 +32,21 @@
 | 7.11 | **零碎修复。** "新"标记在首次聚焦或下一次拓扑变化后消失；`workspace.js:726` 的天气名给默认值；`skins` 的键对照已知的家具 id、cropId 和设施 kind 校验，写错时报出明确错误；`app.mjs:354` 和 `social.mjs:540` 的 img 补上 lazy、async 和宽高；CSS 断点统一为变量（5.6 的遗留）。                         | 同左                                                                                                                                                     | —                                                                             |
 | 7.12 | **更正更新日志。** 把 #502 混入的两项桌面修复（心跳 roomEpoch、气泡测试计时）从「第六批」条目中拆出来，单独写一条。                                                                                                                                                                                    | `CHANGELOG.md`                                                                                                                                           | —                                                                             |
 
+批次 7 已合并并上线。 [#503](https://github.com/wangyufengsky/qq-agents/pull/503)
+
+- [x] 7.1
+- [x] 7.2
+- [x] 7.3
+- [x] 7.4
+- [x] 7.5
+- [x] 7.6
+- [x] 7.7
+- [x] 7.8
+- [x] 7.9
+- [x] 7.10
+- [x] 7.11
+- [x] 7.12
+
 ## 批次 8：下线纸页（一）补齐入口，抽出星屿设施模块
 
 这一批不删除任何纸页代码，只确保星屿能承接纸页的全部入口。
@@ -42,6 +57,37 @@
 | 8.2 | **旧路由映射到星屿。** `#living` → `#place/living`；`#hall/N` → `#place/hall`（带页码）；`#room/<id>` → 该房主的房间地点；`#study/*` → `#place/study`（带 focus）；`?open=board\|guide\|intro\|works\|gifts\|letters\|edit` → 进入对应地点后自动打开相应功能。同时修改 `public/app.js:16`（`?view=board`）、`stories.mjs:564`、`stories.html:12`；删除「打开纸页小窝」的链接（`index.html:225,273`）。 | 每个旧书签都能落到星屿对应的位置，有重定向测试                                           |
 | 8.3 | **抽出 `astral-facility.mjs`。** 把 `openAstralFacility`、阅读器、编辑器、保存逻辑和 projection 的需求从 `app.mjs` 移出；`#editor`、`#reader`、`#toast` 改由星屿自己的 DOM 承载；`paperElement` 移到中性的 dom helper；`interiors.css` 中星屿需要的选择器（礼物架、小册等约 28 处）迁到 `astral-world.css`。                                                                                           | 星屿所有设施（留言板、小册、介绍、作品、礼物、信件、书架、布置空间）都不再加载 `app.mjs` |
 | 8.4 | **编辑器去掉纸页说法。** 布置编辑器的功能已经与纸页对等，只改文案和缩略图，例如「隐藏这张纸片」改为「隐藏」。                                                                                                                                                                                                                                                                                          | —                                                                                        |
+
+### 旧书签与星屿落点
+
+| 旧书签                                     | 星屿落点                                        |
+| ------------------------------------------ | ----------------------------------------------- |
+| `/home-space/#living`                      | 客厅 `#place/living`                            |
+| `/home-space/#hall/2`                      | 门廊第 2 页 `?page=2#place/hall`                |
+| `/home-space/#room/<角色 ID>`              | 星屿投影中对应房主的实际房间 `#place/<地点 ID>` |
+| `/home-space/#study/desk`                  | 书房 `?focus=desk#place/study`，聚焦书桌        |
+| `/home-space/#study/shelf`                 | 书房 `?focus=shelf#place/study`，聚焦书架       |
+| `/home-space/?open=board`                  | 客厅，自动打开留言板                            |
+| `/home-space/?open=guide`                  | 客厅，自动打开参观小册                          |
+| `/home-space/?open=intro#room/<角色 ID>`   | 该房间，自动打开介绍卡                          |
+| `/home-space/?open=works#room/<角色 ID>`   | 该房间，自动打开作品展示                        |
+| `/home-space/?open=gifts#room/<角色 ID>`   | 该房间，自动打开礼物展示                        |
+| `/home-space/?open=letters#room/<角色 ID>` | 该房间，自动打开信件                            |
+| `/home-space/?open=edit`                   | 客厅，自动打开室内布置                          |
+| `/home-space/?open=edit#hall/2`            | 门廊第 2 页，打开该页的室内布置                 |
+| `/?view=board`                             | 客厅，自动打开留言板                            |
+| 故事书架的「返回书房」                     | 书房，聚焦对应的书架                            |
+| 星屿创作入口的「返回书房」                 | 书房，聚焦书桌                                  |
+| `/home-space/#observatory`                 | 当前世界拥有公开观星台时，进入对应星屿场所      |
+
+房间功能书签缺少有效房主时，页面回到星图并显示提示。书签与焦点由 [Chromium 路由回归](../../test/astral-bookmarks.browser.test.mjs)、[星屿浏览器回归](../../test/astral-world.browser.test.mjs)和[观星台回归](../../test/astral-observatory.browser.test.mjs)验证。
+
+验收完成
+
+- [x] 8.1
+- [x] 8.2
+- [x] 8.3
+- [x] 8.4
 
 ## 批次 9：下线纸页（二）删除纸页
 

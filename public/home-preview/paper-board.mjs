@@ -1,11 +1,6 @@
 import { catalog, paperAssetUrl } from "./catalog.mjs";
 import { resolveScene } from "./scene.mjs";
-export function paperElement(tag, className = "", text) {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+import { element as el } from "../home-space/dom.mjs";
 /**
  * @param {{template: import("./scene.mjs").Template, scene: import("./scene.mjs").Scene,
  * mobile?: boolean, objects?: import("./scene.mjs").Instance[], kind?: string,
@@ -24,8 +19,7 @@ export function renderPaperBoard({
   decorate = () => {},
   missing = () => false,
 }) {
-  const el = paperElement,
-    board = el("div", `board ${kind}`),
+  const board = el("div", `board ${kind}`),
     base = el("img", "board-base");
   base.src = paperAssetUrl(catalog[template.boardAssetId]);
   base.alt = "暖纸纹房间纸板";

@@ -648,13 +648,3 @@ main {
   min-width: 44px;
   min-height: 44px;
 }
-#reader[data-kind="letters"] {
-  width: min(760px, calc(100% - 32px));
-}
-
-.habitat-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-}

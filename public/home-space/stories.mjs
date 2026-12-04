@@ -1,3 +1,4 @@
+import { astralHref } from "./home-router.mjs";
 import { readCredential } from "./home-api-lease.mjs";
 import { homeRequestSignal } from "./projection-poll.mjs";
 
@@ -557,9 +558,8 @@ const standalone = document.querySelector("body.story-surface");
 if (standalone) {
   const params = new URLSearchParams(location.search);
   const entryShelf = params.get("shelf") === "library" ? "library" : "writing";
-  standalone.querySelector("#back-to-study").href =
-    params.get("return") === "astral-study"
-      ? "/home-space/?focus=write-story#place/study"
-      : "/home-space/#study/" + (entryShelf === "library" ? "shelf" : "desk");
+  standalone.querySelector("#back-to-study").href = astralHref("study", {
+    focus: entryShelf === "library" ? "shelf" : "desk",
+  });
   mountStories(standalone, { entryShelf });
 }

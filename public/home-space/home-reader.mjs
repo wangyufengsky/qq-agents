@@ -1,4 +1,4 @@
-import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { element as el } from "./dom.mjs";
 import { areaActions } from "./area-kinds.mjs";
 import { homePanels } from "./home-panels.mjs";
 
@@ -7,9 +7,10 @@ const shelfTabs = Object.entries(areaActions).filter(
 );
 
 export function createHomeReader(dialog, { context, onClose }) {
-  const root = dialog.querySelector("#reader-content");
-  const title = dialog.querySelector("#reader-title");
-  const shelf = dialog.querySelector("#shelf-pages");
+  const part = (key) => dialog.querySelector(`[data-home-reader="${key}"]`);
+  const root = part("reader-content");
+  const title = part("reader-title");
+  const shelf = part("shelf-pages");
   let current;
   let session;
 
@@ -85,7 +86,7 @@ export function createHomeReader(dialog, { context, onClose }) {
   }
 
   for (const id of ["close-reader", "reader-back"])
-    dialog.querySelector("#" + id).onclick = handleClose;
+    part(id).onclick = handleClose;
   // The native close event can arrive after a different reader has opened.
   dialog.addEventListener("close", () => {
     if (!dialog.open) handleClose();

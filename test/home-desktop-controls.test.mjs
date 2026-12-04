@@ -6,7 +6,24 @@ import { createServer } from "../src/server.mjs";
 import { desktopHomePolicy } from "../src/home/desktop-home-policy.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { createDesktopRoomHost } from "../src/home/desktop-host.mjs";
-import { fixture } from "./helpers.mjs";
+import { config, fixture } from "./helpers.mjs";
+
+function astralDesktopFixture(t, options) {
+  const cfg = config();
+  cfg.gaia = { avatarRoles: ["agent-0"] };
+  const harness = fixture(t, { ...options, cfg });
+  harness.runtime.syncGaia();
+  harness.runtime.gaia.worldFor("agent-0");
+  return harness;
+}
+
+async function openDesktopSettings(page) {
+  const directory = page.locator("#astral-home-directory");
+  await directory.locator("summary").click();
+  await directory
+    .getByRole("button", { name: "桌面小窝设置", exact: true })
+    .click();
+}
 
 test("desktop living preferences preserve legacy defaults and validate per-role cadence", () => {
   const legacy = desktopHomePolicy.parse({ enabled: true });
@@ -29,7 +46,7 @@ test("desktop living preferences preserve legacy defaults and validate per-role 
     );
 });
 
-test("paper nest opens, retries and closes the desktop home from its header", async (t) => {
+test("Astral settings open, retry and close the desktop home", async (t) => {
   let executablePath;
   try {
     executablePath = findScreenshotBrowser();
@@ -37,7 +54,7 @@ test("paper nest opens, retries and closes the desktop home from its header", as
     t.skip("local Chromium unavailable");
     return;
   }
-  const { runtime } = fixture(t);
+  const { runtime } = astralDesktopFixture(t);
   let opens = 0;
   const desktopLauncher = {
     state: "idle",
@@ -61,14 +78,16 @@ test("paper nest opens, retries and closes the desktop home from its header", as
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
-  await page.goto(`http://127.0.0.1:${port}/home-space/#living`);
-  const controls = page.locator(".masthead #desktop-controls");
+  await page.goto(`http://127.0.0.1:${port}/home-space/#place/living`);
+  const controls = page.getByRole("dialog", { name: "桌面小窝设置" });
+  await page.getByRole("link", { name: "前往管理台登录" }).waitFor();
   assert.equal(await controls.isVisible(), false);
   await page.evaluate(
     (token) => sessionStorage.setItem("qq-unified-token", token),
     token,
   );
   await page.reload();
+  await openDesktopSettings(page);
   await controls.getByRole("button", { name: "开启桌面小窝" }).click();
   const opening = controls.getByRole("button", { name: "打开中…" });
   await opening.waitFor();
@@ -88,8 +107,6 @@ test("paper nest opens, retries and closes the desktop home from its header", as
   await controls.getByRole("button", { name: "开启桌面小窝" }).waitFor();
   assert.equal(runtime.config.desktopHome.enabled, false);
   assert.equal(desktopLauncher.state, "idle");
-  await page.getByRole("button", { name: "更多入口" }).click();
-  await page.getByRole("button", { name: "桌面小窝设置", exact: true }).click();
   const limit = page.getByLabel("共用回合上限");
   await limit.waitFor();
   assert.equal(await limit.inputValue(), "6");
@@ -159,8 +176,7 @@ test("paper nest opens, retries and closes the desktop home from its header", as
   });
   assert.equal(await idleLimit.inputValue(), "2");
   await page.reload();
-  await page.getByRole("button", { name: "更多入口" }).click();
-  await page.getByRole("button", { name: "桌面小窝设置", exact: true }).click();
+  await openDesktopSettings(page);
   assert.equal(await page.getByLabel("公共活动节奏").inputValue(), "custom");
   for (const [preset, expected] of [
     ["quiet", [10, 15, 25, 40, 5, 8, 1, 2]],
@@ -186,10 +202,7 @@ test("paper nest opens, retries and closes the desktop home from its header", as
     );
     assert.equal(config.nearbyDip, 400);
     await page.reload();
-    await page.getByRole("button", { name: "更多入口" }).click();
-    await page
-      .getByRole("button", { name: "桌面小窝设置", exact: true })
-      .click();
+    await openDesktopSettings(page);
     assert.equal(await page.getByLabel("公共活动节奏").inputValue(), preset);
   }
   assert.deepEqual(runtime.config.desktopHome.residentPreferences, {
@@ -215,7 +228,9 @@ test("unified settings present one global observation grant and configurable roo
     t.skip("local Chromium unavailable");
     return;
   }
-  const { runtime } = fixture(t, { createDesktopHost: createDesktopRoomHost });
+  const { runtime } = astralDesktopFixture(t, {
+    createDesktopHost: createDesktopRoomHost,
+  });
   runtime.config.desktopHome.screenView.enabled = true;
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token, allowLive: true });
@@ -228,9 +243,8 @@ test("unified settings present one global observation grant and configurable roo
     (value) => sessionStorage.setItem("qq-unified-token", value),
     token,
   );
-  await page.goto(`http://127.0.0.1:${port}/home-space/#living`);
-  await page.getByRole("button", { name: "更多入口" }).click();
-  await page.getByRole("button", { name: "桌面小窝设置", exact: true }).click();
+  await page.goto(`http://127.0.0.1:${port}/home-space/#place/living`);
+  await openDesktopSettings(page);
   const observe = page.getByRole("checkbox", { name: "允许观察整个桌面" });
   await observe.waitFor();
   assert.equal(

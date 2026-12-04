@@ -1,8 +1,14 @@
-import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { element as el } from "./dom.mjs";
 import { areaKind } from "./area-kinds.mjs";
 
-export function createDesktopControls({ api, toast }) {
-  const $ = (id) => document.getElementById(id);
+export function createDesktopControls({
+  root = document.getElementById("desktop-controls"),
+  api,
+  toast,
+}) {
+  const $ = (id) =>
+    root.querySelector(`[data-desktop-control="${id}"]`) ??
+    root.querySelector("#" + id);
   let desktopState = null;
   let desktopRequest = 0;
   let desktopTimer;
@@ -100,6 +106,7 @@ export function createDesktopControls({ api, toast }) {
       if (status && revision === desktopRequest && !desktopChanging)
         applyDesktopStatus(status);
     },
+    refresh: refreshDesktopControls,
     pause() {
       clearTimeout(desktopTimer);
     },
@@ -113,7 +120,31 @@ export function createDesktopControls({ api, toast }) {
 }
 
 export function mountDesktopSettings(root, context) {
-  void desktopSettings(root, context);
+  if (!context.astral) {
+    void desktopSettings(root, context);
+    return;
+  }
+  const controlsRoot = el("div", "astral-desktop-controls");
+  for (const [tag, id, label] of [
+    ["button", "desktop-toggle", "桌面小窝"],
+    ["a", "desktop-world-room", "桌面小窝"],
+    ["button", "desktop-reopen", "打开窗口"],
+  ]) {
+    const control = el(tag, "", label);
+    control.dataset.desktopControl = id;
+    if (tag === "button") control.type = "button";
+    else {
+      control.href = "#place/admin-room";
+      control.onclick = context.closeReader;
+    }
+    controlsRoot.append(control);
+  }
+  const settings = el("div");
+  root.append(controlsRoot, settings);
+  const controls = createDesktopControls({ ...context, root: controlsRoot });
+  void controls.refresh();
+  void desktopSettings(settings, context);
+  return () => controls.reset();
 }
 
 async function desktopSettings(root, context) {
