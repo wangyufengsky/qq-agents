@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { offerGardenCareExperience } from "./experience.mjs";
 import { habitatGardenProjection } from "./habitat-garden.mjs";
 import {
@@ -36,12 +37,13 @@ import { desktopSessionToolAuthorized } from "../tools/catalog.mjs";
 const labels = {
   garden: "花园",
   hall: "门廊",
-  "admin-room": "管理员房间",
+
   living: "客厅",
   study: "公共书房",
 };
 /** @param {string} id */
-const placeLabel = (id) => labels[id] || "自己的房间";
+const placeLabel = (id) =>
+  id === "admin-room" ? areaKind(id).label : labels[id] || "自己的房间";
 /** @param {{kind:string}} entity */
 const nativeLabel = ({ kind }) =>
   kind === "potted-plant"

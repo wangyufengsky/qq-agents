@@ -75,7 +75,9 @@ test("bundled astral pets expose the same packs and assets without runtime acces
     "fish/%2e%2e%2f%2e%2e%2fdesktop%2fhome%2fmain.mjs",
     "fish/52cdbcb79a90.webp",
   ]) {
-    assert.equal((await fetch(base + path)).status, 404);
+    const missing = await fetch(base + path);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("cache-control"), "no-store");
   }
   assert.equal(
     (await fetch(base + "catalog.json", { method: "POST" })).status,

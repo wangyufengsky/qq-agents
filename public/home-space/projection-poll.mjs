@@ -9,6 +9,45 @@ export function homeRequestSignal(signal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+export function createVisibleLease(lifetime, onExpire) {
+  let timer, deadline, remaining;
+
+  function pause() {
+    clearTimeout(timer);
+    if (deadline === undefined) return;
+    remaining = Math.max(0, deadline - Date.now());
+    deadline = undefined;
+  }
+
+  function resume() {
+    if (remaining === undefined || deadline !== undefined) return;
+    deadline = Date.now() + remaining;
+    timer = setTimeout(onExpire, remaining);
+  }
+
+  function visibilityChanged() {
+    if (document.hidden) pause();
+    else resume();
+  }
+
+  return {
+    active: () => remaining !== undefined,
+    expired: () => deadline !== undefined && Date.now() >= deadline,
+    renew() {
+      clearTimeout(timer);
+      deadline = undefined;
+      remaining = lifetime;
+      document.addEventListener("visibilitychange", visibilityChanged);
+      visibilityChanged();
+    },
+    reset() {
+      clearTimeout(timer);
+      deadline = remaining = undefined;
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    },
+  };
+}
+
 export function projectionAccessDenied(response) {
   return [401, 403, 410].includes(response.status);
 }
@@ -17,7 +56,8 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
   const notice = document.createElement("aside");
   notice.className = "home-connection-notice";
   notice.setAttribute("role", "status");
-  let timer, expiry, deadline, request;
+  let timer, request;
+  const lease = createVisibleLease(viewLifetime, () => void refresh());
   let paperDemand, validator;
   let validation = 0;
   let failures = 0;
@@ -65,7 +105,7 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
     const generation = validation;
     const headers = new Headers(options.headers);
     if (snapshot) headers.set("If-None-Match", snapshot.etag);
-    const response = await fetch(url, {
+    const response = await globalThis.fetchBrowserResponse(url, {
       ...options,
       headers,
       cache: "no-store",
@@ -99,8 +139,7 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
   function reset() {
     forget();
     clearTimeout(timer);
-    clearTimeout(expiry);
-    deadline = undefined;
+    lease.reset();
     failures = 0;
     abandonRequest();
     conceal(false);
@@ -116,20 +155,25 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
     failures = 0;
     conceal(false);
     notice.remove();
-    clearTimeout(expiry);
-    deadline = Date.now() + viewLifetime;
-    expiry = setTimeout(
-      () => invalidate(expired, { retry: true }),
-      viewLifetime,
-    );
+    lease.renew();
     if (!request && !document.hidden) {
       clearTimeout(timer);
       timer = setTimeout(refresh, interval);
     }
   }
 
-  function failed(retry = refresh) {
-    if (!deadline) {
+  function failed(error, retry = refresh) {
+    if (!globalThis.isBrowserConnectionError(error)) {
+      console.error(error);
+      globalThis.showRetryNotice(notice, "读取失败：" + error.message, retry);
+      (root.querySelector("dialog[open]") || root).append(notice);
+      return;
+    }
+    if (lease.expired()) {
+      invalidate(expired, { retry: true });
+      return;
+    }
+    if (!lease.active()) {
       invalidate("连接中断，请重新读取。", { retry: true });
       return;
     }
@@ -145,8 +189,6 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
 
   async function refresh() {
     if (document.hidden) return;
-    if (deadline && Date.now() >= deadline)
-      invalidate(expired, { retry: true });
     if (request) return request.done;
     clearTimeout(timer);
     const controller = new AbortController();
@@ -154,12 +196,12 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
     const done = Promise.resolve().then(async () => {
       try {
         await read(controller.signal);
-      } catch {
-        if (!controller.signal.aborted) failed();
+      } catch (error) {
+        if (!controller.signal.aborted) failed(error);
       } finally {
         if (request?.controller === controller) {
           request = undefined;
-          if (deadline && !document.hidden)
+          if (lease.active() && !document.hidden)
             timer = setTimeout(refresh, interval);
         }
       }

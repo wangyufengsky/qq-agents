@@ -10,7 +10,7 @@ import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
 import { keepNeutralWeather } from "./garden-fixtures.mjs";
-import { config, fixture } from "./helpers.mjs";
+import { config, context as actorContext, fixture } from "./helpers.mjs";
 
 async function capture(page, name) {
   const directory = process.env.XINGYU_SCREENSHOT_DIR;
@@ -234,10 +234,31 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const living = graph.places.find(({ kind }) => kind === "living");
   assert.ok(garden && living);
   await page.setViewportSize({ width: 375, height: 740 });
-  await page
-    .locator("#astral-places")
-    .getByRole("link", { name: garden.name })
-    .click();
+  await page.reload();
+  const gardenArt = "**/garden-art/art.css";
+  const releaseArt = Promise.withResolvers();
+  const artRequested = page.waitForRequest(gardenArt);
+  await page.route(gardenArt, async (route) => {
+    await releaseArt.promise;
+    await route.continue();
+  });
+  const plotDialog = page.getByRole("dialog", { name: "第 1 块花圃" });
+  try {
+    await page
+      .locator("#astral-places")
+      .getByRole("link", { name: garden.name })
+      .click();
+    await artRequested;
+    await page.locator('#astral-place [data-astral-facility="plot:1"]').click();
+    releaseArt.resolve();
+    await plotDialog.getByRole("button", { name: "浇水" }).waitFor();
+    await page.locator('#astral-place [data-plot="1"] image').waitFor();
+    await page.keyboard.press("Escape");
+    await plotDialog.waitFor({ state: "hidden" });
+  } finally {
+    releaseArt.resolve();
+    await page.unroute(gardenArt);
+  }
   const dryPlot = page.locator('#astral-place [data-plot="1"]');
   await page
     .locator('#astral-place [data-plot="1"][data-soil="low"]')
@@ -259,7 +280,6 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   );
   await dryPlot.focus();
   await page.keyboard.press("Space");
-  const plotDialog = page.getByRole("dialog", { name: "第 1 块花圃" });
   await plotDialog.getByRole("button", { name: "浇水" }).waitFor();
   assert.equal(new URL(page.url()).hash, "#place/" + garden.id);
   await page.keyboard.press("Escape");
@@ -654,6 +674,8 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     .getByRole("link", { name: /观星岛/ });
   await newEntry.getByText("公共星屿").waitFor();
   assert.equal(await newEntry.locator(".astral-new").textContent(), "新");
+  await newEntry.focus();
+  assert.equal(await page.locator(".astral-new").count(), 0);
   await page
     .locator("#astral-announcement")
     .getByText("新增公共星屿：观星岛。")
@@ -1029,9 +1051,23 @@ test("world and paper projections retain the open draft during interruption and 
   }
   const cfg = config(2);
   cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
+  cfg.agents[0].subject.enabled = true;
+  cfg.agents[0].home = { enabled: true, publishing: true, maxWritesPerDay: 20 };
   const { runtime } = fixture(t, { cfg });
   runtime.syncGaia();
   runtime.gaia.worldFor("agent-0");
+  const actor = actorContext(runtime, "agent-0", "@subject");
+  const room = await runtime.executeTool(actor, "room_read", {});
+  await runtime.executeTool(actor, "room_publish", {
+    slot: "intro",
+    identityGeneration: room.identityGeneration,
+    expectedItemRevision: room.items.find(({ slot }) => slot === "intro")
+      .itemRevision,
+    requestId: "publish-intro-fixture",
+    title: "约好一起看海",
+    body: "合成验收正文。\n".repeat(60),
+    source: "original-text",
+  });
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token });
   const base = `http://127.0.0.1:${await app.listen()}`;
@@ -1067,6 +1103,14 @@ test("world and paper projections retain the open draft during interruption and 
     await page.clock.install();
     await page.addInitScript((admin) => {
       sessionStorage.setItem("qq-unified-token", admin);
+      window.jsonFailures = 0;
+      const report = console.error.bind(console);
+      console.error = (error) => {
+        if (error instanceof SyntaxError) window.jsonFailures++;
+        if (error.message === "fixture render failed")
+          window.renderFailureStack = error.stack;
+        report(error);
+      };
       let hidden = false;
       Object.defineProperty(document, "hidden", { get: () => hidden });
       window.visibilityForTest = (value) => {
@@ -1080,7 +1124,27 @@ test("world and paper projections retain the open draft during interruption and 
     await page.route(matches, async (route) => {
       checks++;
       if (network === "offline") await route.abort("internetdisconnected");
-      else if (network === "denied")
+      else if (network === "invalid-json")
+        await route.fulfill({
+          status: 200,
+          body: "{",
+          contentType: "application/json",
+        });
+      else if (network === "render-change") {
+        const headers = route.request().headers();
+        delete headers["if-none-match"];
+        const response = await route.fetch({ headers });
+        const world = await response.json();
+        world.places.find(({ id }) => id === "living").description =
+          "触发重绘的合成变更";
+        const responseHeaders = response.headers();
+        delete responseHeaders.etag;
+        await route.fulfill({
+          response,
+          headers: responseHeaders,
+          json: world,
+        });
+      } else if (network === "denied")
         await route.fulfill({
           status: variant.denied,
           json: { error: "UNAUTHORIZED" },
@@ -1107,7 +1171,7 @@ test("world and paper projections retain the open draft during interruption and 
 
     const count = checks;
     await page.evaluate(() => window.visibilityForTest(true));
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(120_000);
     assert.equal(checks, count);
     assert.equal(await element.evaluate((node) => node.isConnected), true);
     await Promise.all([
@@ -1117,6 +1181,48 @@ test("world and paper projections retain the open draft during interruption and 
     assert.equal(await field.inputValue(), draftText);
 
     const notice = page.locator(".home-connection-notice");
+    const errors = [];
+    page.on("console", (event) => {
+      if (event.type() === "error") errors.push(event.text());
+    });
+    network = "invalid-json";
+    for (let index = 0; index < 3; index++) {
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await page.waitForFunction((amount) => {
+        return window.jsonFailures >= amount;
+      }, index + 1);
+    }
+    assert.equal(
+      errors.filter((message) => message.includes("SyntaxError")).length,
+      3,
+    );
+    assert.equal(await element.evaluate((node) => node.isConnected), true);
+    assert.equal(await view.isVisible(), true);
+
+    if (variant.denied === 401) {
+      const originalHeading = await view.locator("h1").elementHandle();
+      network = "render-change";
+      await page.evaluate(() => {
+        const place = document.getElementById("astral-place");
+        place.replaceChildren = () => {
+          delete place.replaceChildren;
+          throw new TypeError("fixture render failed");
+        };
+        window.dispatchEvent(new Event("online"));
+      });
+      await notice.getByText(/fixture render failed/).waitFor();
+      assert.match(
+        await page.evaluate(() => window.renderFailureStack),
+        /TypeError: fixture render failed[\s\S]*renderPlace/,
+      );
+      assert.equal(
+        await originalHeading.evaluate((node) => node.isConnected),
+        true,
+      );
+      assert.equal(await view.isVisible(), true);
+      await capture(page, "7.2-render-error-keeps-view");
+    }
+
     network = "offline";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await notice.getByText(/连接不稳/).waitFor();
@@ -1144,17 +1250,6 @@ test("world and paper projections retain the open draft during interruption and 
     assert.equal(new URL(page.url()).hash, variant.hash);
     assert.equal(await page.evaluate(() => window.scrollY), scroll);
 
-    await page.evaluate(() => window.visibilityForTest(true));
-    await page.clock.fastForward(45_100);
-    await page
-      .locator(variant.status)
-      .getByText(/连接验证已到期/)
-      .waitFor();
-    assert.equal(await element.evaluate((node) => node.isConnected), false);
-    network = "online";
-    await page.evaluate(() => window.visibilityForTest(false));
-    await view.waitFor();
-
     network = "denied";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
@@ -1162,11 +1257,46 @@ test("world and paper projections retain the open draft during interruption and 
       .getByText(/登录已失效/)
       .waitFor();
     await view.waitFor({ state: "hidden" });
+
+    if (variant.denied === 401) {
+      network = "online";
+      const response = await fetch(base + variant.endpoint, {
+        headers: { "x-admin-token": token },
+      });
+      const ownedRoom = (await response.json()).places.find(
+        ({ ownerAgentId }) => ownerAgentId === "agent-0",
+      );
+      await page.goto("about:blank");
+      await page.goto(
+        base + "/home-space/#place/" + encodeURIComponent(ownedRoom.id),
+      );
+      await page.getByRole("button", { name: "查看介绍卡" }).click();
+      const body = page.getByText(/合成验收正文/);
+      const text = await body.elementHandle();
+      const scroll = await text.evaluate((node) => {
+        const scroller = node.closest("dialog");
+        scroller.scrollTop = 75;
+        return scroller.scrollTop;
+      });
+      assert.ok(scroll > 0);
+      await page.evaluate(() => window.visibilityForTest(true));
+      await page.clock.fastForward(120_000);
+      assert.equal(await text.evaluate((node) => node.isConnected), true);
+      await Promise.all([
+        page.waitForResponse((response) => matches(new URL(response.url()))),
+        page.evaluate(() => window.visibilityForTest(false)),
+      ]);
+      assert.equal(
+        await text.evaluate((node) => node.closest("dialog").scrollTop),
+        scroll,
+      );
+      await capture(page, "7.1-content-after-foreground");
+    }
     await page.close();
   }
 });
 
-test("a failed facility entry retries with a fresh URL and a failed dependency offers complete reload", async (t) => {
+test("a cold facility retries at the same URL after Chromium comes back online", async (t) => {
   let executablePath;
   try {
     executablePath = findScreenshotBrowser();
@@ -1186,47 +1316,56 @@ test("a failed facility entry retries with a fresh URL and a failed dependency o
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
 
-  for (const module of ["app.mjs", "book.mjs"]) {
-    const page = await browser.newPage({
-      viewport: { width: 1150, height: 840 },
-      reducedMotion: "reduce",
-    });
-    await page.addInitScript((admin) => {
-      sessionStorage.setItem("qq-unified-token", admin);
-    }, token);
-    page.setDefaultTimeout(8000);
-    let continueAfterFailure = module === "app.mjs";
-    const requests = [];
-    const errors = [];
-    page.on("pageerror", ({ message }) => errors.push(message));
-    await page.route(
-      (url) => url.pathname === "/home-space/" + module,
-      async (route) => {
-        requests.push(route.request().url());
-        if (requests.length > 1 && continueAfterFailure) await route.continue();
-        else await route.abort("internetdisconnected");
-      },
-    );
-    await page.goto(base + "/home-space/#place/living");
-    const open = page.getByRole("button", { name: "打开留言板", exact: true });
-    await open.click();
-    const notice = page.locator("[data-astral-facility-feedback]");
-    await notice.getByText(/暂时无法打开场所功能/).waitFor();
-    if (module === "app.mjs") await capture(page, "1.6-facility-retry");
-    await notice.getByRole("button", { name: "重试", exact: true }).click();
-    if (module === "book.mjs") {
-      const reload = notice.getByRole("button", { name: "重新载入页面" });
-      await reload.waitFor();
-      continueAfterFailure = true;
-      await Promise.all([page.waitForNavigation(), reload.click()]);
-      assert.equal(new URL(page.url()).hash, "#place/living");
-      await open.click();
-    } else
-      assert.ok(requests.some((url) => new URL(url).searchParams.has("retry")));
-    await page.getByRole("dialog", { name: "客厅留言板" }).waitFor();
-    assert.deepEqual(errors, []);
-    await page.close();
-  }
+  const context = await browser.newContext({
+    viewport: { width: 1150, height: 840 },
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  await page.addInitScript((admin) => {
+    sessionStorage.setItem("qq-unified-token", admin);
+  }, token);
+  page.setDefaultTimeout(8000);
+  const requests = [];
+  const errors = [];
+  const navigations = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/home-space/app.mjs") requests.push(url.href);
+  });
+  page.on("pageerror", ({ message }) => errors.push(message));
+  await page.goto(base + "/home-space/#place/living");
+  page.on("framenavigated", (frame) => navigations.push(frame.url()));
+  const open = page.getByRole("button", { name: "打开留言板", exact: true });
+  await open.waitFor();
+  await context.setOffline(true);
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  await open.click();
+  const notice = page.locator("[data-astral-facility-feedback]");
+  await notice.getByText(/暂时无法打开场所功能/).waitFor();
+  await open.click();
+  await notice.getByRole("button", { name: "重试" }).waitFor();
+  assert.equal(await notice.getByRole("button", { name: "重试" }).count(), 1);
+  await page.evaluate(() => {
+    window.location.hash = "#world";
+  });
+  await page.locator("#astral-world").waitFor();
+  await page.evaluate(() => {
+    window.location.hash = "#place/living";
+  });
+  await open.click();
+  await notice.getByText(/暂时无法打开场所功能/).waitFor();
+  navigations.length = 0;
+  await capture(page, "1.6-facility-retry");
+  const offlineRequests = requests.length;
+  await context.setOffline(false);
+  await notice.getByRole("button", { name: "重试", exact: true }).click();
+  await page.getByRole("dialog", { name: "客厅留言板" }).waitFor();
+  assert.equal(requests.length, offlineRequests + 1);
+  assert.ok(requests.every((url) => url === base + "/home-space/app.mjs"));
+  await capture(page, "7.4-facility-after-retry");
+  assert.deepEqual(navigations, []);
+  assert.deepEqual(errors, []);
+  await context.close();
 });
 
 test("20 Astral previews share stock definitions and keep their own colors and exportable geometry", async (t) => {

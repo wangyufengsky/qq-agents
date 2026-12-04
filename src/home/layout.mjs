@@ -1,4 +1,6 @@
 // @ts-check
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
+import { astralSkinKeys } from "../../public/home-space/astral-blueprint.mjs";
 import { validateSavedBlueprint } from "./astral-layout.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
@@ -10,12 +12,9 @@ import {
 
 /** @param {string} type @param {string[]} ids */
 export function homeTemplate(type, ids = []) {
-  return createTemplate(
-    type,
-    type === "hall" ? ids.length : 3,
-    1,
-    type === "hall" ? ids : null,
-  );
+  return areaKind(type).route.paper?.residentsPerPage
+    ? createTemplate(type, ids.length, 1, ids)
+    : createTemplate(type);
 }
 /** @param {string} type */
 export function defaultLayout(type) {
@@ -54,9 +53,12 @@ export function applyRoomPatch(layout, operations) {
       else
         layout.astralBlueprint = validateSavedBlueprint(op.value, {
           allowPreset: true,
+          skinKeys: astralSkinKeys("room"),
         });
-    } else if (op.action === "palette") layout.palette = op.palette;
-    else {
+    } else if (op.action === "palette") {
+      layout.palette = op.palette;
+      layout.paletteSelected = true;
+    } else {
       if (!ids.has(op.instanceId)) throw Error("HOME_SCENE_INVALID");
       if (op.action === "reset-object") delete layout.objects[op.instanceId];
       else
@@ -79,12 +81,13 @@ export function validateLayout(value, type, ids = []) {
     validateSavedBlueprint(value.astralBlueprint, {
       allowPreset: type === "room",
     });
-  const templates =
-    type === "hall"
-      ? Array.from({ length: Math.max(1, Math.ceil(ids.length / 3)) }, (_, i) =>
-          createTemplate(type, ids.length, i + 1, ids),
-        )
-      : [homeTemplate(type)];
+  const capacity = areaKind(type).route.paper?.residentsPerPage;
+  const templates = capacity
+    ? Array.from(
+        { length: Math.max(1, Math.ceil(ids.length / capacity)) },
+        (_, i) => createTemplate(type, ids.length, i + 1, ids),
+      )
+    : [homeTemplate(type)];
   for (const t of templates) {
     validateScene(value, t, catalog);
     for (const mobile of [false, true]) {

@@ -129,7 +129,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 640px) {
+@media (--home-compact) {
   .masthead {
     flex-wrap: wrap;
     gap: 10px;
@@ -522,7 +522,7 @@ main {
     transform: none;
   }
 }
-@media (max-width: 740px) {
+@media (--home-narrow) {
   .masthead,
   main {
     padding-left: 25px;
@@ -541,7 +541,7 @@ main {
     top: 34px;
   }
 }
-@media (max-width: 640px) {
+@media (--home-compact) {
   .masthead,
   main {
     padding-left: 10px;

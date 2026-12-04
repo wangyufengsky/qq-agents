@@ -191,7 +191,7 @@ const condition = z.union([
     field: z.enum(["growing", "sheltered", "fertilizable", "alive"]),
     cropId: poolEntryId.optional(),
     op: z.enum(["eq", "gt", "gte", "lt", "lte"]),
-    value: z.number().int().min(0).max(9),
+    value: z.number().int().min(0).max(99),
   }),
   z.strictObject({
     field: z.literal("weekDay"),

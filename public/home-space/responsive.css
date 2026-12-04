@@ -8,7 +8,7 @@
   vertical-align: middle;
 }
 
-@media (max-width: 760px) {
+@media (--home-shell-narrow) {
   :root {
     --astral-columns: minmax(0, 1fr);
     --astral-map-height: clamp(450px, 70svh, 690px);

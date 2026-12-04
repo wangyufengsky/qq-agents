@@ -2,7 +2,15 @@ import { catalog } from "../home-preview/catalog.mjs";
 import { resolveScene } from "../home-preview/scene.mjs";
 import { createTemplate } from "../home-preview/templates.mjs";
 import { palette as defaultPalette, library } from "./astral-art.mjs";
-import { areaKind, areaFurniture, facilityDefinition } from "./area-kinds.mjs";
+import {
+  areaKind,
+  areaFurniture,
+  facilityDefinition,
+  findArea,
+  selectedRoomPalette,
+  worldFloorPlacement,
+  worldFurnitureElevation,
+} from "./area-kinds.mjs";
 import {
   astralGradientTokens,
   astralPatternSpecs,
@@ -31,7 +39,6 @@ export function updateAstralSceneResidents(scene, residents) {
   residenceUpdates.get(scene)(residents);
 }
 const viewBox = "-175 -154 350 266";
-const finite = (value, fallback) => (Number.isFinite(value) ? value : fallback);
 const p = (values) => values.map((value) => Number(value.toFixed(2))).join(" ");
 const project = ([u, v]) => [(u - v) * 24, (u + v - 6) * 11.6];
 
@@ -53,7 +60,7 @@ function partRenderer({
   element,
   prefix,
   defs,
-  fill,
+  paint,
   shapes,
   sharedPart,
   custom,
@@ -75,7 +82,7 @@ function partRenderer({
     if (type === "use") body = part(s.ref);
     else if (type === "block") {
       const [w, d, h] = s.size;
-      const [top, left, right] = s.faces.map(fill);
+      const [top, left, right] = s.faces.map(paint);
       const q = (u, v, z) => [(u - v) * 0.88, (u + v) * 0.43 - z];
       const a = q(-w / 2, -d / 2, h);
       const b = q(w / 2, -d / 2, h);
@@ -91,13 +98,13 @@ function partRenderer({
         [[a, b, c, e], top],
       ])
         body.append(
-          element("polygon", { points: points.map(p).join(" "), fill: color }),
+          element("polygon", { points: points.map(p).join(" "), ...color }),
         );
     } else {
-      const attrs = { fill: fill(s.fill) };
+      const attrs = paint(s.fill);
       if (s.stroke)
         Object.assign(attrs, {
-          stroke: fill(s.stroke),
+          stroke: paint(s.stroke).fill,
           "stroke-width": s.weight ?? 1,
           "stroke-linecap": "round",
           "stroke-linejoin": "round",
@@ -121,6 +128,61 @@ function partRenderer({
   return part;
 }
 
+function sceneDefinitions(element, defs, prefix) {
+  const clip = (surface, points) => {
+    const id = prefix + "clip:" + surface;
+    const node = element("clipPath", { id });
+    node.append(element("polygon", { points: points.map(p).join(" ") }));
+    defs.append(node);
+    return `url(#${id})`;
+  };
+  const clips = Object.fromEntries(
+    Object.entries(astralWallPlane).map(([surface, plane]) => [
+      surface,
+      clip(
+        surface,
+        [
+          [0, 0],
+          [1, 0],
+          [1, 46],
+          [0, 46],
+        ].map((at) => projectAstralWall(plane, at)),
+      ),
+    ]),
+  );
+  // These vertices follow the top face of the room's deck artwork.
+  clips.floor = clip("floor", [
+    [0, -76.1],
+    [149.6, -3],
+    [0, 70.1],
+    [-149.6, -3],
+  ]);
+  const gradientId = prefix + "gradient:window-light";
+  const gradient = element("linearGradient", {
+    id: gradientId,
+    x1: "50%",
+    y1: "0%",
+    x2: "50%",
+    y2: "100%",
+  });
+  gradient.append(
+    element("stop", { offset: "0%", "stop-opacity": 0.72 }),
+    element("stop", { offset: "100%", "stop-opacity": 0 }),
+  );
+  // The alpha ramp is shared. Each painted path still uses its room's colors.
+  const maskId = prefix + "mask:window-light";
+  const mask = element("mask", {
+    id: maskId,
+    maskContentUnits: "objectBoundingBox",
+    "mask-type": "alpha",
+  });
+  mask.append(
+    element("rect", { width: 1, height: 1, fill: `url(#${gradientId})` }),
+  );
+  defs.append(gradient, mask);
+  return { clips, mask: `url(#${maskId})` };
+}
+
 function librarySprite(document, element) {
   if (!sprites.has(document)) {
     const svg = element("svg", {
@@ -137,10 +199,13 @@ function librarySprite(document, element) {
       element,
       prefix: "astral-shared-",
       defs,
-      fill: paletteVariable,
+      paint: (color) => ({ fill: paletteVariable(color) }),
       shapes: (ref) => library[ref],
     });
-    sprites.set(document, part);
+    sprites.set(document, {
+      part,
+      ...sceneDefinitions(element, defs, "astral-shared-"),
+    });
   }
   return sprites.get(document);
 }
@@ -205,18 +270,23 @@ export function renderAstralScene(
   );
   if (preview) root.setAttribute("aria-hidden", "true");
   const kind = place.kind ?? place.id;
-  const titleText = place.name ?? place.label ?? "";
-  if (!preview) root.setAttribute("aria-label", titleText);
   const area = areaKind(kind);
+  const titleText = findArea(kind) ? (place.name ?? area.label) : area.label;
+  if (!preview) root.setAttribute("aria-label", titleText);
   const saved =
     place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
   const blueprint = resolveRoomBlueprint(saved, area.presets?.[place.ownerArt]);
   const appearance = blueprint ? undefined : area.appearance?.(place.id);
+  const selectedColors =
+    area.route.ownedRoom && selectedRoomPalette(place.layout);
+  const completeBlueprint = saved && saved.preset === undefined;
   const colors = {
     ...defaultPalette,
     ...area.palette(place),
     ...appearance?.colors,
-    ...blueprint?.palette,
+    ...(completeBlueprint
+      ? { ...selectedColors, ...blueprint.palette }
+      : { ...blueprint?.palette, ...selectedColors }),
   };
   // Scene exports retain their own definitions and concrete palette values.
   const paletteColor = shared
@@ -230,24 +300,24 @@ export function renderAstralScene(
     (blueprint?.definitions ?? []).map(({ id, parts }) => [id, parts]),
   );
   const defs = element("defs");
-  let hasLocalDefs = !shared || custom.size > 0;
-  if (hasLocalDefs) root.append(defs);
-  function defineLocal(node) {
-    if (!hasLocalDefs) {
-      root.append(defs);
-      hasLocalDefs = true;
-    }
-    defs.append(node);
-  }
+  if (!shared || custom.size > 0) root.append(defs);
   const prefix = "astral-" + ++sceneNumber + "-";
-  const gradients = new Map();
-  function fill(color) {
-    if (
-      !astralGradientTokens.has(color) ||
-      Object.hasOwn(colors, color.slice(1))
-    )
-      return paletteColor(color);
-    if (!gradients.has(color)) {
+  const sprite = shared ? librarySprite(document, element) : undefined;
+  const definitions = sprite ?? sceneDefinitions(element, defs, prefix);
+  const hasGradient = (color) =>
+    astralGradientTokens.has(color) && !Object.hasOwn(colors, color.slice(1));
+  const gradientStart = (color) =>
+    paletteColor(color === "$glow-warm" ? "$gold" : "$glass");
+  function patternPaint(color) {
+    return hasGradient(color)
+      ? { fill: gradientStart(color), mask: definitions.mask }
+      : { fill: paletteColor(color) };
+  }
+  const customGradients = new Map();
+  function shapePaint(color) {
+    if (!hasGradient(color)) return { fill: paletteColor(color) };
+    // Authored v1 art uses a two-color paint server, even when room decals share an alpha mask.
+    if (!customGradients.has(color)) {
       const id = prefix + "gradient:" + color.slice(1);
       const gradient = element("linearGradient", {
         id,
@@ -259,9 +329,7 @@ export function renderAstralScene(
       gradient.append(
         element("stop", {
           offset: "0%",
-          "stop-color": paletteColor(
-            color === "$glow-warm" ? "$gold" : "$glass",
-          ),
+          "stop-color": gradientStart(color),
           "stop-opacity": 0.72,
         }),
         element("stop", {
@@ -270,18 +338,19 @@ export function renderAstralScene(
           "stop-opacity": 0,
         }),
       );
-      defineLocal(gradient);
-      gradients.set(color, `url(#${id})`);
+      defs.append(gradient);
+      customGradients.set(color, `url(#${id})`);
     }
-    return gradients.get(color);
+    return { fill: customGradients.get(color) };
   }
+  const fill = (color) => paletteColor(color);
   const part = partRenderer({
     element,
     prefix,
     defs,
-    fill,
+    paint: shapePaint,
     shapes: (ref) => custom.get(ref) ?? library[ref],
-    sharedPart: shared ? librarySprite(document, element) : undefined,
+    sharedPart: sprite?.part,
     custom,
   });
   const title = element("title");
@@ -301,6 +370,7 @@ export function renderAstralScene(
       scale = 1,
       flip = false,
       floor = false,
+      onFloorPlane = false,
       elevation = 0,
       order = 0,
       attributes = {},
@@ -322,7 +392,9 @@ export function renderAstralScene(
         ]
           .map((value) => Number(value.toFixed(5)))
           .join(" ")})`
-      : `translate(${p([x, y - elevation])}) scale(${along} ${scale})`;
+      : onFloorPlane
+        ? `matrix(${0.88 * along} ${0.43 * along} ${-0.88 * scale} ${0.43 * scale} ${p([x, y])})`
+        : `translate(${p([x, y - elevation])}) scale(${along} ${scale})`;
     const node = element("g", {
       "data-instance": id,
       ...attributes,
@@ -352,24 +424,7 @@ export function renderAstralScene(
   const wallGroups = new Map();
   function drawOnWall(surface, group) {
     if (!wallGroups.has(surface)) {
-      const id = prefix + "clip:" + surface;
-      const clip = element("clipPath", { id });
-      const outline = [
-        [0, 0],
-        [1, 0],
-        [1, 46],
-        [0, 46],
-      ];
-      const plane = astralWallPlane[surface];
-      clip.append(
-        element("polygon", {
-          points: outline
-            .map((at) => p(projectAstralWall(plane, at)))
-            .join(" "),
-        }),
-      );
-      defineLocal(clip);
-      const wall = element("g", { "clip-path": `url(#${id})` });
+      const wall = element("g", { "clip-path": definitions.clips[surface] });
       wallGroups.set(surface, wall);
       root.append(wall);
     }
@@ -379,24 +434,40 @@ export function renderAstralScene(
     const { ref, surface, params } = object;
     const wall = astralWallPlane[surface];
     const pattern = Object.hasOwn(astralPatternSpecs, ref) && !custom.has(ref);
+    const { floor, onFloorPlane } = worldFloorPlacement(
+      ref,
+      object.layer,
+      pattern,
+      Boolean(wall),
+    );
     const layer = makeLayer(
       {
         ...object,
-        floor:
-          object.layer === "floor" ||
-          ref === "round-rug" ||
-          (pattern &&
-            object.layer !== "standing" &&
-            ["floor-caustics", "window-light"].includes(ref)),
+        floor,
+        onFloorPlane,
         attributes: { "data-ref": ref, "data-surface": surface },
       },
       pattern
-        ? renderAstralPattern(element, fill, ref, params, !wall)
+        ? renderAstralPattern(
+            element,
+            patternPaint,
+            ref,
+            params,
+            !wall,
+            onFloorPlane,
+          )
         : part(ref),
       ...details,
     );
     if (wall) drawOnWall(surface, layer.group);
-    else layers.push(layer);
+    else {
+      if (onFloorPlane) {
+        const clipped = element("g", { "clip-path": definitions.clips.floor });
+        clipped.append(layer.group);
+        layer.group = clipped;
+      }
+      layers.push(layer);
+    }
   }
   for (const object of blueprint?.objects ??
     appearance?.decorations ??
@@ -424,21 +495,9 @@ export function renderAstralScene(
       blueprint?.skins && Object.hasOwn(blueprint.skins, id)
         ? blueprint.skins[id]
         : baseRef;
-    const dx =
-      finite(object.x, 0) - finite(object.base?.x, finite(object.x, 0));
-    const dy =
-      finite(object.y, 0) - finite(object.base?.y, finite(object.y, 0));
-    const ratio =
-      object.base?.w > 0 ? finite(object.w, object.base.w) / object.base.w : 1;
-    const elevation =
-      id === "nameplate" || id.startsWith("sign-")
-        ? 27
-        : ["card", "guide", "lamp", "manuscript"].includes(id) &&
-            baseRef !== "standing-lamp"
-          ? 14
-          : ["window", "curtains", "art", "envelope"].includes(id)
-            ? 17
-            : 0;
+    const dx = object.x - object.base.x;
+    const dy = object.y - object.base.y;
+    const ratio = object.w / object.base.w;
     let nameplateText;
     if (area.decorations.tagline && id === "nameplate" && place.roomTagline) {
       nameplateText = element("text", {
@@ -460,11 +519,11 @@ export function renderAstralScene(
         ref,
         action,
         scale: scale * ratio,
-        elevation,
+        elevation: worldFurnitureElevation(id, baseRef),
         flip: object.flip,
         name: object.name ?? catalog[object.asset]?.name ?? id,
         at: [u + dx * 0.06 + dy * 0.035, v - dx * 0.06 + dy * 0.035],
-        order: finite(object.z, 0),
+        order: object.z,
       },
       nameplateText,
     );
@@ -603,7 +662,7 @@ export function renderAstralScene(
       {
         id: facility.id,
         action: "facility:" + key,
-        name: facility.label ?? facility.name ?? type,
+        name: facility.label ?? facility.name ?? facilityStyle.label,
         at,
         attributes: { "data-facility": type },
       },

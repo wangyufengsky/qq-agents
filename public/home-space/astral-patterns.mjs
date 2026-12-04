@@ -25,12 +25,20 @@ const points = (coordinates) =>
 
 /**
  * @param {(tag: string, attributes?: SvgAttributes) => SVGElement} element
- * @param {(color: string) => string} fill
+ * @param {(color: string) => SvgAttributes} paint
  * @param {PatternRef} ref
  * @param {Partial<(typeof astralPatternSpecs)[PatternRef]> | undefined} params
- * @param {boolean} floor
+ * @param {boolean} centered
+ * @param {boolean} onFloorPlane
  */
-export function renderAstralPattern(element, fill, ref, params, floor) {
+export function renderAstralPattern(
+  element,
+  paint,
+  ref,
+  params,
+  centered,
+  onFloorPlane,
+) {
   const {
     width: w,
     height: h,
@@ -41,24 +49,28 @@ export function renderAstralPattern(element, fill, ref, params, floor) {
     ...astralPatternSpecs[ref],
     ...params,
   };
-  const primary = fill(color);
-  const secondary = fill(accent);
+  const primary = paint(color);
+  const secondary = paint(accent);
   const group = element("g", {
-    transform: floor ? `translate(${-w / 2} ${-h / 2})` : undefined,
+    transform: centered ? `translate(${-w / 2} ${-h / 2})` : undefined,
   });
-  /** @type {(x: number, y: number, width: number, height: number, fill: string) => SVGElement} */
-  const rect = (x, y, width, height, fill) =>
-    element("rect", { x, y, width, height, fill });
-  /** @type {(d: string, fill: string, attributes?: SvgAttributes) => SVGElement} */
-  const path = (d, fill, attributes) =>
-    element("path", { d, fill, ...attributes });
-  /** @type {(d: string, stroke: string, weight?: number) => SVGElement} */
-  const curve = (d, stroke, weight = 1) =>
-    path(d, "none", {
-      stroke,
-      "stroke-width": weight,
-      "stroke-linecap": "round",
-    });
+  /** @type {(x: number, y: number, width: number, height: number, paint: SvgAttributes) => SVGElement} */
+  const rect = (x, y, width, height, paint) =>
+    element("rect", { x, y, width, height, ...paint });
+  /** @type {(d: string, paint: SvgAttributes, attributes?: SvgAttributes) => SVGElement} */
+  const path = (d, paint, attributes) =>
+    element("path", { d, ...paint, ...attributes });
+  /** @type {(d: string, paint: SvgAttributes, weight?: number) => SVGElement} */
+  const curve = (d, paint, weight = 1) =>
+    path(
+      d,
+      { fill: "none" },
+      {
+        stroke: paint.fill,
+        "stroke-width": weight,
+        "stroke-linecap": "round",
+      },
+    );
   const step = w / count;
 
   switch (ref) {
@@ -78,7 +90,7 @@ export function renderAstralPattern(element, fill, ref, params, floor) {
         const y = ((Math.floor(i / columns) + 0.5) * h) / rows;
         if (ref === "wallpaper-dots")
           group.append(
-            element("circle", { cx: x, cy: y, r: radius, fill: secondary }),
+            element("circle", { cx: x, cy: y, r: radius, ...secondary }),
           );
         else {
           const tips = Array.from({ length: 10 }, (_, tip) => {
@@ -87,7 +99,7 @@ export function renderAstralPattern(element, fill, ref, params, floor) {
             return [x + Math.cos(angle) * length, y + Math.sin(angle) * length];
           });
           group.append(
-            element("polygon", { points: points(tips), fill: secondary }),
+            element("polygon", { points: points(tips), ...secondary }),
           );
         }
       }
@@ -119,7 +131,7 @@ export function renderAstralPattern(element, fill, ref, params, floor) {
               [x + step * 0.34, y],
               [x, y + h * 0.55],
             ]),
-            fill: i % 2 ? secondary : primary,
+            ...(i % 2 ? secondary : primary),
           }),
         );
       }
@@ -127,9 +139,16 @@ export function renderAstralPattern(element, fill, ref, params, floor) {
     }
     case "window-light":
       group.append(
-        path(`M ${w * 0.27} 0 H ${w * 0.73} L ${w} ${h} H 0 Z`, primary),
         path(
-          `M ${w * 0.48} 0 H ${w * 0.56} L ${w * 0.75} ${h} H ${w * 0.32} Z`,
+          onFloorPlane
+            ? `M 0 0 H ${w} V ${h} H 0 Z`
+            : `M ${w * 0.27} 0 H ${w * 0.73} L ${w} ${h} H 0 Z`,
+          primary,
+        ),
+        path(
+          onFloorPlane
+            ? `M ${w * 0.46} 0 H ${w * 0.54} V ${h} H ${w * 0.46} Z`
+            : `M ${w * 0.48} 0 H ${w * 0.56} L ${w * 0.75} ${h} H ${w * 0.32} Z`,
           secondary,
           { opacity: 0.22 },
         ),

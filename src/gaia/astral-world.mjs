@@ -6,27 +6,22 @@ import { residentArt } from "../home/resident-art.mjs";
 import { catalog } from "../../public/home-preview/catalog.mjs";
 import { resolveScene } from "../../public/home-preview/scene.mjs";
 import { createTemplate } from "../../public/home-preview/templates.mjs";
-import { areaKind } from "../../public/home-space/area-kinds.mjs";
+import {
+  areaKind,
+  facilityDefinition,
+  findArea,
+} from "../../public/home-space/area-kinds.mjs";
 import { defaultGarden } from "../../public/garden-art/garden.js";
 import { gardenPlantSnapshot } from "../home/garden-catalog.mjs";
 import { boardNotes } from "../home/garden-companion.mjs";
+import { astralSkinKeys } from "../../public/home-space/astral-blueprint.mjs";
+import { CultivatedGardenState } from "./ecology-garden-state.mjs";
 import { validateSavedBlueprint } from "../home/astral-layout.mjs";
 import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
-/** @type {Record<string,string>} */
-const placeNames = {
-  hall: "门廊",
-  [ADMIN_ROOM]: "管理员房间",
-  living: "公共客厅",
-  garden: "公共花园",
-  study: "公共书房",
-};
-/** @type {Record<string,string>} */
-const facilityNames = { bench: "长椅", table: "公共桌" };
-
 /** Only current identities with a world body have a physical location. An archived
  * avatar or someone whose membership ended must not appear as a resident.
  * @param {any} runtime @param {Db} db @param {string} [placeId] */
@@ -74,7 +69,7 @@ function placedItems(db, id) {
     .map((row) => ({
       id: String(row.id),
       kind: String(row.item_type),
-      label: facilityNames[String(row.item_type)] ?? String(row.item_type),
+      label: facilityDefinition(String(row.item_type)).label,
     }));
 }
 
@@ -91,8 +86,11 @@ function bedsAndServices(db, includeNoteIndicators = false) {
   }));
   const facilities = plots.length
     ? [
-        { id: "warehouse", kind: "warehouse", label: "公共仓库" },
-        { id: "craft", kind: "craft", label: "手作台" },
+        ...["warehouse", "craft"].map((id) => ({
+          id,
+          kind: id,
+          label: facilityDefinition(id).label,
+        })),
         ...worldGardenFacilities(db)
           .filter((row) => row.built)
           .map((row) => ({ id: row.id, kind: row.id, label: row.name })),
@@ -108,15 +106,16 @@ function bedsAndServices(db, includeNoteIndicators = false) {
   };
 }
 
-/** @param {any} runtime @param {string} kind @param {string} [owner] @param {number} [page] */
-function furnishings(runtime, kind, owner, page) {
-  const paper = areaKind(kind).route.paper;
-  if (!paper) return {};
-  const { layout, layoutRevision } = runtime.home.read(kind, owner);
+/** @param {any} runtime @param {string} kind @param {number} [page] */
+function paperTemplates(runtime, kind, page) {
+  const paper = findArea(kind)?.route.paper;
+  if (!paper) return [];
+  /** @type {string[] | null} */
   const ids = paper.residentsPerPage ? runtime.home.ids() : null;
-  const pageCount = paper.residentsPerPage
-    ? Math.max(1, Math.ceil(ids.length / paper.residentsPerPage))
-    : 1;
+  const pageCount =
+    ids && paper.residentsPerPage
+      ? Math.max(1, Math.ceil(ids.length / paper.residentsPerPage))
+      : 1;
   if (
     page !== undefined &&
     (!Number.isSafeInteger(page) || page < 1 || page > pageCount)
@@ -126,9 +125,16 @@ function furnishings(runtime, kind, owner, page) {
     page === undefined
       ? Array.from({ length: pageCount }, (_, i) => i + 1)
       : [page];
+  return pages.map((n) => createTemplate(kind, ids?.length, n, ids));
+}
+
+/** @param {any} runtime @param {string} kind @param {string} [owner] @param {number} [page] */
+function furnishings(runtime, kind, owner, page) {
+  const templates = paperTemplates(runtime, kind, page);
+  if (templates.length === 0) return {};
+  const { layout, layoutRevision } = runtime.home.read(kind, owner);
   const seen = new Set();
-  const sceneObjects = pages.flatMap((n) => {
-    const template = createTemplate(kind, ids?.length, n, ids);
+  const sceneObjects = templates.flatMap((template) => {
     return resolveScene(layout, template, catalog).flatMap((o) => {
       if (seen.has(o.id)) return [];
       seen.add(o.id);
@@ -202,7 +208,7 @@ export function astralHomePlace(
     return {
       id: id ?? "room",
       kind: type,
-      name: owner ? owner.name + "的房间" : placeNames[type],
+      name: owner ? owner.name + "的房间" : areaKind(type).label,
       ...(typeof worldId === "string" && { sourceWorldId: worldId }),
       ...(owner
         ? {
@@ -225,7 +231,7 @@ export function astralGardenPlace(runtime) {
     return {
       id: "garden",
       kind: "garden",
-      name: placeNames.garden,
+      name: areaKind("garden").label,
       ...publicDesign(db, "garden"),
       ...garden,
       facilities: [...garden.facilities, ...placedItems(db, "garden")],
@@ -236,17 +242,15 @@ export function astralGardenPlace(runtime) {
 
 /** @param {string} id @param {unknown} label */
 function publicArea(id, label) {
-  const area = areaKind(id);
-  const kind = area.label && !area.route.ownedRoom ? id : "island";
-  const name = String(
-    label ?? placeNames[id] ?? (kind === "island" ? id : area.label),
-  );
-  return { kind, name };
+  const area = findArea(id);
+  if (area && !area.route.ownedRoom) return { kind: id, name: area.label };
+  if (typeof label === "string") return { kind: "island", name: label };
+  return { kind: id, name: areaKind(id).label };
 }
 
 /** @param {Db} db @param {string} id */
 function expansionIsland(db, id) {
-  if (Object.hasOwn(placeNames, id)) return undefined;
+  if (mapBuiltInPlaces.includes(id)) return undefined;
   return db
     .prepare(
       `
@@ -316,9 +320,11 @@ export function isPublicAstralIslandSource(runtime, source) {
   });
 }
 
+const mapBuiltInPlaces = ["living", "garden", "study", PORCH, ADMIN_ROOM];
+
 /** @param {Db} db */
 function mapSlots(db) {
-  const builtIn = ["living", "garden", "study", PORCH, ADMIN_ROOM];
+  const builtIn = mapBuiltInPlaces;
   const slots = new Map(builtIn.map((id, index) => [id, index]));
   // Keep a place's position when its owner leaves and reserve slots for both
   // construction paths. Their creation records remain in the world database.
@@ -409,6 +415,7 @@ export function astralWorld(runtime) {
             ...(kind === "hall" && livingExists && { parentPlaceId: "living" }),
             ...furnishings(runtime, kind, owner?.id),
             ...garden,
+            ...(garden && { cropIds: gardenCropIds(db) }),
             facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
             residents: adminRoom
               ? (room?.residents ?? []).flatMap(
@@ -439,6 +446,20 @@ export function astralWorld(runtime) {
   });
 }
 
+/** @param {Db} db */
+function gardenCropIds(db) {
+  // A cold world can already expose the garden before its cultivation schema exists.
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ecology_garden_settings'",
+      )
+      .get()
+  )
+    return [];
+  return Object.keys(new CultivatedGardenState(db).settings()?.crops ?? {});
+}
+
 const change = z.strictObject({
   placeId: z.string().min(1).max(128),
   expectedRevision: z.number().int().nonnegative(),
@@ -466,8 +487,18 @@ export function savePublicBlueprint(runtime, input) {
     },
     null,
     (value) => {
-      if (value !== null) validateSavedBlueprint(value);
-      return value;
+      if (value === null) return value;
+      const id = data.placeId;
+      const kind = findArea(id) ? id : "island";
+      return validateSavedBlueprint(value, {
+        skinKeys: astralSkinKeys(kind, {
+          furnitureIds: paperTemplates(runtime, kind).flatMap(({ objects }) =>
+            objects.map(({ id }) => id),
+          ),
+          cropIds: kind === "garden" ? gardenCropIds(db) : [],
+          facilityKinds: placedItems(db, id).map(({ kind }) => kind),
+        }),
+      });
     },
     runtime.now(),
     {

@@ -1,3 +1,4 @@
+import { readCredential } from "./home-api-lease.mjs";
 import {
   gardenActionFrom,
   gardenApiPath,
@@ -36,7 +37,7 @@ export function openAstralGardenPlot({
 
   function current() {
     if (controller.signal.aborted) return false;
-    if (sessionStorage.getItem("qq-unified-token") === token) return true;
+    if (readCredential() === token) return true;
     onInvalid();
     return false;
   }
@@ -62,7 +63,7 @@ export function openAstralGardenPlot({
     if (button) button.disabled = close.disabled = true;
     content.setAttribute("aria-busy", "true");
     try {
-      const response = await fetch(
+      const response = await globalThis.fetchBrowserResponse(
         gardenApiPath(place.gardenId, action && "act"),
         {
           method: action ? "POST" : "GET",
@@ -79,16 +80,17 @@ export function openAstralGardenPlot({
       );
       if (controller.signal.aborted) return;
       if (projectionAccessDenied(response)) return onInvalid();
-      if (response.status >= 500) throw Error();
       const result = await response.json();
       if (!current()) return;
       if (!response.ok) {
-        pending = undefined;
-        fail(
-          gardenLabels[result.error] ?? "花圃操作失败。",
-          () => void request(),
-          "重新读取",
-        );
+        const message =
+          gardenLabels[result.error] ?? "花圃操作失败：" + result.error;
+        if (response.status >= 500) {
+          fail(message, () => void request(action));
+        } else {
+          pending = undefined;
+          fail(message, () => void request(), "重新读取");
+        }
         return;
       }
       garden = action ? result.garden : result;
@@ -104,10 +106,12 @@ export function openAstralGardenPlot({
         pending = undefined;
         void onChanged();
       }
-    } catch {
+    } catch (error) {
       if (!current()) return;
+      const network = globalThis.isBrowserConnectionError(error);
+      if (!network) console.error(error);
       fail(
-        action ? "暂时无法确认花圃操作结果。" : "暂时读不到花圃。",
+        network && action ? "暂时无法确认花圃操作结果。" : error.message,
         () => void request(action),
       );
     } finally {

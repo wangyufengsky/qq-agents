@@ -3,6 +3,7 @@ import {
   projectionAccessDenied,
 } from "./projection-poll.mjs";
 import {
+  astralSkinKeys,
   checkAstralBlueprintSize,
   validateAstralBlueprint,
 } from "./astral-blueprint.mjs";
@@ -83,7 +84,14 @@ export function openAstralDesign({
       throw Error("请输入有效的 JSON。");
     }
     checkAstralBlueprintSize(JSON.stringify(blueprint));
-    return validateAstralBlueprint(blueprint, { allowPreset: false });
+    const skinKeys = astralSkinKeys(place.kind, {
+      furnitureIds: place.sceneObjects?.map(
+        ({ instanceId, id }) => instanceId ?? id,
+      ),
+      cropIds: place.cropIds,
+      facilityKinds: place.facilities.map(({ kind }) => kind),
+    });
+    return validateAstralBlueprint(blueprint, { allowPreset: false, skinKeys });
   }
   function showError(error) {
     status.textContent = error.message;

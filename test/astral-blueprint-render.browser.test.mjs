@@ -111,7 +111,21 @@ test("saved wall art and furniture skins preserve Astral room interactions and o
     await stars.getAttribute("transform"),
     /^matrix\(1 0\.49324 0 1 0 -121\)$/,
   );
-  assert.equal(await scene.locator("linearGradient").count(), 1);
+  assert.equal(await scene.locator("linearGradient").count(), 0);
+  assert.equal(
+    await page.locator("svg.astral-library linearGradient").count(),
+    1,
+  );
+  const windowLight = scene.locator('[data-ref="window-light"] path[mask]');
+  assert.equal(await windowLight.count(), 1);
+  assert.equal(
+    await windowLight.evaluate((node) => window.getComputedStyle(node).fill),
+    "rgb(163, 211, 202)",
+  );
+  assert.equal(
+    await scene.locator('[clip-path="url(#astral-shared-clip:floor)"]').count(),
+    1,
+  );
   assert.equal(await scene.locator('[data-ref="wall-stars"]').count(), 1);
   await capture(page, "wall-patterns-and-hammock");
 

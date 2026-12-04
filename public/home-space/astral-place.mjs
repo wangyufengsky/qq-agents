@@ -89,6 +89,10 @@ export function createAstralPlace({
     class: "astral-facility-feedback",
     "data-astral-facility-feedback": "",
   });
+  const gardenArtFeedback = element("p", {
+    role: "status",
+    class: "astral-facility-feedback",
+  });
   let placeView, gardenArt, sceneCleanup;
 
   async function openFacility(place, { action, facility }, trigger) {
@@ -98,12 +102,6 @@ export function createAstralPlace({
     const worldId = data.current.world.worldId;
     const active = () =>
       routePlace() === route && data.current?.world.worldId === worldId;
-    const retry = () =>
-      openFacility(
-        place,
-        { action, facility },
-        placePage.querySelector(landmark),
-      );
     const plot = action.startsWith("plot:");
     const loaded = await globalThis.loadOptionalModule(
       new URL(plot ? "./astral-garden.mjs" : "./app.mjs", import.meta.url),
@@ -111,7 +109,6 @@ export function createAstralPlace({
         status: facilityFeedback,
         message: plot ? "暂时无法打开花圃。" : "暂时无法打开场所功能。",
         ...(plot && { styles: gardenStyles }),
-        retry,
         active,
       },
     );
@@ -408,6 +405,7 @@ export function createAstralPlace({
         links.append(trigger);
       }
       facilities.append(facilityFeedback);
+      if (area.panels.plots) facilities.append(gardenArtFeedback);
       if (canDesign) {
         const design = element(
           "button",
@@ -425,7 +423,6 @@ export function createAstralPlace({
             {
               status: facilityFeedback,
               message: "暂时无法打开星屿图纸。",
-              retry: openDesign,
               active,
             },
           );
@@ -524,9 +521,8 @@ export function createAstralPlace({
   async function loadGardenArt(placeId, worldId) {
     const loaded = await globalThis.loadOptionalModule("/garden-art/art.js", {
       styles: gardenStyles,
-      status: facilityFeedback,
+      status: gardenArtFeedback,
       message: "暂时无法加载作物画面。",
-      retry: () => loadGardenArt(placeId, worldId),
       active: () =>
         routePlace() === placeId && data.current?.world.worldId === worldId,
     });
@@ -607,7 +603,8 @@ export function createAstralPlace({
   }
 
   function clearFeedback() {
-    facilityFeedback.replaceChildren();
+    globalThis.clearOptionalModuleNotice(facilityFeedback);
+    globalThis.clearOptionalModuleNotice(gardenArtFeedback);
   }
 
   function clear() {

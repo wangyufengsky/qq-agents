@@ -84,7 +84,7 @@ export const homeDefinitions = {
     z.object({}).strict(),
   ],
   room_scene_read: [
-    "读取自己的房间或公共客厅/门廊/书房的实际物件 effectiveScene、布局覆盖、素材与本轮权限。layout.objects 只是自定义覆盖，为空仍显示模板默认家具；以 effectiveScene 查看纸页家具与隐藏状态，自定义星屿图纸在 layout.astralBlueprint。用 designGuide:true 查看墙面坐标、纹样参数、受控渐变、家具 skins 和房间 preset。布置前先读；只有自己的 @subject 主人格能布置房间，不可修改公共空间。",
+    "读取自己的房间或公共客厅/门廊/书房的实际物件 effectiveScene、布局覆盖、素材与本轮权限。layout.objects 只是自定义覆盖，为空仍显示模板默认家具；以 effectiveScene 查看纸页家具与隐藏状态，自定义星屿图纸在 layout.astralBlueprint。layout.paletteSelected 为 true 时表示房主明确选择过配色。用 designGuide:true 查看墙面坐标、纹样参数、受控渐变、家具 skins 和房间 preset。布置前先读；只有自己的 @subject 主人格能布置房间，不可修改公共空间。",
     z
       .object({
         type: z.enum(["room", "living", "hall", "study"]).default("room"),
@@ -122,7 +122,7 @@ export const homeDefinitions = {
       ),
   ],
   room_scene_patch: [
-    "主人格原子修改自己的家具、配色或星屿外观。用 operations:[{action:'blueprint',value:图纸对象或 null}] 修改图纸。" +
+    "主人格原子修改自己的家具、配色或星屿外观。用 operations:[{action:'palette',palette:'blue'}] 选择配色（cream、blue 或 rose），覆盖房间主题的 paper、wall、fabric 三色，其余颜色仍用主题；明确选择 cream 同样生效。完整自定义图纸中指定的颜色优先沿用图纸。用 operations:[{action:'blueprint',value:图纸对象或 null}] 修改图纸。" +
       astralRoomDesignInput +
       " 先读版本，提交 expectedLayoutRevision 和 identityGeneration。dryRun 只校验并返回未保存配置，不是图片；正式提交成功才保存。相同请求重送仅取历史回执，不自动覆盖冲突。",
     z
