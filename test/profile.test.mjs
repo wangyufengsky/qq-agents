@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { config, fixture, context } from "./helpers.mjs";
 import { validateConfig } from "../src/core/config.mjs";
 import { OneBot } from "../src/transport/onebot.mjs";
@@ -1960,4 +1961,225 @@ test("public avatar approval distinguishes identical-byte attachments at differe
       `${dupEvent.id}#image:1`,
     ].sort(),
   );
+});
+
+test("formal image_save after qq_image_read keeps atomic provenance without fabricating #saved-file-image:<index>", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const agent = f.runtime.agent("agent-0");
+  agent.files.enabled = true;
+  agent.files.receive = true;
+  agent.tools.push("qq_image_read", "file_download", "image_save");
+  f.ctx.allowedTools = [
+    ...f.runtime.toolsFor(agent, OWNER),
+    "qq_image_read",
+    "file_download",
+    "image_save",
+  ];
+  const fileBytes = Buffer.concat([png, Buffer.from("atomic-image-save")]);
+  f.runtime.files = new FileStore(path.join(f.root, "files"));
+  f.runtime.files.download = async () => ({
+    buffer: fileBytes,
+    name: "atomic-pic.png",
+  });
+
+  const fileEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-atomic-save-1",
+    senderId: "30000",
+    body: "[文件] atomic-pic.png",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [
+        {
+          type: "file",
+          data: {
+            file: "atomic-pic.png",
+            url: "https://example.invalid/atomic-pic.png",
+            size: fileBytes.length,
+          },
+        },
+      ],
+    },
+    dedupe: "owner-atomic-file-1",
+  });
+
+  // 1. Read via formal qq_image_read, then save via formal image_save.
+  const view = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: fileEvent.id,
+    source: "file",
+    index: 0,
+  });
+  const mediaId = JSON.parse(view.content[0].text).id;
+  const expectedFileId = createHash("sha256").update(fileBytes).digest("hex");
+  const saved = await f.runtime.callTool(f.ctx, "image_save", {
+    fileId: expectedFileId,
+    title: "Saved Chat Picture",
+  });
+  assert.equal(saved.mediaId, mediaId);
+
+  // 2. Verify merged metadata keeps top-level fields atomic and preserves original file attachment provenance in sources[].
+  const merged = f.runtime.media.metadata("agent-0", mediaId);
+  assert.equal(merged.sourceType, "saved-file-image");
+  assert.equal(merged.sourceEventId, undefined);
+  assert.equal(merged.sourceIndex, undefined);
+  assert.ok(
+    merged.sources.some(
+      (s) =>
+        s.eventId === fileEvent.id &&
+        s.type === "file" &&
+        s.index === 0 &&
+        s.fileId === expectedFileId,
+    ),
+  );
+  assert.ok(
+    merged.sources.some(
+      (s) =>
+        s.eventId === null &&
+        s.type === "saved-file-image" &&
+        s.index === undefined &&
+        s.fileId === expectedFileId,
+    ),
+  );
+
+  // 3. Avatar approval binding preserves the real original attachment source and never invents #saved-file-image:0.
+  await assert.rejects(
+    update(f, { requestId: "atomic-image-save-avatar", mediaId }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  const sources = f.ctx.disclosureRequest?.request?.args?.sources || [];
+  assert.deepEqual(
+    sources,
+    [
+      mediaId,
+      `file:${expectedFileId}`,
+      fileEvent.id,
+      `${fileEvent.id}#file:0`,
+    ].sort(),
+  );
+  assert.equal(
+    sources.some((s) => s.includes("saved-file-image")),
+    false,
+  );
+});
+
+test("legacy media record with top-level-only provenance retains atomic (eventId, sourceType, index) across merges for approval and recall", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const legacyEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-legacy-top-level-1",
+    senderId: "30000",
+    body: "[图片][图片][图片]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [
+        { type: "image", data: {} },
+        { type: "image", data: {} },
+        { type: "image", data: {} },
+      ],
+    },
+    dedupe: "owner-legacy-top-level-1",
+  });
+  const legacyBytes = Buffer.concat([png, Buffer.from("legacy-top-only-idx2")]);
+  const mediaId = createHash("sha256").update(legacyBytes).digest("hex");
+  const agentDir = path.join(f.root, "images", "agent-0");
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(path.join(agentDir, `${mediaId}.bin`), legacyBytes);
+  // Hand-write a legacy on-disk record with ONLY top-level provenance (no sources[] and no conversation).
+  fs.writeFileSync(
+    path.join(agentDir, `${mediaId}.json`),
+    JSON.stringify({
+      id: mediaId,
+      mimeType: "image/png",
+      bytes: legacyBytes.length,
+      saved: true,
+      sourceEventId: legacyEvent.id,
+      sourceType: "image",
+      sourceIndex: 2,
+    }),
+  );
+
+  // Merge with a subsequent saved-file-image write that has no sourceEventId/sourceIndex.
+  f.runtime.media.put("agent-0", legacyBytes, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceType: "saved-file-image",
+  });
+
+  const merged = f.runtime.media.metadata("agent-0", mediaId);
+  assert.equal(merged.sourceType, "saved-file-image");
+  assert.equal(merged.sourceEventId, undefined);
+  assert.equal(merged.sourceIndex, undefined);
+  assert.ok(
+    merged.sources.some(
+      (s) =>
+        s.eventId === legacyEvent.id && s.type === "image" && s.index === 2,
+    ),
+  );
+
+  // 1. Approval binding traces the preserved legacy top-level tuple without splicing saved-file-image onto it.
+  await assert.rejects(
+    update(f, { requestId: "legacy-merged-avatar", mediaId }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  const sources = f.ctx.disclosureRequest?.request?.args?.sources || [];
+  assert.deepEqual(
+    sources,
+    [mediaId, legacyEvent.id, `${legacyEvent.id}#image:2`].sort(),
+  );
+  assert.equal(
+    sources.some((s) => s.includes("saved-file-image")),
+    false,
+  );
+
+  // 2. Trusted QQ recall of the legacy event directly rejects with RECALL_SOURCE_NOT_ALLOWED and creates no pending card.
+  const recallEvt = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.recalled",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    senderId: "30000",
+    body: "[消息已撤回]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      targetMessageId: "msg-legacy-top-level-1",
+    },
+    dedupe: "owner-legacy-recall-notice",
+  });
+  f.mem.db
+    .prepare(
+      "INSERT INTO event_links(agent_id,connection_id,conversation,source_seq,relation,target_message_id) VALUES(?,?,?,?,?,?)",
+    )
+    .run(
+      "agent-0",
+      "qq-0",
+      OWNER,
+      recallEvt.seq,
+      "recall-notice",
+      "msg-legacy-top-level-1",
+    );
+
+  const freshCtx = context(f.runtime, "agent-0", OWNER);
+  await assert.rejects(
+    update(f, { requestId: "legacy-merged-recalled", mediaId }, freshCtx),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(freshCtx.disclosureRequest, undefined);
+  assert.equal(f.calls.length, 0);
 });

@@ -205,20 +205,29 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
     }
   }
 
+  const hasStructuredSources =
+    Array.isArray(meta.sources) && meta.sources.length > 0;
   const entries = [
-    ...(Array.isArray(meta.sources) ? meta.sources : []),
+    ...(hasStructuredSources
+      ? meta.sources
+      : meta.conversation || meta.sourceEventId || meta.eventId
+        ? [
+            {
+              ...(meta.conversation !== undefined
+                ? { conversation: meta.conversation }
+                : {}),
+              eventId: meta.sourceEventId || meta.eventId || null,
+              ...(meta.sourceType !== undefined
+                ? { type: meta.sourceType }
+                : {}),
+              ...(meta.sourceIndex !== undefined
+                ? { index: meta.sourceIndex }
+                : {}),
+              ...(meta.fileId ? { fileId: meta.fileId } : {}),
+            },
+          ]
+        : []),
     ...fileMetas.flatMap((fm) => (Array.isArray(fm.sources) ? fm.sources : [])),
-    ...(meta.conversation || meta.sourceEventId || meta.eventId
-      ? [
-          {
-            conversation: meta.conversation,
-            eventId: meta.sourceEventId || meta.eventId || null,
-            type: meta.sourceType,
-            index: meta.sourceIndex,
-            ...(meta.fileId ? { fileId: meta.fileId } : {}),
-          },
-        ]
-      : []),
   ];
 
   /** @type {Set<string>} */
@@ -250,12 +259,17 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
   for (const source of entries) {
     if (!source || typeof source !== "object") continue;
     const attachmentIdx = source.index ?? source.attachmentIndex ?? undefined;
-    const attachmentKind = source.type || source.kind || "attachment";
+    const attachmentKind = source.type || source.kind || "";
     for (const id of [source.eventId, source.sourceEventId]) {
       if (typeof id === "string") {
         referencedEventIds.add(id);
         allSourceIds.add(id);
-        if (Number.isInteger(attachmentIdx) && attachmentIdx >= 0)
+        if (
+          typeof attachmentKind === "string" &&
+          attachmentKind.length > 0 &&
+          Number.isInteger(attachmentIdx) &&
+          attachmentIdx >= 0
+        )
           allSourceIds.add(`${id}#${attachmentKind}:${attachmentIdx}`);
       }
     }

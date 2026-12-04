@@ -35,25 +35,42 @@ export function homeSceneIslandSources(scene) {
 
 /** @param {any} existing @param {any} incoming */
 export function mergeMediaRecords(existing, incoming) {
-  /** @param {any} record */
-  function sources(record) {
-    if (!record?.conversation && !record?.appRecordId && !record?.fileId)
+  /** Materialize a record's own top-level provenance fields as one atomic entry
+   * without mixing fields across records.
+   * @param {any} record */
+  function topLevelSource(record) {
+    if (!record || typeof record !== "object") return [];
+    const eventId = record.sourceEventId || record.eventId || null;
+    if (
+      !record.conversation &&
+      !eventId &&
+      !record.appRecordId &&
+      !record.fileId
+    )
       return [];
     return [
       {
-        conversation: record.conversation,
-        eventId: record.sourceEventId || null,
-        type: record.sourceType,
-        index: record.sourceIndex,
+        ...(record.conversation !== undefined
+          ? { conversation: record.conversation }
+          : {}),
+        eventId,
+        ...(record.sourceType !== undefined ? { type: record.sourceType } : {}),
+        ...(record.sourceIndex !== undefined
+          ? { index: record.sourceIndex }
+          : {}),
         ...(record.appRecordId ? { appRecordId: record.appRecordId } : {}),
         ...(record.fileId ? { fileId: record.fileId } : {}),
       },
     ];
   }
+  const existingSources =
+    Array.isArray(existing?.sources) && existing.sources.length
+      ? existing.sources
+      : topLevelSource(existing);
   const provenance = [
-    ...(existing?.sources || sources(existing)),
-    ...(incoming.sources || []),
-    ...sources(incoming),
+    ...existingSources,
+    ...(Array.isArray(incoming.sources) ? incoming.sources : []),
+    ...topLevelSource(incoming),
   ];
   // Accumulate and deduplicate all server-recorded App observation and file
   // references across content-addressed merges so a second save of identical
@@ -79,22 +96,45 @@ export function mergeMediaRecords(existing, incoming) {
     ),
   ];
   const fileId = incoming.fileId ?? existing?.fileId;
-  // Do not let a new sourceEventId inherit stale top-level sourceIndex/sourceType
-  // from an earlier merge; each distinct source keeps its own fields in sources[].
-  const sameSourceEvent =
-    incoming.sourceEventId === undefined ||
-    incoming.sourceEventId === existing?.sourceEventId;
-  const sourceIndex = sameSourceEvent
-    ? (incoming.sourceIndex ?? existing?.sourceIndex)
-    : incoming.sourceIndex;
-  const sourceType = sameSourceEvent
-    ? (incoming.sourceType ?? existing?.sourceType)
-    : incoming.sourceType;
+  // Treat top-level (sourceEventId, eventId, sourceType, sourceIndex) as an
+  // atomic tuple: if incoming defines any top-level source field (e.g.,
+  // image_save setting sourceType="saved-file-image" without sourceEventId),
+  // never splice incoming.sourceType onto existing.sourceEventId/sourceIndex.
+  // Existing provenance is already preserved atomically inside sources[].
+  const incomingDefinesSource =
+    incoming.sourceEventId !== undefined ||
+    incoming.eventId !== undefined ||
+    incoming.sourceType !== undefined ||
+    incoming.sourceIndex !== undefined;
+  const topSourceRecord = incomingDefinesSource ? incoming : existing;
+  const topSource = {
+    ...(topSourceRecord?.sourceEventId !== undefined
+      ? { sourceEventId: topSourceRecord.sourceEventId }
+      : {}),
+    ...(topSourceRecord?.eventId !== undefined
+      ? { eventId: topSourceRecord.eventId }
+      : {}),
+    ...(topSourceRecord?.sourceType !== undefined
+      ? { sourceType: topSourceRecord.sourceType }
+      : {}),
+    ...(topSourceRecord?.sourceIndex !== undefined
+      ? { sourceIndex: topSourceRecord.sourceIndex }
+      : {}),
+  };
   const {
-    sourceIndex: _existingSourceIndex,
+    sourceEventId: _existingSourceEventId,
+    eventId: _existingEventId,
     sourceType: _existingSourceType,
+    sourceIndex: _existingSourceIndex,
     ...existingBase
   } = existing || {};
+  const {
+    sourceEventId: _incomingSourceEventId,
+    eventId: _incomingEventId,
+    sourceType: _incomingSourceType,
+    sourceIndex: _incomingSourceIndex,
+    ...incomingBase
+  } = incoming;
   // A second capture of identical bytes cannot clear a previously bound text source.
   const scene =
     existing?.homeScene?.tagline && !incoming.homeScene?.tagline
@@ -118,10 +158,9 @@ export function mergeMediaRecords(existing, incoming) {
     : scene;
   return {
     ...existingBase,
-    ...incoming,
+    ...incomingBase,
+    ...topSource,
     ...mergeProtection(existing, incoming),
-    ...(sourceIndex !== undefined ? { sourceIndex } : {}),
-    ...(sourceType !== undefined ? { sourceType } : {}),
     ...(fileId !== undefined && { fileId }),
     ...(fileIds.length ? { fileIds } : {}),
     ...(appRecordIds.length ? { appRecordIds } : {}),
