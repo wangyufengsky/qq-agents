@@ -172,30 +172,52 @@ function gardenNoteMarkup(state, plot) {
   </section>`;
 }
 
-function gardenPlotDetail(state, plot) {
+export function gardenPlotDetail(state, plot, { compact = false } = {}) {
   const { id, plant, sheltered } = plot;
   const paused = Boolean(state.pauseReason);
+  const plotHeading = (name) =>
+    `<article class="garden-inspector" data-garden-detail="${id}"><small>第 ${id} 块地</small><h3>${esc(name)}</h3>`;
+  const location = sheltered ? "有棚" : "露天";
+  const note = plot.note ? "<p>有便签</p>" : "";
   const canopy = sheltered
     ? gardenButton("unshelter", "撤棚")
     : gardenButton("shelter", "搭棚");
   if (!plant) {
+    if (compact)
+      return `${plotHeading("空地")}<p>${location}</p>${note}</article>`;
     const crops = Object.entries(state.crops).filter(
       ([key, crop]) => crop.enabled && (crop.market || state.seeds[key] > 0),
     );
-    return `<article class="garden-inspector" data-garden-detail="${id}"><small>第 ${id} 块地</small><h3>空地</h3><p>${sheltered ? "有棚" : "露天"}</p><fieldset${paused || !crops.length ? " disabled" : ""}>
+    return `${plotHeading("空地")}<p>${location}</p><fieldset${paused || !crops.length ? " disabled" : ""}>
       <select aria-label="第 ${id} 块的作物" data-garden-crop>${crops.map(([key, crop]) => gardenOption(key, `${crop.name} · ${state.seeds[key] > 0 ? "用库存种子" : gardenMoney(crop.seedPrice)}`)).join("")}</select>
       ${gardenButton("plant", "播种", true)}
     </fieldset><fieldset${paused ? " disabled" : ""}>${canopy}${state.mysterySeeds?.count ? gardenButton("plant_mystery_seed", "种下盲盒") : ""}</fieldset>${gardenNoteMarkup(state, plot)}</article>`;
   }
+  const { label, soil } = art.gardenPlantArt(plant.appearance);
+  const growing = plant.status === "growing";
+  const care =
+    plant.status === "mature"
+      ? gardenButton("harvest", gardenActions.harvest, true)
+      : growing
+        ? gardenButton("water", gardenActions.water, true, plant.water >= 100)
+        : "";
+  const moisture = `水分 ${Math.floor(plant.water)} / 100${label.moisture ? " · " + label.moisture : ""}`;
+  const plantHeading = `${plotHeading(label.name)}
+    ${compact ? "" : `<button type="button" data-journal-plant="${esc(plant.id)}">看这株 · 生长手帐</button>`}
+    <p>${location} · ${label.stage}${plant.quality ? " · " + gardenQuality[plant.quality] : ""}</p>`;
+  if (compact)
+    return `${plantHeading}
+      ${note}
+      ${growing ? `<p>${moisture}</p>` : ""}
+      ${paused ? `<p>${gardenLabels[state.pauseReason]}</p>` : ""}
+      ${care ? `<fieldset${paused ? " disabled" : ""}>${care}</fieldset>` : ""}
+    </article>`;
   const free = plant.earthwormDay !== undefined;
   const progress = Math.min(
     100,
     Math.floor((100 * plant.growth) / plant.crop.hours),
   );
-  const { label, soil } = art.gardenPlantArt(plant.appearance);
-  return `<article class="garden-inspector" data-garden-detail="${id}">
-    <small>第 ${id} 块地</small><h3>${esc(label.name)}</h3><button type="button" data-journal-plant="${esc(plant.id)}">看这株 · 生长手帐</button>
-    <p>${sheltered ? "有棚" : "露天"} · ${label.stage}${plant.quality ? " · " + gardenQuality[plant.quality] : ""}</p>
+  return `${plantHeading}
     ${plant.crop.maxHarvests > 1 ? `<p>已收 ${plant.harvestCount ?? 0} / ${plant.crop.maxHarvests} 茬</p>` : ""}
     ${plant.neighborBuffs?.length ? `<p>${plant.neighborBuffs.map(esc).join(" · ")}</p>` : ""}
     ${plant.explorer?.text && !plant.explorer.leafFront && !plant.explorer.neighbors?.length ? `<p class="garden-plant-clue">${esc(plant.explorer.text)}</p>` : ""}
@@ -204,22 +226,17 @@ function gardenPlotDetail(state, plot) {
     ${plant.explorer?.neighbors?.length ? `<p>初开时记下的四邻</p><ul class="garden-echo-neighbors">${plant.explorer.neighbors.map(({ plot, name }) => `<li>第 ${esc(plot)} 块地 · ${esc(name)}</li>`).join("")}</ul>` : ""}
     ${plant.explorer?.rattles?.length ? '<button type="button" class="ghost" data-listen-pea>听豆荚</button>' : ""}
     ${
-      plant.status === "growing"
+      growing
         ? `<label>成长 <span>${progress}%</span><progress max="100" value="${progress}"></progress></label>
-    <label>水分 <span>${Math.floor(plant.water)} / 100${label.moisture ? " · " + label.moisture : ""}</span><progress class="${soil === "low" ? "garden-dry" : ""}" max="100" value="${plant.water}"></progress></label>
+    <label><span>${moisture}</span><progress class="${soil === "low" ? "garden-dry" : ""}" max="100" value="${plant.water}"></progress></label>
     <p>${plant.water === 0 ? (plant.rules.careMode === "gentle" ? "等水中 · 浇水后继续长" : "已连续无水 " + gardenDuration(plant.dry) + " / " + gardenDuration(plant.rules.dryHours) + " 花园小时") : ""}</p><p>施肥 ${plant.fertilizer}/${plant.crop.fertilizer}</p>`
         : ""
     }
     ${plant.witheredReason === "drought" ? '<p class="hint">长期缺水</p>' : ""}
     ${plant.witheredReason === "flood" ? '<p class="hint">连续暴雨积水</p>' : ""}
     <fieldset${paused ? " disabled" : ""}>
-      ${
-        plant.status === "mature"
-          ? gardenButton("harvest", "收成", true)
-          : plant.status === "withered"
-            ? gardenButton("clear", "铲除枯株", true)
-            : `${gardenButton("water", "浇水", true, plant.water >= 100)}${plant.fertilizer < plant.crop.fertilizer && (free || state.fertilizer || state.fertilizerCredits) ? gardenButton("fertilize", free ? "免费施肥" : "施肥") : ""}`
-      }
+      ${care || gardenButton("clear", "铲除枯株", true)}
+      ${growing && plant.fertilizer < plant.crop.fertilizer && (free || state.fertilizer || state.fertilizerCredits) ? gardenButton("fertilize", free ? "免费施肥" : "施肥") : ""}
       ${plant.explorer?.canPop ? gardenButton("pop_seed_pod", "轻碰弹籽荚") : ""}
       ${canopy}
     </fieldset>${gardenNoteMarkup(state, plot)}</article>`;
@@ -283,7 +300,7 @@ function gardenWarehouse(state, guideOpen) {
   </div></div>`;
 }
 
-function gardenActionFrom(button, state) {
+export function gardenActionFrom(button, state) {
   const kind = button.dataset.gardenAct;
   if (kind === "build_facility") {
     const facility = state.facilities.find(
@@ -1279,6 +1296,8 @@ async function playGardenTaps(intervals, frequency = 480) {
   }
 }
 
+let workspaceNumber = 0;
+
 export function bindGardenWorkspace(
   root,
   {
@@ -1293,6 +1312,7 @@ export function bindGardenWorkspace(
   },
 ) {
   art.hideFailedGardenArt(root);
+  const idPrefix = "garden-workspace-" + ++workspaceNumber;
   const view = {
     tab: initialTab,
     lane: "buy",
@@ -1327,14 +1347,18 @@ export function bindGardenWorkspace(
     view.tab = tab;
     for (const nav of root.querySelectorAll(".garden-nav [data-garden-tab]")) {
       const current = String(nav.dataset.gardenTab === tab);
-      if (nav.getAttribute("aria-current") !== current)
-        nav.setAttribute("aria-current", current);
+      if (nav.getAttribute("aria-selected") !== current) {
+        nav.setAttribute("aria-selected", current);
+        nav.tabIndex = current === "true" ? 0 : -1;
+      }
     }
     for (const pane of root.querySelectorAll("[data-garden-pane]")) {
       const hidden =
         pane.dataset.gardenPane !== tab &&
         !(tab === "event" && pane.dataset.gardenPane === "board");
       if (pane.hidden !== hidden) pane.hidden = hidden;
+      if (!hidden)
+        pane.setAttribute("aria-labelledby", idPrefix + "-tab-" + tab);
     }
     const workspace = root.querySelector(".garden-workspace");
     if (workspace.dataset.active !== tab) workspace.dataset.active = tab;
@@ -1374,6 +1398,25 @@ export function bindGardenWorkspace(
         .scrollIntoView({ block: "nearest" });
     }
   }
+  root.addEventListener("keydown", (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+      return;
+    const tabs = [...tab.parentElement.querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(tab);
+    const next =
+      event.key === "Home"
+        ? tabs[0]
+        : event.key === "End"
+          ? tabs.at(-1)
+          : tabs[
+              (index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) %
+                tabs.length
+            ];
+    event.preventDefault();
+    showTab(next.dataset.gardenTab);
+    next.focus();
+  });
   root.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!state || !button || button.matches(":disabled")) return;
@@ -1570,9 +1613,9 @@ export function bindGardenWorkspace(
       if (!root.firstElementChild?.matches(".garden-workspace"))
         root.innerHTML = `<section class="garden-paper garden-workspace${compact ? " garden-compact" : " garden-console-paper"}">
           <header class="garden-workspace-head"></header>
-          <div class="garden-nav" role="navigation" aria-label="花园导航"></div>
+          <div class="garden-nav" role="tablist" aria-label="花园导航"></div>
           <div class="garden-view">
-            <div class="garden-workspace-body" data-garden-pane="board">
+            <div class="garden-workspace-body" role="tabpanel" id="${idPrefix}-panel-board" data-garden-pane="board">
               <section class="garden-board">
                 <div data-garden-board-note></div>
                 <div class="garden-digest" data-journal-note hidden></div>
@@ -1583,9 +1626,9 @@ export function bindGardenWorkspace(
               </section>
               <section class="garden-rail" aria-label="今日事件与待办"><div data-garden-ticket></div><section class="garden-todo"></section></section>
             </div>
-            ${panes.map(([id]) => `<div data-garden-pane="${id}"></div>`).join("")}
-            ${records ? '<div data-garden-pane="records"><div class="garden-journal" data-journal-body></div><h3>花园记录</h3><div data-garden-records></div></div>' : ""}
-            ${settings ? '<div data-garden-pane="settings"></div>' : ""}
+            ${panes.map(([id]) => `<div role="tabpanel" id="${idPrefix}-panel-${id}" data-garden-pane="${id}"></div>`).join("")}
+            ${records ? `<div role="tabpanel" id="${idPrefix}-panel-records" data-garden-pane="records"><div class="garden-journal" data-journal-body></div><h3>花园记录</h3><div data-garden-records></div></div>` : ""}
+            ${settings ? `<div role="tabpanel" id="${idPrefix}-panel-settings" data-garden-pane="settings"></div>` : ""}
           </div>
         </section>`;
       const shell = root.firstElementChild;
@@ -1595,7 +1638,7 @@ export function bindGardenWorkspace(
         tabs
           .map(
             ([id, label]) =>
-              `<button type="button" data-garden-tab="${id}">${label}</button>`,
+              `<button type="button" role="tab" id="${idPrefix}-tab-${id}" aria-controls="${idPrefix}-panel-${id === "event" ? "board" : id}" data-garden-tab="${id}">${label}</button>`,
           )
           .join(""),
       );

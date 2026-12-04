@@ -253,7 +253,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
   );
   const panel = page.locator("#garden-panel");
   await panel.getByRole("button", { name: "刷新花园", exact: true }).click();
-  await panel.getByRole("button", { name: "今日事件", exact: true }).click();
+  await panel.getByRole("tab", { name: "今日事件", exact: true }).click();
   await panel.getByRole("button", { name: "小礼物", exact: true }).click();
   const candy = panel.locator(".garden-merchant .garden-good", {
     hasText: "薄荷糖罐",
@@ -262,7 +262,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
   await candy.getByText("选购").click();
   await candy.getByRole("button", { name: "确认购买" }).click();
   await panel.getByText("薄荷糖罐已收入我的物品栏，支出 15 元。").waitFor();
-  await panel.getByRole("button", { name: "我的物品", exact: true }).click();
+  await panel.getByRole("tab", { name: "我的物品", exact: true }).click();
   const item = panel
     .locator('[data-garden-pane="items"] .garden-shelf > .garden-good')
     .filter({ hasText: "薄荷糖罐" });
@@ -399,7 +399,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
     await panel.getByRole("button", { name: "刷新花园", exact: true }).click();
   };
   await advance();
-  await panel.getByRole("button", { name: "今日事件", exact: true }).click();
+  await panel.getByRole("tab", { name: "今日事件", exact: true }).click();
   const choices = panel.locator("[data-garden-ticket]");
   await choices
     .getByRole("button", { name: "轻轻请它去屋檐下", exact: true })
@@ -445,7 +445,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
   act({ kind: "harvest", plot: 2, plantId: mint.plantId });
   await page.setViewportSize({ width: 375, height: 780 });
   await panel.getByRole("button", { name: "刷新花园", exact: true }).click();
-  await panel.getByRole("button", { name: "园角设施", exact: true }).click();
+  await panel.getByRole("tab", { name: "园角设施", exact: true }).click();
   const beforeRack = garden.read(now).balance;
   await panel
     .getByRole("button", { name: "建造 · 420 元", exact: true })
@@ -454,7 +454,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
     .getByText("干花晾晒架已建成，支出 420 元。", { exact: true })
     .waitFor();
   assert.equal(garden.read(now).balance, beforeRack - 420);
-  await panel.getByRole("button", { name: "手作台", exact: true }).click();
+  await panel.getByRole("tab", { name: "手作台", exact: true }).click();
   const tea = panel.locator('[data-garden-recipe="craft-mint-tea"]');
   await tea.getByText("工本费 4 元 · 可食用", { exact: true }).waitFor();
   await tea.getByRole("button", { name: "制作", exact: true }).click();
@@ -462,13 +462,13 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
     .getByText("冰薄荷茶已收入我的物品栏，工本费 4 元。", { exact: true })
     .waitFor();
   assert.equal(garden.read(now).balance, beforeRack - 424);
-  await panel.getByRole("button", { name: "植物图鉴", exact: true }).click();
+  await panel.getByRole("tab", { name: "植物图鉴", exact: true }).click();
   await panel
     .locator('[data-almanac-crop="mint"]')
     .getByText(/收成 1 次/)
     .waitFor();
 
-  await panel.getByRole("button", { name: "我的物品", exact: true }).click();
+  await panel.getByRole("tab", { name: "我的物品", exact: true }).click();
   const teaItem = panel
     .locator(".garden-good")
     .filter({ hasText: "冰薄荷茶" })
@@ -481,7 +481,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
     .locator(".garden-display")
     .getByText("冰薄荷茶", { exact: true })
     .waitFor();
-  await panel.getByRole("button", { name: "串门", exact: true }).click();
+  await panel.getByRole("tab", { name: "串门", exact: true }).click();
   const cabinet = panel
     .locator(".garden-visit-shelf")
     .filter({ hasText: "管理员的展示柜" });
@@ -498,7 +498,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
     buyPrice: rules.crops.balsam.seedPrice,
   });
   await advance();
-  await panel.getByRole("button", { name: "花圃", exact: true }).click();
+  await panel.getByRole("tab", { name: "花圃", exact: true }).click();
   const balsam = panel.locator('[data-plot="2"]');
   await balsam.getByText("跳跳凤仙", { exact: true }).waitFor();
   await balsam.click();
@@ -635,7 +635,7 @@ test("native Electron garden tab reaches shared state through its focused panel 
     await detail.getByText("果荚已弹过籽", { exact: true }).waitFor();
     assert.equal(garden.read(now).mysterySeeds.count, 1);
 
-    await panel.getByRole("button", { name: "今日事件", exact: true }).click();
+    await panel.getByRole("tab", { name: "今日事件", exact: true }).click();
     const ticket = panel.locator("[data-garden-ticket]");
     await ticket.getByRole("heading", { name: "小风车找风" }).waitFor();
     const spot = ticket.getByLabel("选择地块");
@@ -724,7 +724,7 @@ test("native Electron independently chooses a real harvest and names a table dis
     }
     assert.ok(panel);
     await panel.getByRole("button", { name: "花园", exact: true }).click();
-    await panel.getByRole("button", { name: "今日事件", exact: true }).click();
+    await panel.getByRole("tab", { name: "今日事件", exact: true }).click();
     const ticket = panel.locator("[data-garden-ticket]");
     await ticket
       .getByRole("heading", {
@@ -824,7 +824,7 @@ test("native Electron opens a real historic nine-grid cell and renders that day'
     }
     assert.ok(panel);
     await panel.getByRole("button", { name: "花园", exact: true }).click();
-    await panel.getByRole("button", { name: "今日事件", exact: true }).click();
+    await panel.getByRole("tab", { name: "今日事件", exact: true }).click();
     const ticket = panel.locator("[data-garden-ticket]");
     const grids = ticket.locator(".garden-photo-grid");
     await grids.first().waitFor();

@@ -46,7 +46,7 @@ test("a booted garden offers and selects both merchant purchase modes", async (t
   await page.locator("#token").fill(token);
   await page.locator("#login-button").click();
   await page.locator("#content").waitFor();
-  await page.getByRole("button", { name: "今日事件", exact: true }).click();
+  await page.getByRole("tab", { name: "今日事件", exact: true }).click();
   await page.getByRole("button", { name: "小礼物", exact: true }).click();
   const gift = page.locator(".garden-merchant .garden-shelf article", {
     hasText: "小鱼干",

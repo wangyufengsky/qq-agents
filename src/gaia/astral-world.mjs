@@ -9,6 +9,7 @@ import { createTemplate } from "../../public/home-preview/templates.mjs";
 import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { defaultGarden } from "../../public/garden-art/garden.js";
 import { gardenPlantSnapshot } from "../home/garden-catalog.mjs";
+import { boardNotes } from "../home/garden-companion.mjs";
 import { validateSavedBlueprint } from "../home/astral-layout.mjs";
 import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
@@ -78,11 +79,15 @@ function placedItems(db, id) {
 }
 
 /** @param {Db} db */
-function bedsAndServices(db) {
-  const plots = readCultivatedPlots(db).map(({ id, plant, sheltered }) => ({
+function bedsAndServices(db, includeNoteIndicators = false) {
+  const beds = readCultivatedPlots(db);
+  const notes =
+    includeNoteIndicators && beds.length ? boardNotes(db).plots : null;
+  const plots = beds.map(({ id, plant, sheltered }) => ({
     id,
     sheltered,
     plant: plant ? gardenPlantSnapshot(plant) : null,
+    ...(notes && Object.hasOwn(notes, id) && { hasNote: true }),
   }));
   const facilities = plots.length
     ? [
@@ -375,7 +380,10 @@ export function astralWorld(runtime) {
         const { kind, name } = owner
           ? { kind: "room", name: owner.name + "的房间" }
           : publicArea(id, row.label);
-        const garden = kind === "garden" ? bedsAndServices(db) : undefined;
+        const garden =
+          kind === "garden" ? bedsAndServices(db, true) : undefined;
+        const ownerStatus =
+          owner && runtime.home.residentState(runtime.agent(owner.id));
         const mapSlot = slots.get(id);
         return [
           {
@@ -383,7 +391,11 @@ export function astralWorld(runtime) {
             kind,
             name,
             ...(owner
-              ? { ownerAgentId: owner.id, ownerArt: owner.art }
+              ? {
+                  ownerAgentId: owner.id,
+                  ownerArt: owner.art,
+                  ...(ownerStatus !== "online" && { ownerStatus }),
+                }
               : adminRoom
                 ? {}
                 : { canDesign: true, ...publicDesign(db, id) }),

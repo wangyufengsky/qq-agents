@@ -1,40 +1,80 @@
 (() => {
-  const modules = new Map();
+  const resources = new Map();
 
   function showRetryNotice(status, message, retry, label = "重试") {
-    status.replaceChildren();
-    if (!message) return;
+    if (!message) {
+      status.replaceChildren();
+      return;
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
     button.onclick = retry;
-    status.append(document.createTextNode(message + " "), button);
+    status.replaceChildren(document.createTextNode(message + " "), button);
   }
 
-  async function loadOptionalModule(
-    specifier,
-    { status, message, retry, active = () => status.isConnected },
-  ) {
+  function loadResource(specifier, load) {
     const source = new URL(specifier, location.href);
     const key = source.href;
-    let entry = modules.get(key);
+    let entry = resources.get(key);
     if (!entry) {
       entry = { attempt: 0, request: null };
-      modules.set(key, entry);
+      resources.set(key, entry);
     }
     if (entry.attempt) source.searchParams.set("retry", entry.attempt);
-    entry.request ??= import(source.href).catch(() => {
-      // The browser can cache a rejected module fetch for this document.
+    entry.request ??= load(source.href).catch(() => {
+      // Browsers can cache a failed load at its original URL.
       entry.attempt++;
       entry.request = null;
       return null;
     });
-    showRetryNotice(status);
-    const loaded = await entry.request;
+    return entry;
+  }
+
+  function insertResource(tag, attributes) {
+    return new Promise((resolve, reject) => {
+      const element = Object.assign(document.createElement(tag), attributes);
+      element.onload = () => resolve(true);
+      element.onerror = () => {
+        element.remove();
+        reject(new Error("OPTIONAL_ASSET_LOAD_FAILED"));
+      };
+      document.head.append(element);
+    });
+  }
+
+  async function loadOptionalModule(
+    specifier,
+    {
+      status,
+      message,
+      retry,
+      active = () => status.isConnected,
+      styles = [],
+      scripts = [],
+    },
+  ) {
+    const module = loadResource(specifier, (url) => import(url));
+    const assets = [
+      ...styles.map((url) =>
+        loadResource(url, (href) =>
+          insertResource("link", { rel: "stylesheet", href }),
+        ),
+      ),
+      ...scripts.map((url) =>
+        loadResource(url, (src) => insertResource("script", { src })),
+      ),
+    ];
+    const retryButton = status.querySelector("button");
+    if (retryButton) retryButton.disabled = true;
+    const [loaded, ...ready] = await Promise.all([
+      module.request,
+      ...assets.map(({ request }) => request),
+    ]);
     if (!active()) return;
-    if (!loaded) {
-      // A failed dependency retains its own URL even when the entry changes.
-      if (entry.attempt >= 2 && navigator.onLine)
+    if (!loaded || ready.includes(null)) {
+      // A failed module dependency can retain its URL across entry retries.
+      if (!loaded && module.attempt >= 2 && navigator.onLine)
         showRetryNotice(
           status,
           message,
@@ -42,7 +82,9 @@
           "重新载入页面",
         );
       else showRetryNotice(status, message, retry);
+      return;
     }
+    if (retryButton?.isConnected) showRetryNotice(status);
     return loaded;
   }
 

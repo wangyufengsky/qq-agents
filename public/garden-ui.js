@@ -177,11 +177,7 @@ function gardenFormSettings(form, state) {
   };
 }
 
-function renderGarden(onTitle) {
-  const content = $("#content");
-  content.innerHTML =
-    '<section id="garden-page" class="garden-page"><a class="ghost" data-garden-back href="/home-space/#place/garden">← 返回花园岛</a> <button type="button" class="ghost" data-garden-refresh>刷新花园</button><p role="status" data-garden-status>读取花园…</p><p role="status" data-garden-refresh-status></p><div data-garden-body></div></section>';
-  const page = $("#garden-page");
+function renderGarden(page, shared, onTitle) {
   const panel = page.querySelector("[data-garden-body]");
   const message = page.querySelector("[data-garden-status]");
   const refreshNotice = page.querySelector("[data-garden-refresh-status]");
@@ -193,7 +189,6 @@ function renderGarden(onTitle) {
     pollTimer,
     pollRequest,
     settingsBase,
-    shared,
     workspace,
     busy = false,
     pendingAction,
@@ -265,6 +260,7 @@ function renderGarden(onTitle) {
     setSettingsDirty(false);
     workspace?.clear();
     panel.replaceChildren();
+    message.replaceChildren();
     return true;
   }
   function stopPolling() {
@@ -319,10 +315,10 @@ function renderGarden(onTitle) {
     stopPolling();
     busy = true;
     page.setAttribute("aria-busy", "true");
-    message.textContent = "";
     try {
       const status = await operation();
-      if (status || success) message.textContent = status || success;
+      if (status !== undefined || success)
+        message.textContent = status ?? success;
     } catch (error) {
       clearDenied(error);
       const stock = error.stock;
@@ -336,7 +332,7 @@ function renderGarden(onTitle) {
           "剩余 " +
           stock.available +
           " 份。请刷新后查看。"
-        : shared?.gardenLabels[error.code] || error.message;
+        : shared.gardenLabels[error.code] || error.message;
       if (error.code) pendingAction = undefined;
     } finally {
       busy = false;
@@ -345,24 +341,7 @@ function renderGarden(onTitle) {
     }
   };
   const refresh = (success = "") =>
-    void run(async () => {
-      if (!shared) {
-        const loading = globalThis.loadOptionalModule(
-          "/garden-art/workspace.js",
-          {
-            status: message,
-            message: "花园工作台加载失败。",
-            retry: () => refresh(success),
-            active: () => page.isConnected,
-          },
-        );
-        message.textContent = "读取花园…";
-        shared = await loading;
-        if (!shared || !page.isConnected) return;
-        message.textContent = "";
-      }
-      if (await readGarden()) return success;
-    });
+    void run(async () => ((await readGarden()) ? success : ""));
   page.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button || busy) return;
@@ -398,7 +377,7 @@ function renderGarden(onTitle) {
       gardenEventEdit(
         event,
         (text) => (message.textContent = text),
-        shared?.gardenGifts,
+        shared.gardenGifts,
         settingsBase?.catalog.eventKinds,
       )
     )
@@ -435,7 +414,7 @@ function renderGarden(onTitle) {
       gardenEventEdit(
         event,
         (text) => (message.textContent = text),
-        shared?.gardenGifts,
+        shared.gardenGifts,
         settingsBase?.catalog.eventKinds,
       ) || gardenWeatherEdit(event, (text) => (message.textContent = text)),
   );

@@ -1,3 +1,5 @@
+import { homeRequestSignal } from "./projection-poll.mjs";
+
 export function mountStories(root, { entryShelf = "library" } = {}) {
   const workspace = root.querySelector("#story-workspace");
   const statusLine = root.querySelector("#story-status");
@@ -72,7 +74,7 @@ export function mountStories(root, { entryShelf = "library" } = {}) {
         headers: { "x-admin-token": token, "content-type": "application/json" },
         body: JSON.stringify({ kind, ...args }),
         cache: "no-store",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        signal: homeRequestSignal(signal),
       });
     } catch {
       throw Error("CONNECTION_LOST");
@@ -100,6 +102,7 @@ export function mountStories(root, { entryShelf = "library" } = {}) {
     if (signal.aborted) return;
     const sequence = ++state.sequence;
     state.loading = true;
+    workspace.setAttribute("aria-busy", "true");
     try {
       const [books, book] = await Promise.all([
         api("list", {
@@ -139,7 +142,10 @@ export function mountStories(root, { entryShelf = "library" } = {}) {
     } catch (error) {
       if (sequence === state.sequence) handleError(error);
     } finally {
-      if (sequence === state.sequence) state.loading = false;
+      if (sequence === state.sequence) {
+        state.loading = false;
+        workspace.removeAttribute("aria-busy");
+      }
     }
   }
 

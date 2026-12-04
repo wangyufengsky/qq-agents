@@ -353,16 +353,55 @@
 }
 .garden-workspace .garden-nav button {
   padding: 10px 6px 8px;
-  min-height: 42px;
+  min-width: var(--touch-target, 44px);
+  min-height: var(--touch-target, 44px);
   border: 0;
   border-radius: 0;
   border-bottom: 3px solid transparent;
 }
-.garden-workspace .garden-nav [aria-current="true"] {
+.garden-workspace .garden-nav [aria-selected="true"] {
   border-color: #516b52;
 }
-.garden-workspace [data-garden-tab="event"] {
+.garden-workspace .garden-event-shortcut {
   display: none;
+}
+.astral-dialog.garden-plot-dialog {
+  width: min(380px, calc(100% - 26px));
+  padding: 0;
+  border-radius: 15px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+.garden-plot-dialog .garden-workspace {
+  padding: 16px;
+  color-scheme: light;
+  --astral-muted: var(--garden-muted);
+}
+.garden-plot-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.garden-plot-dialog header h2 {
+  margin: 0;
+}
+.garden-plot-dialog [role="status"]:empty {
+  margin: 0;
+}
+.garden-plot-dialog button {
+  min-width: var(--touch-target, 44px);
+  min-height: var(--touch-target, 44px);
+  padding-inline: 12px;
+  border: 1px solid var(--garden-line);
+  border-radius: 8px;
+  background: #fff9ec;
+}
+#astral-home .garden-plot-dialog .garden-main-action {
+  color: #fffdf1;
+}
+#astral-home .garden-plot-dialog :focus-visible {
+  outline-color: var(--garden-olive);
 }
 .garden-message:empty {
   display: none;
@@ -718,9 +757,6 @@
   .garden-workspace:not([data-active="event"]) [data-garden-ticket],
   .garden-workspace[data-active="event"] :is(.garden-board, .garden-todo) {
     display: none;
-  }
-  .garden-workspace [data-garden-tab="event"] {
-    display: block;
   }
   .garden-workspace .garden-map {
     padding: 4px;

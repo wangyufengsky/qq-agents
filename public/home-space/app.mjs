@@ -10,6 +10,7 @@ import { decorateSceneObject } from "./scene-decoration.mjs";
 import { catalog, paperAssetUrl } from "../home-preview/catalog.mjs";
 import {
   createProjectionPoll,
+  homeRequestSignal,
   projectionAccessDenied,
 } from "./projection-poll.mjs";
 import { createTemplate } from "../home-preview/templates.mjs";
@@ -183,9 +184,7 @@ async function api(url, body, method, signal, poll) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: "no-store",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
-        : AbortSignal.timeout(8000),
+      signal: homeRequestSignal(signal),
     };
     result = poll
       ? await poll.fetch(url, options)
@@ -698,6 +697,7 @@ async function save(undo = false) {
   }
 }
 function resetContentLease() {
+  $("reader-content").removeAttribute("aria-busy");
   clearTimeout(contentTimer);
   contentDeadline = undefined;
   contentRevision = undefined;
@@ -917,6 +917,7 @@ async function loadContent(signal) {
   const root = $("reader-content");
   if (action === "gifts") renderGiftShelf(root, value.giftShelf);
   else reconcileContent(root, value);
+  root.removeAttribute("aria-busy");
   contentRevision = value.revision;
   renewContent();
 }
@@ -927,7 +928,10 @@ function requestContent() {
   const active = () =>
     $("reader").open && readerAction === action && route.agentId === owner;
   void loadContent().catch(() => {
-    if (active()) activePoll()?.failed(requestContent);
+    if (active()) {
+      $("reader-content").removeAttribute("aria-busy");
+      activePoll()?.failed(requestContent);
+    }
   });
 }
 
@@ -1492,12 +1496,16 @@ function openStoryLibrary() {
   const active = () =>
     astralFacility === current && surface.isConnected && $("reader").open;
   async function load() {
+    workspace.setAttribute("aria-busy", "true");
     const loaded = await globalThis.loadOptionalModule(
       new URL("./stories.mjs", import.meta.url),
       { status, message: "暂时无法打开书架。", retry: load, active },
     );
     if (loaded) closeStoryLibrary = loaded.mountStories(surface);
-    else if (active()) workspace.textContent = "";
+    else if (active()) {
+      workspace.removeAttribute("aria-busy");
+      workspace.textContent = "";
+    }
   }
   void load();
 }
@@ -1567,6 +1575,7 @@ export function openAstralFacility({
   } else {
     $("reader").dataset.kind = action;
     $("reader-title").textContent = "正在读取…";
+    $("reader-content").setAttribute("aria-busy", "true");
     $("reader-content").replaceChildren();
     $("reader").showModal();
   }
@@ -1690,6 +1699,7 @@ function openReader(action) {
     return;
   }
   if (panel?.roomContent) {
+    $("reader-content").setAttribute("aria-busy", "true");
     $("reader-content").append(
       el(
         "p",
@@ -1725,6 +1735,24 @@ $("reader").addEventListener("close", () => {
 });
 $("close-reader").onclick = $("reader-back").onclick = () =>
   $("reader").close();
+const reader = $("reader");
+function readerBackdrop(event) {
+  if (event.target !== reader) return false;
+  const { top, right, bottom, left } = reader.getBoundingClientRect();
+  return (
+    event.clientX < left ||
+    event.clientX >= right ||
+    event.clientY < top ||
+    event.clientY >= bottom
+  );
+}
+let pressedReaderBackdrop = false;
+reader.addEventListener("pointerdown", (event) => {
+  pressedReaderBackdrop = readerBackdrop(event);
+});
+reader.addEventListener("click", (event) => {
+  if (pressedReaderBackdrop && readerBackdrop(event)) reader.close();
+});
 $("brand-home").onclick = (e) => {
   e.preventDefault();
   if (overview) act("living");

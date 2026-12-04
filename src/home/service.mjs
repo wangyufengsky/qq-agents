@@ -124,6 +124,13 @@ export class HomeService {
       )
       .digest("hex");
   }
+  /** @param {{paused:boolean,connectionId:string}} agent */
+  residentState(agent) {
+    if (agent.paused || this.runtime.config.globalPaused) return "paused";
+    return this.runtime.transports.get(agent.connectionId)?.connected
+      ? "online"
+      : "offline";
+  }
   /** @param {string} [viewerAgentId] */
   overview(viewerAgentId) {
     const r = this.runtime;
@@ -141,12 +148,7 @@ export class HomeService {
               return item?.visible ? { tagline: item.body } : {};
             })()
           : {}),
-        state:
-          a.paused || r.config.globalPaused
-            ? "paused"
-            : r.transports.get(a.connectionId)?.connected
-              ? "online"
-              : "offline",
+        state: this.residentState(a),
       })),
     };
   }

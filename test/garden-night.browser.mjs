@@ -24,8 +24,8 @@ test("the compact garden displays dusk and night, static fireflies and the unloc
   delete saved.crops.succulent;
   delete saved.crops.chamomile;
   delete saved.careMode;
-  runtime.memory.db
-    .prepare("UPDATE garden_state SET settings=? WHERE id=1")
+  garden.db
+    .prepare("UPDATE ecology_garden_settings SET settings=? WHERE id=1")
     .run(JSON.stringify(saved));
   const state = adminGardenView(runtime);
 
@@ -96,16 +96,20 @@ test("the compact garden displays dusk and night, static fireflies and the unloc
     "none",
   );
 
-  await page.getByRole("button", { name: "公共仓库", exact: true }).click();
+  await page.getByRole("tab", { name: "公共仓库", exact: true }).click();
   await page.getByText("作物图鉴", { exact: true }).click();
   const guide = page.locator(".garden-crop-guide");
   await guide.getByRole("heading", { name: "猫薄荷" }).waitFor();
   await guide.getByRole("heading", { name: "未知邻株种子" }).waitFor();
   const hydrangea = guide.getByRole("heading", { name: "蓝雨绣球" });
-  await hydrangea.waitFor();
-  assert.equal(await hydrangea.locator("../..").locator("img").count(), 0);
+  await hydrangea.scrollIntoViewIfNeeded();
+  await hydrangea
+    .locator("../..")
+    .locator('img[src*="/plant-hydrangea-mature.webp"]')
+    .evaluate((image) => image.decode());
   const mistbell = guide.locator("[data-discovered]");
   const sticker = mistbell.locator("img");
+  await sticker.scrollIntoViewIfNeeded();
   await sticker.evaluate((image) => image.decode());
   assert.notEqual(
     await sticker.evaluate((image) => window.getComputedStyle(image).filter),
