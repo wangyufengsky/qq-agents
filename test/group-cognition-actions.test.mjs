@@ -97,7 +97,8 @@ test("a group cognition keeps an authorized signature and post available in this
     names: ["qq_profile_update", "qzone_post"],
   }).tools;
   assert.equal(tools.length, 2);
-  for (const tool of tools) assert.match(tool.description, /普通群聊认知/);
+  for (const tool of tools)
+    assert.match(tool.description, /普通聊天、个人日记或好友 QQ 空间归档/);
   assert.equal((await f.signature(before, "after-signature")).status, "sent");
   const later = f.context();
   assert.equal((await f.post(later, "after-post")).status, "sent");
@@ -140,7 +141,7 @@ test("a public weather read works before and after a group cognition, including 
   await fetch(f.context());
   assert.equal(urls.length, 3);
   const tool = scopedCatalog(f.runtime, ctx, { names: ["web_fetch"] }).tools[0];
-  assert.match(tool.description, /普通群聊认知/);
+  assert.match(tool.description, /普通聊天、个人日记或好友 QQ 空间归档/);
   await f.runtime.callTool(ctx, "memory_read", { id: f.source });
   await fetch(f.context());
   assert.equal(urls.length, 4);
