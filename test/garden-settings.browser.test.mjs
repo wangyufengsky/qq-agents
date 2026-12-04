@@ -438,8 +438,8 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
   );
   await world.goto(origin + "/home-space/#place/garden");
   const astralPlot = world.locator('#astral-place svg [data-plot="12"]');
-  await astralPlot.waitFor();
   const astralPlant = astralPlot.locator('image[href*="/plant-seedling.webp"]');
+  await astralPlant.waitFor();
   const label = crop.name + " · 已播种 · 缺水";
   assert.equal(
     await astralPlot.getAttribute("aria-label"),
