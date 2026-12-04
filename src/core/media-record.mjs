@@ -37,7 +37,8 @@ export function homeSceneIslandSources(scene) {
 export function mergeMediaRecords(existing, incoming) {
   /** @param {any} record */
   function sources(record) {
-    if (!record?.conversation && !record?.appRecordId) return [];
+    if (!record?.conversation && !record?.appRecordId && !record?.fileId)
+      return [];
     return [
       {
         conversation: record.conversation,
@@ -45,6 +46,7 @@ export function mergeMediaRecords(existing, incoming) {
         type: record.sourceType,
         index: record.sourceIndex,
         ...(record.appRecordId ? { appRecordId: record.appRecordId } : {}),
+        ...(record.fileId ? { fileId: record.fileId } : {}),
       },
     ];
   }
@@ -53,9 +55,9 @@ export function mergeMediaRecords(existing, incoming) {
     ...(incoming.sources || []),
     ...sources(incoming),
   ];
-  // Accumulate and deduplicate all server-recorded App observation references
-  // across content-addressed merges so a second save of identical bytes never
-  // erases an earlier App origin.
+  // Accumulate and deduplicate all server-recorded App observation and file
+  // references across content-addressed merges so a second save of identical
+  // bytes never erases an earlier App or FileStore origin.
   const appRecordIds = [
     ...new Set(
       [
@@ -66,7 +68,33 @@ export function mergeMediaRecords(existing, incoming) {
       ].filter((id) => typeof id === "string" && id.length > 0),
     ),
   ];
+  const fileIds = [
+    ...new Set(
+      [
+        ...(Array.isArray(existing?.fileIds) ? existing.fileIds : []),
+        existing?.fileId,
+        ...(Array.isArray(incoming.fileIds) ? incoming.fileIds : []),
+        incoming.fileId,
+      ].filter((id) => typeof id === "string" && id.length > 0),
+    ),
+  ];
   const fileId = incoming.fileId ?? existing?.fileId;
+  // Do not let a new sourceEventId inherit stale top-level sourceIndex/sourceType
+  // from an earlier merge; each distinct source keeps its own fields in sources[].
+  const sameSourceEvent =
+    incoming.sourceEventId === undefined ||
+    incoming.sourceEventId === existing?.sourceEventId;
+  const sourceIndex = sameSourceEvent
+    ? (incoming.sourceIndex ?? existing?.sourceIndex)
+    : incoming.sourceIndex;
+  const sourceType = sameSourceEvent
+    ? (incoming.sourceType ?? existing?.sourceType)
+    : incoming.sourceType;
+  const {
+    sourceIndex: _existingSourceIndex,
+    sourceType: _existingSourceType,
+    ...existingBase
+  } = existing || {};
   // A second capture of identical bytes cannot clear a previously bound text source.
   const scene =
     existing?.homeScene?.tagline && !incoming.homeScene?.tagline
@@ -89,10 +117,13 @@ export function mergeMediaRecords(existing, incoming) {
     ? { ...scene, islandSources: [...islands.values()] }
     : scene;
   return {
-    ...existing,
+    ...existingBase,
     ...incoming,
     ...mergeProtection(existing, incoming),
+    ...(sourceIndex !== undefined ? { sourceIndex } : {}),
+    ...(sourceType !== undefined ? { sourceType } : {}),
     ...(fileId !== undefined && { fileId }),
+    ...(fileIds.length ? { fileIds } : {}),
     ...(appRecordIds.length ? { appRecordIds } : {}),
     ...(homeScene !== undefined && { homeScene }),
     ...(existing?.gardenSnapshot === true || incoming.gardenSnapshot === true
@@ -115,7 +146,8 @@ export function mergeMediaRecords(existing, incoming) {
             y.type === x.type &&
             y.index === x.index &&
             y.kind === x.kind &&
-            y.appRecordId === x.appRecordId,
+            y.appRecordId === x.appRecordId &&
+            y.fileId === x.fileId,
         ) === i,
     ),
   };

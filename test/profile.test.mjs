@@ -601,7 +601,7 @@ test("public avatar approval binds to exact image (mediaId + sha256 + sources): 
   );
   assert.deepEqual(
     pendingA?.request?.args?.sources,
-    [imgA.id, sharedEvent.id].sort(),
+    [imgA.id, sharedEvent.id, `${sharedEvent.id}#image:0`].sort(),
   );
 
   // 2. Approve ONLY image A -> image A uploads, while image B from the SAME chat event is STILL blocked (0 uploads for B).
@@ -637,7 +637,12 @@ test("public avatar approval binds to exact image (mediaId + sha256 + sources): 
   assert.equal(f.calls.length, 1);
   assert.deepEqual(
     f.ctx.disclosureRequest?.request?.args?.sources,
-    ["evt-extra-group", imgA.id, sharedEvent.id].sort(),
+    [
+      "evt-extra-group",
+      imgA.id,
+      sharedEvent.id,
+      `${sharedEvent.id}#image:0`,
+    ].sort(),
   );
 });
 
@@ -1671,4 +1676,288 @@ test("queued avatar upload re-validates full latest media protection and scene s
       `${c.name} must not upload avatar after pre-send re-validation rejects`,
     );
   }
+});
+
+test("formal qq_image_read on a QQ file image retains FileStore linkage for late source expansion and trusted recalls", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const agent = f.runtime.agent("agent-0");
+  agent.files.enabled = true;
+  agent.files.receive = true;
+  agent.tools.push("qq_image_read", "file_download");
+  f.ctx.allowedTools = [
+    ...f.runtime.toolsFor(agent, OWNER),
+    "qq_image_read",
+    "file_download",
+  ];
+  const fileBytes = Buffer.concat([png, Buffer.from("qq-file-avatar")]);
+  f.runtime.files = new FileStore(path.join(f.root, "files"));
+  f.runtime.files.download = async () => ({
+    buffer: fileBytes,
+    name: "chat-pic.png",
+  });
+
+  const fileEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-qq-file-img-1",
+    senderId: "30000",
+    body: "[文件] chat-pic.png",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [
+        {
+          type: "file",
+          data: {
+            file: "chat-pic.png",
+            url: "https://example.invalid/chat-pic.png",
+            size: fileBytes.length,
+          },
+        },
+      ],
+    },
+    dedupe: "owner-file-img-1",
+  });
+
+  // 1. Read the QQ file image through the formal qq_image_read tool.
+  const view = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: fileEvent.id,
+    source: "file",
+    index: 0,
+  });
+  const mediaId = JSON.parse(view.content[0].text).id;
+  assert.ok(mediaId);
+  const storedMeta = f.runtime.media.metadata("agent-0", mediaId);
+  const expectedFileId = createHash("sha256").update(fileBytes).digest("hex");
+  assert.equal(storedMeta.fileId, expectedFileId);
+  assert.deepEqual(storedMeta.fileIds, [expectedFileId]);
+
+  // 2. Avatar update requires approval bound to the FileStore ID and file attachment index.
+  await assert.rejects(
+    update(f, { requestId: "qq-file-avatar-1", mediaId }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  const pending = f.ctx.disclosureRequest;
+  assert.ok(
+    pending?.request?.args?.sources?.includes(`file:${expectedFileId}`),
+  );
+  assert.ok(pending?.request?.args?.sources?.includes(fileEvent.id));
+  assert.ok(
+    pending?.request?.args?.sources?.includes(`${fileEvent.id}#file:0`),
+  );
+
+  // Approve this exact image first.
+  f.runtime.grant({
+    approvalId: pending.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pending.records,
+    requestId: pending.requestId,
+  });
+
+  // 3. Adding a new QQ source directly to FileStore (without re-writing MediaStore) invalidates the prior grant.
+  const lateFileEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-qq-file-img-late",
+    senderId: "30001",
+    body: "[文件] chat-pic-copy.png",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [
+        {
+          type: "file",
+          data: { file: "chat-pic-copy.png", size: fileBytes.length },
+        },
+      ],
+    },
+    dedupe: "group-file-img-late",
+  });
+  f.runtime.files.put(
+    "agent-0",
+    fileBytes,
+    "chat-pic-copy.png",
+    agent.files,
+    {
+      kind: "qq-attachment",
+      conversation: "group:20000",
+      eventId: lateFileEvent.id,
+    },
+    false,
+    [],
+    [],
+  );
+
+  await assert.rejects(
+    update(f, { requestId: "qq-file-avatar-expanded", mediaId }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  const expandedPending = f.ctx.disclosureRequest;
+  assert.notEqual(expandedPending?.requestId, pending.requestId);
+  assert.ok(
+    expandedPending?.request?.args?.sources?.includes(lateFileEvent.id),
+  );
+
+  // Approve the expanded scope, then queue an avatar upload behind a blocker and recall the FileStore source event.
+  f.runtime.grant({
+    approvalId: expandedPending.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: expandedPending.records,
+    requestId: expandedPending.requestId,
+  });
+
+  let releaseFirst;
+  const firstEntered = new Promise((resolve) => {
+    const orig = f.transport.updateProfile;
+    f.transport.updateProfile = async (change) => {
+      if (change.nickname === "file-recall-blocker") {
+        resolve();
+        await new Promise((r) => {
+          releaseFirst = r;
+        });
+      }
+      return orig(change);
+    };
+  });
+  const first = update(f, {
+    requestId: "file-recall-blocker-req",
+    nickname: "file-recall-blocker",
+  });
+  await firstEntered;
+  const queuedAvatar = update(f, {
+    requestId: "qq-file-avatar-queued-recall",
+    mediaId,
+  });
+
+  // 4. Record a confirmed trusted QQ recall notice for the late FileStore source event.
+  const recallEvt = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.recalled",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    senderId: "30001",
+    body: "[消息已撤回]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      targetMessageId: "msg-qq-file-img-late",
+    },
+    dedupe: "group-file-recall-notice",
+  });
+  f.mem.db
+    .prepare(
+      "INSERT INTO event_links(agent_id,connection_id,conversation,source_seq,relation,target_message_id) VALUES(?,?,?,?,?,?)",
+    )
+    .run(
+      "agent-0",
+      "qq-0",
+      "group:20000",
+      recallEvt.seq,
+      "recall-notice",
+      "msg-qq-file-img-late",
+    );
+
+  releaseFirst();
+  await first;
+  await assert.rejects(queuedAvatar, /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal(f.calls.filter((call) => call.image).length, 0);
+
+  // 5. On a fresh context with no prior grant, the recalled FileStore source directly rejects without creating a pending approval card.
+  const freshCtx = context(f.runtime, "agent-0", OWNER);
+  await assert.rejects(
+    update(
+      f,
+      { requestId: "qq-file-avatar-recalled-fresh", mediaId },
+      freshCtx,
+    ),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  assert.equal(freshCtx.disclosureRequest, undefined);
+  assert.equal(f.calls.filter((call) => call.image).length, 0);
+});
+
+test("public avatar approval distinguishes identical-byte attachments at different indices within the same QQ event", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const dupEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30000",
+    body: "[图片][图片]",
+    payload: {
+      segments: [
+        { type: "image", data: {} },
+        { type: "image", data: {} },
+      ],
+    },
+    dedupe: "owner-duplicate-bytes-event",
+  });
+  const sharedBytes = Buffer.concat([
+    png,
+    Buffer.from("same-event-two-indices"),
+  ]);
+  const media = f.runtime.media.put("agent-0", sharedBytes, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: dupEvent.id,
+    sourceType: "image",
+    sourceIndex: 0,
+  });
+
+  await assert.rejects(
+    update(f, { requestId: "idx-0-pending", mediaId: media.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const pendingIdx0 = f.ctx.disclosureRequest;
+  assert.deepEqual(
+    pendingIdx0?.request?.args?.sources,
+    [media.id, dupEvent.id, `${dupEvent.id}#image:0`].sort(),
+  );
+  f.runtime.grant({
+    approvalId: pendingIdx0.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pendingIdx0.records,
+    requestId: pendingIdx0.requestId,
+  });
+
+  // Merging identical bytes from attachment index 1 of the SAME event expands boundSources and invalidates the index-0 grant.
+  f.runtime.media.put("agent-0", sharedBytes, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: dupEvent.id,
+    sourceType: "image",
+    sourceIndex: 1,
+  });
+  await assert.rejects(
+    update(f, { requestId: "idx-1-expanded", mediaId: media.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  assert.notEqual(f.ctx.disclosureRequest?.requestId, pendingIdx0.requestId);
+  assert.deepEqual(
+    f.ctx.disclosureRequest?.request?.args?.sources,
+    [
+      media.id,
+      dupEvent.id,
+      `${dupEvent.id}#image:0`,
+      `${dupEvent.id}#image:1`,
+    ].sort(),
+  );
 });

@@ -85,6 +85,7 @@ export async function readEventImage(
     Math.min(agent.files.maxBytes, MAX_IMAGE_SOURCE_BYTES),
   );
   return runtime.media.put(ctx.agentId, buffer, imageMime(buffer), {
+    fileId: file.fileId,
     sourceEventId: event.id,
     sourceType: "file",
     sourceIndex: index,

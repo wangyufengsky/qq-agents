@@ -175,29 +175,47 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
   );
   const boundary = recallBoundary(runtime, ctx);
 
-  /** @type {any} */
-  let fileMeta = null;
-  if (typeof meta.fileId === "string" && runtime.files) {
-    try {
-      fileMeta = runtime.files.metadata(ctx.agentId, meta.fileId);
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "";
-      if (code === "FILE_REMOVED_PROTECTED" || code === "FILE_ACCESS_DENIED")
-        throw Error("RECALL_SOURCE_NOT_ALLOWED", { cause: error });
-      if (code !== "FILE_NOT_FOUND") throw error;
+  /** @type {Set<string>} */
+  const linkedFileIds = new Set(
+    [
+      meta.fileId,
+      ...(Array.isArray(meta.fileIds) ? meta.fileIds : []),
+      ...(Array.isArray(meta.sources)
+        ? meta.sources.map((/** @type {any} */ s) => s?.fileId)
+        : []),
+    ].filter((id) => typeof id === "string" && id.length > 0),
+  );
+  /** @type {any[]} */
+  const fileMetas = [];
+  if (runtime.files) {
+    for (const fileId of linkedFileIds) {
+      let fm = null;
+      try {
+        fm = runtime.files.metadata(ctx.agentId, fileId);
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        if (code === "FILE_REMOVED_PROTECTED" || code === "FILE_ACCESS_DENIED")
+          throw Error("RECALL_SOURCE_NOT_ALLOWED", { cause: error });
+        if (code !== "FILE_NOT_FOUND") throw error;
+      }
+      if (fm) {
+        boundary.assert(fm);
+        fileMetas.push(fm);
+      }
     }
-    if (fileMeta) boundary.assert(fileMeta);
   }
 
   const entries = [
     ...(Array.isArray(meta.sources) ? meta.sources : []),
-    ...(Array.isArray(fileMeta?.sources) ? fileMeta.sources : []),
+    ...fileMetas.flatMap((fm) => (Array.isArray(fm.sources) ? fm.sources : [])),
     ...(meta.conversation || meta.sourceEventId || meta.eventId
       ? [
           {
             conversation: meta.conversation,
             eventId: meta.sourceEventId || meta.eventId || null,
             type: meta.sourceType,
+            index: meta.sourceIndex,
+            ...(meta.fileId ? { fileId: meta.fileId } : {}),
           },
         ]
       : []),
@@ -208,7 +226,7 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
   /** @type {Set<string>} */
   const allSourceIds = new Set();
   if (typeof meta.id === "string") allSourceIds.add(meta.id);
-  if (typeof meta.fileId === "string") allSourceIds.add(`file:${meta.fileId}`);
+  for (const fileId of linkedFileIds) allSourceIds.add(`file:${fileId}`);
   if (typeof meta.sourceEventId === "string") {
     referencedEventIds.add(meta.sourceEventId);
     allSourceIds.add(meta.sourceEventId);
@@ -231,12 +249,18 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
   }
   for (const source of entries) {
     if (!source || typeof source !== "object") continue;
+    const attachmentIdx = source.index ?? source.attachmentIndex ?? undefined;
+    const attachmentKind = source.type || source.kind || "attachment";
     for (const id of [source.eventId, source.sourceEventId]) {
       if (typeof id === "string") {
         referencedEventIds.add(id);
         allSourceIds.add(id);
+        if (Number.isInteger(attachmentIdx) && attachmentIdx >= 0)
+          allSourceIds.add(`${id}#${attachmentKind}:${attachmentIdx}`);
       }
     }
+    if (typeof source.fileId === "string" && source.fileId)
+      allSourceIds.add(`file:${source.fileId}`);
     for (const appId of [source.appRecordId, source.recordId]) {
       if (typeof appId === "string") {
         appQueue.push(appId);
@@ -339,7 +363,7 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
   const social = [
     ...new Set([
       ...socialRecordSources(meta),
-      ...(fileMeta ? socialRecordSources(fileMeta) : []),
+      ...fileMetas.flatMap((fm) => socialRecordSources(fm)),
       ...restricted.protectedSocialSources,
     ]),
   ];
@@ -353,12 +377,15 @@ function resolveAvatarProvenance(runtime, ctx, meta) {
     ...(meta.protectedRepositories || []).map((/** @type {string} */ r) =>
       githubMarker(String(r).toLowerCase()),
     ),
-    ...(fileMeta?.protectedRepositories || []).map((/** @type {string} */ r) =>
-      githubMarker(String(r).toLowerCase()),
+    ...fileMetas.flatMap((fm) =>
+      (fm.protectedRepositories || []).map((/** @type {string} */ r) =>
+        githubMarker(String(r).toLowerCase()),
+      ),
     ),
     ...restricted.protectedRepositories.map(githubMarker),
     ...restricted.operationIds,
-    ...((meta.protectedOperations || fileMeta?.protectedOperations) &&
+    ...((meta.protectedOperations ||
+      fileMetas.some((fm) => fm.protectedOperations)) &&
     !restricted.operationIds.length
       ? [`operations:media:${meta.id}`]
       : []),
