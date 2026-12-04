@@ -81,6 +81,7 @@ npm start
 
 管理台在 `public/` 下，是几个共享全局作用域的普通脚本（跨脚本用到的名字登记在 `eslint.config.mjs` 的 `browserScripts`）。页面照首页的做法：
 
+- 纯文本使用 `textContent`。需要写入 HTML 时显式转义动态文本，遵循[浏览器 HTML 写入检查](scripts/eslint/README.md)。
 - **内容在前，设置在后**：一页最先看到的是这页要看的东西（日志、记录、列表），设置、额度和导入放在下面。
 - **次要区块默认折叠**：用 `fold(id, 标题, 内容, { summary, open })`。`summary` 用几个字写出关键状态，不展开也能看懂；`id` 跨渲染稳定（例如 `subject-quota`），浏览器会记住用户展开过的区块。
 - **能选就不让人填**：固定几档的值用 `select(key, 标签, 值, [[值, 文字], …])`；QQ 号和群号用 `ids(key, 标签, 值, { kind: "group" | "person" })`，渲染后调用 `fillIds(root, agentId)`，从这个角色认识的群和人（`/api/known-targets`）里提供选项，表单照旧提交逗号分隔的字符串；连续数值用 `range(key, 标签, 值, { min, max, step, unit })`。实在只能手填的（环境变量名、地址、日期），在 `placeholder` 里给出示例。

@@ -341,13 +341,6 @@ main {
 .paper-object .ink-nameplate {
   top: 20%;
 }
-.paper-object .ink-board {
-  top: 65%;
-}
-.paper-object .ink-guide {
-  top: 35%;
-  font-size: 11px;
-}
 .paper-object .door-name {
   top: 20%;
   left: 8%;

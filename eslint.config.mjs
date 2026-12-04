@@ -1,5 +1,6 @@
 import js from "@eslint/js";
 import globals from "globals";
+import noUnescapedInnerHtml from "./scripts/eslint/no-unescaped-inner-html.mjs";
 
 const unusedVars = {
   args: "none",
@@ -135,6 +136,13 @@ export default [
     },
   },
   {
+    files: ["public/**/*.{js,mjs}"],
+    plugins: {
+      qq: { rules: { "no-unescaped-inner-html": noUnescapedInnerHtml } },
+    },
+    rules: { "qq/no-unescaped-inner-html": "error" },
+  },
+  {
     files: ["public/**/*.js"],
     languageOptions: {
       sourceType: "script",
@@ -163,5 +171,6 @@ export default [
   ...Object.keys(browserScripts).map((file) => ({
     files: [`public/${file}`],
     languageOptions: { globals: sharedFrom(file) },
+    rules: { "qq/no-unescaped-inner-html": ["error", { sharedEscape: true }] },
   })),
 ];

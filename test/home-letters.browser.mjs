@@ -145,10 +145,14 @@ try {
   assert.equal(await page.locator("#social-room-open").count(), 0);
   const wall = page.locator('[data-instance="envelope"]');
   for (const width of [375, 390, 1440]) {
+    const crossesLayout = page.viewportSize().width <= 640 !== width <= 640;
+    const previous = crossesLayout ? await wall.elementHandle() : undefined;
     await page.setViewportSize({ width, height: 1000 });
+    if (previous)
+      await page.waitForFunction((envelope) => !envelope.isConnected, previous);
     const bounds = await wall.boundingBox();
     assert.ok(
-      bounds.width >= 44 && bounds.height >= 44,
+      bounds && bounds.width >= 44 && bounds.height >= 44,
       `wall envelope tap target at ${width}px`,
     );
     await page.screenshot({

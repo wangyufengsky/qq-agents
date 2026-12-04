@@ -1,0 +1,621 @@
+import { bindAstralPets } from "./astral-pet.mjs";
+import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
+import {
+  byId,
+  element,
+  panel,
+  placeHref,
+  row,
+  updateResidentRows,
+} from "./astral-map.mjs";
+
+const gardenStyles = ["/garden-art/art.css"];
+
+function placeActions(place) {
+  const area = areaKind(place.kind);
+  const actions = area.actions.map((action) => [
+    action === "edit" ? area.openParams.editLabel : areaAction(action).label,
+    { action, href: actionHref(place, action) },
+  ]);
+  const facilities = place.facilities.flatMap((facility) => {
+    const label = facility.label ?? facility.name;
+    if (!label) return [];
+    const type = facility.kind ?? facility.id;
+    return [
+      [
+        label,
+        {
+          action: "facility",
+          facility,
+          href: actionHref(place, "facility:" + type),
+        },
+      ],
+    ];
+  });
+  return area.openParams.facility === "garden"
+    ? [...actions, ...facilities]
+    : [...facilities, ...actions];
+}
+
+function facilityLandmark(node) {
+  if (node.dataset.instance)
+    return `[data-instance="${CSS.escape(node.dataset.instance)}"]`;
+  if (node.dataset.astralFacility)
+    return `[data-astral-facility="${CSS.escape(node.dataset.astralFacility)}"]`;
+}
+
+function placeLandmark(node) {
+  const landmark = facilityLandmark(node);
+  if (landmark) return landmark;
+  if (node.matches("[data-astral-design-trigger]"))
+    return "[data-astral-design-trigger]";
+  if (node.matches("h1")) return "h1";
+  if (node.matches("a[href]"))
+    return `a[href="${CSS.escape(node.getAttribute("href"))}"]`;
+}
+
+function gardenHref(place) {
+  return (
+    areaAction("garden").href +
+    "&gardenId=" +
+    encodeURIComponent(place.gardenId)
+  );
+}
+
+function actionHref(place, action) {
+  const area = areaKind(place.kind);
+  if (area.openParams.facility === "garden" && action.startsWith("facility:"))
+    return (
+      gardenHref(place) +
+      "&facility=" +
+      facilityDefinition(action.slice(9)).gardenView
+    );
+  if (action.startsWith("resident:"))
+    return "/?view=atlas&agentId=" + encodeURIComponent(action.slice(9));
+  return action === "garden" ? gardenHref(place) : areaAction(action)?.href;
+}
+
+export function createAstralPlace({
+  placePage,
+  data,
+  editorSlot,
+  adminChat,
+  routePlace,
+  announce,
+  onAssetsReady,
+}) {
+  const facilityFeedback = element("p", {
+    role: "status",
+    class: "astral-facility-feedback",
+    "data-astral-facility-feedback": "",
+  });
+  let placeView, gardenArt, sceneCleanup;
+
+  async function openFacility(place, { action, facility }, trigger) {
+    if (!placePage.contains(trigger)) return;
+    const landmark = facilityLandmark(trigger);
+    const route = routePlace();
+    const worldId = data.current.world.worldId;
+    const active = () =>
+      routePlace() === route && data.current?.world.worldId === worldId;
+    const retry = () =>
+      openFacility(
+        place,
+        { action, facility },
+        placePage.querySelector(landmark),
+      );
+    const plot = action.startsWith("plot:");
+    const loaded = await globalThis.loadOptionalModule(
+      new URL(plot ? "./astral-garden.mjs" : "./app.mjs", import.meta.url),
+      {
+        status: facilityFeedback,
+        message: plot ? "暂时无法打开花圃。" : "暂时无法打开场所功能。",
+        ...(plot && { styles: gardenStyles }),
+        retry,
+        active,
+      },
+    );
+    if (!loaded || editorSlot.close || document.hidden) return;
+    const token = data.authorizedToken();
+    if (!token) return;
+    // A world poll can replace the scene while the facility module loads.
+    trigger = placePage.querySelector(landmark);
+    const { places, scene } = data.current;
+    place = places.get(place.id);
+    if (!trigger || !place) return;
+    if (facility) {
+      const facilityId = facility.id;
+      facility = place.facilities.find(({ id }) => id === facilityId);
+      if (!facility) return;
+    }
+    const previousFocus = document.activeElement;
+    let editor;
+    const onClose = async ({ message, modified } = {}) => {
+      if (editorSlot.close !== editor) return;
+      editorSlot.close = undefined;
+      if (modified && !document.hidden) await data.refresh();
+      if (routePlace() !== route || !data.current) return;
+      if (message) facilityFeedback.textContent = message;
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === previousFocus
+      )
+        (trigger.isConnected
+          ? trigger
+          : placePage.querySelector(landmark)
+        )?.focus({ preventScroll: true });
+    };
+    if (plot) {
+      editor = loaded.openAstralGardenPlot({
+        place,
+        plotId: Number(action.slice(5)),
+        token,
+        onInvalid: data.hideAccess,
+        onChanged: data.refresh,
+        onClose,
+      });
+      editorSlot.close = editor;
+      return;
+    }
+    editor = loaded.openAstralFacility({
+      place,
+      action: areaAction(action)?.panel ?? action,
+      facility,
+      projection: data.projection,
+      onInvalid: data.hideAccess,
+      preview(layout, overview) {
+        const root = byId("astral-furniture-content");
+        let stage = root.querySelector(".astral-furniture-preview");
+        if (!stage) {
+          stage = element("div", {
+            class: "astral-stage astral-furniture-preview",
+          });
+          root.prepend(stage);
+        }
+        const descriptions = place.sceneObjects?.length
+          ? place.sceneObjects.map(({ id, name }) => ({ id, name }))
+          : undefined;
+        stage.replaceChildren(
+          scene.renderAstralScene(
+            {
+              ...place,
+              layout,
+              sceneObjects: descriptions,
+              residentIds: overview.residents.map(({ id }) => id),
+            },
+            { preview: true, shared: true },
+          ),
+        );
+      },
+      onClose,
+    });
+    if (editor) editorSlot.close = editor;
+  }
+
+  function placeNavigation(place, { places, world }) {
+    const parent = places.get(place.parentPlaceId) ?? place;
+    const areas = [...places.values()].filter(
+      (area) => area.parentPlaceId === parent.id,
+    );
+    const neighbors = [
+      ...new Set(
+        world.edges
+          .filter(
+            ({ from, to }) =>
+              from === place.id &&
+              to !== parent.id &&
+              places.has(to) &&
+              !places.get(to).parentPlaceId,
+          )
+          .map(({ to }) => to),
+      ),
+    ].map((id) => places.get(id));
+    return { parent, areas, neighbors };
+  }
+
+  function updatePlaceActivity(
+    place,
+    { world, scene: renderer, token },
+    residentNames,
+  ) {
+    const subtitle = [
+      place.description,
+      { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (placeView.subtitle.textContent !== subtitle)
+      placeView.subtitle.textContent = subtitle;
+    placeView.subtitle.hidden = !subtitle;
+    const residents = JSON.stringify(place.residents);
+    if (residents !== placeView.residents) {
+      const { scene, attendees, residentList, nobody } = placeView;
+      const oldPets = scene.querySelector("[data-astral-pet]");
+      renderer.updateAstralSceneResidents(scene, place.residents);
+      const newPets = scene.querySelector("[data-astral-pet]");
+      if (Boolean(oldPets) !== Boolean(newPets)) {
+        sceneCleanup?.();
+        sceneCleanup = newPets ? bindAstralPets(scene) : undefined;
+      }
+      updateResidentRows(
+        residentList,
+        place.residents.map(({ id, name }) => ({
+          key: id,
+          name,
+          href: "/?view=atlas&agentId=" + encodeURIComponent(id),
+        })),
+      );
+      attendees.hidden = !place.residents.length && !placeView.updateChat;
+      nobody.hidden = Boolean(place.residents.length);
+      placeView.residents = residents;
+    }
+
+    const { door } = place;
+    placeView.door.hidden = !door;
+    if (door) {
+      const mode = {
+        off: "关闭",
+        welcome: "欢迎敲门",
+        always: "随时欢迎",
+        busy: "勿扰",
+      };
+      const label = [
+        mode[door.mode],
+        door.online ? "桌面在线" : "桌面离线",
+        door.pending ? `${door.pending} 位居民正在敲门` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      if (placeView.sign.textContent !== label)
+        placeView.sign.textContent = label;
+    }
+    placeView.updateChat?.(place, world.worldId, token, residentNames);
+  }
+
+  function renderPlace(place, navigation) {
+    placePage.dataset.placeId = place?.id || "";
+    const header = element("header");
+    const back = element(
+      "a",
+      { href: "#world", class: "astral-back" },
+      "← 返回星图",
+    );
+    const title = element(
+      "h1",
+      { tabindex: "-1" },
+      place?.name || "找不到地点",
+    );
+    header.append(back, title);
+    placePage.replaceChildren(header);
+    if (!place) return title;
+    const subtitle = element("p", { class: "astral-place-subtitle" });
+    header.append(subtitle);
+    const { parent, areas, neighbors } = navigation;
+    const area = areaKind(place.kind);
+    if (areas.length) {
+      title.textContent = parent.name;
+      const nav = element("nav", {
+        class: "astral-areas",
+        "aria-label": parent.name + "区域",
+      });
+      for (const area of [parent, ...areas]) {
+        const link = element("a", { href: placeHref(area.id) }, area.name);
+        if (area.id === place.id) link.setAttribute("aria-current", "page");
+        nav.append(link);
+      }
+      header.append(nav);
+    }
+
+    const grid = element("div", { class: "astral-place-grid" });
+    const stage = element("div", { class: "astral-stage" });
+    const scene = data.current.scene.renderAstralScene(place, {
+      shared: true,
+      gardenArt,
+      onActivate(action, detail) {
+        const { world, places } = data.current;
+        const trigger = stage.querySelector(
+          `[data-instance="${CSS.escape(detail?.id || "")}"]`,
+        );
+        if (action.startsWith("plot:") || areaAction(action)?.local) {
+          void openFacility(place, { action }, trigger);
+          return;
+        }
+        if (
+          action.startsWith("facility:") &&
+          area.openParams.facility === "local"
+        ) {
+          const facility = place.facilities?.find(
+            ({ id }) => id === detail?.id,
+          );
+          if (facility)
+            void openFacility(place, { action: "facility", facility }, trigger);
+          return;
+        }
+        const owner = action.startsWith("room:") ? action.slice(5) : null;
+        const destinationId = action === "back" ? world.entryPlaceId : action;
+        const destination = owner
+          ? [...places.values()].find(
+              (target) =>
+                areaKind(target.kind).route.ownedRoom &&
+                target.ownerAgentId === owner,
+            )
+          : areaKind(places.get(destinationId)?.kind).route.worldDestination
+            ? places.get(destinationId)
+            : undefined;
+        const href = destination
+          ? placeHref(destination.id)
+          : actionHref(place, action);
+        if (href) {
+          location.assign(href);
+          return;
+        }
+        const message = "这个入口目前没有可用地点。";
+        const feedback = placePage.querySelector(
+          "[data-astral-facility-feedback]",
+        );
+        if (feedback) feedback.textContent = message;
+        else announce(message);
+      },
+    });
+    stage.append(scene);
+    const aside = element("aside", { class: "astral-place-aside" });
+    const door = panel("管理员门牌");
+    const sign = element("p");
+    door.append(sign);
+    aside.append(door);
+    const attendees = panel("当前在场");
+    const nobody = element("p", {}, "屋内暂无居民");
+    const residentList = element("ul", { class: "astral-list" });
+    attendees.append(nobody, residentList);
+    placeView = {
+      scene,
+      subtitle,
+      door,
+      sign,
+      attendees,
+      nobody,
+      residentList,
+    };
+    if (area.panels.roomChat) placeView.updateChat = adminChat.mount(aside);
+    const actions = placeActions(place);
+    const canDesign = place.canDesign === true;
+    if (actions.length || canDesign) {
+      const facilities = panel("场所功能");
+      const links = element("div", { class: "astral-actions" });
+      for (const [label, target] of actions) {
+        if (target.href) {
+          links.append(
+            element(
+              "a",
+              {
+                href: target.href,
+                "data-astral-facility": target.action,
+              },
+              label,
+            ),
+          );
+          continue;
+        }
+        const trigger = element(
+          "button",
+          {
+            type: "button",
+            "data-astral-facility": target.facility?.id || target.action,
+          },
+          label,
+        );
+        trigger.onclick = () => void openFacility(place, target, trigger);
+        links.append(trigger);
+      }
+      facilities.append(facilityFeedback);
+      if (canDesign) {
+        const design = element(
+          "button",
+          { type: "button", "data-astral-design-trigger": "" },
+          "编辑星屿图纸",
+        );
+        const worldId = data.current.world.worldId;
+        const openDesign = async () => {
+          const active = () =>
+            data.current?.world.worldId === worldId &&
+            routePlace() === place.id &&
+            data.current.places.get(place.id).canDesign;
+          const loaded = await globalThis.loadOptionalModule(
+            new URL("./astral-design.mjs", import.meta.url),
+            {
+              status: facilityFeedback,
+              message: "暂时无法打开星屿图纸。",
+              retry: openDesign,
+              active,
+            },
+          );
+          if (!loaded || editorSlot.close || document.hidden) return;
+          const token = data.authorizedToken();
+          if (!token) return;
+          const editor = loaded.openAstralDesign({
+            place: data.current.places.get(place.id),
+            gardenArt,
+            token,
+            onInvalid: data.hideAccess,
+            loadLatest: (signal) =>
+              data.loadLatestDesign({
+                signal,
+                token,
+                worldId,
+                placeId: place.id,
+              }),
+            onSaved: async (blueprint) => {
+              await data.refresh();
+              if (
+                !data.current ||
+                data.credential() !== token ||
+                routePlace() !== place.id
+              )
+                return;
+              placePage
+                .querySelector("[data-astral-design-trigger]")
+                ?.focus({ preventScroll: true });
+              announce(
+                blueprint === null ? "已清除星屿图纸。" : "已保存星屿图纸。",
+              );
+            },
+            onClose: (conflict) => {
+              if (editorSlot.close !== editor) return;
+              editorSlot.close = undefined;
+              if (routePlace() === place.id) {
+                placePage
+                  .querySelector("[data-astral-design-trigger]")
+                  ?.focus();
+                if (conflict) void data.refresh();
+              }
+            },
+          });
+          editorSlot.close = editor;
+        };
+        design.onclick = () => void openDesign();
+        links.append(design);
+      }
+      facilities.append(links);
+      aside.append(facilities);
+    }
+    aside.append(attendees);
+    if (area.panels.plots && place.plots.length) {
+      const section = panel("花圃");
+      const list = element("ul", { class: "astral-list" });
+      for (const plot of place.plots) {
+        const label = plot.plant && gardenArt?.gardenPlantArt(plot.plant).label;
+        const action = "plot:" + plot.id;
+        const button = element(
+          "button",
+          { type: "button", "data-astral-facility": action },
+          `第 ${plot.id} 块花圃`,
+        );
+        const summary = label
+          ? [label.name, label.stage, label.moisture]
+              .filter(Boolean)
+              .join(" · ")
+          : plot.plant
+            ? "正在读取作物信息…"
+            : "空地";
+        button.append(element("small", {}, summary));
+        button.onclick = () => void openFacility(place, { action }, button);
+        const item = element("li");
+        item.append(button);
+        list.append(item);
+      }
+      section.append(list);
+      aside.append(section);
+    }
+    const routes = panel("相邻航路");
+    if (neighbors.length) {
+      const list = element("ul", { class: "astral-list" });
+      for (const { id, name } of neighbors) row(list, name, placeHref(id));
+      routes.append(list);
+    } else
+      routes.append(
+        element("p", { class: "astral-empty" }, "此处暂时没有相邻航路。"),
+      );
+    aside.append(routes);
+    grid.append(stage, aside);
+    placePage.append(grid);
+    return title;
+  }
+
+  async function loadGardenArt(placeId, worldId) {
+    const loaded = await globalThis.loadOptionalModule("/garden-art/art.js", {
+      styles: gardenStyles,
+      status: facilityFeedback,
+      message: "暂时无法加载作物画面。",
+      retry: () => loadGardenArt(placeId, worldId),
+      active: () =>
+        routePlace() === placeId && data.current?.world.worldId === worldId,
+    });
+    if (!loaded) return;
+    if (!data.authorizedToken()) return;
+    gardenArt = loaded;
+    onAssetsReady();
+  }
+
+  function update(id, residentNames) {
+    const current = data.current;
+    const enteringPlace = !placeView || placePage.dataset.placeId !== id;
+    let heading;
+    const place = current.places.get(id);
+    if (!place) {
+      sceneCleanup?.();
+      sceneCleanup = undefined;
+      placeView = undefined;
+      heading = renderPlace();
+    } else {
+      const navigation = placeNavigation(place, current);
+      const garden = areaKind(place.kind).panels.plots;
+      const {
+        residents,
+        messages,
+        door,
+        connectionId,
+        ownerStatus,
+        ...layout
+      } = place;
+      const structure = JSON.stringify([
+        layout,
+        garden && Boolean(gardenArt),
+        navigation.parent.name,
+        navigation.areas.map(({ id, name }) => [id, name]),
+        navigation.neighbors.map(({ id, name }) => [id, name]),
+      ]);
+      if (structure !== placeView?.structure) {
+        const landmark =
+          placePage.dataset.placeId === place.id &&
+          placePage.contains(document.activeElement) &&
+          placeLandmark(document.activeElement);
+        sceneCleanup?.();
+        sceneCleanup = undefined;
+        heading = renderPlace(place, navigation);
+        placeView.structure = structure;
+        if (placeView.scene.querySelector("[data-astral-pet]"))
+          sceneCleanup = bindAstralPets(placeView.scene);
+        if (landmark && document.activeElement === document.body)
+          placePage.querySelector(landmark)?.focus({ preventScroll: true });
+      } else heading = placePage.querySelector("h1");
+      updatePlaceActivity(place, current, residentNames);
+      if (enteringPlace && garden && !gardenArt)
+        void loadGardenArt(place.id, current.world.worldId);
+    }
+    return heading;
+  }
+
+  function focusStory(id) {
+    const storyReturn =
+      new URLSearchParams(location.search).get("focus") === "write-story";
+    if (
+      storyReturn &&
+      areaKind(data.current.places.get(id)?.kind).actions.includes(
+        "write-story",
+      )
+    ) {
+      const desk =
+        placePage.querySelector('[data-instance="desk"][role="button"]') ||
+        placePage.querySelector('[data-astral-facility="write-story"]');
+      if (desk) {
+        history.replaceState(null, "", "/home-space/" + location.hash);
+        desk.focus();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function clearFeedback() {
+    facilityFeedback.replaceChildren();
+  }
+
+  function clear() {
+    sceneCleanup?.();
+    sceneCleanup = undefined;
+    placeView = undefined;
+    placePage.replaceChildren();
+  }
+
+  return { update, clear, clearFeedback, focusStory };
+}

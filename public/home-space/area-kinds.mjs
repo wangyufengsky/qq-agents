@@ -58,7 +58,7 @@ const storyPath = "/home-space/stories/";
 const gardenPath = "/?view=garden";
 const hallPageSize = 3;
 
-/** @type {Record<string, {label?:string,paperLabel?:string,local?:boolean,panel?:string,href?:string,paperHref?:string,title?:string,shelfLabel?:string,roomContent?:boolean}>} */
+/** @type {Record<string, {label?:string,paperLabel?:string,local?:boolean,panel?:string,href?:string,paperHref?:string,title?:string,shelfLabel?:string}>} */
 export const areaActions = {
   living: { paperLabel: "返回客厅" },
   study: { paperLabel: "去书房" },
@@ -82,7 +82,6 @@ export const areaActions = {
     paperLabel: "查看介绍卡",
     local: true,
     title: "介绍卡",
-    roomContent: true,
   },
   works: {
     label: "查看作品",
@@ -90,14 +89,12 @@ export const areaActions = {
     local: true,
     title: "作品展示",
     shelfLabel: "作品",
-    roomContent: true,
   },
   gifts: {
     label: "查看礼物",
     local: true,
     title: "礼物展示",
     shelfLabel: "礼物",
-    roomContent: true,
   },
   letters: { label: "查看信件", paperLabel: "查看往来信件", local: true },
   "read-story": {

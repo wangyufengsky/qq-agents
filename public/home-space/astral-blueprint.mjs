@@ -66,7 +66,7 @@ export const astralPatternSpecs = Object.freeze({
   },
 });
 
-export const astralBlueprintByteLimit = 64_000;
+const astralBlueprintByteLimit = 64_000;
 
 export function checkAstralBlueprintSize(json) {
   if (

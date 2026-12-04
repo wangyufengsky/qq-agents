@@ -173,7 +173,7 @@ try {
     action: "hide",
   });
   await expectPolled(f.runtime.agent("agent-0").name, hiddenPoll);
-  // Unavailable reads must clear the complete scene even when its saved layout did not change.
+  // A transient read failure preserves the scene until its view lease expires.
   await Promise.all(
     screens.map((screen) =>
       screen.page.route("**/api/home/**", (route) => route.abort()),
@@ -181,10 +181,15 @@ try {
   );
   await Promise.all(
     screens.map(async (screen) => {
+      await screen.page
+        .locator(".home-connection-notice")
+        .filter({ hasText: "连接不稳" })
+        .waitFor({ timeout: 17000 });
+      assert.notEqual(await screen.page.locator("#stage").innerHTML(), "");
       await screen.page.waitForFunction(
         () => document.getElementById("home-content").hidden,
         null,
-        { timeout: 17000 },
+        { timeout: 50000, polling: 100 },
       );
       assert.equal(await screen.page.locator("#stage").innerHTML(), "");
     }),
@@ -208,7 +213,7 @@ try {
         "no horizontal overflow",
         "disabled publishing clears scene text",
         "open hall and room poll publication, withdrawal and moderation without navigation or layout changes",
-        "unavailable scene reads clear both open pages",
+        "temporary failures retain both scenes until their view leases expire",
         "no script errors or model jobs",
       ],
     }),
