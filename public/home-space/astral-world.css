@@ -109,6 +109,7 @@ body:has(#astral-home:not([hidden])) {
 .astral-back,
 .astral-paper-link,
 .astral-areas a {
+  min-inline-size: var(--touch-target);
   min-height: var(--touch-target);
 }
 .astral-console,
