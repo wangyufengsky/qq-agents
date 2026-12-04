@@ -9,6 +9,7 @@ import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
+import { keepNeutralWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 async function capture(page, name) {
@@ -32,6 +33,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const { runtime } = fixture(t, { cfg });
   runtime.syncGaia();
   runtime.gaia.worldFor("agent-0");
+  keepNeutralWeather(runtime.home.garden);
   runtime.home.garden.initialize(runtime.now(), {
     ...defaultGardenSettings(),
     startingWater: 10,
