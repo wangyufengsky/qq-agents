@@ -1,7 +1,7 @@
 import { mergeProtection } from "../memory/protection.mjs";
 import { allowed } from "./config.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
-import { sourceClass } from "./outbound-policy.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 import { transcriptKey } from "../memory/store.mjs";
 
 // A transcript is its own record, tied to the voice message it was made
@@ -77,14 +77,15 @@ export class VoiceTranscription {
       return "paused";
     const state = r.memory.bind(a.id).state(conversation);
     if (state.paused) return "paused";
-    // A conversation holding operations or private-repository material sends
+    // A conversation holding protected work, operations, private-repository,
+    // or private-social material (including recursive/frozen ancestry) sends
     // nothing out unprompted, the same as autonomous network grants.
     if (
-      (state.disclosureTaint || []).some((id) =>
-        ["operations", "private-repository", "social-private"].includes(
-          sourceClass(r, { agentId: a.id }, id),
-        ),
-      )
+      restrictedSources(r, {
+        agentId: a.id,
+        conversation,
+        privateRead: new Set(state.disclosureTaint || []),
+      }).restricted
     )
       return "VOICE_TRANSCRIPTION_DENIED";
     const backend = r.config.backends.find((b) => b.id === a.backendId);
@@ -193,12 +194,29 @@ export class VoiceTranscription {
       // An opaque SILK file has no measurable length to hold to the limit.
       if (!(audio.duration > 0))
         throw Error("VOICE_TRANSCRIPTION_FORMAT_UNSUPPORTED");
-      // Content-addressed audio can retain protected provenance even when a
-      // fresh conversation has not read its original source event.
+      // Content-addressed audio can retain protected provenance (direct or
+      // recursive/frozen ancestry) even when a fresh conversation has not read
+      // its original source event.
+      const audioIds = [
+        job.eventId,
+        audio.id,
+        audio.sourceEventId,
+        audio.eventId,
+        ...(audio.sources || []).flatMap((s) => [
+          s?.eventId,
+          s?.sourceEventId,
+          s?.recordId,
+        ]),
+      ].filter((id) => typeof id === "string");
       if (
         audio.protectedOperations ||
         audio.protectedRepositories?.length ||
-        audio.protectedSocialSources?.length
+        audio.protectedSocialSources?.length ||
+        restrictedSources(r, {
+          agentId: a.id,
+          conversation: job.conversation,
+          privateRead: new Set(audioIds),
+        }).restricted
       )
         throw Error("VOICE_TRANSCRIPTION_DENIED");
       // The download took time: pause, protection, allowlist and limits are

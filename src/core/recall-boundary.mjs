@@ -23,7 +23,7 @@ import {
   hasPeerQzoneRecord,
   PEER_QZONE_NOTICE,
 } from "./peer-qzone-protection.mjs";
-import { sourceClass } from "./outbound-policy.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 
 // Boundary checks run per row and per referenced ID; compile each query once.
 const statements = new WeakMap();
@@ -83,11 +83,17 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
   const restricted = (value) =>
     value?.protectedOperations === true ||
     value?.protectedRepositories?.length > 0;
-  const classes = new Map();
+  const protectedIds = new Map();
   function protectedId(id) {
     if (typeof id !== "string") return false;
-    if (!classes.has(id)) classes.set(id, sourceClass(runtime, ctx, id));
-    return ["operations", "private-repository"].includes(classes.get(id));
+    if (!protectedIds.has(id)) {
+      const state = restrictedSources(runtime, ctx, { ids: [id] });
+      protectedIds.set(
+        id,
+        state.protectedOperations || state.protectedRepositories.length > 0,
+      );
+    }
+    return protectedIds.get(id);
   }
   const worldSourcesCurrent = new Map();
   const residentSourcesCurrent = new Map();
@@ -303,18 +309,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         ...(row?.counterEvidenceSnapshot?.references || []).map(
           (ref) => ref.metadata,
         ),
-      ].some(restricted) &&
-      ![
-        row?.id,
-        ...(row?.evidence || []),
-        ...(row?.payload?.app?.evidence || []),
-        row?.payload?.app?.source?.eventId,
-        ...(row?.sources || []).flatMap((s) => [
-          s.eventId,
-          s.sourceEventId,
-          s.recordId,
-        ]),
-      ].some(protectedId)
+      ].some(restricted) && !ids.some(protectedId)
     );
   }
   function project(row) {

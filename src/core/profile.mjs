@@ -3,6 +3,11 @@ import { assertMessageAccount } from "../memory/message-ids.mjs";
 import { taintMedia } from "../tools/legacy.mjs";
 import { SUBJECT } from "./conversation-names.mjs";
 import { inSilence } from "./config.mjs";
+import { recallBoundary } from "./recall-boundary.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
+import { socialRecordSources } from "./social-protection.mjs";
+import { githubMarker } from "../github/policy.mjs";
+import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 
 const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 const AVATAR_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -54,27 +59,98 @@ export async function readProfile(runtime, ctx) {
   return { accountId: connection.accountId, ...(await transport.profile()) };
 }
 
-/** Public avatars must not disclose media attachments whose server-recorded
- * audience belongs to another chat without an explicit disclosure grant.
- * @param {any} runtime @param {any} ctx @param {any} meta
- */
-function assertAvatarAudience(runtime, ctx, meta) {
-  const sources =
-    Array.isArray(meta?.sources) && meta.sources.length
-      ? meta.sources
-      : meta
-        ? [meta]
-        : [];
+/** Collect server-recorded provenance IDs attached to a media metadata record.
+ * @param {any} meta @returns {string[]} */
+function avatarSourceIds(meta) {
+  return [
+    meta?.id,
+    meta?.sourceEventId,
+    meta?.eventId,
+    ...(Array.isArray(meta?.sources) ? meta.sources : []).flatMap(
+      (/** @type {any} */ s) => [s?.eventId, s?.sourceEventId, s?.recordId],
+    ),
+  ].filter((id) => typeof id === "string");
+}
+
+/** Validate full public-avatar authorization on a freshly read media object:
+ * - recall boundary + room-scene sharing permission
+ * - direct and recursive protected operations / private repositories / social-private sources
+ * - chat-audience disclosure across both sources[] and legacy top-level fields
+ *   (never waiving private/group attachments merely because source.conversation === ctx.conversation).
+ * @param {any} runtime @param {any} ctx @param {any} meta */
+function assertAvatarAuthorized(runtime, ctx, meta) {
+  if (!meta) throw Error("MEDIA_NOT_FOUND");
+  if (!AVATAR_TYPES.has(meta.mimeType)) throw Error("PROFILE_AVATAR_INVALID");
+  recallBoundary(runtime, ctx).assert(meta);
+  assertHomeSceneMedia(runtime, ctx, meta, { sharing: true });
+  const restricted = restrictedSources(runtime, ctx, {
+    ids: avatarSourceIds(meta),
+    allowPrivateRepositoryInContext: false,
+  });
+  const social = [
+    ...new Set([
+      ...socialRecordSources(meta),
+      ...restricted.protectedSocialSources,
+    ]),
+  ];
+  if (social.length) {
+    for (const marker of social) ctx.privateRead.add(marker);
+    ctx.persistTaint?.();
+    throw Error("SOCIAL_SOURCE_DENIED");
+  }
+  const protectedRecords = [
+    ...(meta.protectedRepositories || []).map((/** @type {string} */ r) =>
+      githubMarker(String(r).toLowerCase()),
+    ),
+    ...restricted.protectedRepositories.map(githubMarker),
+    ...restricted.operationIds,
+    ...(meta.protectedOperations && !restricted.operationIds.length
+      ? [`operations:media:${meta.id}`]
+      : []),
+  ];
+  if (protectedRecords.length) {
+    const records = [...new Set(protectedRecords)].sort();
+    runtime.requestDisclosure(ctx, { reason: "external-service", records });
+    throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
+  }
+  const entries = [
+    ...(Array.isArray(meta.sources) ? meta.sources : []),
+    ...(meta.conversation || meta.sourceEventId || meta.eventId
+      ? [
+          {
+            conversation: meta.conversation,
+            eventId: meta.sourceEventId || meta.eventId || null,
+            type: meta.sourceType,
+          },
+        ]
+      : []),
+  ];
+  const eventLookup = runtime.memory.db.prepare(
+    "SELECT conversation FROM events WHERE agent_id=? AND id=?",
+  );
   const restrictedIds = [];
-  for (const source of sources) {
-    const conv = source?.conversation;
-    if (
-      typeof conv === "string" &&
-      conv &&
-      conv !== ctx.conversation &&
-      conv !== SUBJECT
-    ) {
-      const id = source.eventId || source.sourceEventId || meta.id;
+  for (const source of entries) {
+    if (!source || typeof source !== "object") continue;
+    const eventId = source.eventId || source.sourceEventId || null;
+    // Generated images, external tool outputs, garden snapshots and official QQ
+    // stickers without a chat event ID are non-chat public-origin artifacts.
+    const nonChatArtifact =
+      !eventId &&
+      (["generated-image", "external-tool-result"].includes(source.type) ||
+        meta.gardenSnapshot === true ||
+        Boolean(meta.officialId));
+    if (nonChatArtifact) continue;
+    let conv =
+      typeof source.conversation === "string" ? source.conversation : "";
+    if (!conv && typeof eventId === "string") {
+      conv = eventLookup.get(ctx.agentId, eventId)?.conversation || "";
+    }
+    const isChatAudience =
+      conv.startsWith("private:") ||
+      conv.startsWith("group:") ||
+      (!conv && typeof eventId === "string");
+    if (isChatAudience) {
+      const id = eventId || meta.id;
       if (id && !ctx.grants.has(id)) restrictedIds.push(id);
     }
   }
@@ -103,10 +179,8 @@ export async function updateProfile(runtime, ctx, args) {
   let body, detail;
   if (field === "avatar") {
     avatarMeta = runtime.media.metadata(a.id, args.mediaId);
-    if (!avatarMeta) throw Error("MEDIA_NOT_FOUND");
+    assertAvatarAuthorized(runtime, ctx, avatarMeta);
     taintMedia(ctx, avatarMeta);
-    if (!AVATAR_TYPES.has(avatarMeta.mimeType))
-      throw Error("PROFILE_AVATAR_INVALID");
     image = Buffer.from(runtime.media.read(a.id, args.mediaId).data, "base64");
     if (image.length > AVATAR_MAX_BYTES) throw Error("IMAGE_TOO_LARGE");
     body = "[更换头像]";
@@ -120,7 +194,6 @@ export async function updateProfile(runtime, ctx, args) {
   // private repositories, social-private, protected work), and chat-audience
   // avatar attachments are validated directly on the selected media object.
   runtime.assertDisclosure(ctx, { external: true });
-  if (field === "avatar") assertAvatarAudience(runtime, ctx, avatarMeta);
   const actionBudget = {
     kind: "profile",
     maxPerDay: a.behavior.actions.profileMaxPerDay,
@@ -138,8 +211,7 @@ export async function updateProfile(runtime, ctx, args) {
         runtime.assertDisclosure(ctx, { external: true });
         if (field === "avatar") {
           const latest = runtime.media.metadata(a.id, args.mediaId);
-          if (!latest) throw Error("MEDIA_NOT_FOUND");
-          assertAvatarAudience(runtime, ctx, latest);
+          assertAvatarAuthorized(runtime, ctx, latest);
         }
         actionBudget.maxPerDay = active(
           runtime,

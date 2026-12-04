@@ -134,7 +134,7 @@ test("avatar uses only static images from the role's own library", async (t) => 
   const f = setup(t);
   const saved = f.runtime.media.put("agent-0", png, "image/png", {
     saved: true,
-    conversation: OWNER,
+    conversation: "@subject",
   });
   await assert.rejects(
     update(f, { requestId: "missing", mediaId: "a".repeat(64) }),
@@ -444,4 +444,152 @@ test("free-time profile changes respect quiet hours", async (t) => {
     /QUIET_HOURS/,
   );
   assert.equal(f.calls.length, 0);
+});
+
+test("owner private-chat attachments need explicit public disclosure grant before becoming avatar, including legacy top-level provenance", async (t) => {
+  const f = setup(t);
+  const ownerEvent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30000",
+    body: "[图片]",
+    payload: { segments: [{ type: "image", data: {} }] },
+    dedupe: "owner-avatar-evt",
+  });
+  const ownerImg = f.runtime.media.put("agent-0", png, "image/png", {
+    saved: true,
+    conversation: OWNER,
+    sourceEventId: ownerEvent.id,
+    sourceType: "image",
+  });
+  await assert.rejects(
+    update(f, { requestId: "owner-chat-avatar-denied", mediaId: ownerImg.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+
+  // Legacy top-level provenance with only sourceEventId (no sources[] or conversation) still resolves the chat origin.
+  const legacyBytes = Buffer.concat([png, Buffer.from("legacy-top-level")]);
+  const legacy = f.runtime.media.put("agent-0", legacyBytes, "image/png", {
+    saved: true,
+    sourceEventId: ownerEvent.id,
+  });
+  await assert.rejects(
+    update(f, { requestId: "legacy-avatar-denied", mediaId: legacy.id }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+
+  // Non-chat public-origin artifacts (e.g. generated image) and ordinary chat reads remain allowed.
+  f.ctx.privateRead.add("evt-unrelated-ordinary-chat");
+  const generated = f.runtime.media.put(
+    "agent-0",
+    Buffer.concat([png, Buffer.from("gen")]),
+    "image/png",
+    {
+      saved: true,
+      conversation: OWNER,
+      sourceType: "generated-image",
+      generatedBy: "codex-native-image",
+    },
+  );
+  const okGen = await update(f, {
+    requestId: "gen-avatar-ok",
+    mediaId: generated.id,
+  });
+  assert.equal(okGen.status, "sent");
+  assert.equal(f.calls.length, 1);
+
+  // Explicit disclosure grant authorizes the owner private-chat attachment as public avatar.
+  f.ctx.grants.add(ownerEvent.id);
+  const okGranted = await update(f, {
+    requestId: "owner-chat-avatar-granted",
+    mediaId: ownerImg.id,
+  });
+  assert.equal(okGranted.status, "sent");
+  assert.equal(f.calls.length, 2);
+});
+
+test("queued avatar upload re-validates full latest media protection and scene sharing before transport send", async (t) => {
+  const socialMarker =
+    "social:11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222";
+  const cases = [
+    {
+      name: "protectedOperations",
+      mutate: { protectedOperations: true },
+      error:
+        /RECALL_SOURCE_NOT_ALLOWED|PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    },
+    {
+      name: "protectedRepositories",
+      mutate: { protectedRepositories: ["org/secret"] },
+      error:
+        /RECALL_SOURCE_NOT_ALLOWED|PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+    },
+    {
+      name: "protectedSocialSources",
+      mutate: { protectedSocialSources: [socialMarker] },
+      error: /RECALL_SOURCE_NOT_ALLOWED|SOCIAL_SOURCE_DENIED/,
+    },
+    {
+      name: "revokedHomeScene",
+      mutate: {
+        homeScene: {
+          version: 1,
+          ownerAgentId: "agent-0",
+          identityGeneration: "stale-gen",
+          layoutRevision: 1,
+          tagline: null,
+        },
+      },
+      error: /RECALL_SOURCE_NOT_ALLOWED|HOME_SOURCE_DENIED/,
+    },
+  ];
+  for (const c of cases) {
+    const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+    let releaseFirst;
+    const firstEntered = new Promise((resolve) => {
+      const orig = f.transport.updateProfile;
+      f.transport.updateProfile = async (change) => {
+        if (change.nickname === "blocker") {
+          resolve();
+          await new Promise((r) => {
+            releaseFirst = r;
+          });
+        }
+        return orig(change);
+      };
+    });
+    const imgBytes = Buffer.concat([png, Buffer.from("queued-" + c.name)]);
+    const avatar = f.runtime.media.put("agent-0", imgBytes, "image/png", {
+      saved: true,
+      conversation: "@subject",
+    });
+    const first = update(f, {
+      requestId: `blocker-${c.name}`,
+      nickname: "blocker",
+    });
+    await firstEntered;
+    const queuedAvatar = update(f, {
+      requestId: `avatar-${c.name}`,
+      mediaId: avatar.id,
+    });
+    // Upgrade the stored media object while the avatar upload is queued behind the first delivery.
+    f.runtime.media.put("agent-0", imgBytes, "image/png", {
+      saved: true,
+      conversation: "@subject",
+      ...c.mutate,
+    });
+    releaseFirst();
+    await first;
+    await assert.rejects(queuedAvatar, c.error);
+    assert.equal(
+      f.calls.filter((call) => call.image).length,
+      0,
+      `${c.name} must not upload avatar after pre-send re-validation rejects`,
+    );
+  }
 });

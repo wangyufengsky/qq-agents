@@ -26,6 +26,11 @@ import {
 } from "../src/core/context-handoff.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../src/tools/names.mjs";
+import { grantExternal } from "../src/core/outbound-policy.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
+import { toolSpecs } from "../src/tools/specs.mjs";
+import { chatHandoff } from "../src/core/chat-context.mjs";
+import { VoiceTranscription } from "../src/core/voice-transcription.mjs";
 
 const SOCIAL_VISIT = "00000000-0000-4000-8000-000000000011";
 const SOCIAL_OTHER = "00000000-0000-4000-8000-000000000022";
@@ -1099,15 +1104,42 @@ test("@world managed browser honors configured network.publicUrls and network.au
     f.runtime.desktopVisits.live?.visits.get("agent-0") === visit;
 
   const navigations = [];
+  const fills = [];
+  const clicks = [];
+  const posts = [];
+  let currentUrl = "https://public.example/page";
   let driverOpens = 0;
   const fakeManagedDriver = {
     async open() {
       driverOpens++;
       return {
-        async navigate(url, { authorize }) {
+        async navigate(url, _signal, authorize) {
           authorize?.(url, undefined, "network");
+          currentUrl = url;
           navigations.push(url);
           return { title: "Public Fixture", url };
+        },
+        async observe(_signal, authorize) {
+          authorize?.(currentUrl);
+          return { title: "Public Fixture", url: currentUrl };
+        },
+        async fill(ref, text, _signal, authorize) {
+          authorize?.(currentUrl, text);
+          fills.push({ url: currentUrl, ref, text });
+          return { title: "Filled Fixture", url: currentUrl };
+        },
+        async click(ref, _signal, authorize) {
+          authorize?.(currentUrl);
+          if (ref === "submit-post") {
+            authorize?.post?.({
+              url: currentUrl,
+              method: "POST",
+              body: "message=hello",
+            });
+            posts.push({ url: currentUrl, body: "message=hello" });
+          }
+          clicks.push({ url: currentUrl, ref });
+          return { title: "Clicked Fixture", url: currentUrl };
         },
         async close() {},
       };
@@ -1147,7 +1179,7 @@ test("@world managed browser honors configured network.publicUrls and network.au
   assert.equal(driverOpens, 0);
   assert.equal(navigations.length, 0);
 
-  // 2. Configured exact publicUrl succeeds through formal tool entry even with ordinary chat history.
+  // 2. Configured exact publicUrl authorizes read-only navigate/observe only (even with ordinary chat history).
   agent.network.publicUrls = ["https://public.example/page"];
   const withOrdinaryChat = makeWorldCtx();
   withOrdinaryChat.privateRead.add("context:group:20000");
@@ -1163,8 +1195,100 @@ test("@world managed browser honors configured network.publicUrls and network.au
   assert.equal(nav1.title, "Public Fixture");
   assert.equal(driverOpens, 1);
   assert.deepEqual(navigations, ["https://public.example/page"]);
+  const obs1 = await f.runtime.callTool(
+    withOrdinaryChat,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "observe",
+      grantId: grantRecord.grantId,
+    },
+  );
+  assert.equal(obs1.title, "Public Fixture");
 
-  // 3. Another URL still denied when autonomous=false, then allowed when autonomous=true.
+  // 2b. Body-carrying writes (fill and POST click) on the SAME exact publicUrl are rejected
+  // when network.autonomous=false and no exact per-request grant exists (0 executions / 0 POSTs).
+  // Use a desktop browser turn (non-restricted read) so fill/click reach DesktopBrowser.run() and authorizeExternal().
+  const writeCtx = makeWorldCtx();
+  await browser.run(writeCtx, {
+    action: "observe",
+    grantId: grantRecord.grantId,
+  });
+  await assert.rejects(
+    browser.run(writeCtx, {
+      action: "fill",
+      ref: "box-1",
+      text: "hello public",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.equal(fills.length, 0);
+  const fillRequest = writeCtx.disclosureRequest;
+  assert.equal(fillRequest?.reason, "autonomous-network-disabled");
+  assert.equal(fillRequest?.request?.args?.action, "fill");
+  assert.equal(fillRequest?.request?.args?.text, "hello public");
+
+  await assert.rejects(
+    browser.run(writeCtx, {
+      action: "click",
+      ref: "submit-post",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.equal(clicks.length, 0);
+  assert.equal(posts.length, 0);
+  assert.throws(
+    () =>
+      browser.authorizeManagedMutation(writeCtx, "https://public.example", {
+        url: "https://public.example/page",
+        method: "POST",
+        body: "message=hello",
+      }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  const postRequest = writeCtx.disclosureRequest;
+  assert.equal(postRequest?.request?.args?.method, "POST");
+  assert.equal(postRequest?.request?.args?.body, "message=hello");
+
+  // 2c. Exact per-request grants authorize the specific fill and POST click without enabling autonomous network.
+  writeCtx.disclosureRequest = fillRequest;
+  grantExternal(writeCtx, fillRequest.records, fillRequest.requestId);
+  const fillOk = await browser.run(writeCtx, {
+    action: "fill",
+    ref: "box-1",
+    text: "hello public",
+    grantId: grantRecord.grantId,
+  });
+  assert.equal(fillOk.title, "Filled Fixture");
+  assert.deepEqual(fills, [
+    { url: "https://public.example/page", ref: "box-1", text: "hello public" },
+  ]);
+  // Re-trigger click to capture click grant, then grant both click and POST exact request IDs.
+  await assert.rejects(
+    browser.run(writeCtx, {
+      action: "click",
+      ref: "submit-post",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  grantExternal(
+    writeCtx,
+    writeCtx.disclosureRequest.records,
+    writeCtx.disclosureRequest.requestId,
+  );
+  writeCtx.disclosureRequest = postRequest;
+  grantExternal(writeCtx, postRequest.records, postRequest.requestId);
+  const clickGrantOk = await browser.run(writeCtx, {
+    action: "click",
+    ref: "submit-post",
+    grantId: grantRecord.grantId,
+  });
+  assert.equal(clickGrantOk.title, "Clicked Fixture");
+  assert.equal(posts.length, 1);
+
+  // 3. Another URL still denied when autonomous=false, then navigate + fill + POST click succeed when autonomous=true.
   await assert.rejects(
     f.runtime.callTool(makeWorldCtx(), DESKTOP_BROWSER_CONTROL, {
       action: "navigate",
@@ -1190,6 +1314,25 @@ test("@world managed browser honors configured network.publicUrls and network.au
     "https://public.example/page",
     "https://public.example/other",
   ]);
+  const autoWriteCtx = makeWorldCtx();
+  await browser.run(autoWriteCtx, {
+    action: "observe",
+    grantId: grantRecord.grantId,
+  });
+  const autoFill = await browser.run(autoWriteCtx, {
+    action: "fill",
+    ref: "box-2",
+    text: "autonomous fill",
+    grantId: grantRecord.grantId,
+  });
+  assert.equal(autoFill.title, "Filled Fixture");
+  const autoPost = await browser.run(autoWriteCtx, {
+    action: "click",
+    ref: "submit-post",
+    grantId: grantRecord.grantId,
+  });
+  assert.equal(autoPost.title, "Clicked Fixture");
+  assert.equal(posts.length, 2);
 
   // 4. Protected operations source still blocks with PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED.
   const opsCtx = makeWorldCtx();
@@ -1505,4 +1648,324 @@ test("derived archived peer-Qzone records and automatic session handoff retain p
   assert.deepEqual(handedSource.protectedPeerQzoneTargets, ["30001"]);
   assert.match(handedSource.notice || "", new RegExp(PEER_QZONE_NOTICE));
   assert.match(handoff.notice || "", new RegExp(PEER_QZONE_NOTICE));
+
+  // Replay projection in chatHandoff() and full ContextLifecycle.prepare() opening prompt
+  // preserve protectedPeerQzoneTargets and PEER_QZONE_NOTICE.
+  const fullHandoff = f.runtime.contexts.handoff("agent-0", "group:20000");
+  const projected = chatHandoff(fullHandoff, { replay: true });
+  const projectedSource = projected.continuity.sources.find(
+    (s) => s.id === peerRecord.id,
+  );
+  assert.ok(projectedSource);
+  assert.deepEqual(projectedSource.protectedPeerQzoneTargets, ["30001"]);
+  assert.match(projectedSource.notice || "", new RegExp(PEER_QZONE_NOTICE));
+  assert.match(
+    projected.continuity.notice || "",
+    new RegExp(PEER_QZONE_NOTICE),
+  );
+
+  mem.append({
+    dedupe: "group-chat-for-replay-1",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30001",
+    body: "最近怎么样",
+    payload: { segments: [{ type: "text", data: { text: "最近怎么样" } }] },
+  });
+  // Simulate a prior retired session so ContextLifecycle.prepare() runs the real
+  // chatHandoff(handoff, { replay: true }) opening projection path.
+  mem.setState("group:20000", {
+    readThroughSeq: peerRecord.seq,
+    seenThroughSeq: peerRecord.seq,
+    session: { id: "old-session", backendType: "codex" },
+  });
+  f.runtime.contexts.retire("agent-0", "group:20000", "test-replay");
+  const groupCtx = context(f.runtime, "agent-0", "group:20000");
+  const backend = f.runtime.backendConnections.adapter(
+    f.runtime.agent("agent-0"),
+  );
+  const prepared = f.runtime.contexts.prepare(
+    groupCtx,
+    backend,
+    ["message"],
+    [],
+  );
+  assert.match(prepared.prompt || "", /程序交接状态：\{.*"continuity":/);
+  assert.match(prepared.prompt || "", new RegExp(PEER_QZONE_NOTICE));
+  assert.match(prepared.prompt || "", /protectedPeerQzoneTargets/);
+});
+
+test("model-exported tool discovery specs match synced network, profile, qzone, and desktop browser policy wording", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  agent.behavior.actions.profile = true;
+  agent.behavior.actions.qzone = true;
+  agent.tools.push(
+    DESKTOP_BROWSER_CONTROL,
+    "web_fetch",
+    "qq_profile_update",
+    "qzone_post",
+  );
+
+  // @world (desktopUnified=true) exports the updated DESKTOP_BROWSER_CONTROL description.
+  const worldSpecs = toolSpecs([DESKTOP_BROWSER_CONTROL], {
+    desktopUnified: true,
+    context: false,
+  });
+  const worldBrowser = worldSpecs.find(
+    (s) => s.name === DESKTOP_BROWSER_CONTROL,
+  );
+  assert.ok(worldBrowser);
+  assert.match(worldBrowser.description, /network\.publicUrls/);
+  assert.match(worldBrowser.description, /只读 navigate\/observe/);
+  assert.match(worldBrowser.description, /fill 或触发 POST 的 click/);
+  assert.match(worldBrowser.description, /普通聊天与个人日记不阻断联网/);
+
+  // Non-unified DESKTOP_BROWSER_CONTROL spec matches the same read-only publicUrls vs write rule.
+  const legacyBrowserSpecs = toolSpecs([DESKTOP_BROWSER_CONTROL], {
+    desktopUnified: false,
+    context: false,
+  });
+  const legacyBrowser = legacyBrowserSpecs.find(
+    (s) => s.name === DESKTOP_BROWSER_CONTROL,
+  );
+  assert.ok(legacyBrowser);
+  assert.match(legacyBrowser.description, /只读 navigate\/observe/);
+  assert.match(legacyBrowser.description, /fill 或触发 POST 的 click/);
+
+  // @subject and private:<owner> formal scopedCatalog export synced web_fetch, qq_profile_update, and qzone_post specs.
+  for (const conv of ["@subject", "private:30000"]) {
+    const ctx = context(f.runtime, "agent-0", conv);
+    ctx.allowedTools = ["web_fetch", "qq_profile_update", "qzone_post"];
+    const catalog = scopedCatalog(f.runtime, ctx, {
+      names: ["web_fetch", "qq_profile_update", "qzone_post"],
+    });
+    const byName = new Map(catalog.tools.map((s) => [s.name, s.description]));
+
+    const webFetch = byName.get("web_fetch") || "";
+    assert.doesNotMatch(webFetch, /回想自己的普通群聊认知/);
+    assert.match(webFetch, /普通聊天、个人日记或好友 QQ 空间归档/);
+    assert.match(webFetch, /AUTONOMOUS_NETWORK_REQUIRED/);
+
+    const profileUpdate = byName.get("qq_profile_update") || "";
+    assert.doesNotMatch(profileUpdate, /仅回想自己的普通群聊认知/);
+    assert.match(profileUpdate, /普通聊天、个人日记或好友 QQ 空间归档/);
+    assert.match(profileUpdate, /私聊或群聊的附件图片仍须明确披露授权/);
+
+    const qzonePost = byName.get("qzone_post") || "";
+    assert.doesNotMatch(qzonePost, /仅回想自己的普通群聊认知/);
+    assert.match(qzonePost, /普通聊天、个人日记或好友 QQ 空间归档/);
+    assert.match(
+      qzonePost,
+      /仅受保护运维或私有仓库来源会返回 awaiting_approval/,
+    );
+    assert.match(qzonePost, /受保护工作与私密社交来源直接拒绝/);
+  }
+});
+
+test("VoiceTranscription blocks recursive protected ancestry in disclosureTaint and content-addressed audio before external ASR", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  const backendCfg = f.runtime.config.backends.find(
+    (b) => b.id === agent.backendId,
+  );
+  backendCfg.toolServers.push({
+    id: "asr-srv",
+    command: "fake",
+    args: [],
+    allowedTools: ["transcribe"],
+    env: {},
+    headers: {},
+  });
+  agent.voice.asr = {
+    enabled: true,
+    serverId: "asr-srv",
+    tool: "transcribe",
+    audioArgument: "audio",
+    mimeArgument: "mime",
+    arguments: {},
+    maxBytes: 1024 * 1024,
+    maxSeconds: 60,
+    maxPerHour: 10,
+    timeoutMs: 5000,
+  };
+  const mem = f.store.bind("agent-0");
+  const vt = new VoiceTranscription(f.runtime);
+
+  // Ordinary chat/diary taint does NOT block ASR.
+  const ordinaryEvt = mem.append({
+    dedupe: "asr-ordinary-1",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30001",
+    body: "普通消息",
+    payload: {},
+  });
+  mem.setState("group:20000", { disclosureTaint: [ordinaryEvt.id] });
+  assert.equal(vt.blocked(agent, "group:20000"), null);
+
+  // 2-hop recursive protected operations ancestor in disclosureTaint blocks ASR.
+  const deepOps = mem.append({
+    dedupe: "asr-deep-ops",
+    conversation: "@subject",
+    kind: "external.read",
+    direction: "internal",
+    body: "运维敏感输出",
+    payload: { protectedOperations: true },
+  });
+  const middleNote = mem.append({
+    dedupe: "asr-middle-note",
+    conversation: "@subject",
+    kind: "external.read",
+    direction: "internal",
+    body: "中间衍生记录",
+    payload: { evidence: [deepOps.id] },
+  });
+  mem.setState("group:20000", { disclosureTaint: [middleNote.id] });
+  assert.equal(vt.blocked(agent, "group:20000"), "VOICE_TRANSCRIPTION_DENIED");
+
+  // Clear conversation taint; content-addressed audio referencing the same recursive ancestor
+  // must STILL reject inside VoiceTranscription.run() before invoking external ASR.
+  mem.setState("group:20000", { disclosureTaint: [] });
+  const voiceEvent = mem.append({
+    dedupe: "asr-voice-msg",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30001",
+    body: "[语音]",
+    payload: { segments: [{ type: "record", data: { file: "a.wav" } }] },
+  });
+  let asrCalls = 0;
+  f.runtime.voices = {
+    async fromMessage() {
+      return {
+        id: "audio-hash-recursive",
+        duration: 2,
+        bytes: 128,
+        sourceEventId: middleNote.id,
+      };
+    },
+    read() {
+      return { data: "AAAA", mimeType: "audio/wav" };
+    },
+  };
+  f.runtime.backendConnections.adapter(agent).external = {
+    async call() {
+      asrCalls++;
+      return { text: "should not run" };
+    },
+  };
+  await vt.run({
+    key: "agent-0|" + voiceEvent.id,
+    agentId: "agent-0",
+    conversation: "group:20000",
+    eventId: voiceEvent.id,
+    seq: voiceEvent.seq,
+    senderId: "30001",
+    controller: new AbortController(),
+  });
+  assert.equal(asrCalls, 0);
+});
+
+test("App local recall (app_record and app_history) enforces deep multi-hop protected ancestry upgrades", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  agent.apps.enabled = true;
+  agent.apps.platforms = ["zhihu"];
+  agent.tools.push("app_record", "app_history");
+  const mem = f.store.bind("agent-0");
+  const cases = [
+    {
+      name: "operations",
+      upgrade: { protectedOperations: true },
+    },
+    {
+      name: "private-repository",
+      upgrade: { protectedRepositories: ["org/deep-secret"] },
+    },
+    {
+      name: "social-private",
+      upgrade: {
+        protectedSocialSources: [socialMarker(SOCIAL_VISIT, SOCIAL_MSG)],
+      },
+    },
+  ];
+  for (const c of cases) {
+    const deepAncestor = mem.append({
+      dedupe: `app-deep-ancestor-${c.name}`,
+      conversation: "group:20000",
+      kind: "message.received",
+      direction: "in",
+      status: "observed",
+      senderId: "30001",
+      body: "最初普通消息",
+      payload: {},
+    });
+    const middleEvent = mem.append({
+      dedupe: `app-middle-event-${c.name}`,
+      conversation: "group:20000",
+      kind: "external.read",
+      direction: "internal",
+      body: "中间引用记录",
+      payload: { evidence: [deepAncestor.id] },
+    });
+    const appObs = mem.append({
+      dedupe: `app-obs-deep-${c.name}`,
+      conversation: "group:20000",
+      kind: "app.observation",
+      direction: "internal",
+      status: "observed",
+      body: "知乎文章标题",
+      payload: {
+        app: {
+          platform: "zhihu",
+          kind: "article",
+          title: "知乎文章标题",
+          text: "公开正文内容",
+          source: { eventId: middleEvent.id, conversation: "group:20000" },
+        },
+      },
+      origin: "app-browser",
+    });
+
+    const beforeCtx = context(f.runtime, "agent-0", "group:20000");
+    beforeCtx.allowedTools = ["app_record", "app_history"];
+    const okRead = await f.runtime.callTool(beforeCtx, "app_record", {
+      recordId: appObs.id,
+      offset: 0,
+    });
+    assert.equal(okRead.recordId, appObs.id);
+
+    // Upgrade the 2-hop deep ancestor to a protected source.
+    mem.db
+      .prepare("UPDATE events SET payload=? WHERE agent_id=? AND id=?")
+      .run(JSON.stringify(c.upgrade), "agent-0", deepAncestor.id);
+
+    const afterCtx = context(f.runtime, "agent-0", "group:20000");
+    afterCtx.allowedTools = ["app_record", "app_history"];
+    await assert.rejects(
+      f.runtime.callTool(afterCtx, "app_record", {
+        recordId: appObs.id,
+        offset: 0,
+      }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+      `${c.name}: app_record must block deep protected ancestor`,
+    );
+    await assert.rejects(
+      f.runtime.callTool(afterCtx, "app_history", { offset: 0 }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+      `${c.name}: app_history must block deep protected ancestor`,
+    );
+
+    // Reset ancestor back to neutral before next case so app_history doesn't trip on prior case's row.
+    mem.db
+      .prepare("UPDATE events SET payload=? WHERE agent_id=? AND id=?")
+      .run("{}", "agent-0", deepAncestor.id);
+  }
 });

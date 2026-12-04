@@ -193,6 +193,24 @@ function publicUrlRequest(runtime, ctx, tool) {
           runtime.worldResidents?.desktopCurrent?.(ctx) === true)))
   );
 }
+function isReadOnlyPublicUrlRequest(request) {
+  if (request.tool !== DESKTOP_BROWSER_CONTROL) return true;
+  const args = request.args || {};
+  // Exact network.publicUrls and pasted URLs authorize read-only navigation or
+  // observation only; body-carrying writes (fill text, POST body) and page
+  // mutations require network.autonomous or an exact per-request grant.
+  if (
+    args.text !== undefined ||
+    args.body !== undefined ||
+    args.method !== undefined
+  )
+    return false;
+  return (
+    args.action === undefined ||
+    args.action === "navigate" ||
+    args.action === "observe"
+  );
+}
 
 // Authority comes from a visible transport-authenticated human message, never a model flag.
 export function requestedByHuman(
@@ -208,7 +226,8 @@ export function requestedByHuman(
   const { tool, args } = request;
   if (tool === "video_read") return matchesHumanInput?.(row, args) === true;
   if (
-    publicUrlRequest(runtime, ctx, tool) ||
+    (publicUrlRequest(runtime, ctx, tool) &&
+      isReadOnlyPublicUrlRequest(request)) ||
     tool === "app_read" ||
     tool === "app_comments"
   ) {
@@ -356,6 +375,7 @@ export function authorizeExternal(
   );
   const configured =
     publicUrlRequest(runtime, ctx, request.tool) &&
+    isReadOnlyPublicUrlRequest(request) &&
     (runtime.agent(ctx.agentId).network?.publicUrls || []).some((url) => {
       try {
         return publicRequestUrl(url) === publicRequestUrl(request.args.url);

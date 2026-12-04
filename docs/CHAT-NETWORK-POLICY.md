@@ -22,11 +22,11 @@
 
 - 受保护工作（`@work:*`）与私密社交来源（`social:*`，含递归与冻结快照引用）始终在所有外网入口最先拒绝（`PROTECTED_WORK_OUTBOUND_DENIED` / `SOCIAL_SOURCE_DENIED`），固定公开读取也不例外；
 - 固定公开入口（`app_browse`/`app_boards`/`app_read`/`app_comments` 固定频道或已存档平台结果）不含模型生成的查询文本；通过上述受保护工作与私密社交检查后可直接放行；
-- 不含非同仓私有仓库来源时，当前人类 `requestEventId` 明确请求的精确地址/命令，以及 `network.publicUrls` 中登记的精确 URL（含 `@desktop` 与已获桌面目标授权的正常 `@world` 受管浏览器导航）也可直接放行；持有非同仓私有仓库来源时，此类出站请求与一般自主联网均被拒，必须管理台精确批准（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`）；
+- 不含非同仓私有仓库来源时，当前人类 `requestEventId` 明确请求的精确地址/命令，以及 `network.publicUrls` 中登记的精确 URL 也可直接放行；对受管桌面浏览器（`@desktop` 与已获桌面目标授权的正常 `@world` 的 `desktop_browser_control`），`network.publicUrls` 仅授权只读 `navigate`/`observe`，`fill` 或触发 `POST` 的 `click` 等带正文写入仍须开启 `network.autonomous` 或管理台精确批准；持有非同仓私有仓库来源时，此类出站请求与一般自主联网均被拒，必须管理台精确批准（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`）；
 - 除上述固定/人类明确请求/已登记 URL 豁免外，持有本地运维或非同仓私有仓库来源时，无论是否开启 `network.autonomous`，都必须管理台精确批准（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`）；
 - 无受保护来源时，未开启 `network.autonomous` 仅允许固定公开入口、精确 `network.publicUrls` 或当前人类 `requestEventId` 请求，其他请求返回 `AUTONOMOUS_NETWORK_REQUIRED`（可由管理员开启自主联网或在管理台精确批准），不再因普通聊天记录误报来源污染；
 - 管理员为该角色开启 `network.autonomous`：持续允许普通公开网页读取（含 `web_fetch` 以及 `@desktop`/已获桌面目标授权的正常 `@world` 的 `desktop_browser_control`）、已启用平台的搜索/浏览/正文/评论和后端白名单中的外部工具调用。模型可以自行组织查询，无需当前人类消息、命令或逐次批准。该授权允许向外部服务提交查询内容；来源记录仍保留，关闭后立即恢复策略检查。运维来源与 `audioInput` 媒体外发不在此授权内，凭据、内网和 MCP URL 委托检查始终先执行。
-- 管理员在角色的 `network.publicUrls` 中登记的**精确 URL**，包括路径和查询参数；没有域名通配授权。默认列表为空。
+- 管理员在角色的 `network.publicUrls` 中登记的**精确 URL**，包括路径和查询参数；没有域名通配授权，且对受管浏览器仅授权只读导航/观察（不授权 `fill` 或 `POST` 写入）。默认列表为空。
 - 以 `requestEventId` 引用本轮完整读到的可信人类消息，使用其中原样的公共 URL，或下面列出的明确请求。模型增加的字段、查询或不同地址不继承权限。
 - 平台固定推荐/关注/热门/排行入口，以及来自实际平台结果且没有私密社交来源的内容记录；入口不携带模型生成的搜索文本。即使已读运维或私有仓库来源，也可走这条固定读取路径；其他 App 操作继续鉴权。
 - 管理台批准的具体请求，绑定工具、完整参数、来源集合及当前上下文。普通 QQ 内容披露批准不会批准联网。参数变化、增加来源或换上下文后重新判断。
@@ -88,7 +88,7 @@
 
 ## 诊断与验证范围
 
-受保护回忆不会阻止不携带回忆文本的固定平台读取：`app_browse` 的推荐/关注/热门/排行（不带 `board`）、`app_boards`，以及平台实际返回记录的 `app_read/app_comments/app_record`。这些请求由服务端根据固定入口或已存储平台来源构建，不接受任意查询或 URL。分页保持原始操作与来源；QQ 分享卡片不冒充公开浏览来源。`app_capabilities.fixedPublicReads` 单独显示这条路径的状态。
+受保护工作（`@work:*`）与私密社交来源（`social:*`，含递归与冻结快照引用）始终在所有外网入口最先拒绝（`PROTECTED_WORK_OUTBOUND_DENIED` / `SOCIAL_SOURCE_DENIED`），固定公开读取也不例外。在此之外，本地运维或私有仓库回忆不会阻止不携带回忆文本的固定平台读取：`app_browse` 的推荐/关注/热门/排行（不带 `board`）、`app_boards`，以及平台实际返回记录的 `app_read/app_comments/app_record`。这些请求由服务端根据固定入口或已存储平台来源构建，不接受任意查询或 URL。分页保持原始操作与来源；QQ 分享卡片不冒充公开浏览来源。`app_capabilities.fixedPublicReads` 单独显示这条路径的状态。
 
 此例外不清除会话保护、不解密或改写日记、不放行任意 `web_fetch`、MCP 查询、板块名或分享。权限、浏览时段、读取预算、凭据检查和中途取消继续生效。普通私聊的下一条消息不会清除旧会话来源；遇到搜索限制时，可使用固定公开读取路径，不能声称“下一轮就恢复”。`test/protected-public-feed.test.mjs` 覆盖主人私聊检索受保护日记后的完整读取链、持久会话、拒绝路径和资源限制。
 
