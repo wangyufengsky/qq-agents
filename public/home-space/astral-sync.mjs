@@ -79,7 +79,7 @@ export function createAstralSync({
       }
       throw Error(error.error || "ASTRAL_WORLD_UNAVAILABLE");
     }
-    const { paperProjection, ...value } = result.value;
+    const { homeProjection, ...value } = result.value;
     const placeId = routePlace();
     const place = current?.viewPlaces.get(placeId);
     const next =

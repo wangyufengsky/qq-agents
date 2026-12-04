@@ -12,7 +12,7 @@ import {
 
 /** @param {string} type @param {string[]} ids */
 export function homeTemplate(type, ids = []) {
-  return areaKind(type).route.paper?.residentsPerPage
+  return areaKind(type).route.layout?.residentsPerPage
     ? createTemplate(type, ids.length, 1, ids)
     : createTemplate(type);
 }
@@ -81,7 +81,7 @@ export function validateLayout(value, type, ids = []) {
     validateSavedBlueprint(value.astralBlueprint, {
       allowPreset: type === "room",
     });
-  const capacity = areaKind(type).route.paper?.residentsPerPage;
+  const capacity = areaKind(type).route.layout?.residentsPerPage;
   const templates = capacity
     ? Array.from(
         { length: Math.max(1, Math.ceil(ids.length / capacity)) },

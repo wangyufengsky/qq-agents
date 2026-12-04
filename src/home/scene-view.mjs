@@ -160,7 +160,7 @@ export function renderHomeScene(
 
 /** @param {string} type @param {string[]} ids @param {number} [page] */
 export function homeScenePage(type, ids, page = 1) {
-  const capacity = areaKind(type).route.paper?.residentsPerPage;
+  const capacity = areaKind(type).route.layout?.residentsPerPage;
   const pages = capacity ? Math.max(1, Math.ceil(ids.length / capacity)) : 1;
   if (!Number.isSafeInteger(page) || page < 1 || page > pages)
     throw Error("HOME_SCENE_INVALID");

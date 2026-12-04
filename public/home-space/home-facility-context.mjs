@@ -12,7 +12,7 @@ export function createHomeToast(root) {
 }
 
 export function facilityTemplate(scope, overview) {
-  const { residentsPerPage } = areaKind(scope.type).route.paper;
+  const { residentsPerPage } = areaKind(scope.type).route.layout;
   const residents = residentsPerPage
     ? overview.residents.map(({ id }) => id)
     : null;
@@ -24,10 +24,10 @@ export function facilityTemplate(scope, overview) {
   );
 }
 
-export function paperSceneDemand(scope, reading, receive) {
-  const params = new URLSearchParams({ paperType: scope.type });
+export function homeSceneDemand(scope, reading, receive) {
+  const params = new URLSearchParams({ homeType: scope.type });
   if (areaKind(scope.type).route.ownedRoom)
-    params.set("paperOwner", scope.agentId);
-  if (reading) params.set("paperReader", reading.action);
+    params.set("homeOwner", scope.agentId);
+  if (reading) params.set("homeReader", reading.action);
   return { params, receive };
 }

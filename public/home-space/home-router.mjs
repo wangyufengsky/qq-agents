@@ -1,6 +1,6 @@
 import { areaKind } from "./area-kinds.mjs";
 
-export const hallPageSize = areaKind("hall").route.paper.residentsPerPage;
+export const hallPageSize = areaKind("hall").route.layout.residentsPerPage;
 
 export function sceneURL(r) {
   return (
