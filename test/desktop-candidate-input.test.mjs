@@ -144,6 +144,16 @@ test("capture handler suppresses stale results and retries transport failures wi
   assert.equal(uploads[1].requestId, "next");
 });
 
+test("desktop body heartbeats can omit owner input in a legacy room", () => {
+  const input = createOwnerInput();
+  input.update({ room: state.room });
+  input.update(
+    { bodyRequests: [{ commandId: "synthetic-command", roomEpoch }] },
+    { heartbeat: true },
+  );
+  assert.equal(input.enabled(), false);
+});
+
 test("owner input preserves separate events until acknowledgement and drops departed visits", () => {
   let id = 0;
   const input = createOwnerInput({ newId: () => String(++id) });

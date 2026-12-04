@@ -10,6 +10,8 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { _electron } from "playwright-core";
+import { clampToWorkArea } from "../desktop/home/window-placement.mjs";
+import { createWindowView } from "../desktop/home/window-view.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
 import { config, fixture } from "./helpers.mjs";
@@ -19,7 +21,7 @@ const repo = fileURLToPath(new URL("../", import.meta.url));
 async function waitFor(read, description) {
   const deadline = Date.now() + 10000;
   for (;;) {
-    const value = read();
+    const value = await read();
     if (value) return value;
     if (Date.now() >= deadline) throw Error(description);
     await delay(25);
@@ -72,6 +74,21 @@ test("local framework state commit to native floating bubble", async (t) => {
       "No role window",
     );
     await sprite.locator(".speech span").waitFor({ state: "attached" });
+    const spriteWindow = await electron.browserWindow(sprite);
+    const [width, height] = await spriteWindow.evaluate((win) => win.getSize());
+    const workArea = await electron.evaluate(
+      ({ screen }) => screen.getPrimaryDisplay().workArea,
+    );
+    const { defaultPoint } = createWindowView({
+      context: { roles: host.live.room.roles },
+      screen: { getPrimaryDisplay: () => ({ workArea }) },
+    });
+    const landing = clampToWorkArea(
+      defaultPoint(role.id),
+      width,
+      height,
+      workArea,
+    );
     const captured = new Map();
     await sprite.exposeFunction("recordBubbleCommit", (id, timestamp) =>
       captured.get(id)?.(timestamp),
@@ -88,6 +105,16 @@ test("local framework state commit to native floating bubble", async (t) => {
         subtree: true,
       });
     });
+    // The sprite can report still as it becomes visible before the entrance starts.
+    await waitFor(
+      () =>
+        spriteWindow.evaluate((win, target) => {
+          const [x, y] = win.getPosition();
+          return win.isVisible() && x === target.x && y === target.y;
+        }, landing),
+      "The sprite did not reach its entrance destination",
+    );
+    await sprite.locator(".sprite-button[data-motion=still]").waitFor();
     const samples = [];
     for (let id = 1; id <= 35; id++) {
       let timeout;

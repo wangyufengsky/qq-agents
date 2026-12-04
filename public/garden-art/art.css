@@ -403,9 +403,6 @@
 #astral-home .garden-plot-dialog :focus-visible {
   outline-color: var(--garden-olive);
 }
-.garden-message:empty {
-  display: none;
-}
 .garden-view {
   padding: clamp(11px, 3%, 34px) clamp(10px, 4%, 48px);
 }

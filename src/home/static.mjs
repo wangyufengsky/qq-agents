@@ -121,8 +121,13 @@ const previewFiles = new Set([
 ]);
 const liveFiles = new Set([
   "area-kinds.mjs",
+  "astral-admin-chat.mjs",
+  "astral-camera.mjs",
   "astral-garden.mjs",
+  "astral-map.mjs",
   "astral-patterns.mjs",
+  "astral-place.mjs",
+  "astral-sync.mjs",
   "astral-theme-art.mjs",
   "room-presets.mjs",
   ...["world", "design", "art", "blueprint", "scene", "topology", "pet"].map(
@@ -132,6 +137,12 @@ const liveFiles = new Set([
   "astral-world.css",
   "book.mjs",
   "habitat.js",
+  "home-api-lease.mjs",
+  "home-content-panel.mjs",
+  "home-desktop-panel.mjs",
+  "home-panels.mjs",
+  "home-reader.mjs",
+  "home-router.mjs",
   "interiors.css",
   "interiors.mjs",
   "lazy-module.js",
