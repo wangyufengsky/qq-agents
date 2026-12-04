@@ -1,5 +1,6 @@
 // @ts-check
 /* global document */
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { mediaLease } from "../tools/media-lease.mjs";
 import { buildChildEnv } from "../core/child-env.mjs";
 import fs from "node:fs/promises";
@@ -17,6 +18,8 @@ import { findScreenshotBrowser } from "../tools/public-screenshot.mjs";
 import { describeHomeScene, homeTemplate, validateLayout } from "./layout.mjs";
 import { saveHomeSceneMedia } from "./scene-media.mjs";
 import { drawAstralPhoto } from "./astral-photo.mjs";
+import { resolveMediaBreakpoints } from "./static.mjs";
+import { readStaticAsset } from "./static-response.mjs";
 import {
   astralCurrentPublicIsland,
   astralHomePlace,
@@ -196,12 +199,12 @@ export function renderHomeScene(
         const contentType = allowed.get(u.pathname + u.search);
         if (!contentType) return route.abort();
         try {
-          return await route.fulfill({
-            contentType,
-            body: await fs.readFile(
-              new URL(`../../public${u.pathname}`, import.meta.url),
-            ),
-          });
+          const { body } = await readStaticAsset(
+            new URL(`../../public${u.pathname}`, import.meta.url),
+            "",
+            contentType === "text/css" ? resolveMediaBreakpoints : undefined,
+          );
+          return await route.fulfill({ contentType, body });
         } catch {
           return route.abort();
         }
@@ -272,16 +275,16 @@ export function renderHomeScene(
 
 /** @param {string} type @param {string[]} ids @param {number} [page] */
 export function homeScenePage(type, ids, page = 1) {
-  const pages = type === "hall" ? Math.max(1, Math.ceil(ids.length / 3)) : 1;
+  const capacity = areaKind(type).route.paper?.residentsPerPage;
+  const pages = capacity ? Math.max(1, Math.ceil(ids.length / capacity)) : 1;
   if (!Number.isSafeInteger(page) || page < 1 || page > pages)
     throw Error("HOME_SCENE_INVALID");
   return {
     page,
     pages,
-    template:
-      type === "hall"
-        ? createTemplate(type, ids.length, page, ids)
-        : homeTemplate(type),
+    template: capacity
+      ? createTemplate(type, ids.length, page, ids)
+      : homeTemplate(type),
   };
 }
 

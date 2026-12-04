@@ -225,8 +225,7 @@ export function mountHomeContent(
       request !== contentTicket ||
       page !== viewRevision() ||
       readSignal.aborted ||
-      !active() ||
-      lease.expired()
+      !active()
     )
       return;
     if (!contentBelongs(value)) {
@@ -242,16 +241,16 @@ export function mountHomeContent(
   }
 
   function requestContent() {
-    void loadContent().catch(() => {
+    void loadContent().catch((error) => {
       if (active()) {
         root.removeAttribute("aria-busy");
-        poll()?.failed(requestContent);
+        poll()?.failed(error, requestContent);
       }
     });
   }
 
   async function receiveContent(proof, pollSignal) {
-    if (!contentBelongs(proof) || lease.expired()) return;
+    if (!contentBelongs(proof)) return;
     const cards = [...root.querySelectorAll(".home-text-card")];
     const versions = new Map(
       proof.slots.map(({ slot, revision }) => [slot, revision]),

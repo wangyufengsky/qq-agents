@@ -544,6 +544,10 @@ export function createSocialView({
         envelope.setAttribute("aria-label", `展开${letterTitle(item)}`);
         art.src = paperAssetUrl(catalog.envelope);
         art.alt = "";
+        art.loading = "lazy";
+        art.decoding = "async";
+        art.width = catalog.envelope.width;
+        art.height = catalog.envelope.height;
         art.draggable = false;
         const title = el("strong", "", letterTitle(item));
         title.title = title.textContent;

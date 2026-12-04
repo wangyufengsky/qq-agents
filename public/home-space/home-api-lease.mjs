@@ -1,4 +1,5 @@
 import {
+  createVisibleLease,
   homeRequestSignal,
   projectionAccessDenied,
 } from "./projection-poll.mjs";
@@ -18,7 +19,7 @@ const hints = {
   UPDATE_IN_PROGRESS: "服务维护中，请稍后重试。",
 };
 
-function readCredential() {
+export function readCredential() {
   try {
     return sessionStorage.getItem("qq-unified-token") || "";
   } catch {
@@ -41,35 +42,33 @@ export function createHomeApi({ onInvalid, onIdentityChanged }) {
     if (projectionCredential && projectionCredential !== credential)
       invalidate("登录已变化，请重新读取。");
 
-    let result;
-    try {
-      const options = {
-        method: method || (body === undefined ? "GET" : "POST"),
-        headers: {
-          "x-admin-token": credential,
-          "content-type": "application/json",
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        cache: "no-store",
-        signal: homeRequestSignal(signal),
-      };
-      result = poll
-        ? await poll.fetch(url, options)
-        : { response: await fetch(url, options) };
-    } catch {
-      throw Error("连接中断，请重试。");
-    }
-    function check(response) {
-      if (start !== generation || signal?.aborted)
-        throw Error("HOME_VIEW_EXPIRED");
-      if (projectionAccessDenied(response) || credential !== readCredential())
-        invalidate("登录已失效或当前没有权限，请重新登录。");
-    }
+    const options = {
+      method: method || (body === undefined ? "GET" : "POST"),
+      headers: {
+        "x-admin-token": credential,
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: "no-store",
+      signal: homeRequestSignal(signal),
+    };
+    const result = poll
+      ? await poll.fetch(url, options)
+      : { response: await globalThis.fetchBrowserResponse(url, options) };
     const { response } = result;
-    check(response);
+    if (start !== generation || signal?.aborted)
+      throw Error("HOME_VIEW_EXPIRED");
+    if (projectionAccessDenied(response))
+      invalidate("登录已失效或当前没有权限，请重新登录。");
+    const value =
+      poll && (response.ok || response.status === 304)
+        ? result.value
+        : await response.json();
+    if (start !== generation || signal?.aborted)
+      throw Error("HOME_VIEW_EXPIRED");
+    if (credential !== readCredential())
+      invalidate("登录已失效或当前没有权限，请重新登录。");
     if (response.status === 304) return result;
-    const value = poll && response.ok ? result.value : await response.json();
-    check(response);
     if (!response.ok) {
       const code = value.error;
       if (
@@ -100,23 +99,5 @@ export function createHomeApi({ onInvalid, onIdentityChanged }) {
 const contentLifetime = 15000;
 
 export function createRoomContentLease(onExpire) {
-  let timer;
-  let deadline;
-  function reset() {
-    clearTimeout(timer);
-    deadline = undefined;
-  }
-  return {
-    reset,
-    expired() {
-      if (deadline === undefined || Date.now() < deadline) return false;
-      onExpire();
-      return true;
-    },
-    renew() {
-      clearTimeout(timer);
-      deadline = Date.now() + contentLifetime;
-      timer = setTimeout(onExpire, contentLifetime);
-    },
-  };
+  return createVisibleLease(contentLifetime, onExpire);
 }

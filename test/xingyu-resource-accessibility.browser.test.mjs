@@ -271,11 +271,7 @@ test("a delayed garden mount cannot replace another page, and a failed asset ret
     await page.unroute(weather);
     assert.equal(await page.locator("#garden-page").count(), 0);
 
-    await page.route(
-      "**/garden-weather-ui.js?retry=*",
-      (route) => route.abort(),
-      { times: 1 },
-    );
+    await page.route(weather, (route) => route.abort(), { times: 1 });
     await page.goBack();
     await page.waitForURL("**/?view=garden");
     const status = page.locator("[data-garden-status]");

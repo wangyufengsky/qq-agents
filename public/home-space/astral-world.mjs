@@ -176,13 +176,10 @@ if (initialPaper) {
   for (const style of document.querySelectorAll("[data-paper-style]"))
     style.media = "all";
   const status = byId("gate").querySelector("p");
-  const loadPaper = () =>
-    globalThis.loadOptionalModule(new URL("./app.mjs", import.meta.url), {
-      status,
-      message: "暂时无法打开纸页小窝。",
-      retry: loadPaper,
-    });
-  await loadPaper();
+  await globalThis.loadOptionalModule(new URL("./app.mjs", import.meta.url), {
+    status,
+    message: "暂时无法打开纸页小窝。",
+  });
 } else {
   for (const style of document.querySelectorAll("[data-astral-shared]"))
     style.media = "all";

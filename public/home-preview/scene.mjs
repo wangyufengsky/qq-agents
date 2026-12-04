@@ -1,12 +1,12 @@
 // @ts-check
 import { catalogVersion } from "./catalog.mjs";
-import { areaKind } from "../home-space/area-kinds.mjs";
+import { areaKind, findArea } from "../home-space/area-kinds.mjs";
 
 /** @typedef {{x:number,y:number,w:number}} Anchor */
 /** @typedef {{id:string,asset:string,anchorId:string,parentId:string|null,base:Anchor,phone:Anchor|null,z:number,zone:string,variants:string[]}} Instance */
 /** @typedef {{templateId:string,boardAssetId:string,objects:Instance[],allInstanceIds?:string[],hotspots:Record<string,string>}} Template */
 /** @typedef {{asset?:string,assetVersion?:number,dx?:number,dy?:number,scale?:number,z?:number,hidden?:boolean,flip?:boolean}} Override */
-/** @typedef {{schemaVersion:number,kind:string,sceneId:string,templateId:string,assetCatalogVersion:string,palette:string,objects:Record<string,Override>,astralBlueprint?:unknown}} Scene */
+/** @typedef {{schemaVersion:number,kind:string,sceneId:string,templateId:string,assetCatalogVersion:string,palette:string,paletteSelected?:true,objects:Record<string,Override>,astralBlueprint?:unknown}} Scene */
 /** @typedef {Record<string,{assetVersion:number}>} Catalog */
 /** @typedef {Instance & {x:number,y:number,w:number,hidden:boolean,flip:boolean}} Resolved */
 
@@ -44,8 +44,8 @@ function invalid() {
 /** @param {string} id @param {unknown} kind */
 function sceneType(id, kind) {
   if (kind === "scene-preview-only" && /^room-[1-8]$/.test(id)) return "room";
-  const area = areaKind(id);
-  return area.furniture.paper &&
+  const area = findArea(id);
+  return area?.furniture.paper &&
     (kind === "scene-layout" || !area.route.ownedRoom)
     ? id
     : null;
@@ -71,7 +71,7 @@ export function validateScene(value, template, catalog) {
       "palette",
       "objects",
       ...(value.kind === "scene-layout" && value.sceneId === "room"
-        ? ["astralBlueprint"]
+        ? ["astralBlueprint", "paletteSelected"]
         : []),
     ]) ||
     value.schemaVersion !== 1 ||
@@ -82,6 +82,7 @@ export function validateScene(value, template, catalog) {
     value.assetCatalogVersion !== catalogVersion ||
     typeof value.palette !== "string" ||
     !["cream", "blue", "rose"].includes(value.palette) ||
+    (value.paletteSelected !== undefined && value.paletteSelected !== true) ||
     !record(value.objects)
   )
     return invalid();

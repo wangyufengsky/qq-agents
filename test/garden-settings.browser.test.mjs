@@ -305,7 +305,7 @@ test("visible garden auto-refresh preserves drafts, retries failures, and stops 
 
   failNext = true;
   await page.clock.fastForward(30_000);
-  await status.getByText("暂时读不到花园。", { exact: false }).waitFor();
+  await status.getByText("连接中断，请重试。", { exact: false }).waitFor();
   assert.equal(reads, 3);
   response = refreshResponse();
   await status.getByRole("button", { name: "重试" }).click();

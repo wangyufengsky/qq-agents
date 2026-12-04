@@ -3,7 +3,7 @@ import {
   library,
   astralNewPartIds,
 } from "./astral-art.mjs";
-import { areaKind } from "./area-kinds.mjs";
+import { areaKind, facilitySkinKinds } from "./area-kinds.mjs";
 import { roomPresets, resolveRoomBlueprint } from "./room-presets.mjs";
 
 export const astralGradientTokens = new Set(["$glow-warm", "$glow-cool"]);
@@ -149,7 +149,26 @@ function presetOverrides(input) {
   return resolveRoomBlueprint(input);
 }
 
-export function validateAstralBlueprint(input, { allowPreset = true } = {}) {
+/** @param {string} kind @param {{furnitureIds?:string[],cropIds?:string[],facilityKinds?:string[]}} [options] */
+export function astralSkinKeys(
+  kind,
+  { furnitureIds = [], cropIds = [], facilityKinds = [] } = {},
+) {
+  const paper = areaKind(kind).furniture.paper;
+  return new Set([
+    ...facilitySkinKinds,
+    ...(paper ? paper().objects.map(({ id }) => id) : []),
+    ...furnitureIds,
+    ...cropIds,
+    ...facilityKinds,
+  ]);
+}
+
+/** @param {any} input @param {{allowPreset?:boolean,skinKeys?:Set<string>}} [options] */
+export function validateAstralBlueprint(
+  input,
+  { allowPreset = true, skinKeys = undefined } = {},
+) {
   fields(
     input,
     [
@@ -388,6 +407,11 @@ export function validateAstralBlueprint(input, { allowPreset = true } = {}) {
     need(plain(doc.skins), "skins", "需要外观映射对象");
     for (const [k, v] of Object.entries(doc.skins)) {
       need(idOK(k) && idOK(v), "skins." + k, "需要本地世界已有的种类及部件名");
+      need(
+        skinKeys === undefined || skinKeys.has(k),
+        "skins." + k,
+        "未知的家具 ID、作物 ID 或设施种类",
+      );
       total += size(v);
     }
   }
@@ -402,7 +426,7 @@ export function validateAstralBlueprint(input, { allowPreset = true } = {}) {
     fields(a, ["slot", "at", "ref"], p);
     need(
       typeof a.slot === "string" &&
-        /^(plot\.[1-9]|visitor\.[1-9][0-9]{0,2}|facility\.[a-z][a-z0-9_-]{0,47})$/.test(
+        /^(plot\.[1-9][0-9]?|visitor\.[1-9][0-9]{0,2}|facility\.[a-z][a-z0-9_-]{0,47})$/.test(
           a.slot,
         ) &&
         !sockets.has(a.slot),
@@ -446,7 +470,7 @@ export const astralDesignGuide = Object.freeze({
     objects:
       "至多 120 件视觉摆件。每件含 id、name、ref、at，可加 scale、flip、layer、surface。内置纹样可附 params。原家具仍按布局显示。",
     anchors:
-      "至多 120 个位置。给已存在的 plot.1–plot.9、visitor.1–visitor.999、facility.<kind> 定坐标。地块和设施可用 ref 选择外观。",
+      "至多 120 个位置。给已存在的 plot.1–plot.99、visitor.1–visitor.999、facility.<kind> 定坐标。地块和设施可用 ref 选择外观。",
     skins:
       "可选。按房间家具 id、作物 cropId 或实际设施 kind 选本地图元外观。家具仍保留已有入口与动作；居民继续用桌宠形象。",
     coordinates:
@@ -456,7 +480,7 @@ export const astralDesignGuide = Object.freeze({
     gradients:
       "内置 $glow-warm、$glow-cool 可用于图元填色和 window-light。旧图纸声明了同名色板色时仍使用该颜色。不可传入 SVG、url() 或自定义渐变。",
     preset:
-      "仅房间使用 tide、sun 或 star。用 version:1 与 preset 选择完整预设，可加覆盖：palette/skins 按键，definitions/objects 按 id，anchors 按 slot。旧显式图纸若省略 preset 仍使用原图；清除自定义后按角色形象恢复默认主题（若有）。",
+      "仅房间使用 tide、sun 或 star。用 version:1 与 preset 选择完整预设，可加覆盖：palette/skins 按键，definitions/objects 按 id，anchors 按 slot。预设摆件可用相同 id 替换或用新 id 新增，不能删除；旧显式图纸若省略 preset 仍使用原图；清除自定义后按角色形象恢复默认主题（若有）。",
     primitives:
       "ellipse: rx/ry/fill，path: d/fill（绝对 M/L/Q/C/Z），block: size=[宽,深,高]/faces=[顶,左,右]，use: ref。共用可选 xy/rotate/scale/opacity；ellipse/path 可加 stroke/weight。",
     renderingLimits:

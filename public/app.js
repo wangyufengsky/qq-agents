@@ -150,8 +150,8 @@ function fieldErrorHint(fields) {
       .join("；") + "。"
   );
 }
-async function api(url, data, method, signal) {
-  const r = await fetch(url, {
+async function api(url, data, method, signal, request = fetch) {
+  const r = await request(url, {
     signal,
     method: method || (data ? "POST" : "GET"),
     headers: {
@@ -869,7 +869,6 @@ function loadGardenPage(content) {
   const page = $("#garden-page");
   const message = page.querySelector("[data-garden-status]");
   async function load() {
-    page.setAttribute("aria-busy", "true");
     const shared = await globalThis.loadOptionalModule(
       "/garden-art/workspace.js",
       {
@@ -877,10 +876,9 @@ function loadGardenPage(content) {
         scripts: ["/garden-weather-ui.js", "/garden-ui.js"],
         status: message,
         message: "花园工作台加载失败。",
-        retry: load,
+        busy: page,
       },
     );
-    page.removeAttribute("aria-busy");
     if (!shared) return;
     message.textContent = "读取花园…";
     page.querySelector("[data-garden-refresh]").disabled = false;

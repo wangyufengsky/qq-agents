@@ -1,3 +1,4 @@
+import { readCredential } from "./home-api-lease.mjs";
 import { byId } from "./astral-map.mjs";
 import {
   createProjectionPoll,
@@ -18,14 +19,6 @@ export function createAstralSync({
   const status = byId("astral-status");
   let activeToken, scene, current, pendingWorld;
 
-  function credential() {
-    try {
-      return sessionStorage.getItem("qq-unified-token");
-    } catch {
-      return null;
-    }
-  }
-
   function hideAccess() {
     projection.invalidate("登录已失效或当前没有权限。", { login: true });
   }
@@ -34,7 +27,7 @@ export function createAstralSync({
     root: shell,
     clear(message, options) {
       current = activeToken = pendingWorld = undefined;
-      byId("astral-scene-status").replaceChildren();
+      globalThis.clearOptionalModuleNotice(byId("astral-scene-status"));
       gate.hidden = false;
       gate.removeAttribute("aria-busy");
       status.textContent = message;
@@ -42,12 +35,18 @@ export function createAstralSync({
       byId("astral-retry").hidden = !options?.retry;
       onClear();
     },
-    read: readWorld,
+    async read(signal) {
+      try {
+        await readWorld(signal);
+      } finally {
+        gate.removeAttribute("aria-busy");
+      }
+    },
   });
   const { refresh } = projection;
 
   async function readWorld(signal) {
-    const token = credential();
+    const token = readCredential();
     if (!token) {
       projection.invalidate("请先在管理台登录。", { login: true });
       return;
@@ -67,7 +66,7 @@ export function createAstralSync({
       signal: homeRequestSignal(signal),
     });
     const { response } = result;
-    if (projectionAccessDenied(response) || credential() !== token) {
+    if (projectionAccessDenied(response)) {
       hideAccess();
       return;
     }
@@ -78,7 +77,7 @@ export function createAstralSync({
         projection.invalidate("Gaia 世界尚未启用。", { retry: true });
         return;
       }
-      throw Error("ASTRAL_WORLD_UNAVAILABLE");
+      throw Error(error.error || "ASTRAL_WORLD_UNAVAILABLE");
     }
     const { paperProjection, ...value } = result.value;
     const placeId = routePlace();
@@ -92,21 +91,25 @@ export function createAstralSync({
       return;
     }
     if (!scene) {
+      status.textContent = "";
       scene = await globalThis.loadOptionalModule(
         new URL("./astral-scene.mjs", import.meta.url),
         {
           status: byId("astral-scene-status"),
           message: "暂时无法加载星屿画面。",
-          retry: refresh,
-          active: () => !signal.aborted,
+          busy: gate,
+          signal,
         },
       );
-      if (!scene && !signal.aborted) {
-        gate.removeAttribute("aria-busy");
-        status.textContent = "";
-      }
+      // A delayed module retry needs a fresh authorization response.
+      if (scene && !signal.aborted && result.signal.aborted)
+        return readWorld(signal);
     }
     if (!scene || signal.aborted) return;
+    if (readCredential() !== token) {
+      hideAccess();
+      return;
+    }
     activeToken = token;
     projection.renew();
     if (response.status !== 304) {
@@ -117,7 +120,7 @@ export function createAstralSync({
   }
 
   function authorizedToken() {
-    const token = credential();
+    const token = readCredential();
     if (token !== activeToken) return hideAccess();
     return token;
   }
@@ -142,15 +145,21 @@ export function createAstralSync({
   }
 
   async function loadLatestDesign({ signal, token, worldId, placeId }) {
-    const response = await fetch(worldEndpoint, {
+    const response = await globalThis.fetchBrowserResponse(worldEndpoint, {
       headers: { "x-admin-token": token },
       cache: "no-store",
       signal: homeRequestSignal(signal),
     });
-    if (projectionAccessDenied(response) || credential() !== token)
+    if (projectionAccessDenied(response)) {
       hideAccess();
-    if (!response.ok || credential() !== token) throw Error();
+      throw Error("UNAUTHORIZED");
+    }
     const data = await response.json();
+    if (!response.ok) throw Error(data.error || "ASTRAL_WORLD_UNAVAILABLE");
+    if (readCredential() !== token) {
+      hideAccess();
+      throw Error("UNAUTHORIZED");
+    }
     const latest =
       data.worldId === worldId &&
       data.places.find((entry) => entry.id === placeId && entry.canDesign);
@@ -160,7 +169,7 @@ export function createAstralSync({
 
   byId("astral-retry").onclick = () => void refresh();
   return {
-    credential,
+    credential: readCredential,
     authorizedToken,
     hideAccess,
     projection,

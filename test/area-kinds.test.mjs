@@ -98,6 +98,15 @@ test("an observatory can add a paper template, Astral art and an entry by regist
   const photoPlace = astralCurrentPublicIsland(runtime, "agent-0").place;
   assert.equal(photoPlace.kind, place.kind);
   assert.equal(photoPlace.name, place.name);
+  areaKinds[kind].label = "新观景台";
+  assert.equal(
+    astralWorld(runtime).places.find(({ id }) => id === kind).name,
+    "新观景台",
+  );
+  assert.equal(
+    astralCurrentPublicIsland(runtime, "agent-0").place.name,
+    "新观景台",
+  );
 
   let opened;
   const scene = renderAstralScene(
@@ -120,4 +129,25 @@ test("an observatory can add a paper template, Astral art and an entry by regist
   assert.equal(telescopePart.children[0].attributes.get("fill"), "#357885");
   telescope.listeners.get("click")();
   assert.equal(opened, "参观小册");
+});
+
+test("an unknown area shows its placeholder and warns once per type", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const document = { createElementNS: (_, tag) => new Element(tag) };
+  const place = { kind: "unregistered-test-area", name: "原名称" };
+  for (let render = 0; render < 2; render++) {
+    const scene = renderAstralScene(place, { document });
+    assert.equal(scene.attributes.get("aria-label"), "未知区域");
+  }
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [["未知区域类型", "unregistered-test-area"]],
+  );
+});
+
+test("a cold world includes its garden before cultivation is initialized", (t) => {
+  const { runtime } = fixture(t);
+  const garden = astralWorld(runtime).places.find(({ id }) => id === "garden");
+  assert.equal(garden.initialized, false);
+  assert.deepEqual(garden.cropIds, []);
 });

@@ -354,6 +354,10 @@ function editor() {
     const art = el("img");
     art.src = paperAssetUrl(asset);
     art.alt = "";
+    art.loading = "lazy";
+    art.decoding = "async";
+    art.width = 60;
+    art.height = 42;
     choice.append(art, el("span", "", asset.name));
     strip.append(choice);
   }
@@ -521,7 +525,7 @@ async function refresh(animate = false, signal, projectedPaper) {
       $("entry-toggle").disabled = false;
       $("edit-toggle").disabled = !envelope?.capabilities.write;
       if (signal) throw error;
-      activePoll()?.failed(() => refresh(animate));
+      activePoll()?.failed(error, () => refresh(animate));
     }
   }
 }
@@ -680,6 +684,7 @@ document.addEventListener("keydown", (event) => {
 });
 $("palette").onchange = () => {
   draft.palette = $("palette").value;
+  if (route.type === "room") draft.paletteSelected = true;
   dirty = true;
   pending = null;
   draw();
@@ -848,8 +853,8 @@ async function pollPaper(signal) {
     signal,
     standalonePoll,
   );
-  await standalonePoll.accept(result);
   if (!signal.aborted) standalonePoll.renew();
+  await standalonePoll.accept(result);
 }
 
 if (standalonePoll) {

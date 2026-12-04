@@ -723,7 +723,7 @@ function eventBody(state, view) {
   } else if (event.kind === "thief" && event.status === "open") {
     details = `<p>驱赶奖励 ${gardenMoney(event.reward)}。${event.targetCropId ? `日终会取走最多 ${event.cropLoss} 份${esc(gardenCropName(state, event.targetCropId))}。` : `日终会取走最多 ${event.cropLoss} 份收成，仓库没有收成时扣最多 ${gardenMoney(event.coinLoss)}。`}</p>`;
   } else if (event.kind === "weather_flip" && event.targetWeather) {
-    details = `<p>${esc(event.forecast?.name ?? state.weatherForecast?.name)} → ${esc(event.targetWeather.name)} · ${effect.hour}:00 切换</p><p>当前实况：${esc(state.weather.name)}。积水按日终实况结算。</p>`;
+    details = `<p>${esc(event.forecast?.name ?? state.weatherForecast?.name ?? "天气未定")} → ${esc(event.targetWeather.name ?? "天气未定")} · ${effect.hour}:00 切换</p><p>当前实况：${esc(state.weather.name ?? "天气未定")}。积水按日终实况结算。</p>`;
   } else if (event.kind === "blessing") {
     if (effect.effect === "earthworm") {
       const plot = state.plots.find((entry) => entry.id === outcome.plotId);

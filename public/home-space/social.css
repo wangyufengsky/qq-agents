@@ -50,7 +50,7 @@
 #reader[data-kind="social"] h3 {
   overflow-wrap: anywhere;
 }
-@media (max-width: 640px) {
+@media (--home-compact) {
   .social-usage {
     grid-template-columns: 1fr;
   }
