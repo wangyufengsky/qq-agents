@@ -22,7 +22,7 @@
 
 - 受保护工作（`@work:*`）与私密社交来源（`social:*`，含递归与冻结快照引用）始终在所有外网入口最先拒绝（`PROTECTED_WORK_OUTBOUND_DENIED` / `SOCIAL_SOURCE_DENIED`），固定公开读取也不例外；
 - 固定公开入口（`app_browse`/`app_boards`/`app_read`/`app_comments` 固定频道或已存档平台结果）不含模型生成的查询文本；通过上述受保护工作与私密社交检查后可直接放行；
-- 不含非同仓私有仓库来源时，当前人类 `requestEventId` 明确请求的精确地址/命令，以及 `network.publicUrls` 中登记的精确 URL 也可直接放行；对受管桌面浏览器（`@desktop` 与已获桌面目标授权的正常 `@world` 的 `desktop_browser_control`），`network.publicUrls` 仅授权只读 `navigate`/`observe`，`fill` 或触发 `POST` 的 `click` 等带正文写入仍须开启 `network.autonomous` 或管理台精确批准；持有非同仓私有仓库来源时，此类出站请求与一般自主联网均被拒，必须管理台精确批准（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`）；
+- 不含非同仓私有仓库来源时，当前人类 `requestEventId` 明确请求的精确地址/命令，以及 `network.publicUrls` 中登记的精确 URL 也可直接放行；对受管桌面浏览器（`@desktop` 与已获桌面目标授权的正常 `@world` 的 `desktop_browser_control`），`network.publicUrls` 与 `navigate` 传入本轮已认证管理员消息 `requestEventId` 均仅授权只读 `navigate`/`observe`（重定向仍逐跳检查），`fill` 或触发 `POST` 的 `click` 等带正文写入仍须开启 `network.autonomous` 或管理台精确批准；持有非同仓私有仓库来源时，此类出站请求与一般自主联网均被拒，必须管理台精确批准（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`）；
 - 除上述固定/人类明确请求/已登记 URL 豁免外，持有本地运维或非同仓私有仓库来源时，无论是否开启 `network.autonomous`，都必须管理台精确批准（`PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED`）；
 - 无受保护来源时，未开启 `network.autonomous` 仅允许固定公开入口、精确 `network.publicUrls` 或当前人类 `requestEventId` 请求，其他请求返回 `AUTONOMOUS_NETWORK_REQUIRED`（可由管理员开启自主联网或在管理台精确批准），不再因普通聊天记录误报来源污染；
 - 管理员为该角色开启 `network.autonomous`：持续允许普通公开网页读取（含 `web_fetch` 以及 `@desktop`/已获桌面目标授权的正常 `@world` 的 `desktop_browser_control`）、已启用平台的搜索/浏览/正文/评论和后端白名单中的外部工具调用。模型可以自行组织查询，无需当前人类消息、命令或逐次批准。该授权允许向外部服务提交查询内容；来源记录仍保留，关闭后立即恢复策略检查。运维来源与 `audioInput` 媒体外发不在此授权内，凭据、内网和 MCP URL 委托检查始终先执行。
@@ -45,15 +45,15 @@
 
 未开启持续权限时，工具参数 `requestEventId` 是消息来源引用，不能由模型声明 `userInitiated: true` 替代。支持：
 
-| 人类当前消息                                | 对应请求                                                        |
-| ------------------------------------------- | --------------------------------------------------------------- |
-| `请打开 https://example.com/public?q=hello` | 该精确 URL 的 `web_fetch`，或对应记录的 `app_read/app_comments` |
-| `/search zhihu 公共话题`                    | 知乎搜索原样查询                                                |
-| `请在知乎搜索「公共话题」`                  | 同上；支持五个平台名称                                          |
-| `/browse zhihu recommend`                   | 指定平台/入口；board 入口附板块名                               |
-| `帮我测试知乎能不能浏览`、`测试所有平台`    | 对应平台的默认浏览入口；B站/贴吧为热门，其他为推荐              |
-| `/boards heybox`                            | 小黑盒板块目录                                                  |
-| `/mcp 服务ID 工具名 {"query":"公共话题"}`   | 精确 JSON 参数；服务与工具仍须管理员白名单                      |
+| 人类当前消息                                | 对应请求                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `请打开 https://example.com/public?q=hello` | 该精确 URL 的 `web_fetch`、`desktop_browser_control(navigate)` 只读导航，或对应记录的 `app_read/app_comments` |
+| `/search zhihu 公共话题`                    | 知乎搜索原样查询                                                                                              |
+| `请在知乎搜索「公共话题」`                  | 同上；支持五个平台名称                                                                                        |
+| `/browse zhihu recommend`                   | 指定平台/入口；board 入口附板块名                                                                             |
+| `帮我测试知乎能不能浏览`、`测试所有平台`    | 对应平台的默认浏览入口；B站/贴吧为热门，其他为推荐                                                            |
+| `/boards heybox`                            | 小黑盒板块目录                                                                                                |
+| `/mcp 服务ID 工具名 {"query":"公共话题"}`   | 精确 JSON 参数；服务与工具仍须管理员白名单                                                                    |
 
 这些是未开启自主联网时的明确请求入口，不是任意自然语言意图识别。语义含糊、跨轮指代或改写查询仍需持续权限或管理台具体批准；已开启自主联网的角色不能继续要求人类使用这些命令。消息中的引用、其他聊天和同伴发言不能冒充当前人类请求。
 

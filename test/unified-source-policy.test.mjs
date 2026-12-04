@@ -7,6 +7,8 @@ import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { config, fixture, context } from "./helpers.mjs";
 import { DesktopStatusCards } from "../src/home/desktop-status-card.mjs";
 import { DesktopBrowser } from "../src/home/desktop-browser.mjs";
+import { runDesktopTurn } from "../src/home/desktop-unified-turn.mjs";
+import { DESKTOP_ADMINISTRATOR } from "../src/home/desktop-archive.mjs";
 import { assertHomeSceneMedia } from "../src/home/scene-media.mjs";
 import { HomeSourceDenied } from "../src/home/rooms.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
@@ -1703,6 +1705,147 @@ test("@desktop managed browser uses one canonical approval across preflight and 
   assert.equal(cdpSent.at(-1)?.params?.errorReason, "BlockedByClient");
 });
 
+test("authenticated unified @desktop turn (runDesktopTurn) wires presented administrator messages into desktopHumanMessages without manual ctx injection", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  agent.tools.push(DESKTOP_BROWSER_CONTROL);
+  agent.network.autonomous = false;
+  agent.network.publicUrls = [];
+
+  const roomEpoch = randomUUID();
+  const visit = { agentId: "agent-0", visitId: randomUUID() };
+  const host = f.runtime.desktopVisits;
+  host.client = { id: "unified-desktop-client", close() {} };
+  host.connected = () => true;
+  host.live = {
+    room: { epoch: roomEpoch },
+    visits: new Map([["agent-0", visit]]),
+    here: () => [{ id: "agent-0" }],
+    say: () => ({ status: "published" }),
+    close() {},
+  };
+  host.notify = () => {};
+
+  const navigated = [];
+  const filled = [];
+  const fakeDriver = {
+    async open() {
+      return {
+        async navigate(url, _signal, authorize) {
+          authorize?.(url, undefined, "network");
+          navigated.push(url);
+          return { title: "Unified Human Guide", url };
+        },
+        async fill(ref, text, _signal, authorize) {
+          authorize?.("https://unified-human.example/guide", text);
+          filled.push({ ref, text });
+          return {
+            title: "Filled",
+            url: "https://unified-human.example/guide",
+          };
+        },
+        async close() {},
+      };
+    },
+  };
+  const browser = new DesktopBrowser(host, { managedDriver: fakeDriver });
+  host.browser = browser;
+  const grantRecord = {
+    grantId: randomUUID(),
+    targetId: randomUUID(),
+    agentId: "agent-0",
+    origin: "https://unified-human.example",
+    roomEpoch,
+  };
+  browser.change("browser-grant", grantRecord);
+
+  // Archive an authenticated administrator message containing a public URL and load it through real opening messages.
+  const published = host.archive.publish({
+    actor: DESKTOP_ADMINISTRATOR,
+    speakerType: "administrator",
+    speaker: "管理员",
+    text: "请只读看一下 https://unified-human.example/guide 的内容",
+    now: f.runtime.now(),
+    present: ["agent-0"],
+    identities: { "agent-0": "10000" },
+    targets: ["agent-0"],
+    attachments: [],
+    turnId: randomUUID(),
+  });
+  const pendingMessages = host.archive.pending("agent-0", published.messageId);
+  assert.equal(pendingMessages.length, 1);
+
+  let forgedError = null;
+  let fillError = null;
+  let navResult = null;
+  const backend = f.runtime.backendConnections.adapter(agent);
+  backend.runDesktop = async ({ prompt, socialContextToken }) => {
+    const turnCtx = f.runtime.capabilities.get(socialContextToken);
+    assert.ok(
+      turnCtx,
+      "unified desktop turn must register live capability ctx",
+    );
+    // Extract the presented administrator message id directly from the prompt delivered to the model.
+    assert.match(prompt, /https:\/\/unified-human\.example\/guide/);
+    const presentedId = pendingMessages[0].id;
+    assert.ok(prompt.includes(presentedId));
+
+    // 1. Forged / non-current requestEventId is rejected (0 navigations).
+    try {
+      await f.runtime.callTool(turnCtx, DESKTOP_BROWSER_CONTROL, {
+        action: "navigate",
+        url: "https://unified-human.example/guide",
+        requestEventId: "forged-not-presented",
+        grantId: grantRecord.grantId,
+      });
+    } catch (error) {
+      forgedError = error;
+    }
+    assert.equal(navigated.length, 0);
+
+    // 2. Presented authenticated administrator message ID authorizes read-only navigate (1 navigation).
+    navResult = await f.runtime.callTool(turnCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://unified-human.example/guide",
+      requestEventId: presentedId,
+      grantId: grantRecord.grantId,
+    });
+
+    // 3. Write action (fill) on the SAME URL still requires autonomous network or exact grant (0 fills).
+    try {
+      await f.runtime.callTool(turnCtx, DESKTOP_BROWSER_CONTROL, {
+        action: "fill",
+        ref: "input-1",
+        text: "attempt write",
+        grantId: grantRecord.grantId,
+      });
+    } catch (error) {
+      fillError = error;
+    }
+  };
+
+  await runDesktopTurn(
+    host,
+    {
+      actor: "agent-0",
+      kind: "chat",
+      desktopUnified: true,
+      startedAt: f.runtime.now(),
+      people: [{ id: "agent-0", name: agent.name }],
+      messages: pendingMessages,
+      events: [{ kind: "message", speaker: "administrator" }],
+      isCurrent: () => true,
+    },
+    new AbortController().signal,
+  );
+
+  assert.match(forgedError?.message || "", /AUTONOMOUS_NETWORK_REQUIRED/);
+  assert.equal(navResult?.title, "Unified Human Guide");
+  assert.deepEqual(navigated, ["https://unified-human.example/guide"]);
+  assert.match(fillError?.message || "", /AUTONOMOUS_NETWORK_REQUIRED/);
+  assert.equal(filled.length, 0);
+});
+
 test("Qzone approval binds resolved recursive operations sources, publishes once after approval, and rejects newly upgraded protected ancestry", async (t) => {
   const f = setupFull(t);
   const mem = f.store.bind("agent-0");
@@ -2044,11 +2187,21 @@ test("model-exported tool discovery specs match synced network, profile, qzone, 
   );
   assert.ok(worldBrowser);
   assert.match(worldBrowser.description, /network\.publicUrls/);
+  assert.match(worldBrowser.description, /requestEventId/);
   assert.match(worldBrowser.description, /只读 navigate\/observe/);
   assert.match(worldBrowser.description, /fill 或触发 POST 的 click/);
   assert.match(worldBrowser.description, /普通聊天与个人日记不阻断联网/);
+  const worldNavigateBranch = (
+    worldBrowser.inputSchema.anyOf ||
+    worldBrowser.inputSchema.oneOf ||
+    []
+  ).find((branch) => branch?.properties?.action?.const === "navigate");
+  assert.ok(
+    worldNavigateBranch?.properties?.requestEventId,
+    "desktop_browser_control navigate schema must expose requestEventId",
+  );
 
-  // Non-unified DESKTOP_BROWSER_CONTROL spec matches the same read-only publicUrls vs write rule.
+  // Non-unified DESKTOP_BROWSER_CONTROL spec matches the same read-only publicUrls, requestEventId, and write rule.
   const legacyBrowserSpecs = toolSpecs([DESKTOP_BROWSER_CONTROL], {
     desktopUnified: false,
     context: false,
@@ -2057,8 +2210,18 @@ test("model-exported tool discovery specs match synced network, profile, qzone, 
     (s) => s.name === DESKTOP_BROWSER_CONTROL,
   );
   assert.ok(legacyBrowser);
+  assert.match(legacyBrowser.description, /requestEventId/);
   assert.match(legacyBrowser.description, /只读 navigate\/observe/);
   assert.match(legacyBrowser.description, /fill 或触发 POST 的 click/);
+  const legacyNavigateBranch = (
+    legacyBrowser.inputSchema.anyOf ||
+    legacyBrowser.inputSchema.oneOf ||
+    []
+  ).find((branch) => branch?.properties?.action?.const === "navigate");
+  assert.ok(
+    legacyNavigateBranch?.properties?.requestEventId,
+    "legacy desktop_browser_control navigate schema must expose requestEventId",
+  );
 
   // @world / privateMail DESKTOP_ROLE_MAIL specs align with ordinary chat/desktop observation non-blocking wording.
   const worldMailSpec = toolSpecs([DESKTOP_ROLE_MAIL], {

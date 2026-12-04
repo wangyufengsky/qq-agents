@@ -2350,20 +2350,7 @@ export class DesktopHost {
           return { status: "recorded" };
         },
       });
-      // Only the new input prepared for this visit can authorize body actions
-      // and server-verified current administrator URLs for read-only navigation.
-      const adminMessages = new Map();
-      for (const message of request.messages || []) {
-        if (
-          message.speakerType !== "administrator" ||
-          typeof message.text !== "string"
-        )
-          continue;
-        if (message.id) adminMessages.set(message.id, message.text);
-        if (message.messageId)
-          adminMessages.set(message.messageId, message.text);
-      }
-      if (adminMessages.size) ctx.desktopHumanMessages = adminMessages;
+      // Only the new input prepared for this visit can authorize body actions.
       ctx.desktopBodyInputAt = activity
         ? request.startedAt
         : request.messages?.findLast(

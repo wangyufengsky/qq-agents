@@ -860,6 +860,448 @@ test("formal independent public App images work as avatars without approval, whi
   assert.equal(f.calls.length, 1);
 });
 
+test("App-derived cover images bind full live App/chat provenance, enforce recall precedence over grants, and detect late FileStore QQ sources", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const agent = f.runtime.agent("agent-0");
+  agent.apps.enabled = true;
+  agent.apps.platforms = ["zhihu"];
+  agent.files.enabled = true;
+  agent.files.download = true;
+  agent.tools.push("app_image", "file_download");
+  f.runtime.files = new FileStore(path.join(f.root, "files"));
+  f.ctx.allowedTools = [
+    ...f.runtime.toolsFor(agent, OWNER),
+    "app_image",
+    "file_download",
+  ];
+
+  // 1. App cover derived from a chat share card: approval binds the resolved chat event ID;
+  // adding a new source to the App record invalidates the prior grant (0 uploads).
+  const chatCardEvt = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    messageId: "msg-app-card-recall-1",
+    senderId: "30001",
+    body: "[分享卡片]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      segments: [],
+    },
+    dedupe: "app-card-origin-chat",
+  });
+  const secondChatEvt = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    senderId: "30001",
+    body: "追加上下文",
+    payload: {},
+    dedupe: "app-card-extra-chat",
+  });
+  const cardAppObs = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "来自群卡片的文章",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "来自群卡片的文章",
+        source: { conversation: "group:20000", eventId: chatCardEvt.id },
+        images: ["https://cdn.example/card-cover.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "card-app-obs-1",
+  });
+  const cardBytes = Buffer.concat([png, Buffer.from("card-app-cover")]);
+  f.runtime.files.download = async () => ({
+    buffer: cardBytes,
+    name: "card-cover.png",
+  });
+  const savedCardCover = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: cardAppObs.id,
+    index: 0,
+  });
+
+  await assert.rejects(
+    update(f, { requestId: "card-cover-1", mediaId: savedCardCover.mediaId }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  const pendingCard = f.ctx.disclosureRequest;
+  assert.ok(
+    pendingCard?.records?.includes(chatCardEvt.id),
+    "approval binding must include chat origin traced through App record",
+  );
+  f.runtime.grant({
+    approvalId: pendingCard.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pendingCard.records,
+    requestId: pendingCard.requestId,
+  });
+
+  // Mutate the App record to add a second chat source -> prior grant MUST be invalidated (0 uploads).
+  const expandedPayload = {
+    app: {
+      ok: true,
+      origin: "app-browser",
+      platform: "zhihu",
+      title: "来自群卡片的文章",
+      source: { conversation: "group:20000", eventId: chatCardEvt.id },
+      evidence: [secondChatEvt.id],
+      images: ["https://cdn.example/card-cover.png"],
+    },
+  };
+  f.mem.db
+    .prepare("UPDATE events SET payload=? WHERE agent_id=? AND id=?")
+    .run(JSON.stringify(expandedPayload), "agent-0", cardAppObs.id);
+  await assert.rejects(
+    update(f, {
+      requestId: "card-cover-after-expand",
+      mediaId: savedCardCover.mediaId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  assert.ok(f.ctx.disclosureRequest?.records?.includes(secondChatEvt.id));
+
+  // 2. Approve the expanded App cover, enqueue it, then record a trusted QQ recall notice
+  // on the original chat card event -> recall takes precedence over the granted approval (0 uploads).
+  const pendingExpanded = f.ctx.disclosureRequest;
+  f.runtime.grant({
+    approvalId: pendingExpanded.approvalId,
+    agentId: "agent-0",
+    conversation: OWNER,
+    ids: pendingExpanded.records,
+    requestId: pendingExpanded.requestId,
+  });
+  let releaseBlocker;
+  const blockerEntered = new Promise((resolve) => {
+    const orig = f.transport.updateProfile;
+    f.transport.updateProfile = async (change) => {
+      if (change.nickname === "card-queue-blocker") {
+        resolve();
+        await new Promise((r) => {
+          releaseBlocker = r;
+        });
+      }
+      return orig(change);
+    };
+  });
+  const blocker = update(f, {
+    requestId: "card-blocker",
+    nickname: "card-queue-blocker",
+  });
+  await blockerEntered;
+  const queuedCardCover = update(f, {
+    requestId: "card-cover-queued-recall",
+    mediaId: savedCardCover.mediaId,
+  });
+  const recallNotice = f.mem.append({
+    connectionId: "qq-0",
+    conversation: "group:20000",
+    kind: "message.recalled",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    senderId: "30001",
+    body: "[消息已撤回]",
+    payload: {
+      trustedInput: true,
+      messageNamespace: "onebot",
+      targetMessageId: "msg-app-card-recall-1",
+    },
+    dedupe: "card-recall-notice-1",
+  });
+  f.mem.db
+    .prepare(
+      "INSERT INTO event_links(agent_id,connection_id,conversation,source_seq,relation,target_message_id) VALUES(?,?,?,?,?,?)",
+    )
+    .run(
+      "agent-0",
+      "qq-0",
+      "group:20000",
+      recallNotice.seq,
+      "recall-notice",
+      "msg-app-card-recall-1",
+    );
+  releaseBlocker();
+  await blocker;
+  await assert.rejects(queuedCardCover, /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.equal(
+    f.calls.filter((call) => call.image).length,
+    0,
+    "recalled original chat event traced via App record must override existing grant",
+  );
+
+  // 3. Independent public App image whose underlying FileStore record later gains a QQ source
+  // while queued is caught live by pre-send validate (0 avatar uploads).
+  const pubAppObs = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "独立公开封面",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "独立公开封面",
+        images: ["https://cdn.example/independent-cover.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "pub-app-file-mutation",
+  });
+  const pubBytes = Buffer.concat([png, Buffer.from("independent-file-watch")]);
+  f.runtime.files.download = async () => ({
+    buffer: pubBytes,
+    name: "independent-cover.png",
+  });
+  const savedPub = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: pubAppObs.id,
+    index: 0,
+  });
+  let releaseFileBlocker;
+  const fileBlockerEntered = new Promise((resolve) => {
+    const orig = f.transport.updateProfile;
+    f.transport.updateProfile = async (change) => {
+      if (change.nickname === "file-queue-blocker") {
+        resolve();
+        await new Promise((r) => {
+          releaseFileBlocker = r;
+        });
+      }
+      return orig(change);
+    };
+  });
+  const fileBlocker = update(f, {
+    requestId: "file-blocker",
+    nickname: "file-queue-blocker",
+  });
+  await fileBlockerEntered;
+  const queuedPub = update(f, {
+    requestId: "pub-avatar-late-file-qq",
+    mediaId: savedPub.mediaId,
+  });
+  // Add a QQ attachment source to the underlying FileStore entry while the avatar upload is queued.
+  f.runtime.files.put(
+    "agent-0",
+    pubBytes,
+    "independent-cover.png",
+    agent.files,
+    {
+      kind: "qq-attachment",
+      conversation: OWNER,
+      eventId: "evt-late-file-qq-source",
+    },
+  );
+  releaseFileBlocker();
+  await fileBlocker;
+  await assert.rejects(queuedPub, /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/);
+  assert.equal(
+    f.calls.filter((call) => call.image).length,
+    0,
+    "late QQ source added to underlying FileStore record must block avatar upload",
+  );
+});
+
+test("all-public App continuation chains allow avatar upload without approval, while chat-ancestor and broken-parent App chains stay blocked", async (t) => {
+  const f = setup(t, { profile: true, profileMaxPerDay: 10 });
+  const agent = f.runtime.agent("agent-0");
+  agent.apps.enabled = true;
+  agent.apps.platforms = ["zhihu"];
+  agent.files.enabled = true;
+  agent.files.download = true;
+  agent.network.autonomous = true;
+  agent.tools.push("app_read", "app_image", "file_download");
+  f.runtime.files = new FileStore(path.join(f.root, "files"));
+  f.ctx.allowedTools = [
+    ...f.runtime.toolsFor(agent, OWNER),
+    "app_read",
+    "app_image",
+    "file_download",
+  ];
+
+  // 1. Formal App continuation read flow: public parent App record -> app_read child record (evidence=[parent]) -> app_image -> qq_profile_update.
+  const parentPublicApp = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "公开热门列表项",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        key: "zhihu:post:1",
+        url: "https://www.zhihu.com/question/1",
+        title: "公开热门列表项",
+      },
+    },
+    origin: "app-browser",
+    dedupe: "public-parent-app-1",
+  });
+  const childBytes = Buffer.concat([
+    png,
+    Buffer.from("continued-public-cover"),
+  ]);
+  f.runtime.files.download = async () => ({
+    buffer: childBytes,
+    name: "continued-cover.png",
+  });
+  // Install a stub App adapter so formal app_read creates a real continuation child record with evidence: [parentPublicApp.id].
+  f.runtime.apps = undefined;
+  const { appService } = await import("../src/apps/tools.mjs");
+  const svc = appService(f.runtime);
+  svc.adapter = {
+    async perform() {
+      return {
+        coverage: "detail",
+        items: [
+          {
+            key: "zhihu:post:1",
+            platform: "zhihu",
+            title: "续读全文",
+            text: "公开正文",
+            url: "https://www.zhihu.com/question/1",
+            images: ["https://cdn.example/continued-cover.png"],
+            commentId: null,
+          },
+        ],
+      };
+    },
+  };
+  const continued = await f.runtime.callTool(f.ctx, "app_read", {
+    recordId: parentPublicApp.id,
+  });
+  const childRecordId = continued.items?.[0]?.recordId || continued.recordId;
+  assert.ok(childRecordId, "formal app_read must return a child recordId");
+  const savedContinued = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: childRecordId,
+    index: 0,
+  });
+  const okContinued = await update(f, {
+    requestId: "continued-public-avatar-ok",
+    mediaId: savedContinued.mediaId,
+  });
+  assert.equal(okContinued.status, "sent");
+  assert.equal(f.calls.length, 1);
+
+  // 2. Continuation chain whose parent App record came from a chat event -> blocked (0 extra uploads).
+  const chatParent = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "聊天卡片父记录",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "聊天卡片父记录",
+        source: { conversation: "group:20000", eventId: "evt-parent-chat" },
+      },
+    },
+    origin: "app-browser",
+    dedupe: "chat-ancestor-parent-app",
+  });
+  const chatChild = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "续读子记录",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "续读子记录",
+        evidence: [chatParent.id],
+        images: ["https://cdn.example/chat-child.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "chat-ancestor-child-app",
+  });
+  const chatChildBytes = Buffer.concat([png, Buffer.from("chat-child-img")]);
+  f.runtime.files.download = async () => ({
+    buffer: chatChildBytes,
+    name: "chat-child.png",
+  });
+  const savedChatChild = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: chatChild.id,
+    index: 0,
+  });
+  await assert.rejects(
+    update(f, {
+      requestId: "chat-ancestor-avatar-blocked",
+      mediaId: savedChatChild.mediaId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
+
+  // 3. Continuation record referencing a missing/unverifiable parent ID -> conservatively blocked (0 extra uploads).
+  const brokenChild = f.mem.append({
+    connectionId: "qq-0",
+    conversation: OWNER,
+    kind: "app.observation",
+    direction: "internal",
+    status: "observed",
+    body: "断链旧档",
+    payload: {
+      app: {
+        ok: true,
+        origin: "app-browser",
+        platform: "zhihu",
+        title: "断链旧档",
+        evidence: ["missing-parent-app-id"],
+        images: ["https://cdn.example/broken-child.png"],
+      },
+    },
+    origin: "app-browser",
+    dedupe: "broken-parent-child-app",
+  });
+  const brokenBytes = Buffer.concat([png, Buffer.from("broken-child-img")]);
+  f.runtime.files.download = async () => ({
+    buffer: brokenBytes,
+    name: "broken-child.png",
+  });
+  const savedBroken = await f.runtime.callTool(f.ctx, "app_image", {
+    recordId: brokenChild.id,
+    index: 0,
+  });
+  await assert.rejects(
+    update(f, {
+      requestId: "broken-parent-avatar-blocked",
+      mediaId: savedBroken.mediaId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 1);
+});
+
 test("queued avatar upload re-validates full latest media protection and scene sharing before transport send", async (t) => {
   const socialMarker =
     "social:11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222";

@@ -74,7 +74,7 @@ export function toolSpecs(
             : schema;
       const controlDescription = nativeControl
         ? "在获准的本机窗口操作。request 可向主人请求控制窗口（target=window）或现有浏览器（target=browser），等待主人在小窝工具中选择目标并授权。grants 返回当前授权和本次到访中每类目标最近一次申请的状态 pending、granted 或 denied。requestId 标识申请，grantId 标识授权。有多个目标时填写 grantId。先 observe 获取当轮元素引用，再 click、set-value 或 scroll。revoke 撤销你自己的指定授权。发出后结果未确认时勿自动重试。"
-        : "在后台独立标签页中操作。操作主人已打开的浏览器窗口使用 desktop_native_control。grants 列出你自己的授权。有多个目标时填写 grantId。使用 navigate 或 observe 获取当轮元素引用，再 click 或 fill。联网遵循角色独立联网策略：已登记的精确公开网址（network.publicUrls）仅授权只读 navigate/observe，fill 或触发 POST 的 click 等写入需开启自主联网或当轮精确批准；普通聊天与个人日记不阻断联网，受保护来源仍受限。fill 成功返回操作后的页面观察；ACTION_UNCONFIRMED 表示结果未知，先重新 observe 核对。close 关闭浏览器目标，revoke 撤销你自己的指定授权。";
+        : "在后台独立标签页中操作。操作主人已打开的浏览器窗口使用 desktop_native_control。grants 列出你自己的授权。有多个目标时填写 grantId。使用 navigate 或 observe 获取当轮元素引用，再 click 或 fill。联网遵循角色独立联网策略：已登记的精确公开网址（network.publicUrls）或当轮已认证主人/管理员消息明确包含该精确公开网址时（navigate 传该消息的 requestEventId）仅授权只读 navigate/observe，重定向仍逐跳检查，fill 或触发 POST 的 click 等写入需开启自主联网或当轮精确批准；普通聊天与个人日记不阻断联网，受保护来源仍受限。fill 成功返回操作后的页面观察；ACTION_UNCONFIRMED 表示结果未知，先重新 observe 核对。close 关闭浏览器目标，revoke 撤销你自己的指定授权。";
       const body = name === DESKTOP_BODY_CONTROL;
       const legacyBody = body && !desktopBodyV2;
       const bodyDescription =

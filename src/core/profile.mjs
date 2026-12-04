@@ -77,56 +77,6 @@ export async function readProfile(runtime, ctx) {
   return { accountId: connection.accountId, ...(await transport.profile()) };
 }
 
-/** Collect server-recorded provenance IDs attached to a media metadata record.
- * @param {any} meta @returns {string[]} */
-function avatarSourceIds(meta) {
-  return [
-    meta?.id,
-    meta?.sourceEventId,
-    meta?.eventId,
-    meta?.appRecordId,
-    ...(Array.isArray(meta?.sources) ? meta.sources : []).flatMap(
-      (/** @type {any} */ s) => [s?.eventId, s?.sourceEventId, s?.recordId],
-    ),
-  ].filter((id) => typeof id === "string");
-}
-
-/** Verify whether a media record comes from a server-recorded independent public
- * App observation (origin === "app-browser", no chat source/evidence, allowed by
- * recallBoundary and unrestricted).
- * @param {any} runtime @param {any} ctx @param {any} meta */
-function isVerifiedPublicAppMedia(runtime, ctx, meta) {
-  if (meta?.kind !== "app-image" || typeof meta.appRecordId !== "string")
-    return false;
-  const row = runtime.memory.db
-    .prepare(
-      "SELECT * FROM events WHERE agent_id=? AND id=? AND kind='app.observation'",
-    )
-    .get(ctx.agentId, meta.appRecordId);
-  if (!row) return false;
-  const payload = JSON.parse(row.payload || "{}");
-  const app = payload.app;
-  if (
-    !app ||
-    app.origin !== "app-browser" ||
-    app.source ||
-    (Array.isArray(app.evidence) && app.evidence.length > 0)
-  )
-    return false;
-  if (
-    !recallBoundary(runtime, ctx).allowed({
-      id: row.id,
-      conversation: row.conversation,
-      payload,
-    })
-  )
-    return false;
-  return !restrictedSources(runtime, ctx, {
-    ids: [row.id],
-    allowPrivateRepositoryInContext: false,
-  }).restricted;
-}
-
 /** Build the exact-image disclosure request and deterministic requestId bound to
  * agentId, public-avatar action, mediaId, content sha256, and sorted sources.
  * @param {string} agentId @param {string} mediaId @param {string} sha256 @param {string[]} records */
@@ -148,37 +98,203 @@ function avatarDisclosureBinding(agentId, mediaId, sha256, records) {
   return { records: sorted, request, requestId };
 }
 
-/** Validate full public-avatar authorization on a freshly read media object and bytes:
- * - recall boundary + room-scene sharing permission
- * - trusted QQ recall notice / self-recall / deleted tombstone checks on source events
- * - direct and recursive protected operations / private repositories / social-private sources
- * - server-verified independent public App images vs chat-audience / mixed / unknown-origin media
- * - exact-image disclosure grant bound to (agentId, public-avatar, mediaId, sha256, sources).
- * @param {any} runtime @param {any} ctx @param {any} meta @param {Buffer} image */
-function assertAvatarAuthorized(runtime, ctx, meta, image) {
-  if (!meta) throw Error("MEDIA_NOT_FOUND");
-  if (!AVATAR_TYPES.has(meta.mimeType)) throw Error("PROFILE_AVATAR_INVALID");
-  if (image.length > AVATAR_MAX_BYTES) throw Error("IMAGE_TOO_LARGE");
-  recallBoundary(runtime, ctx).assert(meta);
-  assertHomeSceneMedia(runtime, ctx, meta, { sharing: true });
-
+/** Check whether an App observation chain (including continuation evidence links)
+ * consists exclusively of verifiable public app-browser records with no chat
+ * ancestors, no missing parents, and no protected sources.
+ * @param {any} runtime @param {any} ctx @param {string} rootAppId */
+export function isPublicAppObservationChain(runtime, ctx, rootAppId) {
+  if (typeof rootAppId !== "string" || !rootAppId) return false;
   const db = runtime.memory.db;
   const eventLookup = db.prepare(
     "SELECT * FROM events WHERE agent_id=? AND id=?",
   );
-  // Enforce QQ recall notices and tombstones on every referenced source event
-  // both at preflight and right before transport upload.
-  const referencedEventIds = [
-    ...new Set(
-      [
-        meta.sourceEventId,
-        meta.eventId,
-        ...(Array.isArray(meta.sources) ? meta.sources : []).flatMap(
-          (/** @type {any} */ s) => [s?.eventId, s?.sourceEventId],
-        ),
-      ].filter((id) => typeof id === "string"),
-    ),
+  const visited = new Set();
+  const queue = [rootAppId];
+  const boundary = recallBoundary(runtime, ctx);
+  while (queue.length) {
+    const id = queue.pop();
+    if (typeof id !== "string" || visited.has(id)) continue;
+    visited.add(id);
+    const row = eventLookup.get(ctx.agentId, id);
+    if (!row || row.kind !== "app.observation") return false;
+    const payload = JSON.parse(row.payload || "{}");
+    const app = payload.app;
+    if (!app || app.origin !== "app-browser" || app.source) return false;
+    if (
+      row.status === "recalled" ||
+      row.status === "deleted" ||
+      payload.recalled ||
+      !boundary.allowed({
+        id: row.id,
+        conversation: row.conversation,
+        payload,
+      })
+    )
+      return false;
+    if (
+      restrictedSources(runtime, ctx, {
+        ids: [row.id],
+        allowPrivateRepositoryInContext: false,
+      }).restricted
+    )
+      return false;
+    const parents = [
+      ...(Array.isArray(app.evidence) ? app.evidence : []),
+      ...(Array.isArray(payload.evidence) ? payload.evidence : []),
+    ];
+    for (const parentId of parents) {
+      if (typeof parentId !== "string") return false;
+      if (!visited.has(parentId)) queue.push(parentId);
+    }
+  }
+  return visited.size > 0;
+}
+
+/** Single live full-provenance resolver shared by preflight, exact-image grant
+ * binding, and pre-upload deliver validation.
+ * Recursively expands:
+ * - latest media metadata (sources[] and legacy top-level fields)
+ * - latest underlying FileStore metadata (when fileId is present)
+ * - live App observation chains (app.source and app.evidence / payload.evidence)
+ *   all the way to every chat event and public parent App record.
+ * @param {any} runtime @param {any} ctx @param {any} meta */
+function resolveAvatarProvenance(runtime, ctx, meta) {
+  const db = runtime.memory.db;
+  const eventLookup = db.prepare(
+    "SELECT * FROM events WHERE agent_id=? AND id=?",
+  );
+  const boundary = recallBoundary(runtime, ctx);
+
+  /** @type {any} */
+  let fileMeta = null;
+  if (typeof meta.fileId === "string" && runtime.files) {
+    try {
+      fileMeta = runtime.files.metadata(ctx.agentId, meta.fileId);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "FILE_REMOVED_PROTECTED" || code === "FILE_ACCESS_DENIED")
+        throw Error("RECALL_SOURCE_NOT_ALLOWED", { cause: error });
+      if (code !== "FILE_NOT_FOUND") throw error;
+    }
+    if (fileMeta) boundary.assert(fileMeta);
+  }
+
+  const entries = [
+    ...(Array.isArray(meta.sources) ? meta.sources : []),
+    ...(Array.isArray(fileMeta?.sources) ? fileMeta.sources : []),
+    ...(meta.conversation || meta.sourceEventId || meta.eventId
+      ? [
+          {
+            conversation: meta.conversation,
+            eventId: meta.sourceEventId || meta.eventId || null,
+            type: meta.sourceType,
+          },
+        ]
+      : []),
   ];
+
+  /** @type {Set<string>} */
+  const referencedEventIds = new Set();
+  /** @type {Set<string>} */
+  const allSourceIds = new Set();
+  if (typeof meta.id === "string") allSourceIds.add(meta.id);
+  if (typeof meta.sourceEventId === "string") {
+    referencedEventIds.add(meta.sourceEventId);
+    allSourceIds.add(meta.sourceEventId);
+  }
+  if (typeof meta.eventId === "string") {
+    referencedEventIds.add(meta.eventId);
+    allSourceIds.add(meta.eventId);
+  }
+
+  /** @type {string[]} */
+  const appQueue = [];
+  if (typeof meta.appRecordId === "string") {
+    appQueue.push(meta.appRecordId);
+    allSourceIds.add(meta.appRecordId);
+  }
+  for (const source of entries) {
+    if (!source || typeof source !== "object") continue;
+    for (const id of [source.eventId, source.sourceEventId]) {
+      if (typeof id === "string") {
+        referencedEventIds.add(id);
+        allSourceIds.add(id);
+      }
+    }
+    for (const appId of [source.appRecordId, source.recordId]) {
+      if (typeof appId === "string") {
+        appQueue.push(appId);
+        allSourceIds.add(appId);
+      }
+    }
+  }
+
+  // Recursively walk all referenced App observations with cycle detection so
+  // both public continuation chains and chat-derived / broken App ancestors
+  // are resolved identically across preflight, approval binding, and validate.
+  /** @type {Set<string>} */
+  const visitedApps = new Set();
+  /** @type {Set<string>} */
+  const appDerivedChatIds = new Set();
+  let appChainValidPublic = appQueue.length > 0;
+  let brokenAppAncestor = false;
+  while (appQueue.length) {
+    const appId = appQueue.pop();
+    if (typeof appId !== "string" || visitedApps.has(appId)) continue;
+    visitedApps.add(appId);
+    allSourceIds.add(appId);
+    const row = eventLookup.get(ctx.agentId, appId);
+    if (!row || row.kind !== "app.observation") {
+      appChainValidPublic = false;
+      brokenAppAncestor = true;
+      appDerivedChatIds.add(appId);
+      if (row) referencedEventIds.add(row.id);
+      continue;
+    }
+    referencedEventIds.add(row.id);
+    const payload = JSON.parse(row.payload || "{}");
+    const app = payload.app;
+    if (!app || app.origin !== "app-browser") appChainValidPublic = false;
+    if (app?.source) {
+      appChainValidPublic = false;
+      if (typeof app.source.eventId === "string") {
+        referencedEventIds.add(app.source.eventId);
+        allSourceIds.add(app.source.eventId);
+        appDerivedChatIds.add(app.source.eventId);
+      } else {
+        appDerivedChatIds.add(row.id);
+      }
+    }
+    const parents = [
+      ...(Array.isArray(app?.evidence) ? app.evidence : []),
+      ...(Array.isArray(payload.evidence) ? payload.evidence : []),
+    ];
+    for (const parentId of parents) {
+      if (typeof parentId !== "string") {
+        appChainValidPublic = false;
+        brokenAppAncestor = true;
+        continue;
+      }
+      allSourceIds.add(parentId);
+      const parentRow = eventLookup.get(ctx.agentId, parentId);
+      if (!parentRow) {
+        appChainValidPublic = false;
+        brokenAppAncestor = true;
+        appDerivedChatIds.add(parentId);
+        continue;
+      }
+      if (parentRow.kind === "app.observation") {
+        if (!visitedApps.has(parentId)) appQueue.push(parentId);
+      } else {
+        appChainValidPublic = false;
+        referencedEventIds.add(parentRow.id);
+        appDerivedChatIds.add(parentRow.id);
+      }
+    }
+  }
+
+  // Enforce recall notices, tombstones, and recallBoundary on EVERY resolved
+  // event BEFORE checking any existing disclosure grants.
   for (const eventId of referencedEventIds) {
     const row = eventLookup.get(ctx.agentId, eventId);
     if (!row) continue;
@@ -193,7 +309,7 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
         hasRecallNotice(db, row))
     )
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
-    recallBoundary(runtime, ctx).assert({
+    boundary.assert({
       id: row.id,
       conversation: row.conversation,
       payload,
@@ -201,12 +317,13 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
   }
 
   const restricted = restrictedSources(runtime, ctx, {
-    ids: avatarSourceIds(meta),
+    ids: allSourceIds,
     allowPrivateRepositoryInContext: false,
   });
   const social = [
     ...new Set([
       ...socialRecordSources(meta),
+      ...(fileMeta ? socialRecordSources(fileMeta) : []),
       ...restricted.protectedSocialSources,
     ]),
   ];
@@ -215,49 +332,32 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
     ctx.persistTaint?.();
     throw Error("SOCIAL_SOURCE_DENIED");
   }
-  const sha256 = createHash("sha256").update(image).digest("hex");
+
   const protectedRecords = [
     ...(meta.protectedRepositories || []).map((/** @type {string} */ r) =>
       githubMarker(String(r).toLowerCase()),
     ),
+    ...(fileMeta?.protectedRepositories || []).map((/** @type {string} */ r) =>
+      githubMarker(String(r).toLowerCase()),
+    ),
     ...restricted.protectedRepositories.map(githubMarker),
     ...restricted.operationIds,
-    ...(meta.protectedOperations && !restricted.operationIds.length
+    ...((meta.protectedOperations || fileMeta?.protectedOperations) &&
+    !restricted.operationIds.length
       ? [`operations:media:${meta.id}`]
       : []),
   ];
-  if (protectedRecords.length) {
-    const binding = avatarDisclosureBinding(
-      ctx.agentId,
-      meta.id,
-      sha256,
-      protectedRecords,
-    );
-    if (!ctx.externalGrants?.has(binding.requestId)) {
-      runtime.requestDisclosure(ctx, {
-        reason: "external-service",
-        records: binding.records,
-        requestId: binding.requestId,
-        request: binding.request,
-      });
-      throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
-    }
-  }
 
-  const verifiedPublicApp = isVerifiedPublicAppMedia(runtime, ctx, meta);
-  const entries = [
-    ...(Array.isArray(meta.sources) ? meta.sources : []),
-    ...(meta.conversation || meta.sourceEventId || meta.eventId
-      ? [
-          {
-            conversation: meta.conversation,
-            eventId: meta.sourceEventId || meta.eventId || null,
-            type: meta.sourceType,
-          },
-        ]
-      : []),
-  ];
-  const restrictedIds = [];
+  const verifiedPublicApp =
+    meta.kind === "app-image" &&
+    typeof meta.appRecordId === "string" &&
+    visitedApps.size > 0 &&
+    appChainValidPublic &&
+    !brokenAppAncestor &&
+    !protectedRecords.length;
+
+  /** @type {string[]} */
+  const restrictedIds = [...protectedRecords, ...appDerivedChatIds];
   for (const source of entries) {
     if (!source || typeof source !== "object") continue;
     const eventId = source.eventId || source.sourceEventId || null;
@@ -269,8 +369,8 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
         meta.gardenSnapshot === true ||
         Boolean(meta.officialId));
     if (nonChatArtifact) continue;
-    // Independent public App images saved via formal app_image only carry web /
-    // app-image provenance without any chat attachment event or qq-attachment kind.
+    // Verified all-public App images (including public continuation chains)
+    // only carry web / app-image provenance without any chat attachment entry.
     const verifiedAppEntry =
       verifiedPublicApp &&
       !eventId &&
@@ -293,7 +393,7 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
     }
   }
   // Legacy records with no provenance entries and no verified public-origin marker
-  // fail closed rather than being treated as public.
+  // (or broken App chains) fail closed rather than being treated as public.
   const hasVerifiedOrigin =
     entries.length > 0 ||
     meta.homeScene !== undefined ||
@@ -301,14 +401,35 @@ function assertAvatarAuthorized(runtime, ctx, meta, image) {
     Boolean(meta.generatedBy) ||
     Boolean(meta.officialId) ||
     verifiedPublicApp;
-  if (!hasVerifiedOrigin && meta.id) restrictedIds.push(meta.id);
+  if ((!hasVerifiedOrigin || brokenAppAncestor) && meta.id)
+    restrictedIds.push(meta.id);
 
-  if (!restrictedIds.length) return;
+  return {
+    records: [...new Set(restrictedIds)].sort(),
+  };
+}
+
+/** Validate full public-avatar authorization on a freshly read media object and bytes:
+ * - recall boundary + room-scene sharing permission
+ * - single live full-provenance resolution across media store, file store, and App chains
+ * - trusted QQ recall / tombstone precedence over any existing disclosure grant
+ * - exact-image disclosure grant bound to (agentId, public-avatar, mediaId, sha256, full resolved sources).
+ * @param {any} runtime @param {any} ctx @param {any} meta @param {Buffer} image */
+function assertAvatarAuthorized(runtime, ctx, meta, image) {
+  if (!meta) throw Error("MEDIA_NOT_FOUND");
+  if (!AVATAR_TYPES.has(meta.mimeType)) throw Error("PROFILE_AVATAR_INVALID");
+  if (image.length > AVATAR_MAX_BYTES) throw Error("IMAGE_TOO_LARGE");
+  recallBoundary(runtime, ctx).assert(meta);
+  assertHomeSceneMedia(runtime, ctx, meta, { sharing: true });
+
+  const { records } = resolveAvatarProvenance(runtime, ctx, meta);
+  if (!records.length) return;
+  const sha256 = createHash("sha256").update(image).digest("hex");
   const binding = avatarDisclosureBinding(
     ctx.agentId,
     meta.id,
     sha256,
-    restrictedIds,
+    records,
   );
   if (ctx.externalGrants?.has(binding.requestId)) return;
   runtime.requestDisclosure(ctx, {

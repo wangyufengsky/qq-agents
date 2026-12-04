@@ -2,6 +2,7 @@ import { restrictedSources } from "../core/protected-mind.mjs";
 import { taintMedia } from "../tools/legacy.mjs";
 import { createHash } from "node:crypto";
 import { contentIdentity } from "./urls.mjs";
+import { isPublicAppObservationChain } from "../core/profile.mjs";
 import { saveFileImage } from "../tools/saved-media.mjs";
 const terminal = new Set([
   "completed",
@@ -169,10 +170,7 @@ export async function fetchImage(service, ctx, { recordId, index = 0 }) {
   if (!record.ok || !url) throw Error("APP_IMAGE_UNAVAILABLE");
   const file = await r.callTool(ctx, "file_download", { url });
   service.active(ctx, record.platform);
-  const independentSource =
-    record.origin === "app-browser" &&
-    !record.source &&
-    !(Array.isArray(record.evidence) && record.evidence.length > 0);
+  const independentSource = isPublicAppObservationChain(r, ctx, recordId);
   const image = saveFileImage(
     r,
     ctx,

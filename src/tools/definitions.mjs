@@ -134,7 +134,7 @@ export const definitions = {
     interactiveBodyActionSchema,
   ],
   [DESKTOP_BROWSER_CONTROL]: [
-    "在管理员授权的独立网页会话内操作。先 navigate 到指定网址或 observe 获取本轮元素引用，再 click 或 fill。联网遵循角色独立联网策略：已登记的精确公开网址（network.publicUrls）仅授权只读 navigate/observe，fill 或触发 POST 的 click 等写入需开启自主联网或当轮精确批准；普通聊天与个人日记不阻断联网，受保护来源仍受限；只处理授权站点的静态公开网页，fill 只填写当前页面。close 关闭本地会话。",
+    "在管理员授权的独立网页会话内操作。先 navigate 到指定网址或 observe 获取本轮元素引用，再 click 或 fill。联网遵循角色独立联网策略：已登记的精确公开网址（network.publicUrls）或当轮已认证主人/管理员消息明确包含该精确公开网址时（navigate 传该消息的 requestEventId）仅授权只读 navigate/observe，重定向仍逐跳检查，fill 或触发 POST 的 click 等写入需开启自主联网或当轮精确批准；普通聊天与个人日记不阻断联网，受保护来源仍受限；只处理授权站点的静态公开网页，fill 只填写当前页面。close 关闭本地会话。",
     browserActionSchema,
   ],
   [FUNCTIONAL_AGENT_RESULT]: [
