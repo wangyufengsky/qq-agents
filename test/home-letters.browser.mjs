@@ -12,8 +12,12 @@ const output =
   process.env.HOME_LETTERS_OUTPUT ||
   (await fs.mkdtemp(path.join(os.tmpdir(), "qq-home-letters-")));
 await fs.mkdir(output, { recursive: true });
-const cleanup = [],
-  f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg: config(3) });
+const cleanup = [];
+const cfg = config(3);
+cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
+const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
+f.runtime.syncGaia();
+f.runtime.gaia.worldFor("agent-0");
 const app = createServer({ runtime: f.runtime, token: "letters-test-token" });
 const base = `http://127.0.0.1:${await app.listen()}`;
 const browser = await chromium.launch({
@@ -136,21 +140,30 @@ try {
   await page.evaluate(() =>
     sessionStorage.setItem("qq-unified-token", "letters-test-token"),
   );
-  await page.goto(base + "/home-space/#room/agent-0");
-  await page.waitForFunction(
-    () =>
-      !document.getElementById("stage").inert &&
-      document.getElementById("stage").dataset.route === "#room/agent-0",
+  async function goRoom(owner) {
+    const response = await page.request.get(base + "/api/gaia/astral-world", {
+      headers: { "x-admin-token": "letters-test-token" },
+    });
+    assert.equal(response.status(), 200);
+    const room = (await response.json()).places.find(
+      ({ ownerAgentId }) => ownerAgentId === owner,
+    );
+    assert.ok(room);
+    await page.goto(base + "/home-space/#room/" + owner);
+    await page.waitForURL(
+      base + "/home-space/#place/" + encodeURIComponent(room.id),
+    );
+    await page.locator("#astral-place").waitFor();
+  }
+  await goRoom("agent-0");
+  const wall = page.locator(
+    '#astral-place [data-instance="envelope"][role="button"]',
   );
-  assert.equal(await page.locator("#social-room-open").count(), 0);
-  const wall = page.locator('[data-instance="envelope"]');
   for (const width of [375, 390, 1440]) {
-    const crossesLayout = page.viewportSize().width <= 640 !== width <= 640;
-    const previous = crossesLayout ? await wall.elementHandle() : undefined;
     await page.setViewportSize({ width, height: 1000 });
-    if (previous)
-      await page.waitForFunction((envelope) => !envelope.isConnected, previous);
-    const bounds = await wall.boundingBox();
+    const bounds = await page
+      .getByRole("button", { name: "查看信件", exact: true })
+      .boundingBox();
     assert.ok(
       bounds && bounds.width >= 44 && bounds.height >= 44,
       `wall envelope tap target at ${width}px`,
@@ -258,10 +271,13 @@ try {
   );
   await page.keyboard.press("Escape");
   await page.waitForFunction(() =>
-    document.activeElement.matches('[data-instance="envelope"], #entry-toggle'),
+    document.activeElement.matches(
+      '[data-instance="envelope"], [data-astral-facility="letters"]',
+    ),
   );
-  await page.locator("#menu-toggle").click();
-  await page.locator("#social-open").click();
+  const directory = page.locator("#astral-home-directory");
+  await directory.locator("summary").click();
+  await directory.getByRole("button", { name: "往来管理" }).click();
   await page.getByText("实例社交设置", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await wall.click();
@@ -275,14 +291,11 @@ try {
   release();
   hold = false;
   await page.waitForTimeout(100);
-  assert.equal(await page.locator("#reader-content").textContent(), "");
-  await page.goto(base + "/home-space/#room/agent-1");
-  await page.waitForFunction(
-    () =>
-      !document.getElementById("stage").inert &&
-      document.getElementById("stage").dataset.route === "#room/agent-1",
-  );
-  await page.locator('[data-instance="envelope"]').click();
+  assert.equal(await page.locator("#astral-reader-content").textContent(), "");
+  await goRoom("agent-1");
+  await page
+    .locator('#astral-place [data-instance="envelope"][role="button"]')
+    .click();
   await page.getByText("信封里还没有来信。", { exact: true }).waitFor();
   assert.equal(await page.locator(".letter-envelope").count(), 0);
   await page.keyboard.press("Escape");

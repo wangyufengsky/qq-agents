@@ -1,6 +1,8 @@
 # 纸页小窝场景预览
 
-从纸页小窝页尾点击「查看示例与本机布置预览」，或打开同一管理台地址下的 `/home-preview/`。这是第一份家园实现：手绘纸板、可配置纸片，以及客厅、走廊和个人房间的响应式呈现。
+> 历史记录。纸页预览页面已下线。当前界面使用[星屿世界](ASTRAL-DESIGN.md)。桌面小窝继续使用这里说明的部分素材和布局格式。
+
+原先可从纸页小窝页尾点击「查看示例与本机布置预览」，或打开同一管理台地址下的 `/home-preview/`。这是第一份家园实现：手绘纸板、可配置纸片，以及客厅、走廊和个人房间的响应式呈现。
 
 页面上的住户、在线状态、留言、介绍和作品全部是明确标注的示例。页面不读取角色、聊天、记忆或管理凭据，不调用模型，不发送 QQ 消息；也没有真实房间保存接口。它与管理台共用回环 Host、Origin 和跨站检查，仅静态示例资源无需登录。没有开放公网入口。
 
@@ -23,7 +25,7 @@
 | `public/home-preview/catalog.mjs`   | 26 项素材 ID、版本、尺寸、透明边界、压缩前后哈希、许可与来源 |
 | `public/home-preview/templates.mjs` | 三种纸板模板、稳定锚点、桌面/手机映射、父子关系及语义入口    |
 | `public/home-preview/scene.mjs`     | 可复用纯函数：创建配置、校验、解析纸片位置和继承关系         |
-| `public/home-preview/app.mjs`       | DOM 渲染、导航、示例阅读面板与本机预览设置                   |
+| 旧版 `public/home-preview/app.mjs`  | 纸页预览已下线的 DOM 渲染、导航、示例阅读面板与本机预览设置  |
 | `src/home/static.mjs`               | 固定文件白名单、MIME 和 CSP；只接受 GET/HEAD                 |
 
 场景导出具有 `schemaVersion: 1`、`kind: scene-preview-only`、`sceneId`、`templateId`、`assetCatalogVersion: paperbook-v1`、`palette` 和 `objects`。`objects` 以实例 ID 为键，仅保存相对模板的覆盖值：
@@ -52,12 +54,6 @@ node --test --test-timeout=120000 test/home-scene.test.mjs
 npm run verify
 ```
 
-浏览器验收使用已安装的 Chromium/Chrome（不自动下载），临时数据库和假传输，不读取生产配置。指定浏览器绝对路径后运行：
-
-```sh
-CHROME_PATH="<浏览器可执行文件绝对路径>" node test/home-preview.browser.mjs
-```
-
-可用 `HOME_PREVIEW_OUTPUT` 指定截图和 JSON 报告输出目录，否则使用系统临时目录。检查桌面、375px 和 390px 手机布局、父子跟随、刷新保存、款式和配色、隐藏/缺图后的文字入口、阅读与返回焦点、坏配置恢复。浏览器模拟不等于手机 QQ 内置浏览器或真实 AI 发布验收。
+当前管理界面的 Chromium 验收命令见[小窝验收记录](AI-HOME-ACCEPTANCE.md#可重复验证)。旧预览用的浏览器脚本可从[批次 8 合并版本](https://github.com/wangyufengsky/qq-agents/tree/a9adf67f5e2b5a4e324e69845e9060bbf653983d) 复查。
 
 素材制作与压缩见 [素材说明](AI-HOME-ASSETS.md)，完整设计方向见 [第一阶段讨论稿](plans/2026-11-04-ai-home-phase-one.md)。

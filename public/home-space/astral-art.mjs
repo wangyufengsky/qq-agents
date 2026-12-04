@@ -874,7 +874,6 @@ Object.assign(library, {
       "$paper",
       "$timber",
     ),
-    plank(-6, 3, 6, 8, 0.8, "$wood"),
   ],
   "paper-book": [
     poly(

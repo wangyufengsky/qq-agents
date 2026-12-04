@@ -132,15 +132,19 @@ try {
   await page.evaluate(() =>
     sessionStorage.setItem("qq-unified-token", "social-test-token"),
   );
-  await page.goto(base + "/home-space/#room/agent-0");
-  await page.locator("#home-content").waitFor({ state: "visible" });
-  await page.locator("#menu-toggle").click();
-  await page.locator("#social-open").click();
+  await page.goto(base + "/home-space/");
+  const directory = page.locator("#astral-home-directory");
+  async function openSocial() {
+    if (!(await directory.evaluate((menu) => menu.open)))
+      await directory.locator("summary").click();
+    await directory.getByRole("button", { name: "往来管理" }).click();
+  }
+  await openSocial();
   await page.getByRole("button", { name: "核验权限并查看详情" }).click();
   await page
     .getByText("<img src=x onerror=alert(1)>真实消息", { exact: true })
     .waitFor();
-  assert.equal(await page.locator("#reader-content img").count(), 0);
+  assert.equal(await page.locator("#astral-reader-content img").count(), 0);
   assert.equal(
     await page.getByRole("button", { name: /接受邀请|发送消息/ }).count(),
     0,
@@ -190,18 +194,16 @@ try {
     0,
   );
   await page.getByRole("button", { name: "往来管理", exact: false }).count();
-  await page.locator("#close-reader").click();
-  await page.locator("#menu-toggle").click();
-  await page.locator("#social-open").click();
+  await page.locator("#astral-close-reader").click();
+  await openSocial();
   release = "hold";
   await page.getByRole("button", { name: "核验权限并查看详情" }).click();
   await waiting;
-  await page.locator("#close-reader").click();
+  await page.locator("#astral-close-reader").click();
   release();
   await page.waitForTimeout(100);
-  assert.equal(await page.locator("#reader-content").textContent(), "");
-  await page.locator("#menu-toggle").click();
-  await page.locator("#social-open").click();
+  assert.equal(await page.locator("#astral-reader-content").textContent(), "");
+  await openSocial();
   await page.getByText("实例社交设置", { exact: true }).click();
   await page.getByRole("button", { name: "读取当前设置", exact: true }).click();
   await page.locator('input[name="durationMinutes"]').fill("11");
@@ -287,13 +289,12 @@ try {
         document.documentElement.clientWidth + 1,
     ),
   );
-  await page.locator("#close-reader").click();
-  await page.locator("#menu-toggle").click();
-  await page.locator("#social-open").click();
+  await page.locator("#astral-close-reader").click();
+  await openSocial();
   failed = true;
   await page.getByRole("button", { name: "核验权限并查看详情" }).click();
-  await page.locator("#gate").waitFor({ state: "visible" });
-  assert.equal(await page.locator("#reader-content").textContent(), "");
+  await page.locator("#astral-gate").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#astral-reader-content").textContent(), "");
   assert.equal(operations.length, 0);
   assert.deepEqual(errors, []);
   console.log(

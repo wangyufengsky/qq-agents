@@ -12,19 +12,16 @@ export function createHomeToast(root) {
 }
 
 export function facilityTemplate(scope, overview) {
-  const { residentsPerPage, hotspotOverrides } = areaKind(scope.type).route
-    .paper;
+  const { residentsPerPage } = areaKind(scope.type).route.paper;
   const residents = residentsPerPage
     ? overview.residents.map(({ id }) => id)
     : null;
-  const result = createTemplate(
+  return createTemplate(
     scope.type,
     residents?.length,
     scope.page || 1,
     residents,
   );
-  if (hotspotOverrides) Object.assign(result.hotspots, hotspotOverrides);
-  return result;
 }
 
 export function paperSceneDemand(scope, reading, receive) {

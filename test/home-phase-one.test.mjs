@@ -76,6 +76,8 @@ test("combined home tools keep hallway text scoped and invalidate prior scene de
     other,
   );
   assert.equal(foreign.imageAvailable, false);
+  assert.equal(foreign.style, "astral");
+  assert.equal(foreign.requestedStyle, "paper");
   assert.equal(foreign.reason, "SCREENSHOT_BROWSER_MISSING");
   assert.equal(JSON.stringify(foreign).includes(marker), false);
   const own = await f.call("room_scene_view", {

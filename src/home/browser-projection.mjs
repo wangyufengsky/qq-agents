@@ -1,9 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
-import {
-  areaKind,
-  usesPackagedPaperScene,
-} from "../../public/home-space/area-kinds.mjs";
+import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 
 /** @param {object} value */
@@ -50,10 +47,13 @@ export function paperContent(home, owner, reader) {
   };
 }
 
-/** @param {any} runtime */
-export function paperOverview(runtime) {
+/**
+ * @param {any} runtime
+ * @param {ReturnType<import("./service.mjs").HomeService["overview"]>} [overview]
+ */
+export function paperOverview(runtime, overview = runtime.home.overview()) {
   return {
-    ...runtime.home.overview(),
+    ...overview,
     habitatResidents: habitatResidents(runtime),
   };
 }
@@ -61,13 +61,9 @@ export function paperOverview(runtime) {
 /**
  * @param {any} runtime
  * @param {URLSearchParams} query
- * @param {{standalone?:boolean,overview?:ReturnType<typeof paperOverview>,desktop?:object}} [options]
+ * @param {{overview?:ReturnType<typeof paperOverview>,desktop?:object}} [options]
  */
-export function paperProjection(
-  runtime,
-  query,
-  { standalone = false, overview, desktop } = {},
-) {
+export function paperProjection(runtime, query, { overview, desktop } = {}) {
   const type = query.get("paperType");
   if (type === null) return undefined;
   const owner = query.get("paperOwner");
@@ -77,16 +73,14 @@ export function paperProjection(
     throw Error("INVALID_REQUEST");
 
   let scene = null;
-  if (!(standalone && usesPackagedPaperScene(type))) {
-    try {
-      scene = runtime.home.read(type, owner ?? undefined);
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !["HOME_ROOM_NOT_FOUND", "HOME_SOURCE_DENIED"].includes(error.message)
-      )
-        throw error;
-    }
+  try {
+    scene = runtime.home.read(type, owner ?? undefined);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !["HOME_ROOM_NOT_FOUND", "HOME_SOURCE_DENIED"].includes(error.message)
+    )
+      throw error;
   }
   const content =
     scene && reader !== null ? paperContent(runtime.home, owner, reader) : null;

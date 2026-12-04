@@ -19,6 +19,7 @@ export function mountHomeContent(
     invalidateIdentity,
     poll,
     route,
+    scrollContainer,
     setPaperProof,
     signal,
     toast,
@@ -145,7 +146,7 @@ export function mountHomeContent(
   }
 
   function reconcileContent(root, value) {
-    const bounds = root.getBoundingClientRect();
+    const bounds = scrollContainer.getBoundingClientRect();
     const visible = [...root.querySelectorAll(".home-text-card")].filter(
       (card) => {
         const box = card.getBoundingClientRect();
@@ -155,7 +156,7 @@ export function mountHomeContent(
     const anchor =
       visible.find((card) => card.contains(document.activeElement)) ||
       visible.find((card) => card.querySelector(".home-text")?.scrollTop > 0) ||
-      (root.scrollTop > 0 && visible[0]);
+      (scrollContainer.scrollTop > 0 && visible[0]);
     const anchorTop = anchor && anchor.getBoundingClientRect().top;
     const cards = new Map();
     let notice;
@@ -200,7 +201,8 @@ export function mountHomeContent(
     }
     for (const card of cards.values()) card.remove();
     if (anchor?.isConnected)
-      root.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+      scrollContainer.scrollTop +=
+        anchor.getBoundingClientRect().top - anchorTop;
   }
 
   function contentBelongs(value) {

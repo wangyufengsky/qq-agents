@@ -169,7 +169,7 @@ test("landing, console, and ordinary rooms defer garden assets; the garden works
   await page.waitForFunction(
     () =>
       document.activeElement.dataset.astralFacility === "intro" &&
-      !document.getElementById("reader-content").hasChildNodes(),
+      !document.getElementById("astral-reader-content").hasChildNodes(),
   );
 
   await page.goto(base + "/home-space/#place/study");

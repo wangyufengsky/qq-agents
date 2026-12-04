@@ -99,6 +99,14 @@
 
 **必须兼容保留的部分**：scene-layout 存储格式（palette、objects 的各字段、astralBlueprint）、`validateLayout`、`layoutRevision` 和撤销、`home_layouts` 表及其迁移和导出，`room_scene_patch` 的 palette、object、reset-object 操作，`room_scene_read` 的 `effectiveScene`。
 
+纸页退役时保留两项既有管理端行为。门廊与房间显示已发布的门牌短语，发布、撤回和管理员隐藏随场景刷新更新。未加入 Gaia 的已配置角色仍可从门廊及旧房间书签查看房间，现有世界成员状态与航路保留。
+
+验收完成
+
+- [x] 9.1
+- [x] 9.2
+- [x] 9.3
+
 ## 批次 10：改名与文档
 
 | ID   | 任务                                                                                                                                                                                                                                       |

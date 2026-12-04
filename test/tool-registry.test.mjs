@@ -1,5 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  AntigravityBackend,
+  antigravitySchemaContract,
+} from "../src/backends/antigravity.mjs";
+import { CodexDesktopBridge } from "../src/backends/codex-desktop-bridge.mjs";
+import { createServer } from "../src/server.mjs";
+import { writeRelayToken } from "../src/core/relay-auth.mjs";
 import { TOOL_NAMES, toolSpecs, dispatchTool } from "../src/tools/index.mjs";
 import {
   DESKTOP_ACTIVITY_DECISION,
@@ -252,20 +264,23 @@ test("world proposal input uses the original typed action, and legacy decisions 
   }
 });
 
-test("native and scoped room discovery teach the same v1 design without changing who can write", (t) => {
+test("native and scoped room discovery teach the same v1 design and legacy photo behavior", async (t) => {
   const cfg = config(1);
   const names = ["room_scene_read", "room_scene_view", "room_scene_patch"];
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].home = { enabled: true, sceneView: { enabled: true } };
   cfg.agents[0].tools.push(...names);
-  const { runtime } = fixture(t, { cfg });
+  const { runtime, root } = fixture(t, { cfg });
   const owner = runtime.makeContext("agent-0", "@subject");
   const native = toolSpecs(names);
   assert.deepEqual(toolSpecs(names, desktopSessionSpecOptions), native);
   assert.deepEqual(scopedCatalog(runtime, owner, { names }).tools, native);
   for (const [index, pattern] of [
     [0, /designGuide:true.*墙面坐标.*纹样参数.*家具 skins.*preset/],
-    [1, /房间主题、墙面与 skins 请用 style=astral/],
+    [
+      1,
+      /墙面、纹样与家具 skins.*style=paper.*style=astral.*requestedStyle=paper.*公共场景照片仅供本轮看/,
+    ],
     [2, /surface.*params.*固定渐变.*skins.*preset.*默认主题/],
   ])
     assert.match(native[index].description, pattern);
@@ -274,8 +289,102 @@ test("native and scoped room discovery teach the same v1 design without changing
   assert.match(read.properties.designGuide.description, /墙面挂画.*固定渐变/);
   assert.match(
     view.properties.style.description,
-    /astral.*星屿主题.*paper.*旧纸页/,
+    /astral.*星屿主题.*paper.*临时兼容值.*requestedStyle=paper/,
   );
+  assert.deepEqual(view.properties.style.enum, ["astral", "paper"]);
+  assert.match(view.properties.page.description, /type=current.*仅支持第 1 页/);
+  for (const style of ["astral", "paper"]) {
+    const schema = registry.room_scene_view.schema;
+    assert.equal(schema.safeParse({ type: "current", style }).success, true);
+    assert.equal(
+      schema.safeParse({ type: "current", style, page: 2 }).success,
+      false,
+    );
+  }
+
+  const token = "test-admin-token-placeholder";
+  const server = createServer({ runtime, token });
+  const port = await server.listen();
+  t.after(() => server.close());
+  const relay = new Client({ name: "synthetic-dsh-discovery", version: "1" });
+  await relay.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [fileURLToPath(new URL("../src/mcp.mjs", import.meta.url))],
+      env: {
+        QQ_UNIFIED_URL: `http://127.0.0.1:${port}`,
+        QQ_UNIFIED_RELAY_TOKEN_FILE: writeRelayToken(root, token),
+      },
+    }),
+  );
+  t.after(() => relay.close());
+  const dshDiscovery = await relay.callTool({
+    name: "bridge_tools",
+    arguments: { context: owner.token, names },
+  });
+  assert.deepEqual(JSON.parse(dshDiscovery.content[0].text).tools, native);
+
+  const codex = new CodexDesktopBridge();
+  t.after(() => codex.close());
+  codex.turn = { context: owner.token, tools: native, active: () => true };
+  const client = new Client({ name: "synthetic-room-discovery", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(await codex.ready)),
+  );
+  t.after(() => client.close());
+  const codexDiscovery = await client.callTool({
+    name: "bridge_tools",
+    arguments: { context: owner.token, names },
+  });
+  assert.deepEqual(JSON.parse(codexDiscovery.content[0].text).tools, native);
+
+  let antigravityDiscovery;
+  const antigravity = new AntigravityBackend(
+    {
+      id: "fixture",
+      label: "Fixture",
+      type: "antigravity",
+      model: "fixture-model",
+      effort: "",
+    },
+    cfg.agents[0],
+    {
+      root,
+      spawn(_command, args, options) {
+        antigravityDiscovery = fetch(options.env.QQ_AGY_ENDPOINT + "/catalog", {
+          headers: { authorization: "Bearer " + options.env.QQ_AGY_TOKEN },
+        }).then((response) => response.json());
+        return spawn(
+          process.execPath,
+          [
+            fileURLToPath(
+              new URL("./antigravity-fixture.mjs", import.meta.url),
+            ),
+            ...args,
+          ],
+          {
+            ...options,
+            env: { ...options.env, AGY_FIXTURE_MODE: "success-exit" },
+          },
+        );
+      },
+    },
+  );
+  t.after(() => antigravity.close());
+  await antigravity.run({
+    conversation: "private:synthetic",
+    signal: owner.controller.signal,
+    prompt: "合成发现测试",
+    instructions: "合成角色",
+    tools: native,
+    saveSession() {},
+  });
+  assert.deepEqual((await antigravityDiscovery).tools, native);
+  assert.deepEqual(antigravitySchemaContract(view).properties.style.enum, [
+    "astral",
+    "paper",
+  ]);
+
   const blueprint = patch.properties.operations.items.oneOf.find(
     ({ properties }) => properties.action.const === "blueprint",
   );

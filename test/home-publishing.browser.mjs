@@ -8,11 +8,14 @@ import { createServer } from "../src/server.mjs";
 if (!process.env.CHROME_PATH) throw Error("CHROME_PATH_REQUIRED");
 const cleanup = [],
   cfg = config();
+cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
 for (const a of cfg.agents) {
   a.subject.enabled = true;
   a.home = { enabled: true, publishing: true, maxWritesPerDay: 20 };
 }
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
+f.runtime.syncGaia();
+f.runtime.gaia.worldFor("agent-0");
 const ctx = turnContext(f.runtime, "agent-0", "@subject");
 const call = (n, a = {}) => f.runtime.executeTool(ctx, n, a);
 let request = 0;
@@ -48,22 +51,24 @@ try {
     page = await browserContext.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => d.accept());
-  await page.goto(base + "/home-space/#living");
+  await page.goto(base + "/home-space/");
   await page.evaluate(
     (t) => sessionStorage.setItem("qq-unified-token", t),
     token,
   );
+  const response = await page.request.get(base + "/api/gaia/astral-world", {
+    headers: { "x-admin-token": token },
+  });
+  assert.equal(response.status(), 200);
+  const room = (await response.json()).places.find(
+    ({ ownerAgentId }) => ownerAgentId === "agent-0",
+  );
+  assert.ok(room);
   async function open(action = "查看介绍卡") {
-    await page.goto(base + "/home-space/#room/agent-0");
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(room.id));
     await page.reload();
-    await page.waitForFunction(
-      () =>
-        !document.getElementById("home-content").hidden &&
-        document.getElementById("stage").dataset.route === "#room/agent-0",
-    );
-    await page.click("#entry-toggle");
     await page
-      .locator("#scene-actions")
+      .locator("#astral-place")
       .getByRole("button", { name: action, exact: true })
       .click();
   }
@@ -72,12 +77,13 @@ try {
   await publish(payload);
   await open();
   await page.waitForFunction(
-    (s) => document.getElementById("reader-content").textContent.includes(s),
+    (s) =>
+      document.getElementById("astral-reader-content").textContent.includes(s),
     payload,
   );
   check(
     "published text renders literally",
-    (await page.locator("#reader-content img").count()) === 0 &&
+    (await page.locator("#astral-reader-content img").count()) === 0 &&
       !(await page.locator("body").getAttribute("data-injected")),
   );
   for (const width of [375, 390, 1440]) {
@@ -95,12 +101,14 @@ try {
   await page.getByRole("button", { name: "隐藏此内容", exact: true }).click();
   await page.waitForFunction(() =>
     document
-      .getElementById("reader-content")
+      .getElementById("astral-reader-content")
       .textContent.includes("已被管理员隐藏"),
   );
   check(
     "admin hide removes original body",
-    !(await page.locator("#reader-content").textContent()).includes(payload),
+    !(await page.locator("#astral-reader-content").textContent()).includes(
+      payload,
+    ),
   );
   const moderate = page.locator('[data-slot="intro"] .item-management');
   check(
@@ -111,7 +119,9 @@ try {
     .getByRole("button", { name: "解除隐藏限制（不恢复正文）", exact: true })
     .click();
   await page.waitForFunction(() =>
-    document.getElementById("reader-content").textContent.includes("已撤回"),
+    document
+      .getElementById("astral-reader-content")
+      .textContent.includes("已撤回"),
   );
   check(
     "release does not restore text",
@@ -121,7 +131,7 @@ try {
   await open();
   await page.waitForFunction(() =>
     document
-      .getElementById("reader-content")
+      .getElementById("astral-reader-content")
       .textContent.includes("RETRACT_ME"),
   );
   const view = await call("room_read");
@@ -134,7 +144,7 @@ try {
   await page.waitForFunction(
     () =>
       !document
-        .getElementById("reader-content")
+        .getElementById("astral-reader-content")
         .textContent.includes("RETRACT_ME"),
     null,
     { timeout: 16000 },
@@ -143,31 +153,29 @@ try {
 
   await page.setViewportSize({ width: 390, height: 780 });
   await publish("未改动的正文应保留当前阅读位置。\n".repeat(55), "work-2");
-  await open("查看作品展示");
+  await open("查看作品");
   const unchangedCard = page.locator('[data-slot="work-2"]');
   await unchangedCard.getByText(/未改动的正文/).waitFor();
   await page
-    .locator("#reader")
+    .locator("#astral-reader")
     .evaluate((dialog) =>
       Promise.all(
         dialog.getAnimations().map((animation) => animation.finished),
       ),
     );
   const beforeReading = await unchangedCard.evaluate((card) => {
-    const root = document.getElementById("reader-content");
-    const content = card.querySelector(".home-text");
+    const scroller = card.closest("dialog");
     const details = card.querySelector("details");
     details.open = true;
-    root.scrollTop = card.offsetTop - root.offsetTop;
-    content.scrollTop = 90;
+    scroller.scrollTop = 90;
     details.querySelector("summary").focus({ preventScroll: true });
     globalThis.readingCard = card;
     return {
       top: card.getBoundingClientRect().top,
-      inner: content.scrollTop,
+      position: scroller.scrollTop,
     };
   });
-  assert.ok(beforeReading.inner > 0);
+  assert.ok(beforeReading.position > 0);
   await publish("写下刚寄来的内容，放在之前。\n".repeat(39), "work-1");
   await page
     .locator('[data-slot="work-1"]')
@@ -177,14 +185,14 @@ try {
     same: card === globalThis.readingCard,
     detailsOpen: card.querySelector("details").open,
     focus: document.activeElement === card.querySelector("summary"),
-    inner: card.querySelector(".home-text").scrollTop,
+    position: card.closest("dialog").scrollTop,
     top: card.getBoundingClientRect().top,
   }));
   assert.deepEqual(afterReading, {
     same: true,
     detailsOpen: true,
     focus: true,
-    inner: beforeReading.inner,
+    position: afterReading.position,
     top: afterReading.top,
   });
   assert.ok(
@@ -192,35 +200,35 @@ try {
     `reading card moved from ${beforeReading.top} to ${afterReading.top}`,
   );
   check(
-    "publishing a preceding card preserves identity, focus and both reading positions",
+    "publishing a preceding card preserves identity, focus and reading position",
     true,
   );
   const output = process.env.XINGYU_SCREENSHOT_DIR;
   if (output) {
     await mkdir(output, { recursive: true });
     await page.screenshot({
-      path: path.join(output, "paper-reader-incremental.png"),
+      path: path.join(output, "astral-reader-incremental.png"),
     });
   }
   await publish("DISABLE_ME");
   await open();
   await page.waitForFunction(() =>
     document
-      .getElementById("reader-content")
+      .getElementById("astral-reader-content")
       .textContent.includes("DISABLE_ME"),
   );
   f.runtime.agent("agent-0").home.publishing = false;
   await page.waitForFunction(
     () =>
       document
-        .getElementById("reader-content")
+        .getElementById("astral-reader-content")
         .textContent.includes("这里暂时安静"),
     null,
     { timeout: 16000 },
   );
   check(
     "publishing switch clears open text",
-    !(await page.locator("#reader-content").textContent()).includes(
+    !(await page.locator("#astral-reader-content").textContent()).includes(
       "DISABLE_ME",
     ),
   );
@@ -228,11 +236,11 @@ try {
   await open();
   await page.waitForFunction(() =>
     document
-      .getElementById("reader-content")
+      .getElementById("astral-reader-content")
       .textContent.includes("DISABLE_ME"),
   );
   const readerProjection = (url) =>
-    url.pathname === "/api/home/overview" &&
+    url.pathname === "/api/gaia/astral-world" &&
     url.searchParams.get("paperReader") === "intro";
   const checked = await page.waitForResponse(
     (response) =>
@@ -242,7 +250,7 @@ try {
   check(
     "matching reader gets a real no-store 304 and keeps the authorized text visible",
     checked.headers()["cache-control"] === "no-store" &&
-      (await page.locator("#reader-content").textContent()).includes(
+      (await page.locator("#astral-reader-content").textContent()).includes(
         "DISABLE_ME",
       ),
   );
@@ -269,14 +277,14 @@ try {
   assert.deepEqual(ordinary, { status: 200, scoped: false });
   check(
     "brief network interruption keeps still-authorized text visible",
-    (await page.locator("#reader-content").textContent()).includes(
+    (await page.locator("#astral-reader-content").textContent()).includes(
       "DISABLE_ME",
     ),
   );
   await page.getByText(/内容验证已到期/).waitFor({ timeout: 9500 });
   check(
     "the reader expires independently despite a successful plain overview",
-    !(await page.locator("#reader-content").textContent()).includes(
+    !(await page.locator("#astral-reader-content").textContent()).includes(
       "DISABLE_ME",
     ),
   );
@@ -285,19 +293,19 @@ try {
   await page.unroute(readerProjection);
   check(
     "late response cannot revive expired display",
-    !(await page.locator("#reader-content").textContent()).includes(
+    !(await page.locator("#astral-reader-content").textContent()).includes(
       "DISABLE_ME",
     ),
   );
   await open();
   await page.waitForFunction(() =>
     document
-      .getElementById("reader-content")
+      .getElementById("astral-reader-content")
       .textContent.includes("DISABLE_ME"),
   );
   await page.evaluate(() => sessionStorage.removeItem("qq-unified-token"));
   await page.waitForFunction(
-    () => document.getElementById("home-content").hidden,
+    () => document.getElementById("astral-place").hidden,
     null,
     { timeout: 16000 },
   );

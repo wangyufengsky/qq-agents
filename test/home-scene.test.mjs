@@ -166,7 +166,7 @@ test("home rejects invalid saved layouts, unknown fields, versions and unsafe su
     /HOME_SCENE_INVALID/,
   );
 });
-test("home sample routes keep console host/origin checks, deny writes and arbitrary files", async (t) => {
+test("retained home scene assets keep host/origin checks, deny writes and arbitrary files", async (t) => {
   const f = fixture(t),
     app = createServer({
       runtime: f.runtime,
@@ -175,17 +175,16 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
   const port = await app.listen();
   t.after(() => app.close());
   const base = `http://127.0.0.1:${port}`;
-  const html = await fetch(base + "/home-preview/");
-  assert.equal(html.status, 200);
-  assert.match(await html.text(), /场景预览 · 全部为示例/);
-  assert.match(
-    html.headers.get("content-security-policy"),
-    /connect-src 'none'/,
-  );
-  assert.match(
-    (await fetch(base + "/home-preview/scene.mjs")).headers.get("content-type"),
-    /javascript/,
-  );
+  for (const file of ["catalog.mjs", "scene.mjs", "templates.mjs"]) {
+    const module = await fetch(base + "/home-preview/" + file);
+    assert.equal(module.status, 200);
+    assert.match(module.headers.get("content-type"), /javascript/);
+    assert.match(
+      module.headers.get("content-security-policy"),
+      /connect-src 'none'/,
+    );
+    await module.arrayBuffer();
+  }
   const image = await fetch(base + "/home-preview/assets/door.webp", {
     method: "HEAD",
   });
@@ -198,10 +197,16 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
     "no-store",
   );
   assert.equal(
-    (await fetch(base + "/home-preview/", { method: "POST" })).status,
+    (await fetch(base + "/home-preview/catalog.mjs", { method: "POST" }))
+      .status,
     405,
   );
+  for (const path of ["/home-preview", "/home-preview/"])
+    assert.equal((await fetch(base + path)).status, 404);
   for (const file of [
+    "app.mjs",
+    "style.css",
+    "paper-board.mjs",
     "config.json",
     "assets/unknown.webp",
     "%2e%2e%2fpackage.json",
@@ -210,7 +215,7 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
     assert.equal((await fetch(base + "/home-preview/" + file)).status, 404);
   assert.equal(
     (
-      await fetch(base + "/home-preview/", {
+      await fetch(base + "/home-preview/catalog.mjs", {
         headers: { origin: "https://example.invalid" },
       })
     ).status,
@@ -218,7 +223,7 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
   );
   const foreignHost = await new Promise((resolve, reject) => {
     const req = http.get(
-      base + "/home-preview/",
+      base + "/home-preview/catalog.mjs",
       { headers: { host: "example.invalid" } },
       (res) => {
         res.resume();

@@ -42,7 +42,7 @@
     border-left: 0;
   }
 
-  :is(#paper-home, #astral-reader) :is(button, summary) {
+  #astral-reader :is(button, summary) {
     min-inline-size: var(--touch-target);
     min-block-size: var(--touch-target);
   }
