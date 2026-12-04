@@ -1591,6 +1591,7 @@ export function createServer({
             );
             return {
               ...homeSummary(runtime.memory, a.id, { now: runtime.now() }),
+              freeTimeCheck: runtime.subject.checkStatus(a),
               portrait: backend ? residentArt(a, backend)?.id : null,
             };
           }),

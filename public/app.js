@@ -502,10 +502,15 @@ function homeRoleCard(a) {
     cell(d ? d.reads : "–", "读文章"),
     cell(d ? d.diaries : "–", "日记"),
   ].join("")}</dl>`;
-  const next =
-    h?.nextFreeTimeAt && a.subject?.enabled
-      ? `下次空闲时间 ${homeTime(h.nextFreeTimeAt)} · ${homeIn(h.nextFreeTimeAt)}`
-      : "最近 24 小时";
+  let next = "最近 24 小时";
+  const check = h?.freeTimeCheck;
+  if (a.subject?.enabled && check?.nextEligibleAt) {
+    const when = homeWhen(check.nextEligibleAt);
+    next =
+      check.state === "budget-exhausted"
+        ? `空闲额度已用完 · ${when} 可再检查`
+        : `下次空闲时间 ${when} · ${homeIn(check.nextEligibleAt)}`;
+  }
   return `<article class="card home-role hue-${homeHue(a)}"><header class="home-role-head"><span class="avatar home-avatar">${esc(avatarChar(a.name))}${can ? '<i class="home-online" aria-hidden="true"></i>' : ""}</span><div class="home-who"><h3><a class="atlas-action" data-role-destination="atlas" data-agent="${esc(a.id)}" href="/?view=atlas&amp;agentId=${encodeURIComponent(a.id)}">${esc(a.name)}</a></h3><span class="home-sub${can ? "" : " is-blocked"}" title="${esc(sub)}">${esc(sub)}</span></div>${tag(can ? "可以发言" : a.paused ? "已暂停" : "暂不发言", can ? "live" : a.paused ? "off" : "warn")}</header>${homeMood(a, h)}${homeLatest(h)}${homePulse(h)}${stats}<footer class="home-role-foot"><span class="hint">${next}</span><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
 }
 // The top of the home page: a greeting, the state of things in one sentence

@@ -554,6 +554,38 @@ function homeSandbox(f, request) {
   return { sandbox, node };
 }
 
+test("home shows when a full rolling free-time budget frees a slot", async (t) => {
+  const f = fixture(t, { clock: () => new Date(T0) });
+  const a = f.runtime.config.agents[0];
+  Object.assign(a.subject, {
+    enabled: true,
+    offlineReview: true,
+    maxChecksPerDay: 2,
+  });
+  const memory = f.store.bind(a.id);
+  const nextCheckAt = T0 - 3600000;
+  const nextEligibleAt = T0 + 3600000;
+  memory.setState("@subject", {
+    nextCheckAt,
+    checks: [nextEligibleAt - 86400000, T0 - 7200000],
+  });
+  const { api, request } = await consoleApi(t, f);
+  const home = (await api("/api/home")).body;
+  const card = home.agents.find((agent) => agent.agentId === a.id);
+  assert.equal(card.freeTimeCheck.state, "budget-exhausted");
+  assert.equal(card.freeTimeCheck.nextEligibleAt, nextEligibleAt);
+  assert.equal(memory.state("@subject").nextCheckAt, nextCheckAt);
+
+  const { sandbox } = homeSandbox(f, request);
+  sandbox.responseHome = home;
+  const html = vm.runInContext(
+    'homeData = responseHome; homeRoleCard(find("agents", "agent-0"))',
+    sandbox,
+  );
+  assert.match(html, /空闲额度已用完 · .+ 可再检查/);
+  assert.doesNotMatch(html, /即将开始/);
+});
+
 test("a home card keeps one shape, and says why a role cannot speak", async (t) => {
   const f = fixture(t);
   const { request } = await consoleApi(t, f);
