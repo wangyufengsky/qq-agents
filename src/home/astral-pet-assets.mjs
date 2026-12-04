@@ -1,9 +1,6 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { pipeline } from "node:stream";
-import { writeStaticHeaders } from "./static-response.mjs";
+import { readStaticAsset, sendStaticAsset } from "./static-response.mjs";
 import { petPacks } from "../../public/home-space/pet-packs.js";
 
 const base = "/home-space/pet-assets/";
@@ -91,22 +88,24 @@ export async function serveAstralPetAssets(req, res, url, buildQuery) {
     return true;
   }
   const file = astralPetAssetFiles.get(pathname);
-  const info = file ? await stat(file).catch(() => undefined) : undefined;
-  if (!info?.isFile()) {
-    res.writeHead(404, { ...headers, "cache-control": "no-store" });
-    res.end();
-    return true;
+  if (file) {
+    try {
+      const asset = await readStaticAsset(pathToFileURL(file));
+      sendStaticAsset(
+        req,
+        res,
+        url,
+        asset,
+        { ...headers, "content-type": "image/webp" },
+        buildQuery,
+        true,
+      );
+      return true;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
   }
-  if (
-    writeStaticHeaders(req, res, {
-      headers: { ...headers, "content-type": "image/webp" },
-      size: info.size,
-      etag: `W/"${buildQuery}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}"`,
-      immutable: !!buildQuery && url.search === buildQuery,
-    })
-  ) {
-    if (req.method === "HEAD") res.end();
-    else pipeline(createReadStream(file), res, () => {});
-  }
+  res.writeHead(404, headers);
+  res.end();
   return true;
 }

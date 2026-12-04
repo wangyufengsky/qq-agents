@@ -456,7 +456,7 @@ body:has(#astral-home:not([hidden])) {
 .astral-empty {
   margin-top: 12px;
 }
-@media (max-height: 600px) and (min-aspect-ratio: 1/1) {
+@media (--home-short-landscape) {
   .editing .paper-return {
     grid-column: -2;
     grid-row: 1;

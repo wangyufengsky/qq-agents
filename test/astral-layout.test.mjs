@@ -16,6 +16,8 @@ import {
   roomPresets,
   resolveRoomBlueprint,
 } from "../public/home-space/room-presets.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { eventPool } from "../src/home/garden-event-rules.mjs";
 import { projectWorldProposalGeometry } from "../src/home/world-proposal-geometry.mjs";
 
 function setup(t) {
@@ -120,6 +122,57 @@ test("public island designs have one revision and receipt per place, with no pri
   const updated = astralWorld(runtime).places.find((p) => p.id === "garden");
   assert.deepEqual(updated.blueprint, request.blueprint);
   assert.equal(updated.blueprintRevision, 1);
+});
+
+test("public garden designs accept configured crops and facilities and flag an unknown skin key", (t) => {
+  const { runtime } = setup(t);
+  const settings = defaultGardenSettings();
+  settings.crops["custom-clover"] = {
+    ...settings.crops.clover,
+    name: "自定义三叶草",
+  };
+  runtime.home.garden.initialize(runtime.now(), settings);
+  const blueprint = {
+    ...astralDesignGuide.example,
+    skins: { "custom-clover": "bed-soil", bird_bath: "birdbath" },
+  };
+  const request = {
+    placeId: "garden",
+    expectedRevision: 0,
+    requestId: randomUUID(),
+    blueprint,
+  };
+  assert.equal(savePublicBlueprint(runtime, request).blueprintRevision, 1);
+  const garden = astralWorld(runtime).places.find(({ id }) => id === "garden");
+  assert.ok(garden.cropIds.includes("custom-clover"));
+  assert.deepEqual(garden.blueprint, blueprint);
+  const invalid = {
+    ...blueprint,
+    skins: { ...blueprint.skins, bird_bat: "birdbath" },
+  };
+  assert.throws(
+    () =>
+      savePublicBlueprint(runtime, {
+        ...request,
+        expectedRevision: 1,
+        requestId: randomUUID(),
+        blueprint: invalid,
+      }),
+    (error) =>
+      error.message === "HOME_SCENE_INVALID" &&
+      error.cause.message ===
+        "skins.bird_bat · 未知的家具 ID、作物 ID 或设施种类",
+  );
+  // A historical v1 design can still render with an unused key.
+  assert.equal(validateAstralBlueprint(invalid), invalid);
+});
+
+test("the garden event rules accept thresholds for a garden with twelve plots", () => {
+  const { events } = defaultGardenSettings();
+  Object.values(events.entries)[0].conditions = [
+    { field: "sheltered", op: "gte", value: 12 },
+  ];
+  assert.equal(eventPool.safeParse(events).success, true);
 });
 
 test("the shared design size limit counts original JSON's UTF-8 bytes", () => {

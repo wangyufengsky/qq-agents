@@ -10,14 +10,22 @@ import {
 import { renderAstralScene } from "../public/home-space/astral-scene.mjs";
 import { makeScene } from "../public/home-preview/scene.mjs";
 import { createTemplate } from "../public/home-preview/templates.mjs";
+import {
+  applyRoomPatch,
+  defaultLayout,
+  validateLayout,
+} from "../src/home/layout.mjs";
+import { roomPresets } from "../public/home-space/room-presets.mjs";
 
 class SvgNode {
   children = [];
   attributes = new Map();
   listeners = new Map();
+  style = new Map();
 
   constructor(tagName) {
     this.tagName = tagName;
+    this.style.setProperty = this.style.set;
   }
 
   setAttribute(key, value) {
@@ -40,9 +48,8 @@ class SvgNode {
     return null;
   }
 }
-const document = {
-  createElementNS: (_namespace, tag) => new SvgNode(tag),
-};
+const document = globalDocument();
+const descendants = (node) => [node, ...node.children.flatMap(descendants)];
 const find = (scene, attribute, value) =>
   scene.children.find((child) => child.attributes.get(attribute) === value);
 
@@ -253,7 +260,7 @@ test("legacy room layout still controls furniture shifts, variants and visibilit
   assert.equal(find(privateScene, "data-instance", "nameplate"), undefined);
 });
 
-test("an owner palette remains cosmetic and an explicit blueprint can replace its colors", () => {
+test("a complete v1 blueprint retains its own palette and furnishings", () => {
   const legacy = {
     version: 1,
     base: "room-shell",
@@ -273,7 +280,7 @@ test("an owner palette remains cosmetic and an explicit blueprint can replace it
       .attributes.get("fill");
   }
   const original = renderAstralScene(place, { document });
-  assert.equal(wallColor(original), "#dfbaad");
+  assert.equal(wallColor(original), "#d5c5a6");
   assert.equal(
     original.children.some(({ attributes }) =>
       attributes.has("data-resident-id"),
@@ -281,8 +288,10 @@ test("an owner palette remains cosmetic and an explicit blueprint can replace it
     false,
   );
   const blueprint = { ...legacy, palette: { wall: "#adbceb" } };
+  const layout = defaultLayout("room");
+  applyRoomPatch(layout, [{ action: "palette", palette: "blue" }]);
   assert.equal(
-    wallColor(renderAstralScene({ ...place, blueprint }, { document })),
+    wallColor(renderAstralScene({ ...place, blueprint, layout }, { document })),
     "#adbceb",
   );
 });
@@ -345,6 +354,14 @@ test("wall patterns, clipped wall art and furniture skins use the existing scene
       objects: [
         ...layers,
         {
+          id: "floor-stripes",
+          name: "旧地面纹样",
+          ref: "wallpaper-stripes",
+          at: [3, 3],
+          surface: "floor",
+          layer: "floor",
+        },
+        {
           id: "left-poster",
           name: "挂画",
           ref: "poster",
@@ -370,8 +387,7 @@ test("wall patterns, clipped wall art and furniture skins use the existing scene
       actions.push(action);
     },
   });
-  const all = (node) => [node, ...node.children.flatMap(all)];
-  const nodes = all(scene);
+  const nodes = descendants(scene);
   for (const { id, ref } of layers) {
     const decal = nodes.find(
       (node) => node.attributes.get("data-instance") === id,
@@ -381,6 +397,12 @@ test("wall patterns, clipped wall art and furniture skins use the existing scene
       decal.children.find((node) => node.tagName === "g").children.length > 0,
     );
   }
+  const legacyFloor = find(scene, "data-instance", "floor-stripes");
+  assert.equal(
+    legacyFloor.attributes.get("transform"),
+    "translate(0 0) scale(1 1)",
+  );
+  assert.equal(legacyFloor.attributes.has("clip-path"), false);
   const wall = (side) =>
     scene.children.find((node) =>
       node.attributes.get("clip-path")?.endsWith(":" + side + ")"),
@@ -412,7 +434,7 @@ test("wall patterns, clipped wall art and furniture skins use the existing scene
       .filter((node) => node.tagName === "linearGradient")
       .map(({ attributes }) => attributes.get("id").split(":").at(-1))
       .sort(),
-    ["glow-cool", "glow-warm"],
+    ["glow-warm", "window-light"],
   );
   assert.equal(
     find(scene, "data-instance", "bed").attributes.get("data-ref"),
@@ -443,11 +465,121 @@ test("old v1 custom names still take priority over new patterns, artwork and gra
   };
   const scene = renderAstralScene({ kind: "room", blueprint }, { document });
   const defs = scene.children.find(({ tagName }) => tagName === "defs");
-  assert.ok(defs.children.every(({ tagName }) => tagName !== "linearGradient"));
+  assert.ok(
+    defs.children.every(
+      ({ attributes }) => !attributes.get("id").endsWith("gradient:glow-warm"),
+    ),
+  );
   for (const { id } of blueprint.definitions) {
     const part = defs.children.find(({ attributes }) =>
       attributes.get("id").endsWith("-" + id),
     );
     assert.equal(part.children[0].attributes.get("fill"), "#6b46ae");
+  }
+});
+
+test("a room palette operation overrides only three preset colors, including explicitly selected cream", () => {
+  const document = { ...globalDocument(), body: new SvgNode("body") };
+  const layout = defaultLayout("room");
+  const place = { kind: "room", ownerArt: "cat", layout };
+  const colors = (layout) =>
+    renderAstralScene({ ...place, layout }, { document, shared: true }).style;
+  const preset = roomPresets.sun.blueprint.palette;
+  const baseline = colors(layout);
+  const paletteTokens = ["paper", "wall", "fabric"];
+  for (const [name, value] of Object.entries(preset))
+    assert.equal(baseline.get("--astral-" + name), value);
+
+  applyRoomPatch(layout, [{ action: "palette", palette: "blue" }]);
+  const blue = colors(layout);
+  assert.deepEqual(
+    [...blue]
+      .filter(([name, value]) => baseline.get(name) !== value)
+      .map(([name]) => name)
+      .sort(),
+    paletteTokens.map((name) => "--astral-" + name).sort(),
+  );
+  const { paletteSelected, ...oldBlue } = layout;
+  assert.equal(paletteSelected, true);
+  assert.deepEqual(colors(oldBlue), blue);
+
+  applyRoomPatch(layout, [{ action: "palette", palette: "cream" }]);
+  const persisted = validateLayout(JSON.parse(JSON.stringify(layout)), "room");
+  assert.equal(persisted.paletteSelected, true);
+  assert.equal(colors(persisted).get("--astral-wall"), "#d5c5a6");
+  assert.deepEqual(
+    [...colors(persisted)]
+      .filter(([name, value]) => baseline.get(name) !== value)
+      .map(([name]) => name)
+      .sort(),
+    paletteTokens.map((name) => "--astral-" + name).sort(),
+  );
+});
+
+function globalDocument() {
+  return { createElementNS: (_namespace, tag) => new SvgNode(tag) };
+}
+
+test("all room themes share wall clips and the floor gradient while exported scenes contain their own definitions", () => {
+  const document = { ...globalDocument(), body: new SvgNode("body") };
+  const kinds = new Set(["clipPath", "linearGradient", "mask"]);
+  const definitions = (root) =>
+    descendants(root).filter((node) => kinds.has(node.tagName));
+  const shared = (ownerArt) =>
+    renderAstralScene({ kind: "room", ownerArt }, { document, shared: true });
+  const fish = shared("fish");
+  const spriteDefinitions = definitions(document.body);
+  assert.equal(spriteDefinitions.length, 5);
+
+  for (const scene of [fish, shared("cat"), shared("dragon"), shared("fish")]) {
+    assert.equal(definitions(scene).length, 0);
+    const decals = descendants(scene).filter((node) =>
+      ["window-light", "floor-caustics"].includes(
+        node.attributes.get("data-ref"),
+      ),
+    );
+    assert.ok(decals.length);
+    for (const decal of decals) {
+      assert.match(
+        decal.attributes.get("transform"),
+        /^matrix\(0\.88 0\.43 -0\.88 0\.43 /,
+      );
+      const clipped = scene.children.find((node) =>
+        node.children.includes(decal),
+      );
+      assert.match(
+        clipped.attributes.get("clip-path"),
+        /#astral-shared-clip:floor/,
+      );
+    }
+    const light = decals.find(
+      (decal) => decal.attributes.get("data-ref") === "window-light",
+    );
+    const beam = descendants(light).find((node) => node.attributes.has("mask"));
+    assert.equal(
+      beam.attributes.get("mask"),
+      "url(#astral-shared-mask:window-light)",
+    );
+    assert.match(beam.attributes.get("d"), /^M 0 0 H \d+ V \d+ H 0 Z$/);
+  }
+  assert.deepEqual(definitions(document.body), spriteDefinitions);
+
+  for (const ownerArt of ["cat", "fish"]) {
+    const standalone = renderAstralScene(
+      { kind: "room", ownerArt },
+      { document },
+    );
+    const ids = new Set(
+      descendants(standalone).map((node) => node.attributes.get("id")),
+    );
+    for (const node of descendants(standalone)) {
+      for (const key of ["clip-path", "mask", "fill", "href"]) {
+        const reference = node.attributes
+          .get(key)
+          ?.match(/^(?:url\()?#([^)]*)/);
+        if (reference && (key !== "fill" || reference[0].startsWith("url(")))
+          assert.ok(ids.has(reference[1]), reference[1]);
+      }
+    }
   }
 });

@@ -70,7 +70,7 @@ function gardenSettingsMarkup(state, gifts) {
   return fold(
     "garden-settings",
     "花园设置",
-    `<form data-garden-settings>
+    `<form data-garden-settings data-plot-count="${state.plotCount}">
     <p class="hint">保存后即时生效。生长规则用在新播种的作物，市价用于下一笔交易。初始资金 ${gardenMoney(state.settings.initialBalance)} 已记入建园账本。</p>
     <div class="garden-settings-grid">
       <label><input name="garden-enabled" type="checkbox"${gardenChecked(state.settings.enabled)}/>花园继续运行</label>
@@ -113,7 +113,7 @@ function gardenSettingsMarkup(state, gifts) {
       .map(([id, crop]) => gardenCropEditor(id, crop))
       .join("")}
     ${gardenWeatherSettingsMarkup(state.settings.weather, crops)}
-    ${gardenEventSettingsMarkup(state.settings.events, state.settings.weather, crops, gifts, state.catalog, state.eventPresets)}
+    ${gardenEventSettingsMarkup(state.settings.events, state.settings.weather, crops, gifts, state.catalog, state.eventPresets, state.plotCount)}
     <button type="submit" class="primary">保存花园设置</button>
   </form>`,
     {
@@ -184,7 +184,13 @@ function renderGarden(page, shared, onTitle) {
   const route = new URLSearchParams(location.search);
   const gardenId = route.get("gardenId") || undefined;
   const gardenApi = (operation, data, signal) =>
-    api(shared.gardenApiPath(gardenId, operation), data, undefined, signal);
+    api(
+      shared.gardenApiPath(gardenId, operation),
+      data,
+      undefined,
+      signal,
+      globalThis.fetchBrowserResponse,
+    );
   let information,
     pollTimer,
     pollRequest,
@@ -290,11 +296,14 @@ function renderGarden(page, shared, onTitle) {
       return true;
     } catch (error) {
       if (!page.isConnected || signal?.aborted) return false;
+      const denied = clearDenied(error);
+      if (!denied && !globalThis.isBrowserConnectionError(error))
+        console.error(error);
       globalThis.showRetryNotice(
         refreshNotice,
-        clearDenied(error)
+        denied
           ? "花园访问已失效，请检查管理台登录。"
-          : "暂时读不到花园。",
+          : "花园读取失败：" + error.message,
         () => refresh("花园已刷新"),
       );
       return false;

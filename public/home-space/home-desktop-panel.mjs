@@ -1,4 +1,5 @@
 import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { areaKind } from "./area-kinds.mjs";
 
 export function createDesktopControls({ api, toast }) {
   const $ = (id) => document.getElementById(id);
@@ -12,7 +13,7 @@ export function createDesktopControls({ api, toast }) {
     const link = $("desktop-world-room");
     link.hidden = !desktopState?.worldDoor;
     if (!link.hidden)
-      link.textContent = `管理员房间 · ${desktopState.worldDoor.online ? "在线" : "离线"} · ${desktopState.residentCount} 人`;
+      link.textContent = `${areaKind("admin-room").label} · ${desktopState.worldDoor.online ? "在线" : "离线"} · ${desktopState.residentCount} 人`;
     toggle.disabled = desktopChanging || loading;
     toggle.textContent = desktopState
       ? desktopState.enabled

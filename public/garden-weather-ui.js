@@ -37,13 +37,17 @@ function gardenWeatherSelect(name, label, options, selected) {
     .join("")}</select></label>`;
 }
 
-function gardenWeatherConditionRow(condition, entries, crops, event = false) {
+function gardenWeatherConditionRow(condition, entries, crops, eventPlots) {
   const hasWeather = ["previous", "today", "streak"].includes(condition.field);
   const hasCount = !["previous", "today", "weekDay"].includes(condition.field);
-  const plotCount = ["growing", "sheltered", "fertilizable", "alive"].includes(
-    condition.field,
-  );
-  const needCrop = ["seed", "harvest"].includes(condition.field) || plotCount;
+  const event = eventPlots !== undefined;
+  const countsPlots = [
+    "growing",
+    "sheltered",
+    "fertilizable",
+    "alive",
+  ].includes(condition.field);
+  const needCrop = ["seed", "harvest"].includes(condition.field) || countsPlots;
   const matchOptions = {
     ...Object.fromEntries(
       Object.entries(gardenWeatherNames).map(([id, name]) => [
@@ -59,9 +63,9 @@ function gardenWeatherConditionRow(condition, entries, crops, event = false) {
   return `<div data-weather-condition class="record">
     ${gardenWeatherSelect("weatherField", "条件字段", event ? { today: "当天抽到的天气", ...gardenWeatherFields, growing: "生长中地块", sheltered: "有棚地块", fertilizable: "可施肥地块", alive: "有存活作物的地块", weekDay: "花园周内日序" } : gardenWeatherFields, condition.field)}
     ${hasWeather ? gardenWeatherSelect("weatherMatch", "匹配天气", matchOptions, match) : ""}
-    ${needCrop ? gardenWeatherSelect("weatherCrop", plotCount ? "限定作物" : "库存作物", plotCount ? { "": "全部作物", ...crops } : crops, condition.cropId || "") : ""}
+    ${needCrop ? gardenWeatherSelect("weatherCrop", countsPlots ? "限定作物" : "库存作物", countsPlots ? { "": "全部作物", ...crops } : crops, condition.cropId || "") : ""}
     ${condition.field === "weekDay" ? multiSelect("weekDays", "每七个花园日中的第几天", Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [n, "第 " + n + " 天"])), (condition.days ?? [6, 7]).map(String)) : ""}
-    ${hasCount ? `${gardenWeatherSelect("weatherOp", "比较方式", gardenWeatherOps, condition.op || "gt")}<label>阈值<input name="weatherValue" type="number" min="0" max="${condition.field === "streak" ? 365 : plotCount ? 9 : Number.MAX_SAFE_INTEGER}" step="1" value="${condition.value ?? 0}" required/></label>` : ""}
+    ${hasCount ? `${gardenWeatherSelect("weatherOp", "比较方式", gardenWeatherOps, condition.op || "gt")}<label>阈值<input name="weatherValue" type="number" min="0" max="${condition.field === "streak" ? 365 : countsPlots ? eventPlots : Number.MAX_SAFE_INTEGER}" step="1" value="${condition.value ?? 0}" required/></label>` : ""}
     <button type="button" class="ghost" data-remove-weather-condition>移除条件</button>
   </div>`;
 }
@@ -495,7 +499,15 @@ function gardenEventEffect(kind, effect, crops, weatherIds, catalog) {
   );
 }
 
-function gardenEventEntry(id, entry, weatherIds, crops, catalog, kinds) {
+function gardenEventEntry(
+  id,
+  entry,
+  weatherIds,
+  crops,
+  catalog,
+  kinds,
+  plotCount,
+) {
   return `<details class="card" data-event-entry="${esc(id)}"><summary>${esc(entry.name)} · ${esc(id)}${entry.enabled ? "" : " · 已停用"}</summary>
     <div class="garden-settings-grid">
       <label>事件名称<input name="eventName" value="${esc(entry.name)}" maxlength="40" required/></label>
@@ -505,7 +517,7 @@ function gardenEventEntry(id, entry, weatherIds, crops, catalog, kinds) {
       ${gardenWeatherSelect("eventKind", "事件类型", kinds, entry.effect.kind)}
     </div>
     <div class="garden-settings-grid" data-event-effect>${gardenEventEffect(entry.effect.kind, entry.effect, crops, weatherIds, catalog)}</div>
-    <div data-event-conditions>${entry.conditions.map((row) => gardenWeatherConditionRow(row, weatherIds, crops, true)).join("")}</div>
+    <div data-event-conditions>${entry.conditions.map((row) => gardenWeatherConditionRow(row, weatherIds, crops, plotCount)).join("")}</div>
     <button type="button" class="ghost" data-add-event-condition>新增事件条件</button>
   </details>`;
 }
@@ -516,7 +528,8 @@ function gardenEventSettingsMarkup(
   crops,
   catalog,
   { eventKinds: kinds, events },
-  presets = [],
+  presets,
+  plotCount,
 ) {
   const ids = Object.keys(events);
   const capacity = Math.max(gardenEventCapacity, ids.length);
@@ -541,7 +554,7 @@ function gardenEventSettingsMarkup(
       })
       .join("")}
     <button type="button" class="ghost" data-import-event-presets>把选中预设加入表单</button></details>
-    <div data-event-entries data-capacity="${capacity}">${ids.map((id) => gardenEventEntry(id, pool.entries[id], Object.keys(weather.entries), crops, catalog, kinds)).join("")}</div>
+    <div data-event-entries data-capacity="${capacity}">${ids.map((id) => gardenEventEntry(id, pool.entries[id], Object.keys(weather.entries), crops, catalog, kinds, plotCount)).join("")}</div>
     `,
     { summary: "保存后次日生效" },
   );
@@ -653,6 +666,7 @@ function gardenEventEdit(event, show, catalog, kinds) {
       !button?.matches("[data-add-event-entry],[data-import-event-presets]"))
   )
     return false;
+  const plotCount = Number(form.dataset.plotCount);
   const weather = Array.from(
     form.querySelectorAll("[data-weather-entry]"),
     (entry) => entry.dataset.weatherEntry,
@@ -694,7 +708,7 @@ function gardenEventEdit(event, show, catalog, kinds) {
         entry = JSON.parse(input.dataset.template);
       container.insertAdjacentHTML(
         "beforeend",
-        gardenEventEntry(id, entry, weather, crops, catalog, kinds),
+        gardenEventEntry(id, entry, weather, crops, catalog, kinds, plotCount),
       );
       form.elements.eventParent.add(new Option(entry.name, id));
       input.checked = false;
@@ -747,7 +761,12 @@ function gardenEventEdit(event, show, catalog, kinds) {
       );
     else if (node.name === "weatherField")
       node.closest("[data-weather-condition]").outerHTML =
-        gardenWeatherConditionRow({ field: node.value }, weather, crops, true);
+        gardenWeatherConditionRow(
+          { field: node.value },
+          weather,
+          crops,
+          plotCount,
+        );
     return true;
   }
   if (button?.hasAttribute("data-remove-weather-condition")) {
@@ -759,7 +778,12 @@ function gardenEventEdit(event, show, catalog, kinds) {
     if (target.children.length < 12)
       target.insertAdjacentHTML(
         "beforeend",
-        gardenWeatherConditionRow({ field: "today" }, weather, crops, true),
+        gardenWeatherConditionRow(
+          { field: "today" },
+          weather,
+          crops,
+          plotCount,
+        ),
       );
     else show("每个事件最多 12 个条件。");
     return true;
@@ -794,6 +818,7 @@ function gardenEventEdit(event, show, catalog, kinds) {
       crops,
       catalog,
       kinds,
+      plotCount,
     ),
   );
   target.lastElementChild.open = true;

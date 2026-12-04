@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import { createHash } from "node:crypto";
+import crypto, { createHash } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 import { frameworkBuildDigest } from "../src/core/framework-knowledge.mjs";
 import { catalog } from "../public/home-preview/catalog.mjs";
@@ -228,6 +229,59 @@ test("home sample routes keep console host/origin checks, deny writes and arbitr
   });
   assert.equal(foreignHost, 403);
   assert.equal((await fetch(base + "/api/config")).status, 401);
+});
+
+test("rewritten assets and pet sprites reuse their SHA-256 on repeated requests", async (t) => {
+  const { runtime } = fixture(t);
+  runtime.framework = { version: { buildDigest: "b7e5020000000000" } };
+  const server = createServer({
+    runtime,
+    token: "test-admin-token-placeholder",
+  });
+  const base = `http://127.0.0.1:${await server.listen()}`;
+  t.after(() => server.close());
+  const originalHash = createHash;
+  const hashes = t.mock.method(crypto, "createHash", originalHash);
+  syncBuiltinESMExports();
+  t.after(() => {
+    hashes.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const paths = [
+    "/home-space/responsive.css",
+    "/home-space/paper-font.css",
+    "/garden-art/art.css",
+    "/garden-art/art.js",
+    "/home-space/pet-assets/fish/idle.webp",
+    ...new Set(
+      Object.values(catalog).map(({ file }) => "/home-preview/" + file),
+    ),
+    "/home-space/astral-art.mjs",
+    "/home-space/astral-world.css",
+    "/home-space/astral-map.mjs",
+    "/home-space/astral-blueprint.mjs",
+  ];
+  const seen = new Map();
+  for (const file of paths) {
+    const cold = await fetch(base + file);
+    assert.equal(cold.status, 200, file);
+    const etag = cold.headers.get("etag");
+    assert.match(etag, /^"[a-f0-9]{64}"$/, file);
+    seen.set(file, { etag, bytes: await cold.arrayBuffer() });
+  }
+
+  const afterCold = hashes.mock.callCount();
+  assert.ok(afterCold > 24);
+  for (const [file, { etag, bytes }] of seen) {
+    const repeat = await fetch(base + file);
+    assert.equal(repeat.headers.get("etag"), etag, file);
+    assert.deepEqual(await repeat.arrayBuffer(), bytes, file);
+    const revalidated = await fetch(base + file, {
+      headers: { "if-none-match": etag },
+    });
+    assert.equal(revalidated.status, 304, file);
+    assert.equal(hashes.mock.callCount(), afterCold, file);
+  }
 });
 
 test("packaged home assets revalidate scripts and styles, and cache only versioned images and fonts indefinitely", async (t) => {

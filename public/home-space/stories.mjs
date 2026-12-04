@@ -1,3 +1,4 @@
+import { readCredential } from "./home-api-lease.mjs";
 import { homeRequestSignal } from "./projection-poll.mjs";
 
 export function mountStories(root, { entryShelf = "library" } = {}) {
@@ -65,7 +66,7 @@ export function mountStories(root, { entryShelf = "library" } = {}) {
   };
 
   async function api(kind, args = {}) {
-    const token = sessionStorage.getItem("qq-unified-token");
+    const token = readCredential();
     if (!token) throw Error("UNAUTHORIZED");
     let response;
     try {
@@ -79,12 +80,10 @@ export function mountStories(root, { entryShelf = "library" } = {}) {
     } catch {
       throw Error("CONNECTION_LOST");
     }
-    if (
-      response.status === 401 ||
-      token !== sessionStorage.getItem("qq-unified-token")
-    )
+    if (response.status === 401 || response.status === 403)
       throw Error("UNAUTHORIZED");
     const data = await response.json();
+    if (token !== readCredential()) throw Error("UNAUTHORIZED");
     if (!response.ok) throw Error(data.error);
     return data;
   }

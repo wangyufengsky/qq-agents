@@ -32,17 +32,12 @@ function mountLibrary(root, { active }) {
   root.append(surface);
   let dispose;
   async function load() {
-    workspace.setAttribute("aria-busy", "true");
     const loaded = await globalThis.loadOptionalModule(
       new URL("./stories.mjs", import.meta.url),
-      { status, message: "暂时无法打开书架。", retry: load, active },
+      { status, message: "暂时无法打开书架。", busy: workspace, active },
     );
     if (!active()) return;
     if (loaded) dispose = loaded.mountStories(surface);
-    else {
-      workspace.removeAttribute("aria-busy");
-      workspace.textContent = "";
-    }
   }
   void load();
   return () => dispose?.();

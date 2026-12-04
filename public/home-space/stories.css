@@ -390,12 +390,12 @@
     outline: none;
   }
 
-  @media (max-width: 1480px) {
+  @media (--stories-medium) {
     :scope {
       margin-inline: 12px;
     }
   }
-  @media (max-width: 850px) {
+  @media (--stories-narrow) {
     .reader-grid {
       grid-template-columns: 1fr;
     }
@@ -407,7 +407,7 @@
       border-top: 1px solid var(--rule);
     }
   }
-  @media (max-width: 620px) {
+  @media (--stories-compact) {
     :scope {
       margin: 0;
       min-height: 100dvh;

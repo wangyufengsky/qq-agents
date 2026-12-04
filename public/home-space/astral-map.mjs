@@ -136,7 +136,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
         "data-place-id": place.id,
       });
       const name = element("span", {}, place.name);
-      if (newIslands.has(place.id)) name.append(newBadge());
+
       island.append(previewScene(scene, place, false), name);
       islands.set(place.id, island);
       plane.append(island);
@@ -146,8 +146,17 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
         placeHref(place.id),
         areaKind(place.kind).label,
       );
-      if (newIslands.has(place.id))
-        entry.querySelector("small").append(newBadge());
+      if (newIslands.has(place.id)) {
+        const badges = [newBadge(), newBadge()];
+        name.append(badges[0]);
+        entry.querySelector("small").append(badges[1]);
+        const dismiss = () => {
+          newIslands.delete(place.id);
+          for (const badge of badges) badge.remove();
+        };
+        island.addEventListener("focus", dismiss, { once: true });
+        entry.addEventListener("focus", dismiss, { once: true });
+      }
     }
     for (const area of places.values()) {
       const island = islands.get(area.parentPlaceId);
@@ -233,6 +242,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
           ({ id, kind }) => kind === "island" && !previous.has(id),
         )
       : [];
+    newIslands.clear();
     for (const { id } of added) newIslands.add(id);
     topology = nextTopology;
     const mapPlaces = world.places.filter(
@@ -301,7 +311,6 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       {
         status: byId("astral-topology-status"),
         message: "暂时无法打开扩建面板。",
-        retry: openExpansion,
         active: () => data.current && !worldPage.hidden,
       },
     );

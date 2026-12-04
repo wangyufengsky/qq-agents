@@ -1,9 +1,13 @@
 // @ts-check
-import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { catalog } from "../../public/home-preview/catalog.mjs";
-import { assetQuery, writeStaticHeaders } from "./static-response.mjs";
+import {
+  assetQuery,
+  readStaticAsset,
+  sendStaticAsset,
+  writeStaticHeaders,
+} from "./static-response.mjs";
 
 const publicRoot = new URL("../../public/", import.meta.url);
 /** @type {Record<string, string>} */
@@ -29,22 +33,29 @@ const buildScripts = new Set([
   "role-atlas.js",
 ]);
 
-/** @type {Map<string, {key: string, body: Buffer, hash: string}>} */
-const assets = new Map();
+// Native media queries do not resolve CSS custom properties. Resolve these
+// aliases as part of the same static response rewrite as bundled art URLs.
+/** @type {Record<string, string>} */
+const mediaBreakpoints = {
+  "--letters-compact": "(max-width: 480px)",
+  "--garden-compact": "(max-width: 520px)",
+  "--home-compact": "(max-width: 640px)",
+  "--home-narrow": "(max-width: 740px)",
+  "--home-shell-narrow": "(max-width: 760px)",
+  "--room-medium": "(max-width: 900px) and (min-height: 501px)",
+  "--home-short-landscape": "(max-height: 600px) and (min-aspect-ratio: 1/1)",
+  "--stories-compact": "(max-width: 620px)",
+  "--stories-narrow": "(max-width: 850px)",
+  "--stories-medium": "(max-width: 1480px)",
+};
 
-/** @param {Buffer|string} body */
-const sha256 = (body) => createHash("sha256").update(body).digest("hex");
-
-/** @param {URL} file */
-async function readAsset(file) {
-  const info = await stat(file);
-  const key = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-  const cached = assets.get(file.href);
-  if (cached?.key === key) return cached;
-  const body = await readFile(file);
-  const asset = { key, body, hash: sha256(body) };
-  assets.set(file.href, asset);
-  return asset;
+/** @param {string} css */
+export function resolveMediaBreakpoints(css) {
+  return css.replace(/@media \((--[a-z-]+)\)/g, (match, name) =>
+    Object.hasOwn(mediaBreakpoints, name)
+      ? "@media " + mediaBreakpoints[name]
+      : match,
+  );
 }
 
 /**
@@ -65,48 +76,51 @@ export async function servePackagedFile(
 ) {
   const source = new URL(file, publicRoot);
   const contentType = contentTypes[extname(file)];
-  const html = contentType.startsWith("text/html");
-  let body, hash;
-  if (html) {
-    body = await readFile(source);
-  } else {
-    ({ body, hash } = await readAsset(source));
-    const image = stylesheetImage.get(file);
-    const buildImage = buildStylesheetImage.get(file);
-    if (image || (buildImage && buildQuery)) {
-      const ref = image || buildImage;
-      const query = image
-        ? assetQuery((await readAsset(new URL(image, source))).hash)
-        : buildQuery;
-      body = body
-        .toString()
-        .replaceAll(`url("${ref}")`, `url("${ref}${query}")`);
-      hash = sha256(body);
-    } else if (buildQuery && buildScripts.has(file)) {
-      body = body
-        .toString()
-        .replace(
-          'const bundledArtQuery = "";',
-          `const bundledArtQuery = "${buildQuery}";`,
-        );
-      hash = sha256(body);
-    }
+  const responseHeaders = { ...headers, "content-type": contentType };
+  if (contentType.startsWith("text/html")) {
+    const body = await readFile(source);
+    writeStaticHeaders(req, res, {
+      headers: responseHeaders,
+      size: body.length,
+    });
+    res.end(req.method === "HEAD" ? undefined : body);
+    return;
   }
 
-  const image = contentType === "image/webp" || contentType === "font/woff2";
-  const immutable =
-    image &&
-    !!url.search &&
-    (url.search === buildQuery || url.search === assetQuery(hash));
-  if (
-    writeStaticHeaders(req, res, {
-      headers: { ...headers, "content-type": contentType },
-      size: Buffer.byteLength(body),
-      etag: hash && '"' + hash + '"',
-      immutable,
-    })
-  )
-    res.end(req.method === "HEAD" ? undefined : body);
+  const image = stylesheetImage.get(file);
+  const ref = image ?? buildStylesheetImage.get(file);
+  const query = image
+    ? assetQuery((await readStaticAsset(new URL(image, source))).hash)
+    : buildQuery;
+  const rewriteCss = file.endsWith(".css");
+  const rewriteScript = query && buildScripts.has(file);
+  const asset = await readStaticAsset(
+    source,
+    ref || rewriteScript ? query : "",
+    rewriteCss
+      ? (css) => {
+          css = resolveMediaBreakpoints(css);
+          return ref && query
+            ? css.replaceAll(`url("${ref}")`, `url("${ref}${query}")`)
+            : css;
+        }
+      : rewriteScript
+        ? (script) =>
+            script.replace(
+              'const bundledArtQuery = "";',
+              `const bundledArtQuery = "${query}";`,
+            )
+        : undefined,
+  );
+  sendStaticAsset(
+    req,
+    res,
+    url,
+    asset,
+    responseHeaders,
+    buildQuery,
+    contentType === "image/webp" || contentType === "font/woff2",
+  );
 }
 
 // Only packaged shells and assets are served. No user-controlled filesystem paths.

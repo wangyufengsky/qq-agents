@@ -1,5 +1,31 @@
 (() => {
-  const resources = new Map();
+  const assets = new Map();
+  const pending = new WeakMap();
+
+  class BrowserConnectionError extends Error {}
+
+  async function fetchBrowserResponse(url, options) {
+    const request = new Request(new URL(url, location.href), options);
+    try {
+      return await fetch(request);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      throw new BrowserConnectionError("连接中断，请重试。", { cause: error });
+    }
+  }
+
+  function isBrowserConnectionError(error) {
+    return (
+      error instanceof BrowserConnectionError ||
+      error.name === "AbortError" ||
+      error.name === "TimeoutError"
+    );
+  }
+
+  function clearOptionalModuleNotice(status) {
+    pending.get(status)?.abort();
+    status.replaceChildren();
+  }
 
   function showRetryNotice(status, message, retry, label = "重试") {
     if (!message) {
@@ -13,34 +39,22 @@
     status.replaceChildren(document.createTextNode(message + " "), button);
   }
 
-  function loadResource(specifier, load) {
-    const source = new URL(specifier, location.href);
-    const key = source.href;
-    let entry = resources.get(key);
-    if (!entry) {
-      entry = { attempt: 0, request: null };
-      resources.set(key, entry);
-    }
-    if (entry.attempt) source.searchParams.set("retry", entry.attempt);
-    entry.request ??= load(source.href).catch(() => {
-      // Browsers can cache a failed load at its original URL.
-      entry.attempt++;
-      entry.request = null;
-      return null;
-    });
-    return entry;
-  }
-
-  function insertResource(tag, attributes) {
-    return new Promise((resolve, reject) => {
+  function insertResource(tag, attributes, url) {
+    if (assets.has(url)) return assets.get(url);
+    const request = new Promise((resolve, reject) => {
       const element = Object.assign(document.createElement(tag), attributes);
-      element.onload = () => resolve(true);
+      element.onload = resolve;
       element.onerror = () => {
         element.remove();
         reject(new Error("OPTIONAL_ASSET_LOAD_FAILED"));
       };
       document.head.append(element);
+    }).catch((error) => {
+      assets.delete(url);
+      throw error;
     });
+    assets.set(url, request);
+    return request;
   }
 
   async function loadOptionalModule(
@@ -48,46 +62,63 @@
     {
       status,
       message,
-      retry,
       active = () => status.isConnected,
       styles = [],
       scripts = [],
+      busy,
+      signal,
     },
   ) {
-    const module = loadResource(specifier, (url) => import(url));
-    const assets = [
-      ...styles.map((url) =>
-        loadResource(url, (href) =>
-          insertResource("link", { rel: "stylesheet", href }),
-        ),
-      ),
-      ...scripts.map((url) =>
-        loadResource(url, (src) => insertResource("script", { src })),
-      ),
-    ];
-    const retryButton = status.querySelector("button");
-    if (retryButton) retryButton.disabled = true;
-    const [loaded, ...ready] = await Promise.all([
-      module.request,
-      ...assets.map(({ request }) => request),
-    ]);
-    if (!active()) return;
-    if (!loaded || ready.includes(null)) {
-      // A failed module dependency can retain its URL across entry retries.
-      if (!loaded && module.attempt >= 2 && navigator.onLine)
-        showRetryNotice(
-          status,
-          message,
-          () => location.reload(),
-          "重新载入页面",
-        );
-      else showRetryNotice(status, message, retry);
-      return;
+    const url = new URL(specifier, location.href);
+    const controller = new AbortController();
+    if (pending.has(status)) clearOptionalModuleNotice(status);
+    pending.set(status, controller);
+    const stop = signal
+      ? AbortSignal.any([controller.signal, signal])
+      : controller.signal;
+    try {
+      let retryButton;
+      while (active() && !stop.aborted) {
+        busy?.setAttribute("aria-busy", "true");
+        if (retryButton) retryButton.disabled = true;
+        try {
+          const results = await Promise.allSettled([
+            import(url.href),
+            ...styles.map((href) =>
+              insertResource("link", { rel: "stylesheet", href }, href),
+            ),
+            ...scripts.map((src) => insertResource("script", { src }, src)),
+          ]);
+          if (!active() || stop.aborted) return;
+          const failed = results.find(({ status }) => status === "rejected");
+          if (failed) throw failed.reason;
+          if (retryButton?.isConnected) showRetryNotice(status);
+          return results[0].value;
+        } catch (error) {
+          console.error(error);
+        } finally {
+          if (pending.get(status) === controller)
+            busy?.removeAttribute("aria-busy");
+        }
+        if (!active() || stop.aborted) return;
+        await new Promise((resolve) => {
+          function retry() {
+            stop.removeEventListener("abort", retry);
+            resolve();
+          }
+          showRetryNotice(status, message, retry);
+          retryButton = status.lastElementChild;
+          stop.addEventListener("abort", retry, { once: true });
+        });
+      }
+    } finally {
+      if (pending.get(status) === controller) pending.delete(status);
     }
-    if (retryButton?.isConnected) showRetryNotice(status);
-    return loaded;
   }
 
+  globalThis.fetchBrowserResponse = fetchBrowserResponse;
+  globalThis.isBrowserConnectionError = isBrowserConnectionError;
+  globalThis.clearOptionalModuleNotice = clearOptionalModuleNotice;
   globalThis.loadOptionalModule = loadOptionalModule;
   globalThis.showRetryNotice = showRetryNotice;
 })();

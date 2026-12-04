@@ -3,7 +3,7 @@
 // Server authorization still owns which places and objects a viewer receives.
 /** @typedef {[u:number,v:number]} Point */
 /** @typedef {Record<string,string>} Palette */
-/** @typedef {{ownerArt?:string,layout?:{palette?:string}}} PaletteSource */
+/** @typedef {{layout?:{palette?:string,paletteSelected?:true}}} PaletteSource */
 /** @typedef {{name:string,tagline?:string}} ResidentLabel */
 /** @typedef {{boardEnabled:boolean,residents:ResidentLabel[]}} PaperOverview */
 /** @typedef {import("../home-preview/scene.mjs").Anchor} PaperAnchor */
@@ -40,7 +40,7 @@
  */
 /**
  * @typedef {Object} AreaKind
- * @property {string} [label]
+ * @property {string} label
  * @property {string} surface
  * @property {(place:PaletteSource) => Palette} palette
  * @property {Furniture} furniture
@@ -122,13 +122,23 @@ export function areaAction(id) {
   return Object.hasOwn(areaActions, id) ? areaActions[id] : undefined;
 }
 
-/** @type {Record<string,{ref?:string,at?:Point,gardenView?:string}>} */
+/** @type {Record<string,{label?:string,ref?:string,at?:Point,gardenView?:string}>} */
 const facilityCatalog = {
-  warehouse: { ref: "warehouse", at: [0.65, 1.94], gardenView: "warehouse" },
-  craft: { ref: "pattern-table", at: [3.51, 0.56], gardenView: "craft" },
+  warehouse: {
+    label: "公共仓库",
+    ref: "warehouse",
+    at: [0.65, 1.94],
+    gardenView: "warehouse",
+  },
+  craft: {
+    label: "手作台",
+    ref: "pattern-table",
+    at: [3.51, 0.56],
+    gardenView: "craft",
+  },
   workbench: { ref: "workbench" },
-  table: { ref: "pattern-table" },
-  bench: { ref: "wood-bench" },
+  table: { label: "公共桌", ref: "pattern-table" },
+  bench: { label: "长椅", ref: "wood-bench" },
   bath: { ref: "birdbath", at: [5.6, 1.65] },
   weather_chime: { ref: "wind-chime", at: [4.65, 0.55] },
   drying_rack: { ref: "drying-rack", at: [1.64, 5.42] },
@@ -147,6 +157,11 @@ const facilityAliases = new Map([
   ["bird_bath", "bath"],
 ]);
 
+export const facilitySkinKinds = [
+  ...Object.keys(facilityCatalog).filter((id) => !id.includes(":")),
+  ...facilityAliases.keys(),
+];
+
 /** @param {string} type @param {string} [id] */
 export function facilityDefinition(type, id) {
   const kind = facilityAliases.get(type) ?? type;
@@ -157,6 +172,7 @@ export function facilityDefinition(type, id) {
     id && Object.hasOwn(facilityCatalog, id) ? facilityCatalog[id] : {};
   return {
     kind,
+    label: type,
     ref: "world-prop",
     gardenView: "facilities",
     ...configured,
@@ -166,15 +182,20 @@ export function facilityDefinition(type, id) {
 
 /** @type {Record<string,Palette>} */
 const roomPalettes = {
-  blue: { fabric: "#627f98", paper: "#e0e6dc" },
-  rose: { fabric: "#aa7677", paper: "#eee0ce" },
+  cream: { fabric: "#8a9876", paper: "#eee3c8", wall: "#d5c5a6" },
+  blue: { fabric: "#627f98", paper: "#e0e6dc", wall: "#afc7d6" },
+  rose: { fabric: "#aa7677", paper: "#eee0ce", wall: "#dfbaad" },
 };
-/** @type {Record<string,Palette>} */
-const ownerPalettes = {
-  fish: { fabric: "#567c93", paper: "#e5e6db", wall: "#becdc7" },
-  cat: { fabric: "#ae797b", paper: "#f1e3cf", wall: "#dfbaad" },
-  dragon: { fabric: "#777391", paper: "#e8e1db", wall: "#c7b9bc" },
-};
+
+/** @param {PaletteSource["layout"]} layout */
+export function selectedRoomPalette(layout) {
+  if (
+    !layout?.palette ||
+    (!layout.paletteSelected && layout.palette === "cream")
+  )
+    return undefined;
+  return roomPalettes[layout.palette];
+}
 /** @type {Decoration[]} */
 const gardenDecorations = [
   { id: "canopy", ref: "tree", at: [0.45, 3.65], scale: 1.16 },
@@ -413,36 +434,28 @@ const gardenResidents = [
   [3.1, 5.8],
 ];
 
-/** @param {PaletteSource} place */
-function roomPalette(place) {
-  return {
-    fabric: "#8a9876",
-    ...roomPalettes[place.layout?.palette ?? "cream"],
-  };
+/** @param {PaletteSource} place @param {Palette} defaults */
+function paperPalette(place, defaults) {
+  const selected = selectedRoomPalette(place.layout);
+  return selected
+    ? { ...defaults, paper: selected.paper, fabric: selected.fabric }
+    : defaults;
 }
 /** @param {PaletteSource} place */
-function ownerPalette(place) {
-  return {
-    fabric: "#8a9876",
-    ...ownerPalettes[place.ownerArt ?? ""],
-    ...roomPalettes[place.layout?.palette ?? "cream"],
-  };
+function roomPalette(place) {
+  return paperPalette(place, { fabric: roomPalettes.cream.fabric });
 }
 /** @param {PaletteSource} place */
 function livingPalette(place) {
-  return {
-    fabric: "#778d6d",
-    ...roomPalettes[place.layout?.palette ?? "cream"],
-  };
+  return paperPalette(place, { fabric: "#778d6d" });
 }
 /** @param {PaletteSource} place */
 function studyPalette(place) {
-  return {
+  return paperPalette(place, {
     fabric: "#7d6787",
     wall: "#cfc1ba",
     paper: "#f2dfb6",
-    ...roomPalettes[place.layout?.palette ?? "cream"],
-  };
+  });
 }
 
 // Tall paper pages keep the attached pieces aligned with the base furniture.
@@ -474,7 +487,7 @@ const sharedSubtitle = ({ boardEnabled }) =>
 
 /** @type {AreaKind} */
 const defaults = {
-  label: undefined,
+  label: "未知区域",
   surface: "meadow",
   palette: roomPalette,
   furniture: {},
@@ -594,7 +607,7 @@ export const areaKinds = {
     ...defaults,
     label: "居民房间",
     surface: "room-shell",
-    palette: ownerPalette,
+    palette: () => ({ fabric: roomPalettes.cream.fabric }),
     presets: { fish: "tide", cat: "sun", dragon: "star" },
     furniture: {
       paper: roomPaper,
@@ -645,6 +658,7 @@ export const areaKinds = {
   },
   workshop: {
     ...defaults,
+    label: "工坊",
     surface: "room-shell",
     decorations: interiorDecorations,
   },
@@ -657,9 +671,23 @@ export const areaKinds = {
   },
 };
 
+/** @type {Set<string>} */
+const warnedKinds = new Set();
+
+/** @param {string} kind */
+export function findArea(kind) {
+  return Object.hasOwn(areaKinds, kind) ? areaKinds[kind] : undefined;
+}
+
 /** @param {string} kind */
 export function areaKind(kind) {
-  return Object.hasOwn(areaKinds, kind) ? areaKinds[kind] : defaults;
+  const area = findArea(kind);
+  if (area) return area;
+  if (!warnedKinds.has(kind)) {
+    warnedKinds.add(kind);
+    console.warn("未知区域类型", kind);
+  }
+  return defaults;
 }
 
 // The standalone study predates database-backed paper pages. Keep its
@@ -686,4 +714,35 @@ export function areaFurniture(kind, id, asset, hallIndex, hallCount) {
     return [u, v, scale, worldVariants[asset] ?? ref, actions?.[id]];
   }
   return dynamic?.(id, asset, hallIndex, hallCount);
+}
+
+/** @type {Record<string, number>} */
+const furnitureElevation = {
+  nameplate: 27,
+  card: 14,
+  guide: 14,
+  lamp: 14,
+  manuscript: 14,
+  window: 17,
+  curtains: 17,
+  art: 17,
+  envelope: 17,
+};
+
+/** @param {string} id @param {string} ref */
+export function worldFurnitureElevation(id, ref) {
+  if (id.startsWith("sign-")) return furnitureElevation.nameplate;
+  return ref === "standing-lamp" ? 0 : (furnitureElevation[id] ?? 0);
+}
+
+/** @param {string} ref @param {string|undefined} layer @param {boolean} pattern @param {boolean} wall */
+export function worldFloorPlacement(ref, layer, pattern, wall) {
+  const lightPattern =
+    pattern &&
+    layer !== "standing" &&
+    (ref === "window-light" || ref === "floor-caustics");
+  return {
+    floor: layer === "floor" || ref === "round-rug" || lightPattern,
+    onFloorPlane: !wall && lightPattern,
+  };
 }

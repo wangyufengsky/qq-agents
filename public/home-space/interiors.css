@@ -1019,14 +1019,14 @@ body.editing {
     transform: none;
   }
 }
-@media (max-width: 900px) and (min-height: 501px) {
+@media (--room-medium) {
   .editing #home-content {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
     gap: 10px;
   }
 }
-@media (max-width: 640px) {
+@media (--home-compact) {
   .editing #stage {
     width: min(100cqw, 75cqh);
   }
@@ -1051,7 +1051,7 @@ body.editing {
     font-size: 12px;
   }
 }
-@media (max-height: 600px) and (min-aspect-ratio: 1/1) {
+@media (--home-short-landscape) {
   .editing .masthead {
     height: 64px;
     grid-template-columns: minmax(0, 1fr) auto auto auto;
@@ -1083,7 +1083,7 @@ body.editing {
   }
 }
 
-@media (max-width: 740px) {
+@media (--home-narrow) {
   .masthead {
     grid-template-columns: 1fr auto;
     grid-template-rows: 55px 27px;
@@ -1156,7 +1156,7 @@ body.editing {
     padding: 20px;
   }
 }
-@media (max-width: 640px) {
+@media (--home-compact) {
   .brand {
     font-size: 25px;
     letter-spacing: 2px;
@@ -1295,7 +1295,7 @@ body.editing {
 .study button.paper-object:is(:hover, :focus-visible) .label {
   background: #f6e2a9;
 }
-@media (max-width: 640px) {
+@media (--home-compact) {
   .study .paper-object .label {
     font-size: 13px;
     padding: 3px 8px;
@@ -1310,7 +1310,7 @@ body.editing {
   font-size: 13px;
 }
 
-@media (max-width: 740px) {
+@media (--home-narrow) {
   .paper-return {
     display: flex;
     align-items: center;
