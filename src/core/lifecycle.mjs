@@ -1,7 +1,6 @@
 import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { gardenGiftSources } from "../home/garden-gift-sources.mjs";
-import { trackPeerQzone } from "./peer-qzone-protection.mjs";
 import { activityForTurn } from "../tools/activities.mjs";
 import { recentQqVideoPrompt } from "../video/recent.mjs";
 import {
@@ -148,7 +147,6 @@ export class ContextLifecycle {
         this.runtime.observeInput(ctx, items);
       }
       for (const row of items) {
-        trackPeerQzone(ctx, row);
         if (row.id && row.privacy !== "public") ctx.privateRead.add(row.id);
         for (const repo of row.protectedRepositories || [])
           ctx.privateRead.add(githubMarker(repo));

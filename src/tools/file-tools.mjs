@@ -1,7 +1,6 @@
 import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
 import { createHash } from "node:crypto";
-import { trackPeerQzone } from "../core/peer-qzone-protection.mjs";
 import { readFileText, searchFileText, TEXT_FILE } from "./file-text.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
@@ -101,7 +100,6 @@ function active(runtime, ctx, permission) {
   return a;
 }
 function protect(ctx, meta) {
-  trackPeerQzone(ctx, meta);
   for (const repo of meta.protectedRepositories || [])
     ctx.privateRead.add(githubMarker(repo));
   if (meta.protectedOperations)

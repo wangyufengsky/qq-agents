@@ -1,5 +1,4 @@
 import { trackSocial } from "../core/social-protection.mjs";
-import { trackPeerQzone } from "../core/peer-qzone-protection.mjs";
 import { allowed } from "../core/config.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -224,7 +223,6 @@ export const legacyDefinitions = {
   ],
 };
 export function taintMedia(ctx, meta) {
-  trackPeerQzone(ctx, meta);
   trackSocial(ctx, meta);
   for (const repo of meta?.protectedRepositories || [])
     ctx.privateRead.add("github-private:" + repo);

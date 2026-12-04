@@ -1,8 +1,5 @@
 import { groupCognitionReferences } from "../dream/library.mjs";
-import {
-  assertNoSocialDisclosure,
-  parseSocialMarker,
-} from "./social-protection.mjs";
+import { parseSocialMarker } from "./social-protection.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
 import { githubMarker } from "../github/policy.mjs";
 import { createHash } from "node:crypto";
@@ -10,6 +7,7 @@ import { currentHumanRequest } from "./input-progress.mjs";
 import { publicUrl } from "../apps/urls.mjs";
 import { isGroupConversation } from "../home/desktop-archive.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../tools/names.mjs";
+import { WORLD } from "./world-scope.mjs";
 
 const stable = (v) => JSON.stringify(sort(v));
 function sort(v) {
@@ -184,10 +182,15 @@ export function assertCredentials(runtime, ctx, request) {
   for (const url of raw.match(/https?:\/\/[^\s"<>]+/g) || [])
     publicRequestUrl(url);
 }
-function publicUrlRequest(ctx, tool) {
+function publicUrlRequest(runtime, ctx, tool) {
   return (
     tool === "web_fetch" ||
-    (tool === DESKTOP_BROWSER_CONTROL && ctx.runtimeKind === "desktop")
+    (tool === DESKTOP_BROWSER_CONTROL &&
+      (ctx.runtimeKind === "desktop" ||
+        (Boolean(ctx.worldTurn) &&
+          ctx.conversation === WORLD &&
+          !ctx.worldRestrictedRead &&
+          runtime.worldResidents?.desktopCurrent?.(ctx) === true)))
   );
 }
 
@@ -205,7 +208,7 @@ export function requestedByHuman(
   const { tool, args } = request;
   if (tool === "video_read") return matchesHumanInput?.(row, args) === true;
   if (
-    publicUrlRequest(ctx, tool) ||
+    publicUrlRequest(runtime, ctx, tool) ||
     tool === "app_read" ||
     tool === "app_comments"
   ) {
@@ -277,7 +280,7 @@ function autonomouslyAllowed(runtime, ctx, request) {
   const agent = runtime.agent(ctx.agentId);
   if (agent.network?.autonomous !== true) return false;
   if (request.tool.startsWith("github_")) return agent.github?.enabled === true;
-  if (publicUrlRequest(ctx, request.tool)) {
+  if (publicUrlRequest(runtime, ctx, request.tool)) {
     publicRequestUrl(request.args.url);
     return true;
   }
@@ -308,18 +311,18 @@ export function authorizeExternal(
   runtime,
   ctx,
   request,
-  {
-    requestEventId,
-    fixed = false,
-    privateRepository,
-    matchesHumanInput,
-    publicWebRead = false,
-  } = {},
+  { requestEventId, fixed = false, privateRepository, matchesHumanInput } = {},
 ) {
   runtime.assertActive(ctx);
-  assertNoSocialDisclosure(runtime, ctx);
   if (runtime.protectedWork?.context(ctx))
     throw Error("PROTECTED_WORK_OUTBOUND_DENIED");
+  const restricted = restrictedSources(runtime, ctx);
+  if (restricted.protectedSocialSources.length) {
+    for (const marker of restricted.protectedSocialSources)
+      ctx.privateRead.add(marker);
+    ctx.persistTaint?.();
+    throw Error("SOCIAL_SOURCE_DENIED");
+  }
   assertCredentials(runtime, ctx, request);
   // App readers prove this from a fixed feed selector or a stored platform
   // response. No query, arbitrary URL or recalled text is sent. Keep this
@@ -334,7 +337,6 @@ export function authorizeExternal(
       requested: requestedByHuman(runtime, ctx, request, requestEventId),
       basis: "fixed-public-read",
     };
-  const restricted = restrictedSources(runtime, ctx);
   const githubSources = restricted.protectedRepositories;
   // Public-URL and autonomous grants never authorize exporting private source code.
   // Only a server-validated read back to the same allowlisted repository is exempt.
@@ -353,7 +355,7 @@ export function authorizeExternal(
     matchesHumanInput,
   );
   const configured =
-    publicUrlRequest(ctx, request.tool) &&
+    publicUrlRequest(runtime, ctx, request.tool) &&
     (runtime.agent(ctx.agentId).network?.publicUrls || []).some((url) => {
       try {
         return publicRequestUrl(url) === publicRequestUrl(request.args.url);

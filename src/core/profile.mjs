@@ -54,6 +54,39 @@ export async function readProfile(runtime, ctx) {
   return { accountId: connection.accountId, ...(await transport.profile()) };
 }
 
+/** Public avatars must not disclose media attachments whose server-recorded
+ * audience belongs to another chat without an explicit disclosure grant.
+ * @param {any} runtime @param {any} ctx @param {any} meta
+ */
+function assertAvatarAudience(runtime, ctx, meta) {
+  const sources =
+    Array.isArray(meta?.sources) && meta.sources.length
+      ? meta.sources
+      : meta
+        ? [meta]
+        : [];
+  const restrictedIds = [];
+  for (const source of sources) {
+    const conv = source?.conversation;
+    if (
+      typeof conv === "string" &&
+      conv &&
+      conv !== ctx.conversation &&
+      conv !== SUBJECT
+    ) {
+      const id = source.eventId || source.sourceEventId || meta.id;
+      if (id && !ctx.grants.has(id)) restrictedIds.push(id);
+    }
+  }
+  const unique = [...new Set(restrictedIds)].sort();
+  if (!unique.length) return;
+  runtime.requestDisclosure(ctx, {
+    reason: "external-service",
+    records: unique,
+  });
+  throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
+}
+
 /** @param {any} runtime @param {any} ctx @param {{requestId: string, nickname?: string, signature?: string, mediaId?: string}} args */
 export async function updateProfile(runtime, ctx, args) {
   const a = active(runtime, ctx);
@@ -65,12 +98,15 @@ export async function updateProfile(runtime, ctx, args) {
         : "avatar";
   /** @type {Buffer | undefined} */
   let image;
+  /** @type {any} */
+  let avatarMeta;
   let body, detail;
   if (field === "avatar") {
-    const meta = runtime.media.metadata(a.id, args.mediaId);
-    if (!meta) throw Error("MEDIA_NOT_FOUND");
-    taintMedia(ctx, meta);
-    if (!AVATAR_TYPES.has(meta.mimeType)) throw Error("PROFILE_AVATAR_INVALID");
+    avatarMeta = runtime.media.metadata(a.id, args.mediaId);
+    if (!avatarMeta) throw Error("MEDIA_NOT_FOUND");
+    taintMedia(ctx, avatarMeta);
+    if (!AVATAR_TYPES.has(avatarMeta.mimeType))
+      throw Error("PROFILE_AVATAR_INVALID");
     image = Buffer.from(runtime.media.read(a.id, args.mediaId).data, "base64");
     if (image.length > AVATAR_MAX_BYTES) throw Error("IMAGE_TOO_LARGE");
     body = "[更换头像]";
@@ -81,8 +117,10 @@ export async function updateProfile(runtime, ctx, args) {
     detail = { profileValue: value };
   }
   // Public profile updates still block genuinely protected sources (operations,
-  // private repositories, social-private, protected work).
+  // private repositories, social-private, protected work), and chat-audience
+  // avatar attachments are validated directly on the selected media object.
   runtime.assertDisclosure(ctx, { external: true });
+  if (field === "avatar") assertAvatarAudience(runtime, ctx, avatarMeta);
   const actionBudget = {
     kind: "profile",
     maxPerDay: a.behavior.actions.profileMaxPerDay,
@@ -98,6 +136,11 @@ export async function updateProfile(runtime, ctx, args) {
       actionBudget,
       validate: () => {
         runtime.assertDisclosure(ctx, { external: true });
+        if (field === "avatar") {
+          const latest = runtime.media.metadata(a.id, args.mediaId);
+          if (!latest) throw Error("MEDIA_NOT_FOUND");
+          assertAvatarAudience(runtime, ctx, latest);
+        }
         actionBudget.maxPerDay = active(
           runtime,
           ctx,

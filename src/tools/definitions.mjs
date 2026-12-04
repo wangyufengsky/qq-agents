@@ -134,7 +134,7 @@ export const definitions = {
     interactiveBodyActionSchema,
   ],
   [DESKTOP_BROWSER_CONTROL]: [
-    "在管理员授权的独立网页会话内操作。先 navigate 到指定网址或 observe 获取本轮元素引用，再 click 或 fill。只处理授权站点的静态公开网页，fill 只填写当前页面。close 关闭本地会话。",
+    "在管理员授权的独立网页会话内操作。先 navigate 到指定网址或 observe 获取本轮元素引用，再 click 或 fill。联网遵循角色独立联网策略（自主联网、已登记公开网址或当轮精确批准），普通聊天不阻断联网，受保护来源仍受限；只处理授权站点的静态公开网页，fill 只填写当前页面。close 关闭本地会话。",
     browserActionSchema,
   ],
   [FUNCTIONAL_AGENT_RESULT]: [

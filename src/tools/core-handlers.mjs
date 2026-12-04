@@ -5,7 +5,6 @@ import { trackSocial, socialSources } from "../core/social-protection.mjs";
 import {
   hasPeerQzoneRecord,
   PEER_QZONE_NOTICE,
-  trackPeerQzone,
 } from "../core/peer-qzone-protection.mjs";
 import { withInteraction } from "../core/closeness.mjs";
 import { recallMessage } from "../core/message-recall.mjs";
@@ -35,13 +34,11 @@ import {
 } from "../core/person-cards.mjs";
 function track(ctx, items) {
   for (const row of items) {
-    trackPeerQzone(ctx, row);
     trackSocial(ctx, row);
     for (const item of [
       ...(row.scene?.messages || []),
       ...(row.scene?.quoted || []),
     ]) {
-      trackPeerQzone(ctx, item);
       trackSocial(ctx, item);
     }
     for (const item of [
@@ -521,7 +518,6 @@ async function handle_web_fetch(runtime, ctx, args, name) {
     name === "external_tool" ? externalArguments(runtime, ctx, args) : null;
   runtime.authorizeExternal(ctx, request, {
     requestEventId: args.requestEventId,
-    publicWebRead: name === "web_fetch",
   });
   if (name === "web_fetch") {
     // The download limit is separate from the page window, so offset pages

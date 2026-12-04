@@ -49,43 +49,9 @@ export function socialRecordSources(record) {
     throw Error("INVALID_PROTECTION_METADATA");
   return [...new Set(values)].sort();
 }
-// Cache statements, never resolved metadata: revocation and source changes stay live.
-/** @type {WeakMap<object, any>} */
-const sourceLookups = new WeakMap();
 /** @param {any} runtime @param {any} ctx @param {Iterable<string>} [ids] @returns {string[]} */
 export function socialSources(runtime, ctx, ids = ctx.privateRead || []) {
-  const sources = new Set();
-  const pending = [...ids],
-    seen = new Set();
-  const db = runtime.memory.db;
-  let lookup = sourceLookups.get(db);
-  if (!lookup) {
-    lookup = db.prepare(
-      "SELECT payload AS metadata FROM events WHERE agent_id=?1 AND id=?2 UNION ALL SELECT metadata FROM diaries WHERE agent_id=?1 AND id=?2 UNION ALL SELECT value FROM work_notes WHERE agent_id=?1 AND id=?2 UNION ALL SELECT value FROM intentions WHERE agent_id=?1 AND id=?2 UNION ALL SELECT value FROM self_candidates WHERE agent_id=?1 AND id=?2",
-    );
-    sourceLookups.set(db, lookup);
-  }
-  // Ordinary conversations accumulate durable taint across turns. Traverse the
-  // complete finite graph; visited IDs bound cycles without discarding sources.
-  while (pending.length) {
-    const id = pending.pop();
-    if (typeof id !== "string" || seen.has(id)) continue;
-    seen.add(id);
-    if (/^social(?::|-grant:|-invitation:)/.test(id)) {
-      if (!parseSocialMarker(id)) throw Error("INVALID_PROTECTION_METADATA");
-      sources.add(id);
-    }
-    for (const row of lookup.all(ctx.agentId, id)) {
-      const value = JSON.parse(row.metadata);
-      for (const source of socialRecordSources(value)) sources.add(source);
-      for (const ref of [
-        ...(value.evidence || []),
-        ...(value.counterEvidence || []),
-      ])
-        pending.push(ref);
-    }
-  }
-  return [...sources].sort();
+  return restrictedSources(runtime, ctx, { ids }).protectedSocialSources;
 }
 /** @param {any} ctx @param {any} record */
 export function trackSocial(ctx, record) {
@@ -567,9 +533,15 @@ export function admitSocialWindowMessage(runtime, ctx, message) {
   return true;
 }
 /** No general disclosure grant can widen the audience of social private material.
+ * Uses the unified restrictedSources() graph so direct, recursive and frozen
+ * social provenance are all enforced identically.
  * @param {any} runtime @param {any} ctx */
 export function assertNoSocialDisclosure(runtime, ctx) {
-  if (socialSources(runtime, ctx).length) throw Error("SOCIAL_SOURCE_DENIED");
+  const sources = restrictedSources(runtime, ctx).protectedSocialSources;
+  if (!sources.length) return;
+  for (const marker of sources) ctx.privateRead?.add?.(marker);
+  ctx.persistTaint?.();
+  throw Error("SOCIAL_SOURCE_DENIED");
 }
 
 /** Cross-role sending keeps genuinely protected source boundaries (operations,

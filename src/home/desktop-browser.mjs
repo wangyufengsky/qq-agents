@@ -463,10 +463,10 @@ export class DesktopBrowser {
 
   assertManagedTextSource(ctx) {
     const { runtime } = this.host;
+    runtime.home.rooms.assertNoProtectedSource(ctx);
     recallBoundary(runtime, ctx, { publicOnly: true }).assert({
       evidence: [...ctx.privateRead],
     });
-    runtime.home.rooms.assertNoProtectedSource(ctx);
   }
 
   authorizeManagedMutation(ctx, actionOrigin, request) {

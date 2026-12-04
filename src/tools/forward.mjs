@@ -1,7 +1,6 @@
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { contextProtection } from "../core/protected-mind.mjs";
-import { trackPeerQzone } from "../core/peer-qzone-protection.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { createHash } from "node:crypto";
 import { mdToPlain } from "../../vendor/dsh-qq/md-to-plain.js";
@@ -24,7 +23,6 @@ export function ownedEvent(runtime, ctx, id, { transport = false } = {}) {
     ? mem.transportEvent(row, ctx.conversation)
     : mem.event(row, ctx.conversation);
   recallBoundary(runtime, ctx).assert(event);
-  trackPeerQzone(ctx, event);
   ctx.persistTaint?.();
   if (event.conversation !== ctx.conversation) {
     ctx.privateRead.add(event.id);
@@ -188,7 +186,6 @@ export async function readForward(
   const strengthen = (extra = {}) => {
     const inherited = mergeProtection(protection, extra);
     recallBoundary(runtime, ctx).assert(inherited);
-    trackPeerQzone(ctx, inherited);
     for (const repo of inherited.protectedRepositories || [])
       ctx.privateRead.add("github-private:" + repo);
     if (inherited.protectedOperations)

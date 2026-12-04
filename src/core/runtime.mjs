@@ -25,7 +25,6 @@ import { HOME_TOOLS } from "../home/policy.mjs";
 import { HomeService } from "../home/service.mjs";
 import { HomeSourceDenied } from "../home/rooms.mjs";
 import {
-  assertNoSocialDisclosure,
   socialSources,
   socialContextAllowed,
   assertSocialSend,
@@ -1765,7 +1764,6 @@ export class Runtime {
     return result;
   }
   assertDisclosure(ctx, { external = false } = {}) {
-    assertNoSocialDisclosure(this, ctx);
     if (this.protectedWork?.context(ctx))
       throw Error("PROTECTED_WORK_OUTBOUND_DENIED");
     const restricted = restrictedSources(this, ctx, {
@@ -1776,6 +1774,8 @@ export class Runtime {
     for (const marker of restricted.protectedSocialSources)
       ctx.privateRead.add(marker);
     ctx.persistTaint?.();
+    if (restricted.protectedSocialSources.length)
+      throw Error("SOCIAL_SOURCE_DENIED");
     const ids = [
       ...restricted.operationIds,
       ...restricted.protectedRepositories.map(githubMarker),

@@ -166,19 +166,47 @@ test("avatar uses only static images from the role's own library", async (t) => 
   assert.deepEqual(f.calls[0].image, png);
 });
 
-test("images from ordinary chats can become the avatar while protected-operations images still require a grant", async (t) => {
+test("images seen in other chats need a disclosure grant before becoming the avatar, while ordinary chat reads do not block own avatars", async (t) => {
   const f = setup(t);
-  const saved = f.runtime.media.put("agent-0", png, "image/png", {
+  const groupImg = f.runtime.media.put("agent-0", png, "image/png", {
     saved: true,
     conversation: "group:20000",
     sourceEventId: "evt-group",
   });
+  await assert.rejects(
+    update(f, {
+      requestId: "group-avatar-blocked",
+      mediaId: groupImg.id,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(f.calls.length, 0);
+  // Reading unrelated ordinary chat history does not block using an allowed own avatar.
+  f.ctx.privateRead.add("evt-unrelated-chat");
+  const ownImg = f.runtime.media.put(
+    "agent-0",
+    Buffer.concat([png, Buffer.from("own")]),
+    "image/png",
+    {
+      saved: true,
+      conversation: "@subject",
+    },
+  );
   const ok = await update(f, {
-    requestId: "ordinary-avatar",
-    mediaId: saved.id,
+    requestId: "own-avatar-ok",
+    mediaId: ownImg.id,
   });
   assert.equal(ok.status, "sent");
   assert.equal(f.calls.length, 1);
+  // Explicit grant for the group attachment authorizes uploading it as the avatar.
+  f.ctx.grants.add("evt-group");
+  const granted = await update(f, {
+    requestId: "group-avatar-granted",
+    mediaId: groupImg.id,
+  });
+  assert.equal(granted.status, "sent");
+  assert.equal(f.calls.length, 2);
+  // Genuinely protected images and protected-operations contexts remain blocked.
   const protectedImg = f.runtime.media.put(
     "agent-0",
     Buffer.concat([png, Buffer.from("ops")]),
@@ -195,10 +223,10 @@ test("images from ordinary chats can become the avatar while protected-operation
   );
   f.ctx.privateRead.add("operations:fixture");
   await assert.rejects(
-    update(f, { requestId: "ops-avatar", mediaId: saved.id }),
+    update(f, { requestId: "ops-avatar", mediaId: ownImg.id }),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
-  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls.length, 2);
 });
 
 test("credentials, proactive intents and scheduled runs cannot change the profile", async (t) => {
@@ -343,7 +371,7 @@ test("free time can change the profile without counting as a contact", async (t)
   );
 });
 
-test("free-time avatars and ordinary chat recollections succeed while protected sources still need a grant", async (t) => {
+test("free-time chat avatars still need a grant, while ordinary chat recollections allow nickname, signature and own avatars", async (t) => {
   const f = setup(t);
   const ctx = context(f.runtime, "agent-0", "@subject");
   const fromChat = f.runtime.media.put("agent-0", png, "image/png", {
@@ -351,14 +379,19 @@ test("free-time avatars and ordinary chat recollections succeed while protected 
     conversation: OWNER,
     sourceEventId: "evt-owner",
   });
-  assert.equal(
-    (await update(f, { requestId: "idle-avatar", mediaId: fromChat.id }, ctx))
-      .status,
-    "sent",
+  await assert.rejects(
+    update(f, { requestId: "idle-avatar", mediaId: fromChat.id }, ctx),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
+  assert.equal(f.calls.length, 0);
   const fresh = context(f.runtime, "agent-0", "@subject");
   fresh.privateRead.add("evt-group-message");
   fresh.privateRead.add("context:@subject");
+  assert.equal(
+    (await update(f, { requestId: "idle-nick", nickname: "晴天鱼" }, fresh))
+      .status,
+    "sent",
+  );
   assert.equal(
     (
       await update(
@@ -369,12 +402,28 @@ test("free-time avatars and ordinary chat recollections succeed while protected 
     ).status,
     "sent",
   );
+  const ownAvatar = f.runtime.media.put(
+    "agent-0",
+    Buffer.concat([png, Buffer.from("subject-avatar")]),
+    "image/png",
+    { saved: true, conversation: "@subject" },
+  );
+  assert.equal(
+    (
+      await update(
+        f,
+        { requestId: "idle-own-avatar", mediaId: ownAvatar.id },
+        fresh,
+      )
+    ).status,
+    "sent",
+  );
   fresh.privateRead.add("operations:fixture");
   await assert.rejects(
     update(f, { requestId: "idle-ops", signature: "受限内容" }, fresh),
     /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
   );
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, 3);
 });
 
 test("free-time profile changes respect quiet hours", async (t) => {

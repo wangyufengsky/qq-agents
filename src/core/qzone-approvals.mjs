@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { githubMarker } from "../github/policy.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 import { sendQzone } from "./qzone.mjs";
 
 const TTL = 24 * 60 * 60 * 1000;
@@ -164,6 +166,15 @@ export class QzoneApprovals {
         .get(a.id).n >= 10
     )
       throw Error("QZONE_APPROVAL_LIMIT");
+    const restricted = restrictedSources(r, probe, {
+      allowPrivateRepositoryInContext: false,
+    });
+    const approvedSources = [
+      ...new Set([
+        ...restricted.operationIds,
+        ...restricted.protectedRepositories.map(githubMarker),
+      ]),
+    ].sort();
     const binding = {
       agentId: a.id,
       requestId: args.requestId,
@@ -172,7 +183,8 @@ export class QzoneApprovals {
       accountId: connection.accountId,
       visibility: "public",
       content: args.content,
-      sources: [...probe.privateRead].sort(),
+      sources: [...new Set([...probe.privateRead, ...approvedSources])].sort(),
+      approvedSources,
     };
     const id = randomUUID(),
       now = r.now();
@@ -235,8 +247,15 @@ export class QzoneApprovals {
       async (/** @type {any} */ ctx) => {
         // This context only sends the reviewed bytes. It never runs a model or
         // overwrites the model session's newer disclosure/source state.
+        // Grant only the exact protected sources frozen at proposal time (or
+        // legacy value.sources for pre-existing drafts) so newly upgraded
+        // protected ancestry is still rejected before publish.
         ctx.privateRead = new Set(value.sources);
-        ctx.grants = new Set(value.sources);
+        ctx.grants = new Set(
+          Array.isArray(value.approvedSources)
+            ? value.approvedSources
+            : value.sources,
+        );
         ctx.persistTaint = () => {};
         r.assertDisclosure(ctx, { external: true });
         r.assertSafeOutput(ctx, value.content);

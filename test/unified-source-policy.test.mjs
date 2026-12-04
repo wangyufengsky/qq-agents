@@ -20,6 +20,12 @@ import { PEER_QZONE_NOTICE } from "../src/core/peer-qzone-protection.mjs";
 import { DESKTOP_CONVERSATION } from "../src/home/desktop-decision.mjs";
 import { participateInProject } from "../src/core/project-participation.mjs";
 import { gaiaTool } from "../src/tools/gaia.mjs";
+import {
+  sourceHandoff,
+  rememberSources,
+} from "../src/core/context-handoff.mjs";
+import { WORLD } from "../src/core/world-scope.mjs";
+import { DESKTOP_BROWSER_CONTROL } from "../src/tools/names.mjs";
 
 const SOCIAL_VISIT = "00000000-0000-4000-8000-000000000011";
 const SOCIAL_OTHER = "00000000-0000-4000-8000-000000000022";
@@ -517,11 +523,14 @@ test("security red lines stay strictly enforced across protected work, operation
       /HOME_SOURCE_DENIED/,
     );
 
-    // DesktopBrowser blocks protected sources
+    // DesktopBrowser blocks protected sources with exact HOME_SOURCE_DENIED code
     const browser = new DesktopBrowser({ runtime: f.runtime });
     assert.throws(
       () => browser.assertManagedTextSource(ctx),
-      /HOME_SOURCE_DENIED|RECALL_SOURCE_NOT_ALLOWED/,
+      (err) =>
+        err instanceof HomeSourceDenied &&
+        err.message === "HOME_SOURCE_DENIED" &&
+        err.reason === "protected-source",
     );
 
     // qq_profile_update, qzone_post & web_fetch block protected sources
@@ -743,11 +752,18 @@ test("console overview keeps Qzone approval cards intact and updates only autono
       let match;
       while ((match = recordRe.exec(markup))) {
         const inner = match[1];
+        const strongMatch = /<strong>([\s\S]*?)<\/strong>/.exec(inner);
         const firstP = /<p>([\s\S]*?)<\/p>/.exec(inner);
         const paragraph = { textContent: firstP ? firstP[1] : "" };
+        const btnMatch = /<button data-do="([^"]+)" data-id="([^"]+)">/.exec(
+          inner,
+        );
         const grantBtn = /<button data-do="grant" data-id="(\d+)">/.exec(inner);
         const card = {
           inner,
+          strong: strongMatch ? strongMatch[1] : "",
+          buttonDo: btnMatch ? btnMatch[1] : null,
+          buttonId: btnMatch ? btnMatch[2] : null,
           grantId: grantBtn ? grantBtn[1] : null,
           paragraph,
           querySelector(sel) {
@@ -901,18 +917,592 @@ test("console overview keeps Qzone approval cards intact and updates only autono
 
   // Expect 2 Qzone approval cards + 3 disclosure cards = 5 .record cards in order.
   assert.equal(contentNode.cards.length, 5);
-  // Both Qzone approval cards must keep their original Qzone copy (never overwritten).
+  // Verify exact reason, scope/account, and action button match for every card.
+  assert.match(contentNode.cards[0].strong, /大肥鱼 · 待发布说说/);
+  assert.match(contentNode.cards[0].paragraph.textContent, /账号 10000/);
   assert.doesNotMatch(contentNode.cards[0].paragraph.textContent, /自主联网/);
+  assert.equal(contentNode.cards[0].buttonDo, "qzone-approve");
+  assert.equal(contentNode.cards[0].buttonId, "qz-1");
+
+  assert.match(contentNode.cards[1].strong, /大肥鱼 · 待发布说说/);
+  assert.match(contentNode.cards[1].paragraph.textContent, /账号 10000/);
   assert.doesNotMatch(contentNode.cards[1].paragraph.textContent, /自主联网/);
+  assert.equal(contentNode.cards[1].buttonDo, "qzone-approve");
+  assert.equal(contentNode.cards[1].buttonId, "qz-2");
+
   // disclosureRequests[0] (operations-content) keeps operations wording.
+  assert.match(contentNode.cards[2].strong, /大肥鱼 → group:20000/);
   assert.match(contentNode.cards[2].paragraph.textContent, /本地运维内容/);
   assert.doesNotMatch(contentNode.cards[2].paragraph.textContent, /自主联网/);
+  assert.equal(contentNode.cards[2].buttonDo, "grant");
+  assert.equal(contentNode.cards[2].buttonId, "0");
+
   // disclosureRequests[1] (autonomous-network-disabled) gets exact autonomous network wording.
+  assert.match(contentNode.cards[3].strong, /大肥鱼 → group:20000/);
   assert.match(
     contentNode.cards[3].paragraph.textContent,
     /当前角色未开启自主联网权限/,
   );
+  assert.equal(contentNode.cards[3].buttonDo, "grant");
+  assert.equal(contentNode.cards[3].buttonId, "1");
+
   // disclosureRequests[2] (external-service) keeps external-service wording.
+  assert.match(contentNode.cards[4].strong, /大肥鱼 → group:20000/);
   assert.match(contentNode.cards[4].paragraph.textContent, /外部服务调用/);
   assert.doesNotMatch(contentNode.cards[4].paragraph.textContent, /自主联网/);
+  assert.equal(contentNode.cards[4].buttonDo, "grant");
+  assert.equal(contentNode.cards[4].buttonId, "2");
+});
+
+test("universal disclosure and external authorization (including fixed reads) reject direct and frozen private social sources with zero transport calls", async (t) => {
+  const f = setupFull(t);
+  const mem = f.store.bind("agent-0");
+  const directMarker = socialMarker(SOCIAL_VISIT, SOCIAL_MSG);
+  const frozenMarker = socialMarker(SOCIAL_OTHER, SOCIAL_MSG);
+
+  // Create a mind record carrying a frozen social marker inside evidenceSnapshot metadata
+  // (simulating a deleted original source whose frozen provenance still carries social protection).
+  const frozenDiary = mem.diaryWrite(
+    { title: "含冻结私密社交来源", body: "摘要" },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+  mem.db.prepare("UPDATE diaries SET metadata=? WHERE agent_id=? AND id=?").run(
+    JSON.stringify({
+      evidenceSnapshot: {
+        references: [
+          {
+            id: "deleted-social-event",
+            metadata: { protectedSocialSources: [frozenMarker] },
+          },
+        ],
+      },
+    }),
+    "agent-0",
+    frozenDiary.id,
+  );
+
+  let fetchCalls = 0;
+  f.runtime.fetchPublicPage = async () => {
+    fetchCalls++;
+    return { text: "should not fetch", url: "https://example.org" };
+  };
+
+  for (const [label, seedId] of [
+    ["direct-social", directMarker],
+    ["frozen-social", frozenDiary.id],
+  ]) {
+    mem.setState("group:20000", { disclosureTaint: [] });
+    const ctx = context(f.runtime, "agent-0", "group:20000");
+    ctx.privateRead.add(seedId);
+
+    assert.throws(
+      () => f.runtime.assertDisclosure(ctx),
+      /SOCIAL_SOURCE_DENIED/,
+      label,
+    );
+    assert.throws(
+      () => f.runtime.assertDisclosure(ctx, { external: true }),
+      /SOCIAL_SOURCE_DENIED/,
+      label,
+    );
+    assert.throws(
+      () =>
+        f.runtime.authorizeExternal(ctx, {
+          tool: "web_fetch",
+          args: { url: "https://example.org/public" },
+        }),
+      /SOCIAL_SOURCE_DENIED/,
+      label,
+    );
+    // Fixed public reads must also obey private social boundaries.
+    assert.throws(
+      () =>
+        f.runtime.authorizeExternal(
+          ctx,
+          {
+            tool: "app_browse",
+            args: { platform: "zhihu", entry: "recommend" },
+          },
+          { fixed: true },
+        ),
+      /SOCIAL_SOURCE_DENIED/,
+      label,
+    );
+    await assert.rejects(
+      f.runtime.callTool(ctx, "qq_send", {
+        requestId: "social-blocked-send-" + label,
+        text: "不应发出",
+      }),
+      /SOCIAL_SOURCE_DENIED/,
+    );
+  }
+  assert.equal(fetchCalls, 0);
+  assert.equal(f.runtime.transports.get("qq-0").sent.length, 0);
+
+  // Cross-window frozen social marker still fails assertSocialSend.
+  const hostGen = f.runtime.home.generation("agent-0");
+  const crossWindowCtx = {
+    agentId: "agent-0",
+    conversation: "@social:test-frozen",
+    runtimeKind: "subject-social",
+    privateRead: new Set([frozenDiary.id]),
+    socialBinding: {
+      actorIdentity: { agentId: "agent-0", generation: hostGen },
+      target: { kind: "visit", id: SOCIAL_VISIT },
+    },
+    socialSendingClosed: false,
+  };
+  assert.throws(
+    () =>
+      assertSocialSend(f.runtime, crossWindowCtx, {
+        kind: "visit",
+        id: SOCIAL_VISIT,
+      }),
+    /SOCIAL_SOURCE_DENIED/,
+  );
+  assert.equal(crossWindowCtx.socialSendingClosed, true);
+});
+
+test("@world managed browser honors configured network.publicUrls and network.autonomous via formal desktop_browser_control tool entry while enforcing denials", async (t) => {
+  const f = setupFull(t);
+  const agent = f.runtime.agent("agent-0");
+  agent.tools.push(DESKTOP_BROWSER_CONTROL);
+  agent.network.autonomous = false;
+  agent.network.publicUrls = [];
+  f.runtime.backendConnections.adapter(agent).worldPrivateToolResults = true;
+
+  // Initialize a real world resident presence and live desktop visit for @world.
+  const presence = {
+    worldId: "fixture-world",
+    generation: f.runtime.home.generation("agent-0"),
+  };
+  const visit = {
+    agentId: "agent-0",
+    visitId: randomUUID(),
+    worldId: presence.worldId,
+    generation: presence.generation,
+  };
+  const roomEpoch = randomUUID();
+  f.runtime.desktopVisits.client = { id: "fixture-client", close() {} };
+  f.runtime.desktopVisits.connected = () => true;
+  f.runtime.desktopVisits.live = {
+    room: { epoch: roomEpoch },
+    visits: new Map([["agent-0", visit]]),
+    here: () => [{ id: "agent-0" }],
+    close() {},
+  };
+  f.runtime.desktopVisits.notify = () => {};
+  f.runtime.worldResidents.desktopCurrent = (c) =>
+    Boolean(c.worldTurn) &&
+    c.worldTurn.presence?.generation === presence.generation &&
+    f.runtime.desktopVisits.live?.visits.get("agent-0") === visit;
+
+  const navigations = [];
+  let driverOpens = 0;
+  const fakeManagedDriver = {
+    async open() {
+      driverOpens++;
+      return {
+        async navigate(url, { authorize }) {
+          authorize?.(url, undefined, "network");
+          navigations.push(url);
+          return { title: "Public Fixture", url };
+        },
+        async close() {},
+      };
+    },
+  };
+  const browser = new DesktopBrowser(f.runtime.desktopVisits, {
+    managedDriver: fakeManagedDriver,
+  });
+  f.runtime.desktopVisits.browser = browser;
+
+  const grantRecord = {
+    grantId: randomUUID(),
+    targetId: randomUUID(),
+    agentId: "agent-0",
+    origin: "https://public.example",
+    roomEpoch,
+  };
+  browser.change("browser-grant", grantRecord);
+
+  const makeWorldCtx = (extra = {}) => {
+    const ctx = context(f.runtime, "agent-0", WORLD);
+    ctx.worldTurn = { presence };
+    ctx.inputEpoch = 1;
+    Object.assign(ctx, extra);
+    return ctx;
+  };
+
+  // 1. Without autonomous network or configured publicUrl -> AUTONOMOUS_NETWORK_REQUIRED (0 driver calls).
+  await assert.rejects(
+    f.runtime.callTool(makeWorldCtx(), DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://public.example/page",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.equal(driverOpens, 0);
+  assert.equal(navigations.length, 0);
+
+  // 2. Configured exact publicUrl succeeds through formal tool entry even with ordinary chat history.
+  agent.network.publicUrls = ["https://public.example/page"];
+  const withOrdinaryChat = makeWorldCtx();
+  withOrdinaryChat.privateRead.add("context:group:20000");
+  const nav1 = await f.runtime.callTool(
+    withOrdinaryChat,
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "navigate",
+      url: "https://public.example/page",
+      grantId: grantRecord.grantId,
+    },
+  );
+  assert.equal(nav1.title, "Public Fixture");
+  assert.equal(driverOpens, 1);
+  assert.deepEqual(navigations, ["https://public.example/page"]);
+
+  // 3. Another URL still denied when autonomous=false, then allowed when autonomous=true.
+  await assert.rejects(
+    f.runtime.callTool(makeWorldCtx(), DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://public.example/other",
+      grantId: grantRecord.grantId,
+    }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.equal(navigations.length, 1);
+
+  agent.network.autonomous = true;
+  const nav2 = await f.runtime.callTool(
+    makeWorldCtx(),
+    DESKTOP_BROWSER_CONTROL,
+    {
+      action: "navigate",
+      url: "https://public.example/other",
+      grantId: grantRecord.grantId,
+    },
+  );
+  assert.equal(nav2.title, "Public Fixture");
+  assert.deepEqual(navigations, [
+    "https://public.example/page",
+    "https://public.example/other",
+  ]);
+
+  // 4. Protected operations source still blocks with PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED.
+  const opsCtx = makeWorldCtx();
+  opsCtx.privateRead.add("operations:world-browser-test");
+  await assert.rejects(
+    f.runtime.callTool(opsCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://public.example/blocked-ops",
+      grantId: grantRecord.grantId,
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(navigations.length, 2);
+
+  // 5. Restricted world read denies both formal navigate (GAIA_WORLD_PRIVATE_UNAVAILABLE)
+  // and direct external network authorization (AUTONOMOUS_NETWORK_REQUIRED) even when autonomous=true.
+  f.store.bind("agent-0").setState(WORLD, { disclosureTaint: [] });
+  const restrictedCtx = makeWorldCtx({
+    worldRestrictedRead: true,
+    worldPrivateSources: new Map(),
+    worldPrivateLease: () => true,
+    worldPrivateGrants: new Map([
+      [
+        DESKTOP_BROWSER_CONTROL,
+        [browser.unified.get(grantRecord.grantId, "agent-0")],
+      ],
+    ]),
+  });
+  await assert.rejects(
+    f.runtime.callTool(restrictedCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://public.example/restricted",
+      grantId: grantRecord.grantId,
+    }),
+    /GAIA_WORLD_PRIVATE_UNAVAILABLE/,
+  );
+  assert.throws(
+    () =>
+      f.runtime.authorizeExternal(restrictedCtx, {
+        tool: DESKTOP_BROWSER_CONTROL,
+        args: { url: "https://public.example/restricted" },
+      }),
+    /AUTONOMOUS_NETWORK_REQUIRED/,
+  );
+  assert.equal(navigations.length, 2);
+
+  // 6. Stale identity generation denies with DESKTOP_VISIT_UNAVAILABLE (0 driver calls).
+  const staleCtx = makeWorldCtx({
+    worldTurn: { presence: { ...presence, generation: "stale-gen" } },
+  });
+  await assert.rejects(
+    f.runtime.callTool(staleCtx, DESKTOP_BROWSER_CONTROL, {
+      action: "navigate",
+      url: "https://public.example/stale",
+      grantId: grantRecord.grantId,
+    }),
+    /DESKTOP_VISIT_UNAVAILABLE/,
+  );
+  assert.equal(navigations.length, 2);
+});
+
+test("Qzone approval binds resolved recursive operations sources, publishes once after approval, and rejects newly upgraded protected ancestry", async (t) => {
+  const f = setupFull(t);
+  const mem = f.store.bind("agent-0");
+  const qzonePosts = [];
+  f.runtime.transports.get("qq-0").qzonePost = async (payload) => {
+    qzonePosts.push(payload);
+    return { confirmed: true, tid: "tid-" + qzonePosts.length };
+  };
+
+  const opsEvent = mem.append({
+    dedupe: "qz-recursive-ops",
+    conversation: "@work:fixture",
+    kind: "message.received",
+    direction: "in",
+    body: "运维记录",
+    payload: { protectedOperations: true },
+  });
+  const ordinaryEvent = mem.append({
+    dedupe: "qz-ordinary-sibling",
+    conversation: "group:20000",
+    kind: "message.received",
+    direction: "in",
+    body: "普通群消息",
+    payload: { trustedInput: true },
+  });
+  const derivedDiary = mem.diaryWrite(
+    {
+      title: "引用运维与普通消息的日记",
+      body: "整理笔记",
+      evidence: [opsEvent.id, ordinaryEvent.id],
+    },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+
+  // 1. Draft with recursive operations evidence enters awaiting_approval and publishes ONCE when approved.
+  mem.setState("@subject", { disclosureTaint: [] });
+  const ctx1 = context(f.runtime, "agent-0", "@subject");
+  ctx1.privateRead.add(derivedDiary.id);
+  const pending1 = await f.runtime.callTool(ctx1, "qzone_post", {
+    requestId: "qz-rec-1",
+    content: "整理完今天的小记。",
+  });
+  assert.equal(pending1.status, "awaiting_approval");
+  assert.equal(qzonePosts.length, 0);
+
+  const [listed1] = f.runtime.qzoneApprovals.list();
+  const approved1 = await f.runtime.qzoneApprovals.act({
+    approvalId: listed1.approvalId,
+    agentId: "agent-0",
+    digest: listed1.digest,
+    action: "approve",
+  });
+  assert.equal(approved1.status, "sent");
+  assert.equal(qzonePosts.length, 1);
+  // Second approval on the same draft must be rejected (delivered strictly once).
+  await assert.rejects(
+    f.runtime.qzoneApprovals.act({
+      approvalId: listed1.approvalId,
+      agentId: "agent-0",
+      digest: listed1.digest,
+      action: "approve",
+    }),
+    /QZONE_APPROVAL_CLOSED/,
+  );
+  assert.equal(qzonePosts.length, 1);
+
+  // 2. Second draft queued, then ordinaryEvent is upgraded to protectedOperations before approval -> MUST REJECT.
+  const ctx2 = context(f.runtime, "agent-0", "@subject");
+  ctx2.privateRead.add(derivedDiary.id);
+  const pending2 = await f.runtime.callTool(ctx2, "qzone_post", {
+    requestId: "qz-rec-2",
+    content: "第二条待审说说。",
+  });
+  assert.equal(pending2.status, "awaiting_approval");
+  const listed2 = f.runtime.qzoneApprovals
+    .list()
+    .find((row) => row.approvalId === pending2.approvalId);
+
+  mem.db
+    .prepare("UPDATE events SET payload=? WHERE agent_id=? AND id=?")
+    .run(
+      JSON.stringify({ trustedInput: true, protectedOperations: true }),
+      "agent-0",
+      ordinaryEvent.id,
+    );
+
+  await assert.rejects(
+    f.runtime.qzoneApprovals.act({
+      approvalId: listed2.approvalId,
+      agentId: "agent-0",
+      digest: listed2.digest,
+      action: "approve",
+    }),
+    /PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED/,
+  );
+  assert.equal(qzonePosts.length, 1);
+});
+
+test("persisted cross-table long chain, cyclic references, and fresh session recovery enforce explicit protected-source denial with zero side effects", async (t) => {
+  const f = setupFull(t);
+  const mem = f.store.bind("agent-0");
+
+  // 1. Persisted cyclic diary references (A <-> B) without protected ancestry never hang or block.
+  const cycleA = mem.diaryWrite(
+    { title: "循环日记 A", body: "普通内容 A" },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+  const cycleB = mem.diaryWrite(
+    { title: "循环日记 B", body: "普通内容 B", evidence: [cycleA.id] },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+  mem.db
+    .prepare("UPDATE diaries SET metadata=? WHERE agent_id=? AND id=?")
+    .run(JSON.stringify({ evidence: [cycleB.id] }), "agent-0", cycleA.id);
+
+  mem.setState("@subject", { disclosureTaint: [cycleA.id] });
+  const recoveredCycle = context(f.runtime, "agent-0", "@subject");
+  assert.equal(restrictedSources(f.runtime, recoveredCycle).restricted, false);
+
+  // 2. Persisted cross-table chain: event(protectedOperations) -> diary -> work_note -> intention -> self_candidate.
+  const opsRoot = mem.append({
+    dedupe: "chain-ops-root",
+    conversation: "@work:chain",
+    kind: "message.received",
+    direction: "in",
+    body: "运维输出",
+    payload: { protectedOperations: true },
+  });
+  const chainDiary = mem.diaryWrite(
+    { title: "链日记", body: "派生", evidence: [opsRoot.id] },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+  const chainNote = mem.identity.saveNote(
+    {
+      body: "链笔记",
+      uncertainty: "待核实",
+      evidence: [chainDiary.id],
+      status: "open",
+    },
+    "@subject",
+    f.runtime.now(),
+  );
+  const chainIntent = {
+    id: randomUUID(),
+    revision: 1,
+    status: "waiting",
+    target: "group:20000",
+    topic: "链意图",
+    reason: "test",
+    evidence: [chainNote.id],
+    createdAt: f.runtime.now(),
+    expiresAt: f.runtime.now() + 60000,
+  };
+  mem.identity.put("intentions", chainIntent);
+  const chainCandidate = {
+    id: randomUUID(),
+    status: "pending",
+    body: "链候选",
+    evidence: [chainIntent.id],
+    createdAt: f.runtime.now(),
+  };
+  mem.identity.put("self_candidates", chainCandidate);
+
+  // Persist ONLY the leaf self_candidate ID in disclosureTaint, then recover in a fresh context.
+  mem.setState("@subject", { disclosureTaint: [chainCandidate.id] });
+  const recovered = context(f.runtime, "agent-0", "@subject");
+  const state = restrictedSources(f.runtime, recovered);
+  assert.equal(state.restricted, true);
+  assert.deepEqual(state.reasons, ["operations"]);
+
+  const roomBefore = await f.runtime.callTool(recovered, "room_read", {});
+  assert.equal(roomBefore.capabilities.publish, false);
+  await assert.rejects(
+    f.runtime.callTool(recovered, "room_publish", {
+      identityGeneration: roomBefore.identityGeneration,
+      requestId: "chain-blocked-pub",
+      slot: "intro",
+      expectedItemRevision: 0,
+      title: "跨表受限",
+      body: "不应落盘",
+      source: "original-text",
+    }),
+    (err) =>
+      err instanceof HomeSourceDenied &&
+      err.message === "HOME_SOURCE_DENIED" &&
+      err.reason === "protected-source" &&
+      Array.isArray(err.details) &&
+      err.details.includes("operations"),
+  );
+  // Zero side effects: room slot remains empty and no deliveries were created.
+  const roomAfter = await f.runtime.callTool(recovered, "room_read", {});
+  assert.equal(roomAfter.items.intro ?? null, null);
+  assert.equal(
+    f.store.db.prepare("SELECT count(*) AS n FROM deliveries").get().n,
+    0,
+  );
+});
+
+test("derived archived peer-Qzone records and automatic session handoff retain provenance/audience and surface soft notice without blocking", async (t) => {
+  const f = setupFull(t);
+  const mem = f.store.bind("agent-0");
+
+  const peerRecord = mem.append({
+    dedupe: "peer-qzone-handoff-1",
+    conversation: "group:20000",
+    kind: "external.read",
+    direction: "internal",
+    senderId: "30001",
+    body: "好友空间旧说说正文",
+    payload: {
+      protectedPeerQzoneTargets: ["30001"],
+      source: { targetUserId: "30001" },
+    },
+  });
+  const derivedDiary = mem.diaryWrite(
+    {
+      title: "看到好友空间后的随想",
+      body: "记录一下自己的想法",
+      evidence: [peerRecord.id],
+    },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+
+  // Reading the derived diary surfaces the soft notice while keeping unrelated actions unblocked.
+  const ctx = context(f.runtime, "agent-0", "@subject");
+  const readDerived = await f.runtime.callTool(ctx, "memory_read", {
+    id: derivedDiary.id,
+  });
+  assert.match(readDerived.notice || "", new RegExp(PEER_QZONE_NOTICE));
+  const searched = await f.runtime.callTool(ctx, "memory_search", {
+    query: "看到好友空间后的随想",
+  });
+  assert.match(searched.notice || "", new RegExp(PEER_QZONE_NOTICE));
+  assert.equal(restrictedSources(f.runtime, ctx).restricted, false);
+
+  // Automatic session handoff preserves provenance/audience and surfaces the soft notice.
+  rememberSources(mem, "group:20000", [
+    {
+      id: peerRecord.id,
+      conversation: "group:20000",
+      direction: "internal",
+    },
+  ]);
+  const handoff = sourceHandoff(mem, "group:20000");
+  const handedSource = handoff.sources.find((s) => s.id === peerRecord.id);
+  assert.ok(handedSource);
+  assert.deepEqual(handedSource.protectedPeerQzoneTargets, ["30001"]);
+  assert.match(handedSource.notice || "", new RegExp(PEER_QZONE_NOTICE));
+  assert.match(handoff.notice || "", new RegExp(PEER_QZONE_NOTICE));
 });
