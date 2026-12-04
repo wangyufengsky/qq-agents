@@ -30,7 +30,7 @@ export const homeDefinitions = {
       .strict(),
   ],
   room_intent_submit: [
-    "向自己的 @subject 主人格递交一项小窝提议，启用统一会话提议时会安排主人格查看；由主人格决定是否执行。家具提议不带正文；读过自己的幻想梦后仍可递交原创文字提议。文字提议不得包含聊天或受保护来源。先 room_read 取得身份代次。同一 requestId 只递交一次。",
+    "向自己的 @subject 主人格递交一项小窝提议，启用统一会话提议时会安排主人格查看；由主人格决定是否执行。家具提议不带正文；普通聊天或读过日记/幻想梦后均可递交原创文字提议，仅拒绝受保护工作、运维、私仓、私密社交来源或敏感凭据。先 room_read 取得身份代次。同一 requestId 只递交一次。",
     z
       .object({
         ...base,
@@ -142,7 +142,7 @@ export const homeDefinitions = {
     z.object({ ...scene, undoRevision: homeRevision }).strict(),
   ],
   room_publish: [
-    "主人格明确发布自己愿意展示的原创文字到 tagline、intro 或三个 work 槽位；tagline 正文最多80字符，仅实例管理员和自己的会话可见，不发 QQ。先 room_read 取得当前版本；不贴私人聊天、他人资料、凭据或受保护工作，不接受文件引用。读过自己的幻想梦后仍可发布原创文字，房主可以在串门时逐项选择分享。修改原稿不自动更新展示。管理员隐藏的槽位不能重发绕过。",
+    "主人格明确发布自己愿意展示的原创文字到 tagline、intro 或三个 work 槽位；tagline 正文最多80字符，仅实例管理员和自己的会话可见，不发 QQ。先 room_read 取得当前版本与 capabilities；普通聊天、日记与幻想梦不阻断发布，但不要直接粘贴私人聊天原文或他人资料，也不得泄露受保护工作、运维、私仓、私密社交来源或敏感凭据，不接受文件引用。房主可以在串门时逐项选择分享。修改原稿不自动更新展示。管理员隐藏的槽位不能重发绕过。",
     z
       .object({
         ...item,
@@ -161,7 +161,7 @@ export const homeDefinitions = {
       }),
   ],
   room_publish_snapshot: [
-    "主人格发布本人已保存项目原稿的固定版本副本到三个 work 槽位。必须明确 project-draft、项目 ID 和精确 revision；仅接受服务端可信来源证明，旧稿或管理员/聊天派生稿不能直接发布。先 room_read；原稿变化不自动更新，回执不含正文，不接受路径、URL或聊天截图。",
+    "主人格发布本人已保存项目原稿的固定版本副本到三个 work 槽位。必须明确 project-draft、项目 ID 和精确 revision；仅接受服务端可信来源证明（本人创作、无管理员正文混入且不含受保护工作/运维/私仓/私密社交来源）。先 room_read；原稿变化不自动更新，回执不含正文，不接受路径、URL或聊天截图。",
     z
       .object({
         ...item,

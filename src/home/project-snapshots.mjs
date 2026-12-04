@@ -41,7 +41,7 @@ export function projectSnapshotProof(runtime, ctx, old, args) {
         if (entry.homeSnapshotProvenance?.version !== 1) return null;
       }
     } else if (old && old.homeSnapshotProvenance?.version !== 1) return null;
-    runtime.home.rooms.shareable({ ...ctx, privateRead: evidence });
+    runtime.home.rooms.assertNoProtectedSource(ctx, evidence);
     return {
       version: 1,
       ownerAgentId: ctx.agentId,
@@ -66,7 +66,6 @@ export function resolveProjectSnapshot(rooms, ctx, source) {
     project.protectedSocialSources?.length ||
     project.protectedOperations ||
     project.protectedRepositories?.length ||
-    project.protectedPeerQzoneTargets?.length ||
     project.protectionUnknown
   )
     throw Error("HOME_SOURCE_DENIED");
@@ -106,19 +105,16 @@ export function resolveProjectSnapshot(rooms, ctx, source) {
       throw Error("HOME_SOURCE_DENIED");
   }
   // Only the frozen draft and its authoritative evidence contribute bytes to this snapshot.
-  rooms.shareable({
-    ...ctx,
-    privateRead: new Set([
-      ...(entry.homeSnapshotProvenance.evidence || []),
-      ...(project.steps || []).flatMap(
-        (/** @type {any} */ step) => step.evidence || [],
-      ),
-      ...rows.flatMap(
-        (/** @type {any} */ row) =>
-          JSON.parse(row.value).homeSnapshotProvenance?.evidence || [],
-      ),
-    ]),
-  });
+  rooms.assertNoProtectedSource(ctx, [
+    ...(entry.homeSnapshotProvenance.evidence || []),
+    ...(project.steps || []).flatMap(
+      (/** @type {any} */ step) => step.evidence || [],
+    ),
+    ...rows.flatMap(
+      (/** @type {any} */ row) =>
+        JSON.parse(row.value).homeSnapshotProvenance?.evidence || [],
+    ),
+  ]);
   const title = entry.draft.title,
     body = entry.draft.text;
   if (

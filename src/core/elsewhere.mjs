@@ -115,7 +115,6 @@ function ownWords(
     const payload = JSON.parse(row.payload || "{}");
     if (
       payload.protectedSocialSources?.length ||
-      payload.protectedPeerQzoneTargets?.length ||
       payload.protectedOperations ||
       payload.protectedRepositories?.length ||
       !boundary.allowed({ ...row, payload }) ||

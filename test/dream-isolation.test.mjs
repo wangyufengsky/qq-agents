@@ -102,7 +102,14 @@ test("protected sources never enter prompts or tool results, while private prove
   for (const [scope, payload] of [
     [group, { protectedOperations: true }],
     [group, { protectedRepositories: ["fixture/repository"] }],
-    [group, { protectedPeerQzoneTargets: ["30000"] }],
+    [
+      group,
+      {
+        protectedSocialSources: [
+          "social:11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222",
+        ],
+      },
+    ],
     ["@work:fixture", {}],
   ])
     restricted.push(

@@ -157,7 +157,7 @@ test("credentials, proactive intents, scheduled runs and protected work cannot p
   assert.equal(f.calls.length, 0);
 });
 
-test("recollections from other chats need a disclosure grant before posting", async (t) => {
+test("protected sources trigger qzone approval before posting", async (t) => {
   const f = setup(t);
   let options;
   f.runtime.assertDisclosure = (_ctx, o) => {
@@ -165,10 +165,10 @@ test("recollections from other chats need a disclosure grant before posting", as
     throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
   };
   assert.equal(
-    (await post(f, { requestId: "leak", content: "别人的事" })).status,
+    (await post(f, { requestId: "leak", content: "受限内容" })).status,
     "awaiting_approval",
   );
-  assert.deepEqual(options, { external: true, groupCognitionText: true });
+  assert.deepEqual(options, { external: true });
   assert.equal(f.calls.length, 0);
 });
 
@@ -243,16 +243,22 @@ test("free time can post without counting as a contact", async (t) => {
   assert.equal(read.posts.length, 1);
 });
 
-test("free-time posts drawing on chat recollections still need a grant", async (t) => {
+test("free-time posts succeed with ordinary chat recollections while protected sources await approval", async (t) => {
   const f = setup(t);
   const ctx = context(f.runtime, "agent-0", "@subject");
+  ctx.privateRead.add("context:@subject");
   ctx.privateRead.add("evt-group-message");
   assert.equal(
-    (await post(f, { requestId: "idle-leak", content: "群里看到的话" }, ctx))
-      .status,
+    (await post(f, { requestId: "idle-ok", content: "普通动态" }, ctx)).status,
+    "sent",
+  );
+  assert.equal(f.calls.length, 1);
+  ctx.privateRead.add("operations:fixture");
+  assert.equal(
+    (await post(f, { requestId: "idle-ops", content: "受限动态" }, ctx)).status,
     "awaiting_approval",
   );
-  assert.equal(f.calls.length, 0);
+  assert.equal(f.calls.length, 1);
 });
 
 test("free-time posts respect quiet hours", async (t) => {

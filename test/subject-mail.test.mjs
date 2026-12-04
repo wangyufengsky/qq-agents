@@ -73,6 +73,12 @@ test("internal mail uses runtime-bound scopes, replay keys and protected source 
     /SUBJECT_MAIL_TARGET_DENIED/,
   );
   ctx.desktopPrivateObservation = true;
+  const afterDesktop = await mail(ctx, {
+    ...args,
+    requestId: "desktop-obs-ok",
+  });
+  assert.equal(afterDesktop.status, "queued");
+  ctx.privateRead.add("operations:fixture");
   await assert.rejects(
     mail(ctx, { ...args, requestId: "protected" }),
     /HOME_SOURCE_DENIED/,

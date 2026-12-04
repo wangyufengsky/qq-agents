@@ -108,7 +108,7 @@ export class DesktopRoleMailbox {
     )
       return false;
     try {
-      runtime.home.rooms.shareable(evidenceCtx);
+      runtime.home.rooms.assertNoProtectedSource(evidenceCtx);
       return true;
     } catch (error) {
       if (error instanceof HomeSourceDenied) return false;
@@ -339,11 +339,9 @@ export class DesktopRoleMailbox {
           !ctx.desktopRoleMailCurrent?.()))
     )
       throw Error("TOOL_DISABLED");
-    if (ctx.desktopScreenObserved || ctx.desktopPrivateObservation)
-      throw Error("HOME_SOURCE_DENIED");
-    // A same-identity reply may build on this mailbox while carrying every other
-    // existing source restriction into the normal publishing check.
-    runtime.home.rooms.shareable(
+    // A same-identity reply may build on this mailbox while still blocking
+    // genuinely protected sources (operations, private repos, social-private, @work:*).
+    runtime.home.rooms.assertNoProtectedSource(
       ctx.desktopRoleMailPrivate
         ? {
             ...ctx,

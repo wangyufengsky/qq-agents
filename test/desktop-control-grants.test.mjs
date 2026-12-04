@@ -46,7 +46,7 @@ function fixture(t) {
       stageToolOutput() {},
       authorizeExternal() {},
       assertSafeOutput() {},
-      home: { rooms: { shareable() {} } },
+      home: { rooms: { assertNoProtectedSource() {} } },
     },
   };
   function ctx(agentId) {

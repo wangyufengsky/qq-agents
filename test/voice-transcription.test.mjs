@@ -561,13 +561,13 @@ test("the role form saves transcription settings and keeps them when untouched",
   );
 });
 
-test("automatic ASR cannot export audio retaining peer-space protection from an earlier source", async (t) => {
+test("automatic ASR cannot export audio retaining operations protection from an earlier source", async (t) => {
   const f = setup(t);
   await f.runtime.voices.put(
     "agent-0",
     wav(),
     f.runtime.agent("agent-0").voice,
-    { protectedPeerQzoneTargets: ["30000"] },
+    { protectedOperations: true },
   );
   await f.runtime.ingest("qq-0", privateVoice(84));
   await drain(f);

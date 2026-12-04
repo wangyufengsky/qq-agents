@@ -1,15 +1,13 @@
 import { groupCognitionReferences } from "../dream/library.mjs";
-import {
-  assertNoSocialDisclosure,
-  parseSocialMarker,
-} from "./social-protection.mjs";
-import { peerQzoneSources } from "./peer-qzone-protection.mjs";
+import { parseSocialMarker } from "./social-protection.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
+import { githubMarker } from "../github/policy.mjs";
 import { createHash } from "node:crypto";
 import { currentHumanRequest } from "./input-progress.mjs";
 import { publicUrl } from "../apps/urls.mjs";
-import { privateGithubSources } from "../github/policy.mjs";
 import { isGroupConversation } from "../home/desktop-archive.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../tools/names.mjs";
+import { WORLD } from "./world-scope.mjs";
 
 const stable = (v) => JSON.stringify(sort(v));
 function sort(v) {
@@ -184,10 +182,33 @@ export function assertCredentials(runtime, ctx, request) {
   for (const url of raw.match(/https?:\/\/[^\s"<>]+/g) || [])
     publicRequestUrl(url);
 }
-function publicUrlRequest(ctx, tool) {
+function publicUrlRequest(runtime, ctx, tool) {
   return (
     tool === "web_fetch" ||
-    (tool === DESKTOP_BROWSER_CONTROL && ctx.runtimeKind === "desktop")
+    (tool === DESKTOP_BROWSER_CONTROL &&
+      (ctx.runtimeKind === "desktop" ||
+        (Boolean(ctx.worldTurn) &&
+          ctx.conversation === WORLD &&
+          !ctx.worldRestrictedRead &&
+          runtime.worldResidents?.desktopCurrent?.(ctx) === true)))
+  );
+}
+function isReadOnlyPublicUrlRequest(request) {
+  if (request.tool !== DESKTOP_BROWSER_CONTROL) return true;
+  const args = request.args || {};
+  // Exact network.publicUrls and pasted URLs authorize read-only navigation or
+  // observation only; body-carrying writes (fill text, POST body) and page
+  // mutations require network.autonomous or an exact per-request grant.
+  if (
+    args.text !== undefined ||
+    args.body !== undefined ||
+    args.method !== undefined
+  )
+    return false;
+  return (
+    args.action === undefined ||
+    args.action === "navigate" ||
+    args.action === "observe"
   );
 }
 
@@ -200,12 +221,22 @@ export function requestedByHuman(
   matchesHumanInput,
 ) {
   const row = eventId && currentHumanRequest(runtime, ctx, eventId);
-  if (!row) return false;
-  const text = row.body.trim();
+  const desktopText =
+    !row &&
+    typeof eventId === "string" &&
+    request.tool === DESKTOP_BROWSER_CONTROL &&
+    publicUrlRequest(runtime, ctx, request.tool) &&
+    isReadOnlyPublicUrlRequest(request)
+      ? ctx.desktopHumanMessages?.get(eventId)
+      : undefined;
+  if (!row && typeof desktopText !== "string") return false;
+  const text = (row ? row.body : desktopText).trim();
   const { tool, args } = request;
-  if (tool === "video_read") return matchesHumanInput?.(row, args) === true;
+  if (tool === "video_read")
+    return row ? matchesHumanInput?.(row, args) === true : false;
   if (
-    publicUrlRequest(ctx, tool) ||
+    (publicUrlRequest(runtime, ctx, tool) &&
+      isReadOnlyPublicUrlRequest(request)) ||
     tool === "app_read" ||
     tool === "app_comments"
   ) {
@@ -218,6 +249,7 @@ export function requestedByHuman(
       }
     });
   }
+  if (!row) return false;
   const platforms = {
     B站: ["bilibili", "hot"],
     哔哩哔哩: ["bilibili", "hot"],
@@ -277,7 +309,7 @@ function autonomouslyAllowed(runtime, ctx, request) {
   const agent = runtime.agent(ctx.agentId);
   if (agent.network?.autonomous !== true) return false;
   if (request.tool.startsWith("github_")) return agent.github?.enabled === true;
-  if (publicUrlRequest(ctx, request.tool)) {
+  if (publicUrlRequest(runtime, ctx, request.tool)) {
     publicRequestUrl(request.args.url);
     return true;
   }
@@ -308,18 +340,18 @@ export function authorizeExternal(
   runtime,
   ctx,
   request,
-  {
-    requestEventId,
-    fixed = false,
-    privateRepository,
-    matchesHumanInput,
-    publicWebRead = false,
-  } = {},
+  { requestEventId, fixed = false, privateRepository, matchesHumanInput } = {},
 ) {
   runtime.assertActive(ctx);
-  assertNoSocialDisclosure(runtime, ctx);
   if (runtime.protectedWork?.context(ctx))
     throw Error("PROTECTED_WORK_OUTBOUND_DENIED");
+  const restricted = restrictedSources(runtime, ctx);
+  if (restricted.protectedSocialSources.length) {
+    for (const marker of restricted.protectedSocialSources)
+      ctx.privateRead.add(marker);
+    ctx.persistTaint?.();
+    throw Error("SOCIAL_SOURCE_DENIED");
+  }
   assertCredentials(runtime, ctx, request);
   // App readers prove this from a fixed feed selector or a stored platform
   // response. No query, arbitrary URL or recalled text is sent. Keep this
@@ -334,7 +366,7 @@ export function authorizeExternal(
       requested: requestedByHuman(runtime, ctx, request, requestEventId),
       basis: "fixed-public-read",
     };
-  const githubSources = privateGithubSources(ctx, runtime);
+  const githubSources = restricted.protectedRepositories;
   // Public-URL and autonomous grants never authorize exporting private source code.
   // Only a server-validated read back to the same allowlisted repository is exempt.
   const githubRestricted =
@@ -352,7 +384,8 @@ export function authorizeExternal(
     matchesHumanInput,
   );
   const configured =
-    publicUrlRequest(ctx, request.tool) &&
+    publicUrlRequest(runtime, ctx, request.tool) &&
+    isReadOnlyPublicUrlRequest(request) &&
     (runtime.agent(ctx.agentId).network?.publicUrls || []).some((url) => {
       try {
         return publicRequestUrl(url) === publicRequestUrl(request.args.url);
@@ -361,11 +394,7 @@ export function authorizeExternal(
       }
     });
   // Fixed reads have no model-controlled outbound text/URLs; only caller-owned provenance may set this flag.
-  if (
-    !githubRestricted &&
-    !peerQzoneSources(runtime, ctx).length &&
-    (fixed || requested || configured)
-  )
+  if (!githubRestricted && (fixed || requested || configured))
     return {
       requested,
       basis: fixed
@@ -374,42 +403,46 @@ export function authorizeExternal(
           ? "human-input"
           : "configured-url",
     };
-  const citationOnly =
-    publicWebRead &&
-    request.tool === "web_fetch" &&
-    groupCognitionCitationCheck(runtime, ctx);
-  const records = [...ctx.privateRead]
-    .filter(
-      (id) =>
-        !ownedStoryReceipt(runtime, ctx, id) &&
-        !(citationOnly && citationOnly(id)) &&
-        sourceClass(runtime, ctx, id) !== "public-platform",
-    )
-    .sort();
-  // This is a persistent administrator grant for ordinary queries/reads, not
-  // a deletion of provenance or permission to disclose operations/media bytes.
-  if (
-    autonomouslyAllowed(runtime, ctx, request) &&
-    !githubRestricted &&
-    !records.some((id) =>
-      ["operations", "peer-qzone"].includes(sourceClass(runtime, ctx, id)),
-    )
-  )
+  // Stage 1: genuinely protected sources (operations / private repositories)
+  // always require an exact console disclosure grant, even with autonomous network on.
+  const protectedRecords = [
+    ...(githubRestricted ? githubSources.map(githubMarker) : []),
+    ...(restricted.protectedOperations ? restricted.operationIds : []),
+  ].sort();
+  if (protectedRecords.length) {
+    const requestId = createHash("sha256")
+      .update(stable({ request, records: protectedRecords }))
+      .digest("hex");
+    if (ctx.externalGrants?.has(requestId))
+      return { requested: false, basis: "exact-request-grant" };
+    runtime.requestDisclosure(ctx, {
+      reason: "external-service",
+      records: protectedRecords,
+      requestId,
+      request,
+    });
+    throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
+  }
+  // Stage 2: autonomous network permission policy (independent of ordinary chat
+  // history, personal diaries, unknown-legacy markers or context:<conversation>).
+  if (autonomouslyAllowed(runtime, ctx, request))
     return { requested: false, basis: "autonomous-network-permission" };
-  if (!records.length)
-    return { requested: false, basis: "no-protected-source" };
+  const mediaRecords =
+    request.tool === "external_tool" && request.args?.audioInput?.audioId
+      ? ["audio:" + request.args.audioInput.audioId]
+      : [];
   const requestId = createHash("sha256")
-    .update(stable({ request, records }))
+    .update(stable({ request, records: mediaRecords }))
     .digest("hex");
   if (ctx.externalGrants?.has(requestId))
     return { requested: false, basis: "exact-request-grant" };
   runtime.requestDisclosure(ctx, {
-    reason: "external-service",
-    records,
+    reason: "autonomous-network-disabled",
+    records: mediaRecords,
     requestId,
     request,
   });
-  throw Error("PRIVATE_RECOLLECTION_EXTERNAL_CALL_BLOCKED");
+  throw Error("AUTONOMOUS_NETWORK_REQUIRED");
 }
 export function grantExternal(ctx, ids, requestId) {
   const pending = ctx.disclosureRequest;

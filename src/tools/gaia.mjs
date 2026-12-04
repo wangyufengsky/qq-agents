@@ -89,7 +89,7 @@ export function gaiaTool(runtime, ctx, name, args) {
         command.action === "item.craft" &&
         (command.name || command.description)
       ) {
-        runtime.home.rooms.shareable(ctx);
+        runtime.home.rooms.assertNoProtectedSource(ctx);
         for (const text of [command.name, command.description])
           if (text) runtime.assertSafeOutput(ctx, text);
       }

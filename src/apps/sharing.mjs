@@ -1,7 +1,8 @@
-import { peerQzoneSources } from "../core/peer-qzone-protection.mjs";
+import { restrictedSources } from "../core/protected-mind.mjs";
 import { taintMedia } from "../tools/legacy.mjs";
 import { createHash } from "node:crypto";
 import { contentIdentity } from "./urls.mjs";
+import { isPublicAppObservationChain } from "../core/profile.mjs";
 import { saveFileImage } from "../tools/saved-media.mjs";
 const terminal = new Set([
   "completed",
@@ -12,12 +13,7 @@ const terminal = new Set([
 ]);
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 function unrestricted(runtime, ctx) {
-  if (
-    peerQzoneSources(runtime, ctx).length > 0 ||
-    [...ctx.privateRead].some((id) =>
-      /^(operations|operations-result|github-private):/.test(id),
-    )
-  )
+  if (restrictedSources(runtime, ctx).restricted)
     throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
 }
 function attempts(service, agentId) {
@@ -174,11 +170,18 @@ export async function fetchImage(service, ctx, { recordId, index = 0 }) {
   if (!record.ok || !url) throw Error("APP_IMAGE_UNAVAILABLE");
   const file = await r.callTool(ctx, "file_download", { url });
   service.active(ctx, record.platform);
-  const image = saveFileImage(r, ctx, file.fileId, {
-    title: record.title || "App 图片",
-    kind: "app-image",
-    appRecordId: recordId,
-  });
+  const independentSource = isPublicAppObservationChain(r, ctx, recordId);
+  const image = saveFileImage(
+    r,
+    ctx,
+    file.fileId,
+    {
+      title: record.title || "App 图片",
+      kind: "app-image",
+      appRecordId: recordId,
+    },
+    { independentSource },
+  );
   return {
     ...image,
     id: image.mediaId,

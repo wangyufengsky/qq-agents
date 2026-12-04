@@ -134,7 +134,7 @@ export const definitions = {
     interactiveBodyActionSchema,
   ],
   [DESKTOP_BROWSER_CONTROL]: [
-    "在管理员授权的独立网页会话内操作。先 navigate 到指定网址或 observe 获取本轮元素引用，再 click 或 fill。只处理授权站点的静态公开网页，fill 只填写当前页面。close 关闭本地会话。",
+    "在管理员授权的独立网页会话内操作。先 navigate 到指定网址或 observe 获取本轮元素引用，再 click 或 fill。联网遵循角色独立联网策略：已登记的精确公开网址（network.publicUrls）或当轮已认证主人/管理员消息明确包含该精确公开网址时（navigate 传该消息的 requestEventId）仅授权只读 navigate/observe，重定向仍逐跳检查，fill 或触发 POST 的 click 等写入需开启自主联网或当轮精确批准；普通聊天与个人日记不阻断联网，受保护来源仍受限；只处理授权站点的静态公开网页，fill 只填写当前页面。close 关闭本地会话。",
     browserActionSchema,
   ],
   [FUNCTIONAL_AGENT_RESULT]: [
@@ -438,7 +438,7 @@ export const definitions = {
       .strict(),
   ],
   web_fetch: [
-    "读取公开网页，阻止内网地址与危险重定向。默认 mode text 返回去掉导航、脚本等后的网页正文（优先 article/main），非 HTML 原样返回；mode raw 返回源码。按 nextOffset 续读同一页面，nextOffset 为 null 才算读到下载内容的末尾；downloadTruncated 为 true 时页面超过下载上限，totalChars 为 null，读到末尾也不能说读过全文。回想自己的普通群聊认知后仍可按既有设置读取公开网页。授权只看 url，offset、maxChars 和 mode 不影响授权。",
+    "读取公开网页，阻止内网地址与危险重定向。默认 mode text 返回去掉导航、脚本等后的网页正文（优先 article/main），非 HTML 原样返回；mode raw 返回源码。按 nextOffset 续读同一页面，nextOffset 为 null 才算读到下载内容的末尾；downloadTruncated 为 true 时页面超过下载上限，totalChars 为 null，读到末尾也不能说读过全文。读过普通聊天、个人日记或好友 QQ 空间归档后仍可按角色联网策略（自主联网、已登记精确公开网址或当前人类 requestEventId）读取公开网页；未开启自主联网时返回 AUTONOMOUS_NETWORK_REQUIRED，仅受保护工作、运维、私有仓库与私密社交来源触发来源拦截。授权只看 url，offset、maxChars 和 mode 不影响授权。",
     z
       .object({
         url: str,

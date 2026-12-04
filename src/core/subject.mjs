@@ -878,8 +878,7 @@ export class SubjectCoordinator {
     return (
       !item.protectedOperations &&
       !item.protectedRepositories?.length &&
-      !item.protectedSocialSources?.length &&
-      !item.protectedPeerQzoneTargets?.length
+      !item.protectedSocialSources?.length
     );
   }
   finish(ctx, outcome) {

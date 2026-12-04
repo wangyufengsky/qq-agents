@@ -292,37 +292,55 @@ test("retract and administrator hold erase display text; historical receipts nev
   );
   assert.equal(count(f, "habitat_room_items"), 1);
 });
-test("text publishing keeps its source gate and records bounded refusal reasons", async (t) => {
+test("text publishing allows ordinary chat, legacy and large provenance while rejecting genuinely protected sources", async (t) => {
   const f = setup(t);
-  for (const [sources, refusal] of [
-    [["context:group:20000"], "chat-source"],
-    [["unknown-legacy-record"], "unknown-legacy"],
-    [["operations:synthetic"], "protected-source"],
-    [
-      Array.from({ length: 501 }, (_, i) => "context:fixture-" + i),
-      "source-limit",
-    ],
-  ]) {
+  let rev = 0;
+  for (const [index, sources] of [
+    ["context:group:20000"],
+    ["unknown-legacy-record"],
+    Array.from({ length: 501 }, (_, i) => "context:fixture-" + i),
+  ].entries()) {
     const ctx = context(f.runtime, "agent-0", "@subject");
     ctx.privateRead = new Set(sources);
-    const args = await publication(f, "denied-text-01", "intro", ctx);
-    await assert.rejects(
-      f.runtime.callTool(ctx, "room_publish", args),
-      /HOME_SOURCE_DENIED/,
+    const args = await publication(
+      f,
+      `allowed-text-0${index + 1}`,
+      "intro",
+      ctx,
     );
-    assert.deepEqual(
-      ctx.toolCalls.map(({ ms, ...call }) => call),
-      [
-        {
-          name: "room_publish",
-          ok: false,
-          code: "HOME_SOURCE_DENIED",
-          reason: refusal,
-        },
-      ],
-    );
+    const res = await f.runtime.callTool(ctx, "room_publish", args);
+    assert.equal(res.itemRevision, ++rev);
   }
-  assert.equal(count(f, "habitat_room_items"), 0);
+  const restricted = context(f.runtime, "agent-0", "@subject");
+  restricted.privateRead = new Set(["operations:synthetic"]);
+  const read = await f.runtime.callTool(restricted, "room_read", {});
+  assert.equal(read.capabilities.publish, false);
+  assert.equal(read.capabilities.layout, false);
+  assert.equal(read.capabilities.blockedByProtectedSource, true);
+  assert.deepEqual(read.capabilities.blockedReasons, ["operations"]);
+  const deniedArgs = await publication(
+    f,
+    "denied-text-01",
+    "intro",
+    restricted,
+  );
+  await assert.rejects(
+    f.runtime.callTool(restricted, "room_publish", deniedArgs),
+    /HOME_SOURCE_DENIED/,
+  );
+  assert.deepEqual(
+    restricted.toolCalls
+      .filter((c) => c.name === "room_publish")
+      .map(({ ms, ...call }) => call),
+    [
+      {
+        name: "room_publish",
+        ok: false,
+        code: "HOME_SOURCE_DENIED",
+        reason: "protected-source",
+      },
+    ],
+  );
 });
 
 test("protected sources, inactive capabilities and credentials retain their existing restrictions", async (t) => {
@@ -330,12 +348,12 @@ test("protected sources, inactive capabilities and credentials retain their exis
   for (const marker of [
     "operations:synthetic",
     "github-private:example/private",
-    "peer-qzone:30000",
+    "social:00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002",
   ]) {
     const c = context(f.runtime, "agent-0", "@subject"),
       p = await publication(f, "denied-00001", "intro", c),
       layout = await patch(f, "denied-00002", c);
-    c.privateRead.add(marker);
+    c.privateRead = new Set([marker]);
     await assert.rejects(f.call("room_publish", p, c), /HOME_SOURCE_DENIED/);
     await assert.rejects(
       f.call("room_scene_patch", layout, c),
@@ -506,7 +524,7 @@ test("administrator routes authenticate, protect origins, never author room cont
   );
 });
 
-test("ordinary own diary is usable but nested diary evidence cannot launder chat sources", async (t) => {
+test("ordinary own diary and chat-citing diary are usable while nested protected evidence still fails closed", async (t) => {
   const f = setup(t),
     mem = f.store.bind("agent-0");
   const own = mem.diaryWrite({ title: "个人创作", body: "合成原创想法" });
@@ -532,8 +550,25 @@ test("ordinary own diary is usable but nested diary evidence cannot launder chat
     evidence: [derived.id],
   });
   f.ctx.privateRead.add(nested.id);
+  const ok = await f.call("room_publish", await publication(f, "derived-ok"));
+  assert.equal(ok.itemRevision, 2);
+  const opEvent = mem.append({
+    dedupe: "home-ops-evidence",
+    conversation: "@subject",
+    kind: "subject.log",
+    direction: "internal",
+    status: "observed",
+    body: "Protected ops log",
+    payload: { protectedOperations: true },
+  });
+  const opsDiary = mem.diaryWrite({
+    title: "运维笔记",
+    body: "引用受保护运维",
+    evidence: [opEvent.id],
+  });
+  f.ctx.privateRead.add(opsDiary.id);
   await assert.rejects(
-    f.call("room_publish", await publication(f, "derived-denied")),
+    f.call("room_publish", await publication(f, "ops-derived-denied")),
     /HOME_SOURCE_DENIED/,
   );
 });

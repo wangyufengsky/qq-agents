@@ -1,7 +1,7 @@
 import { mergeProtection } from "../memory/protection.mjs";
 import { allowed } from "./config.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
-import { sourceClass } from "./outbound-policy.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 import { transcriptKey } from "../memory/store.mjs";
 
 // A transcript is its own record, tied to the voice message it was made
@@ -62,7 +62,7 @@ export class VoiceTranscription {
   }
   // Why voice from this conversation cannot go out now: "paused" for a
   // deliberate stop (no diagnostic), a registered code otherwise, or null.
-  blocked(a, conversation) {
+  blocked(a, conversation, extraIds = []) {
     const r = this.runtime,
       policy = a.voice.asr;
     if (!policy.enabled) return "paused";
@@ -77,17 +77,18 @@ export class VoiceTranscription {
       return "paused";
     const state = r.memory.bind(a.id).state(conversation);
     if (state.paused) return "paused";
-    // A conversation holding operations or private-repository material sends
-    // nothing out unprompted, the same as autonomous network grants.
+    // A conversation or voice event holding protected work, operations,
+    // private-repository, or private-social material (including recursive/frozen
+    // ancestry) sends nothing out unprompted, before even downloading audio.
     if (
-      (state.disclosureTaint || []).some((id) =>
-        [
-          "operations",
-          "private-repository",
-          "peer-qzone",
-          "social-private",
-        ].includes(sourceClass(r, { agentId: a.id }, id)),
-      )
+      restrictedSources(r, {
+        agentId: a.id,
+        conversation,
+        privateRead: new Set([
+          ...(state.disclosureTaint || []),
+          ...extraIds.filter((id) => typeof id === "string"),
+        ]),
+      }).restricted
     )
       return "VOICE_TRANSCRIPTION_DENIED";
     const backend = r.config.backends.find((b) => b.id === a.backendId);
@@ -126,7 +127,7 @@ export class VoiceTranscription {
       return null;
     const key = a.id + "|" + archived.id;
     if (this.jobs.has(key)) return this.jobs.get(key);
-    const blocked = this.blocked(a, e.conversation);
+    const blocked = this.blocked(a, e.conversation, [archived.id]);
     if (blocked) {
       if (blocked !== "paused") this.report(blocked, a, e.conversation);
       return null;
@@ -160,6 +161,9 @@ export class VoiceTranscription {
       { signal } = job.controller;
     let a = r.agent(job.agentId);
     try {
+      const preBlocked = this.blocked(a, job.conversation, [job.eventId]);
+      if (preBlocked === "paused") return;
+      if (preBlocked) throw Error(preBlocked);
       const policy = a.voice.asr,
         mem = r.memory.bind(a.id),
         row = mem.db
@@ -196,19 +200,35 @@ export class VoiceTranscription {
       // An opaque SILK file has no measurable length to hold to the limit.
       if (!(audio.duration > 0))
         throw Error("VOICE_TRANSCRIPTION_FORMAT_UNSUPPORTED");
-      // Content-addressed audio can retain protected provenance even when a
-      // fresh conversation has not read its original source event.
+      // Content-addressed audio can retain protected provenance (direct or
+      // recursive/frozen ancestry) even when a fresh conversation has not read
+      // its original source event.
+      const audioIds = [
+        job.eventId,
+        audio.id,
+        audio.sourceEventId,
+        audio.eventId,
+        ...(audio.sources || []).flatMap((s) => [
+          s?.eventId,
+          s?.sourceEventId,
+          s?.recordId,
+        ]),
+      ].filter((id) => typeof id === "string");
       if (
         audio.protectedOperations ||
         audio.protectedRepositories?.length ||
-        audio.protectedPeerQzoneTargets?.length ||
-        audio.protectedSocialSources?.length
+        audio.protectedSocialSources?.length ||
+        restrictedSources(r, {
+          agentId: a.id,
+          conversation: job.conversation,
+          privateRead: new Set(audioIds),
+        }).restricted
       )
         throw Error("VOICE_TRANSCRIPTION_DENIED");
       // The download took time: pause, protection, allowlist and limits are
       // checked again, and the call uses the settings in force now.
       a = r.agent(job.agentId);
-      const blocked = this.blocked(a, job.conversation);
+      const blocked = this.blocked(a, job.conversation, [job.eventId]);
       if (blocked === "paused") return;
       if (blocked) throw Error(blocked);
       const current = a.voice.asr;

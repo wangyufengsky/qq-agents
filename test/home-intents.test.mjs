@@ -228,7 +228,7 @@ test("cancel, expiry, revocation and transaction failure cannot leave room side 
     /TOOL_DISABLED/,
   );
 });
-test("validated furniture proposals tolerate unrelated history while text and protected provenance fail closed", async (t) => {
+test("validated furniture and text proposals tolerate ordinary chat history while protected provenance fails closed", async (t) => {
   const f = setup(t),
     mem = f.store.bind("agent-0");
   const event = mem.append({
@@ -255,21 +255,28 @@ test("validated furniture proposals tolerate unrelated history while text and pr
     ).committed,
     true,
   );
+  const textIntent = await submit(f, f.chat, "intent-text-allowed", {
+    kind: "room_publish",
+    slot: "intro",
+    title: "合成",
+    body: "合成正文",
+    source: "original-text",
+  });
+  assert.equal(textIntent.status, "pending");
+  f.chat.privateRead.add("operations:test");
+  // Protected context is checked before any proposal reaches storage.
   await assert.rejects(
-    submit(f, f.chat, "intent-text-denied", {
+    submit(f, f.chat, "intent-protected"),
+    /HOME_SOURCE_DENIED/,
+  );
+  await assert.rejects(
+    submit(f, f.chat, "intent-text-protected", {
       kind: "room_publish",
       slot: "intro",
       title: "合成",
       body: "合成正文",
       source: "original-text",
     }),
-    /HOME_SOURCE_DENIED/,
-  );
-  f.chat.privateRead.add("operations:test");
-  // Protected context is checked before any proposal reaches storage.
-  f.chat.protectedOperations = true;
-  await assert.rejects(
-    submit(f, f.chat, "intent-protected"),
     /HOME_SOURCE_DENIED/,
   );
 });

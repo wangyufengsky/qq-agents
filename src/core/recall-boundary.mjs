@@ -20,10 +20,10 @@ import {
   socialContextAllowed,
 } from "./social-protection.mjs";
 import {
-  peerQzoneSources,
-  peerQzoneContext,
+  hasPeerQzoneRecord,
+  PEER_QZONE_NOTICE,
 } from "./peer-qzone-protection.mjs";
-import { sourceClass } from "./outbound-policy.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 
 // Boundary checks run per row and per referenced ID; compile each query once.
 const statements = new WeakMap();
@@ -81,19 +81,19 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
   publicOnly ||= functional;
   const privileged = !publicOnly && !!runtime.protectedWork?.context(ctx);
   const restricted = (value) =>
-    (value?.protectedPeerQzoneTargets?.length > 0 &&
-      (publicOnly ||
-        !peerQzoneContext(
-          value.protectedPeerQzoneTargets,
-          ctx.conversation,
-        ))) ||
     value?.protectedOperations === true ||
     value?.protectedRepositories?.length > 0;
-  const classes = new Map();
+  const protectedIds = new Map();
   function protectedId(id) {
     if (typeof id !== "string") return false;
-    if (!classes.has(id)) classes.set(id, sourceClass(runtime, ctx, id));
-    return ["operations", "private-repository"].includes(classes.get(id));
+    if (!protectedIds.has(id)) {
+      const state = restrictedSources(runtime, ctx, { ids: [id] });
+      protectedIds.set(
+        id,
+        state.protectedOperations || state.protectedRepositories.length > 0,
+      );
+    }
+    return protectedIds.get(id);
   }
   const worldSourcesCurrent = new Map();
   const residentSourcesCurrent = new Map();
@@ -255,6 +255,8 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       row?.id,
       ...(row?.evidence || []),
       ...(row?.metadata?.evidence || []),
+      ...(row?.payload?.app?.evidence || []),
+      row?.payload?.app?.source?.eventId,
       ...(row?.counterEvidence || []),
       ...(row?.evidenceSnapshot?.references || []).map((ref) => ref.id),
       ...(row?.counterEvidenceSnapshot?.references || []).map((ref) => ref.id),
@@ -289,26 +291,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       (publicOnly || !socialContextAllowed(runtime, ctx, social))
     )
       return false;
-    const targets = peerQzoneSources(runtime, ctx, ids);
-    if (
-      targets.length &&
-      (publicOnly || !peerQzoneContext(targets, ctx.conversation))
-    )
-      return false;
     if (privileged) {
-      if (
-        [
-          row,
-          row?.metadata,
-          row?.payload,
-          ...(row?.sources || []),
-          ...(row?.evidenceSnapshot?.references || []).map((r) => r.metadata),
-          ...(row?.counterEvidenceSnapshot?.references || []).map(
-            (r) => r.metadata,
-          ),
-        ].some((v) => v?.protectedPeerQzoneTargets?.length)
-      )
-        return false;
       return runtime.protectedWork.canRead(ctx, row);
     }
     if (
@@ -326,16 +309,7 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         ...(row?.counterEvidenceSnapshot?.references || []).map(
           (ref) => ref.metadata,
         ),
-      ].some(restricted) &&
-      ![
-        row?.id,
-        ...(row?.evidence || []),
-        ...(row?.sources || []).flatMap((s) => [
-          s.eventId,
-          s.sourceEventId,
-          s.recordId,
-        ]),
-      ].some(protectedId)
+      ].some(restricted) && !ids.some(protectedId)
     );
   }
   function project(row) {
@@ -387,15 +361,22 @@ export function recallPage(runtime, ctx, page) {
     items.length +
     (page.diaries?.length || 0) -
     (diaries?.length || 0);
+  const peerQzoneReminder = hasPeerQzoneRecord(runtime, ctx, [
+    ...items,
+    ...(diaries || []),
+  ]);
+  const notices = [
+    page.notice || "",
+    withheld
+      ? "Protected records were withheld before reading. Continue with the returned cursor; do not infer their contents."
+      : "",
+    peerQzoneReminder ? PEER_QZONE_NOTICE : "",
+  ].filter(Boolean);
   return {
     ...page,
     items,
     ...(diaries ? { diaries } : {}),
-    ...(withheld
-      ? {
-          withheld,
-          notice: `${page.notice || ""} Protected records were withheld before reading. Continue with the returned cursor; do not infer their contents.`,
-        }
-      : {}),
+    ...(withheld ? { withheld } : {}),
+    ...(notices.length ? { notice: notices.join(" ") } : {}),
   };
 }

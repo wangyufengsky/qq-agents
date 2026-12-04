@@ -6,7 +6,6 @@ import { createHash } from "node:crypto";
 import { deliveryContentKey } from "../transport/delivery-content.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import { assertNoSocialDisclosure } from "./social-protection.mjs";
-import { peerQzoneSources } from "./peer-qzone-protection.mjs";
 import {
   assertDraftReview,
   DraftReviewInterrupted,
@@ -544,7 +543,6 @@ export class DeliveryService {
         ...(action
           ? { deliveryType: "action", ...(actionKind ? { actionKind } : {}) }
           : {}),
-        protectedPeerQzoneTargets: peerQzoneSources(runtime, ctx),
         protectedRepositories: privateGithubSources(ctx, runtime),
       },
     };

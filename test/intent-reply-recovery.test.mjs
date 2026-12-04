@@ -280,11 +280,12 @@ test("new input cannot detach a selected intention from its stale-send guard or 
 
 test("withheld protected intent still requires a trusted new human message before ordinary reply", async (t) => {
   const f = fixture(t, { cfg: enabled() }),
-    ctx = context(f.runtime),
-    i = handoff(f, ctx);
+    i = handoff(f);
   f.store
     .bind("agent-0")
     .identity.put("intentions", { ...i, protectedOperations: true });
+  f.store.bind("agent-0").setState("group:20000", { disclosureTaint: [] });
+  const ctx = context(f.runtime);
   f.runtime.subject.begin(ctx, [{ reason: "intent", intentId: i.id }]);
   assert.equal(ctx.intentOnly, true);
   assert.deepEqual(ctx.intentIds, []);

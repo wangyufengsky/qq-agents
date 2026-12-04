@@ -315,6 +315,7 @@ test("reading one's fiction keeps unrelated tools available and preserves other 
   const cfg = enabled(),
     a = cfg.agents[0];
   a.ownerIds = ["30000"];
+  a.network.autonomous = true;
   a.behavior.actions.profile = true;
   a.behavior.actions.qzone = true;
   a.tools.push("qq_profile_update", "qzone_post", "web_fetch");
@@ -334,7 +335,7 @@ test("reading one's fiction keeps unrelated tools available and preserves other 
   const query = { tool: "web_fetch", args: { url: "https://example.com/" } };
   assert.equal(
     f.runtime.authorizeExternal(later, query).basis,
-    "no-protected-source",
+    "autonomous-network-permission",
   );
   assert.equal(
     (
@@ -379,7 +380,7 @@ test("the subject can publish its original room text after reading its own ficti
   const [tool] = scopedCatalog(f.runtime, ctx, {
     names: ["room_publish"],
   }).tools;
-  assert.match(tool.description, /自己的幻想梦/);
+  assert.match(tool.description, /幻想梦/);
   assert.equal((await publish(ctx, "room-before")).itemRevision, 1);
   assert.equal(
     (await f.runtime.callTool(ctx, "dream_read", { id: "story:room-fiction" }))
@@ -400,9 +401,9 @@ test("the subject can publish its original room text after reading its own ficti
   f.store.db
     .prepare("DELETE FROM imaginative_dreams WHERE dream_id=?")
     .run("room-fiction");
-  assert.throws(
-    () => assertRoomItemShareable(f.runtime, later, selected),
-    /SOCIAL_SOURCE_DENIED/,
-  );
-  await assert.rejects(publish(later, "room-deleted"), /HOME_SOURCE_DENIED/);
+  // Deleting a fictional dream does not turn an ordinary session into a protected source.
+  assertRoomItemShareable(f.runtime, later, selected);
+  assert.equal((await publish(later, "room-deleted")).itemRevision, 3);
+  later.privateRead.add("operations:fixture");
+  await assert.rejects(publish(later, "room-protected"), /HOME_SOURCE_DENIED/);
 });

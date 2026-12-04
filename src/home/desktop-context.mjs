@@ -151,6 +151,20 @@ ${selfBody}
     signature && backend.config ? sessionContract(backend, tools) : null;
   const opening =
     !unified && request.windowTask ? [] : (request.messages ?? []);
+  // Map server-authenticated administrator messages actually presented in this
+  // turn's opening so read-only desktop_browser_control(navigate) can verify
+  // requestEventId URLs in both unified and legacy desktop turns.
+  const adminMessages = new Map();
+  for (const message of opening) {
+    if (
+      message?.speakerType !== "administrator" ||
+      typeof message.text !== "string"
+    )
+      continue;
+    if (message.id) adminMessages.set(message.id, message.text);
+    if (message.messageId) adminMessages.set(message.messageId, message.text);
+  }
+  ctx.desktopHumanMessages = adminMessages.size ? adminMessages : undefined;
   const continuation =
     unified && !session && request.continuity?.length
       ? `你此前在场时收到的桌边记录：${JSON.stringify(request.continuity)}`

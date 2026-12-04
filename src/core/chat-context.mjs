@@ -2,6 +2,7 @@ export {
   cognitionContext,
   commitCognitionContext,
 } from "../dream/context-builder.mjs";
+import { PEER_QZONE_NOTICE } from "./peer-qzone-protection.mjs";
 
 // A model-facing projection. The full handoff and delivery ledger remain intact.
 export function deliveryPage(
@@ -176,15 +177,26 @@ export function chatHandoff(
           excerptTruncated:
             !!s.excerptTruncated || (s.excerpt?.length || 0) > 200,
           sourceMayBeTruncated: s.sourceMayBeTruncated,
+          ...(s.protectedPeerQzoneTargets?.length
+            ? {
+                protectedPeerQzoneTargets: s.protectedPeerQzoneTargets,
+                notice: s.notice || PEER_QZONE_NOTICE,
+              }
+            : {}),
           continuation: s.continuation,
         }))
     : handoff.continuity.sources;
+  const hasPeerQzone = sources.some((s) => s.protectedPeerQzoneTargets?.length);
   if (sources.length)
     result.continuity = replay
       ? {
           sources,
-          notice:
+          notice: [
             "其他来源仅列线索，摘录最多200字，不是聊天原文；完整内容按 continuation 回查。",
+            hasPeerQzone ? PEER_QZONE_NOTICE : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
         }
       : handoff.continuity;
   if (handoff.notes?.length) {

@@ -322,6 +322,16 @@ test("external MCP rejects unconfigured servers/tools before spawning", async ()
 test("external image MCP protocol registers owned media then sends through audited outbox", async (t) => {
   const cfg = config();
   cfg.agents[0].tools.push("external_tool");
+  cfg.agents[0].network.autonomous = true;
+  cfg.backends[0].toolServers = [
+    {
+      id: "synthetic",
+      command: process.execPath,
+      args: ["test/image-mcp-fixture.mjs"],
+      env: {},
+      allowedTools: ["image_generate"],
+    },
+  ];
   const { runtime, root, store } = fixture(t, { cfg });
   runtime.media = new MediaStore(root + "/media");
   const external = new ExternalTools([

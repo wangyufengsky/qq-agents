@@ -1323,7 +1323,7 @@ for (const changed of ["window", "fence", "pair", "actor", "private", "closed"])
           "UPDATE habitat_social_windows SET status='closed',fence=fence+1 WHERE id=?",
         )
         .run(f.windowId);
-    if (changed === "private") a.privateRead.add("operations");
+    if (changed === "private") a.privateRead.add("operations:fixture");
     if (changed !== "private")
       assert.equal(
         socialWindowHistoryAllowed(f.runtime, a, socialSources(f.runtime, a)),

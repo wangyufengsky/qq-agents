@@ -29,7 +29,7 @@ function setup(t) {
   };
 }
 async function approved(f, name, args) {
-  f.ctx.privateRead.add("peer-qzone:30000");
+  f.ctx.privateRead.add("operations:fixture");
   await assert.rejects(
     f.runtime.callTool(f.ctx, name, args),
     /EXTERNAL_CALL_BLOCKED/,
@@ -39,9 +39,7 @@ async function approved(f, name, args) {
 }
 async function protectedRecord(f, id) {
   const row = f.m.db.prepare("SELECT payload FROM events WHERE id=?").get(id);
-  assert.deepEqual(JSON.parse(row.payload).protectedPeerQzoneTargets, [
-    "30000",
-  ]);
+  assert.equal(JSON.parse(row.payload).protectedOperations, true);
   const group = context(f.runtime);
   await assert.rejects(
     f.runtime.callTool(group, "memory_read", { id }),
@@ -54,12 +52,16 @@ async function protectedRecord(f, id) {
   return JSON.parse(row.payload);
 }
 
-test("a precisely approved web response that echoes a private query stays owner-only in memory", async (t) => {
+test("a precisely approved web response from an operations-tainted context stays protected in memory, while peer-qzone does not block", async (t) => {
   const f = setup(t);
   f.runtime.fetchPublicPage = async (url) => ({
     url,
     title: secret,
     text: secret,
+  });
+  f.ctx.privateRead.add("peer-qzone:30000");
+  await f.runtime.callTool(f.ctx, "web_fetch", {
+    url: "https://example.invalid/?q=peer-ok",
   });
   const result = await approved(f, "web_fetch", {
     url: "https://example.invalid/?q=" + secret,
@@ -67,7 +69,7 @@ test("a precisely approved web response that echoes a private query stays owner-
   await protectedRecord(f, result.sourceRecordId);
 });
 
-test("a precisely approved public GitHub search response inherits the query's peer provenance", async (t) => {
+test("a precisely approved public GitHub search response inherits operations protection", async (t) => {
   const f = setup(t);
   const previous = process.env.QQ_GITHUB_PEER_ECHO_TEST_TOKEN;
   process.env.QQ_GITHUB_PEER_ECHO_TEST_TOKEN = "fixture-read-token";
@@ -96,11 +98,11 @@ test("a precisely approved public GitHub search response inherits the query's pe
   assert.deepEqual(payload.protectedRepositories || [], []);
 });
 
-test("dynamic App records retain context provenance through local reads and history", async (t) => {
+test("dynamic App records retain operations protection through local reads and history", async (t) => {
   const f = setup(t),
     service = new AppBrowsing(f.runtime);
   f.runtime.apps = service;
-  f.ctx.privateRead.add("peer-qzone:30000");
+  f.ctx.privateRead.add("operations:fixture");
   const result = service.record(f.ctx, {
     platform: "heybox",
     origin: "app-browser",
@@ -110,10 +112,6 @@ test("dynamic App records retain context provenance through local reads and hist
     url: "https://www.xiaoheihe.cn/app/bbs/link/123456",
   });
   await protectedRecord(f, result.recordId);
-  const ownResult = await f.runtime.callTool(f.ctx, "app_record", {
-    recordId: result.recordId,
-  });
-  assert.equal(ownResult.title, secret);
   const group = context(f.runtime);
   await assert.rejects(
     f.runtime.callTool(group, "app_record", { recordId: result.recordId }),

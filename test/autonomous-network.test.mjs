@@ -110,12 +110,12 @@ for (const backend of ["dsh", "codex"])
     other.privateRead.add("context:" + other.conversation);
     await assert.rejects(
       f.runtime.callTool(other, "external_tool", search),
-      /EXTERNAL_CALL_BLOCKED/,
+      /AUTONOMOUS_NETWORK_REQUIRED/,
     );
     f.runtime.agent("agent-0").network.autonomous = false;
     await assert.rejects(
       f.runtime.callTool(resumed, "external_tool", search),
-      /EXTERNAL_CALL_BLOCKED/,
+      /AUTONOMOUS_NETWORK_REQUIRED/,
     );
     assert.equal(f.calls.length, 3);
   });
@@ -194,7 +194,7 @@ test("autonomy cannot authorize operations content, media disclosure, secrets or
           tool: "external_tool",
           args: request,
         }),
-      /EXTERNAL_CALL_BLOCKED/,
+      /AUTONOMOUS_NETWORK_REQUIRED/,
     );
   for (const query of [
     f.ctx.token,

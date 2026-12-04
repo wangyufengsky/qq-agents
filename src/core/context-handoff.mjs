@@ -1,5 +1,9 @@
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { qqFaces } from "../transport/qq-faces.mjs";
+import {
+  PEER_QZONE_NOTICE,
+  peerQzoneSources,
+} from "./peer-qzone-protection.mjs";
 // Retain source handles automatically, independently of optional model-written notes.
 // A bounded excerpt is orientation, never an acknowledgement or a new evidence root.
 function retainedSources(memory, conversation, state) {
@@ -64,7 +68,20 @@ export function sourceHandoff(memory, conversation) {
         notice: "原始来源已不可用，不能重建或猜测内容。",
       };
     const payload = JSON.parse(row.payload || "{}"),
-      app = payload.app;
+      app = payload.app,
+      directPeerQzoneTargets = Array.isArray(payload.protectedPeerQzoneTargets)
+        ? payload.protectedPeerQzoneTargets
+        : [],
+      peerQzoneTargets = [
+        ...new Set([
+          ...directPeerQzoneTargets,
+          ...peerQzoneSources(
+            { memory: { db: memory.db } },
+            { agentId: memory.agentId },
+            [id],
+          ),
+        ]),
+      ].sort();
     const text = chatText(memory.db, String(app?.text ?? row.body ?? ""));
     const excerpt = text.slice(0, perSource),
       faces = qqFaces(payload.segments);
@@ -87,6 +104,12 @@ export function sourceHandoff(memory, conversation) {
       excerpt,
       excerptTruncated: excerpt.length < text.length,
       ...(faces ? { qqFaces: faces } : {}),
+      ...(peerQzoneTargets.length
+        ? {
+            protectedPeerQzoneTargets: peerQzoneTargets,
+            notice: PEER_QZONE_NOTICE,
+          }
+        : {}),
       ...(app
         ? {
             platform: app.platform,
@@ -103,12 +126,17 @@ export function sourceHandoff(memory, conversation) {
         : { tool: "memory_read", id, offset: 0 },
     };
   });
+  const hasPeerQzone = sources.some((s) => s.protectedPeerQzoneTargets?.length);
   return {
     sources,
     bounded: true,
     maxExcerptChars: 12000,
-    notice:
+    notice: [
       "自动保留最早 4 条来信和最近 12 条已提供的来源，最多 12000 字；这是原始记录摘录，不是完整任务摘要，不代表已处理或发言为真。更早或截断内容按引用回查。",
+      hasPeerQzone ? PEER_QZONE_NOTICE : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
     continuation: { tool: "conversation_read", conversation, afterSeq: 0 },
   };
 }

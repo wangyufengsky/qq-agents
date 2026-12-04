@@ -1,8 +1,4 @@
 import { trackSocial } from "../core/social-protection.mjs";
-import {
-  trackPeerQzone,
-  peerQzoneSources,
-} from "../core/peer-qzone-protection.mjs";
 import { allowed } from "../core/config.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -227,7 +223,6 @@ export const legacyDefinitions = {
   ],
 };
 export function taintMedia(ctx, meta) {
-  trackPeerQzone(ctx, meta);
   trackSocial(ctx, meta);
   for (const repo of meta?.protectedRepositories || [])
     ctx.privateRead.add("github-private:" + repo);
@@ -470,13 +465,6 @@ export async function legacyTool(runtime, ctx, name, args) {
     }
   }
   if (name.startsWith("qq_official_sticker")) {
-    if (
-      ["qq_official_sticker_collect", "qq_official_sticker_remark"].includes(
-        name,
-      ) &&
-      peerQzoneSources(runtime, ctx).length
-    )
-      throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
     const t = runtime.transports.get(a.connectionId);
     if (!t?.connected) throw Error("QQ_NOT_CONNECTED");
     if (name === "qq_official_stickers") {
@@ -540,8 +528,6 @@ export async function legacyTool(runtime, ctx, name, args) {
       const meta = runtime.media.metadata(a.id, args.mediaId);
       if (!meta) throw Error("MEDIA_NOT_FOUND");
       taintMedia(ctx, meta);
-      if (peerQzoneSources(runtime, ctx).length)
-        throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
       disclose(runtime, ctx);
       return runtime.deliver(ctx, {
         requestId: args.requestId,
