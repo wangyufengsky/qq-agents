@@ -107,14 +107,12 @@ body:has(#astral-home:not([hidden])) {
 .astral-header nav a,
 .astral-console,
 .astral-back,
-.astral-paper-link,
 .astral-areas a {
   min-inline-size: var(--touch-target);
   min-height: var(--touch-target);
 }
 .astral-console,
 .astral-back,
-.astral-paper-link,
 .astral-areas a {
   display: inline-flex;
   align-items: center;
@@ -152,9 +150,45 @@ body:has(#astral-home:not([hidden])) {
   position: absolute;
   inset: auto 0 0;
 }
-.astral-console {
+.astral-header-end {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 2vw, 18px);
   justify-self: end;
   white-space: nowrap;
+}
+#astral-home-directory {
+  position: relative;
+}
+#astral-home-directory summary {
+  min-height: var(--touch-target);
+  align-content: center;
+  cursor: pointer;
+}
+#astral-home-directory ul {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  inset-inline-end: 0;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--astral-line);
+  border-radius: 6px;
+  background: var(--astral-panel);
+}
+#astral-home-directory button {
+  display: block;
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: 0 12px;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+#astral-home-directory button:hover {
+  background: #372d49;
 }
 .astral-gate,
 .astral-place {
@@ -402,16 +436,12 @@ body:has(#astral-home:not([hidden])) {
 }
 .astral-list a:hover,
 #astral-home .astral-list button:hover,
-#astral-home .astral-paper-link:hover,
 #astral-home .astral-back:hover {
   color: var(--astral-accent);
 }
 .astral-list small {
   color: var(--astral-muted);
   text-align: end;
-}
-.astral-paper-link {
-  margin-top: 24px;
 }
 .astral-place header {
   margin-bottom: 23px;
@@ -642,17 +672,21 @@ body:has(#astral-home:not([hidden])) {
   color: inherit;
 }
 
-#astral-home .astral-room-reader #reader-back {
+#astral-home .astral-room-reader [data-home-reader="reader-back"] {
   margin-top: 14px;
 }
 
-#astral-home .astral-room-reader #shelf-pages {
+#astral-home .astral-room-reader [data-home-reader="shelf-pages"] {
   display: flex;
+  flex-wrap: wrap;
   gap: 7px;
   margin-bottom: 12px;
 }
 
-#astral-home .astral-room-reader #shelf-pages [aria-current] {
+#astral-home
+  .astral-room-reader
+  [data-home-reader="shelf-pages"]
+  [aria-current] {
   background: var(--accent-fill);
   border-color: var(--accent-line);
 }
@@ -666,6 +700,15 @@ body:has(#astral-home:not([hidden])) {
   margin: 0 0 10px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.astral-room-reader .home-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+#astral-home .astral-room-reader :is(input, select, textarea) {
+  max-width: 100%;
 }
 
 .astral-room-reader .gift-shelf {
@@ -692,6 +735,158 @@ body:has(#astral-home:not([hidden])) {
   width: min(62px, 100%);
 }
 
+/* Shared facility content also serves the paper shell until it is retired. */
+.astral-room-reader[data-kind="letters"],
+#reader[data-kind="letters"] {
+  width: min(760px, calc(100% - 32px));
+}
+
+.habitat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.board-preferences {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.board-preferences label {
+  display: grid;
+  gap: 5px;
+}
+.board-preferences label:first-child,
+.board-preferences label:has([name="tags"]),
+.board-preferences > p,
+.preference-actions {
+  grid-column: 1 / -1;
+}
+.board-preferences .check {
+  display: flex;
+  align-items: center;
+}
+.preference-actions {
+  display: flex;
+  justify-content: end;
+  gap: 24px;
+}
+
+.guide-book {
+  display: grid;
+  grid-template-columns: 0.8fr 1.2fr;
+  min-height: 390px;
+  border-radius: 6px 12px 12px 6px;
+  box-shadow:
+    2px 4px 0 #d1bf98,
+    4px 7px 0 #f8edd1;
+}
+.guide-cover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 24px;
+  text-align: center;
+  background: linear-gradient(90deg, #f0dfb9, #fff1cf 88%, #c4ae7f);
+  border-radius: 5px 0 0 5px;
+}
+.guide-stamp {
+  color: #84906a;
+  letter-spacing: 7px;
+  border: 1px solid #9caa80;
+  padding: 5px 12px;
+  transform: rotate(-3deg);
+}
+.guide-cover h3 {
+  font-size: 30px;
+  margin: 24px 0 10px;
+}
+.guide-cover p {
+  color: #ad9365;
+  font-size: 16px;
+}
+.guide-page {
+  display: flex;
+  flex-direction: column;
+  padding: 30px 30px 18px;
+  background: linear-gradient(90deg, #d6c5a0, #fff8e7 6%, #fff9ea);
+  border-radius: 0 7px 7px 0;
+  transform-origin: left;
+  animation: turn-leaf 300ms ease-out;
+}
+.guide-page h3 {
+  font-size: 23px;
+  margin: 5px 0 14px;
+}
+.guide-page p {
+  font-size: 18px;
+  line-height: 1.9;
+  margin: 7px 0 14px;
+}
+.guide-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+  font-size: 14px;
+}
+.guide-pagination button {
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid #beaa7f;
+  background: transparent;
+  font-size: 15px;
+}
+@keyframes turn-leaf {
+  from {
+    opacity: 0.4;
+    transform: perspective(700px) rotateY(-12deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (--home-narrow) {
+  .guide-book {
+    grid-template-columns: 1fr;
+  }
+  .guide-cover {
+    padding: 15px;
+    gap: 5px;
+  }
+  .guide-cover h3 {
+    margin: 3px 0 0;
+    font-size: 25px;
+  }
+  .guide-cover p {
+    display: none;
+  }
+  .guide-stamp {
+    font-size: 14px;
+    padding: 1px 10px;
+  }
+  .guide-page {
+    padding: 20px;
+  }
+}
+@media (--home-compact) {
+  .board-preferences {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-page {
+    animation: none;
+  }
+}
+
 #astral-home .astral-story-library {
   min-height: 0;
   margin: 0;
@@ -712,7 +907,7 @@ body:has(#astral-home:not([hidden])) {
   gap: 12px;
 }
 
-#astral-furniture-content:has(#editor[hidden]) {
+#astral-furniture-content:has(#astral-editor[hidden]) {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -724,7 +919,7 @@ body:has(#astral-home:not([hidden])) {
   max-height: var(--astral-furniture-preview-height, 52svh);
 }
 
-#astral-furniture #editor {
+#astral-furniture #astral-editor {
   min-width: 0;
   display: grid;
   gap: 8px;
@@ -732,7 +927,8 @@ body:has(#astral-home:not([hidden])) {
   border: 1px solid var(--line);
 }
 
-#astral-furniture :is(.editor-heading, .editor-actions, #object-strip) {
+#astral-furniture
+  :is(.editor-heading, .editor-actions, [data-home-editor="object-strip"]) {
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
@@ -740,12 +936,12 @@ body:has(#astral-home:not([hidden])) {
   justify-content: space-between;
 }
 
-#astral-furniture #object-strip {
+#astral-furniture [data-home-editor="object-strip"] {
   justify-content: flex-start;
   margin-bottom: 5px;
 }
 
-#astral-furniture #object-strip button {
+#astral-furniture [data-home-editor="object-strip"] button {
   display: grid;
   justify-items: center;
   min-height: 60px;
@@ -753,26 +949,30 @@ body:has(#astral-home:not([hidden])) {
   font-size: 12px;
 }
 
-#astral-furniture #object-strip button[aria-pressed="true"] {
+#astral-furniture
+  [data-home-editor="object-strip"]
+  button[aria-pressed="true"] {
   color: var(--ink);
   background: var(--accent-fill);
   border-color: var(--accent-line);
 }
 
-#astral-furniture #object-strip img {
+#astral-furniture [data-home-editor="object-strip"] :is(img, svg) {
   width: 32px;
   height: 34px;
   object-fit: contain;
 }
 
-#astral-furniture :is(#editor-body, #object-editor) > label {
+#astral-furniture
+  :is([data-home-editor="editor-body"], [data-home-editor="object-editor"])
+  > label {
   display: flex;
   align-items: center;
   gap: 7px;
   margin-top: 6px;
 }
 
-#astral-furniture #object-editor input[type="range"] {
+#astral-furniture [data-home-editor="object-editor"] input[type="range"] {
   width: min(100%, 135px);
 }
 
@@ -785,11 +985,11 @@ body:has(#astral-home:not([hidden])) {
   margin-top: 10px;
 }
 
-#astral-home #toast:not(.show) {
+#astral-home #astral-toast:not(.show) {
   display: none;
 }
 
-#astral-home #toast.show {
+#astral-home #astral-toast.show {
   position: fixed;
   right: 18px;
   bottom: 18px;

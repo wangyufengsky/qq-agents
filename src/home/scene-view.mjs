@@ -39,6 +39,7 @@ const allowed = new Map(
     ["/home-space/astral-theme-art.mjs", "text/javascript"],
     ["/home-space/room-presets.mjs", "text/javascript"],
     ["/home-space/book.mjs", "text/javascript"],
+    ["/home-space/dom.mjs", "text/javascript"],
     ["/home-space/scene-decoration.mjs", "text/javascript"],
     ["/home-preview/style.css", "text/css"],
     ["/home-space/style.css", "text/css"],

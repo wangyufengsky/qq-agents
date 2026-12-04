@@ -103,48 +103,79 @@
           </div>
           <aside
             id="editor"
+            data-home-editor="editor"
             class="settings"
             aria-labelledby="editor-title"
             hidden
           >
             <header class="editor-heading">
               <div>
-                <h2 id="editor-title">布置小窝</h2>
-                <p id="selected-object"></p>
+                <h2 id="editor-title" data-home-editor="editor-title">
+                  布置小窝
+                </h2>
+                <p id="selected-object" data-home-editor="selected-object"></p>
               </div>
-              <button id="editor-close" aria-label="收起布置面板">
+              <button
+                id="editor-close"
+                data-home-editor="editor-close"
+                aria-label="收起布置面板"
+              >
                 收起 ×
               </button>
             </header>
-            <div id="editor-body">
+            <div id="editor-body" data-home-editor="editor-body">
               <p class="toolbox-hint">点选家具，边调边看。</p>
-              <div id="object-strip" role="group" aria-label="选择家具"></div>
+              <div
+                id="object-strip"
+                data-home-editor="object-strip"
+                role="group"
+                aria-label="选择家具"
+              ></div>
               <label
-                >配色<select id="palette">
+                >配色<select id="palette" data-home-editor="palette">
                   <option value="cream">暖木奶油</option>
                   <option value="blue">清晨浅蓝</option>
                   <option value="rose">柔和豆沙</option>
                 </select></label
               >
               <label class="sr-only"
-                >选择纸片<select id="object-select"></select
+                >选择纸片<select
+                  id="object-select"
+                  data-home-editor="object-select"
+                ></select
               ></label>
-              <div id="object-editor"></div>
+              <div id="object-editor" data-home-editor="object-editor"></div>
             </div>
             <footer class="settings-footer">
-              <p id="layout-status" role="status"></p>
+              <p
+                id="layout-status"
+                data-home-editor="layout-status"
+                role="status"
+              ></p>
               <div class="editor-actions">
-                <button id="save" class="primary">保存布置</button>
-                <details id="editor-more">
+                <button id="save" data-home-editor="save" class="primary">
+                  保存布置
+                </button>
+                <details id="editor-more" data-home-editor="editor-more">
                   <summary>更多操作</summary>
                   <div>
-                    <button id="undo">撤销最近一次保存</button>
-                    <button id="reset">恢复默认草稿</button>
-                    <button id="discard">放弃草稿并重读</button>
+                    <button id="undo" data-home-editor="undo">
+                      撤销最近一次保存
+                    </button>
+                    <button id="reset" data-home-editor="reset">
+                      恢复默认草稿
+                    </button>
+                    <button id="discard" data-home-editor="discard">
+                      放弃草稿并重读
+                    </button>
                   </div>
                 </details>
               </div>
-              <p id="save-status" role="status"></p>
+              <p
+                id="save-status"
+                data-home-editor="save-status"
+                role="status"
+              ></p>
             </footer>
           </aside>
         </section>
@@ -170,14 +201,32 @@
           <button id="refresh">刷新当前页面</button>
         </nav>
       </dialog>
-      <dialog id="reader" class="paper-dialog" aria-labelledby="reader-title">
+      <dialog
+        id="reader"
+        data-home-reader="reader"
+        class="paper-dialog"
+        aria-labelledby="reader-title"
+      >
         <div class="reader-head">
-          <h2 id="reader-title"></h2>
-          <button id="close-reader" aria-label="关闭面板">×</button>
+          <h2 id="reader-title" data-home-reader="reader-title"></h2>
+          <button
+            id="close-reader"
+            data-home-reader="close-reader"
+            aria-label="关闭面板"
+          >
+            ×
+          </button>
         </div>
-        <nav id="shelf-pages" aria-label="展示架页签" hidden></nav>
-        <div id="reader-content"></div>
-        <button id="reader-back">返回当前场景</button>
+        <nav
+          id="shelf-pages"
+          data-home-reader="shelf-pages"
+          aria-label="展示架页签"
+          hidden
+        ></nav>
+        <div id="reader-content" data-home-reader="reader-content"></div>
+        <button id="reader-back" data-home-reader="reader-back">
+          返回当前场景
+        </button>
       </dialog>
       <div id="toast" role="status" aria-live="polite"></div>
     </div>
@@ -208,7 +257,29 @@
           <a href="/?view=atlas">角色图谱</a>
           <a href="/home-space/stories/?shelf=library">故事书架</a>
         </nav>
-        <a class="astral-console" href="/?view=overview">管理台</a>
+        <div class="astral-header-end">
+          <details id="astral-home-directory" hidden>
+            <summary>小窝目录</summary>
+            <ul>
+              <li>
+                <button type="button" data-astral-directory-action="habitat">
+                  居民所在地
+                </button>
+              </li>
+              <li>
+                <button type="button" data-astral-directory-action="social">
+                  往来管理
+                </button>
+              </li>
+              <li>
+                <button type="button" data-astral-directory-action="desktop">
+                  桌面小窝设置
+                </button>
+              </li>
+            </ul>
+          </details>
+          <a class="astral-console" href="/?view=overview">管理台</a>
+        </div>
       </header>
       <main id="astral-content" tabindex="-1">
         <section id="astral-gate" class="astral-gate">
@@ -220,7 +291,6 @@
             <a id="astral-login" href="/?view=overview" hidden
               >前往管理台登录</a
             >
-            <a href="#living">打开纸页小窝</a>
           </div>
         </section>
         <section id="astral-world" class="astral-world" hidden>
@@ -268,7 +338,6 @@
             <p id="astral-topology-status" role="status"></p>
             <ul id="astral-places" class="astral-list"></ul>
             <div id="astral-residents"></div>
-            <a class="astral-paper-link" href="#living">打开纸页小窝 ↗</a>
           </aside>
         </section>
         <section id="astral-place" class="astral-place" hidden></section>
@@ -288,9 +357,124 @@
             ×
           </button>
         </div>
-        <div id="astral-furniture-content"></div>
+        <div id="astral-furniture-content">
+          <aside
+            id="astral-editor"
+            data-home-editor="editor"
+            aria-labelledby="astral-editor-title"
+            hidden
+          >
+            <header class="editor-heading">
+              <div>
+                <h2 id="astral-editor-title" data-home-editor="editor-title">
+                  布置小窝
+                </h2>
+                <p
+                  id="astral-selected-object"
+                  data-home-editor="selected-object"
+                ></p>
+              </div>
+              <button
+                id="astral-editor-close"
+                data-home-editor="editor-close"
+                aria-label="收起布置面板"
+              >
+                收起 ×
+              </button>
+            </header>
+            <div id="astral-editor-body" data-home-editor="editor-body">
+              <p class="toolbox-hint">点选家具，边调边看。</p>
+              <div
+                id="astral-object-strip"
+                data-home-editor="object-strip"
+                role="group"
+                aria-label="选择家具"
+              ></div>
+              <label
+                >配色<select id="astral-palette" data-home-editor="palette">
+                  <option value="cream">暖木奶油</option>
+                  <option value="blue">清晨浅蓝</option>
+                  <option value="rose">柔和豆沙</option>
+                </select></label
+              >
+              <label class="sr-only"
+                >选择家具<select
+                  id="astral-object-select"
+                  data-home-editor="object-select"
+                ></select
+              ></label>
+              <div
+                id="astral-object-editor"
+                data-home-editor="object-editor"
+              ></div>
+            </div>
+            <footer class="settings-footer">
+              <p
+                id="astral-layout-status"
+                data-home-editor="layout-status"
+                role="status"
+              ></p>
+              <div class="editor-actions">
+                <button
+                  id="astral-save"
+                  data-home-editor="save"
+                  class="primary"
+                >
+                  保存布置
+                </button>
+                <details id="astral-editor-more" data-home-editor="editor-more">
+                  <summary>更多操作</summary>
+                  <div>
+                    <button id="astral-undo" data-home-editor="undo">
+                      撤销最近一次保存
+                    </button>
+                    <button id="astral-editor-reset" data-home-editor="reset">
+                      恢复默认草稿
+                    </button>
+                    <button id="astral-discard" data-home-editor="discard">
+                      放弃草稿并重读
+                    </button>
+                  </div>
+                </details>
+              </div>
+              <p
+                id="astral-save-status"
+                data-home-editor="save-status"
+                role="status"
+              ></p>
+            </footer>
+          </aside>
+        </div>
         <p id="astral-furniture-status" role="status"></p>
       </dialog>
+      <dialog
+        id="astral-reader"
+        data-home-reader="reader"
+        class="astral-dialog astral-room-reader"
+        aria-labelledby="astral-reader-title"
+      >
+        <div class="reader-head">
+          <h2 id="astral-reader-title" data-home-reader="reader-title"></h2>
+          <button
+            id="astral-close-reader"
+            data-home-reader="close-reader"
+            aria-label="关闭面板"
+          >
+            ×
+          </button>
+        </div>
+        <nav
+          id="astral-shelf-pages"
+          data-home-reader="shelf-pages"
+          aria-label="展示架页签"
+          hidden
+        ></nav>
+        <div id="astral-reader-content" data-home-reader="reader-content"></div>
+        <button id="astral-reader-back" data-home-reader="reader-back">
+          返回当前场景
+        </button>
+      </dialog>
+      <div id="astral-toast" role="status" aria-live="polite"></div>
       <footer class="astral-footer">
         <details id="astral-pet-attribution">
           <summary>桌宠素材署名</summary>

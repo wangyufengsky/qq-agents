@@ -13,7 +13,7 @@ const $ = (s) => document.querySelector(s),
     );
 // Old bookmarks enter the same home surface as the primary navigation.
 if (globalThis.location?.search === "?view=board")
-  globalThis.location.replace("/home-space/?open=board#living");
+  globalThis.location.replace("/home-space/?open=board#place/living");
 const initialRecordPage = globalThis.location?.search
   ? new URLSearchParams(globalThis.location.search)
   : null;

@@ -487,7 +487,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
 
   await page.goto("about:blank");
   const worldRoute = (url) => url.pathname === "/api/gaia/astral-world";
-  const facilityModule = "**/home-space/app.mjs";
+  const facilityModule = "**/home-space/astral-facility.mjs";
   const releaseWorld = Promise.withResolvers();
   const releaseModule = Promise.withResolvers();
   const description = "客厅场景已有更新。";
@@ -548,8 +548,9 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const furnishing = page.getByRole("button", { name: "布置空间" });
   await furnishing.click();
   const editor = page.getByRole("dialog", { name: "室内布置" });
-  await editor.locator("#editor").waitFor();
-  await editor.locator("#palette").selectOption("blue");
+  await editor.locator("#astral-editor").waitFor();
+  await editor.getByLabel("配色").selectOption("blue");
+  await capture(page, "8.4-astral-furniture");
   await editor.getByRole("button", { name: "保存布置" }).click();
   await editor.getByText("布置已保存。").waitFor();
   await editor.getByRole("button", { name: "关闭布置" }).click();
@@ -1026,8 +1027,11 @@ test("root login opens Astral World and the explicit console survives history an
     () => document.activeElement.dataset.astralFacility === "guide",
   );
   await page.goto(base + "/home-space/?open=guide");
-  await page.locator("#reader").waitFor();
-  assert.equal(new URL(page.url()).hash, "#living");
+  await page
+    .locator("#astral-reader")
+    .getByRole("heading", { name: "参观小册" })
+    .waitFor();
+  assert.equal(new URL(page.url()).hash, "#place/living");
 
   const deep = await browser.newPage();
   await deep.goto(base + "/home-space/");
@@ -1041,7 +1045,7 @@ test("root login opens Astral World and the explicit console survives history an
   assert.deepEqual(errors, []);
 });
 
-test("world and paper projections retain the open draft during interruption and clear it on expiry or authorization loss", async (t) => {
+test("world and facility projections retain the open draft during interruption and clear it on expiry or authorization loss", async (t) => {
   let executablePath;
   try {
     executablePath = findScreenshotBrowser();
@@ -1086,12 +1090,12 @@ test("world and paper projections retain the open draft during interruption and 
       denied: 401,
     },
     {
-      endpoint: "/api/home/overview",
-      hash: "#living",
-      view: "#home-content",
-      draft: "#palette",
-      launcher: "布置",
-      status: "#gate p",
+      endpoint: "/api/gaia/astral-world",
+      hash: "#place/living",
+      view: "#astral-place",
+      draft: "#astral-editor [data-home-editor=palette]",
+      launcher: "布置空间",
+      status: "#astral-status",
       denied: 403,
     },
   ]) {
@@ -1165,9 +1169,7 @@ test("world and paper projections retain the open draft during interruption and 
     else await field.selectOption(draftText);
     await page.evaluate(() => window.scrollTo(0, 75));
     const scroll = await page.evaluate(() => window.scrollY);
-    const element = await (
-      variant.denied === 401 ? field : page.locator("#stage .book-page")
-    ).elementHandle();
+    const element = await field.elementHandle();
 
     const count = checks;
     await page.evaluate(() => window.visibilityForTest(true));
@@ -1330,7 +1332,8 @@ test("a cold facility retries at the same URL after Chromium comes back online",
   const navigations = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname === "/home-space/app.mjs") requests.push(url.href);
+    if (url.pathname === "/home-space/astral-facility.mjs")
+      requests.push(url.href);
   });
   page.on("pageerror", ({ message }) => errors.push(message));
   await page.goto(base + "/home-space/#place/living");
@@ -1361,7 +1364,9 @@ test("a cold facility retries at the same URL after Chromium comes back online",
   await notice.getByRole("button", { name: "重试", exact: true }).click();
   await page.getByRole("dialog", { name: "客厅留言板" }).waitFor();
   assert.equal(requests.length, offlineRequests + 1);
-  assert.ok(requests.every((url) => url === base + "/home-space/app.mjs"));
+  assert.ok(
+    requests.every((url) => url === base + "/home-space/astral-facility.mjs"),
+  );
   await capture(page, "7.4-facility-after-retry");
   assert.deepEqual(navigations, []);
   assert.deepEqual(errors, []);
