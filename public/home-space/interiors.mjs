@@ -1,5 +1,5 @@
 // @ts-check
-import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { element as el } from "./dom.mjs";
 import { gardenCraftOrigin, giftShelfSlots } from "../garden-art/gifts.js";
 import { gardenIconMarkup } from "../garden-art/art.js";
 

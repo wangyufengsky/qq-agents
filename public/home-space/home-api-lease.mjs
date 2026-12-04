@@ -9,7 +9,7 @@ const hints = {
     "布局已有新版本，请重读后核对，旧草稿没有覆盖新布置。",
   HOME_ROSTER_CONFLICT: "居民列表已变化，请重读后再布置。",
   HOME_REQUEST_CONFLICT: "这个保存请求与已处理的内容不同，请重读后再操作。",
-  HOME_LAYOUT_BOUNDS: "部分纸片超出纸板，请缩小或调整位置。",
+  HOME_LAYOUT_BOUNDS: "部分摆件超出场景范围，请缩小或调整位置。",
   HOME_LAYOUT_OVERLAP: "家具重叠过多，请调整位置。",
   HOME_SCENE_INVALID: "布置不符合素材或配置规则。",
   HOME_ITEM_CONFLICT: "条目已变化，请重新读取后核对。",

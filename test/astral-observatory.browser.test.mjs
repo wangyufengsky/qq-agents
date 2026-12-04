@@ -153,7 +153,7 @@ test("registered public observatory uses real scene furniture, HTTP validators a
   }
 
   await t.test(
-    "Chromium opens the registered telescope action in Astral and paper views",
+    "Chromium opens the registered telescope from canonical and old Astral URLs",
     async (t) => {
       let executablePath;
       try {
@@ -209,10 +209,10 @@ test("registered public observatory uses real scene furniture, HTTP validators a
       await dialog.waitFor({ state: "hidden" });
 
       await page.goto(base + "/home-space/#observatory");
-      const paperTelescope = page.locator('#stage [data-instance="telescope"]');
-      await paperTelescope.waitFor();
-      await capture(page, "observatory-paper");
-      await paperTelescope.click();
+      await page.waitForURL(base + "/home-space/#place/observatory");
+      assert.equal(await worldTelescope.getAttribute("data-ref"), part);
+      assert.equal(await page.locator("#paper-home").isVisible(), false);
+      await worldTelescope.click();
       await dialog.waitFor();
       assert.deepEqual(errors, []);
     },

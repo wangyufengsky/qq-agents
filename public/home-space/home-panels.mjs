@@ -1,4 +1,4 @@
-import { paperElement as el } from "../home-preview/paper-board.mjs";
+import { element as el } from "./dom.mjs";
 import { areaAction } from "./area-kinds.mjs";
 import { openHabitat } from "./habitat.js";
 import { renderGuide, renderBoardPreferences } from "./interiors.mjs";

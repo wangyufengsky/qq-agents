@@ -245,7 +245,7 @@ export function createAstralCamera({
   map.addEventListener("click", (event) => {
     const id = event.target.closest(".astral-island")?.dataset.placeId;
     if (id && (!suppressClick || event.detail === 0))
-      location.hash = placeHref(id);
+      location.assign(placeHref(id));
     suppressClick = false;
   });
   function flushInteraction() {

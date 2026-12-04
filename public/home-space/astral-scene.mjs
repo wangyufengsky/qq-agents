@@ -249,6 +249,67 @@ function furniture(place) {
   ];
 }
 
+function sceneAppearance(place, area) {
+  const saved =
+    place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
+  const blueprint = resolveRoomBlueprint(saved, area.presets?.[place.ownerArt]);
+  const appearance = blueprint ? undefined : area.appearance?.(place.id);
+  const selectedColors =
+    area.route.ownedRoom && selectedRoomPalette(place.layout);
+  const completeBlueprint = saved && saved.preset === undefined;
+  const colors = {
+    ...defaultPalette,
+    ...area.palette(place),
+    ...appearance?.colors,
+    ...(completeBlueprint
+      ? { ...selectedColors, ...blueprint.palette }
+      : { ...blueprint?.palette, ...selectedColors }),
+  };
+  return { blueprint, appearance, colors };
+}
+
+export function renderAstralFurnitureThumbnail(
+  place,
+  id,
+  asset,
+  layout,
+  document = globalThis.document,
+) {
+  const element = svgElement(document);
+  const { kind } = place;
+  const area = areaKind(kind);
+  const [, , , base] = areaFurniture(kind, id, asset, 0, 1);
+  const { blueprint, colors } = sceneAppearance({ ...place, layout }, area);
+  const sprite = librarySprite(document, element);
+  const root = element("svg", {
+    class: "astral-furniture-thumbnail",
+    viewBox: "-35 -51 70 60",
+    "aria-hidden": "true",
+  });
+  for (const [name, color] of Object.entries(colors))
+    root.style.setProperty("--astral-" + name, color);
+  const ref = Object.hasOwn(blueprint?.skins ?? {}, id)
+    ? blueprint.skins[id]
+    : base;
+  const custom = new Map(
+    (blueprint?.definitions ?? []).map(({ id, parts }) => [id, parts]),
+  );
+  if (custom.has(ref)) {
+    const defs = element("defs");
+    const part = partRenderer({
+      element,
+      prefix: "astral-thumbnail-" + ++sceneNumber + "-",
+      defs,
+      custom,
+      sharedPart: sprite.part,
+      paint: (color) => ({ fill: paletteVariable(color) }),
+      shapes: (id) => custom.get(id) ?? library[id],
+    });
+    root.append(defs, part(ref));
+  } else root.append(sprite.part(ref));
+  return root;
+}
+
 /** Render the audience-filtered read model as an SVG document element. */
 export function renderAstralScene(
   place,
@@ -273,21 +334,7 @@ export function renderAstralScene(
   const area = areaKind(kind);
   const titleText = findArea(kind) ? (place.name ?? area.label) : area.label;
   if (!preview) root.setAttribute("aria-label", titleText);
-  const saved =
-    place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
-  const blueprint = resolveRoomBlueprint(saved, area.presets?.[place.ownerArt]);
-  const appearance = blueprint ? undefined : area.appearance?.(place.id);
-  const selectedColors =
-    area.route.ownedRoom && selectedRoomPalette(place.layout);
-  const completeBlueprint = saved && saved.preset === undefined;
-  const colors = {
-    ...defaultPalette,
-    ...area.palette(place),
-    ...appearance?.colors,
-    ...(completeBlueprint
-      ? { ...selectedColors, ...blueprint.palette }
-      : { ...blueprint?.palette, ...selectedColors }),
-  };
+  const { blueprint, appearance, colors } = sceneAppearance(place, area);
   // Scene exports retain their own definitions and concrete palette values.
   const paletteColor = shared
     ? paletteVariable

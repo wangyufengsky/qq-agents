@@ -107,7 +107,7 @@ export const areaActions = {
   "write-story": {
     label: "写故事",
     paperLabel: "写书",
-    href: storyPath + "?return=astral-study",
+    href: storyPath,
     paperHref: storyPath,
   },
   habitat: { title: "居民所在地" },
@@ -549,7 +549,8 @@ export const areaKinds = {
       world: worldFurniture.study,
       actions: furnitureActions.study,
     },
-    actions: ["read-story", "write-story"],
+    actions: ["read-story", "write-story", "edit"],
+    openParams: { ...defaults.openParams, editLabel: "布置空间" },
     route: {
       worldDestination: true,
       paper: {
