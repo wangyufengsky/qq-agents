@@ -383,7 +383,7 @@ export function residentSpeechWasPresented(db, agentId, occurrence, body) {
   );
 }
 
-/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,afterAdministrator?:number,presented?:boolean,administratorOnly?:boolean,unarchived?:boolean,exclude?:number[],priorityOnly?:boolean,ordinaryOnly?:boolean}} [options] */
+/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,afterAdministrator?:number,presented?:boolean,administratorOnly?:boolean,unarchived?:boolean,exclude?:number[],priorityVisit?:Pick<ResidentPresence,"placeId"|"visitEpoch">,ordinaryOnly?:boolean}} [options] */
 export function pendingSignals(
   db,
   agentId,
@@ -396,7 +396,7 @@ export function pendingSignals(
     administratorOnly = false,
     unarchived = false,
     exclude = [],
-    priorityOnly = false,
+    priorityVisit,
     ordinaryOnly = false,
   } = {},
 ) {
@@ -417,13 +417,19 @@ export function pendingSignals(
         ${unarchived ? "AND s.archived=0" : ""}
         ${ordinaryOnly ? "AND (m.sender_id IS NULL OR m.sender_id<>'')" : ""}
         AND s.event_seq NOT IN (SELECT value FROM json_each(?))
-        AND (?=0 OR (m.sender_id='' AND s.priority_attempted=0 AND (
-          json_type(e.payload,'$.wakePlan') IS NULL OR EXISTS (
-            SELECT 1 FROM json_each(e.payload,'$.wakePlan.targets') t
-            WHERE json_extract(t.value,'$.generation')=s.listener_generation
-              AND json_extract(t.value,'$.agentId')=s.listener_agent
+        ${
+          priorityVisit
+            ? `AND m.sender_id='' AND s.priority_attempted=0 AND (
+          json_type(e.payload,'$.wakePlan') IS NULL OR (
+            e.place_id=? AND s.listener_epoch=? AND EXISTS (
+              SELECT 1 FROM json_each(e.payload,'$.wakePlan.targets') t
+              WHERE json_extract(t.value,'$.generation')=s.listener_generation
+                AND json_extract(t.value,'$.agentId')=s.listener_agent
+            )
           )
-        )))
+        )`
+            : ""
+        }
       ORDER BY s.event_seq LIMIT ?`,
         )
         .all(
@@ -435,7 +441,9 @@ export function pendingSignals(
           Number(presented),
           Number(administratorOnly),
           JSON.stringify(exclude),
-          Number(priorityOnly),
+          ...(priorityVisit
+            ? [priorityVisit.placeId, priorityVisit.visitEpoch]
+            : []),
           limit,
         )
     );
@@ -465,7 +473,7 @@ export function pendingSignals(
         ...(replyTo !== null && { replyTo }),
         ...attachmentProjection(attachments),
         ...(mentions && { mentions }),
-        ...(priorityOnly && wakePlan && { wakePlan }),
+        ...(priorityVisit && wakePlan && { wakePlan }),
       });
     } else if (arrivedAgent && arrivedGeneration)
       arrivals.push({

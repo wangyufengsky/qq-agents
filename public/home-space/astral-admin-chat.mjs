@@ -78,7 +78,14 @@ export function createAstralAdminChat({
                 : undefined,
           },
         );
-        if (!value || state.controller.signal.aborted) break;
+        if (state.controller.signal.aborted) break;
+        if (!value) {
+          if (state.error) {
+            state.error = "";
+            notify(state);
+          }
+          break;
+        }
         if (value.worldId !== state.worldId) throw Error("HOME_VIEW_EXPIRED");
         state.validator = { after, etag };
         state.residents = value.residents;

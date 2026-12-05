@@ -194,7 +194,7 @@ export class WorldResidents {
       presence.agentId,
       presence.generation,
       -1,
-      { priorityOnly: true },
+      { priorityVisit: presence },
     ).heard;
     for (const item of candidates) {
       const plan = item.wakePlan;
@@ -202,25 +202,20 @@ export class WorldResidents {
         if (!cooling) ready.push(item);
         continue;
       }
-      if (
-        item.placeId !== presence.placeId ||
-        item.visitEpoch !== presence.visitEpoch
-      )
-        continue;
       if (!plan.staggered) {
         ready.push(item);
         continue;
       }
-      const [first, second] = plan.targets;
-      const { answered, attempted } = world.residentFloorState(
-        item.placeId,
-        item.eventSeq,
-      );
-      if (answered || (second && attempted.has(second.agentId))) continue;
+      const [first] = plan.targets;
       if (first.agentId === presence.agentId) {
         if (!resting) ready.push(item);
         continue;
       }
+      const { answered, attempted } = world.residentFloorState(
+        item.placeId,
+        item.eventSeq,
+      );
+      if (answered) continue;
       const key = presence.worldId + ":" + item.eventSeq;
       const current = world
         .residentsAt(item.placeId)

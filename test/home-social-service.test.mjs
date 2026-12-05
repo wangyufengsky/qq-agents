@@ -837,6 +837,143 @@ test("administrator overview paginates metadata only and moderation never impers
   assert.throws(() => f.s.moderate(p, { ...args, body: "管理员不能代说话" }));
 });
 
+test("administrator history stays on its signed page after append and rechecks changed visibility", (t) => {
+  const f = setup(t),
+    id = f.visit(),
+    db = f.s.db;
+  const principal = "instance-administrator";
+  const send = (sequence) => {
+    const agentId = sequence % 2 ? "agent-0" : "agent-1";
+    const result = f.s.send(f.ctx(agentId, { kind: "visit", id }), {
+      visitId: id,
+      expectedVisitRevision: sequence,
+      requestId: randomUUID(),
+      body: "合成历史消息 " + sequence,
+    });
+    assert.equal(result.status, "committed");
+    return result.result.messageId;
+  };
+  const messageIds = Array.from({ length: 35 }, (_, i) => send(i + 1));
+  const read = (cursor) =>
+    f.s.adminRead(principal, {
+      kind: "visit",
+      id,
+      limit: 30,
+      ...(cursor && { cursor }),
+    });
+  const renew = (page) =>
+    f.s.adminRenew(principal, { kind: "visit", id, auditId: page.auditId });
+  const reads = () =>
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read'",
+      )
+      .get().n;
+  const first = read();
+  const second = read(first.nextCursor);
+  const sequences = (page) => page.messages.map(({ sequence }) => sequence);
+  assert.deepEqual(sequences(second), [31, 32, 33, 34, 35]);
+  assert.equal(second.nextCursor, null);
+  send(36);
+  const appended = renew(second);
+  assert.equal(appended.latestSequence, 36);
+  assert.equal(appended.visitRevision, 37);
+  assert.equal(appended.pageVersion, second.pageVersion);
+  assert.equal(Object.hasOwn(appended, "messages"), false);
+  assert.equal(reads(), 2);
+
+  f.s.moderate(principal, {
+    action: "hide-message",
+    requestId: randomUUID(),
+    targetId: messageIds[31],
+    expectedRevision: 1,
+    policyRevision: f.s.policy().revision,
+  });
+  const withdrawn = renew(second);
+  assert.notEqual(withdrawn.pageVersion, second.pageVersion);
+  assert.equal(Object.hasOwn(withdrawn, "messages"), false);
+  assert.equal(reads(), 2);
+  const refreshed = read(first.nextCursor);
+  assert.deepEqual(sequences(refreshed), [31, 32, 33, 34, 35]);
+  assert.equal(refreshed.messages[1].state, "hidden");
+  assert.equal(Object.hasOwn(refreshed.messages[1], "body"), false);
+  assert.equal(reads(), 3);
+  const currentFirst = read();
+  assert.deepEqual(
+    sequences(read(currentFirst.nextCursor)),
+    [31, 32, 33, 34, 35, 36],
+  );
+
+  f.s.retract(f.ctx("agent-0", { kind: "visit", id }), {
+    requestId: randomUUID(),
+    messageId: messageIds[32],
+    expectedMessageRevision: 1,
+  });
+  assert.notEqual(renew(refreshed).pageVersion, refreshed.pageVersion);
+  const retracted = read(first.nextCursor);
+  assert.deepEqual(sequences(retracted), [31, 32, 33, 34, 35]);
+  assert.equal(retracted.messages[2].state, "retracted");
+  assert.equal(Object.hasOwn(retracted.messages[2], "body"), false);
+  const ending = f.s.assertVisit(f.s.identity("agent-0"), id).expires_at;
+  const cutoff = ending + f.runtime.config.homeSocial.retentionDays * 86400000;
+  f.setNow(cutoff - 1);
+  const last = read(first.nextCursor);
+  assert.equal(last.messages[0].state, "committed");
+  f.setNow(cutoff);
+  assert.throws(() => renew(last), /AUDIENCE_DENIED/);
+  assert.ok(
+    read(first.nextCursor).messages.every(
+      (message) => !Object.hasOwn(message, "body"),
+    ),
+  );
+});
+
+test("administrator reads and renewals agree on an elapsed exchange window before maintenance", (t) => {
+  const f = setup(t),
+    id = f.visit(),
+    db = f.s.db,
+    now = f.now();
+  const principal = "instance-administrator",
+    windowId = randomUUID();
+  db.prepare(
+    `INSERT INTO habitat_social_windows
+    (id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline)
+    VALUES(?,?,?,'active','fixture-terms','{}','{}',1,?,?,?,?)`,
+  ).run(
+    windowId,
+    id,
+    f.s.identity("agent-0").generation,
+    now,
+    now + 60_000,
+    now,
+    now + 1_000,
+  );
+  const read = () => f.s.adminRead(principal, { kind: "visit", id });
+  const renew = (page) =>
+    f.s.adminRenew(principal, { kind: "visit", id, auditId: page.auditId });
+  const before = read();
+  assert.equal(before.window.state, "active");
+  f.setNow(now + 1_000);
+  assert.equal(renew(before).window.state, "expired");
+  const after = read();
+  assert.equal(after.window.state, "expired");
+  assert.equal(renew(after).window.state, after.window.state);
+  assert.equal(
+    db
+      .prepare("SELECT status FROM habitat_social_windows WHERE id=?")
+      .get(windowId).status,
+    "active",
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read'",
+      )
+      .get().n,
+    2,
+  );
+});
+
 test("operation lookup checks original entity ACL and cannot cross a bound visit", (t) => {
   const f = setup(t),
     visitA = f.visit(),

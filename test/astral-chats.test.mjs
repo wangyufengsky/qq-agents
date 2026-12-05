@@ -459,6 +459,106 @@ for (const outcome of ["silent", "reply", "failed", "left"])
       assert.equal(runs[1][1].worldFloor.opportunities[0].position, "second");
   });
 
+test("a resident speaking in flight suppresses the second chance while the first keeps its priority", async (t) => {
+  const ran = [];
+  const f = setup(
+    t,
+    3,
+    async ({ agent, prompt }) => ran.push([agent.id, frontPage(prompt)]),
+    {
+      configure(cfg) {
+        cfg.gaia.lifeEnabled = true;
+        cfg.gaia.lifeRoles = { "agent-1": "world" };
+      },
+    },
+  );
+  const [first, second, inFlight] = f.ids;
+  const speech = f.send("请角色0聊聊");
+  assert.deepEqual(speech.delivery.wakeTargets, [first, second]);
+  const release = f.runtime.subjectExecution.acquire(first, {});
+  try {
+    f.world.publishResidentSpeech(f.world.residentPresence(inFlight), {
+      requestId: "reply-in-flight",
+      text: "我先补充一句",
+    });
+    f.advance(6_000);
+    await f.dispatch();
+    assert.equal(ran.length, 1);
+    assert.equal(ran[0][0], second);
+    assert.equal(ran[0][1].worldFloor, undefined);
+    assert.ok(
+      ran[0][1].heard.some(
+        ({ eventSeq }) => eventSeq === speech.worldReceipt.eventSeq,
+      ),
+    );
+  } finally {
+    release();
+  }
+  await f.dispatch();
+  assert.deepEqual(
+    ran.map(([id, frame]) => [id, frame.worldFloor?.opportunities]),
+    [
+      [second, undefined],
+      [
+        first,
+        [
+          {
+            eventSeq: speech.worldReceipt.eventSeq,
+            mode: "group",
+            position: "first",
+          },
+        ],
+      ],
+    ],
+  );
+  f.advance(6_000);
+  await f.dispatch();
+  assert.equal(ran.length, 2);
+});
+
+test("priority query excludes the original venue and earlier visits while ordinary input keeps both receipts", async (t) => {
+  const ran = [];
+  const f = setup(t, 2, async ({ agent, prompt }) =>
+    ran.push([agent.id, frontPage(prompt)]),
+  );
+  const [id] = f.ids;
+  const garden = f.send("Earlier garden", [id]).worldReceipt.eventSeq;
+  walk(f.world, id, PORCH);
+  const priorVisit = f.send("Earlier porch", [id], PORCH).worldReceipt.eventSeq;
+  walk(f.world, id, "garden");
+  walk(f.world, id, PORCH);
+  const current = f.send("This porch visit", [id], PORCH).worldReceipt.eventSeq;
+  const presence = f.world.residentPresence(id);
+  const hears = (batch) => batch.heard.map(({ eventSeq }) => eventSeq);
+  assert.deepEqual(
+    hears(
+      f.world.pendingResidentSignals(id, presence.generation, -1, {
+        priorityVisit: presence,
+      }),
+    ),
+    [current],
+  );
+  assert.deepEqual(
+    hears(f.world.pendingResidentSignals(id, presence.generation)),
+    [garden, priorVisit, current],
+  );
+  const memory = f.store.bind(id);
+  const state = f.runtime.worldResidents.prepareIdentity(id, presence);
+  memory.setState(WORLD, { ...state, worldRestUntil: f.now() + 60_000 });
+  await f.dispatch();
+  assert.deepEqual(
+    ran.map(([actor, frame]) => [actor, hears(frame)]),
+    [[id, [current]]],
+  );
+  memory.setState(WORLD, { ...memory.state(WORLD), worldRestUntil: 0 });
+  f.advance(6_000);
+  f.runtime.worldResidents.wake(id, { kind: "fixture-owner-pet" });
+  await f.dispatch();
+  assert.equal(ran[1][0], id);
+  assert.equal(ran[1][1].worldFloor, undefined);
+  assert.deepEqual(hears(ran[1][1]), [garden, priorVisit]);
+});
+
 test("late direct mentions outrank an earlier floor delay and older passive signals archive only when submitted", async (t) => {
   const runs = [];
   const f = setup(t, 3, async ({ agent, prompt }) =>

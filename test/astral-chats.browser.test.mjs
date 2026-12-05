@@ -172,8 +172,7 @@ function seedVisit(f) {
   const service = f.runtime.home.social,
     db = service.db;
   const id = randomUUID(),
-    invitation = randomUUID(),
-    message = randomUUID();
+    invitation = randomUUID();
   const host = service.identity("agent-0").generation,
     guest = service.identity("agent-1").generation;
   const now = f.now();
@@ -196,12 +195,28 @@ function seedVisit(f) {
     (id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
     VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','browser-fixture-pair','active',1,?,?)`,
   ).run(id, invitation, host, guest, now, now + 86400000);
-  db.prepare(
-    `INSERT INTO habitat_social_messages
-    (id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
-    VALUES(?,?,'agent-0',?,1,'浏览器合成私聊正文','[]','[]',?)`,
-  ).run(message, id, host, now);
-  return { id, message, db, policyRevision: service.policy().revision };
+  const append = (body) =>
+    service.store.transaction((now) => {
+      const message = randomUUID(),
+        sequence = service.store.nextSequence(id);
+      db.prepare(
+        `INSERT INTO habitat_social_messages
+      (id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
+      VALUES(?,?,'agent-0',?,?,?,'[]','[]',?)`,
+      ).run(message, id, host, sequence, body, now);
+      db.prepare(
+        "UPDATE habitat_social_visits SET revision=revision+1 WHERE id=?",
+      ).run(id);
+      return message;
+    });
+  return {
+    id,
+    message: append("浏览器合成私聊正文"),
+    host,
+    db,
+    append,
+    policyRevision: service.policy().revision,
+  };
 }
 
 test("social chat renews privately, hides when backgrounded, rereads on expiry and drops late responses", async (t) => {
@@ -321,6 +336,173 @@ test("social chat renews privately, hides when backgrounded, rereads on expiry a
   await side.getByRole("button", { name: "在世界对话打开" }).click();
   await modal.locator('.astral-chat[data-chat-place="garden"]').waitFor();
   assert.equal(await modal.locator(".social-message").count(), 0);
+  assert.deepEqual(f.errors, []);
+});
+
+test("a privately paged history stays put after an append and rereads the same page after remote moderation", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, modal } = f,
+    visit = seedVisit(f),
+    start = f.now();
+  const messages = [visit.message];
+  for (let i = 2; i <= 35; i++)
+    messages.push(visit.append("合成历史页消息 " + i));
+  const id = randomUUID();
+  visit.db
+    .prepare(
+      `INSERT INTO habitat_social_windows
+    (id,visit_id,proposer_generation,status,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,started_at,deadline)
+    VALUES(?,?,?,'active','fixture-terms','{}','{}',1,?,?,?,?)`,
+    )
+    .run(
+      id,
+      visit.id,
+      visit.host,
+      start,
+      start + 60_000,
+      start,
+      start + 25_000,
+    );
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 1000));
+  f.advance(1000);
+  const reads = () =>
+    visit.db
+      .prepare(
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read'",
+      )
+      .get().n;
+  const renew = async () => {
+    const response = page.waitForResponse("**/api/home-social/lease-renew");
+    f.advance(15_000);
+    await page.clock.runFor(15_000);
+    const result = await response;
+    assert.equal(result.status(), 200);
+    return result.json();
+  };
+  async function openSecondPage(target) {
+    const drawer = target.getByRole("dialog", { name: "世界对话" });
+    await target.getByRole("button", { name: "世界对话", exact: true }).click();
+    await drawer.getByRole("button", { name: /角色0 · 角色1/ }).click();
+    await drawer
+      .getByRole("button", { name: "下一页消息（重新核验权限）", exact: true })
+      .click();
+    await drawer.getByText("合成历史页消息 35", { exact: true }).waitFor();
+    return drawer;
+  }
+  await f.goto();
+  await openSecondPage(page);
+  const rows = modal.locator(".social-message .social-body");
+  const original = await rows.allTextContents();
+  assert.deepEqual(
+    original,
+    [31, 32, 33, 34, 35].map((i) => "合成历史页消息 " + i),
+  );
+  const oldRow = await rows.first().elementHandle();
+  assert.equal(reads(), 2);
+  visit.append("合成历史页消息 36");
+  const appended = await renew();
+  assert.equal(appended.latestSequence, 36);
+  assert.equal(Object.hasOwn(appended, "messages"), false);
+  assert.equal(
+    await rows.first().evaluate((node, old) => node === old, oldRow),
+    true,
+  );
+  assert.deepEqual(await rows.allTextContents(), original);
+  assert.equal(reads(), 2);
+
+  const other = await f.browser.newPage();
+  await other.addInitScript(
+    (value) => sessionStorage.setItem("qq-unified-token", value),
+    f.token,
+  );
+  await other.goto(f.base + "/home-space/");
+  await openSecondPage(other);
+  const moderated = await other.evaluate(
+    async ({ token, message, policyRevision }) => {
+      const result = await fetch("/api/home-social/moderate", {
+        method: "POST",
+        headers: { "x-admin-token": token, "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "hide-message",
+          requestId: crypto.randomUUID(),
+          targetId: message,
+          expectedRevision: 1,
+          policyRevision,
+        }),
+      });
+      return result.status;
+    },
+    {
+      token: f.token,
+      message: messages[31],
+      policyRevision: visit.policyRevision,
+    },
+  );
+  assert.equal(moderated, 200);
+  await other.close();
+  const beforeRefresh = reads();
+  const read = page.waitForResponse("**/api/home-social/read");
+  const changed = await renew();
+  assert.notEqual(changed.pageVersion, appended.pageVersion);
+  assert.equal(changed.window.state, "expired");
+  assert.equal((await read).status(), 200);
+  await modal.getByText("正文已由管理员隐藏。", { exact: true }).waitFor();
+  await modal.getByText(/已到期 · 截止/).waitFor();
+  const latest = original.with(1, "正文已由管理员隐藏。");
+  assert.deepEqual(await rows.allTextContents(), latest);
+  assert.ok(
+    await modal.getByRole("button", { name: "从首条重新读取" }).isVisible(),
+  );
+  assert.equal(reads(), beforeRefresh + 1);
+  const renewed = await renew();
+  assert.equal(renewed.window.state, "expired");
+  assert.deepEqual(await rows.allTextContents(), latest);
+  assert.equal(reads(), beforeRefresh + 1);
+  assert.deepEqual(f.errors, []);
+});
+
+test("a successful 304 clears a temporary chat polling error and keeps the message", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page } = f;
+  const seq = f.send("garden", "持续显示的现场消息").worldReceipt.eventSeq;
+  let failed = false;
+  await page.route("**/api/gaia/chats/messages?*", async (route) => {
+    const request = route.request();
+    if (
+      !failed &&
+      new URL(request.url()).searchParams.get("after") === String(seq) &&
+      request.headers()["if-none-match"]
+    ) {
+      failed = true;
+      await route.fulfill({
+        status: 503,
+        json: { error: "FIXTURE_CONNECTION_FAILURE" },
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await f.goto("garden");
+  const chat = page.locator("#astral-place .astral-chat");
+  const message = chat.getByText("持续显示的现场消息", { exact: true });
+  await message.waitFor();
+  const old = await message.elementHandle();
+  const error = chat.getByText("暂时无法读取现场对话。", { exact: true });
+  await error.waitFor();
+  const response = await page.waitForResponse(
+    (r) =>
+      r.status() === 304 &&
+      new URL(r.url()).searchParams.get("after") === String(seq),
+  );
+  assert.equal(response.status(), 304);
+  await error.waitFor({ state: "hidden" });
+  assert.equal(
+    await message.evaluate((node, prior) => node === prior, old),
+    true,
+  );
   assert.deepEqual(f.errors, []);
 });
 

@@ -51,6 +51,14 @@ function participantPolicies(
     ]),
   );
 }
+/** @param {{status:string,deadline:number|null}} window @param {number} now */
+function effectiveAdminWindowState(window, now) {
+  return window.status === "active" &&
+    window.deadline !== null &&
+    now >= window.deadline
+    ? "expired"
+    : window.status;
+}
 const HOUR = 3600000;
 const safeFailures = new Set([
   "SOURCE_RESTRICTED",
@@ -396,7 +404,7 @@ export class HomeSocialService {
       .run(generation, day(now), scope, kind);
   }
   /** Opaque cursors bind the reader, target and current authorization version.
-   * @param {any} binding @param {number|{createdAt:number,id:string}} after */
+   * @param {any} binding @param {number|{createdAt:number,id:string}|{sequence:number,through:number}} after */
   cursor(binding, after) {
     const value = Buffer.from(JSON.stringify({ binding, after })).toString(
       "base64url",
@@ -425,15 +433,21 @@ export class HomeSocialService {
     } catch {
       throw Error("INVALID_CURSOR");
     }
+    const position = result.after;
     const positionValid =
-      binding.kind === "admin-overview" && binding.recordKind === "visit"
-        ? Number.isSafeInteger(result.after?.createdAt) &&
-          typeof result.after?.id === "string" &&
-          result.after.id.length > 0
-        : Number.isSafeInteger(result.after) && result.after >= 0;
+      binding.kind === "admin-messages"
+        ? Number.isSafeInteger(position?.sequence) &&
+          Number.isSafeInteger(position.through) &&
+          position.sequence >= 0 &&
+          position.through >= position.sequence
+        : binding.kind === "admin-overview" && binding.recordKind === "visit"
+          ? Number.isSafeInteger(position?.createdAt) &&
+            typeof position?.id === "string" &&
+            position.id.length > 0
+          : Number.isSafeInteger(position) && position >= 0;
     if (!same(result.binding, binding) || !positionValid)
       throw Error("INVALID_CURSOR");
-    return result.after;
+    return position;
   }
   /** Scan positions are private: skipped rows must not expose global row IDs.
    * @param {any} binding @param {number} after */
@@ -2125,11 +2139,7 @@ export class HomeSocialService {
         ? {
             id: window.id,
             revision: window.revision,
-            state:
-              window.status === "active" &&
-              this.runtime.now() >= window.deadline
-                ? "expired"
-                : window.status,
+            state: effectiveAdminWindowState(window, this.runtime.now()),
           }
         : null,
     };
@@ -2145,7 +2155,7 @@ export class HomeSocialService {
       ORDER BY sequence`,
       )
       .all(page.id, page.after, page.through);
-    return JSON.stringify([row.revision, this.retained(row), states]);
+    return JSON.stringify([this.retained(row), states]);
   }
 
   /** @param {number} now */
@@ -2232,23 +2242,24 @@ export class HomeSocialService {
           .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
           .get(a.id);
         if (!row) throw Error("AUDIENCE_DENIED");
-        const binding = {
-            kind: "admin-messages",
-            visitId: a.id,
-            revision: row.revision,
-            policy: this.policy().revision,
-          },
-          after = this.after(a.cursor, binding),
-          rows = this.db
-            .prepare(
-              "SELECT * FROM habitat_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
-            )
-            .all(a.id, after, a.limit + 1),
-          items = rows
-            .slice(0, a.limit)
-            .map((/** @type {any} */ m) =>
-              this.retained(row) ? m : { ...m, body: "", body_cleared_at: now },
-            );
+        // A signed pagination boundary fixes the history range while each
+        // read still checks current retention and message visibility.
+        const binding = { kind: "admin-messages", visitId: a.id };
+        const { latestSequence } = this.adminVisitChatActivity(a.id);
+        const { sequence: after, through: snapshotThrough } = a.cursor
+          ? this.after(a.cursor, binding)
+          : { sequence: 0, through: latestSequence };
+        const rows = this.db
+          .prepare(
+            "SELECT * FROM habitat_social_messages WHERE visit_id=? AND sequence>? AND sequence<=? ORDER BY sequence LIMIT ?",
+          )
+          .all(a.id, after, snapshotThrough, a.limit + 1);
+        const retained = this.retained(row, now);
+        const items = rows
+          .slice(0, a.limit)
+          .map((/** @type {any} */ m) =>
+            retained ? m : { ...m, body: "", body_cleared_at: now },
+          );
         start = after;
         through = items.at(-1)?.sequence ?? after;
         const grant = this.db
@@ -2261,7 +2272,7 @@ export class HomeSocialService {
             .get(a.id);
         output = {
           ...this.visitMeta(row),
-          latestSequence: this.adminVisitChatActivity(a.id).latestSequence,
+          latestSequence,
           messages: items.map((/** @type {any} */ m) => ({
             messageId: m.id,
             sequence: m.sequence,
@@ -2305,7 +2316,7 @@ export class HomeSocialService {
             ? {
                 id: window.id,
                 revision: window.revision,
-                state: window.status,
+                state: effectiveAdminWindowState(window, now),
                 termsRevision: window.terms_revision,
                 effectiveLimits: parse(window.effective_limits),
                 deadline: window.deadline,
@@ -2314,7 +2325,10 @@ export class HomeSocialService {
             : null,
           nextCursor:
             rows.length > a.limit
-              ? this.cursor(binding, items.at(-1).sequence)
+              ? this.cursor(binding, {
+                  sequence: through,
+                  through: snapshotThrough,
+                })
               : null,
           lease: { expiresAt: now + 30_000 },
           permittedActions:

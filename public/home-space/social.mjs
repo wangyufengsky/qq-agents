@@ -124,18 +124,18 @@ export function createSocialView({
     if (onBack) root.append(button("返回往来列表", onBack));
     else if (letters) root.append(button("重新读取信件", render));
   }
-  async function request(url, body, method, recover) {
+  async function request(url, body) {
     const id = ++generation;
     release();
     root.replaceChildren(
       el("p", "social-notice", letters ? "正在取出信件…" : "正在核验往来权限…"),
     );
     try {
-      const value = await api(url, body, method);
+      const value = await api(url, body);
       if (!alive(id)) return null;
       return { value, id };
-    } catch (error) {
-      if (alive(id) && !recover?.(error))
+    } catch {
+      if (alive(id))
         clear("无法确认往来权限或连接状态，已隐藏旧正文。请重新读取。");
       return null;
     }
@@ -204,7 +204,8 @@ export function createSocialView({
           (value.state !== current.state ||
             value.window?.revision !== current.window?.revision ||
             value.window?.state !== current.window?.state ||
-            (!current.nextCursor &&
+            (!current.cursor &&
+              !current.nextCursor &&
               value.latestSequence > current.latestSequence)))
       ) {
         root.replaceChildren();
@@ -212,6 +213,7 @@ export function createSocialView({
         return;
       }
       current.expiresAt = value.lease.expiresAt;
+      current.visitRevision = value.visitRevision;
       schedule(current);
     } catch (error) {
       if (!active()) return;
@@ -236,22 +238,12 @@ export function createSocialView({
   visibilityChanged();
 
   async function detail(item, cursor = null) {
-    const response = await request(
-      "/api/home-social/read",
-      {
-        kind: item.kind,
-        id: item.id,
-        limit: 30,
-        ...(cursor ? { cursor } : {}),
-      },
-      undefined,
-      (error) => {
-        if (!cursor || (error.code ?? error.message) !== "INVALID_CURSOR")
-          return false;
-        void detail(item);
-        return true;
-      },
-    );
+    const response = await request("/api/home-social/read", {
+      kind: item.kind,
+      id: item.id,
+      limit: 30,
+      ...(cursor && { cursor }),
+    });
     if (!response) return;
     const value = response.value;
     if (
@@ -277,6 +269,7 @@ export function createSocialView({
       pageVersion: value.pageVersion,
       policyRevision: value.policyRevision,
       state: value.state,
+      visitRevision: value.visitRevision,
       window: value.window,
       latestSequence: value.latestSequence,
       nextCursor: value.nextCursor,
@@ -465,14 +458,16 @@ export function createSocialView({
   }
   async function moderate(action, targetId, expectedRevision, value, item) {
     if (!confirm("此操作会立即收回相关互动权限。继续管理操作吗？")) return;
+    const { cursor, visitRevision } = reading;
     const response = await request("/api/home-social/moderate", {
       action,
       targetId,
-      expectedRevision,
+      expectedRevision:
+        action === "terminate-visit" ? visitRevision : expectedRevision,
       policyRevision: value.policyRevision,
       requestId: crypto.randomUUID(),
     });
-    if (response) await detail(item);
+    if (response) await detail(item, cursor);
   }
   async function settings() {
     const response = await request("/api/config");
