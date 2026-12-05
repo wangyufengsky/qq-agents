@@ -131,7 +131,7 @@ jobs:
       - if: matrix.shard == strategy.job-total
         run: npm run verify:before-tests
       - name: Run Windows test shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        run: npm run test:files -- --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/*.test.mjs"
+        run: npm run test:files -- --test-concurrency=2 --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/*.test.mjs"
       - if: matrix.shard == strategy.job-total
         run: npm run verify:after-tests
   verify-windows:

@@ -199,6 +199,52 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
     }
     await directory.locator("summary").click();
   }
+  await t.test(
+    "reader cancellation releases the directory before native close",
+    async () => {
+      await directory.locator("summary").click();
+      const first = directory.getByRole("button", { name: "居民所在地" });
+      const next = directory.getByRole("button", { name: "往来管理" });
+      await first.press("Enter");
+      await page.getByRole("dialog", { name: "居民所在地" }).waitFor();
+      const beforeClose = await first.evaluate(
+        async (trigger, next) => {
+          const facility = await import("/home-space/astral-facility.mjs");
+          const dialog = document.getElementById("astral-reader");
+          let cancelled = false;
+          let closed = false;
+          dialog.addEventListener("cancel", () => (cancelled = true), {
+            once: true,
+          });
+          dialog.addEventListener("close", () => (closed = true), {
+            once: true,
+          });
+          // Resolve the warmed module in a microtask so the open runs before native close.
+          const load = window.loadOptionalModule;
+          window.loadOptionalModule = async () => facility;
+          try {
+            dialog.requestClose();
+            const focusRestored = document.activeElement === trigger;
+            next.focus();
+            next.click();
+            return { cancelled, closed, focusRestored };
+          } finally {
+            window.loadOptionalModule = load;
+          }
+        },
+        await next.elementHandle(),
+      );
+      assert.deepEqual(beforeClose, {
+        cancelled: true,
+        closed: false,
+        focusRestored: true,
+      });
+      const nextDialog = page.getByRole("dialog", { name: "往来管理" });
+      await nextDialog.waitFor();
+      await page.keyboard.press("Escape");
+      await nextDialog.waitFor({ state: "hidden" });
+    },
+  );
   assert.deepEqual(errors, []);
 
   await page.goto(home + "?open=intro");

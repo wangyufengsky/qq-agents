@@ -88,6 +88,10 @@ export function createHomeReader(dialog, { context, onClose }) {
 
   for (const id of ["close-reader", "reader-back"])
     part(id).onclick = handleClose;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    handleClose();
+  });
   // The native close event can arrive after a different reader has opened.
   dialog.addEventListener("close", () => {
     if (!dialog.open) handleClose();

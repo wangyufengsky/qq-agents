@@ -1566,14 +1566,25 @@ test("Astral World supports mobile gestures, keyboard island navigation and proj
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   const cdp = await page.context().newCDPSession(page);
-  const touch = (type, ...points) =>
+  const touch = (type, points = [], timestamp) =>
     cdp.send("Input.dispatchTouchEvent", {
       type,
+      timestamp,
       touchPoints: points.map(([x, y], id) => ({ x, y, id })),
     });
+  async function tapAt(timestamp, point) {
+    await touch("touchStart", [point], timestamp);
+    await touch("touchEnd", [], timestamp + 0.02);
+  }
   const [scale, left, top] = await camera();
-  await touch("touchStart", [x - 15, y], [x + 15, y]);
-  await touch("touchMove", [x - 42, y + 12], [x + 42, y + 12]);
+  await touch("touchStart", [
+    [x - 15, y],
+    [x + 15, y],
+  ]);
+  await touch("touchMove", [
+    [x - 42, y + 12],
+    [x + 42, y + 12],
+  ]);
   await touch("touchEnd");
   const [zoomed, nextLeft, nextTop] = await camera();
   assert.ok(zoomed > scale * 2, `zoom scaled from ${scale} to ${zoomed}`);
@@ -1598,8 +1609,10 @@ test("Astral World supports mobile gestures, keyboard island navigation and proj
         if (document.elementFromPoint(x, y) === node) return [x, y];
   });
   assert.ok(blank);
-  await page.touchscreen.tap(...blank);
-  await page.touchscreen.tap(...blank);
+  // CDP timestamps use epoch seconds so IPC delay cannot stretch the gesture.
+  const tappedAt = Date.now() / 1000;
+  await tapAt(tappedAt, blank);
+  await tapAt(tappedAt + 0.1, blank);
   assert.ok((await camera())[0] > fitted, "double tap zooms");
   await page.getByRole("button", { name: "全景" }).click();
   await page.mouse.dblclick(...blank);
