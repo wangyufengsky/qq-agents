@@ -190,11 +190,6 @@ export function createAstralChatDrawer({ chat, credential, visiblePlace }) {
         validator = etag;
         mergePlaces(value.places);
         visits = value.visits;
-        if (
-          selection?.startsWith("visit:") &&
-          !visits.some(({ id }) => "visit:" + id === selection)
-        )
-          select(undefined);
         paintDirectory();
         paintDot();
         paintActive();

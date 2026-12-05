@@ -219,6 +219,84 @@ function seedVisit(f) {
   };
 }
 
+test("an open private visit keeps its lease when the directory drops its oldest entry", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, modal } = f;
+  const oldest = seedVisit(f);
+  const body = "目录最早会话的合成正文";
+  oldest.append(body);
+  const end = oldest.db.prepare(
+    "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
+  );
+  end.run(f.now(), oldest.id);
+  for (let index = 1; index < 100; index++) {
+    f.advance(1000);
+    end.run(f.now(), seedVisit(f).id);
+  }
+
+  const start = f.now();
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 1000));
+  f.advance(1000);
+  async function advance(ms) {
+    f.advance(ms);
+    await page.clock.runFor(ms);
+  }
+
+  await f.goto();
+  await page.getByRole("button", { name: "世界对话", exact: true }).click();
+  await modal.locator("#astral-chat-filter").selectOption("visit");
+  const rows = modal.locator("#astral-chat-directory > li");
+  const oldRow = rows.and(modal.locator(`[data-key="visit:${oldest.id}"]`));
+  await oldRow.waitFor();
+  assert.equal(await rows.count(), 100);
+  assert.equal(
+    await rows.last().getAttribute("data-key"),
+    "visit:" + oldest.id,
+  );
+  const reading = page.waitForResponse("**/api/home-social/read");
+  await oldRow.getByRole("button").click();
+  const read = await reading;
+  assert.equal(read.status(), 200);
+  const { auditId } = await read.json();
+  const text = modal.getByText(body, { exact: true });
+  await text.waitFor();
+
+  const newest = seedVisit(f);
+  const refresh = page.waitForResponse("**/api/gaia/chats");
+  await advance(10_000);
+  const result = await refresh;
+  assert.equal(result.status(), 200);
+  assert.equal((await result.json()).visits.length, 100);
+  const newRow = rows.and(modal.locator(`[data-key="visit:${newest.id}"]`));
+  await newRow.waitFor();
+  assert.equal(await rows.count(), 100);
+  assert.equal(await oldRow.count(), 0);
+  assert.equal(await text.isVisible(), true);
+
+  const renewing = page.waitForResponse("**/api/home-social/lease-renew");
+  await advance(5000);
+  const renewal = await renewing;
+  assert.equal(renewal.status(), 200);
+  assert.deepEqual(renewal.request().postDataJSON(), {
+    kind: "visit",
+    id: oldest.id,
+    auditId,
+  });
+  assert.equal(Object.hasOwn(await renewal.json(), "messages"), false);
+  assert.equal(await text.isVisible(), true);
+  assert.equal(
+    oldest.db
+      .prepare(
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read'",
+      )
+      .get().n,
+    1,
+  );
+  assert.deepEqual(f.errors, []);
+});
+
 test("social chat renews privately, hides when backgrounded, rereads on expiry and drops late responses", async (t) => {
   const f = await launch(t);
   if (!f) return;
