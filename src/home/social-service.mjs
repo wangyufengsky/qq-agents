@@ -60,6 +60,7 @@ function effectiveAdminWindowState(window, now) {
     : window.status;
 }
 const HOUR = 3600000;
+const ADMIN_CHAT_VISIT_LIMIT = 100;
 const safeFailures = new Set([
   "SOURCE_RESTRICTED",
   "SOCIAL_SOURCE_DENIED",
@@ -2106,16 +2107,55 @@ export class HomeSocialService {
   /** @param {string} principal */
   adminChatVisits(principal) {
     this.assertAdmin(principal);
+    const now = this.runtime.now();
+    const cutoff =
+      now - this.runtime.config.homeSocial.retentionDays * 86400000;
+    // Cap before looking up activity. The message index supports one latest-row
+    // seek per selected visit, while window history takes one pass.
     return this.db
       .prepare(
-        `SELECT * FROM habitat_social_visits ORDER BY started_at DESC,id`,
+        `WITH directory AS MATERIALIZED (
+          SELECT id, invitation_id, host_agent_id, host_generation, guest_agent_id,
+                 guest_generation, room_id, status, revision, started_at,
+                 expires_at, ended_at, closed_reason
+          FROM habitat_social_visits
+          WHERE CASE WHEN status='active' THEN expires_at ELSE coalesce(ended_at,0) END > ?
+          ORDER BY (status='active' AND expires_at>?) DESC, started_at DESC, id
+          LIMIT ?
+        ),
+        windows AS (
+          SELECT visit_id,id,revision,status,deadline,
+                 row_number() OVER (PARTITION BY visit_id ORDER BY created_at DESC,rowid) AS position
+          FROM habitat_social_windows
+          WHERE visit_id IN (SELECT id FROM directory)
+        )
+        SELECT d.*, m.sequence, m.created_at AS last_message_at,
+               w.id AS window_id, w.revision AS window_revision,
+               w.status AS window_status, w.deadline AS window_deadline
+        FROM directory d
+        LEFT JOIN habitat_social_messages m ON m.rowid=(
+          SELECT rowid FROM habitat_social_messages
+          WHERE visit_id=d.id ORDER BY sequence DESC LIMIT 1
+        )
+        LEFT JOIN windows w ON w.visit_id=d.id AND w.position=1
+        ORDER BY d.started_at DESC,d.id`,
       )
-      .all()
-      .filter((/** @type {any} */ row) => this.retained(row))
+      .all(cutoff, now, ADMIN_CHAT_VISIT_LIMIT)
       .map((/** @type {any} */ row) => ({
         kind: "visit",
         ...this.visitMeta(row),
-        ...this.adminVisitChatActivity(row.id),
+        latestSequence: row.sequence ?? 0,
+        lastMessageAt: row.last_message_at ?? null,
+        window: row.window_id
+          ? {
+              id: row.window_id,
+              revision: row.window_revision,
+              state: effectiveAdminWindowState(
+                { status: row.window_status, deadline: row.window_deadline },
+                now,
+              ),
+            }
+          : null,
       }));
   }
 
