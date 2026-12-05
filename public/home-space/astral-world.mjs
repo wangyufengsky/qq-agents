@@ -168,6 +168,7 @@ async function openWorld() {
       history.replaceState(null, "", event.oldURL);
       return;
     }
+    chatDrawer.close();
     renderRoute(true);
   });
   await data.refresh();

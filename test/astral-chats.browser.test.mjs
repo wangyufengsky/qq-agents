@@ -312,9 +312,14 @@ test("social chat renews privately, hides when backgrounded, rereads on expiry a
   await modal.getByRole("button", { name: "返回往来列表" }).click();
   await entry.click();
   await delayed.promise;
-  await modal.getByRole("button", { name: /花园/ }).first().click();
+  await f.goto("garden");
+  await modal.waitFor({ state: "hidden" });
+  const released = page.waitForResponse("**/api/home-social/read");
   allow.resolve();
-  await modal.locator(".astral-chat").waitFor();
+  await released;
+  const side = page.locator("#astral-place .astral-chat");
+  await side.getByRole("button", { name: "在世界对话打开" }).click();
+  await modal.locator('.astral-chat[data-chat-place="garden"]').waitFor();
   assert.equal(await modal.locator(".social-message").count(), 0);
   assert.deepEqual(f.errors, []);
 });

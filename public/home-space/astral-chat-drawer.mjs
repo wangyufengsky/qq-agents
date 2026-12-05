@@ -259,6 +259,7 @@ export function createAstralChatDrawer({ chat, credential, visiblePlace }) {
 
   return {
     open,
+    close,
     markSeen,
     update(world) {
       worldId = world.worldId;
