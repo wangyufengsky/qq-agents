@@ -9,11 +9,20 @@ import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
 import { config, fixture } from "./helpers.mjs";
 
-async function openPreparedGarden(t, { configure, prepare, beforeLogin } = {}) {
+let browser;
+test.before(async () => {
   let executablePath;
   try {
     executablePath = findScreenshotBrowser();
   } catch {
+    return;
+  }
+  browser = await chromium.launch({ executablePath, headless: true });
+});
+test.after(() => browser?.close());
+
+async function openPreparedGarden(t, { configure, prepare, beforeLogin } = {}) {
+  if (!browser) {
     t.skip("local Chromium unavailable");
     return;
   }
@@ -31,11 +40,10 @@ async function openPreparedGarden(t, { configure, prepare, beforeLogin } = {}) {
   const token = randomUUID();
   const server = createServer({ runtime, token, allowLive: true });
   t.after(() => server.close());
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
   const context = await browser.newContext({
     viewport: { width: 1080, height: 860 },
   });
+  t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -428,8 +436,45 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
   const token = await page.evaluate(() =>
     globalThis.sessionStorage.getItem("qq-unified-token"),
   );
+  const context = page.context();
+  const screenshots = process.env.QQ_TEST_GARDEN_SCREENSHOTS;
 
-  const world = await page.context().newPage();
+  async function assertTileAndReadArt(plot) {
+    assert.equal(await plot.getAttribute("data-soil"), "low");
+    assert.equal(await plot.locator("strong").textContent(), crop.name);
+    assert.equal(
+      await plot.locator(".garden-plot-status").textContent(),
+      "已播种 · 缺水",
+    );
+    const img = plot.locator(".garden-art-plant");
+    assert.equal(
+      await img.evaluate((img) =>
+        img.decode().then(() => img.naturalWidth > 0),
+      ),
+      true,
+    );
+    return {
+      file: new URL(await img.getAttribute("src")).pathname,
+      size: await img.getAttribute("data-size"),
+      scale: await img.evaluate((node) =>
+        Number(globalThis.getComputedStyle(node).scale),
+      ),
+    };
+  }
+
+  const consoleArt = await assertTileAndReadArt(consolePlot);
+  assert.ok(consoleArt.scale > 0 && consoleArt.scale < 1);
+  if (screenshots) {
+    await page.evaluate(() => globalThis.scrollTo(0, 0));
+    await page.screenshot({
+      path: join(screenshots, "garden-shared-admin.png"),
+      fullPage: true,
+    });
+  }
+  // Keep the renderer focused on one garden view at a time.
+  await page.close();
+
+  const world = await context.newPage();
   world.setDefaultTimeout(8000);
   world.on("pageerror", (error) => errors.push(error.message));
   await world.addInitScript(
@@ -450,80 +495,18 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
     .locator("#astral-place")
     .getByText(label, { exact: true })
     .waitFor();
-
-  const compact = await page.context().newPage();
-  await compact.setViewportSize({ width: 430, height: 780 });
-  compact.setDefaultTimeout(8000);
-  compact.on("pageerror", (error) => errors.push(error.message));
-  const compactUrl = origin + "/?view=compact-garden-test";
-  await compact.route(compactUrl, (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/garden-art/art.css"><main id="garden"></main>',
-    }),
-  );
-  await compact.goto(compactUrl);
-  await compact.evaluate(async (token) => {
-    const { bindGardenWorkspace } = await import("/garden-art/workspace.js");
-    const result = await fetch("/api/home-garden", {
-      headers: { "x-admin-token": token },
-    });
-    bindGardenWorkspace(globalThis.document.querySelector("#garden"), {
-      compact: true,
-      initialPlot: 12,
-    }).draw(await result.json());
-  }, token);
-  const compactPlot = compact.locator(tileSelector);
-
-  const expectedFile = new URL(await astralPlant.getAttribute("href")).pathname;
-  assert.equal(expectedFile, "/garden-art/plant-seedling.webp");
-  const scales = [];
-  for (const plot of [consolePlot, compactPlot]) {
-    assert.equal(await plot.getAttribute("data-soil"), "low");
-    assert.equal(await plot.locator("strong").textContent(), crop.name);
-    assert.equal(
-      await plot.locator(".garden-plot-status").textContent(),
-      "已播种 · 缺水",
-    );
-    const img = plot.locator(".garden-art-plant");
-    scales.push(
-      await img.evaluate((node) =>
-        Number(globalThis.getComputedStyle(node).scale),
-      ),
-    );
-    assert.equal(new URL(await img.getAttribute("src")).pathname, expectedFile);
-    assert.equal(
-      await img.getAttribute("data-size"),
-      await astralPlant.getAttribute("width"),
-    );
-    assert.equal(
-      await img.evaluate((img) =>
-        img.decode().then(() => img.naturalWidth > 0),
-      ),
-      true,
-    );
-  }
-  assert.equal(scales[0], scales[1]);
-  assert.ok(scales[0] > 0 && scales[0] < 1);
-  assert.equal(await compact.locator(".garden-map-tile").count(), 12);
+  const astralFile = new URL(await astralPlant.getAttribute("href")).pathname;
+  assert.equal(astralFile, "/garden-art/plant-seedling.webp");
+  assert.equal(consoleArt.file, astralFile);
+  assert.equal(consoleArt.size, await astralPlant.getAttribute("width"));
   assert.equal(
     await world.locator("#astral-place svg [data-plot]").count(),
     12,
   );
 
-  const screenshots = process.env.QQ_TEST_GARDEN_SCREENSHOTS;
   if (screenshots) {
-    await page.evaluate(() => globalThis.scrollTo(0, 0));
-    await page.screenshot({
-      path: join(screenshots, "garden-shared-admin.png"),
-      fullPage: true,
-    });
     await world.screenshot({
       path: join(screenshots, "garden-shared-astral.png"),
-      fullPage: true,
-    });
-    await compact.screenshot({
-      path: join(screenshots, "garden-shared-compact.png"),
       fullPage: true,
     });
   }
@@ -562,5 +545,39 @@ test("a saved custom crop in the twelfth bed has the same art and labels in ever
     .getByRole("button", { name: crop.name + "手帐 ↗" })
     .first()
     .waitFor();
+  await world.close();
+
+  const compact = await context.newPage();
+  await compact.setViewportSize({ width: 430, height: 780 });
+  compact.setDefaultTimeout(8000);
+  compact.on("pageerror", (error) => errors.push(error.message));
+  const compactUrl = origin + "/?view=compact-garden-test";
+  await compact.route(compactUrl, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/garden-art/art.css"><main id="garden"></main>',
+    }),
+  );
+  await compact.goto(compactUrl);
+  await compact.evaluate(async (token) => {
+    const { bindGardenWorkspace } = await import("/garden-art/workspace.js");
+    const result = await fetch("/api/home-garden", {
+      headers: { "x-admin-token": token },
+    });
+    bindGardenWorkspace(globalThis.document.querySelector("#garden"), {
+      compact: true,
+      initialPlot: 12,
+    }).draw(await result.json());
+  }, token);
+  const compactArt = await assertTileAndReadArt(compact.locator(tileSelector));
+  assert.deepEqual(compactArt, consoleArt);
+  assert.equal(await compact.locator(".garden-map-tile").count(), 12);
+  if (screenshots) {
+    await compact.screenshot({
+      path: join(screenshots, "garden-shared-compact.png"),
+      fullPage: true,
+    });
+  }
+  await compact.close();
   assert.deepEqual(errors, []);
 });

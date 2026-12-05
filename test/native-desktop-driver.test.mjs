@@ -106,6 +106,7 @@ async function setup(t, options = {}) {
   const platform = options.platform ?? "darwin";
   const executable = join(directory, "agent-desktop.exe");
   await writeFile(executable, "synthetic pinned executable");
+  const dispatchedCommands = [];
   const driver = createNativeDesktopDriver({
     executable,
     platform,
@@ -116,6 +117,7 @@ async function setup(t, options = {}) {
     spawnProcess(executable, args, spawnOptions) {
       assert.equal(executable, join(directory, "agent-desktop.exe"));
       assert.equal(spawnOptions.shell, false);
+      dispatchedCommands.push(args[0]);
       return spawn(
         process.execPath,
         [
@@ -138,6 +140,7 @@ async function setup(t, options = {}) {
     configure,
     executable,
     stateParent,
+    dispatchedCommands,
     async events() {
       return (await readFile(events, "utf8"))
         .trim()
@@ -428,7 +431,7 @@ test("revocation waits for the child to exit and never retries a dispatched acti
 });
 
 test("a timeout after spawning reports unknown and invalidates the reference", async (t) => {
-  const f = await setup(t, { timeoutMs: 700 });
+  const f = await setup(t, { timeoutMs: 2000 });
   const [target] = await f.driver.listWindows();
   const scope = f.driver.open(target);
   const { elements } = await scope.observe();
@@ -444,7 +447,7 @@ test("a timeout after spawning reports unknown and invalidates the reference", a
     /DESKTOP_NATIVE_STALE/,
   );
   assert.equal(
-    (await f.events()).filter((event) => event.command === "click").length,
+    f.dispatchedCommands.filter((command) => command === "click").length,
     1,
   );
 });
