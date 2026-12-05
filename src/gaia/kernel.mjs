@@ -320,8 +320,13 @@ export class WorldKernel {
     );
   }
 
-  /** @param {import("./resident-signals.mjs").ResidentPresence} presence @param {import("./resident-signals.mjs").Speech} speech @param {()=>void} [authorize] */
-  publishResidentSpeech(presence, speech, authorize = () => {}) {
+  /** @param {import("./resident-signals.mjs").ResidentPresence} presence @param {import("./resident-signals.mjs").Speech} speech @param {()=>void} [authorize] @param {number[]} [backupFor] */
+  publishResidentSpeech(
+    presence,
+    speech,
+    authorize = () => {},
+    backupFor = [],
+  ) {
     return withImmediateTransaction(this.db, () =>
       publishSpeech(
         this.db,
@@ -339,6 +344,7 @@ export class WorldKernel {
               false,
             );
         },
+        { backupFor },
       ),
     );
   }
@@ -380,7 +386,7 @@ export class WorldKernel {
           if (placeId === ADMIN_ROOM)
             updateAdminSpeechBudget(this.db, now, this.#adminBudget(), true);
         },
-        chooseFloor,
+        { chooseFloor },
       );
       return { worldReceipt, delivery: speechDelivery(this.db, worldReceipt) };
     });
@@ -403,6 +409,33 @@ export class WorldKernel {
       WHERE listener_agent=? AND listener_generation=? AND event_seq=?`,
       )
       .run(agentId, generation, eventSeq);
+  }
+
+  /** @param {string} placeId @param {number} eventSeq @param {import("./resident-signals.mjs").Resident|undefined} backup */
+  residentBackupAnswered(placeId, eventSeq, backup) {
+    if (!backup) return false;
+    // A speech from an ordinary turn must not finish an unanswered backup opportunity.
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM events e
+          JOIN resident_signals s ON s.listener_id=e.entity_id AND s.event_seq=?
+          JOIN resident_speech m ON m.event_seq=e.seq AND m.sender_generation=s.listener_generation
+          WHERE e.place_id=? AND e.type='resident.spoke' AND e.seq>s.event_seq
+          AND s.listener_agent=? AND s.listener_generation=? AND s.listener_epoch=?
+          AND s.priority_attempted=1
+          AND json_extract(e.payload,'$.speakerVisitEpoch')=s.listener_epoch
+          AND EXISTS (SELECT 1 FROM json_each(e.payload,'$.backupFor') WHERE value=s.event_seq)
+          LIMIT 1`,
+        )
+        .get(
+          eventSeq,
+          placeId,
+          backup.agentId,
+          backup.generation,
+          backup.visitEpoch,
+        ),
+    );
   }
 
   /** @param {string} placeId @param {number} eventSeq */

@@ -206,9 +206,13 @@ export class WorldResidents {
         ready.push(item);
         continue;
       }
-      const [first] = plan.targets;
+      const [first, backup] = plan.targets;
       if (first.agentId === presence.agentId) {
-        if (!resting) ready.push(item);
+        if (
+          !resting &&
+          !world.residentBackupAnswered(item.placeId, item.eventSeq, backup)
+        )
+          ready.push(item);
         continue;
       }
       const { answered, attempted } = world.residentFloorState(
@@ -863,6 +867,9 @@ export class WorldResidents {
         )
           throw Error("DESKTOP_VISIT_UNAVAILABLE");
       },
+      turn.worldFloor
+        .filter(({ position }) => position === "second")
+        .map(({ eventSeq }) => eventSeq),
     );
     turn.speechRequest = speech.requestId;
     return receipt;

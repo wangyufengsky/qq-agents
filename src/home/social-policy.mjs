@@ -194,8 +194,16 @@ export const adminOverviewSchema = z
   })
   .strict();
 export const adminReadSchema = z
-  .object({ kind: z.enum(["invitation", "visit"]), id, ...pagination })
-  .strict();
+  .strictObject({
+    kind: z.enum(["invitation", "visit"]),
+    id,
+    ...pagination,
+    continueFrom: z.uuid().optional(),
+  })
+  .refine(
+    ({ kind, cursor, continueFrom }) =>
+      !continueFrom || (kind === "visit" && !cursor),
+  );
 export const adminLeaseSchema = z.strictObject({
   kind: z.enum(["invitation", "visit"]),
   id,

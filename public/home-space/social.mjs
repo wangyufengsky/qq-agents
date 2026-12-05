@@ -214,6 +214,8 @@ export function createSocialView({
       }
       current.expiresAt = value.lease.expiresAt;
       current.visitRevision = value.visitRevision;
+      if (current.readNew)
+        current.readNew.hidden = value.latestSequence <= current.through;
       schedule(current);
     } catch (error) {
       if (!active()) return;
@@ -237,12 +239,12 @@ export function createSocialView({
   document.addEventListener("visibilitychange", visibilityChanged);
   visibilityChanged();
 
-  async function detail(item, cursor = null) {
+  async function detail(item, cursor = null, continueFrom = null) {
     const response = await request("/api/home-social/read", {
       kind: item.kind,
       id: item.id,
       limit: 30,
-      ...(cursor && { cursor }),
+      ...(continueFrom ? { continueFrom } : cursor ? { cursor } : {}),
     });
     if (!response) return;
     const value = response.value;
@@ -262,7 +264,7 @@ export function createSocialView({
     }
     reading = {
       item,
-      cursor,
+      cursor: value.pageCursor ?? cursor,
       id: response.id,
       expiresAt: value.lease.expiresAt,
       auditId: value.auditId,
@@ -273,6 +275,7 @@ export function createSocialView({
       window: value.window,
       latestSequence: value.latestSequence,
       nextCursor: value.nextCursor,
+      through: value.messages?.at(-1)?.sequence ?? 0,
     };
     schedule(reading);
     root.replaceChildren();
@@ -432,7 +435,20 @@ export function createSocialView({
           detail(item, value.nextCursor),
         ),
       );
-    if (cursor) paper.append(button("从首条重新读取", () => detail(item)));
+    if (reading.cursor) {
+      if (!value.nextCursor) {
+        const current = reading;
+        current.readNew = button("读取新消息", () => {
+          if (reading !== current || !alive(current.id) || document.hidden)
+            return;
+          if (Date.now() >= current.expiresAt) return expire(current);
+          void detail(item, current.cursor, current.auditId);
+        });
+        current.readNew.hidden = value.latestSequence <= current.through;
+        paper.append(current.readNew);
+      }
+      paper.append(button("从首条重新读取", () => detail(item)));
+    }
     for (const receipt of value.operations || [])
       metadata.append(
         el(

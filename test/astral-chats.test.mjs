@@ -516,6 +516,84 @@ test("a resident speaking in flight suppresses the second chance while the first
   assert.equal(ran.length, 2);
 });
 
+for (const outcome of ["reply", "silent", "failed"]) {
+  test(`the first resident keeps only an ordinary turn after a backup reply: ${outcome}`, async (t) => {
+    const ran = [];
+    const f = setup(
+      t,
+      2,
+      async ({ agent, prompt, callTool }) => {
+        const frame = frontPage(prompt);
+        ran.push([agent.id, frame]);
+        const backupOpportunity =
+          frame.worldFloor?.opportunities[0]?.position === "second";
+        if (backupOpportunity && outcome === "failed")
+          throw Error("fixture-model-failed");
+        if (!backupOpportunity || outcome === "reply")
+          await callTool("gaia_say", {
+            requestId: randomUUID(),
+            text: backupOpportunity ? "候补回答" : "普通接话",
+          });
+      },
+      {
+        configure(cfg) {
+          cfg.gaia.lifeEnabled = true;
+          cfg.gaia.lifeRoles = { "agent-0": "world" };
+        },
+      },
+    );
+    const [first, backup] = f.ids;
+    const speech = f.send("请角色0聊聊");
+    const eventSeq = speech.worldReceipt.eventSeq;
+    assert.deepEqual(speech.delivery.wakeTargets, [first, backup]);
+    const release = f.runtime.subjectExecution.acquire(first, {});
+    let reply;
+    const messages = () => f.world.placeChat("garden", { limit: 10 }).messages;
+    try {
+      f.advance(5_999);
+      await f.dispatch();
+      assert.deepEqual(ran, []);
+      f.advance(1);
+      await f.dispatch();
+      assert.deepEqual(
+        ran.map(([id, frame]) => [id, frame.worldFloor?.opportunities]),
+        [[backup, [{ eventSeq, mode: "group", position: "second" }]]],
+      );
+      if (outcome !== "reply") {
+        assert.equal(messages().length, 1);
+        f.advance(6_000);
+        f.runtime.worldResidents.wake(backup, { kind: "floor-fixture" });
+        await f.dispatch();
+        assert.equal(ran.length, 2);
+        assert.equal(ran[1][0], backup);
+        assert.equal(ran[1][1].worldFloor, undefined);
+      }
+      reply = messages().find(({ speaker }) => speaker.agentId === backup);
+      assert.equal(reply?.text, outcome === "reply" ? "候补回答" : "普通接话");
+    } finally {
+      release();
+    }
+    await f.dispatch();
+    const [id, frame] = ran.at(-1);
+    assert.equal(id, first);
+    assert.deepEqual(
+      frame.worldFloor?.opportunities,
+      outcome === "reply"
+        ? undefined
+        : [{ eventSeq, mode: "group", position: "first" }],
+    );
+    assert.ok(frame.heard.some((message) => message.eventSeq === eventSeq));
+    assert.ok(frame.heard.some(({ eventSeq }) => eventSeq === reply.eventSeq));
+    if (outcome === "reply")
+      assert.ok(
+        messages().some(
+          ({ speaker, text }) =>
+            speaker.agentId === first && text === "普通接话",
+        ),
+      );
+  });
+}
+
 test("priority query excludes the original venue and earlier visits while ordinary input keeps both receipts", async (t) => {
   const ran = [];
   const f = setup(t, 2, async ({ agent, prompt }) =>

@@ -191,7 +191,8 @@ export function recordResidentMove(db, avatarId, placeId, eventSeq) {
  * @param {Database} db @param {{id:string,logical_ms:number}} world
  * @param {Speech} speech @param {ResidentPresence|null} expected
  * @param {number} wallMs @param {()=>void} authorize
- * @param {(residents:Resident[])=>Resident[]} [chooseFloor] @returns {SpeechReceipt}
+ * @param {{chooseFloor?:(residents:Resident[])=>Resident[],backupFor?:number[]}} [floor]
+ * @returns {SpeechReceipt}
  */
 export function publishSpeech(
   db,
@@ -200,7 +201,7 @@ export function publishSpeech(
   expected,
   wallMs,
   authorize,
-  chooseFloor,
+  { chooseFloor, backupFor = [] } = {},
 ) {
   const placeId = expected?.placeId ?? speech.placeId ?? ADMIN_ROOM;
   const { digest, attachments, mentions } = normalizeSpeech(
@@ -280,7 +281,10 @@ export function publishSpeech(
         speech.replyTo ?? null,
         JSON.stringify(
           expected
-            ? { speakerVisitEpoch: expected.visitEpoch }
+            ? {
+                speakerVisitEpoch: expected.visitEpoch,
+                ...(backupFor.length && { backupFor }),
+              }
             : {
                 ...(wakePlan && { wakePlan }),
                 ...(mentions.length && { mentions }),

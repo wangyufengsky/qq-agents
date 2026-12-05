@@ -854,21 +854,22 @@ test("administrator history stays on its signed page after append and rechecks c
     return result.result.messageId;
   };
   const messageIds = Array.from({ length: 35 }, (_, i) => send(i + 1));
-  const read = (cursor) =>
+  const read = (cursor, more = {}) =>
     f.s.adminRead(principal, {
       kind: "visit",
       id,
       limit: 30,
       ...(cursor && { cursor }),
+      ...more,
     });
   const renew = (page) =>
     f.s.adminRenew(principal, { kind: "visit", id, auditId: page.auditId });
-  const reads = () =>
+  const reads = (outcome = "success") =>
     db
       .prepare(
-        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read'",
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read' AND outcome=?",
       )
-      .get().n;
+      .get(outcome).n;
   const first = read();
   const second = read(first.nextCursor);
   const sequences = (page) => page.messages.map(({ sequence }) => sequence);
@@ -882,6 +883,60 @@ test("administrator history stays on its signed page after append and rechecks c
   assert.equal(Object.hasOwn(appended, "messages"), false);
   assert.equal(reads(), 2);
 
+  const extended = read(null, { continueFrom: second.auditId });
+  assert.deepEqual(sequences(extended), [31, 32, 33, 34, 35, 36]);
+  assert.equal(extended.messages.at(-1).body, "合成历史消息 36");
+  assert.equal(reads(), 3);
+  assert.ok(extended.pageCursor);
+  assert.equal(renew(extended).pageVersion, extended.pageVersion);
+  send(37);
+  send(38);
+  const continued = read(null, { continueFrom: extended.auditId, limit: 1 });
+  assert.deepEqual(sequences(continued), [31, 32, 33, 34, 35, 36, 37]);
+  assert.equal(continued.latestSequence, 38);
+  const lastPage = read(null, { continueFrom: continued.auditId, limit: 1 });
+  assert.deepEqual(sequences(lastPage), [31, 32, 33, 34, 35, 36, 37, 38]);
+  assert.throws(
+    () => read(null, { continueFrom: first.auditId }),
+    /AUDIENCE_DENIED/,
+  );
+  assert.throws(
+    () => read(null, { continueFrom: randomUUID() }),
+    /AUDIENCE_DENIED/,
+  );
+  assert.throws(() => read(null, { after: 35 }));
+  const otherInvitation = f.s.invite(
+    f.ctx("agent-0", { kind: "compose", id: "agent-2" }),
+    {
+      requestId: randomUUID(),
+      targetAgentId: "agent-2",
+      roomOwnerAgentId: "agent-0",
+      purpose: "另一条独立的合成邀请",
+    },
+  ).result.invitationId;
+  const otherVisit = f.s.decide(
+    f.ctx("agent-2", { kind: "invitation", id: otherInvitation }),
+    {
+      requestId: randomUUID(),
+      invitationId: otherInvitation,
+      expectedInvitationRevision: 1,
+      decision: "accept",
+    },
+  ).result.visitId;
+  assert.throws(
+    () => read(null, { id: otherVisit, continueFrom: lastPage.auditId }),
+    /AUDIENCE_DENIED/,
+  );
+  assert.throws(
+    () => read(lastPage.pageCursor, { id: otherVisit }),
+    /INVALID_CURSOR/,
+  );
+  assert.throws(() =>
+    read(first.nextCursor, { continueFrom: lastPage.auditId }),
+  );
+  assert.equal(reads(), 5);
+  assert.equal(reads("denied"), 6);
+  const beforeHide = reads();
   f.s.moderate(principal, {
     action: "hide-message",
     requestId: randomUUID(),
@@ -889,20 +944,16 @@ test("administrator history stays on its signed page after append and rechecks c
     expectedRevision: 1,
     policyRevision: f.s.policy().revision,
   });
-  const withdrawn = renew(second);
-  assert.notEqual(withdrawn.pageVersion, second.pageVersion);
+  const withdrawn = renew(lastPage);
+  assert.notEqual(withdrawn.pageVersion, lastPage.pageVersion);
   assert.equal(Object.hasOwn(withdrawn, "messages"), false);
-  assert.equal(reads(), 2);
-  const refreshed = read(first.nextCursor);
-  assert.deepEqual(sequences(refreshed), [31, 32, 33, 34, 35]);
+  assert.equal(reads(), beforeHide);
+  const refreshed = read(lastPage.pageCursor);
+  assert.deepEqual(sequences(refreshed), [31, 32, 33, 34, 35, 36, 37, 38]);
   assert.equal(refreshed.messages[1].state, "hidden");
   assert.equal(Object.hasOwn(refreshed.messages[1], "body"), false);
-  assert.equal(reads(), 3);
-  const currentFirst = read();
-  assert.deepEqual(
-    sequences(read(currentFirst.nextCursor)),
-    [31, 32, 33, 34, 35, 36],
-  );
+  assert.equal(reads(), beforeHide + 1);
+  assert.deepEqual(sequences(read(first.nextCursor)), [31, 32, 33, 34, 35]);
 
   f.s.retract(f.ctx("agent-0", { kind: "visit", id }), {
     requestId: randomUUID(),
@@ -914,6 +965,12 @@ test("administrator history stays on its signed page after append and rechecks c
   assert.deepEqual(sequences(retracted), [31, 32, 33, 34, 35]);
   assert.equal(retracted.messages[2].state, "retracted");
   assert.equal(Object.hasOwn(retracted.messages[2], "body"), false);
+  f.setNow(refreshed.lease.expiresAt);
+  assert.throws(
+    () => read(null, { continueFrom: refreshed.auditId }),
+    /AUDIENCE_DENIED/,
+  );
+  assert.deepEqual(sequences(read(lastPage.pageCursor)), sequences(refreshed));
   const ending = f.s.assertVisit(f.s.identity("agent-0"), id).expires_at;
   const cutoff = ending + f.runtime.config.homeSocial.retentionDays * 86400000;
   f.setNow(cutoff - 1);
@@ -922,7 +979,7 @@ test("administrator history stays on its signed page after append and rechecks c
   f.setNow(cutoff);
   assert.throws(() => renew(last), /AUDIENCE_DENIED/);
   assert.ok(
-    read(first.nextCursor).messages.every(
+    read(lastPage.pageCursor).messages.every(
       (message) => !Object.hasOwn(message, "body"),
     ),
   );

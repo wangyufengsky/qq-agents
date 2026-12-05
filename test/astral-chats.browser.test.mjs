@@ -412,6 +412,23 @@ test("a privately paged history stays put after an append and rereads the same p
   assert.deepEqual(await rows.allTextContents(), original);
   assert.equal(reads(), 2);
 
+  const readNew = modal.getByRole("button", {
+    name: "读取新消息",
+    exact: true,
+  });
+  const continuation = page.waitForResponse("**/api/home-social/read");
+  await readNew.click();
+  const continued = await continuation;
+  assert.equal(continued.status(), 200);
+  assert.equal(continued.request().method(), "POST");
+  await modal.getByText("合成历史页消息 36", { exact: true }).waitFor();
+  assert.deepEqual(await rows.allTextContents(), [
+    ...original,
+    "合成历史页消息 36",
+  ]);
+  assert.equal(reads(), 3);
+  assert.equal(await readNew.isVisible(), false);
+
   const other = await f.browser.newPage();
   await other.addInitScript(
     (value) => sessionStorage.setItem("qq-unified-token", value),
@@ -450,7 +467,10 @@ test("a privately paged history stays put after an append and rereads the same p
   assert.equal((await read).status(), 200);
   await modal.getByText("正文已由管理员隐藏。", { exact: true }).waitFor();
   await modal.getByText(/已到期 · 截止/).waitFor();
-  const latest = original.with(1, "正文已由管理员隐藏。");
+  const latest = [
+    ...original.with(1, "正文已由管理员隐藏。"),
+    "合成历史页消息 36",
+  ];
   assert.deepEqual(await rows.allTextContents(), latest);
   assert.ok(
     await modal.getByRole("button", { name: "从首条重新读取" }).isVisible(),
