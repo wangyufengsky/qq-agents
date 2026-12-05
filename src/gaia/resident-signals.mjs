@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 /** @typedef {{agentId:string,generation:string,visitEpoch:number}} Resident */
 /** @typedef {Resident & {worldId:string,placeId:string,residents:Resident[]}} ResidentPresence */
 /** @typedef {{id:string,name:string,mimeType:string,bytes:number,kind?:"garden-snapshot"}} Attachment */
-/** @typedef {{requestId:string,text:string,attachments?:Attachment[],replyTo?:number}} Speech */
+/** @typedef {{requestId:string,text:string,attachments?:Attachment[],replyTo?:number,placeId?:string,mentions?:string[]}} Speech */
+/** @typedef {{mode:"empty"|"private"|"group", targets:Resident[], staggered:boolean}} WakePlan */
 /** @typedef {"submitting"|"pending"|"presented"|"unknown"} DeliveryState */
 /** @typedef {{eventSeq:number,placeId:string,visitEpoch:number,generation:string,atMs:number}} Signal */
 /** @typedef {{agentId:string,generation:string}|{administrator:true}} Speaker */
@@ -102,6 +103,7 @@ const attachmentMimes = new Set([
 
 /** @param {Speech} speech @param {string} placeId @param {boolean} agent */
 function normalizeSpeech(speech, placeId, agent) {
+  const mentions = [...new Set(speech.mentions)].sort();
   const { requestId, text, attachments = [], replyTo } = speech;
   if (
     typeof requestId !== "string" ||
@@ -136,16 +138,17 @@ function normalizeSpeech(speech, placeId, agent) {
       throw Error("DESKTOP_ATTACHMENT_INVALID");
     return { id, name, mimeType, bytes, ...(kind && { kind }) };
   });
+  /** @type {unknown[]} */
+  const shape =
+    replyTo === undefined
+      ? ["speak", text, metadata]
+      : ["speak", text, metadata, replyTo];
+  if (!agent && (placeId !== ADMIN_ROOM || mentions.length))
+    shape.push({ placeId, mentions });
   const digest = createHash("sha256")
-    .update(
-      JSON.stringify(
-        replyTo === undefined
-          ? ["speak", text, metadata]
-          : ["speak", text, metadata, replyTo],
-      ),
-    )
+    .update(JSON.stringify(shape))
     .digest("hex");
-  return { digest, attachments: JSON.stringify(metadata) };
+  return { digest, attachments: JSON.stringify(metadata), mentions };
 }
 
 /** @param {Database} db @param {string} placeId @param {number} eventSeq @param {string|null} senderAvatar @param {{agentId:string,generation:string}} [arrival] */
@@ -187,11 +190,21 @@ export function recordResidentMove(db, avatarId, placeId, eventSeq) {
  * in the same request namespace as movement, facility and habitat actions.
  * @param {Database} db @param {{id:string,logical_ms:number}} world
  * @param {Speech} speech @param {ResidentPresence|null} expected
- * @param {number} wallMs @param {()=>void} authorize @returns {SpeechReceipt}
+ * @param {number} wallMs @param {()=>void} authorize
+ * @param {{chooseFloor?:(residents:Resident[])=>Resident[],backupFor?:number[]}} [floor]
+ * @returns {SpeechReceipt}
  */
-export function publishSpeech(db, world, speech, expected, wallMs, authorize) {
-  const placeId = expected?.placeId ?? ADMIN_ROOM;
-  const { digest, attachments } = normalizeSpeech(
+export function publishSpeech(
+  db,
+  world,
+  speech,
+  expected,
+  wallMs,
+  authorize,
+  { chooseFloor, backupFor = [] } = {},
+) {
+  const placeId = expected?.placeId ?? speech.placeId ?? ADMIN_ROOM;
+  const { digest, attachments, mentions } = normalizeSpeech(
     speech,
     placeId,
     Boolean(expected),
@@ -233,7 +246,27 @@ export function publishSpeech(db, world, speech, expected, wallMs, authorize) {
       throw Error("GAIA_REQUEST_CONFLICT");
     assertPresence(residentPresence(db, world.id, expected.agentId), expected);
   }
+  if (!db.prepare("SELECT 1 FROM places WHERE id=?").get(placeId))
+    throw Error("GAIA_TARGET_UNAVAILABLE");
   authorize();
+  /** @type {WakePlan|undefined} */
+  let wakePlan;
+  if (chooseFloor) {
+    const listeners = residentsAt(db, placeId);
+    const mode =
+      listeners.length === 0
+        ? "empty"
+        : listeners.length === 1
+          ? "private"
+          : "group";
+    const staggered = mode === "group" && !mentions.length;
+    const targets = mentions.length
+      ? listeners.filter(({ agentId }) => mentions.includes(agentId))
+      : staggered
+        ? chooseFloor(listeners)
+        : listeners;
+    wakePlan = { mode, targets, staggered };
+  }
   const eventSeq = Number(
     db
       .prepare(
@@ -247,7 +280,15 @@ export function publishSpeech(db, world, speech, expected, wallMs, authorize) {
         speech.requestId,
         speech.replyTo ?? null,
         JSON.stringify(
-          expected ? { speakerVisitEpoch: expected.visitEpoch } : {},
+          expected
+            ? {
+                speakerVisitEpoch: expected.visitEpoch,
+                ...(backupFor.length && { backupFor }),
+              }
+            : {
+                ...(wakePlan && { wakePlan }),
+                ...(mentions.length && { mentions }),
+              },
         ),
       ).lastInsertRowid,
   );
@@ -346,7 +387,7 @@ export function residentSpeechWasPresented(db, agentId, occurrence, body) {
   );
 }
 
-/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,afterAdministrator?:number,presented?:boolean,administratorOnly?:boolean}} [options] */
+/** @param {Database} db @param {string} agentId @param {string} generation @param {number} limit @param {{after?:number,afterAdministrator?:number,presented?:boolean,administratorOnly?:boolean,unarchived?:boolean,exclude?:number[],priorityVisit?:Pick<ResidentPresence,"placeId"|"visitEpoch">,ordinaryOnly?:boolean}} [options] */
 export function pendingSignals(
   db,
   agentId,
@@ -357,22 +398,42 @@ export function pendingSignals(
     afterAdministrator = after,
     presented = false,
     administratorOnly = false,
+    unarchived = false,
+    exclude = [],
+    priorityVisit,
+    ordinaryOnly = false,
   } = {},
 ) {
   const rows =
-    /** @type {(Signal & {senderId:string|null,senderGeneration:string|null,text:string|null,attachments:string|null,wallMs:number|null,replyTo:number|null,arrivedAgent:string|null,arrivedGeneration:string|null})[]} */ (
+    /** @type {(Signal & {senderId:string|null,senderGeneration:string|null,text:string|null,attachments:string|null,wallMs:number|null,replyTo:number|null,arrivedAgent:string|null,arrivedGeneration:string|null,payload:string})[]} */ (
       db
         .prepare(
           `SELECT event_seq AS eventSeq, place_id AS placeId,
       listener_epoch AS visitEpoch, listener_generation AS generation, at_ms AS atMs,
       sender_id AS senderId, sender_generation AS senderGeneration, text, attachments, wall_ms AS wallMs,
-      e.cause_seq AS replyTo, arrived_agent AS arrivedAgent,arrived_generation AS arrivedGeneration
+      e.cause_seq AS replyTo, arrived_agent AS arrivedAgent,arrived_generation AS arrivedGeneration,e.payload
       FROM resident_signals s JOIN avatars a ON a.entity_id=s.listener_id
       JOIN events e ON e.seq=s.event_seq LEFT JOIN resident_speech m USING(event_seq)
       WHERE a.agent_id=? AND a.generation=? AND a.resident_active=1
         AND s.listener_generation=a.generation AND s.state=?
         AND s.event_seq > CASE WHEN m.sender_id='' THEN ? ELSE ? END
         AND (?=0 OR m.event_seq IS NOT NULL) AND (?=0 OR m.sender_id='')
+        ${unarchived ? "AND s.archived=0" : ""}
+        ${ordinaryOnly ? "AND (m.sender_id IS NULL OR m.sender_id<>'')" : ""}
+        AND s.event_seq NOT IN (SELECT value FROM json_each(?))
+        ${
+          priorityVisit
+            ? `AND m.sender_id='' AND s.priority_attempted=0 AND (
+          json_type(e.payload,'$.wakePlan') IS NULL OR (
+            e.place_id=? AND s.listener_epoch=? AND EXISTS (
+              SELECT 1 FROM json_each(e.payload,'$.wakePlan.targets') t
+              WHERE json_extract(t.value,'$.generation')=s.listener_generation
+                AND json_extract(t.value,'$.agentId')=s.listener_agent
+            )
+          )
+        )`
+            : ""
+        }
       ORDER BY s.event_seq LIMIT ?`,
         )
         .all(
@@ -383,10 +444,14 @@ export function pendingSignals(
           after,
           Number(presented),
           Number(administratorOnly),
+          JSON.stringify(exclude),
+          ...(priorityVisit
+            ? [priorityVisit.placeId, priorityVisit.visitEpoch]
+            : []),
           limit,
         )
     );
-  /** @type {(Signal & {speaker:Speaker,text:string,wallMs:number,attachments?:Attachment[],replyTo?:number})[]} */
+  /** @type {(Signal & {speaker:Speaker,text:string,wallMs:number,attachments?:Attachment[],replyTo?:number,mentions?:string[],wakePlan?:WakePlan})[]} */
   const heard = [];
   /** @type {(Signal & {resident:{agentId:string,generation:string}})[]} */
   const arrivals = [];
@@ -399,9 +464,11 @@ export function pendingSignals(
     replyTo,
     arrivedAgent,
     arrivedGeneration,
+    payload,
     ...signal
   } of rows) {
-    if (text !== null && wallMs !== null)
+    if (text !== null && wallMs !== null) {
+      const { mentions, wakePlan } = JSON.parse(payload);
       heard.push({
         ...signal,
         speaker: speaker(senderId, senderGeneration),
@@ -409,8 +476,10 @@ export function pendingSignals(
         wallMs,
         ...(replyTo !== null && { replyTo }),
         ...attachmentProjection(attachments),
+        ...(mentions && { mentions }),
+        ...(priorityVisit && wakePlan && { wakePlan }),
       });
-    else if (arrivedAgent && arrivedGeneration)
+    } else if (arrivedAgent && arrivedGeneration)
       arrivals.push({
         ...signal,
         resident: { agentId: arrivedAgent, generation: arrivedGeneration },
@@ -445,8 +514,15 @@ function attachmentProjection(raw) {
   return raw && raw !== "[]" ? { attachments: JSON.parse(raw) } : {};
 }
 
-/** @param {Database} db @param {number} after @param {number} limit @returns {Message[]} */
-export function administratorMessages(db, after, limit) {
+/** @param {Database} db @param {string} placeId @param {number} after @param {number} limit @param {number} [before] @param {boolean} [ascending] @returns {Message[]} */
+export function placeMessages(
+  db,
+  placeId,
+  after,
+  limit,
+  before = Number.MAX_SAFE_INTEGER,
+  ascending = after > 0,
+) {
   const rows =
     /** @type {(Omit<Message,"speaker"|"attachments"> & {senderId:string,senderGeneration:string,attachments:string})[]} */ (
       db
@@ -456,14 +532,61 @@ export function administratorMessages(db, after, limit) {
       json_extract(e.payload,'$.speakerVisitEpoch') AS speakerVisitEpoch,
       (SELECT count(*) FROM events reply WHERE reply.type='resident.spoke' AND reply.cause_seq=e.seq) AS replyCount
       FROM resident_speech m JOIN events e ON e.seq=m.event_seq
-      WHERE e.place_id=? AND e.seq>? ORDER BY e.seq ${after ? "ASC" : "DESC"} LIMIT ?`,
+      WHERE e.type='resident.spoke' AND e.place_id=? AND e.seq>? AND e.seq<? ORDER BY e.seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
         )
-        .all(ADMIN_ROOM, after, limit)
+        .all(placeId, after, before, limit)
     );
-  if (!after) rows.reverse();
+  if (!ascending) rows.reverse();
   return rows.map(({ senderId, senderGeneration, attachments, ...row }) => ({
     ...row,
     speaker: speaker(senderId, senderGeneration),
     ...attachmentProjection(attachments),
   }));
+}
+
+/** @param {Database} db @param {string} placeId */
+export function placeChatSummary(db, placeId) {
+  const last = db
+    .prepare(
+      `SELECT e.seq AS lastSeq, m.wall_ms AS lastAtMs,
+    substr(m.text,1,120) AS preview,m.sender_id AS senderId,m.sender_generation AS senderGeneration
+    FROM events e JOIN resident_speech m ON m.event_seq=e.seq
+    WHERE e.place_id=? AND e.type='resident.spoke' ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(placeId);
+  return last
+    ? {
+        lastSeq: Number(last.lastSeq),
+        lastAtMs: Number(last.lastAtMs),
+        preview: String(last.preview),
+        speaker: speaker(String(last.senderId), String(last.senderGeneration)),
+      }
+    : null;
+}
+
+/** @param {Database} db @param {SpeechReceipt} receipt */
+export function speechDelivery(db, receipt) {
+  const row = db
+    .prepare("SELECT payload FROM events WHERE seq=?")
+    .get(receipt.eventSeq);
+  const { wakePlan } = JSON.parse(String(row?.payload));
+  const listeners = db
+    .prepare(
+      `SELECT listener_agent AS agentId FROM resident_signals
+    WHERE event_seq=? ORDER BY listener_agent`,
+    )
+    .all(receipt.eventSeq);
+  return {
+    placeMode:
+      wakePlan?.mode ??
+      (listeners.length === 0
+        ? "empty"
+        : listeners.length === 1
+          ? "private"
+          : "group"),
+    deliveredCount: listeners.length,
+    wakeTargets: wakePlan
+      ? wakePlan.targets.map((/** @type {Resident} */ item) => item.agentId)
+      : listeners.map(({ agentId }) => agentId),
+  };
 }

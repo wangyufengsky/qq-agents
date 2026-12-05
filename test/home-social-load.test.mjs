@@ -493,3 +493,163 @@ test("synthetic history load keeps admin pages bounded and prose scoped while re
     }),
   );
 });
+
+test("the polled chat directory bounds SQLite rows and batches retained visit activity", (t) => {
+  const cfg = config(2);
+  cfg.homeSocial = { ...HOME_SOCIAL_DEFAULTS, enabled: true, retentionDays: 1 };
+  for (const agent of cfg.agents)
+    agent.home = { ...agent.home, enabled: true, social: { enabled: true } };
+  const f = fixture(t, { cfg }),
+    s = f.runtime.home.social,
+    db = s.db,
+    now = 1800000000000,
+    cutoff = now - 86400000;
+  f.runtime.now = () => now;
+  const host = s.identity("agent-0"),
+    guest = s.identity("agent-1"),
+    { visits } = seed(s, host, guest, now);
+  db.prepare("UPDATE habitat_social_visits SET ended_at=?").run(cutoff);
+  const change = db.prepare(
+    `UPDATE habitat_social_visits SET status=?,started_at=?,expires_at=?,ended_at=?,pair_key=id WHERE id=?`,
+  );
+  const cases = [
+    ["active", now + 1, null, "active"],
+    ["active", now, null, "expired"],
+    ["active", cutoff + 1, null, "expired"],
+    ["active", cutoff, null, null],
+    ["active", cutoff - 1, null, null],
+    ["ended", cutoff - 1, cutoff + 1, "ended"],
+    ["ended", now + 1, cutoff, null],
+    ["expired", now + 1, cutoff - 1, null],
+    ["expired", cutoff - 1, cutoff + 1, "expired"],
+    ["invalidated", now + 1, null, null],
+    ["ended", now + 1, cutoff - 1, null],
+    ["invalidated", cutoff - 1, cutoff + 1, "invalidated"],
+  ];
+  const expected = new Map();
+  for (const [i, [status, expiresAt, endedAt, state]] of cases.entries()) {
+    const id = visits[i];
+    change.run(status, cutoff - 2000, expiresAt, endedAt, id);
+    if (state) expected.set(id, state);
+  }
+
+  const activeId = visits[0],
+    emptyId = visits[5],
+    latestSequence = MESSAGES_PER_VISIT + EXTRA_FIRST_VISIT_MESSAGES;
+  db.prepare(
+    "UPDATE habitat_social_messages SET created_at=?,hidden_at=? WHERE visit_id=? AND sequence=?",
+  ).run(now - 100, now, activeId, latestSequence);
+  db.prepare(
+    "UPDATE habitat_social_messages SET created_at=? WHERE visit_id=? AND sequence=?",
+  ).run(now - 50, activeId, latestSequence - 1);
+  db.prepare("DELETE FROM habitat_social_messages WHERE visit_id=?").run(
+    emptyId,
+  );
+  const window = db.prepare(`INSERT INTO habitat_social_windows
+    (id,visit_id,proposer_generation,status,revision,terms_revision,terms,effective_limits,policy_revision,created_at,expires_at,deadline)
+    VALUES(?,?,?,?,?,'fixture','{}','{}',1,?,?,?)`);
+  for (const [id, visitId, status, revision, createdAt, deadline] of [
+    ["previous-window", activeId, "closed", 2, now - 2000, now - 2000],
+    ["latest-window-z", activeId, "active", 3, now - 1000, now],
+    ["same-time-window-a", activeId, "closed", 4, now - 1000, now],
+    ["different-visit-window", visits[1], "active", 5, now - 500, now + 100],
+  ])
+    window.run(
+      id,
+      visitId,
+      host.generation,
+      status,
+      revision,
+      createdAt,
+      now + 1000,
+      deadline,
+    );
+
+  function directory() {
+    const prepare = db.prepare,
+      batchSizes = [];
+    let queryCount = 0;
+    const observed = t.mock.method(db, "prepare", function (sql) {
+      assert.doesNotMatch(
+        sql,
+        /\b(body|purpose|source_labels|audience|effective_limits)\b/i,
+      );
+      const stmt = prepare.call(this, sql);
+      return {
+        all(...args) {
+          queryCount++;
+          const rows = stmt.all(...args);
+          batchSizes.push(rows.length);
+          return rows;
+        },
+        get(...args) {
+          queryCount++;
+          return stmt.get(...args);
+        },
+      };
+    });
+    try {
+      const items = s.adminChatVisits(SOCIAL_ADMIN_PRINCIPAL);
+      return { items, batchSizes, queryCount };
+    } finally {
+      observed.mock.restore();
+    }
+  }
+
+  const few = directory();
+  assert.deepEqual(few.batchSizes, [expected.size]);
+  assert.deepEqual(
+    few.items.map(({ id, state }) => [id, state]),
+    [...expected].sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  const rows = db.prepare("SELECT * FROM habitat_social_visits").all();
+  assert.deepEqual(
+    new Set(rows.filter((row) => s.retained(row, now)).map(({ id }) => id)),
+    new Set(expected.keys()),
+  );
+  for (const item of few.items)
+    assert.deepEqual(item, {
+      kind: "visit",
+      ...s.visitMeta(rows.find(({ id }) => id === item.id)),
+      ...s.adminVisitChatActivity(item.id),
+    });
+  const active = few.items.find(({ id }) => id === activeId);
+  assert.equal(active.latestSequence, latestSequence);
+  assert.equal(active.lastMessageAt, now - 100);
+  assert.deepEqual(active.window, {
+    id: "latest-window-z",
+    revision: 3,
+    state: "expired",
+  });
+  const empty = few.items.find(({ id }) => id === emptyId);
+  assert.equal(empty.latestSequence, 0);
+  assert.equal(empty.lastMessageAt, null);
+  assert.equal(empty.window, null);
+  assert.doesNotMatch(
+    JSON.stringify(few.items),
+    /LOAD_(?:PURPOSE|REASON|MESSAGE)_/,
+  );
+
+  const cap = 100;
+  const history = visits.slice(cases.length);
+  const newer = history.pop();
+  for (const id of history)
+    change.run("ended", now - 1000, now - 100, now - 100, id);
+  change.run("ended", now - 500, now - 100, now - 100, newer);
+  const many = directory();
+  assert.deepEqual(many.batchSizes, [cap]);
+  assert.equal(few.queryCount, 1);
+  assert.equal(many.queryCount, few.queryCount);
+  assert.deepEqual(
+    many.items.map(({ id }) => id),
+    [newer, ...history.sort().slice(0, cap - 2), activeId],
+    "reserve a spot for a still-active visit, then take the newest starts with stable ID ties",
+  );
+  assert.deepEqual(directory().items, many.items);
+  assert.equal(
+    db
+      .prepare("SELECT count(*) AS n FROM habitat_social_admin_access_audit")
+      .get().n,
+    0,
+  );
+});

@@ -1,4 +1,5 @@
 import { createAstralAdminChat } from "./astral-admin-chat.mjs";
+import { createAstralChatDrawer } from "./astral-chat-drawer.mjs";
 import { createAstralCamera } from "./astral-camera.mjs";
 import { byId, createAstralMap, element } from "./astral-map.mjs";
 import { createAstralPlace } from "./astral-place.mjs";
@@ -65,6 +66,7 @@ async function openWorld() {
     onWorld(current, previous) {
       const { scrollX, scrollY } = window;
       worldMap.update(current, previous, camera);
+      chatDrawer.update(current.world);
       renderRoute();
       if (scrollX !== window.scrollX || scrollY !== window.scrollY)
         window.scrollTo(scrollX, scrollY);
@@ -73,6 +75,7 @@ async function openWorld() {
       worldPage.hidden = placePage.hidden = directory.hidden = true;
       directory.open = false;
       renderedLocation = undefined;
+      chatDrawer.clear();
       adminChat.clear();
       camera.clear();
       editorSlot.close?.();
@@ -92,9 +95,16 @@ async function openWorld() {
     onSettled: data.flush,
   });
   const adminChat = createAstralAdminChat({
-    credential: data.credential,
+    credential: data.authorizedToken,
     hideAccess: data.hideAccess,
-    refresh: data.refresh,
+    residentName: (id) => worldMap.residentNames.get(id) ?? id,
+    markSeen: (id, seq) => chatDrawer.markSeen(id, seq),
+    openDrawer: (id) => chatDrawer.open(id),
+  });
+  const chatDrawer = createAstralChatDrawer({
+    chat: adminChat,
+    credential: data.authorizedToken,
+    visiblePlace: astralPlaceId,
   });
   const place = createAstralPlace({
     placePage,
@@ -130,11 +140,7 @@ async function openWorld() {
 
     let heading = byId("astral-world-title");
     if (inPlace) {
-      heading = place.update(
-        bookmark.id,
-        worldMap.residentNames,
-        bookmark.page,
-      );
+      heading = place.update(bookmark.id, bookmark.page);
       if (bookmark.open) place.openBookmark(bookmark.open);
       if (
         (entered || focus) &&
@@ -162,6 +168,7 @@ async function openWorld() {
       history.replaceState(null, "", event.oldURL);
       return;
     }
+    chatDrawer.close();
     renderRoute(true);
   });
   await data.refresh();

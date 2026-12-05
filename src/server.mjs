@@ -1,7 +1,13 @@
 import { WORLD } from "./core/world-scope.mjs";
 import { reconcileBoardWithdrawals } from "./dream/board-history.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
-import { astralWorld, savePublicBlueprint } from "./gaia/astral-world.mjs";
+import {
+  astralChatDirectory,
+  astralWorld,
+  chatResident,
+  savePublicBlueprint,
+} from "./gaia/astral-world.mjs";
+import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
 import { dreamAdmin } from "./dream/admin.mjs";
 import { DESKTOP_SCREEN_VIEW } from "./tools/names.mjs";
@@ -239,6 +245,23 @@ async function body(req, maxBytes = 1024 * 1024, form = false) {
     throw Error("INVALID_JSON_BODY", { cause });
   }
 }
+const chatPlaceId = z.string().min(1).max(128);
+const astralChatPage = z.strictObject({
+  placeId: chatPlaceId,
+  after: z.coerce.number().int().nonnegative().optional(),
+  before: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+});
+const astralChatSend = z.strictObject({
+  requestId: z.string().regex(worldRequestIdPattern),
+  placeId: chatPlaceId,
+  text: z
+    .string()
+    .max(4000)
+    .refine((value) => Boolean(value.trim())),
+  mentions: z.array(z.string().min(1).max(64)).optional(),
+});
+
 export function createServer({
   runtime,
   token,
@@ -279,8 +302,8 @@ export function createServer({
       });
       res.end(status === 304 ? undefined : JSON.stringify(data));
     };
-    const sendProjection = (data) => {
-      const etag = projectionTag(data);
+    const sendProjection = (data, scope) => {
+      const etag = projectionTag(scope ? [scope, data] : data);
       // Only the concrete representation validator authorizes reusing an
       // in-memory projection. A wildcard cannot renew a reader's lease.
       return send(data, req.headers["if-none-match"] === etag ? 304 : 200, {
@@ -840,6 +863,7 @@ export function createServer({
         }
         const action = {
           "/api/home-social/read": "adminRead",
+          "/api/home-social/lease-renew": "adminRenew",
           "/api/home-social/moderate": "moderate",
         }[url.pathname];
         if (!action) return send({ error: "NOT_FOUND" }, 404);
@@ -1961,6 +1985,43 @@ export function createServer({
           );
         }
         throw Error("INVALID_ACTION");
+      }
+      if (url.pathname === "/api/gaia/chats") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        return sendProjection({
+          ...astralChatDirectory(runtime),
+          visits:
+            (runtime.homeSocial || runtime.home?.social)?.adminChatVisits(
+              "instance-administrator",
+            ) ?? [],
+        });
+      }
+      if (url.pathname === "/api/gaia/chats/messages") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        const query = astralChatPage.parse(
+          Object.fromEntries(url.searchParams),
+        );
+        const page = runtime.gaia.publicWorld().placeChat(query.placeId, query);
+        return sendProjection(
+          {
+            ...page,
+            residents: page.residents.map(({ agentId }) =>
+              chatResident(runtime, agentId),
+            ),
+          },
+          query,
+        );
+      }
+      if (url.pathname === "/api/gaia/chats/send") {
+        if (req.method !== "POST") return deny("METHOD", 405);
+        const input = astralChatSend.parse(await readBody(32 * 1024));
+        try {
+          return send(runtime.desktopVisits.publishAstralMessage(input));
+        } catch (error) {
+          if (error.message === "GAIA_REQUEST_CONFLICT")
+            return deny(error.message, 409);
+          throw error;
+        }
       }
       if (req.method === "GET" && url.pathname === "/api/gaia/astral-world") {
         let cachedHomeOverview;

@@ -473,7 +473,10 @@ test("Society upgrades preexisting v3 tables without losing world identity or na
   downgradeWorldSchemaForTest(f.world.db, 3);
   f.restart();
   assert.equal(f.world.status().worldId, worldId);
-  assert.equal(f.world.db.prepare("PRAGMA user_version").get().user_version, 9);
+  assert.equal(
+    f.world.db.prepare("PRAGMA user_version").get().user_version,
+    10,
+  );
   assert.deepEqual(f.world.actionStatus(owner, native.requestId), native);
   f.world.setupCommunity();
   assert.equal(f.view(guest).items[0].id, bench);

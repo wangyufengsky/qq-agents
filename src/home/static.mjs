@@ -136,6 +136,7 @@ const liveFiles = new Set([
   "area-kinds.mjs",
   "astral-admin-chat.mjs",
   "astral-camera.mjs",
+  "astral-chat-drawer.mjs",
   "astral-facility.mjs",
   "astral-garden.mjs",
   "astral-map.mjs",

@@ -22,6 +22,7 @@ import {
   socialToolSchemas,
   adminOverviewSchema,
   adminReadSchema,
+  adminLeaseSchema,
   moderateSchema,
   SOCIAL_ADMIN_PRINCIPAL,
   socialTargetSchema,
@@ -50,7 +51,16 @@ function participantPolicies(
     ]),
   );
 }
+/** @param {{status:string,deadline:number|null}} window @param {number} now */
+function effectiveAdminWindowState(window, now) {
+  return window.status === "active" &&
+    window.deadline !== null &&
+    now >= window.deadline
+    ? "expired"
+    : window.status;
+}
 const HOUR = 3600000;
+const ADMIN_CHAT_VISIT_LIMIT = 100;
 const safeFailures = new Set([
   "SOURCE_RESTRICTED",
   "SOCIAL_SOURCE_DENIED",
@@ -73,6 +83,8 @@ export class HomeSocialService {
     });
     this.cursorSecret = randomBytes(32);
     this.inboxCursorSecret = randomBytes(32);
+    /** @type {Map<string,{kind:string,id:string,expiresAt:number,after:number,through:number,canContinue:boolean}>} */
+    this.adminReading = new Map();
     this.sources = sources;
   }
   /** @returns {any} */
@@ -393,7 +405,7 @@ export class HomeSocialService {
       .run(generation, day(now), scope, kind);
   }
   /** Opaque cursors bind the reader, target and current authorization version.
-   * @param {any} binding @param {number|{createdAt:number,id:string}} after */
+   * @param {any} binding @param {number|{createdAt:number,id:string}|{sequence:number,through:number}} after */
   cursor(binding, after) {
     const value = Buffer.from(JSON.stringify({ binding, after })).toString(
       "base64url",
@@ -422,15 +434,22 @@ export class HomeSocialService {
     } catch {
       throw Error("INVALID_CURSOR");
     }
+    const position = result.after;
     const positionValid =
-      binding.kind === "admin-overview" && binding.recordKind === "visit"
-        ? Number.isSafeInteger(result.after?.createdAt) &&
-          typeof result.after?.id === "string" &&
-          result.after.id.length > 0
-        : Number.isSafeInteger(result.after) && result.after >= 0;
+      binding.kind === "admin-messages"
+        ? Number.isSafeInteger(position?.sequence) &&
+          Number.isSafeInteger(position.through) &&
+          position.sequence >= 0 &&
+          position.through >= position.sequence &&
+          (position.fixed === undefined || position.fixed === true)
+        : binding.kind === "admin-overview" && binding.recordKind === "visit"
+          ? Number.isSafeInteger(position?.createdAt) &&
+            typeof position?.id === "string" &&
+            position.id.length > 0
+          : Number.isSafeInteger(position) && position >= 0;
     if (!same(result.binding, binding) || !positionValid)
       throw Error("INVALID_CURSOR");
-    return result.after;
+    return position;
   }
   /** Scan positions are private: skipped rows must not expose global row IDs.
    * @param {any} binding @param {number} after */
@@ -2085,16 +2104,176 @@ export class HomeSocialService {
       serverNow: this.runtime.now(),
     };
   }
+  /** @param {string} principal */
+  adminChatVisits(principal) {
+    this.assertAdmin(principal);
+    const now = this.runtime.now();
+    const cutoff =
+      now - this.runtime.config.homeSocial.retentionDays * 86400000;
+    // Cap before looking up activity. The message index supports one latest-row
+    // seek per selected visit, while window history takes one pass.
+    return this.db
+      .prepare(
+        `WITH directory AS MATERIALIZED (
+          SELECT id, invitation_id, host_agent_id, host_generation, guest_agent_id,
+                 guest_generation, room_id, status, revision, started_at,
+                 expires_at, ended_at, closed_reason
+          FROM habitat_social_visits
+          WHERE CASE WHEN status='active' THEN expires_at ELSE coalesce(ended_at,0) END > ?
+          ORDER BY (status='active' AND expires_at>?) DESC, started_at DESC, id
+          LIMIT ?
+        ),
+        windows AS (
+          SELECT visit_id,id,revision,status,deadline,
+                 row_number() OVER (PARTITION BY visit_id ORDER BY created_at DESC,rowid) AS position
+          FROM habitat_social_windows
+          WHERE visit_id IN (SELECT id FROM directory)
+        )
+        SELECT d.*, m.sequence, m.created_at AS last_message_at,
+               w.id AS window_id, w.revision AS window_revision,
+               w.status AS window_status, w.deadline AS window_deadline
+        FROM directory d
+        LEFT JOIN habitat_social_messages m ON m.rowid=(
+          SELECT rowid FROM habitat_social_messages
+          WHERE visit_id=d.id ORDER BY sequence DESC LIMIT 1
+        )
+        LEFT JOIN windows w ON w.visit_id=d.id AND w.position=1
+        ORDER BY d.started_at DESC,d.id`,
+      )
+      .all(cutoff, now, ADMIN_CHAT_VISIT_LIMIT)
+      .map((/** @type {any} */ row) => ({
+        kind: "visit",
+        ...this.visitMeta(row),
+        latestSequence: row.sequence ?? 0,
+        lastMessageAt: row.last_message_at ?? null,
+        window: row.window_id
+          ? {
+              id: row.window_id,
+              revision: row.window_revision,
+              state: effectiveAdminWindowState(
+                { status: row.window_status, deadline: row.window_deadline },
+                now,
+              ),
+            }
+          : null,
+      }));
+  }
+
+  /** @param {string} visitId */
+  adminVisitChatActivity(visitId) {
+    const message = this.db
+      .prepare(
+        `SELECT sequence,created_at FROM habitat_social_messages
+      WHERE visit_id=? ORDER BY sequence DESC LIMIT 1`,
+      )
+      .get(visitId);
+    const window = this.db
+      .prepare(
+        `SELECT id,revision,status,deadline FROM habitat_social_windows
+      WHERE visit_id=? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(visitId);
+    return {
+      latestSequence: message?.sequence ?? 0,
+      lastMessageAt: message?.created_at ?? null,
+      window: window
+        ? {
+            id: window.id,
+            revision: window.revision,
+            state: effectiveAdminWindowState(window, this.runtime.now()),
+          }
+        : null,
+    };
+  }
+
+  /** @param {{kind:string,id:string,after:number,through:number}} page @param {any} row */
+  adminPageVersion(page, row) {
+    if (page.kind === "invitation") return String(row.revision);
+    const states = this.db
+      .prepare(
+        `SELECT sequence,revision,hidden_at,retracted_at,body_cleared_at
+      FROM habitat_social_messages WHERE visit_id=? AND sequence>? AND sequence<=?
+      ORDER BY sequence`,
+      )
+      .all(page.id, page.after, page.through);
+    return JSON.stringify([this.retained(row), states]);
+  }
+
+  /** @param {number} now */
+  expireAdminReading(now) {
+    for (const [auditId, lease] of this.adminReading)
+      if (lease.expiresAt <= now) this.adminReading.delete(auditId);
+  }
+
+  /** @param {string} principal @param {string} kind @param {string} id @param {string} auditId */
+  adminReadLease(principal, kind, id, auditId) {
+    const lease = this.adminReading.get(auditId);
+    if (
+      !lease ||
+      lease.kind !== kind ||
+      lease.id !== id ||
+      !this.db
+        .prepare(
+          `SELECT 1 FROM habitat_social_admin_access_audit
+          WHERE id=? AND target_kind=? AND target_id=? AND principal=?
+          AND action='read' AND authorized=1 AND outcome='success'`,
+        )
+        .get(auditId, kind, id, principal)
+    )
+      throw Error("AUDIENCE_DENIED");
+    return lease;
+  }
+
+  /** @param {string} principal @param {unknown} input */
+  adminRenew(principal, input) {
+    this.assertAdmin(principal);
+    const a = adminLeaseSchema.parse(input);
+    const now = this.runtime.now();
+    this.expireAdminReading(now);
+    const lease = this.adminReadLease(principal, a.kind, a.id, a.auditId);
+    const row = this.db
+      .prepare(
+        a.kind === "visit"
+          ? "SELECT * FROM habitat_social_visits WHERE id=?"
+          : "SELECT * FROM habitat_social_invitations WHERE id=?",
+      )
+      .get(a.id);
+    if (
+      !row ||
+      !(a.kind === "visit"
+        ? this.retained(row, now)
+        : this.invitationRetained(row))
+    )
+      throw Error("AUDIENCE_DENIED");
+    lease.expiresAt = now + 30_000;
+    return {
+      lease: { expiresAt: lease.expiresAt },
+      pageVersion: this.adminPageVersion(lease, row),
+      policyRevision: this.policy().revision,
+      ...(a.kind === "visit" && {
+        visitRevision: row.revision,
+        state: this.visitMeta(row).state,
+        ...this.adminVisitChatActivity(a.id),
+      }),
+    };
+  }
+
   /** Each page audits before returning any body; parse and authorization failures are audited too.
    * @param {any} principal @param {any} input */
   adminRead(principal, input) {
     let a, output;
+    /** @type {any} */
+    let row;
+    let start = 0,
+      through = 0,
+      canContinue = false;
     try {
       this.assertAdmin(principal);
       a = adminReadSchema.parse(input);
       const now = this.runtime.now();
+      this.expireAdminReading(now);
       if (a.kind === "invitation") {
-        const row = this.db
+        row = this.db
           .prepare("SELECT * FROM habitat_social_invitations WHERE id=?")
           .get(a.id);
         if (!row || !this.invitationRetained(row))
@@ -2103,31 +2282,63 @@ export class HomeSocialService {
           ...this.invitationMeta(row),
           purpose: row.purpose,
           ...(row.reason ? { reason: row.reason } : {}),
-          lease: { expiresAt: now + 15000 },
+          lease: { expiresAt: now + 30_000 },
           permittedActions: [],
         };
       } else {
-        const row = this.db
+        row = this.db
           .prepare("SELECT * FROM habitat_social_visits WHERE id=?")
           .get(a.id);
         if (!row) throw Error("AUDIENCE_DENIED");
-        const binding = {
-            kind: "admin-messages",
-            visitId: a.id,
-            revision: row.revision,
-            policy: this.policy().revision,
-          },
-          after = this.after(a.cursor, binding),
-          rows = this.db
+        const binding = { kind: "admin-messages", visitId: a.id };
+        const { latestSequence } = this.adminVisitChatActivity(a.id);
+        const retained = this.retained(row, now);
+        const range = this.db.prepare(
+          "SELECT * FROM habitat_social_messages WHERE visit_id=? AND sequence>? AND sequence<=? ORDER BY sequence LIMIT ?",
+        );
+        let boundary = a.cursor
+          ? this.after(a.cursor, binding)
+          : { sequence: 0, through: latestSequence };
+        if (a.continueFrom) {
+          const lease = this.adminReadLease(
+            principal,
+            a.kind,
+            a.id,
+            a.continueFrom,
+          );
+          if (!retained || !lease.canContinue) throw Error("AUDIENCE_DENIED");
+          const tail = this.db
             .prepare(
-              "SELECT * FROM habitat_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
+              "SELECT sequence FROM habitat_social_messages WHERE visit_id=? AND sequence>? ORDER BY sequence LIMIT ?",
             )
-            .all(a.id, after, a.limit + 1),
-          items = rows
-            .slice(0, a.limit)
-            .map((/** @type {any} */ m) =>
-              this.retained(row) ? m : { ...m, body: "", body_cleared_at: now },
-            );
+            .all(a.id, lease.through, a.limit);
+          boundary = {
+            sequence: lease.after,
+            through: tail.at(-1)?.sequence ?? lease.through,
+            fixed: true,
+          };
+        }
+        // Recheck the full visible window so a concurrent hide cannot leave old text on screen.
+        const rows = range.all(
+          a.id,
+          boundary.sequence,
+          boundary.through,
+          boundary.fixed ? -1 : a.limit + 1,
+        );
+        const messages = boundary.fixed ? rows : rows.slice(0, a.limit);
+        start = boundary.sequence;
+        through = messages.at(-1)?.sequence ?? start;
+        const nextCursor =
+          !boundary.fixed && rows.length > a.limit
+            ? this.cursor(binding, {
+                sequence: through,
+                through: boundary.through,
+              })
+            : null;
+        canContinue = Boolean((a.cursor || a.continueFrom) && !nextCursor);
+        const items = messages.map((/** @type {any} */ m) =>
+          retained ? m : { ...m, body: "", body_cleared_at: now },
+        );
         const grant = this.db
             .prepare("SELECT * FROM habitat_social_grants WHERE visit_id=?")
             .get(a.id),
@@ -2138,6 +2349,7 @@ export class HomeSocialService {
             .get(a.id);
         output = {
           ...this.visitMeta(row),
+          latestSequence,
           messages: items.map((/** @type {any} */ m) => ({
             messageId: m.id,
             sequence: m.sequence,
@@ -2181,18 +2393,16 @@ export class HomeSocialService {
             ? {
                 id: window.id,
                 revision: window.revision,
-                state: window.status,
+                state: effectiveAdminWindowState(window, now),
                 termsRevision: window.terms_revision,
                 effectiveLimits: parse(window.effective_limits),
                 deadline: window.deadline,
                 closeReason: window.closed_reason,
               }
             : null,
-          nextCursor:
-            rows.length > a.limit
-              ? this.cursor(binding, items.at(-1).sequence)
-              : null,
-          lease: { expiresAt: now + 15000 },
+          nextCursor,
+          ...(a.continueFrom && { pageCursor: this.cursor(binding, boundary) }),
+          lease: { expiresAt: now + 30_000 },
           permittedActions:
             row.status === "active"
               ? ["terminate-visit", "hide-message", "close-window"]
@@ -2222,7 +2432,21 @@ export class HomeSocialService {
       authorized: true,
       outcome: "success",
     });
-    return { ...output, auditId, policyRevision: this.policy().revision };
+    const lease = {
+      kind: a.kind,
+      id: a.id,
+      after: start,
+      through,
+      canContinue,
+      expiresAt: output.lease.expiresAt,
+    };
+    this.adminReading.set(auditId, lease);
+    return {
+      ...output,
+      auditId,
+      pageVersion: this.adminPageVersion(lease, row),
+      policyRevision: this.policy().revision,
+    };
   }
   /** @param {any} principal @param {any} input */
   moderate(principal, input) {

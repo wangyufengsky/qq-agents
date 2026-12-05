@@ -7,6 +7,7 @@ export function dropResidentSchemaForTest(db) {
     DROP TABLE resident_signals;
     DROP TABLE resident_speech;
     DROP INDEX resident_bubble_replies;
+    DROP INDEX events_place_speech;
     DROP TABLE resident_admin_receipts;
     DROP TABLE resident_admin_budget;
     ALTER TABLE avatars DROP COLUMN visit_epoch;

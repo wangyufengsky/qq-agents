@@ -236,3 +236,47 @@ test("room speech freezes approved attachment descriptors without storing arbitr
     /DESKTOP_ATTACHMENT_INVALID/,
   );
 });
+
+test("v9 speech and its presented evidence survive the v10 archive migration", (t) => {
+  const f = fixture(t);
+  move(f.world, "a", "hall", "to-old-desk");
+  door(f.world, "a", "enter", "enter-old-desk");
+  const speech = { requestId: "old-world-speech", text: "Keep my old receipt" };
+  const original = f.world.publishAdministratorSpeech(speech, () => {});
+  const ids = [original.eventSeq];
+  f.world.markResidentSignals("a", "a-1", ids, "submitting");
+  f.world.markResidentSignals("a", "a-1", ids, "presented");
+  f.world.db.exec(`DROP INDEX resident_unarchived_signals;
+    DROP INDEX events_place_speech;
+    ALTER TABLE resident_signals DROP COLUMN archived;
+    ALTER TABLE resident_signals DROP COLUMN priority_attempted;
+    PRAGMA user_version=9;`);
+  const upgraded = f.reopen();
+  assert.equal(
+    upgraded.db.prepare("PRAGMA user_version").get().user_version,
+    10,
+  );
+  assert.deepEqual(
+    upgraded.publishAdministratorPlaceSpeech("admin-room", speech, () =>
+      assert.fail(),
+    ),
+    {
+      worldReceipt: original,
+      delivery: { placeMode: "private", deliveredCount: 1, wakeTargets: ["a"] },
+    },
+  );
+  assert.equal(
+    upgraded.presentedResidentSpeech("a", "a-1", { unarchived: true })[0]
+      .eventSeq,
+    original.eventSeq,
+  );
+  upgraded.acknowledgeResidentArchive("a", "a-1", ids);
+  assert.deepEqual(
+    upgraded.presentedResidentSpeech("a", "a-1", { unarchived: true }),
+    [],
+  );
+  assert.equal(
+    upgraded.presentedResidentSpeech("a", "a-1")[0].eventSeq,
+    original.eventSeq,
+  );
+});

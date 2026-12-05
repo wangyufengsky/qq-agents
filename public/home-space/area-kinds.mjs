@@ -30,7 +30,7 @@
  * @property {Furniture} furniture
  * @property {string[]} actions
  * @property {Point[]} residentSlots
- * @property {{plots?:boolean,roomChat?:boolean}} panels
+ * @property {{plots?:boolean}} panels
  * @property {{facility:"local"|"garden",sceneType:string,editLabel?:string}} openParams
  * @property {{layout?:LayoutRoute,worldDestination?:boolean,ownedRoom?:boolean}} route
  * @property {{base:Decoration[],always:Decoration[],tagline?:boolean}} decorations
@@ -566,7 +566,6 @@ export const areaKinds = {
     ...defaults,
     label: "桌面小窝",
     surface: "room-shell",
-    panels: { roomChat: true },
     decorations: interiorDecorations,
   },
 };

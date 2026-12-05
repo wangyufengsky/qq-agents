@@ -16,8 +16,8 @@ import { residentSchema } from "./resident-signals.mjs";
 import { worldDoorSchema } from "./world-door.mjs";
 
 const applicationId = 0x47414941;
-// Version 9 binds world speech and resident delivery to durable visit epochs.
-const schemaVersion = 9;
+// Version 10 tracks individual archival and group floor attempts across restarts.
+const schemaVersion = 10;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -202,6 +202,10 @@ export function openWorldDatabase(
             upgradePropertyOwnership(db);
           }
           if (info.version < 9) db.exec(residentSchema + worldDoorSchema);
+          if (info.version < 10)
+            db.exec(`ALTER TABLE resident_signals ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+              ALTER TABLE resident_signals ADD COLUMN priority_attempted INTEGER NOT NULL DEFAULT 0;
+              CREATE INDEX resident_unarchived_signals ON resident_signals(listener_id,state,event_seq) WHERE archived=0;`);
           db.exec(
             `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
           );
@@ -210,7 +214,12 @@ export function openWorldDatabase(
         db.exec("PRAGMA foreign_keys=ON");
       }
     }
-    db.exec(gardenHistorySchema + astralTopologySchema);
+    db.exec(
+      gardenHistorySchema +
+        astralTopologySchema +
+        `
+      CREATE INDEX IF NOT EXISTS events_place_speech ON events(place_id,seq) WHERE type='resident.spoke';`,
+    );
     return db;
   } catch (error) {
     db.close();

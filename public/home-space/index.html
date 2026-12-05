@@ -43,6 +43,15 @@
           <a href="/home-space/stories/?shelf=library">故事书架</a>
         </nav>
         <div class="astral-header-end">
+          <button
+            id="astral-chat-open"
+            type="button"
+            aria-haspopup="dialog"
+            hidden
+          >
+            世界对话
+            <span id="astral-chat-dot" aria-hidden="true" hidden></span>
+          </button>
           <details id="astral-home-directory" hidden>
             <summary>小窝目录</summary>
             <ul>
@@ -123,10 +132,45 @@
             <p id="astral-topology-status" role="status"></p>
             <ul id="astral-places" class="astral-list"></ul>
             <div id="astral-residents"></div>
+            <section id="astral-active-chats" hidden>
+              <h2>近期活跃对话</h2>
+              <ul class="astral-chat-directory"></ul>
+            </section>
           </aside>
         </section>
         <section id="astral-place" class="astral-place" hidden></section>
       </main>
+      <dialog
+        id="astral-chat-drawer"
+        class="astral-dialog"
+        aria-labelledby="astral-chat-title"
+      >
+        <div class="astral-room-dialog-head">
+          <h2 id="astral-chat-title">世界对话</h2>
+          <button
+            id="astral-chat-close"
+            type="button"
+            aria-label="关闭世界对话"
+          >
+            ×
+          </button>
+        </div>
+        <div class="astral-chat-layout">
+          <nav aria-label="对话目录">
+            <label
+              >筛选
+              <select id="astral-chat-filter">
+                <option value="all">全部</option>
+                <option value="place">场所</option>
+                <option value="visit">串门</option>
+              </select></label
+            >
+            <p id="astral-chat-directory-status" role="status"></p>
+            <ul id="astral-chat-directory" class="astral-chat-directory"></ul>
+          </nav>
+          <div id="astral-chat-pane"></div>
+        </div>
+      </dialog>
       <dialog
         id="astral-furniture"
         class="astral-dialog"

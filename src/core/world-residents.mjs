@@ -10,6 +10,7 @@ import { isEmptyDesktopGrantListing } from "../home/desktop-local-grant.mjs";
 import { gardenSnapshotAttachment } from "../home/desktop-attachments.mjs";
 import { gaiaRestInputSchema } from "../tools/gaia-definitions.mjs";
 import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
+import { ADMIN_ROOM } from "../gaia/resident-signals.mjs";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { retireSession } from "./session-records.mjs";
@@ -20,6 +21,7 @@ import { rhythmStatus } from "./rhythm.mjs";
 
 const modelBatchSize = 12;
 const admissionCooldownMs = 5_000;
+const floorDelayMs = 6_000;
 
 const grantId = z.uuid();
 const ref = z.uuid();
@@ -83,6 +85,7 @@ export class WorldResidents {
   constructor(runtime) {
     this.runtime = runtime;
     this.wakes = new Map();
+    this.floorTurns = new Set();
   }
 
   enabled(agentId) {
@@ -105,6 +108,143 @@ export class WorldResidents {
     return true;
   }
 
+  status(agent, persist = false) {
+    const r = this.runtime;
+    if (!r.writable(agent, WORLD)) return "paused";
+    if (roleRest(r, agent)) return "resting";
+    if (rhythmStatus(r, agent, persist).state === "sleeping") return "sleeping";
+    if (
+      roleTurnBusy(r, agent.id) ||
+      r.dreams.busy(agent.id) ||
+      r.games.busy(agent.backendId)
+    )
+      return "busy";
+    return "available";
+  }
+
+  resting(agentId) {
+    const state = this.runtime.memory.bind(agentId).state(WORLD);
+    return this.runtime.now() < (state.worldRestUntil ?? 0);
+  }
+
+  chooseFloor(world, placeId, text, listeners) {
+    if (world.clockState().paused) return [];
+    const lower = text.toLocaleLowerCase();
+    const byId = new Map(
+      this.runtime.config.agents.map((agent) => [agent.id, agent]),
+    );
+    const participation = new Map(
+      world.db
+        .prepare(
+          `SELECT m.sender_id AS agentId,
+      m.sender_generation AS generation,MAX(e.seq) AS recent
+      FROM events e JOIN resident_speech m ON m.event_seq=e.seq
+      WHERE e.place_id=? AND e.type='resident.spoke' AND m.sender_id<>''
+      GROUP BY m.sender_id,m.sender_generation`,
+        )
+        .all(placeId)
+        .map((row) => [row.generation, Number(row.recent)]),
+    );
+    const previous = world.db
+      .prepare(
+        `SELECT json_extract(payload,'$.wakePlan.targets[0].agentId') AS agentId
+      FROM events WHERE place_id=? AND type='resident.spoke'
+        AND json_extract(payload,'$.wakePlan.staggered')=1
+      ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(placeId)?.agentId;
+    const start =
+      (listeners.findIndex(({ agentId }) => agentId === previous) + 1) %
+      listeners.length;
+    return listeners
+      .flatMap((listener, index) => {
+        const agent = byId.get(listener.agentId);
+        if (
+          !agent ||
+          !this.enabled(agent.id) ||
+          this.status(agent) !== "available" ||
+          this.resting(agent.id)
+        )
+          return [];
+        return [
+          {
+            listener,
+            named: [agent.name, ...(agent.aliases ?? [])].some(
+              (name) => name && lower.includes(name.toLocaleLowerCase()),
+            ),
+            recent: participation.get(listener.generation) ?? 0,
+            order: (index + listeners.length - start) % listeners.length,
+          },
+        ];
+      })
+      .sort(
+        (a, b) =>
+          Number(b.named) - Number(a.named) ||
+          b.recent - a.recent ||
+          a.order - b.order,
+      )
+      .slice(0, 2)
+      .map(({ listener }) => listener);
+  }
+
+  prioritySpeech(world, presence, resting, cooling, now) {
+    const ready = [],
+      held = [];
+    const candidates = world.pendingResidentSignals(
+      presence.agentId,
+      presence.generation,
+      -1,
+      { priorityVisit: presence },
+    ).heard;
+    for (const item of candidates) {
+      const plan = item.wakePlan;
+      if (!plan) {
+        if (!cooling) ready.push(item);
+        continue;
+      }
+      if (!plan.staggered) {
+        ready.push(item);
+        continue;
+      }
+      const [first, backup] = plan.targets;
+      if (first.agentId === presence.agentId) {
+        if (
+          !resting &&
+          !world.residentBackupAnswered(item.placeId, item.eventSeq, backup)
+        )
+          ready.push(item);
+        continue;
+      }
+      const { answered, attempted } = world.residentFloorState(
+        item.placeId,
+        item.eventSeq,
+      );
+      if (answered) continue;
+      const key = presence.worldId + ":" + item.eventSeq;
+      const current = world
+        .residentsAt(item.placeId)
+        .find(({ agentId }) => agentId === first.agentId);
+      const firstIsHere =
+        current?.generation === first.generation &&
+        current.visitEpoch === first.visitEpoch;
+      const firstCanTakeFloor =
+        firstIsHere &&
+        this.status(this.runtime.agent(first.agentId)) === "available" &&
+        !this.resting(first.agentId);
+      if (
+        now < item.wallMs + floorDelayMs ||
+        (firstIsHere && this.floorTurns.has(key)) ||
+        (!attempted.has(first.agentId) && firstCanTakeFloor)
+      ) {
+        held.push(item.eventSeq);
+      } else if (!resting) ready.push(item);
+    }
+    return {
+      ready: ready.slice(0, modelBatchSize),
+      exclude: [...held, ...ready.map(({ eventSeq }) => eventSeq)],
+    };
+  }
+
   tick() {
     const r = this.runtime;
     for (const agent of r.config.agents) {
@@ -113,17 +253,20 @@ export class WorldResidents {
       if (!world || world.clockState().paused) continue;
       const presence = world.residentPresence(agent.id);
       const state = this.prepareIdentity(agent.id, presence);
-      if (
-        !r.writable(agent, WORLD) ||
-        r.dreams.busy(agent.id) ||
-        roleRest(r, agent) ||
-        rhythmStatus(r, agent, true).state === "sleeping" ||
-        r.games.busy(agent.backendId)
-      )
-        continue;
+      if (this.status(agent, true) !== "available") continue;
       const now = r.now();
       this.archiveHeard(world, presence);
-      if (now < (state.worldNextWakeAt ?? 0)) continue;
+      const cooling = now < (state.worldNextWakeAt ?? 0);
+      const resting = this.resting(agent.id);
+      const { ready: adminSpeech, exclude } = this.prioritySpeech(
+        world,
+        presence,
+        resting,
+        cooling,
+        now,
+      );
+      const administrator = adminSpeech.length > 0;
+      if (cooling && !administrator) continue;
       const wake = this.wakes.get(agent.id);
       const local = sameVisit(wake?.presence, presence)
         ? [...wake.signals]
@@ -136,18 +279,10 @@ export class WorldResidents {
       if (invitation)
         local.push({ kind: "invitation", requestId: invitation.id });
       const explicitWake = local.length > 0;
-      const adminSpeech = world.pendingResidentSignals(
-        agent.id,
-        presence.generation,
-        modelBatchSize,
-        { administratorOnly: true },
-      ).heard;
       const policy = r.config.desktopHome;
-      const administrator = adminSpeech.length > 0;
       const ownerInteraction = local.some(
         ({ kind }) => kind === "owner-pet" || kind === "owner-move",
       );
-      const resting = now < (state.worldRestUntil ?? 0);
       if (resting && !administrator && !ownerInteraction) continue;
       const mode = residentLifeMode(r.config.gaia, agent.id);
       const worldLife = mode === "world";
@@ -192,25 +327,42 @@ export class WorldResidents {
           ? world.pendingResidentSignals(
               agent.id,
               presence.generation,
-              modelBatchSize,
+              modelBatchSize - adminSpeech.length,
+              { exclude },
             )
           : { heard: [], arrivals: [] };
-      const ordinary = [
-        ...batch.heard.filter((m) => !m.speaker.administrator),
-        ...batch.arrivals,
-      ]
-        .sort((a, b) => a.eventSeq - b.eventSeq)
-        .slice(0, modelBatchSize - adminSpeech.length);
-      const heard = [
-        ...adminSpeech,
-        ...batch.heard.filter((item) => ordinary.includes(item)),
-      ].sort((a, b) => a.eventSeq - b.eventSeq);
-      const arrivals = batch.arrivals.filter((item) => ordinary.includes(item));
+      // A waiting resident reply still opens an ordinary turn behind passive
+      // administrator chatter. Keep the rest of the batch in receipt order.
+      if (
+        !administrator &&
+        batch.heard.length === modelBatchSize &&
+        batch.heard.every((item) => item.speaker.administrator)
+      ) {
+        const ordinary = world.pendingResidentSignals(
+          agent.id,
+          presence.generation,
+          1,
+          { ordinaryOnly: true },
+        );
+        if (ordinary.heard.length || ordinary.arrivals.length) {
+          batch.heard.pop();
+          batch.heard.push(...ordinary.heard);
+          batch.arrivals.push(...ordinary.arrivals);
+        }
+      }
+      const heard = [...adminSpeech, ...batch.heard].sort(
+        (a, b) => a.eventSeq - b.eventSeq,
+      );
+      const arrivals = batch.arrivals;
       const life =
         useSharedModelBudget && worldLife && r.subject.lifeHasPriority(agent)
           ? r.gaiaLife.next(agent)
           : null;
-      const hasSignals = heard.length || arrivals.length || life;
+      const hasSignals =
+        adminSpeech.length ||
+        batch.heard.some((item) => !item.speaker.administrator) ||
+        arrivals.length ||
+        life;
       if (
         !hasSignals &&
         !explicitWake &&
@@ -228,13 +380,36 @@ export class WorldResidents {
         worldAutonomyAt: now + policy.autonomyMinutes * 60_000,
       });
       if (explicitWake) this.wakes.delete(agent.id);
+      const floorKeys = adminSpeech.flatMap(({ eventSeq, wakePlan }) => {
+        if (!wakePlan?.staggered) return [];
+        world.attemptResidentFloor(agent.id, presence.generation, eventSeq);
+        const key = presence.worldId + ":" + eventSeq;
+        this.floorTurns.add(key);
+        return [key];
+      });
       const turn = {
         world,
         presence,
         local: explicitWake ? local : undefined,
         useSharedModelBudget,
-        heard,
+        heard: heard.map(({ wakePlan: _wakePlan, ...item }) => item),
         arrivals,
+        worldFloor: adminSpeech.flatMap(({ eventSeq, wakePlan }) =>
+          wakePlan
+            ? [
+                {
+                  eventSeq,
+                  mode: wakePlan.mode,
+                  ...(wakePlan.staggered && {
+                    position:
+                      wakePlan.targets[0].agentId === agent.id
+                        ? "first"
+                        : "second",
+                  }),
+                },
+              ]
+            : [],
+        ),
         signalIds: [...heard, ...arrivals].map(({ eventSeq }) => eventSeq),
         admission: {
           used,
@@ -245,11 +420,15 @@ export class WorldResidents {
         },
       };
       r.trackJob(
-        r.wake(agent.id, WORLD, {
-          worldTurn: turn,
-          ...(life && {
-            reasons: [{ reason: "gaia-life", candidateId: life.id }],
+        Promise.resolve(
+          r.wake(agent.id, WORLD, {
+            worldTurn: turn,
+            ...(life && {
+              reasons: [{ reason: "gaia-life", candidateId: life.id }],
+            }),
           }),
+        ).finally(() => {
+          for (const key of floorKeys) this.floorTurns.delete(key);
         }),
         agent.id,
       );
@@ -402,7 +581,11 @@ export class WorldResidents {
     }
     const adminHeard = new Map();
     for (const item of heardInput) {
-      if (item.speaker?.administrator !== true || typeof item.text !== "string")
+      if (
+        item.placeId !== ADMIN_ROOM ||
+        item.speaker?.administrator !== true ||
+        typeof item.text !== "string"
+      )
         continue;
       if (item.sourceId) adminHeard.set(item.sourceId, item.text);
       if (item.id) adminHeard.set(item.id, item.text);
@@ -416,6 +599,12 @@ export class WorldResidents {
         venue,
         earlier,
         heard: heardInput,
+        worldFloor: ctx.worldTurn.worldFloor?.length
+          ? {
+              opportunities: ctx.worldTurn.worldFloor,
+              guidance: "如果同伴已经回答，可以自然补充，也可以保持沉默。",
+            }
+          : undefined,
         arrivals,
         local: currentLocal?.length ? currentLocal : undefined,
         door: doorState,
@@ -442,15 +631,10 @@ export class WorldResidents {
 
   archiveHeard(world, presence) {
     const memory = this.runtime.memory.bind(presence.agentId);
-    const state = memory.state(WORLD);
     const heard = world.presentedResidentSpeech(
       presence.agentId,
       presence.generation,
-      {
-        after: state.worldArchiveThrough ?? 0,
-        afterAdministrator:
-          state.worldArchiveAdminThrough ?? state.worldArchiveThrough ?? 0,
-      },
+      { unarchived: true },
     );
     if (!heard.length) return;
     memory.store.transaction(() => {
@@ -471,20 +655,13 @@ export class WorldResidents {
           },
         });
       }
-      memory.setState(WORLD, {
-        ...state,
-        worldArchiveThrough:
-          heard.filter((item) => !item.speaker.administrator).at(-1)
-            ?.eventSeq ??
-          state.worldArchiveThrough ??
-          0,
-        worldArchiveAdminThrough:
-          heard.filter((item) => item.speaker.administrator).at(-1)?.eventSeq ??
-          state.worldArchiveAdminThrough ??
-          state.worldArchiveThrough ??
-          0,
-      });
     });
+    // The ledgers are separate. A crash between commits replays the same dedupe keys.
+    world.acknowledgeResidentArchive(
+      presence.agentId,
+      presence.generation,
+      heard.map(({ eventSeq }) => eventSeq),
+    );
   }
 
   recentHeard(presence) {
@@ -690,6 +867,9 @@ export class WorldResidents {
         )
           throw Error("DESKTOP_VISIT_UNAVAILABLE");
       },
+      turn.worldFloor
+        .filter(({ position }) => position === "second")
+        .map(({ eventSeq }) => eventSeq),
     );
     turn.speechRequest = speech.requestId;
     return receipt;
