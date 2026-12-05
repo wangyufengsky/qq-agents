@@ -196,6 +196,11 @@ export const adminOverviewSchema = z
 export const adminReadSchema = z
   .object({ kind: z.enum(["invitation", "visit"]), id, ...pagination })
   .strict();
+export const adminLeaseSchema = z.strictObject({
+  kind: z.enum(["invitation", "visit"]),
+  id,
+  auditId: z.uuid(),
+});
 export const moderateSchema = z
   .object({
     policyRevision: homeRevision,

@@ -1,5 +1,5 @@
 // @ts-check
-import { ADMIN_ROOM, PORCH } from "./resident-signals.mjs";
+import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
 import { z } from "zod";
 import { HomeStore } from "../home/store.mjs";
 import { residentArt } from "../home/resident-art.mjs";
@@ -47,7 +47,7 @@ function occupants(runtime, db, placeId) {
     SELECT a.agent_id,a.room_id,e.place_id FROM avatars a
     JOIN entities e ON e.id=a.entity_id
     JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation AND h.active=1
-    WHERE (? IS NULL OR e.place_id=?)
+    WHERE a.resident_active=1 AND (? IS NULL OR e.place_id=?)
     ORDER BY a.agent_id`,
     )
     .all(placeId ?? null, placeId ?? null)) {
@@ -350,6 +350,66 @@ function mapSlots(db) {
   return slots;
 }
 
+/** @param {Db} db @param {ReturnType<typeof occupants>} roles */
+function visiblePlaces(db, roles) {
+  const rooms = new Map([...roles.values()].map((v) => [v.roomId, v.resident]));
+  return db
+    .prepare(
+      `SELECT p.id,p.access,COALESCE(i.label,s.label) AS label FROM places p
+    LEFT JOIN creation_spaces s ON s.place_id=p.id
+    LEFT JOIN habitat_world_islands i ON i.place_id=p.id ORDER BY p.id`,
+    )
+    .all()
+    .flatMap((row) => {
+      const id = String(row.id),
+        owner = rooms.get(id);
+      const adminRoom = id === ADMIN_ROOM && row.access === "administrator";
+      if (row.access !== "public" && !owner && !adminRoom) return [];
+      const area = owner
+        ? { kind: "room", name: owner.name + "的房间" }
+        : publicArea(id, row.label);
+      return [{ id, ...area, owner, adminRoom }];
+    });
+}
+
+/** @param {any} runtime @param {string} agentId */
+export function chatResident(runtime, agentId) {
+  const agent = runtime.config.agents.find(
+    (/** @type {any} */ entry) => entry.id === agentId,
+  );
+  const controller = runtime.worldResidents;
+  const status = agent && controller ? controller.status(agent) : "paused";
+  return {
+    agentId,
+    name: agent?.name ?? agentId,
+    status:
+      status === "available" && controller?.resting(agentId)
+        ? "resting"
+        : status,
+  };
+}
+
+/** @param {any} runtime */
+export function astralChatDirectory(runtime) {
+  return runtime.gaia.readLayoutSnapshot(() => {
+    /** @type {Db} */
+    const db = runtime.gaia.layoutDatabase();
+    const roles = occupants(runtime, db);
+    return {
+      worldId: String(db.prepare("SELECT id FROM world").get()?.id),
+      places: visiblePlaces(db, roles).map(({ id, kind, name }) => ({
+        id,
+        kind,
+        name,
+        residents: atPlace(roles, id).map(({ id }) =>
+          chatResident(runtime, id),
+        ),
+        chatSummary: placeChatSummary(db, id),
+      })),
+    };
+  });
+}
+
 /**
  * @param {any} runtime
  * @param {() => ReturnType<import("../home/service.mjs").HomeService["overview"]>} [readOverview]
@@ -366,7 +426,6 @@ export function astralWorld(
     /** @type {Db} */
     const db = runtime.gaia.layoutDatabase();
     const threshold = world && door.snapshot();
-    const room = world && runtime.desktopVisits.worldRoomState();
     const doorSign = threshold && {
       mode: threshold.mode,
       online: threshold.online,
@@ -387,75 +446,51 @@ export function astralWorld(
     );
     const roles = occupants(runtime, db);
     const slots = mapSlots(db);
-    const rooms = new Map(
-      [...roles.values()].map((v) => [v.roomId, v.resident]),
-    );
     const livingExists = db
       .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
       .get();
-    const places = db
-      .prepare(
-        `SELECT p.id,p.access,COALESCE(i.label,s.label) AS label FROM places p
-      LEFT JOIN creation_spaces s ON s.place_id=p.id
-      LEFT JOIN habitat_world_islands i ON i.place_id=p.id ORDER BY p.id`,
-      )
-      .all()
-      .flatMap((row) => {
-        const id = String(row.id),
-          owner = rooms.get(id);
-        const adminRoom = id === ADMIN_ROOM && row.access === "administrator";
-        if (row.access !== "public" && !owner && !adminRoom) return [];
-        const { kind, name } = owner
-          ? { kind: "room", name: owner.name + "的房间" }
-          : publicArea(id, row.label);
+    const places = visiblePlaces(db, roles).map(
+      ({ id, kind, name, owner, adminRoom }) => {
         const garden =
           kind === "garden" ? bedsAndServices(db, true) : undefined;
         const ownerStatus =
           owner && runtime.home.residentState(runtime.agent(owner.id));
         const ownerTagline = owner && roomNameplates[owner.id].tagline;
         const mapSlot = slots.get(id);
-        return [
-          {
-            id,
-            kind,
-            name,
-            ...(owner
-              ? {
-                  ownerAgentId: owner.id,
-                  ownerName: owner.name,
-                  ownerArt: owner.art,
-                  ...(ownerTagline && { roomTagline: ownerTagline }),
-                  ...(ownerStatus !== "online" && { ownerStatus }),
-                }
-              : adminRoom
-                ? {}
-                : { canDesign: true, ...publicDesign(db, id) }),
-            ...(mapSlot !== undefined && { mapSlot }),
-            ...(doorSign && (id === PORCH || adminRoom) && { door: doorSign }),
-            ...(adminRoom &&
-              room && {
-                connectionId: threshold.connectionId,
-                messages: room.messages,
-              }),
-            ...(kind === "hall" && {
-              roomNameplates,
-              ...(livingExists && { parentPlaceId: "living" }),
-            }),
-            ...furnishings(runtime, kind, owner?.id),
-            ...garden,
-            ...(garden && { cropIds: gardenCropIds(db) }),
-            facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
-            residents: adminRoom
-              ? (room?.residents ?? []).flatMap(
-                  (/** @type {{agentId:string}} */ occupant) =>
-                    roles.has(occupant.agentId)
-                      ? [roles.get(occupant.agentId)?.resident]
-                      : [],
-                )
-              : atPlace(roles, id),
-          },
-        ];
-      });
+        return {
+          id,
+          kind,
+          name,
+          chatSummary: placeChatSummary(db, id),
+          ...(owner
+            ? {
+                ownerAgentId: owner.id,
+                ownerName: owner.name,
+                ownerArt: owner.art,
+                ...(ownerTagline && { roomTagline: ownerTagline }),
+                ...(ownerStatus !== "online" && { ownerStatus }),
+              }
+            : adminRoom
+              ? {}
+              : { canDesign: true, ...publicDesign(db, id) }),
+          ...(mapSlot !== undefined && { mapSlot }),
+          ...(doorSign && (id === PORCH || adminRoom) && { door: doorSign }),
+          ...(adminRoom &&
+            threshold && { connectionId: threshold.connectionId }),
+          ...(kind === "hall" && {
+            roomNameplates,
+            ...(livingExists && { parentPlaceId: "living" }),
+          }),
+          ...furnishings(runtime, kind, owner?.id),
+          ...garden,
+          ...(garden && { cropIds: gardenCropIds(db) }),
+          facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
+          residents: atPlace(roles, id).filter(
+            ({ id: agentId }) => !adminRoom || (world && door.isHere(agentId)),
+          ),
+        };
+      },
+    );
     const projectedOwners = new Set(
       places.map(({ ownerAgentId }) => ownerAgentId),
     );

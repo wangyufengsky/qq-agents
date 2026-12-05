@@ -279,11 +279,7 @@ export function createAstralPlace({
     return { parent, areas, neighbors };
   }
 
-  function updatePlaceActivity(
-    place,
-    { world, scene: renderer, token },
-    residentNames,
-  ) {
+  function updatePlaceActivity(place, { scene: renderer }) {
     const subtitle = [
       place.description,
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
@@ -311,7 +307,7 @@ export function createAstralPlace({
           href: "/?view=atlas&agentId=" + encodeURIComponent(id),
         })),
       );
-      attendees.hidden = !place.residents.length && !placeView.updateChat;
+      attendees.hidden = !place.residents.length && !placeView.disposeChat;
       nobody.hidden = Boolean(place.residents.length);
       placeView.residents = residents;
     }
@@ -335,7 +331,6 @@ export function createAstralPlace({
       if (placeView.sign.textContent !== label)
         placeView.sign.textContent = label;
     }
-    placeView.updateChat?.(place, world.worldId, token, residentNames);
   }
 
   function renderPlace(place, navigation, hall) {
@@ -464,6 +459,10 @@ export function createAstralPlace({
     const nobody = element("p", {}, "屋内暂无居民");
     const residentList = element("ul", { class: "astral-list" });
     attendees.append(nobody, residentList);
+    const existingChat =
+      placeView?.chatPlaceId === place.id ? placeView : undefined;
+    const chatRoot =
+      existingChat?.chatRoot ?? element("div", { class: "astral-place-chat" });
     placeView = {
       scene,
       subtitle,
@@ -473,7 +472,22 @@ export function createAstralPlace({
       nobody,
       residentList,
     };
-    if (area.panels.roomChat) placeView.updateChat = adminChat.mount(aside);
+    if (data.current.places.has(place.id)) {
+      aside.append(chatRoot);
+      placeView.chatPlaceId = place.id;
+      placeView.chatRoot = chatRoot;
+      placeView.disposeChat =
+        existingChat?.disposeChat ??
+        adminChat.mount(chatRoot, {
+          placeId: place.id,
+          worldId: data.current.world.worldId,
+          title: "现场对话",
+          sidebar: true,
+          visible: () =>
+            !placePage.hidden &&
+            !document.querySelector("#astral-chat-drawer[open]"),
+        });
+    }
     const actions = placeActions(place);
     const canDesign = place.canDesign === true;
     if (actions.length || canDesign) {
@@ -632,7 +646,7 @@ export function createAstralPlace({
     onAssetsReady();
   }
 
-  function update(id, residentNames, requestedPage) {
+  function update(id, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
     let heading;
@@ -640,6 +654,7 @@ export function createAstralPlace({
     if (!place) {
       sceneCleanup?.();
       sceneCleanup = undefined;
+      placeView?.disposeChat?.();
       placeView = undefined;
       heading = renderPlace();
     } else {
@@ -657,6 +672,7 @@ export function createAstralPlace({
         door,
         connectionId,
         ownerStatus,
+        chatSummary,
         ...layout
       } = place;
       const structure = JSON.stringify([
@@ -675,6 +691,7 @@ export function createAstralPlace({
           placeLandmark(document.activeElement);
         sceneCleanup?.();
         sceneCleanup = undefined;
+        if (placeView?.chatPlaceId !== place.id) placeView?.disposeChat?.();
         heading = renderPlace(place, navigation, hall);
         placeView.structure = structure;
         if (placeView.scene.querySelector("[data-astral-pet]"))
@@ -682,7 +699,7 @@ export function createAstralPlace({
         if (landmark && document.activeElement === document.body)
           placePage.querySelector(landmark)?.focus({ preventScroll: true });
       } else heading = placePage.querySelector("h1");
-      updatePlaceActivity(place, current, residentNames);
+      updatePlaceActivity(place, current);
       if (enteringPlace && garden && !gardenArt)
         void loadGardenArt(place.id, current.world.worldId);
     }
@@ -715,6 +732,7 @@ export function createAstralPlace({
   function clear() {
     sceneCleanup?.();
     sceneCleanup = undefined;
+    placeView?.disposeChat?.();
     placeView = undefined;
     placePage.replaceChildren();
   }

@@ -27,7 +27,9 @@ import { completeGrowth, STAGE_TRANSITION_RULE } from "./ecology-growth.mjs";
 import {
   ADMIN_ROOM,
   PORCH,
-  administratorMessages,
+  placeMessages,
+  placeChatSummary,
+  speechDelivery,
   adminSpeechQuota,
   updateAdminSpeechBudget,
   markSignals,
@@ -269,21 +271,27 @@ export class WorldKernel {
     return residentsAt(this.db, placeId);
   }
 
-  /** @param {string} agentId @param {string} generation @param {number} [limit] @param {{administratorOnly?:boolean}} [options] */
+  /** @param {string} agentId @param {string} generation @param {number} [limit] @param {Parameters<typeof pendingSignals>[4]} [options] */
   pendingResidentSignals(agentId, generation, limit = 50, options = {}) {
     return pendingSignals(this.db, agentId, generation, limit, options);
   }
 
-  /** @param {string} agentId @param {string} generation @param {{after?:number,afterAdministrator?:number,limit?:number}} [options] */
+  /** @param {string} agentId @param {string} generation @param {{after?:number,afterAdministrator?:number,limit?:number,unarchived?:boolean}} [options] */
   presentedResidentSpeech(
     agentId,
     generation,
-    { after = 0, afterAdministrator = after, limit = 50 } = {},
+    {
+      after = 0,
+      afterAdministrator = after,
+      limit = 50,
+      unarchived = false,
+    } = {},
   ) {
     return pendingSignals(this.db, agentId, generation, limit, {
       after,
       afterAdministrator,
       presented: true,
+      unarchived,
     }).heard;
   }
 
@@ -357,6 +365,88 @@ export class WorldKernel {
     );
   }
 
+  /** @param {string} placeId @param {import("./resident-signals.mjs").Speech} speech
+   * @param {(residents:import("./resident-signals.mjs").Resident[])=>import("./resident-signals.mjs").Resident[]} chooseFloor */
+  publishAdministratorPlaceSpeech(placeId, speech, chooseFloor) {
+    return withImmediateTransaction(this.db, () => {
+      const now = worldTime(this.clock());
+      const worldReceipt = publishSpeech(
+        this.db,
+        this.#world(),
+        { ...speech, placeId },
+        null,
+        now,
+        () => {
+          if (placeId === ADMIN_ROOM)
+            updateAdminSpeechBudget(this.db, now, this.#adminBudget(), true);
+        },
+        chooseFloor,
+      );
+      return { worldReceipt, delivery: speechDelivery(this.db, worldReceipt) };
+    });
+  }
+
+  /** @param {string} agentId @param {string} generation @param {number[]} ids */
+  acknowledgeResidentArchive(agentId, generation, ids) {
+    const update = this.db.prepare(`UPDATE resident_signals SET archived=1
+      WHERE listener_agent=? AND listener_generation=? AND event_seq=? AND state='presented'`);
+    withImmediateTransaction(this.db, () => {
+      for (const id of ids) update.run(agentId, generation, id);
+    });
+  }
+
+  /** @param {string} agentId @param {string} generation @param {number} eventSeq */
+  attemptResidentFloor(agentId, generation, eventSeq) {
+    this.db
+      .prepare(
+        `UPDATE resident_signals SET priority_attempted=1
+      WHERE listener_agent=? AND listener_generation=? AND event_seq=?`,
+      )
+      .run(agentId, generation, eventSeq);
+  }
+
+  /** @param {string} placeId @param {number} eventSeq */
+  residentFloorState(placeId, eventSeq) {
+    const answered = this.db
+      .prepare(
+        `SELECT 1 FROM events e JOIN resident_speech m ON m.event_seq=e.seq
+      WHERE e.place_id=? AND e.type='resident.spoke' AND e.seq>? AND m.sender_id<>'' LIMIT 1`,
+      )
+      .get(placeId, eventSeq);
+    const attempted = this.db
+      .prepare(
+        `SELECT listener_agent AS agentId FROM resident_signals
+      WHERE event_seq=? AND (priority_attempted=1 OR state<>'pending')`,
+      )
+      .all(eventSeq);
+    return {
+      answered: Boolean(answered),
+      attempted: new Set(attempted.map(({ agentId }) => agentId)),
+    };
+  }
+
+  /** @param {string} placeId @param {{after?:number,before?:number,limit:number}} page */
+  placeChat(placeId, { after, before, limit }) {
+    return this.readSnapshot(() => {
+      if (!this.db.prepare("SELECT 1 FROM places WHERE id=?").get(placeId))
+        throw Error("GAIA_TARGET_UNAVAILABLE");
+      return {
+        worldId: this.#world().id,
+        placeId,
+        latestSeq: placeChatSummary(this.db, placeId)?.lastSeq ?? 0,
+        residents: this.residentsAt(placeId),
+        messages: placeMessages(
+          this.db,
+          placeId,
+          after ?? 0,
+          limit,
+          before,
+          after !== undefined,
+        ),
+      };
+    });
+  }
+
   /** @param {string} requestId @returns {import("./resident-signals.mjs").SpeechReceipt|undefined} */
   administratorSpeechStatus(requestId) {
     const row = this.db
@@ -378,7 +468,7 @@ export class WorldKernel {
       worldId: this.#world().id,
       residents: this.residentsAt(ADMIN_ROOM),
       quota: adminSpeechQuota(this.db, this.clock(), this.#adminBudget()),
-      messages: administratorMessages(this.db, after, limit),
+      messages: placeMessages(this.db, ADMIN_ROOM, after, limit),
     }));
   }
 

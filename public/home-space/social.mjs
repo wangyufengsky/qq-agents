@@ -88,6 +88,7 @@ export function createSocialView({
   agentId,
   roomOwnerAgentId,
   presentation,
+  onBack,
 }) {
   const letters = presentation === "letters";
   if (letters) root.classList.add("social-letters");
@@ -99,19 +100,33 @@ export function createSocialView({
       : `${value.owner?.name || "房主"}与${value.visitor?.name || "访客"}的往来`;
   };
   let generation = 0,
-    timer,
+    expiryTimer,
+    renewTimer,
+    reading,
+    renewal = 0,
     listCursor = null,
     closed = false;
   const alive = (id) => !closed && isActive() && id === generation;
+  function stopRenewal() {
+    renewal++;
+    clearTimeout(renewTimer);
+  }
+  function release() {
+    stopRenewal();
+    clearTimeout(expiryTimer);
+    reading = undefined;
+  }
   function clear(message) {
     generation++;
-    clearTimeout(timer);
+    release();
     root.replaceChildren(el("p", "social-notice", message));
-    if (letters && !closed) root.append(button("重新读取信件", render));
+    if (closed) return;
+    if (onBack) root.append(button("返回往来列表", onBack));
+    else if (letters) root.append(button("重新读取信件", render));
   }
-  async function request(url, body, method) {
+  async function request(url, body, method, recover) {
     const id = ++generation;
-    clearTimeout(timer);
+    release();
     root.replaceChildren(
       el("p", "social-notice", letters ? "正在取出信件…" : "正在核验往来权限…"),
     );
@@ -119,8 +134,8 @@ export function createSocialView({
       const value = await api(url, body, method);
       if (!alive(id)) return null;
       return { value, id };
-    } catch {
-      if (alive(id))
+    } catch (error) {
+      if (alive(id) && !recover?.(error))
         clear("无法确认往来权限或连接状态，已隐藏旧正文。请重新读取。");
       return null;
     }
@@ -138,35 +153,114 @@ export function createSocialView({
         "管理员可查看和管理往来；邀请、接受与发言由各角色主体自主决定。",
       ),
     );
-    root.append(button("重新读取往来", render));
+    if (!onBack) root.append(button("重新读取往来", render));
   }
-  function lease(value, id) {
-    const expires = Number(value.lease?.expiresAt ?? value.leaseExpiresAt);
-    if (!Number.isFinite(expires) || expires <= Date.now()) {
-      clear("正文授权已到期，请重新读取。");
-      return false;
-    }
-    // This is an audited administrator history lease, independent of the
-    // now-expired invitation, visit or live room grant being inspected.
-    const deadline = Math.min(Date.now() + 15000, expires);
-    if (deadline <= Date.now()) {
-      clear("正文授权已到期，请重新读取。");
-      return false;
-    }
-    timer = setTimeout(() => {
-      if (alive(id)) clear("正文验证已到期，已隐藏旧正文。请重新读取。");
-    }, deadline - Date.now());
-    return true;
+  function expire(current) {
+    if (reading !== current || !alive(current.id)) return;
+    stopRenewal();
+    clearTimeout(expiryTimer);
+    current.expiresAt = 0;
+    root.replaceChildren(
+      el("p", "social-notice", "正文授权已到期，正在重新核验。"),
+    );
+    if (!document.hidden) void detail(current.item, current.cursor);
   }
+  function schedule(current) {
+    clearTimeout(expiryTimer);
+    clearTimeout(renewTimer);
+    const remaining = current.expiresAt - Date.now();
+    if (remaining <= 0) {
+      expire(current);
+      return;
+    }
+    expiryTimer = setTimeout(() => expire(current), remaining);
+    if (!document.hidden)
+      renewTimer = setTimeout(
+        () => renew(current),
+        Math.min(15_000, remaining / 2),
+      );
+  }
+  async function renew(current) {
+    if (reading !== current || !alive(current.id) || document.hidden) return;
+    if (Date.now() >= current.expiresAt) return expire(current);
+    const attempt = ++renewal;
+    const active = () =>
+      reading === current &&
+      alive(current.id) &&
+      !document.hidden &&
+      renewal === attempt;
+    try {
+      const value = await api("/api/home-social/lease-renew", {
+        kind: current.item.kind,
+        id: current.item.id,
+        auditId: current.auditId,
+      });
+      if (!active()) return;
+      if (Date.now() >= current.expiresAt) return expire(current);
+      if (
+        value.pageVersion !== current.pageVersion ||
+        value.policyRevision !== current.policyRevision ||
+        (current.item.kind === "visit" &&
+          (value.state !== current.state ||
+            value.window?.revision !== current.window?.revision ||
+            value.window?.state !== current.window?.state ||
+            (!current.nextCursor &&
+              value.latestSequence > current.latestSequence)))
+      ) {
+        root.replaceChildren();
+        void detail(current.item, current.cursor);
+        return;
+      }
+      current.expiresAt = value.lease.expiresAt;
+      schedule(current);
+    } catch (error) {
+      if (!active()) return;
+      if (
+        [401, 403, 410].includes(error.status) ||
+        ["UNAUTHORIZED", "AUDIENCE_DENIED", "IDENTITY_DENIED"].includes(
+          error.code ?? error.message,
+        )
+      )
+        clear("正文无法继续核验，已清除。");
+      // On a connection error, the original expiry still owns the display.
+    }
+  }
+  function visibilityChanged() {
+    root.style.visibility = document.hidden ? "hidden" : "";
+    if (!reading || !alive(reading.id)) return;
+    if (document.hidden) stopRenewal();
+    else if (Date.now() >= reading.expiresAt) expire(reading);
+    else schedule(reading);
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
+
   async function detail(item, cursor = null) {
-    const response = await request("/api/home-social/read", {
-      kind: item.kind,
-      id: item.id,
-      limit: 30,
-      ...(cursor ? { cursor } : {}),
-    });
-    if (!response || !lease(response.value, response.id)) return;
+    const response = await request(
+      "/api/home-social/read",
+      {
+        kind: item.kind,
+        id: item.id,
+        limit: 30,
+        ...(cursor ? { cursor } : {}),
+      },
+      undefined,
+      (error) => {
+        if (!cursor || (error.code ?? error.message) !== "INVALID_CURSOR")
+          return false;
+        void detail(item);
+        return true;
+      },
+    );
+    if (!response) return;
     const value = response.value;
+    if (
+      !Number.isFinite(value.lease?.expiresAt) ||
+      value.lease.expiresAt <= Date.now()
+    ) {
+      clear("正文授权已到期，请重新读取。");
+      return;
+    }
     if (
       value.id !== item.id ||
       (item.kind === "visit" && !Array.isArray(value.messages))
@@ -174,10 +268,25 @@ export function createSocialView({
       clear("往来消息格式需要重新核验，已隐藏正文。");
       return;
     }
+    reading = {
+      item,
+      cursor,
+      id: response.id,
+      expiresAt: value.lease.expiresAt,
+      auditId: value.auditId,
+      pageVersion: value.pageVersion,
+      policyRevision: value.policyRevision,
+      state: value.state,
+      window: value.window,
+      latestSequence: value.latestSequence,
+      nextCursor: value.nextCursor,
+    };
+    schedule(reading);
     root.replaceChildren();
     header(true);
     root.append(
       button(letters ? "收起信纸" : "返回往来列表", async () => {
+        if (onBack) return onBack();
         await render(letters ? listCursor : null);
         if (letters && alive(generation))
           root
@@ -601,8 +710,11 @@ export function createSocialView({
   }
   return {
     render,
+    detail,
     close() {
       closed = true;
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      root.style.visibility = "";
       clear("往来面板已关闭。");
       root.replaceChildren();
       root.classList.remove("social-letters");

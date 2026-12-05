@@ -1,0 +1,350 @@
+/* global document, window, getComputedStyle */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { createServer } from "../src/server.mjs";
+import { config, fixture } from "./helpers.mjs";
+
+async function launch(t, viewport = { width: 1280, height: 860 }) {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  let now = Date.now();
+  const cfg = config(2);
+  cfg.gaia.avatarRoles = cfg.agents.map(({ id }) => id);
+  const { runtime, store } = fixture(t, { cfg, clock: () => new Date(now) });
+  runtime.initializeRuntime();
+  const token = randomUUID(),
+    server = createServer({ runtime, token });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
+  page.setDefaultTimeout(12_000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(
+    (key) => sessionStorage.setItem("qq-unified-token", key),
+    token,
+  );
+  const goto = (place) =>
+    page.goto(base + "/home-space/" + (place ? "#place/" + place : ""));
+  const send = (placeId, text) =>
+    runtime.desktopVisits.publishAstralMessage({
+      placeId,
+      text,
+      requestId: randomUUID(),
+    });
+  const modal = page.getByRole("dialog", { name: "世界对话" });
+  return {
+    browser,
+    page,
+    modal,
+    base,
+    token,
+    runtime,
+    store,
+    errors,
+    goto,
+    send,
+    now: () => now,
+    advance: (ms) => {
+      now += ms;
+    },
+  };
+}
+
+test("world chat surfaces, offline room directory, and one shared fast paginator per place", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, modal } = f;
+  const first = f.send("garden", "先前的合成消息").worldReceipt.eventSeq;
+  const afters = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/gaia/chats/messages" &&
+      url.searchParams.get("placeId") === "garden"
+    )
+      afters.push(url.searchParams.get("after"));
+  });
+  await f.goto();
+  await page.locator("#astral-chat-dot").waitFor({ state: "visible" });
+  await page
+    .locator("#astral-active-chats")
+    .getByRole("button", { name: /花园/ })
+    .waitFor();
+  const response = page.waitForResponse("**/api/gaia/chats");
+  await page.getByRole("button", { name: /世界对话/ }).click();
+  const directory = await (await response).json();
+  const room = directory.places.find(
+    (place) => place.kind === "room" && !place.chatSummary,
+  );
+  assert.ok(room);
+  await modal.getByRole("button", { name: new RegExp(room.name) }).click();
+  await modal.getByText("这里还没有消息。").waitFor();
+  await modal.getByRole("button", { name: "加入对话" }).click();
+  await modal.getByRole("textbox", { name: "管理员发言" }).fill("空房留言");
+  await modal.getByRole("button", { name: "发言", exact: true }).click();
+  await modal.getByText("空房留言", { exact: true }).waitFor();
+  await modal.getByRole("button", { name: "关闭世界对话" }).click();
+  await f.goto("garden");
+  const sidebar = page.locator("#astral-place .astral-chat");
+  await sidebar.getByRole("heading", { name: "现场对话" }).waitFor();
+  await sidebar.getByText("先前的合成消息", { exact: true }).waitFor();
+  await sidebar.getByRole("button", { name: "在世界对话打开" }).click();
+  await modal
+    .locator(".astral-chat")
+    .getByText("先前的合成消息", { exact: true })
+    .waitFor();
+  const seqs = [];
+  for (let index = 1; index <= 105; index++)
+    seqs.push(f.send("garden", "合成积压 " + index).worldReceipt.eventSeq);
+  await modal.getByText("合成积压 105", { exact: true }).waitFor();
+  assert.deepEqual(
+    await modal
+      .locator(".astral-chat-flow li")
+      .evaluateAll((rows) => rows.map((row) => Number(row.dataset.event))),
+    [first, ...seqs],
+  );
+  assert.equal(afters.filter((after) => after === null).length, 1);
+  assert.equal(afters.filter((after) => Number(after) === first).length, 1);
+  assert.equal(afters.filter((after) => Number(after) === seqs[49]).length, 1);
+  assert.equal(afters.filter((after) => Number(after) === seqs[99]).length, 1);
+  assert.deepEqual(f.errors, []);
+});
+
+test("join and observe are local while a mention chip publishes the selected audience", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, modal } = f;
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST")
+      writes.push([new URL(request.url()).pathname, request.postDataJSON()]);
+  });
+  await f.goto("garden");
+  const sidebar = page.locator("#astral-place .astral-chat");
+  await sidebar.getByRole("button", { name: "在世界对话打开" }).click();
+  await modal.getByRole("button", { name: "加入对话" }).waitFor();
+  assert.equal(
+    await modal.getByRole("textbox", { name: "管理员发言" }).count(),
+    0,
+  );
+  await modal.getByRole("button", { name: "加入对话" }).click();
+  await modal.getByRole("textbox", { name: "管理员发言" }).waitFor();
+  await modal.getByRole("button", { name: "退回旁观" }).click();
+  assert.equal(
+    await modal.getByRole("textbox", { name: "管理员发言" }).count(),
+    0,
+  );
+  assert.deepEqual(writes, []);
+  const countHeard = () =>
+    f.store.db
+      .prepare("SELECT count(*) AS n FROM events WHERE kind='gaia.heard'")
+      .get().n;
+  assert.equal(countHeard(), 0);
+  await modal.getByRole("button", { name: "加入对话" }).click();
+  await modal.getByRole("button", { name: "@角色1", exact: true }).click();
+  await modal
+    .getByRole("textbox", { name: "管理员发言" })
+    .fill("给第二位居民的消息");
+  await modal.getByRole("button", { name: "发言", exact: true }).click();
+  await modal
+    .locator(".astral-chat-flow")
+    .getByText("给第二位居民的消息", { exact: true })
+    .waitFor();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], "/api/gaia/chats/send");
+  assert.deepEqual(writes[0][1].mentions, ["agent-1"]);
+  assert.equal(countHeard(), 0);
+  assert.deepEqual(f.errors, []);
+});
+
+function seedVisit(f) {
+  const service = f.runtime.home.social,
+    db = service.db;
+  const id = randomUUID(),
+    invitation = randomUUID(),
+    message = randomUUID();
+  const host = service.identity("agent-0").generation,
+    guest = service.identity("agent-1").generation;
+  const now = f.now();
+  db.prepare(
+    `INSERT INTO habitat_social_invitations
+    (id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,room_id,audience,requested_scope,status,policy_revision,created_at,expires_at)
+    VALUES(?,'agent-0',?,'agent-1',?,?,?,'room-fixture','[]',?,'accepted',1,?,?)`,
+  ).run(
+    invitation,
+    host,
+    guest,
+    host,
+    guest,
+    JSON.stringify({ scope: ["layout"], selectedItems: [] }),
+    now,
+    now + 86400000,
+  );
+  db.prepare(
+    `INSERT INTO habitat_social_visits
+    (id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
+    VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','browser-fixture-pair','active',1,?,?)`,
+  ).run(id, invitation, host, guest, now, now + 86400000);
+  db.prepare(
+    `INSERT INTO habitat_social_messages
+    (id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
+    VALUES(?,?,'agent-0',?,1,'浏览器合成私聊正文','[]','[]',?)`,
+  ).run(message, id, host, now);
+  return { id, message, db, policyRevision: service.policy().revision };
+}
+
+test("social chat renews privately, hides when backgrounded, rereads on expiry and drops late responses", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, modal } = f;
+  const visit = seedVisit(f);
+  const start = f.now();
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 1000));
+  f.advance(1000);
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "hidden", {
+      get: () => window.simulateHidden ?? false,
+    });
+  });
+  await f.goto();
+  await page.getByRole("button", { name: "世界对话", exact: true }).click();
+  const entry = modal.getByRole("button", { name: /角色0 · 角色1/ });
+  await entry.click();
+  const text = modal.getByText("浏览器合成私聊正文", { exact: true });
+  await text.waitFor();
+  const audit = () =>
+    visit.db
+      .prepare(
+        "SELECT count(*) AS n FROM habitat_social_admin_access_audit WHERE action='read'",
+      )
+      .get().n;
+  assert.equal(audit(), 1);
+  const advance = async (ms) => {
+    f.advance(ms);
+    await page.clock.runFor(ms);
+  };
+  const hidden = (state) =>
+    page.evaluate((value) => {
+      window.simulateHidden = value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  for (let index = 0; index < 2; index++) {
+    const renewing = page.waitForResponse("**/api/home-social/lease-renew");
+    await advance(15_000);
+    assert.equal((await renewing).status(), 200);
+    await text.waitFor();
+  }
+  await advance(1000);
+  assert.equal(audit(), 1);
+  const node = await text.elementHandle();
+  await hidden(true);
+  assert.equal(await text.isVisible(), false);
+  assert.equal(await text.count(), 1);
+  await advance(5000);
+  await hidden(false);
+  await text.waitFor();
+  assert.equal(
+    await text.evaluate((element, old) => element === old, node),
+    true,
+  );
+  assert.equal(audit(), 1);
+
+  await hidden(true);
+  await advance(30_001);
+  assert.equal(await text.count(), 0);
+  const rereading = page.waitForResponse("**/api/home-social/read");
+  await hidden(false);
+  assert.equal((await rereading).status(), 200);
+  await text.waitFor();
+  assert.equal(audit(), 2);
+
+  const another = await f.browser.newPage();
+  await another.goto(f.base + "/home-space/");
+  const hiddenStatus = await another.evaluate(
+    async ({ token, message, policyRevision }) => {
+      const response = await fetch("/api/home-social/moderate", {
+        method: "POST",
+        headers: { "x-admin-token": token, "content-type": "application/json" },
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          policyRevision,
+          action: "hide-message",
+          targetId: message,
+          expectedRevision: 1,
+        }),
+      });
+      return response.status;
+    },
+    {
+      token: f.token,
+      message: visit.message,
+      policyRevision: visit.policyRevision,
+    },
+  );
+  assert.equal(hiddenStatus, 200);
+  await another.close();
+  const hiddenRead = page.waitForResponse("**/api/home-social/read");
+  await advance(15_000);
+  assert.equal((await hiddenRead).status(), 200);
+  await modal.getByText("正文已由管理员隐藏。").waitFor();
+  assert.equal(await text.count(), 0);
+
+  const delayed = Promise.withResolvers(),
+    allow = Promise.withResolvers();
+  await page.route("**/api/home-social/read", async (route) => {
+    const response = await route.fetch();
+    delayed.resolve();
+    await allow.promise;
+    await route.fulfill({ response });
+  });
+  await modal.getByRole("button", { name: "返回往来列表" }).click();
+  await entry.click();
+  await delayed.promise;
+  await modal.getByRole("button", { name: /花园/ }).first().click();
+  allow.resolve();
+  await modal.locator(".astral-chat").waitFor();
+  assert.equal(await modal.locator(".social-message").count(), 0);
+  assert.deepEqual(f.errors, []);
+});
+
+test("the narrow drawer has one column, no horizontal overflow and 44px touch controls", async (t) => {
+  const f = await launch(t, { width: 375, height: 812 });
+  if (!f) return;
+  await f.goto("garden");
+  await f.page.getByRole("button", { name: "世界对话", exact: true }).click();
+  await f.modal.getByRole("button", { name: "加入对话" }).click();
+  await f.modal.getByRole("button", { name: "@角色0", exact: true }).waitFor();
+  const layout = await f.modal.evaluate((dialog) => {
+    const grid = dialog.querySelector(".astral-chat-layout");
+    return {
+      columns: getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/u)
+        .length,
+      controls: Array.from(dialog.querySelectorAll("button, select, textarea"))
+        .filter((node) => node.getClientRects().length)
+        .map((node) => node.getBoundingClientRect().height),
+      horizontalOverflow:
+        dialog.scrollWidth > dialog.clientWidth + 1 ||
+        document.documentElement.scrollWidth >
+          document.documentElement.clientWidth + 1,
+    };
+  });
+  assert.equal(layout.columns, 1);
+  assert.equal(layout.horizontalOverflow, false);
+  assert.ok(
+    layout.controls.every((height) => height >= 44),
+    JSON.stringify(layout.controls),
+  );
+  assert.deepEqual(f.errors, []);
+});

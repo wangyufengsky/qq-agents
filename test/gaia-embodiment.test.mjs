@@ -300,7 +300,7 @@ test("version-one worlds upgrade in place without changing Genesis state and rec
   const upgraded = f.open();
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    9,
+    10,
   );
   assert.deepEqual(upgraded.status(), prior.status);
   assert.deepEqual(

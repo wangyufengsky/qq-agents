@@ -59,8 +59,6 @@ function setup() {
     sandbox.content = node;
     await vm.runInContext("renderVisits(content)", sandbox);
   };
-  sandbox.action = (fn) => fn();
-  sandbox.$ = () => sandbox.content;
   return { sandbox, views, listeners, content, render, api };
 }
 
@@ -93,7 +91,7 @@ test("console visits use the shared participant-scoped letter reader and immedia
   assert.equal(f.sandbox.content.root.textContent, "");
 });
 
-test("a late module load cannot mount a former role and hidden pages close the active reader", async () => {
+test("a late module load cannot mount a former role and leaving the page closes the active reader", async () => {
   const f = setup(),
     pending = Promise.withResolvers();
   f.sandbox.loadingModule = pending.promise;
@@ -108,8 +106,7 @@ test("a late module load cannot mount a former role and hidden pages close the a
   assert.equal(f.views.length, 1);
   assert.equal(f.views[0].options.agentId, "agent-b");
   assert.doesNotMatch(f.sandbox.first.root.textContent, /私人/);
-  f.sandbox.document.hidden = true;
-  f.listeners.visibilitychange();
+  f.listeners.pagehide();
   assert.equal(f.views[0].closed, true);
   assert.equal(f.sandbox.second.root.textContent, "");
 });
@@ -163,14 +160,13 @@ test("the real console serves its visits entry script without a route stub", asy
   assert.match(await response.text(), /createSocialView/);
 });
 
-test("returning from a hidden page reloads metadata through the shared view", async () => {
+test("console visits leave tab visibility and the reading lease to the shared reader", async () => {
   const f = setup();
   await f.render(f.content());
+  assert.equal(f.listeners.visibilitychange, undefined);
   f.sandbox.document.hidden = true;
-  f.listeners.visibilitychange();
+  assert.equal(f.views[0].options.isActive(), true);
   f.sandbox.document.hidden = false;
-  await f.listeners.visibilitychange();
-  assert.equal(f.views.length, 2);
-  assert.equal(f.views[0].closed, true);
-  assert.equal(f.views[1].options.agentId, "agent-a");
+  assert.equal(f.views.length, 1);
+  assert.equal(f.views[0].closed, false);
 });

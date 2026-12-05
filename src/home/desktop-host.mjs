@@ -3,6 +3,7 @@ import {
   SUBJECT_SOURCE_FEEDBACK_WAKE,
 } from "../core/world-proposal-dispatch.mjs";
 import { worldRequestIdPattern } from "../gaia/request-id.mjs";
+import { ADMIN_ROOM } from "../gaia/resident-signals.mjs";
 import { WorldDoor } from "../gaia/world-door.mjs";
 import { habitatResidents } from "../gaia/client-view.mjs";
 import { randomUUID } from "node:crypto";
@@ -1672,6 +1673,24 @@ export class DesktopHost {
       );
     this.notify();
     return receipt;
+  }
+
+  publishAstralMessage({ requestId, text, placeId, mentions }) {
+    if (containsCredential(text)) throw Error("SENSITIVE_OUTPUT_BLOCKED");
+    const world = this.runtime.gaia.publicWorld();
+    const result = world.publishAdministratorPlaceSpeech(
+      placeId,
+      { requestId, text, mentions },
+      (listeners) =>
+        this.runtime.worldResidents.chooseFloor(
+          world,
+          placeId,
+          text,
+          listeners,
+        ),
+    );
+    if (placeId === ADMIN_ROOM && this.worldDoor.connectionId()) this.notify();
+    return result;
   }
 
   ownerEvent(agentId, visit, event) {

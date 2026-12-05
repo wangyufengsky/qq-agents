@@ -34,8 +34,3 @@ async function renderVisits(content) {
   }
 }
 globalThis.addEventListener?.("pagehide", closeVisits);
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) closeVisits();
-  else if (tab === "visits" && roleId)
-    return action(() => renderVisits($("#content")));
-});

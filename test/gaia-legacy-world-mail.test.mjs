@@ -253,7 +253,10 @@ test(
     assert.deepEqual(runtime.blockers(runtime.agent(agentId), "@subject"), []);
     const world = runtime.gaia.worldFor(agentId);
     assert.equal(world.clockState().worldId, oldWorldId);
-    assert.equal(world.db.prepare("PRAGMA user_version").get().user_version, 9);
+    assert.equal(
+      world.db.prepare("PRAGMA user_version").get().user_version,
+      10,
+    );
     const presence = runtime.worldResidents.presence(agentId);
     const worldRows = () =>
       store.db

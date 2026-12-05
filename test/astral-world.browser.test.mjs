@@ -772,37 +772,28 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.getByRole("button", { name: "全景" }).click();
   await capture(page, "1.5-three-expansion-islands");
 
-  const messages = [
-    { eventSeq: 10001, speaker: { administrator: true }, text: "合成桌边便签" },
-  ];
-  await page.route("**/api/gaia/astral-world", async (route) => {
-    const next = await readWorld();
-    const room = next.places.find(({ kind }) => kind === "admin-room");
-    Object.assign(room, {
-      door: { mode: "always", online: true, pending: 0 },
-      connectionId: "fixture-room-connection",
-      messages,
-    });
-    await route.fulfill({ json: next });
-  });
+  const deskWorld = runtime.gaia.publicWorld();
+  deskWorld.publishAdministratorSpeech(
+    { requestId: "browser-desk-note", text: "合成桌边便签" },
+    () => {},
+  );
   await page.goto(base + "/home-space/#place/admin-room");
   await page.reload();
-  const firstMessage = page.getByText("合成桌边便签");
+  const firstMessage = page.locator("#astral-place").getByText("合成桌边便签");
   await firstMessage.waitFor();
   const existingMessage = await firstMessage.elementHandle();
+  await page.getByRole("button", { name: "加入对话" }).click();
   const draft = page.getByRole("textbox", { name: "管理员发言" });
   await draft.fill("本地草稿");
   const draftNode = await draft.elementHandle();
   const roomScene = await page
     .locator("#astral-place .astral-stage > svg")
     .elementHandle();
-  messages.push({
-    eventSeq: 10002,
-    speaker: { administrator: true },
-    text: "新增合成便签",
-  });
-  await page.evaluate(() => window.pollAstralWorld());
-  await page.getByText("新增合成便签").waitFor();
+  deskWorld.publishAdministratorSpeech(
+    { requestId: "browser-desk-note-new", text: "新增合成便签" },
+    () => {},
+  );
+  await page.locator("#astral-place").getByText("新增合成便签").waitFor();
   assert.equal(
     await firstMessage.evaluate((node, old) => node === old, existingMessage),
     true,

@@ -5,8 +5,8 @@ import http from "node:http";
 import { fixture } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 
-async function setup(t) {
-  const f = fixture(t),
+async function setup(t, clock) {
+  const f = fixture(t, { clock }),
     token = randomBytes(32).toString("hex"),
     audit = [],
     calls = [];
@@ -200,7 +200,8 @@ test("home social scripts and styles are served from the fixed packaged whitelis
 });
 
 test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed when audit storage fails", async (t) => {
-  const f = await setup(t);
+  let wall = Date.UTC(2026, 7, 5, 10);
+  const f = await setup(t, () => new Date(wall));
   delete f.runtime.homeSocial;
   const s = f.runtime.home.social,
     db = s.db;
@@ -249,6 +250,44 @@ test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed 
     db.prepare("SELECT count(*) AS n FROM habitat_social_read_cursors").get().n,
     0,
   );
+  assert.equal(value.lease.expiresAt, wall + 30_000);
+  const countAudit = () =>
+    db
+      .prepare("SELECT count(*) AS n FROM habitat_social_admin_access_audit")
+      .get().n;
+  const renew = (
+    input = { kind: "visit", id: visitId, auditId: value.auditId },
+    headers = {},
+  ) =>
+    f.request("/api/home-social/lease-renew", {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers,
+    });
+  assert.equal(countAudit(), 1);
+  for (let i = 0; i < 3; i++) {
+    wall += 15_000;
+    const res = await renew();
+    assert.equal(res.status, 200);
+    const continued = await res.json();
+    assert.equal(continued.lease.expiresAt, wall + 30_000);
+    assert.equal(continued.latestSequence, 1);
+    assert.equal(continued.pageVersion, value.pageVersion);
+    assert.equal(continued.visitRevision, value.visitRevision);
+    assert.equal(Object.hasOwn(continued, "messages"), false);
+    assert.equal(
+      JSON.stringify(continued).includes("synthetic real service body"),
+      false,
+    );
+  }
+  assert.equal(countAudit(), 1);
+  assert.equal((await renew(undefined, { "x-admin-token": "" })).status, 401);
+  assert.equal(
+    (await renew({ kind: "visit", id: randomUUID(), auditId: value.auditId }))
+      .status,
+    403,
+  );
+  assert.equal(countAudit(), 1);
   db.exec(
     "CREATE TRIGGER deny_admin_audit BEFORE INSERT ON habitat_social_admin_access_audit BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END",
   );
@@ -270,6 +309,13 @@ test("real admin HTTP reads commit audits, preserve AI cursors, and fail closed 
     }),
   });
   assert.equal(hidden.status, 200);
+  const changed = await (await renew()).json();
+  assert.notEqual(changed.pageVersion, value.pageVersion);
+  assert.equal(Object.hasOwn(changed, "messages"), false);
+  const beforeExpired = countAudit();
+  wall += 30_000;
+  assert.equal((await renew()).status, 403);
+  assert.equal(countAudit(), beforeExpired);
   const reread = await (await read()).json();
   assert.equal(reread.messages[0].state, "hidden");
   assert.equal(reread.messages[0].body, undefined);

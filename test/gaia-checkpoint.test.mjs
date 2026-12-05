@@ -474,7 +474,7 @@ test("paired v8 desktop rollback preserves explicit policy, scoped archive and b
     }),
   );
   const world = candidateHost.publicWorld();
-  assert.equal(world.db.prepare("PRAGMA user_version").get().user_version, 9);
+  assert.equal(world.db.prepare("PRAGMA user_version").get().user_version, 10);
   assert.equal(world.clockState().paused, true);
   assert.deepEqual(world.observe("agent-1").avatar, location);
   assert.equal(
@@ -518,13 +518,13 @@ test("paired v8 desktop rollback preserves explicit policy, scoped archive and b
   assert.equal(configStore.value.globalPaused, true);
   assert.equal(configStore.value.agents[2].paused, true);
 
-  const newer = temp.file("v9-cut");
+  const newer = temp.file("v10-cut");
   const nextCut = await createGaiaCheckpoint({
     world: candidateWorldPath,
     memory: candidateMemoryPath,
     destination: newer,
   });
-  assert.equal(nextCut.world.schemaVersion, 9);
+  assert.equal(nextCut.world.schemaVersion, 10);
   assert.equal(nextCut.worldId, legacyCut.worldId);
   assert.equal(nextCut.memory.eventSeq, legacyCut.memory.eventSeq);
   assert.equal(nextCut.world.eventSeq, pause.eventSeq);

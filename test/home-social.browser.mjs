@@ -39,6 +39,7 @@ try {
     );
   let failed = false,
     release,
+    expiredRead,
     arrived;
   const waiting = new Promise((resolve) => {
     arrived = resolve;
@@ -64,6 +65,11 @@ try {
       operations.push(route.request().postDataJSON());
       return route.fulfill({ json: { changed: true } });
     }
+    if (path.endsWith("lease-renew")) return route.abort();
+    if (expiredRead && route.request().postDataJSON()?.cursor) {
+      await expiredRead.promise;
+      return route.abort();
+    }
     if (failed)
       return route.fulfill({ status: 410, json: { error: "VISIT_CLOSED" } });
     if (release === "hold") {
@@ -83,7 +89,7 @@ try {
         state: "expired",
         expiresAt: Date.now() - 1000,
         grantExpiresAt: Date.now() - 2000,
-        lease: { expiresAt: Date.now() + 1200 },
+        lease: { expiresAt: Date.now() + 30_000 },
         permittedActions: ["terminate-visit", "hide-message"],
         effectiveScope: [],
         messages: [
@@ -178,11 +184,14 @@ try {
       `room and social dialog fit ${width}px`,
     );
   }
+  await page.clock.install();
   await page
     .getByRole("button", { name: "下一页消息（重新核验权限）", exact: true })
     .click();
   await page.getByText("NEXT_PAGE_PRIVATE", { exact: true }).waitFor();
-  await page.getByText("正文验证已到期", { exact: false }).waitFor();
+  expiredRead = Promise.withResolvers();
+  await page.clock.fastForward(30_001);
+  await page.getByText("正在核验往来权限…", { exact: false }).waitFor();
   assert.equal(
     await page.getByText("NEXT_PAGE_PRIVATE", { exact: true }).count(),
     0,
@@ -195,6 +204,7 @@ try {
   );
   await page.getByRole("button", { name: "往来管理", exact: false }).count();
   await page.locator("#astral-close-reader").click();
+  expiredRead.resolve();
   await openSocial();
   release = "hold";
   await page.getByRole("button", { name: "核验权限并查看详情" }).click();
