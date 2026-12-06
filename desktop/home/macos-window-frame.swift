@@ -10,7 +10,7 @@ func writeWindowFrame(_ args: [String]) async {
           let id = CGWindowID(args[0]), id > 0,
           let pid = pid_t(args[1]), pid > 0,
           let maxEdge = Int(args[2]), (1...4096).contains(maxEdge),
-          let maxBytes = Int(args[3]), (1...44 * 1024).contains(maxBytes)
+          let maxBytes = Int(args[3]), (1...4 * 1024 * 1024).contains(maxBytes)
     else { return }
     guard CGPreflightScreenCaptureAccess() else { exit(2) }
     // The window-only filter queries display geometry through AppKit's WindowServer connection.

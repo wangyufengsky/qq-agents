@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { fixture, config, context } from "./helpers.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { homeSceneView, renderHomeScene } from "../src/home/scene-view.mjs";
@@ -36,7 +36,7 @@ const f = fixture(
   { after: (/** @type {() => unknown} */ fn) => cleanup.push(fn) },
   { cfg },
 );
-const media = new MediaStore(path.join(f.root, "media"));
+const media = new MediaAssetStore(path.join(f.root, "media"));
 Object.assign(f.runtime, { media });
 const ctx = context(f.runtime, "agent-0", "@subject");
 /** @type {any} */

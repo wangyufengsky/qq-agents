@@ -1,5 +1,6 @@
 import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 import { WORLD } from "./world-scope.mjs";
+import { imagePreviewLimits } from "../multimodal/limits.mjs";
 import { gardenGiftSources } from "../home/garden-gift-sources.mjs";
 import { activityForTurn } from "../tools/activities.mjs";
 import { recentQqVideoPrompt } from "../video/recent.mjs";
@@ -1055,7 +1056,7 @@ export class ContextLifecycle {
       history.items.some((item) =>
         item.payload?.segments?.some((segment) => segment.type === "image"),
       )
-        ? a.behavior.imageInput.maxImages * 4096
+        ? a.behavior.imageInput.maxImages * imagePreviewLimits.inputFrameTokens
         : 0;
     if (this.retireBeforeInput(ctx, s, promptChars + imageAllowance))
       return this.prepare(ctx, backend, reasons, tools);

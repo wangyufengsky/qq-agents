@@ -12,7 +12,7 @@ import { installWorldPack } from "../../src/gaia/world-packs.mjs";
 import { SOCIAL_ADMIN_PRINCIPAL } from "../../src/home/social-policy.mjs";
 import { MemoryStore } from "../../src/memory/store.mjs";
 import { readWorldIntention } from "../../src/memory/world-intentions.mjs";
-import { MediaStore } from "../../src/tools/media.mjs";
+import { MediaAssetStore } from "../../src/multimodal/asset-store.mjs";
 
 /** Run real role protocols against the selected persistent generation without a model or QQ. */
 export async function continueMigratedResidents(root, old, worldId) {
@@ -38,7 +38,7 @@ export async function continueMigratedResidents(root, old, worldId) {
       },
     });
     runtime.initializeRuntime();
-    runtime.media = new MediaStore(path.join(root, "media"));
+    runtime.media = new MediaAssetStore(path.join(root, "media"));
     const [owner, peer, other] = configStore.value.agents.map(({ id }) =>
       runtime.makeContext(id, "@subject"),
     );

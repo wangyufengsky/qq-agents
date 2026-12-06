@@ -216,7 +216,7 @@
           "maxImages": 4,
           "maxEdge": 1280,
           "maxBytes": 4194304,
-          "timeoutMs": 6000,
+          "timeoutMs": 18000,
           "animationFrames": 2
         },
         "elsewhere": {
@@ -373,7 +373,7 @@
           "maxImages": 4,
           "maxEdge": 1280,
           "maxBytes": 4194304,
-          "timeoutMs": 6000,
+          "timeoutMs": 18000,
           "animationFrames": 2
         },
         "elsewhere": {

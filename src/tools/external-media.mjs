@@ -1,6 +1,10 @@
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { audioType } from "./voice.mjs";
 import { taintMedia } from "./legacy.mjs";
+import { viewImage } from "./image-read.mjs";
+import { imageAccess, mediaLease } from "./media-lease.mjs";
+import { imageAsset } from "../multimodal/image.mjs";
+import { imagePreviewLimits } from "../multimodal/limits.mjs";
 const encodedLimit = 28 * 1024 * 1024;
 function bytes(item) {
   const data = item.data ?? item.blob;
@@ -50,6 +54,9 @@ export function externalArguments(runtime, ctx, args) {
 }
 export async function externalResult(runtime, ctx, args, result) {
   const content = [];
+  const leases = [];
+  const checks = [];
+  let remainingImages = imagePreviewLimits.frames;
   let textLeft = 16000,
     mediaCount = 0;
   const addText = (text) => {
@@ -101,17 +108,29 @@ export async function externalResult(runtime, ctx, args, result) {
       ),
     };
     if (image) {
-      const m = runtime.media.put(
-        ctx.agentId,
-        bytes(item),
-        item.mimeType,
-        meta,
-      );
+      const asset = imageAsset(bytes(item), item.mimeType);
+      const m = runtime.media.putAsset(ctx.agentId, asset, meta);
       const stored = runtime.media.metadata(ctx.agentId, m.id);
       recallBoundary(runtime, ctx).assert(stored);
       taintMedia(ctx, stored);
       addText(JSON.stringify({ generatedMedia: m }));
-      content.push(runtime.media.read(ctx.agentId, m.id));
+      if (remainingImages) {
+        const view = await viewImage(runtime, ctx, m.id, {
+          animation: {
+            limit: Math.min(remainingImages, imagePreviewLimits.overviewFrames),
+          },
+          asset,
+        });
+        remainingImages -= view.content.filter(
+          (part) => part.type === "image",
+        ).length;
+        content.push(...view.content);
+        leases.push(view[mediaLease]);
+        checks.push(view[imageAccess]);
+      } else
+        addText(
+          "结果已达图片帧上限。可用 sticker_read 和返回的媒体 ID 继续读取。",
+        );
     } else {
       const buffer = bytes(item),
         mime = audioType(buffer)[1];
@@ -132,5 +151,14 @@ export async function externalResult(runtime, ctx, args, result) {
     }
     runtime.assertActive(ctx);
   }
-  return { content, isError: !!result.isError };
+  return {
+    content,
+    isError: !!result.isError,
+    ...(leases.length && {
+      [mediaLease]: () => leases.every((lease) => lease()),
+      [imageAccess]: () => {
+        for (const check of checks) check();
+      },
+    }),
+  };
 }

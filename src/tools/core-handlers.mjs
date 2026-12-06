@@ -1,6 +1,5 @@
 import { contextCognitions } from "../dream/influence.mjs";
 import { noteChecklistRead } from "../core/subject-checklist.mjs";
-import { mediaLease } from "./media-lease.mjs";
 import { trackSocial, socialSources } from "../core/social-protection.mjs";
 import {
   hasPeerQzoneRecord,
@@ -20,7 +19,7 @@ import { sendDraftTool } from "./qq-drafts.mjs";
 import { githubMarker, privateGithubSources } from "../github/policy.mjs";
 import { isDesktopToolContext } from "./desktop-policy.mjs";
 import { allowed } from "../core/config.mjs";
-import { readEventImage } from "./image-read.mjs";
+import { readEventImage, viewImage, assertImageSource } from "./image-read.mjs";
 import { synthesize } from "./speech.mjs";
 import { externalArguments, externalResult } from "./external-media.mjs";
 import { taintMedia } from "./legacy.mjs";
@@ -413,18 +412,20 @@ async function handle_qq_image_read(runtime, ctx, args, name) {
   }
   recallBoundary(runtime, ctx).assert(event);
   track(ctx, [event]);
-  const media = await readEventImage(runtime, ctx, event, args);
-  runtime.assertActive(ctx);
-  recallBoundary(runtime, ctx).assert(
-    runtime.media.metadata(ctx.agentId, media.id),
-  );
-  taintMedia(ctx, runtime.media.metadata(ctx.agentId, media.id));
-  return runtime.media.view(
-    ctx.agentId,
-    media.id,
-    args.animation,
-    ctx.controller.signal,
-  );
+  let asset;
+  const media = await readEventImage(runtime, ctx, event, {
+    ...args,
+    onAsset: (image) => {
+      asset = image;
+    },
+  });
+  return viewImage(runtime, ctx, media.id, {
+    animation: args.animation,
+    asset,
+    original: args.detail === "original",
+    eventId: event.id,
+    onAuthorized: (meta) => taintMedia(ctx, meta),
+  });
 }
 async function handle_sticker_list(runtime, ctx, args, name) {
   const rows = recallBoundary(runtime, ctx).rows(
@@ -435,34 +436,18 @@ async function handle_sticker_list(runtime, ctx, args, name) {
 }
 async function handle_sticker_collect(runtime, ctx, args, name) {
   const meta = runtime.media.metadata(ctx.agentId, args.mediaId);
-  recallBoundary(runtime, ctx).assert(meta);
+  assertImageSource(runtime, ctx, meta);
   taintMedia(ctx, meta);
   if (socialSources(runtime, ctx).length)
     throw Error("RESTRICTED_CONTEXT_MIND_WRITE_BLOCKED");
   return runtime.media.collect(ctx.agentId, args.mediaId, args);
 }
 async function handle_sticker_read(runtime, ctx, args, name) {
-  const meta = runtime.media.metadata(ctx.agentId, args.mediaId);
-  if (isDesktopToolContext(ctx)) recallBoundary(runtime, ctx).assert(meta);
-  taintMedia(ctx, meta);
-  const result = await runtime.media.view(
-    ctx.agentId,
-    args.mediaId,
-    args.animation,
-    ctx.controller.signal,
-  );
-  if (meta?.homeScene)
-    result[mediaLease] = () => {
-      try {
-        runtime.assertActive(ctx);
-        const current = runtime.media.metadata(ctx.agentId, args.mediaId);
-        if (!current?.homeScene) return false;
-        return recallBoundary(runtime, ctx).allowed(current);
-      } catch {
-        return false;
-      }
-    };
-  return result;
+  return viewImage(runtime, ctx, args.mediaId, {
+    animation: args.animation,
+    original: args.detail === "original",
+    onAuthorized: (meta) => taintMedia(ctx, meta),
+  });
 }
 async function handle_voice_synthesize(runtime, ctx, args, name) {
   return synthesize(runtime, ctx, args);

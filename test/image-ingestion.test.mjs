@@ -4,8 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
-import { MediaStore } from "../src/tools/media.mjs";
-import { downloadImage } from "../src/tools/image-download.mjs";
+import { spawnSync } from "node:child_process";
+import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
+import { mcpResult } from "../src/tools/index.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
+import { downloadImage } from "../src/multimodal/image-download.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import { fixture, config, context, temp } from "./helpers.mjs";
@@ -39,7 +42,7 @@ async function nativeImageFixture(t) {
   const f = fixture(t, { cfg });
   const bytes = gif([{}, { color: 1 }]),
     calls = [];
-  f.runtime.media = new MediaStore(path.join(f.root, "media"), {
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"), {
     fetchBuffer: async () => {
       throw Error("IMAGE_DOWNLOAD_HTTP_ERROR");
     },
@@ -88,6 +91,147 @@ test("rejected QQ image URLs fall back to the same account's native stream and c
   );
   await f.runtime.callTool(f.ctx, "qq_image_read", { id: f.event.id });
   assert.equal(f.calls.length, 1);
+});
+
+test("historical QQ images refresh an expired locator through the originating gateway", async (t) => {
+  const f = await nativeImageFixture(t);
+  const transport = f.runtime.transports.get("qq-0");
+  const fresh = "https://example.com/fresh-image";
+  const steps = [];
+  f.runtime.media.fetchBuffer = async (url) => {
+    steps.push(url === fresh ? "fresh" : "expired");
+    if (url === fresh) return f.bytes;
+    throw Error("IMAGE_DOWNLOAD_HTTP_ERROR");
+  };
+  transport.downloadImage = async () => {
+    steps.push("stream");
+    throw Error("FILE_DOWNLOAD_FAILED");
+  };
+  transport.call = async (name, args) => {
+    steps.push(name);
+    assert.equal(args.file, "0123456789abcdef0123456789abcdef.jpg");
+    return { url: fresh };
+  };
+  f.store.bind("agent-0").setState("group:20000", { readThroughSeq: 100 });
+  const result = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: f.event.id,
+  });
+  assert.equal(images(result).length, 2);
+  assert.deepEqual(steps, ["expired", "stream", "get_image", "fresh"]);
+});
+
+test("a trusted NapCat image with an expired URL can refresh its .apng ID", async (t) => {
+  const f = await nativeImageFixture(t);
+  const file = "0123456789abcdef0123456789abcdef.apng";
+  f.store.db
+    .prepare(
+      "UPDATE events SET payload=json_set(payload,'$.segments[0].data.file',?) WHERE id=?",
+    )
+    .run(file, f.event.id);
+  const bytes = timedApng(t);
+  const fresh = "https://example.com/refreshed.apng";
+  const steps = [];
+  f.runtime.media.fetchBuffer = async (url) => {
+    steps.push(url === fresh ? "fresh" : "expired");
+    if (url === fresh) return bytes;
+    throw Error("IMAGE_DOWNLOAD_HTTP_ERROR");
+  };
+  const transport = f.runtime.transports.get("qq-0");
+  transport.downloadImage = async (fileId) => {
+    assert.equal(fileId, file);
+    steps.push("stream");
+    throw Error("FILE_DOWNLOAD_FAILED");
+  };
+  transport.call = async (name, args) => {
+    assert.equal(args.file, file);
+    steps.push(name);
+    return { url: fresh };
+  };
+  const result = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: f.event.id,
+  });
+  assert.equal(JSON.parse(result.content[0].text).animation.format, "apng");
+  assert.deepEqual(steps, ["expired", "stream", "get_image", "fresh"]);
+});
+
+test("an indexed QQ image cannot be read after recall by event or media ID", async (t) => {
+  const f = await nativeImageFixture(t);
+  f.runtime.agent(f.ctx.agentId).tools.push("sticker_read");
+  const { content } = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: f.event.id,
+  });
+  const mediaId = JSON.parse(content[0].text).id;
+  assert.equal(
+    (await f.runtime.media.cachedSource(f.ctx.agentId, f.event.id, 0)).id,
+    mediaId,
+  );
+  await recallImage(f);
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "qq_image_read", { id: f.event.id }),
+    /IMAGE_SOURCE_RECALLED/,
+  );
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "sticker_read", { mediaId }),
+    /IMAGE_SOURCE_RECALLED/,
+  );
+  assert.equal(f.calls.length, 1);
+});
+
+test("recall revokes exactly one of two independently observed identical QQ images", async (t) => {
+  const f = await nativeImageFixture(t);
+  f.runtime.agent(f.ctx.agentId).tools.push("sticker_read");
+  const read = (id) => f.runtime.callTool(f.ctx, "qq_image_read", { id });
+  const a = await read(f.event.id);
+  const mediaId = JSON.parse(a.content[0].text).id;
+  await f.runtime.ingest(
+    "qq-0",
+    raw(43, {
+      message: [
+        {
+          type: "image",
+          data: {
+            file: "0123456789abcdef0123456789abcdef.jpg",
+            url: "https://example.com/second",
+          },
+        },
+      ],
+    }),
+  );
+  const b = f.store.db
+    .prepare(
+      "SELECT id FROM events WHERE agent_id='agent-0' AND message_id='43' AND kind='message.received'",
+    )
+    .get();
+  assert.equal(JSON.parse((await read(b.id)).content[0].text).id, mediaId);
+  await recallImage(f);
+
+  const revoked = mcpResult(a);
+  assert.equal(revoked.isError, true);
+  assert.equal(
+    JSON.parse(revoked.content[0].text).code,
+    "IMAGE_SOURCE_RECALLED",
+  );
+  const adapter = new AntigravityMedia(undefined, true);
+  t.after(() => adapter.close());
+  await assert.rejects(
+    adapter.fromTool(a, f.ctx.controller.signal),
+    /IMAGE_SOURCE_RECALLED/,
+  );
+  const projected = await adapter.fromTool(
+    await read(b.id),
+    f.ctx.controller.signal,
+  );
+  assert.equal(images(projected).length, 0);
+  assert.equal(adapter.catalog().length, 2);
+  assert.equal(
+    images(await f.runtime.callTool(f.ctx, "sticker_read", { mediaId })).length,
+    2,
+  );
+  await recallImage({ ...f, event: b }, { message_id: 43 });
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "sticker_read", { mediaId }),
+    /IMAGE_SOURCE_RECALLED/,
+  );
 });
 
 test("native image fallback rejects untrusted IDs, foreign connections and unavailable sources", async (t) => {
@@ -165,7 +309,7 @@ test("a real recall notice blocks native retrieval without changing the original
   await recallImage(f);
   await assert.rejects(
     f.runtime.callTool(f.ctx, "qq_image_read", { id: f.event.id }),
-    { message: "IMAGE_DOWNLOAD_HTTP_ERROR" },
+    { message: "IMAGE_SOURCE_RECALLED" },
   );
   assert.equal(f.calls.length, 0);
 });
@@ -185,10 +329,13 @@ test("recalls arriving during URL or native download prevent fallback or caching
       };
     await assert.rejects(
       f.runtime.callTool(f.ctx, "qq_image_read", { id: f.event.id }),
-      { message: "IMAGE_DOWNLOAD_HTTP_ERROR" },
+      { message: "IMAGE_SOURCE_RECALLED" },
     );
     assert.equal(f.calls.length, 0);
-    assert.equal(f.runtime.media.cachedSource("agent-0", f.event.id, 0), null);
+    assert.equal(
+      await f.runtime.media.cachedSource("agent-0", f.event.id, 0),
+      null,
+    );
   }
 });
 
@@ -316,7 +463,10 @@ test("native image errors remain image-specific and invalid pixels never enter t
       f.runtime.callTool(f.ctx, "qq_image_read", { id: f.event.id }),
       new RegExp(code),
     );
-    assert.equal(f.runtime.media.cachedSource("agent-0", f.event.id, 0), null);
+    assert.equal(
+      await f.runtime.media.cachedSource("agent-0", f.event.id, 0),
+      null,
+    );
   }
 });
 
@@ -350,7 +500,7 @@ test("native image fallback retains the download admission limit and honors canc
 test("GIF source larger than 8 MiB is retained and decoded into bounded frames", async (t) => {
   const data = largeGif();
   assert(data.length > 9 * 1024 * 1024);
-  const media = new MediaStore(temp(t), {
+  const media = new MediaAssetStore(temp(t), {
     fetchBuffer: async () => data,
   });
   const saved = await media.fromMessage("a", event());
@@ -391,7 +541,7 @@ test("image transport streams real HTTP bytes with bounded size, cancellation an
   };
   const fetchBuffer = (url, maxBytes, options) =>
     downloadImage(url, maxBytes, options, transport);
-  const media = new MediaStore(temp(t), { fetchBuffer });
+  const media = new MediaAssetStore(temp(t), { fetchBuffer });
   const saved = await media.fromMessage("a", event("large", base + "/ok"));
   assert.equal(saved.bytes, data.length);
   assert.equal(images(await media.view("a", saved.id)).length, 3);
@@ -466,7 +616,7 @@ test("source cache is scoped to agent, event and image index and survives restar
     downloads++;
     return gif([{ color: url.endsWith("b") ? 1 : 0 }, {}]);
   };
-  const media = new MediaStore(root, { fetchBuffer });
+  const media = new MediaAssetStore(root, { fetchBuffer });
   const e = event();
   e.payload.segments.push({
     type: "image",
@@ -477,7 +627,8 @@ test("source cache is scoped to agent, event and image index and survives restar
   assert.notEqual(a.id, b.id);
   assert.equal((await media.fromMessage("a", e, 0)).id, a.id);
   assert.equal(
-    (await new MediaStore(root, { fetchBuffer }).fromMessage("a", e, 1)).id,
+    (await new MediaAssetStore(root, { fetchBuffer }).fromMessage("a", e, 1))
+      .id,
     b.id,
   );
   assert.equal(downloads, 2);
@@ -486,6 +637,104 @@ test("source cache is scoped to agent, event and image index and survives restar
   assert.equal(downloads, 4);
 });
 
+test("an asynchronous source index refresh preserves concurrent observations and checks authority before bytes", async (t) => {
+  const root = temp(t);
+  const media = new MediaAssetStore(root);
+  const old = media.put("a", gif([{}]), "image/gif", {
+    sourceEventId: "old",
+    sourceType: "image",
+    sourceIndex: 0,
+  });
+  t.mock.timers.enable({ apis: ["Date"] });
+  assert.equal((await media.cachedSource("a", "old", 0)).id, old.id);
+  t.mock.timers.tick(60_001);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const readFile = fs.promises.readFile;
+  t.mock.method(fs.promises, "readFile", async (file, ...args) => {
+    if (file === path.join(media.dir("a"), old.id + ".json")) {
+      entered.resolve();
+      await release.promise;
+    }
+    return readFile(file, ...args);
+  });
+  const lookup = media.cachedSource("a", "old", 0);
+  await entered.promise;
+  try {
+    const found = media.put("a", gif([{ color: 2 }]), "image/gif", {
+      sourceEventId: "during-refresh",
+      sourceType: "image",
+      sourceIndex: 0,
+    });
+    const concurrent = media.cachedSource("a", "during-refresh", 0);
+    release.resolve();
+    assert.equal((await lookup).id, old.id);
+    assert.equal((await concurrent).id, found.id);
+    fs.rmSync(path.join(media.dir("a"), old.id + ".bin"));
+    await assert.rejects(
+      media.cachedSource("a", "old", 0, () => {
+        throw Error("RECALL_SOURCE_NOT_ALLOWED");
+      }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+    );
+    assert.equal(await media.cachedSource("b", "during-refresh", 0), null);
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const expired of [false, true])
+  test(
+    `cancelling a waiter leaves the ${expired ? "expired" : "cold"} source-index rebuild usable`,
+    { timeout: 5000 },
+    async (t) => {
+      const media = new MediaAssetStore(temp(t));
+      const e = event();
+      const saved = media.put("a", gif([{}]), "image/gif", {
+        sourceEventId: e.id,
+        sourceType: "image",
+        sourceIndex: 0,
+      });
+      if (expired) {
+        t.mock.timers.enable({ apis: ["Date"] });
+        assert.equal((await media.fromMessage("a", e)).id, saved.id);
+        t.mock.timers.tick(60_001);
+      }
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const readFile = fs.promises.readFile;
+      const read = t.mock.method(
+        fs.promises,
+        "readFile",
+        async (file, ...args) => {
+          if (file === path.join(media.dir("a"), saved.id + ".json")) {
+            entered.resolve();
+            await release.promise;
+          }
+          return readFile(file, ...args);
+        },
+      );
+      const controller = new AbortController();
+      const cancelled = media.fromMessage("a", e, 0, {
+        signal: controller.signal,
+      });
+      try {
+        await entered.promise;
+        const rejected = assert.rejects(cancelled, { message: "ABORTED" });
+        const other = media.fromMessage("a", e);
+        controller.abort();
+        await rejected;
+        assert.equal(read.mock.callCount(), 1);
+        release.resolve();
+        assert.equal((await other).id, saved.id);
+        assert.equal((await media.fromMessage("a", e)).id, saved.id);
+        assert.equal(read.mock.callCount(), 1);
+      } finally {
+        release.resolve();
+      }
+    },
+  );
+
 test("cancelled downloads never enter the media cache and admission is bounded", async (t) => {
   let release;
   const gate = new Promise((resolve) => {
@@ -493,7 +742,7 @@ test("cancelled downloads never enter the media cache and admission is bounded",
   });
   const root = temp(t),
     controller = new AbortController();
-  const media = new MediaStore(root, {
+  const media = new MediaAssetStore(root, {
     fetchBuffer: async () => {
       await gate;
       return gif([{}, {}]);
@@ -522,7 +771,7 @@ test("cancelled downloads never enter the media cache and admission is bounded",
 
 test("declared oversized originals fail before networking and static output stays bounded", async (t) => {
   let calls = 0;
-  const media = new MediaStore(temp(t), {
+  const media = new MediaAssetStore(temp(t), {
     fetchBuffer: async () => {
       calls++;
       throw Error("UNEXPECTED");
@@ -545,7 +794,10 @@ test("declared oversized originals fail before networking and static output stay
     one.subarray(gif([{}, { color: 1 }, { color: 2 }]).length - 1),
   ]);
   const still = media.put("a", staticGif, "image/gif");
-  await assert.rejects(media.view("a", still.id), /IMAGE_OUTPUT_LIMIT/);
+  assert.equal(
+    images(await media.view("a", still.id))[0].mimeType,
+    "image/png",
+  );
   assert.equal(
     JSON.parse((await media.view("a", saved.id)).content[0].text).animation
       .frameCount,
@@ -558,7 +810,7 @@ async function attachmentFixture(t, opts = {}) {
   cfg.agents[0].tools.push("qq_image_read", "file_download", "sticker_read");
   cfg.agents[0].files.enabled = true;
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.files = new FileStore(path.join(f.root, "files"), {
     download:
       opts.download || (async () => ({ buffer: gif([{}, { color: 1 }]) })),
@@ -574,7 +826,7 @@ async function attachmentFixture(t, opts = {}) {
       segments: [
         {
           type: "file",
-          data: { id: "synthetic-file", name: "animation.gif" },
+          data: { id: "synthetic-file", name: opts.name || "animation.gif" },
         },
       ],
     },
@@ -607,6 +859,75 @@ test("GIF file notices use the authorized attachment URL route and return frames
       .length,
     2,
   );
+});
+
+function timedApng(t) {
+  const file = path.join(temp(t), "animation.apng");
+  const encode = spawnSync(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pixel_format",
+      "rgb24",
+      "-video_size",
+      "2x2",
+      "-framerate",
+      "4",
+      "-i",
+      "pipe:0",
+      "-f",
+      "apng",
+      file,
+    ],
+    {
+      input: Buffer.concat([Buffer.alloc(12, 0), Buffer.alloc(12, 255)]),
+      timeout: 5000,
+    },
+  );
+  assert.equal(encode.status, 0, encode.stderr.toString());
+  return fs.readFileSync(file);
+}
+
+test("an authorized .apng attachment delivers the original container and separately labelled timed frames", async (t) => {
+  const bytes = timedApng(t);
+  const f = await attachmentFixture(t, {
+    name: "animation.apng",
+    download: async () => ({ buffer: bytes }),
+  });
+  const result = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: f.event.id,
+    source: "file",
+    detail: "original",
+  });
+  assert.equal(f.requests[0].action, "get_group_file_url");
+  assert.deepEqual(
+    JSON.parse(result.content[0].text).animation.frames.map(
+      (frame) => frame.timeMs,
+    ),
+    [0, 250],
+  );
+  const adapter = new AntigravityMedia(undefined, true);
+  t.after(() => adapter.close());
+  const projected = await adapter.fromTool(result, f.ctx.controller.signal);
+  assert.match(
+    projected.content[0].text,
+    /Exact original \(image\/png\).*sampled previews/,
+  );
+  assert.equal(images(projected).length, 0);
+  const [grant, first, second] = adapter.catalog();
+  assert.deepEqual(fs.readFileSync(grant.path), bytes);
+  assert.notDeepEqual(fs.readFileSync(first.path), bytes);
+  assert(projected.content.some((part) => part.text?.includes("250 ms")));
+  assert(
+    projected.content.some((part) =>
+      part.text?.includes(JSON.stringify(second.path)),
+    ),
+  );
+  adapter.close();
+  assert([grant, first, second].every(({ path }) => !fs.existsSync(path)));
 });
 
 test("NapCat file segments expose their filename and image pixels", async (t) => {
@@ -700,7 +1021,7 @@ test("image cache preserves origins and does not confuse old unindexed metadata 
   const f = await attachmentFixture(t);
   let calls = 0;
   const bytes = gif([{}, { color: 1 }]);
-  f.runtime.media = new MediaStore(path.join(f.root, "images"), {
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "images"), {
     fetchBuffer: async () => {
       calls++;
       return bytes;

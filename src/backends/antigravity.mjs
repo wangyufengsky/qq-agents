@@ -34,7 +34,11 @@ import {
   SessionUnavailableFailure,
   beforeSessionInput,
 } from "./turn-failure.mjs";
-import { ACP_TOOL_CALL, acpToolFallback } from "./antigravity-acp.mjs";
+import {
+  ACP_TOOL_CALL,
+  acpToolFallback,
+  acpFailureCategories,
+} from "./antigravity-acp.mjs";
 import { AntigravityMedia } from "./antigravity-media.mjs";
 import { AntigravityStreamWorker } from "./antigravity-stream.mjs";
 import {
@@ -68,6 +72,8 @@ const acpEagerTools = new Set([
   acpDesktopName,
   "conversation_read",
   "qq_delivery_status",
+  "qq_image_read",
+  "sticker_read",
   acpVideoName,
 ]);
 
@@ -173,9 +179,18 @@ const acpNativeGuide =
 const previousAcpMcpGuide =
   acpNativeGuide +
   'Otherwise, if call_mcp_tool is available, use ServerName="qq-agents", the logical ToolName, and Arguments matching the schema below. ';
-const acpImageGuide =
+const previousAcpImageGuide =
   "Authorized MCP image content blocks contain visible pixels. Inspect those pixels directly; never read files to view an image. ";
+const previousAcpScopedImageGuide =
+  "Inspect inline MCP image blocks directly. For an authorized image returned as a file, use the native image reader on the exact path returned for this turn. Never read other files or reuse a previous turn image path. ";
+const previousAcpScopedScreenshotGuide =
+  "Inspect inline MCP images directly. For an authorized image file use the exact scoped path. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
+const acpImageGuide =
+  "For each authorized image entry from a tool, call native read_file (Path) separately on its exact bridge-provided path before describing its pixels. Follow the listed order and frame times. Never read other paths or reuse paths from previous turns. Images attached to the prompt can be inspected directly. ";
 const acpScreenshotGuide =
+  acpImageGuide +
+  "The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
+const legacyAcpInlineScreenshotGuide =
   "Inspect inline MCP image blocks directly. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
 const previousAcpScreenshotGuide =
   "Inspect inline MCP image blocks directly. For a desktop screenshot returned as a file, use native read_file (Path) or view_file (AbsolutePath) on the exact path authorized for this turn before describing the pixels. Never read other files or reuse a previous turn image path. ";
@@ -792,17 +807,26 @@ export class AntigravityBackend {
       const acpMcpGuide =
         acpNativeGuide +
         (names.has(ACP_TOOL_CALL) ? acpToolFallback + " " : "");
-      const guide = fs
-        .readFileSync(agentFile, "utf8")
+      const sourceGuide = fs.readFileSync(agentFile, "utf8");
+      const guide = sourceGuide
         .replace(acpNativeGuide + acpToolFallback + " ", acpNativeGuide)
         .replace(previousAcpMcpGuide, acpNativeGuide)
         .replace(genericMcpGuide, acpNativeGuide)
         .replace(acpNativeGuide, acpMcpGuide)
-        .replace(headless, imageGuide)
-        .replace(acpImageGuide, imageGuide)
-        .replace(previousAcpScreenshotGuide, imageGuide)
-        .replace(acpScreenshotGuide, imageGuide);
-      managedFile(agentFile, guide.replace("  - view_file\n", ""));
+        .replace(
+          [
+            acpScreenshotGuide,
+            acpImageGuide,
+            headless,
+            previousAcpImageGuide,
+            previousAcpScopedImageGuide,
+            previousAcpScopedScreenshotGuide,
+            previousAcpScreenshotGuide,
+            legacyAcpInlineScreenshotGuide,
+          ].find((text) => sourceGuide.includes(text)) || headless,
+          imageGuide,
+        );
+      managedFile(agentFile, guide);
     }
     const settings = path.join(workspace, "settings.json");
     managedFile(
@@ -1241,8 +1265,7 @@ export class AntigravityBackend {
       acp,
     );
     const names = new Set(params.tools.map((tool) => tool.name));
-    // ACP can offload MCP images, and an ACP session exposes no native file reader.
-    // Only the bridge's ACP client can claim the frame for its next native prompt.
+    // Screens and video retain their separate native prompt receipts.
     const screenContinuation = acp && acpDesktopScreen(params);
     const videoContinuation = acp && names.has("video_read");
     /** @type {{contents: any[], current: () => boolean, setPending: (pending: boolean, submitted?: boolean) => void} | undefined} */
@@ -1265,14 +1288,11 @@ export class AntigravityBackend {
         res.end(JSON.stringify(body));
       };
       if (req.headers.authorization !== `Bearer ${token}` || req.headers.origin)
-        return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+        return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
       if (req.method === "GET" && req.url === "/lease")
         return reply(200, { alive: true });
       if (!live || params.signal.aborted)
-        return reply(
-          req.method === "GET" && req.url === "/catalog" ? 410 : 403,
-          { error: "ANTIGRAVITY_TURN_INACTIVE" },
-        );
+        return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       if (
         videoContinuation &&
         req.method === "POST" &&
@@ -1379,7 +1399,7 @@ export class AntigravityBackend {
         const value = JSON.parse(body);
         let { name, arguments: args } = value;
         await inputSubmission;
-        if (!live || params.signal.aborted) return reply(403, {});
+        if (!live || params.signal.aborted) return reply(410, {});
         const entry = entries.get(name);
         if (entry) {
           const envelope = acpActionEnvelope.parse(args);
@@ -1417,7 +1437,7 @@ export class AntigravityBackend {
         } finally {
           pending.delete(accepted);
         }
-        if (!live || params.signal.aborted) return reply(403, {});
+        if (!live || params.signal.aborted) return reply(410, {});
         // ACP can replace large textual MCP results with a file path. The
         // model must receive the inline review page before it can act on it.
         const inlineChatInput =
@@ -1496,7 +1516,7 @@ export class AntigravityBackend {
           },
           inlineChatInput ? 8192 : undefined,
         );
-        if (!live || params.signal.aborted) return reply(403, {});
+        if (!live || params.signal.aborted) return reply(410, {});
         if (frame && !content.isError) screenFrame = frame;
         if (pendingVideo && !content.isError) {
           pendingVideo.setPending(true);
@@ -1548,6 +1568,7 @@ export class AntigravityBackend {
     let inputSubmitted = false;
     let abortSettlement = () => {};
     let modelSucceeded = false;
+    let acpSessionBound = Boolean(acp && params.session);
     const abort = () => {
       if (cancelled) return;
       cancelled = true;
@@ -1619,6 +1640,7 @@ export class AntigravityBackend {
               )
                 return fail();
               initialized = true;
+              acpSessionBound ||= acp;
               timing("initialized");
               initializedId = event.conversation_id;
               if (live && !cancelled && !params.signal.aborted) {
@@ -1744,7 +1766,19 @@ export class AntigravityBackend {
       void completed.catch(() => {});
       // Prompts and credentials never appear in process arguments. EOF ends this
       // turn's process after its result; subsequent turns explicitly resume by ID.
-      await params.beforeInputSubmitted?.();
+      try {
+        await params.beforeInputSubmitted?.();
+      } catch (error) {
+        if (
+          acp &&
+          params.session &&
+          !protocolError &&
+          error instanceof Error &&
+          !(error instanceof SessionUnavailableFailure)
+        )
+          throw new SessionPreparationFailure(error);
+        throw error;
+      }
       if (params.signal.aborted) throw Error("ABORTED");
       inputSubmitted = true;
       child.stdin?.write(
@@ -1784,8 +1818,33 @@ export class AntigravityBackend {
         fail();
         throw protocolError;
       }
-      if (!terminal)
+      if (!terminal) {
+        const acpCode =
+          acp &&
+          diagnostic
+            .split(/\r?\n/)
+            .find((line) => acpFailureCategories.has(line));
+        if (acpCode === "ANTIGRAVITY_ACP_SESSION_UNAVAILABLE")
+          throw new SessionUnavailableFailure(acpCode);
+        if (acpCode) {
+          const failure = new BackendTurnFailure(
+            "antigravity",
+            acpCode,
+            /** @type {string} */ (acpFailureCategories.get(acpCode)),
+            "",
+          );
+          failure.sessionReusable =
+            acpSessionBound &&
+            !["response-stream", "cancelled"].includes(failure.category);
+          throw failure;
+        }
+        if (
+          acp &&
+          diagnostic.split(/\r?\n/).includes("ANTIGRAVITY_PROTOCOL_ERROR")
+        )
+          throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
         throw antigravityFailure(diagnostic, undefined, hookDenied);
+      }
       let rejectCancelled = () => {};
       const cancellation = new Promise((_, reject) => {
         rejectCancelled = () => reject(Error("ABORTED"));
@@ -1823,6 +1882,7 @@ export class AntigravityBackend {
         backendOutcome: "success",
       });
       if (
+        !acp &&
         !params.desktopUnified &&
         (code !== 0 || child.signalCode || ioFailed)
       )
@@ -1845,15 +1905,26 @@ export class AntigravityBackend {
               : "failed",
       });
       if (
+        !acp &&
         params.session &&
+        !(error instanceof SessionUnavailableFailure) &&
         !params.signal.aborted &&
         error instanceof Error &&
         (!inputSubmitted || !child?.pid)
       )
         throw new SessionPreparationFailure(error);
-      if (!params.desktopUnified) {
+      const retainAcpSession =
+        (!inputSubmitted && error instanceof SessionPreparationFailure) ||
+        (error instanceof BackendTurnFailure && error.sessionReusable);
+      if (acp ? !retainAcpSession : !params.desktopUnified) {
         if (fs.existsSync(binding)) managedFile(binding, "{}\n");
         params.saveSession(null);
+      } else if (acp) {
+        diagnosticEvent({
+          origin: "finalization",
+          phase: "settled",
+          sessionDisposition: "retained",
+        });
       }
       throw error;
     } finally {

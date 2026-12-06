@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { config, fixture, context, raw } from "./helpers.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 
 const faceInput = (id) => ({ type: "face", id });
@@ -445,7 +445,7 @@ test("reply, at, and image segments remain part of echo matching and keep ambigu
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
       "base64",
     );
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const mediaId = f.runtime.media.put("agent-0", png, "image/png").id,
     source = await f.runtime.callTool(f.ctx, "qq_send", {
       requestId: "reply-source",

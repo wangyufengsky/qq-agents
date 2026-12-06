@@ -9,7 +9,7 @@ import { assertHomeSceneMedia } from "../src/home/scene-media.mjs";
 import { homeSceneView } from "../src/home/scene-view.mjs";
 import { homeDefinitions } from "../src/tools/home.mjs";
 import { mediaLease } from "../src/tools/media-lease.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -94,7 +94,7 @@ test("public study projection, habitat furniture and protected photos follow the
     a.subject.enabled = true;
   }
   const { runtime, root } = fixture(t, { cfg });
-  runtime.media = new MediaStore(path.join(root, "media"));
+  runtime.media = new MediaAssetStore(path.join(root, "media"));
   runtime.syncGaia();
   const first = runtime.gaia.worldFor("agent-0");
   runtime.gaia.worldFor("agent-1");

@@ -1,10 +1,10 @@
 // @ts-check
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { mediaLimits } from "../multimodal/limits.mjs";
 
 /** @param {unknown} value @param {string[]} names
- * @param {{path: string, sha256: string, bytes: number}[]} [images]
+ * @param {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number}[]} [images]
  * @param {string} [epoch] @param {boolean} [nativeMcp] */
 export function antigravityToolAllowed(
   value,
@@ -18,19 +18,20 @@ export function antigravityToolAllowed(
     return true;
   if (call?.name === "read_file" || call?.name === "view_file") {
     const pathKey = call.name === "read_file" ? "Path" : "AbsolutePath";
+    const otherPathKey = call.name === "read_file" ? "AbsolutePath" : "Path";
     const file = images.find((image) => image.path === call.args?.[pathKey]);
-    if (!file || Object.keys(call.args).some((key) => key !== pathKey))
-      return false;
+    if (!file || Object.hasOwn(call.args, otherPathKey)) return false;
     try {
       const stat = fs.lstatSync(file.path);
       return (
         stat.isFile() &&
         !stat.isSymbolicLink() &&
         stat.size === file.bytes &&
-        stat.size <= 8 * 1024 * 1024 &&
-        createHash("sha256")
-          .update(fs.readFileSync(file.path))
-          .digest("hex") === file.sha256
+        stat.size <= mediaLimits.animationBytes &&
+        fs.realpathSync(file.path) === file.path &&
+        stat.dev === file.dev &&
+        stat.ino === file.ino &&
+        stat.mtimeMs === file.mtimeMs
       );
     } catch {
       return false;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { imageMime } from "../tools/media.mjs";
+import { imageMime } from "../multimodal/image-format.mjs";
+import { MAX_DESKTOP_CAPTURE_BYTES as MAX_BYTES } from "./desktop-capture-protocol.mjs";
 import { mediaLease, mediaSubmitted } from "../tools/media-lease.mjs";
 import { DESKTOP_SCREEN_VIEW } from "../tools/names.mjs";
 import {
@@ -8,7 +9,6 @@ import {
   localRevokeSchema,
 } from "./desktop-local-grant.mjs";
 
-const MAX_BYTES = 44 * 1024;
 const CAPTURE_MS = 8_000;
 const maxEncoded = Math.ceil(MAX_BYTES / 3) * 4;
 export const MAX_DESKTOP_SCREEN_BODY = maxEncoded + 512;

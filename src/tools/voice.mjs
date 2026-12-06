@@ -9,7 +9,7 @@ import {
   processAudioVolume,
   cleanupTemp,
 } from "../../vendor/legacy/voice-core.js";
-import { safeFetchBuffer } from "../../vendor/social-reader/safe-fetch.js";
+import { downloadFile } from "../multimodal/download.mjs";
 import { openNoFollow } from "../core/no-follow.mjs";
 
 export function audioType(b) {
@@ -32,7 +32,7 @@ export class VoiceStore {
     {
       probe = probeAudio,
       process = processAudioVolume,
-      fetchBuffer = safeFetchBuffer,
+      fetchBuffer = (url, maxBytes) => downloadFile(url, { maxBytes }),
     } = {},
   ) {
     Object.assign(this, { root, probe, process, fetchBuffer });

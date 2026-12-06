@@ -1,208 +1,193 @@
 // @ts-check
-import { mediaLease } from "../tools/media-lease.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
-import { imageMime } from "../tools/media.mjs";
 import {
-  decodeGif,
-  hasOtherAnimation,
-  inspectGif,
-} from "../tools/animation.mjs";
+  imageAccess,
+  mediaLease,
+  mediaOriginal,
+} from "../tools/media-lease.mjs";
+import { animationFormat } from "../multimodal/image-format.mjs";
+import { imageAsset } from "../multimodal/image.mjs";
+import { mediaLimits, imagePreviewLimits } from "../multimodal/limits.mjs";
 
-/** Native image readers must only see pixels returned by an authorized tool in this turn.
- * Headless MCP offloading needs native reads; ACP retains validated image blocks. */
+const extensions = new Map([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/webp", "webp"],
+  ["image/gif", "gif"],
+]);
+
+/** @typedef {import("../multimodal/contract.mjs").MediaAsset<"image">} Image */
+/** @typedef {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number}} Grant */
+
 export class AntigravityMedia {
-  /** @param {string} [root] @param {boolean} [direct] */
-  constructor(root, direct = false) {
+  /** @param {string} [root] @param {boolean} [acp] */
+  constructor(root, acp = false) {
     this.root = root;
-    this.direct = direct;
+    this.acp = acp;
     /** @type {string | null} */
     this.directory = null;
-    /** @type {Map<string, {path: string, sha256: string, bytes: number}>} */
-    this.files = new Map();
+    /** @type {{grant: Grant, check: (() => void) | null}[]} */
+    this.files = [];
+    this.delivered = 0;
     this.bytes = 0;
     this.closed = false;
-    /** @type {Map<string, (() => boolean)[]>} */
-    this.leases = new Map();
-    /** @type {Set<string>} */
-    this.unrestricted = new Set();
   }
   prepare() {
-    this.directory ??= fs.mkdtempSync(
-      path.join(this.root || os.tmpdir(), "qq-agy-media-"),
-    );
-    fs.chmodSync(this.directory, 0o700);
+    if (!this.directory) {
+      this.directory = fs.realpathSync(
+        fs.mkdtempSync(path.join(this.root || os.tmpdir(), "qq-agy-media-")),
+      );
+      fs.chmodSync(this.directory, 0o700);
+    }
     return this.directory;
   }
-  /** MediaStore deliberately returns single-frame GIFs unchanged for other backends.
-   * Convert only that static case; animated GIFs must retain the bridge's frame metadata.
-   * @param {any} result @param {AbortSignal} signal */
+  /** @param {any} result @returns {{part: any, asset: Image}[]} */
+  #images(result) {
+    const images = result.content.filter(
+      (/** @type {any} */ part) => part.type === "image",
+    );
+    if (images.length > imagePreviewLimits.frames)
+      throw Error("ANTIGRAVITY_MEDIA_LIMIT");
+    let bytes = 0;
+    return images.map((/** @type {any} */ part) => {
+      if (
+        typeof part.data !== "string" ||
+        part.data.length > Math.ceil(mediaLimits.imageBytes / 3) * 4
+      )
+        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
+      const buffer = Buffer.from(part.data, "base64");
+      bytes += buffer.length;
+      if (bytes > mediaLimits.animationBytes)
+        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
+      try {
+        const asset = imageAsset(buffer, part.mimeType);
+        if (animationFormat(asset.bytes, asset.mimeType))
+          throw Error("ANTIGRAVITY_MEDIA_FORMAT");
+        return { part, asset };
+      } catch (error) {
+        if (error instanceof Error && error.message === "IMAGE_TOO_LARGE")
+          throw Error("ANTIGRAVITY_MEDIA_LIMIT", { cause: error });
+        throw Error("ANTIGRAVITY_MEDIA_FORMAT", { cause: error });
+      }
+    });
+  }
+  /** @param {any} result @param {AbortSignal} signal */
   async fromTool(result, signal) {
     if (this.closed || signal.aborted) throw Error("ANTIGRAVITY_TURN_INACTIVE");
     if (result.isError) return result;
-    const images = result.content.filter(
-      (/** @type {any} */ c) => c.type === "image",
+    const access =
+      result[imageAccess] ??
+      (typeof result[mediaLease] === "function"
+        ? () => {
+            if (!result[mediaLease]()) throw Error("ANTIGRAVITY_TURN_INACTIVE");
+          }
+        : null);
+    access?.();
+
+    /** @type {{asset: Image, frames: boolean} | undefined} */
+    const original = this.acp ? result[mediaOriginal] : undefined;
+    const content =
+      original && !original.frames
+        ? result.content.filter(
+            (/** @type {any} */ part) => part.type !== "image",
+          )
+        : result.content;
+    const images = this.#images({ content }).map(({ part, asset }) => ({
+      asset,
+      check: part[imageAccess] ?? access,
+    }));
+    const items = original
+      ? [{ asset: original.asset, check: access }, ...images]
+      : images;
+    if (!items.length) return result;
+    const bytes = items.reduce(
+      (total, item) => total + item.asset.bytes.length,
+      0,
     );
-    if (images.length > 10) throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-    let bytes = 0;
-    // Bound the complete input before starting any decoder or granting paths.
-    for (const image of images) {
-      if (
-        typeof image.data !== "string" ||
-        image.data.length > 12 * 1024 * 1024
-      )
-        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-      const size = Buffer.from(image.data, "base64").length;
-      bytes += size;
-      if (size > 8 * 1024 * 1024 || bytes > 20 * 1024 * 1024)
-        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-    }
-    const content = [];
-    for (const item of result.content) {
-      if (this.closed || signal.aborted)
-        throw Error("ANTIGRAVITY_TURN_INACTIVE");
-      if (item.type !== "image" || item.mimeType !== "image/gif") {
-        content.push(item);
-        continue;
-      }
-      const data = Buffer.from(item.data, "base64");
-      let info;
-      try {
-        info = inspectGif(data);
-        if (info.frames.length !== 1) throw Error();
-      } catch {
-        throw Error("ANTIGRAVITY_MEDIA_FORMAT");
-      }
-      const [image] = await decodeGif(data, info, info.frames, { signal });
-      content.push(image);
-    }
-    if (this.closed || signal.aborted) throw Error("ANTIGRAVITY_TURN_INACTIVE");
-    return this.result({ ...result, content });
-  }
-  /** @param {any} result */
-  result(result) {
-    if (this.closed) throw Error("ANTIGRAVITY_TURN_INACTIVE");
-    if (result.isError) return result;
-    const images = result.content.filter(
-      (/** @type {any} */ c) => c.type === "image",
-    );
-    if (!images.length) return result;
-    if (images.length > 10) throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-    // Validate the whole result before granting any image paths.
-    let bytes = 0;
-    const prepared = images.map((/** @type {any} */ image) => {
-      if (
-        typeof image.data !== "string" ||
-        image.data.length > 12 * 1024 * 1024
-      )
-        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-      const data = Buffer.from(image.data, "base64");
-      bytes += data.length;
-      if (data.length > 8 * 1024 * 1024 || bytes > 20 * 1024 * 1024)
-        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-      const extensions = /** @type {Record<string,string>} */ ({
-        "image/png": "png",
-        "image/jpeg": "jpg",
-        "image/webp": "webp",
-      });
-      const extension = extensions[image.mimeType];
-      try {
-        if (
-          !extension ||
-          imageMime(data) !== image.mimeType ||
-          hasOtherAnimation(data, image.mimeType)
-        )
-          throw Error();
-      } catch {
-        throw Error("ANTIGRAVITY_MEDIA_FORMAT");
-      }
-      return {
-        data,
-        extension,
-        sha256: createHash("sha256").update(data).digest("hex"),
-      };
-    });
-    const unique = new Map(
-      prepared.map((/** @type {any} */ p) => [p.sha256, p]),
-    );
-    const added = [...unique.values()].filter((p) => !this.files.has(p.sha256));
     if (
-      this.files.size + added.length > 32 ||
-      this.bytes + added.reduce((n, p) => n + p.data.length, 0) >
-        64 * 1024 * 1024
+      this.delivered + items.length > 32 ||
+      this.bytes + bytes > 64 * 1024 * 1024
     )
       throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-    if (this.direct) {
-      if (typeof result[mediaLease] === "function" && !result[mediaLease]())
-        throw Error("ANTIGRAVITY_TURN_INACTIVE");
-      for (const p of added) {
-        this.files.set(p.sha256, {
-          path: "",
-          sha256: p.sha256,
-          bytes: p.data.length,
-        });
-        this.bytes += p.data.length;
-      }
-      return result;
-    }
-    const directory = this.prepare();
+
+    /** @type {string[]} */
+    const paths = [];
+    /** @type {typeof this.files} */
     const created = [];
     try {
-      for (const p of added) {
-        const file = path.join(directory, `${p.sha256}.${p.extension}`);
-        fs.writeFileSync(file, p.data, { mode: 0o600, flag: "wx" });
-        created.push({ path: file, sha256: p.sha256, bytes: p.data.length });
+      for (const [index, { asset, check }] of items.entries()) {
+        const extension = extensions.get(asset.mimeType);
+        const file = path.join(
+          this.prepare(),
+          `image-${this.delivered + index + 1}.${extension}`,
+        );
+        const fd = fs.openSync(file, "wx", 0o400);
+        paths.push(file);
+        try {
+          fs.writeFileSync(fd, asset.bytes);
+        } finally {
+          fs.closeSync(fd);
+        }
+        const { dev, ino, mtimeMs } = fs.statSync(file);
+        created.push({
+          grant: { path: file, bytes: asset.bytes.length, dev, ino, mtimeMs },
+          check,
+        });
       }
-    } catch {
-      for (const file of created) fs.rmSync(file.path, { force: true });
-      throw Error("ANTIGRAVITY_MEDIA_FAILED");
+    } catch (error) {
+      for (const file of paths) fs.rmSync(file, { force: true });
+      throw Error("ANTIGRAVITY_MEDIA_FAILED", { cause: error });
     }
-    for (const file of created) {
-      this.files.set(file.sha256, file);
-      this.bytes += file.bytes;
-    }
-    if (typeof result[mediaLease] === "function")
-      for (const p of prepared)
-        this.leases.set(p.sha256, [
-          ...(this.leases.get(p.sha256) || []),
-          result[mediaLease],
-        ]);
-    else for (const p of prepared) this.unrestricted.add(p.sha256);
+    this.files.push(...created);
+    this.delivered += items.length;
+    this.bytes += bytes;
+
     let index = 0;
+    const text = original
+      ? [
+          {
+            type: "text",
+            text: `Exact original (${original.asset.mimeType}): call native read_file with Path=${JSON.stringify(paths[index++])}.${original.frames ? " The frame entries below are separate sampled previews." : ""}`,
+          },
+        ]
+      : [];
     return {
       ...result,
-      content: result.content.map((/** @type {any} */ c) => {
-        if (c.type !== "image") return c;
-        const file = this.files.get(prepared[index++].sha256);
-        return {
-          type: "text",
-          text: `Image ${index}: pixels are not yet visible. Call native read_file with Path=${JSON.stringify(file?.path)} to inspect this exact image before describing it; legacy view_file with AbsolutePath=${JSON.stringify(file?.path)} is also supported. This path is authorized only for this turn. Preserve the original frame timing and sampled/complete metadata; do not infer unseen frames.`,
-        };
-      }),
+      content: [
+        ...text,
+        ...content.map((/** @type {any} */ part) => {
+          if (part.type !== "image") return part;
+          const label = original ? "Sampled frame" : "Image";
+          const number = index + (original ? 0 : 1);
+          const file = JSON.stringify(paths[index++]);
+          const alternate = this.acp
+            ? ""
+            : ` You can also call legacy view_file with AbsolutePath=${file}.`;
+          return {
+            type: "text",
+            text: `${label} ${number}: pixels are not yet visible. Call native read_file with Path=${file} to inspect this image.${alternate} This path is authorized only for this turn.`,
+          };
+        }),
+      ],
     };
   }
   catalog() {
-    if (this.direct) return [];
-    for (const [sha, leases] of this.leases) {
-      if (!this.unrestricted.has(sha) && !leases.some((lease) => lease())) {
-        const file = this.files.get(sha);
-        if (file) {
-          fs.rmSync(file.path, { force: true });
-          this.bytes -= file.bytes;
-        }
-        this.files.delete(sha);
-        this.leases.delete(sha);
+    this.files = this.files.filter(({ grant, check }) => {
+      try {
+        check?.();
+        return true;
+      } catch {
+        fs.rmSync(grant.path, { force: true });
+        return false;
       }
-    }
-    return [...this.files.values()];
+    });
+    return this.files.map(({ grant }) => grant);
   }
   close() {
     this.closed = true;
-    this.files.clear();
-    this.leases.clear();
-    this.unrestricted.clear();
+    this.files.length = 0;
     if (this.directory)
       fs.rmSync(this.directory, { recursive: true, force: true });
   }

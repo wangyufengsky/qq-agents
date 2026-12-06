@@ -1,7 +1,5 @@
 import { validateFetchUrl } from "../../vendor/social-reader/safe-fetch.js";
-import http from "node:http";
-import https from "node:https";
-import net from "node:net";
+import { pinnedResponse, validateWithSignal } from "../multimodal/download.mjs";
 
 // Heybox posts have a numeric id and a hex short code (e.g. 854272b8d995); link/tree accepts both.
 export const heyboxLinkId = /^(?:\d+|[0-9a-f]{6,32})$/;
@@ -167,36 +165,23 @@ export function contentIdentity(value, expected) {
   return { platform, id, key: `${platform}:${id}`, kind, url: canonical };
 }
 // Validate redirects without consuming a video/file body or forwarding login headers.
-export function requestAppUrl(url, addresses, { signal }) {
-  return new Promise((resolve, reject) => {
-    const req = (url.protocol === "https:" ? https : http).get(
-      url,
-      {
-        signal,
-        agent: false,
-        headers: { "user-agent": "Mozilla/5.0", accept: "text/html" },
-        lookup: (_host, options, cb) => {
-          const rows = addresses.map((address) => ({
-            address,
-            family: net.isIP(address),
-          }));
-          if (options.all) cb(null, rows);
-          else cb(null, rows[0].address, rows[0].family);
-        },
-      },
-      (res) => {
-        const status = res.statusCode;
-        res.destroy();
-        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location)
-          resolve({ redirect: res.headers.location });
-        else if (status === 200) resolve({ status });
-        else reject(Error("APP_LINK_UNAVAILABLE"));
-      },
-    );
-    req.on("error", () =>
-      reject(Error(signal.aborted ? "APP_CANCELLED" : "APP_LINK_UNAVAILABLE")),
-    );
-  });
+export async function requestAppUrl(url, addresses, { signal }) {
+  try {
+    const res = await pinnedResponse(url, addresses, {
+      signal,
+      headers: { "user-agent": "Mozilla/5.0", accept: "text/html" },
+    });
+    res.destroy();
+    if (
+      [301, 302, 303, 307, 308].includes(res.statusCode) &&
+      res.headers.location
+    )
+      return { redirect: res.headers.location };
+    if (res.statusCode === 200) return { status: res.statusCode };
+  } catch {
+    if (signal.aborted) throw Error("APP_CANCELLED");
+  }
+  throw Error("APP_LINK_UNAVAILABLE");
 }
 export async function resolveAppUrl(
   value,
@@ -223,8 +208,9 @@ export async function resolveAppUrl(
     visited.add(parsed.href);
     let checked;
     try {
-      checked = await validate(parsed.href);
+      checked = await validateWithSignal(parsed.href, validate, combined);
     } catch {
+      combined.throwIfAborted();
       throw Error("APP_URL_DENIED");
     }
     // Canonical content URLs are read by a fixed authenticated platform adapter.

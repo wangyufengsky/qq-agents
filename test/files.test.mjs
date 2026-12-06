@@ -4,8 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
+import { gzipSync, brotliCompressSync } from "node:zlib";
 import { FileStore, fileName } from "../src/tools/files.mjs";
-import { downloadFile, requestFile } from "../src/tools/file-download.mjs";
+import { downloadFile, requestFile } from "../src/multimodal/download.mjs";
 import { FILE_TOOL_NAMES } from "../src/tools/file-tools.mjs";
 import { filesSchema } from "../src/core/policy.mjs";
 import { OneBot, normalizeEvent } from "../src/transport/onebot.mjs";
@@ -611,6 +612,54 @@ test("real HTTP download bounds bytes, pins DNS and aborts cancellation", async 
     run("/slow", AbortSignal.timeout(30)),
     /CANCELLED|FAILED/,
   );
+});
+
+test("pinned downloads fail over, bound decoded bodies and discard cancelled stages", async (t) => {
+  const root = temp(t);
+  const data = Buffer.alloc(4096, 42);
+  const controller = new AbortController();
+  const server = http.createServer((req, res) => {
+    assert.equal(
+      req.headers.host,
+      `public-fixture.invalid:${server.address().port}`,
+    );
+    if (req.url === "/slow") {
+      res.write(Buffer.alloc(1024, 7));
+      return;
+    }
+    const br = req.url === "/br";
+    res.setHeader("content-encoding", br ? "br" : "gzip");
+    res.end(br ? brotliCompressSync(data) : gzipSync(data));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://public-fixture.invalid:${server.address().port}`;
+  const run = (route, options) =>
+    requestFile(new URL(base + route), ["127.0.0.2", "127.0.0.1"], {
+      signal: AbortSignal.timeout(2000),
+      maxBytes: 4096,
+      ...options,
+    });
+  assert.deepEqual((await run("/gzip")).buffer, data);
+  assert.deepEqual((await run("/br")).buffer, data);
+  await assert.rejects(run("/gzip", { maxBytes: 1024 }), /FILE_TOO_LARGE/);
+  const destination = path.join(root, "receipt");
+  const arrived = Promise.withResolvers();
+  const pending = run("/slow", {
+    destination,
+    signal: controller.signal,
+    onBytes: arrived.resolve,
+  });
+  await arrived.promise;
+  controller.abort();
+  await assert.rejects(pending, /FILE_DOWNLOAD_CANCELLED/);
+  assert.deepEqual(fs.readdirSync(root), []);
+  assert.deepEqual(await run("/br", { destination }), { bytes: data.length });
+  assert.deepEqual(fs.readFileSync(destination), data);
 });
 
 test("real isolated OneBot HTTP uploads exact bytes to group/private routes and requires file receipts", async (t) => {

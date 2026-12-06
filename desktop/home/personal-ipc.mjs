@@ -5,6 +5,9 @@ import {
   VIDEO_EXTENSIONS,
 } from "../../src/video/frames.mjs";
 import { openNoFollowAsync } from "../../src/core/no-follow.mjs";
+import { mediaLimits } from "../../src/multimodal/limits.mjs";
+
+const imageExtensions = ["png", "apng", "gif", "jpg", "jpeg", "webp"];
 
 export function registerPersonalIpc({
   ipc,
@@ -90,17 +93,19 @@ export function registerPersonalIpc({
         const name = basename(drop.path);
         if (
           name.length > 120 ||
-          ![".png", ".jpg", ".jpeg", ".webp"].includes(
-            extname(name).toLowerCase(),
-          )
+          !imageExtensions.includes(extname(name).slice(1).toLowerCase())
         )
           return;
         const file = await openNoFollowAsync(drop.path);
         try {
           const stat = await file.stat();
-          if (!stat.isFile() || stat.size < 1 || stat.size > 2 * 1024 * 1024)
+          if (
+            !stat.isFile() ||
+            stat.size < 1 ||
+            stat.size > mediaLimits.imageBytes
+          )
             return;
-          const buffer = Buffer.alloc(2 * 1024 * 1024 + 1);
+          const buffer = Buffer.alloc(mediaLimits.imageBytes + 1);
           let length = 0;
           while (length < buffer.length) {
             const { bytesRead } = await file.read(
@@ -111,7 +116,7 @@ export function registerPersonalIpc({
             if (!bytesRead) break;
             length += bytesRead;
           }
-          if (!length || length > 2 * 1024 * 1024) return;
+          if (!length || length > mediaLimits.imageBytes) return;
           payload = {
             attachment: {
               name,
@@ -256,7 +261,6 @@ export function registerPersonalIpc({
     const identity = context.remoteState.worldDoor
       ? { requestId: randomUUID() }
       : {};
-    const imageExtensions = ["png", "jpg", "jpeg", "webp"];
     const extensions = [
       ...(availability.text ? ["txt", "md", "csv", "json"] : []),
       ...(availability.image ? imageExtensions : []),
@@ -280,7 +284,7 @@ export function registerPersonalIpc({
       const maxBytes = isVideo
         ? MAX_DESKTOP_VIDEO_BYTES
         : imageExtensions.includes(extension)
-          ? 2 * 1024 * 1024
+          ? mediaLimits.imageBytes
           : 12 * 1024;
       const file = await openNoFollowAsync(selected);
       try {

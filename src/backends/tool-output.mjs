@@ -30,7 +30,7 @@ export async function finalizeMcpOutput(
             ],
           }
         : mcpResult(value);
-    const wire = JSON.parse(JSON.stringify(await project(content)));
+    const wire = await project(content);
     return { wire, text: toolOutputText(wire) };
   };
   try {

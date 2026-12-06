@@ -297,6 +297,8 @@ test("image permission is checked at model input and again before delivery", asy
   agent.behavior.imageInput.enabled = true;
   backend.runDesktop = async (p) => {
     p.beforeInput();
+    assert.equal(p.inputImages.length, 1);
+    assert.equal(p.inputImages[0].data, input.attachment.data);
     await p.onRunStarted();
     await p.callTool("desktop_room_decide", { action: "say", text: "收到" });
     agent.behavior.imageInput.maxBytes = 1;

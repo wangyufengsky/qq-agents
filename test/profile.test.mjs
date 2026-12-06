@@ -7,7 +7,7 @@ import { OneBot } from "../src/transport/onebot.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { gif } from "./gif-fixture.mjs";
 import path from "node:path";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { createHash } from "node:crypto";
 
@@ -25,7 +25,7 @@ function setup(t, actions = { profile: true }) {
   cfg.agents[0].behavior.actions = actions;
   cfg.agents[0].tools.push("qq_profile_read", "qq_profile_update");
   const f = fixture(t, { cfg: validateConfig(cfg) });
-  f.runtime.media = new MediaStore(path.join(f.root, "images"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "images"));
   const calls = [];
   const transport = f.runtime.transports.get("qq-0");
   transport.profile = async () => ({ nickname: "旧昵称", signature: "旧签名" });
@@ -1761,7 +1761,7 @@ test("formal qq_image_read on a QQ file image retains FileStore linkage for late
     requestId: pending.requestId,
   });
 
-  // 3. Adding a new QQ source directly to FileStore (without re-writing MediaStore) invalidates the prior grant.
+  // 3. Adding a new QQ source directly to FileStore (without re-writing MediaAssetStore) invalidates the prior grant.
   const lateFileEvent = f.mem.append({
     connectionId: "qq-0",
     conversation: "group:20000",

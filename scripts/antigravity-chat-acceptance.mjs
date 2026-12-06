@@ -11,7 +11,7 @@ import crossSpawn from "cross-spawn";
 import { AntigravityBackend } from "../src/backends/antigravity.mjs";
 import { ConfigStore, validateConfig } from "../src/core/config.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 
 const { values } = parseArgs({
@@ -194,7 +194,7 @@ const runtime = new Runtime({
 runtime.transports.set("synthetic", new SyntheticTransport());
 const mem = store.bind("acceptance");
 // Fixtures are pre-cached under their source event. No URL or native download is allowed.
-runtime.media = new MediaStore(path.join(root, "media"), {
+runtime.media = new MediaAssetStore(path.join(root, "media"), {
   fetchBuffer: async () => {
     throw Error("REAL_MEDIA_DOWNLOAD_FORBIDDEN");
   },

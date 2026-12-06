@@ -5,7 +5,7 @@ import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { atomicJSON } from "../core/config.mjs";
 import { openNoFollow } from "../core/no-follow.mjs";
-import { downloadFile } from "./file-download.mjs";
+import { downloadFile } from "../multimodal/download.mjs";
 import { z } from "zod";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");

@@ -7,7 +7,7 @@ import {
   isPrivateIp,
   validateFetchUrl,
 } from "../../vendor/social-reader/safe-fetch.js";
-import { requestFile, validateWithSignal } from "../tools/file-download.mjs";
+import { requestFile, validateWithSignal } from "../multimodal/download.mjs";
 import { findDesktopBrowser } from "../tools/public-screenshot.mjs";
 
 const renderingOrigin = "https://desktop-browser.invalid";

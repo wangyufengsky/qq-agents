@@ -1345,7 +1345,7 @@ const backendErrors = {
 };
 const backendKinds = {
   antigravity:
-    "官方 agy CLI；使用本机官方登录。图片经桥接授权后读取临时图片，GIF 图片需要 FFmpeg；取消后重建会话。",
+    "官方 agy CLI；使用本机官方登录。ACP 可直接看图片预览或按本轮授权读取原图，动态图需要 FFmpeg。",
   dsh: "选择桌面实例后可跟随重启后的地址。",
   codex: "使用角色自己的 Codex 进程与登录目录。",
   openai:

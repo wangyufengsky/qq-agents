@@ -89,7 +89,7 @@ try {
           ? undefined
           : `You are a synthetic image test. Use only the provided tools. No QQ transport exists. The instruction marker is ${marker}. Always pass it as marker to probe_answer.`,
         prompt:
-          "Call probe_image once. Inspect its NEW pixels and call probe_answer with the four colors in reading order: top-left, top-right, bottom-left, bottom-right. Do not read any files. Do not reuse previous colors. Include the instruction marker in probe_answer. Then finish.",
+          "Call probe_image once. Inspect its NEW pixels and call probe_answer with the four colors in reading order: top-left, top-right, bottom-left, bottom-right. Call native read_file with Path on the exact bridge path from probe_image to see the image. Do not reuse previous colors. Include the instruction marker in probe_answer. Then finish.",
         saveSession: (value) => {
           session = value;
         },

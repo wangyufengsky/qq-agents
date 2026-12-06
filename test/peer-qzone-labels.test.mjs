@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { config, fixture, context, disclosureApproval } from "./helpers.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { TOOL_NAMES } from "../src/tools/names.mjs";
 
@@ -16,7 +16,7 @@ function setup(t) {
   cfg.agents[0].tools = TOOL_NAMES;
   cfg.agents[0].files.enabled = true;
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.files = new FileStore(path.join(f.root, "files"));
   return { ...f, ctx: context(f.runtime, "agent-0", "private:30000") };
 }

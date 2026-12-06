@@ -6,7 +6,7 @@ import {
   isPrivateIp,
   validateFetchUrl,
 } from "../../vendor/social-reader/safe-fetch.js";
-import { validateWithSignal } from "../tools/file-download.mjs";
+import { validateWithSignal } from "../multimodal/download.mjs";
 
 const hopHeaders = new Set([
   "connection",

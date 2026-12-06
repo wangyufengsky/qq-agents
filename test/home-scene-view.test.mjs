@@ -8,7 +8,7 @@ import {
 } from "../src/home/scene-view.mjs";
 import { defaultLayout } from "../src/home/layout.mjs";
 import path from "node:path";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 
 const png = Buffer.from(
@@ -25,7 +25,7 @@ function setup(t) {
     sceneView: { enabled: true },
   };
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   return { ...f, ctx: context(f.runtime, "agent-0", "@subject") };
 }
 test("scene view is opt-in, own-target only and image sharing does not require model vision", async (t) => {
@@ -267,14 +267,21 @@ test("native media dedup preserves independently authorized sources", async () =
   };
   for (const ordinary of [false, true]) {
     const media = new AntigravityMedia();
-    let valid = true;
+    let first = true,
+      valid = true;
     try {
-      media.result({ content: [image], [mediaLease]: () => false });
-      media.result(
+      const signal = AbortSignal.timeout(5000);
+      await media.fromTool(
+        { content: [image], [mediaLease]: () => first },
+        signal,
+      );
+      await media.fromTool(
         ordinary
           ? { content: [image] }
           : { content: [image], [mediaLease]: () => valid },
+        signal,
       );
+      first = false;
       assert.equal(media.catalog().length, 1);
       valid = false;
       assert.equal(media.catalog().length, ordinary ? 1 : 0);

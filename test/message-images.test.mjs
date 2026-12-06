@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fixture, config, context, raw } from "./helpers.mjs";
 import { prepareMessageImages } from "../src/core/message-images.mjs";
-import { imagePreview } from "../src/tools/image-preview.mjs";
+import { imageAsset, fitImage } from "../src/multimodal/image.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { gif } from "./gif-fixture.mjs";
 
 async function setup(
@@ -26,7 +27,7 @@ async function setup(
     maxImages,
   };
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(f.root + "/media");
+  f.runtime.media = new MediaAssetStore(f.root + "/media");
   let downloads = 0;
   f.runtime.media.fetchBuffer = async () => {
     downloads++;
@@ -75,11 +76,11 @@ test("new live images carry preview pixels and source labels without model tool 
   const f = await setup(t);
   const p = await f.prepare();
   assert.equal(p.images.length, 1);
-  assert.equal(p.images[0].mimeType, "image/jpeg");
+  assert.equal(p.images[0].mimeType, "image/png");
   assert(p.images[0].data.length > 100);
   assert.match(p.images[0].label, new RegExp(f.row.id));
   assert.match(f.prepared.prompt, /不必再调用/);
-  assert.equal(f.ctx.estimatedImageTokens, 4096);
+  assert.equal(f.ctx.estimatedImageTokens, 1024);
   assert.deepEqual(f.ctx.toolCalls || [], []);
   p.beforeSubmit();
   p.submitted();
@@ -138,7 +139,7 @@ test("preview generation bounds dimensions and preserves the original cache", as
     ],
     { input: data, maxBuffer: 4000000 },
   );
-  const preview = await imagePreview(bigger, {
+  const preview = await fitImage(imageAsset(bigger), {
     maxEdge: 1280,
     signal: new AbortController().signal,
   });
@@ -154,7 +155,7 @@ test("preview generation bounds dimensions and preserves the original cache", as
         "json",
         "pipe:0",
       ],
-      { input: Buffer.from(preview.data, "base64") },
+      { input: preview.bytes },
     ),
   );
   assert.equal(sized.streams[0].width, 1280);
@@ -172,7 +173,7 @@ test("limits mark unpictured images and GIF preview remains sampled", async (t) 
   assert.equal(animated.images.length, 2);
   assert.match(animated.images[0].label, /"sampled":true/);
   assert.match(animated.images[0].label, /"complete":false/);
-  assert(animated.images.every((i) => i.mimeType === "image/jpeg"));
+  assert(animated.images.every((i) => i.mimeType === "image/png"));
 });
 
 for (const deny of [
@@ -246,6 +247,111 @@ test("preparation deadline cancels its IO without cancelling the text turn", asy
   assert.match(p.images[0].label, /超时/);
   assert.equal(f.ctx.controller.signal.aborted, false);
   assert.equal(f.runtime.media.activeDownloads, 0);
+});
+
+test("automatic input honors its deadline while the shared source index is still building", async (t) => {
+  const f = await setup(t);
+  f.runtime.agent(f.ctx.agentId).behavior.imageInput.timeoutMs = 500;
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const readdir = fs.promises.readdir;
+  const dir = f.runtime.media.dir(f.ctx.agentId);
+  t.mock.method(fs.promises, "readdir", async (file, ...args) => {
+    if (file === dir) {
+      entered.resolve();
+      await release.promise;
+    }
+    return readdir(file, ...args);
+  });
+  const result = f.prepare();
+  try {
+    await entered.promise;
+    assert.match((await result).images[0].label, /图片准备超时/);
+    assert.equal(f.ctx.controller.signal.aborted, false);
+    assert.equal(f.downloads(), 0);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("a fast image keeps its pixels when its concurrent download reaches the deadline", async (t) => {
+  const f = await setup(t, { count: 2 });
+  const bytes = colorGrid(["red", "green", "blue", "yellow"]);
+  const pending = Promise.withResolvers();
+  let slowSettled = false;
+  const prepared = f.runtime.media.prepare.bind(f.runtime.media);
+  const prepare = t.mock.method(
+    f.runtime.media,
+    "prepare",
+    (asset, options) => {
+      assert.equal(slowSettled, false);
+      return prepared(asset, options);
+    },
+  );
+  let count = 0;
+  f.runtime.agent(f.ctx.agentId).behavior.imageInput.timeoutMs = 1000;
+  f.runtime.media.fetchBuffer = async (_url, _limit, { signal }) => {
+    if (++count === 1) return bytes;
+    signal.addEventListener(
+      "abort",
+      () => {
+        slowSettled = true;
+        pending.reject(Error("ABORTED"));
+      },
+      { once: true },
+    );
+    return pending.promise;
+  };
+  const result = await f.prepare();
+  assert.equal(prepare.mock.callCount(), 1);
+  assert.deepEqual(Buffer.from(result.images[0].data, "base64"), bytes);
+  assert.match(result.images[1].label, /第 2 张图.*图片准备超时/);
+  assert.equal(result.images[1].data, undefined);
+});
+
+test("source order and byte budget exclude the second image from private read and taint", async (t) => {
+  const f = await setup(t);
+  const second = colorGrid(["blue", "red", "yellow", "green"]);
+  const first = colorGrid(["red", "blue", "green", "yellow"]);
+  const requested = Promise.withResolvers();
+  f.runtime.agent(f.ctx.agentId).behavior.imageInput.maxBytes = Math.max(
+    first.length,
+    second.length,
+  );
+  f.runtime.media.fetchBuffer = async (url) => {
+    if (url.endsWith("/second.png")) {
+      requested.resolve();
+      return second;
+    }
+    await requested.promise;
+    return first;
+  };
+  await f.runtime.ingest(
+    "qq-0",
+    raw(43, {
+      message: [
+        { type: "image", data: { url: "https://example.com/second.png" } },
+      ],
+    }),
+  );
+  const row = f.store.db
+    .prepare(
+      "SELECT * FROM events WHERE agent_id='agent-0' AND message_id='43' AND kind='message.received'",
+    )
+    .get();
+  f.prepared.newMessages.push(
+    f.store.bind(f.ctx.agentId).event(row, f.ctx.conversation),
+  );
+  f.ctx.persistTaint = t.mock.fn();
+  const result = await f.prepare();
+  assert.deepEqual(Buffer.from(result.images[0].data, "base64"), first);
+  assert.equal(result.images[0].eventId, f.row.id);
+  assert.equal(result.images[1].eventId, row.id);
+  assert.match(result.images[1].label, /图片总大小超限/);
+  assert.equal(result.images[1].data, undefined);
+  assert(f.ctx.privateRead.has(f.row.id));
+  assert.equal(f.ctx.privateRead.has(row.id), false);
+  assert.equal(f.ctx.persistTaint.mock.callCount(), 2);
 });
 
 for (const revoke of ["tool", "source", "switch"])

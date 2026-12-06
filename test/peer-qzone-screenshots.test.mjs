@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fixture, config, context, disclosureApproval } from "./helpers.mjs";
 import { FileStore } from "../src/tools/files.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -32,7 +32,7 @@ test("legacy peer-space marker does not block screenshots while protected operat
   const f = fixture(t, { cfg }),
     ctx = context(f.runtime, "agent-0", "private:30000");
   f.runtime.files = new FileStore(path.join(f.root, "files"));
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   let captures = 0;
   f.runtime.capturePublicPage = async (url) => {
     captures++;

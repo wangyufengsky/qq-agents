@@ -128,7 +128,7 @@
     "scripts/privacy-rules.mjs",
     "src/core/input-progress.mjs",
     "src/core/live-input.mjs",
-    "src/tools/image-download.mjs",
+    "src/multimodal/image-download.mjs",
     "src/games/p0-server.mjs",
     "scripts/game-p0.mjs",
     "src/games/core/*.mjs",
@@ -208,6 +208,6 @@
     "src/core/message-images.mjs",
     "src/dream/*.mjs",
     "src/tools/dream.mjs",
-    "src/tools/image-preview.mjs"
+    "src/multimodal/contract.mjs"
   ]
 }

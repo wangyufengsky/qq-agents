@@ -5,7 +5,7 @@ import path from "node:path";
 import { fixture, config, context, raw } from "./helpers.mjs";
 import { TOOL_NAMES } from "../src/tools/index.mjs";
 import { VoiceStore } from "../src/tools/voice.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 
 import { wav } from "./audio-fixture.mjs";
 
@@ -14,7 +14,7 @@ function setup(t) {
   c.agents.forEach((a) => (a.tools = TOOL_NAMES));
   const f = fixture(t, { cfg: c });
   f.runtime.voices = new VoiceStore(path.join(f.root, "voices"));
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   return f;
 }
 function event(f, segments, conversation = "group:20000", body = "附件") {

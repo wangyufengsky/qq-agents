@@ -159,16 +159,14 @@ export class AntigravityStreamWorker {
       req.headers.origin ||
       req.headers.authorization !== `Bearer ${this.token}`
     )
-      return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+      return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
     if (req.method === "GET" && req.url === "/lease" && !this.closed)
       return reply(200, { alive: true });
     if (this.closed || !this.live(turn))
-      return reply(req.method === "GET" && req.url === "/catalog" ? 410 : 403, {
-        error: "ANTIGRAVITY_TURN_INACTIVE",
-      });
+      return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
     if (req.method === "POST" && req.url?.startsWith("/hook-denied")) {
       if (req.url !== `/hook-denied?epoch=${turn.epoch}`)
-        return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+        return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       turn.hookDenied = true;
       const hookReason = req.headers["x-qq-hook-reason"];
       if (
@@ -198,11 +196,11 @@ export class AntigravityStreamWorker {
       }
       const value = JSON.parse(body),
         envelope = value.arguments;
+      if (!this.live(turn) || (envelope && envelope.epoch !== turn.epoch))
+        return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       if (
-        !this.live(turn) ||
         value.name !== dispatch.name ||
         !envelope ||
-        envelope.epoch !== turn.epoch ||
         typeof envelope.name !== "string" ||
         !envelope.arguments ||
         typeof envelope.arguments !== "object" ||
@@ -211,11 +209,11 @@ export class AntigravityStreamWorker {
           (key) => !["epoch", "name", "arguments"].includes(key),
         )
       )
-        return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+        return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
       spec = turn.params.tools.find(
         (/** @type {any} */ tool) => tool.name === envelope.name,
       );
-      if (!spec) return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+      if (!spec) return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
       await turn.inputSubmission;
       const pending = Promise.resolve().then(async () => {
         if (!this.active(turn)) throw Error("ANTIGRAVITY_TURN_INACTIVE");
@@ -232,7 +230,7 @@ export class AntigravityStreamWorker {
       try {
         const { wire: content, receipt } = await pending;
         if (!this.live(turn))
-          return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+          return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
         res.once("finish", () => {
           if (this.live(turn))
             turn.params.commitToolOutput?.(receipt, toolOutputText(content));
@@ -243,7 +241,7 @@ export class AntigravityStreamWorker {
       }
     } catch (error) {
       if (!this.live(turn))
-        return reply(403, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+        return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       const { wire: content, receipt } = await finalizeMcpOutput(
         turn.params,
         error,

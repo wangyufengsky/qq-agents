@@ -19,7 +19,7 @@ import {
 } from "../src/home/garden-public.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
 import { createServer } from "../src/server.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { fixedWeather } from "./garden-fixtures.mjs";
@@ -33,7 +33,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
   const f = fixture(t, { cfg, clock: () => new Date(now) });
   const { runtime } = f;
   runtime.initializeRuntime();
-  runtime.media = new MediaStore(path.join(f.root, "media"));
+  runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const admin = randomUUID(),
     client = randomUUID();
   const host = createServer({ runtime, token: admin, allowLive: true });

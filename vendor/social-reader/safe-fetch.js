@@ -228,9 +228,9 @@ function validateLimit(value, name) {
 /**
  * 用**一个**已校验的地址发起一次尝试，保留原始 Host/SNI（禁止重新解析 DNS）。
  * 返回 `{ok:true,result}` 或 `{ok:false,error,retryable}`；retryable 只标记网络层失败
- * （连接失败/超时/正文中断），大小与图片签名等策略性拒绝不重试。
+ * （连接失败/超时/正文中断）。
  */
-function attemptOnce(url, address, limit, binary, budgetMs) {
+function attemptOnce(url, address, limit, budgetMs) {
   return new Promise((resolve) => {
     let settled = false;
     let req;
@@ -260,7 +260,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
         headers: {
           host: url.host,
           'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
-          accept: binary ? 'image/*,*/*;q=0.8' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'accept-language': 'zh-CN,zh;q=0.9',
         },
         servername: url.protocol === 'https:' && !net.isIP(hostname) ? hostname : undefined,
@@ -283,7 +283,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
         }
         const chunks = [];
         const contentType = String(res.headers['content-type'] || '');
-        const decoder = binary ? null : new StringDecoder('utf8');
+        const decoder = new StringDecoder('utf8');
         let size = 0;
         const appendText = (text) => {
           const points = Array.from(text);
@@ -297,22 +297,12 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
         };
         res.on('data', (chunk) => {
           if (settled) return;
-          if (!binary) { appendText(decoder.write(chunk)); return; }
-          size += chunk.length;
-          if (size > limit) {
-            fail(new Error(`图片超过大小限制（${limit} 字节）`), false);
-            res.destroy();
-            return;
-          }
-          chunks.push(chunk);
+          appendText(decoder.write(chunk));
         });
         res.on('end', () => {
           if (settled) return;
-          if (binary) done({ statusCode, buffer: Buffer.concat(chunks) });
-          else {
-            appendText(decoder.end());
-            done({ statusCode, contentType, body: chunks.join(''), truncated: false });
-          }
+          appendText(decoder.end());
+          done({ statusCode, contentType, body: chunks.join(''), truncated: false });
         });
       });
       req.on('timeout', () => {
@@ -338,7 +328,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
  * 而「第一个地址是坏的 IPv6」不会再白等 20 秒。
  * 所有地址都失败时抛最后一个错误（保留原始错误文案，便于日志排查）。
  */
-async function requestOnce(url, addresses, limit, binary = false) {
+async function requestOnce(url, addresses, limit) {
   const list = (Array.isArray(addresses) ? addresses : [addresses]).filter(Boolean);
   if (!list.length) throw new Error(`没有可用地址：${url.hostname}`);
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
@@ -350,7 +340,7 @@ async function requestOnce(url, addresses, limit, binary = false) {
     const budget = list.length === 1
       ? REQUEST_TIMEOUT_MS
       : Math.min(ATTEMPT_TIMEOUT_MS, remaining);
-    const outcome = await attemptOnce(url, list[i], limit, binary, budget);
+    const outcome = await attemptOnce(url, list[i], limit, budget);
     if (outcome.ok) return outcome.result;
     lastError = outcome.error;
     if (!outcome.retryable) throw outcome.error;
@@ -387,40 +377,6 @@ export async function safeFetch(urlString, maxChars = 50000, { authorize = () =>
       truncated: result.truncated,
       body,
     };
-  }
-  throw new Error('重定向次数过多，已停止');
-}
-
-/** 仅接受 DSH 支持的四种图片格式：PNG/JPEG/GIF/WebP。 */
-export function looksLikeImageBuffer(buf) {
-  if (!buf || buf.length < 12) return false;
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
-  if (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a') return true;
-  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return true;
-  return false;
-}
-
-/** 抓取图片字节并返回 Buffer（带 SSRF 防护，且校验确实为图片）。 */
-export async function safeFetchBuffer(urlString, maxBytes = 8 * 1024 * 1024) {
-  validateLimit(maxBytes, 'maxBytes');
-  const MAX_REDIRECTS = 5;
-  let { url, addresses } = await validateFetchUrl(urlString);
-  for (let i = 0; i <= MAX_REDIRECTS; i++) {
-    const result = await requestOnce(url, addresses, maxBytes, true);
-    if ([301, 302, 303, 307, 308].includes(result.statusCode)) {
-      if (!result.redirect) throw new Error(`重定向缺少 Location: ${result.statusCode}`);
-      const next = new URL(result.redirect, url).toString();
-      ({ url, addresses } = await validateFetchUrl(next));
-      continue;
-    }
-    if (result.statusCode < 200 || result.statusCode >= 300) {
-      throw new Error(`图片抓取失败：HTTP ${result.statusCode}`);
-    }
-    if (!looksLikeImageBuffer(result.buffer)) {
-      throw new Error(`抓取内容不是有效图片（PNG/JPEG/GIF/WebP）`);
-    }
-    return { url: url.toString(), statusCode: result.statusCode, buffer: result.buffer };
   }
   throw new Error('重定向次数过多，已停止');
 }

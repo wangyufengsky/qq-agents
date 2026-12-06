@@ -107,9 +107,9 @@
     {
       "path": "vendor/social-reader/safe-fetch.js",
       "origin": "local-bridge",
-      "sha256": "dc084c9a6f1f20ebff619343569b54d0a640a6e96a89cca788a0cf79732ca2c3",
+      "sha256": "792b02848f94bff619958ec0354e2b85e3ff6a580cdb944b201af68a1d02abbb",
       "upstreamSha256": "34dcaf7aa6b632826ba56af1173e40930579bb2701abeb213d52f141bc78a124",
-      "modification": "Call a caller-supplied authorize hook for the initial URL and every redirect target; report the response Content-Type with text results so the bridge can extract readable HTML text. Address, DNS and redirect checks are unchanged."
+      "modification": "Call a caller-supplied authorize hook for the initial URL and every redirect target; report the response Content-Type with text results so the bridge can extract readable HTML text. Use this module for bounded text reads and URL validation. Media downloading moved to the shared multimodal transport. Address, DNS and redirect checks are unchanged."
     },
     {
       "path": "vendor/legacy/forward.js",
@@ -134,7 +134,8 @@
       "path": "vendor/legacy/voice-core.js",
       "origin": "local-bridge",
       "sourcePath": "src/voice-core.js",
-      "sha256": "8bc41fb3a430e4740e6344dda609d90e6131ae120651b062386f67acf8146cf1"
+      "sha256": "d22bce90afea9f63921cabe7f3875eb093b78b67132da63a6f5ae1f8aaef2fcc",
+      "modification": "Use shared media executable selection and single-thread arguments."
     },
     {
       "path": "vendor/scheduler/commands.js",

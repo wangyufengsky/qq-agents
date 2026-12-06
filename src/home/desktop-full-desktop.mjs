@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { imageMime } from "../tools/media.mjs";
+import { imageMime } from "../multimodal/image-format.mjs";
 import { mediaLease, mediaSubmitted } from "../tools/media-lease.mjs";
 
 import {
