@@ -61,10 +61,15 @@
   background: var(--fill-3);
   color: var(--ink);
 }
-.transcript-scopes button[aria-pressed="true"] {
+.transcript-scopes button[aria-pressed="true"],
+.transcript-legacy[aria-pressed="true"] {
   background: var(--accent-fill);
   border-color: var(--accent-line);
   color: var(--ink);
+}
+.transcript-legacy {
+  margin: 8px 12px 0;
+  font-size: 12px;
 }
 .transcript-search {
   display: grid;

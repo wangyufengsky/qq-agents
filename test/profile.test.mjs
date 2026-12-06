@@ -24,7 +24,11 @@ function setup(t, actions = { profile: true }) {
   cfg.agents[0].subject = { enabled: true };
   cfg.agents[0].behavior.actions = actions;
   cfg.agents[0].tools.push("qq_profile_read", "qq_profile_update");
-  const f = fixture(t, { cfg: validateConfig(cfg) });
+  const f = fixture(t, {
+    cfg: validateConfig(cfg),
+    // App-image provenance tests must run within the configured browsing hours.
+    clock: () => new Date("2026-08-05T04:00:00.000Z"),
+  });
   f.runtime.media = new MediaAssetStore(path.join(f.root, "images"));
   const calls = [];
   const transport = f.runtime.transports.get("qq-0");

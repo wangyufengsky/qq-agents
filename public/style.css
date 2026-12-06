@@ -3089,27 +3089,6 @@ a.pill {
       padding-box,
     linear-gradient(140deg, var(--role-line), transparent) border-box;
 }
-/* Breathes while the role can speak. */
-.home-online {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--panel);
-  border-radius: 50%;
-  background: var(--ok);
-  animation: home-online 2.6s ease-out infinite;
-}
-@keyframes home-online {
-  0% {
-    box-shadow: 0 0 0 0 rgba(115, 199, 153, 0.5);
-  }
-  70%,
-  100% {
-    box-shadow: 0 0 0 7px rgba(115, 199, 153, 0);
-  }
-}
 .home-who {
   flex: 1;
   min-width: 0;
@@ -3127,8 +3106,23 @@ a.pill {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.home-sub.is-blocked {
-  color: var(--warn);
+.home-channels {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.home-channels > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 8px;
+}
+.home-channels dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--sub);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .home-mood {
   display: flex;
@@ -3368,8 +3362,7 @@ a.pill {
 }
 @media (prefers-reduced-motion: reduce) {
   .home-enter .home-hero,
-  .home-enter .home-role,
-  .home-online {
+  .home-enter .home-role {
     animation: none;
   }
 }

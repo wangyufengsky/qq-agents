@@ -7,6 +7,7 @@ import { sourceCounts } from "./outbound-policy.mjs";
 // Explicit allowlist: capabilities and backend credentials never enter this view.
 /** @param {any} runtime */
 export function runtimeStatus(runtime) {
+  const worldPaused = runtime.gaia.hostState()?.paused;
   return {
     recentErrors: runtime.diagnostics.snapshot(),
     mode: runtime.config.mode,
@@ -26,8 +27,22 @@ export function runtimeStatus(runtime) {
         (/** @type {any} */ c) => c.id === a.connectionId,
       );
       const recallBackendId = recallBackendForRole(a, runtime.config);
+      let worldResident = null;
+      if (runtime.worldResidents.enabled(a.id)) {
+        if (!runtime.worldResidents.presence(a.id)) worldResident = "unbound";
+        else if (worldPaused) worldResident = "paused";
+        else {
+          worldResident = runtime.worldResidents.status(a);
+          if (
+            worldResident === "available" &&
+            runtime.worldResidents.resting(a.id)
+          )
+            worldResident = "resting";
+        }
+      }
       return {
         id: a.id,
+        worldResident,
         ...(recallBackendId && {
           recallHealth: {
             backendId: recallBackendId,

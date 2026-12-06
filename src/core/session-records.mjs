@@ -52,7 +52,7 @@ function turnRecord(memory, id) {
       .get(memory.agentId, id)
   );
 }
-function patchTurn(memory, id, patch) {
+export function patchTurn(memory, id, patch) {
   const row = turnRecord(memory, id);
   if (row)
     memory.identity.put("model_turns", { ...JSON.parse(row.value), ...patch });

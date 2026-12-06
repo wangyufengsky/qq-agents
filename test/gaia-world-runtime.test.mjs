@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { WORLD } from "../src/core/world-scope.mjs";
 import { recallBoundary } from "../src/core/recall-boundary.mjs";
+import {
+  listSessionTranscripts,
+  sessionTranscript,
+} from "../src/core/session-transcripts.mjs";
 import { config, fixture, settle } from "./helpers.mjs";
 
 function move(world, agentId, target, requestId) {
@@ -139,6 +144,71 @@ test("real world turns retain venue-labelled hearing, reject late speech, and fe
     ),
     false,
   );
+});
+
+test("a world transcript credits only the turn that committed speech", async (t) => {
+  const agentId = "agent-0";
+  const cfg = config(1);
+  cfg.gaia.avatarRoles = [agentId];
+  const session = { backend: "codex", id: randomUUID() };
+  const speech = {
+    requestId: "fixture-speech",
+    text: "A synthetic world message",
+  };
+  const calls = [];
+  let now = Date.UTC(2026, 7, 5, 10);
+  let phase = "publish";
+  const { root, runtime, store } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+    run: async ({ callTool, saveSession }) => {
+      saveSession(session);
+      if (phase === "publish" || phase === "replay")
+        calls.push(await callTool("gaia_say", speech));
+      if (phase === "fail") {
+        await assert.rejects(
+          callTool("gaia_say", { ...speech, text: "Different speech" }),
+          /GAIA_REQUEST_CONFLICT/,
+        );
+        throw Error("fixture turn failed");
+      }
+      return { text: speech.text };
+    },
+  });
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(agentId);
+  for (phase of ["publish", "replay", "quiet", "fail"]) {
+    if (phase === "quiet")
+      world.publishAdministratorSpeech(
+        { requestId: "fixture-heard", placeId: "garden", text: speech.text },
+        () => {},
+      );
+    runtime.worldResidents.wake(agentId, { kind: "fixture-owner-pet" });
+    runtime.worldResidents.tick();
+    await settle(runtime);
+    now += 6000;
+  }
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], calls[0]);
+  const [{ key }] = listSessionTranscripts(store.db, agentId).sessions;
+  const result = await sessionTranscript({
+    db: store.db,
+    dataRoot: root,
+    agentId,
+    key,
+    now,
+  });
+  assert.equal(result.turns.length, 4);
+  assert.equal(result.turns.at(-1).status, "failed");
+  assert.deepEqual(
+    result.turns.map(({ delivered }) => delivered.map(({ text }) => text)),
+    [[speech.text], [], [], []],
+  );
+  const record = store
+    .bind(agentId)
+    .identity.get("model_turns", result.turns[0].id);
+  assert.equal(record.worldSpeech.eventSeq, calls[0].eventSeq);
+  assert.equal(record.worldSpeech.worldId, calls[0].worldId);
 });
 
 test("resident mode and zero-refresh enforce opt-in and bounded autonomous activation", async (t) => {

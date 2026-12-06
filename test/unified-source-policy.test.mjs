@@ -863,7 +863,7 @@ test("console overview keeps Qzone approval cards intact and updates only autono
     loadHome = () => {};
     renderOnboarding = () => {};
     config = {
-      agents: [{ id: "agent-0", name: "大肥鱼" }],
+      agents: [{ id: "agent-0", name: "大肥鱼", allow: { groups: [], users: [] } }],
       connections: [],
       backends: [],
     };

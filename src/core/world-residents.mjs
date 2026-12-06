@@ -13,7 +13,7 @@ import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
 import { ADMIN_ROOM } from "../gaia/resident-signals.mjs";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
-import { retireSession } from "./session-records.mjs";
+import { patchTurn, retireSession } from "./session-records.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { roleRest, roleTurnBusy } from "./role-rest.mjs";
 import { worldProposalFeedbackPending } from "./world-proposal-dispatch.mjs";
@@ -806,6 +806,10 @@ export class WorldResidents {
     const runtime = this.runtime;
     const host = runtime.desktopVisits;
     if (!ctx.worldRestrictedRead) {
+      // Persist before the result can enter the native log, including mid-turn reads.
+      patchTurn(runtime.memory.bind(ctx.agentId), ctx.turnId, {
+        restrictedWorldRead: true,
+      });
       ctx.worldPrivateGrants = new Map(
         [DESKTOP_NATIVE_CONTROL, DESKTOP_BROWSER_CONTROL].map((name) => {
           const manager = this.privateGrantManager(name);
@@ -848,6 +852,7 @@ export class WorldResidents {
     recallBoundary(this.runtime, ctx, { publicOnly: true }).assert({
       evidence: [...ctx.privateRead],
     });
+    let newSpeech = false;
     const receipt = turn.world.publishResidentSpeech(
       turn.presence,
       {
@@ -866,12 +871,23 @@ export class WorldResidents {
           !this.runtime.desktopVisits.worldDoor?.isHere(ctx.agentId, presence)
         )
           throw Error("DESKTOP_VISIT_UNAVAILABLE");
+        // The publisher skips authorization for an already committed request.
+        newSpeech = true;
       },
       turn.worldFloor
         .filter(({ position }) => position === "second")
         .map(({ eventSeq }) => eventSeq),
     );
     turn.speechRequest = speech.requestId;
+    if (newSpeech)
+      patchTurn(this.runtime.memory.bind(ctx.agentId), ctx.turnId, {
+        worldSpeech: {
+          worldId: receipt.worldId,
+          eventSeq: receipt.eventSeq,
+          at: this.runtime.now(),
+          text: speech.text,
+        },
+      });
     return receipt;
   }
 

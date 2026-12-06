@@ -316,6 +316,13 @@ test("the Runtime screen tool submits a private frame once and a later garden in
   );
   await settle(runtime);
   assert.equal(requestBodies.length, 3);
+  const residentMemory = store.bind(id);
+  const privateTurn = residentMemory.identity.get(
+    "model_turns",
+    residentMemory.state(WORLD).lastTurnId,
+  );
+  assert.equal(privateTurn.restrictedWorldRead, true);
+  assert.equal(privateTurn.worldSpeech, undefined);
   assert.ok(JSON.stringify(requestBodies[1].messages).includes(jpeg));
   assert.match(JSON.stringify(requestBodies[1].messages), /8791452310265982/);
   assert.deepEqual(
@@ -354,6 +361,12 @@ test("the Runtime screen tool submits a private frame once and a later garden in
     /GAIA_ACTION_NOT_FOUND/,
   );
   const memory = store.bind(id);
+  const publicTurn = memory.identity.get(
+    "model_turns",
+    memory.state(WORLD).lastTurnId,
+  );
+  assert.equal(publicTurn.restrictedWorldRead, undefined);
+  assert.equal(publicTurn.worldSpeech.text, "The garden is quiet");
   const session = memory.state(WORLD).session;
   assert.ok(session?.id);
   const archive = readFileSync(backend.file(session.id), "utf8");
