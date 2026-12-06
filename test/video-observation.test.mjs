@@ -1134,16 +1134,39 @@ for (const [format, codecs] of [
       ...codecs,
       file,
     ]);
+    const { format: container } = JSON.parse(
+      execFileSync(
+        process.env.FFPROBE_PATH || "ffprobe",
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=start_time",
+          "-of",
+          "json",
+          file,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    // Opus priming can move the container origin before the generated audio.
+    const origin = Number(container.start_time);
+    assert(Number.isFinite(origin));
+    const expectedStart = Math.round((1 - origin) * 1000);
+    const expectedEnd = Math.round((2 - origin) * 1000);
     const signal = AbortSignal.timeout(15_000);
     const info = await probeVideo(file, signal);
-    assert.equal(info.videoStart, 1000);
-    assert.equal(info.videoEnd, 2000);
+    assert.equal(info.videoStart, expectedStart);
+    assert.equal(info.videoEnd, expectedEnd);
     assert(info.duration >= 3000 && info.audio);
     const policy = config(1).agents[0].behavior.imageInput;
     const overview = await videoOverview(file, info, policy, signal);
     assert(overview.length > 0);
     const times = overview.flatMap(({ timestampsMs }) => timestampsMs);
-    assert(times.length >= 6 && times.every((ms) => ms >= 1000 && ms < 2000));
+    assert(
+      times.length >= 6 &&
+        times.every((ms) => ms >= expectedStart && ms < expectedEnd),
+    );
     const tail = await videoDetails(
       file,
       info,
