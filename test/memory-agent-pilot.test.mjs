@@ -269,6 +269,7 @@ test("an opening deadline lets ordinary QQ continue and records no presented evi
 });
 
 function delayedLookup(t, chat, { correction = false, configure } = {}) {
+  const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   let old;
   let lookups = 0;
@@ -285,6 +286,7 @@ function delayedLookup(t, chat, { correction = false, configure } = {}) {
       lookups++;
       const stop = () => release.resolve();
       p.signal.addEventListener("abort", stop, { once: true });
+      entered.resolve();
       await release.promise;
       p.signal.removeEventListener("abort", stop);
       if (p.signal.aborted) return;
@@ -298,6 +300,7 @@ function delayedLookup(t, chat, { correction = false, configure } = {}) {
   );
   return {
     ...f,
+    lookupEntered: entered.promise,
     release: release.resolve,
     lookups: () => lookups,
     async start() {
@@ -462,6 +465,18 @@ async function fixtureReply(p, requestId, text) {
   );
 }
 
+const openingWindowMs = 1_200;
+
+async function startLateLookup(t, f) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const turn = f.start();
+  await Promise.race([f.lookupEntered, turn]);
+  assert.equal(f.lookups(), 1);
+  // Advance only the opening wait while the delegated query is still pending.
+  t.mock.timers.tick(openingWindowMs);
+  return turn;
+}
+
 for (const mode of ["silent", "supplement", "withdrawn"]) {
   test(
     "late memory independently wakes its original chat: " + mode,
@@ -469,7 +484,7 @@ for (const mode of ["silent", "supplement", "withdrawn"]) {
       let turns = 0,
         sourceTurn,
         followup,
-        blocked;
+        deniedDelivery;
       const f = delayedLookup(t, async (p) => {
         turns++;
         if (turns === 1) {
@@ -491,9 +506,12 @@ for (const mode of ["silent", "supplement", "withdrawn"]) {
             .run();
           await assert.rejects(
             fixtureReply(p, "late-recall", "更正为东门"),
-            /RECALL_SOURCE_NOT_ALLOWED/,
+            (error) => {
+              assert.equal(error.message, "RECALL_SOURCE_NOT_ALLOWED");
+              deniedDelivery = error;
+              return true;
+            },
           );
-          blocked = true;
         } else if (mode === "supplement") {
           assert.equal(
             (await fixtureReply(p, "late-recall", "补充一下，约在东门")).status,
@@ -506,13 +524,21 @@ for (const mode of ["silent", "supplement", "withdrawn"]) {
         }
       });
       assert.equal(
-        (await f.start()).status,
+        (await startLateLookup(t, f)).status,
         mode === "silent" ? "completed-no-send" : "sent",
       );
       assert.equal(turns, 1);
       const seq = f.memory.state(group).lastReceivedSeq;
       f.release();
-      while (f.runtime.work.size) await Promise.allSettled([...f.runtime.work]);
+      // The tracked send and its caller observe the same expected rejection.
+      const rejectedWork = [];
+      while (f.runtime.work.size) {
+        for (const result of await Promise.allSettled([...f.runtime.work])) {
+          if (result.status === "rejected") rejectedWork.push(result.reason);
+        }
+      }
+      for (const error of rejectedWork)
+        assert.strictEqual(error, deniedDelivery);
       assert.equal(turns, 2);
       assert.match(followup, /记忆消息（框架内部通知）/);
       assert.match(followup, /读书会已从北门改到东门/);
@@ -529,10 +555,37 @@ for (const mode of ["silent", "supplement", "withdrawn"]) {
         f.runtime.transports.get("qq-0").sent.length,
         mode === "silent" ? 0 : mode === "supplement" ? 2 : 1,
       );
-      if (mode === "withdrawn") assert.equal(blocked, true);
+      if (mode === "withdrawn") assert.ok(deniedDelivery);
     },
   );
 }
+
+test("an expired opening lookup leaves the first reply without a late wake", async (t) => {
+  let turns = 0;
+  const f = delayedLookup(t, async (p) => {
+    assert.equal(++turns, 1);
+    assert.equal(
+      (await fixtureReply(p, "before-expiry", "约在北门")).status,
+      "sent",
+    );
+  });
+  assert.equal((await startLateLookup(t, f)).status, "sent");
+  const { lastTurnId } = f.memory.state(group);
+  // Move past the default 4,000 ms delegation deadline before releasing the query.
+  t.mock.timers.tick(4_001 - openingWindowMs);
+  f.release();
+  while (f.runtime.work.size) await Promise.all([...f.runtime.work]);
+  assert.equal(
+    f.memory.identity.get("model_turns", lastTurnId).memoryRecall.opening
+      .status,
+    "timeout",
+  );
+  assert.equal(turns, 1);
+  assert.equal(f.memory.state(group).lastTurnId, lastTurnId);
+  assert.ok(!f.memory.state(group).pendingWakes?.some(({ recall }) => recall));
+  assert.equal(f.runtime.transports.get("qq-0").sent.length, 1);
+});
+
 test("late recall follows the original chat through capacity retirement without repeating a confirmed reply", async (t) => {
   const prompts = [];
   let sourceTurn;
