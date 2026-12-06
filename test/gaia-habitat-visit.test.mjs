@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import {
   importWorldSocial,
   reconcileWorldSocial,
@@ -11,24 +10,28 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
-import {
-  habitatVisitGrants,
-  withHabitatVisitGrant,
-} from "../src/gaia/habitat-visit.mjs";
+import { WORLD } from "../src/core/world-scope.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { SOCIAL_ADMIN_PRINCIPAL } from "../src/home/social-policy.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
-import { config, context, fixture } from "./helpers.mjs";
+import { config, context, fixture, settle } from "./helpers.mjs";
 
-function setup(t) {
+function setup(t, { desktop = false, ...options } = {}) {
   const cfg = config();
   cfg.homeSocial.enabled = true;
+  cfg.gaia.avatarRoles = cfg.agents.map(({ id }) => id);
+  if (desktop) {
+    cfg.desktopHome.enabled = true;
+    cfg.desktopHome.toolRoles = ["agent-1"];
+    cfg.agents[1].tools.push("desktop_screen_view");
+  }
   for (const agent of cfg.agents) {
     agent.home.enabled = true;
     agent.home.social.enabled = true;
     agent.subject.enabled = true;
+    agent.tools.push(...GAIA_TOOLS);
   }
-  const f = fixture(t, { cfg });
+  const f = fixture(t, { cfg, ...options });
   const home = f.runtime.home,
     social = home.social,
     db = f.runtime.homeSocial.db;
@@ -96,112 +99,200 @@ function setup(t) {
   };
 }
 
-const enter = (f, call, requestId = "synthetic-admission") =>
-  withHabitatVisitGrant(
-    f.runtime,
-    f.guestId,
-    f.visitId,
-    f.ownerId,
-    call,
-    requestId,
-  );
-
-test("Habitat admits the current visit and serializes it before a later revocation", (t) => {
-  const f = setup(t);
-  const [grant] = habitatVisitGrants(f.runtime, f.guestId);
-  assert.equal(grant.ownerGeneration, f.owner);
-  assert.equal(grant.guestGeneration, f.guest);
-  assert.deepEqual(habitatVisitGrants(f.runtime, f.ownerId), []);
-  const contender = new DatabaseSync(join(f.root, "gaia", "gaia.sqlite"));
-  try {
-    assert.deepEqual(
-      enter(f, (current) => {
-        assert.equal(f.runtime.homeSocial.db.isTransaction, true);
-        assert.throws(() => contender.exec("BEGIN IMMEDIATE"), /locked/);
-        return current;
-      }),
-      grant,
+function roomFixture(f) {
+  const { runtime, ownerId, guestId } = f;
+  const third = "agent-2";
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(ownerId);
+  const view = (id) => runtime.gaia.observeFor(id);
+  const run = (id, cmd) => runtime.gaia.actFor(id, cmd);
+  const askMove = (id, target, requestId) => {
+    const action = view(id).availableActions.find(
+      (a) => a.action === "move" && a.target === target,
     );
-  } finally {
-    contender.close();
-  }
-  assert.equal(
-    enter(f, ({ visitId }) => visitId),
-    f.visitId,
-  );
-  assert.equal(
-    f.runtime.homeSocial.db
-      .prepare("SELECT count(*) n FROM habitat_visit_grant_receipts")
-      .get().n,
-    1,
-  );
-  assert.equal(
-    f.home.habitatScene("room", {
-      ownerAgentId: f.ownerId,
-      viewerAgentId: f.guestId,
-      visitId: f.visitId,
-    }).identityGeneration,
-    f.owner,
-  );
-  f.terminate();
-  assert.deepEqual(habitatVisitGrants(f.runtime, f.guestId), []);
-  assert.throws(
-    () =>
-      f.home.habitatScene("room", {
-        ownerAgentId: f.ownerId,
-        viewerAgentId: f.guestId,
-        visitId: f.visitId,
-      }),
-    /GAIA_TARGET_UNAVAILABLE/,
-  );
-});
+    assert.ok(action, target);
+    return { ...action, requestId };
+  };
+  const move = (id, target, requestId) => {
+    const result = run(id, askMove(id, target, requestId));
+    assert.equal(result.status, "succeeded", JSON.stringify(result));
+    return result;
+  };
+  const room = world.db
+    .prepare("SELECT room_id FROM avatars WHERE agent_id=?")
+    .get(ownerId).room_id;
+  for (const id of [ownerId, guestId, third]) move(id, "hall", "hall-" + id);
+  const mode = (mode, requestId = mode) =>
+    run(ownerId, { action: "room.door", requestId, mode });
+  const knocks = () => world.roomKnocks(ownerId);
+  const answer = (accept, requestId) =>
+    run(ownerId, { action: "room.answer", requestId, target: guestId, accept });
+  const dismiss = (target, requestId) =>
+    run(ownerId, { action: "room.dismiss", target, requestId });
+  return {
+    ...f,
+    third,
+    world,
+    view,
+    run,
+    move,
+    askMove,
+    room,
+    mode,
+    knocks,
+    answer,
+    dismiss,
+  };
+}
 
-test("Habitat does not call Gaia when revocation wins the gate lock", (t) => {
-  const f = setup(t);
-  f.terminate();
-  assert.throws(
-    () => enter(f, () => assert.fail("revoked visit reached Gaia")),
-    /GAIA_TARGET_UNAVAILABLE/,
-  );
-  assert.equal(
-    f.store.db
-      .prepare(
-        "SELECT 1 FROM sqlite_schema WHERE name='habitat_visit_grant_receipts'",
-      )
-      .get(),
-    undefined,
-  );
-});
-
-test("Habitat rejects a layout visit after the guest identity is recreated", async (t) => {
-  const f = setup(t);
-  const before = structuredClone(f.runtime.config);
-  const smaller = structuredClone(before);
-  smaller.agents = smaller.agents.filter(({ id }) => id !== f.guestId);
-  await f.runtime.changeConfig(smaller, f.configStore.revision);
-  await f.runtime.changeConfig(before, f.configStore.revision);
-  assert.notEqual(f.social.identity(f.guestId).generation, f.guest);
-  assert.deepEqual(habitatVisitGrants(f.runtime, f.guestId), []);
-  assert.throws(
-    () => enter(f, () => assert.fail("obsolete visit reached Gaia")),
-    /GAIA_TARGET_UNAVAILABLE/,
-  );
-});
-
-test("a real visit preserves its grant across Gaia departure while old moves stay historical", async (t) => {
-  const f = setup(t);
-  for (const role of f.runtime.config.agents) role.tools.push(...GAIA_TOOLS);
-  const updateResidents = (avatarRoles) =>
-    f.runtime.changeConfig(
-      {
-        ...structuredClone(f.runtime.config),
-        gaia: { avatarRoles },
+test("private-room knocks wake the host, and world speech follows actual occupants", async (t) => {
+  let f;
+  let now = Date.UTC(2026, 7, 5, 10);
+  let turn = "knock";
+  const prompts = [];
+  const effects = [];
+  f = roomFixture(
+    setup(t, {
+      desktop: true,
+      clock: () => new Date(now),
+      run: async ({ agent, conversation, prompt, callTool }) => {
+        assert.equal(conversation, WORLD);
+        prompts.push([agent.id, prompt]);
+        if (agent.id === f.ownerId && turn === "knock") {
+          const obs = await callTool("gaia_observe", {});
+          assert.deepEqual(
+            obs.roomKnocks.map(({ guestAgentId }) => guestAgentId),
+            [f.guestId],
+          );
+          effects.push(
+            await callTool("gaia_act", {
+              action: "room.answer",
+              requestId: "actual-answer",
+              target: f.guestId,
+              accept: true,
+            }),
+          );
+          effects.push(
+            await callTool("gaia_say", {
+              requestId: "before-third",
+              text: "A greeting heard through actual presence",
+            }),
+          );
+        }
+        if (agent.id === f.guestId && turn === "guest-reply") {
+          await assert.rejects(
+            callTool("desktop_screen_view", {}),
+            /TOOL_DISABLED|DESKTOP_VISIT_UNAVAILABLE/,
+          );
+          effects.push(
+            await callTool("gaia_say", {
+              requestId: "guest-reply",
+              text: "A reply from the guest",
+            }),
+          );
+        }
+        if (agent.id === f.guestId && turn === "dismiss") {
+          assert.equal(
+            f.dismiss(f.guestId, "dismiss-during-turn").status,
+            "succeeded",
+          );
+          await assert.rejects(
+            callTool("gaia_say", {
+              requestId: "guest-stale",
+              text: "A stale reply",
+            }),
+            /GAIA_VERSION_CONFLICT/,
+          );
+          effects.push("stale-rejected");
+        }
+        return { text: "Unpublished draft" };
       },
-      f.configStore.revision,
-    );
-  await updateResidents([f.ownerId, f.guestId]);
+    }),
+  );
+  f.move(f.ownerId, f.room, "owner-home");
+  assert.equal(f.mode("knock").status, "succeeded");
+  const request = f.askMove(f.guestId, f.room, "knock-once");
+  const wakes = t.mock.method(f.runtime.worldResidents, "wake");
+  const receipt = await f.runtime.callTool(
+    context(f.runtime, f.guestId, "@subject"),
+    "gaia_act",
+    request,
+  );
+  assert.equal(receipt.status, "pending");
+  assert.deepEqual(f.run(f.guestId, request), receipt);
+  assert.equal(wakes.mock.callCount(), 1);
+  assert.equal(f.view(f.guestId).place.id, "hall");
+  f.runtime.worldResidents.tick();
+  await settle(f.runtime);
+  assert.match(
+    prompts.find(([id]) => id === f.ownerId)[1],
+    /"kind":"room-knock","guests":\["agent-1"\]/,
+  );
+  assert.deepEqual(
+    effects.map(({ status }) => status),
+    ["succeeded", "succeeded"],
+  );
+  assert.equal(f.view(f.guestId).place.id, f.room);
+  assert.deepEqual(f.knocks(), []);
+  assert.equal(f.mode("open").status, "succeeded");
+  f.move(f.third, f.room, "late-third");
+  assert.deepEqual(
+    f.view(f.guestId).residents.map(({ agentId }) => agentId),
+    [f.ownerId, f.third],
+  );
+  const heard = (id) =>
+    f.world
+      .pendingResidentSignals(id, f.runtime.home.generation(id))
+      .heard.map(({ text }) => text);
+  assert.deepEqual(heard(f.third), []);
+  assert.deepEqual(heard(f.guestId), [
+    "A greeting heard through actual presence",
+  ]);
+  const admin = f.runtime.desktopVisits.publishAstralMessage({
+    placeId: f.room,
+    requestId: "admin-private-room",
+    text: "An administrator joins the same place",
+    mentions: [],
+  });
+  assert.equal(admin.delivery.deliveredCount, 3);
+  assert.equal(heard(f.third).at(-1), "An administrator joins the same place");
+  turn = "guest-reply";
+  const before = f.world.residentPresence(f.guestId).visitEpoch;
+  now += 7000;
+  f.runtime.worldResidents.wake(f.guestId, { kind: "fixture" });
+  f.runtime.worldResidents.tick();
+  await settle(f.runtime);
+  turn = "dismiss";
+  now += 7000;
+  f.runtime.worldResidents.wake(f.guestId, { kind: "fixture-dismiss" });
+  f.runtime.worldResidents.tick();
+  await settle(f.runtime);
+  assert.deepEqual(
+    effects.slice(2).map((x) => x.status ?? x),
+    ["succeeded", "stale-rejected"],
+  );
+  assert.equal(f.world.residentPresence(f.guestId).visitEpoch, before + 1);
+  assert.equal(f.view(f.guestId).place.id, "hall");
+  assert.deepEqual(
+    f.world.placeChat(f.room, { limit: 20 }).messages.map(({ text }) => text),
+    [
+      "A greeting heard through actual presence",
+      "An administrator joins the same place",
+      "A reply from the guest",
+    ],
+  );
+  assert(
+    !prompts
+      .filter(([id]) => id === f.third)
+      .some(([, prompt]) => prompt.includes("A greeting heard")),
+  );
+});
+
+test("private-room seating is independent of legacy grants and hides sources, memory, desktop and edits", async (t) => {
+  const f = roomFixture(setup(t));
+  const { runtime, world, ownerId, guestId, room } = f;
   installWorldPack(
-    f.runtime.gaia.boundWorld(f.ownerId),
+    world,
     JSON.parse(
       readFileSync(
         new URL("../src/gaia/packs/rose.json", import.meta.url),
@@ -209,142 +300,163 @@ test("a real visit preserves its grant across Gaia departure while old moves sta
       ),
     ),
   );
-  function create(name, target, fields = {}) {
-    const action = f.runtime.gaia
-      .observeFor(f.ownerId)
-      .availableActions.find(
-        ({ action, target: selected }) =>
-          action === name && (target === undefined || selected === target),
-      );
-    assert.ok(action, name);
-    const result = f.runtime.gaia.creationActFor(f.ownerId, {
-      ...action,
-      requestId: name,
-      ...fields,
+  const layout = () =>
+    runtime.home.habitatScene("room", {
+      ownerAgentId: ownerId,
+      viewerAgentId: guestId,
     });
-    assert.equal(result.status, "succeeded");
-    return result;
-  }
-  const privateName = "珍藏花园摆件";
-  create("materials.claim");
-  const work = create("item.craft", undefined, { name: privateName });
-  const owner = f.runtime.gaia.observeFor(f.ownerId);
-  const guest = f.runtime.gaia.observeFor(f.guestId);
-  assert.ok(owner.avatar.id !== guest.avatar.id);
-  const move = (agentId, target, requestId) => {
-    const view = f.runtime.gaia.observeFor(agentId);
-    const affordance = view.availableActions.find(
-      ({ action, target: q }) => action === "move" && target === q,
-    );
-    assert.ok(affordance, target);
-    const request = { ...affordance, requestId };
-    const receipt = f.runtime.gaia.actFor(agentId, request);
+  assert.throws(layout, /AUDIENCE_DENIED/);
+  assert.equal(f.mode("dnd").status, "succeeded");
+  assert.equal(
+    f.run(guestId, f.askMove(guestId, room, "old-grant-cannot-enter")).reason,
+    "GAIA_ROOM_DND",
+  );
+  f.move(ownerId, "garden", "owner-collect");
+  function create(action, extra = {}) {
+    const input = f
+      .view(ownerId)
+      .availableActions.find((a) => a.action === action);
+    assert.ok(input, action);
+    const receipt = runtime.gaia.creationActFor(ownerId, {
+      ...input,
+      requestId: action,
+      ...extra,
+    });
     assert.equal(receipt.status, "succeeded");
-    return { request, receipt };
-  };
-  move(f.ownerId, "hall", "owner-hall");
-  const hall = f.runtime.gaia.observeFor(f.ownerId);
-  const room = hall.exits.find(({ id }) => id.startsWith("room:")).id;
-  move(f.ownerId, room, "owner-room");
-  create("item.display", work.target);
-  const ownerCtx = context(f.runtime, f.ownerId, "@subject");
-  const guestCtx = context(f.runtime, f.guestId, "@subject");
-  await f.runtime.callTool(ownerCtx, "gaia_observe", {});
-  const query = {
-    conversation: "@gaia",
-    query: privateName,
-    kind: "gaia.experience",
-  };
-  const found = await f.runtime.callTool(ownerCtx, "memory_search", query);
+    return receipt;
+  }
+  create("materials.claim");
+  const name = "Fixture rose on display",
+    secret = "Private display provenance";
+  const work = create("item.craft", { name, description: secret });
+  f.move(ownerId, "hall", "owner-returns");
+  f.move(ownerId, room, "owner-ignores-own-dnd");
+  create("item.display");
+  const ownCtx = context(runtime, ownerId, "@subject");
+  const guestCtx = context(runtime, guestId, "@subject");
+  await runtime.callTool(ownCtx, "gaia_observe", {});
+  const query = { conversation: "@gaia", query: name, kind: "gaia.experience" };
+  const found = await runtime.callTool(ownCtx, "memory_search", query);
   assert.equal(found.items.length, 1);
-  move(f.guestId, "hall", "guest-hall");
-  const door = f.runtime.gaia
-    .observeFor(f.guestId)
-    .availableActions.find(
-      ({ action, target }) => action === "move" && target === room,
-    );
-  assert.ok(door);
-  const stale = f.runtime.gaia.actFor(f.guestId, {
-    ...door,
-    expectedVersion: door.expectedVersion + 1,
-    requestId: "stale-door",
-  });
-  assert.equal(stale.reason, "GAIA_VERSION_CONFLICT");
-  const receipt = (requestId) =>
-    f.runtime.homeSocial.db
-      .prepare(
-        "SELECT visit_id FROM habitat_visit_grant_receipts WHERE request_id=?",
-      )
-      .get(requestId);
-  assert.equal(receipt("stale-door"), undefined);
-  const original = move(f.guestId, room, "guest-visit");
-  const world = f.runtime.gaia.worldFor(f.guestId);
-  assert.equal(world.currentVisit(f.guestId), f.visitId);
-  assert.equal(receipt("guest-visit").visit_id, f.visitId);
-  const shown = await f.runtime.callTool(guestCtx, "gaia_observe", {});
-  assert.equal(shown.place.id, room);
-  assert.equal(shown.place.ownerAgentId, f.ownerId);
-  assert.equal(shown.place.visited, true);
-  assert(shown.entities.some(({ kind }) => kind === "furniture"));
-  assert.deepEqual(shown.services, []);
-  assert.ok(!JSON.stringify(shown).includes(privateName));
+  assert.equal(f.mode("open").status, "succeeded");
+  f.move(ownerId, "hall", "owner-out");
+  const original = f.askMove(guestId, room, "independent-guest");
+  assert.equal(f.run(guestId, original).status, "succeeded");
+  f.terminate();
+  const observed = await runtime.callTool(guestCtx, "gaia_observe", {});
+  assert.equal(observed.place.ownerAgentId, ownerId);
+  assert.equal(observed.place.isOwner, false);
+  assert.equal(layout().capabilities.write, false);
+  assert.ok(observed.entities.some(({ kind }) => kind === "furniture"));
+  const display = observed.entities.find(({ id }) => id === work.target);
+  assert.equal(display.label, name);
+  assert.equal(display.source, undefined);
+  assert.equal(display.creatorAvatarId, undefined);
+  assert.ok(!JSON.stringify(observed).includes(secret));
+  assert.deepEqual(observed.services, []);
   assert.deepEqual(
-    (await f.runtime.callTool(guestCtx, "memory_search", query)).items,
+    (await runtime.callTool(guestCtx, "memory_search", query)).items,
     [],
   );
-  const guestDream = dreamSources(
-    f.runtime,
-    { agentId: f.guestId, conversation: "@dream" },
-    allDreamSources,
+  assert.equal(
+    dreamSources(
+      runtime,
+      { agentId: guestId, conversation: "@dream" },
+      allDreamSources,
+    ).readLineage(found.items[0].id),
+    null,
   );
-  assert.equal(guestDream.readLineage(found.items[0].id), null);
-
-  const legacyGrant = habitatVisitGrants(f.runtime, f.guestId);
-  assert.equal(legacyGrant.length, 1);
-  await updateResidents([f.ownerId]);
-  assert.equal(world.currentVisit(f.guestId), null);
-  assert.throws(() => f.runtime.gaia.worldFor(f.guestId), /TOOL_DISABLED/);
-  assert.deepEqual(habitatVisitGrants(f.runtime, f.guestId), legacyGrant);
-
-  await updateResidents([f.ownerId, f.guestId]);
-  const rejoined = f.runtime.gaia.observeFor(f.guestId);
-  assert.equal(rejoined.avatar.id, guest.avatar.id);
-  assert.equal(rejoined.place.id, "hall");
-  assert.deepEqual(
-    f.runtime.gaia.actFor(f.guestId, original.request),
-    original.receipt,
-  );
-  assert.equal(world.currentVisit(f.guestId), null);
-  assert.equal(f.runtime.gaia.observeFor(f.guestId).place.id, "hall");
-  move(f.guestId, room, "guest-visit-again");
-  assert.equal(world.currentVisit(f.guestId), f.visitId);
-  assert.equal(f.runtime.gaia.observeFor(f.guestId).place.id, room);
-
-  f.terminate();
-  assert.throws(
-    () => f.runtime.gaia.observeFor(f.guestId),
+  await assert.rejects(
+    runtime.callTool(guestCtx, "gaia_act", {
+      action: "use-service",
+      requestId: "foreign-edit",
+      target: "service:layout",
+      expectedVersion: 1,
+      operation: "room_scene_patch",
+      parameters: {},
+    }),
     /GAIA_TARGET_UNAVAILABLE/,
   );
-  f.runtime.syncGaia();
-  const denied = f.runtime.gaia.actFor(f.guestId, {
-    ...door,
-    requestId: "revoked-door",
-  });
-  assert.equal(denied.reason, "GAIA_TARGET_UNAVAILABLE");
-  assert.equal(receipt("revoked-door"), undefined);
-  assert.throws(
-    () =>
-      f.home.habitatScene("room", {
-        ownerAgentId: f.ownerId,
-        viewerAgentId: f.guestId,
-        visitId: f.visitId,
-      }),
-    /GAIA_TARGET_UNAVAILABLE/,
+  await assert.rejects(
+    runtime.callTool(guestCtx, "desktop_screen_view", {}),
+    /TOOL_DISABLED|NOT_ALLOWED/,
   );
-  const after = f.runtime.gaia.observeFor(f.guestId);
-  assert.equal(after.place.id, "hall");
-  assert(!after.exits.some(({ id }) => id === room));
+  f.move(guestId, "hall", "unrestricted-departure");
+  assert.throws(layout, /AUDIENCE_DENIED/);
+  assert.equal(f.run(guestId, original).status, "succeeded");
+  assert.equal(f.view(guestId).place.id, "hall");
 });
+
+test("knocks expire with presence, and departure or replacement clears guests", async (t) => {
+  const f = roomFixture(setup(t));
+  const { runtime, world, ownerId, guestId, room } = f;
+  f.mode("knock");
+  const knock = (id) => f.run(guestId, f.askMove(guestId, room, id));
+  assert.equal(knock("no-host").reason, "GAIA_ROOM_NO_ANSWER");
+  assert.deepEqual(f.knocks(), []);
+  f.move(ownerId, room, "owner-home");
+  await runtime.pause(ownerId, true);
+  assert.equal(knock("paused-host").reason, "GAIA_ROOM_NO_ANSWER");
+  assert.deepEqual(f.knocks(), []);
+  await runtime.pause(ownerId, false);
+  assert.equal(knock("first").status, "pending");
+  assert.equal(knock("latest").status, "pending");
+  assert.deepEqual(
+    f.knocks().map(({ requestId }) => requestId),
+    ["latest"],
+  );
+  assert.equal(knock("first").status, "pending");
+  assert.deepEqual(
+    f.knocks().map(({ requestId }) => requestId),
+    ["latest"],
+  );
+  assert.equal(f.answer(false, "decline").status, "succeeded");
+  assert.deepEqual(f.knocks(), []);
+  assert.equal(f.view(guestId).place.id, "hall");
+  knock("guest-walks");
+  f.move(guestId, "garden", "guest-back");
+  f.move(guestId, "hall", "guest-hall-again");
+  assert.equal(f.answer(true, "past-visit").status, "rejected");
+  knock("host-walks");
+  f.move(ownerId, "hall", "host-out");
+  f.move(ownerId, room, "host-back");
+  assert.equal(f.answer(true, "host-stale").status, "rejected");
+  knock("accepted");
+  const accepted = f.answer(true, "accept");
+  assert.equal(accepted.status, "succeeded");
+  assert.deepEqual(f.answer(true, "accept"), accepted);
+  const other = f.run(f.third, f.askMove(f.third, room, "pending-third"));
+  assert.equal(other.status, "pending");
+  assert.equal(f.mode("dnd").status, "succeeded");
+  assert.deepEqual(f.knocks(), []);
+  assert.equal(f.view(guestId).place.id, room);
+  assert.equal(knockRequestCount(world), 0);
+  await runtime.changeConfig(
+    {
+      ...structuredClone(runtime.config),
+      gaia: { avatarRoles: [guestId, f.third] },
+    },
+    runtime.configStore.revision,
+  );
+  assert.equal(f.view(guestId).place.id, "hall");
+  await runtime.changeConfig(
+    {
+      ...structuredClone(runtime.config),
+      gaia: { avatarRoles: [ownerId, guestId, f.third] },
+    },
+    runtime.configStore.revision,
+  );
+  f.mode("open");
+  f.move(guestId, room, "guest-before-owner-replacement");
+  world.bindAvatar(ownerId, randomUUID());
+  assert.equal(f.view(guestId).place.id, "hall");
+});
+
+function knockRequestCount(world) {
+  return world.db
+    .prepare("SELECT COUNT(*) AS count FROM private_room_knocks")
+    .get().count;
+}
 
 test("a valid old invitation, visit and grant keep their authority at the world cut", (t) => {
   const f = setup(t);

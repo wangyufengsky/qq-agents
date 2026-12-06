@@ -442,6 +442,22 @@ body:has(#astral-home:not([hidden])) {
 .astral-place header {
   margin-bottom: 23px;
 }
+.astral-place-title,
+.astral-private-door {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.astral-place-title {
+  gap: 16px;
+}
+.astral-private-door button {
+  min-height: var(--touch-target);
+}
+.astral-private-door button[aria-pressed="true"] {
+  outline: 1px solid currentColor;
+}
 .astral-back {
   margin-bottom: 16px;
 }

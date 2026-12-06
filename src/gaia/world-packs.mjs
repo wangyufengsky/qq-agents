@@ -607,7 +607,7 @@ function creationItems(db, actor, itemIds) {
 
 /**
  * @param {World} world @param {string} agentId
- * @param {{itemIds?:readonly string[]}} [selection]
+ * @param {{itemIds?:readonly string[],roomOwner?:string}} [selection]
  */
 export function creationView(world, agentId, selection) {
   return read(world.db, () => {
@@ -616,6 +616,44 @@ export function creationView(world, agentId, selection) {
     const actor = requireActor(db, agentId);
     const ctx = { ...current, actor };
     const packs = listWorldPacks(world);
+    // Guests see the displayed work in the room without its provenance,
+    // owner inventory fields, or any affordance for editing it.
+    const privateDisplays =
+      selection?.roomOwner && actor.place !== actor.room
+        ? /** @type {Item[]} */ (
+            db
+              .prepare(
+                records +
+                  `
+        JOIN avatars host ON host.entity_id=p.avatar_id AND host.entity_id=o.display_avatar
+        WHERE e.place_id=? AND host.room_id=e.place_id AND host.agent_id=?
+          AND host.resident_active=1 AND i.placement='stored'
+        ORDER BY e.id LIMIT ?
+      `,
+              )
+              .all(actor.place, selection.roomOwner, creationItemLimit)
+          ).flatMap((row) => {
+            const pack = packs.find(
+              ({ id, version, digest }) =>
+                id === row.pack_id &&
+                version === row.pack_version &&
+                digest === row.digest,
+            );
+            if (!pack) return [];
+            const model = pack.manifest.items.find(
+              ({ id }) => id === row.item_key,
+            );
+            return [
+              {
+                id: row.id,
+                kind: "created-item",
+                version: row.version,
+                label: row.work_name ?? model?.label ?? row.item_key,
+                state: { displayed: true, stage: row.stage },
+              },
+            ];
+          })
+        : [];
     const rows = creationItems(db, actor, selection?.itemIds);
     const objects = rows.flatMap((row) => {
       const pack = packs.find(
@@ -639,6 +677,7 @@ export function creationView(world, agentId, selection) {
       ({ target }) => !inPage.has(target),
     );
     return {
+      privateDisplays,
       packs: packs.map(({ id, version, status, manifest }) => ({
         id,
         version,

@@ -306,8 +306,14 @@ test("one pack plant shares the actual garden and its displayed flower never lea
     "display-hall",
     ({ target }) => target === "hall",
   );
-  await invoke(owner, "move", "display-room", ({ target }) =>
-    target.startsWith("room:"),
+  const ownRoom = current(owner).exits.find(
+    ({ ownerAgentId }) => ownerAgentId === owner.agentId,
+  );
+  await invoke(
+    owner,
+    "move",
+    "display-room",
+    ({ target }) => target === ownRoom.id,
   );
   const display = await invoke(owner, "item.display", "display-flower");
   assert.equal(display.target, harvested.target);

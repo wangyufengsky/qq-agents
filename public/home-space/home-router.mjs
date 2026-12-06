@@ -75,6 +75,8 @@ export function readAstralBookmark(places) {
       ? oldStudyFocus
       : undefined;
   const place = places.get(id);
+  if (place?.id.startsWith("home-room:"))
+    return { archive: atlasHref(place.ownerAgentId) };
   const open =
     place &&
     [...livingBookmarks, ...roomBookmarks].includes(action) &&

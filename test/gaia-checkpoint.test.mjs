@@ -27,7 +27,10 @@ import {
   DesktopArchive,
   initializeDesktopArchive,
 } from "../src/home/desktop-archive.mjs";
-import { dropResidentSchemaForTest } from "./fixtures/gaia-schema.mjs";
+import {
+  dropPrivateRoomSchemaForTest,
+  dropResidentSchemaForTest,
+} from "./fixtures/gaia-schema.mjs";
 import { config } from "./helpers.mjs";
 import { offerWorldExperience } from "../src/gaia/experience.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
@@ -88,6 +91,152 @@ function cli(...args) {
       timeout: 15_000,
     }),
   );
+}
+
+for (const version of [8, 10]) {
+  test(`a v${version} paired checkpoint clears old seating on v11 and can be backed up again`, (t) => {
+    const f = fixture(t);
+    const { kernel, store } = f;
+    if (version === 10) kernel.setupCommunity();
+    const owner = "agent-a",
+      guest = "agent-b",
+      generation = "owner-fixture";
+    const ownerAvatar = kernel.bindAvatar(owner, generation).avatarId;
+    const guestAvatar = kernel.bindAvatar(guest, "guest-fixture").avatarId;
+    const room = kernel.db
+      .prepare("SELECT room_id FROM avatars WHERE entity_id=?")
+      .get(ownerAvatar).room_id;
+    assert.equal(kernel.privateRoom(room).mode, "open");
+    migrateHomeSocial(kernel.db);
+    kernel.db.exec(`
+      INSERT INTO habitat_social_invitations
+        (id,host_agent_id,host_generation,guest_agent_id,guest_generation,initiator_generation,recipient_generation,
+          room_id,audience,requested_scope,status,policy_revision,created_at,expires_at)
+        VALUES('old-invitation','agent-a','owner-fixture','agent-b','guest-fixture','owner-fixture','guest-fixture',
+          'room:owner-fixture','[]','{}','accepted',1,10,1000);
+      INSERT INTO habitat_social_visits
+        (id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
+        VALUES('legacy-visit','old-invitation','agent-a','owner-fixture','agent-b','guest-fixture','room:owner-fixture','fixture-pair','active',1,10,1000);
+      INSERT INTO habitat_social_messages
+        (id,visit_id,author_agent_id,author_generation,sequence,body,source_labels,audience,created_at)
+        VALUES('legacy-message','legacy-visit','agent-a','owner-fixture',1,'Original visit message','[]','[]',10);
+    `);
+    kernel.db
+      .prepare("UPDATE entities SET place_id=? WHERE id=?")
+      .run(room, guestAvatar);
+    kernel.db
+      .prepare(
+        "UPDATE avatars SET visit_id='legacy-visit',visit_epoch=4 WHERE entity_id=?",
+      )
+      .run(guestAvatar);
+    store.db.exec(
+      `CREATE TABLE IF NOT EXISTS gaia_host_identity(singleton INTEGER PRIMARY KEY,world_id TEXT NOT NULL)`,
+    );
+    store.db
+      .prepare("INSERT INTO gaia_host_identity VALUES(1,?)")
+      .run(f.status.worldId);
+    appendExperience(
+      store,
+      { worldId: f.status.worldId, body: "Keep the original experience" },
+      "historical-room-evidence",
+    );
+    const oldHistory = kernel.events();
+    const personalHistory = store.db
+      .prepare("SELECT id,payload FROM events")
+      .all();
+    if (version === 8) dropResidentSchemaForTest(kernel.db);
+    else dropPrivateRoomSchemaForTest(kernel.db);
+    kernel.db.exec(`PRAGMA user_version=${version}`);
+    const backup = (world, memory, destination) =>
+      cli(
+        "backup",
+        "--world",
+        world,
+        "--memory",
+        memory,
+        "--destination",
+        destination,
+      );
+    const restore = (source, destination) =>
+      cli("restore", "--source", source, "--destination", destination);
+    const before = f.file("pre-upgrade");
+    const migrated = f.file("restored-pre-upgrade");
+    assert.equal(
+      backup(f.world, f.memory, before).world.schemaVersion,
+      version,
+    );
+    assert.equal(restore(before, migrated).world.schemaVersion, version);
+    const worldFile = path.join(migrated, "gaia.sqlite"),
+      memoryFile = path.join(migrated, "memory.sqlite");
+    const world = f.keep(
+      new WorldKernel(worldFile, {
+        clock: () => 100,
+        expectedWorldId: f.status.worldId,
+      }),
+    );
+    assert.equal(
+      world.db.prepare("PRAGMA user_version").get().user_version,
+      11,
+    );
+    assert.equal(
+      world.residentPresence(guest).placeId,
+      version === 8 ? "garden" : "hall",
+    );
+    assert.equal(
+      world.residentPresence(guest).visitEpoch,
+      version === 8 ? 2 : 5,
+    );
+    assert.equal(
+      world.db
+        .prepare("SELECT visit_id FROM avatars WHERE entity_id=?")
+        .get(guestAvatar).visit_id,
+      null,
+    );
+    assert.equal(world.privateRoom(room).mode, "open");
+    assert.equal(world.privateRoom(room).ownerGeneration, generation);
+    assert.deepEqual(world.events(), oldHistory);
+    assert.equal(
+      world.act(owner, {
+        action: "room.door",
+        requestId: "persist-mode",
+        mode: "dnd",
+      }).status,
+      "succeeded",
+    );
+    const after = f.file("v11-checkpoint");
+    const restored = f.file("restored-v11");
+    assert.equal(backup(worldFile, memoryFile, after).world.schemaVersion, 11);
+    assert.equal(restore(after, restored).world.schemaVersion, 11);
+    const reloaded = f.keep(
+      new WorldKernel(path.join(restored, "gaia.sqlite"), { clock: () => 100 }),
+    );
+    assert.equal(reloaded.privateRoom(room).mode, "dnd");
+    assert.equal(reloaded.privateRoom(room).ownerAgentId, owner);
+    assert.deepEqual(reloaded.events(), oldHistory);
+    assert.equal(
+      reloaded.db
+        .prepare(
+          "SELECT status FROM habitat_social_visits WHERE id='legacy-visit'",
+        )
+        .get().status,
+      "active",
+    );
+    assert.equal(
+      reloaded.db
+        .prepare(
+          "SELECT body FROM habitat_social_messages WHERE id='legacy-message' AND visit_id='legacy-visit'",
+        )
+        .get().body,
+      "Original visit message",
+    );
+    const memory = f.keep(
+      new MemoryStore(path.join(restored, "memory.sqlite")),
+    );
+    assert.deepEqual(
+      memory.db.prepare("SELECT id,payload FROM events").all(),
+      personalHistory,
+    );
+  });
 }
 
 test("Gaia checkpoint CLI preserves world and confirmed role experience in a new directory", (t) => {
@@ -474,7 +623,7 @@ test("paired v8 desktop rollback preserves explicit policy, scoped archive and b
     }),
   );
   const world = candidateHost.publicWorld();
-  assert.equal(world.db.prepare("PRAGMA user_version").get().user_version, 10);
+  assert.equal(world.db.prepare("PRAGMA user_version").get().user_version, 11);
   assert.equal(world.clockState().paused, true);
   assert.deepEqual(world.observe("agent-1").avatar, location);
   assert.equal(
@@ -518,13 +667,13 @@ test("paired v8 desktop rollback preserves explicit policy, scoped archive and b
   assert.equal(configStore.value.globalPaused, true);
   assert.equal(configStore.value.agents[2].paused, true);
 
-  const newer = temp.file("v10-cut");
+  const newer = temp.file("v11-cut");
   const nextCut = await createGaiaCheckpoint({
     world: candidateWorldPath,
     memory: candidateMemoryPath,
     destination: newer,
   });
-  assert.equal(nextCut.world.schemaVersion, 10);
+  assert.equal(nextCut.world.schemaVersion, 11);
   assert.equal(nextCut.worldId, legacyCut.worldId);
   assert.equal(nextCut.memory.eventSeq, legacyCut.memory.eventSeq);
   assert.equal(nextCut.world.eventSeq, pause.eventSeq);

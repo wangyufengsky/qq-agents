@@ -17,6 +17,7 @@ import {
 } from "./astral-map.mjs";
 
 const gardenStyles = ["/garden-art/art.css"];
+const privateDoorLabels = { open: "随时欢迎", knock: "需敲门", dnd: "勿扰" };
 
 function placeActions(place) {
   const area = areaKind(place.kind);
@@ -145,7 +146,12 @@ export function createAstralPlace({
     const target =
       viewPlaces.get(id) ??
       (id.startsWith("room:") && ownedAstralRoom(viewPlaces, owner));
-    if (target) location.assign(astralHref(target.id));
+    if (target)
+      location.assign(
+        data.current.places.has(target.id)
+          ? astralHref(target.id)
+          : atlasHref(target.ownerAgentId),
+      );
     else announce("这个入口目前没有可用地点。");
   }
 
@@ -290,6 +296,11 @@ export function createAstralPlace({
   }
 
   function updatePlaceActivity(place, { scene: renderer }) {
+    for (const button of placeView.privateDoor?.children ?? [])
+      button.setAttribute(
+        "aria-pressed",
+        String(button.value === place.privateDoorMode),
+      );
     const subtitle = [
       place.description,
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
@@ -353,6 +364,53 @@ export function createAstralPlace({
     updateChatPreview();
   }
 
+  function privateDoorControl(place) {
+    if (!place.privateDoorMode || !data.current.places.has(place.id)) return;
+    const group = element("div", {
+      class: "astral-private-door",
+      role: "group",
+      "aria-label": "私房门牌",
+    });
+    for (const [mode, label] of Object.entries(privateDoorLabels)) {
+      const button = element("button", { type: "button", value: mode }, label);
+      button.onclick = async () => {
+        const token = data.authorizedToken();
+        if (!token) return;
+        for (const peer of group.children) peer.disabled = true;
+        try {
+          const response = await globalThis.fetchBrowserResponse(
+            "/api/gaia/private-room-door",
+            {
+              method: "PUT",
+              headers: {
+                "x-admin-token": token,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                placeId: place.id,
+                requestId: crypto.randomUUID(),
+                mode,
+              }),
+            },
+          );
+          if (response.status === 401 || response.status === 403)
+            return data.hideAccess();
+          if (!response.ok || (await response.json()).status !== "succeeded")
+            throw Error("ASTRAL_ROOM_DOOR_UNAVAILABLE");
+          for (const peer of group.children)
+            peer.setAttribute("aria-pressed", String(peer === button));
+          await data.refresh();
+        } catch {
+          announce("暂时无法更新私房门牌。");
+        } finally {
+          for (const peer of group.children) peer.disabled = false;
+        }
+      };
+      group.append(button);
+    }
+    return group;
+  }
+
   function updateChatPreview() {
     if (!placeView?.preview) return;
     const placeId = placePage.dataset.placeId;
@@ -374,7 +432,11 @@ export function createAstralPlace({
       { tabindex: "-1" },
       place?.name || "找不到地点",
     );
-    header.append(back, title);
+    const titleRow = element("div", { class: "astral-place-title" });
+    titleRow.append(title);
+    const privateDoor = place && privateDoorControl(place);
+    if (privateDoor) titleRow.append(privateDoor);
+    header.append(back, titleRow);
     placePage.replaceChildren(header);
     if (!place) return title;
     const subtitle = element("p", { class: "astral-place-subtitle" });
@@ -472,7 +534,11 @@ export function createAstralPlace({
             : undefined;
         const href =
           hallHref ||
-          (destination ? placeHref(destination.id) : actionHref(place, action));
+          (destination
+            ? places.has(destination.id)
+              ? placeHref(destination.id)
+              : atlasHref(destination.ownerAgentId)
+            : actionHref(place, action));
         if (href) {
           location.assign(href);
           return;
@@ -502,6 +568,7 @@ export function createAstralPlace({
       subtitle,
       door,
       sign,
+      privateDoor,
       attendees,
       nobody,
       residentList,

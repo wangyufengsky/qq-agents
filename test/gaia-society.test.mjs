@@ -475,7 +475,7 @@ test("Society upgrades preexisting v3 tables without losing world identity or na
   assert.equal(f.world.status().worldId, worldId);
   assert.equal(
     f.world.db.prepare("PRAGMA user_version").get().user_version,
-    10,
+    11,
   );
   assert.deepEqual(f.world.actionStatus(owner, native.requestId), native);
   f.world.setupCommunity();

@@ -10,14 +10,18 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {import("node:sqlite").DatabaseSync} DatabaseSync */
 /** @typedef {import("./ecology-pot.mjs").Due} Due */
 /** @typedef {{entityId?:string,placeId?:string,causeSeq?:number,requestId?:string,rule?:string,payload?:Record<string,unknown>}} EventFields */
-/** @typedef {{id:string,logical_ms:number}} World */
-/** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_id:string|null}} Avatar */
-/** @typedef {{visitId:string,ownerAgentId:string,ownerGeneration:string,guestAgentId:string,guestGeneration:string,grantRevision:number}} VisitGrant */
+/** @typedef {{id:string,logical_ms:number,paused:number}} World */
+/** @typedef {"open"|"knock"|"dnd"} DoorMode */
+/** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_epoch:number,resident_active:number}} Avatar */
+/** @typedef {{requestId:string,action:"room.door",mode:DoorMode}|{requestId:string,action:"room.answer",target:string,accept:boolean}|{requestId:string,action:"room.dismiss",target:string}} RoomAction */
+/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean}} RoomPolicy */
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
-/** @typedef {{requestId:string,action:"move"|"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
-/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string}} Receipt */
-/** @typedef {{action:Action["action"],target:string,expectedVersion?:number}} Affordance */
+/** @typedef {RoomAction|{requestId:string,action:"move"|"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
+/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string}} Receipt */
+/** @typedef {{action:Action["action"],target?:string,expectedVersion?:number}} Affordance */
+
+export const roomDoorModes = /** @type {const} */ (["open", "knock", "dnd"]);
 
 /** @param {unknown} input */
 function isId(input) {
@@ -39,23 +43,33 @@ export function normalizeAction(input) {
   )
     throw Error("GAIA_ACTION_INVALID");
   const fields = /** @type {Record<string,unknown>} */ (input);
-  const { requestId, action, target, expectedVersion, moist } = fields;
+  const { requestId, action, target, expectedVersion, moist, mode, accept } =
+    fields;
+  if (typeof requestId !== "string" || !isId(requestId))
+    throw Error("GAIA_ACTION_INVALID");
   if (
-    typeof requestId !== "string" ||
-    !isId(requestId) ||
-    typeof target !== "string" ||
-    !isId(target)
+    action === "room.door" &&
+    (mode === "open" || mode === "knock" || mode === "dnd") &&
+    Reflect.ownKeys(fields).length === 3 &&
+    ["requestId", "action", "mode"].every((key) => Object.hasOwn(fields, key))
   )
+    return { requestId, action, mode };
+  if (typeof target !== "string" || !isId(target))
     throw Error("GAIA_ACTION_INVALID");
   const keys = ["requestId", "action", "target"];
-  if (action !== "cancel") keys.push("expectedVersion");
+  if (action === "room.answer") keys.push("accept");
+  else if (action !== "cancel" && action !== "room.dismiss")
+    keys.push("expectedVersion");
   if (action === "set-moisture") keys.push("moist");
   if (
     Reflect.ownKeys(fields).length !== keys.length ||
     !keys.every((key) => Object.hasOwn(fields, key))
   )
     throw Error("GAIA_ACTION_INVALID");
-  if (action === "cancel") return { requestId, action, target };
+  if (action === "cancel" || action === "room.dismiss")
+    return { requestId, action, target };
+  if (action === "room.answer" && typeof accept === "boolean")
+    return { requestId, action, target, accept };
   if (
     typeof expectedVersion !== "number" ||
     !Number.isSafeInteger(expectedVersion) ||
@@ -94,6 +108,9 @@ export class Embodiment {
   constructor(db, hooks) {
     this.db = db;
     this.hooks = hooks;
+    this.schemaVersion = Number(
+      db.prepare("PRAGMA user_version").get()?.user_version,
+    );
   }
 
   /** @param {string} agentId */
@@ -102,7 +119,10 @@ export class Embodiment {
     return /** @type {Avatar|undefined} */ (
       this.db
         .prepare(
-          "SELECT entities.id,place_id,version,room_id,generation,visit_id FROM avatars JOIN entities ON entity_id=entities.id WHERE agent_id=?",
+          `SELECT entities.id,place_id,version,room_id,
+            ${this.schemaVersion < 3 ? "NULL AS generation" : "generation"},
+            ${this.schemaVersion < 9 ? "1 AS visit_epoch,1 AS resident_active" : "visit_epoch,resident_active"}
+          FROM avatars JOIN entities ON entity_id=entities.id WHERE agent_id=?`,
         )
         .get(agentId)
     );
@@ -113,6 +133,12 @@ export class Embodiment {
     const avatar = this.#avatar(agentId);
     if (!avatar) throw Error("GAIA_AVATAR_UNBOUND");
     return avatar;
+  }
+
+  #hub() {
+    return this.db.prepare("SELECT 1 FROM places WHERE id='hall'").get()
+      ? "hall"
+      : "garden";
   }
 
   /** @param {World} world @param {string} agentId @param {string} [generation] */
@@ -135,9 +161,7 @@ export class Embodiment {
       this.db
         .prepare("INSERT INTO places(id,access,owner) VALUES(?,'private',?)")
         .run(roomId, agentId);
-      const hub = this.db.prepare("SELECT 1 FROM places WHERE id='hall'").get()
-        ? "hall"
-        : "garden";
+      const hub = this.#hub();
       this.db
         .prepare("INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)")
         .run(hub, roomId, roomId, hub);
@@ -184,12 +208,13 @@ export class Embodiment {
       const id = String(row.agent_id);
       if (!departed(id)) continue;
       const avatar = this.requireAvatar(id);
-      this.#deactivate(avatar);
+      this.#deactivate(world, avatar);
       const place =
         avatar.place_id === ADMIN_ROOM
           ? PORCH
-          : avatar.visit_id
-            ? "hall"
+          : avatar.place_id !== avatar.room_id &&
+              this.privateRoom(avatar.place_id)
+            ? this.#hub()
             : avatar.place_id;
       this.#relocate(world, avatar, place);
     }
@@ -205,11 +230,8 @@ export class Embodiment {
 
   /** @param {World} world @param {Avatar} avatar */
   #retire(world, avatar) {
-    this.#deactivate(avatar);
-    const hub = this.db.prepare("SELECT 1 FROM places WHERE id='hall'").get()
-      ? "hall"
-      : "garden";
-    this.#relocate(world, avatar, hub);
+    this.#deactivate(world, avatar);
+    this.#relocate(world, avatar, this.#hub());
     const retired = "retired:" + avatar.id;
     this.db
       .prepare("UPDATE avatars SET agent_id=? WHERE entity_id=?")
@@ -222,25 +244,55 @@ export class Embodiment {
       .run(retired, avatar.room_id);
   }
 
-  /** @param {Avatar} avatar */
-  #deactivate(avatar) {
+  /** @param {World} world @param {Avatar} avatar */
+  #deactivate(world, avatar) {
     this.db
-      .prepare("UPDATE avatars SET resident_active=0 WHERE entity_id=?")
+      .prepare(
+        "UPDATE avatars SET resident_active=0,visit_epoch=visit_epoch+1 WHERE entity_id=?",
+      )
       .run(avatar.id);
+    this.#clearKnocks(avatar, true);
+    const hub = this.#hub();
+    for (const row of this.db
+      .prepare(
+        `
+      SELECT a.agent_id FROM avatars a JOIN entities e ON e.id=a.entity_id
+      WHERE e.place_id=? AND a.entity_id<>? AND a.resident_active=1
+    `,
+      )
+      .all(avatar.room_id, avatar.id)) {
+      this.#relocate(
+        world,
+        this.requireAvatar(String(row.agent_id)),
+        hub,
+        undefined,
+        "avatar.moved",
+      );
+    }
   }
 
-  /** @param {World} world @param {Avatar} avatar @param {string} placeId @param {string} [requestId] */
-  #relocate(world, avatar, placeId, requestId) {
+  /** @param {Avatar} avatar @param {boolean} clearRoom */
+  #clearKnocks(avatar, clearRoom) {
+    this.db
+      .prepare(
+        `
+      DELETE FROM private_room_knocks
+      WHERE room_id=? OR guest_agent_id=(SELECT agent_id FROM avatars WHERE entity_id=?)
+    `,
+      )
+      .run(clearRoom ? avatar.room_id : null, avatar.id);
+  }
+
+  /** @param {World} world @param {Avatar} avatar @param {string} placeId @param {string} [requestId] @param {string} [type] */
+  #relocate(world, avatar, placeId, requestId, type = "avatar.relocated") {
     const activity = this.#ownActivity(avatar.id);
     if (activity) this.#finish(activity, "interrupted", world.logical_ms, {});
-    this.db
-      .prepare("UPDATE avatars SET visit_id=NULL WHERE entity_id=?")
-      .run(avatar.id);
     if (avatar.place_id === placeId) return;
+    this.#clearKnocks(avatar, avatar.place_id === avatar.room_id);
     this.db
       .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
       .run(placeId, avatar.id);
-    const eventSeq = this.hooks.event(world.logical_ms, "avatar.relocated", {
+    const eventSeq = this.hooks.event(world.logical_ms, type, {
       entityId: avatar.id,
       requestId,
       payload: { from: avatar.place_id, to: placeId },
@@ -259,63 +311,73 @@ export class Embodiment {
 
   /** @param {string} placeId */
   privateRoom(placeId) {
-    return /** @type {{ownerAgentId:string,ownerGeneration:string | null}|undefined} */ (
+    return /** @type {{ownerAgentId:string,ownerGeneration:string|null,mode:DoorMode,atHome:number,active:number}|undefined} */ (
       this.db
         .prepare(
-          "SELECT agent_id AS ownerAgentId,generation AS ownerGeneration FROM avatars WHERE room_id=?",
+          `
+        SELECT a.agent_id AS ownerAgentId,${this.schemaVersion < 3 ? "NULL" : "a.generation"} AS ownerGeneration,
+          ${this.schemaVersion < 11 ? "'open'" : "a.room_door_mode"} AS mode,
+          e.place_id=a.room_id AS atHome,${this.schemaVersion < 9 ? "1" : "a.resident_active"} AS active
+        FROM avatars a JOIN entities e ON e.id=a.entity_id
+        JOIN places p ON p.id=a.room_id AND p.access='private' AND p.owner=a.agent_id
+        WHERE a.room_id=?
+      `,
         )
         .get(placeId)
     );
   }
 
-  /** @param {Avatar} avatar @param {string} agentId @param {string} placeId @param {VisitGrant[]} visits @param {string|null} [seated] */
-  #grant(avatar, agentId, placeId, visits, seated) {
-    const room = this.privateRoom(placeId);
-    return (
-      room &&
-      visits.find(
-        (grant) =>
-          grant.ownerAgentId === room.ownerAgentId &&
-          grant.ownerGeneration === room.ownerGeneration &&
-          grant.guestAgentId === agentId &&
-          grant.guestGeneration === avatar.generation &&
-          (seated === undefined || grant.visitId === seated),
-      )
-    );
-  }
-
-  /** @param {World} world @param {string} agentId @param {VisitGrant[]} visits */
-  reconcileVisit(world, agentId, visits) {
-    const avatar = this.requireAvatar(agentId);
-    if (
-      avatar.visit_id &&
-      !this.#grant(avatar, agentId, avatar.place_id, visits, avatar.visit_id)
-    )
-      this.#relocate(world, avatar, "hall");
-  }
-
-  /** @param {Avatar} avatar @param {string} agentId @param {VisitGrant[]} visits */
-  #exits(avatar, agentId, visits) {
-    return /** @type {{id:string,access:string,owner:string|null,label:string|null}[]} */ (
+  /** @param {string} ownerId */
+  roomKnocks(ownerId) {
+    if (this.schemaVersion < 11) return [];
+    return /** @type {{guestAgentId:string,guestGeneration:string,requestId:string,atMs:number}[]} */ (
       this.db
         .prepare(
-          this.hooks.islandLabels
-            ? `SELECT places.id,places.access,places.owner,islands.label FROM connections
-               JOIN places ON to_id=places.id
-               LEFT JOIN habitat_world_islands islands ON islands.place_id=places.id
-               WHERE from_id=? ORDER BY places.id`
-            : `SELECT places.id,places.access,places.owner,NULL AS label FROM connections
-               JOIN places ON to_id=places.id WHERE from_id=? ORDER BY places.id`,
+          `
+        SELECT g.agent_id AS guestAgentId,g.generation AS guestGeneration,k.request_id AS requestId,k.at_ms AS atMs
+        FROM private_room_knocks k JOIN avatars host ON host.room_id=k.room_id
+        JOIN entities e ON e.id=host.entity_id AND e.place_id=host.room_id
+        JOIN avatars g ON g.agent_id=k.guest_agent_id AND g.generation=k.guest_generation
+          AND g.visit_epoch=k.guest_visit_epoch AND g.resident_active=1
+        WHERE host.agent_id=? AND host.resident_active=1 AND host.room_door_mode='knock'
+        ORDER BY k.at_ms,g.agent_id
+      `,
         )
-        .all(avatar.place_id)
-    ).flatMap(({ id, access, owner, label }) =>
-      id !== ADMIN_ROOM &&
-      (access === "public" ||
-        (access === "private" &&
-          (owner === agentId || this.#grant(avatar, agentId, id, visits))))
-        ? [{ id, ...(label !== null && { label }) }]
-        : [],
+        .all(ownerId)
     );
+  }
+
+  /** @param {Avatar} avatar */
+  #exits(avatar) {
+    // Cold inspection projects old rooms with their original owner-only exits.
+    const native = this.schemaVersion >= 11;
+    return /** @type {{id:string,label:string|null,ownerAgentId:string|null,doorMode:DoorMode|null}[]} */ (
+      this.db
+        .prepare(
+          `
+        SELECT p.id,a.agent_id AS ownerAgentId,${native ? "a.room_door_mode" : "NULL"} AS doorMode,
+          ${this.hooks.islandLabels ? "islands.label" : "NULL"} AS label
+        FROM connections c JOIN places p ON p.id=c.to_id
+        LEFT JOIN avatars a ON a.room_id=p.id AND p.access='private' AND a.agent_id=p.owner
+          ${native ? "AND a.resident_active=1" : ""}
+        ${this.hooks.islandLabels ? "LEFT JOIN habitat_world_islands islands ON islands.place_id=p.id" : ""}
+        WHERE c.from_id=? AND p.id<>? AND
+          (p.access='public' OR (a.entity_id IS NOT NULL AND
+            (p.id=? ${native ? "OR (? IS NOT NULL AND a.generation IS NOT NULL)" : ""})))
+        ORDER BY p.id
+      `,
+        )
+        .all(
+          avatar.place_id,
+          ADMIN_ROOM,
+          avatar.room_id,
+          ...(native ? [avatar.generation] : []),
+        )
+    ).map(({ id, label, ownerAgentId, doorMode }) => ({
+      id,
+      ...(label !== null && { label }),
+      ...(ownerAgentId && { ownerAgentId, doorMode }),
+    }));
   }
 
   /** @param {Avatar} avatar @param {string} agentId @param {string|null} [target] */
@@ -360,20 +422,27 @@ export class Embodiment {
       .get(target);
   }
 
-  /** @param {World} world @param {string} agentId @param {VisitGrant[]} visits */
-  observe(world, agentId, visits) {
+  /** @param {World} world @param {string} agentId */
+  observe(world, agentId) {
     const avatar = this.requireAvatar(agentId);
     const readable = this.db
       .prepare(
         "SELECT 1 FROM places WHERE id=? AND (access='public' OR (access='private' AND owner=?))",
       )
       .get(avatar.place_id, agentId);
-    const visit = readable
-      ? undefined
-      : this.#grant(avatar, agentId, avatar.place_id, visits, avatar.visit_id);
-    if (!readable && !visit && avatar.place_id !== ADMIN_ROOM)
+    const room = this.privateRoom(avatar.place_id);
+    const isOwner =
+      room?.ownerAgentId === agentId &&
+      avatar.room_id === avatar.place_id &&
+      room.ownerGeneration === avatar.generation;
+    if (
+      !readable &&
+      !(room?.active && avatar.resident_active && avatar.generation) &&
+      avatar.place_id !== ADMIN_ROOM
+    )
       throw Error("GAIA_TARGET_UNAVAILABLE");
-    const exits = this.#exits(avatar, agentId, visits);
+    const exits = this.#exits(avatar);
+    const knocks = isOwner ? this.roomKnocks(agentId) : [];
     const entities = this.#visibleEntities(avatar, agentId);
     const activity = this.#ownActivity(avatar.id);
     /** @type {Affordance[]} */
@@ -407,6 +476,28 @@ export class Embodiment {
         );
       }
     }
+    if (
+      this.schemaVersion >= 11 &&
+      avatar.resident_active &&
+      this.privateRoom(avatar.room_id)
+    )
+      availableActions.push({ action: "room.door" });
+    if (this.schemaVersion >= 11 && isOwner) {
+      for (const { guestAgentId } of knocks)
+        availableActions.push({ action: "room.answer", target: guestAgentId });
+      for (const row of this.db
+        .prepare(
+          `
+        SELECT a.agent_id FROM avatars a JOIN entities e ON e.id=a.entity_id
+        WHERE e.place_id=? AND a.entity_id<>? AND a.resident_active=1 ORDER BY a.agent_id
+      `,
+        )
+        .all(avatar.room_id, avatar.id))
+        availableActions.push({
+          action: "room.dismiss",
+          target: String(row.agent_id),
+        });
+    }
     // Only public entity results or this resident's own avatar facts are
     // referenced. A sequence number is a pointer, never a global read grant.
     const latest = this.db.prepare(
@@ -433,11 +524,21 @@ export class Embodiment {
       place: {
         id: avatar.place_id,
         ...(island && { label: String(island.label) }),
-        ...(visit && {
-          visit: { id: visit.visitId, ownerAgentId: visit.ownerAgentId },
+        ...(room && {
+          ownerAgentId: room.ownerAgentId,
+          doorMode: room.mode,
+          isOwner,
         }),
       },
       exits,
+      ...(this.schemaVersion >= 11 &&
+        isOwner && {
+          roomKnocks: knocks.map(({ guestAgentId, requestId, atMs }) => ({
+            guestAgentId,
+            requestId,
+            atMs,
+          })),
+        }),
       entities: entities.map(({ id, kind, version, state }) => ({
         id,
         kind,
@@ -513,9 +614,9 @@ export class Embodiment {
     };
   }
 
-  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {string} digest @param {VisitGrant[]} visits */
-  act(world, agentId, avatar, action, digest, visits) {
-    const state = this.#execute(world, agentId, avatar, action, visits);
+  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {string} digest @param {RoomPolicy} policy */
+  act(world, agentId, avatar, action, digest, policy) {
+    const state = this.#execute(world, agentId, avatar, action, policy);
     const result = {
       worldId: world.id,
       requestId: action.requestId,
@@ -531,14 +632,21 @@ export class Embodiment {
     return result;
   }
 
-  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {VisitGrant[]} visits
-   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId">}
+  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {RoomPolicy} policy
+   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"ownerAgentId">}
    */
-  #execute(world, agentId, avatar, action, visits) {
+  #execute(world, agentId, avatar, action, policy) {
     /** @param {string} reason @returns {{status:"rejected",reason:string}} */
     const reject = (reason) => ({ status: "rejected", reason });
     const at = world.logical_ms;
-    const { target, requestId } = action;
+    const { requestId } = action;
+    if (
+      action.action === "room.door" ||
+      action.action === "room.answer" ||
+      action.action === "room.dismiss"
+    )
+      return this.#roomAction(world, agentId, avatar, action, policy);
+    const { target } = action;
     const activity = this.#ownActivity(avatar.id);
     if (action.action === "cancel") {
       if (activity?.id !== target) return reject("GAIA_TARGET_UNAVAILABLE");
@@ -546,24 +654,55 @@ export class Embodiment {
       return { status: "canceled", eventSeq, activityId: activity.id };
     }
     if (action.action === "move") {
-      if (!this.#exits(avatar, agentId, visits).some(({ id }) => id === target))
+      if (!this.#exits(avatar).some(({ id }) => id === target))
         return reject("GAIA_TARGET_UNAVAILABLE");
       if (activity) return reject("GAIA_ACTIVITY_BUSY");
       if (avatar.version !== action.expectedVersion)
         return reject("GAIA_VERSION_CONFLICT");
-      this.db
-        .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
-        .run(target, avatar.id);
-      const grant = this.#grant(avatar, agentId, target, visits);
-      this.db
-        .prepare("UPDATE avatars SET visit_id=? WHERE entity_id=?")
-        .run(grant?.visitId ?? null, avatar.id);
-      const eventSeq = this.hooks.event(at, "avatar.moved", {
-        entityId: avatar.id,
+      const room = this.privateRoom(target);
+      if (room && room.ownerAgentId !== agentId) {
+        if (
+          !avatar.resident_active ||
+          !avatar.generation ||
+          !policy.current(agentId, avatar.generation) ||
+          !policy.current(room.ownerAgentId, room.ownerGeneration)
+        )
+          return reject("GAIA_TARGET_UNAVAILABLE");
+        if (room.mode === "dnd") return reject("GAIA_ROOM_DND");
+        if (room.mode === "knock") {
+          if (
+            !room.atHome ||
+            world.paused ||
+            !policy.canAnswer(room.ownerAgentId)
+          )
+            return reject("GAIA_ROOM_NO_ANSWER");
+          this.db
+            .prepare(
+              `
+            INSERT INTO private_room_knocks VALUES(?,?,?,?,?,?)
+            ON CONFLICT(room_id,guest_agent_id) DO UPDATE SET
+              guest_generation=excluded.guest_generation,guest_visit_epoch=excluded.guest_visit_epoch,
+              request_id=excluded.request_id,at_ms=excluded.at_ms
+          `,
+            )
+            .run(
+              target,
+              agentId,
+              avatar.generation,
+              avatar.visit_epoch,
+              requestId,
+              at,
+            );
+          return { status: "pending", ownerAgentId: room.ownerAgentId };
+        }
+      }
+      const eventSeq = this.#relocate(
+        world,
+        avatar,
+        target,
         requestId,
-        payload: { from: avatar.place_id, to: target },
-      });
-      recordResidentMove(this.db, avatar.id, target, eventSeq);
+        "avatar.moved",
+      );
       return { status: "succeeded", eventSeq };
     }
     const [entity] = this.#visibleEntities(avatar, agentId, target);
@@ -597,6 +736,87 @@ export class Embodiment {
       eventSeq,
     );
     return { status: "running", eventSeq, activityId: id };
+  }
+
+  /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {RoomAction} action @param {RoomPolicy} policy
+   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq">}
+   */
+  #roomAction(world, agentId, avatar, action, policy) {
+    const unavailable = /** @type {const} */ ({
+      status: "rejected",
+      reason: "GAIA_TARGET_UNAVAILABLE",
+    });
+    const room = this.privateRoom(avatar.room_id);
+    if (
+      !room?.active ||
+      room.ownerAgentId !== agentId ||
+      !policy.current(agentId, avatar.generation)
+    )
+      return unavailable;
+    if (action.action === "room.door") {
+      this.db
+        .prepare("UPDATE avatars SET room_door_mode=? WHERE entity_id=?")
+        .run(action.mode, avatar.id);
+      this.db
+        .prepare("DELETE FROM private_room_knocks WHERE room_id=?")
+        .run(avatar.room_id);
+      return { status: "succeeded" };
+    }
+    if (
+      !/^[a-z][a-z0-9_-]{0,63}$/.test(action.target) ||
+      action.target === agentId
+    )
+      return unavailable;
+    const guest = this.#avatar(action.target);
+    if (
+      !guest?.resident_active ||
+      !guest.generation ||
+      !policy.current(action.target, guest.generation)
+    )
+      return unavailable;
+    if (action.action === "room.dismiss") {
+      if (guest.place_id !== avatar.room_id) return unavailable;
+      return {
+        status: "succeeded",
+        eventSeq: this.#relocate(
+          world,
+          guest,
+          this.#hub(),
+          action.requestId,
+          "avatar.moved",
+        ),
+      };
+    }
+    if (
+      !room.atHome ||
+      room.mode !== "knock" ||
+      world.paused ||
+      !policy.canAnswer(agentId) ||
+      !this.roomKnocks(agentId).some(
+        ({ guestAgentId }) => guestAgentId === action.target,
+      ) ||
+      !this.#exits(guest).some(({ id }) => id === avatar.room_id)
+    )
+      return unavailable;
+    if (action.accept && this.#ownActivity(guest.id))
+      return { status: "rejected", reason: "GAIA_ACTIVITY_BUSY" };
+    this.db
+      .prepare(
+        "DELETE FROM private_room_knocks WHERE room_id=? AND guest_agent_id=?",
+      )
+      .run(avatar.room_id, action.target);
+    return {
+      status: "succeeded",
+      ...(action.accept && {
+        eventSeq: this.#relocate(
+          world,
+          guest,
+          avatar.room_id,
+          action.requestId,
+          "avatar.moved",
+        ),
+      }),
+    };
   }
 
   /** @param {string} id @param {string} avatarId @param {number} at @param {number} causeSeq */

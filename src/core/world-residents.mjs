@@ -103,6 +103,11 @@ export class WorldResidents {
     const signals = sameVisit(waiting?.presence, presence)
       ? waiting.signals
       : [];
+    if (signal.kind === "room-knock") {
+      if (!signals.some(({ kind }) => kind === "room-knock"))
+        this.wakes.set(agentId, { presence, signals: [...signals, signal] });
+      return true;
+    }
     if (signals.length >= modelBatchSize) return false;
     this.wakes.set(agentId, { presence, signals: [...signals, signal] });
     return true;
@@ -269,7 +274,10 @@ export class WorldResidents {
       if (cooling && !administrator) continue;
       const wake = this.wakes.get(agent.id);
       const local = sameVisit(wake?.presence, presence)
-        ? [...wake.signals]
+        ? wake.signals.filter(
+            ({ kind }) =>
+              kind !== "room-knock" || world.roomKnocks(agent.id).length,
+          )
         : [];
       if (wake && !local.length) this.wakes.delete(agent.id);
       const invitation = r.desktopVisits.worldDoor?.invitationForTurn(
@@ -540,11 +548,25 @@ export class WorldResidents {
         (request) =>
           request.id === invitationId && request.status === "offered",
       );
-    const currentLocal = local?.filter(
-      (event) =>
-        event.kind !== "invitation" ||
-        event.requestId === doorState?.requests[0]?.id,
-    );
+    const currentLocal = local?.flatMap((event) => {
+      if (
+        event.kind === "invitation" &&
+        event.requestId !== doorState?.requests[0]?.id
+      )
+        return [];
+      if (event.kind === "room-knock") {
+        const guests = world
+          .roomKnocks(ctx.agentId)
+          .filter(
+            ({ guestAgentId, guestGeneration }) =>
+              this.runtime.gaia.boundWorld(guestAgentId) === world &&
+              this.runtime.home.generation(guestAgentId) === guestGeneration,
+          )
+          .map(({ guestAgentId }) => guestAgentId);
+        return guests.length ? [{ kind: event.kind, guests }] : [];
+      }
+      return [event];
+    });
     if (
       signalIds.length &&
       world.markResidentSignals(
@@ -608,7 +630,10 @@ export class WorldResidents {
         arrivals,
         local: currentLocal?.length ? currentLocal : undefined,
         door: doorState,
-      });
+      }) +
+      (currentLocal?.some(({ kind }) => kind === "room-knock")
+        ? "\n有人在你的私房外敲门。用 gaia_observe 查看当前敲门者，可用 gaia_act 的 room.answer 接受或拒绝。"
+        : "");
     ctx.estimatedAdded += prompt.length;
     return prompt;
   }

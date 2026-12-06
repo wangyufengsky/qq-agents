@@ -255,7 +255,7 @@ test(
     assert.equal(world.clockState().worldId, oldWorldId);
     assert.equal(
       world.db.prepare("PRAGMA user_version").get().user_version,
-      10,
+      11,
     );
     const presence = runtime.worldResidents.presence(agentId);
     const worldRows = () =>

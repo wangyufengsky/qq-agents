@@ -424,7 +424,7 @@ export class ContextLifecycle {
     });
     const extra =
       conversation === WORLD
-        ? "这是你在 Gaia 的持久世界会话。heard 是你先前实际在场期间听到的发言，arrival 是到场的记录，venue 才代表现在的地点与同伴。用 gaia_observe 看现在的可供性。想说话时用 gaia_say；自然语言草稿不会发表，无需每轮回应。移动、接受提议或其他世界动作要通过工具明确提交并查看回执。"
+        ? "这是你在 Gaia 的持久世界会话。heard 是你先前实际在场期间听到的发言，arrival 是到场的记录，venue 才代表现在的地点与同伴。用 gaia_observe 看现在的可供性。想说话时用 gaia_say；自然语言草稿不会发表，无需每轮回应。移动、接受提议或其他世界动作要通过工具明确提交并查看回执。私房与其他现实在场者共用场所对话。用 gaia_act 的 move 到相邻房门，需敲门时原地等房主应门，进屋后可在下次从该地点开始的回合发言。"
         : resolveFunctionalAgent(a, conversation)?.definition.instructions;
     const instructions = extra
       ? baseInstructions + "\n\n" + extra
