@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### Antigravity 默认 ACP 与多模态设置收尾
+### Antigravity 默认 ACP 与多模态设置收尾（[#515](https://github.com/wangyufengsky/qq-agents/pull/515)）
 
 新建或未指定通道的 Antigravity 后端使用 ACP。已有显式通道和角色权限继续生效，只有实际通道变化才走现有会话交接。管理台按角色选用的后端提示可用范围，区分新消息自动附图、按需看视频和 B 站来源许可。Headless 继续支持按需读图及可选的进程保留。
 
