@@ -31,10 +31,10 @@ const config = validateConfig({
       command: values.command,
       model: values.model,
       effort: "low",
-      cliProtocol: "acp",
     },
   ],
 }).backends[0];
+assert.equal(config.cliProtocol, "acp");
 const marker = randomUUID();
 const tools = [
   {

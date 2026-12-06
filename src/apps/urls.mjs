@@ -222,7 +222,6 @@ export async function resolveAppUrl(
         redirects: hop,
       };
     const response = await request(checked.url, checked.addresses, {
-      maxBytes: 512 * 1024,
       signal: combined,
     });
     if (response.redirect) {

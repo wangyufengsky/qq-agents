@@ -1,6 +1,6 @@
 # Google Antigravity CLI
 
-Antigravity 是继 DSH、Codex 之后的第三种 harness，配置类型为 `antigravity`；OpenAI 兼容 API 仍是独立的第四种后端。适配器使用官方 CLI 的 headless JSON 流，默认每回合启动一个进程，后续回合通过明确的 conversation ID 续接；可显式开启按聊天复用进程，减少连续对话的重复初始化。
+Antigravity 是继 DSH、Codex 之后的第三种 harness，配置类型为 `antigravity`；OpenAI 兼容 API 仍是独立的第四种后端。适配器默认使用官方 CLI 的 ACP 通道，每回合启动一个进程并显式续接原生会话。需要兼容模式时可选 Headless，它使用 CLI 的 JSON 流，也可按聊天保留进程。
 
 ## 准备和配置
 
@@ -17,6 +17,7 @@ Antigravity 是继 DSH、Codex 之后的第三种 harness，配置类型为 `ant
   "type": "antigravity",
   "label": "Google Antigravity CLI",
   "command": "agy",
+  "cliProtocol": "acp",
   "model": "",
   "effort": "",
   "toolServers": []
@@ -29,7 +30,7 @@ Antigravity 是继 DSH、Codex 之后的第三种 harness，配置类型为 `ant
 
 - 每个角色的 profile 固定在私有数据目录 `antigravity/<agentId>/profile`，每个聊天有独立的哈希命名工作区和会话绑定。只续接同时匹配角色、聊天、配置与工具签名的会话；不会使用 CLI 的“最近会话”选项。原始经历、日记、Self 和发送账本仍由桥接保存。
 - 工作区只加载桥接生成的 custom agent、MCP 配置和 `PreToolUse` hook。模型只获得当回合允许的桥接工具，原生 shell、任意文件读写、浏览、任务和子代理工具不开放；headless 与 ACP 均按素材授权当前回合的工具图片。ACP 使用原生 `read_file(Path)` 读取桥接路径，新消息自动附图作为 `session/prompt` 图片块直接输入。CLI 的 `finish` 仅结束模型回合，不发送 QQ。
-- custom agent 明确列出已允许工具的结构化参数 schema 和 `call_mcp_tool` 调用格式，避免通用 MCP 入口只呈现工具名称时反复猜参数；参数校验失败还会返回该工具的 schema，不回显输入值，也不扩大权限。重复参数指南以工具名为键，省略逐项包装字段及 schema 的说明性 description，保留类型、必填项、枚举、范围与额外字段限制；完整描述仍保留在 MCP 目录和参数错误反馈中，名为 description 的真实参数不会删除。升级到此参数契约时，旧 Antigravity 会话在下一回合交接重建一次；之后正常续接，其他后端会话不受影响。
+- 桥接每次准备工作区时刷新 custom agent 的通道说明与获准工具参数，保留续接所需的角色指令。说明列出 ACP 原生工具或 Headless 对应的 `call_mcp_tool` 调用格式，避免通用 MCP 入口只呈现工具名称时反复猜参数；参数校验失败还会返回该工具的 schema，不回显输入值，也不扩大权限。重复参数指南以工具名为键，省略逐项包装字段及 schema 的说明性 description，保留类型、必填项、枚举、范围与额外字段限制；完整描述仍保留在 MCP 目录和参数错误反馈中，名为 description 的真实参数不会删除。升级到此参数契约时，旧 Antigravity 会话在下一回合交接重建一次；之后正常续接，其他后端会话不受影响。
 - CLI 会按 Git 仓库根目录加载配置，因此桥接为角色目录和每个聊天工作区建立空的独立 Git 仓库，并检查其根目录；不继承上级仓库 hooks/MCP，也不使用个人 Git 配置。不会将私有文件提交到这些空仓库。缺少 Git 或工作区边界异常时拒绝运行。
 - 工具经随机凭据保护的回环 HTTP 入口回到 `callTool`。凭据只给本回合的 CLI 子进程，不放进模型提示、命令行或公开配置。目录、hook 与调用入口分别检查授权；回合结束或取消时立即撤销入口。普通 assistant 文本不会被自动投递。
 - 取消先撤销工具权限，再终止进程树。headless 按原有策略退休异常会话。ACP 依照原生会话绑定续接，确认会话失效后才撤销其绑定。框架不会自动重试原 prompt 或工具调用。已经开始执行的工具仍由统一取消检查、发送账本和幂等规则约束，不能把取消理解为撤回已经发生的外部动作。
@@ -37,10 +38,11 @@ Antigravity 是继 DSH、Codex 之后的第三种 harness，配置类型为 `ant
 
 ## 连续对话与分段耗时
 
-管理台连接编辑器的高级设置可开启“保持聊天进程就绪”。对应后端配置为：
+在 Headless 兼容模式下，管理台连接编辑器的高级设置可开启“保持聊天进程就绪”。对应后端配置为：
 
 ```json
 {
+  "cliProtocol": "headless",
   "cliReuse": {
     "enabled": true,
     "idleTimeoutMs": 600000,
@@ -73,13 +75,13 @@ CLI 可能从其他目录执行 hook，因此 Windows 回合子进程的 PATH �
 
 角色开启 `behavior.imageInput.enabled` 后，当前新消息的图片预览直接随 ACP 提示输入，不需要模型调用图片工具；历史图、原图细读和动图后续帧仍使用工具。详见 [新消息自动看图](CONFIGURATION.md#新消息自动看图behaviorimageinput)。
 
-后端高级设置中的“图片与会话通道”可选择 ACP，对应 `cliProtocol: "acp"`。省略或设为 `headless` 保留原有行为。启用前用实际 CLI、模型运行下述隔离验收；ACP 握手必须声明图片能力，不支持时明确失败，不自动换通道或重放输入。
+后端高级设置中的“图片与会话通道”默认选择 ACP，对应 `cliProtocol: "acp"`。省略字段也会使用 ACP。已有显式 `headless` 或 `acp` 设置继续生效。用实际 CLI 和模型运行下述隔离验收，确认 ACP 握手声明图片能力。握手不支持图片时，回合会报告失败。
 
 ACP 聊天使用较小的补读页和草稿审阅回执，以便 CLI 直接向模型返回结果。消息较多时按返回的分页位置继续补读，取得当前草稿的提交凭证后再决定是否发送。
 
 ACP 提前注册当回合允许的 `conversation_read`、`qq_delivery_status`、`qq_image_read`、`sticker_read` 和 `video_read`。文字、连发和草稿的复杂参数定义可能被 ACP 省略，因此使用提前注册的适配器入口 `qq_reply_call`，携带逻辑工具名和序列化的原参数。入口只转给当回合允许的 `qq_send`、`qq_send_burst` 或 `qq_draft`，原工具校验、审阅和投递回执照常生效。视频使用扁平参数直接调用 `mcp_qq-agents_video_read`，检查原消息、视频权限与回看范围。
 
-`video_read` 的 MP4 概览在 ACP 下优先使用原生读取，单视频上限 50 MiB、5 分钟，和角色的自动附图配置分开。每回合原生视频及图片合计暂存上限为 128 MiB。模型在同一回合以 `read_file(Path)` 读取确切路径，读取完成才记为已观看，回合结束移除授权和临时文件。指定片段、明确要求采样、遇到分离的音视频轨、超出原生范围或采用其他容器时，用 FFmpeg 采样后逐件读取图片。原生读取失败会给出错误，由角色决定是否重新调用或明确请求抽帧。Headless 的能力和默认配置沿用现有设置。
+`video_read` 的 MP4 概览在 ACP 下优先使用原生读取，单视频上限 50 MiB、5 分钟，和角色的自动附图配置分开。每回合原生视频及图片合计暂存上限为 128 MiB。模型在同一回合以 `read_file(Path)` 读取确切路径，读取完成才记为已观看，回合结束移除授权和临时文件。指定片段、明确要求采样、遇到分离的音视频轨、超出原生范围或采用其他容器时，用 FFmpeg 采样后逐件读取图片。原生读取失败会给出错误，由角色决定是否重新调用或明确请求抽帧。Headless 仍可按需读图，新消息自动附图和 `video_read` 需要切换到 ACP。
 
 合成实测使用 `agy 1.5.25` 和 `gemini-4-neon-low`。有声 H.264/AAC MP4 的 12 秒、72 秒和 76 秒样本均在当轮读出画面与口播，76 秒样本约 19.4 MiB。12 秒静音 H.264 MP4 也在当轮读出画面。测试覆盖上述样本和模型，50 MiB 与 5 分钟是桥接选路上限。
 

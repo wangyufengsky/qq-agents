@@ -14,16 +14,18 @@ export const backendCapabilities = (type) =>
     /** @type {keyof typeof BACKEND_CAPABILITIES} */ (type)
   ] || { compaction: false, imageGeneration: false };
 
+export const DEFAULT_ANTIGRAVITY_PROTOCOL = "acp";
+
 /** @param {any} backend */
 export function supportsMessageImages(backend) {
   const c = backend.config || backend;
-  return (
-    ["dsh", "codex"].includes(c.type) ||
-    (c.type === "antigravity" && c.cliProtocol === "acp")
-  );
+  return ["dsh", "codex"].includes(c.type) || supportsNativeVideo(c);
 }
 
 /** @param {any} backend */
 export function supportsNativeVideo(backend) {
-  return backend?.type === "antigravity" && backend.cliProtocol === "acp";
+  return (
+    backend?.type === "antigravity" &&
+    (backend.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL) === "acp"
+  );
 }

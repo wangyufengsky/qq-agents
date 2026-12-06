@@ -49,6 +49,7 @@ function setup(
         id: "fixture",
         label: "Synthetic Antigravity",
         type: "antigravity",
+        cliProtocol: "headless",
         model: "synthetic-model",
         effort: "",
         cliReuse: { enabled: true, idleTimeoutMs, maxIdleProcesses },
@@ -80,7 +81,14 @@ function setup(
         },
       });
       const closed = new Promise((resolve) => child.once("close", resolve));
-      launches.push({ child, args, logFile, controlFile, closed });
+      launches.push({
+        child,
+        args,
+        workspace: options.cwd,
+        logFile,
+        controlFile,
+        closed,
+      });
       return child;
     },
     ...(fakeWorkers
@@ -848,11 +856,29 @@ test("restarts the CLI when effort or the bound native session changes", async (
   const conversation = chat("private:worker-signature-changes");
   await conversation.run("success");
   const originalId = conversation.state.session.id;
+  const agentFile = path.join(
+    launches[0].workspace,
+    ".agents",
+    "agents",
+    "qq-agents.md",
+  );
+  const guide = fs.readFileSync(agentFile, "utf8");
+  assert.match(guide, /ToolName="qq_turn_call"/);
+  assert.match(guide, /"probe":/);
+  assert.doesNotMatch(guide, /mcp_qq-agents_video_read/);
+  fs.writeFileSync(
+    agentFile,
+    guide.replace(
+      /(Use the qq-agents MCP tools for actions\. )(Use only call_mcp_tool.+?envelope\. )/,
+      "$2$1Obsolete bridge guidance. ",
+    ),
+  );
 
   backend.config.effort = "high";
-  await conversation.run("success");
+  await conversation.run("success", { instructions: undefined });
   assert.equal(launches.length, 2);
   assert.equal(conversation.state.session.id, originalId);
+  assert.equal(fs.readFileSync(agentFile, "utf8"), guide);
 
   const replacementId = randomUUID();
   const replacementParams = conversation.params("success", {

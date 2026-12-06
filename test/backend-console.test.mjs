@@ -222,4 +222,75 @@ test("console recovery and automatic-recovery controls call real admin routes wi
       );
     }
   }
+
+  const put = async (backend) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: {
+        "x-admin-token": "test-admin",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        config: { ...f.runtime.config, backends: [backend] },
+        revision: f.configStore.revision,
+      }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  };
+  for (const protocol of ["headless", "acp"]) {
+    await put({ ...f.runtime.config.backends[0], cliProtocol: protocol });
+    await put({ ...f.runtime.config.backends[0], cliProtocol: undefined });
+    assert.equal(f.runtime.config.backends[0].cliProtocol, protocol);
+
+    sandbox.sourceBackend = structuredClone(f.runtime.config.backends[0]);
+    vm.runInContext(
+      'config.backends[0]=sourceBackend;editing={type:"backends",id:"fixture",row:sourceBackend}',
+      sandbox,
+    );
+    sandbox.formValues.delete("cliProtocol");
+    sandbox.formValues.delete("cliReuseIdleSeconds");
+    sandbox.formValues.delete("cliReuseMaxIdle");
+    vm.runInContext(
+      'document.querySelector("#edit-form").onsubmit({preventDefault(){},target:formValues})',
+      sandbox,
+    );
+    await sandbox.pendingSave;
+    assert.equal(sandbox.savedBackend.cliProtocol, protocol);
+    assert.deepEqual(
+      sandbox.savedBackend.cliReuse,
+      sandbox.sourceBackend.cliReuse,
+    );
+  }
+
+  vm.runInContext(
+    fs.readFileSync(
+      new URL("../public/agent-form.js", import.meta.url),
+      "utf8",
+    ),
+    sandbox,
+  );
+  const hints = vm.runInContext(
+    `(() => {
+      const backend = { id: "fixture", type: "dsh", provider: "second", model: "shared" };
+      config.backends[0] = backend;
+      rememberModels(backend.id, { groups: [
+        { id: "first", models: [{ id: "shared", inputModalities: ["text", "image"] }] },
+        { id: "second", models: [
+          { id: "shared", inputModalities: ["text"] },
+          { id: "override", inputModalities: ["text", "image"] },
+        ] },
+      ] });
+      return {
+        image: agentForm.autoImageHint(backend, backend.model),
+        video: agentForm.videoHint(backend, backend.model, { enabled: false }),
+        override: agentForm.videoHint(backend, "override", { enabled: false }),
+        unknown: agentForm.autoImageHint(backend, "unlisted"),
+      };
+    })()`,
+    sandbox,
+  );
+  assert.match(hints.image, /当前模型不支持图片输入/);
+  assert.match(hints.video, /无法查看视频画面/);
+  assert.match(hints.override, /B 站来源未开启.*QQ、桌面和文件库/);
+  assert.match(hints.unknown, /所用模型需支持图片输入/);
 });

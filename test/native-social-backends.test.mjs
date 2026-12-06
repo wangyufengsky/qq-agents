@@ -311,7 +311,11 @@ test("Antigravity social bypasses workers, scopes image readers, and removes nat
     agent,
     spawned = 0;
   const backend = new AntigravityBackend(
-    { ...cfg.backends[0], cliReuse: { enabled: true } },
+    {
+      ...cfg.backends[0],
+      cliProtocol: "headless",
+      cliReuse: { enabled: true },
+    },
     cfg.agents[0],
     {
       root,
@@ -1232,7 +1236,11 @@ test("Antigravity window continuation resumes its bound native database in a new
     agentFiles = [];
   const id = "00000000-0000-4000-8000-000000000002";
   const backend = new AntigravityBackend(
-    { ...cfg.backends[0], cliReuse: { enabled: true } },
+    {
+      ...cfg.backends[0],
+      cliProtocol: "headless",
+      cliReuse: { enabled: true },
+    },
     cfg.agents[0],
     {
       root: temp(t),

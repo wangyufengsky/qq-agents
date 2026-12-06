@@ -730,7 +730,7 @@ const agentForm = {
             "将新消息图片预览随文字交给模型",
             row.behavior?.imageInput?.enabled,
           ) +
-          '<p class="hint">支持 DSH、Codex 和 Antigravity ACP，仍需允许 qq_image_read。每回合默认最多 4 张画面、最长边 1280 像素，GIF、APNG 和动态 WebP 默认采样 2 帧；原图和后续帧可按需读取。历史回放不重复附图，失败或超限会明确标注。自动附图会增加模型图片用量。</p>',
+          `<p class="hint" data-auto-image-hint aria-live="polite">${esc(this.autoImageHint(backend, row.model || backend?.model))}</p><p class="hint">需允许 qq_image_read。默认等待 18 秒，最多两路并发，每回合最多 4 张画面。原图和后续帧可按需读取。</p>`,
       ) +
       advanced(
         this.foldTitle(
@@ -1011,6 +1011,47 @@ const agentForm = {
   backendOf(id) {
     return config.backends.find((b) => b.id === id) || config.backends[0];
   },
+  mediaSupport(backend) {
+    if (backend?.type === "antigravity")
+      return backend.cliProtocol === "headless" ? "headless" : "native";
+    return ["dsh", "codex"].includes(backend?.type) ? "samples" : "unavailable";
+  },
+  autoImageHint(backend, model) {
+    switch (this.mediaSupport(backend)) {
+      case "headless":
+        return "Headless 无法自动附图，仍可用图片工具按需读图。";
+      case "unavailable":
+        return "当前后端无法自动附图。";
+      default:
+        return modelExcludesImages(backend, model)
+          ? "当前模型不支持图片输入，无法自动附图。"
+          : "当前通道可自动附图，所用模型需支持图片输入。";
+    }
+  },
+  videoHint(backend, model, apps, subject = false) {
+    const allowedBilibili =
+      apps?.enabled && apps.platforms.includes("bilibili");
+    if (this.mediaSupport(backend) === "headless")
+      return "Headless 无法使用视频概览与回看，仍可用图片工具按需读图。";
+    if (this.mediaSupport(backend) === "unavailable")
+      return "当前后端无法使用视频概览与回看。";
+    if (modelExcludesImages(backend, model))
+      return "当前模型不支持图片输入，无法查看视频画面。";
+    if (subject)
+      return allowedBilibili
+        ? "需在角色能力里开启「视频概览与回看」，并允许主人格自主联网。"
+        : "需在「浏览与分享」开启 B 站，并允许主人格自主联网及角色使用视频工具。";
+    const playback =
+      this.mediaSupport(backend) === "native"
+        ? "ACP 可原生读取符合条件的 MP4，其他选段可采样。"
+        : "使用采样画面，所用模型需支持图片输入。";
+    return (
+      playback +
+      (allowedBilibili
+        ? "按需观看独立于自动附图。"
+        : "B 站来源未开启，仍可按需观看获准的 QQ、桌面和文件库视频。")
+    );
+  },
   foldTitle(title, summary) {
     return `${title}<span class="adv-summary">${esc(summary)}</span>`;
   },
@@ -1171,6 +1212,7 @@ const agentForm = {
           ]
         : []),
     ];
+    const backend = this.backendOf(row.backendId);
     return `<div class="wide tool-groups">${groups
       .map((g) => {
         // Withheld features (not in the server's tool list) are not offered.
@@ -1194,7 +1236,10 @@ const agentForm = {
         const managedHint = g.managedBy
           ? `<p class="hint">由「${g.managedBy.page}」页统一开关${row.id ? "（离开此窗口不会保存这里的修改）" : "，保存角色后可在该页开启"}；此处保存会保持原状。</p>`
           : "";
-        return `<div class="tool-group${g.managedBy ? " managed" : ""}" data-group="${g.id}"><div class="tool-group-head">${head}</div><p class="hint">${esc(g.desc)}</p>${managedHint}<details><summary>高级：逐项工具（${names.length}）</summary><div class="tools">${items}</div></details></div>`;
+        const videoHint = names.includes("video_read")
+          ? `<p class="hint" data-video-hint aria-live="polite">${esc(this.videoHint(backend, row.model || backend?.model, row.apps))}</p>`
+          : "";
+        return `<div class="tool-group${g.managedBy ? " managed" : ""}" data-group="${g.id}"><div class="tool-group-head">${head}</div><p class="hint">${esc(g.desc)}</p>${managedHint}${videoHint}<details><summary>高级：逐项工具（${names.length}）</summary><div class="tools">${items}</div></details></div>`;
       })
       .join("")}</div>`;
   },
@@ -1208,6 +1253,15 @@ const agentForm = {
   },
 
   bind(root, row) {
+    const imageInput = root.querySelector('input[name="imageInputEnabled"]');
+    if (imageInput) {
+      const summary = imageInput
+        .closest("details")
+        .querySelector(".adv-summary");
+      imageInput.addEventListener("change", () => {
+        summary.textContent = imageInput.checked ? "已开启" : "已关闭";
+      });
+    }
     for (const group of root.querySelectorAll(".tool-group:not(.managed)")) {
       const toggle = group.querySelector("[data-group-toggle]"),
         boxes = [...group.querySelectorAll('input[name^="tool:"]')],
@@ -1265,6 +1319,8 @@ const agentForm = {
       button = root.querySelector("[data-models]"),
       hint = root.querySelector("[data-models-hint]"),
       tool = root.querySelector('select[name="asrTool"]');
+    const imageHint = root.querySelector("[data-auto-image-hint]"),
+      videoHint = root.querySelector("[data-video-hint]");
     let catalog = null;
     const fill = (select, options) => {
       const current = select.value;
@@ -1291,6 +1347,13 @@ const agentForm = {
           fill(field, this.dshEffortOptions(b, field.value, levels()));
       }
     };
+    const refreshMedia = () => {
+      const b = this.backendOf(backend.value);
+      const modelId = model.value.trim() || b?.model;
+      if (imageHint) imageHint.textContent = this.autoImageHint(b, modelId);
+      if (videoHint)
+        videoHint.textContent = this.videoHint(b, modelId, row.apps);
+    };
     const refresh = () => {
       const b = this.backendOf(backend.value),
         off = this.modelsOff(row, backend.value);
@@ -1304,6 +1367,7 @@ const agentForm = {
       button.disabled = Boolean(off);
       button.title = off;
       hint.textContent = this.modelsHint(row, b, catalog);
+      refreshMedia();
     };
     backend.addEventListener("change", () => {
       catalog = null;
@@ -1311,10 +1375,16 @@ const agentForm = {
       fill(tool, this.asrToolOptions(backend.value, row.voice?.asr));
     });
     refreshEfforts();
-    model.addEventListener("input", refreshEfforts);
+    model.addEventListener("input", () => {
+      refreshEfforts();
+      refreshMedia();
+    });
     button.onclick = () =>
       action(async () => {
+        const backendId = backend.value;
         const r = await api("/api/models", { agentId: row.id });
+        rememberModels(backendId, r.models);
+        if (backend.value !== backendId) return;
         catalog = this.catalogModels(
           r.models,
           this.backendOf(backend.value)?.provider,

@@ -61,6 +61,7 @@ const cfg = validateConfig({
       id: "acceptance",
       label: "Acceptance",
       type: "antigravity",
+      cliProtocol: "headless",
       command: values.command,
       model: values.model,
       effort: values.effort,

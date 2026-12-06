@@ -42,7 +42,7 @@ function setup(
   t,
   mode = "success",
   root = temp(t),
-  { fakeChild = false, cliProtocol } = {},
+  { fakeChild = false, cliProtocol = "headless" } = {},
 ) {
   const cfg = config();
   const backendConfig = validateConfig({
@@ -1810,8 +1810,8 @@ test("Antigravity consumes a verified legacy binding after compatible request se
   );
 });
 
-for (const cliProtocol of [undefined, "acp"]) {
-  test(`Antigravity ${cliProtocol ?? "native"} refreshes a desktop catalogue on the original provider conversation`, async (t) => {
+for (const cliProtocol of ["headless", null]) {
+  test(`Antigravity ${cliProtocol ?? "default ACP"} refreshes a desktop catalogue on the original provider conversation`, async (t) => {
     const { backend, params, sessions, calls, launches } = setup(
       t,
       "catalogue-refresh",
@@ -1828,6 +1828,23 @@ for (const cliProtocol of [undefined, "acp"]) {
     await backend.run(desktop);
     const original = sessions.at(-1);
     const workspace = launches[0].options.cwd;
+    const agentFile = path.join(workspace, ".agents", "agents", "qq-agents.md");
+    const adjacent = path.join(path.dirname(agentFile), "notes.md");
+    fs.writeFileSync(adjacent, "Synthetic user notes.");
+    const openingGuide = fs.readFileSync(agentFile, "utf8");
+    assert.match(
+      openingGuide,
+      cliProtocol
+        ? /ToolName equal to an allowed name/
+        : /mcp_qq-agents_video_read/,
+    );
+    fs.writeFileSync(
+      agentFile,
+      openingGuide.replace(
+        /Use the qq-agents MCP tools for actions\. .+?(?=Allowed tool argument schemas)/s,
+        "Use the qq-agents MCP tools for actions. Obsolete bridge guidance.\n\n",
+      ),
+    );
     const bindingFile = path.join(workspace, "session.json");
     const binding = JSON.parse(fs.readFileSync(bindingFile, "utf8"));
     const newTool = { ...tool, name: "probe_new" };
@@ -1881,7 +1898,7 @@ for (const cliProtocol of [undefined, "acp"]) {
     assert.equal(resumed.nativeSignature, undefined);
     assert.equal(resumed.signature, backend.sessionSignature(tools));
     assert.equal(launches[1].options.cwd, workspace);
-    if (cliProtocol === "acp")
+    if (!cliProtocol)
       assert.equal(JSON.parse(launches[1].args[1]).session, original.id);
     else {
       const resumeFlag = launches[1].args.indexOf("--conversation");
@@ -1897,7 +1914,7 @@ for (const cliProtocol of [undefined, "acp"]) {
     );
     assert.deepEqual(
       observed.tools.map(({ name }) => name),
-      cliProtocol === "acp"
+      !cliProtocol
         ? ["probe", "probe_new", "qq_tool_call"]
         : ["probe", "probe_new"],
     );
@@ -1905,8 +1922,14 @@ for (const cliProtocol of [undefined, "acp"]) {
       JSON.parse(fs.readFileSync(bindingFile, "utf8")).signature,
       resumed.signature,
     );
+    const guide = fs.readFileSync(agentFile, "utf8");
+    assert.doesNotMatch(guide, /Obsolete bridge guidance/);
+    assert.match(guide, /Synthetic role\./);
+    assert.match(guide, /"probe_new":/);
+    assert.equal(fs.readFileSync(adjacent, "utf8"), "Synthetic user notes.");
 
     await backend.run({ ...request, session: resumed });
+    assert.equal(fs.readFileSync(agentFile, "utf8"), guide);
     assert.equal(sessions.at(-1).id, original.id);
     assert.equal(calls.at(-1).name, "probe_new");
     assert(sessions.every((session) => session.id === original.id));

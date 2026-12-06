@@ -38,6 +38,7 @@ async function render(f, tab = "subject") {
     api: f.api,
     $: node,
     esc: (x) => String(x ?? ""),
+    modelExcludesImages: () => false,
     check: () => "",
     input: () => "",
     area: () => "",
@@ -58,7 +59,12 @@ async function render(f, tab = "subject") {
     URLSearchParams,
     document: { querySelectorAll: () => [], addEventListener: () => {} },
   });
-  for (const script of ["mood-ui.js", "people-ui.js", "mind-ui.js"])
+  for (const script of [
+    "agent-form.js",
+    "mood-ui.js",
+    "people-ui.js",
+    "mind-ui.js",
+  ])
     vm.runInContext(
       fs.readFileSync(new URL(`../public/${script}`, import.meta.url), "utf8"),
       sandbox,

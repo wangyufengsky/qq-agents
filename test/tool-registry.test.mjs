@@ -344,6 +344,7 @@ test("native and scoped room discovery teach the same v1 design and legacy photo
       id: "fixture",
       label: "Fixture",
       type: "antigravity",
+      cliProtocol: "headless",
       model: "fixture-model",
       effort: "",
     },

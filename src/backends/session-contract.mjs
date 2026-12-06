@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { canonical } from "../core/canonical-value.mjs";
+import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "./capabilities.mjs";
 export { canonical } from "../core/canonical-value.mjs";
 
 /**
@@ -86,7 +87,7 @@ export function backendSessionConfig(config) {
       return {
         ...shared,
         command: config.command,
-        ...(config.cliProtocol === "acp"
+        ...((config.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL) === "acp"
           ? { cliProtocol: "acp-v1" }
           : config.cliReuse?.enabled
             ? { cliDispatch: "epoch-v1" }

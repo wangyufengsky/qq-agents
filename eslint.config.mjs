@@ -44,6 +44,8 @@ const browserScripts = {
     "readConversation",
     "readMemory",
     "render",
+    "rememberModels",
+    "modelExcludesImages",
     "revision",
     "roleId",
     "pageLabels",
