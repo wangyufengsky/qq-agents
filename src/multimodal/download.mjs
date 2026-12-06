@@ -29,6 +29,38 @@ export function validateWithSignal(raw, validate, signal) {
 
 const redirects = new Set([301, 302, 303, 307, 308]);
 
+/** @param {import("node:stream").Readable | AsyncIterable<Buffer>} source
+ * @param {string} destination
+ * @param {{signal: AbortSignal, maxBytes: number, check?: () => void}} options */
+export async function writeMediaStream(
+  source,
+  destination,
+  { signal, maxBytes, check },
+) {
+  let bytes = 0;
+  const stage = `${destination}.${randomUUID()}.part`;
+  try {
+    await pipeline(
+      source,
+      async function* (chunks) {
+        for await (const chunk of chunks) {
+          check?.();
+          bytes += chunk.length;
+          if (bytes > maxBytes) throw Error("FILE_TOO_LARGE");
+          yield chunk;
+        }
+      },
+      createWriteStream(stage, { flags: "wx", mode: 0o600 }),
+      { signal },
+    );
+    signal.throwIfAborted();
+    await rename(stage, destination);
+    return { bytes };
+  } finally {
+    await rm(stage, { force: true });
+  }
+}
+
 // The URL still supplies Host and TLS identity; only this validated lookup can
 // supply socket addresses. Node bounds each connection attempt before failover.
 export function pinnedResponse(url, addresses, { signal, headers }) {
@@ -180,6 +212,7 @@ export async function downloadFile(
     allowFullRange,
   } = {},
 ) {
+  const initial = raw;
   const deadline = AbortSignal.timeout(60000);
   const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
   for (let hop = 0; hop <= 5; hop++) {
@@ -197,7 +230,18 @@ export async function downloadFile(
       result = await request(checked.url, checked.addresses, {
         maxBytes,
         signal: combined,
-        ...(headers && { headers }),
+        ...(headers && {
+          headers:
+            hop === 0 || checked.url.origin === new URL(initial).origin
+              ? headers
+              : Object.fromEntries(
+                  Object.entries(headers).filter(([key]) =>
+                    ["user-agent", "referer", "range"].includes(
+                      key.toLowerCase(),
+                    ),
+                  ),
+                ),
+        }),
         ...(allowFullRange && { allowFullRange }),
         ...(destination && { destination }),
       });

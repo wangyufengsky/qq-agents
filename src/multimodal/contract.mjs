@@ -7,7 +7,7 @@
 /** @template {MediaKind} K
  * @typedef {{kind: K, mimeType: string} & (K extends "image"
  * ? {bytes: Buffer}
- * : ({bytes: Buffer} | {size: number, open: () => import("node:stream").Readable}))} MediaAsset
+ * : {size: number, open: () => import("node:stream").Readable})} MediaAsset
  * A streaming reference opens a fresh reader and never exposes a host path.
  */
 

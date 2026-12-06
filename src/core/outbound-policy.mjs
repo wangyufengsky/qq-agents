@@ -3,7 +3,7 @@ import { parseSocialMarker } from "./social-protection.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
 import { githubMarker } from "../github/policy.mjs";
 import { createHash } from "node:crypto";
-import { currentHumanRequest } from "./input-progress.mjs";
+import { currentHumanRequest, presentedHumanInput } from "./input-progress.mjs";
 import { publicUrl } from "../apps/urls.mjs";
 import { isGroupConversation } from "../home/desktop-archive.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../tools/names.mjs";
@@ -220,7 +220,11 @@ export function requestedByHuman(
   eventId,
   matchesHumanInput,
 ) {
-  const row = eventId && currentHumanRequest(runtime, ctx, eventId);
+  const row =
+    eventId &&
+    (currentHumanRequest(runtime, ctx, eventId) ||
+      (request.tool === "video_read" &&
+        presentedHumanInput(runtime, ctx, eventId)));
   const desktopText =
     !row &&
     typeof eventId === "string" &&

@@ -4,7 +4,10 @@ import { gaiaToolAvailable } from "./gaia-definitions.mjs";
 import { gardenPublicScope } from "./garden.mjs";
 import { gardenDelegationScope } from "../home/garden-delegations.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
-import { linkedVideoAvailable, videoVision } from "../video/policy.mjs";
+import {
+  linkedVideoAvailable,
+  videoVision,
+} from "../multimodal/video-policy.mjs";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
 import { desktopToolAvailable } from "./desktop-policy.mjs";
 import { DESKTOP_VISIT_TOOL } from "../home/desktop-visits.mjs";

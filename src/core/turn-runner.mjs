@@ -572,7 +572,6 @@ export class TurnRunner {
       }
       finishRecallOpening(runtime, ctx, outcome);
       runtime.capabilities.delete(ctx.token);
-      await ctx.videoSource?.dispose?.().catch(() => {});
       try {
         try {
           if (ctx.worldTurn) runtime.worldResidents.finish(ctx);

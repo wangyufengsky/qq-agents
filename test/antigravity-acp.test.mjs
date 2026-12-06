@@ -6,7 +6,6 @@ import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import { spawn } from "node:child_process";
 import { antigravityHookAllowed } from "../src/backends/antigravity-guard.mjs";
-import http from "node:http";
 import { runAcp } from "../src/backends/antigravity-acp.mjs";
 import { AntigravityBackend } from "../src/backends/antigravity.mjs";
 import { config, fixture, temp } from "./helpers.mjs";
@@ -203,7 +202,6 @@ test("ACP submits all desktop JPEGs as native input in the same bridge turn", as
       );
       return { content, receiptId: "a".repeat(32) };
     },
-    undefined,
     async (receiptId) => {
       assert.equal(receiptId, "a".repeat(32));
     },
@@ -236,7 +234,6 @@ test("ACP never acknowledges an image when its native prompt fails", async () =>
         image: { type: "image", mimeType: "image/jpeg", data: "AQID" },
         receiptId: "a".repeat(32),
       }),
-      undefined,
       async () => {
         acknowledgements++;
       },
@@ -268,7 +265,6 @@ test("ACP ignores a mismatched native prompt response for the captured frame", a
         image: { type: "image", mimeType: "image/jpeg", data: "AQID" },
         receiptId: "a".repeat(32),
       }),
-      undefined,
       async () => {
         acknowledgements++;
       },
@@ -277,84 +273,13 @@ test("ACP ignores a mismatched native prompt response for the captured frame", a
   );
   assert.equal(acknowledgements, 0);
 });
-test("ACP checks for a requested screenshot after delivering video", async () => {
+test("ACP video uses the direct tool with a single native prompt", async () => {
   const f = fake();
-  const calls = () =>
-    f.calls.filter(({ method }) => method === "session/prompt");
-  const video = { type: "image", mimeType: "image/jpeg", data: "AQID" };
-  const screen = { type: "image", mimeType: "image/jpeg", data: "BAUG" };
-  await runAcp(
-    { ...options, desktop: true, desktopScreen: true, videoFrames: true },
-    "watch the fixture",
-    () => {},
-    f.launch,
-    [],
-    async () =>
-      calls().length === 2
-        ? { image: screen, receiptId: "b".repeat(32) }
-        : null,
-    async () => (calls().length === 1 ? [video] : []),
-    async () => {},
-  );
-  assert.deepEqual(
-    calls().map(({ params }) =>
-      params.prompt.filter(({ type }) => type === "image"),
-    ),
-    [[], [video], [screen]],
-  );
-  assert(calls().every(({ params }) => params.sessionId === id));
-});
-
-test("ACP receives the full video rewatch with eight labelled frames and subtitles", async (t) => {
-  const f = fake();
-  const text = (text) => ({ type: "text", text });
-  const image = { type: "image", mimeType: "image/jpeg", data: "AQID" };
-  const parts = [
-    text("metadata"),
-    ...Array.from({ length: 8 }, (_, index) => [
-      text("frame " + index),
-      image,
-    ]).flat(),
-    text("subtitle"),
-  ];
-  let contents = parts;
-  const server = http.createServer((req, res) => {
-    if (req.method !== "POST" || req.url !== "/video-frames")
-      return res.writeHead(404).end();
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ contents }));
-    contents = [];
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const endpoint = process.env.QQ_AGY_ENDPOINT;
-  const token = process.env.QQ_AGY_TOKEN;
-  process.env.QQ_AGY_ENDPOINT = `http://127.0.0.1:${server.address().port}`;
-  process.env.QQ_AGY_TOKEN = "synthetic";
-  t.after(() => {
-    if (endpoint === undefined) delete process.env.QQ_AGY_ENDPOINT;
-    else process.env.QQ_AGY_ENDPOINT = endpoint;
-    if (token === undefined) delete process.env.QQ_AGY_TOKEN;
-    else process.env.QQ_AGY_TOKEN = token;
-  });
-  await runAcp(
-    { ...options, videoFrames: true },
-    "rewatch",
-    () => {},
-    f.launch,
-  );
+  await runAcp({ ...options, videoRead: true }, "watch", () => {}, f.launch);
   const prompts = f.calls.filter(({ method }) => method === "session/prompt");
-  assert.deepEqual(prompts[1].params.prompt.slice(1), parts);
-  contents = [...parts, text("unexpected part")];
-  await assert.rejects(
-    runAcp(
-      { ...options, videoFrames: true },
-      "rewatch",
-      () => {},
-      fake().launch,
-    ),
-    /ANTIGRAVITY_PROTOCOL_ERROR/,
-  );
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].params.prompt[0].text, /mcp_qq-agents_video_read/);
+  assert.match(prompts[0].params.prompt[0].text, /read_file with Path/);
 });
 
 test("ACP resumes with a current tool route when a native alias is unavailable", async () => {
@@ -747,17 +672,14 @@ test("ACP pre-registers permitted reply and video tools in the native catalogue"
       fs.readFileSync(path.join(custom, "mcp_config.json"), "utf8"),
     ).mcpServers["qq-agents"];
     assert.deepEqual(server.enabledTools, [
-      ...params.tools
-        .map(({ name }) => name)
-        .filter((name) => name !== "video_read"),
+      ...params.tools.map(({ name }) => name),
       "qq_reply_call",
-      "qq_video_call",
       "qq_tool_call",
     ]);
     assert.deepEqual(server.tools, {
       qq_reply_call: { eager: true },
       qq_delivery_status: { eager: true },
-      qq_video_call: { eager: true },
+      video_read: { eager: true },
       qq_tool_call: { eager: true },
     });
     const guide = fs.readFileSync(path.join(agents, "qq-agents.md"), "utf8");
@@ -766,7 +688,7 @@ test("ACP pre-registers permitted reply and video tools in the native catalogue"
       /use the native MCP tool if it is listed for this turn/i,
     );
     assert.match(guide, /qq_reply_call.*argumentsJson/);
-    assert.match(guide, /For video_read, use mcp_qq-agents_qq_video_call/);
+    assert.match(guide, /For video_read, use mcp_qq-agents_video_read/);
     assert.match(guide, /mcp_qq-agents_qq_tool_call/);
     assert.equal(
       guide.match(/call native read_file \(Path\) separately/g)?.length,

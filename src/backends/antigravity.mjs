@@ -47,11 +47,7 @@ import {
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
 } from "../tools/names.mjs";
-import {
-  VIDEO_READ,
-  videoDelivery,
-  videoResponseGuide,
-} from "../video/policy.mjs";
+import { VIDEO_READ } from "../multimodal/video-policy.mjs";
 import { mediaLease, mediaSubmitted } from "../tools/media-lease.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -59,9 +55,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const MAX_OUTPUT = 16 * 1024 * 1024;
 const acpReplyName = "qq_reply_call";
 const acpDesktopName = "qq_desktop_call";
-const acpVideoName = "qq_video_call";
 const acpReplyActions = new Set(["qq_send", "qq_send_burst", "qq_draft"]);
-const acpVideoActions = new Set([VIDEO_READ]);
 const acpDesktopActions = new Set([
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_BROWSER_CONTROL,
@@ -74,7 +68,7 @@ const acpEagerTools = new Set([
   "qq_delivery_status",
   "qq_image_read",
   "sticker_read",
-  acpVideoName,
+  VIDEO_READ,
 ]);
 
 /** @param {string} name @param {Set<string>} names @param {Set<string> | undefined} permitted @param {string} description */
@@ -118,22 +112,11 @@ function acpDesktopTool(names) {
   );
 }
 
-/** @param {Set<string>} names */
-function acpVideoTool(names) {
-  return acpActionTool(
-    acpVideoName,
-    names,
-    acpVideoActions,
-    "Watch an authorized video. Set name to video_read and argumentsJson to its serialized arguments: sourceId, action (overview or rewatch), optional linkIndex, and for rewatch, startMs, endMs and the current requestId when following up on an earlier message.",
-  );
-}
-
 /** @param {import("./session-contract.mjs").ToolSpec[]} tools */
 function acpToolRouting(tools) {
   const names = new Set(tools.map(({ name }) => name));
   const reply = acpReplyTool(names);
   const desktop = acpDesktopTool(names);
-  const video = acpVideoTool(names);
   // A stable declaration avoids asking the CLI to register a different schema on every load.
   const fallback = acpActionTool(
     ACP_TOOL_CALL,
@@ -143,12 +126,10 @@ function acpToolRouting(tools) {
   );
   return {
     nativeTools: tools.filter(
-      ({ name }) =>
-        !(desktop && acpDesktopActions.has(name)) &&
-        !(video && name === VIDEO_READ),
+      ({ name }) => !(desktop && acpDesktopActions.has(name)),
     ),
     entries: new Map(
-      [reply, desktop, video, fallback].flatMap((tool) =>
+      [reply, desktop, fallback].flatMap((tool) =>
         tool ? [[tool.name, tool]] : [],
       ),
     ),
@@ -175,14 +156,14 @@ const acpActionEnvelope = z
 const genericMcpGuide =
   'Call call_mcp_tool with ServerName="qq-agents", ToolName equal to an allowed name, and Arguments matching that tool\'s JSON schema below. ';
 const acpNativeGuide =
-  "For qq_send, qq_send_burst, or qq_draft, use mcp_qq-agents_qq_reply_call if listed. For desktop_native_control or desktop_browser_control, use mcp_qq-agents_qq_desktop_call. For video_read, use mcp_qq-agents_qq_video_call. For these entries, pass the logical tool name as name and serialize its original argument object as argumentsJson. For other actions, use the native MCP tool if it is listed for this turn. ";
+  "For qq_send, qq_send_burst, or qq_draft, use mcp_qq-agents_qq_reply_call if listed. For desktop_native_control or desktop_browser_control, use mcp_qq-agents_qq_desktop_call. In those wrappers, pass the logical tool name as name and serialize the original arguments as argumentsJson. For video_read, use mcp_qq-agents_video_read with flat arguments if listed. For other actions, use the native MCP tool if it is listed for this turn. ";
 const previousAcpMcpGuide =
   acpNativeGuide +
   'Otherwise, if call_mcp_tool is available, use ServerName="qq-agents", the logical ToolName, and Arguments matching the schema below. ';
 const previousAcpImageGuide =
   "Authorized MCP image content blocks contain visible pixels. Inspect those pixels directly; never read files to view an image. ";
 const previousAcpScopedImageGuide =
-  "Inspect inline MCP image blocks directly. For an authorized image returned as a file, use the native image reader on the exact path returned for this turn. Never read other files or reuse a previous turn image path. ";
+  "Inspect inline MCP image blocks directly. For an authorized image returned as a file, use the native image reader on the exact path returned for this turn. Never read other files or reuse a previous turn media path. ";
 const previousAcpScopedScreenshotGuide =
   "Inspect inline MCP images directly. For an authorized image file use the exact scoped path. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
 const acpImageGuide =
@@ -193,7 +174,7 @@ const acpScreenshotGuide =
 const legacyAcpInlineScreenshotGuide =
   "Inspect inline MCP image blocks directly. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
 const previousAcpScreenshotGuide =
-  "Inspect inline MCP image blocks directly. For a desktop screenshot returned as a file, use native read_file (Path) or view_file (AbsolutePath) on the exact path authorized for this turn before describing the pixels. Never read other files or reuse a previous turn image path. ";
+  "Inspect inline MCP image blocks directly. For a desktop screenshot returned as a file, use native read_file (Path) or view_file (AbsolutePath) on the exact path authorized for this turn before describing the pixels. Never read other files or reuse a previous turn media path. ";
 const acpScreenWaiting = {
   content: [
     {
@@ -753,7 +734,7 @@ export class AntigravityBackend {
     )
       managedFile(
         agentFile,
-        `---\nname: qq-agents\ndescription: QQ Agents restricted role\nmainAgent: true\nsubagent: false\ntools:\n  - finish\n  - view_file\nenable_mcp_tools: true\ncommandExecutionPolicy: off\n---\n${params.instructions || ""}\n\n${routing}Use the qq-agents MCP tools for actions. ${reuse ? "" : genericMcpGuide}Do not guess parameter names or read framework source to discover arguments. The current chat and authorization are bound by the bridge; never add target, chatId or context fields unless the schema requires them. Ordinary assistant text is never delivered to QQ. Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact image paths returned by an authorized tool in the CURRENT turn is allowed. Always call the native image reader before describing those pixels; MCP path text is not visual evidence. Never read other files or reuse a previous turn image path; request the original bridge tool again. No native task, filesystem writes, shell, browser, scheduling or subagent actions are authorized.\n\nAllowed tool argument schemas keyed by ToolName (required fields and additionalProperties are binding):\n${JSON.stringify(Object.fromEntries(params.tools.map(({ name, inputSchema }) => [name, antigravitySchemaContract(inputSchema)])))}\n`,
+        `---\nname: qq-agents\ndescription: QQ Agents restricted role\nmainAgent: true\nsubagent: false\ntools:\n  - finish\n  - view_file\nenable_mcp_tools: true\ncommandExecutionPolicy: off\n---\n${params.instructions || ""}\n\n${routing}Use the qq-agents MCP tools for actions. ${reuse ? "" : genericMcpGuide}Do not guess parameter names or read framework source to discover arguments. The current chat and authorization are bound by the bridge; never add target, chatId or context fields unless the schema requires them. Ordinary assistant text is never delivered to QQ. Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths returned by an authorized tool in the CURRENT turn is allowed. Use the authorized native reader before describing any media from a returned path. MCP path text is not media evidence. Never read other files or reuse a previous turn media path; request the original bridge tool again. No native task, filesystem writes, shell, browser, scheduling or subagent actions are authorized.\n\nAllowed tool argument schemas keyed by ToolName (required fields and additionalProperties are binding):\n${JSON.stringify(Object.fromEntries(params.tools.map(({ name, inputSchema }) => [name, antigravitySchemaContract(inputSchema)])))}\n`,
       );
     else {
       // Preserve the role instructions while refreshing compatible optional fields.
@@ -778,8 +759,8 @@ export class AntigravityBackend {
             "\ntools:\n  - finish\n  - view_file\nenable_mcp_tools:",
           )
           .replace(
-            "Only native view_file on the exact image paths",
-            "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact image paths",
+            /Only native view_file on the exact (?:image|media) paths/,
+            "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths",
           )
           .replace(
             "Always call view_file before describing those pixels",
@@ -800,7 +781,7 @@ export class AntigravityBackend {
     if (acp) {
       // Replace only bridge-owned guidance, preserving arbitrary role instructions.
       const headless =
-        "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact image paths returned by an authorized tool in the CURRENT turn is allowed. Always call the native image reader before describing those pixels; MCP path text is not visual evidence. Never read other files or reuse a previous turn image path; request the original bridge tool again. ";
+        "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths returned by an authorized tool in the CURRENT turn is allowed. Use the authorized native reader before describing any media from a returned path. MCP path text is not media evidence. Never read other files or reuse a previous turn media path; request the original bridge tool again. ";
       const imageGuide = acpDesktopScreen(params)
         ? acpScreenshotGuide
         : acpImageGuide;
@@ -889,7 +870,7 @@ export class AntigravityBackend {
                       name === "conversation_read" || acpReplyActions.has(name),
                   )
               : undefined,
-            videoFrames: params.tools.some(({ name }) => name === "video_read"),
+            videoRead: params.tools.some(({ name }) => name === VIDEO_READ),
           }),
         ],
         {
@@ -1265,11 +1246,7 @@ export class AntigravityBackend {
       acp,
     );
     const names = new Set(params.tools.map((tool) => tool.name));
-    // Screens and video retain their separate native prompt receipts.
     const screenContinuation = acp && acpDesktopScreen(params);
-    const videoContinuation = acp && names.has("video_read");
-    /** @type {{contents: any[], current: () => boolean, setPending: (pending: boolean, submitted?: boolean) => void} | undefined} */
-    let videoFrames;
     /** @type {{payload: {image: any} | {content: any[]}, current: () => boolean, submitted?: () => void} | undefined} */
     let screenFrame;
     /** @type {{id: string, current: () => boolean, submitted?: () => void} | undefined} */
@@ -1293,25 +1270,6 @@ export class AntigravityBackend {
         return reply(200, { alive: true });
       if (!live || params.signal.aborted)
         return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
-      if (
-        videoContinuation &&
-        req.method === "POST" &&
-        req.url === "/video-frames"
-      ) {
-        const frames = videoFrames;
-        videoFrames = undefined;
-        try {
-          const contents = frames?.current() ? frames.contents : [];
-          if (frames) {
-            frames.setPending(false);
-            if (contents.length)
-              res.once("finish", () => frames.setPending(false, true));
-          }
-          return reply(200, { contents });
-        } catch {
-          return reply(200, { contents: [] });
-        }
-      }
       if (
         screenContinuation &&
         req.method === "POST" &&
@@ -1408,10 +1366,7 @@ export class AntigravityBackend {
             return reply(403, {});
           name = envelope.name;
           args = envelope.argumentsJson;
-        } else if (
-          (entries.has(acpDesktopName) && acpDesktopActions.has(name)) ||
-          (entries.has(acpVideoName) && name === VIDEO_READ)
-        )
+        } else if (entries.has(acpDesktopName) && acpDesktopActions.has(name))
           return reply(403, {});
         if (!names.has(name)) {
           if (entry && value.name === ACP_TOOL_CALL)
@@ -1450,29 +1405,10 @@ export class AntigravityBackend {
             ].includes(name));
         /** @type {typeof screenFrame} */
         let frame;
-        /** @type {typeof videoFrames} */ let pendingVideo;
         const { wire: content, receipt } = await finalizeMcpOutput(
           params,
           result,
           (value) => {
-            if (videoContinuation && name === "video_read" && !value.isError) {
-              const current = value[mediaLease];
-              if (typeof current !== "function" || videoFrames)
-                throw Error("VIDEO_BUSY");
-              pendingVideo = {
-                contents: value.content,
-                current,
-                setPending: value[videoDelivery],
-              };
-              return {
-                content: [
-                  {
-                    type: "text",
-                    text: videoResponseGuide,
-                  },
-                ],
-              };
-            }
             if (
               !screenContinuation ||
               name !== DESKTOP_SCREEN_VIEW ||
@@ -1518,10 +1454,6 @@ export class AntigravityBackend {
         );
         if (!live || params.signal.aborted) return reply(410, {});
         if (frame && !content.isError) screenFrame = frame;
-        if (pendingVideo && !content.isError) {
-          pendingVideo.setPending(true);
-          videoFrames = pendingVideo;
-        }
         res.once("finish", () => {
           if (live && !params.signal.aborted)
             params.commitToolOutput?.(receipt, toolOutputText(content));

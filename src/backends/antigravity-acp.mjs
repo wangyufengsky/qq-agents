@@ -6,7 +6,6 @@ import {
   MAX_DESKTOP_CAPTURE_DISPLAYS,
   MAX_DESKTOP_CAPTURE_ENCODED,
 } from "../home/desktop-capture-protocol.mjs";
-import { MAX_VIDEO_DETAIL_FRAMES } from "../video/policy.mjs";
 
 export const ACP_TOOL_CALL = "qq_tool_call";
 export const acpToolFallback = `If a native MCP name is missing or returns unknown tool before execution, use mcp_qq-agents_${ACP_TOOL_CALL} with name equal to the logical tool name and argumentsJson containing the same serialized arguments.`;
@@ -166,24 +165,12 @@ async function takeAcpDesktopFrame() {
   return { content, receiptId };
 }
 
-async function takeAcpVideoFrames() {
-  const { contents } = await takeAcpMedia("/video-frames");
-  // Metadata, one label per image, and one optional timed-text block.
-  if (
-    !Array.isArray(contents) ||
-    contents.length > 2 * MAX_VIDEO_DETAIL_FRAMES + 2
-  )
-    throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
-  return contents;
-}
-
 /** Translate ACP into the existing supervisor's terminal protocol. The supervisor
  * still owns tool authorization, cancellation, session binding and send settlement.
  * @param {any} options @param {string} prompt
  * @param {(event: any) => void} emit @param {typeof spawn} [launch]
  * @param {import("./session-contract.mjs").InputImage[]} [inputImages]
  * @param {() => Promise<DesktopFrame | LegacyDesktopFrame | null>} [takeDesktopFrame]
- * @param {typeof takeAcpVideoFrames} [takeVideoFrames]
  * @param {(receiptId: string) => Promise<void>} [ackDesktopFrame] */
 export async function runAcp(
   options,
@@ -192,7 +179,6 @@ export async function runAcp(
   launch = spawn,
   inputImages = [],
   takeDesktopFrame = takeAcpDesktopFrame,
-  takeVideoFrames = takeAcpVideoFrames,
   ackDesktopFrame = async (receiptId) => {
     await takeAcpMedia("/desktop-frame-ack", { receiptId });
   },
@@ -359,8 +345,8 @@ export async function runAcp(
                   (options.bridgeTools ? acpToolFallback + " " : "") +
                   "Reuse the same requestId for the same send. A pending or unknown delivery is not a tool lookup error. Check its receipt before any further send. Tool errors from earlier turns do not determine the current catalogue. Only tools authorized by the current bridge may run.\n\n"
                 : "") +
-            (options.videoFrames
-              ? 'For video_read, use mcp_qq-agents_qq_video_call with name="video_read" and argumentsJson containing the serialized video arguments.\n\n'
+            (options.videoRead
+              ? "For video_read, call mcp_qq-agents_video_read directly with its flat arguments. If the tool supplies a video path, use native read_file with Path to inspect its picture and audio before answering.\n\n"
               : "") +
             (options.desktop
               ? "For desktop_native_control or desktop_browser_control, use the listed qq_desktop_call with the logical tool name and argumentsJson. If desktop_screen_view says a screenshot is ready, finish that response without a desktop decision so the bridge can supply the image.\n\n"
@@ -378,35 +364,13 @@ export async function runAcp(
     if (closed) throw Error(acpFailure("", undefined, stderr));
     requireAcpEnd(result.stopReason);
     // A desktop prompt may request another observation before it finishes.
-    const maxVideoBatches = options.videoFrames ? 2 : 0;
-    let videoBatches = 0;
-    while (options.desktopScreen || videoBatches < maxVideoBatches) {
-      const video =
-        videoBatches < maxVideoBatches ? await takeVideoFrames() : [];
-      // Claim the screen last so no unrelated media request delays its prompt.
-      const frame = options.desktopScreen ? await takeDesktopFrame() : null;
+    while (options.desktopScreen) {
+      const frame = await takeDesktopFrame();
       if (closed) throw Error(acpFailure("", undefined, stderr));
-      if (!frame && !video.length) break;
-      if (video.length) videoBatches++;
+      if (!frame) break;
       const parts = [
-        ...(frame
-          ? [
-              {
-                type: "text",
-                text: "这是当前桌面回合已授权的画面。",
-              },
-              ...("content" in frame ? frame.content : [frame.image]),
-            ]
-          : []),
-        ...(video.length
-          ? [
-              {
-                type: "text",
-                text: "这是刚才已授权读取的视频采样帧。看完概览后可直接交流，或按自己的兴趣选一小段回看一次。只有实际入眼的画面才可作为观察证据。",
-              },
-              ...video,
-            ]
-          : []),
+        { type: "text", text: "这是当前桌面回合已授权的画面。" },
+        ...("content" in frame ? frame.content : [frame.image]),
       ];
       const result = await request("session/prompt", {
         sessionId: id,
@@ -414,7 +378,7 @@ export async function runAcp(
       });
       if (closed) throw Error(acpFailure("", undefined, stderr));
       requireAcpEnd(result.stopReason);
-      if (frame) await ackDesktopFrame(frame.receiptId).catch(() => {});
+      await ackDesktopFrame(frame.receiptId).catch(() => {});
     }
     // ACP turn usage can sum several inferences, so never claim it is the latest
     // context occupancy. The framework retains its conservative estimate.

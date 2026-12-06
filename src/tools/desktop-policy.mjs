@@ -1,6 +1,6 @@
 import { subjectInboxEnabled } from "../core/role-rest.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
-import { videoVision } from "../video/policy.mjs";
+import { videoVision } from "../multimodal/video-policy.mjs";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
 import {
   DESKTOP_BROWSER_CONTROL,

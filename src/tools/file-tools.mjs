@@ -99,7 +99,7 @@ function active(runtime, ctx, permission) {
   if (!runtime.files) throw Error("FILE_LIBRARY_UNAVAILABLE");
   return a;
 }
-function protect(ctx, meta) {
+export function trackFileSources(ctx, meta) {
   for (const repo of meta.protectedRepositories || [])
     ctx.privateRead.add(githubMarker(repo));
   if (meta.protectedOperations)
@@ -129,7 +129,7 @@ export function sendFile(runtime, ctx, args, options) {
   const meta = files.metadata(a.id, args.fileId);
   recallBoundary(runtime, ctx).assert(meta);
   if (meta.bytes > a.files.maxBytes) throw Error("FILE_TOO_LARGE");
-  protect(ctx, meta);
+  trackFileSources(ctx, meta);
   const displayName = fileName(args.name || meta.name);
   return runtime.deliver(ctx, {
     requestId: args.requestId,
@@ -162,7 +162,7 @@ export async function fileTool(runtime, ctx, tool, args) {
       latestOnly: !allVersions && !args.versionsOf,
     });
     result.items = recallBoundary(runtime, ctx).rows(result.items);
-    result.items.forEach((m) => protect(ctx, m));
+    result.items.forEach((m) => trackFileSources(ctx, m));
     return {
       ...result,
       importRoots: a.files.localRoots.map((_, rootIndex) => ({ rootIndex })),
@@ -173,7 +173,7 @@ export async function fileTool(runtime, ctx, tool, args) {
     const meta = files.metadata(a.id, args.fileId);
     recallBoundary(runtime, ctx).assert(meta);
     if (!TEXT_FILE.test(meta.name)) throw Error("FILE_NOT_TEXT");
-    protect(ctx, meta);
+    trackFileSources(ctx, meta);
     // Search results quote the file, so they share the read's boundary checks
     // and taint above; only the returned window differs.
     if (args.query !== undefined)
@@ -228,7 +228,7 @@ export async function fileTool(runtime, ctx, tool, args) {
       }
       if (previous) {
         recallBoundary(runtime, ctx).assert(previous);
-        protect(ctx, previous);
+        trackFileSources(ctx, previous);
       }
       // A newly authored text contains only this caller's supplied bytes and
       // metadata. Existing metadata is checked before merging so a hash hit
@@ -243,7 +243,7 @@ export async function fileTool(runtime, ctx, tool, args) {
         privateGithubSources(ctx, runtime),
         [],
       );
-      protect(ctx, saved);
+      trackFileSources(ctx, saved);
       return saved;
     }
     if (tool === "file_revise") {
@@ -257,7 +257,7 @@ export async function fileTool(runtime, ctx, tool, args) {
       if (!TEXT_FILE.test(name)) throw Error("TEXT_FILE_EXTENSION_REQUIRED");
       // The base's provenance joins this turn before anything is written, so
       // a revision taints the caller exactly like reading the base did.
-      protect(ctx, base);
+      trackFileSources(ctx, base);
       const buffer = Buffer.from(args.text);
       let previous;
       try {
@@ -289,7 +289,7 @@ export async function fileTool(runtime, ctx, tool, args) {
           protectedPeerQzoneTargets: [],
         },
       );
-      protect(ctx, saved);
+      trackFileSources(ctx, saved);
       return saved;
     }
     if (tool === "file_import") {
@@ -300,7 +300,7 @@ export async function fileTool(runtime, ctx, tool, args) {
         a.files,
       );
       recallBoundary(runtime, ctx).assert(saved);
-      protect(ctx, saved);
+      trackFileSources(ctx, saved);
       return saved;
     }
     // Ordinary downloads are covered by the persistent file permission. Outbound
@@ -421,7 +421,7 @@ export async function fileTool(runtime, ctx, tool, args) {
       [],
     );
     recallBoundary(runtime, ctx).assert(saved);
-    protect(ctx, saved);
+    trackFileSources(ctx, saved);
     return args.eventId ? chatDisplayFields(runtime.memory.db, saved) : saved;
   });
 }

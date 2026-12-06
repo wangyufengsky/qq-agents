@@ -2,14 +2,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
-  imageAccess,
+  mediaAccess,
   mediaLease,
   mediaOriginal,
+  videoOriginal,
 } from "../tools/media-lease.mjs";
 import { animationFormat } from "../multimodal/image-format.mjs";
 import { imageAsset } from "../multimodal/image.mjs";
 import { mediaLimits, imagePreviewLimits } from "../multimodal/limits.mjs";
+import { writeMediaStream } from "../multimodal/download.mjs";
 
 const extensions = new Map([
   ["image/png", "png"],
@@ -19,7 +22,7 @@ const extensions = new Map([
 ]);
 
 /** @typedef {import("../multimodal/contract.mjs").MediaAsset<"image">} Image */
-/** @typedef {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number}} Grant */
+/** @typedef {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number, kind?: "video"}} Grant */
 
 export class AntigravityMedia {
   /** @param {string} [root] @param {boolean} [acp] */
@@ -78,13 +81,53 @@ export class AntigravityMedia {
     if (this.closed || signal.aborted) throw Error("ANTIGRAVITY_TURN_INACTIVE");
     if (result.isError) return result;
     const access =
-      result[imageAccess] ??
+      result[mediaAccess] ??
       (typeof result[mediaLease] === "function"
         ? () => {
             if (!result[mediaLease]()) throw Error("ANTIGRAVITY_TURN_INACTIVE");
           }
         : null);
     access?.();
+    if (this.acp && result[videoOriginal]) {
+      /** @type {import("../multimodal/contract.mjs").MediaAsset<"video">} */
+      const asset = result[videoOriginal];
+      if (this.delivered >= 32 || this.bytes + asset.size > 64 * 1024 * 1024)
+        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
+      const file = path.join(this.prepare(), `video-${randomUUID()}.mp4`);
+      this.delivered++;
+      this.bytes += asset.size;
+      try {
+        const { bytes } = await writeMediaStream(asset.open(), file, {
+          signal,
+          maxBytes: asset.size,
+        });
+        if (bytes !== asset.size) throw Error("ANTIGRAVITY_MEDIA_FAILED");
+        if (this.closed || signal.aborted)
+          throw Error("ANTIGRAVITY_TURN_INACTIVE");
+        access?.();
+        fs.chmodSync(file, 0o400);
+        const { dev, ino, mtimeMs } = fs.statSync(file);
+        this.files.push({
+          grant: { kind: "video", path: file, bytes, dev, ino, mtimeMs },
+          check: access,
+        });
+      } catch (error) {
+        this.delivered--;
+        this.bytes -= asset.size;
+        fs.rmSync(file, { force: true });
+        throw error;
+      }
+      return {
+        ...result,
+        content: [
+          ...result.content,
+          {
+            type: "text",
+            text: `Video with audio: call native read_file with Path=${JSON.stringify(file)} in this turn to inspect the exact file. The path and metadata contain no video evidence.`,
+          },
+        ],
+      };
+    }
 
     /** @type {{asset: Image, frames: boolean} | undefined} */
     const original = this.acp ? result[mediaOriginal] : undefined;
@@ -96,7 +139,7 @@ export class AntigravityMedia {
         : result.content;
     const images = this.#images({ content }).map(({ part, asset }) => ({
       asset,
-      check: part[imageAccess] ?? access,
+      check: part[mediaAccess] ?? access,
     }));
     const items = original
       ? [{ asset: original.asset, check: access }, ...images]

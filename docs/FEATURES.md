@@ -137,6 +137,14 @@ DSH 的 MCP 结果可携带 audio block。当前 Codex 动态工具适配没有�
 
 没有采用 QQ/NapCat 自带的语音转文字：仓库的网关替身和 NapCat 文档里都没有可确认的转写接口。原生附件流（`download_file_stream`）拿到的是 QQ 原始 SILK，FFprobe 和常见转写服务都无法解码，因此也不作为下载路径。
 
+## 视频观察
+
+`video_read` 用 QQ 消息经历 ID、当前桌面附件 ID、个人文件库的 `fileId` 或主人格当前会话的 B 站浏览/搜索 `recordId` 读视频。QQ 原生视频、MP4、MOV、WebM 和 MKV 文件可从已观察到的合法消息读取。直链不可用时，已观察到的附件 ID 可经其原有 NapCat 连接流式回源。多视频消息用 `attachmentIndex` 选择，B 站链接或卡片用 `linkIndex` 选择。文件库读取同时需要 `file_read` 可用。主人格只使用该角色当前主人格会话的公开 B 站记录。
+
+概览返回原生视频路径或带时间戳的采样画面。可用 `frames: true` 明确请求采样画面。回看每回合最多三次，每段至多 60 秒。QQ 追问最近提供的视频时同时传入本次人类消息的经历 ID 作为 `requestId`。字幕优先使用原有轨道，如本机配置了 Whisper，缺字幕的指定片段可以转写。转写和解码失败分别报告。
+
+视频素材上限为 256 MiB、72 分钟。B 站流上限为 192 MiB、60 分钟。下载完成、实际探测和交付各自检查权限和限额。临时索引保留 20 分钟，最多 12 件、合计 768 MiB。再次读取时检查来源、会话、角色、权限和撤回。桌面视频继续受访问身份和现有私密观察规则约束。
+
 ## 嵌套转发与动作
 
 `qq_forward_read` 仅展开已观察转发或其已归档子资源，默认 NapCat 使用 `get_forward_msg.message_id`，通用 OneBot 可将连接 `gateway` 设为 `onebot` 使用 `id`。QQ 的 `com.tencent.multimsg/contact` JSON 转发卡片也可提取其中已观察的 `meta.detail.resid`；其他卡片、畸形或过大 JSON 保持不透明。识别资源不保证网关支持拉取。对本项目已确认发送的消息，网关拒绝时可从成功回执关联的发送快照恢复外层；若内层也是自己先前成功发送的卡片，则逐层核对方向、连接、回执和源消息快照后读取；`source=confirmed-send-sources` 明确标记来源，`warnings` 保留网关读取失败。其他消息或无法取得的内层仍返回 `complete=false` 与 `FORWARD_FETCH_FAILED`，不触发重新发送。NapCat 已返回的 `forward.data.content` 会直接归档并展开，不重复拉取不可独立获取的内层 ID。最多五层、一次十个资源，分页返回；达到预算会给出可继续展开的资源。原文归档保留，节点中的图片可以继续读取。转发中的署名是来源声称的署名，不等于认证身份。

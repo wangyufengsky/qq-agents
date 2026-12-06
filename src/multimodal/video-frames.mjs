@@ -1,12 +1,15 @@
-import { runMediaProcess } from "../multimodal/process.mjs";
-import { imageMime } from "../multimodal/image-format.mjs";
-import { imagePart } from "../multimodal/contract.mjs";
-import { MAX_VIDEO_DETAIL_FRAMES } from "./policy.mjs";
+import { runMediaProcess } from "./process.mjs";
+import { imageMime } from "./image-format.mjs";
+import { imagePart } from "./contract.mjs";
+import { MAX_VIDEO_DETAIL_FRAMES } from "./video-policy.mjs";
+import { mediaLimits } from "./limits.mjs";
 
-export const MAX_DESKTOP_VIDEO_BYTES = 256 * 1024 * 1024;
-export const MAX_VIDEO_SECONDS = 72 * 60;
-export const VIDEO_EXTENSIONS = ["mp4", "mov", "webm", "mkv"];
-const demuxers = "mov,matroska,webm";
+const localVideo = [
+  "-protocol_whitelist",
+  "file",
+  "-format_whitelist",
+  "mov,matroska,webm",
+];
 export async function readVideoProcess(
   command,
   args,
@@ -17,11 +20,13 @@ export async function readVideoProcess(
   try {
     return await runMediaProcess(command, args, {
       signal,
+      timeoutMs: 30_000,
       maxBytes: maxBuffer,
       errors: {
         failed: "VIDEO_DECODE_FAILED",
         unavailable: "VIDEO_DECODER_UNAVAILABLE",
         limit: "VIDEO_DECODE_FAILED",
+        timeout: "VIDEO_DECODE_TIMEOUT",
       },
     });
   } catch (error) {
@@ -36,14 +41,11 @@ export async function probeVideo(file, signal) {
     [
       "-v",
       "error",
-      "-protocol_whitelist",
-      "file",
-      "-format_whitelist",
-      demuxers,
-      "-select_streams",
-      "V:0",
+      "-max_pixels",
+      String(mediaLimits.videoPixels),
+      ...localVideo,
       "-show_entries",
-      "stream=width,height:format=duration",
+      "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_aspect_ratio,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:format=duration,format_name:format_tags=major_brand",
       "-of",
       "json",
       file,
@@ -52,16 +54,43 @@ export async function probeVideo(file, signal) {
     32 * 1024,
   );
   const { format, streams } = JSON.parse(result.toString());
-  const seconds = Number(format?.duration);
-  const { width, height } = streams?.[0] ?? {};
+  const duration = Math.floor(Number(format?.duration) * 1000);
+  const video = streams?.find(
+    ({ codec_type, disposition }) =>
+      codec_type === "video" && !disposition?.attached_pic,
+  );
+  const { width, height } = video ?? {};
   if (
-    !Number.isFinite(seconds) ||
-    seconds < 0.25 ||
-    seconds > MAX_VIDEO_SECONDS ||
-    !(width > 0 && height > 0 && width * height <= 9_000_000)
+    !Number.isFinite(duration) ||
+    duration < 250 ||
+    duration > mediaLimits.videoDurationMs ||
+    !(width > 0 && height > 0 && width * height <= mediaLimits.videoPixels)
   )
     throw Error("VIDEO_LIMIT");
-  return Math.floor(seconds * 1000);
+  const [sarWidth, sarHeight] = (video.sample_aspect_ratio || "")
+    .split(":")
+    .map(Number);
+  const [rate, divisor] = (video.avg_frame_rate || "").split("/").map(Number);
+  const fps = rate / divisor;
+  const rotation =
+    video.side_data_list?.find(({ rotation }) => rotation !== undefined)
+      ?.rotation || 0;
+  const aspect =
+    (width / height) *
+    (sarWidth > 0 && sarHeight > 0 ? sarWidth / sarHeight : 1);
+  return {
+    duration,
+    aspect: rotation % 180 === 0 ? aspect : 1 / aspect,
+    fps: Number.isFinite(fps) && fps > 0 ? fps : null,
+    frames: Number(video.nb_frames) || null,
+    codec: video.codec_name,
+    audio: streams.find(({ codec_type }) => codec_type === "audio")?.codec_name,
+    mp4:
+      format.format_name.split(",").includes("mp4") &&
+      /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V )$/.test(
+        format.tags?.major_brand || "",
+      ),
+  };
 }
 
 const ffmpeg = (args, signal) =>
@@ -72,10 +101,10 @@ const ffmpeg = (args, signal) =>
       "-v",
       "error",
       "-filter_threads",
-      "1",
+      "2",
       ...args,
       "-threads",
-      "1",
+      "2",
       "-c:v",
       "mjpeg",
       "-q:v",
@@ -86,8 +115,7 @@ const ffmpeg = (args, signal) =>
     ],
     signal,
   );
-const fit = (w, h) =>
-  `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+const fit = (w, h) => `scale=${w}:${h},setsar=1`;
 
 const image = (bytes) => {
   try {
@@ -106,22 +134,29 @@ export function videoTime(ms) {
     .join(":");
 }
 
-function samples(start, end, count) {
-  return Array.from({ length: count }, (_, i) =>
-    Math.floor(start + ((i + 0.5) * (end - start)) / count),
+function samples(start, end, count, { frames, fps }) {
+  const frameMs = fps ? 1000 / fps : 0;
+  count = Math.min(
+    count,
+    frames || Infinity,
+    Math.max(1, Math.floor((end - start) / (frameMs || 1))),
   );
+  return [
+    ...new Set(
+      Array.from({ length: count }, (_, i) =>
+        Math.floor(start + ((i + 0.5) * (end - start)) / count),
+      ),
+    ),
+  ];
 }
 
 function input(file, at) {
   return [
     "-threads",
-    "1",
+    "2",
     "-max_pixels",
-    "9000000",
-    "-protocol_whitelist",
-    "file",
-    "-format_whitelist",
-    demuxers,
+    String(mediaLimits.videoPixels),
+    ...localVideo,
     "-ss",
     (at / 1000).toFixed(3),
     "-i",
@@ -129,11 +164,35 @@ function input(file, at) {
   ];
 }
 
-async function sheet(file, times, maxEdge, signal) {
-  const cols = Math.min(4, times.length);
+function dimensions(aspect, width, height) {
+  const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
+  return [
+    even(Math.min(width, height * aspect)),
+    even(Math.min(height, width / aspect)),
+  ];
+}
+
+function seekSample(at, { duration, fps }) {
+  if (!fps) return at;
+  // Seek to the frame held at the sampled time. Seeking to an in-between
+  // timestamp would pick the next frame, possibly past the end of the clip.
+  const frameMs = 1000 / fps;
+  return Math.max(
+    0,
+    Math.floor(
+      Math.floor(Math.min(at, duration - frameMs) / frameMs) * frameMs,
+    ),
+  );
+}
+
+async function sheet(file, times, info, maxEdge, signal) {
+  const { aspect } = info;
+  const cols = Math.min(
+    times.length,
+    Math.max(1, Math.round(Math.sqrt(times.length / aspect))),
+  );
   const rows = Math.ceil(times.length / cols);
-  const width = Math.floor(Math.min(1280, maxEdge) / cols / 2) * 2;
-  const height = Math.floor((width * 9) / 16 / 2) * 2;
+  const [width, height] = dimensions(aspect, maxEdge / cols, maxEdge / rows);
   const selectors = times
     .map((_, i) => `[${i}:V:0]${fit(width, height)}[v${i}]`)
     .join(";");
@@ -141,7 +200,7 @@ async function sheet(file, times, maxEdge, signal) {
   const grid = times
     .map((_, i) => `${(i % cols) * width}_${Math.floor(i / cols) * height}`)
     .join("|");
-  const args = times.flatMap((at) => input(file, at));
+  const args = times.flatMap((at) => input(file, seekSample(at, info)));
   const filter =
     times.length === 1
       ? "[0:V:0]" + fit(width, height) + "[grid]"
@@ -150,7 +209,7 @@ async function sheet(file, times, maxEdge, signal) {
     [
       ...args,
       "-filter_complex_threads",
-      "1",
+      "2",
       "-filter_complex",
       filter,
       "-map",
@@ -168,29 +227,36 @@ async function sheet(file, times, maxEdge, signal) {
   };
 }
 
-export async function videoOverview(file, duration, policy, signal) {
-  const count = Math.min(policy.maxImages * 12, Math.ceil(duration / 60_000));
-  const times = samples(0, duration, count);
+export async function videoOverview(file, info, policy, signal) {
+  const { duration } = info;
+  const count = Math.min(
+    policy.maxImages * 12,
+    duration < 60_000
+      ? 6 + Math.floor(duration / 30_000)
+      : 8 + Math.floor((duration - 60_000) / 60_000),
+  );
+  const times = samples(0, duration, count, info);
   const images = [];
   for (let i = 0; i < times.length; i += 12)
     images.push(
-      await sheet(file, times.slice(i, i + 12), policy.maxEdge, signal),
+      await sheet(file, times.slice(i, i + 12), info, policy.maxEdge, signal),
     );
   return images;
 }
 
-export async function videoDetails(file, start, end, policy, signal) {
-  const width = Math.floor(Math.min(960, policy.maxEdge) / 2) * 2;
-  const height = Math.floor((width * 9) / 16 / 2) * 2;
+export async function videoDetails(file, info, start, end, policy, signal) {
+  const edge = Math.min(960, policy.maxEdge);
+  const [width, height] = dimensions(info.aspect, edge, edge);
   const frames = [];
   for (const at of samples(
     start,
     end,
     Math.min(MAX_VIDEO_DETAIL_FRAMES, policy.maxImages),
+    info,
   )) {
     const bytes = await ffmpeg(
       [
-        ...input(file, at),
+        ...input(file, seekSample(at, info)),
         "-map",
         "0:V:0",
         "-vf",
@@ -216,10 +282,7 @@ export async function embeddedVideoSubtitles(file, signal) {
     [
       "-v",
       "error",
-      "-protocol_whitelist",
-      "file",
-      "-format_whitelist",
-      demuxers,
+      ...localVideo,
       "-select_streams",
       "s",
       "-show_entries",
@@ -246,10 +309,7 @@ export async function embeddedVideoSubtitles(file, signal) {
       "-nostdin",
       "-v",
       "error",
-      "-protocol_whitelist",
-      "file",
-      "-format_whitelist",
-      demuxers,
+      ...localVideo,
       "-i",
       file,
       "-map",
@@ -267,7 +327,8 @@ export async function embeddedVideoSubtitles(file, signal) {
 
 export async function videoAudioClip(file, startMs, endMs, target, signal) {
   const length = (endMs - startMs) / 1000;
-  if (length <= 0 || length > 30) throw Error("VIDEO_RANGE_INVALID");
+  if (length <= 0 || endMs - startMs > mediaLimits.videoSegmentMs)
+    throw Error("VIDEO_RANGE_INVALID");
   await readVideoProcess(
     "ffmpeg",
     [

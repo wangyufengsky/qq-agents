@@ -19,7 +19,7 @@ import { savedMediaDefinitions } from "./saved-media.mjs";
 import { screenshotDefinitions } from "./screenshots.mjs";
 import { z } from "zod";
 import { imagePreviewLimits, mediaLimits } from "../multimodal/limits.mjs";
-import { videoDefinitions } from "../video/tools.mjs";
+import { videoDefinitions } from "../multimodal/video-tools.mjs";
 import {
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_DECISION,

@@ -9,7 +9,10 @@ import {
 import { mcpEntrySpecs, parseMcpEntry } from "./tools/catalog.mjs";
 import { DESKTOP_SCREEN_VIEW } from "./tools/names.mjs";
 import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "./home/desktop-capture-protocol.mjs";
-import { VIDEO_READ, MAX_VIDEO_RELAY_FRAME } from "./video/policy.mjs";
+import {
+  VIDEO_READ,
+  MAX_VIDEO_RELAY_FRAME,
+} from "./multimodal/video-policy.mjs";
 import { safeToolFailure } from "./tools/errors.mjs";
 
 const base = process.env.QQ_UNIFIED_URL || "http://127.0.0.1:3210";

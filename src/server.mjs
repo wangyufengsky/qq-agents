@@ -15,7 +15,10 @@ import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "./home/desktop-capture-protocol.
 import { MAX_DESKTOP_ATTACHMENT_BODY } from "./home/desktop-attachments.mjs";
 import { MAX_DESKTOP_SCREEN_BODY } from "./home/desktop-screen.mjs";
 import { MAX_DESKTOP_NATIVE_BODY } from "./home/desktop-native.mjs";
-import { MAX_VIDEO_RELAY_FRAME, VIDEO_READ } from "./video/policy.mjs";
+import {
+  MAX_VIDEO_RELAY_FRAME,
+  VIDEO_READ,
+} from "./multimodal/video-policy.mjs";
 import { desktopToken } from "./home/desktop-auth.mjs";
 import { deriveRelayToken } from "./core/relay-auth.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./backends/tool-output.mjs";

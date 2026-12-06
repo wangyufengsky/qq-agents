@@ -1,16 +1,31 @@
-import { supportsMessageImages } from "../backends/capabilities.mjs";
+import {
+  supportsMessageImages,
+  supportsNativeVideo,
+} from "../backends/capabilities.mjs";
 
 export const VIDEO_READ = "video_read";
 export const MAX_VIDEO_DETAIL_FRAMES = 8;
+export const MAX_VIDEO_REWATCHES = 3;
+// Product policy for the verified H.264/AAC MP4 route, not the CLI's upper limit.
+export const NATIVE_VIDEO_BYTES = 18 * 1024 * 1024;
+export const NATIVE_VIDEO_DURATION_MS = 72_000;
+
+export function videoPlan(backend, asset, { action, frames }) {
+  const { info, size } = asset;
+  return supportsNativeVideo(backend) &&
+    action === "overview" &&
+    !frames &&
+    info.mp4 &&
+    info.codec === "h264" &&
+    info.audio === "aac" &&
+    info.duration <= NATIVE_VIDEO_DURATION_MS &&
+    size <= NATIVE_VIDEO_BYTES
+    ? "native"
+    : "frames";
+}
 // A video result has already passed the role image budget. Leave room for
 // base64 and the JSON-RPC envelope on the authenticated relay.
 export const MAX_VIDEO_RELAY_FRAME = 12 * 1024 * 1024;
-
-// Native adapters that need a second request mark the image as outstanding
-// until it is handed to that request. Symbols never enter the tool payload.
-export const videoDelivery = Symbol("videoDelivery");
-export const videoResponseGuide =
-  "视频画面已准备。请结束当前模型请求，暂不回看、提交桌面决定或回复 QQ；桥接将在同一回合提供图片。";
 
 export function videoVision(agent, config) {
   const backend = config.backends.find(({ id }) => id === agent.backendId);

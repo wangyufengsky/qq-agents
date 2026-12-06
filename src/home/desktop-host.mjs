@@ -927,7 +927,10 @@ export class DesktopHost {
         room.archiveSeq = archived.seq;
         return { ...archived, targets };
       };
-    this.attachments = new DesktopAttachments({ unified: this.desktopUnified });
+    this.attachments = new DesktopAttachments({
+      unified: this.desktopUnified,
+      videoAssets: this.runtime.videoAssets,
+    });
     const Room =
       this.createTurnQueue && !worldProjection ? QueuedDesktopRoom : LiveRoom;
     const chatReady = (id) =>

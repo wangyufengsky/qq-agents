@@ -1,4 +1,4 @@
-import { videoTime } from "./frames.mjs";
+import { videoTime } from "./video-frames.mjs";
 
 const maxCues = 6000;
 const maxCueChars = 180;

@@ -549,6 +549,36 @@ export class FileStore {
       throw Error("FILE_INTEGRITY_FAILED");
     return { meta, buffer };
   }
+  async *stream(agentId, fileId, maxBytes) {
+    const meta = this.metadata(agentId, fileId);
+    let fd;
+    try {
+      fd = openNoFollow(path.join(this.dir(agentId), fileId + ".bin"));
+    } catch (error) {
+      throw fileError(error, "FILE_CONTENT_MISSING");
+    }
+    const digest = createHash("sha256");
+    let size = 0;
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1) throw Error("FILE_PATH_DENIED");
+      if (stat.size > maxBytes) throw Error("FILE_TOO_LARGE");
+      if (stat.size !== meta.bytes) throw Error("FILE_INTEGRITY_FAILED");
+      for await (const chunk of fs.createReadStream(null, {
+        fd,
+        autoClose: false,
+      })) {
+        size += chunk.length;
+        if (size > maxBytes) throw Error("FILE_TOO_LARGE");
+        digest.update(chunk);
+        yield chunk;
+      }
+      if (size !== meta.bytes || digest.digest("hex") !== fileId)
+        throw Error("FILE_INTEGRITY_FAILED");
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   requireDamage(agentId, fileId) {
     try {
       this.read(agentId, fileId, 52428800);

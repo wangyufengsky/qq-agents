@@ -193,22 +193,25 @@ function safeFailure(error) {
   }
   /** @type {Record<string, string>} */
   const hints = {
-    VIDEO_FRAMES_PENDING:
+    CODEX_VIDEO_CONTINUATION_PENDING:
       "End this model request now without calling another tool. The bridge will attach the requested frames in the same conversation.",
-    VIDEO_SOURCE_READ_REQUIRED:
-      "Read the exact current-chat card first: call memory_read with id equal to video_read.sourceId and offset=0. Follow nextOffset until the record is complete, then retry overview with the same sourceId and linkIndex in this turn. A conversation_read aroundId result does not count as reading the card as current input. No frames have been delivered yet.",
     VIDEO_SOURCE_DENIED:
       "Use the current video source or the recent video reference shown in this conversation. For a QQ follow-up, supply the current human message event as requestId. If the source expired or was recalled, no frames are available.",
     VIDEO_RANGE_INVALID:
-      "For rewatch use a positive range of at most 30000 ms within durationMs. If you have no recent video reference, read the current source overview first.",
+      "For rewatch use a positive range of at most 60000 ms within durationMs.",
     VIDEO_TURN_LIMIT:
-      "One video overview and one optional rewatch are available in this turn.",
+      "Use one video source, one overview and at most three replays per turn.",
     VIDEO_DECODER_UNAVAILABLE:
       "FFmpeg and FFprobe are required. No video pixels were delivered.",
     VIDEO_SOURCE_UNAVAILABLE:
-      "Bilibili did not provide a supported public video stream for this link or part. No video pixels were delivered.",
-    VIDEO_TIMEOUT:
-      "The video operation timed out. No pixels from this operation were delivered.",
+      "The source did not provide a supported video file or stream. No video pixels were delivered.",
+    VIDEO_DOWNLOAD_TIMEOUT:
+      "The video source did not finish transferring within the download deadline.",
+    VIDEO_DECODE_TIMEOUT:
+      "The local video decoder did not finish within the decoding deadline.",
+    VIDEO_DECODE_FAILED:
+      "FFmpeg could not decode this container or sample. No pixels from this operation were delivered.",
+
     INVALID_QQ_FACE:
       "No message was sent. Use a registered standard QQ face ID in segments, such as {type:'face',id:'20'} for 偷笑. Do not guess an unknown ID or use a textual [QQ表情：名称] marker as a send command.",
     REACT_ALREADY_ATTEMPTED:

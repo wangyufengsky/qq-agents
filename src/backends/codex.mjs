@@ -18,12 +18,12 @@ import {
 import path from "node:path";
 import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
 import { ExternalTools } from "./external.mjs";
-import { videoDelivery, videoResponseGuide } from "../video/policy.mjs";
-import { mediaLease } from "../tools/media-lease.mjs";
+import { MAX_VIDEO_REWATCHES } from "../multimodal/video-policy.mjs";
+import { mediaLease, mediaSubmitted } from "../tools/media-lease.mjs";
 import { mcpResult } from "../tools/index.mjs";
 import { safeToolFailure } from "../tools/errors.mjs";
 import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "../home/desktop-capture-protocol.mjs";
-import { DESKTOP_SCREEN_VIEW } from "../tools/names.mjs";
+import { DESKTOP_DECISION, DESKTOP_SCREEN_VIEW } from "../tools/names.mjs";
 import {
   sessionSignature,
   assertSession,
@@ -322,6 +322,20 @@ export class CodexBackend {
     let original,
       failed = false;
     try {
+      if (
+        r.videoFrames &&
+        [
+          DESKTOP_DECISION,
+          "video_read",
+          "qq_send",
+          "qq_send_burst",
+          "qq_draft",
+          "qq_send_file",
+          "qq_send_voice",
+          "qq_mark_read",
+        ].includes(p.tool)
+      )
+        throw Error("CODEX_VIDEO_CONTINUATION_PENDING");
       const args =
         typeof p.arguments === "string" ? JSON.parse(p.arguments) : p.arguments;
       original = await r.callTool(p.tool, args);
@@ -346,10 +360,11 @@ export class CodexBackend {
         pendingVideo = {
           current: value[mediaLease],
           content: output.content,
-          setPending: value[videoDelivery],
+          submitted: value[mediaSubmitted],
         };
         output = mcpResult({
-          notice: videoResponseGuide,
+          notice:
+            "视频画面已准备。请结束当前模型请求，暂不回看、提交桌面决定或回复 QQ；桥接将在同一回合提供图片。",
         });
       }
       return codexToolOutput(id, output);
@@ -366,10 +381,7 @@ export class CodexBackend {
           })
         : { wire: encode(original).wire };
       if (!active()) return this.rpc.reject(id);
-      if (pendingVideo) {
-        pendingVideo.setPending(true);
-        r.videoFrames = pendingVideo;
-      }
+      if (pendingVideo) r.videoFrames = pendingVideo;
       this.rpc.respond(
         wire.id,
         wire.result,
@@ -734,7 +746,7 @@ export class CodexBackend {
       inputSubmitted: false,
       awaitingReceipt: true,
       videoFrames:
-        /** @type {{current: () => boolean, content: any[], setPending: (pending: boolean, submitted?: boolean) => void} | undefined} */ (
+        /** @type {{current: () => boolean, content: any[], submitted?: () => void} | undefined} */ (
           undefined
         ),
       earlyCompletions: new Map(),
@@ -798,10 +810,9 @@ export class CodexBackend {
             : []),
         ]),
       ];
-      /** @type {((pending: boolean, submitted?: boolean) => void) | undefined} */
-      let setPending;
-      let videoSubmitted = false;
-      for (let step = 0; step <= 2; step++) {
+      /** @type {(() => void) | undefined} */
+      let videoSubmitted;
+      for (let step = 0; step <= 1 + MAX_VIDEO_REWATCHES; step++) {
         active.awaitingReceipt = true;
         const receipt = await this.rpc.request("turn/start", {
           threadId,
@@ -811,7 +822,7 @@ export class CodexBackend {
         });
         active.turnId = receipt.turn.id;
         active.awaitingReceipt = false;
-        setPending?.(false, videoSubmitted);
+        videoSubmitted?.();
         active.submitInput();
         onBackendTurn?.({ turnId: receipt.turn.id });
         const completed = active.earlyCompletions.get(receipt.turn.id);
@@ -820,22 +831,18 @@ export class CodexBackend {
           this.notification({ method: "turn/completed", params: completed });
         if (signal.aborted) abort();
         await done;
-        const frames =
-          /** @type {{current: () => boolean, content: any[], setPending: (pending: boolean) => void} | undefined} */ (
-            active.videoFrames
-          );
+        const frames = active.videoFrames;
         if (!frames) break;
         active.videoFrames = undefined;
-        if (step === 2) throw Error("VIDEO_TURN_LIMIT");
+        if (step === 1 + MAX_VIDEO_REWATCHES) throw Error("VIDEO_TURN_LIMIT");
         signal.throwIfAborted();
         const content = frames.current() ? frames.content : [];
-        videoSubmitted = content.length > 0;
-        setPending = frames.setPending;
+        videoSubmitted = content.length ? frames.submitted : undefined;
         input = [
           {
             type: "text",
             text: content.length
-              ? "这是刚才获准的视频采样画面。看完概览后可按兴趣回看一次，也可直接交流。只描述实际看到的画面。"
+              ? "这是刚才获准的视频采样画面。看完概览后可按时间回看，也可直接交流。只描述实际看到的画面。"
               : "视频来源或权限已变化，本次图片未交付。",
             text_elements: [],
           },

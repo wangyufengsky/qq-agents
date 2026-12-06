@@ -384,9 +384,12 @@ test("ACP video entry forwards only the current video action through the normal 
     ).json();
     assert.deepEqual(
       tools.map(({ name }) => name),
-      ["board_read", "qq_video_call", "qq_tool_call"],
+      ["board_read", "video_read", "qq_tool_call"],
     );
-    assert.deepEqual(tools[1].inputSchema.properties.name.enum, ["video_read"]);
+    assert.deepEqual(tools[1].inputSchema.properties.action.enum, [
+      "overview",
+      "rewatch",
+    ]);
     const args = {
       action: "rewatch",
       sourceId: "00000000-0000-4000-8000-000000000241",
@@ -394,25 +397,13 @@ test("ACP video entry forwards only the current video action through the normal 
       startMs: 1000,
       endMs: 2000,
     };
-    assert.equal((await call("video_read", args)).status, 403);
+    assert.equal((await call("qq_video_call", args)).status, 403);
     assert.equal(
-      (await call("qq_video_call", { name: "board_read", argumentsJson: "{}" }))
+      (await fetch(`${endpoint}/video-frames`, { method: "POST", headers }))
         .status,
-      403,
+      404,
     );
-    const invalid = await (
-      await call("qq_video_call", { name: "video_read", argumentsJson: "[]" })
-    ).json();
-    assert.equal(
-      JSON.parse(invalid.content[0].text).code,
-      "INVALID_TOOL_ARGUMENTS",
-    );
-    const response = await (
-      await call("qq_video_call", {
-        name: "video_read",
-        argumentsJson: JSON.stringify(args),
-      })
-    ).json();
+    const response = await (await call("video_read", args)).json();
     assert.equal(
       JSON.parse(response.content[0].text).code,
       "VIDEO_SOURCE_DENIED",

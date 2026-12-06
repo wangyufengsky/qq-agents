@@ -11,8 +11,7 @@ import { apply as guard } from "../src/backends/dsh-guard.mjs";
 import { toolSpecs } from "../src/tools/index.mjs";
 import { temp, config } from "./helpers.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
-import { mediaLease } from "../src/tools/media-lease.mjs";
-import { videoDelivery } from "../src/video/policy.mjs";
+import { mediaLease, mediaSubmitted } from "../src/tools/media-lease.mjs";
 import { gif } from "./gif-fixture.mjs";
 
 class Rpc extends EventEmitter {
@@ -182,11 +181,11 @@ test("Codex gives each video image batch its own native request without resubmit
   });
   t.after(() => backend.close());
   let submitted = 0;
-  const pending = [];
+  let videoSubmitted = 0;
   let current = true;
   const result = {
     [mediaLease]: () => current,
-    [videoDelivery]: (value, submitted) => pending.push([value, submitted]),
+    [mediaSubmitted]: () => videoSubmitted++,
     content: [
       { type: "text", text: "00:10" },
       { type: "image", mimeType: "image/jpeg", data: "AQID" },
@@ -217,7 +216,7 @@ test("Codex gives each video image batch its own native request without resubmit
     rpc.calls.filter(({ method }) => method === "turn/start");
   await tick();
   await video(1);
-  assert.deepEqual(pending, [[true, undefined]]);
+  assert.equal(videoSubmitted, 0);
   assert(
     rpc.responses[0].value.contentItems.every(
       ({ type }) => type === "inputText",
@@ -239,12 +238,7 @@ test("Codex gives each video image batch its own native request without resubmit
   rpc.complete();
   await run;
   assert.equal(submitted, 1);
-  assert.deepEqual(pending, [
-    [true, undefined],
-    [false, true],
-    [true, undefined],
-    [false, false],
-  ]);
+  assert.equal(videoSubmitted, 1);
 });
 
 test("Codex protocol uses restricted dynamic tools and isolated session state", async (t) => {

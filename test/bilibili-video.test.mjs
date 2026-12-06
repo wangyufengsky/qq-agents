@@ -12,7 +12,8 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
   t.mock.method(dns.promises, "lookup", async () => [
     { address: "93.184.216.34", family: 4 },
   ]);
-  const { fetchBilibiliVideo } = await import("../src/video/bilibili.mjs");
+  const { fetchBilibiliVideo } =
+    await import("../src/multimodal/bilibili-video-source.mjs");
   const MiB = 1024 * 1024;
   const calls = [];
   let smallBytes = 160 * MiB;
@@ -40,14 +41,30 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
             dash: {
               video: [
                 {
-                  height: 360,
-                  codecs: "avc1.64001f",
-                  baseUrl: "https://fixture.bilivideo.com/small",
+                  width: 360,
+                  height: 640,
+                  bandwidth: 220000,
+                  codecs: "hvc1.1.6",
+                  baseUrl: "https://fixture.example/small",
                 },
                 {
-                  height: 480,
-                  codecs: "avc1.64001f",
-                  baseUrl: "https://fixture.bilivideo.com/large",
+                  width: 480,
+                  height: 852,
+                  bandwidth: 320000,
+                  codecs: "av01.0.04M",
+                  baseUrl: "https://fixture.example/large",
+                },
+              ],
+              audio: [
+                {
+                  bandwidth: 128_000,
+                  codecs: "mp4a.40.2",
+                  baseUrl: "https://fixture.example/audio-high",
+                },
+                {
+                  bandwidth: 64_000,
+                  codecs: "mp4a.40.2",
+                  baseUrl: "https://fixture.example/audio-low",
                 },
               ],
             },
@@ -59,6 +76,9 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
         break;
       case "/small":
         response.headers["content-length"] = String(smallBytes);
+        break;
+      case "/audio-low":
+        data = "audio from the same part";
         break;
       default:
         assert.fail("Unexpected request: " + url.pathname);
@@ -75,16 +95,21 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
   const file = path.join(dir, "video.mp4");
   const signal = new AbortController().signal;
   const fetch = (url) => fetchBilibiliVideo(url, file, signal, () => {});
-  assert.deepEqual((await fetch(video)).part, {
+  const selected = await fetch(video);
+  assert.deepEqual(selected.part, {
     bvid: "BV1xx411x7mD",
     cid: 10000,
   });
   assert.equal(await readFile(file, "utf8"), "synthetic dash track");
+  const audio = path.join(dir, "audio.m4a");
+  await selected.fetchAudio(audio, signal, () => {});
+  assert.equal(await readFile(audio, "utf8"), "audio from the same part");
   assert.deepEqual(calls.splice(0), [
     "/x/player/pagelist",
     "/x/player/playurl",
     "/large",
     "/small",
+    "/audio-low",
   ]);
   await assert.rejects(fetch(video + "?p=2"), { message: "VIDEO_LIMIT" });
   assert.deepEqual(calls.splice(0), ["/x/player/pagelist"]);
@@ -96,4 +121,45 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
     "/large",
     "/small",
   ]);
+});
+test("portrait source order uses coded short edge, codec, bitrate and transfer budget", async () => {
+  const { bilibiliVideoStreams } =
+    await import("../src/multimodal/bilibili-video-source.mjs");
+  const landscape = {
+    width: 640,
+    height: 360,
+    bandwidth: 300_000,
+    codecs: "avc1.64001f",
+  };
+  const portrait = {
+    width: 360,
+    height: 640,
+    bandwidth: 200_000,
+    codecs: "hev1.1.6",
+  };
+  const preferred = {
+    width: 480,
+    height: 852,
+    bandwidth: 400_000,
+    codecs: "hvc1.1.6",
+  };
+  const av1 = { ...preferred, bandwidth: 500_000, codecs: "av01.0.04M" };
+  assert.deepEqual(
+    bilibiliVideoStreams(
+      [
+        landscape,
+        portrait,
+        preferred,
+        av1,
+        { ...preferred, width: 540 },
+        { ...preferred, codecs: "other" },
+      ],
+      60,
+    ),
+    [preferred, av1, portrait, landscape],
+  );
+  assert.deepEqual(
+    bilibiliVideoStreams([landscape, portrait, preferred, av1], 3600),
+    [preferred, portrait, landscape, av1],
+  );
 });

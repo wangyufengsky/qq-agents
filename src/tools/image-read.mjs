@@ -8,7 +8,7 @@ import { recordedInput } from "../core/live-input.mjs";
 import { recallBoundary, prepared } from "../core/recall-boundary.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { isLogicalImportInput } from "../memory/input-state.mjs";
-import { imageAccess, mediaLease, mediaOriginal } from "./media-lease.mjs";
+import { mediaAccess, mediaLease, mediaOriginal } from "./media-lease.mjs";
 
 export function assertImageSource(runtime, ctx, value, eventId) {
   runtime.assertActive(ctx);
@@ -99,9 +99,9 @@ export async function viewImage(
   );
   check();
   if (original) result[mediaOriginal] = { asset, frames: animated };
-  result[imageAccess] = check;
+  result[mediaAccess] = check;
   for (const part of result.content)
-    if (part.type === "image") part[imageAccess] = check;
+    if (part.type === "image") part[mediaAccess] = check;
   result[mediaLease] = () => {
     try {
       check();

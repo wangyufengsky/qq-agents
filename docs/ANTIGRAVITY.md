@@ -77,7 +77,9 @@ CLI 可能从其他目录执行 hook，因此 Windows 回合子进程的 PATH �
 
 ACP 聊天使用较小的补读页和草稿审阅回执，以便 CLI 直接向模型返回结果。消息较多时按返回的分页位置继续补读，取得当前草稿的提交凭证后再决定是否发送。
 
-ACP 提前注册当回合允许的 `conversation_read`、`qq_delivery_status`、`qq_image_read` 和 `sticker_read`。文字、连发和草稿的复杂参数定义可能被 ACP 省略，因此使用提前注册的适配器入口 `qq_reply_call`，携带逻辑工具名和序列化的原参数。入口只转给当回合允许的 `qq_send`、`qq_send_burst` 或 `qq_draft`，原工具校验、审阅和投递回执照常生效。视频也通过提前注册的 `qq_video_call` 转交 `video_read`，仍检查原消息、视频权限与回看范围。
+ACP 提前注册当回合允许的 `conversation_read`、`qq_delivery_status`、`qq_image_read`、`sticker_read` 和 `video_read`。文字、连发和草稿的复杂参数定义可能被 ACP 省略，因此使用提前注册的适配器入口 `qq_reply_call`，携带逻辑工具名和序列化的原参数。入口只转给当回合允许的 `qq_send`、`qq_send_burst` 或 `qq_draft`，原工具校验、审阅和投递回执照常生效。视频使用扁平参数直接调用 `mcp_qq-agents_video_read`，检查原消息、视频权限与回看范围。
+
+`agy 1.5.25` 配合 `gemini-4-neon-low` 验证过合成 H.264/AAC MP4 的画面与口播。桥接将该模型的原生路线限制在 18 MiB、72 秒以内。小样本与接近预算的 72 秒样本均通过，两项数字是桥接的选择策略。模型在同一回合调用 `read_file(Path)` 读取确切素材路径，回合结束移除授权和这份临时文件。长视频、指定片段、主动要求的采样及其他编码或模型使用 FFmpeg 采样，按回执读取逐件图片。Headless 的能力和默认配置沿用现有设置。
 
 续接时仍提供当前回合的工具目录。原生名称未列出或 CLI 在执行前返回 `unknown tool` 时，使用桥接提前注册的 `mcp_qq-agents_qq_tool_call`。传入逻辑工具名和序列化的原参数，框架按本轮工具权限和原参数规则执行。相同发送沿用原请求编号，投递待确认或结果未知时先查账本。已有会话可继续使用。
 
@@ -95,7 +97,7 @@ node scripts/antigravity-acp-acceptance.mjs --allow-real-models --command agy --
 
 2026-11-06 在 macOS arm64、CLI 1.5.2、`gemini-3.8-flash-low` 上，ACP 直接输入和 MCP 图片各通过两轮随机颜色识别；完整适配器通过跨进程续接与两轮角色指令标记校验。
 
-脚本只使用隔离 profile、随机合成图片和假工具，不连接 QQ。目前脚本通过原生读取核对两轮图片的实际像素答案、角色指令、工具调用和跨进程会话续接；不同平台、模型与复杂图片仍需分别验收。直接图片内容块的输入能力不等于原生生图、音频、视频或 PDF 支持。
+脚本只使用隔离 profile、随机合成图片和假工具，不连接 QQ。目前脚本通过原生读取核对两轮图片的实际像素答案、角色指令、工具调用和跨进程会话续接；不同平台、模型与复杂图片仍需分别验收。此脚本覆盖直接图片内容块和图片路径。视频路径的适用范围见本节。
 
 ### Headless 图片理解路径
 

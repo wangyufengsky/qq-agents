@@ -2,7 +2,7 @@ import { recallBoundary } from "../core/recall-boundary.mjs";
 import { audioType } from "./voice.mjs";
 import { taintMedia } from "./legacy.mjs";
 import { viewImage } from "./image-read.mjs";
-import { imageAccess, mediaLease } from "./media-lease.mjs";
+import { mediaAccess, mediaLease } from "./media-lease.mjs";
 import { imageAsset } from "../multimodal/image.mjs";
 import { imagePreviewLimits } from "../multimodal/limits.mjs";
 const encodedLimit = 28 * 1024 * 1024;
@@ -126,7 +126,7 @@ export async function externalResult(runtime, ctx, args, result) {
         ).length;
         content.push(...view.content);
         leases.push(view[mediaLease]);
-        checks.push(view[imageAccess]);
+        checks.push(view[mediaAccess]);
       } else
         addText(
           "结果已达图片帧上限。可用 sticker_read 和返回的媒体 ID 继续读取。",
@@ -156,7 +156,7 @@ export async function externalResult(runtime, ctx, args, result) {
     isError: !!result.isError,
     ...(leases.length && {
       [mediaLease]: () => leases.every((lease) => lease()),
-      [imageAccess]: () => {
+      [mediaAccess]: () => {
         for (const check of checks) check();
       },
     }),

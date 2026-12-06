@@ -84,13 +84,15 @@ export function normalizeEvent(raw, connection) {
         ? s.data?.text || ""
         : s.type === "file"
           ? `[文件: ${attachmentName(s.data).slice(0, 200) || "附件"}; 尚未下载或阅读]`
-          : s.type === "at"
-            ? `[提及 QQ:${s.data?.qq}]`
-            : s.type === "reply"
-              ? `[引用:${s.data?.id}]`
-              : s.type === "face"
-                ? qqFaceText(s.data)
-                : `[${s.type}; 尚未识别内容]`,
+          : s.type === "video"
+            ? "[视频附件; 尚未观看]"
+            : s.type === "at"
+              ? `[提及 QQ:${s.data?.qq}]`
+              : s.type === "reply"
+                ? `[引用:${s.data?.id}]`
+                : s.type === "face"
+                  ? qqFaceText(s.data)
+                  : `[${s.type}; 尚未识别内容]`,
     )
     .join("");
   // Some gateway records have no message content. They must not create human
