@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { basename, extname } from "node:path";
-import {
-  MAX_DESKTOP_VIDEO_BYTES,
-  VIDEO_EXTENSIONS,
-} from "../../src/video/frames.mjs";
 import { openNoFollowAsync } from "../../src/core/no-follow.mjs";
-import { mediaLimits } from "../../src/multimodal/limits.mjs";
+import { mediaLimits, videoFormats } from "../../src/multimodal/limits.mjs";
 
 const imageExtensions = ["png", "apng", "gif", "jpg", "jpeg", "webp"];
 
@@ -264,7 +260,7 @@ export function registerPersonalIpc({
     const extensions = [
       ...(availability.text ? ["txt", "md", "csv", "json"] : []),
       ...(availability.image ? imageExtensions : []),
-      ...(availability.video ? VIDEO_EXTENSIONS : []),
+      ...(availability.video ? videoFormats.keys() : []),
     ];
     choosingAttachment = true;
     try {
@@ -280,9 +276,9 @@ export function registerPersonalIpc({
       const extension = extname(name).slice(1).toLowerCase();
       if (!extensions.includes(extension) || name.length > 120)
         return "invalid";
-      const isVideo = VIDEO_EXTENSIONS.includes(extension);
+      const isVideo = videoFormats.has(extension);
       const maxBytes = isVideo
-        ? MAX_DESKTOP_VIDEO_BYTES
+        ? mediaLimits.videoBytes
         : imageExtensions.includes(extension)
           ? mediaLimits.imageBytes
           : 12 * 1024;

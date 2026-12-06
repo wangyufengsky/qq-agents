@@ -1,6 +1,6 @@
 import { currentHumanRequest } from "../core/input-progress.mjs";
-import { videoLinks } from "../video/bilibili.mjs";
-import { VIDEO_READ } from "../video/policy.mjs";
+import { videoLinks } from "../multimodal/bilibili-video-source.mjs";
+import { VIDEO_READ } from "../multimodal/video-policy.mjs";
 import {
   contextProtection,
   restrictedSources,
@@ -408,13 +408,14 @@ export class AppBrowsing {
       ctx.requestEvents?.has(event.id) &&
       this.runtime.toolsForContext(a, ctx).includes(VIDEO_READ) &&
       currentHumanRequest(this.runtime, ctx, event.id);
-    const videoOverviews = current
-      ? videoLinks(current).map((_, linkIndex) => ({
-          sourceId: event.id,
-          action: "overview",
-          linkIndex,
-        }))
-      : [];
+    const videoOverviews =
+      current && a.apps.platforms.includes("bilibili")
+        ? videoLinks(current).map((_, linkIndex) => ({
+            sourceId: event.id,
+            action: "overview",
+            linkIndex,
+          }))
+        : [];
     return {
       ...(videoOverviews.length && { videoOverviews }),
       items: parseCards(event.payload?.segments).map((card) =>

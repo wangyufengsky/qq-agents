@@ -1,4 +1,5 @@
 import { mediaLimits } from "../multimodal/limits.mjs";
+import { releaseVideoTransfers } from "../multimodal/video-assets.mjs";
 import {
   requestWorldProposalDispatch,
   SUBJECT_SOURCE_FEEDBACK_WAKE,
@@ -927,7 +928,10 @@ export class DesktopHost {
         room.archiveSeq = archived.seq;
         return { ...archived, targets };
       };
-    this.attachments = new DesktopAttachments({ unified: this.desktopUnified });
+    this.attachments = new DesktopAttachments({
+      unified: this.desktopUnified,
+      videoAssets: this.runtime.videoAssets,
+    });
     const Room =
       this.createTurnQueue && !worldProjection ? QueuedDesktopRoom : LiveRoom;
     const chatReady = (id) =>
@@ -2649,6 +2653,7 @@ export class DesktopHost {
       pendingFrames.clear();
       try {
         if (ctx) {
+          releaseVideoTransfers(ctx);
           runtime.capabilities.delete(ctx.token);
           // Cancellation stops an already-open browser, including between tool calls.
           await this.browser.finish(ctx)?.catch(() => {});

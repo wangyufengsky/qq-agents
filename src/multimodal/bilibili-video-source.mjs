@@ -1,9 +1,8 @@
-import { writeFile } from "node:fs/promises";
-import { bilibiliCues } from "./subtitles.mjs";
+import { bilibiliCues } from "./video-subtitles.mjs";
 import { validateFetchUrl } from "../../vendor/social-reader/safe-fetch.js";
 import { parseCards } from "../apps/cards.mjs";
 import { publicUrl, requestAppUrl } from "../apps/urls.mjs";
-import { downloadFile, validateWithSignal } from "../multimodal/download.mjs";
+import { downloadFile, validateWithSignal } from "./download.mjs";
 
 const hosts = new Set(["www.bilibili.com", "m.bilibili.com", "bilibili.com"]);
 const videoId = /^\/(?:video)\/(BV[A-Za-z0-9]{10}|av[1-9]\d{0,17})\/?$/;
@@ -102,25 +101,16 @@ function tracks(stream) {
 }
 
 async function downloadTrack(stream, file, { signal, current, maxBytes }) {
+  let cause;
   for (const candidate of tracks(stream)) {
     current();
     try {
-      const { buffer } = await downloadFile(
+      await downloadFile(
         candidate,
-        { signal, maxBytes },
+        { signal, maxBytes, destination: file },
         {
           validate(raw) {
             current();
-            const url = new URL(raw);
-            if (
-              url.protocol !== "https:" ||
-              url.username ||
-              url.password ||
-              url.port ||
-              (!url.hostname.endsWith(".bilivideo.com") &&
-                !url.hostname.endsWith(".bilivideo.cn"))
-            )
-              throw Error("VIDEO_SOURCE_DENIED");
             return validateFetchUrl(raw);
           },
           headers: { ...fixedHeaders, range: "bytes=0-" },
@@ -128,15 +118,33 @@ async function downloadTrack(stream, file, { signal, current, maxBytes }) {
         },
       );
       current();
-      await writeFile(file, buffer, { flag: "wx", mode: 0o600, signal });
       return;
     } catch (error) {
       signal.throwIfAborted();
       if (error.message === "FILE_TOO_LARGE")
         throw Error("VIDEO_LIMIT", { cause: error });
+      cause = error;
     }
   }
-  throw Error("VIDEO_SOURCE_UNAVAILABLE");
+  throw Error("VIDEO_SOURCE_UNAVAILABLE", { cause });
+}
+
+export function bilibiliVideoStreams(streams, seconds) {
+  const shortEdge = ({ width, height }) => Math.min(width, height);
+  const valid = (streams ?? []).filter(
+    (stream) =>
+      shortEdge(stream) > 0 &&
+      shortEdge(stream) <= 480 &&
+      stream.bandwidth > 0 &&
+      /^(avc1|hev1|hvc1|av01)\./.test(stream.codecs),
+  );
+  const fits = ({ bandwidth }) => (bandwidth * seconds) / 8 <= maxBytes;
+  return valid.sort(
+    (a, b) =>
+      Number(fits(b)) - Number(fits(a)) ||
+      (fits(a) ? shortEdge(b) - shortEdge(a) : 0) ||
+      a.bandwidth - b.bandwidth,
+  );
 }
 
 export async function fetchBilibiliSubtitles(
@@ -169,6 +177,8 @@ export async function fetchBilibiliSubtitles(
       (/^(?:ai-)?zh(?:-|$)/i.test(lan || "") ? 0 : 2) +
       Number(ai_type === 1 || String(lan).startsWith("ai-"));
     candidates.sort((a, b) => preference(a) - preference(b));
+    let loaded = false;
+    let failure;
     for (const track of candidates.slice(0, 3)) {
       deadline.throwIfAborted();
       try {
@@ -198,19 +208,27 @@ export async function fetchBilibiliSubtitles(
             headers: fixedHeaders,
           },
         );
-        const cues = bilibiliCues(
-          JSON.parse(buffer.toString("utf8")),
-          duration,
-        );
+        const body = JSON.parse(buffer.toString("utf8"));
+        if (!Array.isArray(body?.body))
+          throw Error("VIDEO_SUBTITLE_UNAVAILABLE");
+        const cues = bilibiliCues(body, duration);
+        loaded = true;
         if (cues.length) return cues;
-      } catch {
+      } catch (error) {
         deadline.throwIfAborted();
+        failure = error;
       }
     }
+    if (!loaded && failure) throw failure;
     return [];
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
-    return [];
+    throw Error(
+      deadline.aborted
+        ? "VIDEO_SUBTITLE_TIMEOUT"
+        : "VIDEO_SUBTITLE_UNAVAILABLE",
+      { cause: error },
+    );
   }
 }
 
@@ -239,13 +257,8 @@ export async function fetchBilibiliVideo(raw, file, signal, current) {
       signal,
       current,
     );
-    const streams = play.dash?.video
-      ?.filter(
-        ({ height, codecs }) =>
-          height > 0 && height <= 480 && /^avc1\./.test(codecs),
-      )
-      .sort((a, b) => b.height - a.height);
-    if (!streams?.length) throw Error("VIDEO_SOURCE_UNAVAILABLE");
+    const streams = bilibiliVideoStreams(play.dash?.video, page.duration);
+    if (!streams.length) throw Error("VIDEO_SOURCE_UNAVAILABLE");
     for (const [index, stream] of streams.entries()) {
       try {
         await downloadTrack(stream, file, { signal, current, maxBytes });
@@ -265,7 +278,7 @@ export async function fetchBilibiliVideo(raw, file, signal, current) {
     return {
       part: { ...key, cid: page.cid },
       ...(audio && {
-        fetchAudio: (target, signal) =>
+        fetchAudio: (target, signal, current) =>
           downloadTrack(audio, target, {
             signal,
             current,
@@ -275,6 +288,7 @@ export async function fetchBilibiliVideo(raw, file, signal, current) {
     };
   } catch (error) {
     signal.throwIfAborted();
+    current();
     if (
       [
         "VIDEO_LIMIT",
@@ -283,9 +297,10 @@ export async function fetchBilibiliVideo(raw, file, signal, current) {
         "APP_RESTRICTED_CONTEXT",
         "APP_OUTSIDE_HOURS",
         "PROTECTED_WORK_OUTBOUND_DENIED",
+        "VIDEO_SOURCE_UNAVAILABLE",
       ].includes(error.message)
     )
       throw error;
+    throw Error("VIDEO_SOURCE_UNAVAILABLE", { cause: error });
   }
-  throw Error("VIDEO_SOURCE_UNAVAILABLE");
 }

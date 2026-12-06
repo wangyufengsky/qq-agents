@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { gzipSync, brotliCompressSync } from "node:zlib";
 import { FileStore, fileName } from "../src/tools/files.mjs";
 import { downloadFile, requestFile } from "../src/multimodal/download.mjs";
@@ -660,6 +662,48 @@ test("pinned downloads fail over, bound decoded bodies and discard cancelled sta
   assert.deepEqual(fs.readdirSync(root), []);
   assert.deepEqual(await run("/br", { destination }), { bytes: data.length });
   assert.deepEqual(fs.readFileSync(destination), data);
+});
+
+test("a 192 MiB pinned transfer publishes only the bounded on-disk result", async (t) => {
+  const root = temp(t);
+  const size = 192 * 1024 * 1024;
+  const block = Buffer.alloc(64 * 1024, 0x72);
+  const server = http.createServer((_req, res) => {
+    const blocks = Readable.from(
+      (function* () {
+        for (let offset = 0; offset < size; offset += block.length) yield block;
+      })(),
+    );
+    void pipeline(blocks, res).catch(() => {});
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const url = new URL(`http://public-fixture.invalid:${server.address().port}`);
+  const destination = path.join(root, "video");
+  const signal = AbortSignal.timeout(30_000);
+  assert.deepEqual(
+    await requestFile(url, ["127.0.0.1"], {
+      maxBytes: size,
+      signal,
+      destination,
+    }),
+    { bytes: size },
+  );
+  assert.equal(fs.statSync(destination).size, size);
+  await assert.rejects(
+    requestFile(url, ["127.0.0.1"], {
+      maxBytes: size - 1,
+      signal,
+      destination,
+    }),
+    /FILE_TOO_LARGE/,
+  );
+  assert.deepEqual(fs.readdirSync(root), ["video"]);
+  assert.equal(fs.statSync(destination).size, size);
 });
 
 test("real isolated OneBot HTTP uploads exact bytes to group/private routes and requires file receipts", async (t) => {

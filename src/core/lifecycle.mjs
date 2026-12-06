@@ -3,7 +3,7 @@ import { WORLD } from "./world-scope.mjs";
 import { imagePreviewLimits } from "../multimodal/limits.mjs";
 import { gardenGiftSources } from "../home/garden-gift-sources.mjs";
 import { activityForTurn } from "../tools/activities.mjs";
-import { recentQqVideoPrompt } from "../video/recent.mjs";
+import { recentQqVideoPrompt } from "../multimodal/video-recent.mjs";
 import {
   sessionContract,
   sessionSignature,
@@ -176,6 +176,7 @@ export class ContextLifecycle {
     ctx.toolOutputReceipts = undefined;
     ctx.relayOutputReceipts = undefined;
     ctx.presentedInput?.clear();
+    ctx.videoPresented?.clear();
     ctx.openingReviewInput?.clear();
     ctx.confirmedReviewInput?.clear();
     ctx.inputPages?.clear();

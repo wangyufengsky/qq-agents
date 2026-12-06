@@ -8,6 +8,9 @@ import {
 import { withInteraction } from "../core/closeness.mjs";
 import { recallMessage } from "../core/message-recall.mjs";
 import { deliveryPage } from "../core/chat-context.mjs";
+import { humanInput } from "../core/input-progress.mjs";
+import { semanticInputVersion } from "../memory/input-state.mjs";
+import { qqVideoSource } from "../multimodal/qq-video-source.mjs";
 import { rememberSources } from "../core/context-handoff.mjs";
 import {
   assertReadCheckpoint,
@@ -263,11 +266,29 @@ async function handle_conversation_read(runtime, ctx, args, name) {
   if (!r.markReadEligible) {
     if (r.items.some((item) => item.conversation === ctx.conversation))
       rememberSources(mem, ctx.conversation, r.items);
+    // A focused timeline can expose video provenance without advancing the
+    // continuous read watermark or granting any authority to reply.
+    const videos = new Map();
+    if (ctx.allowedTools?.includes("video_read")) {
+      for (const item of r.items) {
+        if (item.bodyTruncated || item.summaryOmitted) continue;
+        const row = humanInput(runtime, ctx, item.id);
+        if (row && row.seq === item.seq && qqVideoSource(row))
+          videos.set(row.id, semanticInputVersion(row));
+      }
+    }
+    const checklist = r.items.some(({ id }) =>
+      ctx.subjectChecklist?.activityIds.has(id),
+    );
     runtime.stageToolInput(
       ctx,
       r,
-      r.items.some(({ id }) => ctx.subjectChecklist?.activityIds.has(id))
-        ? () => noteChecklistRead(runtime, ctx, r.items)
+      checklist || videos.size
+        ? () => {
+            if (checklist) noteChecklistRead(runtime, ctx, r.items);
+            for (const [id, version] of videos)
+              (ctx.videoPresented ??= new Map()).set(id, version);
+          }
         : undefined,
       r.items,
     );

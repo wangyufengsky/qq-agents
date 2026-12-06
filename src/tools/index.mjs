@@ -1,6 +1,6 @@
 import { dreamReadDefinitions, dreamTool } from "./dream.mjs";
 import { DREAM_SUBMIT, DREAM_STORY } from "./names.mjs";
-import { imageAccess, mediaLease } from "./media-lease.mjs";
+import { mediaAccess, mediaLease } from "./media-lease.mjs";
 import { safeToolFailure } from "./errors.mjs";
 import { registry } from "./registry.mjs";
 export { TOOL_NAMES, toolSpecs } from "./specs.mjs";
@@ -26,9 +26,9 @@ export async function dispatchTool(runtime, ctx, name, input, beforeHandle) {
     : definition.handler(runtime, ctx, args, name);
 }
 export function mcpResult(value) {
-  if (typeof value?.[imageAccess] === "function") {
+  if (typeof value?.[mediaAccess] === "function") {
     try {
-      value[imageAccess]();
+      value[mediaAccess]();
     } catch (error) {
       return {
         isError: true,

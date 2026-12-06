@@ -1,3 +1,5 @@
+import { VideoAssets } from "../multimodal/video-assets.mjs";
+import { videoOriginal } from "../tools/media-lease.mjs";
 import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
@@ -170,6 +172,7 @@ export class Runtime {
     });
     setChatBlockedWords(memory.db, this.config.chatBlockedWords);
     this.transports = new Map();
+    this.videoAssets = new VideoAssets();
     this.connecting = new Set();
     this.backends = new Map();
     this.backendConnections = new BackendConnections(this);
@@ -1508,6 +1511,7 @@ export class Runtime {
     }
   }
   async directToolOutput(ctx, result) {
+    result?.[videoOriginal]?.dispose();
     if (!ctx.stagedToolOutputs?.has(result)) return result;
     const { wire, receipt } = await this.finalizeToolOutput(ctx, result, {
       encode: (value) => {
@@ -1590,6 +1594,7 @@ export class Runtime {
       )
         this.assertActive(ctx);
       if (ctx.inputEpoch !== epoch) {
+        result?.[videoOriginal]?.dispose();
         ctx.stagedToolOutputs?.delete(result);
         throw Error("INPUT_EPOCH_CHANGED");
       }
@@ -1626,20 +1631,6 @@ export class Runtime {
   }
   async executeTool(ctx, name, args = {}) {
     const a = this.assertActive(ctx);
-    if (
-      ctx.videoFramesPending &&
-      [
-        DESKTOP_DECISION,
-        "video_read",
-        "qq_send",
-        "qq_send_burst",
-        "qq_draft",
-        "qq_send_file",
-        "qq_send_voice",
-        "qq_mark_read",
-      ].includes(name)
-    )
-      throw Error("VIDEO_FRAMES_PENDING");
     if (ctx.runtimeKind === "subject-social")
       this.socialRuntime.assertToolAllowed(ctx, name);
     for (const repo of privateGithubSources(ctx, this))
@@ -1919,6 +1910,7 @@ export class Runtime {
     for (const close of this.retiredResources) await cleanup(close);
     this.retiredResources.clear();
     await cleanup(() => this.lifecycle?.close());
+    await cleanup(() => this.videoAssets.close());
     await cleanup(() => this.games.close());
     await cleanup(() => this.gaia.close());
     this.stopped = true;

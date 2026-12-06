@@ -11,7 +11,7 @@ import { mcpEntrySpecs, parseMcpEntry } from "../tools/catalog.mjs";
 import { safeToolFailure } from "../tools/errors.mjs";
 import { mcpResult } from "../tools/index.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./tool-output.mjs";
-import { MAX_VIDEO_RELAY_FRAME } from "../video/policy.mjs";
+import { MAX_VIDEO_RELAY_FRAME } from "../multimodal/video-policy.mjs";
 
 export const codexDesktopBridgeName = "qq_desktop_session";
 export const codexDesktopBridgeSignature = "desktop-mcp-bridge";

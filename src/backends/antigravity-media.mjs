@@ -2,14 +2,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
-  imageAccess,
+  mediaAccess,
   mediaLease,
   mediaOriginal,
+  mediaSubmitted,
+  videoOriginal,
 } from "../tools/media-lease.mjs";
 import { animationFormat } from "../multimodal/image-format.mjs";
 import { imageAsset } from "../multimodal/image.mjs";
 import { mediaLimits, imagePreviewLimits } from "../multimodal/limits.mjs";
+import { writeMediaStream } from "../multimodal/download.mjs";
 
 const extensions = new Map([
   ["image/png", "png"],
@@ -19,7 +23,7 @@ const extensions = new Map([
 ]);
 
 /** @typedef {import("../multimodal/contract.mjs").MediaAsset<"image">} Image */
-/** @typedef {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number}} Grant */
+/** @typedef {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number, kind?: "video"}} Grant */
 
 export class AntigravityMedia {
   /** @param {string} [root] @param {boolean} [acp] */
@@ -28,9 +32,10 @@ export class AntigravityMedia {
     this.acp = acp;
     /** @type {string | null} */
     this.directory = null;
-    /** @type {{grant: Grant, check: (() => void) | null}[]} */
+    /** @type {{grant: Grant, check: (() => void) | null, submitted?: () => void, identity?: symbol}[]} */
     this.files = [];
     this.delivered = 0;
+    this.fileSequence = 0;
     this.bytes = 0;
     this.closed = false;
   }
@@ -73,17 +78,68 @@ export class AntigravityMedia {
       }
     });
   }
-  /** @param {any} result @param {AbortSignal} signal */
-  async fromTool(result, signal) {
+  /** @param {any} result @param {AbortSignal} signal @param {boolean} [video] */
+  async fromTool(result, signal, video = false) {
     if (this.closed || signal.aborted) throw Error("ANTIGRAVITY_TURN_INACTIVE");
     if (result.isError) return result;
     const access =
-      result[imageAccess] ??
+      result[mediaAccess] ??
       (typeof result[mediaLease] === "function"
         ? () => {
             if (!result[mediaLease]()) throw Error("ANTIGRAVITY_TURN_INACTIVE");
           }
         : null);
+    if (this.acp && result[videoOriginal]) {
+      /** @type {import("../multimodal/contract.mjs").MediaAsset<"video"> & {identity: symbol, dispose: () => void}} */
+      const asset = result[videoOriginal];
+      try {
+        access?.();
+        const existing = this.files.find(
+          ({ identity }) => identity === asset.identity,
+        );
+        if (existing) {
+          existing.check = access;
+          existing.submitted = result[mediaSubmitted];
+          return this.#videoPath(result, existing.grant.path);
+        }
+        if (
+          asset.size > mediaLimits.nativeVideoBytes ||
+          this.delivered >= 32 ||
+          this.bytes + asset.size > mediaLimits.antigravityTurnBytes
+        )
+          throw Error("ANTIGRAVITY_MEDIA_LIMIT");
+        const file = path.join(this.prepare(), `video-${randomUUID()}.mp4`);
+        this.fileSequence++;
+        this.delivered++;
+        this.bytes += asset.size;
+        try {
+          const { bytes } = await writeMediaStream(asset.open(), file, {
+            signal,
+            maxBytes: asset.size,
+          });
+          if (bytes !== asset.size) throw Error("ANTIGRAVITY_MEDIA_FAILED");
+          if (this.closed || signal.aborted)
+            throw Error("ANTIGRAVITY_TURN_INACTIVE");
+          access?.();
+          fs.chmodSync(file, 0o400);
+          const { dev, ino, mtimeMs } = fs.statSync(file);
+          this.files.push({
+            grant: { kind: "video", path: file, bytes, dev, ino, mtimeMs },
+            check: access,
+            submitted: result[mediaSubmitted],
+            identity: asset.identity,
+          });
+        } catch (error) {
+          this.delivered--;
+          this.bytes -= asset.size;
+          fs.rmSync(file, { force: true });
+          throw error;
+        }
+        return this.#videoPath(result, file);
+      } finally {
+        asset.dispose();
+      }
+    }
     access?.();
 
     /** @type {{asset: Image, frames: boolean} | undefined} */
@@ -96,7 +152,7 @@ export class AntigravityMedia {
         : result.content;
     const images = this.#images({ content }).map(({ part, asset }) => ({
       asset,
-      check: part[imageAccess] ?? access,
+      check: part[mediaAccess] ?? access,
     }));
     const items = original
       ? [{ asset: original.asset, check: access }, ...images]
@@ -108,7 +164,7 @@ export class AntigravityMedia {
     );
     if (
       this.delivered + items.length > 32 ||
-      this.bytes + bytes > 64 * 1024 * 1024
+      this.bytes + bytes > mediaLimits.antigravityTurnBytes
     )
       throw Error("ANTIGRAVITY_MEDIA_LIMIT");
 
@@ -117,11 +173,11 @@ export class AntigravityMedia {
     /** @type {typeof this.files} */
     const created = [];
     try {
-      for (const [index, { asset, check }] of items.entries()) {
+      for (const { asset, check } of items) {
         const extension = extensions.get(asset.mimeType);
         const file = path.join(
           this.prepare(),
-          `image-${this.delivered + index + 1}.${extension}`,
+          `image-${++this.fileSequence}.${extension}`,
         );
         const fd = fs.openSync(file, "wx", 0o400);
         paths.push(file);
@@ -134,6 +190,7 @@ export class AntigravityMedia {
         created.push({
           grant: { path: file, bytes: asset.bytes.length, dev, ino, mtimeMs },
           check,
+          submitted: this.acp && video ? result[mediaSubmitted] : undefined,
         });
       }
     } catch (error) {
@@ -172,6 +229,27 @@ export class AntigravityMedia {
         }),
       ],
     };
+  }
+  /** @param {any} result @param {string} file */
+  #videoPath(result, file) {
+    return {
+      ...result,
+      content: [
+        ...result.content,
+        {
+          type: "text",
+          text: `Call native read_file with Path=${JSON.stringify(file)} in this turn to inspect this video. The path and metadata contain no video evidence.`,
+        },
+      ],
+    };
+  }
+  /** @param {string} path */
+  completeRead(path) {
+    const file = this.files.find(({ grant }) => grant.path === path);
+    if (!file?.submitted) return;
+    const submitted = file.submitted;
+    file.submitted = undefined;
+    submitted();
   }
   catalog() {
     this.files = this.files.filter(({ grant, check }) => {

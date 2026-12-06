@@ -1,9 +1,11 @@
+import { writeMediaStream } from "../multimodal/download.mjs";
+
 // NapCat's native attachment stream does not depend on PacketBackend. Use only
 // an observed attachment ID, never a model-supplied URL or gateway local path.
 export async function downloadFileStream(
   bot,
   fileId,
-  { maxBytes, signal, sizeHintOnly = false },
+  { maxBytes, signal, destination, sizeHintOnly = false },
 ) {
   if (typeof fileId !== "string" || !fileId || fileId.length > 1024)
     throw Error("FILE_SOURCE_DENIED");
@@ -11,9 +13,9 @@ export async function downloadFileStream(
     throw Error("FILE_TOO_LARGE");
   const deadline = AbortSignal.timeout(60000);
   const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  const chunks = [];
   let pending = Buffer.alloc(0),
     bytes = 0,
+    count = 0,
     wireBytes = 0,
     expected = null,
     completed = false;
@@ -45,7 +47,7 @@ export async function downloadFileStream(
     } else if (data?.data_type === "file_chunk" && data.type === "stream") {
       if (
         expected === null ||
-        data.index !== chunks.length ||
+        data.index !== count ||
         typeof data.data !== "string" ||
         !data.data.length
       )
@@ -59,15 +61,16 @@ export async function downloadFileStream(
         (!sizeHintOnly && bytes + chunk.length > expected)
       )
         fail();
-      chunks.push(chunk);
       bytes += chunk.length;
+      count++;
+      return chunk;
     } else if (
       data?.data_type === "file_complete" &&
       data.type === "response"
     ) {
       if (
         expected === null ||
-        data.total_chunks !== chunks.length ||
+        data.total_chunks !== count ||
         data.total_bytes !== bytes ||
         (!sizeHintOnly && bytes !== expected)
       )
@@ -91,21 +94,33 @@ export async function downloadFileStream(
       await response.body?.cancel();
       throw Error("FILE_DOWNLOAD_HTTP_ERROR");
     }
-    for await (const chunk of response.body) {
-      combined.throwIfAborted();
-      wireBytes += chunk.length;
-      if (wireBytes > Math.ceil((maxBytes * 4) / 3) + 1024 * 1024) fail();
-      pending = Buffer.concat([pending, chunk]);
-      let end;
-      while ((end = pending.indexOf(10)) !== -1) {
-        frame(pending.subarray(0, end));
-        pending = pending.subarray(end + 1);
+    async function* body() {
+      for await (const chunk of response.body) {
+        combined.throwIfAborted();
+        wireBytes += chunk.length;
+        const overhead = Math.ceil(maxBytes / 65536) * 400 + 1024 * 1024;
+        if (wireBytes > Math.ceil((maxBytes * 4) / 3) + overhead) fail();
+        pending = Buffer.concat([pending, chunk]);
+        let end;
+        while ((end = pending.indexOf(10)) !== -1) {
+          const decoded = frame(pending.subarray(0, end));
+          pending = pending.subarray(end + 1);
+          if (decoded) yield decoded;
+        }
+        if (pending.length > 128 * 1024) fail();
       }
-      if (pending.length > 128 * 1024) fail();
+      combined.throwIfAborted();
+      const decoded = frame(pending);
+      if (decoded) yield decoded;
+      if (!completed) fail();
     }
-    combined.throwIfAborted();
-    frame(pending);
-    if (!completed) fail();
+    if (destination)
+      return await writeMediaStream(body(), destination, {
+        signal: combined,
+        maxBytes,
+      });
+    const chunks = [];
+    for await (const chunk of body()) chunks.push(chunk);
     return { buffer: Buffer.concat(chunks, bytes) };
   } catch (error) {
     if (combined.aborted)

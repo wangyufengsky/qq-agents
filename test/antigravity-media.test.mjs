@@ -10,7 +10,7 @@ import { safeToolFailure } from "../src/tools/errors.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { gif } from "./gif-fixture.mjs";
-import { imageAccess, mediaOriginal } from "../src/tools/media-lease.mjs";
+import { mediaAccess, mediaOriginal } from "../src/tools/media-lease.mjs";
 const image = (colors) => ({
   type: "image",
   mimeType: "image/png",
@@ -188,11 +188,11 @@ test("equal pixels from separately authorized sources get different native paths
     content: [
       {
         ...first,
-        [imageAccess]: () => {
+        [mediaAccess]: () => {
           if (revoked) throw Error("IMAGE_SOURCE_RECALLED");
         },
       },
-      { ...first, [imageAccess]: () => {} },
+      { ...first, [mediaAccess]: () => {} },
     ],
   });
   const [a, b] = media.catalog();

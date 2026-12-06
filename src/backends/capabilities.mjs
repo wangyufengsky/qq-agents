@@ -22,3 +22,8 @@ export function supportsMessageImages(backend) {
     (c.type === "antigravity" && c.cliProtocol === "acp")
   );
 }
+
+/** @param {any} backend */
+export function supportsNativeVideo(backend) {
+  return backend?.type === "antigravity" && backend.cliProtocol === "acp";
+}

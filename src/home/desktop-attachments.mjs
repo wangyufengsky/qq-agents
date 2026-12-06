@@ -1,20 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { extname, join } from "node:path";
-import { mkdtemp, rm, open } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import {
-  MAX_DESKTOP_VIDEO_BYTES,
-  probeVideo,
-  VIDEO_EXTENSIONS,
-} from "../video/frames.mjs";
+import { extname } from "node:path";
+import { prepareVideoAsset } from "../multimodal/video-assets.mjs";
+import { writeMediaStream } from "../multimodal/download.mjs";
 import { z } from "zod";
 import { supportsMessageImages } from "../backends/capabilities.mjs";
-import { videoVision } from "../video/policy.mjs";
+import { videoVision } from "../multimodal/video-policy.mjs";
 import { containsCredential } from "../core/secrets.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { prepareImage, imageAsset, imageTiming } from "../multimodal/image.mjs";
 import { imagePart } from "../multimodal/contract.mjs";
-import { mediaLimits } from "../multimodal/limits.mjs";
+import { mediaLimits, videoFormats } from "../multimodal/limits.mjs";
 import {
   desktopRoleToolsEnabled,
   desktopToolAvailable,
@@ -23,13 +18,6 @@ import {
 const MAX_SOURCE_BYTES = mediaLimits.imageBytes;
 const MAX_TEXT_BYTES = 12 * 1024;
 const MAX_CACHED = 8;
-const VIDEO_TTL = 10 * 60_000;
-const videoFormats = new Map([
-  ["mp4", "video/mp4"],
-  ["mov", "video/quicktime"],
-  ["webm", "video/webm"],
-  ["mkv", "video/x-matroska"],
-]);
 const videoUploadSchema = z
   .object({
     client: z.string().uuid(),
@@ -57,62 +45,54 @@ export function parseDesktopVideo(headers) {
     requestId: headers["x-desktop-request-id"],
     name,
   });
-  const extension = extname(name).slice(1).toLowerCase();
+  const mimeType = videoFormats.get(extname(name).slice(1).toLowerCase());
   const bytes = Number(headers["content-length"]);
   if (
     !data.success ||
-    !VIDEO_EXTENSIONS.includes(extension) ||
+    !mimeType ||
     /[/\\\p{Cc}\p{Cf}]/u.test(name) ||
     containsCredential(name) ||
     !Number.isSafeInteger(bytes) ||
     bytes < 1 ||
-    bytes > MAX_DESKTOP_VIDEO_BYTES ||
+    bytes > mediaLimits.videoBytes ||
     headers["content-type"] !== "application/octet-stream"
   )
     throw Error("DESKTOP_ATTACHMENT_INVALID");
-  return { ...data.data, mimeType: videoFormats.get(extension), bytes };
+  return { ...data.data, mimeType, bytes };
 }
 
 export async function spoolDesktopVideo(upload, request, check) {
   const signal = AbortSignal.timeout(120_000);
-  const abort = () => request.destroy();
-  signal.addEventListener("abort", abort, { once: true });
-  const dir = await mkdtemp(join(tmpdir(), "qq-desktop-video-"));
-  const drop = () =>
-    rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
-  const file = join(dir, "video");
-  let kept = false;
+  let video;
   try {
-    const out = await open(file, "wx", 0o600);
-    let length = 0;
-    try {
-      for await (const chunk of request) {
-        signal.throwIfAborted();
-        check();
-        length += chunk.length;
-        if (length > upload.bytes) throw Error("DESKTOP_ATTACHMENT_INVALID");
-        await out.writeFile(chunk);
+    video = await prepareVideoAsset(async (file) => {
+      try {
+        const { bytes } = await writeMediaStream(request, file, {
+          check,
+          signal,
+          maxBytes: upload.bytes,
+        });
+        if (bytes !== upload.bytes) throw Error("DESKTOP_ATTACHMENT_INVALID");
+      } catch (error) {
+        if (error.message === "FILE_TOO_LARGE")
+          throw Error("DESKTOP_ATTACHMENT_INVALID", { cause: error });
+        throw error;
       }
-    } finally {
-      await out.close();
-    }
-    if (length !== upload.bytes) throw Error("DESKTOP_ATTACHMENT_INVALID");
+      check();
+    }, signal);
     check();
-    const duration = await probeVideo(file, AbortSignal.timeout(10_000));
-    check();
-    kept = true;
     return {
       meta: Object.freeze({
         id: randomUUID(),
         name: upload.name,
         mimeType: upload.mimeType,
-        bytes: length,
+        bytes: video.size,
       }),
-      video: { file, duration, drop },
+      video,
     };
-  } finally {
-    signal.removeEventListener("abort", abort);
-    if (!kept) await drop();
+  } catch (error) {
+    await video?.drop();
+    throw error;
   }
 }
 export const MAX_DESKTOP_ATTACHMENT_BODY =
@@ -162,10 +142,12 @@ export function parseDesktopAttachment(input) {
 
 export class DesktopAttachments {
   #entries = new Map();
+  #videoObservation = 0;
   busy = false;
 
-  constructor({ unified = false } = {}) {
+  constructor({ unified = false, videoAssets } = {}) {
     this.unified = unified;
+    this.videoAssets = videoAssets;
   }
 
   canReceive(config, agent, kind) {
@@ -285,19 +267,17 @@ export class DesktopAttachments {
         .map((agent) => [agent.id, visits.get(agent.id)]),
     );
     if (!recipients.size) throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
-    this.#entries.set(entry.meta.id, { ...entry, recipients });
+    const { video, ...stored } = entry;
+    const videoKey = video ? `desktop:${entry.meta.id}` : undefined;
+    if (videoKey) this.videoAssets.put(videoKey, video);
+    this.#entries.set(entry.meta.id, { ...stored, videoKey, recipients });
     try {
       // The room can prepare a model turn synchronously during publication.
       if (!send(entry.meta)) throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
     } catch (error) {
-      this.#entries.delete(entry.meta.id);
+      this.discard(entry.meta.id);
       throw error;
     }
-    if (entry.video)
-      this.#entries.get(entry.meta.id).timer = setTimeout(
-        () => this.discard(entry.meta.id),
-        VIDEO_TTL,
-      ).unref();
     if (this.#entries.size > MAX_CACHED)
       this.discard(this.#entries.keys().next().value);
   }
@@ -305,8 +285,7 @@ export class DesktopAttachments {
   discard(id) {
     const entry = this.#entries.get(id);
     this.#entries.delete(id);
-    clearTimeout(entry?.timer);
-    void entry?.video?.drop();
+    if (entry?.videoKey) this.videoAssets.drop(entry.videoKey);
   }
 
   clear() {
@@ -315,28 +294,33 @@ export class DesktopAttachments {
 
   rememberVideo(id, agent, visit) {
     const entry = this.#entries.get(id);
-    if (visit && entry?.video && entry.recipients.get(agent) === visit)
-      (entry.viewed ??= new Set()).add(agent);
+    if (this.videoFor(id, agent, visit))
+      (entry.viewed ??= new Map()).set(agent, ++this.#videoObservation);
   }
 
   recentVideo(config, agent, visit) {
     if (!visit || !this.canReceive(config, agent, "video")) return;
-    const entry = [...this.#entries.values()].findLast(
-      (item) =>
-        item.viewed?.has(agent.id) && item.recipients.get(agent.id) === visit,
-    );
-    if (entry)
-      return {
-        sourceId: entry.meta.id,
-        name: entry.meta.name,
-        durationMs: entry.video.duration,
+    let recent;
+    let latest = 0;
+    for (const { meta, viewed } of this.#entries.values()) {
+      const observed = viewed?.get(agent.id) ?? 0;
+      if (observed <= latest) continue;
+      const asset = this.videoFor(meta.id, agent.id, visit);
+      if (!asset) continue;
+      latest = observed;
+      recent = {
+        sourceId: meta.id,
+        name: meta.name,
+        durationMs: asset.info.duration,
       };
+    }
+    return recent;
   }
 
-  videoFor(id, agent, visit) {
+  videoFor(id, agent, visit, held) {
     const entry = this.#entries.get(id);
-    return visit && entry?.recipients.get(agent) === visit
-      ? entry.video
+    return visit && entry?.videoKey && entry.recipients.get(agent) === visit
+      ? (held ?? this.videoAssets.get(entry.videoKey))
       : undefined;
   }
 
@@ -354,11 +338,12 @@ export class DesktopAttachments {
         // A history lookup or a later visit carries only the public descriptor.
         if (!visit || entry?.recipients.get(agent.id) !== visit)
           return { ...metadata, contentUnavailable: true };
-        if (entry.video && this.canReceive(config, agent, "video")) {
+        const video = entry.videoKey && this.videoAssets.get(entry.videoKey);
+        if (video && this.canReceive(config, agent, "video")) {
           videoIds.add(metadata.id);
           return {
             ...metadata,
-            durationMs: entry.video.duration,
+            durationMs: video.info.duration,
             videoAvailable: true,
           };
         }

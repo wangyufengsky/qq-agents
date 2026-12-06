@@ -37,6 +37,21 @@ export function currentHumanRequest(runtime, ctx, id) {
     : null;
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} id */
+export function presentedHumanInput(runtime, ctx, id) {
+  const row = humanInput(runtime, ctx, id);
+  return row &&
+    (ctx.presentedInput?.get(id) ?? ctx.videoPresented?.get(id)) ===
+      semanticInputVersion(row) &&
+    recallBoundary(runtime, ctx).allowed({
+      id,
+      conversation: row.conversation,
+      payload: JSON.parse(row.payload),
+    })
+    ? row
+    : null;
+}
+
 /** @param {any} runtime @param {any} ctx @param {any[]} items */
 export function observeInput(runtime, ctx, items) {
   const mem = runtime.memory.bind(ctx.agentId);

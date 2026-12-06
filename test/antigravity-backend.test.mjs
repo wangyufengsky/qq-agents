@@ -352,16 +352,55 @@ test("ACP reply entry forwards original arguments only to permitted reply tools"
   }
 });
 
-test("ACP video entry forwards only the current video action through the normal validator", async (t) => {
+test("ACP video entry validates requests and commits audio-only results without a native read", async (t) => {
   const fixture = setup(t, "success", temp(t), {
     fakeChild: true,
     cliProtocol: "acp",
   });
+  const audioOnly = {
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({
+          pictureStatus: "no-video-in-range",
+          frames: [],
+        }),
+      },
+    ],
+  };
+  const frame = {
+    content: [
+      ...audioOnly.content,
+      {
+        type: "image",
+        mimeType: "image/png",
+        data: colorGrid(["blue", "red", "yellow", "green"]).toString("base64"),
+      },
+    ],
+  };
+  const committed = [];
   const { run, inputSubmitted } = startFakeTurn(fixture, {
     tools: toolSpecs(["board_read", "video_read"]),
     async callTool(name, args) {
       fixture.calls.push({ name, args });
+      if (args.startMs === 2200) return audioOnly;
+      if (args.startMs === 100) return frame;
       throw Error("VIDEO_SOURCE_DENIED");
+    },
+    async finalizeToolOutput(result, { encode }) {
+      const output = await encode(result);
+      return {
+        ...output,
+        receipt:
+          result === audioOnly
+            ? "audio"
+            : result === frame
+              ? "frame"
+              : undefined,
+      };
+    },
+    commitToolOutput(receipt, text) {
+      if (receipt) committed.push({ receipt, text });
     },
   });
   await inputSubmitted;
@@ -384,9 +423,12 @@ test("ACP video entry forwards only the current video action through the normal 
     ).json();
     assert.deepEqual(
       tools.map(({ name }) => name),
-      ["board_read", "qq_video_call", "qq_tool_call"],
+      ["board_read", "video_read", "qq_tool_call"],
     );
-    assert.deepEqual(tools[1].inputSchema.properties.name.enum, ["video_read"]);
+    assert.deepEqual(tools[1].inputSchema.properties.action.enum, [
+      "overview",
+      "rewatch",
+    ]);
     const args = {
       action: "rewatch",
       sourceId: "00000000-0000-4000-8000-000000000241",
@@ -394,30 +436,30 @@ test("ACP video entry forwards only the current video action through the normal 
       startMs: 1000,
       endMs: 2000,
     };
-    assert.equal((await call("video_read", args)).status, 403);
+    assert.equal((await call("qq_video_call", args)).status, 403);
     assert.equal(
-      (await call("qq_video_call", { name: "board_read", argumentsJson: "{}" }))
+      (await fetch(`${endpoint}/video-frames`, { method: "POST", headers }))
         .status,
-      403,
+      404,
     );
-    const invalid = await (
-      await call("qq_video_call", { name: "video_read", argumentsJson: "[]" })
-    ).json();
-    assert.equal(
-      JSON.parse(invalid.content[0].text).code,
-      "INVALID_TOOL_ARGUMENTS",
-    );
-    const response = await (
-      await call("qq_video_call", {
-        name: "video_read",
-        argumentsJson: JSON.stringify(args),
-      })
-    ).json();
+    const response = await (await call("video_read", args)).json();
     assert.equal(
       JSON.parse(response.content[0].text).code,
       "VIDEO_SOURCE_DENIED",
     );
     assert.deepEqual(fixture.calls, [{ name: "video_read", args }]);
+    const sampled = await (
+      await call("video_read", { ...args, startMs: 100 })
+    ).json();
+    assert.match(sampled.content[1].text, /native read_file/);
+    assert.deepEqual(committed, []);
+    const tail = await (
+      await call("video_read", { ...args, startMs: 2200, endMs: 2900 })
+    ).json();
+    assert.deepEqual(tail, audioOnly);
+    assert.deepEqual(committed, [
+      { receipt: "audio", text: audioOnly.content[0].text },
+    ]);
   } finally {
     child.emitFrames(
       ...successfulFrames("00000000-0000-4000-8000-000000000240"),

@@ -4,6 +4,7 @@ import {
   worldProposalFeedbackPending,
 } from "../core/world-proposal-dispatch.mjs";
 import { gardenSnapshotAttachment } from "./desktop-attachments.mjs";
+import { releaseVideoTransfers } from "../multimodal/video-assets.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { beginDesktopContext } from "./desktop-context.mjs";
 import { roleRest } from "../core/role-rest.mjs";
@@ -153,7 +154,10 @@ export async function runDesktopTurn(host, request, sourceSignal) {
     throw error;
   } finally {
     try {
-      if (ctx) runtime.capabilities.delete(ctx.token);
+      if (ctx) {
+        releaseVideoTransfers(ctx);
+        runtime.capabilities.delete(ctx.token);
+      }
       if (exchange) await exchange.finish(failure);
     } finally {
       if (ctx && runtime.running.get(key) === ctx) runtime.running.delete(key);
