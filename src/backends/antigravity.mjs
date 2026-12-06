@@ -1802,13 +1802,23 @@ export class AntigravityBackend {
             .find((line) => acpFailureCategories.has(line));
         if (acpCode === "ANTIGRAVITY_ACP_SESSION_UNAVAILABLE")
           throw new SessionUnavailableFailure(acpCode);
-        if (acpCode)
-          throw new BackendTurnFailure(
+        if (acpCode) {
+          const failure = new BackendTurnFailure(
             "antigravity",
             acpCode,
             /** @type {string} */ (acpFailureCategories.get(acpCode)),
             "",
           );
+          failure.sessionReusable =
+            acpSessionBound &&
+            !["response-stream", "cancelled"].includes(failure.category);
+          throw failure;
+        }
+        if (
+          acp &&
+          diagnostic.split(/\r?\n/).includes("ANTIGRAVITY_PROTOCOL_ERROR")
+        )
+          throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
         throw antigravityFailure(diagnostic, undefined, hookDenied);
       }
       let rejectCancelled = () => {};
@@ -1871,6 +1881,7 @@ export class AntigravityBackend {
               : "failed",
       });
       if (
+        !acp &&
         params.session &&
         !(error instanceof SessionUnavailableFailure) &&
         !params.signal.aborted &&
@@ -1879,28 +1890,18 @@ export class AntigravityBackend {
       )
         throw new SessionPreparationFailure(error);
       if (
-        (acp && error instanceof SessionUnavailableFailure) ||
+        (acp &&
+          !(error instanceof BackendTurnFailure && error.sessionReusable)) ||
         (!acp && !params.desktopUnified)
       ) {
         if (fs.existsSync(binding)) managedFile(binding, "{}\n");
         params.saveSession(null);
-      } else if (acpSessionBound && !params.signal.aborted) {
-        const failure =
-          error instanceof BackendTurnFailure
-            ? error
-            : new BackendTurnFailure(
-                "antigravity",
-                "TURN_FAILED",
-                "response-stream",
-                "",
-              );
-        failure.sessionReusable = true;
+      } else if (acp) {
         diagnosticEvent({
           origin: "finalization",
           phase: "settled",
           sessionDisposition: "retained",
         });
-        throw failure;
       }
       throw error;
     } finally {

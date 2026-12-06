@@ -11,12 +11,11 @@ export const mediaLimits = Object.freeze({
 
 export const imagePreviewLimits = Object.freeze({
   frames: 12,
+  overviewFrames: 10,
   resultBytes: 8 * MiB,
   animationEdge: 512,
   inputTimeoutMs: 18_000,
   inputFrameTokens: 1024,
   inputImages: 8,
   desktopCaptureBytes: 4 * MiB,
-  acpInlineBytes: 256 * 1024,
-  acpInlineEdge: 1024,
 });

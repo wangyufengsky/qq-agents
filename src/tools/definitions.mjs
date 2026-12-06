@@ -369,7 +369,7 @@ export const definitions = {
     z.object({ minutes: z.number().int().min(0).max(10080) }).strict(),
   ],
   qq_image_read: [
-    "读取某条经历的图片或图片文件附件。id须是包含附件的经历ID；默认优先image，无image时读file，也可用source指定，index从0开始按该类型计数。file需要file_download工具和文件接收权限。GIF、APNG和动态WebP返回按时间抽取的多帧及时间信息；animation可指定时间段或连续逐帧分页。Antigravity ACP通常直返预览，detail=original可要求本轮按该素材授权的原生读取路径；只有拿到像素后才能描述，complete=false表示没有展示全部帧。",
+    "读取某条经历的图片或图片文件附件。id须是包含附件的经历ID；默认优先image，无image时读file，也可用source指定，index从0开始按该类型计数。file需要file_download工具和文件接收权限。GIF、APNG和动态WebP返回按时间抽取的多帧及时间信息；animation可指定时间段或连续逐帧分页。Antigravity ACP直返预览，detail=original可获得本轮授权的同源原件路径，动图另附带时间信息的抽帧；只有拿到像素后才能描述，complete=false表示没有展示全部帧。",
     z
       .object({
         id: str,
@@ -395,7 +395,7 @@ export const definitions = {
       .strict(),
   ],
   sticker_read: [
-    "查看自己已读取或收藏的图片；动图默认时间抽样，animation.mode=frames按next分页，也可指定时间段。复用原始mediaId，无需重新下载。Antigravity ACP可用detail=original获取本轮按该素材授权的原生读取路径。",
+    "查看自己已读取或收藏的图片；动图默认时间抽样，animation.mode=frames按next分页，也可指定时间段。复用原始mediaId，无需重新下载。Antigravity ACP可用detail=original获取本轮授权的同源原件路径，动图另附带时间信息的抽帧。",
     z
       .object({
         mediaId: str,

@@ -560,6 +560,17 @@ test("ACP retains a session after a rejected turn and clears it after a native m
   code = "ANTIGRAVITY_ACP_SESSION_UNAVAILABLE";
   await assert.rejects(backend.run({ ...params, session }), { message: code });
   assert.equal(session, null);
+
+  code = undefined;
+  await backend.run(params);
+  assert.equal(session.id, id);
+  code = "ANTIGRAVITY_PROTOCOL_ERROR";
+  await assert.rejects(backend.run({ ...params, session }), (error) => {
+    assert.equal(error.message, code);
+    assert.equal(error.code, undefined);
+    return true;
+  });
+  assert.equal(session, null);
 });
 
 test("ACP pre-registers permitted reply and video tools in the native catalogue", async (t) => {

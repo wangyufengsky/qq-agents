@@ -248,6 +248,86 @@ test("preparation deadline cancels its IO without cancelling the text turn", asy
   assert.equal(f.runtime.media.activeDownloads, 0);
 });
 
+test("a fast image keeps its pixels when its concurrent download reaches the deadline", async (t) => {
+  const f = await setup(t, { count: 2 });
+  const bytes = colorGrid(["red", "green", "blue", "yellow"]);
+  const pending = Promise.withResolvers();
+  let slowSettled = false;
+  const prepared = f.runtime.media.prepare.bind(f.runtime.media);
+  const prepare = t.mock.method(
+    f.runtime.media,
+    "prepare",
+    (asset, options) => {
+      assert.equal(slowSettled, false);
+      return prepared(asset, options);
+    },
+  );
+  let count = 0;
+  f.runtime.agent(f.ctx.agentId).behavior.imageInput.timeoutMs = 1000;
+  f.runtime.media.fetchBuffer = async (_url, _limit, { signal }) => {
+    if (++count === 1) return bytes;
+    signal.addEventListener(
+      "abort",
+      () => {
+        slowSettled = true;
+        pending.reject(Error("ABORTED"));
+      },
+      { once: true },
+    );
+    return pending.promise;
+  };
+  const result = await f.prepare();
+  assert.equal(prepare.mock.callCount(), 1);
+  assert.deepEqual(Buffer.from(result.images[0].data, "base64"), bytes);
+  assert.match(result.images[1].label, /第 2 张图.*图片准备超时/);
+  assert.equal(result.images[1].data, undefined);
+});
+
+test("source order and byte budget exclude the second image from private read and taint", async (t) => {
+  const f = await setup(t);
+  const second = colorGrid(["blue", "red", "yellow", "green"]);
+  const first = colorGrid(["red", "blue", "green", "yellow"]);
+  const requested = Promise.withResolvers();
+  f.runtime.agent(f.ctx.agentId).behavior.imageInput.maxBytes = Math.max(
+    first.length,
+    second.length,
+  );
+  f.runtime.media.fetchBuffer = async (url) => {
+    if (url.endsWith("/second.png")) {
+      requested.resolve();
+      return second;
+    }
+    await requested.promise;
+    return first;
+  };
+  await f.runtime.ingest(
+    "qq-0",
+    raw(43, {
+      message: [
+        { type: "image", data: { url: "https://example.com/second.png" } },
+      ],
+    }),
+  );
+  const row = f.store.db
+    .prepare(
+      "SELECT * FROM events WHERE agent_id='agent-0' AND message_id='43' AND kind='message.received'",
+    )
+    .get();
+  f.prepared.newMessages.push(
+    f.store.bind(f.ctx.agentId).event(row, f.ctx.conversation),
+  );
+  f.ctx.persistTaint = t.mock.fn();
+  const result = await f.prepare();
+  assert.deepEqual(Buffer.from(result.images[0].data, "base64"), first);
+  assert.equal(result.images[0].eventId, f.row.id);
+  assert.equal(result.images[1].eventId, row.id);
+  assert.match(result.images[1].label, /图片总大小超限/);
+  assert.equal(result.images[1].data, undefined);
+  assert(f.ctx.privateRead.has(f.row.id));
+  assert.equal(f.ctx.privateRead.has(row.id), false);
+  assert.equal(f.ctx.persistTaint.mock.callCount(), 2);
+});
+
 for (const revoke of ["tool", "source", "switch"])
   test(`rechecks ${revoke} immediately before native submission`, async (t) => {
     const f = await setup(t);

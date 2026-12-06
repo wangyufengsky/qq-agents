@@ -385,7 +385,7 @@ export async function runAcp(
         videoBatches < maxVideoBatches ? await takeVideoFrames() : [];
       // Claim the screen last so no unrelated media request delays its prompt.
       const frame = options.desktopScreen ? await takeDesktopFrame() : null;
-      if (closed) throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
+      if (closed) throw Error(acpFailure("", undefined, stderr));
       if (!frame && !video.length) break;
       if (video.length) videoBatches++;
       const parts = [

@@ -102,7 +102,7 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
       });
   }
   /** @param {typeof work[number]} job */
-  const fetchImage = async ({ event, item }) => {
+  const prepareImage = async ({ event, item }) => {
     if (!event) return null;
     if (!canRead()) {
       item.label += "：未附上，图片读取未获授权。";
@@ -110,8 +110,6 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
     }
     if (signal.aborted) throw Error("ABORTED");
     boundary.assertId(item.eventId);
-    ctx.privateRead.add(item.eventId);
-    taintMedia(ctx, event);
     /** @type {import("../multimodal/contract.mjs").MediaAsset<"image"> | undefined} */
     let asset;
     const media = await readEventImage(
@@ -127,7 +125,20 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
       },
       signal,
     );
-    return { media, asset };
+    if (signal.aborted) throw Error("ABORTED");
+    if (!source(item.eventId) || !canRead())
+      throw Error("IMAGE_INPUT_UNAVAILABLE");
+    const view = await runtime.media.prepare(asset, {
+      animation: {
+        mode: "overview",
+        limit: Math.min(policy.animationFrames, maxFrames),
+      },
+      maxEdge: policy.maxEdge,
+      maxBytes: Math.min(policy.maxBytes, imagePreviewLimits.resultBytes),
+      signal,
+    });
+    if (signal.aborted) throw Error("ABORTED");
+    return { media, view };
   };
   /** @param {import("../backends/session-contract.mjs").InputImage} item @param {unknown} error */
   const markError = (item, error) => {
@@ -136,9 +147,10 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
       error instanceof Error && knownErrorCodes.has(error.message)
         ? `（${error.message}）`
         : "";
-    item.label += signal.aborted
-      ? "：未附上，图片准备超时；可稍后读取。"
-      : `：未附上，图片准备失败${code}；可用 qq_image_read 重查。`;
+    item.label +=
+      signal.aborted && error instanceof Error && error.message === "ABORTED"
+        ? "：未附上，图片准备超时；可稍后读取。"
+        : `：未附上，图片准备失败${code}；可用 qq_image_read 重查。`;
   };
   try {
     for (let offset = 0; offset < work.length;) {
@@ -146,7 +158,7 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
       const group = work.slice(offset, offset + size);
       offset += group.length;
       const fetched = await Promise.allSettled(
-        group.map((job) => (frames < maxFrames ? fetchImage(job) : null)),
+        group.map((job) => (frames < maxFrames ? prepareImage(job) : null)),
       );
       for (const [i, job] of group.entries()) {
         const { event, item } = job;
@@ -162,51 +174,46 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
           continue;
         }
         if (!outcome.value) continue;
-        const { media, asset } = outcome.value;
+        const { media, view } = outcome.value;
         try {
-          if (signal.aborted || !source(item.eventId) || !canRead())
+          if (!source(item.eventId) || !canRead())
             throw Error("IMAGE_INPUT_UNAVAILABLE");
           const meta = runtime.media.metadata(ctx.agentId, media.id);
-          assertImageSource(runtime, ctx, meta);
-          taintMedia(ctx, meta);
-          const view = await runtime.media.prepare(asset, {
-            animation: {
-              mode: "overview",
-              limit: Math.min(policy.animationFrames, maxFrames - frames),
-            },
-            maxEdge: policy.maxEdge,
-            maxBytes: Math.min(policy.maxBytes, imagePreviewLimits.resultBytes),
-            signal,
-          });
-          if (signal.aborted || !source(item.eventId) || !canRead())
-            throw Error("IMAGE_INPUT_UNAVAILABLE");
-          assertImageSource(
-            runtime,
-            ctx,
-            runtime.media.metadata(ctx.agentId, media.id),
-          );
-          const size = view.images.reduce(
-            (
-              /** @type {number} */ n,
-              /** @type {import("../multimodal/contract.mjs").MediaAsset<"image">} */ frame,
-            ) => n + frame.bytes.length,
-            0,
-          );
-          if (bytes + size > policy.maxBytes) {
+          assertImageSource(runtime, ctx, meta, item.eventId);
+          const accepted = [];
+          for (const preview of view.images) {
+            if (
+              frames >= maxFrames ||
+              bytes + preview.bytes.length > policy.maxBytes
+            )
+              break;
+            accepted.push(preview);
+            bytes += preview.bytes.length;
+            frames++;
+          }
+          if (!accepted.length) {
             item.label += "：未附上，图片总大小超限；可用 qq_image_read 读取。";
             continue;
           }
-          bytes += size;
-          frames += view.images.length;
+          if (view.selection && accepted.length < view.images.length)
+            view.selection = {
+              ...view.selection,
+              complete: false,
+              sampled: true,
+              selected: view.selection.selected.slice(0, accepted.length),
+            };
+          ctx.privateRead.add(item.eventId);
+          taintMedia(ctx, event);
+          taintMedia(ctx, meta);
           images.pop();
-          const timing = imageTiming(view, media.id);
-          for (const [frame, preview] of view.images.entries())
+          const timing = imageTiming(view);
+          for (const [frame, preview] of accepted.entries())
             images.push({
               ...imagePart(preview),
               eventId: item.eventId,
               index: item.index,
               mediaId: media.id,
-              label: `${item.label}：已附预览${timing ? `，动图画面 ${frame + 1}/${view.images.length}` : ""}。预览可能缩小，细节可用 qq_image_read 按需读取。${frame === 0 && timing ? JSON.stringify(timing) : ""}`,
+              label: `${item.label}：已附预览${timing ? `，动图画面 ${frame + 1}/${accepted.length}` : ""}。预览可能缩小，细节可用 qq_image_read 按需读取。${frame === 0 && timing ? JSON.stringify(timing) : ""}`,
             });
         } catch (error) {
           markError(item, error);
@@ -259,6 +266,7 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
               runtime,
               ctx,
               runtime.media.metadata(ctx.agentId, item.mediaId),
+              item.eventId,
             );
           } catch {
             delete item.data;

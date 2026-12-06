@@ -10,6 +10,7 @@ import { safeToolFailure } from "../src/tools/errors.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { gif } from "./gif-fixture.mjs";
+import { imageAccess } from "../src/tools/media-lease.mjs";
 const image = (colors) => ({
   type: "image",
   mimeType: "image/png",
@@ -87,6 +88,7 @@ test("native image grants cannot read other paths, modified pixels, symlinks or 
   data[data.length - 1] ^= 1;
   fs.chmodSync(f.path, 0o600);
   fs.writeFileSync(f.path, data);
+  fs.utimesSync(f.path, new Date(0), new Date(0));
   assert.equal(antigravityToolAllowed(call(f.path), [], files), false);
   fs.rmSync(f.path);
   fs.symlinkSync(next.catalog()[0].path, f.path, "file");
@@ -131,6 +133,44 @@ test("image registration fails atomically for unsupported, animated or excessive
   assert.equal(media.catalog().length, 0);
   const failure = safeToolFailure(Error("ANTIGRAVITY_MEDIA_FORMAT"));
   assert.match(failure.hint, /pixels were not delivered/);
+});
+
+test("ACP delivers routine multi-image previews above the former average cap without registering paths", async (t) => {
+  const media = new AntigravityMedia(undefined, true);
+  t.after(() => media.close());
+  const enlarged = (image) => ({
+    ...image,
+    data: Buffer.concat([
+      Buffer.from(image.data, "base64"),
+      Buffer.alloc(150 * 1024),
+    ]).toString("base64"),
+  });
+  const result = { content: [enlarged(first), enlarged(second)] };
+  assert.equal(await project(media, result), result);
+  assert.equal(media.directory, null);
+  assert.deepEqual(media.catalog(), []);
+});
+
+test("equal pixels from separately authorized sources get different native paths", async (t) => {
+  const media = new AntigravityMedia();
+  t.after(() => media.close());
+  let revoked = false;
+  await project(media, {
+    content: [
+      {
+        ...first,
+        [imageAccess]: () => {
+          if (revoked) throw Error("IMAGE_SOURCE_RECALLED");
+        },
+      },
+      { ...first, [imageAccess]: () => {} },
+    ],
+  });
+  const [a, b] = media.catalog();
+  assert.notEqual(a.path, b.path);
+  revoked = true;
+  assert.deepEqual(media.catalog(), [b]);
+  assert.equal(fs.existsSync(a.path), false);
 });
 
 test("plain and failed results grant no native file access", async (t) => {

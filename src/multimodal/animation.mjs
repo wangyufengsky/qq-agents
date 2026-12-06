@@ -78,13 +78,7 @@ export function inspectGif(data) {
       });
       durationMs += delayMs;
       delayMs = 100;
-      if (
-        frames.length > mediaLimits.animationFrames ||
-        durationMs > mediaLimits.animationDurationMs
-      )
-        throw Error("ANIMATION_LENGTH_LIMIT");
-      if (frames.length * width * height > mediaLimits.animationPixels)
-        throw Error("ANIMATION_PIXEL_LIMIT");
+      frameBudget(frames.length, { width, height }, durationMs);
     } else {
       throw Error("INVALID_GIF");
     }
@@ -95,11 +89,12 @@ export function inspectGif(data) {
 export function selectFrames(info, options = {}) {
   const {
     mode = "overview",
-    limit = 10,
+    limit = imagePreviewLimits.overviewFrames,
     offset = 0,
     startMs = 0,
-    endMs = info.durationMs,
+    endMs: requestedEndMs = info.durationMs,
   } = options;
+  const endMs = Math.min(requestedEndMs, info.durationMs);
   if (
     !["overview", "frames"].includes(mode) ||
     !Number.isInteger(limit) ||
@@ -110,8 +105,8 @@ export function selectFrames(info, options = {}) {
     offset > mediaLimits.animationFrames ||
     !Number.isInteger(startMs) ||
     startMs < 0 ||
-    !Number.isInteger(endMs) ||
-    endMs > info.durationMs ||
+    !Number.isInteger(requestedEndMs) ||
+    startMs >= info.durationMs ||
     endMs <= startMs ||
     (mode === "overview" && offset !== 0)
   )

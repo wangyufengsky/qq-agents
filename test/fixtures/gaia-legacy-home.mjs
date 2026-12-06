@@ -65,6 +65,12 @@ export async function createLegacyHomeFixture({
     lifeRoles: { "agent-0": "world" },
   };
   for (const a of settings.agents) {
+    // Keep this configuration within the frozen source schema.
+    Object.assign(a.behavior.imageInput, {
+      timeoutMs: 6000,
+      maxBytes: 4194304,
+      maxImages: 4,
+    });
     a.subject.enabled = true;
     a.home = {
       enabled: true,

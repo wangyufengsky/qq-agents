@@ -18,7 +18,7 @@ import {
 } from "./image.mjs";
 import { downloadImage } from "./image-download.mjs";
 import { imagePart } from "./contract.mjs";
-import { mediaLimits } from "./limits.mjs";
+import { imagePreviewLimits, mediaLimits } from "./limits.mjs";
 
 const SOURCE_INDEX_TTL_MS = 60_000;
 
@@ -114,7 +114,7 @@ export class MediaAssetStore {
       syncMediaPath(location, true);
     }
     const index = this.#sourceIndexes.get(agentId);
-    if (index) this.#indexRecord(index, record);
+    if (index) this.#indexRecord(index.writes ?? index.ids, record);
     return { id, mimeType, bytes: buffer.length };
   }
   metadata(agentId, id) {
@@ -156,7 +156,24 @@ export class MediaAssetStore {
   }
   async view(agentId, id, animation, signal, asset = this.asset(agentId, id)) {
     const prepared = await this.prepare(asset, { animation, signal });
-    const timing = imageTiming(prepared, id, animation);
+    const timing = imageTiming(prepared);
+    if (timing) {
+      const { nextFrameOffset, startMs, endMs } = prepared.selection;
+      timing.nextFrameOffset = nextFrameOffset;
+      timing.next =
+        nextFrameOffset === null
+          ? null
+          : {
+              mediaId: id,
+              animation: {
+                mode: "frames",
+                offset: nextFrameOffset,
+                limit: animation?.limit ?? imagePreviewLimits.overviewFrames,
+                startMs,
+                endMs,
+              },
+            };
+    }
     const media = { id, mimeType: asset.mimeType, bytes: asset.bytes.length };
     return {
       content: [
@@ -194,21 +211,58 @@ export class MediaAssetStore {
     };
   }
   #indexRecord(index, meta) {
-    for (const { eventId, type, index: offset } of imageSources(meta))
-      if (eventId && type === "image" && Number.isInteger(offset))
-        index.ids.set(sourceKey(eventId, offset), meta.id);
+    for (const source of imageSources(meta)) {
+      const eventId = source.eventId || source.sourceEventId;
+      if (eventId && source.type === "image" && Number.isInteger(source.index))
+        index.set(sourceKey(eventId, source.index), meta.id);
+    }
   }
-  cachedSource(agentId, eventId, index, authorize) {
+  async #rebuild(agentId, index) {
+    const dirs = [this.root, this.worldRoot].map((root) =>
+      this.dir(agentId, root),
+    );
+    const records = await Promise.all(
+      dirs.map(async (dir) => {
+        try {
+          return (await fs.promises.readdir(dir))
+            .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
+            .map((file) => path.join(dir, file));
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          return [];
+        }
+      }),
+    );
+    const files = records.flat();
+    for (let offset = 0; offset < files.length; offset += 32) {
+      const batch = await Promise.all(
+        files.slice(offset, offset + 32).map(async (file) => {
+          try {
+            return JSON.parse(await fs.promises.readFile(file, "utf8"));
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (const meta of batch) if (meta) this.#indexRecord(index.ids, meta);
+    }
+    // Merge observations published while disk reads were outstanding.
+    for (const [key, id] of index.writes) index.ids.set(key, id);
+    index.writes = null;
+    index.expiresAt = Date.now() + SOURCE_INDEX_TTL_MS;
+  }
+  async cachedSource(agentId, eventId, index, authorize) {
     if (!eventId) return null;
     let sources = this.#sourceIndexes.get(agentId);
-    if (!sources || Date.now() >= sources.expiresAt) {
-      sources = { ids: new Map(), expiresAt: Date.now() + SOURCE_INDEX_TTL_MS };
-      for (const id of this.#ids(agentId)) {
-        const meta = this.metadata(agentId, id);
-        if (meta) this.#indexRecord(sources, meta);
-      }
+    if (!sources || (!sources.writes && Date.now() >= sources.expiresAt)) {
+      sources = { ids: new Map(), writes: new Map(), expiresAt: 0 };
       this.#sourceIndexes.set(agentId, sources);
+      sources.ready = this.#rebuild(agentId, sources).catch((error) => {
+        this.#sourceIndexes.delete(agentId);
+        throw error;
+      });
     }
+    await sources.ready;
     const key = sourceKey(eventId, index);
     const id = sources.ids.get(key);
     if (!id) return null;
@@ -218,7 +272,7 @@ export class MediaAssetStore {
       !meta ||
       !imageSources(meta).some(
         (source) =>
-          source.eventId === eventId &&
+          (source.eventId || source.sourceEventId) === eventId &&
           source.type === "image" &&
           source.index === index,
       )
@@ -245,11 +299,16 @@ export class MediaAssetStore {
     if (!Number.isInteger(index) || index < 0 || index >= images.length)
       throw Error("IMAGE_NOT_FOUND");
     authorize?.(event);
-    const cached = this.cachedSource(agentId, event.id, index, authorize);
+    const cached = await this.cachedSource(agentId, event.id, index, (meta) => {
+      active();
+      authorize?.(meta);
+    });
+    active();
     if (cached) {
       if (onAsset) onAsset(this.asset(agentId, cached.id));
       return cached;
     }
+    authorize?.(event);
     const data = images[index].data || {};
     if (Number(data.file_size || data.size) > mediaLimits.animationBytes)
       throw Error("IMAGE_TOO_LARGE");

@@ -251,11 +251,20 @@ export class DesktopAttachments {
       return {
         meta,
         images: view.images,
-        timing: imageTiming(view, meta.id),
+        timing: imageTiming(view),
         maxEdge,
       };
-    } catch {
-      throw Error("DESKTOP_ATTACHMENT_INVALID");
+    } catch (error) {
+      if (
+        [
+          "IMAGE_DECODER_UNAVAILABLE",
+          "IMAGE_PREVIEW_TIMEOUT",
+          "ANIMATION_DECODER_UNAVAILABLE",
+          "ANIMATION_DECODE_TIMEOUT",
+        ].includes(error.message)
+      )
+        throw error;
+      throw Error("DESKTOP_ATTACHMENT_INVALID", { cause: error });
     }
   }
 

@@ -4,6 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
+import { spawnSync } from "node:child_process";
+import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
+import { mcpResult } from "../src/tools/index.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { downloadImage } from "../src/multimodal/image-download.mjs";
 import { FileStore } from "../src/tools/files.mjs";
@@ -125,7 +128,7 @@ test("an indexed QQ image cannot be read after recall by event or media ID", asy
   });
   const mediaId = JSON.parse(content[0].text).id;
   assert.equal(
-    f.runtime.media.cachedSource(f.ctx.agentId, f.event.id, 0).id,
+    (await f.runtime.media.cachedSource(f.ctx.agentId, f.event.id, 0)).id,
     mediaId,
   );
   await recallImage(f);
@@ -138,6 +141,62 @@ test("an indexed QQ image cannot be read after recall by event or media ID", asy
     /IMAGE_SOURCE_RECALLED/,
   );
   assert.equal(f.calls.length, 1);
+});
+
+test("recall revokes exactly one of two independently observed identical QQ images", async (t) => {
+  const f = await nativeImageFixture(t);
+  f.runtime.agent(f.ctx.agentId).tools.push("sticker_read");
+  const read = (id) => f.runtime.callTool(f.ctx, "qq_image_read", { id });
+  const a = await read(f.event.id);
+  const mediaId = JSON.parse(a.content[0].text).id;
+  await f.runtime.ingest(
+    "qq-0",
+    raw(43, {
+      message: [
+        {
+          type: "image",
+          data: {
+            file: "0123456789abcdef0123456789abcdef.jpg",
+            url: "https://example.com/second",
+          },
+        },
+      ],
+    }),
+  );
+  const b = f.store.db
+    .prepare(
+      "SELECT id FROM events WHERE agent_id='agent-0' AND message_id='43' AND kind='message.received'",
+    )
+    .get();
+  assert.equal(JSON.parse((await read(b.id)).content[0].text).id, mediaId);
+  await recallImage(f);
+
+  const revoked = mcpResult(a);
+  assert.equal(revoked.isError, true);
+  assert.equal(
+    JSON.parse(revoked.content[0].text).code,
+    "IMAGE_SOURCE_RECALLED",
+  );
+  const adapter = new AntigravityMedia(undefined, true);
+  t.after(() => adapter.close());
+  await assert.rejects(
+    adapter.fromTool(a, f.ctx.controller.signal),
+    /IMAGE_SOURCE_RECALLED/,
+  );
+  assert.equal(
+    images(await adapter.fromTool(await read(b.id), f.ctx.controller.signal))
+      .length,
+    2,
+  );
+  assert.equal(
+    images(await f.runtime.callTool(f.ctx, "sticker_read", { mediaId })).length,
+    2,
+  );
+  await recallImage({ ...f, event: b }, { message_id: 43 });
+  await assert.rejects(
+    f.runtime.callTool(f.ctx, "sticker_read", { mediaId }),
+    /IMAGE_SOURCE_RECALLED/,
+  );
 });
 
 test("native image fallback rejects untrusted IDs, foreign connections and unavailable sources", async (t) => {
@@ -238,7 +297,10 @@ test("recalls arriving during URL or native download prevent fallback or caching
       { message: "IMAGE_SOURCE_RECALLED" },
     );
     assert.equal(f.calls.length, 0);
-    assert.equal(f.runtime.media.cachedSource("agent-0", f.event.id, 0), null);
+    assert.equal(
+      await f.runtime.media.cachedSource("agent-0", f.event.id, 0),
+      null,
+    );
   }
 });
 
@@ -366,7 +428,10 @@ test("native image errors remain image-specific and invalid pixels never enter t
       f.runtime.callTool(f.ctx, "qq_image_read", { id: f.event.id }),
       new RegExp(code),
     );
-    assert.equal(f.runtime.media.cachedSource("agent-0", f.event.id, 0), null);
+    assert.equal(
+      await f.runtime.media.cachedSource("agent-0", f.event.id, 0),
+      null,
+    );
   }
 });
 
@@ -537,6 +602,52 @@ test("source cache is scoped to agent, event and image index and survives restar
   assert.equal(downloads, 4);
 });
 
+test("an asynchronous source index refresh preserves concurrent observations and checks authority before bytes", async (t) => {
+  const root = temp(t);
+  const media = new MediaAssetStore(root);
+  const old = media.put("a", gif([{}]), "image/gif", {
+    sourceEventId: "old",
+    sourceType: "image",
+    sourceIndex: 0,
+  });
+  t.mock.timers.enable({ apis: ["Date"] });
+  assert.equal((await media.cachedSource("a", "old", 0)).id, old.id);
+  t.mock.timers.tick(60_001);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const readFile = fs.promises.readFile;
+  t.mock.method(fs.promises, "readFile", async (file, ...args) => {
+    if (file === path.join(media.dir("a"), old.id + ".json")) {
+      entered.resolve();
+      await release.promise;
+    }
+    return readFile(file, ...args);
+  });
+  const lookup = media.cachedSource("a", "old", 0);
+  await entered.promise;
+  try {
+    const found = media.put("a", gif([{ color: 2 }]), "image/gif", {
+      sourceEventId: "during-refresh",
+      sourceType: "image",
+      sourceIndex: 0,
+    });
+    const concurrent = media.cachedSource("a", "during-refresh", 0);
+    release.resolve();
+    assert.equal((await lookup).id, old.id);
+    assert.equal((await concurrent).id, found.id);
+    fs.rmSync(path.join(media.dir("a"), old.id + ".bin"));
+    await assert.rejects(
+      media.cachedSource("a", "old", 0, () => {
+        throw Error("RECALL_SOURCE_NOT_ALLOWED");
+      }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+    );
+    assert.equal(await media.cachedSource("b", "during-refresh", 0), null);
+  } finally {
+    release.resolve();
+  }
+});
+
 test("cancelled downloads never enter the media cache and admission is bounded", async (t) => {
   let release;
   const gate = new Promise((resolve) => {
@@ -628,7 +739,7 @@ async function attachmentFixture(t, opts = {}) {
       segments: [
         {
           type: "file",
-          data: { id: "synthetic-file", name: "animation.gif" },
+          data: { id: "synthetic-file", name: opts.name || "animation.gif" },
         },
       ],
     },
@@ -661,6 +772,65 @@ test("GIF file notices use the authorized attachment URL route and return frames
       .length,
     2,
   );
+});
+
+test("an authorized .apng attachment delivers the original container and separately labelled timed frames", async (t) => {
+  const file = path.join(temp(t), "animation.apng");
+  const encode = spawnSync(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pixel_format",
+      "rgb24",
+      "-video_size",
+      "2x2",
+      "-framerate",
+      "4",
+      "-i",
+      "pipe:0",
+      "-f",
+      "apng",
+      file,
+    ],
+    {
+      input: Buffer.concat([Buffer.alloc(12, 0), Buffer.alloc(12, 255)]),
+      timeout: 5000,
+    },
+  );
+  assert.equal(encode.status, 0, encode.stderr.toString());
+  const bytes = fs.readFileSync(file);
+  const f = await attachmentFixture(t, {
+    name: "animation.apng",
+    download: async () => ({ buffer: bytes }),
+  });
+  const result = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: f.event.id,
+    source: "file",
+    detail: "original",
+  });
+  assert.equal(f.requests[0].action, "get_group_file_url");
+  assert.deepEqual(
+    JSON.parse(result.content[0].text).animation.frames.map(
+      (frame) => frame.timeMs,
+    ),
+    [0, 250],
+  );
+  const adapter = new AntigravityMedia(undefined, true);
+  t.after(() => adapter.close());
+  const projected = await adapter.fromTool(result, f.ctx.controller.signal);
+  assert.match(
+    projected.content[0].text,
+    /Exact original \(image\/png\).*sampled frames/,
+  );
+  assert.equal(images(projected).length, 2);
+  const [grant] = adapter.catalog();
+  assert.deepEqual(fs.readFileSync(grant.path), bytes);
+  assert.notDeepEqual(Buffer.from(images(projected)[0].data, "base64"), bytes);
+  adapter.close();
+  assert.equal(fs.existsSync(grant.path), false);
 });
 
 test("NapCat file segments expose their filename and image pixels", async (t) => {

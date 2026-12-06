@@ -235,9 +235,13 @@ test("frame pagination has no gaps or duplicates, and range pages include overla
     { offset: 1 },
     { mode: "frames", offset: 15 },
     { startMs: 300, endMs: 200 },
-    { endMs: 1501 },
+    { startMs: info.durationMs },
   ])
     assert.throws(() => selectFrames(info, options), /ANIMATION/);
+  assert.deepEqual(
+    selectFrames(info, { startMs: 200, endMs: info.durationMs + 1 }),
+    selectFrames(info, { startMs: 200, endMs: info.durationMs }),
+  );
 });
 
 test("compliant still images pass unchanged and malformed animation headers fail closed", async (t) => {

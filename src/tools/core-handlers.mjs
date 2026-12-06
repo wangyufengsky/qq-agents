@@ -419,17 +419,13 @@ async function handle_qq_image_read(runtime, ctx, args, name) {
       asset = image;
     },
   });
-  const meta = runtime.media.metadata(ctx.agentId, media.id);
-  assertImageSource(runtime, ctx, meta);
-  taintMedia(ctx, meta);
-  return viewImage(
-    runtime,
-    ctx,
-    media.id,
-    args.animation,
+  return viewImage(runtime, ctx, media.id, {
+    animation: args.animation,
     asset,
-    args.detail === "original",
-  );
+    original: args.detail === "original",
+    eventId: event.id,
+    onAuthorized: (meta) => taintMedia(ctx, meta),
+  });
 }
 async function handle_sticker_list(runtime, ctx, args, name) {
   const rows = recallBoundary(runtime, ctx).rows(
@@ -447,17 +443,11 @@ async function handle_sticker_collect(runtime, ctx, args, name) {
   return runtime.media.collect(ctx.agentId, args.mediaId, args);
 }
 async function handle_sticker_read(runtime, ctx, args, name) {
-  const meta = runtime.media.metadata(ctx.agentId, args.mediaId);
-  assertImageSource(runtime, ctx, meta);
-  taintMedia(ctx, meta);
-  return viewImage(
-    runtime,
-    ctx,
-    args.mediaId,
-    args.animation,
-    undefined,
-    args.detail === "original",
-  );
+  return viewImage(runtime, ctx, args.mediaId, {
+    animation: args.animation,
+    original: args.detail === "original",
+    onAuthorized: (meta) => taintMedia(ctx, meta),
+  });
 }
 async function handle_voice_synthesize(runtime, ctx, args, name) {
   return synthesize(runtime, ctx, args);

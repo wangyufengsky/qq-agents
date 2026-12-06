@@ -274,7 +274,7 @@ async function handleInput(line) {
   });
   if (terminal.result.status === "SUCCESS") {
     await waitForTerminalObservation(endpoint, headers, epoch);
-    if ((await postTool(epoch, "terminal-late")) !== 403)
+    if ((await postTool(epoch, "terminal-late")) !== 410)
       throw Error("COMPLETED_TURN_ALLOWED");
   }
   if (mode === "idle-probe") {

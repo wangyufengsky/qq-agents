@@ -8,14 +8,33 @@ import { recordedInput } from "../core/live-input.mjs";
 import { recallBoundary, prepared } from "../core/recall-boundary.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { isLogicalImportInput } from "../memory/input-state.mjs";
-import { mediaLease, mediaOriginal } from "./media-lease.mjs";
+import { imageAccess, mediaLease, mediaOriginal } from "./media-lease.mjs";
 
-export function assertImageSource(runtime, ctx, value) {
+export function assertImageSource(runtime, ctx, value, eventId) {
   runtime.assertActive(ctx);
   if (!value) throw Error("MEDIA_NOT_FOUND");
   const memory = runtime.memory.bind(ctx.agentId);
   const boundary = recallBoundary(runtime, ctx);
   boundary.assert(value);
+  const sources = value.sources?.length
+    ? value.sources
+    : [
+        {
+          eventId: value.sourceEventId || value.eventId,
+          type: value.sourceType,
+          index: value.sourceIndex,
+        },
+      ];
+  const attachments = new Set(
+    sources
+      .filter(
+        ({ type, index }) =>
+          ["image", "file"].includes(type) &&
+          Number.isInteger(index) &&
+          index >= 0,
+      )
+      .map((source) => source.eventId || source.sourceEventId),
+  );
   const ids = new Set(
     [
       value.type === "message.received" || value.type === "message.sent"
@@ -23,12 +42,12 @@ export function assertImageSource(runtime, ctx, value) {
         : null,
       value.eventId,
       value.sourceEventId,
-      ...(value.sources || []).flatMap((source) => [
-        source.eventId,
-        source.sourceEventId,
-      ]),
+      eventId,
+      ...sources.flatMap((source) => [source.eventId, source.sourceEventId]),
     ].filter(Boolean),
   );
+  const recalled = new Set();
+  let independent = false;
   for (const id of ids) {
     boundary.assertId(id);
     const row = prepared(
@@ -36,6 +55,7 @@ export function assertImageSource(runtime, ctx, value) {
       "SELECT * FROM events WHERE agent_id=? AND id=?",
     ).get(ctx.agentId, id);
     if (!row) continue;
+    boundary.assert(memory.transportEvent(row, ctx.conversation));
     if (
       row.status === "recalled" ||
       memory.recallAnnotation(id).recalled ||
@@ -43,15 +63,33 @@ export function assertImageSource(runtime, ctx, value) {
         row.message_id &&
         hasRecallNotice(memory.db, row))
     )
-      throw Error("IMAGE_SOURCE_RECALLED");
-    boundary.assert(memory.transportEvent(row, ctx.conversation));
+      recalled.add(id);
+    else if (
+      attachments.has(id) &&
+      ["message.received", "message.sent"].includes(row.kind)
+    )
+      independent = true;
   }
+  // Recall withdraws one attachment receipt, while protected provenance
+  // applies to the complete record above.
+  if (eventId ? recalled.has(eventId) : recalled.size && !independent)
+    throw Error("IMAGE_SOURCE_RECALLED");
 }
 
-export async function viewImage(runtime, ctx, id, animation, asset, original) {
-  const check = () =>
-    assertImageSource(runtime, ctx, runtime.media.metadata(ctx.agentId, id));
-  check();
+export async function viewImage(
+  runtime,
+  ctx,
+  id,
+  { animation, asset, original, eventId, onAuthorized } = {},
+) {
+  const check = () => {
+    const meta = runtime.media.metadata(ctx.agentId, id);
+    assertImageSource(runtime, ctx, meta, eventId);
+    return meta;
+  };
+  const meta = check();
+  onAuthorized?.(meta);
+  asset ??= runtime.media.asset(ctx.agentId, id);
   const result = await runtime.media.view(
     ctx.agentId,
     id,
@@ -60,7 +98,10 @@ export async function viewImage(runtime, ctx, id, animation, asset, original) {
     asset,
   );
   check();
-  if (original) result[mediaOriginal] = true;
+  if (original) result[mediaOriginal] = asset;
+  result[imageAccess] = check;
+  for (const part of result.content)
+    if (part.type === "image") part[imageAccess] = check;
   result[mediaLease] = () => {
     try {
       check();
@@ -79,8 +120,7 @@ export async function readEventImage(
   { source, index = 0, onAsset },
   signal = ctx.controller.signal,
 ) {
-  const authorize = (value) => assertImageSource(runtime, ctx, value);
-  authorize(event);
+  const authorize = (value) => assertImageSource(runtime, ctx, value, event.id);
   const segments = event.payload?.segments || [];
   source ||= segments.some((s) => s.type === "image") ? "image" : "file";
   if (source === "image") {
@@ -159,9 +199,10 @@ export async function readEventImage(
       },
     });
   }
+  authorize(event);
   const attachment = segments.filter((s) => s.type === "file")[index]?.data;
   if (!attachment) throw Error("IMAGE_NOT_FOUND");
-  if (!/\.(gif|png|jpe?g|webp)$/i.test(attachmentName(attachment)))
+  if (!/\.(gif|apng|png|jpe?g|webp)$/i.test(attachmentName(attachment)))
     throw Error("IMAGE_ATTACHMENT_REQUIRED");
   if (
     Number(attachment.file_size || attachment.size) > mediaLimits.animationBytes

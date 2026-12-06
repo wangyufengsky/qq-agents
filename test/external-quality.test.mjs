@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import fs from "node:fs";
+import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
+import { antigravityToolAllowed } from "../src/backends/antigravity-guard.mjs";
+import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 import http from "node:http";
 import { once } from "node:events";
 import { ExternalTools } from "../src/backends/external.mjs";
@@ -10,7 +14,7 @@ import {
   externalResult,
   externalArguments,
 } from "../src/tools/external-media.mjs";
-import { toolSpecs } from "../src/tools/index.mjs";
+import { mcpResult, toolSpecs } from "../src/tools/index.mjs";
 import { temp, fixture, config } from "./helpers.mjs";
 import { wav } from "./audio-fixture.mjs";
 const png =
@@ -116,6 +120,44 @@ test("external media detects MIME mismatch, handles embedded blobs and does not 
     content: [{ type: "text", text: "failure" }],
   });
 });
+test("external images retain separate native grants after the first source is withdrawn", async (t) => {
+  const { runtime, root } = fixture(t);
+  runtime.media = new MediaAssetStore(path.join(root, "media"));
+  const ctx = runtime.makeContext("agent-0", "group:20000");
+  const media = new AntigravityMedia(root);
+  t.after(() => media.close());
+  const parts = [
+    ["red", "green", "blue", "yellow"],
+    ["blue", "yellow", "red", "green"],
+  ].map((colors) => ({
+    type: "image",
+    mimeType: "image/png",
+    data: colorGrid(colors).toString("base64"),
+  }));
+  const result = await externalResult(
+    runtime,
+    ctx,
+    { serverId: "fixture", tool: "generate" },
+    { content: parts },
+  );
+  await media.fromTool(result, ctx.controller.signal);
+  const [first, second] = media.catalog();
+  const [a, b] = result.content
+    .filter((part) => part.text?.includes("generatedMedia"))
+    .map((part) => JSON.parse(part.text).generatedMedia.id);
+  assert.notEqual(a, b);
+  fs.rmSync(path.join(runtime.media.dir(ctx.agentId), a + ".json"));
+  const denied = mcpResult(result);
+  assert.equal(denied.isError, true);
+  assert.equal(JSON.parse(denied.content[0].text).code, "MEDIA_NOT_FOUND");
+  const permitted = media.catalog();
+  const read = (grant) => ({ name: "read_file", args: { Path: grant.path } });
+  assert.equal(antigravityToolAllowed(read(first), [], permitted), false);
+  assert.equal(antigravityToolAllowed(read(second), [], permitted), true);
+  assert.equal(fs.existsSync(first.path), false);
+  assert.equal(fs.readFileSync(second.path).toString("base64"), parts[1].data);
+});
+
 test("owned audio input binds bytes only after independent external disclosure checks", async (t) => {
   const { runtime } = fixture(t);
   runtime.voices = new VoiceStore(path.join(runtime.root || temp(t), "voices"));

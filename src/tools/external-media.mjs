@@ -2,7 +2,7 @@ import { recallBoundary } from "../core/recall-boundary.mjs";
 import { audioType } from "./voice.mjs";
 import { taintMedia } from "./legacy.mjs";
 import { viewImage } from "./image-read.mjs";
-import { mediaLease } from "./media-lease.mjs";
+import { imageAccess, mediaLease } from "./media-lease.mjs";
 import { imageAsset } from "../multimodal/image.mjs";
 import { imagePreviewLimits } from "../multimodal/limits.mjs";
 const encodedLimit = 28 * 1024 * 1024;
@@ -55,6 +55,7 @@ export function externalArguments(runtime, ctx, args) {
 export async function externalResult(runtime, ctx, args, result) {
   const content = [];
   const leases = [];
+  const checks = [];
   let remainingImages = imagePreviewLimits.frames;
   let textLeft = 16000,
     mediaCount = 0;
@@ -114,18 +115,18 @@ export async function externalResult(runtime, ctx, args, result) {
       taintMedia(ctx, stored);
       addText(JSON.stringify({ generatedMedia: m }));
       if (remainingImages) {
-        const view = await viewImage(
-          runtime,
-          ctx,
-          m.id,
-          { limit: Math.min(remainingImages, 10) },
+        const view = await viewImage(runtime, ctx, m.id, {
+          animation: {
+            limit: Math.min(remainingImages, imagePreviewLimits.overviewFrames),
+          },
           asset,
-        );
+        });
         remainingImages -= view.content.filter(
           (part) => part.type === "image",
         ).length;
         content.push(...view.content);
         leases.push(view[mediaLease]);
+        checks.push(view[imageAccess]);
       } else
         addText(
           "结果已达图片帧上限。可用 sticker_read 和返回的媒体 ID 继续读取。",
@@ -155,6 +156,9 @@ export async function externalResult(runtime, ctx, args, result) {
     isError: !!result.isError,
     ...(leases.length && {
       [mediaLease]: () => leases.every((lease) => lease()),
+      [imageAccess]: () => {
+        for (const check of checks) check();
+      },
     }),
   };
 }

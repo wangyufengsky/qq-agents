@@ -519,7 +519,7 @@ export async function legacyTool(runtime, ctx, name, args) {
       taintMedia(ctx, stored);
       return {
         ...m,
-        ...(await viewImage(runtime, ctx, m.id, undefined, asset)),
+        ...(await viewImage(runtime, ctx, m.id, { asset })),
       };
     }
     if (name === "qq_official_sticker_collect") {

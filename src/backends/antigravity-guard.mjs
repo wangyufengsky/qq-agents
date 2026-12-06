@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { mediaLimits } from "../multimodal/limits.mjs";
 
 /** @param {unknown} value @param {string[]} names
- * @param {{path: string, bytes: number, dev: number, ino: number, ctimeMs: number, mtimeMs: number}[]} [images]
+ * @param {{path: string, bytes: number, dev: number, ino: number, mtimeMs: number}[]} [images]
  * @param {string} [epoch] @param {boolean} [nativeMcp] */
 export function antigravityToolAllowed(
   value,
@@ -27,11 +27,10 @@ export function antigravityToolAllowed(
         stat.isFile() &&
         !stat.isSymbolicLink() &&
         stat.size === file.bytes &&
-        stat.size <= mediaLimits.imageBytes &&
+        stat.size <= mediaLimits.animationBytes &&
         fs.realpathSync(file.path) === file.path &&
         stat.dev === file.dev &&
         stat.ino === file.ino &&
-        stat.ctimeMs === file.ctimeMs &&
         stat.mtimeMs === file.mtimeMs
       );
     } catch {

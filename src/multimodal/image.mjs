@@ -13,14 +13,10 @@ export async function resolveImage(
   source,
   { signal, fetchBuffer = downloadImage } = {},
 ) {
-  const result =
-    "url" in source
-      ? await fetchBuffer(source.url, mediaLimits.animationBytes, { signal })
-      : source.bytes;
-  return imageAsset(
-    Buffer.isBuffer(result) ? result : result.buffer,
-    "mimeType" in source ? source.mimeType : undefined,
-  );
+  const result = await fetchBuffer(source.url, mediaLimits.animationBytes, {
+    signal,
+  });
+  return imageAsset(Buffer.isBuffer(result) ? result : result.buffer);
 }
 
 /** @returns {import("./contract.mjs").MediaAsset<"image">} */
@@ -60,6 +56,7 @@ export async function fitImage(
     "image/png": "png",
     "image/jpeg": "mjpeg",
     "image/webp": "webp",
+    "image/gif": "gif",
   }[asset.mimeType];
   const bytes = await runMediaProcess(
     "ffmpeg",
@@ -144,11 +141,11 @@ export async function prepareImage(
   return { images, info, selection };
 }
 
-export function imageTiming(prepared, mediaId, animation) {
+export function imageTiming(prepared) {
   const { info, selection } = prepared;
   if (!selection) return null;
   const { format, frames, durationMs, width, height } = info;
-  const { selected, nextFrameOffset, ...meta } = selection;
+  const { mode, startMs, endMs, complete, sampled, selected } = selection;
   return {
     format,
     frameCount: frames.length,
@@ -156,25 +153,15 @@ export function imageTiming(prepared, mediaId, animation) {
     width,
     height,
     timing: "one cycle; missing/zero GIF and WebP delays use 100 ms",
-    ...meta,
+    mode,
+    startMs,
+    endMs,
+    complete,
+    sampled,
     frames: selected.map(({ index, timeMs, durationMs }) => ({
       index,
       timeMs,
       durationMs,
     })),
-    nextFrameOffset,
-    next:
-      nextFrameOffset === null
-        ? null
-        : {
-            mediaId,
-            animation: {
-              mode: "frames",
-              offset: nextFrameOffset,
-              limit: animation?.limit ?? 10,
-              startMs: selection.startMs,
-              endMs: selection.endMs,
-            },
-          },
   };
 }

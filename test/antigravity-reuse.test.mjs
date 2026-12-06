@@ -334,7 +334,7 @@ test("keeps one CLI for three turns and scopes epochs, terminal calls, idle call
   const idleProbe = events(launch).find(
     (entry) => entry.phase === "idle-probe",
   );
-  assert.equal(idleProbe.status, 403);
+  assert.equal(idleProbe.status, 410);
 
   const firstEpoch = events(launch).find(
     (entry) => entry.type === "input",
@@ -384,7 +384,7 @@ test("keeps one CLI for three turns and scopes epochs, terminal calls, idle call
   );
   assert(
     records.some(
-      (entry) => entry.phase === "stale-epoch" && entry.status === 403,
+      (entry) => entry.phase === "stale-epoch" && entry.status === 410,
     ),
   );
   assert(
@@ -394,7 +394,7 @@ test("keeps one CLI for three turns and scopes epochs, terminal calls, idle call
   );
   assert.equal(
     records.filter(
-      (entry) => entry.phase === "terminal-late" && entry.status === 403,
+      (entry) => entry.phase === "terminal-late" && entry.status === 410,
     ).length,
     3,
   );
@@ -1150,7 +1150,7 @@ test("reused worker media cleanup failures preserve terminal outcomes and retire
 
       assert.equal(await reportDenied(epoch), 403);
       assert.equal(worker.turn.hookDenied, false);
-      assert.equal(await reportDenied(staleEpoch, worker.token), 403);
+      assert.equal(await reportDenied(staleEpoch, worker.token), 410);
       assert.equal(worker.turn.hookDenied, false);
       assert.equal(await reportDenied(epoch, worker.token), 200);
       assert.equal(worker.turn.hookDenied, true);
