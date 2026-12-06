@@ -3200,7 +3200,11 @@ function download(value, name) {
   a.click();
   URL.revokeObjectURL(url);
 }
-if (token) action(enter);
+// A restored login can render a deep link before its deferred page script runs.
+if (token)
+  document.addEventListener("DOMContentLoaded", () => action(enter), {
+    once: true,
+  });
 setInterval(() => {
   if (config && tab === "atlas") loadHome();
   if (

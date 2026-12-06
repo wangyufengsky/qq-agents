@@ -279,9 +279,42 @@ test("admin and full-screen world records display only their permitted content",
     new RegExp(marker),
   );
 
-  await page.goto(base + "/?view=sessions&agentId=" + agentId);
+  const mindScript = Promise.withResolvers();
+  await page.route(
+    "**/mind-ui.js",
+    async (route) => {
+      await mindScript.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.addInitScript(() => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (url, options) => {
+      if (url === "/api/config")
+        document.documentElement.dataset.mindLoaded = String(
+          typeof globalThis.renderMind === "function",
+        );
+      return fetch(url, options);
+    };
+  });
+  const mindResponse = page.waitForResponse("**/api/mind?agentId=" + agentId);
+  try {
+    await page.goto(base + "/?view=sessions&agentId=" + agentId, {
+      waitUntil: "commit",
+    });
+    await page.waitForFunction(() => typeof globalThis.enter === "function");
+  } finally {
+    mindScript.resolve();
+  }
+  const mind = await mindResponse;
+  assert.equal(mind.status(), 200);
+  assert.equal(
+    await page.locator("html").getAttribute("data-mind-loaded"),
+    "true",
+  );
   const rows = page.locator("#mind-body .mind-title");
-  await rows.first().getByText("世界会话", { exact: true }).waitFor();
+  await page.locator('#mind-body .mind-title[title="@world"]').waitFor();
   assert.deepEqual((await rows.allTextContents()).slice(0, 2), [
     "世界会话",
     "主人格",
