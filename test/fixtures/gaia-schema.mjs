@@ -1,4 +1,10 @@
+export function dropPrivateRoomSchemaForTest(db) {
+  db.exec(`DROP TABLE private_room_knocks;
+    ALTER TABLE avatars DROP COLUMN room_door_mode;`);
+}
+
 export function dropResidentSchemaForTest(db) {
+  dropPrivateRoomSchemaForTest(db);
   db.exec(`
     DROP TABLE IF EXISTS resident_door_exits;
     DROP TABLE IF EXISTS resident_door_occupancy;

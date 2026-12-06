@@ -19,6 +19,8 @@ import { CultivatedGardenState } from "./ecology-garden-state.mjs";
 import { validateSavedBlueprint } from "../home/astral-layout.mjs";
 import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
+import { roomDoorModes } from "./embodiment.mjs";
+import { worldRequestIdPattern } from "./request-id.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
@@ -456,6 +458,11 @@ export function astralWorld(
         const ownerStatus =
           owner && runtime.home.residentState(runtime.agent(owner.id));
         const ownerTagline = owner && roomNameplates[owner.id].tagline;
+        const privateDoorMode =
+          owner &&
+          db
+            .prepare("SELECT room_door_mode FROM avatars WHERE room_id=?")
+            .get(id)?.room_door_mode;
         const mapSlot = slots.get(id);
         return {
           id,
@@ -467,6 +474,7 @@ export function astralWorld(
                 ownerAgentId: owner.id,
                 ownerName: owner.name,
                 ownerArt: owner.art,
+                privateDoorMode,
                 ...(ownerTagline && { roomTagline: ownerTagline }),
                 ...(ownerStatus !== "online" && { ownerStatus }),
               }
@@ -525,6 +533,41 @@ export function astralWorld(
       homeRooms,
       edges,
     };
+  });
+}
+
+const privateDoorChange = z.strictObject({
+  placeId: z.string().startsWith("room:").max(128),
+  requestId: z.string().regex(worldRequestIdPattern),
+  mode: z.enum(roomDoorModes),
+});
+
+/** @param {import("../core/runtime.mjs").Runtime & {updateMaintenance?:boolean}} runtime @param {unknown} input */
+export function savePrivateRoomDoor(runtime, input) {
+  if (
+    runtime.closed ||
+    runtime.updateMaintenance ||
+    runtime.maintenance.snapshot().active
+  )
+    throw Error("UPDATE_IN_PROGRESS");
+  const { placeId, requestId, mode } = privateDoorChange.parse(input);
+  const world = runtime.gaia.publicWorld();
+  const room = world.privateRoom(placeId);
+  if (
+    !room?.active ||
+    !runtime.config.gaia.avatarRoles.includes(room.ownerAgentId)
+  )
+    throw Error("GAIA_TARGET_UNAVAILABLE");
+  runtime.gaia.worldFor(room.ownerAgentId);
+  if (
+    world.privateRoom(placeId)?.ownerGeneration !==
+    runtime.home.generation(room.ownerAgentId)
+  )
+    throw Error("GAIA_TARGET_UNAVAILABLE");
+  return runtime.gaia.actFor(room.ownerAgentId, {
+    action: "room.door",
+    requestId,
+    mode,
   });
 }
 

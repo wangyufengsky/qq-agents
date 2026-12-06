@@ -72,23 +72,32 @@ test("the connected community enforces room generations and checks occurrence lo
   await move(runtime, host, "hall", "host-hall");
   await move(runtime, guest, "hall", "guest-hall");
   const hall = runtime.gaia.observeFor(host.agentId);
-  const ownerRoom = hall.exits.find(({ id }) => id.startsWith("room:")).id;
+  const ownerRoom = hall.exits.find(
+    ({ ownerAgentId }) => ownerAgentId === host.agentId,
+  ).id;
   assert.ok(hall.entities.some(({ kind }) => kind === "furniture"));
   assert.ok(
-    !runtime.gaia
+    runtime.gaia
       .observeFor(guest.agentId)
-      .exits.some(({ id }) => id === ownerRoom),
+      .exits.some(
+        ({ id, doorMode }) => id === ownerRoom && doorMode === "open",
+      ),
   );
+  await runtime.callTool(host, "gaia_act", {
+    action: "room.door",
+    requestId: "close-door",
+    mode: "dnd",
+  });
   assert.equal(
     (
       await runtime.callTool(guest, "gaia_act", {
         action: "move",
         target: ownerRoom,
         expectedVersion: runtime.gaia.observeFor(guest.agentId).avatar.version,
-        requestId: "uninvited",
+        requestId: "do-not-disturb",
       })
     ).reason,
-    "GAIA_TARGET_UNAVAILABLE",
+    "GAIA_ROOM_DND",
   );
   await move(runtime, host, ownerRoom, "host-enter-room");
   const privateView = runtime.gaia.observeFor(host.agentId);
@@ -278,7 +287,7 @@ test("an owner patches the actual layout using the local scene affordance", asyn
   await move(runtime, ctx, "hall", "owner-hall");
   const privateRoom = runtime.gaia
     .observeFor(ctx.agentId)
-    .exits.find(({ id }) => id.startsWith("room:")).id;
+    .exits.find(({ ownerAgentId }) => ownerAgentId === ctx.agentId).id;
   await move(runtime, ctx, privateRoom, "owner-room");
   const read = source(
     runtime,

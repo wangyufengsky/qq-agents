@@ -1,43 +1,32 @@
 // @ts-check
 import { createHash } from "node:crypto";
-import { habitatVisitGrants } from "./habitat-visit.mjs";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
 import { societyView } from "./society.mjs";
 import { societyVisitAffordances } from "./society-visits.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
 
-/**
- * A public location can expose the presence of other current residents. A
- * private location must recheck the peer's own seating grant independently.
- * @param {any} runtime @param {WorldKernel} world @param {string} agentId
- * @param {{id:string,ownerAgentId?:string}} place
- */
-function residentsHere(runtime, world, agentId, place) {
-  const rows = /** @type {{agentId:string,id:string,visitId:string|null}[]} */ (
+/** @param {any} runtime @param {WorldKernel} world @param {string} agentId @param {string} placeId */
+function residentsHere(runtime, world, agentId, placeId) {
+  const rows = /** @type {{agentId:string,generation:string,id:string}[]} */ (
     world.db
       .prepare(
         `
-      SELECT a.agent_id AS agentId,a.entity_id AS id,a.visit_id AS visitId
-      FROM avatars AS a JOIN entities AS e ON e.id=a.entity_id
-      WHERE e.place_id=? AND a.agent_id<>? ORDER BY a.agent_id
+      SELECT a.agent_id AS agentId,a.generation,a.entity_id AS id
+      FROM avatars a JOIN entities e ON e.id=a.entity_id
+      WHERE e.place_id=? AND a.resident_active=1 AND a.generation IS NOT NULL
+      ORDER BY a.agent_id
     `,
       )
-      .all(place.id, agentId)
+      .all(placeId)
   );
-  return rows.flatMap(({ agentId: peer, id, visitId }) => {
-    if (runtime.gaia.boundWorld(peer) !== world) return [];
-    if (place.ownerAgentId && peer !== place.ownerAgentId) {
-      if (
-        !visitId ||
-        !habitatVisitGrants(runtime, peer).some(
-          (/** @type {{visitId:string,ownerAgentId:string}} */ grant) =>
-            grant.visitId === visitId &&
-            grant.ownerAgentId === place.ownerAgentId,
-        )
-      )
-        return [];
-    }
+  return rows.flatMap(({ agentId: peer, generation, id }) => {
+    if (
+      peer === agentId ||
+      runtime.gaia.boundWorld(peer) !== world ||
+      runtime.home.generation(peer) !== generation
+    )
+      return [];
     return [{ id, agentId: peer, name: runtime.agent(peer).name }];
   });
 }
@@ -55,7 +44,7 @@ export function projectSocietyRole(
   ctx,
   itemAfter,
 ) {
-  const residents = residentsHere(runtime, world, agentId, base.place);
+  const residents = residentsHere(runtime, world, agentId, base.place.id);
   const eligibleAgentIds = runtime.config.gaia.avatarRoles.filter(
     (/** @type {string} */ id) => runtime.gaia.boundWorld(id) === world,
   );

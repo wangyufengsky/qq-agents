@@ -108,7 +108,7 @@ async function migrate(source) {
 
 function inspectPlant(world, source, observed) {
   const { db } = world;
-  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 10);
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 11);
   const plant = world.status().entities.find(({ id }) => id === "plant");
   assert.equal(plant.containerId, source.oldPlant.containerId);
   assert.equal(

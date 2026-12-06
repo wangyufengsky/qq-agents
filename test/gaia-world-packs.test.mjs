@@ -474,7 +474,7 @@ test("Pack v5 migration keeps the world and existing Society tables intact", (t)
   assert.equal(f.world.status().worldId, worldId);
   assert.equal(
     f.world.db.prepare("PRAGMA user_version").get().user_version,
-    10,
+    11,
   );
   assert.equal(
     societyEventsFor(f.world, owner, preexisting.eventSeq - 1, 1).events[0].seq,

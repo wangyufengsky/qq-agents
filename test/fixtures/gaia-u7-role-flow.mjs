@@ -143,17 +143,17 @@ export async function continueMigratedResidents(root, old, worldId) {
       runtime.home.habitatScene("room", {
         ownerAgentId: owner.agentId,
         viewerAgentId: peer.agentId,
-        visitId: old.social.visitId,
       });
     await move(owner, "hall", "u7-owner-hall");
     await move(peer, "hall", "u7-peer-hall");
-    const room = view(owner).exits.find(({ id }) => id.startsWith("room:")).id;
+    const room = view(owner).exits.find(
+      ({ ownerAgentId }) => ownerAgentId === owner.agentId,
+    ).id;
     const door = () => offer(peer, "move", ({ target }) => target === room);
-    assert.equal(layouts().identityGeneration, old.generations.owner);
+    assert.throws(layouts, /AUDIENCE_DENIED/);
     await perform(peer, "u7-enter", door());
-    assert.equal(world.currentVisit(peer.agentId), old.social.visitId);
+    assert.equal(layouts().identityGeneration, old.generations.owner);
     await move(peer, "hall", "u7-leave");
-    const stale = door();
     const social = runtime.home.social;
     social.moderate(SOCIAL_ADMIN_PRINCIPAL, {
       requestId: "u7-revoke",
@@ -162,9 +162,9 @@ export async function continueMigratedResidents(root, old, worldId) {
       targetId: old.social.visitId,
       expectedRevision: 1,
     });
-    assert.throws(layouts, /GAIA_TARGET_UNAVAILABLE/);
-    const denied = await send(peer, "u7-denied", stale);
-    assert.equal(denied.reason, "GAIA_TARGET_UNAVAILABLE");
+    assert.throws(layouts, /AUDIENCE_DENIED/);
+    await perform(peer, "u7-independent-entry", door());
+    await move(peer, "hall", "u7-leave-again");
     await move(owner, "garden", "u7-owner-garden");
     await move(peer, "garden", "u7-peer-garden");
 

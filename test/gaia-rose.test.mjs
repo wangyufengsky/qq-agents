@@ -294,8 +294,15 @@ test("two controlled agents grow, remember, gift and display one persistent rose
           "move",
           ({ target }) => target === "hall",
         );
-        await perform(call, await view(), "move", ({ target }) =>
-          target.startsWith("room:"),
+        const hall = await view();
+        const ownRoom = hall.exits.find(
+          ({ ownerAgentId }) => ownerAgentId === neighbor,
+        );
+        await perform(
+          call,
+          hall,
+          "move",
+          ({ target }) => target === ownRoom.id,
         );
         displayed = await perform(
           call,

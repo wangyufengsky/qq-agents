@@ -5,6 +5,7 @@ import {
   astralChatDirectory,
   astralWorld,
   chatResident,
+  savePrivateRoomDoor,
   savePublicBlueprint,
 } from "./gaia/astral-world.mjs";
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
@@ -2042,6 +2043,11 @@ export function createServer({
       }
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-topology")
         return send(saveAstralTopology(runtime, await readBody(4096)));
+      if (
+        req.method === "PUT" &&
+        url.pathname === "/api/gaia/private-room-door"
+      )
+        return send(savePrivateRoomDoor(runtime, await readBody(4096)));
       if (req.method === "PUT" && url.pathname === "/api/gaia/astral-blueprint")
         return send(savePublicBlueprint(runtime, await readBody(96 * 1024)));
       if (url.pathname === "/api/gaia/membership") {

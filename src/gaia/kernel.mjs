@@ -550,20 +550,21 @@ export class WorldKernel {
     return this.#embodiment.privateRoom(placeId);
   }
 
-  /** @param {string} agentId */
-  currentVisit(agentId) {
-    return this.#embodiment.requireAvatar(agentId).visit_id;
+  /** @param {string} agentId @param {boolean} [unpresented] */
+  roomKnocks(agentId, unpresented) {
+    return this.#embodiment.roomKnocks(agentId, unpresented);
   }
 
-  /** @param {string} agentId @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} visits */
-  reconcileVisit(agentId, visits) {
-    return withImmediateTransaction(this.db, () =>
-      this.#embodiment.reconcileVisit(
-        this.#world(),
-        agentId,
-        typeof visits === "function" ? visits() : visits,
-      ),
-    );
+  /** @param {string} roomId @param {ReturnType<Embodiment["roomKnocks"]>} knocks */
+  markRoomKnocksPresented(roomId, knocks) {
+    const update = this.db.prepare(`
+      UPDATE private_room_knocks SET presented=1
+      WHERE room_id=? AND guest_agent_id=? AND guest_generation=? AND request_id=?
+    `);
+    withImmediateTransaction(this.db, () => {
+      for (const { guestAgentId, guestGeneration, requestId } of knocks)
+        update.run(roomId, guestAgentId, guestGeneration, requestId);
+    });
   }
 
   /** @param {string} agentId */
@@ -574,16 +575,21 @@ export class WorldKernel {
   /** @template T
    * @param {string} agentId
    * @param {(view: ReturnType<Embodiment["observe"]>)=>T} project
-   * @param {import("./embodiment.mjs").VisitGrant[]} [visits]
    */
-  observeWith(agentId, project, visits = []) {
+  observeWith(agentId, project) {
     return this.readSnapshot(() =>
-      project(this.#embodiment.observe(this.#world(), agentId, visits)),
+      project(this.#embodiment.observe(this.#world(), agentId)),
     );
   }
 
-  /** @param {string} agentId @param {unknown} request @param {import("./embodiment.mjs").VisitGrant[]|(()=>import("./embodiment.mjs").VisitGrant[])} [visits] @param {()=>void} [onSuccess] */
-  act(agentId, request, visits = [], onSuccess) {
+  /** @param {string} agentId @param {unknown} request
+   * @param {import("./embodiment.mjs").RoomPolicy} [policy]
+   */
+  act(
+    agentId,
+    request,
+    policy = { current: () => true, canAnswer: () => true },
+  ) {
     const action = normalizeAction(request);
     const result = withImmediateTransaction(this.db, () => {
       const world = this.#world();
@@ -600,16 +606,14 @@ export class WorldKernel {
       if (replay.result) return replay.result;
       this.#sampleClock(world);
       if (!this.#settleBeforeMutation(world)) return null;
-      const receipt = this.#embodiment.act(
+      return this.#embodiment.act(
         world,
         agentId,
         avatar,
         action,
         replay.digest,
-        typeof visits === "function" ? visits() : visits,
+        policy,
       );
-      if (receipt.status === "succeeded") onSuccess?.();
-      return receipt;
     });
     if (!result) throw Error("GAIA_BACKLOG_PENDING");
     return result;
@@ -645,41 +649,36 @@ export class WorldKernel {
   }
 
   /** @param {string} agentId @param {number} after @param {number} limit
-   * @param {import("./embodiment.mjs").VisitGrant[]} visits
    * @template T
    * @param {(view:ReturnType<Embodiment["observe"]>)=>string[]} selectEntities
    * @param {(page:{events:any[],nextAfter:number},view:ReturnType<Embodiment["observe"]>)=>T} [projectPage]
    */
-  visibleEvents(agentId, after, limit, visits, selectEntities, projectPage) {
-    return this.observeWith(
-      agentId,
-      (view) => {
-        const visible = new Set([view.avatar.id, ...selectEntities(view)]);
-        const pages = this.events(after, limit);
-        const events = pages
-          .filter(
-            (event) =>
-              typeof event.type === "string" &&
-              !event.type.startsWith("society.") &&
-              !event.type.startsWith("creation.") &&
-              !event.type.startsWith("resident.") &&
-              event.placeId === view.place.id &&
-              (event.entityId === null ||
-                visible.has(/** @type {string} */ (event.entityId))),
-          )
-          .map(({ seq, atMs, type, entityId, placeId, causeSeq }) => ({
-            seq,
-            atMs,
-            type,
-            entityId,
-            placeId,
-            causeSeq,
-          }));
-        const page = { events, nextAfter: Number(pages.at(-1)?.seq ?? after) };
-        return projectPage ? projectPage(page, view) : page;
-      },
-      visits,
-    );
+  visibleEvents(agentId, after, limit, selectEntities, projectPage) {
+    return this.observeWith(agentId, (view) => {
+      const visible = new Set([view.avatar.id, ...selectEntities(view)]);
+      const pages = this.events(after, limit);
+      const events = pages
+        .filter(
+          (event) =>
+            typeof event.type === "string" &&
+            !event.type.startsWith("society.") &&
+            !event.type.startsWith("creation.") &&
+            !event.type.startsWith("resident.") &&
+            event.placeId === view.place.id &&
+            (event.entityId === null ||
+              visible.has(/** @type {string} */ (event.entityId))),
+        )
+        .map(({ seq, atMs, type, entityId, placeId, causeSeq }) => ({
+          seq,
+          atMs,
+          type,
+          entityId,
+          placeId,
+          causeSeq,
+        }));
+      const page = { events, nextAfter: Number(pages.at(-1)?.seq ?? after) };
+      return projectPage ? projectPage(page, view) : page;
+    });
   }
 
   /** @param {number} [now] */

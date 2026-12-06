@@ -16,8 +16,33 @@ import { residentSchema } from "./resident-signals.mjs";
 import { worldDoorSchema } from "./world-door.mjs";
 
 const applicationId = 0x47414941;
-// Version 10 tracks individual archival and group floor attempts across restarts.
-const schemaVersion = 10;
+const schemaVersion = 11;
+const knockPresentationColumn =
+  "presented INTEGER NOT NULL DEFAULT 0 CHECK(presented IN (0,1))";
+const privateRoomSchema = `
+ALTER TABLE avatars ADD COLUMN room_door_mode TEXT NOT NULL DEFAULT 'open'
+  CHECK(room_door_mode IN ('open','knock','dnd'));
+CREATE TABLE private_room_knocks (
+  room_id TEXT NOT NULL REFERENCES avatars(room_id),
+  guest_agent_id TEXT NOT NULL,
+  guest_generation TEXT NOT NULL,
+  guest_visit_epoch INTEGER NOT NULL,
+  request_id TEXT NOT NULL,
+  at_ms INTEGER NOT NULL,
+  ${knockPresentationColumn},
+  PRIMARY KEY(room_id, guest_agent_id)
+);
+-- Retire physical seating from the legacy visit protocol without changing its history.
+UPDATE entities SET place_id=COALESCE((SELECT id FROM places WHERE id='hall'),'garden'),
+  version=version+1
+WHERE id IN (
+  SELECT a.entity_id FROM avatars a JOIN entities e ON e.id=a.entity_id
+  JOIN avatars host ON host.room_id=e.place_id
+  JOIN places p ON p.id=host.room_id AND p.access='private'
+  WHERE a.visit_id IS NOT NULL AND a.room_id<>host.room_id
+);
+UPDATE avatars SET visit_epoch=visit_epoch+1,visit_id=NULL WHERE visit_id IS NOT NULL;
+`;
 const schema = `
 CREATE TABLE world (
   id TEXT PRIMARY KEY, logical_ms INTEGER NOT NULL, target_ms INTEGER NOT NULL,
@@ -206,6 +231,7 @@ export function openWorldDatabase(
             db.exec(`ALTER TABLE resident_signals ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
               ALTER TABLE resident_signals ADD COLUMN priority_attempted INTEGER NOT NULL DEFAULT 0;
               CREATE INDEX resident_unarchived_signals ON resident_signals(listener_id,state,event_seq) WHERE archived=0;`);
+          if (info.version < 11) db.exec(privateRoomSchema);
           db.exec(
             `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}`,
           );
@@ -214,6 +240,20 @@ export function openWorldDatabase(
         db.exec("PRAGMA foreign_keys=ON");
       }
     }
+    // Earlier writable v11 checkpoints already have the knock table.
+    const hasPresentation = () =>
+      db
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('private_room_knocks') WHERE name='presented'",
+        )
+        .get();
+    if (!hasPresentation())
+      withImmediateTransaction(db, () => {
+        if (!hasPresentation())
+          db.exec(
+            `ALTER TABLE private_room_knocks ADD COLUMN ${knockPresentationColumn}`,
+          );
+      });
     db.exec(
       gardenHistorySchema +
         astralTopologySchema +

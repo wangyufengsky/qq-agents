@@ -1,3 +1,4 @@
+import { dropPrivateRoomSchemaForTest } from "./fixtures/gaia-schema.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -237,7 +238,7 @@ test("room speech freezes approved attachment descriptors without storing arbitr
   );
 });
 
-test("v9 speech and its presented evidence survive the v10 archive migration", (t) => {
+test("v9 speech and its presented evidence survive archive and private-room migrations", (t) => {
   const f = fixture(t);
   move(f.world, "a", "hall", "to-old-desk");
   door(f.world, "a", "enter", "enter-old-desk");
@@ -246,6 +247,7 @@ test("v9 speech and its presented evidence survive the v10 archive migration", (
   const ids = [original.eventSeq];
   f.world.markResidentSignals("a", "a-1", ids, "submitting");
   f.world.markResidentSignals("a", "a-1", ids, "presented");
+  dropPrivateRoomSchemaForTest(f.world.db);
   f.world.db.exec(`DROP INDEX resident_unarchived_signals;
     DROP INDEX events_place_speech;
     ALTER TABLE resident_signals DROP COLUMN archived;
@@ -254,7 +256,7 @@ test("v9 speech and its presented evidence survive the v10 archive migration", (
   const upgraded = f.reopen();
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    10,
+    11,
   );
   assert.deepEqual(
     upgraded.publishAdministratorPlaceSpeech("admin-room", speech, () =>

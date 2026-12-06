@@ -32,7 +32,7 @@ import { desktopSessionToolAuthorized } from "../tools/catalog.mjs";
 /** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
 /** @typedef {ReturnType<import("./embodiment.mjs").Embodiment["observe"]>} LocalView */
 /** @typedef {NonNullable<ReturnType<typeof service>>} Service */
-/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[]}} HabitatView */
+/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[],roomKnocks?:{guestAgentId:string,knockId:string}[]}} HabitatView */
 /** @type {Record<string,string>} */
 const labels = {
   garden: "花园",
@@ -120,9 +120,8 @@ function service(id, kind, label, revision, available, runtime, agentId, ctx) {
 /** @param {Runtime} runtime @param {string} agentId @param {LocalView} view @param {any} [ctx] */
 export function projectHabitat(runtime, agentId, view, ctx) {
   const placeId = view.place.id;
-  const privateOwner = placeId.startsWith("room:")
-    ? (view.place.visit?.ownerAgentId ?? agentId)
-    : undefined;
+  const privateOwner = view.place.ownerAgentId;
+  const guest = privateOwner !== undefined && !view.place.isOwner;
   /** @param {{kind:string,state:{plot:string|number}}} entity */
   const entityLabel = (entity) =>
     entity.kind === "garden-plot"
@@ -165,7 +164,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
       entities = entities.filter(({ id }) => potted.has(id));
       availableActions = availableActions.filter(
         ({ action, target }) =>
-          potted.has(target) ||
+          (target !== undefined && potted.has(target)) ||
           (action !== "start-care" && action !== "set-moisture"),
       );
       if (!potted.size)
@@ -189,10 +188,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     const type = privateOwner ? "room" : placeId;
     /** @type {{layoutRevision:number,objects:{id:string,name:string,hidden?:boolean,asset:string,instanceId:string}[]}|undefined} */
     const scene = runtime.home.habitatScene(type, {
-      ...(type === "room" && {
-        ownerAgentId: view.place.visit?.ownerAgentId ?? agentId,
-      }),
-      ...(view.place.visit && { visitId: view.place.visit.id }),
+      ownerAgentId: privateOwner,
       viewerAgentId: agentId,
     });
     if (scene) {
@@ -208,13 +204,13 @@ export function projectHabitat(runtime, agentId, view, ctx) {
             state: { asset: entry.asset, instanceId: entry.instanceId },
           })),
       );
-      if (!view.place.visit)
+      if (!guest)
         add(
           "service:layout",
           "layout",
           "场景布局",
           scene.layoutRevision,
-          type === "room" && !view.place.visit
+          type === "room" && view.place.isOwner
             ? sceneOperations
             : { room_scene_read: sceneOperations.room_scene_read },
         );
@@ -234,11 +230,17 @@ export function projectHabitat(runtime, agentId, view, ctx) {
         ? runtime.agent(privateOwner).name + "的房间"
         : (view.place.label ?? placeLabel(placeId)),
       ...(privateOwner && { ownerAgentId: privateOwner }),
-      ...(view.place.visit && { visited: true }),
+      ...(privateOwner && {
+        doorMode: view.place.doorMode,
+        isOwner: view.place.isOwner,
+      }),
+      ...(guest && { visited: true }),
     },
     exits: view.exits.map((exit) => ({
       ...exit,
-      label: exit.label ?? placeLabel(exit.id),
+      label: exit.ownerAgentId
+        ? runtime.agent(exit.ownerAgentId).name + "的房间"
+        : (exit.label ?? placeLabel(exit.id)),
     })),
     entities,
     availableActions,
@@ -418,6 +420,15 @@ export function habitatActionStatus(runtime, ctx, requestId) {
 /** @param {HabitatView} current @param {HabitatView} prior */
 export function habitatStillVisible(current, prior) {
   if (current.worldId !== prior.worldId || current.place.id !== prior.place.id)
+    return false;
+  const knocks = new Map(
+    current.roomKnocks?.map((knock) => [knock.guestAgentId, knock.knockId]),
+  );
+  if (
+    prior.roomKnocks?.some(
+      (knock) => knocks.get(knock.guestAgentId) !== knock.knockId,
+    )
+  )
     return false;
   const entities = new Set(current.entities.map(({ id }) => id));
   const exits = new Set(current.exits.map(({ id }) => id));

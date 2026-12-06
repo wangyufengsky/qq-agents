@@ -8,14 +8,17 @@ import { creationPlaceLabel, creationScenesView } from "./creation-scene.mjs";
 
 /** @template {object} T
  * @param {WorldKernel} world @param {string} agentId
- * @param {T & {place:{id:string,label:string},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[],society?:{items:{id:string}[],itemPage?:{after:string|null}}}} base
+ * @param {T & {place:{id:string,label:string,ownerAgentId?:string,visited?:boolean},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[],society?:{items:{id:string}[],itemPage?:{after:string|null}}}} base
  */
 export function projectCreationRole(world, agentId, base) {
   const scenes = creationScenesView(world, agentId);
   const itemIds = base.society?.itemPage
     ? base.society.items.map(({ id }) => id)
     : undefined;
-  const content = creationView(world, agentId, { itemIds });
+  const { privateDisplays, ...content } = creationView(world, agentId, {
+    itemIds,
+    roomOwner: base.place.visited ? base.place.ownerAgentId : undefined,
+  });
   const creation = { ...content, scenes };
   const sources = societyObjectSources(world, agentId, content.entities);
   return {
@@ -31,6 +34,7 @@ export function projectCreationRole(world, agentId, base) {
     creation,
     entities: [
       ...base.entities,
+      ...privateDisplays,
       ...content.entities.map((entry) => {
         const source = sources.get(entry.id);
         return {
@@ -47,7 +51,12 @@ export function projectCreationRole(world, agentId, base) {
     ],
     observationId: createHash("sha256")
       .update(
-        JSON.stringify([base.observationId, creation, [...sources.values()]]),
+        JSON.stringify([
+          base.observationId,
+          creation,
+          privateDisplays,
+          [...sources.values()],
+        ]),
       )
       .digest("hex"),
   };

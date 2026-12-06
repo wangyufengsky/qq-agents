@@ -8,7 +8,7 @@ import { createServer } from "../src/server.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
-test("authorized Astral rooms display live public taglines without enrolling their owners", async (t) => {
+test("Astral rooms persist private door modes and render live nameplates, with non-Gaia rooms in the archive", async (t) => {
   let executablePath = process.env.CHROME_PATH;
   if (!executablePath) {
     try {
@@ -18,8 +18,8 @@ test("authorized Astral rooms display live public taglines without enrolling the
       return;
     }
   }
-  const cfg = config(2);
-  cfg.gaia = { avatarRoles: ["agent-0"] };
+  const cfg = config(3);
+  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
   for (const agent of cfg.agents) {
     agent.subject.enabled = true;
     agent.home = { enabled: true, publishing: true, maxWritesPerDay: 20 };
@@ -29,7 +29,24 @@ test("authorized Astral rooms display live public taglines without enrolling the
   runtime.gaia.worldFor("agent-0");
 
   const owner = "agent-1";
-  const roomId = "home-room:" + owner;
+  const world = runtime.gaia.worldFor(owner);
+  const roomId = world.db
+    .prepare("SELECT room_id FROM avatars WHERE agent_id=?")
+    .get(owner).room_id;
+  for (const target of ["hall", roomId]) {
+    const move = world
+      .observe(owner)
+      .availableActions.find(
+        (entry) => entry.action === "move" && entry.target === target,
+      );
+    assert.equal(
+      world.act(owner, { ...move, requestId: "room-nameplate-" + target })
+        .status,
+      "succeeded",
+    );
+  }
+  const legacyOwner = "agent-2";
+  const legacyRoomId = "home-room:" + legacyOwner;
   const ctx = context(runtime, owner, "@subject");
   const call = (name, args = {}) => runtime.executeTool(ctx, name, args);
   let operation = 0;
@@ -46,7 +63,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
   }
   const long = "门牌长句保持原文。".repeat(8);
   const memberText = "晨光书房";
-  const intro = "未加入世界的房主也可以发布自己的房间介绍。";
+  const intro = "这是一条合成的私房介绍。";
   const publish = (slot, body) =>
     change("publish", slot, {
       title: "合成验收文字",
@@ -81,16 +98,29 @@ test("authorized Astral rooms display live public taglines without enrolling the
   assert.equal(result.status, 200);
   const { places, edges, homeRooms } = await result.json();
   assert.ok(places.some(({ ownerAgentId }) => ownerAgentId === "agent-0"));
-  assert.equal(homeRooms.find(({ id }) => id === roomId).ownerAgentId, owner);
+  assert.equal(places.find(({ id }) => id === roomId).privateDoorMode, "open");
+  assert.equal(
+    homeRooms.find(({ id }) => id === legacyRoomId).ownerAgentId,
+    legacyOwner,
+  );
+  assert.equal(
+    Object.hasOwn(
+      homeRooms.find(({ id }) => id === legacyRoomId),
+      "privateDoorMode",
+    ),
+    false,
+  );
   assert.ok(
     places.every(
       ({ id, ownerAgentId, residents }) =>
-        id !== roomId &&
-        ownerAgentId !== owner &&
-        residents.every(({ id }) => id !== owner),
+        id !== legacyRoomId &&
+        ownerAgentId !== legacyOwner &&
+        residents.every(({ id }) => id !== legacyOwner),
     ),
   );
-  assert.ok(edges.every(({ from, to }) => from !== roomId && to !== roomId));
+  assert.ok(
+    edges.every(({ from, to }) => from !== legacyRoomId && to !== legacyRoomId),
+  );
 
   const browser = await chromium.launch({
     executablePath,
@@ -117,6 +147,13 @@ test("authorized Astral rooms display live public taglines without enrolling the
   await hall.waitForURL(home + "?page=1#place/hall");
   const room = await openPage("#room/" + owner);
   await room.waitForURL(home + roomHash);
+  const legacy = await openPage("#room/" + legacyOwner);
+  await legacy.waitForURL(origin + "/?view=atlas&agentId=" + legacyOwner);
+  assert.equal(
+    await legacy.getByRole("group", { name: "私房门牌" }).count(),
+    0,
+  );
+  await legacy.close();
   const ownerName = runtime.agent(owner).name;
   const roomTitle = ownerName + "的房间";
   await room
@@ -124,7 +161,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
     .getByRole("heading", { name: roomTitle })
     .waitFor();
   const ownerProfile = room.locator("#astral-place").getByRole("link", {
-    name: ownerName,
+    name: "档案",
     exact: true,
   });
   assert.equal(
@@ -133,8 +170,58 @@ test("authorized Astral rooms display live public taglines without enrolling the
   );
   assert.equal(
     await room.getByRole("button", { name: "打开现场对话" }).count(),
-    0,
+    1,
   );
+  const doorEndpoint = origin + "/api/gaia/private-room-door";
+  const doorHeaders = {
+    "x-admin-token": token,
+    "Content-Type": "application/json",
+  };
+  assert.equal(
+    (
+      await fetch(doorEndpoint, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          placeId: roomId,
+          requestId: "unauthorized",
+          mode: "dnd",
+        }),
+      })
+    ).status,
+    401,
+  );
+  const nonGaia = await fetch(doorEndpoint, {
+    method: "PUT",
+    headers: doorHeaders,
+    body: JSON.stringify({
+      placeId: legacyRoomId,
+      requestId: "legacy-door",
+      mode: "knock",
+    }),
+  });
+  assert.equal(nonGaia.ok, false);
+  const doorGroup = room.getByRole("group", { name: "私房门牌" });
+  for (const [label, mode] of [
+    ["需敲门", "knock"],
+    ["勿扰", "dnd"],
+    ["随时欢迎", "open"],
+  ]) {
+    const updated = room.waitForResponse(
+      (response) => response.url() === doorEndpoint,
+    );
+    const button = doorGroup.getByRole("button", { name: label, exact: true });
+    await button.click();
+    assert.equal((await (await updated).json()).status, "succeeded");
+    await doorGroup
+      .getByRole("button", { name: label, exact: true, pressed: true })
+      .waitFor();
+    assert.equal(world.privateRoom(roomId).mode, mode);
+  }
+  await room.reload();
+  await doorGroup
+    .getByRole("button", { name: "随时欢迎", exact: true, pressed: true })
+    .waitFor();
   const hallSign = '#astral-place [data-instance="sign-agent-1"]';
   const roomSign = '#astral-place [data-instance="nameplate"]';
   const screens = [
@@ -180,7 +267,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
         fullPage: true,
       });
       await room.screenshot({
-        path: path.join(output, "9.3-non-gaia-room-public-tagline.png"),
+        path: path.join(output, "9.3-gaia-room-public-tagline.png"),
         fullPage: true,
       });
     }
@@ -211,11 +298,14 @@ test("authorized Astral rooms display live public taglines without enrolling the
   const islandPreviews = map.locator("#astral-plane");
   assert.ok(!(await islandPreviews.textContent()).includes(memberText));
   assert.ok(!(await islandPreviews.textContent()).includes(long));
-  assert.equal(await map.locator(`[data-place-id="${roomId}"]`).count(), 0);
+  assert.equal(
+    await map.locator(`[data-place-id="${legacyRoomId}"]`).count(),
+    0,
+  );
   assert.equal(
     await map
       .locator("#astral-residents")
-      .getByText(runtime.agent(owner).name, { exact: true })
+      .getByText(runtime.agent(legacyOwner).name, { exact: true })
       .count(),
     0,
   );
@@ -230,7 +320,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
     await selector
       .locator("option")
       .evaluateAll((options) => options.map(({ value }) => value)),
-    ["agent-0"],
+    ["agent-0", "agent-1"],
   );
   await map.getByRole("button", { name: "返回当前场景", exact: true }).click();
 
@@ -242,7 +332,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
     .locator("#astral-place")
     .getByRole("heading", { name: roomTitle })
     .waitFor();
-  assert.deepEqual(runtime.config.gaia.avatarRoles, ["agent-0"]);
+  assert.deepEqual(runtime.config.gaia.avatarRoles, ["agent-0", "agent-1"]);
   await hall.goBack();
   await hall.waitForURL(home + "?page=1#place/hall");
   await checkTagline(hall, hallSign, long);
@@ -294,7 +384,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
   await map.clock.runFor(10_001);
   const mapView = await (await mapPoll).json();
   assert.equal(
-    mapView.homeRooms.find(({ id }) => id === roomId).roomTagline,
+    mapView.places.find(({ id }) => id === roomId).roomTagline,
     updated,
   );
   const mapText = await islandPreviews.textContent();
@@ -365,7 +455,7 @@ test("authorized Astral rooms display live public taglines without enrolling the
       room,
       roomSign,
       expires,
-      "9.3-non-gaia-room-short-tagline-desktop.png",
+      "9.3-gaia-room-short-tagline-desktop.png",
     );
   }
   const worldPath = "**/api/gaia/astral-world*";

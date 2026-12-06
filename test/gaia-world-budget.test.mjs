@@ -19,7 +19,13 @@ const day = 24 * 60 * 60_000;
 function fixture(
   t,
   run,
-  { desktop = false, lifeTool = false, maxTurns, refreshMinutes } = {},
+  {
+    desktop = false,
+    lifeTool = false,
+    privateRooms = false,
+    maxTurns,
+    refreshMinutes,
+  } = {},
 ) {
   const root = temp(t);
   const cfg = config(2);
@@ -30,6 +36,11 @@ function fixture(
     lifeRoles: { [agentId]: "world" },
   };
   cfg.agents[0].subject.maxChecksPerDay = 1;
+  if (privateRooms) {
+    cfg.gaia.lifeRoles[agentId] = "subject";
+    cfg.agents[0].subject.enabled = true;
+    cfg.agents[0].tools.push("gaia_act");
+  }
   if (lifeTool) cfg.agents[0].tools.push("gaia_observe");
   cfg.agents[1].paused = true;
   cfg.desktopHome.enabled = desktop;
@@ -37,7 +48,8 @@ function fixture(
   if (refreshMinutes !== undefined)
     cfg.desktopHome.refreshMinutes = refreshMinutes;
   let now = Date.UTC(2026, 7, 5, 10);
-  const memory = new MemoryStore(path.join(root, "memory.sqlite"));
+  const memoryFile = path.join(root, "memory.sqlite");
+  let memory = new MemoryStore(memoryFile);
   const configStore = new ConfigStore(path.join(root, "config.json"), cfg);
   let runtime;
   function start() {
@@ -57,7 +69,9 @@ function fixture(
   });
   start();
   return {
-    memory: memory.bind(agentId),
+    get memory() {
+      return memory.bind(agentId);
+    },
     get runtime() {
       return runtime;
     },
@@ -69,6 +83,8 @@ function fixture(
     },
     async restart() {
       await runtime.close();
+      memory.close();
+      memory = new MemoryStore(memoryFile);
       return start();
     },
   };
@@ -92,6 +108,135 @@ function submit(params) {
   params.onInputSubmitted?.();
   return extra;
 }
+
+test("a private-room knock persists until input submission and uses the ordinary world budget", async (t) => {
+  const prompts = [];
+  let attempts = 0;
+  let interrupt = false;
+  const f = fixture(
+    t,
+    async (params) => {
+      attempts++;
+      await params.beforeInputSubmitted?.();
+      const prompt = params.appendPrompt?.();
+      if (interrupt) {
+        assert.match(
+          prompt,
+          /"guestAgentId":"agent-1","knockId":"[0-9a-f]{64}"/,
+        );
+        assert.equal(
+          f.runtime.gaia.worldFor(agentId).roomKnocks(agentId, true).length,
+          1,
+        );
+        throw new SessionPreparationFailure(
+          Error("fixture-submission-withheld"),
+        );
+      }
+      params.onInputSubmitted?.();
+      prompts.push(prompt);
+    },
+    { privateRooms: true, maxTurns: 2, refreshMinutes: 1 },
+  );
+  const move = (id, target, requestId) => {
+    const view = f.runtime.gaia.observeFor(id);
+    return f.runtime.gaia.actFor(id, {
+      action: "move",
+      target,
+      requestId,
+      expectedVersion: view.avatar.version,
+    });
+  };
+  const mode = (mode, requestId) =>
+    f.runtime.gaia.actFor(agentId, { action: "room.door", mode, requestId });
+  const world = () => f.runtime.gaia.worldFor(agentId);
+  const pending = () =>
+    world()
+      .roomKnocks(agentId, true)
+      .map(({ requestId }) => requestId);
+  move(peer, "hall", "guest-in-hall");
+  move(agentId, "hall", "host-in-hall");
+  const room = f.runtime.gaia
+    .observeFor(agentId)
+    .exits.find(({ ownerAgentId }) => ownerAgentId === agentId).id;
+  assert.equal(move(agentId, room, "host-enters").status, "succeeded");
+  await dispatch(f);
+  assert.equal(attempts, 1);
+  assert.equal(mode("knock", "select-knock").status, "succeeded");
+  assert.equal(move(peer, room, "invalid-door").status, "pending");
+  assert.equal(mode("dnd", "invalidate-knock").status, "succeeded");
+  assert.equal(mode("knock", "select-knock-again").status, "succeeded");
+  assert.equal(move(peer, room, "invalid-position").status, "pending");
+  assert.equal(move(peer, "garden", "guest-walks").status, "succeeded");
+  assert.equal(move(peer, "hall", "guest-returns").status, "succeeded");
+  assert.equal(move(peer, room, "invalid-generation").status, "pending");
+  // Simulate an old pending row in a restored checkpoint after its resident changed.
+  world()
+    .db.prepare("UPDATE private_room_knocks SET guest_generation='old-guest'")
+    .run();
+  await f.restart();
+  assert.deepEqual(pending(), []);
+  f.advance(7000);
+  f.memory.setState("@subject", { checks: [] });
+  await dispatch(f);
+  assert.equal(attempts, 1);
+  assert.equal(move(peer, room, "persisted-knock").status, "pending");
+  const setParticipation = async (enabled) => {
+    const next = structuredClone(f.runtime.config);
+    next.gaia.lifeEnabled = enabled;
+    await f.runtime.changeConfig(next, f.runtime.configStore.revision);
+  };
+  await setParticipation(false);
+  await dispatch(f);
+  assert.equal(attempts, 1);
+  assert.deepEqual(pending(), ["persisted-knock"]);
+  await setParticipation(true);
+  f.memory.setState("@subject", { checks: [f.now] });
+  await dispatch(f);
+  assert.equal(attempts, 1);
+  assert.deepEqual(pending(), ["persisted-knock"]);
+  f.memory.setState("@subject", { checks: [] });
+  f.memory.setState(WORLD, { ...f.memory.state(WORLD), worldBudgetUsed: 2 });
+  await dispatch(f);
+  assert.equal(attempts, 1);
+  assert.deepEqual(pending(), ["persisted-knock"]);
+
+  // Upgrade an early v11 database with an actual pending row.
+  world().db.exec("ALTER TABLE private_room_knocks DROP COLUMN presented");
+  await f.restart();
+  assert.equal(
+    world().db.prepare("PRAGMA user_version").get().user_version,
+    11,
+  );
+  f.advance(60_000);
+  interrupt = true;
+  await dispatch(f);
+  assert.equal(attempts, 2);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(pending(), ["persisted-knock"]);
+  assert.deepEqual(f.memory.state("@subject").checks, []);
+  await f.restart();
+  interrupt = false;
+  f.advance(7000);
+  await dispatch(f);
+  assert.equal(attempts, 3);
+  assert.equal(prompts.length, 2);
+  assert.match(
+    prompts[1],
+    /"kind":"room-knock","guests":\[\{"guestAgentId":"agent-1","knockId":"[0-9a-f]{64}"\}\]/,
+  );
+  assert.deepEqual(f.memory.state("@subject").checks, [f.now]);
+  assert.deepEqual(pending(), []);
+  assert.equal(world().roomKnocks(agentId).length, 1);
+  assert.equal(move(peer, room, "persisted-knock").status, "pending");
+  await f.restart();
+  f.memory.setState("@subject", { checks: [] });
+  for (let i = 0; i < 3; i++) {
+    f.advance(60_000);
+    await dispatch(f);
+  }
+  assert.equal(attempts, 3);
+  assert.deepEqual(pending(), []);
+});
 
 test("garden autonomy shares the subject's durable rolling model budget and coalesces after refill", async (t) => {
   const inputs = [];

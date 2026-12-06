@@ -10,7 +10,7 @@ import { HomeSocialService } from "./social-service.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
-import { assertHabitatVisitGrant } from "../gaia/habitat-visit.mjs";
+import { assertPrivateRoomPresence } from "../gaia/habitat-visit.mjs";
 import { StoryCircle } from "./story-circle.mjs";
 import { createCultivatedGardenService } from "../gaia/ecology-garden-runtime.mjs";
 import { GardenDelegations } from "./garden-delegations.mjs";
@@ -205,36 +205,23 @@ export class HomeService {
   }
   /**
    * Callers derive the viewer from a trusted role context. An absent viewer
-   * denotes the administrator. A different resident requires a live layout grant.
+   * denotes the administrator. A role reading a private scene must be there.
    * @param {string} type
-   * @param {{ownerAgentId?:string,viewerAgentId?:string,visitId?:string}} [audience]
+   * @param {{ownerAgentId?:string,viewerAgentId?:string}} [audience]
    */
   habitatScene(type, audience = {}) {
-    if (
-      type === "room" &&
-      audience.viewerAgentId !== undefined &&
-      audience.viewerAgentId !== audience.ownerAgentId
-    )
+    if (type === "room" && audience.viewerAgentId !== undefined)
       return this.runtime.gaia.readLayoutSnapshot(() =>
         this.#habitatScene(type, audience),
       );
     return this.#habitatScene(type, audience);
   }
 
-  /** @param {string} type @param {{ownerAgentId?:string,viewerAgentId?:string,visitId?:string}} audience */
-  #habitatScene(type, { ownerAgentId, viewerAgentId, visitId }) {
-    if (
-      type === "room" &&
-      viewerAgentId !== undefined &&
-      viewerAgentId !== ownerAgentId
-    ) {
-      if (!ownerAgentId || !visitId) throw Error("AUDIENCE_DENIED");
-      assertHabitatVisitGrant(
-        this.runtime,
-        viewerAgentId,
-        visitId,
-        ownerAgentId,
-      );
+  /** @param {string} type @param {{ownerAgentId?:string,viewerAgentId?:string}} audience */
+  #habitatScene(type, { ownerAgentId, viewerAgentId }) {
+    if (type === "room" && viewerAgentId !== undefined) {
+      if (!ownerAgentId) throw Error("AUDIENCE_DENIED");
+      assertPrivateRoomPresence(this.runtime, viewerAgentId, ownerAgentId);
     }
     const view = this.read(type, ownerAgentId);
     const sceneId = "home:" + this.target(type, ownerAgentId);

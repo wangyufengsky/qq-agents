@@ -145,6 +145,29 @@ test("role-scoped request IDs replay the original receipt and protect stale vers
   assert.ok(!JSON.stringify(projected).includes('"requestId"'));
 });
 
+test("dismissing a guest returns them to the garden if the old topology has no hall", (t) => {
+  const { world } = worldFixture(t);
+  world.bindAvatar("host", "host-fixture");
+  world.bindAvatar("guest", "guest-fixture");
+  const room = world
+    .observe("guest")
+    .exits.find(({ ownerAgentId }) => ownerAgentId === "host").id;
+  const move = world
+    .observe("guest")
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === room,
+    );
+  assert.equal(world.act("guest", request("enter", move)).status, "succeeded");
+  const receipt = world.act("host", {
+    action: "room.dismiss",
+    requestId: "dismiss",
+    target: "guest",
+  });
+  assert.equal(receipt.status, "succeeded");
+  assert.equal(world.residentPresence("guest").placeId, "garden");
+  assert.equal(world.events(receipt.eventSeq - 1, 1)[0].type, "avatar.moved");
+});
+
 test("care occupies avatar and target, survives restart, and completes exactly once", (t) => {
   const f = worldFixture(t);
   const { world, open } = f;
@@ -300,7 +323,7 @@ test("version-one worlds upgrade in place without changing Genesis state and rec
   const upgraded = f.open();
   assert.equal(
     upgraded.db.prepare("PRAGMA user_version").get().user_version,
-    10,
+    11,
   );
   assert.deepEqual(upgraded.status(), prior.status);
   assert.deepEqual(

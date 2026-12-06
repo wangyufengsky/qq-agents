@@ -94,6 +94,22 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
   assert.match(JSON.stringify(actionSchema), /"const":"use-service"/);
   assert.match(JSON.stringify(actionSchema), /"const":"activity.create"/);
   assert.match(JSON.stringify(actionSchema), /"const":"process-visit"/);
+  for (const action of ["room.door", "room.answer", "room.dismiss"]) {
+    const shape = actionSchema.oneOf.find(
+      (entry) => entry.properties.action.const === action,
+    );
+    assert.equal(shape.additionalProperties, false);
+    assert(!Object.hasOwn(shape.properties, "expectedVersion"));
+    if (action === "room.answer")
+      assert.deepEqual(shape.required.sort(), [
+        "accept",
+        "action",
+        "knockId",
+        "requestId",
+        "target",
+      ]);
+  }
+  assert.match(discovery.value.tools[1].description, /房主用 room\.door/);
   assert(GAIA_TOOLS.every((name) => TOOL_NAMES.includes(name)));
 
   const { value: a } = await call(qa, "gaia_observe", {});
@@ -127,6 +143,29 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
     requestId: args.requestId,
   });
   assert.equal(own.status, result.status);
+  const door = {
+    action: "room.door",
+    requestId: "discovered-room-door",
+    mode: "knock",
+  };
+  assert.equal(
+    (await call(qa, "gaia_act", { ...door, expectedVersion: 1 })).isError,
+    true,
+  );
+  assert.equal(
+    (await call(qa, "gaia_act", { ...door, ownerAgentId: qb.agentId })).isError,
+    true,
+  );
+  assert.equal(
+    (await call(qa, "gaia_act", { ...door, mode: "closed" })).isError,
+    true,
+  );
+  assert.equal((await call(qa, "gaia_act", door)).value.status, "succeeded");
+  assert.equal(
+    (await call(qa, "gaia_action_status", { requestId: door.requestId })).value
+      .action,
+    "room.door",
+  );
 });
 
 test("desktop, QQ and subject see one avatar; config and role pause revoke access at execution", async (t) => {

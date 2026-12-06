@@ -120,6 +120,10 @@ async function openWorld() {
   function renderRoute(focus = false) {
     if (!data.current) return;
     const bookmark = readAstralBookmark(data.current.viewPlaces);
+    if (bookmark.archive) {
+      location.replace(bookmark.archive);
+      return;
+    }
     const entered = renderedLocation !== location.href;
     renderedLocation = location.href;
     if (focus) {
