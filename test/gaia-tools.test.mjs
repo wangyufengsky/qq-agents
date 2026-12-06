@@ -100,6 +100,14 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
     );
     assert.equal(shape.additionalProperties, false);
     assert(!Object.hasOwn(shape.properties, "expectedVersion"));
+    if (action === "room.answer")
+      assert.deepEqual(shape.required.sort(), [
+        "accept",
+        "action",
+        "knockId",
+        "requestId",
+        "target",
+      ]);
   }
   assert.match(discovery.value.tools[1].description, /房主用 room\.door/);
   assert(GAIA_TOOLS.every((name) => TOOL_NAMES.includes(name)));

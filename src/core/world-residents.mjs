@@ -103,11 +103,6 @@ export class WorldResidents {
     const signals = sameVisit(waiting?.presence, presence)
       ? waiting.signals
       : [];
-    if (signal.kind === "room-knock") {
-      if (!signals.some(({ kind }) => kind === "room-knock"))
-        this.wakes.set(agentId, { presence, signals: [...signals, signal] });
-      return true;
-    }
     if (signals.length >= modelBatchSize) return false;
     this.wakes.set(agentId, { presence, signals: [...signals, signal] });
     return true;
@@ -250,6 +245,21 @@ export class WorldResidents {
     };
   }
 
+  pendingRoomKnocks(world, presence, agent) {
+    if (
+      !presence.placeId.startsWith("room:") ||
+      !this.runtime.toolsFor(agent, WORLD).includes("gaia_act")
+    )
+      return [];
+    return world
+      .roomKnocks(agent.id, true)
+      .filter(
+        ({ guestAgentId, guestGeneration }) =>
+          this.runtime.gaia.boundWorld(guestAgentId) === world &&
+          this.runtime.home.generation(guestAgentId) === guestGeneration,
+      );
+  }
+
   tick() {
     const r = this.runtime;
     for (const agent of r.config.agents) {
@@ -274,10 +284,7 @@ export class WorldResidents {
       if (cooling && !administrator) continue;
       const wake = this.wakes.get(agent.id);
       const local = sameVisit(wake?.presence, presence)
-        ? wake.signals.filter(
-            ({ kind }) =>
-              kind !== "room-knock" || world.roomKnocks(agent.id).length,
-          )
+        ? [...wake.signals]
         : [];
       if (wake && !local.length) this.wakes.delete(agent.id);
       const invitation = r.desktopVisits.worldDoor?.invitationForTurn(
@@ -328,6 +335,11 @@ export class WorldResidents {
       const ordinaryEligible =
         !resting && r.subject.worldModelBudgetAvailable(agent);
       if (useSharedModelBudget && !ordinaryEligible) continue;
+      const hasRoomKnocks =
+        optedIn &&
+        useSharedModelBudget &&
+        used < policy.maxTurns &&
+        this.pendingRoomKnocks(world, presence, agent).length > 0;
       // The exemption pays for the administrator's actual message. Include
       // older ordinary signals only when the resident could process them now.
       const batch =
@@ -370,6 +382,7 @@ export class WorldResidents {
         adminSpeech.length ||
         batch.heard.some((item) => !item.speaker.administrator) ||
         arrivals.length ||
+        hasRoomKnocks ||
         life;
       if (
         !hasSignals &&
@@ -402,6 +415,7 @@ export class WorldResidents {
         useSharedModelBudget,
         heard: heard.map(({ wakePlan: _wakePlan, ...item }) => item),
         arrivals,
+        hasRoomKnocks,
         worldFloor: adminSpeech.flatMap(({ eventSeq, wakePlan }) =>
           wakePlan
             ? [
@@ -548,25 +562,28 @@ export class WorldResidents {
         (request) =>
           request.id === invitationId && request.status === "offered",
       );
-    const currentLocal = local?.flatMap((event) => {
-      if (
-        event.kind === "invitation" &&
-        event.requestId !== doorState?.requests[0]?.id
-      )
-        return [];
-      if (event.kind === "room-knock") {
-        const guests = world
-          .roomKnocks(ctx.agentId)
-          .filter(
-            ({ guestAgentId, guestGeneration }) =>
-              this.runtime.gaia.boundWorld(guestAgentId) === world &&
-              this.runtime.home.generation(guestAgentId) === guestGeneration,
-          )
-          .map(({ guestAgentId }) => guestAgentId);
-        return guests.length ? [{ kind: event.kind, guests }] : [];
-      }
-      return [event];
-    });
+    const currentLocal = (local ?? []).filter(
+      (event) =>
+        event.kind !== "invitation" ||
+        event.requestId === doorState?.requests[0]?.id,
+    );
+    const turn = ctx.worldTurn;
+    if (turn.hasRoomKnocks) {
+      // Recheck pending rows after admission and acknowledge only this input.
+      turn.roomKnocks = this.pendingRoomKnocks(
+        world,
+        presence,
+        this.runtime.agent(ctx.agentId),
+      );
+      if (turn.roomKnocks.length)
+        currentLocal.push({
+          kind: "room-knock",
+          guests: turn.roomKnocks.map(({ guestAgentId, knockId }) => ({
+            guestAgentId,
+            knockId,
+          })),
+        });
+    }
     if (
       signalIds.length &&
       world.markResidentSignals(
@@ -628,11 +645,11 @@ export class WorldResidents {
             }
           : undefined,
         arrivals,
-        local: currentLocal?.length ? currentLocal : undefined,
+        local: currentLocal.length ? currentLocal : undefined,
         door: doorState,
       }) +
-      (currentLocal?.some(({ kind }) => kind === "room-knock")
-        ? "\n有人在你的私房外敲门。用 gaia_observe 查看当前敲门者，可用 gaia_act 的 room.answer 接受或拒绝。"
+      (turn.roomKnocks?.length
+        ? "\n有人在你的私房外敲门。用 gaia_observe 确认当前敲门者。用 gaia_act 的 room.answer 应门时，填写当前这次敲门的 knockId，动作另用自己的 requestId。"
         : "");
     ctx.estimatedAdded += prompt.length;
     return prompt;
@@ -650,6 +667,8 @@ export class WorldResidents {
         signalIds,
         "presented",
       );
+    if (turn.roomKnocks?.length)
+      world.markRoomKnocksPresented(presence.placeId, turn.roomKnocks);
     turn.presented = true;
     this.archiveHeard(world, presence);
   }

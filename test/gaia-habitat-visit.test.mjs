@@ -3,6 +3,8 @@ import {
   reconcileWorldSocial,
 } from "../src/gaia/habitat-social-import.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { updateWorldMembership } from "../src/gaia/membership.mjs";
+import { savePrivateRoomDoor } from "../src/gaia/astral-world.mjs";
 import { SocialStore } from "../src/home/social-store.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -20,6 +22,8 @@ function setup(t, { desktop = false, ...options } = {}) {
   const cfg = config();
   cfg.homeSocial.enabled = true;
   cfg.gaia.avatarRoles = cfg.agents.map(({ id }) => id);
+  cfg.gaia.lifeEnabled = true;
+  cfg.gaia.lifeRoles = { "agent-0": "subject" };
   if (desktop) {
     cfg.desktopHome.enabled = true;
     cfg.desktopHome.toolRoles = ["agent-1"];
@@ -125,8 +129,19 @@ function roomFixture(f) {
   const mode = (mode, requestId = mode) =>
     run(ownerId, { action: "room.door", requestId, mode });
   const knocks = () => world.roomKnocks(ownerId);
-  const answer = (accept, requestId) =>
-    run(ownerId, { action: "room.answer", requestId, target: guestId, accept });
+  const answer = (
+    accept,
+    requestId,
+    knockId = knocks().find(({ guestAgentId }) => guestAgentId === guestId)
+      ?.knockId,
+  ) =>
+    run(ownerId, {
+      action: "room.answer",
+      requestId,
+      target: guestId,
+      accept,
+      knockId,
+    });
   const dismiss = (target, requestId) =>
     run(ownerId, { action: "room.dismiss", target, requestId });
   return {
@@ -169,6 +184,7 @@ test("private-room knocks wake the host, and world speech follows actual occupan
               action: "room.answer",
               requestId: "actual-answer",
               target: f.guestId,
+              knockId: obs.roomKnocks[0].knockId,
               accept: true,
             }),
           );
@@ -220,13 +236,13 @@ test("private-room knocks wake the host, and world speech follows actual occupan
   );
   assert.equal(receipt.status, "pending");
   assert.deepEqual(f.run(f.guestId, request), receipt);
-  assert.equal(wakes.mock.callCount(), 1);
+  assert.equal(wakes.mock.callCount(), 0);
   assert.equal(f.view(f.guestId).place.id, "hall");
   f.runtime.worldResidents.tick();
   await settle(f.runtime);
   assert.match(
     prompts.find(([id]) => id === f.ownerId)[1],
-    /"kind":"room-knock","guests":\["agent-1"\]/,
+    /"kind":"room-knock","guests":\[\{"guestAgentId":"agent-1","knockId":"[0-9a-f]{64}"\}\]/,
   );
   assert.deepEqual(
     effects.map(({ status }) => status),
@@ -414,19 +430,49 @@ test("knocks expire with presence, and departure or replacement clears guests", 
   assert.deepEqual(f.knocks(), []);
   assert.equal(f.view(guestId).place.id, "hall");
   knock("guest-walks");
+  const firstKnock = f.view(ownerId).roomKnocks[0].knockId;
   f.move(guestId, "garden", "guest-back");
   f.move(guestId, "hall", "guest-hall-again");
-  assert.equal(f.answer(true, "past-visit").status, "rejected");
+  assert.equal(knock("after-return").status, "pending");
+  for (const accept of [true, false]) {
+    assert.equal(
+      f.answer(accept, "past-visit-" + accept, firstKnock).status,
+      "rejected",
+    );
+    assert.equal(f.view(guestId).place.id, "hall");
+    assert.deepEqual(
+      f.knocks().map(({ requestId }) => requestId),
+      ["after-return"],
+    );
+  }
+  assert.equal(f.answer(true, "current-visit").status, "succeeded");
+  f.move(guestId, "hall", "leave-after-current");
+
   knock("host-walks");
+  const staleKnock = f.view(ownerId).roomKnocks[0].knockId;
   f.move(ownerId, "hall", "host-out");
   f.move(ownerId, room, "host-back");
-  assert.equal(f.answer(true, "host-stale").status, "rejected");
+  assert.equal(f.answer(true, "host-stale", staleKnock).status, "rejected");
   knock("accepted");
+  const acceptedKnock = f.view(ownerId).roomKnocks[0].knockId;
   const accepted = f.answer(true, "accept");
   assert.equal(accepted.status, "succeeded");
-  assert.deepEqual(f.answer(true, "accept"), accepted);
+  assert.deepEqual(f.answer(true, "accept", acceptedKnock), accepted);
   const other = f.run(f.third, f.askMove(f.third, room, "pending-third"));
   assert.equal(other.status, "pending");
+  assert.equal(f.mode("knock", "keep-same-mode").status, "succeeded");
+  assert.equal(
+    savePrivateRoomDoor(runtime, {
+      placeId: room,
+      requestId: "admin-keep-mode",
+      mode: "knock",
+    }).status,
+    "succeeded",
+  );
+  assert.deepEqual(
+    f.knocks().map(({ requestId }) => requestId),
+    ["pending-third"],
+  );
   assert.equal(f.mode("dnd").status, "succeeded");
   assert.deepEqual(f.knocks(), []);
   assert.equal(f.view(guestId).place.id, room);
@@ -450,6 +496,58 @@ test("knocks expire with presence, and departure or replacement clears guests", 
   f.move(guestId, room, "guest-before-owner-replacement");
   world.bindAvatar(ownerId, randomUUID());
   assert.equal(f.view(guestId).place.id, "hall");
+});
+
+test("reusing the guest request ID after identity replacement requires the new knock ID", async (t) => {
+  const f = roomFixture(setup(t));
+  const { runtime, ownerId, guestId, room } = f;
+  f.move(ownerId, room, "owner-home");
+  f.mode("knock");
+  const knock = () =>
+    f.run(guestId, f.askMove(guestId, room, "guest-local-request"));
+  assert.equal(knock().status, "pending");
+  const oldId = f.view(ownerId).roomKnocks[0].knockId;
+  const oldGeneration = runtime.home.generation(guestId);
+  const full = structuredClone(runtime.config);
+  const fewer = structuredClone(full);
+  fewer.agents = fewer.agents.filter(({ id }) => id !== guestId);
+  fewer.gaia.avatarRoles = fewer.gaia.avatarRoles.filter(
+    (id) => id !== guestId,
+  );
+  await runtime.changeConfig(fewer, runtime.configStore.revision);
+  await runtime.changeConfig(full, runtime.configStore.revision);
+  assert.notEqual(runtime.home.generation(guestId), oldGeneration);
+  f.move(guestId, "hall", "replacement-hall");
+  assert.equal(knock().status, "pending");
+  const newId = f.view(ownerId).roomKnocks[0].knockId;
+  assert.notEqual(newId, oldId);
+  assert.equal(f.answer(true, "reject-old-knock", oldId).status, "rejected");
+  assert.equal(f.view(guestId).place.id, "hall");
+  assert.equal(f.view(ownerId).roomKnocks[0].knockId, newId);
+  assert.equal(f.answer(true, "admit-new-knock", newId).status, "succeeded");
+});
+
+test("a private-room owner with observe-only world tools cannot receive a knock", async (t) => {
+  const f = roomFixture(setup(t));
+  const { runtime, ownerId, guestId, room, world } = f;
+  f.move(ownerId, room, "host-is-home");
+  f.mode("knock");
+  await updateWorldMembership(runtime, {
+    revision: runtime.configStore.revision,
+    residents: [{ id: ownerId, access: "observe" }],
+  });
+  const tools = runtime.toolsFor(runtime.agent(ownerId), WORLD);
+  assert.ok(tools.includes("gaia_observe"));
+  assert.ok(!tools.includes("gaia_act"));
+  const wake = t.mock.method(runtime.worldResidents, "wake");
+  const result = await runtime.callTool(
+    context(runtime, guestId, "@subject"),
+    "gaia_act",
+    f.askMove(guestId, room, "knock-for-observer"),
+  );
+  assert.equal(result.reason, "GAIA_ROOM_NO_ANSWER");
+  assert.equal(knockRequestCount(world), 0);
+  assert.equal(wake.mock.callCount(), 0);
 });
 
 function knockRequestCount(world) {

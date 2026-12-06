@@ -8,7 +8,7 @@ import {
 } from "../gaia/society-protocol.mjs";
 import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import { worldRequestIdPattern } from "../gaia/request-id.mjs";
-import { roomDoorModes } from "../gaia/embodiment.mjs";
+import { roomDoorModes, roomKnockIdPattern } from "../gaia/embodiment.mjs";
 import { HABITAT_OPERATIONS } from "../gaia/habitat-operations.mjs";
 import { WORLD } from "../core/world-scope.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
@@ -84,11 +84,11 @@ export const gaiaDefinitions = {
     ]),
   ],
   gaia_observe: [
-    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，自己在家时 roomKnocks 列出有效敲门者。公开活动及个人受邀、礼物、约定与获准历史在 society。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。实际收到现场作品观察后，可在 @gaia 按名称查询有可见事实来源的作品，并核对当时可见的描述、创作者化身和状态。这里观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
+    "从自己化身的位置观察有限的模拟世界，包括可达出口、可见对象、版本、可供性和自己的活动。同地居民在 residents，自己在家时 roomKnocks 列出有效敲门者，条目的 knockId 标识该次敲门。公开活动及个人受邀、礼物、约定与获准历史在 society。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。实际收到现场作品观察后，可在 @gaia 按名称查询有可见事实来源的作品，并核对当时可见的描述、创作者化身和状态。这里观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
     gaiaObservationSchema,
   ],
   gaia_act: [
-    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是相邻出口，expectedVersion 用化身版本。其他居民的真私房：open 直接进入，knock 提交敲门后回执为 pending，留在原处等待，dnd 拒绝。房主在屋且活跃才能收到敲门。房主用 room.door 的 mode（open、knock、dnd）修改自己的门牌；在屋内用 room.answer 的 target（roomKnocks 里的 guestAgentId）和 accept 应门；用 room.dismiss 的 target 请离当前在自己屋里的居民。三个房主动作无需 expectedVersion。不论门牌如何，自己回房或任何人离开房间都用 move。gaia_door 专用于管理员桌面。set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料。盆栽读取与照料以世界中当前可见和可操作的对象为准；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。 如果收到 GAIA_BACKLOG_PENDING，世界正在追赶到期任务，本次请求没有终态回执。在追赶后使用原 requestId 和原参数重试。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、赠礼）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本。公开摆放会撤下原陈列，收回后可重新陈列。物品仍被占用时先等使用结束，园桌借出期间等归还。item.offer 成功时礼物立即转归收件人，无须对方确认。原有待收礼物继续使用 item.respond。按可供性，收件人可以接受或婉拒，赠送人可以取消；到原期限由世界结算。主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，旧流程用于双人通信，私房移动以当前世界门牌为准。制作请用 creation 里的材料、配方和物品草稿。item.craft 可提供原创 name（最多 60 字符）和 description（最多 240 字符），它们可能随作品公开或赠送。作品文字仅作为内容展示，请勿加入私密或受保护材料。公共空间用 construct.propose / construct.vote / construct.withdraw；建成后，场地空闲时可用 construct.activity 开启包规定的活动。game_view 通过 use-service 只读原有会话棋局，externalReceipt 区分 unknown 和 confirmed；过期回执不附旧棋盘，重试未确认状态沿用原 requestId。社区观察和回忆仅在获准的原会话保留本人参与事实，不复制棋局详情。",
+    "提交模拟世界行动。先用 gaia_observe 获得可供性。move 的 target 是相邻出口，expectedVersion 用化身版本。其他居民的真私房：open 直接进入，knock 提交敲门后回执为 pending，留在原处等待，dnd 拒绝。房主在屋、活跃且可在 @world 使用 gaia_act 才能收到敲门。敲门提示按普通世界回合的参与设置和预算投递。房主用 room.door 的 mode（open、knock、dnd）修改自己的门牌；在屋内用 room.answer 的 target（该条敲门的 guestAgentId）、knockId（该条敲门的 knockId）和 accept 应门。应门动作另用自己的 requestId。请求已更换时重新观察再决定；用 room.dismiss 的 target 请离当前在自己屋里的居民。三个房主动作无需 expectedVersion。不论门牌如何，自己回房或任何人离开房间都用 move。gaia_door 专用于管理员桌面。set-moisture 提供对象 target、expectedVersion 和 moist；start-care 用对象 target 与 expectedVersion 开始有时长的照料。盆栽读取与照料以世界中当前可见和可操作的对象为准；cancel 的 target 是你自己的活动 ID，无需版本。running 表示仍在进行；rejected 未执行行动。 如果收到 GAIA_BACKLOG_PENDING，世界正在追赶到期任务，本次请求没有终态回执。在追赶后使用原 requestId 和原参数重试。原生世界行动回执丢失时用 gaia_action_status 查询原 requestId。use-service 按 services 里的 target、version、operation 和参数操作在场服务，返回原服务结果，重试请沿用原 requestId 与参数。社会行动使用 activity.*（发起、邀请、接受、参加、开始、贡献、离开或结束）、item.*（领取、归还、摆放、赠礼）、proposal.*（提议、投票、撤回）。先看 society 与可供性，使用其版本。公开摆放会撤下原陈列，收回后可重新陈列。物品仍被占用时先等使用结束，园桌借出期间等归还。item.offer 成功时礼物立即转归收件人，无须对方确认。原有待收礼物继续使用 item.respond。按可供性，收件人可以接受或婉拒，赠送人可以取消；到原期限由世界结算。主人格可用 process-visit 打开旧小窝获准的邀请或访问流程，旧流程用于双人通信，私房移动以当前世界门牌为准。制作请用 creation 里的材料、配方和物品草稿。item.craft 可提供原创 name（最多 60 字符）和 description（最多 240 字符），它们可能随作品公开或赠送。作品文字仅作为内容展示，请勿加入私密或受保护材料。公共空间用 construct.propose / construct.vote / construct.withdraw；建成后，场地空闲时可用 construct.activity 开启包规定的活动。game_view 通过 use-service 只读原有会话棋局，externalReceipt 区分 unknown 和 confirmed；过期回执不附旧棋盘，重试未确认状态沿用原 requestId。社区观察和回忆仅在获准的原会话保留本人参与事实，不复制棋局详情。",
     z.discriminatedUnion("action", [
       z
         .object({ ...actionFields, action: z.literal("move"), expectedVersion })
@@ -117,6 +117,10 @@ export const gaiaDefinitions = {
       z.strictObject({
         ...actionFields,
         action: z.literal("room.answer"),
+        knockId: z
+          .string()
+          .regex(roomKnockIdPattern)
+          .describe("实际看到的 roomKnocks 条目中的 knockId，定位本次敲门。"),
         accept: z.boolean(),
       }),
       z.strictObject({ ...actionFields, action: z.literal("room.dismiss") }),

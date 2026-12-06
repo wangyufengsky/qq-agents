@@ -17,6 +17,8 @@ import { worldDoorSchema } from "./world-door.mjs";
 
 const applicationId = 0x47414941;
 const schemaVersion = 11;
+const knockPresentationColumn =
+  "presented INTEGER NOT NULL DEFAULT 0 CHECK(presented IN (0,1))";
 const privateRoomSchema = `
 ALTER TABLE avatars ADD COLUMN room_door_mode TEXT NOT NULL DEFAULT 'open'
   CHECK(room_door_mode IN ('open','knock','dnd'));
@@ -27,6 +29,7 @@ CREATE TABLE private_room_knocks (
   guest_visit_epoch INTEGER NOT NULL,
   request_id TEXT NOT NULL,
   at_ms INTEGER NOT NULL,
+  ${knockPresentationColumn},
   PRIMARY KEY(room_id, guest_agent_id)
 );
 -- Retire physical seating from the legacy visit protocol without changing its history.
@@ -237,6 +240,20 @@ export function openWorldDatabase(
         db.exec("PRAGMA foreign_keys=ON");
       }
     }
+    // Earlier writable v11 checkpoints already have the knock table.
+    const hasPresentation = () =>
+      db
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('private_room_knocks') WHERE name='presented'",
+        )
+        .get();
+    if (!hasPresentation())
+      withImmediateTransaction(db, () => {
+        if (!hasPresentation())
+          db.exec(
+            `ALTER TABLE private_room_knocks ADD COLUMN ${knockPresentationColumn}`,
+          );
+      });
     db.exec(
       gardenHistorySchema +
         astralTopologySchema +

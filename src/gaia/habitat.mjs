@@ -32,7 +32,7 @@ import { desktopSessionToolAuthorized } from "../tools/catalog.mjs";
 /** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
 /** @typedef {ReturnType<import("./embodiment.mjs").Embodiment["observe"]>} LocalView */
 /** @typedef {NonNullable<ReturnType<typeof service>>} Service */
-/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[],roomKnocks?:{guestAgentId:string,requestId:string}[]}} HabitatView */
+/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[],roomKnocks?:{guestAgentId:string,knockId:string}[]}} HabitatView */
 /** @type {Record<string,string>} */
 const labels = {
   garden: "花园",
@@ -422,11 +422,11 @@ export function habitatStillVisible(current, prior) {
   if (current.worldId !== prior.worldId || current.place.id !== prior.place.id)
     return false;
   const knocks = new Map(
-    current.roomKnocks?.map((knock) => [knock.guestAgentId, knock.requestId]),
+    current.roomKnocks?.map((knock) => [knock.guestAgentId, knock.knockId]),
   );
   if (
     prior.roomKnocks?.some(
-      (knock) => knocks.get(knock.guestAgentId) !== knock.requestId,
+      (knock) => knocks.get(knock.guestAgentId) !== knock.knockId,
     )
   )
     return false;

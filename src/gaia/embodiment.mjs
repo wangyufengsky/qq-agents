@@ -13,15 +13,16 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {{id:string,logical_ms:number,paused:number}} World */
 /** @typedef {"open"|"knock"|"dnd"} DoorMode */
 /** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_epoch:number,resident_active:number}} Avatar */
-/** @typedef {{requestId:string,action:"room.door",mode:DoorMode}|{requestId:string,action:"room.answer",target:string,accept:boolean}|{requestId:string,action:"room.dismiss",target:string}} RoomAction */
+/** @typedef {{requestId:string,action:"room.door",mode:DoorMode}|{requestId:string,action:"room.answer",target:string,knockId:string,accept:boolean}|{requestId:string,action:"room.dismiss",target:string}} RoomAction */
 /** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean}} RoomPolicy */
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
 /** @typedef {RoomAction|{requestId:string,action:"move"|"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
 /** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string}} Receipt */
-/** @typedef {{action:Action["action"],target?:string,expectedVersion?:number}} Affordance */
+/** @typedef {{action:Action["action"],target?:string,expectedVersion?:number,knockId?:string}} Affordance */
 
 export const roomDoorModes = /** @type {const} */ (["open", "knock", "dnd"]);
+export const roomKnockIdPattern = /^[0-9a-f]{64}$/;
 
 /** @param {unknown} input */
 function isId(input) {
@@ -43,8 +44,16 @@ export function normalizeAction(input) {
   )
     throw Error("GAIA_ACTION_INVALID");
   const fields = /** @type {Record<string,unknown>} */ (input);
-  const { requestId, action, target, expectedVersion, moist, mode, accept } =
-    fields;
+  const {
+    requestId,
+    action,
+    target,
+    expectedVersion,
+    moist,
+    mode,
+    accept,
+    knockId,
+  } = fields;
   if (typeof requestId !== "string" || !isId(requestId))
     throw Error("GAIA_ACTION_INVALID");
   if (
@@ -57,7 +66,7 @@ export function normalizeAction(input) {
   if (typeof target !== "string" || !isId(target))
     throw Error("GAIA_ACTION_INVALID");
   const keys = ["requestId", "action", "target"];
-  if (action === "room.answer") keys.push("accept");
+  if (action === "room.answer") keys.push("accept", "knockId");
   else if (action !== "cancel" && action !== "room.dismiss")
     keys.push("expectedVersion");
   if (action === "set-moisture") keys.push("moist");
@@ -68,8 +77,13 @@ export function normalizeAction(input) {
     throw Error("GAIA_ACTION_INVALID");
   if (action === "cancel" || action === "room.dismiss")
     return { requestId, action, target };
-  if (action === "room.answer" && typeof accept === "boolean")
-    return { requestId, action, target, accept };
+  if (
+    action === "room.answer" &&
+    typeof accept === "boolean" &&
+    typeof knockId === "string" &&
+    roomKnockIdPattern.test(knockId)
+  )
+    return { requestId, action, target, knockId, accept };
   if (
     typeof expectedVersion !== "number" ||
     !Number.isSafeInteger(expectedVersion) ||
@@ -327,24 +341,32 @@ export class Embodiment {
     );
   }
 
-  /** @param {string} ownerId */
-  roomKnocks(ownerId) {
+  /** @param {string} ownerId @param {boolean} [unpresented] */
+  roomKnocks(ownerId, unpresented = false) {
     if (this.schemaVersion < 11) return [];
-    return /** @type {{guestAgentId:string,guestGeneration:string,requestId:string,atMs:number}[]} */ (
+    return /** @type {{guestAgentId:string,guestGeneration:string,guestAvatarId:string,requestId:string,atMs:number}[]} */ (
       this.db
         .prepare(
           `
-        SELECT g.agent_id AS guestAgentId,g.generation AS guestGeneration,k.request_id AS requestId,k.at_ms AS atMs
+        SELECT g.agent_id AS guestAgentId,g.generation AS guestGeneration,g.entity_id AS guestAvatarId,
+          k.request_id AS requestId,k.at_ms AS atMs
         FROM private_room_knocks k JOIN avatars host ON host.room_id=k.room_id
         JOIN entities e ON e.id=host.entity_id AND e.place_id=host.room_id
         JOIN avatars g ON g.agent_id=k.guest_agent_id AND g.generation=k.guest_generation
           AND g.visit_epoch=k.guest_visit_epoch AND g.resident_active=1
         WHERE host.agent_id=? AND host.resident_active=1 AND host.room_door_mode='knock'
+        ${unpresented ? "AND k.presented=0" : ""}
         ORDER BY k.at_ms,g.agent_id
       `,
         )
         .all(ownerId)
-    );
+    ).map(({ guestAvatarId, ...knock }) => ({
+      ...knock,
+      // Request ids are scoped to a guest avatar. A replacement can reuse one.
+      knockId: createHash("sha256")
+        .update(JSON.stringify([guestAvatarId, knock.requestId]))
+        .digest("hex"),
+    }));
   }
 
   /** @param {Avatar} avatar */
@@ -483,8 +505,12 @@ export class Embodiment {
     )
       availableActions.push({ action: "room.door" });
     if (this.schemaVersion >= 11 && isOwner) {
-      for (const { guestAgentId } of knocks)
-        availableActions.push({ action: "room.answer", target: guestAgentId });
+      for (const { guestAgentId, knockId } of knocks)
+        availableActions.push({
+          action: "room.answer",
+          target: guestAgentId,
+          knockId,
+        });
       for (const row of this.db
         .prepare(
           `
@@ -533,11 +559,14 @@ export class Embodiment {
       exits,
       ...(this.schemaVersion >= 11 &&
         isOwner && {
-          roomKnocks: knocks.map(({ guestAgentId, requestId, atMs }) => ({
-            guestAgentId,
-            requestId,
-            atMs,
-          })),
+          roomKnocks: knocks.map(
+            ({ guestAgentId, requestId, knockId, atMs }) => ({
+              guestAgentId,
+              requestId,
+              knockId,
+              atMs,
+            }),
+          ),
         }),
       entities: entities.map(({ id, kind, version, state }) => ({
         id,
@@ -679,10 +708,12 @@ export class Embodiment {
           this.db
             .prepare(
               `
-            INSERT INTO private_room_knocks VALUES(?,?,?,?,?,?)
+            INSERT INTO private_room_knocks
+              (room_id,guest_agent_id,guest_generation,guest_visit_epoch,request_id,at_ms)
+            VALUES(?,?,?,?,?,?)
             ON CONFLICT(room_id,guest_agent_id) DO UPDATE SET
               guest_generation=excluded.guest_generation,guest_visit_epoch=excluded.guest_visit_epoch,
-              request_id=excluded.request_id,at_ms=excluded.at_ms
+              request_id=excluded.request_id,at_ms=excluded.at_ms,presented=0
           `,
             )
             .run(
@@ -754,6 +785,7 @@ export class Embodiment {
     )
       return unavailable;
     if (action.action === "room.door") {
+      if (room.mode === action.mode) return { status: "succeeded" };
       this.db
         .prepare("UPDATE avatars SET room_door_mode=? WHERE entity_id=?")
         .run(action.mode, avatar.id);
@@ -793,7 +825,10 @@ export class Embodiment {
       world.paused ||
       !policy.canAnswer(agentId) ||
       !this.roomKnocks(agentId).some(
-        ({ guestAgentId }) => guestAgentId === action.target,
+        ({ guestAgentId, guestGeneration, knockId }) =>
+          guestAgentId === action.target &&
+          guestGeneration === guest.generation &&
+          knockId === action.knockId,
       ) ||
       !this.#exits(guest).some(({ id }) => id === avatar.room_id)
     )

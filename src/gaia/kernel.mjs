@@ -550,9 +550,21 @@ export class WorldKernel {
     return this.#embodiment.privateRoom(placeId);
   }
 
-  /** @param {string} agentId */
-  roomKnocks(agentId) {
-    return this.#embodiment.roomKnocks(agentId);
+  /** @param {string} agentId @param {boolean} [unpresented] */
+  roomKnocks(agentId, unpresented) {
+    return this.#embodiment.roomKnocks(agentId, unpresented);
+  }
+
+  /** @param {string} roomId @param {ReturnType<Embodiment["roomKnocks"]>} knocks */
+  markRoomKnocksPresented(roomId, knocks) {
+    const update = this.db.prepare(`
+      UPDATE private_room_knocks SET presented=1
+      WHERE room_id=? AND guest_agent_id=? AND guest_generation=? AND request_id=?
+    `);
+    withImmediateTransaction(this.db, () => {
+      for (const { guestAgentId, guestGeneration, requestId } of knocks)
+        update.run(roomId, guestAgentId, guestGeneration, requestId);
+    });
   }
 
   /** @param {string} agentId */
@@ -572,16 +584,13 @@ export class WorldKernel {
 
   /** @param {string} agentId @param {unknown} request
    * @param {import("./embodiment.mjs").RoomPolicy} [policy]
-   * @param {(ownerAgentId:string)=>void} [onKnock]
    */
   act(
     agentId,
     request,
     policy = { current: () => true, canAnswer: () => true },
-    onKnock,
   ) {
     const action = normalizeAction(request);
-    let newKnock;
     const result = withImmediateTransaction(this.db, () => {
       const world = this.#world();
       const avatar = this.#embodiment.requireAvatar(agentId);
@@ -597,7 +606,7 @@ export class WorldKernel {
       if (replay.result) return replay.result;
       this.#sampleClock(world);
       if (!this.#settleBeforeMutation(world)) return null;
-      const receipt = this.#embodiment.act(
+      return this.#embodiment.act(
         world,
         agentId,
         avatar,
@@ -605,11 +614,8 @@ export class WorldKernel {
         replay.digest,
         policy,
       );
-      if (receipt.status === "pending") newKnock = receipt.ownerAgentId;
-      return receipt;
     });
     if (!result) throw Error("GAIA_BACKLOG_PENDING");
-    if (newKnock) onKnock?.(newKnock);
     return result;
   }
 

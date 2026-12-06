@@ -30,6 +30,7 @@ import {
   detachWorldEvidence,
 } from "../dream/board-history.mjs";
 import { WorldKernel } from "./kernel.mjs";
+import { WORLD } from "../core/world-scope.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
 import { readWorldDatabase } from "./storage.mjs";
@@ -369,26 +370,19 @@ export class GaiaHost {
       )
     )
       throw Error("GAIA_TARGET_UNAVAILABLE");
-    return world.act(
-      agentId,
-      request,
-      {
-        current: (id, generation) =>
-          this.boundWorld(id) === world && generation === this.#bound.get(id),
-        canAnswer: (id) => {
-          const agent = this.runtime.agent(id);
-          const status = this.runtime.worldResidents.status(agent);
-          return (
-            (status === "available" || status === "busy") &&
-            !this.runtime.worldResidents.resting(id)
-          );
-        },
+    return world.act(agentId, request, {
+      current: (id, generation) =>
+        this.boundWorld(id) === world && generation === this.#bound.get(id),
+      canAnswer: (id) => {
+        const agent = this.runtime.agent(id);
+        const status = this.runtime.worldResidents.status(agent);
+        return (
+          (status === "available" || status === "busy") &&
+          !this.runtime.worldResidents.resting(id) &&
+          this.runtime.toolsFor(agent, WORLD).includes("gaia_act")
+        );
       },
-      (owner) =>
-        this.runtime.worldResidents.wake(owner, {
-          kind: "room-knock",
-        }),
-    );
+    });
   }
 
   /** @param {any} ctx @param {ReturnType<GaiaHost["observeFor"]>} prior */
