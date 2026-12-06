@@ -36,6 +36,12 @@ function decodePlace(value) {
   }
 }
 
+export const atlasHref = (id) =>
+  "/?view=atlas&agentId=" + encodeURIComponent(id);
+
+export const astralChatHref = (type, id) =>
+  "#chat/" + type + "/" + encodeURIComponent(id);
+
 export function astralPlaceId(url = new URL(location.href)) {
   return url.hash.startsWith("#place/") ? decodePlace(url.hash.slice(7)) : "";
 }
@@ -45,7 +51,9 @@ const roomBookmarks = ["intro", "works", "gifts", "letters"];
 
 export function readAstralBookmark(places) {
   const url = new URL(location.href);
-  const [oldPlace, detail] = url.hash.slice(1).split("/");
+  const [oldPlace, detail, ...rest] = url.hash.slice(1).split("/");
+  if (oldPlace === "chat")
+    return { chat: { type: detail, id: decodePlace(rest.join("/")) } };
   const legacy = Boolean(oldPlace && !["place", "world"].includes(oldPlace));
   const action = url.searchParams.get("open");
   let id = astralPlaceId(url);

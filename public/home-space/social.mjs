@@ -89,6 +89,7 @@ export function createSocialView({
   roomOwnerAgentId,
   presentation,
   onBack,
+  onLatestVisible,
 }) {
   const letters = presentation === "letters";
   if (letters) root.classList.add("social-letters");
@@ -107,11 +108,26 @@ export function createSocialView({
     listCursor = null,
     closed = false;
   const alive = (id) => !closed && isActive() && id === generation;
+  const latestObserver =
+    onLatestVisible &&
+    new IntersectionObserver(([entry]) => {
+      if (
+        entry.isIntersecting &&
+        reading?.latestMarker === entry.target &&
+        !document.hidden &&
+        alive(reading.id) &&
+        Date.now() < reading.expiresAt
+      ) {
+        onLatestVisible(reading.through);
+        latestObserver.disconnect();
+      }
+    });
   function stopRenewal() {
     renewal++;
     clearTimeout(renewTimer);
   }
   function release() {
+    latestObserver?.disconnect();
     stopRenewal();
     clearTimeout(expiryTimer);
     reading = undefined;
@@ -232,9 +248,14 @@ export function createSocialView({
   function visibilityChanged() {
     root.style.visibility = document.hidden ? "hidden" : "";
     if (!reading || !alive(reading.id)) return;
-    if (document.hidden) stopRenewal();
-    else if (Date.now() >= reading.expiresAt) expire(reading);
-    else schedule(reading);
+    if (document.hidden) {
+      latestObserver?.disconnect();
+      stopRenewal();
+    } else if (Date.now() >= reading.expiresAt) expire(reading);
+    else {
+      schedule(reading);
+      if (reading.latestMarker) latestObserver.observe(reading.latestMarker);
+    }
   }
   document.addEventListener("visibilitychange", visibilityChanged);
   visibilityChanged();
@@ -429,6 +450,15 @@ export function createSocialView({
       messages.append(row);
     }
     paper.append(messages);
+    if (
+      latestObserver &&
+      reading.through &&
+      reading.through === value.latestSequence
+    ) {
+      reading.latestMarker = el("div", "astral-chat-latest");
+      messages.append(reading.latestMarker);
+      if (!document.hidden) latestObserver.observe(reading.latestMarker);
+    }
     if (value.nextCursor)
       paper.append(
         button(letters ? "继续读下一页" : "下一页消息（重新核验权限）", () =>
