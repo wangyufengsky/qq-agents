@@ -1566,7 +1566,6 @@ export class AntigravityBackend {
     let force;
     let cancelled = false;
     let inputSubmitted = false;
-    let retainUnsubmittedAcpSession = false;
     let abortSettlement = () => {};
     let modelSucceeded = false;
     let acpSessionBound = Boolean(acp && params.session);
@@ -1770,12 +1769,14 @@ export class AntigravityBackend {
       try {
         await params.beforeInputSubmitted?.();
       } catch (error) {
-        retainUnsubmittedAcpSession = Boolean(
+        if (
           acp &&
           params.session &&
           !protocolError &&
-          !(error instanceof SessionUnavailableFailure),
-        );
+          error instanceof Error &&
+          !(error instanceof SessionUnavailableFailure)
+        )
+          throw new SessionPreparationFailure(error);
         throw error;
       }
       if (params.signal.aborted) throw Error("ABORTED");
@@ -1912,12 +1913,10 @@ export class AntigravityBackend {
         (!inputSubmitted || !child?.pid)
       )
         throw new SessionPreparationFailure(error);
-      if (
-        (acp &&
-          !retainUnsubmittedAcpSession &&
-          !(error instanceof BackendTurnFailure && error.sessionReusable)) ||
-        (!acp && !params.desktopUnified)
-      ) {
+      const retainAcpSession =
+        (!inputSubmitted && error instanceof SessionPreparationFailure) ||
+        (error instanceof BackendTurnFailure && error.sessionReusable);
+      if (acp ? !retainAcpSession : !params.desktopUnified) {
         if (fs.existsSync(binding)) managedFile(binding, "{}\n");
         params.saveSession(null);
       } else if (acp) {

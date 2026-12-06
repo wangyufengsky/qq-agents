@@ -28,7 +28,7 @@ Antigravity 是继 DSH、Codex 之后的第三种 harness，配置类型为 `ant
 ## 会话和工具边界
 
 - 每个角色的 profile 固定在私有数据目录 `antigravity/<agentId>/profile`，每个聊天有独立的哈希命名工作区和会话绑定。只续接同时匹配角色、聊天、配置与工具签名的会话；不会使用 CLI 的“最近会话”选项。原始经历、日记、Self 和发送账本仍由桥接保存。
-- 工作区只加载桥接生成的 custom agent、MCP 配置和 `PreToolUse` hook。模型只获得当回合允许的桥接工具，原生 shell、任意文件读写、浏览、任务和子代理工具不开放；headless 仅允许原生读图工具读取本回合已授权并登记的临时图片，ACP 优先直返图片预览，大图或显式原图读取可以获得当前回合按素材登记的原生读图权限。CLI 的 `finish` 仅结束模型回合，不发送 QQ。
+- 工作区只加载桥接生成的 custom agent、MCP 配置和 `PreToolUse` hook。模型只获得当回合允许的桥接工具，原生 shell、任意文件读写、浏览、任务和子代理工具不开放；headless 与 ACP 均按素材授权当前回合的工具图片。ACP 使用原生 `read_file(Path)` 读取桥接路径，新消息自动附图作为 `session/prompt` 图片块直接输入。CLI 的 `finish` 仅结束模型回合，不发送 QQ。
 - custom agent 明确列出已允许工具的结构化参数 schema 和 `call_mcp_tool` 调用格式，避免通用 MCP 入口只呈现工具名称时反复猜参数；参数校验失败还会返回该工具的 schema，不回显输入值，也不扩大权限。重复参数指南以工具名为键，省略逐项包装字段及 schema 的说明性 description，保留类型、必填项、枚举、范围与额外字段限制；完整描述仍保留在 MCP 目录和参数错误反馈中，名为 description 的真实参数不会删除。升级到此参数契约时，旧 Antigravity 会话在下一回合交接重建一次；之后正常续接，其他后端会话不受影响。
 - CLI 会按 Git 仓库根目录加载配置，因此桥接为角色目录和每个聊天工作区建立空的独立 Git 仓库，并检查其根目录；不继承上级仓库 hooks/MCP，也不使用个人 Git 配置。不会将私有文件提交到这些空仓库。缺少 Git 或工作区边界异常时拒绝运行。
 - 工具经随机凭据保护的回环 HTTP 入口回到 `callTool`。凭据只给本回合的 CLI 子进程，不放进模型提示、命令行或公开配置。目录、hook 与调用入口分别检查授权；回合结束或取消时立即撤销入口。普通 assistant 文本不会被自动投递。
@@ -87,7 +87,7 @@ ACP 可能省略已配置提前注册的原生工具声明。每轮群聊会按�
 
 ACP 为 QQ 图片、表情及其他工具返回的预览逐件登记桥接路径，动图帧保留顺序及时间标签。显式调用 `qq_image_read` 或 `sticker_read` 的 `detail: "original"` 时获得原始 GIF、APNG、WebP 等源文件，另外列出的动图帧路径各自对应一张预览。在 agy 1.5.25 中，该原生读图调用为 `read_file`，参数为 `Path`。客户端文件请求和交互式提权继续拒绝。框架在原生钩子中核对当前角色、回合、精确素材和有效来源，回合结束清理临时文件。CLI 自行保存的路径无读取授权。
 
-当前 ACP 每回合启动进程并显式续接原生会话，`cliReuse` 仅影响 headless。切换通道会按既有交接机制重建 Antigravity 模型会话一次，长期记忆、Self 和发送账本保留。ACP 回合用量可能累计多次推理，当前不把它当作最后一次上下文占用，沿用框架保守估算和容量保护。普通预览可省去一次原生读图调用。
+当前 ACP 每回合启动进程并显式续接原生会话，`cliReuse` 仅影响 headless。切换通道会按既有交接机制重建 Antigravity 模型会话一次，长期记忆、Self 和发送账本保留。ACP 回合用量可能累计多次推理，当前不把它当作最后一次上下文占用，沿用框架保守估算和容量保护。工具图片预览按素材使用 `read_file(Path)`。新消息自动附图随 `session/prompt` 直接交付。
 
 ```sh
 node scripts/antigravity-acp-acceptance.mjs --allow-real-models --command agy --model <model-id>
