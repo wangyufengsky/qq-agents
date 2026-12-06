@@ -13,7 +13,7 @@ import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
 import { ADMIN_ROOM } from "../gaia/resident-signals.mjs";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
-import { patchTurn, retireSession } from "./session-records.mjs";
+import { retireSession } from "./session-records.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { roleRest, roleTurnBusy } from "./role-rest.mjs";
 import { worldProposalFeedbackPending } from "./world-proposal-dispatch.mjs";
@@ -807,7 +807,9 @@ export class WorldResidents {
     const host = runtime.desktopVisits;
     if (!ctx.worldRestrictedRead) {
       // Persist before the result can enter the native log, including mid-turn reads.
-      patchTurn(runtime.memory.bind(ctx.agentId), ctx.turnId, {
+      const { identity } = runtime.memory.bind(ctx.agentId);
+      identity.put("model_turns", {
+        ...identity.get("model_turns", ctx.turnId),
         restrictedWorldRead: true,
       });
       ctx.worldPrivateGrants = new Map(
@@ -852,7 +854,6 @@ export class WorldResidents {
     recallBoundary(this.runtime, ctx, { publicOnly: true }).assert({
       evidence: [...ctx.privateRead],
     });
-    let newSpeech = false;
     const receipt = turn.world.publishResidentSpeech(
       turn.presence,
       {
@@ -871,21 +872,31 @@ export class WorldResidents {
           !this.runtime.desktopVisits.worldDoor?.isHere(ctx.agentId, presence)
         )
           throw Error("DESKTOP_VISIT_UNAVAILABLE");
-        // The publisher skips authorization for an already committed request.
-        newSpeech = true;
       },
       turn.worldFloor
         .filter(({ position }) => position === "second")
         .map(({ eventSeq }) => eventSeq),
+      ctx.turnId,
     );
     turn.speechRequest = speech.requestId;
-    if (newSpeech)
-      patchTurn(this.runtime.memory.bind(ctx.agentId), ctx.turnId, {
+    const published = turn.world.db
+      .prepare(
+        `SELECT m.wall_ms AS at, m.text FROM resident_speech m
+      JOIN events e ON e.seq=m.event_seq
+      WHERE m.event_seq=? AND m.sender_id=? AND m.sender_generation=?
+        AND json_extract(e.payload,'$.frameworkSpeechTurnId')=?`,
+      )
+      .get(receipt.eventSeq, ctx.agentId, turn.presence.generation, ctx.turnId);
+    if (!published) return receipt;
+    const { identity } = this.runtime.memory.bind(ctx.agentId);
+    const record = identity.get("model_turns", ctx.turnId);
+    if (!record.worldSpeech)
+      identity.put("model_turns", {
+        ...record,
         worldSpeech: {
           worldId: receipt.worldId,
           eventSeq: receipt.eventSeq,
-          at: this.runtime.now(),
-          text: speech.text,
+          ...published,
         },
       });
     return receipt;

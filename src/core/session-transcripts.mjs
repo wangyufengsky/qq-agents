@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import {
   readLocalSession,
   sessionDisplayText,
@@ -15,6 +16,7 @@ import {
 } from "../tools/names.mjs";
 
 const chatScope = /^(group|private):[0-9]{1,20}$/;
+const frameworkSessionId = z.guid();
 /** @type {ReadonlyMap<string, Entry["scope"]>} */
 const internalScopes = new Map([
   [WORLD, "world"],
@@ -80,7 +82,12 @@ function catalog(db, agentId) {
       typeof conversation !== "string" ||
       typeof backend !== "string" ||
       typeof id !== "string" ||
-      !validLocalSession(backend, id)
+      (!validLocalSession(backend, id) &&
+        !(
+          conversation === WORLD &&
+          backend === "openai" &&
+          frameworkSessionId.safeParse(id).success
+        ))
     )
       continue;
     const nativeKey = backend + "/" + id;
@@ -165,15 +172,16 @@ function storedTurns(db, agentId, session) {
 
 /** @param {StoredTurn} row */
 function restrictedWorldTurn({ value }) {
+  if (value.protectedWork === true) return true;
+  if (typeof value.restrictedWorldRead === "boolean")
+    return value.restrictedWorldRead;
   return (
-    value.restrictedWorldRead === true ||
-    value.protectedWork === true ||
-    (Array.isArray(value.toolCalls) &&
-      value.toolCalls.some(
-        (/** @type {any} */ call) =>
-          call?.name === DESKTOP_SCREEN_VIEW ||
-          call?.name === DESKTOP_NATIVE_CONTROL,
-      ))
+    Array.isArray(value.toolCalls) &&
+    value.toolCalls.some(
+      (/** @type {any} */ call) =>
+        call?.name === DESKTOP_SCREEN_VIEW ||
+        call?.name === DESKTOP_NATIVE_CONTROL,
+    )
   );
 }
 
@@ -248,7 +256,11 @@ export async function sessionTranscript({
   const world = session.scope === "world";
   let source = "unavailable";
   let frameworkTurns = all;
-  if (since && owners.get(session.backend + "/" + session.id)?.size === 1) {
+  if (
+    since &&
+    validLocalSession(session.backend, session.id) &&
+    owners.get(session.backend + "/" + session.id)?.size === 1
+  ) {
     const raw = await readLocalSession({
       root: dataRoot,
       agentId,

@@ -191,7 +191,7 @@ export function recordResidentMove(db, avatarId, placeId, eventSeq) {
  * @param {Database} db @param {{id:string,logical_ms:number}} world
  * @param {Speech} speech @param {ResidentPresence|null} expected
  * @param {number} wallMs @param {()=>void} authorize
- * @param {{chooseFloor?:(residents:Resident[])=>Resident[],backupFor?:number[]}} [floor]
+ * @param {{chooseFloor?:(residents:Resident[])=>Resident[],backupFor?:number[],frameworkSpeechTurnId?:string}} [floor]
  * @returns {SpeechReceipt}
  */
 export function publishSpeech(
@@ -201,7 +201,7 @@ export function publishSpeech(
   expected,
   wallMs,
   authorize,
-  { chooseFloor, backupFor = [] } = {},
+  { chooseFloor, backupFor = [], frameworkSpeechTurnId } = {},
 ) {
   const placeId = expected?.placeId ?? speech.placeId ?? ADMIN_ROOM;
   const { digest, attachments, mentions } = normalizeSpeech(
@@ -284,6 +284,8 @@ export function publishSpeech(
             ? {
                 speakerVisitEpoch: expected.visitEpoch,
                 ...(backupFor.length && { backupFor }),
+                // Commit attribution with speech so receipt replay cannot assign it to another turn.
+                ...(frameworkSpeechTurnId && { frameworkSpeechTurnId }),
               }
             : {
                 ...(wakePlan && { wakePlan }),

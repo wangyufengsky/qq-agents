@@ -146,7 +146,7 @@ test("real world turns retain venue-labelled hearing, reject late speech, and fe
   );
 });
 
-test("a world transcript credits only the turn that committed speech", async (t) => {
+test("world speech projection retries credit only the turn that committed speech", async (t) => {
   const agentId = "agent-0";
   const cfg = config(1);
   cfg.gaia.avatarRoles = [agentId];
@@ -163,6 +163,43 @@ test("a world transcript credits only the turn that committed speech", async (t)
     clock: () => new Date(now),
     run: async ({ callTool, saveSession }) => {
       saveSession(session);
+      if (phase === "publish") {
+        world.db
+          .exec(`CREATE TEMP TRIGGER fail_speech_commit BEFORE INSERT ON resident_speech
+          BEGIN SELECT RAISE(ABORT,'fixture world commit failure'); END;`);
+        await assert.rejects(
+          callTool("gaia_say", speech),
+          /fixture world commit failure/,
+        );
+        world.db.exec("DROP TRIGGER fail_speech_commit");
+        assert.equal(
+          world.placeChat("garden", { limit: 10 }).messages.length,
+          0,
+        );
+        store.db
+          .exec(`CREATE TEMP TRIGGER fail_speech_projection BEFORE INSERT ON model_turns
+          WHEN json_type(NEW.value,'$.worldSpeech')='object'
+          BEGIN SELECT RAISE(ABORT,'fixture projection failure'); END;`);
+        try {
+          const failed = await Promise.allSettled([
+            callTool("gaia_say", speech),
+            callTool("gaia_say", speech),
+          ]);
+          assert.deepEqual(
+            failed.map((result) => [result.status, result.reason?.message]),
+            [
+              ["rejected", "fixture projection failure"],
+              ["rejected", "fixture projection failure"],
+            ],
+          );
+        } finally {
+          store.db.exec("DROP TRIGGER fail_speech_projection");
+        }
+        assert.equal(
+          world.placeChat("garden", { limit: 10 }).messages.length,
+          1,
+        );
+      }
       if (phase === "publish" || phase === "replay")
         calls.push(await callTool("gaia_say", speech));
       if (phase === "fail") {
@@ -209,6 +246,11 @@ test("a world transcript credits only the turn that committed speech", async (t)
     .identity.get("model_turns", result.turns[0].id);
   assert.equal(record.worldSpeech.eventSeq, calls[0].eventSeq);
   assert.equal(record.worldSpeech.worldId, calls[0].worldId);
+  const residentSpeech = world
+    .events()
+    .filter(({ type, entityId }) => type === "resident.spoke" && entityId);
+  assert.equal(residentSpeech.length, 1);
+  assert.equal(residentSpeech[0].payload.frameworkSpeechTurnId, undefined);
 });
 
 test("resident mode and zero-refresh enforce opt-in and bounded autonomous activation", async (t) => {

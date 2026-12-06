@@ -1,5 +1,6 @@
 const transcriptSelection = new Map();
 const transcriptBackends = {
+  openai: "OpenAI 兼容",
   codex: "Codex",
   antigravity: "Antigravity",
   dsh: "DSH",
@@ -77,7 +78,7 @@ function transcriptTurn(turn, scope) {
     chat: "QQ 已确认送达",
   }[scope];
   const [label, tone] =
-    (scope === "world" || scope === "desktop") && turn.delivered.length
+    scope === "desktop" && turn.delivered.length
       ? [deliveredLabel, "live"]
       : scope !== "chat" &&
           (turn.status === "completed-no-send" || turn.status === "sent")

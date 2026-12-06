@@ -1089,6 +1089,7 @@ export class ContextLifecycle {
     m.identity.put("model_turns", {
       id: ctx.turnId,
       conversation: ctx.conversation,
+      ...(ctx.worldTurn && { restrictedWorldRead: false }),
       ...(ctx.functionalAgent && {
         functionalAgentKey: ctx.functionalAgent.instanceKey,
       }),

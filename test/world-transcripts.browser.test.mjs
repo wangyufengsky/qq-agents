@@ -53,6 +53,18 @@ test("admin and full-screen world records display only their permitted content",
           grantId: randomUUID(),
         });
         output = observed.summary;
+      } else if (phase === "denied") {
+        await assert.rejects(
+          callTool("desktop_screen_view", {}),
+          /GAIA_WORLD_PRIVATE_UNAVAILABLE/,
+        );
+        output = "能力不可用后的普通原生输出";
+      } else if (phase === "empty") {
+        assert.deepEqual(
+          await callTool("desktop_native_control", { type: "grants" }),
+          { grants: [] },
+        );
+        output = "空授权列表后的普通原生输出";
       } else if (phase === "private") {
         const frame = await callTool("desktop_screen_view", {});
         output = frame.summary;
@@ -85,6 +97,7 @@ test("admin and full-screen world records display only their permitted content",
           record("event_msg", { type: "task_complete" }),
         ].join("\n") + "\n",
       );
+      if (phase === "public") throw Error("fixture failure after publication");
     },
   });
   const home = path.join(root, "codex", agentId, "home", "sessions");
@@ -204,11 +217,13 @@ test("admin and full-screen world records display only their permitted content",
   const client = randomUUID();
   const command = (action, data, options) =>
     host.command({ client, action, data }, options);
-  const { connectionId, version } = command(
-    "sync",
-    { visible: true, dragged: [], desktopCaptureProtocol: 1 },
-    { worldDoorProtocol: 1 },
-  ).worldDoor;
+  const syncDesk = () =>
+    command(
+      "sync",
+      { visible: true, dragged: [], desktopCaptureProtocol: 1 },
+      { worldDoorProtocol: 1 },
+    ).worldDoor;
+  const { connectionId, version } = syncDesk();
   command("door-mode", { mode: "always", connectionId, version });
   const requestId = randomUUID();
   host.worldDoor.request(agentId, { requestId, kind: "enter" });
@@ -226,6 +241,7 @@ test("admin and full-screen world records display only their permitted content",
   const run = async (nextPhase) => {
     phase = nextPhase;
     now += 6000;
+    syncDesk();
     assert.ok(
       runtime.worldResidents.wake(agentId, {
         kind: "fixture-owner-interaction",
@@ -237,7 +253,24 @@ test("admin and full-screen world records display only their permitted content",
   };
   const browserTurn = await run("browser");
   assert.equal(browse.mock.callCount(), 1);
-  assert.equal(browserTurn.restrictedWorldRead, undefined);
+  assert.equal(browserTurn.restrictedWorldRead, false);
+  adapter.worldPrivateToolResults = false;
+  const deniedTurn = await run("denied");
+  assert.equal(deniedTurn.restrictedWorldRead, false);
+  assert.equal(
+    deniedTurn.status,
+    "completed-no-send",
+    JSON.stringify(deniedTurn.toolCalls),
+  );
+  assert.equal(view.mock.callCount(), 0);
+  adapter.worldPrivateToolResults = true;
+  const emptyTurn = await run("empty");
+  assert.equal(emptyTurn.restrictedWorldRead, false);
+  assert.equal(
+    emptyTurn.status,
+    "completed-no-send",
+    JSON.stringify(emptyTurn.toolCalls),
+  );
   const privateTurn = await run("private");
   assert.equal(view.mock.callCount(), 1);
   assert.equal(privateTurn.restrictedWorldRead, true);
@@ -247,33 +280,61 @@ test("admin and full-screen world records display only their permitted content",
   command("leave", { requestId: randomUUID(), connectionId, agentId });
   move("garden", "fixture-garden");
   const publicTurn = await run("public");
-  assert.equal(publicTurn.restrictedWorldRead, undefined);
+  assert.equal(publicTurn.restrictedWorldRead, false);
+  assert.equal(publicTurn.status, "failed");
   assert.equal(publicTurn.worldSpeech.text, speech);
   assert.equal(publicTurn.backendSession.id, privateTurn.backendSession.id);
+  for (const status of ["interrupted", "running"]) {
+    now += 6000;
+    m.identity.put("model_turns", {
+      id: status,
+      conversation: WORLD,
+      backendSession: session,
+      startedAt: now,
+      status,
+      worldSpeech: publicTurn.worldSpeech,
+    });
+  }
 
   await page.goto(transcripts);
   const turns = page.locator(".transcript-turn");
   await turns.nth(0).getByText(browserOutput, { exact: true }).waitFor();
   await turns
     .nth(1)
-    .getByText("desktop_screen_view", { exact: true })
+    .getByText("能力不可用后的普通原生输出", { exact: true })
     .waitFor();
   await turns
     .nth(1)
+    .getByText("GAIA_WORLD_PRIVATE_UNAVAILABLE", { exact: true })
+    .waitFor();
+  await turns
+    .nth(2)
+    .getByText("空授权列表后的普通原生输出", { exact: true })
+    .waitFor();
+  await turns
+    .nth(3)
+    .getByText("desktop_screen_view", { exact: true })
+    .waitFor();
+  await turns
+    .nth(3)
     .getByText(/1,234 tokens/)
     .waitFor();
-  assert.equal(await turns.nth(1).locator(".transcript-delivered").count(), 0);
-  await turns.nth(2).getByText(ordinary, { exact: true }).waitFor();
-  await turns
-    .nth(2)
-    .locator(".transcript-delivered")
-    .getByText("已发表", { exact: true })
-    .waitFor();
-  await turns
-    .nth(2)
-    .locator(".transcript-delivered")
-    .getByText(speech, { exact: true })
-    .waitFor();
+  assert.equal(await turns.nth(3).locator(".transcript-delivered").count(), 0);
+  await turns.nth(4).getByText(ordinary, { exact: true }).waitFor();
+  for (const [index, label] of [
+    [4, "回合失败"],
+    [5, "已中断"],
+    [6, "进行中"],
+  ]) {
+    const row = turns.nth(index);
+    await row
+      .locator(".transcript-turn-head")
+      .getByText(label, { exact: true })
+      .waitFor();
+    const delivered = row.locator(".transcript-delivered");
+    await delivered.getByText("已发表", { exact: true }).waitFor();
+    await delivered.getByText(speech, { exact: true }).waitFor();
+  }
   assert.doesNotMatch(
     await page.locator(".transcript-workspace").innerHTML(),
     new RegExp(marker),

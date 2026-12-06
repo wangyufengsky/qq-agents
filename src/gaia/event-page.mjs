@@ -12,15 +12,19 @@ export function worldEventPage(db, after, limit) {
   return db
     .prepare("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?")
     .all(after, limit)
-    .map((row) => ({
-      seq: row.seq,
-      atMs: row.at_ms,
-      type: row.type,
-      entityId: row.entity_id,
-      ...(row.place_id != null && { placeId: row.place_id }),
-      causeSeq: row.cause_seq,
-      requestId: row.request_id,
-      rule: row.rule,
-      payload: JSON.parse(/** @type {string} */ (row.payload)),
-    }));
+    .map((row) => {
+      const payload = JSON.parse(/** @type {string} */ (row.payload));
+      if (row.type === "resident.spoke") delete payload.frameworkSpeechTurnId;
+      return {
+        seq: row.seq,
+        atMs: row.at_ms,
+        type: row.type,
+        entityId: row.entity_id,
+        ...(row.place_id != null && { placeId: row.place_id }),
+        causeSeq: row.cause_seq,
+        requestId: row.request_id,
+        rule: row.rule,
+        payload,
+      };
+    });
 }

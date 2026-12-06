@@ -497,7 +497,7 @@ function homeRoleCard(a) {
   const world =
     {
       available: "星屿居民 · 可活动",
-      busy: "星屿居民 · 活动中",
+      busy: "星屿居民 · 忙碌",
       paused: "星屿居民 · 已暂停",
       resting: "星屿居民 · 休息中",
       sleeping: "星屿居民 · 作息休息中",

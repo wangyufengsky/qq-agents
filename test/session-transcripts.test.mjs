@@ -351,7 +351,7 @@ test("world transcripts filter individual turns in a shared native history", asy
       usage: { contextTokens: 120, source: "measured" },
     },
     { status: "cancelled" },
-    { protectedWork: true },
+    { protectedWork: true, restrictedWorldRead: false },
     { status: "failed" },
     { toolCalls: [{ name: "desktop_screen_view" }] },
     { status: "interrupted" },

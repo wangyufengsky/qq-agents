@@ -10,6 +10,10 @@ import {
   initializeDesktopArchive,
 } from "../src/home/desktop-archive.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
+import {
+  listSessionTranscripts,
+  sessionTranscript,
+} from "../src/core/session-transcripts.mjs";
 import { config, fixture, settle } from "./helpers.mjs";
 
 test("world recollection follows the actual listener and occurrence across location, preserves normal tools and fences replacements", async (t) => {
@@ -230,6 +234,10 @@ test("the Runtime screen tool submits a private frame once and a later garden in
           requestId: "ordinary-garden",
           text: "The garden is quiet",
         }),
+        tool("second-speech", "gaia_say", {
+          requestId: "second-garden",
+          text: "Second publication exceeds the turn budget",
+        }),
       ],
     },
     { content: "Finished" },
@@ -365,10 +373,41 @@ test("the Runtime screen tool submits a private frame once and a later garden in
     "model_turns",
     memory.state(WORLD).lastTurnId,
   );
-  assert.equal(publicTurn.restrictedWorldRead, undefined);
+  assert.equal(publicTurn.restrictedWorldRead, false);
   assert.equal(publicTurn.worldSpeech.text, "The garden is quiet");
   const session = memory.state(WORLD).session;
   assert.ok(session?.id);
+  const [entry] = listSessionTranscripts(memory.db, id).sessions;
+  assert.equal(entry.backend, "openai");
+  assert.equal(entry.scope, "world");
+  assert.equal(entry.count, 2);
+  const transcript = await sessionTranscript({
+    db: memory.db,
+    dataRoot: root,
+    agentId: id,
+    key: entry.key,
+    now,
+  });
+  assert.equal(transcript.source, "unavailable");
+  assert.deepEqual(
+    transcript.turns.map(({ id }) => id),
+    [privateTurn.id, publicTurn.id],
+  );
+  assert.ok(
+    transcript.turns[0].steps.some(
+      ({ text }) => text === "desktop_screen_view",
+    ),
+  );
+  assert.ok(transcript.turns[1].steps.some(({ text }) => text === "gaia_say"));
+  assert.deepEqual(transcript.turns[1].errors, ["GAIA_SPEECH_LIMIT"]);
+  assert.deepEqual(
+    transcript.turns[1].delivered.map(({ text }) => text),
+    ["The garden is quiet"],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(transcript),
+    /8791452310265982|derived-private-display|private-draft|rest-after-private/,
+  );
   const archive = readFileSync(backend.file(session.id), "utf8");
   assert.doesNotMatch(
     archive,
