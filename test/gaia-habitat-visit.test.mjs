@@ -403,11 +403,64 @@ test("private-room seating is independent of legacy grants and hides sources, me
   assert.equal(f.view(guestId).place.id, "hall");
 });
 
+test("the original guest move reports the outcome of accepting or declining a knock", async (t) => {
+  const f = roomFixture(setup(t));
+  const { runtime, world, ownerId, guestId, room } = f;
+  const ownerCtx = context(runtime, ownerId, "@subject");
+  const guestCtx = context(runtime, guestId, "@subject");
+  f.move(ownerId, room, "owner-home");
+  f.mode("knock");
+  for (const accept of [false, true]) {
+    const requestId = accept ? "knock-to-accept" : "knock-to-decline";
+    const move = f.askMove(guestId, room, requestId);
+    assert.equal(
+      (await runtime.callTool(guestCtx, "gaia_act", move)).status,
+      "pending",
+    );
+    const state = () =>
+      runtime.callTool(guestCtx, "gaia_action_status", { requestId });
+    assert.equal((await state()).status, "pending");
+    const [{ knockId }] = f.view(ownerId).roomKnocks;
+    const answer = await runtime.callTool(ownerCtx, "gaia_act", {
+      action: "room.answer",
+      requestId: "answer-" + requestId,
+      target: guestId,
+      accept,
+      knockId,
+    });
+    assert.equal(answer.status, "succeeded");
+    const result = await state();
+    assert.equal(result.action, "move");
+    assert.equal(result.requestId, requestId);
+    assert.equal(f.view(guestId).place.id, accept ? room : "hall");
+    if (accept) {
+      assert.equal(result.status, "succeeded");
+      assert.equal(result.eventSeq, answer.eventSeq);
+      const [event] = world.events(result.eventSeq - 1, 1);
+      assert.equal(event.type, "avatar.moved");
+      assert.equal(event.entityId, f.view(guestId).avatar.id);
+      assert.equal(event.placeId, room);
+    } else {
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason, "GAIA_ROOM_DECLINED");
+      assert.equal(result.eventSeq, undefined);
+    }
+    assert.deepEqual(
+      await runtime.callTool(guestCtx, "gaia_act", move),
+      result,
+    );
+  }
+});
+
 test("knocks expire with presence, and departure or replacement clears guests", async (t) => {
   const f = roomFixture(setup(t));
   const { runtime, world, ownerId, guestId, room } = f;
   f.mode("knock");
   const knock = (id) => f.run(guestId, f.askMove(guestId, room, id));
+  const status = (id, requestId) =>
+    runtime.callTool(context(runtime, id, "@subject"), "gaia_action_status", {
+      requestId,
+    });
   assert.equal(knock("no-host").reason, "GAIA_ROOM_NO_ANSWER");
   assert.deepEqual(f.knocks(), []);
   f.move(ownerId, room, "owner-home");
@@ -415,13 +468,16 @@ test("knocks expire with presence, and departure or replacement clears guests", 
   assert.equal(knock("paused-host").reason, "GAIA_ROOM_NO_ANSWER");
   assert.deepEqual(f.knocks(), []);
   await runtime.pause(ownerId, false);
-  assert.equal(knock("first").status, "pending");
+  const original = f.askMove(guestId, room, "first");
+  assert.equal(f.run(guestId, original).status, "pending");
   assert.equal(knock("latest").status, "pending");
   assert.deepEqual(
     f.knocks().map(({ requestId }) => requestId),
     ["latest"],
   );
-  assert.equal(knock("first").status, "pending");
+  const replaced = await status(guestId, "first");
+  assert.equal(replaced.status, "rejected");
+  assert.deepEqual(f.run(guestId, original), replaced);
   assert.deepEqual(
     f.knocks().map(({ requestId }) => requestId),
     ["latest"],
@@ -432,6 +488,7 @@ test("knocks expire with presence, and departure or replacement clears guests", 
   knock("guest-walks");
   const firstKnock = f.view(ownerId).roomKnocks[0].knockId;
   f.move(guestId, "garden", "guest-back");
+  assert.equal((await status(guestId, "guest-walks")).status, "rejected");
   f.move(guestId, "hall", "guest-hall-again");
   assert.equal(knock("after-return").status, "pending");
   for (const accept of [true, false]) {
@@ -445,12 +502,14 @@ test("knocks expire with presence, and departure or replacement clears guests", 
       ["after-return"],
     );
   }
+  assert.equal((await status(guestId, "after-return")).status, "pending");
   assert.equal(f.answer(true, "current-visit").status, "succeeded");
   f.move(guestId, "hall", "leave-after-current");
 
   knock("host-walks");
   const staleKnock = f.view(ownerId).roomKnocks[0].knockId;
   f.move(ownerId, "hall", "host-out");
+  assert.equal((await status(guestId, "host-walks")).status, "rejected");
   f.move(ownerId, room, "host-back");
   assert.equal(f.answer(true, "host-stale", staleKnock).status, "rejected");
   knock("accepted");
@@ -473,7 +532,10 @@ test("knocks expire with presence, and departure or replacement clears guests", 
     f.knocks().map(({ requestId }) => requestId),
     ["pending-third"],
   );
+  assert.equal((await status(f.third, "pending-third")).status, "pending");
   assert.equal(f.mode("dnd").status, "succeeded");
+  assert.equal((await status(f.third, "pending-third")).status, "rejected");
+  assert.equal((await status(guestId, "accepted")).eventSeq, accepted.eventSeq);
   assert.deepEqual(f.knocks(), []);
   assert.equal(f.view(guestId).place.id, room);
   assert.equal(knockRequestCount(world), 0);
@@ -507,6 +569,7 @@ test("reusing the guest request ID after identity replacement requires the new k
     f.run(guestId, f.askMove(guestId, room, "guest-local-request"));
   assert.equal(knock().status, "pending");
   const oldId = f.view(ownerId).roomKnocks[0].knockId;
+  const oldAvatar = f.view(guestId).avatar.id;
   const oldGeneration = runtime.home.generation(guestId);
   const full = structuredClone(runtime.config);
   const fewer = structuredClone(full);
@@ -515,6 +578,17 @@ test("reusing the guest request ID after identity replacement requires the new k
     (id) => id !== guestId,
   );
   await runtime.changeConfig(fewer, runtime.configStore.revision);
+  assert.equal(
+    f.world.db
+      .prepare(
+        `
+      SELECT json_extract(result,'$.status') AS status FROM avatar_receipts
+      WHERE avatar_id=? AND request_id='guest-local-request'
+    `,
+      )
+      .get(oldAvatar).status,
+    "rejected",
+  );
   await runtime.changeConfig(full, runtime.configStore.revision);
   assert.notEqual(runtime.home.generation(guestId), oldGeneration);
   f.move(guestId, "hall", "replacement-hall");

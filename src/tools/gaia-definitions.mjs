@@ -132,7 +132,7 @@ export const gaiaDefinitions = {
     ]),
   ],
   gaia_action_status: [
-    "用原 requestId 查询自己的模拟世界行动。pending 表示敲门已提交，请观察当前所在场所，原回执不会重复敲门。running 等待结束；completed 已完成；canceled、interrupted、rejected 按各自回执处理。查询不重复执行行动。社会行动只查询本人仍可查看的回执。场所服务的写操作在原地点凭当前权限查询。succeeded 表示原领域已经提交，source 提供可见的来源领域、标识、提交时间及适用的修订；visibility=withdrawn 表示来源已撤回，只保留提交确认。unknown 表示未确认，可在原地点沿用原请求再查或重试。",
+    "用原 requestId 查询自己的模拟世界行动。pending 表示敲门等待应门。房主接受后，原 move 回执为 succeeded 并附进屋 eventSeq。房主拒绝或敲门失效时，原回执为 rejected。重放原 move 读取同一回执，不重复敲门。running 等待结束；completed 已完成；canceled、interrupted、rejected 按各自回执处理。查询不重复执行行动。社会行动只查询本人仍可查看的回执。场所服务的写操作在原地点凭当前权限查询。succeeded 表示原领域已经提交，source 提供可见的来源领域、标识、提交时间及适用的修订；visibility=withdrawn 表示来源已撤回，只保留提交确认。unknown 表示未确认，可在原地点沿用原请求再查或重试。",
     z.object({ requestId }).strict(),
   ],
 };

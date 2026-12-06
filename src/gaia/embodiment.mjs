@@ -19,6 +19,7 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
 /** @typedef {RoomAction|{requestId:string,action:"move"|"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
 /** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string}} Receipt */
+/** @typedef {{guest_agent_id:string,guest_generation:string,request_id:string}} KnockReceiptKey */
 /** @typedef {{action:Action["action"],target?:string,expectedVersion?:number,knockId?:string}} Affordance */
 
 export const roomDoorModes = /** @type {const} */ (["open", "knock", "dnd"]);
@@ -265,7 +266,7 @@ export class Embodiment {
         "UPDATE avatars SET resident_active=0,visit_epoch=visit_epoch+1 WHERE entity_id=?",
       )
       .run(avatar.id);
-    this.#clearKnocks(avatar, true);
+    this.#clearKnocks(world, avatar, true);
     const hub = this.#hub();
     for (const row of this.db
       .prepare(
@@ -285,16 +286,54 @@ export class Embodiment {
     }
   }
 
-  /** @param {Avatar} avatar @param {boolean} clearRoom */
-  #clearKnocks(avatar, clearRoom) {
-    this.db
-      .prepare(
-        `
-      DELETE FROM private_room_knocks
-      WHERE room_id=? OR guest_agent_id=(SELECT agent_id FROM avatars WHERE entity_id=?)
-    `,
-      )
-      .run(clearRoom ? avatar.room_id : null, avatar.id);
+  /** @param {string} predicate @param {...(string|null)} values */
+  #takeKnocks(predicate, ...values) {
+    return /** @type {KnockReceiptKey[]} */ (
+      this.db
+        .prepare(
+          `
+        DELETE FROM private_room_knocks WHERE ${predicate}
+        RETURNING guest_agent_id,guest_generation,request_id
+      `,
+        )
+        .all(...values)
+    );
+  }
+
+  /** @param {World} world @param {KnockReceiptKey[]} knocks @param {Pick<Receipt,"status"|"reason"|"eventSeq">} [outcome] */
+  #settleKnocks(
+    world,
+    knocks,
+    outcome = { status: "rejected", reason: "GAIA_TARGET_UNAVAILABLE" },
+  ) {
+    if (!knocks.length) return;
+    // A retired guest's request ID can be reused on the replacement avatar.
+    const update = this.db.prepare(`
+      UPDATE avatar_receipts SET result=json_patch(result,?)
+      WHERE avatar_id=(SELECT entity_id FROM avatars WHERE agent_id=? AND generation=?)
+        AND request_id=? AND json_extract(result,'$.status')='pending'
+        AND json_extract(result,'$.action')='move'
+    `);
+    const result = JSON.stringify({ ...outcome, logicalMs: world.logical_ms });
+    for (const knock of knocks)
+      update.run(
+        result,
+        knock.guest_agent_id,
+        knock.guest_generation,
+        knock.request_id,
+      );
+  }
+
+  /** @param {World} world @param {Avatar} avatar @param {boolean} clearRoom */
+  #clearKnocks(world, avatar, clearRoom) {
+    this.#settleKnocks(
+      world,
+      this.#takeKnocks(
+        "room_id=? OR guest_agent_id=(SELECT agent_id FROM avatars WHERE entity_id=?)",
+        clearRoom ? avatar.room_id : null,
+        avatar.id,
+      ),
+    );
   }
 
   /** @param {World} world @param {Avatar} avatar @param {string} placeId @param {string} [requestId] @param {string} [type] */
@@ -302,7 +341,7 @@ export class Embodiment {
     const activity = this.#ownActivity(avatar.id);
     if (activity) this.#finish(activity, "interrupted", world.logical_ms, {});
     if (avatar.place_id === placeId) return;
-    this.#clearKnocks(avatar, avatar.place_id === avatar.room_id);
+    this.#clearKnocks(world, avatar, avatar.place_id === avatar.room_id);
     this.db
       .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
       .run(placeId, avatar.id);
@@ -705,15 +744,16 @@ export class Embodiment {
             !policy.canAnswer(room.ownerAgentId)
           )
             return reject("GAIA_ROOM_NO_ANSWER");
+          this.#settleKnocks(
+            world,
+            this.#takeKnocks("room_id=? AND guest_agent_id=?", target, agentId),
+          );
           this.db
             .prepare(
               `
             INSERT INTO private_room_knocks
               (room_id,guest_agent_id,guest_generation,guest_visit_epoch,request_id,at_ms)
             VALUES(?,?,?,?,?,?)
-            ON CONFLICT(room_id,guest_agent_id) DO UPDATE SET
-              guest_generation=excluded.guest_generation,guest_visit_epoch=excluded.guest_visit_epoch,
-              request_id=excluded.request_id,at_ms=excluded.at_ms,presented=0
           `,
             )
             .run(
@@ -789,9 +829,7 @@ export class Embodiment {
       this.db
         .prepare("UPDATE avatars SET room_door_mode=? WHERE entity_id=?")
         .run(action.mode, avatar.id);
-      this.db
-        .prepare("DELETE FROM private_room_knocks WHERE room_id=?")
-        .run(avatar.room_id);
+      this.#settleKnocks(world, this.#takeKnocks("room_id=?", avatar.room_id));
       return { status: "succeeded" };
     }
     if (
@@ -824,34 +862,43 @@ export class Embodiment {
       room.mode !== "knock" ||
       world.paused ||
       !policy.canAnswer(agentId) ||
-      !this.roomKnocks(agentId).some(
-        ({ guestAgentId, guestGeneration, knockId }) =>
-          guestAgentId === action.target &&
-          guestGeneration === guest.generation &&
-          knockId === action.knockId,
-      ) ||
       !this.#exits(guest).some(({ id }) => id === avatar.room_id)
     )
       return unavailable;
+    const knock = this.roomKnocks(agentId).find(
+      ({ guestAgentId, guestGeneration, knockId }) =>
+        guestAgentId === action.target &&
+        guestGeneration === guest.generation &&
+        knockId === action.knockId,
+    );
+    if (!knock) return unavailable;
     if (action.accept && this.#ownActivity(guest.id))
       return { status: "rejected", reason: "GAIA_ACTIVITY_BUSY" };
-    this.db
-      .prepare(
-        "DELETE FROM private_room_knocks WHERE room_id=? AND guest_agent_id=?",
-      )
-      .run(avatar.room_id, action.target);
-    return {
-      status: "succeeded",
-      ...(action.accept && {
-        eventSeq: this.#relocate(
-          world,
-          guest,
-          avatar.room_id,
-          action.requestId,
-          "avatar.moved",
-        ),
-      }),
-    };
+    // Remove the answered knock before movement invalidates the guest's other knocks.
+    const answered = this.#takeKnocks(
+      "room_id=? AND guest_agent_id=? AND guest_generation=? AND request_id=?",
+      avatar.room_id,
+      action.target,
+      knock.guestGeneration,
+      knock.requestId,
+    );
+    if (!action.accept) {
+      this.#settleKnocks(world, answered, {
+        status: "rejected",
+        reason: "GAIA_ROOM_DECLINED",
+      });
+      return { status: "succeeded" };
+    }
+    const eventSeq = this.#relocate(
+      world,
+      guest,
+      avatar.room_id,
+      action.requestId,
+      "avatar.moved",
+    );
+    const result = /** @type {const} */ ({ status: "succeeded", eventSeq });
+    this.#settleKnocks(world, answered, result);
+    return result;
   }
 
   /** @param {string} id @param {string} avatarId @param {number} at @param {number} causeSeq */
