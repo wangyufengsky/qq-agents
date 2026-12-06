@@ -736,14 +736,14 @@ for (const expired of [false, true])
   );
 
 test("cancelled downloads never enter the media cache and admission is bounded", async (t) => {
-  let release;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers();
+  const { promise: bothAdmitted, resolve: admitted } = Promise.withResolvers();
+  let downloads = 0;
   const root = temp(t),
     controller = new AbortController();
   const media = new MediaAssetStore(root, {
     fetchBuffer: async () => {
+      if (++downloads === 2) admitted();
       await gate;
       return gif([{}, {}]);
     },
@@ -753,6 +753,8 @@ test("cancelled downloads never enter the media cache and admission is bounded",
   });
   const rejected = assert.rejects(first, /ABORTED/);
   const second = media.fromMessage("a", event("second"));
+  // Each role's cold index opens asynchronously before taking a download slot.
+  await bothAdmitted;
   await assert.rejects(
     media.fromMessage("b", event("third")),
     /IMAGE_DOWNLOAD_BUSY/,

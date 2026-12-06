@@ -5,6 +5,70 @@ import fs from "node:fs";
 import { fixture, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 
+test("old console saves inherit omitted Antigravity settings by backend identity", async (t) => {
+  const cfg = config(1);
+  const reuse = { enabled: true, idleTimeoutMs: 120000, maxIdleProcesses: 3 };
+  Object.assign(cfg.backends[0], {
+    type: "antigravity",
+    command: "agy",
+    cliProtocol: "headless",
+    cliReuse: reuse,
+  });
+  const f = fixture(t, { cfg });
+  const app = createServer({
+    runtime: f.runtime,
+    token: "test-admin",
+    allowLive: true,
+  });
+  const url = `http://127.0.0.1:${await app.listen()}/api/config`;
+  t.after(() => app.close());
+  const headers = {
+    "x-admin-token": "test-admin",
+    "content-type": "application/json",
+  };
+  const read = async () =>
+    (await (await fetch(url, { headers })).json()).config.backends;
+  const save = async (...backends) => {
+    const response = await fetch(url, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        config: { ...f.runtime.config, backends },
+        revision: f.configStore.revision,
+      }),
+    });
+    assert.equal(response.status, 200, await response.text());
+    const saved = await read();
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(f.configStore.file, "utf8")).backends,
+      saved,
+    );
+    return saved;
+  };
+
+  const oldForm = { id: "fixture", type: "antigravity", label: "Edited" };
+  let [existing, added] = await save(oldForm, { ...oldForm, id: "new-bridge" });
+  assert.equal(existing.cliProtocol, "headless");
+  assert.deepEqual(existing.cliReuse, reuse);
+  assert.equal(added.cliProtocol, "acp");
+  assert.equal(added.cliReuse, undefined);
+
+  [existing] = await save({ ...oldForm, cliProtocol: "acp" });
+  assert.equal(existing.cliProtocol, "acp");
+  assert.deepEqual(existing.cliReuse, reuse);
+  const disabled = { ...reuse, enabled: false };
+  [existing] = await save({ ...oldForm, cliReuse: disabled });
+  assert.equal(existing.cliProtocol, "acp");
+  assert.deepEqual(existing.cliReuse, disabled);
+
+  [existing] = await save({ ...oldForm, type: "codex" });
+  assert.equal(existing.cliProtocol, undefined);
+  assert.equal(existing.cliReuse, undefined);
+  [existing] = await save(oldForm);
+  assert.equal(existing.cliProtocol, "acp");
+  assert.equal(existing.cliReuse, undefined);
+});
+
 test("console recovery and automatic-recovery controls call real admin routes without changing QQ settings", async (t) => {
   const f = fixture(t, { cfg: config(1) });
   let created = 0;
@@ -222,4 +286,75 @@ test("console recovery and automatic-recovery controls call real admin routes wi
       );
     }
   }
+
+  const put = async (backend) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: {
+        "x-admin-token": "test-admin",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        config: { ...f.runtime.config, backends: [backend] },
+        revision: f.configStore.revision,
+      }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  };
+  for (const protocol of ["headless", "acp"]) {
+    await put({ ...f.runtime.config.backends[0], cliProtocol: protocol });
+    await put({ ...f.runtime.config.backends[0], cliProtocol: undefined });
+    assert.equal(f.runtime.config.backends[0].cliProtocol, protocol);
+
+    sandbox.sourceBackend = structuredClone(f.runtime.config.backends[0]);
+    vm.runInContext(
+      'config.backends[0]=sourceBackend;editing={type:"backends",id:"fixture",row:sourceBackend}',
+      sandbox,
+    );
+    sandbox.formValues.delete("cliProtocol");
+    sandbox.formValues.delete("cliReuseIdleSeconds");
+    sandbox.formValues.delete("cliReuseMaxIdle");
+    vm.runInContext(
+      'document.querySelector("#edit-form").onsubmit({preventDefault(){},target:formValues})',
+      sandbox,
+    );
+    await sandbox.pendingSave;
+    assert.equal(sandbox.savedBackend.cliProtocol, protocol);
+    assert.deepEqual(
+      sandbox.savedBackend.cliReuse,
+      sandbox.sourceBackend.cliReuse,
+    );
+  }
+
+  vm.runInContext(
+    fs.readFileSync(
+      new URL("../public/agent-form.js", import.meta.url),
+      "utf8",
+    ),
+    sandbox,
+  );
+  const hints = vm.runInContext(
+    `(() => {
+      const backend = { id: "fixture", type: "dsh", provider: "second", model: "shared" };
+      config.backends[0] = backend;
+      rememberModels(backend.id, { groups: [
+        { id: "first", models: [{ id: "shared", inputModalities: ["text", "image"] }] },
+        { id: "second", models: [
+          { id: "shared", inputModalities: ["text"] },
+          { id: "override", inputModalities: ["text", "image"] },
+        ] },
+      ] });
+      return {
+        image: agentForm.autoImageHint(backend, backend.model),
+        video: agentForm.videoHint(backend, backend.model, { enabled: false }),
+        override: agentForm.videoHint(backend, "override", { enabled: false }),
+        unknown: agentForm.autoImageHint(backend, "unlisted"),
+      };
+    })()`,
+    sandbox,
+  );
+  assert.match(hints.image, /当前模型不支持图片输入/);
+  assert.match(hints.video, /无法查看视频画面/);
+  assert.match(hints.override, /B 站来源未开启.*QQ、桌面和文件库/);
+  assert.match(hints.unknown, /所用模型需支持图片输入/);
 });

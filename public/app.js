@@ -1404,7 +1404,12 @@ function backendCard(b) {
       b.preset,
     ],
     codex: ["进程", "每个角色一个专用 Codex 进程", "命令", b.command],
-    antigravity: ["进程", "每回合独立 CLI，按聊天续接会话", "命令", b.command],
+    antigravity: [
+      "通道",
+      b.cliProtocol === "headless" ? "Headless（兼容）" : "ACP",
+      "命令",
+      b.command,
+    ],
     openai: [
       "服务地址",
       b.baseUrl || "",
@@ -1457,6 +1462,12 @@ function rememberModels(id, raw) {
     .map((m) => ({
       id: String(m.id ?? m.model ?? ""),
       name: String(m.name ?? m.displayName ?? ""),
+      ...(m.model && m.id && m.model !== m.id
+        ? { model: String(m.model) }
+        : {}),
+      ...(Array.isArray(m.inputModalities)
+        ? { acceptsImages: m.inputModalities.includes("image") }
+        : {}),
       ...(m.provider ? { provider: String(m.provider) } : {}),
       efforts: (
         m.reasoning?.efforts?.map((e) => e.id) ||
@@ -1469,6 +1480,7 @@ function rememberModels(id, raw) {
     .filter((m) => m.id)
     .slice(0, 300);
   const catalog = {
+    type: find("backends", id)?.type,
     models,
     providers: (groups || [])
       .filter((g) => g.id)
@@ -1485,6 +1497,17 @@ function rememberModels(id, raw) {
     // Storage may be full or refused; the catalog still serves this page.
   }
   return catalog;
+}
+function modelExcludesImages(backend, model) {
+  if (!backend || !model) return false;
+  const catalog = backendModels.get(backend.id);
+  if (!catalog || catalog.type !== backend.type) return false;
+  const matches = catalog.models.filter(
+    (m) =>
+      (m.id === model || m.model === model) &&
+      (!backend.provider || m.provider === backend.provider),
+  );
+  return matches.length > 0 && matches.every((m) => m.acceptsImages === false);
 }
 const modelCatalogMarkup = (catalog) =>
   catalog.models.length
@@ -2315,11 +2338,11 @@ function backendForm(row, id, html) {
   const rare =
     linkFor(
       "antigravity",
-      select("cliProtocol", "图片与会话通道", row.cliProtocol || "headless", [
+      select("cliProtocol", "图片与会话通道", row.cliProtocol ?? "acp", [
+        ["acp", "ACP（默认，支持图片直接输入）"],
         ["headless", "Headless（兼容模式）"],
-        ["acp", "ACP（图片直接输入，需 CLI 支持）"],
       ]) +
-        '<p class="hint">ACP 按回合启动并续接会话；以下进程保留设置仅用于 Headless。</p>' +
+        '<p class="hint">ACP 需要 CLI 支持图片输入。Headless 仍可按需读图，支持下方的进程保留设置。</p>' +
         check(
           "cliReuseEnabled",
           "保持聊天进程就绪（减少连续对话等待）",
@@ -2579,20 +2602,21 @@ $("#edit-form").onsubmit = (e) => {
           preset: get("preset"),
           command: get("command"),
           toolServers: JSON.parse(get("toolServers") || "[]"),
-          cliProtocol:
-            get("type") === "antigravity"
-              ? get("cliProtocol") || row.cliProtocol || "headless"
-              : undefined,
-          cliReuse:
-            get("type") === "antigravity"
-              ? {
-                  enabled: f.has("cliReuseEnabled"),
-                  idleTimeoutMs: Math.round(
-                    Number(get("cliReuseIdleSeconds")) * 1000,
-                  ),
-                  maxIdleProcesses: Number(get("cliReuseMaxIdle")),
-                }
-              : undefined,
+          ...(get("type") === "antigravity"
+            ? {
+                cliProtocol: get("cliProtocol") || row.cliProtocol || "acp",
+                ...(f.has("cliReuseIdleSeconds") &&
+                  f.has("cliReuseMaxIdle") && {
+                    cliReuse: {
+                      enabled: f.has("cliReuseEnabled"),
+                      idleTimeoutMs: Math.round(
+                        Number(get("cliReuseIdleSeconds")) * 1000,
+                      ),
+                      maxIdleProcesses: Number(get("cliReuseMaxIdle")),
+                    },
+                  }),
+              }
+            : { cliProtocol: undefined, cliReuse: undefined }),
           // The ...row spread keeps unlisted fields; OpenAI-only ones must not
           // survive a type change, and an emptied key field means no key.
           ...(get("type") === "openai"

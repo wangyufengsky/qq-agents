@@ -8,7 +8,8 @@
  * @typedef {{kind: K, mimeType: string} & (K extends "image"
  * ? {bytes: Buffer}
  * : {size: number, open: () => import("node:stream").Readable})} MediaAsset
- * A streaming reference opens a fresh reader and never exposes a host path.
+ * Opening a streaming reference transfers ownership of its reader once. Read
+ * again through a new authorized reference. The contract exposes no host path.
  */
 
 /** @param {MediaAsset<"image">} asset */

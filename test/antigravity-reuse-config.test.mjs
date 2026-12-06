@@ -16,6 +16,7 @@ function configuration(cliReuse) {
       {
         ...cfg.backends[0],
         type: "antigravity",
+        cliProtocol: "headless",
         command: "agy",
         effort: "low",
         ...(cliReuse === undefined ? {} : { cliReuse }),

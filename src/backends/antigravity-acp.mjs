@@ -129,7 +129,6 @@ async function takeAcpMedia(route, body) {
 
 /** @typedef {{type: "image", mimeType: "image/jpeg", data: string} | {type: "text", text: string}} DesktopFramePart */
 /** @typedef {{content: DesktopFramePart[], receiptId: string}} DesktopFrame */
-/** @typedef {{image: Extract<DesktopFramePart, {type: "image"}>, receiptId: string}} LegacyDesktopFrame */
 
 /** @returns {Promise<DesktopFrame | null>} */
 async function takeAcpDesktopFrame() {
@@ -170,7 +169,7 @@ async function takeAcpDesktopFrame() {
  * @param {any} options @param {string} prompt
  * @param {(event: any) => void} emit @param {typeof spawn} [launch]
  * @param {import("./session-contract.mjs").InputImage[]} [inputImages]
- * @param {() => Promise<DesktopFrame | LegacyDesktopFrame | null>} [takeDesktopFrame]
+ * @param {() => Promise<DesktopFrame | null>} [takeDesktopFrame]
  * @param {(receiptId: string) => Promise<void>} [ackDesktopFrame] */
 export async function runAcp(
   options,
@@ -403,7 +402,7 @@ export async function runAcp(
       if (!frame) break;
       const parts = [
         { type: "text", text: "这是当前桌面回合已授权的画面。" },
-        ...("content" in frame ? frame.content : [frame.image]),
+        ...frame.content,
       ];
       const result = await request("session/prompt", {
         sessionId: id,

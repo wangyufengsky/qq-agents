@@ -11,13 +11,19 @@ import { runNativeSocial } from "./native-social.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
+import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "./capabilities.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import { z } from "zod";
 import { execFileSync } from "node:child_process";
 import { buildChildEnv } from "../core/child-env.mjs";
-import { antigravityHookDenialCodes } from "../core/error-codes.mjs";
+import {
+  authorizedBridgeRequest,
+  bridgeReply,
+  bridgeBody,
+  bridgeHookReason,
+} from "./antigravity-http.mjs";
 import { sanitizeBackendDiagnostic } from "../core/session-records.mjs";
 import { ExternalTools } from "./external.mjs";
 import {
@@ -161,24 +167,59 @@ const genericMcpGuide =
   'Call call_mcp_tool with ServerName="qq-agents", ToolName equal to an allowed name, and Arguments matching that tool\'s JSON schema below. ';
 const acpNativeGuide =
   "For qq_send, qq_send_burst, or qq_draft, use mcp_qq-agents_qq_reply_call if listed. For desktop_native_control or desktop_browser_control, use mcp_qq-agents_qq_desktop_call. In those wrappers, pass the logical tool name as name and serialize the original arguments as argumentsJson. For video_read, use mcp_qq-agents_video_read with flat arguments if listed. For other actions, use the native MCP tool if it is listed for this turn. ";
-const previousAcpMcpGuide =
-  acpNativeGuide +
-  'Otherwise, if call_mcp_tool is available, use ServerName="qq-agents", the logical ToolName, and Arguments matching the schema below. ';
-const previousAcpImageGuide =
-  "Authorized MCP image content blocks contain visible pixels. Inspect those pixels directly; never read files to view an image. ";
-const previousAcpScopedImageGuide =
-  "Inspect inline MCP image blocks directly. For an authorized image returned as a file, use the native image reader on the exact path returned for this turn. Never read other files or reuse a previous turn media path. ";
-const previousAcpScopedScreenshotGuide =
-  "Inspect inline MCP images directly. For an authorized image file use the exact scoped path. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
 const acpImageGuide =
   "For each authorized image entry from a tool, call native read_file (Path) separately on its exact bridge-provided path before describing its pixels. Follow the listed order and frame times. Never read other paths or reuse paths from previous turns. Images attached to the prompt can be inspected directly. ";
 const acpScreenshotGuide =
   acpImageGuide +
   "The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
-const legacyAcpInlineScreenshotGuide =
-  "Inspect inline MCP image blocks directly. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
-const previousAcpScreenshotGuide =
-  "Inspect inline MCP image blocks directly. For a desktop screenshot returned as a file, use native read_file (Path) or view_file (AbsolutePath) on the exact path authorized for this turn before describing the pixels. Never read other files or reuse a previous turn media path. ";
+const agentHeader = `---
+name: qq-agents
+description: QQ Agents restricted role
+mainAgent: true
+subagent: false
+tools:
+  - finish
+  - view_file
+enable_mcp_tools: true
+commandExecutionPolicy: off
+---
+`;
+const bridgeGuide = "Use the qq-agents MCP tools for actions. ";
+const reusableGuide =
+  'Use only call_mcp_tool with ServerName="qq-agents", ToolName="qq_turn_call" and Arguments={"epoch":the current bridge epoch,"name":an allowed logical tool name,"arguments":that tool arguments}. The epoch is a public routing label, not authorization. Take it only from the current bridge input, never a historical turn. Tool schemas below describe logical arguments inside the envelope. ';
+const headlessMediaGuide =
+  "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths returned by an authorized tool in the CURRENT turn is allowed. Use the authorized native reader before describing any media from a returned path. MCP path text is not media evidence. Never read other files or reuse a previous turn media path; request the original bridge tool again. ";
+const schemaHeading =
+  "\n\nAllowed tool argument schemas keyed by ToolName (required fields and additionalProperties are binding):\n";
+
+/** @param {string} file */
+function savedRoleInstructions(file) {
+  if (!fs.lstatSync(file).isFile()) throw Error("ANTIGRAVITY_WORKSPACE_UNSAFE");
+  const previous = fs.readFileSync(file, "utf8");
+  const headerEnd = previous.indexOf("\n---\n", 4);
+  const schemas = previous.lastIndexOf(schemaHeading);
+  if (!previous.startsWith("---\n") || headerEnd < 0 || schemas < 0)
+    throw Error("ANTIGRAVITY_WORKSPACE_UNSAFE");
+  const body = previous.slice(headerEnd + 5, schemas);
+  // Old reusable workspaces put epoch routing before the shared bridge text.
+  const bridge = Math.max(
+    body.lastIndexOf("\n\n" + bridgeGuide),
+    body.lastIndexOf("\n\n" + reusableGuide),
+  );
+  if (bridge < 0) throw Error("ANTIGRAVITY_WORKSPACE_UNSAFE");
+  return body.slice(0, bridge);
+}
+
+/** @param {string} instructions @param {string} routing @param {string} media @param {RunParams["tools"]} tools */
+function renderAgentGuide(instructions, routing, media, tools) {
+  const schemas = Object.fromEntries(
+    tools.map(({ name, inputSchema }) => [
+      name,
+      antigravitySchemaContract(inputSchema),
+    ]),
+  );
+  return `${agentHeader}${instructions}\n\n${bridgeGuide}${routing}Do not guess parameter names or read framework source to discover arguments. The current chat and authorization are bound by the bridge; never add target, chatId or context fields unless the schema requires them. Ordinary assistant text is never delivered to QQ. ${media}No native task, filesystem writes, shell, browser, scheduling or subagent actions are authorized.${schemaHeading}${JSON.stringify(schemas)}\n`;
+}
 const acpScreenWaiting = {
   content: [
     {
@@ -398,10 +439,14 @@ export class AntigravityBackend {
     agent,
     { root, spawn = crossSpawn, stop = stopTree } = {},
   ) {
-    this.config = { ...config, type: /** @type {const} */ ("antigravity") };
+    this.config = {
+      ...config,
+      type: /** @type {const} */ ("antigravity"),
+      cliProtocol: config.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL,
+    };
     this.agent = agent;
     this.sessionProtocol =
-      config.cliProtocol === "acp"
+      this.config.cliProtocol === "acp"
         ? "antigravity-acp-v1"
         : "antigravity-tools-v3";
     this.spawn = spawn;
@@ -728,91 +773,25 @@ export class AntigravityBackend {
       }),
     );
     const agentFile = path.join(agents, "qq-agents.md");
-    const routing = reuse
-      ? 'Use only call_mcp_tool with ServerName="qq-agents", ToolName="qq_turn_call" and Arguments={"epoch":the current bridge epoch,"name":an allowed logical tool name,"arguments":that tool arguments}. The epoch is a public routing label, not authorization. Take it only from the current bridge input, never a historical turn. Tool schemas below describe logical arguments inside the envelope. '
-      : "";
-    if (
-      !params.session ||
-      params.instructions !== undefined ||
-      !fs.existsSync(agentFile)
-    )
-      managedFile(
-        agentFile,
-        `---\nname: qq-agents\ndescription: QQ Agents restricted role\nmainAgent: true\nsubagent: false\ntools:\n  - finish\n  - view_file\nenable_mcp_tools: true\ncommandExecutionPolicy: off\n---\n${params.instructions || ""}\n\n${routing}Use the qq-agents MCP tools for actions. ${reuse ? "" : genericMcpGuide}Do not guess parameter names or read framework source to discover arguments. The current chat and authorization are bound by the bridge; never add target, chatId or context fields unless the schema requires them. Ordinary assistant text is never delivered to QQ. Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths returned by an authorized tool in the CURRENT turn is allowed. Use the authorized native reader before describing any media from a returned path. MCP path text is not media evidence. Never read other files or reuse a previous turn media path; request the original bridge tool again. No native task, filesystem writes, shell, browser, scheduling or subagent actions are authorized.\n\nAllowed tool argument schemas keyed by ToolName (required fields and additionalProperties are binding):\n${JSON.stringify(Object.fromEntries(params.tools.map(({ name, inputSchema }) => [name, antigravitySchemaContract(inputSchema)])))}\n`,
-      );
-    else {
-      // Preserve the role instructions while refreshing compatible optional fields.
-      if (fs.lstatSync(agentFile).isSymbolicLink())
-        throw Error("ANTIGRAVITY_WORKSPACE_UNSAFE");
-      const previous = fs.readFileSync(agentFile, "utf8");
-      const marker =
-        "\n\nAllowed tool argument schemas keyed by ToolName (required fields and additionalProperties are binding):\n";
-      const offset = previous.lastIndexOf(marker);
-      if (offset < 0) throw Error("ANTIGRAVITY_WORKSPACE_UNSAFE");
-      managedFile(
-        agentFile,
-        // Native aliases resolve to one tool; register it once and preserve the transcript.
-        previous
-          .slice(0, offset)
-          .replace(
-            "\ntools:\n  - finish\n  - read_file\n  - view_file\n",
-            "\ntools:\n  - finish\n  - view_file\n",
-          )
-          .replace(
-            "\ntools:\n  - finish\nenable_mcp_tools:",
-            "\ntools:\n  - finish\n  - view_file\nenable_mcp_tools:",
-          )
-          .replace(
-            /Only native view_file on the exact (?:image|media) paths/,
-            "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths",
-          )
-          .replace(
-            "Always call view_file before describing those pixels",
-            "Always call the native image reader before describing those pixels",
-          ) +
-          marker +
-          JSON.stringify(
-            Object.fromEntries(
-              params.tools.map(({ name, inputSchema }) => [
-                name,
-                antigravitySchemaContract(inputSchema),
-              ]),
-            ),
-          ) +
-          "\n",
-      );
-    }
-    if (acp) {
-      // Replace only bridge-owned guidance, preserving arbitrary role instructions.
-      const headless =
-        "Only native read_file (Path) or legacy view_file (AbsolutePath) on the exact media paths returned by an authorized tool in the CURRENT turn is allowed. Use the authorized native reader before describing any media from a returned path. MCP path text is not media evidence. Never read other files or reuse a previous turn media path; request the original bridge tool again. ";
-      const imageGuide = acpDesktopScreen(params)
+    const instructions =
+      params.instructions ??
+      (params.session && fs.existsSync(agentFile)
+        ? savedRoleInstructions(agentFile)
+        : "");
+    const routing = acp
+      ? acpNativeGuide + (names.has(ACP_TOOL_CALL) ? acpToolFallback + " " : "")
+      : reuse
+        ? reusableGuide
+        : genericMcpGuide;
+    const mediaGuide = acp
+      ? acpDesktopScreen(params)
         ? acpScreenshotGuide
-        : acpImageGuide;
-      const acpMcpGuide =
-        acpNativeGuide +
-        (names.has(ACP_TOOL_CALL) ? acpToolFallback + " " : "");
-      const sourceGuide = fs.readFileSync(agentFile, "utf8");
-      const guide = sourceGuide
-        .replace(acpNativeGuide + acpToolFallback + " ", acpNativeGuide)
-        .replace(previousAcpMcpGuide, acpNativeGuide)
-        .replace(genericMcpGuide, acpNativeGuide)
-        .replace(acpNativeGuide, acpMcpGuide)
-        .replace(
-          [
-            acpScreenshotGuide,
-            acpImageGuide,
-            headless,
-            previousAcpImageGuide,
-            previousAcpScopedImageGuide,
-            previousAcpScopedScreenshotGuide,
-            previousAcpScreenshotGuide,
-            legacyAcpInlineScreenshotGuide,
-          ].find((text) => sourceGuide.includes(text)) || headless,
-          imageGuide,
-        );
-      managedFile(agentFile, guide);
-    }
+        : acpImageGuide
+      : headlessMediaGuide;
+    managedFile(
+      agentFile,
+      renderAgentGuide(instructions, routing, mediaGuide, params.tools),
+    );
     const settings = path.join(workspace, "settings.json");
     managedFile(
       settings,
@@ -1260,15 +1239,8 @@ export class AntigravityBackend {
       ? acpToolRouting(params.tools)
       : { nativeTools: params.tools, entries: new Map() };
     const server = http.createServer(async (req, res) => {
-      const reply = (
-        /** @type {number} */ status,
-        /** @type {unknown} */ body,
-      ) => {
-        if (res.destroyed || res.writableEnded) return;
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end(JSON.stringify(body));
-      };
-      if (req.headers.authorization !== `Bearer ${token}` || req.headers.origin)
+      const reply = bridgeReply(res);
+      if (!authorizedBridgeRequest(req, token))
         return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
       if (req.method === "GET" && req.url === "/lease")
         return reply(200, { alive: true });
@@ -1307,11 +1279,8 @@ export class AntigravityBackend {
         req.method === "POST" &&
         req.url === "/desktop-frame-ack"
       ) {
-        let body = "";
-        for await (const part of req) {
-          body += part;
-          if (body.length > 256) return reply(413, {});
-        }
+        const body = await bridgeBody(req, 256);
+        if (body === null) return reply(413, {});
         let receiptId;
         try {
           ({ receiptId } = JSON.parse(body));
@@ -1331,11 +1300,8 @@ export class AntigravityBackend {
       }
       if (req.method === "POST" && req.url === "/hook-denied") {
         hookDenied = true;
-        const hookReason = req.headers["x-qq-hook-reason"];
-        if (
-          typeof hookReason === "string" &&
-          antigravityHookDenialCodes.has(hookReason)
-        )
+        const hookReason = bridgeHookReason(req);
+        if (hookReason)
           diagnosticEvent({
             origin: "tool-hook",
             phase: "running",
@@ -1355,11 +1321,8 @@ export class AntigravityBackend {
       /** @type {any} */
       let result;
       try {
-        let body = "";
-        for await (const part of req) {
-          body += part;
-          if (body.length > 1048576) return reply(413, {});
-        }
+        const body = await bridgeBody(req);
+        if (body === null) return reply(413, {});
         const value = JSON.parse(body);
         let { name, arguments: args } = value;
         await inputSubmission;

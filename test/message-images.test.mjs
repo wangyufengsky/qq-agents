@@ -215,7 +215,7 @@ for (const deny of [
         ? await prepareMessageImages(
             f.runtime,
             f.ctx,
-            { type: "antigravity" },
+            { type: "antigravity", cliProtocol: "headless" },
             f.prepared,
           )
         : await f.prepare();

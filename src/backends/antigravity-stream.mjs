@@ -1,5 +1,10 @@
 // @ts-check
-import { antigravityHookDenialCodes } from "../core/error-codes.mjs";
+import {
+  authorizedBridgeRequest,
+  bridgeReply,
+  bridgeBody,
+  bridgeHookReason,
+} from "./antigravity-http.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./tool-output.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -147,18 +152,8 @@ export class AntigravityStreamWorker {
   }
   /** @param {any} turn @param {http.IncomingMessage} req @param {http.ServerResponse} res */
   async request(turn, req, res) {
-    const reply = (
-      /** @type {number} */ status,
-      /** @type {unknown} */ body,
-    ) => {
-      if (res.destroyed || res.writableEnded) return;
-      res.writeHead(status, { "content-type": "application/json" });
-      res.end(JSON.stringify(body));
-    };
-    if (
-      req.headers.origin ||
-      req.headers.authorization !== `Bearer ${this.token}`
-    )
+    const reply = bridgeReply(res);
+    if (!authorizedBridgeRequest(req, this.token))
       return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
     if (req.method === "GET" && req.url === "/lease" && !this.closed)
       return reply(200, { alive: true });
@@ -168,12 +163,8 @@ export class AntigravityStreamWorker {
       if (req.url !== `/hook-denied?epoch=${turn.epoch}`)
         return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       turn.hookDenied = true;
-      const hookReason = req.headers["x-qq-hook-reason"];
-      if (
-        typeof hookReason === "string" &&
-        antigravityHookDenialCodes.has(hookReason)
-      )
-        this.report(turn, { origin: "tool-hook", hookReason });
+      const hookReason = bridgeHookReason(req);
+      if (hookReason) this.report(turn, { origin: "tool-hook", hookReason });
       return reply(200, {});
     }
     if (req.method === "GET" && req.url === "/catalog")
@@ -189,11 +180,8 @@ export class AntigravityStreamWorker {
     /** @type {import("./session-contract.mjs").ToolSpec | undefined} */
     let spec;
     try {
-      let body = "";
-      for await (const part of req) {
-        body += part;
-        if (body.length > 1048576) return reply(413, {});
-      }
+      const body = await bridgeBody(req);
+      if (body === null) return reply(413, {});
       const value = JSON.parse(body),
         envelope = value.arguments;
       if (!this.live(turn) || (envelope && envelope.epoch !== turn.epoch))

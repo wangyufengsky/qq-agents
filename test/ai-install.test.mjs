@@ -75,6 +75,7 @@ test("setup supports Antigravity without enabling QQ or changing role permission
   const config = buildConfig(a);
   assert.equal(config.backends[0].type, "antigravity");
   assert.equal(config.backends[0].command, "agy");
+  assert.equal(config.backends[0].cliProtocol, "acp");
   assert.equal(config.agents[0].backendId, "antigravity");
   assert.equal(config.mode, "isolated");
   assert.equal(config.globalPaused, true);

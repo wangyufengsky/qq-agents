@@ -291,7 +291,7 @@ test("ACP never acknowledges an image when its native prompt fails", async () =>
       f.launch,
       [],
       async () => ({
-        image: { type: "image", mimeType: "image/jpeg", data: "AQID" },
+        content: [{ type: "image", mimeType: "image/jpeg", data: "AQID" }],
         receiptId: "a".repeat(32),
       }),
       async () => {
@@ -322,7 +322,7 @@ test("ACP ignores a mismatched native prompt response for the captured frame", a
       f.launch,
       [],
       async () => ({
-        image: { type: "image", mimeType: "image/jpeg", data: "AQID" },
+        content: [{ type: "image", mimeType: "image/jpeg", data: "AQID" }],
         receiptId: "a".repeat(32),
       }),
       async () => {
@@ -530,7 +530,7 @@ test("ACP can register two 35 MiB videos while retaining turn and per-video limi
   assert.equal(media.delivered, 2);
 });
 
-test("ACP is opt-in and cannot be assigned to unrelated backends", () => {
+test("ACP is the Antigravity default and preserves explicit protocol choices", () => {
   const config = {
     version: 1,
     mode: "isolated",
@@ -538,7 +538,14 @@ test("ACP is opt-in and cannot be assigned to unrelated backends", () => {
     connections: [],
     backends: [{ id: "probe", type: "antigravity", label: "Probe" }],
   };
-  assert.equal(validateConfig(config).backends[0].cliProtocol, undefined);
+  assert.equal(validateConfig(config).backends[0].cliProtocol, "acp");
+  assert.equal(
+    validateConfig({
+      ...config,
+      backends: [{ ...config.backends[0], cliProtocol: "headless" }],
+    }).backends[0].cliProtocol,
+    "headless",
+  );
   assert.equal(
     validateConfig({
       ...config,

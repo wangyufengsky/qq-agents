@@ -18,6 +18,7 @@ import {
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "../backends/capabilities.mjs";
 import {
   allowed,
   behaviorSchema,
@@ -454,6 +455,9 @@ export const configSchema = z
         .strict()
         .transform((backend) => ({
           ...backend,
+          ...(backend.type === "antigravity" && {
+            cliProtocol: backend.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL,
+          }),
           command:
             backend.command ??
             (backend.type === "antigravity" ? "agy" : "codex"),

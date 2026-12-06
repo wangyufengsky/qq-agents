@@ -562,6 +562,7 @@ for (const reuse of [false, true])
               type: "antigravity",
               model: "fixture-model",
               effort: "",
+              cliProtocol: "headless",
               cliReuse: { enabled: reuse },
             },
           ],
