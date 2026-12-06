@@ -8,7 +8,7 @@ import {
   sessionSignature,
 } from "../src/backends/session-contract.mjs";
 import { HOUR } from "../src/home/garden-rules.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import {
   config,
   context,
@@ -37,7 +37,7 @@ function setup(t, run = async () => {}, { opened = true } = {}) {
   }
   let now = Date.UTC(2026, 0, 1, 12);
   const f = fixture(t, { cfg, run, clock: () => new Date(now) });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const { runtime } = f;
   const memory = f.store.bind(agentId);
   const { garden } = runtime.home;

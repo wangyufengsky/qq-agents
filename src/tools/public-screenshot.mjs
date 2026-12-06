@@ -3,7 +3,7 @@ import path from "node:path";
 import { buildChildEnv } from "../core/child-env.mjs";
 import { executableFile } from "../home/desktop-dependencies.mjs";
 import { validateFetchUrl } from "../../vendor/social-reader/safe-fetch.js";
-import { requestFile, validateWithSignal } from "./file-download.mjs";
+import { requestFile, validateWithSignal } from "../multimodal/download.mjs";
 
 let active = 0;
 // Chromium never sends page traffic itself: every document and subresource is

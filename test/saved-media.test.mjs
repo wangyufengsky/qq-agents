@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fixture, config, context } from "./helpers.mjs";
 import { FileStore } from "../src/tools/files.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { screenshotRoutes } from "../src/tools/public-screenshot.mjs";
 import { screenshotAppPage } from "../src/apps/screenshot-page.mjs";
 import { AppBrowsing } from "../src/apps/service.mjs";
@@ -34,7 +34,7 @@ function setup(t) {
     );
   }
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.files = new FileStore(path.join(f.root, "files"), {
     download: async () => ({ buffer: png, origin: "https://example.org" }),
   });
@@ -48,7 +48,7 @@ test("a public image is retained as owned media and original file, discoverable 
   });
   assert.match(image.mediaId, /^[a-f0-9]{64}$/);
   assert.match(image.fileId, /^[a-f0-9]{64}$/);
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.files = new FileStore(path.join(f.root, "files"));
   const found = await f.runtime.callTool(f.ctx, "media_list", {
     query: "保存",

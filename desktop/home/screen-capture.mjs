@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers";
 import { macosWindowFrame } from "./macos-capture-snapshot.mjs";
 import { findScreenSource } from "./screen-source.mjs";
+import { MAX_DESKTOP_CAPTURE_BYTES } from "../../src/home/desktop-capture-protocol.mjs";
 
 export const screenCaptureSupported = ["darwin", "win32"].includes(
   process.platform,
@@ -104,7 +105,7 @@ function canCapture(maxEdge, maxBytes, signal) {
     maxEdge <= 4096 &&
     Number.isInteger(maxBytes) &&
     maxBytes >= 1 &&
-    maxBytes <= 44 * 1024
+    maxBytes <= MAX_DESKTOP_CAPTURE_BYTES
   );
 }
 

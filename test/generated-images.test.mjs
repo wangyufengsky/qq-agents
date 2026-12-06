@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { CodexBackend } from "../src/backends/codex.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { GeneratedImages } from "../src/core/generated-images.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import { config, fixture, context } from "./helpers.mjs";
@@ -63,7 +63,7 @@ async function setup(t) {
   cfg.agents[0].tools.push("sticker_read");
   const f = fixture(t, { cfg }),
     rpc = new Rpc();
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const backend = new CodexBackend(cfg.backends[0], cfg.agents[0], {
     root: f.root,
     rpc,
@@ -230,7 +230,7 @@ test("unknown image delivery survives reload and blocks a new request ID without
     },
   );
   f.runtime.generatedImages = new GeneratedImages(f.runtime);
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const recovered = (
     await f.runtime.callTool(f.ctx, "generated_image_list", {})
   ).items[0];

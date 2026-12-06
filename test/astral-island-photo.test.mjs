@@ -10,7 +10,7 @@ import { homeSceneView } from "../src/home/scene-view.mjs";
 import { assertHomeSceneMedia } from "../src/home/scene-media.mjs";
 import { homeDefinitions } from "../src/tools/home.mjs";
 import { mediaLease } from "../src/tools/media-lease.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { context, config, fixture } from "./helpers.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
@@ -36,7 +36,7 @@ function setup(t) {
     );
   }
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.initializeRuntime();
   const world = f.runtime.gaia.worldFor("agent-0");
   f.runtime.gaia.worldFor("agent-1");

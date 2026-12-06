@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
+import { spawn } from "node:child_process";
 import { antigravityHookAllowed } from "../src/backends/antigravity-guard.mjs";
 import http from "node:http";
 import { runAcp } from "../src/backends/antigravity-acp.mjs";
@@ -239,7 +240,7 @@ test("ACP never acknowledges an image when its native prompt fails", async () =>
         acknowledgements++;
       },
     ),
-    /ANTIGRAVITY_PROTOCOL_ERROR/,
+    /ANTIGRAVITY_ACP_CANCELLED/,
   );
   assert.equal(acknowledgements, 0);
 });
@@ -391,12 +392,16 @@ for (const [name, overrides] of Object.entries({
       events = [];
     await assert.rejects(
       runAcp(options, "prompt", (e) => events.push(e), f.launch),
-      /^Error: ANTIGRAVITY_PROTOCOL_ERROR$/,
+      new RegExp(
+        name === "cancelled"
+          ? "^Error: ANTIGRAVITY_ACP_CANCELLED$"
+          : "^Error: ANTIGRAVITY_PROTOCOL_ERROR$",
+      ),
     );
     assert(!events.some((e) => e.event === "result"));
     assert(f.killed());
   });
-test("ACP image blocks retain pixels and frame metadata without granting native paths", () => {
+test("ACP image blocks retain pixels and frame metadata without granting native paths", async () => {
   const media = new AntigravityMedia(undefined, true);
   const content = [
     { type: "text", text: '{"sampled":true,"frame":2}' },
@@ -406,25 +411,25 @@ test("ACP image blocks retain pixels and frame metadata without granting native 
       data: colorGrid(["blue", "red", "yellow", "green"]).toString("base64"),
     },
   ];
-  const result = media.result({ content });
+  const project = (value) => media.fromTool(value, AbortSignal.timeout(5000));
+  const result = await project({ content });
   assert.deepEqual(result.content, content);
   assert.deepEqual(media.catalog(), []);
   assert.equal(media.directory, null);
-  assert.throws(
-    () => media.result({ content, [mediaLease]: () => false }),
+  await assert.rejects(
+    () => project({ content, [mediaLease]: () => false }),
     /ANTIGRAVITY_TURN_INACTIVE/,
   );
-  assert.throws(
-    () => media.result({ content: [...Array(11)].map(() => content[1]) }),
+  await assert.rejects(
+    () => project({ content: [...Array(13)].map(() => content[1]) }),
     /ANTIGRAVITY_MEDIA_LIMIT/,
   );
-  assert.throws(
-    () =>
-      media.result({ content: [{ ...content[1], mimeType: "image/jpeg" }] }),
+  await assert.rejects(
+    () => project({ content: [{ ...content[1], mimeType: "image/jpeg" }] }),
     /ANTIGRAVITY_MEDIA_FORMAT/,
   );
   media.close();
-  assert.throws(() => media.result({ content }), /ANTIGRAVITY_TURN_INACTIVE/);
+  await assert.rejects(() => project({ content }), /ANTIGRAVITY_TURN_INACTIVE/);
 });
 test("ACP is opt-in and cannot be assigned to unrelated backends", () => {
   const config = {
@@ -448,6 +453,113 @@ test("ACP is opt-in and cannot be assigned to unrelated backends", () => {
       backends: [{ ...config.backends[0], type: "codex", cliProtocol: "acp" }],
     }),
   );
+});
+
+test("ACP classifies provider rejection without copying provider diagnostics", async () => {
+  for (const [method, error, expected] of [
+    [
+      "session/prompt",
+      { code: -32603, data: { status: 401 }, message: "invalid session token" },
+      "AUTHENTICATION",
+    ],
+    [
+      "session/prompt",
+      { code: -32603, data: { status: 413 }, message: "private details" },
+      "PAYLOAD_TOO_LARGE",
+    ],
+    [
+      "session/prompt",
+      { code: -32603, data: { status: 429 }, message: "private details" },
+      "RATE_LIMIT",
+    ],
+    [
+      "session/load",
+      { code: -32602, message: "unknown session id private details" },
+      "SESSION_UNAVAILABLE",
+    ],
+  ]) {
+    const launch = fake({ [method]: { error } }).launch;
+    await assert.rejects(
+      runAcp({ ...options, session: id }, "synthetic test", () => {}, launch),
+      { message: "ANTIGRAVITY_ACP_" + expected },
+    );
+  }
+});
+
+test("ACP retains a session after a rejected turn and clears it after a native missing-session response", async (t) => {
+  const backend = new AntigravityBackend(
+    {
+      type: "antigravity",
+      id: "probe",
+      model: "synthetic",
+      cliProtocol: "acp",
+    },
+    { id: "probe" },
+    {
+      root: temp(t),
+      spawn: (_command, _args, options) =>
+        spawn(
+          process.execPath,
+          [
+            "-e",
+            `process.stdin.resume();
+        process.stdin.on("end", () => {
+          if (${JSON.stringify(code)}) {
+            process.stderr.write(${JSON.stringify(code)} + "\\n");
+            process.exitCode = 1;
+            return;
+          }
+          for (const row of ${JSON.stringify([
+            { event: "init", conversation_id: id },
+            {
+              event: "step_update",
+              step_update: {
+                conversation_id: id,
+                step_type: "agent_response",
+                step_index: 0,
+                state: "DONE",
+              },
+            },
+            {
+              event: "result",
+              result: { conversation_id: id, status: "SUCCESS" },
+            },
+          ])}) console.log(JSON.stringify(row));
+        });`,
+          ],
+          options,
+        ),
+    },
+  );
+  t.after(() => backend.close());
+  let code, session;
+  const params = {
+    conversation: "private:10000",
+    prompt: "synthetic",
+    tools: [],
+    callTool: () => {
+      throw Error("UNEXPECTED_TOOL");
+    },
+    signal: AbortSignal.timeout(5000),
+    saveSession: (value) => {
+      session = value;
+    },
+  };
+  await backend.run(params);
+  assert.equal(session.id, id);
+  const conversations = path.join(backend.profile, "cli", "conversations");
+  fs.mkdirSync(conversations, { recursive: true });
+  fs.writeFileSync(path.join(conversations, id + ".db"), "");
+  code = "ANTIGRAVITY_ACP_RATE_LIMIT";
+  await assert.rejects(backend.run({ ...params, session }), {
+    code,
+    category: "rate-limit",
+    sessionReusable: true,
+  });
+  assert.equal(session.id, id);
+  code = "ANTIGRAVITY_ACP_SESSION_UNAVAILABLE";
+  await assert.rejects(backend.run({ ...params, session }), { message: code });
+  assert.equal(session, null);
 });
 
 test("ACP pre-registers permitted reply and video tools in the native catalogue", async (t) => {

@@ -10,7 +10,7 @@ import { DshBackend } from "../src/backends/dsh.mjs";
 import { apply as guard } from "../src/backends/dsh-guard.mjs";
 import { toolSpecs } from "../src/tools/index.mjs";
 import { temp, config } from "./helpers.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { mediaLease } from "../src/tools/media-lease.mjs";
 import { videoDelivery } from "../src/video/policy.mjs";
 import { gif } from "./gif-fixture.mjs";
@@ -59,7 +59,7 @@ test("Codex delivers every decoded animation frame and its time label in order",
   const root = temp(t),
     rpc = new Rpc(),
     cfg = config();
-  const media = new MediaStore(root + "/media");
+  const media = new MediaAssetStore(root + "/media");
   const saved = media.put(
     "a",
     gif([{ color: 0 }, { color: 1 }, { color: 2 }]),

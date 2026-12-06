@@ -5,7 +5,7 @@ import { assertNoSocialDisclosure } from "../core/social-protection.mjs";
 import { isFixedAppRecord } from "../apps/service.mjs";
 import { capturePublicPage } from "./public-screenshot.mjs";
 import { saveFileImage } from "./saved-media.mjs";
-import { imageMime } from "./media.mjs";
+import { imageMime } from "../multimodal/image-format.mjs";
 import { appService } from "../apps/tools.mjs";
 
 export const screenshotDefinitions = {

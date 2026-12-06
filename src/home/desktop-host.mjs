@@ -1,3 +1,4 @@
+import { mediaLimits } from "../multimodal/limits.mjs";
 import {
   requestWorldProposalDispatch,
   SUBJECT_SOURCE_FEEDBACK_WAKE,
@@ -2338,7 +2339,7 @@ export class DesktopHost {
             if (
               media?.kind !== "garden-snapshot" ||
               media.mimeType !== "image/png" ||
-              media.bytes > 2 * 1024 * 1024 ||
+              media.bytes > mediaLimits.imageBytes ||
               !media.sources?.some(
                 ({ conversation }) => conversation === DESKTOP_CONVERSATION,
               )

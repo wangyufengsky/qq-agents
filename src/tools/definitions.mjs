@@ -18,6 +18,7 @@ import { fileDefinitions } from "./file-tools.mjs";
 import { savedMediaDefinitions } from "./saved-media.mjs";
 import { screenshotDefinitions } from "./screenshots.mjs";
 import { z } from "zod";
+import { imagePreviewLimits, mediaLimits } from "../multimodal/limits.mjs";
 import { videoDefinitions } from "../video/tools.mjs";
 import {
   DESKTOP_ACTIVITY_DECISION,
@@ -76,18 +77,28 @@ const animation = z
       .number()
       .int()
       .min(1)
-      .max(12)
+      .max(imagePreviewLimits.frames)
       .optional()
       .describe("每次最多12帧，默认10帧。"),
     offset: z
       .number()
       .int()
       .min(0)
-      .max(1000)
+      .max(mediaLimits.animationFrames)
       .optional()
       .describe("仅frames模式使用，从0开始；继续时使用nextFrameOffset。"),
-    startMs: z.number().int().min(0).max(120000).optional(),
-    endMs: z.number().int().min(1).max(120000).optional(),
+    startMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(mediaLimits.animationDurationMs)
+      .optional(),
+    endMs: z
+      .number()
+      .int()
+      .min(1)
+      .max(mediaLimits.animationDurationMs)
+      .optional(),
   })
   .strict()
   .optional();
@@ -358,12 +369,13 @@ export const definitions = {
     z.object({ minutes: z.number().int().min(0).max(10080) }).strict(),
   ],
   qq_image_read: [
-    "读取某条经历的图片或图片文件附件。id须是包含附件的经历ID；默认优先image，无image时读file，也可用source指定，index从0开始按该类型计数。file需要file_download工具和文件接收权限。GIF动图自动返回按时间抽取的多帧及时间信息；animation可指定时间段或连续逐帧分页。只有拿到像素后才能描述；complete=false不能声称看完动图。",
+    "读取某条经历的图片或图片文件附件。id须是包含附件的经历ID；默认优先image，无image时读file，也可用source指定，index从0开始按该类型计数。file需要file_download工具和文件接收权限。GIF、APNG和动态WebP返回按时间抽取的多帧及时间信息；animation可指定时间段或连续逐帧分页。Antigravity ACP通常直返预览，detail=original可要求本轮按该素材授权的原生读取路径；只有拿到像素后才能描述，complete=false表示没有展示全部帧。",
     z
       .object({
         id: str,
         index: z.number().int().min(0).optional(),
         source: z.enum(["image", "file"]).optional(),
+        detail: z.literal("original").optional(),
         animation,
       })
       .strict(),
@@ -383,8 +395,14 @@ export const definitions = {
       .strict(),
   ],
   sticker_read: [
-    "查看自己已读取或收藏的图片；动图默认时间抽样，animation.mode=frames按next分页，也可指定时间段。复用原始mediaId，无需重新下载。",
-    z.object({ mediaId: str, animation }).strict(),
+    "查看自己已读取或收藏的图片；动图默认时间抽样，animation.mode=frames按next分页，也可指定时间段。复用原始mediaId，无需重新下载。Antigravity ACP可用detail=original获取本轮按该素材授权的原生读取路径。",
+    z
+      .object({
+        mediaId: str,
+        animation,
+        detail: z.literal("original").optional(),
+      })
+      .strict(),
   ],
   social_search: [
     "按 platform 和 query 搜索。source 可选 auto、native 或 index，依返回的来源区分平台读取和公开索引摘要。",

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fixture, config, context, raw } from "./helpers.mjs";
 import { prepareMessageImages } from "../src/core/message-images.mjs";
-import { imagePreview } from "../src/tools/image-preview.mjs";
+import { imageAsset, fitImage } from "../src/multimodal/image.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { gif } from "./gif-fixture.mjs";
 
 async function setup(
@@ -26,7 +26,7 @@ async function setup(
     maxImages,
   };
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(f.root + "/media");
+  f.runtime.media = new MediaAssetStore(f.root + "/media");
   let downloads = 0;
   f.runtime.media.fetchBuffer = async () => {
     downloads++;
@@ -75,11 +75,11 @@ test("new live images carry preview pixels and source labels without model tool 
   const f = await setup(t);
   const p = await f.prepare();
   assert.equal(p.images.length, 1);
-  assert.equal(p.images[0].mimeType, "image/jpeg");
+  assert.equal(p.images[0].mimeType, "image/png");
   assert(p.images[0].data.length > 100);
   assert.match(p.images[0].label, new RegExp(f.row.id));
   assert.match(f.prepared.prompt, /不必再调用/);
-  assert.equal(f.ctx.estimatedImageTokens, 4096);
+  assert.equal(f.ctx.estimatedImageTokens, 1024);
   assert.deepEqual(f.ctx.toolCalls || [], []);
   p.beforeSubmit();
   p.submitted();
@@ -138,7 +138,7 @@ test("preview generation bounds dimensions and preserves the original cache", as
     ],
     { input: data, maxBuffer: 4000000 },
   );
-  const preview = await imagePreview(bigger, {
+  const preview = await fitImage(imageAsset(bigger), {
     maxEdge: 1280,
     signal: new AbortController().signal,
   });
@@ -154,7 +154,7 @@ test("preview generation bounds dimensions and preserves the original cache", as
         "json",
         "pipe:0",
       ],
-      { input: Buffer.from(preview.data, "base64") },
+      { input: preview.bytes },
     ),
   );
   assert.equal(sized.streams[0].width, 1280);
@@ -172,7 +172,7 @@ test("limits mark unpictured images and GIF preview remains sampled", async (t) 
   assert.equal(animated.images.length, 2);
   assert.match(animated.images[0].label, /"sampled":true/);
   assert.match(animated.images[0].label, /"complete":false/);
-  assert(animated.images.every((i) => i.mimeType === "image/jpeg"));
+  assert(animated.images.every((i) => i.mimeType === "image/png"));
 });
 
 for (const deny of [

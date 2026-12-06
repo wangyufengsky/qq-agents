@@ -5,7 +5,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { ownedEvent, readForward, forwardPayload } from "./forward.mjs";
-import { safeFetchBuffer } from "../../vendor/social-reader/safe-fetch.js";
+import { resolveImage } from "../multimodal/image.mjs";
+import { viewImage } from "./image-read.mjs";
 import { modelScheduleSchema } from "./schedule-schema.mjs";
 import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
@@ -179,7 +180,7 @@ export const legacyDefinitions = {
     }),
   ],
   qq_official_sticker_read: [
-    "将先前列出的官方收藏表情登记到自己的媒体库。",
+    "查看先前列出的官方收藏表情并登记到自己的媒体库。动图返回按时间抽样的画面；后续可用 sticker_read 按原媒体 ID 分页。",
     object({ id }),
   ],
   qq_official_sticker_collect: [
@@ -500,21 +501,15 @@ export async function legacyTool(runtime, ctx, name, args) {
       .entries?.find((x) => x.id === args.id);
     if (name === "qq_official_sticker_read") {
       if (!entry?.url) throw Error("STICKER_NOT_LISTED");
-      const r = await (runtime.fetchOfficialStickerImage || safeFetchBuffer)(
-          entry.url,
-          8 * 1024 * 1024,
-        ),
-        b = Buffer.isBuffer(r) ? r : r.buffer;
-      const mime =
-        b[0] === 137
-          ? "image/png"
-          : b[0] === 255
-            ? "image/jpeg"
-            : b.toString("ascii", 0, 3) === "GIF"
-              ? "image/gif"
-              : "image/webp";
+      const asset = await resolveImage(
+        { kind: "image", url: entry.url },
+        {
+          fetchBuffer: runtime.fetchOfficialStickerImage,
+          signal: ctx.controller.signal,
+        },
+      );
       runtime.assertActive(ctx);
-      const m = runtime.media.put(a.id, b, mime, {
+      const m = runtime.media.putAsset(a.id, asset, {
         title: entry.remark,
         officialId: entry.id,
         conversation: ctx.conversation,
@@ -522,7 +517,10 @@ export async function legacyTool(runtime, ctx, name, args) {
       const stored = runtime.media.metadata(a.id, m.id);
       recallBoundary(runtime, ctx).assert(stored);
       taintMedia(ctx, stored);
-      return { ...m, content: [runtime.media.read(a.id, m.id)] };
+      return {
+        ...m,
+        ...(await viewImage(runtime, ctx, m.id, undefined, asset)),
+      };
     }
     if (name === "qq_official_sticker_collect") {
       const meta = runtime.media.metadata(a.id, args.mediaId);

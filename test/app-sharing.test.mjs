@@ -1,4 +1,4 @@
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,7 @@ function setup(t) {
     a.tools.push("app_browse", "app_share_send", "app_read");
   }
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.apps = new AppBrowsing(f.runtime, {
     adapter: {
       perform: async () => ({

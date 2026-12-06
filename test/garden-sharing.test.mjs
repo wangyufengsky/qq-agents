@@ -10,7 +10,7 @@ import test from "node:test";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
 import { gardenTool } from "../src/tools/garden.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
 const png = Buffer.from(
@@ -25,7 +25,7 @@ function setup(t, cfg = config(2)) {
   cfg.desktopHome.enabled = true;
   cfg.agents[0].subject.enabled = true;
   const f = fixture(t, { cfg, clock: () => new Date("2026-10-29T12:00:00Z") });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const garden = f.runtime.home.garden;
   keepNeutralWeather(garden);
   return {
@@ -627,7 +627,7 @@ test("public and single-plant reads leave pending garden rewards and turn budget
   cfg.agents[0].subject.enabled = true;
   let now = Date.parse("2026-10-29T12:00:00Z");
   const { runtime, root } = fixture(t, { cfg, clock: () => new Date(now) });
-  runtime.media = new MediaStore(path.join(root, "media"));
+  runtime.media = new MediaAssetStore(path.join(root, "media"));
   const garden = runtime.home.garden;
   const settings = defaultGardenSettings();
   settings.weather = fixedWeather();

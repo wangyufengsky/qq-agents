@@ -30,7 +30,16 @@ async function request(route, body) {
     signal: AbortSignal.timeout(660000),
     redirect: "error",
   });
-  if (!response.ok) throw Error("ANTIGRAVITY_TURN_INACTIVE");
+  if (!response.ok)
+    throw Error(
+      response.status === 410
+        ? "ANTIGRAVITY_TURN_INACTIVE"
+        : response.status === 403
+          ? "ANTIGRAVITY_MCP_FORBIDDEN"
+          : response.status === 413
+            ? "ANTIGRAVITY_MCP_REQUEST_TOO_LARGE"
+            : "ANTIGRAVITY_MCP_HTTP_ERROR",
+    );
   return response.json();
 }
 const server = new Server(
@@ -44,10 +53,20 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       name: req.params.name,
       arguments: req.params.arguments || {},
     });
-  } catch {
+  } catch (error) {
+    const code =
+      error instanceof Error &&
+      [
+        "ANTIGRAVITY_TURN_INACTIVE",
+        "ANTIGRAVITY_MCP_FORBIDDEN",
+        "ANTIGRAVITY_MCP_REQUEST_TOO_LARGE",
+        "ANTIGRAVITY_MCP_HTTP_ERROR",
+      ].includes(error.message)
+        ? error.message
+        : "ANTIGRAVITY_MCP_UNAVAILABLE";
     return {
       isError: true,
-      content: [{ type: "text", text: "ANTIGRAVITY_TURN_INACTIVE" }],
+      content: [{ type: "text", text: code }],
     };
   }
 });

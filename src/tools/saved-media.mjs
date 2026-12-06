@@ -1,7 +1,7 @@
 import { mergeProtection } from "../memory/protection.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
-import { imageMime } from "./media.mjs";
+import { imageMime } from "../multimodal/image-format.mjs";
 import { taintMedia } from "./legacy.mjs";
 
 export const savedMediaDefinitions = {

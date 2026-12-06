@@ -6,6 +6,7 @@ import { toolSpecs } from "../tools/specs.mjs";
 import {
   DesktopAttachments,
   parseDesktopAttachment,
+  MAX_DESKTOP_ATTACHMENT_BODY,
 } from "./desktop-attachments.mjs";
 import { DESKTOP_CONVERSATION, readDecision } from "./desktop-decision.mjs";
 
@@ -23,7 +24,10 @@ const dropSchema = z
     attachment: z
       .object({
         name: z.string().min(1).max(120),
-        data: z.string().min(4).max(2800000),
+        data: z
+          .string()
+          .min(4)
+          .max(MAX_DESKTOP_ATTACHMENT_BODY - 512),
       })
       .strict()
       .optional(),
@@ -199,7 +203,7 @@ export class DesktopPersonal {
           runtime.agent(input.agentId),
           visit,
         );
-        if (imageInput.images.length !== 1)
+        if (!imageInput.images.length)
           throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
         check();
       }

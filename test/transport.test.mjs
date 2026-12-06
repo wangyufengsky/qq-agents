@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { WebSocketServer } from "ws";
 import { OneBot, normalizeEvent } from "../src/transport/onebot.mjs";
 import { Lifecycle } from "../src/transport/lifecycle.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { ExternalTools } from "../src/backends/external.mjs";
 import { temp, config, raw, fixture, context } from "./helpers.mjs";
 async function onebot(t, { account = 10000, rejectSend = false } = {}) {
@@ -271,7 +271,7 @@ const png = Buffer.from(
   "base64",
 );
 test("image assets and sticker notes are isolated by agent and send as bytes", (t) => {
-  const media = new MediaStore(temp(t)),
+  const media = new MediaAssetStore(temp(t)),
     saved = media.put("a", png, "image/png", { conversation: "private:30000" });
   assert.equal(media.read("a", saved.id).type, "image");
   assert.throws(() => media.read("b", saved.id), /NOT_FOUND/);
@@ -281,7 +281,7 @@ test("image assets and sticker notes are isolated by agent and send as bytes", (
   assert.match(media.segment("a", saved.id).data.file, /^base64:\/\//);
 });
 test("media rejects arbitrary file paths, nonimages, oversized data and unsafe URLs", async (t) => {
-  const media = new MediaStore(temp(t));
+  const media = new MediaAssetStore(temp(t));
   assert.throws(() => media.read("a", "../../secret"), /INVALID_MEDIA_ID/);
   assert.throws(
     () => media.put("a", Buffer.from("not image"), "image/png"),
@@ -333,7 +333,7 @@ test("external image MCP protocol registers owned media then sends through audit
     },
   ];
   const { runtime, root, store } = fixture(t, { cfg });
-  runtime.media = new MediaStore(root + "/media");
+  runtime.media = new MediaAssetStore(root + "/media");
   const external = new ExternalTools([
     {
       id: "synthetic",

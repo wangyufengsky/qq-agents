@@ -1,13 +1,12 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { buildChildEnv } from "../core/child-env.mjs";
+import { runMediaProcess } from "../multimodal/process.mjs";
+import { imageMime } from "../multimodal/image-format.mjs";
+import { imagePart } from "../multimodal/contract.mjs";
 import { MAX_VIDEO_DETAIL_FRAMES } from "./policy.mjs";
 
 export const MAX_DESKTOP_VIDEO_BYTES = 256 * 1024 * 1024;
 export const MAX_VIDEO_SECONDS = 72 * 60;
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "webm", "mkv"];
 const demuxers = "mov,matroska,webm";
-const execute = promisify(execFile);
 export async function readVideoProcess(
   command,
   args,
@@ -16,30 +15,24 @@ export async function readVideoProcess(
 ) {
   signal.throwIfAborted();
   try {
-    const { stdout } = await execute(command, args, {
+    return await runMediaProcess(command, args, {
       signal,
-      maxBuffer,
-      encoding: "buffer",
-      env: buildChildEnv("media"),
-      windowsHide: true,
-      killSignal: "SIGKILL",
+      maxBytes: maxBuffer,
+      errors: {
+        failed: "VIDEO_DECODE_FAILED",
+        unavailable: "VIDEO_DECODER_UNAVAILABLE",
+        limit: "VIDEO_DECODE_FAILED",
+      },
     });
-    signal.throwIfAborted();
-    return stdout;
   } catch (error) {
     signal.throwIfAborted();
-    throw Error(
-      error.code === "ENOENT"
-        ? "VIDEO_DECODER_UNAVAILABLE"
-        : "VIDEO_DECODE_FAILED",
-      { cause: error },
-    );
+    throw error;
   }
 }
 
 export async function probeVideo(file, signal) {
   const result = await readVideoProcess(
-    process.env.FFPROBE_PATH || "ffprobe",
+    "ffprobe",
     [
       "-v",
       "error",
@@ -73,7 +66,7 @@ export async function probeVideo(file, signal) {
 
 const ffmpeg = (args, signal) =>
   readVideoProcess(
-    process.env.FFMPEG_PATH || "ffmpeg",
+    "ffmpeg",
     [
       "-nostdin",
       "-v",
@@ -97,13 +90,13 @@ const fit = (w, h) =>
   `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 
 const image = (bytes) => {
-  if (bytes.length < 12 || bytes[0] !== 255 || bytes[1] !== 216)
-    throw Error("VIDEO_DECODE_FAILED");
-  return {
-    type: "image",
-    mimeType: "image/jpeg",
-    data: bytes.toString("base64"),
-  };
+  try {
+    if (imageMime(bytes) === "image/jpeg")
+      return imagePart({ kind: "image", bytes, mimeType: "image/jpeg" });
+  } catch {
+    // A child process can exit successfully without producing a complete frame.
+  }
+  throw Error("VIDEO_DECODE_FAILED");
 };
 
 export function videoTime(ms) {
@@ -219,7 +212,7 @@ export async function videoDetails(file, start, end, policy, signal) {
 
 export async function embeddedVideoSubtitles(file, signal) {
   const result = await readVideoProcess(
-    process.env.FFPROBE_PATH || "ffprobe",
+    "ffprobe",
     [
       "-v",
       "error",
@@ -248,7 +241,7 @@ export async function embeddedVideoSubtitles(file, signal) {
     ) ?? textStreams[0];
   if (!stream) return "";
   const bytes = await readVideoProcess(
-    process.env.FFMPEG_PATH || "ffmpeg",
+    "ffmpeg",
     [
       "-nostdin",
       "-v",
@@ -276,7 +269,7 @@ export async function videoAudioClip(file, startMs, endMs, target, signal) {
   const length = (endMs - startMs) / 1000;
   if (length <= 0 || length > 30) throw Error("VIDEO_RANGE_INVALID");
   await readVideoProcess(
-    process.env.FFMPEG_PATH || "ffmpeg",
+    "ffmpeg",
     [
       "-nostdin",
       "-v",

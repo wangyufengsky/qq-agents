@@ -1285,16 +1285,21 @@ test("Antigravity hook process denies invalid, expired and unavailable policies"
     scope = {};
   const media = new AntigravityMedia();
   t.after(() => media.close());
-  media.result({
-    [mediaLease]: () => leased,
-    content: [
-      {
-        type: "image",
-        mimeType: "image/png",
-        data: colorGrid(["red", "blue", "green", "yellow"]).toString("base64"),
-      },
-    ],
-  });
+  await media.fromTool(
+    {
+      [mediaLease]: () => leased,
+      content: [
+        {
+          type: "image",
+          mimeType: "image/png",
+          data: colorGrid(["red", "blue", "green", "yellow"]).toString(
+            "base64",
+          ),
+        },
+      ],
+    },
+    AbortSignal.timeout(5000),
+  );
   const imageCall = {
     name: "view_file",
     args: { AbsolutePath: media.catalog()[0].path },
@@ -1353,7 +1358,7 @@ test("Antigravity hook process denies invalid, expired and unavailable policies"
         name,
         args: { [key]: imageCall.args.AbsolutePath, StartLine: 1 },
       }),
-      "deny",
+      "auto_approve",
     );
     assert.equal(await guard({ name, args: { [key]: hook } }), "deny");
     assert.equal(
@@ -1367,12 +1372,6 @@ test("Antigravity hook process denies invalid, expired and unavailable policies"
       "deny",
     );
   }
-  const originalImage = fs.readFileSync(imageCall.args.AbsolutePath);
-  const changedImage = Buffer.from(originalImage);
-  changedImage[changedImage.length - 1] ^= 1;
-  fs.writeFileSync(imageCall.args.AbsolutePath, changedImage);
-  assert.equal(await guard(nativeImageCall), "deny");
-  fs.writeFileSync(imageCall.args.AbsolutePath, originalImage);
   scope = {
     turnEpoch: "synthetic-current-epoch",
     conversationId: "synthetic-conversation",
@@ -1394,6 +1393,12 @@ test("Antigravity hook process denies invalid, expired and unavailable policies"
     assert.equal(await guard(nativeImageCall, "synthetic", metadata), "deny");
     assert.equal(await guard(imageCall, "synthetic", metadata), "deny");
   }
+  const originalImage = fs.readFileSync(imageCall.args.AbsolutePath);
+  const changedImage = Buffer.from(originalImage);
+  changedImage[changedImage.length - 1] ^= 1;
+  fs.chmodSync(imageCall.args.AbsolutePath, 0o600);
+  fs.writeFileSync(imageCall.args.AbsolutePath, changedImage);
+  assert.equal(await guard(nativeImageCall), "deny");
   scope = {};
   leased = false;
   assert.equal(await guard(nativeImageCall), "deny");

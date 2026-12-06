@@ -1,17 +1,86 @@
 import { mergeProtection } from "../memory/protection.mjs";
-import { imageMime, MAX_IMAGE_SOURCE_BYTES } from "./media.mjs";
-import { imageDownloadError } from "./image-download.mjs";
+import { imageAsset, resolveImage } from "../multimodal/image.mjs";
+import { mediaLimits } from "../multimodal/limits.mjs";
+import { imageDownloadError } from "../multimodal/image-download.mjs";
 import { attachmentName } from "../transport/attachments.mjs";
 import { allowed } from "../core/config.mjs";
-import { liveInput } from "../core/live-input.mjs";
+import { recordedInput } from "../core/live-input.mjs";
+import { recallBoundary, prepared } from "../core/recall-boundary.mjs";
+import { hasRecallNotice } from "../memory/recalls.mjs";
+import { isLogicalImportInput } from "../memory/input-state.mjs";
+import { mediaLease, mediaOriginal } from "./media-lease.mjs";
+
+export function assertImageSource(runtime, ctx, value) {
+  runtime.assertActive(ctx);
+  if (!value) throw Error("MEDIA_NOT_FOUND");
+  const memory = runtime.memory.bind(ctx.agentId);
+  const boundary = recallBoundary(runtime, ctx);
+  boundary.assert(value);
+  const ids = new Set(
+    [
+      value.type === "message.received" || value.type === "message.sent"
+        ? value.id
+        : null,
+      value.eventId,
+      value.sourceEventId,
+      ...(value.sources || []).flatMap((source) => [
+        source.eventId,
+        source.sourceEventId,
+      ]),
+    ].filter(Boolean),
+  );
+  for (const id of ids) {
+    boundary.assertId(id);
+    const row = prepared(
+      memory.db,
+      "SELECT * FROM events WHERE agent_id=? AND id=?",
+    ).get(ctx.agentId, id);
+    if (!row) continue;
+    if (
+      row.status === "recalled" ||
+      memory.recallAnnotation(id).recalled ||
+      (row.kind === "message.received" &&
+        row.message_id &&
+        hasRecallNotice(memory.db, row))
+    )
+      throw Error("IMAGE_SOURCE_RECALLED");
+    boundary.assert(memory.transportEvent(row, ctx.conversation));
+  }
+}
+
+export async function viewImage(runtime, ctx, id, animation, asset, original) {
+  const check = () =>
+    assertImageSource(runtime, ctx, runtime.media.metadata(ctx.agentId, id));
+  check();
+  const result = await runtime.media.view(
+    ctx.agentId,
+    id,
+    animation,
+    ctx.controller.signal,
+    asset,
+  );
+  check();
+  if (original) result[mediaOriginal] = true;
+  result[mediaLease] = () => {
+    try {
+      check();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return result;
+}
 
 export async function readEventImage(
   runtime,
   ctx,
   event,
-  { source, index = 0 },
+  { source, index = 0, onAsset },
   signal = ctx.controller.signal,
 ) {
+  const authorize = (value) => assertImageSource(runtime, ctx, value);
+  authorize(event);
   const segments = event.payload?.segments || [];
   source ||= segments.some((s) => s.type === "image") ? "image" : "file";
   if (source === "image") {
@@ -21,13 +90,16 @@ export async function readEventImage(
     // stream. Never accept a URL, local path or model-supplied download target.
     const eligible = () =>
       connection.gateway === "napcat" &&
-      allowed(a, event.conversation, runtime.config) &&
-      liveInput(runtime, a.id, event.conversation, event.id);
+      allowed(runtime.agent(a.id), event.conversation, runtime.config) &&
+      recordedInput(runtime, a.id, event.conversation, event.id) &&
+      !isLogicalImportInput(runtime.memory.db, event.id);
     return runtime.media.fromMessage(ctx.agentId, event, index, {
       signal,
+      authorize,
+      onAsset,
       assertActive: () => runtime.assertActive(ctx),
       fallback: async (data, urlError) => {
-        runtime.assertActive(ctx);
+        authorize(event);
         const file = data.file;
         if (
           !eligible() ||
@@ -43,13 +115,45 @@ export async function readEventImage(
         try {
           result = await transport.downloadImage(file, {
             // QQ sometimes labels GIF bytes as .jpg; cap by bytes, not extension.
-            maxBytes: MAX_IMAGE_SOURCE_BYTES,
+            maxBytes: mediaLimits.animationBytes,
             signal,
           });
         } catch (error) {
-          throw imageDownloadError(error, signal);
+          const nativeFailure = imageDownloadError(error, signal);
+          authorize(event);
+          if (
+            nativeFailure.message !== "IMAGE_DOWNLOAD_FAILED" &&
+            nativeFailure.message !== "IMAGE_DOWNLOAD_HTTP_ERROR"
+          )
+            throw nativeFailure;
+          let refreshed;
+          try {
+            refreshed = await transport.call("get_image", { file }, 5000, {
+              maxBytes: 64 * 1024,
+              signal,
+            });
+          } catch {
+            if (signal?.aborted) throw Error("ABORTED");
+            throw nativeFailure;
+          }
+          authorize(event);
+          if (
+            !eligible() ||
+            typeof refreshed?.url !== "string" ||
+            !/^https?:\/\//i.test(refreshed.url) ||
+            refreshed.url === data.url
+          )
+            throw nativeFailure;
+          const asset = await resolveImage(
+            { kind: "image", url: refreshed.url },
+            {
+              signal,
+              fetchBuffer: runtime.media.fetchBuffer,
+            },
+          );
+          result = asset.bytes;
         }
-        runtime.assertActive(ctx);
+        authorize(event);
         if (!eligible()) throw urlError;
         return result;
       },
@@ -59,7 +163,9 @@ export async function readEventImage(
   if (!attachment) throw Error("IMAGE_NOT_FOUND");
   if (!/\.(gif|png|jpe?g|webp)$/i.test(attachmentName(attachment)))
     throw Error("IMAGE_ATTACHMENT_REQUIRED");
-  if (Number(attachment.file_size || attachment.size) > MAX_IMAGE_SOURCE_BYTES)
+  if (
+    Number(attachment.file_size || attachment.size) > mediaLimits.animationBytes
+  )
     throw Error("IMAGE_TOO_LARGE");
   // Enter through the public tool gate: receive permission, source ownership,
   // connection allowlist, URL refresh and file quotas must all still apply.
@@ -78,13 +184,16 @@ export async function readEventImage(
     throw error;
   }
   const agent = runtime.assertActive(ctx);
-  if (file.bytes > MAX_IMAGE_SOURCE_BYTES) throw Error("IMAGE_TOO_LARGE");
+  authorize(event);
+  if (file.bytes > mediaLimits.animationBytes) throw Error("IMAGE_TOO_LARGE");
   const { buffer, meta } = runtime.files.read(
     ctx.agentId,
     file.fileId,
-    Math.min(agent.files.maxBytes, MAX_IMAGE_SOURCE_BYTES),
+    Math.min(agent.files.maxBytes, mediaLimits.animationBytes),
   );
-  return runtime.media.put(ctx.agentId, buffer, imageMime(buffer), {
+  authorize(meta);
+  const asset = imageAsset(buffer);
+  const media = runtime.media.putAsset(ctx.agentId, asset, {
     fileId: file.fileId,
     sourceEventId: event.id,
     sourceType: "file",
@@ -95,4 +204,7 @@ export async function readEventImage(
       event.protectedOperations === true || meta.protectedOperations,
     sources: meta.sources,
   });
+  authorize(runtime.media.metadata(ctx.agentId, media.id));
+  onAsset?.(asset);
+  return media;
 }

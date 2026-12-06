@@ -119,7 +119,7 @@ test("desktop uploads require a local token, the room lease and an opted-in reci
   const imageRoom = (await imageUpload.json()).room;
   await Promise.allSettled(runtime.work);
   assert.equal(nativeImages.length, 1);
-  assert.equal(nativeImages[0].mimeType, "image/jpeg");
+  assert.equal(nativeImages[0].mimeType, "image/png");
   assert(!nativePrompt.includes(nativeImages[0].data));
   assert(!JSON.stringify(imageRoom).includes(nativeImages[0].data));
   assert.equal(imageRoom.messages.at(-1).attachments[0].mimeType, "image/png");
@@ -236,7 +236,7 @@ test("desktop attachments are unavailable to other roles and later visits", asyn
   ];
   const selected = attachment.project(messages, cfg, recipient, visit);
   assert.equal(selected.images.length, 1);
-  assert.equal(selected.images[0].mimeType, "image/jpeg");
+  assert.equal(selected.images[0].mimeType, "image/png");
   assert.equal(selected.messages[0].attachments[0].includedAsImage, true);
   assert(!JSON.stringify(selected.messages).includes(selected.images[0].data));
   const other = attachment.project(messages, cfg, unselected, otherVisit);

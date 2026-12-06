@@ -6,7 +6,7 @@ import { homeSceneView } from "../src/home/scene-view.mjs";
 import { stageWorldMedia } from "../src/gaia/world-media-import.mjs";
 import { randomUUID } from "node:crypto";
 import { fixture, config, context } from "./helpers.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { mediaLease } from "../src/tools/media-lease.mjs";
 import { homeTemplate } from "../src/home/layout.mjs";
 import {
@@ -26,7 +26,7 @@ function setup(t) {
     a.tools.push("media_list", "sticker_read");
   }
   const f = fixture(t, { cfg });
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   return { ...f, ctx: context(f.runtime) };
 }
 function snapshot(f) {
@@ -80,7 +80,7 @@ async function retract(f, ctx) {
 test("room photos survive media reload and are readable and sendable in another own chat without file permission", async (t) => {
   const f = setup(t),
     image = save(f);
-  f.runtime.media = new MediaStore(path.join(f.root, "media"));
+  f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   const ctx = context(f.runtime, "agent-0", "private:30000");
   const page = await f.runtime.callTool(ctx, "media_list", {
     query: "我的小窝",
@@ -326,7 +326,7 @@ test("photo saves neither inherit caller taint nor erase existing protections fo
   assert.equal(f.runtime.transports.get("qq-0").sent.length, 0);
 });
 
-test("unknown photo deliveries remain fenced and normal media has no scene-specific lease", async (t) => {
+test("unknown photo deliveries remain fenced and ordinary media keeps a current-turn lease", async (t) => {
   const f = setup(t),
     image = save(f),
     transport = f.runtime.transports.get("qq-0");
@@ -352,12 +352,12 @@ test("unknown photo deliveries remain fenced and normal media has no scene-speci
     Buffer.concat([png, Buffer.from("other")]),
     "image/png",
   );
-  assert.equal(
-    (await f.runtime.callTool(f.ctx, "sticker_read", { mediaId: ordinary.id }))[
-      mediaLease
-    ],
-    undefined,
-  );
+  const result = await f.runtime.callTool(f.ctx, "sticker_read", {
+    mediaId: ordinary.id,
+  });
+  assert.equal(result[mediaLease](), true);
+  f.ctx.controller.abort();
+  assert.equal(result[mediaLease](), false);
 });
 
 test("a real room screenshot survives a staged move without an old directory or QQ send", async (t) => {
@@ -395,7 +395,7 @@ test("a real room screenshot survives a staged move without an old directory or 
     report,
   );
   assert.equal(fs.existsSync(path.join(ordinary, owner, id + ".json")), false);
-  f.runtime.media = new MediaStore(ordinary);
+  f.runtime.media = new MediaAssetStore(ordinary);
   fs.renameSync(source, source + "-blocked");
   fs.renameSync(ordinary, ordinary + "-blocked");
   const ctx = context(f.runtime, owner, "private:30000");
@@ -435,7 +435,7 @@ test("world media joins both preserved sources while invalid pairs block import"
   const ordinary = path.join(data, "media");
   const world = path.join(data, "world-media");
   // Different source labels can exist in snapshots with old and world roots.
-  const oldStore = new MediaStore(source, {
+  const oldStore = new MediaAssetStore(source, {
     worldRoot: path.join(f.root, "separate-world"),
   });
   oldStore.put(owner, png, "image/png", {
@@ -457,7 +457,7 @@ test("world media joins both preserved sources while invalid pairs block import"
     }),
     { resources: 1, mixed: 1 },
   );
-  const before = new MediaStore(ordinary).metadata(owner, id);
+  const before = new MediaAssetStore(ordinary).metadata(owner, id);
   assert.equal(before.homeScene.ownerAgentId, owner);
   assert.equal(before.protectedOperations, true);
   assert.deepEqual(before.protectedRepositories, ["sample/fixture"]);

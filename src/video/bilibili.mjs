@@ -3,7 +3,7 @@ import { bilibiliCues } from "./subtitles.mjs";
 import { validateFetchUrl } from "../../vendor/social-reader/safe-fetch.js";
 import { parseCards } from "../apps/cards.mjs";
 import { publicUrl, requestAppUrl } from "../apps/urls.mjs";
-import { downloadFile, validateWithSignal } from "../tools/file-download.mjs";
+import { downloadFile, validateWithSignal } from "../multimodal/download.mjs";
 
 const hosts = new Set(["www.bilibili.com", "m.bilibili.com", "bilibili.com"]);
 const videoId = /^\/(?:video)\/(BV[A-Za-z0-9]{10}|av[1-9]\d{0,17})\/?$/;

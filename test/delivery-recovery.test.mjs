@@ -3,7 +3,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readGroupDeliveryEvidence } from "../src/transport/delivery-history.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { config, context, fixture, raw } from "./helpers.mjs";
 
 const png = Buffer.from(
@@ -16,7 +16,7 @@ function setup(t, caption = "") {
   const transport = runtime.transports.get("qq-0");
   const memory = store.bind("agent-0");
   const ctx = context(runtime);
-  runtime.media = new MediaStore(path.join(root, "media"));
+  runtime.media = new MediaAssetStore(path.join(root, "media"));
   const { id: mediaId } = runtime.media.put("agent-0", png, "image/png");
   const file = createHash("md5").update(png).digest("hex") + ".png";
   const echo = (id, changes) =>

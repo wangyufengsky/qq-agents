@@ -1,5 +1,5 @@
 // @ts-check
-import { downloadFile } from "./file-download.mjs";
+import { downloadFile } from "./download.mjs";
 
 // Images share the bounded, DNS-pinned attachment transport, not the short
 // webpage fetch budget. Keep provider messages and signed URLs out of errors.

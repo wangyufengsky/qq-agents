@@ -7,7 +7,8 @@ import { randomInt } from "node:crypto";
 import { parseArgs } from "node:util";
 import { BackendRegistry } from "../src/backends/index.mjs";
 import { validateConfig } from "../src/core/config.mjs";
-import { imagePreview } from "../src/tools/image-preview.mjs";
+import { imageAsset, fitImage } from "../src/multimodal/image.mjs";
+import { imagePart } from "../src/multimodal/contract.mjs";
 import { colorGrid } from "./fixtures/antigravity-media.mjs";
 const { values } = parseArgs({
   options: {
@@ -107,12 +108,12 @@ try {
             [colors[n], colors[j]] = [colors[j], colors[n]];
           }
           expected.push(...colors);
-          const preview = await imagePreview(colorGrid(colors), {
+          const preview = await fitImage(imageAsset(colorGrid(colors)), {
             maxEdge: 1280,
             signal: controller.signal,
           });
           inputImages.push({
-            ...preview,
+            ...imagePart(preview),
             eventId: `synthetic-${round}`,
             index,
             label: `Current image ${index + 1}. Inspect only these new pixels, not prior images.`,

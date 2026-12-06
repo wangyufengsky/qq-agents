@@ -11,6 +11,69 @@ import { MAX_VIDEO_DETAIL_FRAMES } from "../video/policy.mjs";
 export const ACP_TOOL_CALL = "qq_tool_call";
 export const acpToolFallback = `If a native MCP name is missing or returns unknown tool before execution, use mcp_qq-agents_${ACP_TOOL_CALL} with name equal to the logical tool name and argumentsJson containing the same serialized arguments.`;
 
+export const acpFailureCategories = new Map([
+  ["ANTIGRAVITY_ACP_SESSION_UNAVAILABLE", "session-unavailable"],
+  ["ANTIGRAVITY_ACP_AUTHENTICATION", "authentication"],
+  ["ANTIGRAVITY_ACP_RATE_LIMIT", "rate-limit"],
+  ["ANTIGRAVITY_ACP_QUOTA", "quota"],
+  ["ANTIGRAVITY_ACP_CONTEXT_LIMIT", "context-limit"],
+  ["ANTIGRAVITY_ACP_PAYLOAD_TOO_LARGE", "invalid-request"],
+  ["ANTIGRAVITY_ACP_REQUEST_REJECTED", "invalid-request"],
+  ["ANTIGRAVITY_ACP_PERMISSION", "permission"],
+  ["ANTIGRAVITY_ACP_MAX_TOKENS", "output-limit"],
+  ["ANTIGRAVITY_ACP_CANCELLED", "cancelled"],
+  ["ANTIGRAVITY_ACP_TIMEOUT", "response-stream"],
+]);
+
+/** @param {string} method @param {any} error @param {string} stderr */
+function acpFailure(method, error, stderr) {
+  const message =
+    typeof error?.message === "string" ? error.message.slice(0, 2048) : "";
+  const details = message + "\n" + stderr;
+  const status = error?.data?.status ?? error?.code;
+  if (
+    ["session/load", "session/prompt"].includes(method) &&
+    /\b(?:session|conversation)(?: id)? (?:not found|does not exist|is unavailable|has expired)\b|\b(?:unknown|expired|invalid) (?:session|conversation) id\b|^(?:unknown|expired|invalid) (?:session|conversation)[.!]?$/i.test(
+      message,
+    )
+  )
+    return "ANTIGRAVITY_ACP_SESSION_UNAVAILABLE";
+  if (
+    status === 401 ||
+    error?.code === -32000 ||
+    /\bUNAUTHENTICATED\b|authentication required|sign.?in required/i.test(
+      details,
+    )
+  )
+    return "ANTIGRAVITY_ACP_AUTHENTICATION";
+  if (/insufficient.quota|quota exhausted/i.test(details))
+    return "ANTIGRAVITY_ACP_QUOTA";
+  if (status === 429 || /\bRESOURCE_EXHAUSTED\b|rate limit/i.test(details))
+    return "ANTIGRAVITY_ACP_RATE_LIMIT";
+  if (
+    /context.{0,40}(?:limit|exceed)|too many (?:input )?tokens/i.test(details)
+  )
+    return "ANTIGRAVITY_ACP_CONTEXT_LIMIT";
+  if (
+    status === 413 ||
+    /payload too large|request entity too large/i.test(details)
+  )
+    return "ANTIGRAVITY_ACP_PAYLOAD_TOO_LARGE";
+  if (status === 403 || /\bPERMISSION_DENIED\b/i.test(details))
+    return "ANTIGRAVITY_ACP_PERMISSION";
+  if (status === 400 || error?.code === -32602)
+    return "ANTIGRAVITY_ACP_REQUEST_REJECTED";
+  return "ANTIGRAVITY_PROTOCOL_ERROR";
+}
+
+/** @param {string} stopReason */
+function requireAcpEnd(stopReason) {
+  if (stopReason === "end_turn") return;
+  if (stopReason === "max_tokens") throw Error("ANTIGRAVITY_ACP_MAX_TOKENS");
+  if (stopReason === "cancelled") throw Error("ANTIGRAVITY_ACP_CANCELLED");
+  throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
+}
+
 /** @param {string[]} names */
 function groupToolGuide(names) {
   const replyActions = names.filter((name) => name !== "conversation_read");
@@ -158,21 +221,24 @@ export async function runAcp(
   );
   let serial = 0,
     buffer = "",
+    stderr = "",
     bytes = 0,
     closed = false;
-  /** @type {Map<number, {resolve: (value: any) => void, reject: (error: Error) => void}>} */
+  /** @type {Map<number, {method: string, resolve: (value: any) => void, reject: (error: Error) => void}>} */
   const pending = new Map();
-  const fail = () => {
+  const fail = (code = acpFailure("", undefined, stderr)) => {
     closed = true;
-    for (const item of pending.values())
-      item.reject(Error("ANTIGRAVITY_PROTOCOL_ERROR"));
+    for (const item of pending.values()) item.reject(Error(code));
     pending.clear();
     child.kill();
   };
-  child.once("error", fail);
-  child.once("close", fail);
-  child.stdin?.on("error", fail);
-  child.stderr?.on("data", () => {}); // Provider diagnostics may contain private inputs.
+  child.once("error", () => fail());
+  child.once("close", () => fail());
+  child.stdin?.on("error", () => fail());
+  // Retain a bounded tail for classification inside this process only.
+  child.stderr?.on("data", (data) => {
+    stderr = (stderr + data).slice(-8192);
+  });
   child.stdout?.setEncoding("utf8");
   child.stdout?.on("data", (data) => {
     bytes += Buffer.byteLength(data);
@@ -207,7 +273,8 @@ export async function runAcp(
           const item = pending.get(message.id);
           if (!item) throw Error();
           pending.delete(message.id);
-          if (message.error) item.reject(Error("ANTIGRAVITY_PROTOCOL_ERROR"));
+          if (message.error)
+            item.reject(Error(acpFailure(item.method, message.error, stderr)));
           else if (message.result && typeof message.result === "object")
             item.resolve(message.result);
           else {
@@ -225,12 +292,12 @@ export async function runAcp(
     new Promise((resolve, reject) => {
       if (closed) return reject(Error("ANTIGRAVITY_PROTOCOL_ERROR"));
       const id = ++serial;
-      pending.set(id, { resolve, reject });
+      pending.set(id, { method, resolve, reject });
       child.stdin?.write(
         JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n",
       );
     });
-  const timer = setTimeout(fail, 660000);
+  const timer = setTimeout(() => fail("ANTIGRAVITY_ACP_TIMEOUT"), 660000);
   try {
     const init = await request("initialize", {
       protocolVersion: 1,
@@ -308,8 +375,8 @@ export async function runAcp(
         ]),
       ],
     });
-    if (closed || result.stopReason !== "end_turn")
-      throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
+    if (closed) throw Error(acpFailure("", undefined, stderr));
+    requireAcpEnd(result.stopReason);
     // A desktop prompt may request another observation before it finishes.
     const maxVideoBatches = options.videoFrames ? 2 : 0;
     let videoBatches = 0;
@@ -345,8 +412,8 @@ export async function runAcp(
         sessionId: id,
         prompt: parts,
       });
-      if (closed || result.stopReason !== "end_turn")
-        throw Error("ANTIGRAVITY_PROTOCOL_ERROR");
+      if (closed) throw Error(acpFailure("", undefined, stderr));
+      requireAcpEnd(result.stopReason);
       if (frame) await ackDesktopFrame(frame.receiptId).catch(() => {});
     }
     // ACP turn usage can sum several inferences, so never claim it is the latest
@@ -390,7 +457,10 @@ async function main() {
   );
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main().catch(() => {
-    process.stderr.write("ANTIGRAVITY_PROTOCOL_ERROR\n");
+  main().catch((error) => {
+    const code = acpFailureCategories.has(error.message)
+      ? error.message
+      : "ANTIGRAVITY_PROTOCOL_ERROR";
+    process.stderr.write(code + "\n");
     process.exitCode = 1;
   });

@@ -4,7 +4,7 @@ import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
 import { ExternalTools } from "../src/backends/external.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { VoiceStore } from "../src/tools/voice.mjs";
 import {
   externalResult,
@@ -76,9 +76,13 @@ test("MCP discovery returns only actual allowlisted names and schemas, rejects u
 });
 test("external media detects MIME mismatch, handles embedded blobs and does not register error payloads", async (t) => {
   const root = temp(t),
-    media = new MediaStore(path.join(root, "media")),
+    media = new MediaAssetStore(path.join(root, "media")),
     runtime = { media, memory: fixture(t).store, assertActive() {} },
-    ctx = { agentId: "agent-a", conversation: "group:20000" },
+    ctx = {
+      agentId: "agent-a",
+      conversation: "group:20000",
+      controller: new AbortController(),
+    },
     args = { serverId: "fixture", tool: "generate" };
   await assert.rejects(
     externalResult(runtime, ctx, args, {
@@ -231,7 +235,7 @@ test("safe tool failures never reflect raw provider secrets or arbitrary validat
 
 test("multi-megabyte external media validates without regex stack overflow and rejects malformed padding", async (t) => {
   const root = temp(t),
-    media = new MediaStore(path.join(root, "media")),
+    media = new MediaAssetStore(path.join(root, "media")),
     voices = new VoiceStore(path.join(root, "voice")),
     policy = config(1).agents[0].voice,
     runtime = {
@@ -241,7 +245,11 @@ test("multi-megabyte external media validates without regex stack overflow and r
       assertActive() {},
       agent: () => ({ voice: policy }),
     },
-    ctx = { agentId: "agent-a", conversation: "group:20000" },
+    ctx = {
+      agentId: "agent-a",
+      conversation: "group:20000",
+      controller: new AbortController(),
+    },
     args = { serverId: "fixture", tool: "generate" },
     largeImage = Buffer.concat([
       Buffer.from(png, "base64"),
@@ -286,7 +294,7 @@ test("multi-megabyte external media validates without regex stack overflow and r
 
 test("external generated image and audio retain protected provenance across deduplication and later sends", async (t) => {
   const { runtime, root } = fixture(t);
-  runtime.media = new MediaStore(path.join(root, "media"));
+  runtime.media = new MediaAssetStore(path.join(root, "media"));
   runtime.voices = new VoiceStore(path.join(root, "voice"));
   const ctx = runtime.makeContext("agent-0", "group:20000"),
     args = { serverId: "fixture", tool: "transform" },
@@ -313,7 +321,7 @@ test("external generated image and audio retain protected provenance across dedu
     /RECALL_SOURCE_NOT_ALLOWED/,
   );
   assert.equal(
-    new MediaStore(path.join(root, "media")).metadata("agent-0", imageId)
+    new MediaAssetStore(path.join(root, "media")).metadata("agent-0", imageId)
       .protectedOperations,
     true,
   );

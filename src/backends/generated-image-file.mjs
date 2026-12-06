@@ -1,7 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
-import { imageMime } from "../tools/media.mjs";
+import { imageMime } from "../multimodal/image-format.mjs";
 import { openNoFollow } from "../core/no-follow.mjs";
 
 // Only native, completed image items may name a file. Never accept a model-supplied

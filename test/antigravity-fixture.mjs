@@ -286,7 +286,7 @@ if (args.includes("conversations") && args.includes("list")) {
   } else if (mode === "cancel") {
     process.once("SIGINT", async () => {
       const stale = await call("probe").catch(() => null);
-      if (stale && stale.status !== 403) process.exitCode = 10;
+      if (stale && stale.status !== 410) process.exitCode = 10;
       event(result);
       process.exit(process.exitCode || 0);
     });
@@ -312,7 +312,7 @@ if (args.includes("conversations") && args.includes("list")) {
     responseStep();
     event(result);
     await waitForTerminalObservation(endpoint, headers);
-    if ((await call("probe")).status !== 403)
+    if ((await call("probe")).status !== 410)
       throw Error("COMPLETED_TURN_ALLOWED");
   }
 }

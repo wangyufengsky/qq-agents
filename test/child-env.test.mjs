@@ -379,11 +379,11 @@ test(
           "NODE_OPTIONS",
         ].includes(k),
       );
-    const { decodeGif } = await import("../src/tools/animation.mjs");
+    const { decodeAnimation } = await import("../src/multimodal/animation.mjs");
     await assert.rejects(
-      decodeGif(
+      decodeAnimation(
         Buffer.from("GIF89a"),
-        { width: 1, height: 1 },
+        { width: 1, height: 1, format: "gif" },
         [{ index: 0 }],
         {
           command: script,

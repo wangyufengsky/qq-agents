@@ -730,7 +730,7 @@ const agentForm = {
             "将新消息图片预览随文字交给模型",
             row.behavior?.imageInput?.enabled,
           ) +
-          '<p class="hint">支持 DSH、Codex 和 Antigravity ACP，仍需允许 qq_image_read。每回合默认最多 4 张画面、最长边 1280 像素，GIF 默认采样 2 帧；原图和后续帧可按需读取。历史回放不重复附图，失败或超限会明确标注。自动附图会增加模型图片用量。</p>',
+          '<p class="hint">支持 DSH、Codex 和 Antigravity ACP，仍需允许 qq_image_read。每回合默认最多 4 张画面、最长边 1280 像素，GIF、APNG 和动态 WebP 默认采样 2 帧；原图和后续帧可按需读取。历史回放不重复附图，失败或超限会明确标注。自动附图会增加模型图片用量。</p>',
       ) +
       advanced(
         this.foldTitle(

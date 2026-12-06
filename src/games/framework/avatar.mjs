@@ -1,5 +1,6 @@
 // @ts-check
 import { digest } from "../core/value.mjs";
+import { imageMime } from "../../multimodal/image-format.mjs";
 
 const maxBytes = 262144;
 const hosts = ["qlogo.cn", "qpic.cn"];
@@ -7,24 +8,11 @@ const hosts = ["qlogo.cn", "qpic.cn"];
 /** The served type comes from the bytes, never from the remote content-type.
  * @param {Buffer} body */
 export function avatarType(body) {
-  if (body.length < 12) return null;
-  if (body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff)
-    return "image/jpeg";
-  if (body.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")))
-    return "image/png";
-  if (
-    body
-      .subarray(0, 6)
-      .toString("latin1")
-      .match(/^GIF8[79]a$/)
-  )
-    return "image/gif";
-  if (
-    body.subarray(0, 4).toString("latin1") === "RIFF" &&
-    body.subarray(8, 12).toString("latin1") === "WEBP"
-  )
-    return "image/webp";
-  return null;
+  try {
+    return imageMime(body);
+  } catch {
+    return null;
+  }
 }
 
 /** Content-addressed path: the page can show the image without learning the QQ account.

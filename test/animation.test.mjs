@@ -6,14 +6,15 @@ import { spawnSync } from "node:child_process";
 import {
   inspectGif,
   selectFrames,
-  decodeGif,
-  hasOtherAnimation,
-} from "../src/tools/animation.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+  decodeAnimation,
+} from "../src/multimodal/animation.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { toolSpecs, mcpResult } from "../src/tools/index.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import { fixture, config, context, temp } from "./helpers.mjs";
 import { gif } from "./gif-fixture.mjs";
+import { animationFormat } from "../src/multimodal/image-format.mjs";
+import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 
 const meta = (result) => JSON.parse(result.content[0].text);
 const images = (result) => result.content.filter((c) => c.type === "image");
@@ -31,7 +32,7 @@ function rgba(image) {
       "rgba",
       "pipe:1",
     ],
-    { input: Buffer.from(image.data, "base64"), timeout: 5000 },
+    { input: image.bytes ?? Buffer.from(image.data, "base64"), timeout: 5000 },
   );
   assert.equal(r.status, 0);
   return [...r.stdout];
@@ -99,17 +100,80 @@ test("real decoder composites transparent patches and restore-previous disposal"
     { width: 1, height: 1, x: 1, color: 2 },
   ]);
   const info = inspectGif(data);
-  const output = await decodeGif(data, info, info.frames);
+  const output = await decodeAnimation(data, info, info.frames);
   assert.equal(output.length, 3);
   assert.deepEqual(rgba(output[0]), Array(6).fill(red).flat());
   assert.deepEqual(rgba(output[1]), [green, red, red, red, red, red].flat());
   assert.deepEqual(rgba(output[2]), [red, blue, red, red, red, red].flat());
-  const last = await decodeGif(data, info, [info.frames[2]]);
+  const last = await decodeAnimation(data, info, [info.frames[2]]);
   assert.deepEqual(rgba(last[0]), rgba(output[2]));
 });
 
+for (const format of ["apng", "webp"])
+  test(`${format} uses the same ordered frame view and twelve-frame cap`, async (t) => {
+    const root = temp(t);
+    const file = path.join(root, "animation." + format);
+    const source = Buffer.from(
+      Array.from({ length: 13 }, (_, i) =>
+        Array.from({ length: 16 }, () =>
+          [red, green, blue][i % 3].slice(0, 3),
+        ).flat(),
+      ).flat(),
+    );
+    if (format === "apng") {
+      const result = spawnSync(
+        "ffmpeg",
+        [
+          "-v",
+          "error",
+          "-f",
+          "rawvideo",
+          "-pixel_format",
+          "rgb24",
+          "-video_size",
+          "4x4",
+          "-framerate",
+          "10",
+          "-i",
+          "pipe:0",
+          "-f",
+          "apng",
+          file,
+        ],
+        { input: source, timeout: 5000 },
+      );
+      assert.equal(result.status, 0, result.stderr.toString());
+    } else {
+      // Lossless 4 x 4 RGB color cycle generated with libwebp.
+      fs.writeFileSync(
+        file,
+        Buffer.from(
+          "UklGRpQCAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQA=",
+          "base64",
+        ),
+      );
+    }
+    const media = new MediaAssetStore(root);
+    const saved = media.put(
+      "a",
+      fs.readFileSync(file),
+      format === "apng" ? "image/png" : "image/webp",
+    );
+    const view = await media.view("a", saved.id, { mode: "frames", limit: 12 });
+    assert.equal(meta(view).animation.frameCount, 13);
+    assert.equal(meta(view).animation.nextFrameOffset, 12);
+    assert.equal(images(view).length, 12);
+    assert.deepEqual(rgba(images(view)[0]).slice(0, 4), red);
+    assert.deepEqual(rgba(images(view)[1]).slice(0, 4), green);
+    assert.deepEqual(rgba(images(view)[2]).slice(0, 4), blue);
+    await assert.rejects(
+      media.view("a", saved.id, { limit: 13 }),
+      /INVALID_ANIMATION_RANGE/,
+    );
+  });
+
 test("default overview is bounded, chronological, and preserves original GIF send bytes", async (t) => {
-  const media = new MediaStore(temp(t));
+  const media = new MediaAssetStore(temp(t));
   const data = gif(
     Array.from({ length: 43 }, (_, i) => ({ color: i % 3, delay: 4 })),
   );
@@ -135,7 +199,7 @@ test("default overview is bounded, chronological, and preserves original GIF sen
 });
 
 test("frame pagination has no gaps or duplicates, and range pages include overlapping held frames", async (t) => {
-  const media = new MediaStore(temp(t));
+  const media = new MediaAssetStore(temp(t));
   const data = gif(
     Array.from({ length: 15 }, (_, i) => ({ color: i % 3, delay: 10 })),
   );
@@ -176,35 +240,26 @@ test("frame pagination has no gaps or duplicates, and range pages include overla
     assert.throws(() => selectFrames(info, options), /ANIMATION/);
 });
 
-test("static image paths need no decoder and unsupported animations never silently lose frames", async (t) => {
-  const media = new MediaStore(temp(t), {
+test("compliant still images pass unchanged and malformed animation headers fail closed", async (t) => {
+  const media = new MediaAssetStore(temp(t), {
     decode: () => {
       throw Error("UNEXPECTED_DECODER");
     },
   });
-  const data = gif([{ color: 2 }]);
-  const saved = media.put("a", data, "image/gif");
-  assert.equal(meta(await media.view("a", saved.id)).animated, false);
-  assert.equal(
-    images(await media.view("a", saved.id))[0].data,
-    data.toString("base64"),
-  );
+  const data = colorGrid(["red", "green", "blue", "yellow"]);
+  const saved = media.put("a", data, "image/png");
+  const view = await media.view("a", saved.id);
+  assert.equal(meta(view).animated, false);
+  assert.equal(images(view)[0].data, data.toString("base64"));
   const webp = Buffer.alloc(30);
   webp.write("RIFF");
   webp.writeUInt32LE(22, 4);
   webp.write("WEBPVP8X", 8);
   webp.writeUInt32LE(10, 16);
   webp[20] = 2;
-  assert.equal(hasOtherAnimation(webp, "image/webp"), true);
+  assert.equal(animationFormat(webp, "image/webp"), "webp");
   const w = media.put("a", webp, "image/webp");
-  await assert.rejects(media.view("a", w.id), /ANIMATION_FORMAT_UNSUPPORTED/);
-  const png = Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    Buffer.from([0, 0, 0, 8]),
-    Buffer.from("acTL"),
-    Buffer.alloc(12),
-  ]);
-  assert.equal(hasOtherAnimation(png, "image/png"), true);
+  await assert.rejects(media.view("a", w.id), /INVALID_ANIMATION/);
 });
 
 test("malformed and excessive animations are rejected before invoking a decoder", () => {
@@ -230,13 +285,13 @@ test("missing decoder, byte limit, timeout and cancellation return explicit fail
   const data = gif([{ color: 0 }, { color: 2 }]),
     info = inspectGif(data);
   await assert.rejects(
-    decodeGif(data, info, info.frames, {
+    decodeAnimation(data, info, info.frames, {
       command: path.join(temp(t), "missing"),
     }),
     /DECODER_UNAVAILABLE/,
   );
   await assert.rejects(
-    decodeGif(data, info, info.frames, { maxOutputBytes: 1 }),
+    decodeAnimation(data, info, info.frames, { maxOutputBytes: 1 }),
     /OUTPUT_LIMIT/,
   );
   const dir = temp(t);
@@ -250,11 +305,14 @@ test("missing decoder, byte limit, timeout and cancellation return explicit fail
       { mode: 0o700 },
     );
     await assert.rejects(
-      decodeGif(data, info, info.frames, { command: sleeper, timeoutMs: 50 }),
+      decodeAnimation(data, info, info.frames, {
+        command: sleeper,
+        timeoutMs: 50,
+      }),
       /TIMEOUT/,
     );
     const controller = new AbortController();
-    const pending = decodeGif(data, info, info.frames, {
+    const pending = decodeAnimation(data, info, info.frames, {
       command: sleeper,
       signal: controller.signal,
     });
@@ -274,7 +332,7 @@ test("QQ and sticker tools expose the same frames via MCP and keep source proven
   const { runtime, store, root } = fixture(t, { cfg });
   const data = gif([{ color: 0 }, { color: 1 }, { color: 2 }]);
   let downloads = 0;
-  runtime.media = new MediaStore(path.join(root, "media"), {
+  runtime.media = new MediaAssetStore(path.join(root, "media"), {
     fetchBuffer: async () => {
       downloads++;
       return data;
@@ -332,7 +390,7 @@ test("concurrent decode budget is released after errors and cancellation", async
   const gate = new Promise((r) => {
     release = r;
   });
-  const media = new MediaStore(temp(t), {
+  const media = new MediaAssetStore(temp(t), {
     decode: async () => {
       await gate;
       throw Error("ANIMATION_DECODE_FAILED");

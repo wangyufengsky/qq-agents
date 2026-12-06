@@ -2,6 +2,7 @@
 import path from "node:path";
 import os from "node:os";
 import { z } from "zod";
+import { imagePreviewLimits, mediaLimits } from "../multimodal/limits.mjs";
 
 /** @param {number} min @param {number} max @param {number} def */
 const ms = (min, max, def) => z.number().int().min(min).max(max).default(def);
@@ -20,10 +21,10 @@ export const behaviorSchema = z
     imageInput: z
       .object({
         enabled: z.boolean().default(false),
-        maxImages: ms(1, 8, 4),
+        maxImages: ms(1, imagePreviewLimits.inputImages, 4),
         maxEdge: ms(512, 1536, 1280),
-        maxBytes: ms(262144, 8388608, 4194304),
-        timeoutMs: ms(1000, 10000, 6000),
+        maxBytes: ms(262144, mediaLimits.imageBytes, 4194304),
+        timeoutMs: ms(1000, 20000, imagePreviewLimits.inputTimeoutMs),
         animationFrames: ms(1, 3, 2),
       })
       .strict()

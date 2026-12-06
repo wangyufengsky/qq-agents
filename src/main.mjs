@@ -20,7 +20,7 @@ import { writeRelayToken } from "./core/relay-auth.mjs";
 import { defaultConfig } from "./core/default-config.mjs";
 import { ConfigStore } from "./core/config.mjs";
 import { MemoryStore } from "./memory/store.mjs";
-import { MediaStore } from "./tools/media.mjs";
+import { MediaAssetStore } from "./multimodal/asset-store.mjs";
 import { Runtime } from "./core/runtime.mjs";
 import { BackendRegistry } from "./backends/index.mjs";
 import { DesktopLauncher } from "./home/desktop-launcher.mjs";
@@ -124,7 +124,7 @@ try {
   runtime.initializeRuntime();
   runtime.updateMaintenance = args.includes("--upgrade-hold");
   runtime.syncGardenClock();
-  runtime.media = new MediaStore(path.join(selected.data, "media"));
+  runtime.media = new MediaAssetStore(path.join(selected.data, "media"));
   runtime.framework = new FrameworkKnowledge();
   runtime.updates = new ReleaseUpdates({
     root,

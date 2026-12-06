@@ -24,7 +24,7 @@ import { Runtime } from "../src/core/runtime.mjs";
 import { BackendRegistry } from "../src/backends/index.mjs";
 import { createServer } from "../src/server.mjs";
 import { writeRelayToken } from "../src/core/relay-auth.mjs";
-import { MediaStore } from "../src/tools/media.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { VoiceStore } from "../src/tools/voice.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { TOOL_NAMES } from "../src/tools/index.mjs";
@@ -296,7 +296,7 @@ const runtime = new Runtime({
     return b;
   },
 });
-runtime.media = new MediaStore(path.join(root, "media"));
+runtime.media = new MediaAssetStore(path.join(root, "media"));
 runtime.voices = new VoiceStore(path.join(root, "voices"));
 runtime.files = new FileStore(path.join(root, "files"));
 const call = runtime.callTool.bind(runtime);

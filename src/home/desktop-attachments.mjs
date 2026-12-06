@@ -12,14 +12,15 @@ import { supportsMessageImages } from "../backends/capabilities.mjs";
 import { videoVision } from "../video/policy.mjs";
 import { containsCredential } from "../core/secrets.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
-import { imagePreview } from "../tools/image-preview.mjs";
-import { imageMime } from "../tools/media.mjs";
+import { prepareImage, imageAsset, imageTiming } from "../multimodal/image.mjs";
+import { imagePart } from "../multimodal/contract.mjs";
+import { mediaLimits } from "../multimodal/limits.mjs";
 import {
   desktopRoleToolsEnabled,
   desktopToolAvailable,
 } from "../tools/desktop-policy.mjs";
 
-const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+const MAX_SOURCE_BYTES = mediaLimits.imageBytes;
 const MAX_TEXT_BYTES = 12 * 1024;
 const MAX_CACHED = 8;
 const VIDEO_TTL = 10 * 60_000;
@@ -123,6 +124,8 @@ const formats = new Map([
   [".csv", "text/csv"],
   [".json", "application/json"],
   [".png", "image/png"],
+  [".apng", "image/png"],
+  [".gif", "image/gif"],
   [".jpg", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".webp", "image/webp"],
@@ -228,28 +231,37 @@ export class DesktopAttachments {
         this.canReceive(config, agent, "image"),
     );
     if (!recipients.length) throw Error("DESKTOP_ATTACHMENT_UNAVAILABLE");
-    if (imageMime(source) !== mimeType)
-      throw Error("DESKTOP_ATTACHMENT_INVALID");
-    const maxEdge = Math.min(
-      1024,
-      ...recipients.map((agent) => agent.behavior.imageInput.maxEdge),
-    );
+    const policies = recipients.map((agent) => agent.behavior.imageInput);
+    const maxEdge = Math.min(...policies.map((policy) => policy.maxEdge));
     try {
-      const image = await imagePreview(source, {
+      const view = await prepareImage(imageAsset(source, mimeType), {
         maxEdge,
-        signal: AbortSignal.timeout(4500),
+        maxBytes: Math.min(...policies.map((policy) => policy.maxBytes)),
+        animation: {
+          limit: Math.min(
+            ...policies.map((policy) =>
+              Math.min(policy.maxImages, policy.animationFrames),
+            ),
+          ),
+        },
+        signal: AbortSignal.timeout(
+          Math.min(...policies.map((policy) => policy.timeoutMs)),
+        ),
       });
-      return { meta, image, maxEdge };
+      return {
+        meta,
+        images: view.images,
+        timing: imageTiming(view, meta.id),
+        maxEdge,
+      };
     } catch {
       throw Error("DESKTOP_ATTACHMENT_INVALID");
     }
   }
 
   publish(entry, config, visits, send) {
-    const kind = entry.video ? "video" : entry.image ? "image" : "text";
-    const imageBytes = entry.image
-      ? Buffer.byteLength(entry.image.data, "base64")
-      : 0;
+    const kind = entry.video ? "video" : entry.images ? "image" : "text";
+    const imageBytes = entry.images?.[0].bytes.length || 0;
     const recipients = new Map(
       config.agents
         .filter((agent) => {
@@ -348,24 +360,31 @@ export class DesktopAttachments {
             return { ...metadata, text: entry.text };
           }
         }
-        if (entry.image && this.canReceive(config, agent, "image")) {
-          const length = Buffer.byteLength(entry.image.data, "base64");
-          if (
-            images.length < Math.min(imageInput.maxImages, 2) &&
-            entry.maxEdge <= imageInput.maxEdge &&
-            imageBytes + length <= imageInput.maxBytes
-          ) {
-            imageBytes += length;
+        if (
+          entry.images &&
+          entry.maxEdge <= imageInput.maxEdge &&
+          this.canReceive(config, agent, "image")
+        ) {
+          let attached = 0;
+          for (const [index, image] of entry.images.entries()) {
+            if (
+              images.length >= imageInput.maxImages ||
+              imageBytes + image.bytes.length > imageInput.maxBytes ||
+              (entry.timing && index >= imageInput.animationFrames)
+            )
+              break;
+            imageBytes += image.bytes.length;
             imageEdge = Math.max(imageEdge, entry.maxEdge);
+            const timing = entry.timing?.frames[index];
             images.push({
+              ...imagePart(image),
               eventId: metadata.id,
-              index: 0,
-              label: `管理员发送的图片附件（资料）：${metadata.name}`,
-              mimeType: entry.image.mimeType,
-              data: entry.image.data,
+              index,
+              label: `管理员发送的图片附件（资料）：${metadata.name}${timing ? `，动图第 ${timing.index + 1}/${entry.timing.frameCount} 帧（${timing.timeMs} ms）` : ""}`,
             });
-            return { ...metadata, includedAsImage: true };
+            attached++;
           }
+          if (attached) return { ...metadata, includedAsImage: true };
         }
         return { ...metadata, contentUnavailable: true };
       });
@@ -399,7 +418,7 @@ export function gardenSnapshotAttachment(runtime, ctx, mediaId) {
   if (
     media?.kind !== "garden-snapshot" ||
     media.mimeType !== "image/png" ||
-    media.bytes > 2 * 1024 * 1024 ||
+    media.bytes > mediaLimits.imageBytes ||
     !media.sources?.some(
       ({ conversation }) => conversation === ctx.conversation,
     )

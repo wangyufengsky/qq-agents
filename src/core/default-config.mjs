@@ -6,6 +6,7 @@ import {
 import { HOME_SOCIAL_DEFAULTS } from "../home/social-policy.mjs";
 // Runtime defaults are source code; examples are generated documentation.
 import { dreamConfigSchema, validateConfig } from "./config.mjs";
+import { imagePreviewLimits } from "../multimodal/limits.mjs";
 import { DEFAULT_MAX_OPEN_DRAFTS } from "./policy.mjs";
 
 // Reuse schema defaults for the console's new-role form and shipped examples.
@@ -163,7 +164,7 @@ export function defaultConfig() {
             maxImages: 4,
             maxEdge: 1280,
             maxBytes: 4194304,
-            timeoutMs: 6000,
+            timeoutMs: imagePreviewLimits.inputTimeoutMs,
             animationFrames: 2,
           },
           elsewhere: {
@@ -267,7 +268,7 @@ export function defaultConfig() {
             maxImages: 4,
             maxEdge: 1280,
             maxBytes: 4194304,
-            timeoutMs: 6000,
+            timeoutMs: imagePreviewLimits.inputTimeoutMs,
             animationFrames: 2,
           },
           elsewhere: {
