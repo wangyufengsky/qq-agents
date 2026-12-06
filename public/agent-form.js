@@ -730,7 +730,7 @@ const agentForm = {
             "将新消息图片预览随文字交给模型",
             row.behavior?.imageInput?.enabled,
           ) +
-          `<p class="hint" data-auto-image-hint aria-live="polite">${esc(this.autoImageHint(backend, row.model || backend?.model))}</p><p class="hint">需允许 qq_image_read。默认等待 18 秒，最多两路并发，每回合最多 4 张画面。原图和后续帧可按需读取。</p>`,
+          `<p class="hint" data-auto-image-hint aria-live="polite">${esc(this.autoImageHint(backend, row.model || backend?.model))}</p><p class="hint">需允许 qq_image_read。默认等待 18 秒，最多两路并发，每回合默认最多 4 张画面，可配至 8 张。原图和后续帧可按需读取。</p>`,
       ) +
       advanced(
         this.foldTitle(

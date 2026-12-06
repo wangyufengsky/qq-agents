@@ -17,12 +17,15 @@ export function bridgeReply(res) {
 
 /** @param {import("node:http").IncomingMessage} req @param {number} [limit] */
 export async function bridgeBody(req, limit = 1048576) {
-  let body = "";
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0;
   for await (const part of req) {
-    body += part;
-    if (body.length > limit) return null;
+    bytes += part.length;
+    if (bytes > limit) return null;
+    chunks.push(part);
   }
-  return body;
+  return Buffer.concat(chunks, bytes).toString("utf8");
 }
 
 /** @param {import("node:http").IncomingMessage} req */

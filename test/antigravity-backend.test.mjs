@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { EventEmitter } from "node:events";
-import { PassThrough, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,6 +24,7 @@ import { buildChildEnv } from "../src/core/child-env.mjs";
 import { config, temp, fixture as runtimeFixture } from "./helpers.mjs";
 import { toolSpecs } from "../src/tools/specs.mjs";
 import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
+import { bridgeBody } from "../src/backends/antigravity-http.mjs";
 import { mediaLease, mediaSubmitted } from "../src/tools/media-lease.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 import { registry } from "../src/tools/registry.mjs";
@@ -33,6 +34,15 @@ import { sessionReference } from "../src/core/session-records.mjs";
 const fixture = fileURLToPath(
   new URL("./antigravity-fixture.mjs", import.meta.url),
 );
+test("Antigravity bridge decodes UTF-8 after collecting request bytes", async () => {
+  const value = JSON.stringify({ message: "您好" });
+  const bytes = Buffer.from(value);
+  const split = bytes.indexOf(Buffer.from("您")) + 1;
+  const parts = [bytes.subarray(0, split), bytes.subarray(split)];
+  assert.equal(await bridgeBody(Readable.from(parts), bytes.length), value);
+  assert.equal(await bridgeBody(Readable.from(parts), bytes.length - 1), null);
+});
+
 const tool = {
   name: "probe",
   description: "Synthetic test",
@@ -572,13 +582,18 @@ test("ACP desktop exposes a strict action entry and a single-use current-turn im
     const frame = await take();
     assert.deepEqual(frame.image, image);
     assert.match(frame.receiptId, /^[a-f0-9]{32}$/);
-    const ack = (receiptId) =>
+    const ack = (receiptId, padding = "") =>
       fetch(`${endpoint}/desktop-frame-ack`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ receiptId }),
+        body: JSON.stringify({ receiptId }) + padding,
       });
-    assert.equal((await ack("wrong")).status, 409);
+    const wrong = "您好";
+    const padding = " ".repeat(
+      256 - Buffer.byteLength(JSON.stringify({ receiptId: wrong })),
+    );
+    assert.equal((await ack(wrong, padding)).status, 409);
+    assert.equal((await ack(wrong, padding + " ")).status, 413);
     assert.equal(frameSubmitted, 0);
     assert.equal((await ack(frame.receiptId)).status, 200);
     assert.equal(frameSubmitted, 1);

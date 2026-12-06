@@ -5,6 +5,70 @@ import fs from "node:fs";
 import { fixture, config } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 
+test("old console saves inherit omitted Antigravity settings by backend identity", async (t) => {
+  const cfg = config(1);
+  const reuse = { enabled: true, idleTimeoutMs: 120000, maxIdleProcesses: 3 };
+  Object.assign(cfg.backends[0], {
+    type: "antigravity",
+    command: "agy",
+    cliProtocol: "headless",
+    cliReuse: reuse,
+  });
+  const f = fixture(t, { cfg });
+  const app = createServer({
+    runtime: f.runtime,
+    token: "test-admin",
+    allowLive: true,
+  });
+  const url = `http://127.0.0.1:${await app.listen()}/api/config`;
+  t.after(() => app.close());
+  const headers = {
+    "x-admin-token": "test-admin",
+    "content-type": "application/json",
+  };
+  const read = async () =>
+    (await (await fetch(url, { headers })).json()).config.backends;
+  const save = async (...backends) => {
+    const response = await fetch(url, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        config: { ...f.runtime.config, backends },
+        revision: f.configStore.revision,
+      }),
+    });
+    assert.equal(response.status, 200, await response.text());
+    const saved = await read();
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(f.configStore.file, "utf8")).backends,
+      saved,
+    );
+    return saved;
+  };
+
+  const oldForm = { id: "fixture", type: "antigravity", label: "Edited" };
+  let [existing, added] = await save(oldForm, { ...oldForm, id: "new-bridge" });
+  assert.equal(existing.cliProtocol, "headless");
+  assert.deepEqual(existing.cliReuse, reuse);
+  assert.equal(added.cliProtocol, "acp");
+  assert.equal(added.cliReuse, undefined);
+
+  [existing] = await save({ ...oldForm, cliProtocol: "acp" });
+  assert.equal(existing.cliProtocol, "acp");
+  assert.deepEqual(existing.cliReuse, reuse);
+  const disabled = { ...reuse, enabled: false };
+  [existing] = await save({ ...oldForm, cliReuse: disabled });
+  assert.equal(existing.cliProtocol, "acp");
+  assert.deepEqual(existing.cliReuse, disabled);
+
+  [existing] = await save({ ...oldForm, type: "codex" });
+  assert.equal(existing.cliProtocol, undefined);
+  assert.equal(existing.cliReuse, undefined);
+  [existing] = await save(oldForm);
+  assert.equal(existing.cliProtocol, "acp");
+  assert.equal(existing.cliReuse, undefined);
+});
+
 test("console recovery and automatic-recovery controls call real admin routes without changing QQ settings", async (t) => {
   const f = fixture(t, { cfg: config(1) });
   let created = 0;

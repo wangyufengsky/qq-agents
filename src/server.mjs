@@ -2069,18 +2069,18 @@ export function createServer({
         const data = await readBody();
         if (data.config?.mode === "live" && !allowLive)
           throw Error("RESTART_WITH_LIVE_FLAG_REQUIRED");
-        // Older console forms can omit the protocol when editing an existing backend.
+        // Older console forms can omit CLI settings when editing an existing backend.
         if (Array.isArray(data.config?.backends)) {
           for (const backend of data.config.backends) {
-            if (
-              backend?.type !== "antigravity" ||
-              backend.cliProtocol !== undefined
-            )
-              continue;
+            if (backend?.type !== "antigravity") continue;
             const previous = runtime.config.backends.find(
               (item) => item.id === backend.id && item.type === "antigravity",
             );
-            if (previous) backend.cliProtocol = previous.cliProtocol;
+            if (!previous) continue;
+            if (backend.cliProtocol === undefined)
+              backend.cliProtocol = previous.cliProtocol;
+            if (backend.cliReuse === undefined)
+              backend.cliReuse = previous.cliReuse;
           }
         }
         const result = await runtime.changeConfig(data.config, data.revision);
