@@ -94,7 +94,6 @@ export function createAstralAdminChat({
         rows: [],
         residents: [],
         views: new Set(),
-        atBottom: true,
       });
     return places.get(key);
   }
@@ -315,6 +314,7 @@ export function createAstralAdminChat({
       if (
         document.hidden ||
         !chat.isConnected ||
+        document.querySelector("dialog:modal") ||
         !state.latestSeq ||
         !bottom() ||
         getComputedStyle(list).visibility !== "visible" ||
@@ -329,10 +329,14 @@ export function createAstralAdminChat({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(readLatest);
     }
-    function saveScroll() {
-      if (!renderedRows?.length) return;
-      state.scrollTop = list.scrollTop;
-      state.atBottom = bottom();
+    function scrollAnchor() {
+      if (bottom()) return;
+      const top = list.getBoundingClientRect().top;
+      for (const row of list.children) {
+        const bounds = row.getBoundingClientRect();
+        if (bounds.bottom > top)
+          return { seq: row.dataset.event, offset: bounds.top - top };
+      }
     }
     function toggle(agentId) {
       if (state.mentions.has(agentId)) state.mentions.delete(agentId);
@@ -379,9 +383,10 @@ export function createAstralAdminChat({
 
     function update() {
       const current = state.poll;
-      const top = renderedRows ? list.scrollTop : (state.scrollTop ?? 0);
+      const anchor = renderedRows ? undefined : state.scrollAnchor;
+      const top = list.scrollTop;
       const height = list.scrollHeight;
-      const pinned = renderedRows ? bottom() : state.atBottom;
+      const pinned = renderedRows ? bottom() : !anchor;
       earlier.hidden = !state.moreHistory;
       earlier.disabled = Boolean(current.loadingOlder);
       status.textContent =
@@ -456,8 +461,15 @@ export function createAstralAdminChat({
         renderedRows = state.rows;
       }
       if (prepended) list.scrollTop = top + list.scrollHeight - height;
-      else list.scrollTop = pinned ? list.scrollHeight : top;
-      saveScroll();
+      else if (anchor) {
+        const row = list.querySelector(`[data-event="${anchor.seq}"]`);
+        if (row) {
+          const bounds = row.getBoundingClientRect();
+          const offset = Math.max(anchor.offset, 1 - bounds.height);
+          list.scrollTop +=
+            bounds.top - list.getBoundingClientRect().top - offset;
+        }
+      } else list.scrollTop = pinned ? list.scrollHeight : top;
       checkLatest();
     }
 
@@ -482,10 +494,8 @@ export function createAstralAdminChat({
       void publish(state);
     };
     earlier.onclick = () => void older(state);
-    list.onscroll = () => {
-      saveScroll();
-      checkLatest();
-    };
+    list.onscroll = checkLatest;
+    document.addEventListener("close", checkLatest, true);
     window.addEventListener("scroll", checkLatest, { passive: true });
     const firstView = !state.poll;
     state.poll ??= { controller: new AbortController() };
@@ -495,8 +505,9 @@ export function createAstralAdminChat({
     return {
       focus: (preventScroll = true) => input.focus({ preventScroll }),
       close() {
-        saveScroll();
+        state.scrollAnchor = scrollAnchor();
         cancelAnimationFrame(frame);
+        document.removeEventListener("close", checkLatest, true);
         window.removeEventListener("scroll", checkLatest);
         state.views.delete(update);
         chat.remove();

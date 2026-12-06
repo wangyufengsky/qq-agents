@@ -915,6 +915,195 @@ test("visit deep links wait for the directory and release private detail on rout
   assert.deepEqual(f.errors, []);
 });
 
+test("expanding the room chat keeps the first visible message through wrapping changes", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, chatPage, floating } = f;
+  for (let index = 1; index <= 24; index++)
+    f.send(
+      "garden",
+      index + " " + "长消息重新换行后应保留原来的阅读位置。".repeat(9),
+    );
+  await f.goto("garden");
+  const open = page.getByRole("button", { name: "打开现场对话" });
+  await open.click();
+  const roomFlow = floating.locator(".astral-chat-flow");
+  const fullFlow = chatPage.locator(".astral-chat-flow");
+  const expand = floating.getByRole("link", { name: "展开全屏" });
+  await roomFlow.locator("li").nth(23).waitFor();
+
+  const readAnchor = (list) => {
+    const { top } = list.getBoundingClientRect();
+    const row = Array.from(list.children).find(
+      (message) => message.getBoundingClientRect().bottom > top,
+    );
+    return [row.dataset.event, row.getBoundingClientRect().top - top];
+  };
+  const [oldWidth, oldTop] = await roomFlow.evaluate((list) => {
+    const row = list.children[7];
+    list.scrollTop +=
+      row.getBoundingClientRect().top - list.getBoundingClientRect().top + 9;
+    return [list.clientWidth, list.scrollTop];
+  });
+  const before = await roomFlow.evaluate(readAnchor);
+  await expand.click();
+  await fullFlow.locator("li").nth(23).waitFor();
+  const [newWidth, newTop] = await fullFlow.evaluate((list) => [
+    list.clientWidth,
+    list.scrollTop,
+  ]);
+  assert.ok(newWidth > oldWidth);
+  const after = await fullFlow.evaluate(readAnchor);
+  assert.equal(after[0], before[0]);
+  assert.ok(
+    Math.abs(after[1] - before[1]) <= 1,
+    JSON.stringify({ before, after }),
+  );
+  await fullFlow.evaluate((list, top) => {
+    list.scrollTop = top;
+  }, oldTop);
+  assert.notEqual((await fullFlow.evaluate(readAnchor))[0], before[0]);
+  await fullFlow.evaluate((list, top) => {
+    list.scrollTop = top;
+  }, newTop);
+
+  await chatPage.getByRole("link", { name: "进入实景" }).click();
+  await open.click();
+  const atBottom = (list) =>
+    list.scrollHeight - list.scrollTop - list.clientHeight <= 1;
+  await roomFlow.evaluate((list) => {
+    list.scrollTop = list.scrollHeight;
+  });
+  assert.ok(await roomFlow.evaluate(atBottom));
+  await expand.click();
+  await fullFlow.locator("li").nth(23).waitFor();
+  assert.ok(await fullFlow.evaluate(atBottom));
+  assert.deepEqual(f.errors, []);
+});
+
+test("a modal reader defers reading latest messages until its close and the timeline is at the bottom", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, floating } = f;
+  for (let index = 1; index <= 14; index++)
+    f.send("garden", index + " " + "用来上翻的合成历史消息。".repeat(5));
+  await f.goto("garden");
+  const unread = page.locator("#astral-chat-dot");
+  await unread.waitFor();
+  await page.getByRole("button", { name: "打开现场对话" }).click();
+  await unread.waitFor({ state: "hidden" });
+  const flow = floating.locator(".astral-chat-flow");
+  const directory = page.locator("#astral-home-directory");
+  const reader = page.locator("#astral-reader");
+  async function openReader() {
+    if (!(await directory.evaluate((node) => node.open)))
+      await directory.locator("summary").click();
+    await directory.getByRole("button", { name: "居民所在地" }).click();
+    await reader.waitFor();
+    assert.equal(await reader.evaluate((node) => node.matches(":modal")), true);
+  }
+  const settlePaint = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(resolve),
+          ),
+        ),
+    );
+  const close = reader.locator('[data-home-reader="reader-back"]');
+  await openReader();
+  const release = Promise.withResolvers();
+  let hold = false;
+  await page.route("**/api/gaia/chats/messages?*", async (route) => {
+    if (hold) await release.promise;
+    await route.continue();
+  });
+  f.send("garden", "读者打开时的新消息");
+  await flow.getByText("读者打开时的新消息", { exact: true }).waitFor();
+  await settlePaint();
+  assert.equal(await unread.isVisible(), true);
+  hold = true;
+  try {
+    await close.click();
+    await reader.waitFor({ state: "hidden" });
+    await unread.waitFor({ state: "hidden" });
+  } finally {
+    release.resolve();
+    hold = false;
+  }
+
+  await flow.evaluate((list) => {
+    list.scrollTop = 0;
+  });
+  await openReader();
+  const latest = f.send("garden", "上翻时的另一条新消息").worldReceipt.eventSeq;
+  await flow.locator('[data-event="' + latest + '"]').waitFor();
+  await close.click();
+  await reader.waitFor({ state: "hidden" });
+  await settlePaint();
+  assert.equal(await unread.isVisible(), true);
+  await flow.evaluate((list) => {
+    list.scrollTop = list.scrollHeight;
+  });
+  await unread.waitFor({ state: "hidden" });
+  assert.deepEqual(f.errors, []);
+});
+
+test("returning from a narrow visit reopens the directory and restores its row or toggle", async (t) => {
+  const f = await launch(t, { width: 375, height: 812 });
+  if (!f) return;
+  const { page, chatPage } = f;
+  const visit = seedVisit(f);
+  const another = seedVisit(f);
+  const start = f.now();
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 1000));
+  f.advance(1000);
+  await f.gotoHash("#chat/visit/" + visit.id);
+  const back = chatPage.getByRole("button", { name: "返回往来列表" });
+  const toggle = chatPage.getByRole("button", { name: "会话目录" });
+  const row = chatPage.locator('a[href="#chat/visit/' + visit.id + '"]');
+  await back.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await back.click();
+  await page.waitForURL("**/#chat");
+  await row.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await row.evaluate((node) => node === document.activeElement),
+    true,
+  );
+
+  await row.click();
+  await back.waitFor();
+  visit.db
+    .prepare(
+      "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
+    )
+    .run(
+      f.now() - (f.runtime.config.homeSocial.retentionDays + 1) * 86_400_000,
+      visit.id,
+    );
+  f.advance(10_000);
+  await page.clock.runFor(10_000);
+  await row.waitFor({ state: "detached" });
+  await back.click();
+  await page.waitForURL("**/#chat");
+  await chatPage.getByRole("searchbox").waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await toggle.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  const next = chatPage.locator('a[href="#chat/visit/' + another.id + '"]');
+  await next.click();
+  await page.waitForURL("**/#chat/visit/" + another.id);
+  await back.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(f.errors, []);
+});
+
 test("a narrow room uses the full-page chat with readable touch targets", async (t) => {
   const f = await launch(t, { width: 375, height: 812 });
   if (!f) return;

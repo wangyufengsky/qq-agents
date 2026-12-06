@@ -167,7 +167,7 @@ async function openWorld() {
       !(
         bookmark.chat &&
         document.activeElement.matches(
-          ".astral-chat textarea, #astral-chat-directory a, #astral-chat-directory-toggle",
+          ".astral-chat textarea, #astral-chat-directory a, #astral-chat-directory-toggle, #astral-chat-search",
         )
       )
     ) {

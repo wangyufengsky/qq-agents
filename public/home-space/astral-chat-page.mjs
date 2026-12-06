@@ -49,6 +49,7 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     selected,
     dispose,
     floating,
+    returnVisit,
     focusPlace;
   let places,
     visits = [];
@@ -255,8 +256,8 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
       api: async (url, body) => (await chat.request(url, { body })).value,
       onLatestVisible: (seq) => markSeen("visit", visit.id, seq),
       onBack: () => {
+        returnVisit = visit.id;
         location.hash = "chat";
-        directory.querySelector("a")?.focus();
       },
     });
     dispose = view.close;
@@ -340,14 +341,14 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     dialog.removeAttribute("style");
     if (!restoreFocus) return;
     const placePage = byId("astral-place");
-    const member = opener.dataset.residentId ?? opener.dataset.chatMember;
+    const member = opener?.dataset.residentId ?? opener?.dataset.chatMember;
     const fallback =
       member &&
       placePage.querySelector(
         '[data-chat-member="' + CSS.escape(member) + '"]',
       );
     if (placePage.dataset.placeId === placeId)
-      (opener.isConnected
+      (opener?.isConnected
         ? opener
         : (fallback ?? byId("astral-place-chat-open"))
       )?.focus({ preventScroll: true });
@@ -486,6 +487,14 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
       route = chatRoute;
       page.hidden = !route;
       if (route) select();
+      if (returnVisit && route && !route.type) {
+        toggle.setAttribute("aria-expanded", "true");
+        const entry = directory.querySelector(
+          `[data-key="${CSS.escape(keyFor("visit", returnVisit))}"] a`,
+        );
+        (entry ?? (toggle.getClientRects().length ? toggle : search)).focus();
+      }
+      returnVisit = undefined;
     },
     update(current) {
       world = current.world;
@@ -517,6 +526,7 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
         route =
         validator =
         places =
+        returnVisit =
         focusPlace =
           undefined;
       visits = [];
