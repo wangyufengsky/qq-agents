@@ -78,21 +78,23 @@ export async function probeVideo(file, signal) {
   const aspect =
     (width / height) *
     (sarWidth > 0 && sarHeight > 0 ? sarWidth / sarHeight : 1);
-  const start = Math.max(
-    0,
-    Math.round(
-      ((Number(video.start_time) || 0) - (Number(format.start_time) || 0)) *
-        1000,
-    ),
-  );
-  const trackDuration =
-    Number(video.duration) ||
-    (video.tags?.DURATION || "")
-      .split(":")
-      .reduce((time, part) => time * 60 + Number(part), 0);
+  const containerStart = Number(format.start_time) || 0;
+  const timestamp = Number(video.start_time);
+  const videoStart = Number.isFinite(timestamp) ? timestamp : containerStart;
+  const relativeStart = videoStart - containerStart;
+  const start = Math.max(0, Math.round(relativeStart * 1000));
+  const trackDuration = Number(video.duration);
+  // Matroska's DURATION tag stores the end timestamp, not the track length.
+  const trackEnd = (video.tags?.DURATION || "")
+    .split(":")
+    .reduce((time, part) => time * 60 + Number(part), 0);
   const end = Math.min(
     duration,
-    trackDuration > 0 ? start + Math.round(trackDuration * 1000) : duration,
+    trackDuration > 0
+      ? Math.round((relativeStart + trackDuration) * 1000)
+      : trackEnd > 0
+        ? Math.round((trackEnd - containerStart) * 1000)
+        : duration,
   );
   return {
     duration,

@@ -16,6 +16,7 @@ export const mediaLimits = Object.freeze({
   animationDurationMs: 120_000,
   videoBytes: 256 * MiB,
   nativeVideoBytes: 50 * MiB,
+  antigravityTurnBytes: 128 * MiB,
   nativeVideoMs: 5 * 60_000,
   videoDurationMs: 72 * 60_000,
   videoPixels: 9_000_000,

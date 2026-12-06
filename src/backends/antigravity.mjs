@@ -1402,6 +1402,12 @@ export class AntigravityBackend {
         // model must receive the inline review page before it can act on it.
         const acpVideo =
           this.config.cliProtocol === "acp" && name === VIDEO_READ;
+        const pendingVideoRead =
+          acpVideo &&
+          (result?.[videoOriginal] ||
+            result?.content?.some(
+              (/** @type {any} */ part) => part.type === "image",
+            ));
         const inlineChatInput =
           this.config.cliProtocol === "acp" &&
           ((result && typeof result === "object" && "preparation" in result) ||
@@ -1461,7 +1467,7 @@ export class AntigravityBackend {
         );
         if (!live || params.signal.aborted) return reply(410, {});
         if (frame && !content.isError) screenFrame = frame;
-        if (!acpVideo)
+        if (!pendingVideoRead)
           res.once("finish", () => {
             if (live && !params.signal.aborted)
               params.commitToolOutput?.(receipt, toolOutputText(content));

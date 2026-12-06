@@ -184,10 +184,12 @@ export async function videoTool(runtime, ctx, _name, args) {
       return { kind: "file", key: fileId, maxBytes: agent.files.maxBytes };
     }
     const requestRow = followup && currentHumanRequest(runtime, ctx, requestId);
+    const currentRecent = requestRow && recentQqVideo(runtime, ctx);
     const followupCurrent =
       requestRow &&
       requestRow.seq > recent.seq &&
-      recentQqVideo(runtime, ctx) === recent;
+      currentRecent?.sourceId === recent.sourceId &&
+      currentRecent.key === recent.key;
     if (!overview && requestId && requestId !== sourceId && !followupCurrent)
       throw Error("VIDEO_SOURCE_DENIED");
     sourceRow =
@@ -442,7 +444,6 @@ export async function videoTool(runtime, ctx, _name, args) {
         return false;
       }
       delivered = true;
-      if (!overview) return true;
       if (desktop)
         runtime.desktopVisits.attachments.rememberVideo(
           sourceId,

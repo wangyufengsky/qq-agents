@@ -31,7 +31,6 @@ export function rememberQqVideo(runtime, ctx, row, selector, key, durationMs) {
   const scope = inputScope(runtime, ctx);
   let videos = windows.get(runtime);
   if (!videos) windows.set(runtime, (videos = new Map()));
-  if ((videos.get(scope)?.seq ?? 0) > row.seq) return;
   videos.delete(scope);
   videos.set(scope, {
     sourceId: row.id,

@@ -142,6 +142,7 @@ export function parseDesktopAttachment(input) {
 
 export class DesktopAttachments {
   #entries = new Map();
+  #videoObservation = 0;
   busy = false;
 
   constructor({ unified = false, videoAssets } = {}) {
@@ -294,22 +295,26 @@ export class DesktopAttachments {
   rememberVideo(id, agent, visit) {
     const entry = this.#entries.get(id);
     if (this.videoFor(id, agent, visit))
-      (entry.viewed ??= new Set()).add(agent);
+      (entry.viewed ??= new Map()).set(agent, ++this.#videoObservation);
   }
 
   recentVideo(config, agent, visit) {
     if (!visit || !this.canReceive(config, agent, "video")) return;
-    const entry = [...this.#entries.values()].findLast(
-      (item) =>
-        item.viewed?.has(agent.id) &&
-        this.videoFor(item.meta.id, agent.id, visit),
-    );
-    if (entry)
-      return {
-        sourceId: entry.meta.id,
-        name: entry.meta.name,
-        durationMs: this.videoFor(entry.meta.id, agent.id, visit).info.duration,
+    let recent;
+    let latest = 0;
+    for (const { meta, viewed } of this.#entries.values()) {
+      const observed = viewed?.get(agent.id) ?? 0;
+      if (observed <= latest) continue;
+      const asset = this.videoFor(meta.id, agent.id, visit);
+      if (!asset) continue;
+      latest = observed;
+      recent = {
+        sourceId: meta.id,
+        name: meta.name,
+        durationMs: asset.info.duration,
       };
+    }
+    return recent;
   }
 
   videoFor(id, agent, visit, held) {

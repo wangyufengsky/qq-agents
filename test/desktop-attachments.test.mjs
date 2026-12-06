@@ -9,10 +9,52 @@ import {
   parseDesktopAttachment,
 } from "../src/home/desktop-attachments.mjs";
 import { createServer } from "../src/server.mjs";
+import { VideoAssets } from "../src/multimodal/video-assets.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 const desktopHome = new URL("../desktop/home/", import.meta.url);
 const imageFixture = new URL("art/door.png", desktopHome);
+
+test("the latest delivered desktop video follows the viewing order per role and visit", async (t) => {
+  const cfg = config(2);
+  for (const agent of cfg.agents) agent.tools.push("video_read");
+  const [role, other] = cfg.agents;
+  const visits = new Map([
+    [role.id, "visit-A"],
+    [other.id, "visit-B"],
+  ]);
+  const assets = new VideoAssets();
+  const attachments = new DesktopAttachments({
+    unified: true,
+    videoAssets: assets,
+  });
+  t.after(() => assets.close());
+  for (const id of ["earlier", "later"]) {
+    attachments.publish(
+      {
+        meta: { id, name: id + ".mp4" },
+        video: { size: 1, info: { duration: 3000 }, async drop() {} },
+      },
+      cfg,
+      visits,
+      () => true,
+    );
+  }
+  attachments.rememberVideo("later", role.id, "visit-A");
+  attachments.rememberVideo("earlier", role.id, "visit-A");
+  attachments.rememberVideo("later", other.id, "visit-B");
+  assert.equal(
+    attachments.recentVideo(cfg, role, "visit-A").sourceId,
+    "earlier",
+  );
+  assert.equal(
+    attachments.recentVideo(cfg, other, "visit-B").sourceId,
+    "later",
+  );
+  assert.equal(attachments.recentVideo(cfg, role, "another-visit"), undefined);
+  attachments.discard("earlier");
+  assert.equal(attachments.recentVideo(cfg, role, "visit-A").sourceId, "later");
+});
 
 test("desktop uploads require a local token, the room lease and an opted-in recipient", async (t) => {
   const cfg = config(1);

@@ -352,16 +352,55 @@ test("ACP reply entry forwards original arguments only to permitted reply tools"
   }
 });
 
-test("ACP video entry forwards only the current video action through the normal validator", async (t) => {
+test("ACP video entry validates requests and commits audio-only results without a native read", async (t) => {
   const fixture = setup(t, "success", temp(t), {
     fakeChild: true,
     cliProtocol: "acp",
   });
+  const audioOnly = {
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({
+          pictureStatus: "no-video-in-range",
+          frames: [],
+        }),
+      },
+    ],
+  };
+  const frame = {
+    content: [
+      ...audioOnly.content,
+      {
+        type: "image",
+        mimeType: "image/png",
+        data: colorGrid(["blue", "red", "yellow", "green"]).toString("base64"),
+      },
+    ],
+  };
+  const committed = [];
   const { run, inputSubmitted } = startFakeTurn(fixture, {
     tools: toolSpecs(["board_read", "video_read"]),
     async callTool(name, args) {
       fixture.calls.push({ name, args });
+      if (args.startMs === 2200) return audioOnly;
+      if (args.startMs === 100) return frame;
       throw Error("VIDEO_SOURCE_DENIED");
+    },
+    async finalizeToolOutput(result, { encode }) {
+      const output = await encode(result);
+      return {
+        ...output,
+        receipt:
+          result === audioOnly
+            ? "audio"
+            : result === frame
+              ? "frame"
+              : undefined,
+      };
+    },
+    commitToolOutput(receipt, text) {
+      if (receipt) committed.push({ receipt, text });
     },
   });
   await inputSubmitted;
@@ -409,6 +448,18 @@ test("ACP video entry forwards only the current video action through the normal 
       "VIDEO_SOURCE_DENIED",
     );
     assert.deepEqual(fixture.calls, [{ name: "video_read", args }]);
+    const sampled = await (
+      await call("video_read", { ...args, startMs: 100 })
+    ).json();
+    assert.match(sampled.content[1].text, /native read_file/);
+    assert.deepEqual(committed, []);
+    const tail = await (
+      await call("video_read", { ...args, startMs: 2200, endMs: 2900 })
+    ).json();
+    assert.deepEqual(tail, audioOnly);
+    assert.deepEqual(committed, [
+      { receipt: "audio", text: audioOnly.content[0].text },
+    ]);
   } finally {
     child.emitFrames(
       ...successfulFrames("00000000-0000-4000-8000-000000000240"),

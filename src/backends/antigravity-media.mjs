@@ -35,6 +35,7 @@ export class AntigravityMedia {
     /** @type {{grant: Grant, check: (() => void) | null, submitted?: () => void, identity?: symbol}[]} */
     this.files = [];
     this.delivered = 0;
+    this.fileSequence = 0;
     this.bytes = 0;
     this.closed = false;
   }
@@ -104,10 +105,11 @@ export class AntigravityMedia {
         if (
           asset.size > mediaLimits.nativeVideoBytes ||
           this.delivered >= 32 ||
-          this.bytes + asset.size > 64 * 1024 * 1024
+          this.bytes + asset.size > mediaLimits.antigravityTurnBytes
         )
           throw Error("ANTIGRAVITY_MEDIA_LIMIT");
         const file = path.join(this.prepare(), `video-${randomUUID()}.mp4`);
+        this.fileSequence++;
         this.delivered++;
         this.bytes += asset.size;
         try {
@@ -162,7 +164,7 @@ export class AntigravityMedia {
     );
     if (
       this.delivered + items.length > 32 ||
-      this.bytes + bytes > 64 * 1024 * 1024
+      this.bytes + bytes > mediaLimits.antigravityTurnBytes
     )
       throw Error("ANTIGRAVITY_MEDIA_LIMIT");
 
@@ -171,11 +173,11 @@ export class AntigravityMedia {
     /** @type {typeof this.files} */
     const created = [];
     try {
-      for (const [index, { asset, check }] of items.entries()) {
+      for (const { asset, check } of items) {
         const extension = extensions.get(asset.mimeType);
         const file = path.join(
           this.prepare(),
-          `image-${this.delivered + index + 1}.${extension}`,
+          `image-${++this.fileSequence}.${extension}`,
         );
         const fd = fs.openSync(file, "wx", 0o400);
         paths.push(file);

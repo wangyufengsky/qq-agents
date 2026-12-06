@@ -451,7 +451,7 @@ test("DSH relay delivers a video above the text frame budget and remembers only 
   await settle(runtime);
 });
 
-test("a QQ card in the delivered focused timeline authorizes video without advancing the watermark", async (t) => {
+test("QQ follows the last observed video even when its source message is older", async (t) => {
   const cfg = config(1);
   const role = cfg.agents[0];
   role.wake.participation = 0;
@@ -462,7 +462,7 @@ test("a QQ card in the delivered focused timeline authorizes video without advan
   role.apps.platforms = ["bilibili"];
 
   const conversation = "group:20000";
-  let source, request, run;
+  let source, newer, request, followup, run;
   const { runtime, root, store } = fixture(t, {
     cfg,
     run(params) {
@@ -473,6 +473,39 @@ test("a QQ card in the delivered focused timeline authorizes video without advan
 
   async function readVideo(params) {
     const ctx = runtime.running.get("agent-0|" + conversation);
+    if (followup) {
+      const recent = params.prompt
+        .split("\n")
+        .find((line) => line.includes("近期已提供的视频"));
+      assert(recent?.includes(source.id));
+      assert(!recent.includes(newer.id));
+      const rewatch = {
+        action: "rewatch",
+        sourceId: source.id,
+        requestId: followup.id,
+        startMs: 1000,
+        endMs: 4000,
+      };
+      assert(
+        (await params.callTool("video_read", rewatch)).content.some(
+          ({ type }) => type === "image",
+        ),
+      );
+      await runtime.ingest("qq-0", {
+        post_type: "notice",
+        notice_type: "group_recall",
+        self_id: 10000,
+        group_id: 20000,
+        user_id: 30000,
+        message_id: 920,
+        time: 1800000000,
+      });
+      await assert.rejects(
+        params.callTool("video_read", rewatch),
+        /VIDEO_SOURCE_DENIED/,
+      );
+      return;
+    }
     const around = await params.callTool("conversation_read", {
       aroundId: request.id,
       contextSeconds: 120,
@@ -497,27 +530,26 @@ test("a QQ card in the delivered focused timeline authorizes video without advan
       0,
     );
     await cacheBilibili(runtime, ctx, source.id, url, file);
-    const result = await params.callTool("video_read", overview);
-    assert(result.content.some(({ type }) => type === "image"));
-    await runtime.ingest("qq-0", {
-      post_type: "notice",
-      notice_type: "group_recall",
-      self_id: 10000,
-      group_id: 20000,
-      user_id: 30000,
-      message_id: 920,
-      time: 1800000000,
+    await cacheBilibili(runtime, ctx, newer.id, url, file);
+    const viewedA = await params.callTool("video_read", {
+      ...overview,
+      sourceId: newer.id,
     });
-    await assert.rejects(
-      params.callTool("video_read", overview),
-      /VIDEO_SOURCE_DENIED/,
-    );
+    assert(viewedA.content.some(({ type }) => type === "image"));
+    const viewedB = await params.callTool("video_read", {
+      action: "rewatch",
+      sourceId: source.id,
+      startMs: 1000,
+      endMs: 4000,
+    });
+    assert(viewedB.content.some(({ type }) => type === "image"));
   }
   const file = path.join(root, "sample.mp4");
   makeSample(file);
   await runtime.ingest("qq-0", raw(920, { message: [card(url)] }));
-  await runtime.ingest("qq-0", raw(921, { message: [text("看看刚才的视频")] }));
-  [source, request] = store.db
+  await runtime.ingest("qq-0", raw(921, { message: [card(url)] }));
+  await runtime.ingest("qq-0", raw(922, { message: [text("看看两个视频")] }));
+  [source, newer, request] = store.db
     .prepare(
       "SELECT id,seq FROM events WHERE kind='message.received' ORDER BY seq",
     )
@@ -527,9 +559,20 @@ test("a QQ card in the delivered focused timeline authorizes video without advan
   });
   assert(run);
   await run;
+  await runtime.ingest(
+    "qq-0",
+    raw(923, { message: [text("最后看的视频再看第一段")] }),
+  );
+  followup = store.db
+    .prepare("SELECT id,seq FROM events WHERE message_id='923'")
+    .get();
+  await runtime.wake("agent-0", conversation, {
+    reasons: [{ reason: "message", seq: followup.seq }],
+  });
+  await run;
 });
 
-test("QQ follow-up rewatch needs a delivered overview, a fresh human request, and an unrevoked source", async (t) => {
+test("QQ follow-up accepts a first delivered rewatch, a fresh human request, and an unrevoked source", async (t) => {
   const cfg = config(1);
   cfg.agents[0].tools.push("video_read");
   cfg.agents[0].behavior.imageInput.enabled = true;
@@ -595,9 +638,15 @@ test("QQ follow-up rewatch needs a delivered overview, a fresh human request, an
             }),
             /TOOL_OUTPUT_INCOMPLETE/,
           );
-          const retry = await runtime.callTool(ctx, "video_read", overview, {
-            deferInput: true,
-          });
+          const retry = await runtime.callTool(
+            ctx,
+            "video_read",
+            {
+              ...rewatch,
+              sourceId: row.id,
+            },
+            { deferInput: true },
+          );
           const output = await deliverFixtureToolOutput(
             {
               ...params,
@@ -1059,6 +1108,54 @@ test("real FFmpeg preserves an audio-only tail and transcribes only ranges witho
   });
 });
 
+for (const [format, codecs] of [
+  ["mkv", ["-c:v", "mpeg4", "-c:a", "pcm_s16le"]],
+  ["webm", ["-c:v", "libvpx", "-deadline", "realtime", "-c:a", "libopus"]],
+]) {
+  test(`real FFmpeg uses the delayed video end timestamp in ${format}`, async (t) => {
+    const file = path.join(fixture(t).root, `delayed.${format}`);
+    execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=500:duration=3",
+      "-itsoffset",
+      "1",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=160x90:r=12:d=1",
+      "-map",
+      "1:v",
+      "-map",
+      "0:a",
+      ...codecs,
+      file,
+    ]);
+    const signal = AbortSignal.timeout(15_000);
+    const info = await probeVideo(file, signal);
+    assert.equal(info.videoStart, 1000);
+    assert.equal(info.videoEnd, 2000);
+    assert(info.duration >= 3000 && info.audio);
+    const policy = config(1).agents[0].behavior.imageInput;
+    const overview = await videoOverview(file, info, policy, signal);
+    assert(overview.length > 0);
+    const times = overview.flatMap(({ timestampsMs }) => timestampsMs);
+    assert(times.length >= 6 && times.every((ms) => ms >= 1000 && ms < 2000));
+    const tail = await videoDetails(
+      file,
+      info,
+      2200,
+      info.duration,
+      policy,
+      signal,
+    );
+    assert.deepEqual(tail, []);
+  });
+}
+
 test("one turn can view multiple sources while delayed receipts reserve only three rewatches per source", async (t) => {
   const cfg = config(1);
   const role = cfg.agents[0];
@@ -1403,7 +1500,6 @@ test("a selected desktop file supports detail before overview and across turns",
           text?.includes("第 2 格 · 00:11–00:12 概览字幕证据"),
         ),
       );
-      await deliverFixtureToolOutput(params, open);
       const detailed = await params.callTool("video_read", rewatch);
       assert.equal(
         detailed.content.filter((x) => x.type === "image").length,

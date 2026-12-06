@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { PassThrough, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { spawn } from "node:child_process";
 import { antigravityHookAllowed } from "../src/backends/antigravity-guard.mjs";
 import { runAcp } from "../src/backends/antigravity-acp.mjs";
@@ -12,7 +12,8 @@ import { config, fixture, temp } from "./helpers.mjs";
 import { SessionPreparationFailure } from "../src/backends/turn-failure.mjs";
 import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
 import { validateConfig } from "../src/core/config.mjs";
-import { mediaLease } from "../src/tools/media-lease.mjs";
+import { mediaLease, videoOriginal } from "../src/tools/media-lease.mjs";
+import { mediaLimits } from "../src/multimodal/limits.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 const id = "11111111-1111-4111-8111-111111111111";
 const options = {
@@ -419,6 +420,116 @@ test("ACP returns a scoped native path and preserves frame metadata", async (t) 
   media.close();
   await assert.rejects(() => project({ content }), /ANTIGRAVITY_TURN_INACTIVE/);
 });
+function nativeVideoFixture(size, open) {
+  return {
+    content: [{ type: "text", text: "generated video" }],
+    [videoOriginal]: {
+      kind: "video",
+      mimeType: "video/mp4",
+      identity: Symbol(),
+      size,
+      open,
+      dispose() {},
+    },
+  };
+}
+
+test("an interrupted native copy releases budget without reusing a published image name", async (t) => {
+  const media = new AntigravityMedia(temp(t), true);
+  t.after(() => media.close());
+  const controller = new AbortController();
+  const stream = new PassThrough();
+  const interrupted = assert.rejects(
+    media.fromTool(
+      nativeVideoFixture(1024, () => stream),
+      controller.signal,
+    ),
+    { name: "AbortError" },
+  );
+  const bytes = colorGrid(["blue", "red", "yellow", "green"]);
+  const png = {
+    content: [
+      { type: "image", mimeType: "image/png", data: bytes.toString("base64") },
+    ],
+  };
+  const signal = AbortSignal.timeout(10_000);
+  await media.fromTool(png, signal);
+  assert.equal(path.basename(media.catalog()[0].path), "image-2.png");
+  assert.equal(media.bytes, 1024 + bytes.length);
+
+  controller.abort();
+  await interrupted;
+  assert.equal(media.delivered, 1);
+  assert.equal(media.bytes, bytes.length);
+  assert.deepEqual(fs.readdirSync(media.directory), ["image-2.png"]);
+
+  await media.fromTool(png, signal);
+  assert.deepEqual(
+    media.catalog().map(({ path: file }) => path.basename(file)),
+    ["image-2.png", "image-3.png"],
+  );
+  assert.equal(media.delivered, 2);
+  assert.equal(media.bytes, 2 * bytes.length);
+});
+
+test("ACP can register two 35 MiB videos while retaining turn and per-video limits", async (t) => {
+  const media = new AntigravityMedia(temp(t), true);
+  t.after(() => media.close());
+  const MiB = 1024 * 1024;
+  const chunk = Buffer.alloc(64 * 1024);
+  const clipBytes = 35 * MiB;
+  const clip = () =>
+    nativeVideoFixture(clipBytes, () =>
+      Readable.from(
+        (function* () {
+          for (let i = 0; i < clipBytes / chunk.length; i++) yield chunk;
+        })(),
+      ),
+    );
+  const signal = AbortSignal.timeout(20_000);
+  await Promise.all([
+    media.fromTool(clip(), signal),
+    media.fromTool(clip(), signal),
+  ]);
+  assert.deepEqual(
+    media.catalog().map(({ bytes }) => bytes),
+    [clipBytes, clipBytes],
+  );
+  assert.equal(media.bytes, 2 * clipBytes);
+  const unopened = () => assert.fail("A rejected asset must not open a stream");
+  await assert.rejects(
+    media.fromTool(
+      nativeVideoFixture(mediaLimits.nativeVideoBytes + 1, unopened),
+      signal,
+    ),
+    /ANTIGRAVITY_MEDIA_LIMIT/,
+  );
+
+  const controller = new AbortController();
+  const pending = assert.rejects(
+    media.fromTool(
+      nativeVideoFixture(mediaLimits.nativeVideoBytes, () => new PassThrough()),
+      controller.signal,
+    ),
+    { name: "AbortError" },
+  );
+  assert.equal(media.bytes, 120 * MiB);
+  await assert.rejects(
+    media.fromTool(
+      nativeVideoFixture(
+        mediaLimits.antigravityTurnBytes - media.bytes + 1,
+        unopened,
+      ),
+      signal,
+    ),
+    /ANTIGRAVITY_MEDIA_LIMIT/,
+  );
+  controller.abort();
+  await pending;
+  assert.equal(media.bytes, 2 * clipBytes);
+  assert.equal(media.delivered, 2);
+});
+
 test("ACP is opt-in and cannot be assigned to unrelated backends", () => {
   const config = {
     version: 1,
@@ -600,7 +711,7 @@ test("Runtime.wake preserves an unsubmitted ACP turn and resumes the persisted s
     import fs from "node:fs";
     import path from "node:path";
     import { EventEmitter } from "node:events";
-    import { PassThrough, Writable } from "node:stream";
+    import { PassThrough, Readable, Writable } from "node:stream";
     import { runAcp } from ${JSON.stringify(bridge.href)};
     const id = ${JSON.stringify(id)};
     const options = JSON.parse(process.argv[1]);
