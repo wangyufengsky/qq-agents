@@ -176,6 +176,7 @@ export class MediaAssetStore {
     }
     const media = { id, mimeType: asset.mimeType, bytes: asset.bytes.length };
     return {
+      animated: Boolean(timing),
       content: [
         {
           type: "text",
@@ -251,7 +252,8 @@ export class MediaAssetStore {
     index.writes = null;
     index.expiresAt = Date.now() + SOURCE_INDEX_TTL_MS;
   }
-  async cachedSource(agentId, eventId, index, authorize) {
+  async cachedSource(agentId, eventId, index, authorize, signal) {
+    if (signal?.aborted) throw Error("ABORTED");
     if (!eventId) return null;
     let sources = this.#sourceIndexes.get(agentId);
     if (!sources || (!sources.writes && Date.now() >= sources.expiresAt)) {
@@ -262,7 +264,17 @@ export class MediaAssetStore {
         throw error;
       });
     }
-    await sources.ready;
+    if (signal) {
+      const { promise, reject } = Promise.withResolvers();
+      const abort = () => reject(Error("ABORTED"));
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        await Promise.race([sources.ready, promise]);
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    } else await sources.ready;
+    if (signal?.aborted) throw Error("ABORTED");
     const key = sourceKey(eventId, index);
     const id = sources.ids.get(key);
     if (!id) return null;
@@ -299,10 +311,16 @@ export class MediaAssetStore {
     if (!Number.isInteger(index) || index < 0 || index >= images.length)
       throw Error("IMAGE_NOT_FOUND");
     authorize?.(event);
-    const cached = await this.cachedSource(agentId, event.id, index, (meta) => {
-      active();
-      authorize?.(meta);
-    });
+    const cached = await this.cachedSource(
+      agentId,
+      event.id,
+      index,
+      (meta) => {
+        active();
+        authorize?.(meta);
+      },
+      signal,
+    );
     active();
     if (cached) {
       if (onAsset) onAsset(this.asset(agentId, cached.id));

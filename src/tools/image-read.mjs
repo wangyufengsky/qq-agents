@@ -90,7 +90,7 @@ export async function viewImage(
   const meta = check();
   onAuthorized?.(meta);
   asset ??= runtime.media.asset(ctx.agentId, id);
-  const result = await runtime.media.view(
+  const { animated, ...result } = await runtime.media.view(
     ctx.agentId,
     id,
     animation,
@@ -98,7 +98,7 @@ export async function viewImage(
     asset,
   );
   check();
-  if (original) result[mediaOriginal] = asset;
+  if (original) result[mediaOriginal] = { asset, frames: animated };
   result[imageAccess] = check;
   for (const part of result.content)
     if (part.type === "image") part[imageAccess] = check;
@@ -144,7 +144,7 @@ export async function readEventImage(
         if (
           !eligible() ||
           typeof file !== "string" ||
-          !/^(?:[a-f0-9]{32}|\{[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\})\.(?:jpe?g|png|gif|webp)$/i.test(
+          !/^(?:[a-f0-9]{32}|\{[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\})\.(?:jpe?g|png|apng|gif|webp)$/i.test(
             file,
           )
         )

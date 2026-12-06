@@ -181,10 +181,15 @@ const previousAcpMcpGuide =
   'Otherwise, if call_mcp_tool is available, use ServerName="qq-agents", the logical ToolName, and Arguments matching the schema below. ';
 const previousAcpImageGuide =
   "Authorized MCP image content blocks contain visible pixels. Inspect those pixels directly; never read files to view an image. ";
-const acpImageGuide =
+const previousAcpScopedImageGuide =
   "Inspect inline MCP image blocks directly. For an authorized image returned as a file, use the native image reader on the exact path returned for this turn. Never read other files or reuse a previous turn image path. ";
-const acpScreenshotGuide =
+const previousAcpScopedScreenshotGuide =
   "Inspect inline MCP images directly. For an authorized image file use the exact scoped path. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
+const acpImageGuide =
+  "For each authorized image entry from a tool, call native read_file (Path) separately on its exact bridge-provided path before describing its pixels. Follow the listed order and frame times. Never read other paths or reuse paths from previous turns. Images attached to the prompt can be inspected directly. ";
+const acpScreenshotGuide =
+  acpImageGuide +
+  "The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
 const legacyAcpInlineScreenshotGuide =
   "Inspect inline MCP image blocks directly. The bridge supplies a captured desktop screenshot in the next native prompt of this desktop turn. Do not describe pixels before that image arrives. ";
 const previousAcpScreenshotGuide =
@@ -802,18 +807,25 @@ export class AntigravityBackend {
       const acpMcpGuide =
         acpNativeGuide +
         (names.has(ACP_TOOL_CALL) ? acpToolFallback + " " : "");
-      const guide = fs
-        .readFileSync(agentFile, "utf8")
+      const sourceGuide = fs.readFileSync(agentFile, "utf8");
+      const guide = sourceGuide
         .replace(acpNativeGuide + acpToolFallback + " ", acpNativeGuide)
         .replace(previousAcpMcpGuide, acpNativeGuide)
         .replace(genericMcpGuide, acpNativeGuide)
         .replace(acpNativeGuide, acpMcpGuide)
-        .replace(headless, imageGuide)
-        .replace(previousAcpImageGuide, imageGuide)
-        .replace(acpImageGuide, imageGuide)
-        .replace(previousAcpScreenshotGuide, imageGuide)
-        .replace(legacyAcpInlineScreenshotGuide, imageGuide)
-        .replace(acpScreenshotGuide, imageGuide);
+        .replace(
+          [
+            acpScreenshotGuide,
+            acpImageGuide,
+            headless,
+            previousAcpImageGuide,
+            previousAcpScopedImageGuide,
+            previousAcpScopedScreenshotGuide,
+            previousAcpScreenshotGuide,
+            legacyAcpInlineScreenshotGuide,
+          ].find((text) => sourceGuide.includes(text)) || headless,
+          imageGuide,
+        );
       managedFile(agentFile, guide);
     }
     const settings = path.join(workspace, "settings.json");
@@ -1554,6 +1566,7 @@ export class AntigravityBackend {
     let force;
     let cancelled = false;
     let inputSubmitted = false;
+    let retainUnsubmittedAcpSession = false;
     let abortSettlement = () => {};
     let modelSucceeded = false;
     let acpSessionBound = Boolean(acp && params.session);
@@ -1754,7 +1767,17 @@ export class AntigravityBackend {
       void completed.catch(() => {});
       // Prompts and credentials never appear in process arguments. EOF ends this
       // turn's process after its result; subsequent turns explicitly resume by ID.
-      await params.beforeInputSubmitted?.();
+      try {
+        await params.beforeInputSubmitted?.();
+      } catch (error) {
+        retainUnsubmittedAcpSession = Boolean(
+          acp &&
+          params.session &&
+          !protocolError &&
+          !(error instanceof SessionUnavailableFailure),
+        );
+        throw error;
+      }
       if (params.signal.aborted) throw Error("ABORTED");
       inputSubmitted = true;
       child.stdin?.write(
@@ -1891,6 +1914,7 @@ export class AntigravityBackend {
         throw new SessionPreparationFailure(error);
       if (
         (acp &&
+          !retainUnsubmittedAcpSession &&
           !(error instanceof BackendTurnFailure && error.sessionReusable)) ||
         (!acp && !params.desktopUnified)
       ) {

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fixture, config, context, raw } from "./helpers.mjs";
 import { prepareMessageImages } from "../src/core/message-images.mjs";
@@ -246,6 +247,31 @@ test("preparation deadline cancels its IO without cancelling the text turn", asy
   assert.match(p.images[0].label, /超时/);
   assert.equal(f.ctx.controller.signal.aborted, false);
   assert.equal(f.runtime.media.activeDownloads, 0);
+});
+
+test("automatic input honors its deadline while the shared source index is still building", async (t) => {
+  const f = await setup(t);
+  f.runtime.agent(f.ctx.agentId).behavior.imageInput.timeoutMs = 500;
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const readdir = fs.promises.readdir;
+  const dir = f.runtime.media.dir(f.ctx.agentId);
+  t.mock.method(fs.promises, "readdir", async (file, ...args) => {
+    if (file === dir) {
+      entered.resolve();
+      await release.promise;
+    }
+    return readdir(file, ...args);
+  });
+  const result = f.prepare();
+  try {
+    await entered.promise;
+    assert.match((await result).images[0].label, /图片准备超时/);
+    assert.equal(f.ctx.controller.signal.aborted, false);
+    assert.equal(f.downloads(), 0);
+  } finally {
+    release.resolve();
+  }
 });
 
 test("a fast image keeps its pixels when its concurrent download reaches the deadline", async (t) => {

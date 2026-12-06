@@ -10,7 +10,7 @@ import { safeToolFailure } from "../src/tools/errors.mjs";
 import { colorGrid } from "../scripts/fixtures/antigravity-media.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { gif } from "./gif-fixture.mjs";
-import { imageAccess } from "../src/tools/media-lease.mjs";
+import { imageAccess, mediaOriginal } from "../src/tools/media-lease.mjs";
 const image = (colors) => ({
   type: "image",
   mimeType: "image/png",
@@ -50,7 +50,7 @@ test("Antigravity registers exact pixels in order and retains partial-frame meta
   for (const f of files)
     assert(antigravityToolAllowed(call(f.path), [], files));
   await project(media, fixture());
-  assert.equal(media.catalog().length, 2);
+  assert.equal(media.catalog().length, 4);
   media.close();
   assert(files.every((f) => !fs.existsSync(f.path)));
   assert.equal(antigravityToolAllowed(call(files[0].path), [], files), false);
@@ -135,7 +135,7 @@ test("image registration fails atomically for unsupported, animated or excessive
   assert.match(failure.hint, /pixels were not delivered/);
 });
 
-test("ACP delivers routine multi-image previews above the former average cap without registering paths", async (t) => {
+test("ACP registers routine multi-image previews independently, in order and without inline blocks", async (t) => {
   const media = new AntigravityMedia(undefined, true);
   t.after(() => media.close());
   const enlarged = (image) => ({
@@ -145,10 +145,39 @@ test("ACP delivers routine multi-image previews above the former average cap wit
       Buffer.alloc(150 * 1024),
     ]).toString("base64"),
   });
-  const result = { content: [enlarged(first), enlarged(second)] };
-  assert.equal(await project(media, result), result);
-  assert.equal(media.directory, null);
-  assert.deepEqual(media.catalog(), []);
+  const content = [enlarged(first), enlarged(second)];
+  const result = await project(media, { content });
+  assert(result.content.every(({ type }) => type === "text"));
+  const files = media.catalog();
+  assert.equal(files.length, 2);
+  for (const [index, file] of files.entries()) {
+    assert(result.content[index].text.includes(JSON.stringify(file.path)));
+    assert.equal(
+      fs.readFileSync(file.path).toString("base64"),
+      content[index].data,
+    );
+  }
+});
+
+test("ACP counts only files delivered for a static original and enforces the per-turn limit", async (t) => {
+  const media = new AntigravityMedia(undefined, true);
+  t.after(() => media.close());
+  for (const count of [12, 12, 7])
+    await project(media, { content: Array(count).fill(first) });
+  const bytes = Buffer.from(second.data, "base64");
+  const result = await project(media, {
+    content: [{ type: "text", text: "static photo" }, second],
+    [mediaOriginal]: {
+      asset: { kind: "image", mimeType: second.mimeType, bytes },
+      frames: false,
+    },
+  });
+  assert.equal(result.content.length, 2);
+  assert.match(result.content[0].text, /Exact original.*read_file/);
+  const files = media.catalog();
+  assert.equal(files.length, 32);
+  assert.deepEqual(fs.readFileSync(files[31].path), bytes);
+  await assert.rejects(project(media, fixture()), /ANTIGRAVITY_MEDIA_LIMIT/);
 });
 
 test("equal pixels from separately authorized sources get different native paths", async (t) => {

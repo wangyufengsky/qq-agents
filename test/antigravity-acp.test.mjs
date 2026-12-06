@@ -401,8 +401,9 @@ for (const [name, overrides] of Object.entries({
     assert(!events.some((e) => e.event === "result"));
     assert(f.killed());
   });
-test("ACP image blocks retain pixels and frame metadata without granting native paths", async () => {
+test("ACP returns a scoped native path and preserves frame metadata", async (t) => {
   const media = new AntigravityMedia(undefined, true);
+  t.after(() => media.close());
   const content = [
     { type: "text", text: '{"sampled":true,"frame":2}' },
     {
@@ -413,9 +414,11 @@ test("ACP image blocks retain pixels and frame metadata without granting native 
   ];
   const project = (value) => media.fromTool(value, AbortSignal.timeout(5000));
   const result = await project({ content });
-  assert.deepEqual(result.content, content);
-  assert.deepEqual(media.catalog(), []);
-  assert.equal(media.directory, null);
+  assert.deepEqual(result.content[0], content[0]);
+  const [grant] = media.catalog();
+  assert.match(result.content[1].text, /native read_file with Path=/);
+  assert(result.content[1].text.includes(JSON.stringify(grant.path)));
+  assert.equal(fs.readFileSync(grant.path).toString("base64"), content[1].data);
   await assert.rejects(
     () => project({ content, [mediaLease]: () => false }),
     /ANTIGRAVITY_TURN_INACTIVE/,
@@ -486,7 +489,7 @@ test("ACP classifies provider rejection without copying provider diagnostics", a
   }
 });
 
-test("ACP retains a session after a rejected turn and clears it after a native missing-session response", async (t) => {
+test("ACP resumes after a local pre-input rejection and clears a missing or invalid native session", async (t) => {
   const backend = new AntigravityBackend(
     {
       type: "antigravity",
@@ -550,6 +553,22 @@ test("ACP retains a session after a rejected turn and clears it after a native m
   const conversations = path.join(backend.profile, "cli", "conversations");
   fs.mkdirSync(conversations, { recursive: true });
   fs.writeFileSync(path.join(conversations, id + ".db"), "");
+  const saved = session;
+  const refusal = Error("SUBMISSION_FENCE_REJECTED");
+  await assert.rejects(
+    backend.run({
+      ...params,
+      session: saved,
+      beforeInputSubmitted: async () => {
+        throw refusal;
+      },
+    }),
+    (error) => error === refusal,
+  );
+  assert.equal(session, saved);
+  await backend.run({ ...params, session });
+  assert.equal(session.id, id);
+
   code = "ANTIGRAVITY_ACP_RATE_LIMIT";
   await assert.rejects(backend.run({ ...params, session }), {
     code,
@@ -621,6 +640,10 @@ test("ACP pre-registers permitted reply and video tools in the native catalogue"
     assert.match(guide, /qq_reply_call.*argumentsJson/);
     assert.match(guide, /For video_read, use mcp_qq-agents_qq_video_call/);
     assert.match(guide, /mcp_qq-agents_qq_tool_call/);
+    assert.equal(
+      guide.match(/call native read_file \(Path\) separately/g)?.length,
+      1,
+    );
     assert.doesNotMatch(guide, /call_mcp_tool/);
   };
   backend.configure(params, workspace, media);

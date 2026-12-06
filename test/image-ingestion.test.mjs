@@ -120,6 +120,40 @@ test("historical QQ images refresh an expired locator through the originating ga
   assert.deepEqual(steps, ["expired", "stream", "get_image", "fresh"]);
 });
 
+test("a trusted NapCat image with an expired URL can refresh its .apng ID", async (t) => {
+  const f = await nativeImageFixture(t);
+  const file = "0123456789abcdef0123456789abcdef.apng";
+  f.store.db
+    .prepare(
+      "UPDATE events SET payload=json_set(payload,'$.segments[0].data.file',?) WHERE id=?",
+    )
+    .run(file, f.event.id);
+  const bytes = timedApng(t);
+  const fresh = "https://example.com/refreshed.apng";
+  const steps = [];
+  f.runtime.media.fetchBuffer = async (url) => {
+    steps.push(url === fresh ? "fresh" : "expired");
+    if (url === fresh) return bytes;
+    throw Error("IMAGE_DOWNLOAD_HTTP_ERROR");
+  };
+  const transport = f.runtime.transports.get("qq-0");
+  transport.downloadImage = async (fileId) => {
+    assert.equal(fileId, file);
+    steps.push("stream");
+    throw Error("FILE_DOWNLOAD_FAILED");
+  };
+  transport.call = async (name, args) => {
+    assert.equal(args.file, file);
+    steps.push(name);
+    return { url: fresh };
+  };
+  const result = await f.runtime.callTool(f.ctx, "qq_image_read", {
+    id: f.event.id,
+  });
+  assert.equal(JSON.parse(result.content[0].text).animation.format, "apng");
+  assert.deepEqual(steps, ["expired", "stream", "get_image", "fresh"]);
+});
+
 test("an indexed QQ image cannot be read after recall by event or media ID", async (t) => {
   const f = await nativeImageFixture(t);
   f.runtime.agent(f.ctx.agentId).tools.push("sticker_read");
@@ -183,11 +217,12 @@ test("recall revokes exactly one of two independently observed identical QQ imag
     adapter.fromTool(a, f.ctx.controller.signal),
     /IMAGE_SOURCE_RECALLED/,
   );
-  assert.equal(
-    images(await adapter.fromTool(await read(b.id), f.ctx.controller.signal))
-      .length,
-    2,
+  const projected = await adapter.fromTool(
+    await read(b.id),
+    f.ctx.controller.signal,
   );
+  assert.equal(images(projected).length, 0);
+  assert.equal(adapter.catalog().length, 2);
   assert.equal(
     images(await f.runtime.callTool(f.ctx, "sticker_read", { mediaId })).length,
     2,
@@ -648,6 +683,58 @@ test("an asynchronous source index refresh preserves concurrent observations and
   }
 });
 
+for (const expired of [false, true])
+  test(
+    `cancelling a waiter leaves the ${expired ? "expired" : "cold"} source-index rebuild usable`,
+    { timeout: 5000 },
+    async (t) => {
+      const media = new MediaAssetStore(temp(t));
+      const e = event();
+      const saved = media.put("a", gif([{}]), "image/gif", {
+        sourceEventId: e.id,
+        sourceType: "image",
+        sourceIndex: 0,
+      });
+      if (expired) {
+        t.mock.timers.enable({ apis: ["Date"] });
+        assert.equal((await media.fromMessage("a", e)).id, saved.id);
+        t.mock.timers.tick(60_001);
+      }
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const readFile = fs.promises.readFile;
+      const read = t.mock.method(
+        fs.promises,
+        "readFile",
+        async (file, ...args) => {
+          if (file === path.join(media.dir("a"), saved.id + ".json")) {
+            entered.resolve();
+            await release.promise;
+          }
+          return readFile(file, ...args);
+        },
+      );
+      const controller = new AbortController();
+      const cancelled = media.fromMessage("a", e, 0, {
+        signal: controller.signal,
+      });
+      try {
+        await entered.promise;
+        const rejected = assert.rejects(cancelled, { message: "ABORTED" });
+        const other = media.fromMessage("a", e);
+        controller.abort();
+        await rejected;
+        assert.equal(read.mock.callCount(), 1);
+        release.resolve();
+        assert.equal((await other).id, saved.id);
+        assert.equal((await media.fromMessage("a", e)).id, saved.id);
+        assert.equal(read.mock.callCount(), 1);
+      } finally {
+        release.resolve();
+      }
+    },
+  );
+
 test("cancelled downloads never enter the media cache and admission is bounded", async (t) => {
   let release;
   const gate = new Promise((resolve) => {
@@ -774,7 +861,7 @@ test("GIF file notices use the authorized attachment URL route and return frames
   );
 });
 
-test("an authorized .apng attachment delivers the original container and separately labelled timed frames", async (t) => {
+function timedApng(t) {
   const file = path.join(temp(t), "animation.apng");
   const encode = spawnSync(
     process.env.FFMPEG_PATH || "ffmpeg",
@@ -801,7 +888,11 @@ test("an authorized .apng attachment delivers the original container and separat
     },
   );
   assert.equal(encode.status, 0, encode.stderr.toString());
-  const bytes = fs.readFileSync(file);
+  return fs.readFileSync(file);
+}
+
+test("an authorized .apng attachment delivers the original container and separately labelled timed frames", async (t) => {
+  const bytes = timedApng(t);
   const f = await attachmentFixture(t, {
     name: "animation.apng",
     download: async () => ({ buffer: bytes }),
@@ -823,14 +914,20 @@ test("an authorized .apng attachment delivers the original container and separat
   const projected = await adapter.fromTool(result, f.ctx.controller.signal);
   assert.match(
     projected.content[0].text,
-    /Exact original \(image\/png\).*sampled frames/,
+    /Exact original \(image\/png\).*sampled previews/,
   );
-  assert.equal(images(projected).length, 2);
-  const [grant] = adapter.catalog();
+  assert.equal(images(projected).length, 0);
+  const [grant, first, second] = adapter.catalog();
   assert.deepEqual(fs.readFileSync(grant.path), bytes);
-  assert.notDeepEqual(Buffer.from(images(projected)[0].data, "base64"), bytes);
+  assert.notDeepEqual(fs.readFileSync(first.path), bytes);
+  assert(projected.content.some((part) => part.text?.includes("250 ms")));
+  assert(
+    projected.content.some((part) =>
+      part.text?.includes(JSON.stringify(second.path)),
+    ),
+  );
   adapter.close();
-  assert.equal(fs.existsSync(grant.path), false);
+  assert([grant, first, second].every(({ path }) => !fs.existsSync(path)));
 });
 
 test("NapCat file segments expose their filename and image pixels", async (t) => {
