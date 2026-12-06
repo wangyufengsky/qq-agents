@@ -549,8 +549,9 @@ export class FileStore {
       throw Error("FILE_INTEGRITY_FAILED");
     return { meta, buffer };
   }
-  async *stream(agentId, fileId, maxBytes) {
+  async *stream(agentId, fileId, maxBytes, check) {
     const meta = this.metadata(agentId, fileId);
+    check?.();
     let fd;
     try {
       fd = openNoFollow(path.join(this.dir(agentId), fileId + ".bin"));

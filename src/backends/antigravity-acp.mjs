@@ -210,6 +210,8 @@ export async function runAcp(
     stderr = "",
     bytes = 0,
     closed = false;
+  let prompting = "";
+  const mediaReads = new Map();
   /** @type {Map<number, {method: string, resolve: (value: any) => void, reject: (error: Error) => void}>} */
   const pending = new Map();
   const fail = (code = acpFailure("", undefined, stderr)) => {
@@ -255,6 +257,36 @@ export async function runAcp(
                   }),
             }) + "\n",
           );
+        } else if (
+          message.method === "session/update" &&
+          prompting &&
+          message.params?.sessionId === prompting
+        ) {
+          const update = message.params.update;
+          const call = update?.toolCallId;
+          const file = update?.rawInput?.Path;
+          if (
+            typeof call === "string" &&
+            ["tool_call", "tool_call_update"].includes(update.sessionUpdate)
+          ) {
+            if (
+              update.kind === "read" &&
+              typeof file === "string" &&
+              file.length <= 2048 &&
+              /\.(?:mp4|jpg)$/.test(file)
+            )
+              mediaReads.set(call, file);
+            if (["completed", "failed"].includes(update.status)) {
+              const path = mediaReads.get(call);
+              mediaReads.delete(call);
+              if (path && update.status === "completed")
+                emit({
+                  event: "media_read_completed",
+                  conversation_id: prompting,
+                  path,
+                });
+            }
+          }
         } else if (!message.method) {
           const item = pending.get(message.id);
           if (!item) throw Error();
@@ -331,6 +363,7 @@ export async function runAcp(
         value: options.effort,
       });
     emit({ event: "init", conversation_id: id });
+    if (options.videoRead) prompting = id;
     const result = await request("session/prompt", {
       sessionId: id,
       prompt: [

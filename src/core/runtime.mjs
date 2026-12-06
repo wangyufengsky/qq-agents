@@ -1,4 +1,5 @@
 import { VideoAssets } from "../multimodal/video-assets.mjs";
+import { videoOriginal } from "../tools/media-lease.mjs";
 import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
@@ -1510,6 +1511,7 @@ export class Runtime {
     }
   }
   async directToolOutput(ctx, result) {
+    result?.[videoOriginal]?.dispose();
     if (!ctx.stagedToolOutputs?.has(result)) return result;
     const { wire, receipt } = await this.finalizeToolOutput(ctx, result, {
       encode: (value) => {
@@ -1592,6 +1594,7 @@ export class Runtime {
       )
         this.assertActive(ctx);
       if (ctx.inputEpoch !== epoch) {
+        result?.[videoOriginal]?.dispose();
         ctx.stagedToolOutputs?.delete(result);
         throw Error("INPUT_EPOCH_CHANGED");
       }

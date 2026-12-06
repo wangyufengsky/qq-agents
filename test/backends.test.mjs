@@ -11,7 +11,7 @@ import { apply as guard } from "../src/backends/dsh-guard.mjs";
 import { toolSpecs } from "../src/tools/index.mjs";
 import { temp, config } from "./helpers.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
-import { mediaLease, mediaSubmitted } from "../src/tools/media-lease.mjs";
+import { mediaAccess, mediaSubmitted } from "../src/tools/media-lease.mjs";
 import { gif } from "./gif-fixture.mjs";
 
 class Rpc extends EventEmitter {
@@ -184,7 +184,9 @@ test("Codex gives each video image batch its own native request without resubmit
   let videoSubmitted = 0;
   let current = true;
   const result = {
-    [mediaLease]: () => current,
+    [mediaAccess]: () => {
+      if (!current) throw Error("VIDEO_SOURCE_DENIED");
+    },
     [mediaSubmitted]: () => videoSubmitted++,
     content: [
       { type: "text", text: "00:10" },
@@ -235,10 +237,22 @@ test("Codex gives each video image batch its own native request without resubmit
   await tick();
   assert.equal(starts().length, 3);
   assert(starts()[2].args.input.every(({ type }) => type === "text"));
+  current = true;
+  for (let id = 3; id <= 5; id++) {
+    await video(id);
+    rpc.complete();
+    await tick();
+    assert(
+      starts()
+        .at(-1)
+        .args.input.some(({ type }) => type === "image"),
+    );
+  }
+  assert.equal(starts().length, 6);
   rpc.complete();
   await run;
   assert.equal(submitted, 1);
-  assert.equal(videoSubmitted, 1);
+  assert.equal(videoSubmitted, 4);
 });
 
 test("Codex protocol uses restricted dynamic tools and isolated session state", async (t) => {

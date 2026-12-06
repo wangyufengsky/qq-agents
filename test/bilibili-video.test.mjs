@@ -12,11 +12,13 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
   t.mock.method(dns.promises, "lookup", async () => [
     { address: "93.184.216.34", family: 4 },
   ]);
-  const { fetchBilibiliVideo } =
+  const { fetchBilibiliVideo, fetchBilibiliSubtitles } =
     await import("../src/multimodal/bilibili-video-source.mjs");
   const MiB = 1024 * 1024;
   const calls = [];
   let smallBytes = 160 * MiB;
+  let subtitleBody;
+  let failTracks = false;
   t.mock.method(https, "get", (url, options, onResponse) => {
     calls.push(url.pathname);
     const response = new PassThrough();
@@ -72,10 +74,32 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
         });
         break;
       case "/large":
-        response.headers["content-length"] = String(192 * MiB + 1);
-        break;
       case "/small":
-        response.headers["content-length"] = String(smallBytes);
+        if (failTracks) response.statusCode = 503;
+        else
+          response.headers["content-length"] = String(
+            url.pathname === "/large" ? 192 * MiB + 1 : smallBytes,
+          );
+        break;
+      case "/x/player/wbi/v2":
+        data = JSON.stringify({
+          code: 0,
+          data: {
+            subtitle: {
+              subtitles: [
+                {
+                  lan: "zh-CN",
+                  subtitle_url:
+                    "https://i0.hdslb.com/bfs/subtitle/generated.json",
+                },
+              ],
+            },
+          },
+        });
+        break;
+      case "/bfs/subtitle/generated.json":
+        if (!subtitleBody) response.statusCode = 503;
+        data = JSON.stringify({ body: subtitleBody });
         break;
       case "/audio-low":
         data = "audio from the same part";
@@ -121,6 +145,24 @@ test("Bilibili accepts a one-hour part and tries a smaller video track within it
     "/large",
     "/small",
   ]);
+  failTracks = true;
+  const causedByDownload = (error, message) =>
+    error.message === message &&
+    error.cause?.message === "FILE_DOWNLOAD_HTTP_ERROR";
+  await assert.rejects(fetch(video), (error) =>
+    causedByDownload(error, "VIDEO_SOURCE_UNAVAILABLE"),
+  );
+  const subtitles = () =>
+    fetchBilibiliSubtitles(selected.part, 5000, signal, () => {});
+  await assert.rejects(subtitles(), (error) =>
+    causedByDownload(error, "VIDEO_SUBTITLE_UNAVAILABLE"),
+  );
+  subtitleBody = [{ from: 0, to: 2, content: "读取成功" }];
+  assert.deepEqual(await subtitles(), [
+    { fromMs: 0, toMs: 2000, text: "读取成功" },
+  ]);
+  subtitleBody = [];
+  assert.deepEqual(await subtitles(), []);
 });
 test("portrait source order uses coded short edge, codec, bitrate and transfer budget", async () => {
   const { bilibiliVideoStreams } =

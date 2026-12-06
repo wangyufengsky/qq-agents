@@ -45,7 +45,7 @@ export async function probeVideo(file, signal) {
       String(mediaLimits.videoPixels),
       ...localVideo,
       "-show_entries",
-      "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_aspect_ratio,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:format=duration,format_name:format_tags=major_brand",
+      "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_aspect_ratio,nb_frames,duration,start_time:stream_tags=DURATION:stream_disposition=attached_pic:stream_side_data=rotation:format=duration,start_time,format_name:format_tags=major_brand",
       "-of",
       "json",
       file,
@@ -78,8 +78,26 @@ export async function probeVideo(file, signal) {
   const aspect =
     (width / height) *
     (sarWidth > 0 && sarHeight > 0 ? sarWidth / sarHeight : 1);
+  const start = Math.max(
+    0,
+    Math.round(
+      ((Number(video.start_time) || 0) - (Number(format.start_time) || 0)) *
+        1000,
+    ),
+  );
+  const trackDuration =
+    Number(video.duration) ||
+    (video.tags?.DURATION || "")
+      .split(":")
+      .reduce((time, part) => time * 60 + Number(part), 0);
+  const end = Math.min(
+    duration,
+    trackDuration > 0 ? start + Math.round(trackDuration * 1000) : duration,
+  );
   return {
     duration,
+    videoStart: start,
+    videoEnd: end,
     aspect: rotation % 180 === 0 ? aspect : 1 / aspect,
     fps: Number.isFinite(fps) && fps > 0 ? fps : null,
     frames: Number(video.nb_frames) || null,
@@ -87,9 +105,7 @@ export async function probeVideo(file, signal) {
     audio: streams.find(({ codec_type }) => codec_type === "audio")?.codec_name,
     mp4:
       format.format_name.split(",").includes("mp4") &&
-      /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V )$/.test(
-        format.tags?.major_brand || "",
-      ),
+      format.tags?.major_brand?.trim() !== "qt",
   };
 }
 
@@ -172,16 +188,18 @@ function dimensions(aspect, width, height) {
   ];
 }
 
-function seekSample(at, { duration, fps }) {
+function seekSample(at, { videoStart, videoEnd, fps }) {
   if (!fps) return at;
   // Seek to the frame held at the sampled time. Seeking to an in-between
   // timestamp would pick the next frame, possibly past the end of the clip.
   const frameMs = 1000 / fps;
   return Math.max(
-    0,
-    Math.floor(
-      Math.floor(Math.min(at, duration - frameMs) / frameMs) * frameMs,
-    ),
+    videoStart,
+    videoStart +
+      Math.floor(
+        Math.floor((Math.min(at, videoEnd - frameMs) - videoStart) / frameMs) *
+          frameMs,
+      ),
   );
 }
 
@@ -228,14 +246,16 @@ async function sheet(file, times, info, maxEdge, signal) {
 }
 
 export async function videoOverview(file, info, policy, signal) {
-  const { duration } = info;
+  const { videoStart, videoEnd } = info;
+  const duration = videoEnd - videoStart;
+  if (duration <= 0) return [];
   const count = Math.min(
     policy.maxImages * 12,
     duration < 60_000
       ? 6 + Math.floor(duration / 30_000)
       : 8 + Math.floor((duration - 60_000) / 60_000),
   );
-  const times = samples(0, duration, count, info);
+  const times = samples(videoStart, videoEnd, count, info);
   const images = [];
   for (let i = 0; i < times.length; i += 12)
     images.push(
@@ -245,6 +265,9 @@ export async function videoOverview(file, info, policy, signal) {
 }
 
 export async function videoDetails(file, info, start, end, policy, signal) {
+  start = Math.max(start, info.videoStart);
+  end = Math.min(end, info.videoEnd);
+  if (end <= start) return [];
   const edge = Math.min(960, policy.maxEdge);
   const [width, height] = dimensions(info.aspect, edge, edge);
   const frames = [];

@@ -4,6 +4,8 @@ import {
   presentedHumanInput,
 } from "../core/input-progress.mjs";
 import { semanticInputVersion } from "../memory/input-state.mjs";
+import { hasRecallNotice } from "../memory/recalls.mjs";
+import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 import { attachmentName } from "../transport/attachments.mjs";
 import { videoLinks } from "./bilibili-video-source.mjs";
 import { downloadFile } from "./download.mjs";
@@ -46,6 +48,30 @@ export function observedVideoMessage(runtime, ctx, id) {
   );
 }
 
+export function assertVideoFileSource(runtime, ctx, meta) {
+  const memory = runtime.memory.bind(ctx.agentId);
+  const boundary = recallBoundary(runtime, ctx);
+  boundary.assert(meta);
+  for (const { eventId } of meta.sources) {
+    if (!eventId) continue;
+    if (memory.recallAnnotation(eventId).recalled)
+      throw Error("VIDEO_SOURCE_DENIED");
+    const row = prepared(
+      memory.db,
+      "SELECT * FROM events WHERE agent_id=? AND id=?",
+    ).get(ctx.agentId, eventId);
+    if (!row) continue;
+    boundary.assert(memory.transportEvent(row, ctx.conversation));
+    if (
+      row.status === "recalled" ||
+      (row.kind === "message.received" &&
+        row.message_id &&
+        hasRecallNotice(memory.db, row))
+    )
+      throw Error("VIDEO_SOURCE_DENIED");
+  }
+}
+
 export async function downloadQqVideo(
   runtime,
   ctx,
@@ -56,10 +82,14 @@ export async function downloadQqVideo(
   check,
 ) {
   const { type, data } = source;
-  if (!data || Number(data.file_size || data.size) > mediaLimits.videoBytes)
+  const { connectionId, files } = runtime.agent(ctx.agentId);
+  const maxBytes =
+    type === "file"
+      ? Math.min(files.maxBytes, mediaLimits.videoBytes)
+      : mediaLimits.videoBytes;
+  if (!data || Number(data.file_size || data.size) > maxBytes)
     throw Error("VIDEO_LIMIT");
-  const { connectionId } = runtime.agent(ctx.agentId);
-  const options = { maxBytes: mediaLimits.videoBytes, signal, destination };
+  const options = { maxBytes, signal, destination };
   try {
     if (data.url) {
       try {
@@ -72,6 +102,8 @@ export async function downloadQqVideo(
             "FILE_DOWNLOAD_HTTP_ERROR",
             "FILE_DOWNLOAD_FAILED",
             "FILE_URL_DENIED",
+            "FILE_REDIRECT_INVALID",
+            "FILE_REDIRECT_LIMIT",
           ].includes(error.message)
         )
           throw error;

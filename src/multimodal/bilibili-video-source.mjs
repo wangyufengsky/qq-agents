@@ -101,6 +101,7 @@ function tracks(stream) {
 }
 
 async function downloadTrack(stream, file, { signal, current, maxBytes }) {
+  let cause;
   for (const candidate of tracks(stream)) {
     current();
     try {
@@ -122,9 +123,10 @@ async function downloadTrack(stream, file, { signal, current, maxBytes }) {
       signal.throwIfAborted();
       if (error.message === "FILE_TOO_LARGE")
         throw Error("VIDEO_LIMIT", { cause: error });
+      cause = error;
     }
   }
-  throw Error("VIDEO_SOURCE_UNAVAILABLE");
+  throw Error("VIDEO_SOURCE_UNAVAILABLE", { cause });
 }
 
 export function bilibiliVideoStreams(streams, seconds) {
@@ -175,6 +177,8 @@ export async function fetchBilibiliSubtitles(
       (/^(?:ai-)?zh(?:-|$)/i.test(lan || "") ? 0 : 2) +
       Number(ai_type === 1 || String(lan).startsWith("ai-"));
     candidates.sort((a, b) => preference(a) - preference(b));
+    let loaded = false;
+    let failure;
     for (const track of candidates.slice(0, 3)) {
       deadline.throwIfAborted();
       try {
@@ -204,15 +208,18 @@ export async function fetchBilibiliSubtitles(
             headers: fixedHeaders,
           },
         );
-        const cues = bilibiliCues(
-          JSON.parse(buffer.toString("utf8")),
-          duration,
-        );
+        const body = JSON.parse(buffer.toString("utf8"));
+        if (!Array.isArray(body?.body))
+          throw Error("VIDEO_SUBTITLE_UNAVAILABLE");
+        const cues = bilibiliCues(body, duration);
+        loaded = true;
         if (cues.length) return cues;
-      } catch {
+      } catch (error) {
         deadline.throwIfAborted();
+        failure = error;
       }
     }
+    if (!loaded && failure) throw failure;
     return [];
   } catch (error) {
     signal.throwIfAborted();
@@ -290,9 +297,10 @@ export async function fetchBilibiliVideo(raw, file, signal, current) {
         "APP_RESTRICTED_CONTEXT",
         "APP_OUTSIDE_HOURS",
         "PROTECTED_WORK_OUTBOUND_DENIED",
+        "VIDEO_SOURCE_UNAVAILABLE",
       ].includes(error.message)
     )
       throw error;
+    throw Error("VIDEO_SOURCE_UNAVAILABLE", { cause: error });
   }
-  throw Error("VIDEO_SOURCE_UNAVAILABLE");
 }

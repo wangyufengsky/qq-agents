@@ -18,8 +18,7 @@ import {
 import path from "node:path";
 import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
 import { ExternalTools } from "./external.mjs";
-import { MAX_VIDEO_REWATCHES } from "../multimodal/video-policy.mjs";
-import { mediaLease, mediaSubmitted } from "../tools/media-lease.mjs";
+import { mediaAccess, mediaSubmitted } from "../tools/media-lease.mjs";
 import { mcpResult } from "../tools/index.mjs";
 import { safeToolFailure } from "../tools/errors.mjs";
 import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "../home/desktop-capture-protocol.mjs";
@@ -355,10 +354,10 @@ export class CodexBackend {
           )
         : mcpResult(value);
       if (p.tool === "video_read" && !output.isError) {
-        if (r.videoFrames || typeof value[mediaLease] !== "function")
+        if (r.videoFrames || typeof value[mediaAccess] !== "function")
           throw Error("VIDEO_BUSY");
         pendingVideo = {
-          current: value[mediaLease],
+          current: value[mediaAccess],
           content: output.content,
           submitted: value[mediaSubmitted],
         };
@@ -746,7 +745,7 @@ export class CodexBackend {
       inputSubmitted: false,
       awaitingReceipt: true,
       videoFrames:
-        /** @type {{current: () => boolean, content: any[], submitted?: () => void} | undefined} */ (
+        /** @type {{current: () => void, content: any[], submitted?: () => void} | undefined} */ (
           undefined
         ),
       earlyCompletions: new Map(),
@@ -812,7 +811,7 @@ export class CodexBackend {
       ];
       /** @type {(() => void) | undefined} */
       let videoSubmitted;
-      for (let step = 0; step <= 1 + MAX_VIDEO_REWATCHES; step++) {
+      for (;;) {
         active.awaitingReceipt = true;
         const receipt = await this.rpc.request("turn/start", {
           threadId,
@@ -834,9 +833,14 @@ export class CodexBackend {
         const frames = active.videoFrames;
         if (!frames) break;
         active.videoFrames = undefined;
-        if (step === 1 + MAX_VIDEO_REWATCHES) throw Error("VIDEO_TURN_LIMIT");
         signal.throwIfAborted();
-        const content = frames.current() ? frames.content : [];
+        let content = [];
+        try {
+          frames.current();
+          content = frames.content;
+        } catch {
+          // The source can be withdrawn between the tool response and image input.
+        }
         videoSubmitted = content.length ? frames.submitted : undefined;
         input = [
           {

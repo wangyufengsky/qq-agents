@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, openSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ export async function prepareVideoAsset(load, signal) {
     const { size } = await stat(file);
     if (size < 1 || size > mediaLimits.videoBytes) throw Error("VIDEO_LIMIT");
     const info = await probeVideo(file, signal);
+    const identity = Symbol();
     let readers = 0;
     let retired = false;
     const acquire = () => {
@@ -32,17 +33,46 @@ export async function prepareVideoAsset(load, signal) {
       size,
       source,
       acquire,
-      reference: info.mp4
-        ? {
-            kind: "video",
-            mimeType: "video/mp4",
-            size,
-            open() {
-              const release = acquire();
-              return createReadStream(file).once("close", release);
-            },
-          }
-        : undefined,
+      reference(check, signal, cleanups) {
+        const release = acquire();
+        let held = true;
+        const detach = () => {
+          held = false;
+          cleanups.delete(dispose);
+          signal.removeEventListener("abort", dispose);
+        };
+        const dispose = () => {
+          if (!held) return;
+          detach();
+          release();
+        };
+        cleanups.add(dispose);
+        signal.addEventListener("abort", dispose, { once: true });
+        if (signal.aborted) dispose();
+        return {
+          kind: "video",
+          identity,
+          mimeType: "video/mp4",
+          size,
+          open() {
+            try {
+              if (!held) throw Error("VIDEO_SOURCE_UNAVAILABLE");
+              check();
+              const fd = openSync(file, "r");
+              const stream = createReadStream(file, { fd }).once(
+                "close",
+                release,
+              );
+              detach();
+              return stream;
+            } catch (error) {
+              dispose();
+              throw error;
+            }
+          },
+          dispose,
+        };
+      },
       drop() {
         retired = true;
         return readers ? Promise.resolve() : remove();
@@ -52,6 +82,10 @@ export async function prepareVideoAsset(load, signal) {
     await remove();
     throw error;
   }
+}
+
+export function releaseVideoTransfers(ctx) {
+  for (const dispose of ctx.videoTransfers ?? []) dispose();
 }
 
 export class VideoAssets {

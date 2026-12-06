@@ -16,10 +16,17 @@ import {
   prepareVideoAsset,
   VideoAssets,
 } from "../src/multimodal/video-assets.mjs";
-import { videoPlan } from "../src/multimodal/video-policy.mjs";
+import {
+  linkedVideoAvailable,
+  videoBackend,
+  videoPlan,
+} from "../src/multimodal/video-policy.mjs";
+import { mediaLimits } from "../src/multimodal/limits.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { downloadFileStream } from "../src/transport/file-stream.mjs";
-import { mediaLease } from "../src/tools/media-lease.mjs";
+import { mediaAccess, videoOriginal } from "../src/tools/media-lease.mjs";
+import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
+import { antigravityToolAllowed } from "../src/backends/antigravity-guard.mjs";
 import { runNativeSocial } from "../src/backends/native-social.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
@@ -315,9 +322,9 @@ test("subject video accepts its own Bilibili browsing records and revokes an out
       { deferInput: true },
     );
     assert(detail.content.some(({ type }) => type === "image"));
-    assert(detail[mediaLease]());
+    assert.doesNotThrow(detail[mediaAccess]);
     role.network.autonomous = false;
-    assert(!detail[mediaLease]());
+    assert.throws(detail[mediaAccess]);
     await assert.rejects(read(overview), /TOOL_DISABLED/);
   });
 });
@@ -582,10 +589,6 @@ test("QQ follow-up rewatch needs a delivered overview, a fresh human request, an
             { deferInput: true },
           );
           await assert.rejects(
-            params.callTool("video_read", { ...rewatch, sourceId: row.id }),
-            /VIDEO_TURN_LIMIT/,
-          );
-          await assert.rejects(
             params.finalizeToolOutput(rawOverview, {
               encode: (value) => ({ wire: value, text: value.content[0].text }),
               maxBytes: 1,
@@ -610,10 +613,6 @@ test("QQ follow-up rewatch needs a delivered overview, a fresh human request, an
           requestId = row.id;
         } else {
           assert.match(params.prompt, new RegExp(originalId));
-          await assert.rejects(
-            params.callTool("video_read", rewatch),
-            /VIDEO_TURN_LIMIT/,
-          );
           await assert.rejects(
             params.callTool("video_read", { ...rewatch, requestId }),
             /VIDEO_SOURCE_DENIED/,
@@ -646,7 +645,7 @@ test("QQ follow-up rewatch needs a delivered overview, a fresh human request, an
             details.content.filter(({ type }) => type === "image").length,
             4,
           );
-          assert(details[mediaLease]());
+          assert.doesNotThrow(details[mediaAccess]);
           assert.equal(
             JSON.parse(details.content[0].text).speechStatus,
             "source-subtitles",
@@ -665,7 +664,7 @@ test("QQ follow-up rewatch needs a delivered overview, a fresh human request, an
             message_id: 911,
             time: 1800000000,
           });
-          assert.equal(details[mediaLease](), false);
+          assert.throws(details[mediaAccess], /VIDEO_SOURCE_DENIED/);
           await assert.rejects(
             params.callTool("video_read", valid),
             /VIDEO_SOURCE_DENIED/,
@@ -696,28 +695,61 @@ test("QQ follow-up rewatch needs a delivered overview, a fresh human request, an
   assert.equal(acks, 1);
 });
 
-test("QQ native video and file attachments use the same authorized stream after CDN expiry", async (t) => {
+test("QQ native video ignores file receive settings while attachments enforce them before NapCat recovery", async (t) => {
   const cfg = config(1);
   const role = cfg.agents[0];
   role.tools.push("video_read", "file_read");
-  role.behavior.imageInput.enabled = true;
-  role.apps = { ...role.apps, enabled: true, platforms: ["bilibili"] };
+  role.behavior.imageInput.enabled = false;
   role.files.enabled = true;
+  role.files.receive = false;
   const ids = [];
   const outputs = [];
+  const fixtureErrors = [];
   const { runtime, root, store } = fixture(t, {
     cfg,
     async run(params) {
-      const row = store.db
-        .prepare(
-          "SELECT id,body FROM events WHERE kind='message.received' ORDER BY seq DESC LIMIT 1",
-        )
-        .get();
-      const result = await params.callTool("video_read", {
-        sourceId: outputs.length === 2 ? stored.fileId : row.id,
-        action: "overview",
-      });
-      outputs.push({ row, result });
+      try {
+        const row = store.db
+          .prepare(
+            "SELECT id,body,message_id FROM events WHERE kind='message.received' ORDER BY seq DESC LIMIT 1",
+          )
+          .get();
+        const read = (args = {}) =>
+          params.callTool("video_read", {
+            sourceId: row.id,
+            action: "overview",
+            ...args,
+          });
+        const files = runtime.agent(role.id).files;
+        if (row.message_id === "940")
+          await assert.rejects(
+            read({ linkIndex: 0 }),
+            /APP_PERMISSION_DISABLED/,
+          );
+        if (row.message_id === "941") {
+          await assert.rejects(read(), /FILE_PERMISSION_DISABLED/);
+          files.receive = true;
+          const maxBytes = files.maxBytes;
+          files.maxBytes = 1024;
+          await assert.rejects(read(), /VIDEO_LIMIT/);
+          files.maxBytes = maxBytes;
+        }
+        const result = await read(
+          row.message_id === "942" ? { sourceId: stored.fileId } : {},
+        );
+        outputs.push({ row, result });
+        if (row.message_id === "941") {
+          files.receive = false;
+          await assert.rejects(read(), /FILE_PERMISSION_DISABLED/);
+          files.receive = true;
+          const maxBytes = files.maxBytes;
+          files.maxBytes = 1024;
+          await assert.rejects(read(), /VIDEO_LIMIT/);
+          files.maxBytes = maxBytes;
+        }
+      } catch (error) {
+        fixtureErrors.push(error);
+      }
     },
   });
   const file = path.join(root, "portrait.mp4");
@@ -741,11 +773,14 @@ test("QQ native video and file attachments use the same authorized stream after 
     assert.fail("Expected a streamed FileStore read"),
   );
   let expiredRequests = 0;
-  t.mock.method(https, "get", (_url, _options, reply) => {
+  t.mock.method(https, "get", (url, _options, reply) => {
     expiredRequests++;
     const response = new PassThrough();
-    response.statusCode = 410;
-    response.headers = {};
+    response.statusCode = 302;
+    response.headers =
+      url.pathname === "/redirect-loop"
+        ? { location: "https://93.184.216.34/redirect-loop" }
+        : {};
     queueMicrotask(() => reply(response));
     return new EventEmitter();
   });
@@ -793,6 +828,7 @@ test("QQ native video and file attachments use the same authorized stream after 
   };
   for (const [index, message] of [
     [
+      text(url),
       {
         type: "video",
         data: {
@@ -807,7 +843,7 @@ test("QQ native video and file attachments use the same authorized stream after 
         data: {
           file_id: "file-video",
           file: "portrait.mp4",
-          url: "https://93.184.216.34/expired",
+          url: "https://93.184.216.34/redirect-loop",
         },
       },
     ],
@@ -823,8 +859,9 @@ test("QQ native video and file attachments use the same authorized stream after 
     );
     await settle(runtime);
   }
-  assert.equal(expiredRequests, 2);
-  assert.deepEqual(ids, ["native-video", "file-video"]);
+  assert.deepEqual(fixtureErrors, []);
+  assert(expiredRequests > 2);
+  assert.deepEqual(ids, ["native-video", "file-video", "file-video"]);
   assert.equal(outputs.length, 3);
   assert.match(outputs[0].row.body, /视频附件/);
   for (const { result } of outputs) {
@@ -835,6 +872,255 @@ test("QQ native video and file attachments use the same authorized stream after 
       6,
     );
   }
+});
+
+test("QQ recall revokes file-store video before initial, cached, and native path reads", async (t) => {
+  const cfg = config(1);
+  const role = cfg.agents[0];
+  cfg.backends[0] = {
+    ...cfg.backends[0],
+    type: "antigravity",
+    cliProtocol: "acp",
+  };
+  role.tools.push("file_read", "video_read");
+  role.files.enabled = true;
+  role.behavior.imageInput.enabled = false;
+  const { runtime, root, store } = fixture(t, { cfg });
+  runtime.files = new FileStore(path.join(root, "files"));
+  const file = path.join(root, "sample.mp4");
+  makeSample(file);
+  await runtime.ingest(
+    "qq-0",
+    raw(960, {
+      group_id: undefined,
+      message_type: "private",
+      message: [
+        { type: "file", data: { file_id: "fixture-file", file: "sample.mp4" } },
+      ],
+    }),
+  );
+  await settle(runtime);
+  const event = store.db
+    .prepare(
+      "SELECT id FROM events WHERE kind='message.received' AND message_id='960'",
+    )
+    .get();
+  const source = {
+    kind: "qq-attachment",
+    conversation: "private:30000",
+    eventId: event.id,
+  };
+  const bytes = await readFile(file);
+  const first = runtime.files.put(
+    role.id,
+    bytes,
+    "sample.mp4",
+    role.files,
+    source,
+  );
+  const second = runtime.files.put(
+    role.id,
+    Buffer.concat([bytes, Buffer.from("fixture")]),
+    "other.mp4",
+    role.files,
+    source,
+  );
+  await runtime.withContext(role.id, "private:30000", async (ctx) => {
+    const read = (entry, args = {}) =>
+      runtime.callTool(
+        ctx,
+        "video_read",
+        {
+          action: "overview",
+          sourceId: entry.fileId,
+          ...args,
+        },
+        { deferInput: true },
+      );
+    const media = new AntigravityMedia(root, true);
+    t.after(() => media.close());
+    const raw = await read(first);
+    assert(raw[videoOriginal]);
+    const imageInput = runtime.agent(role.id).behavior.imageInput;
+    imageInput.maxImages = 1;
+    imageInput.maxEdge = 64;
+    imageInput.maxBytes = 1024;
+    assert.doesNotThrow(raw[mediaAccess]);
+    await media.fromTool(raw, new AbortController().signal);
+    const [grant] = media.catalog();
+    assert.equal(grant.kind, "video");
+    const permitted = () =>
+      antigravityToolAllowed(
+        { name: "read_file", args: { Path: grant.path } },
+        [],
+        media.catalog(),
+        undefined,
+        true,
+      );
+    assert(permitted());
+    const retry = await media.fromTool(
+      await read(first),
+      new AbortController().signal,
+    );
+    assert(retry.content.at(-1).text.includes(JSON.stringify(grant.path)));
+    assert.deepEqual(media.catalog(), [grant]);
+    const pending = await read(first);
+    assert(pending[videoOriginal]);
+    await runtime.ingest("qq-0", {
+      post_type: "notice",
+      notice_type: "friend_recall",
+      self_id: 10000,
+      user_id: 30000,
+      message_id: 960,
+      time: 1800000000,
+    });
+    assert(!store.bind(role.id).recallAnnotation(event.id).recalled);
+    assert(!permitted());
+    assert.deepEqual(media.catalog(), []);
+    await assert.rejects(stat(grant.path), { code: "ENOENT" });
+    assert.throws(() => pending[videoOriginal].open(), /VIDEO_SOURCE_DENIED/);
+    await assert.rejects(read(first), /VIDEO_SOURCE_DENIED/);
+    await assert.rejects(read(second), /VIDEO_SOURCE_DENIED/);
+  });
+});
+
+test("real FFmpeg preserves an audio-only tail and transcribes only ranges without subtitles", async (t) => {
+  const cfg = config(1);
+  const role = cfg.agents[0];
+  role.files.enabled = true;
+  role.tools.push("video_read", "file_read");
+  const { runtime, root } = fixture(t, { cfg });
+  runtime.files = new FileStore(path.join(root, "files"));
+  const subtitles = path.join(root, "early.srt");
+  const file = path.join(root, "tail.mp4");
+  await writeFile(
+    subtitles,
+    "1\n00:00:00,000 --> 00:00:00,800\nEarly caption\n",
+  );
+  execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=160x90:r=12:d=1",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=500:duration=3",
+    "-i",
+    subtitles,
+    "-c:v",
+    "mpeg4",
+    "-c:a",
+    "aac",
+    "-c:s",
+    "mov_text",
+    file,
+  ]);
+  const signal = AbortSignal.timeout(10_000);
+  const info = await probeVideo(file, signal);
+  assert.equal(info.duration, 3000);
+  assert.equal(info.videoEnd, 1000);
+  const { fileId } = runtime.files.put(
+    role.id,
+    await readFile(file),
+    "tail.mp4",
+    role.files,
+  );
+  await runtime.withContext(role.id, "private:30000", async (ctx) => {
+    const read = (args) =>
+      runtime.callTool(ctx, "video_read", { sourceId: fileId, ...args });
+    const metadata = (result) => JSON.parse(result.content[0].text);
+    const overview = metadata(await read({ action: "overview" }));
+    assert.equal(overview.pictureStatus, "sampled");
+    assert.equal(overview.speechStatus, "source-subtitles");
+    assert(
+      overview.frames
+        .flatMap((page) => page.timestampsMs)
+        .every((ms) => ms < 1000),
+    );
+    const early = metadata(
+      await read({ action: "rewatch", startMs: 0, endMs: 900 }),
+    );
+    assert.equal(early.pictureStatus, "sampled");
+    assert.equal(early.speechStatus, "source-subtitles");
+    const tail = metadata(
+      await read({ action: "rewatch", startMs: 1500, endMs: 70_000 }),
+    );
+    assert.equal(tail.endMs, 3000);
+    assert.equal(tail.pictureStatus, "no-video-in-range");
+    assert.equal(tail.speechStatus, "transcription-unconfigured");
+    assert.deepEqual(tail.frames, []);
+    await assert.rejects(
+      read({ action: "rewatch", startMs: 3000, endMs: 3100 }),
+      /VIDEO_RANGE_INVALID/,
+    );
+  });
+});
+
+test("one turn can view multiple sources while delayed receipts reserve only three rewatches per source", async (t) => {
+  const cfg = config(1);
+  const role = cfg.agents[0];
+  role.files.enabled = true;
+  role.tools.push("video_read", "file_read");
+  const { runtime, root } = fixture(t, { cfg });
+  runtime.files = new FileStore(path.join(root, "files"));
+  const file = path.join(root, "sample.mp4");
+  makeSample(file);
+  const bytes = await readFile(file);
+  const first = runtime.files.put(role.id, bytes, "sample.mp4", role.files);
+  const second = runtime.files.put(
+    role.id,
+    Buffer.concat([bytes, Buffer.from("fixture")]),
+    "second.mp4",
+    role.files,
+  );
+  await runtime.withContext(role.id, "private:30000", async (ctx) => {
+    const read = (entry, args = {}, deferInput = false) =>
+      runtime.callTool(
+        ctx,
+        "video_read",
+        {
+          action: "overview",
+          sourceId: entry.fileId,
+          ...args,
+        },
+        { deferInput },
+      );
+    assert((await read(first)).content.some(({ type }) => type === "image"));
+    assert(
+      (await read(first, { frames: true })).content.some(
+        ({ type }) => type === "image",
+      ),
+    );
+    assert((await read(second)).content.some(({ type }) => type === "image"));
+    const rewatch = { action: "rewatch", startMs: 1000, endMs: 2200 };
+    const pending = [];
+    for (let index = 0; index < 4; index++)
+      pending.push(await read(first, rewatch, true));
+    const encode = (wire) => ({ wire, text: wire.content[0].text });
+    const staged = await Promise.allSettled(
+      pending.map((result) =>
+        runtime.finalizeToolOutput(ctx, result, { encode }),
+      ),
+    );
+    assert.equal(
+      staged.filter(
+        ({ status, value }) => status === "fulfilled" && value.receipt,
+      ).length,
+      3,
+    );
+    assert.match(
+      staged.find(({ status }) => status === "rejected").reason.message,
+      /VIDEO_TURN_LIMIT/,
+    );
+    assert(
+      (await read(second, rewatch)).content.some(
+        ({ type }) => type === "image",
+      ),
+    );
+  });
 });
 
 test("actual FFmpeg rotation and dimensions drive the portrait grid and detail frames", async (t) => {
@@ -906,26 +1192,43 @@ test("actual FFmpeg rotation and dimensions drive the portrait grid and detail f
   assert.deepEqual(dimensions(detail), [288, 512]);
 });
 
-test("only verified ACP MP4 picture and audio within the measured envelope use the native route", () => {
+test("the effective ACP role supports MP4 up to the shared native byte limit", () => {
   const backend = {
+    id: "test-video",
     type: "antigravity",
     cliProtocol: "acp",
     model: "gemini-4-neon-low",
   };
   const clip = {
-    size: 18 * 1024 * 1024,
-    info: { mp4: true, codec: "h264", audio: "aac", duration: 72_000 },
+    size: mediaLimits.nativeVideoBytes,
+    info: { mp4: true, codec: "h264", duration: 76_000 },
   };
-  assert.equal(videoPlan(backend, clip, { action: "overview" }), "native");
+  for (const [global, role] of [
+    ["gemini-4-neon-low", "another-model"],
+    ["another-model", "gemini-4-neon-low"],
+  ]) {
+    const effective = videoBackend(
+      { backendId: backend.id, model: role },
+      { backends: [{ ...backend, model: global }] },
+    );
+    assert.equal(effective.model, role);
+    assert.equal(videoPlan(effective, clip, { action: "overview" }), "native");
+  }
   for (const [candidate, asset, args] of [
     [{ ...backend, cliProtocol: "headless" }, clip, {}],
-    [{ ...backend, model: "another-model" }, clip, {}],
     [{ type: "codex" }, clip, {}],
     [{ type: "dsh" }, clip, {}],
     [backend, { ...clip, size: clip.size + 1 }, {}],
-    [backend, { ...clip, info: { ...clip.info, duration: 72_001 } }, {}],
-    [backend, { ...clip, info: { ...clip.info, codec: "hevc" } }, {}],
-    [backend, { ...clip, info: { ...clip.info, audio: undefined } }, {}],
+    [
+      backend,
+      {
+        ...clip,
+        info: { ...clip.info, duration: mediaLimits.nativeVideoMs + 1 },
+      },
+      {},
+    ],
+    [backend, { ...clip, info: { ...clip.info, mp4: false } }, {}],
+    [backend, { ...clip, source: { fetchAudio() {} } }, {}],
     [backend, clip, { frames: true }],
     [backend, clip, { action: "rewatch" }],
   ])
@@ -933,6 +1236,24 @@ test("only verified ACP MP4 picture and audio within the measured envelope use t
       videoPlan(candidate, asset, { action: "overview", ...args }),
       "frames",
     );
+});
+
+test("chat video tool visibility needs a grant and video delivery capability", () => {
+  const cfg = config(1);
+  const role = cfg.agents[0];
+  role.behavior.imageInput.enabled = false;
+  assert.equal(linkedVideoAvailable(role, "private:30000", cfg), false);
+  role.tools.push("video_read");
+  assert.equal(linkedVideoAvailable(role, "private:30000", cfg), true);
+  cfg.backends[0] = {
+    ...cfg.backends[0],
+    type: "antigravity",
+    cliProtocol: "acp",
+  };
+  assert.equal(linkedVideoAvailable(role, "private:30000", cfg), true);
+  cfg.backends[0].cliProtocol = "headless";
+  assert.equal(linkedVideoAvailable(role, "private:30000", cfg), false);
+  assert.equal(linkedVideoAvailable(role, "@subject", cfg), false);
 });
 
 test("replacing an indexed video defers cleanup until its active reader closes", async (t) => {
@@ -946,18 +1267,34 @@ test("replacing an indexed video defers cleanup until its active reader closes",
   t.after(() => cache.close());
   const first = await prepare();
   cache.put("role/scene/source", first);
-  const release = cache.get("role/scene/source").acquire();
+  const cleanups = new Set();
+  let authorized = true;
+  const check = () => {
+    if (!authorized) throw Error("VIDEO_SOURCE_DENIED");
+  };
+  const pending = first.reference(check, signal, cleanups);
+  const revoked = first.reference(check, signal, cleanups);
+  const aborted = new AbortController();
+  first.reference(check, aborted.signal, cleanups);
   const second = await prepare();
   cache.put("role/scene/source", second);
   assert.equal(cache.get("role/scene/source"), second);
   assert.throws(() => first.acquire(), /VIDEO_SOURCE_UNAVAILABLE/);
   assert.equal((await stat(first.file)).size, first.size);
-  release();
+  aborted.abort();
+  authorized = false;
+  assert.throws(() => revoked.open(), /VIDEO_SOURCE_DENIED/);
+  authorized = true;
+  const stream = pending.open();
+  let size = 0;
+  for await (const chunk of stream) size += chunk.length;
+  assert.equal(size, first.size);
+  assert.equal(cleanups.size, 0);
   await first.drop();
   await assert.rejects(stat(first.file), { code: "ENOENT" });
 });
 
-test("a selected desktop file reaches the role, and detail requires a current overview", async (t) => {
+test("a selected desktop file supports detail before overview and across turns", async (t) => {
   const cfg = config(1);
   cfg.desktopHome = {
     ...cfg.desktopHome,
@@ -1047,9 +1384,10 @@ test("a selected desktop file reaches the role, and detail requires a current ov
         return;
       }
       assert.match(params.prompt, /videoAvailable/);
-      await assert.rejects(
-        params.callTool("video_read", rewatch),
-        /VIDEO_TURN_LIMIT/,
+      const detail = await params.callTool("video_read", rewatch);
+      assert.equal(
+        detail.content.filter(({ type }) => type === "image").length,
+        4,
       );
       const open = await params.callTool("video_read", {
         action: "overview",

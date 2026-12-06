@@ -23,7 +23,7 @@ const options = {
   model: "synthetic",
   effort: "low",
 };
-function fake(overrides = {}) {
+function fake(overrides = {}, updates = []) {
   const calls = [],
     replies = [];
   let killed = false;
@@ -88,6 +88,16 @@ function fake(overrides = {}) {
               }) + "\n",
             );
           }
+          for (const { phase, sessionId = id, update } of updates) {
+            if (msg.method !== phase) continue;
+            child.stdout.write(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                method: "session/update",
+                params: { sessionId, update },
+              }) + "\n",
+            );
+          }
           child.stdout.write(
             typeof result === "string"
               ? result + "\n"
@@ -127,6 +137,55 @@ test("ACP resumes only the supplied session and sets the configured model and ef
   assert.equal(f.calls[2].params.modelId, "synthetic");
   assert.equal(f.calls[3].params.value, "low");
 });
+test("ACP reports only completed native video reads in the active prompt", async () => {
+  const file = "generated.mp4";
+  const update = (toolCallId, status, input, path = file) => ({
+    sessionUpdate: input ? "tool_call" : "tool_call_update",
+    toolCallId,
+    status,
+    ...(input && { kind: "read", rawInput: { Path: path } }),
+  });
+  const f = fake({}, [
+    { phase: "session/load", update: update("loaded", "completed", true) },
+    {
+      phase: "session/prompt",
+      sessionId: "other-session",
+      update: update("foreign", "completed", true),
+    },
+    { phase: "session/prompt", update: update("loaded", "completed") },
+    { phase: "session/prompt", update: update("failed", "in_progress", true) },
+    { phase: "session/prompt", update: update("failed", "failed") },
+    { phase: "session/prompt", update: update("failed", "completed") },
+    {
+      phase: "session/prompt",
+      update: update("completed", "in_progress", true),
+    },
+    { phase: "session/prompt", update: update("completed", "completed") },
+    {
+      phase: "session/prompt",
+      update: update("sample", "completed", true, "sample.jpg"),
+    },
+  ]);
+  const events = [];
+  await runAcp(
+    { ...options, session: id, videoRead: true },
+    "current",
+    (event) => events.push(event),
+    f.launch,
+  );
+  assert.deepEqual(
+    events.filter(({ event }) => event === "media_read_completed"),
+    [
+      { event: "media_read_completed", conversation_id: id, path: file },
+      {
+        event: "media_read_completed",
+        conversation_id: id,
+        path: "sample.jpg",
+      },
+    ],
+  );
+});
+
 test("ACP group turns specify registered routes even if native read and send names are absent", async () => {
   for (const session of [undefined, id]) {
     const f = fake();

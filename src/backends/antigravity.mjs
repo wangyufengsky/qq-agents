@@ -48,7 +48,11 @@ import {
   DESKTOP_SCREEN_VIEW,
 } from "../tools/names.mjs";
 import { VIDEO_READ } from "../multimodal/video-policy.mjs";
-import { mediaLease, mediaSubmitted } from "../tools/media-lease.mjs";
+import {
+  mediaLease,
+  mediaSubmitted,
+  videoOriginal,
+} from "../tools/media-lease.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1348,6 +1352,8 @@ export class AntigravityBackend {
       if (req.method !== "POST" || req.url !== "/call") return reply(404, {});
       /** @type {import("./session-contract.mjs").ToolSpec | undefined} */
       let spec;
+      /** @type {any} */
+      let result;
       try {
         let body = "";
         for await (const part of req) {
@@ -1386,7 +1392,6 @@ export class AntigravityBackend {
           return params.callTool(name, args || {});
         });
         pending.add(accepted);
-        let result;
         try {
           result = await accepted;
         } finally {
@@ -1395,6 +1400,8 @@ export class AntigravityBackend {
         if (!live || params.signal.aborted) return reply(410, {});
         // ACP can replace large textual MCP results with a file path. The
         // model must receive the inline review page before it can act on it.
+        const acpVideo =
+          this.config.cliProtocol === "acp" && name === VIDEO_READ;
         const inlineChatInput =
           this.config.cliProtocol === "acp" &&
           ((result && typeof result === "object" && "preparation" in result) ||
@@ -1414,7 +1421,7 @@ export class AntigravityBackend {
               name !== DESKTOP_SCREEN_VIEW ||
               value.isError
             )
-              return media.fromTool(value, params.signal);
+              return media.fromTool(value, params.signal, acpVideo);
             const content = value.content;
             const images = content.filter(
               (/** @type {any} */ item) => item.type === "image",
@@ -1454,10 +1461,11 @@ export class AntigravityBackend {
         );
         if (!live || params.signal.aborted) return reply(410, {});
         if (frame && !content.isError) screenFrame = frame;
-        res.once("finish", () => {
-          if (live && !params.signal.aborted)
-            params.commitToolOutput?.(receipt, toolOutputText(content));
-        });
+        if (!acpVideo)
+          res.once("finish", () => {
+            if (live && !params.signal.aborted)
+              params.commitToolOutput?.(receipt, toolOutputText(content));
+          });
         reply(200, content);
       } catch (error) {
         const { wire: content, receipt } = await finalizeMcpOutput(
@@ -1480,6 +1488,8 @@ export class AntigravityBackend {
             params.commitToolOutput?.(receipt, toolOutputText(content));
         });
         reply(200, content);
+      } finally {
+        result?.[videoOriginal]?.dispose();
       }
     });
     await new Promise((resolve, reject) => {
@@ -1590,6 +1600,17 @@ export class AntigravityBackend {
                   signature,
                 });
               }
+            } else if (event.event === "media_read_completed") {
+              if (
+                acp &&
+                live &&
+                initialized &&
+                !terminal &&
+                !params.signal.aborted &&
+                event.conversation_id === initializedId &&
+                typeof event.path === "string"
+              )
+                media.completeRead(event.path);
             } else if (event.event === "step_update") {
               const step = event.step_update;
               if (

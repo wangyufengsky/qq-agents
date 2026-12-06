@@ -31,7 +31,7 @@ export function antigravityToolAllowed(
         stat.size === file.bytes &&
         stat.size <=
           (file.kind === "video"
-            ? mediaLimits.videoBytes
+            ? mediaLimits.nativeVideoBytes
             : mediaLimits.animationBytes) &&
         fs.realpathSync(file.path) === file.path &&
         stat.dev === file.dev &&

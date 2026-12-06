@@ -7,6 +7,7 @@ import {
   mediaAccess,
   mediaLease,
   mediaOriginal,
+  mediaSubmitted,
   videoOriginal,
 } from "../tools/media-lease.mjs";
 import { animationFormat } from "../multimodal/image-format.mjs";
@@ -31,7 +32,7 @@ export class AntigravityMedia {
     this.acp = acp;
     /** @type {string | null} */
     this.directory = null;
-    /** @type {{grant: Grant, check: (() => void) | null}[]} */
+    /** @type {{grant: Grant, check: (() => void) | null, submitted?: () => void, identity?: symbol}[]} */
     this.files = [];
     this.delivered = 0;
     this.bytes = 0;
@@ -76,8 +77,8 @@ export class AntigravityMedia {
       }
     });
   }
-  /** @param {any} result @param {AbortSignal} signal */
-  async fromTool(result, signal) {
+  /** @param {any} result @param {AbortSignal} signal @param {boolean} [video] */
+  async fromTool(result, signal, video = false) {
     if (this.closed || signal.aborted) throw Error("ANTIGRAVITY_TURN_INACTIVE");
     if (result.isError) return result;
     const access =
@@ -87,47 +88,57 @@ export class AntigravityMedia {
             if (!result[mediaLease]()) throw Error("ANTIGRAVITY_TURN_INACTIVE");
           }
         : null);
-    access?.();
     if (this.acp && result[videoOriginal]) {
-      /** @type {import("../multimodal/contract.mjs").MediaAsset<"video">} */
+      /** @type {import("../multimodal/contract.mjs").MediaAsset<"video"> & {identity: symbol, dispose: () => void}} */
       const asset = result[videoOriginal];
-      if (this.delivered >= 32 || this.bytes + asset.size > 64 * 1024 * 1024)
-        throw Error("ANTIGRAVITY_MEDIA_LIMIT");
-      const file = path.join(this.prepare(), `video-${randomUUID()}.mp4`);
-      this.delivered++;
-      this.bytes += asset.size;
       try {
-        const { bytes } = await writeMediaStream(asset.open(), file, {
-          signal,
-          maxBytes: asset.size,
-        });
-        if (bytes !== asset.size) throw Error("ANTIGRAVITY_MEDIA_FAILED");
-        if (this.closed || signal.aborted)
-          throw Error("ANTIGRAVITY_TURN_INACTIVE");
         access?.();
-        fs.chmodSync(file, 0o400);
-        const { dev, ino, mtimeMs } = fs.statSync(file);
-        this.files.push({
-          grant: { kind: "video", path: file, bytes, dev, ino, mtimeMs },
-          check: access,
-        });
-      } catch (error) {
-        this.delivered--;
-        this.bytes -= asset.size;
-        fs.rmSync(file, { force: true });
-        throw error;
+        const existing = this.files.find(
+          ({ identity }) => identity === asset.identity,
+        );
+        if (existing) {
+          existing.check = access;
+          existing.submitted = result[mediaSubmitted];
+          return this.#videoPath(result, existing.grant.path);
+        }
+        if (
+          asset.size > mediaLimits.nativeVideoBytes ||
+          this.delivered >= 32 ||
+          this.bytes + asset.size > 64 * 1024 * 1024
+        )
+          throw Error("ANTIGRAVITY_MEDIA_LIMIT");
+        const file = path.join(this.prepare(), `video-${randomUUID()}.mp4`);
+        this.delivered++;
+        this.bytes += asset.size;
+        try {
+          const { bytes } = await writeMediaStream(asset.open(), file, {
+            signal,
+            maxBytes: asset.size,
+          });
+          if (bytes !== asset.size) throw Error("ANTIGRAVITY_MEDIA_FAILED");
+          if (this.closed || signal.aborted)
+            throw Error("ANTIGRAVITY_TURN_INACTIVE");
+          access?.();
+          fs.chmodSync(file, 0o400);
+          const { dev, ino, mtimeMs } = fs.statSync(file);
+          this.files.push({
+            grant: { kind: "video", path: file, bytes, dev, ino, mtimeMs },
+            check: access,
+            submitted: result[mediaSubmitted],
+            identity: asset.identity,
+          });
+        } catch (error) {
+          this.delivered--;
+          this.bytes -= asset.size;
+          fs.rmSync(file, { force: true });
+          throw error;
+        }
+        return this.#videoPath(result, file);
+      } finally {
+        asset.dispose();
       }
-      return {
-        ...result,
-        content: [
-          ...result.content,
-          {
-            type: "text",
-            text: `Video with audio: call native read_file with Path=${JSON.stringify(file)} in this turn to inspect the exact file. The path and metadata contain no video evidence.`,
-          },
-        ],
-      };
     }
+    access?.();
 
     /** @type {{asset: Image, frames: boolean} | undefined} */
     const original = this.acp ? result[mediaOriginal] : undefined;
@@ -177,6 +188,7 @@ export class AntigravityMedia {
         created.push({
           grant: { path: file, bytes: asset.bytes.length, dev, ino, mtimeMs },
           check,
+          submitted: this.acp && video ? result[mediaSubmitted] : undefined,
         });
       }
     } catch (error) {
@@ -215,6 +227,27 @@ export class AntigravityMedia {
         }),
       ],
     };
+  }
+  /** @param {any} result @param {string} file */
+  #videoPath(result, file) {
+    return {
+      ...result,
+      content: [
+        ...result.content,
+        {
+          type: "text",
+          text: `Call native read_file with Path=${JSON.stringify(file)} in this turn to inspect this video. The path and metadata contain no video evidence.`,
+        },
+      ],
+    };
+  }
+  /** @param {string} path */
+  completeRead(path) {
+    const file = this.files.find(({ grant }) => grant.path === path);
+    if (!file?.submitted) return;
+    const submitted = file.submitted;
+    file.submitted = undefined;
+    submitted();
   }
   catalog() {
     this.files = this.files.filter(({ grant, check }) => {

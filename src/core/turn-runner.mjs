@@ -3,6 +3,7 @@ import { DisclosureReads } from "./disclosure-reads.mjs";
 import { requestWorldProposalDispatch } from "./world-proposal-dispatch.mjs";
 import { startTypingIndicator } from "./typing-indicator.mjs";
 import { prepareMessageImages } from "./message-images.mjs";
+import { releaseVideoTransfers } from "../multimodal/video-assets.mjs";
 import { randomUUID } from "node:crypto";
 import { WORLD } from "./world-scope.mjs";
 import { SUBJECT } from "./lifecycle.mjs";
@@ -571,6 +572,7 @@ export class TurnRunner {
         );
       }
       finishRecallOpening(runtime, ctx, outcome);
+      releaseVideoTransfers(ctx);
       runtime.capabilities.delete(ctx.token);
       try {
         try {

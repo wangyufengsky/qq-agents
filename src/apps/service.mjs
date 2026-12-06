@@ -408,13 +408,14 @@ export class AppBrowsing {
       ctx.requestEvents?.has(event.id) &&
       this.runtime.toolsForContext(a, ctx).includes(VIDEO_READ) &&
       currentHumanRequest(this.runtime, ctx, event.id);
-    const videoOverviews = current
-      ? videoLinks(current).map((_, linkIndex) => ({
-          sourceId: event.id,
-          action: "overview",
-          linkIndex,
-        }))
-      : [];
+    const videoOverviews =
+      current && a.apps.platforms.includes("bilibili")
+        ? videoLinks(current).map((_, linkIndex) => ({
+            sourceId: event.id,
+            action: "overview",
+            linkIndex,
+          }))
+        : [];
     return {
       ...(videoOverviews.length && { videoOverviews }),
       items: parseCards(event.payload?.segments).map((card) =>

@@ -1,4 +1,5 @@
 import { mediaLimits } from "../multimodal/limits.mjs";
+import { releaseVideoTransfers } from "../multimodal/video-assets.mjs";
 import {
   requestWorldProposalDispatch,
   SUBJECT_SOURCE_FEEDBACK_WAKE,
@@ -2652,6 +2653,7 @@ export class DesktopHost {
       pendingFrames.clear();
       try {
         if (ctx) {
+          releaseVideoTransfers(ctx);
           runtime.capabilities.delete(ctx.token);
           // Cancellation stops an already-open browser, including between tool calls.
           await this.browser.finish(ctx)?.catch(() => {});

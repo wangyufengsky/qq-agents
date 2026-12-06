@@ -312,10 +312,10 @@ export class DesktopAttachments {
       };
   }
 
-  videoFor(id, agent, visit) {
+  videoFor(id, agent, visit, held) {
     const entry = this.#entries.get(id);
     return visit && entry?.videoKey && entry.recipients.get(agent) === visit
-      ? this.videoAssets.get(entry.videoKey)
+      ? (held ?? this.videoAssets.get(entry.videoKey))
       : undefined;
   }
 

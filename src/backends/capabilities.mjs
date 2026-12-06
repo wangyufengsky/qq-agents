@@ -25,9 +25,5 @@ export function supportsMessageImages(backend) {
 
 /** @param {any} backend */
 export function supportsNativeVideo(backend) {
-  return (
-    backend?.type === "antigravity" &&
-    backend.cliProtocol === "acp" &&
-    backend.model === "gemini-4-neon-low"
-  );
+  return backend?.type === "antigravity" && backend.cliProtocol === "acp";
 }
