@@ -1,5 +1,5 @@
 import { createAstralAdminChat } from "./astral-admin-chat.mjs";
-import { createAstralChatDrawer } from "./astral-chat-drawer.mjs";
+import { createAstralChatPage } from "./astral-chat-page.mjs";
 import { createAstralCamera } from "./astral-camera.mjs";
 import { byId, createAstralMap, element } from "./astral-map.mjs";
 import { createAstralPlace } from "./astral-place.mjs";
@@ -66,7 +66,7 @@ async function openWorld() {
     onWorld(current, previous) {
       const { scrollX, scrollY } = window;
       worldMap.update(current, previous, camera);
-      chatDrawer.update(current.world);
+      chatPage.update(current);
       renderRoute();
       if (scrollX !== window.scrollX || scrollY !== window.scrollY)
         window.scrollTo(scrollX, scrollY);
@@ -75,7 +75,7 @@ async function openWorld() {
       worldPage.hidden = placePage.hidden = directory.hidden = true;
       directory.open = false;
       renderedLocation = undefined;
-      chatDrawer.clear();
+      chatPage.clear();
       adminChat.clear();
       camera.clear();
       editorSlot.close?.();
@@ -97,20 +97,20 @@ async function openWorld() {
   const adminChat = createAstralAdminChat({
     credential: data.authorizedToken,
     hideAccess: data.hideAccess,
-    residentName: (id) => worldMap.residentNames.get(id) ?? id,
-    markSeen: (id, seq) => chatDrawer.markSeen(id, seq),
-    openDrawer: (id) => chatDrawer.open(id),
+    readResident: (id) => chatPage.readResident(id),
+    onLatest: (id, seq) => chatPage.onLatest(id, seq),
+    markSeen: (id, seq) => chatPage.markSeen(id, seq),
   });
-  const chatDrawer = createAstralChatDrawer({
+  const chatPage = createAstralChatPage({
     chat: adminChat,
     credential: data.authorizedToken,
-    visiblePlace: astralPlaceId,
+    onUnreadChange: () => place.updateChatPreview(),
   });
   const place = createAstralPlace({
     placePage,
     data,
     editorSlot,
-    adminChat,
+    chatPage,
     routePlace: astralPlaceId,
     announce,
     directory,
@@ -127,16 +127,23 @@ async function openWorld() {
       place.clearFeedback();
     }
     const inPlace = Boolean(bookmark.id);
-    const enteringMap = worldPage.hidden && !inPlace;
+    const wasInPlace = !placePage.hidden;
+    const enteringMap = worldPage.hidden && !inPlace && !bookmark.chat;
     gate.hidden = true;
     directory.hidden = false;
     if (bookmark.missingRoom) announce("这个书签没有可用的居民房间。");
-    worldPage.hidden = inPlace;
+    chatPage.route(bookmark.chat, bookmark.id);
+    worldPage.hidden = inPlace || Boolean(bookmark.chat);
     placePage.hidden = !inPlace;
-    byId("astral-world-link").setAttribute(
-      "aria-current",
-      inPlace ? "location" : "page",
-    );
+    const worldLink = byId("astral-world-link");
+    const chatLink = byId("astral-chat-open");
+    if (bookmark.chat) {
+      worldLink.removeAttribute("aria-current");
+      chatLink.setAttribute("aria-current", "page");
+    } else {
+      worldLink.setAttribute("aria-current", inPlace ? "location" : "page");
+      chatLink.removeAttribute("aria-current");
+    }
 
     let heading = byId("astral-world-title");
     if (inPlace) {
@@ -149,11 +156,21 @@ async function openWorld() {
         place.focusStudy(bookmark.focus)
       )
         return;
-    } else if (enteringMap) {
-      place.clear();
-      camera.fitIfFitted();
+    } else {
+      if (wasInPlace) place.clear();
+      if (enteringMap) camera.fitIfFitted();
+      if (bookmark.chat) heading = byId("astral-chat-title");
     }
-    if (focus && !bookmark.open) {
+    if (
+      focus &&
+      !bookmark.open &&
+      !(
+        bookmark.chat &&
+        document.activeElement.matches(
+          ".astral-chat textarea, #astral-chat-directory a, #astral-chat-directory-toggle, #astral-chat-search",
+        )
+      )
+    ) {
       window.scrollTo(0, 0);
       heading.focus({ preventScroll: true });
     }
@@ -168,7 +185,6 @@ async function openWorld() {
       history.replaceState(null, "", event.oldURL);
       return;
     }
-    chatDrawer.close();
     renderRoute(true);
   });
   await data.refresh();

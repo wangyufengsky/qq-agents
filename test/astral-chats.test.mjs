@@ -159,6 +159,18 @@ test("authenticated world chat covers every real place, delivery receipts, condi
     deliveredCount: 1,
     wakeTargets: [b],
   });
+  const timeline = await (await get(page)).json();
+  const newest = timeline.messages.at(-1);
+  assert.equal(timeline.latestSeq, saved.worldReceipt.eventSeq);
+  assert.equal(newest.eventSeq, saved.worldReceipt.eventSeq);
+  assert.equal(newest.wallMs, f.now());
+  const currentDirectory = await (await get("/api/gaia/chats")).json();
+  const summary = currentDirectory.places.find(
+    ({ id }) => id === "garden",
+  ).chatSummary;
+  assert.equal(summary.lastSeq, newest.eventSeq);
+  assert.equal(summary.lastAtMs, newest.wallMs);
+  assert.equal(summary.preview, newest.text);
   const gardenTag = (await get(page)).headers.get("etag");
   const directoryTag = (await get("/api/gaia/chats")).headers.get("etag");
   assert.notEqual(directoryTag, oldDirectory);

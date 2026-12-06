@@ -63,7 +63,8 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.addInitScript(() => {
     const setTimeout = window.setTimeout.bind(window);
     window.setTimeout = (callback, delay, ...args) => {
-      if (delay === 10_000) window.pollAstralWorld ??= callback;
+      if (delay === 10_000 && callback.name === "refresh")
+        window.pollAstralWorld ??= callback;
       return setTimeout(callback, delay, ...args);
     };
   });
@@ -779,11 +780,12 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   );
   await page.goto(base + "/home-space/#place/admin-room");
   await page.reload();
-  const firstMessage = page.locator("#astral-place").getByText("合成桌边便签");
+  await page.getByRole("button", { name: "打开现场对话" }).click();
+  const floating = page.locator("#astral-chat-window");
+  const firstMessage = floating.getByText("合成桌边便签");
   await firstMessage.waitFor();
   const existingMessage = await firstMessage.elementHandle();
-  await page.getByRole("button", { name: "加入对话" }).click();
-  const draft = page.getByRole("textbox", { name: "管理员发言" });
+  const draft = floating.getByRole("textbox", { name: "管理员发言" });
   await draft.fill("本地草稿");
   const draftNode = await draft.elementHandle();
   const roomScene = await page
@@ -793,7 +795,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     { requestId: "browser-desk-note-new", text: "新增合成便签" },
     () => {},
   );
-  await page.locator("#astral-place").getByText("新增合成便签").waitFor();
+  await floating.getByText("新增合成便签").waitFor();
   assert.equal(
     await firstMessage.evaluate((node, old) => node === old, existingMessage),
     true,

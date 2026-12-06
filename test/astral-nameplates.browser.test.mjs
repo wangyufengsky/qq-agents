@@ -123,6 +123,18 @@ test("authorized Astral rooms display live public taglines without enrolling the
     .locator("#astral-place")
     .getByRole("heading", { name: roomTitle })
     .waitFor();
+  const ownerProfile = room.locator("#astral-place").getByRole("link", {
+    name: ownerName,
+    exact: true,
+  });
+  assert.equal(
+    await ownerProfile.getAttribute("href"),
+    "/?view=atlas&agentId=" + owner,
+  );
+  assert.equal(
+    await room.getByRole("button", { name: "打开现场对话" }).count(),
+    0,
+  );
   const hallSign = '#astral-place [data-instance="sign-agent-1"]';
   const roomSign = '#astral-place [data-instance="nameplate"]';
   const screens = [
@@ -389,6 +401,8 @@ test("authorized Astral rooms display live public taglines without enrolling the
     (await room.locator("#astral-place").textContent()).includes(expires),
     false,
   );
+  await ownerProfile.click();
+  await room.waitForURL(origin + "/?view=atlas&agentId=" + owner);
   assert.deepEqual(errors, []);
   assert.equal(runtime.jobs.size, 0);
 });

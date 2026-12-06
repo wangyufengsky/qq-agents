@@ -1,4 +1,10 @@
-import { astralHref, hallPageSize, ownedAstralRoom } from "./home-router.mjs";
+import {
+  astralHref,
+  atlasHref,
+  hallPageSize,
+  ownedAstralRoom,
+} from "./home-router.mjs";
+import { doorLabel } from "./astral-admin-chat.mjs";
 import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import {
@@ -7,7 +13,7 @@ import {
   panel,
   placeHref,
   row,
-  updateResidentRows,
+  updateRows,
 } from "./astral-map.mjs";
 
 const gardenStyles = ["/garden-art/art.css"];
@@ -46,6 +52,11 @@ function facilityLandmark(node) {
 }
 
 function placeLandmark(node) {
+  if (node.id === "astral-place-chat-open") return "#astral-place-chat-open";
+  if (node.dataset.residentId)
+    return `[data-resident-id="${CSS.escape(node.dataset.residentId)}"]`;
+  if (node.dataset.chatMember)
+    return `[data-chat-member="${CSS.escape(node.dataset.chatMember)}"]`;
   const landmark = facilityLandmark(node);
   if (landmark) return landmark;
   if (node.matches("[data-astral-design-trigger]"))
@@ -71,8 +82,7 @@ function actionHref(place, action) {
       "&facility=" +
       facilityDefinition(action.slice(9)).gardenView
     );
-  if (action.startsWith("resident:"))
-    return "/?view=atlas&agentId=" + encodeURIComponent(action.slice(9));
+  if (action.startsWith("resident:")) return atlasHref(action.slice(9));
   return action === "garden" ? gardenHref(place) : areaAction(action)?.href;
 }
 
@@ -111,7 +121,7 @@ export function createAstralPlace({
   placePage,
   data,
   editorSlot,
-  adminChat,
+  chatPage,
   routePlace,
   announce,
   directory,
@@ -299,15 +309,36 @@ export function createAstralPlace({
         sceneCleanup?.();
         sceneCleanup = newPets ? bindAstralPets(scene) : undefined;
       }
-      updateResidentRows(
+      updateRows(
         residentList,
         place.residents.map(({ id, name }) => ({
           key: id,
           name,
-          href: "/?view=atlas&agentId=" + encodeURIComponent(id),
         })),
+        ({ key, name }, item) => {
+          if (!item) {
+            item = element("li", { "data-key": key });
+            if (placeView.preview) {
+              const mention = element("button", {
+                type: "button",
+                "data-chat-member": key,
+              });
+              mention.onclick = () => chatPage.openFloat(place, mention, key);
+              item.append(
+                mention,
+                element(
+                  "a",
+                  { href: atlasHref(key), class: "astral-chat-control" },
+                  "档案",
+                ),
+              );
+            } else item.append(element("a", { href: atlasHref(key) }));
+          }
+          item.firstElementChild.textContent = name;
+          return item;
+        },
       );
-      attendees.hidden = !place.residents.length && !placeView.disposeChat;
+      attendees.hidden = !place.residents.length && !placeView.preview;
       nobody.hidden = Boolean(place.residents.length);
       placeView.residents = residents;
     }
@@ -315,22 +346,19 @@ export function createAstralPlace({
     const { door } = place;
     placeView.door.hidden = !door;
     if (door) {
-      const mode = {
-        off: "关闭",
-        welcome: "欢迎敲门",
-        always: "随时欢迎",
-        busy: "勿扰",
-      };
-      const label = [
-        mode[door.mode],
-        door.online ? "桌面在线" : "桌面离线",
-        door.pending ? `${door.pending} 位居民正在敲门` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      const label = doorLabel(door);
       if (placeView.sign.textContent !== label)
         placeView.sign.textContent = label;
     }
+    updateChatPreview();
+  }
+
+  function updateChatPreview() {
+    if (!placeView?.preview) return;
+    const placeId = placePage.dataset.placeId;
+    const { text, dot } = placeView.preview;
+    text.textContent = chatPage.summary(placeId)?.preview ?? "暂无消息";
+    dot.hidden = !chatPage.unread(placeId);
   }
 
   function renderPlace(place, navigation, hall) {
@@ -405,6 +433,14 @@ export function createAstralPlace({
       gardenArt,
       onActivate(action, detail) {
         const { world, places, viewPlaces } = data.current;
+        if (action.startsWith("resident:") && places.has(place.id)) {
+          const id = action.slice(9);
+          const resident = stage.querySelector(
+            `[data-resident-id="${CSS.escape(id)}"]`,
+          );
+          chatPage.openFloat(place, resident, id);
+          return;
+        }
         const trigger = stage.querySelector(
           `[data-instance="${CSS.escape(detail?.id || "")}"]`,
         );
@@ -457,12 +493,10 @@ export function createAstralPlace({
     aside.append(door);
     const attendees = panel("当前在场");
     const nobody = element("p", {}, "屋内暂无居民");
-    const residentList = element("ul", { class: "astral-list" });
+    const residentList = element("ul", {
+      class: "astral-list astral-chat-members",
+    });
     attendees.append(nobody, residentList);
-    const existingChat =
-      placeView?.chatPlaceId === place.id ? placeView : undefined;
-    const chatRoot =
-      existingChat?.chatRoot ?? element("div", { class: "astral-place-chat" });
     placeView = {
       scene,
       subtitle,
@@ -473,20 +507,25 @@ export function createAstralPlace({
       residentList,
     };
     if (data.current.places.has(place.id)) {
-      aside.append(chatRoot);
-      placeView.chatPlaceId = place.id;
-      placeView.chatRoot = chatRoot;
-      placeView.disposeChat =
-        existingChat?.disposeChat ??
-        adminChat.mount(chatRoot, {
-          placeId: place.id,
-          worldId: data.current.world.worldId,
-          title: "现场对话",
-          sidebar: true,
-          visible: () =>
-            !placePage.hidden &&
-            !document.querySelector("#astral-chat-drawer[open]"),
-        });
+      const preview = panel("现场对话");
+      preview.classList.add("astral-chat-preview");
+      const text = element("p");
+      const dot = element("span", {
+        class: "astral-unread",
+        title: "有新消息",
+        "aria-label": "有新消息",
+        hidden: "",
+      });
+      preview.firstElementChild.append(dot);
+      const open = element(
+        "button",
+        { type: "button", id: "astral-place-chat-open" },
+        "打开现场对话",
+      );
+      open.onclick = () => chatPage.openFloat(place, open);
+      preview.append(text, open);
+      aside.append(preview);
+      placeView.preview = { text, dot };
     }
     const actions = placeActions(place);
     const canDesign = place.canDesign === true;
@@ -590,6 +629,17 @@ export function createAstralPlace({
       aside.append(facilities);
     }
     aside.append(attendees);
+    if (!placeView.preview && place.ownerAgentId) {
+      const owner = panel("房主");
+      owner.append(
+        element(
+          "a",
+          { href: atlasHref(place.ownerAgentId), class: "astral-chat-control" },
+          place.ownerName,
+        ),
+      );
+      aside.append(owner);
+    }
     if (area.panels.plots && place.plots.length) {
       const section = panel("花圃");
       const list = element("ul", { class: "astral-list" });
@@ -654,7 +704,6 @@ export function createAstralPlace({
     if (!place) {
       sceneCleanup?.();
       sceneCleanup = undefined;
-      placeView?.disposeChat?.();
       placeView = undefined;
       heading = renderPlace();
     } else {
@@ -691,7 +740,6 @@ export function createAstralPlace({
           placeLandmark(document.activeElement);
         sceneCleanup?.();
         sceneCleanup = undefined;
-        if (placeView?.chatPlaceId !== place.id) placeView?.disposeChat?.();
         heading = renderPlace(place, navigation, hall);
         placeView.structure = structure;
         if (placeView.scene.querySelector("[data-astral-pet]"))
@@ -732,10 +780,16 @@ export function createAstralPlace({
   function clear() {
     sceneCleanup?.();
     sceneCleanup = undefined;
-    placeView?.disposeChat?.();
     placeView = undefined;
     placePage.replaceChildren();
   }
 
-  return { update, clear, clearFeedback, focusStudy, openBookmark };
+  return {
+    update,
+    clear,
+    clearFeedback,
+    focusStudy,
+    openBookmark,
+    updateChatPreview,
+  };
 }

@@ -120,6 +120,17 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
 
   await go(home + "#room/agent-0", roomHash);
   assert.equal(await place.locator("h1").textContent(), room.name);
+  const conversationHash = "#chat/place/" + encodeURIComponent(room.id);
+  await page.goto(home + conversationHash);
+  const conversation = page.locator("#astral-chat-pane");
+  await conversation
+    .getByRole("heading", { name: room.name, exact: true })
+    .waitFor();
+  assert.equal(new URL(page.url()).hash, conversationHash);
+  await conversation.getByRole("link", { name: "进入实景" }).click();
+  await page.waitForURL(home + roomHash);
+  await place.waitFor();
+
   for (const focus of ["desk", "shelf"]) {
     await go(home + "#study/" + focus, "?focus=" + focus + "#place/study");
     await page.waitForFunction(

@@ -38,20 +38,15 @@
           <span><strong>星屿</strong><small>GAIA HORIZON</small></span>
         </a>
         <nav aria-label="星屿导航">
-          <a id="astral-world-link" href="#world">星屿世界</a>
+          <a id="astral-world-link" href="#world">星图漫游</a>
+          <a id="astral-chat-open" href="#chat" hidden>
+            世界会话
+            <span id="astral-chat-dot" class="astral-unread" hidden></span>
+          </a>
           <a href="/?view=atlas">角色图谱</a>
           <a href="/home-space/stories/?shelf=library">故事书架</a>
         </nav>
         <div class="astral-header-end">
-          <button
-            id="astral-chat-open"
-            type="button"
-            aria-haspopup="dialog"
-            hidden
-          >
-            世界对话
-            <span id="astral-chat-dot" aria-hidden="true" hidden></span>
-          </button>
           <details id="astral-home-directory" hidden>
             <summary>小窝目录</summary>
             <ul>
@@ -132,45 +127,57 @@
             <p id="astral-topology-status" role="status"></p>
             <ul id="astral-places" class="astral-list"></ul>
             <div id="astral-residents"></div>
-            <section id="astral-active-chats" hidden>
-              <h2>近期活跃对话</h2>
-              <ul class="astral-chat-directory"></ul>
-            </section>
           </aside>
         </section>
         <section id="astral-place" class="astral-place" hidden></section>
-      </main>
-      <dialog
-        id="astral-chat-drawer"
-        class="astral-dialog"
-        aria-labelledby="astral-chat-title"
-      >
-        <div class="astral-room-dialog-head">
-          <h2 id="astral-chat-title">世界对话</h2>
-          <button
-            id="astral-chat-close"
-            type="button"
-            aria-label="关闭世界对话"
-          >
-            ×
-          </button>
-        </div>
-        <div class="astral-chat-layout">
-          <nav aria-label="对话目录">
-            <label
-              >筛选
-              <select id="astral-chat-filter">
-                <option value="all">全部</option>
-                <option value="place">场所</option>
-                <option value="visit">串门</option>
-              </select></label
-            >
-            <p id="astral-chat-directory-status" role="status"></p>
-            <ul id="astral-chat-directory" class="astral-chat-directory"></ul>
+        <section
+          id="astral-chat-page"
+          aria-labelledby="astral-chat-title"
+          hidden
+        >
+          <nav aria-labelledby="astral-chat-title">
+            <div class="astral-chat-directory-heading">
+              <h1 id="astral-chat-title" tabindex="-1">世界会话</h1>
+              <button
+                id="astral-chat-directory-toggle"
+                type="button"
+                aria-expanded="false"
+                aria-controls="astral-chat-directory-controls"
+              >
+                会话目录
+              </button>
+            </div>
+            <div id="astral-chat-directory-controls">
+              <input
+                id="astral-chat-search"
+                type="search"
+                aria-label="搜索会话"
+                placeholder="搜索会话"
+              />
+              <div id="astral-chat-filter" role="group" aria-label="筛选会话">
+                <button type="button" data-filter="all" aria-pressed="true">
+                  全部
+                </button>
+                <button type="button" data-filter="place" aria-pressed="false">
+                  场所
+                </button>
+                <button type="button" data-filter="visit" aria-pressed="false">
+                  串门
+                </button>
+              </div>
+              <p id="astral-chat-directory-status" role="status"></p>
+              <p id="astral-chat-empty" hidden>没有匹配的会话。</p>
+              <ul id="astral-chat-directory" class="astral-chat-directory"></ul>
+            </div>
           </nav>
           <div id="astral-chat-pane"></div>
-        </div>
-      </dialog>
+          <aside id="astral-chat-context" hidden></aside>
+        </section>
+      </main>
+      <dialog
+        id="astral-chat-window"
+        aria-labelledby="astral-chat-window-title"
+      ></dialog>
       <dialog
         id="astral-furniture"
         class="astral-dialog"

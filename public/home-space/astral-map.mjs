@@ -102,7 +102,6 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   byId("astral-residents").append(worldResidents);
 
   let topology, residentDirectory;
-  let residentNames = new Map();
   let islands = new Map();
   let previews = new Map();
   let connectedLines = new Map();
@@ -226,7 +225,6 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     const signature = JSON.stringify(entries);
     if (signature === residentDirectory) return;
     residentDirectory = signature;
-    residentNames = new Map(entries.map(({ key, name }) => [key, name]));
     updateResidentRows(worldResidentList, entries);
     worldResidents.hidden = !entries.length;
   }
@@ -293,7 +291,6 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     newIslands.clear();
     topology = undefined;
     residentDirectory = undefined;
-    residentNames.clear();
     islands.clear();
     previews.clear();
     connectedLines.clear();
@@ -346,8 +343,5 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     clear,
     paintIsland,
     focusIsland,
-    get residentNames() {
-      return residentNames;
-    },
   };
 }

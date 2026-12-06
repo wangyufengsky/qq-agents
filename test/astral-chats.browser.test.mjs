@@ -1,9 +1,11 @@
-/* global document, window, getComputedStyle */
+/* global document, window, getComputedStyle, KeyboardEvent */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { PORCH } from "../src/gaia/resident-signals.mjs";
 import { createServer } from "../src/server.mjs";
 import { config, fixture } from "./helpers.mjs";
 
@@ -36,23 +38,27 @@ async function launch(t, viewport = { width: 1280, height: 860 }) {
   );
   const goto = (place) =>
     page.goto(base + "/home-space/" + (place ? "#place/" + place : ""));
+  const gotoHash = (hash) => page.goto(base + "/home-space/" + hash);
   const send = (placeId, text) =>
     runtime.desktopVisits.publishAstralMessage({
       placeId,
       text,
       requestId: randomUUID(),
     });
-  const modal = page.getByRole("dialog", { name: "世界对话" });
+  const chatPage = page.locator("#astral-chat-page");
+  const floating = page.locator("#astral-chat-window");
   return {
     browser,
     page,
-    modal,
+    chatPage,
+    floating,
     base,
     token,
     runtime,
     store,
     errors,
     goto,
+    gotoHash,
     send,
     now: () => now,
     advance: (ms) => {
@@ -61,110 +67,367 @@ async function launch(t, viewport = { width: 1280, height: 860 }) {
   };
 }
 
-test("world chat surfaces, offline room directory, and one shared fast paginator per place", async (t) => {
+test("directory defaults to the desk, pins it above active places, and filters by search", async (t) => {
   const f = await launch(t);
   if (!f) return;
-  const { page, modal } = f;
-  const first = f.send("garden", "先前的合成消息").worldReceipt.eventSeq;
-  const afters = [];
-  page.on("request", (request) => {
-    const url = new URL(request.url());
-    if (
-      url.pathname === "/api/gaia/chats/messages" &&
-      url.searchParams.get("placeId") === "garden"
-    )
-      afters.push(url.searchParams.get("after"));
-  });
-  await f.goto();
-  await page.locator("#astral-chat-dot").waitFor({ state: "visible" });
-  await page
-    .locator("#astral-active-chats")
-    .getByRole("button", { name: /花园/ })
-    .waitFor();
-  const response = page.waitForResponse("**/api/gaia/chats");
-  await page.getByRole("button", { name: /世界对话/ }).click();
-  const directory = await (await response).json();
-  const room = directory.places.find(
-    (place) => place.kind === "room" && !place.chatSummary,
+  const { page, chatPage } = f;
+  f.send("garden", "先前的合成消息");
+  await f.gotoHash("#chat");
+  await chatPage.locator('[data-chat-place="admin-room"]').waitFor();
+  const rows = chatPage.locator("#astral-chat-directory > li");
+  assert.equal(await rows.first().getAttribute("data-key"), "place:admin-room");
+  assert.equal(await rows.nth(1).getAttribute("data-key"), "place:garden");
+  const garden = rows.and(chatPage.locator('[data-key="place:garden"]'));
+  await garden.getByText("先前的合成消息").waitFor();
+  assert.equal(await garden.locator("time").count(), 1);
+  await garden.locator(".astral-present").waitFor();
+  await garden.locator(".astral-unread").waitFor();
+
+  const search = chatPage.getByRole("searchbox", { name: "搜索会话" });
+  await search.fill("先前的合成");
+  assert.equal(await rows.count(), 1);
+  await search.fill("");
+  await chatPage.getByRole("button", { name: "串门", exact: true }).click();
+  await chatPage.getByText("没有匹配的会话。").waitFor();
+  await chatPage.getByRole("button", { name: "场所", exact: true }).click();
+  const room = rows.locator('a[href^="#chat/place/room%3A"]').first();
+  const roomId = decodeURIComponent(
+    (await room.getAttribute("href")).slice("#chat/place/".length),
   );
-  assert.ok(room);
-  await modal.getByRole("button", { name: new RegExp(room.name) }).click();
-  await modal.getByText("这里还没有消息。").waitFor();
-  await modal.getByRole("button", { name: "加入对话" }).click();
-  await modal.getByRole("textbox", { name: "管理员发言" }).fill("空房留言");
-  await modal.getByRole("button", { name: "发言", exact: true }).click();
-  await modal.getByText("空房留言", { exact: true }).waitFor();
-  await modal.getByRole("button", { name: "关闭世界对话" }).click();
-  await f.goto("garden");
-  const sidebar = page.locator("#astral-place .astral-chat");
-  await sidebar.getByRole("heading", { name: "现场对话" }).waitFor();
-  await sidebar.getByText("先前的合成消息", { exact: true }).waitFor();
-  await sidebar.getByRole("button", { name: "在世界对话打开" }).click();
-  await modal
-    .locator(".astral-chat")
-    .getByText("先前的合成消息", { exact: true })
-    .waitFor();
-  const seqs = [];
-  for (let index = 1; index <= 105; index++)
-    seqs.push(f.send("garden", "合成积压 " + index).worldReceipt.eventSeq);
-  await modal.getByText("合成积压 105", { exact: true }).waitFor();
-  assert.deepEqual(
-    await modal
-      .locator(".astral-chat-flow li")
-      .evaluateAll((rows) => rows.map((row) => Number(row.dataset.event))),
-    [first, ...seqs],
+  await room.click();
+  const conversation = chatPage.locator(
+    "[data-chat-place=" + JSON.stringify(roomId) + "]",
   );
-  assert.equal(afters.filter((after) => after === null).length, 1);
-  assert.equal(afters.filter((after) => Number(after) === first).length, 1);
-  assert.equal(afters.filter((after) => Number(after) === seqs[49]).length, 1);
-  assert.equal(afters.filter((after) => Number(after) === seqs[99]).length, 1);
+  await conversation.getByText("这里还没有消息。").waitFor();
+  const input = conversation.getByRole("textbox", { name: "管理员发言" });
+  await input.fill("空房留言");
+  const [published] = await Promise.all([
+    page.waitForResponse("**/api/gaia/chats/send"),
+    conversation.getByRole("button", { name: "发言", exact: true }).click(),
+  ]);
+  assert.equal(published.status(), 200);
+  assert.equal((await published.json()).delivery.placeMode, "empty");
+  await conversation.getByText("已留言", { exact: true }).waitFor();
+  await conversation
+    .locator(".is-admin")
+    .getByText("空房留言", { exact: true })
+    .waitFor();
   assert.deepEqual(f.errors, []);
 });
 
-test("join and observe are local while a mention chip publishes the selected audience", async (t) => {
+test("room conversation is non-modal and carries its draft and mention into the full page", async (t) => {
   const f = await launch(t);
   if (!f) return;
-  const { page, modal } = f;
+  const { page, chatPage, floating } = f;
   const writes = [];
   page.on("request", (request) => {
     if (request.method() === "POST")
       writes.push([new URL(request.url()).pathname, request.postDataJSON()]);
   });
+  const world = f.runtime.gaia.publicWorld();
+  const peer = "agent-1";
+  world.publishResidentSpeech(world.residentPresence(peer), {
+    text: "来自居民的合成现场消息",
+    requestId: randomUUID(),
+  });
   await f.goto("garden");
-  const sidebar = page.locator("#astral-place .astral-chat");
-  await sidebar.getByRole("button", { name: "在世界对话打开" }).click();
-  await modal.getByRole("button", { name: "加入对话" }).waitFor();
+  const preview = page.locator(".astral-chat-preview");
+  await preview.getByText("来自居民的合成现场消息").waitFor();
+  await preview.locator(".astral-unread").waitFor();
+  const resident = page.locator('#astral-place [data-resident-id="agent-1"]');
+  await resident.click();
+  const input = floating.getByRole("textbox", { name: "管理员发言" });
+  await input.waitFor();
   assert.equal(
-    await modal.getByRole("textbox", { name: "管理员发言" }).count(),
-    0,
+    await floating.evaluate((node) => node.matches(":modal")),
+    false,
   );
-  await modal.getByRole("button", { name: "加入对话" }).click();
-  await modal.getByRole("textbox", { name: "管理员发言" }).waitFor();
-  await modal.getByRole("button", { name: "退回旁观" }).click();
+  assert.ok(page.url().endsWith("#place/garden"));
   assert.equal(
-    await modal.getByRole("textbox", { name: "管理员发言" }).count(),
-    0,
+    await input.evaluate((node) => node === document.activeElement),
+    true,
   );
+  await floating
+    .getByRole("button", { name: "取消点名 角色1", exact: true })
+    .waitFor();
+  await page.locator("#astral-home-directory summary").click();
+  assert.equal(
+    await page.locator("#astral-home-directory").evaluate((node) => node.open),
+    true,
+  );
+  await page.locator("#astral-home-directory summary").click();
+  await floating
+    .locator(".is-resident")
+    .getByText("来自居民的合成现场消息")
+    .waitFor();
+  if (process.env.XINGYU_SCREENSHOT_DIR)
+    await page.screenshot({
+      path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "chat-floating.png"),
+    });
+  await page.keyboard.press("Escape");
+  await floating.waitFor({ state: "hidden" });
+  assert.equal(
+    await resident.evaluate((node) => node === document.activeElement),
+    true,
+  );
+
+  await resident.press("Space");
+  await input.waitFor();
+  const title = floating.getByRole("heading");
+  const box = await title.boundingBox();
+  await page.mouse.move(box.x + 20, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  const corner = await floating.boundingBox();
+  assert.deepEqual([corner.x, corner.y], [0, 0]);
+  await title.evaluate((node) => node.scrollIntoView());
+  const moved = await title.boundingBox();
+  await page.mouse.move(moved.x + 20, moved.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(1278, 858);
+  await page.mouse.up();
+  const opposite = await floating.boundingBox();
+  assert.ok(opposite.x + opposite.width <= 1280);
+  assert.ok(opposite.y + opposite.height <= 860);
   assert.deepEqual(writes, []);
-  const countHeard = () =>
-    f.store.db
-      .prepare("SELECT count(*) AS n FROM events WHERE kind='gaia.heard'")
-      .get().n;
-  assert.equal(countHeard(), 0);
-  await modal.getByRole("button", { name: "加入对话" }).click();
-  await modal.getByRole("button", { name: "@角色1", exact: true }).click();
-  await modal
-    .getByRole("textbox", { name: "管理员发言" })
-    .fill("给第二位居民的消息");
-  await modal.getByRole("button", { name: "发言", exact: true }).click();
-  await modal
-    .locator(".astral-chat-flow")
-    .getByText("给第二位居民的消息", { exact: true })
+
+  await input.fill("半句草稿");
+  await floating.getByRole("link", { name: "展开全屏" }).click();
+  await page.waitForURL("**/#chat/place/garden");
+  await floating.waitFor({ state: "hidden" });
+  const fullInput = chatPage.getByRole("textbox", { name: "管理员发言" });
+  assert.equal(await fullInput.inputValue(), "半句草稿");
+  await chatPage.locator('a[href="#chat/place/living"]').click();
+  await chatPage.locator('[data-chat-place="living"]').waitFor();
+  assert.equal(await fullInput.inputValue(), "");
+  await chatPage.locator('a[href="#chat/place/garden"]').click();
+  await chatPage.locator('[data-chat-place="garden"]').waitFor();
+  assert.equal(await fullInput.inputValue(), "半句草稿");
+  await chatPage
+    .getByRole("button", { name: "取消点名 角色1", exact: true })
+    .waitFor();
+  const member = chatPage
+    .locator("#astral-chat-context li")
+    .filter({ hasText: "角色1" });
+  assert.equal(
+    await member.getByRole("link", { name: "档案" }).getAttribute("href"),
+    "/?view=atlas&agentId=agent-1",
+  );
+  assert.equal(
+    await member.getByRole("button").getAttribute("aria-pressed"),
+    "true",
+  );
+  if (process.env.XINGYU_SCREENSHOT_DIR)
+    await page.screenshot({
+      path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "chat-desktop.png"),
+    });
+
+  for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
+    const prevented = await fullInput.evaluate(
+      (node, init) =>
+        !node.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          }),
+        ),
+      options,
+    );
+    assert.equal(prevented, false);
+  }
+  await fullInput.press("End");
+  await fullInput.press("Shift+Enter");
+  await fullInput.press("End");
+  await fullInput.press("a");
+  assert.equal(await fullInput.inputValue(), "半句草稿\na");
+  assert.deepEqual(writes, []);
+
+  const receipt = page.waitForResponse("**/api/gaia/chats/send");
+  await fullInput.press("Enter");
+  const { worldReceipt, delivery } = await (await receipt).json();
+  await chatPage
+    .getByText("已发表 · 当时在场 " + delivery.deliveredCount + " 人")
+    .waitFor();
+  await chatPage
+    .locator('[data-event="' + worldReceipt.eventSeq + '"]')
     .waitFor();
   assert.equal(writes.length, 1);
-  assert.equal(writes[0][0], "/api/gaia/chats/send");
-  assert.deepEqual(writes[0][1].mentions, ["agent-1"]);
-  assert.equal(countHeard(), 0);
+  assert.deepEqual(writes[0][1].mentions, [peer]);
+  assert.deepEqual(delivery.wakeTargets, [peer]);
+  assert.equal(
+    world
+      .placeChat("garden", { limit: 20 })
+      .messages.filter(({ text }) => text === "半句草稿\na").length,
+    1,
+  );
+
+  await chatPage.getByRole("link", { name: "进入实景" }).click();
+  await page.waitForURL("**/#place/garden");
+  await resident.press("Enter");
+  await floating
+    .getByRole("button", { name: "取消点名 角色1", exact: true })
+    .click();
+  await floating.getByRole("button", { name: "关闭现场对话" }).click();
+  assert.equal(
+    await resident.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  await resident.press("Enter");
+  await floating.waitFor();
+  await resident.evaluate((node) => node.remove());
+  await page.keyboard.press("Escape");
+  await floating.waitFor({ state: "hidden" });
+  assert.equal(
+    await page
+      .locator('[data-chat-member="agent-1"]')
+      .evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.deepEqual(f.errors, []);
+});
+
+test("older history, in-flight retry and unread stay with their own conversation", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, chatPage, floating } = f;
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "hidden", {
+      get: () => window.simulateHidden ?? false,
+    });
+  });
+  const world = f.runtime.gaia.publicWorld();
+  const hidden = (value) =>
+    page.evaluate((value) => {
+      window.simulateHidden = value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  for (let i = 1; i <= 55; i++) {
+    f.advance(1000);
+    f.send("garden", "合成历史 " + i);
+  }
+  const afters = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/gaia/chats/messages" &&
+      url.searchParams.get("placeId") === "garden" &&
+      !url.searchParams.has("before")
+    )
+      afters.push(url.searchParams.get("after"));
+  });
+  await f.goto("garden");
+  const preview = page.locator(".astral-chat-preview");
+  await preview.locator(".astral-unread").waitFor();
+  assert.deepEqual(afters, []);
+  await preview.getByRole("button").click();
+  await floating.getByText("合成历史 55", { exact: true }).waitFor();
+  await preview.locator(".astral-unread").waitFor({ state: "hidden" });
+  await floating.getByRole("button", { name: "加载更早消息" }).click();
+  await floating.getByText("合成历史 1", { exact: true }).waitFor();
+  await floating.getByRole("link", { name: "展开全屏" }).click();
+
+  const flow = chatPage.locator(".astral-chat-flow");
+  await flow.getByText("合成历史 55", { exact: true }).waitFor();
+  await flow.evaluate((node) => {
+    node.scrollTop = 150;
+  });
+  await page.waitForFunction(
+    () => document.querySelector(".astral-chat-flow").scrollTop === 150,
+  );
+  await chatPage.locator('a[href="#chat/place/living"]').click();
+  await chatPage.locator('[data-chat-place="living"]').waitFor();
+  await chatPage.locator('a[href="#chat/place/garden"]').click();
+  await chatPage.locator('[data-chat-place="garden"]').waitFor();
+  assert.equal(await flow.evaluate((node) => node.scrollTop), 150);
+  assert.equal(afters.filter((after) => after === null).length, 1);
+  const garden = chatPage.locator('[data-key="place:garden"]');
+  const dot = garden.locator(".astral-unread");
+  await hidden(true);
+  f.advance(1000);
+  f.send("garden", "上翻期间新消息");
+  await hidden(false);
+  await flow.getByText("上翻期间新消息", { exact: true }).waitFor();
+  await dot.waitFor();
+  assert.equal(await flow.evaluate((node) => node.scrollTop), 150);
+  await flow.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await dot.waitFor({ state: "hidden" });
+
+  const backlog = Array.from(
+    { length: 105 },
+    (_, i) => f.send("garden", "合成积压 " + i).worldReceipt.eventSeq,
+  );
+  await flow.getByText("合成积压 104", { exact: true }).waitFor();
+  assert.deepEqual(
+    await flow
+      .locator("li")
+      .evaluateAll((rows) =>
+        rows.slice(-105).map((row) => Number(row.dataset.event)),
+      ),
+    backlog,
+  );
+  assert.ok(afters.includes(String(backlog[49])));
+  assert.ok(afters.includes(String(backlog[99])));
+
+  await hidden(true);
+  const unseen = f.send("living", "后台期间新消息").worldReceipt.eventSeq;
+  await chatPage.locator('a[href="#chat/place/living"]').click();
+  await chatPage.locator('[data-chat-place="living"]').waitFor();
+  assert.equal(
+    await chatPage.locator('[data-event="' + unseen + '"]').count(),
+    0,
+  );
+  await hidden(false);
+  await chatPage.locator('[data-event="' + unseen + '"]').waitFor();
+  await chatPage.locator('a[href="#chat/place/garden"]').click();
+
+  await chatPage
+    .locator("#astral-chat-context")
+    .getByRole("button", { name: "角色1", exact: true })
+    .click();
+  const action = world
+    .observe("agent-1")
+    .availableActions.find(
+      ({ action, target }) => action === "move" && target === PORCH,
+    );
+  assert.ok(action);
+  assert.equal(
+    world.act("agent-1", { ...action, requestId: randomUUID() }).status,
+    "succeeded",
+  );
+  await chatPage
+    .getByRole("button", { name: /取消点名 角色1.*已离场/ })
+    .waitFor();
+  const requests = [];
+  await page.route("**/api/gaia/chats/send", async (route) => {
+    requests.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    if (requests.length === 1) await route.abort();
+    else await route.fulfill({ response });
+  });
+  const input = chatPage.getByRole("textbox", { name: "管理员发言" });
+  await input.fill("回执丢失后的合成发言");
+  await input.press("Enter");
+  await chatPage.getByText(/保留原文可重试/).waitFor();
+  await chatPage.locator('a[href="#chat/place/living"]').click();
+  await chatPage.locator('[data-chat-place="living"]').waitFor();
+  await chatPage.locator('a[href="#chat/place/garden"]').click();
+  await chatPage.locator('[data-chat-place="garden"]').waitFor();
+  assert.equal(await input.inputValue(), "回执丢失后的合成发言");
+  await input.press("Enter");
+  await chatPage.getByText("已发表 · 当时在场 1 人").waitFor();
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(
+    world
+      .placeChat("garden", { limit: 10 })
+      .messages.filter(({ text }) => text === "回执丢失后的合成发言").length,
+    1,
+  );
   assert.deepEqual(f.errors, []);
 });
 
@@ -193,8 +456,8 @@ function seedVisit(f) {
   db.prepare(
     `INSERT INTO habitat_social_visits
     (id,invitation_id,host_agent_id,host_generation,guest_agent_id,guest_generation,room_id,pair_key,status,policy_revision,started_at,expires_at)
-    VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture','browser-fixture-pair','active',1,?,?)`,
-  ).run(id, invitation, host, guest, now, now + 86400000);
+    VALUES(?,?,'agent-0',?,'agent-1',?,'room-fixture',?,'active',1,?,?)`,
+  ).run(id, invitation, host, guest, id, now, now + 86400000);
   const append = (body) =>
     service.store.transaction((now) => {
       const message = randomUUID(),
@@ -222,17 +485,13 @@ function seedVisit(f) {
 test("an open private visit keeps its lease when the directory drops its oldest entry", async (t) => {
   const f = await launch(t);
   if (!f) return;
-  const { page, modal } = f;
+  const { page, chatPage } = f;
   const oldest = seedVisit(f);
   const body = "目录最早会话的合成正文";
   oldest.append(body);
-  const end = oldest.db.prepare(
-    "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
-  );
-  end.run(f.now(), oldest.id);
   for (let index = 1; index < 100; index++) {
     f.advance(1000);
-    end.run(f.now(), seedVisit(f).id);
+    seedVisit(f);
   }
 
   const start = f.now();
@@ -244,11 +503,10 @@ test("an open private visit keeps its lease when the directory drops its oldest 
     await page.clock.runFor(ms);
   }
 
-  await f.goto();
-  await page.getByRole("button", { name: "世界对话", exact: true }).click();
-  await modal.locator("#astral-chat-filter").selectOption("visit");
-  const rows = modal.locator("#astral-chat-directory > li");
-  const oldRow = rows.and(modal.locator(`[data-key="visit:${oldest.id}"]`));
+  await f.gotoHash("#chat");
+  await chatPage.getByRole("button", { name: "串门", exact: true }).click();
+  const rows = chatPage.locator("#astral-chat-directory > li");
+  const oldRow = rows.and(chatPage.locator(`[data-key="visit:${oldest.id}"]`));
   await oldRow.waitFor();
   assert.equal(await rows.count(), 100);
   assert.equal(
@@ -256,11 +514,11 @@ test("an open private visit keeps its lease when the directory drops its oldest 
     "visit:" + oldest.id,
   );
   const reading = page.waitForResponse("**/api/home-social/read");
-  await oldRow.getByRole("button").click();
+  await oldRow.getByRole("link").click();
   const read = await reading;
   assert.equal(read.status(), 200);
   const { auditId } = await read.json();
-  const text = modal.getByText(body, { exact: true });
+  const text = chatPage.getByText(body, { exact: true });
   await text.waitFor();
 
   const newest = seedVisit(f);
@@ -269,7 +527,7 @@ test("an open private visit keeps its lease when the directory drops its oldest 
   const result = await refresh;
   assert.equal(result.status(), 200);
   assert.equal((await result.json()).visits.length, 100);
-  const newRow = rows.and(modal.locator(`[data-key="visit:${newest.id}"]`));
+  const newRow = rows.and(chatPage.locator(`[data-key="visit:${newest.id}"]`));
   await newRow.waitFor();
   assert.equal(await rows.count(), 100);
   assert.equal(await oldRow.count(), 0);
@@ -300,7 +558,7 @@ test("an open private visit keeps its lease when the directory drops its oldest 
 test("social chat renews privately, hides when backgrounded, rereads on expiry and drops late responses", async (t) => {
   const f = await launch(t);
   if (!f) return;
-  const { page, modal } = f;
+  const { page, chatPage } = f;
   const visit = seedVisit(f);
   const start = f.now();
   await page.clock.install({ time: new Date(start) });
@@ -311,11 +569,10 @@ test("social chat renews privately, hides when backgrounded, rereads on expiry a
       get: () => window.simulateHidden ?? false,
     });
   });
-  await f.goto();
-  await page.getByRole("button", { name: "世界对话", exact: true }).click();
-  const entry = modal.getByRole("button", { name: /角色0 · 角色1/ });
+  await f.gotoHash("#chat");
+  const entry = chatPage.getByRole("link", { name: /角色0 · 角色1/ });
   await entry.click();
-  const text = modal.getByText("浏览器合成私聊正文", { exact: true });
+  const text = chatPage.getByText("浏览器合成私聊正文", { exact: true });
   await text.waitFor();
   const audit = () =>
     visit.db
@@ -391,7 +648,7 @@ test("social chat renews privately, hides when backgrounded, rereads on expiry a
   const hiddenRead = page.waitForResponse("**/api/home-social/read");
   await advance(15_000);
   assert.equal((await hiddenRead).status(), 200);
-  await modal.getByText("正文已由管理员隐藏。").waitFor();
+  await chatPage.getByText("正文已由管理员隐藏。").waitFor();
   assert.equal(await text.count(), 0);
 
   const delayed = Promise.withResolvers(),
@@ -402,25 +659,24 @@ test("social chat renews privately, hides when backgrounded, rereads on expiry a
     await allow.promise;
     await route.fulfill({ response });
   });
-  await modal.getByRole("button", { name: "返回往来列表" }).click();
+  await chatPage.getByRole("button", { name: "返回往来列表" }).click();
   await entry.click();
   await delayed.promise;
   await f.goto("garden");
-  await modal.waitFor({ state: "hidden" });
+  await chatPage.waitFor({ state: "hidden" });
   const released = page.waitForResponse("**/api/home-social/read");
   allow.resolve();
   await released;
-  const side = page.locator("#astral-place .astral-chat");
-  await side.getByRole("button", { name: "在世界对话打开" }).click();
-  await modal.locator('.astral-chat[data-chat-place="garden"]').waitFor();
-  assert.equal(await modal.locator(".social-message").count(), 0);
+  await f.gotoHash("#chat/place/garden");
+  await chatPage.locator('.astral-chat[data-chat-place="garden"]').waitFor();
+  assert.equal(await chatPage.locator(".social-message").count(), 0);
   assert.deepEqual(f.errors, []);
 });
 
 test("a privately paged history stays put after an append and rereads the same page after remote moderation", async (t) => {
   const f = await launch(t);
   if (!f) return;
-  const { page, modal } = f,
+  const { page, chatPage } = f,
     visit = seedVisit(f),
     start = f.now();
   const messages = [visit.message];
@@ -460,9 +716,9 @@ test("a privately paged history stays put after an append and rereads the same p
     return result.json();
   };
   async function openSecondPage(target) {
-    const drawer = target.getByRole("dialog", { name: "世界对话" });
-    await target.getByRole("button", { name: "世界对话", exact: true }).click();
-    await drawer.getByRole("button", { name: /角色0 · 角色1/ }).click();
+    const drawer = target.locator("#astral-chat-page");
+    await target.locator("#astral-chat-open").click();
+    await drawer.getByRole("link", { name: /角色0 · 角色1/ }).click();
     await drawer
       .getByRole("button", { name: "下一页消息（重新核验权限）", exact: true })
       .click();
@@ -471,7 +727,7 @@ test("a privately paged history stays put after an append and rereads the same p
   }
   await f.goto();
   await openSecondPage(page);
-  const rows = modal.locator(".social-message .social-body");
+  const rows = chatPage.locator(".social-message .social-body");
   const original = await rows.allTextContents();
   assert.deepEqual(
     original,
@@ -490,7 +746,7 @@ test("a privately paged history stays put after an append and rereads the same p
   assert.deepEqual(await rows.allTextContents(), original);
   assert.equal(reads(), 2);
 
-  const readNew = modal.getByRole("button", {
+  const readNew = chatPage.getByRole("button", {
     name: "读取新消息",
     exact: true,
   });
@@ -499,7 +755,7 @@ test("a privately paged history stays put after an append and rereads the same p
   const continued = await continuation;
   assert.equal(continued.status(), 200);
   assert.equal(continued.request().method(), "POST");
-  await modal.getByText("合成历史页消息 36", { exact: true }).waitFor();
+  await chatPage.getByText("合成历史页消息 36", { exact: true }).waitFor();
   assert.deepEqual(await rows.allTextContents(), [
     ...original,
     "合成历史页消息 36",
@@ -543,15 +799,15 @@ test("a privately paged history stays put after an append and rereads the same p
   assert.notEqual(changed.pageVersion, appended.pageVersion);
   assert.equal(changed.window.state, "expired");
   assert.equal((await read).status(), 200);
-  await modal.getByText("正文已由管理员隐藏。", { exact: true }).waitFor();
-  await modal.getByText(/已到期 · 截止/).waitFor();
+  await chatPage.getByText("正文已由管理员隐藏。", { exact: true }).waitFor();
+  await chatPage.getByText(/已到期 · 截止/).waitFor();
   const latest = [
     ...original.with(1, "正文已由管理员隐藏。"),
     "合成历史页消息 36",
   ];
   assert.deepEqual(await rows.allTextContents(), latest);
   assert.ok(
-    await modal.getByRole("button", { name: "从首条重新读取" }).isVisible(),
+    await chatPage.getByRole("button", { name: "从首条重新读取" }).isVisible(),
   );
   assert.equal(reads(), beforeRefresh + 1);
   const renewed = await renew();
@@ -584,7 +840,8 @@ test("a successful 304 clears a temporary chat polling error and keeps the messa
     await route.continue();
   });
   await f.goto("garden");
-  const chat = page.locator("#astral-place .astral-chat");
+  await page.getByRole("button", { name: "打开现场对话" }).click();
+  const chat = page.locator("#astral-chat-window");
   const message = chat.getByText("持续显示的现场消息", { exact: true });
   await message.waitFor();
   const old = await message.elementHandle();
@@ -604,32 +861,315 @@ test("a successful 304 clears a temporary chat polling error and keeps the messa
   assert.deepEqual(f.errors, []);
 });
 
-test("the narrow drawer has one column, no horizontal overflow and 44px touch controls", async (t) => {
+test("visit deep links wait for the directory and release private detail on routing away", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, chatPage } = f;
+  const visit = seedVisit(f);
+  const expired = seedVisit(f);
+  expired.db
+    .prepare(
+      "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
+    )
+    .run(
+      f.now() - (f.runtime.config.homeSocial.retentionDays + 1) * 86_400_000,
+      expired.id,
+    );
+  let reads = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/api/home-social/read")) reads++;
+  });
+  const pending = Promise.withResolvers();
+  await page.route(
+    "**/api/gaia/chats",
+    async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      const directory = await response.json();
+      assert.equal(
+        JSON.stringify(directory).includes("浏览器合成私聊正文"),
+        false,
+      );
+      await pending.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await f.gotoHash("#chat/visit/" + visit.id);
+  await chatPage.getByText("正在读取会话目录…").waitFor();
+  assert.equal(reads, 0);
+  pending.resolve();
+  await chatPage.getByText("浏览器合成私聊正文", { exact: true }).waitFor();
+  assert.equal(reads, 1);
+  assert.equal(await chatPage.locator("textarea").count(), 0);
+  await chatPage
+    .getByRole("button", { name: "隐藏这条消息（管理操作）" })
+    .waitFor();
+  await f.gotoHash("#chat/visit/" + expired.id);
+  await chatPage.getByText("这次串门已失效或不在当前可用目录中。").waitFor();
+  assert.equal(reads, 1);
+  assert.equal(
+    await page.getByText("浏览器合成私聊正文", { exact: true }).count(),
+    0,
+  );
+  assert.deepEqual(f.errors, []);
+});
+
+test("expanding the room chat keeps the first visible message through wrapping changes", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, chatPage, floating } = f;
+  for (let index = 1; index <= 24; index++)
+    f.send(
+      "garden",
+      index + " " + "长消息重新换行后应保留原来的阅读位置。".repeat(9),
+    );
+  await f.goto("garden");
+  const open = page.getByRole("button", { name: "打开现场对话" });
+  await open.click();
+  const roomFlow = floating.locator(".astral-chat-flow");
+  const fullFlow = chatPage.locator(".astral-chat-flow");
+  const expand = floating.getByRole("link", { name: "展开全屏" });
+  await roomFlow.locator("li").nth(23).waitFor();
+
+  const readAnchor = (list) => {
+    const { top } = list.getBoundingClientRect();
+    const row = Array.from(list.children).find(
+      (message) => message.getBoundingClientRect().bottom > top,
+    );
+    return [row.dataset.event, row.getBoundingClientRect().top - top];
+  };
+  const [oldWidth, oldTop] = await roomFlow.evaluate((list) => {
+    const row = list.children[7];
+    list.scrollTop +=
+      row.getBoundingClientRect().top - list.getBoundingClientRect().top + 9;
+    return [list.clientWidth, list.scrollTop];
+  });
+  const before = await roomFlow.evaluate(readAnchor);
+  await expand.click();
+  await fullFlow.locator("li").nth(23).waitFor();
+  const [newWidth, newTop] = await fullFlow.evaluate((list) => [
+    list.clientWidth,
+    list.scrollTop,
+  ]);
+  assert.ok(newWidth > oldWidth);
+  const after = await fullFlow.evaluate(readAnchor);
+  assert.equal(after[0], before[0]);
+  assert.ok(
+    Math.abs(after[1] - before[1]) <= 1,
+    JSON.stringify({ before, after }),
+  );
+  await fullFlow.evaluate((list, top) => {
+    list.scrollTop = top;
+  }, oldTop);
+  assert.notEqual((await fullFlow.evaluate(readAnchor))[0], before[0]);
+  await fullFlow.evaluate((list, top) => {
+    list.scrollTop = top;
+  }, newTop);
+
+  await chatPage.getByRole("link", { name: "进入实景" }).click();
+  await open.click();
+  const atBottom = (list) =>
+    list.scrollHeight - list.scrollTop - list.clientHeight <= 1;
+  await roomFlow.evaluate((list) => {
+    list.scrollTop = list.scrollHeight;
+  });
+  assert.ok(await roomFlow.evaluate(atBottom));
+  await expand.click();
+  await fullFlow.locator("li").nth(23).waitFor();
+  assert.ok(await fullFlow.evaluate(atBottom));
+  assert.deepEqual(f.errors, []);
+});
+
+test("a modal reader defers reading latest messages until its close and the timeline is at the bottom", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, floating } = f;
+  for (let index = 1; index <= 14; index++)
+    f.send("garden", index + " " + "用来上翻的合成历史消息。".repeat(5));
+  await f.goto("garden");
+  const unread = page.locator("#astral-chat-dot");
+  await unread.waitFor();
+  await page.getByRole("button", { name: "打开现场对话" }).click();
+  await unread.waitFor({ state: "hidden" });
+  const flow = floating.locator(".astral-chat-flow");
+  const directory = page.locator("#astral-home-directory");
+  const reader = page.locator("#astral-reader");
+  async function openReader() {
+    if (!(await directory.evaluate((node) => node.open)))
+      await directory.locator("summary").click();
+    await directory.getByRole("button", { name: "居民所在地" }).click();
+    await reader.waitFor();
+    assert.equal(await reader.evaluate((node) => node.matches(":modal")), true);
+  }
+  const settlePaint = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(resolve),
+          ),
+        ),
+    );
+  const close = reader.locator('[data-home-reader="reader-back"]');
+  await openReader();
+  const release = Promise.withResolvers();
+  let hold = false;
+  await page.route("**/api/gaia/chats/messages?*", async (route) => {
+    if (hold) await release.promise;
+    await route.continue();
+  });
+  f.send("garden", "读者打开时的新消息");
+  await flow.getByText("读者打开时的新消息", { exact: true }).waitFor();
+  await settlePaint();
+  assert.equal(await unread.isVisible(), true);
+  hold = true;
+  try {
+    await close.click();
+    await reader.waitFor({ state: "hidden" });
+    await unread.waitFor({ state: "hidden" });
+  } finally {
+    release.resolve();
+    hold = false;
+  }
+
+  await flow.evaluate((list) => {
+    list.scrollTop = 0;
+  });
+  await openReader();
+  const latest = f.send("garden", "上翻时的另一条新消息").worldReceipt.eventSeq;
+  await flow.locator('[data-event="' + latest + '"]').waitFor();
+  await close.click();
+  await reader.waitFor({ state: "hidden" });
+  await settlePaint();
+  assert.equal(await unread.isVisible(), true);
+  await flow.evaluate((list) => {
+    list.scrollTop = list.scrollHeight;
+  });
+  await unread.waitFor({ state: "hidden" });
+  assert.deepEqual(f.errors, []);
+});
+
+test("returning from a narrow visit reopens the directory and restores its row or toggle", async (t) => {
   const f = await launch(t, { width: 375, height: 812 });
   if (!f) return;
+  const { page, chatPage } = f;
+  const visit = seedVisit(f);
+  const another = seedVisit(f);
+  const start = f.now();
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 1000));
+  f.advance(1000);
+  await f.gotoHash("#chat/visit/" + visit.id);
+  const back = chatPage.getByRole("button", { name: "返回往来列表" });
+  const toggle = chatPage.getByRole("button", { name: "会话目录" });
+  const row = chatPage.locator('a[href="#chat/visit/' + visit.id + '"]');
+  await back.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await back.click();
+  await page.waitForURL("**/#chat");
+  await row.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await row.evaluate((node) => node === document.activeElement),
+    true,
+  );
+
+  await row.click();
+  await back.waitFor();
+  visit.db
+    .prepare(
+      "UPDATE habitat_social_visits SET status='ended',ended_at=? WHERE id=?",
+    )
+    .run(
+      f.now() - (f.runtime.config.homeSocial.retentionDays + 1) * 86_400_000,
+      visit.id,
+    );
+  f.advance(10_000);
+  await page.clock.runFor(10_000);
+  await row.waitFor({ state: "detached" });
+  await back.click();
+  await page.waitForURL("**/#chat");
+  await chatPage.getByRole("searchbox").waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await toggle.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  const next = chatPage.locator('a[href="#chat/visit/' + another.id + '"]');
+  await next.click();
+  await page.waitForURL("**/#chat/visit/" + another.id);
+  await back.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(f.errors, []);
+});
+
+test("a narrow room uses the full-page chat with readable touch targets", async (t) => {
+  const f = await launch(t, { width: 375, height: 812 });
+  if (!f) return;
+  const { page, chatPage, floating } = f;
   await f.goto("garden");
-  await f.page.getByRole("button", { name: "世界对话", exact: true }).click();
-  await f.modal.getByRole("button", { name: "加入对话" }).click();
-  await f.modal.getByRole("button", { name: "@角色0", exact: true }).waitFor();
-  const layout = await f.modal.evaluate((dialog) => {
-    const grid = dialog.querySelector(".astral-chat-layout");
-    return {
-      columns: getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/u)
-        .length,
-      controls: Array.from(dialog.querySelectorAll("button, select, textarea"))
-        .filter((node) => node.getClientRects().length)
-        .map((node) => node.getBoundingClientRect().height),
-      horizontalOverflow:
-        dialog.scrollWidth > dialog.clientWidth + 1 ||
-        document.documentElement.scrollWidth >
-          document.documentElement.clientWidth + 1,
-    };
-  });
+  const member = page.locator('[data-chat-member="agent-0"]');
+  await member.click();
+  await page.waitForURL("**/#chat/place/garden");
+  assert.equal(await floating.isVisible(), false);
+  await chatPage
+    .getByRole("button", { name: "取消点名 角色0", exact: true })
+    .waitFor();
+  assert.equal(
+    await chatPage
+      .getByRole("textbox", { name: "管理员发言" })
+      .evaluate((node) => node === document.activeElement),
+    true,
+  );
+  const layout = await chatPage.evaluate((node) => ({
+    columns: getComputedStyle(node).gridTemplateColumns.trim().split(/\s+/u)
+      .length,
+    controls: Array.from(node.querySelectorAll("button, textarea"))
+      .filter((control) => control.getClientRects().length)
+      .map((control) => control.getBoundingClientRect().height),
+    horizontalOverflow:
+      document.documentElement.scrollWidth >
+      document.documentElement.clientWidth + 1,
+  }));
   assert.equal(layout.columns, 1);
   assert.equal(layout.horizontalOverflow, false);
   assert.ok(
     layout.controls.every((height) => height >= 44),
     JSON.stringify(layout.controls),
   );
+  const menu = chatPage.getByRole("button", { name: "会话目录" });
+  assert.equal(await menu.getAttribute("aria-expanded"), "false");
+  if (process.env.XINGYU_SCREENSHOT_DIR)
+    await page.screenshot({
+      path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "chat-mobile.png"),
+    });
+  await menu.click();
+  await chatPage.getByRole("searchbox").waitFor();
+  await chatPage.locator('a[href="#chat/place/living"]').click();
+  await chatPage.locator('[data-chat-place="living"]').waitFor();
+  assert.equal(await menu.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(f.errors, []);
+});
+
+test("the conversation directory falls back to its first place when the desk is absent", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  let expected;
+  await f.page.route(
+    "**/api/gaia/chats",
+    async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.places = data.places.filter(({ id }) => id !== "admin-room");
+      expected = data.places[0].id;
+      await route.fulfill({ response, json: data });
+    },
+    { times: 1 },
+  );
+  await f.gotoHash("#chat");
+  const conversation = f.chatPage.locator(".astral-chat");
+  await conversation.waitFor();
+  assert.equal(await conversation.getAttribute("data-chat-place"), expected);
   assert.deepEqual(f.errors, []);
 });
