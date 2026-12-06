@@ -320,12 +320,13 @@ export class WorldKernel {
     );
   }
 
-  /** @param {import("./resident-signals.mjs").ResidentPresence} presence @param {import("./resident-signals.mjs").Speech} speech @param {()=>void} [authorize] @param {number[]} [backupFor] */
+  /** @param {import("./resident-signals.mjs").ResidentPresence} presence @param {import("./resident-signals.mjs").Speech} speech @param {()=>void} [authorize] @param {number[]} [backupFor] @param {string} [frameworkSpeechTurnId] */
   publishResidentSpeech(
     presence,
     speech,
     authorize = () => {},
     backupFor = [],
+    frameworkSpeechTurnId,
   ) {
     return withImmediateTransaction(this.db, () =>
       publishSpeech(
@@ -344,7 +345,7 @@ export class WorldKernel {
               false,
             );
         },
-        { backupFor },
+        { backupFor, frameworkSpeechTurnId },
       ),
     );
   }

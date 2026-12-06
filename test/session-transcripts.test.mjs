@@ -6,6 +6,11 @@ import path from "node:path";
 import { config, fixture } from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 import { readLocalSession } from "../src/backends/local-session-logs.mjs";
+import {
+  listSessionTranscripts,
+  sessionTranscript,
+} from "../src/core/session-transcripts.mjs";
+import { WORLD } from "../src/core/world-scope.mjs";
 
 const group = "group:20000";
 const epoch = Date.parse("2026-10-29T08:00:00.000Z");
@@ -319,6 +324,183 @@ test("admin transcript isolates QQ, desktop, subject, protected work and role ow
     await request({ agentId: "agent-1", key: other.sessions[0].key })
   ).json();
   assert.equal(otherPage.source, "unavailable");
+});
+
+test("world transcripts filter individual turns in a shared native history", async (t) => {
+  const { root, store } = fixture(t, { cfg: config(2) });
+  const agentId = "agent-0";
+  const m = store.bind(agentId);
+  const session = { backend: "codex", id: randomUUID() };
+  const history = { backend: "codex", id: randomUUID() };
+  m.setState(WORLD, { session });
+  m.identity.put("session_history", {
+    id: "archived-world",
+    conversation: WORLD,
+    session: history,
+    at: epoch + 190000,
+  });
+  const records = [
+    { toolCalls: [] },
+    {
+      status: "failed",
+      restrictedWorldRead: true,
+      backendTurnIds: ["exact-restricted"],
+      toolCalls: [
+        { name: "desktop_browser_control", ok: false, code: "TOOL_DISABLED" },
+      ],
+      usage: { contextTokens: 120, source: "measured" },
+    },
+    { status: "cancelled" },
+    { protectedWork: true, restrictedWorldRead: false },
+    { status: "failed" },
+    { toolCalls: [{ name: "desktop_screen_view" }] },
+    { status: "interrupted" },
+    { toolCalls: [{ name: "desktop_native_control" }] },
+    {
+      toolCalls: [
+        { name: "desktop_browser_control" },
+        { name: "gaia_observe" },
+        { name: "garden_read" },
+        { name: "memory_search" },
+      ],
+      restrictedWorldRead: false,
+      protectedWork: false,
+    },
+  ];
+  for (const [index, fields] of records.entries())
+    turn(m, session, index, { conversation: WORLD, ...fields });
+  turn(m, { backend: "codex", id: randomUUID() }, 10, {
+    conversation: "@world:future",
+  });
+  const log = (offset, type, payload) => ({
+    timestamp: at(offset),
+    type,
+    payload,
+  });
+  const output = (offset, text) =>
+    log(offset, "response_item", {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text }],
+    });
+  const orphan = "unowned-native-entry";
+  const logs = records.flatMap((_, index) => {
+    if (index === 1)
+      return [
+        log(20100, "event_msg", {
+          type: "task_started",
+          turn_id: "exact-restricted",
+        }),
+        log(20200, "response_item", {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: "restricted-marker-input" }],
+        }),
+        log(20300, "response_item", {
+          type: "reasoning",
+          summary: [
+            { type: "summary_text", text: "restricted-marker-summary" },
+          ],
+        }),
+        log(20400, "response_item", {
+          type: "function_call",
+          name: "restricted-marker-tool",
+        }),
+        output(20500, "restricted-marker-output"),
+        log(20600, "event_msg", { type: "task_complete" }),
+      ];
+    return [
+      output(
+        index * 10000 + 1000,
+        [3, 5, 7].includes(index)
+          ? "restricted-marker-timed-" + index
+          : "ordinary-output-" + index,
+      ),
+    ];
+  });
+  writeLog(
+    path.join(
+      root,
+      "codex",
+      agentId,
+      "home",
+      "sessions",
+      "rollout-" + session.id + ".jsonl",
+    ),
+    [...logs, output(9000, orphan)],
+  );
+  const catalog = listSessionTranscripts(store.db, agentId).sessions;
+  assert.deepEqual(
+    catalog.map(({ scope, conversation, current, count }) => [
+      scope,
+      conversation,
+      current,
+      count,
+    ]),
+    [
+      ["world", WORLD, true, 9],
+      ["world", WORLD, false, 0],
+    ],
+  );
+  const [{ key }] = catalog;
+  const read = (options) =>
+    sessionTranscript({
+      db: store.db,
+      dataRoot: root,
+      agentId,
+      key,
+      now: epoch + 200000,
+      ...options,
+    });
+  const result = await read();
+  assert.equal(result.source, "available");
+  assert.deepEqual(
+    result.turns.map(({ steps }) => steps.map(({ text }) => text)),
+    [
+      ["ordinary-output-0"],
+      ["desktop_browser_control"],
+      ["ordinary-output-2"],
+      [],
+      ["ordinary-output-4"],
+      ["desktop_screen_view"],
+      ["ordinary-output-6"],
+      ["desktop_native_control"],
+      [
+        "ordinary-output-8",
+        "desktop_browser_control",
+        "gaia_observe",
+        "garden_read",
+        "memory_search",
+      ],
+    ],
+  );
+  const restricted = result.turns[1];
+  assert.equal(restricted.status, "failed");
+  assert.deepEqual(restricted.usage, { contextTokens: 120, measured: true });
+  assert.deepEqual(restricted.errors, ["TOOL_DISABLED"]);
+  assert.deepEqual(restricted.delivered, []);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /restricted-marker|unowned-native-entry/,
+  );
+
+  const other = store.bind("agent-1");
+  turn(other, session, 0, { conversation: WORLD });
+  assert.equal(await read({ agentId: "agent-1" }), undefined);
+  const [otherEntry] = listSessionTranscripts(store.db, other.agentId).sessions;
+  assert.deepEqual(
+    (await read({ agentId: other.agentId, key: otherEntry.key })).turns[0]
+      .steps,
+    [],
+  );
+  turn(m, session, 9, { conversation: group });
+  const shared = await read();
+  assert.equal(shared.source, "unavailable");
+  assert.ok(
+    shared.turns.every(({ steps }) =>
+      steps.every(({ kind }) => kind === "tool"),
+    ),
+  );
 });
 
 test("Antigravity and DSH journals expose saved reasoning, omitting raw tool data", async (t) => {

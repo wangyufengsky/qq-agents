@@ -497,6 +497,9 @@ test("contacts and sessions list first, count what they list and keep rows one s
     loadedSelfVersion: 1,
     lifecycle: { status: "retired", reason: "admin-reset" },
   });
+  m.setState("@world", { lifecycle: { status: "active" } });
+  m.setState("@desktop", { lifecycle: { status: "retired" } });
+  m.setState("private:30000", { lifecycle: { status: "active" } });
   const page = consolePage(f);
 
   const intents = await page.show("intents");
@@ -517,8 +520,22 @@ test("contacts and sessions list first, count what they list and keep rows one s
   assert.equal(intents.split("已确认发送").length - 1, 1);
 
   const sessions = await page.show("sessions");
-  assert.match(sessions, /<span class="mind-count">共 2 个<\/span>/);
-  assert.ok(sessions.indexOf("空闲时间") < sessions.indexOf("群 20000"));
+  assert.match(sessions, /<span class="mind-count">共 5 个<\/span>/);
+  const labels = [
+    ...sessions.matchAll(/class="mind-title" title="[^"]+">([^<]+)/g),
+  ].map(([, label]) => label);
+  assert.deepEqual(labels.slice(0, 2), ["世界会话", "主人格"]);
+  assert.deepEqual(labels.slice(2).sort(), [
+    "历史桌面小窝",
+    "私聊 30000",
+    "群 20000",
+  ]);
+  assert.deepEqual(
+    [...sessions.matchAll(/data-reset-session="([^"]+)"/g)]
+      .map(([, scope]) => scope)
+      .sort(),
+    ["@subject", "@world", "group:20000", "private:30000"],
+  );
   assert.match(sessions, /<span class="mind-tag is-off">已结束<\/span>/);
   assert.match(sessions, /<span class="mind-tag is-ok">进行中<\/span>/);
   assert.match(sessions, /class="meter mind-bar is-high"/);

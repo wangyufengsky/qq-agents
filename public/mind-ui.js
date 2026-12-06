@@ -471,23 +471,27 @@ function retiredSessionsMarkup(retired) {
     retired
       .map((row) => {
         const details = row.details;
-        return `<article class="mind-row"><div class="mind-row-head"><strong>${esc(row.conversation === "@subject" ? "空闲时间" : conversationLabel(row.conversation))}</strong>${mindAt(row.at)}</div>${mindClip("原因：" + row.reason, 1)}${mindClip("原会话：" + (row.session?.id || "未记录"), 1)}<p class="mind-meta">${esc(details ? (retirementSources[details.source] || details.source) + " · " + (inputStages[details.inputStage] || inputStages.unknown) : "升级前记录，未记录触发来源")}</p>${details?.changes?.length ? mindClip("变更项：" + details.changes.join("、"), 1) : ""}</article>`;
+        return `<article class="mind-row"><div class="mind-row-head"><strong>${esc(sessionScopeLabel(row.conversation))}</strong>${mindAt(row.at)}</div>${mindClip("原因：" + row.reason, 1)}${mindClip("原会话：" + (row.session?.id || "未记录"), 1)}<p class="mind-meta">${esc(details ? (retirementSources[details.source] || details.source) + " · " + (inputStages[details.inputStage] || inputStages.unknown) : "升级前记录，未记录触发来源")}</p>${details?.changes?.length ? mindClip("变更项：" + details.changes.join("、"), 1) : ""}</article>`;
       })
       .join(""),
     { summary: esc(`${retired.length} 条记录`) },
   );
 }
+const sessionScopeLabels = {
+  "@world": "世界会话",
+  "@subject": "主人格",
+  "@desktop": "历史桌面小窝",
+};
+const sessionScopeLabel = (conversation) =>
+  sessionScopeLabels[conversation] || conversationLabel(conversation);
 function sessionsMarkup(a, data) {
-  const sessions = [...data.sessions].sort(
-    (x, y) => (y.conversation === "@subject") - (x.conversation === "@subject"),
-  );
+  const priority = { "@world": 0, "@subject": 1 };
+  const rank = ({ conversation }) => priority[conversation] ?? 2;
+  const sessions = [...data.sessions].sort((x, y) => rank(x) - rank(y));
   const rows = sessions
     .map((s) => {
       const status = s.lifecycle?.status,
-        name =
-          s.conversation === "@subject"
-            ? "空闲时间"
-            : conversationLabel(s.conversation),
+        name = sessionScopeLabel(s.conversation),
         capacity = s.usage?.capacityTokens || a.contextPolicy.capacityTokens,
         share = s.usage ? Math.min(1, s.usage.contextTokens / capacity) : 0;
       return `<article class="mind-row"><div class="mind-row-head"><strong class="mind-title" title="${esc(s.conversation)}">${esc(name)}</strong>${mindTag(sessionStates[status] || status || "尚未初始化", status ? sessionTones[status] || "wait" : "off")}</div>${s.usage ? `<div class="mind-usage"><svg class="meter mind-bar${share > 0.8 ? " is-high" : ""}" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4" rx="2"/><rect class="bar" width="${(share * 100).toFixed(1)}" height="4" rx="2"/></svg><span>${s.usage.source === "measured" ? "后端实测" : "估算"} ${Number(s.usage.contextTokens).toLocaleString()} / ${Number(capacity).toLocaleString()} tokens · ${Math.round(share * 100)}%（另预留 ${Number(a.contextPolicy.reserveTokens).toLocaleString()}）</span></div>` : '<p class="mind-meta">用量尚不可用</p>'}<p class="mind-meta">self v${s.loadedSelfVersion || "—"} · 连续已见 ${s.seenThroughSeq || 0} · 已处理 ${s.readThroughSeq || 0}</p>${s.lifecycle?.reason ? mindClip("原因：" + s.lifecycle.reason, 1) : ""}${s.conversation === "@desktop" ? "" : `<div class="mind-actions"><button type="button" class="ghost" data-reset-session="${esc(s.conversation)}" title="结束当前会话，下次再初始化">结束当前会话</button></div>`}</article>`;
@@ -498,7 +502,7 @@ function sessionsMarkup(a, data) {
     sessions.length ? `共 ${sessions.length} 个` : "",
     rows + retiredSessionsMarkup(data.retired),
     "还没有工作会话。",
-    "聊天、桌面小窝和空闲时间各有独立模型会话。",
+    "世界会话、QQ 渠道和主人格各有独立模型会话。",
   );
 }
 function bindSelf(a, current) {

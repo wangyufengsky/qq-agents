@@ -47,10 +47,10 @@ const titles = {
   projects: ["项目与活动", "持续推进的事情、共同原稿与作品历史。"],
   subject: ["主人格", "空闲时间的检查状态、日志，以及检查与联系的设置。"],
   intents: ["主动联系", "空闲时间里想主动找人留下的意图，以及最后的结果。"],
-  transcripts: ["会话", "查看本机保留的 QQ 聊天、桌面小窝和主人格会话。"],
+  transcripts: ["会话", "查看世界会话、QQ 渠道和主人格的本机记录。"],
   sessions: [
     "会话状态",
-    "查看 QQ 聊天、桌面小窝和空闲时间的模型会话与上下文用量。",
+    "查看世界会话、QQ 渠道和主人格的模型会话与上下文用量。",
   ],
   permissions: ["权限", "分别设置每个 AI 的文件收发能力与独立文件库。"],
   schedule: ["主动与定时", "条件唤醒、睡前观察和定时任务，各自按规则运行。"],
@@ -472,7 +472,7 @@ function homeLatest(h) {
   const place = (l) =>
     l.kind === "subject"
       ? "空闲时间" + (l.did ? " · " + (homeDid[l.did] || l.did) : "")
-      : l.conversation.replace(/^group:/, "群 ").replace(/^private:/, "私聊 ");
+      : conversationLabel(l.conversation);
   const l = h?.latest;
   return `<div class="home-latest"><span class="home-latest-meta">${l ? `最近 · ${homeTime(l.startedAt)} · ${esc(place(l))}` : "最近"}</span><p class="home-latest-text${l?.text ? "" : " is-empty"}"${l?.text ? ` title="${esc(l.text)}"` : ""}>${l ? esc(l.text || "这一回合没有留下文字") : homeData ? "还没有动态" : "读取中…"}</p></div>`;
 }
@@ -480,17 +480,41 @@ function homeRoleCard(a) {
   const s = status.agents.find((x) => x.id === a.id),
     h = homeData?.agents?.find((x) => x.agentId === a.id),
     c = status.connections.find((x) => x.id === a.connectionId),
-    b = status.backends?.find((x) => x.id === a.backendId),
-    can = s && !s.blockers?.length;
-  let sub = s?.blockers?.length
-    ? `暂不发言：${s.blockers.map((x) => blockerLabels[x] || x).join("、")}`
-    : ["sleeping", "rest-pending"].includes(s?.rhythm?.state)
-      ? s.rhythm.label
-      : `QQ ${c?.connected ? "已连接" : "未连接"} · ${backendLabels[b?.state] || "后端尚未检测"}`;
+    account = find("connections", a.connectionId),
+    backend = find("backends", a.backendId),
+    b = status.backends?.find((x) => x.id === a.backendId);
+  let sub = [
+    backend?.label,
+    a.model || backend?.model || "后端默认模型",
+    backendLabels[b?.state] || "后端尚未检测",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const recallHost =
     s?.recallHealth &&
     status.backends?.find((host) => host.id === s.recallHealth.backendId);
   if (recallHost?.state === "disconnected") sub += " · 记忆查证不可用";
+  const world =
+    {
+      available: "星屿居民 · 可活动",
+      busy: "星屿居民 · 忙碌",
+      paused: "星屿居民 · 已暂停",
+      resting: "星屿居民 · 休息中",
+      sleeping: "星屿居民 · 作息休息中",
+      unbound: "星屿居民 · 尚未加入",
+    }[s?.worldResident] || "未加入星屿";
+  const qq = [
+    account?.accountId || account?.label,
+    !account?.enabled ? "已停用" : c?.connected ? "已连接" : "未连接",
+    `白名单 ${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象`,
+    ...(s?.blockers || [])
+      .filter(
+        (code) => code !== "CONNECTION_DISABLED" && code !== "QQ_NOT_CONNECTED",
+      )
+      .map((code) => blockerLabels[code] || code),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const d = h?.last24h;
   const cell = (value, label) =>
     `<div><dt>${label}</dt><dd>${value}</dd></div>`;
@@ -511,7 +535,9 @@ function homeRoleCard(a) {
         ? `空闲额度已用完 · ${when} 可再检查`
         : `下次空闲时间 ${when} · ${homeIn(check.nextEligibleAt)}`;
   }
-  return `<article class="card home-role hue-${homeHue(a)}"><header class="home-role-head"><span class="avatar home-avatar">${esc(avatarChar(a.name))}${can ? '<i class="home-online" aria-hidden="true"></i>' : ""}</span><div class="home-who"><h3><a class="atlas-action" data-role-destination="atlas" data-agent="${esc(a.id)}" href="/?view=atlas&amp;agentId=${encodeURIComponent(a.id)}">${esc(a.name)}</a></h3><span class="home-sub${can ? "" : " is-blocked"}" title="${esc(sub)}">${esc(sub)}</span></div>${tag(can ? "可以发言" : a.paused ? "已暂停" : "暂不发言", can ? "live" : a.paused ? "off" : "warn")}</header>${homeMood(a, h)}${homeLatest(h)}${homePulse(h)}${stats}<footer class="home-role-foot"><span class="hint">${next}</span><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
+  return `<article class="card home-role hue-${homeHue(a)}"><header class="home-role-head"><span class="avatar home-avatar">${esc(avatarChar(a.name))}</span><div class="home-who"><h3><a class="atlas-action" data-role-destination="atlas" data-agent="${esc(a.id)}" href="/?view=atlas&amp;agentId=${encodeURIComponent(a.id)}">${esc(a.name)}</a></h3><span class="home-sub" title="${esc(sub)}">${esc(sub)}</span></div></header>
+    <dl class="home-channels"><div><dt>世界会话</dt><dd title="${esc(world)}">${esc(world)}</dd></div><div><dt>QQ 渠道</dt><dd title="${esc(qq)}">${esc(qq)}</dd></div></dl>
+    ${homeMood(a, h)}${homeLatest(h)}${homePulse(h)}${stats}<footer class="home-role-foot"><span class="hint">${next}</span><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
 }
 // The top of the home page: a greeting, the state of things in one sentence
 // and the last day in numbers.
@@ -534,17 +560,7 @@ function homeHeadline() {
   if (!n) return "还没有角色，先去添加一个吧";
   if (status.mode === "isolated") return "隔离模式：不连接 QQ，也不运行模型";
   if (status.globalPaused) return "全局暂停中，角色先不参与";
-  const ready = config.agents.filter((a) => {
-    const s = status.agents.find((x) => x.id === a.id);
-    return s && !s.blockers?.length;
-  });
-  if (ready.length === n)
-    return n === 1
-      ? `${ready[0].name}在线，可以发言`
-      : `${n === 2 ? "两" : `${n} `}个角色都在线，可以发言`;
-  return ready.length
-    ? `${ready.length}/${n} 个角色可以发言`
-    : "现在没有角色能发言";
+  return `正在照看 ${n} 个角色`;
 }
 function homeTotals() {
   const days = (homeData?.agents || []).map((x) => x.last24h).filter(Boolean);
@@ -3184,7 +3200,11 @@ function download(value, name) {
   a.click();
   URL.revokeObjectURL(url);
 }
-if (token) action(enter);
+// A restored login can render a deep link before its deferred page script runs.
+if (token)
+  document.addEventListener("DOMContentLoaded", () => action(enter), {
+    once: true,
+  });
 setInterval(() => {
   if (config && tab === "atlas") loadHome();
   if (

@@ -1,11 +1,6 @@
 const transcriptSelection = new Map();
-const transcriptScopeLabels = {
-  chat: "QQ 聊天",
-  desktop: "桌面小窝",
-  subject: "主人格",
-};
-let transcriptScope = "chat";
 const transcriptBackends = {
+  openai: "OpenAI 兼容",
   codex: "Codex",
   antigravity: "Antigravity",
   dsh: "DSH",
@@ -77,10 +72,16 @@ function transcriptSteps(steps, errors) {
 }
 
 function transcriptTurn(turn, scope) {
+  const deliveredLabel = {
+    world: "已发表",
+    desktop: "已显示在桌面",
+    chat: "QQ 已确认送达",
+  }[scope];
   const [label, tone] =
     scope === "desktop" && turn.delivered.length
-      ? ["已显示在桌面", "live"]
-      : scope !== "chat" && turn.status === "completed-no-send"
+      ? [deliveredLabel, "live"]
+      : scope !== "chat" &&
+          (turn.status === "completed-no-send" || turn.status === "sent")
         ? ["已完成", ""]
         : transcriptStatuses[turn.status] || transcriptStatuses.recorded;
   const elapsed =
@@ -97,7 +98,7 @@ function transcriptTurn(turn, scope) {
     </header>
     <div class="transcript-steps">
       ${transcriptSteps(turn.steps, turn.errors)}
-      ${turn.delivered.map((item) => `<div class="transcript-delivered"><div><span class="dot live" aria-hidden="true"></span><strong>${scope === "desktop" ? "已显示在桌面" : "QQ 已确认送达"}</strong><time>${esc(transcriptAt(item.at))}</time></div>${transcriptText(item)}</div>`).join("")}
+      ${turn.delivered.map((item) => `<div class="transcript-delivered"><div><span class="dot live" aria-hidden="true"></span><strong>${deliveredLabel}</strong><time>${esc(transcriptAt(item.at))}</time></div>${transcriptText(item)}</div>`).join("")}
     </div>
     ${usage ? `<footer class="transcript-turn-foot">${usage}</footer>` : ""}
   </article>`;
@@ -137,9 +138,9 @@ function transcriptCatalogMarkup(sessions, selection, query) {
 
 function renderTranscripts() {
   const scope = new URLSearchParams(location.search).get("scope");
-  transcriptScope = Object.hasOwn(transcriptScopeLabels, scope)
+  let transcriptScope = ["world", "chat", "subject", "desktop"].includes(scope)
     ? scope
-    : "chat";
+    : "world";
   const content = $("#content");
   const agentId = roleId;
   if (!agentId) {
@@ -151,13 +152,11 @@ function renderTranscripts() {
     <section class="transcript-library" aria-label="会话列表">
       <div class="transcript-library-head"><h2>会话列表</h2><button type="button" class="ghost transcript-refresh" data-refresh-transcripts>刷新</button></div>
       <div class="transcript-scopes" role="group" aria-label="会话类型">
-        ${Object.entries(transcriptScopeLabels)
-          .map(
-            ([scope, label]) =>
-              `<button type="button" data-transcript-scope="${scope}" aria-pressed="${transcriptScope === scope}">${label}</button>`,
-          )
-          .join("")}
+        <button type="button" data-transcript-scope="world">世界会话</button>
+        <button type="button" data-transcript-scope="chat">QQ 渠道</button>
+        <button type="button" data-transcript-scope="subject">主人格</button>
       </div>
+      <button type="button" class="ghost transcript-legacy" data-transcript-scope="desktop" hidden>历史桌面小窝</button>
       <label class="transcript-search"><span>搜索会话</span><input type="search" placeholder="${transcriptScope === "chat" ? "群号、QQ 号或后端" : "后端名称"}" data-transcript-search /></label>
       <div class="transcript-list" data-transcript-list aria-live="polite"><p class="hint transcript-list-empty">正在读取会话列表…</p></div>
     </section>
@@ -187,16 +186,18 @@ function renderTranscripts() {
   const latest = findPart("latest");
   const refresh = root.querySelector("[data-refresh-transcripts]");
   const scopeButtons = root.querySelectorAll("[data-transcript-scope]");
+  const desktopScope = root.querySelector('[data-transcript-scope="desktop"]');
+  desktopScope.hidden = transcriptScope !== "desktop";
   const selectionKey = () => agentId + "/" + transcriptScope;
   const scopedSessions = () =>
     sessions.filter((item) => item.scope === transcriptScope);
   const turnMarkup = (turn) => transcriptTurn(turn, transcriptScope);
   const frameworkRecords = () =>
-    transcriptScope === "chat"
-      ? "框架保存的回合与投递"
-      : transcriptScope === "desktop"
-        ? "框架保存的回合与桌面发言"
-        : "框架保存的回合";
+    ({
+      chat: "框架保存的回合与投递",
+      desktop: "框架保存的回合与桌面发言",
+      world: "框架保存的回合与已发表发言",
+    })[transcriptScope] || "框架保存的回合";
   let sessions = [];
   let key = transcriptSelection.get(selectionKey());
   let next = null;
@@ -272,6 +273,9 @@ function renderTranscripts() {
       const result = await request();
       if (!current() || id !== generation) return;
       sessions = result.sessions;
+      desktopScope.hidden =
+        transcriptScope !== "desktop" &&
+        !sessions.some((item) => item.scope === "desktop");
       void showSelection();
     } catch {
       if (current() && id === generation)
@@ -323,7 +327,11 @@ function renderTranscripts() {
       void show(session);
     }
   };
-  for (const button of scopeButtons)
+  for (const button of scopeButtons) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.transcriptScope === transcriptScope),
+    );
     button.onclick = () => {
       const scope = button.dataset.transcriptScope;
       if (scope === transcriptScope) return;
@@ -341,6 +349,7 @@ function renderTranscripts() {
       earlierButton.disabled = false;
       void showSelection();
     };
+  }
   search.oninput = listMarkup;
   refresh.onclick = loadList;
   latest.onclick = bottom;

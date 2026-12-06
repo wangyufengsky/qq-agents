@@ -548,7 +548,7 @@ function homeSandbox(f, request) {
   const { sandbox, node } = consoleScripts(f, request);
   run(sandbox, ["onboarding-ui.js"]);
   vm.runInContext(
-    `tab = "overview"; status = { mode: "live", globalPaused: false, agents: [{ id: "agent-0", blockers: [] }, { id: "agent-1", blockers: ["QQ_NOT_CONNECTED"] }, { id: "agent-2", blockers: [] }], connections: [], backends: [], disclosureRequests: [], recentErrors: [] }`,
+    `tab = "overview"; status = { mode: "live", globalPaused: false, agents: [{ id: "agent-0", worldResident: "available", blockers: [] }, { id: "agent-1", worldResident: "resting", blockers: ["QQ_NOT_CONNECTED"] }, { id: "agent-2", blockers: [] }], connections: [{ id: "qq-0", connected: true }, { id: "qq-1", connected: false }], backends: [], disclosureRequests: [], recentErrors: [] }`,
     sandbox,
   );
   return { sandbox, node };
@@ -586,7 +586,7 @@ test("home shows when a full rolling free-time budget frees a slot", async (t) =
   assert.doesNotMatch(html, /即将开始/);
 });
 
-test("a home card keeps one shape, and says why a role cannot speak", async (t) => {
+test("a home card keeps one shape and distinguishes resident and QQ state", async (t) => {
   const f = fixture(t);
   const { request } = await consoleApi(t, f);
   const { sandbox } = homeSandbox(f, request);
@@ -650,8 +650,11 @@ test("a home card keeps one shape, and says why a role cannot speak", async (t) 
     ready,
     /class="home-latest-text" title="好+&lt;b&gt;">好+&lt;b&gt;</,
   );
-  assert.match(ready, /<i class="home-online"/);
-  assert.match(ready, /class="pill live">可以发言/);
+  assert.match(ready, /世界会话<\/dt><dd[^>]*>星屿居民 · 可活动/);
+  assert.match(
+    ready,
+    /QQ 渠道<\/dt><dd[^>]*>10000 · 已连接 · 白名单 2 个群 · 1 位私聊对象/,
+  );
   assert.equal(ready.match(/<rect class="track"/g).length, 24);
   assert.match(
     ready,
@@ -659,12 +662,9 @@ test("a home card keeps one shape, and says why a role cannot speak", async (t) 
   );
   assert.match(ready, /<dd>7<\/dd>/);
   assert.match(ready, /<dt>空闲有行动<\/dt><dd>2\/3<\/dd>/);
-  // The reason goes in the one line under the name, not in a new line.
-  assert.match(
-    blocked,
-    /class="home-sub is-blocked" title="暂不发言：[^"]+">暂不发言：/,
-  );
-  assert.doesNotMatch(blocked, /home-online/);
+  assert.match(blocked, /世界会话<\/dt><dd[^>]*>星屿居民 · 休息中/);
+  assert.match(blocked, /QQ 渠道<\/dt><dd[^>]*>10001 · 未连接 · 白名单/);
+  assert.doesNotMatch(blocked.split("<dt>QQ 渠道</dt>")[0], /未连接|暂不发言/);
   assert.match(blocked, /最近 · \d\d:\d\d · 空闲时间 · 休息/);
   assert.match(
     blocked,
@@ -681,7 +681,6 @@ test("a home card keeps one shape, and says why a role cannot speak", async (t) 
             "home-mood-text",
             "home-mood-until",
             "home-mood-label",
-            "home-online",
             "home-pulse-axis",
           ].includes(c),
       );
@@ -700,11 +699,11 @@ test("the home says how things stand and rises in only once", async (t) => {
   const { request } = await consoleApi(t, f);
   const { sandbox } = homeSandbox(f, request);
   const say = () => vm.runInContext("homeHeadline()", sandbox);
-  assert.equal(say(), "2/3 个角色可以发言");
+  assert.equal(say(), "正在照看 3 个角色");
   vm.runInContext("status.agents[1].blockers = []", sandbox);
-  assert.equal(say(), "3 个角色都在线，可以发言");
+  assert.equal(say(), "正在照看 3 个角色");
   vm.runInContext("config.agents.pop(); status.agents.pop()", sandbox);
-  assert.equal(say(), "两个角色都在线，可以发言");
+  assert.equal(say(), "正在照看 2 个角色");
   vm.runInContext("status.globalPaused = true", sandbox);
   assert.equal(say(), "全局暂停中，角色先不参与");
   vm.runInContext('status.mode = "isolated"', sandbox);

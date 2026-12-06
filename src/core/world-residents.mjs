@@ -806,6 +806,12 @@ export class WorldResidents {
     const runtime = this.runtime;
     const host = runtime.desktopVisits;
     if (!ctx.worldRestrictedRead) {
+      // Persist before the result can enter the native log, including mid-turn reads.
+      const { identity } = runtime.memory.bind(ctx.agentId);
+      identity.put("model_turns", {
+        ...identity.get("model_turns", ctx.turnId),
+        restrictedWorldRead: true,
+      });
       ctx.worldPrivateGrants = new Map(
         [DESKTOP_NATIVE_CONTROL, DESKTOP_BROWSER_CONTROL].map((name) => {
           const manager = this.privateGrantManager(name);
@@ -870,8 +876,29 @@ export class WorldResidents {
       turn.worldFloor
         .filter(({ position }) => position === "second")
         .map(({ eventSeq }) => eventSeq),
+      ctx.turnId,
     );
     turn.speechRequest = speech.requestId;
+    const published = turn.world.db
+      .prepare(
+        `SELECT m.wall_ms AS at, m.text FROM resident_speech m
+      JOIN events e ON e.seq=m.event_seq
+      WHERE m.event_seq=? AND m.sender_id=? AND m.sender_generation=?
+        AND json_extract(e.payload,'$.frameworkSpeechTurnId')=?`,
+      )
+      .get(receipt.eventSeq, ctx.agentId, turn.presence.generation, ctx.turnId);
+    if (!published) return receipt;
+    const { identity } = this.runtime.memory.bind(ctx.agentId);
+    const record = identity.get("model_turns", ctx.turnId);
+    if (!record.worldSpeech)
+      identity.put("model_turns", {
+        ...record,
+        worldSpeech: {
+          worldId: receipt.worldId,
+          eventSeq: receipt.eventSeq,
+          ...published,
+        },
+      });
     return receipt;
   }
 

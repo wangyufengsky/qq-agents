@@ -863,7 +863,7 @@ test("console overview keeps Qzone approval cards intact and updates only autono
     loadHome = () => {};
     renderOnboarding = () => {};
     config = {
-      agents: [{ id: "agent-0", name: "大肥鱼" }],
+      agents: [{ id: "agent-0", name: "大肥鱼", allow: { groups: [], users: [] } }],
       connections: [],
       backends: [],
     };
@@ -1205,6 +1205,13 @@ test("@world managed browser honors configured network.publicUrls and network.au
     ctx.worldTurn = { presence };
     ctx.inputEpoch = 1;
     Object.assign(ctx, extra);
+    ctx.turnId = randomUUID();
+    f.store.bind(agent.id).identity.put("model_turns", {
+      id: ctx.turnId,
+      conversation: WORLD,
+      status: "running",
+      restrictedWorldRead: false,
+    });
     return ctx;
   };
 
@@ -1425,6 +1432,11 @@ test("@world managed browser honors configured network.publicUrls and network.au
   ];
   await f.runtime.callTool(autoTurnCtx, DESKTOP_SCREEN_VIEW, {});
   assert.equal(autoTurnCtx.worldRestrictedRead, true);
+  assert.equal(
+    f.store.bind(agent.id).identity.get("model_turns", autoTurnCtx.turnId)
+      .restrictedWorldRead,
+    true,
+  );
   await assert.rejects(
     f.runtime.callTool(autoTurnCtx, DESKTOP_BROWSER_CONTROL, {
       action: "navigate",

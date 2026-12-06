@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import {
   readLocalSession,
   sessionDisplayText,
@@ -7,10 +8,21 @@ import {
 } from "../backends/local-session-logs.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
-import { TOOL_NAMES } from "../tools/names.mjs";
+import { WORLD } from "./world-scope.mjs";
+import {
+  DESKTOP_NATIVE_CONTROL,
+  DESKTOP_SCREEN_VIEW,
+  TOOL_NAMES,
+} from "../tools/names.mjs";
 
 const chatScope = /^(group|private):[0-9]{1,20}$/;
-const subjectScope = "@subject";
+const frameworkSessionId = z.guid();
+/** @type {ReadonlyMap<string, Entry["scope"]>} */
+const internalScopes = new Map([
+  [WORLD, "world"],
+  ["@subject", "subject"],
+  [DESKTOP_CONVERSATION, "desktop"],
+]);
 const turnStatuses = new Set([
   "running",
   "sent",
@@ -24,7 +36,7 @@ const displayTextLimit = 32000;
 const bridgeNames = new Set(TOOL_NAMES);
 
 /** @typedef {import("node:sqlite").DatabaseSync} Database */
-/** @typedef {{key: string, conversation: string, scope: "chat" | "subject" | "desktop", backend: string, id: string, at: number, current: boolean, count: number}} Entry */
+/** @typedef {{key: string, conversation: string, scope: "world" | "chat" | "subject" | "desktop", backend: string, id: string, at: number, current: boolean, count: number}} Entry */
 
 /** @param {unknown} n */
 const time = (n) =>
@@ -70,18 +82,18 @@ function catalog(db, agentId) {
       typeof conversation !== "string" ||
       typeof backend !== "string" ||
       typeof id !== "string" ||
-      !validLocalSession(backend, id)
+      (!validLocalSession(backend, id) &&
+        !(
+          conversation === WORLD &&
+          backend === "openai" &&
+          frameworkSessionId.safeParse(id).success
+        ))
     )
       continue;
     const nativeKey = backend + "/" + id;
     if (!owners.has(nativeKey)) owners.set(nativeKey, new Set());
     owners.get(nativeKey)?.add(conversation);
-    const scope =
-      conversation === subjectScope
-        ? "subject"
-        : conversation === DESKTOP_CONVERSATION
-          ? "desktop"
-          : "chat";
+    const scope = internalScopes.get(conversation) ?? "chat";
     if (scope === "chat" && !chatScope.test(conversation)) continue;
     const key = createHash("sha256")
       .update(JSON.stringify([agentId, conversation, backend, id]))
@@ -159,6 +171,21 @@ function storedTurns(db, agentId, session) {
 /** @typedef {ReturnType<typeof storedTurns>[number]} StoredTurn */
 
 /** @param {StoredTurn} row */
+function restrictedWorldTurn({ value }) {
+  if (value.protectedWork === true) return true;
+  if (typeof value.restrictedWorldRead === "boolean")
+    return value.restrictedWorldRead;
+  return (
+    Array.isArray(value.toolCalls) &&
+    value.toolCalls.some(
+      (/** @type {any} */ call) =>
+        call?.name === DESKTOP_SCREEN_VIEW ||
+        call?.name === DESKTOP_NATIVE_CONTROL,
+    )
+  );
+}
+
+/** @param {StoredTurn} row */
 function turnInfo({ id, value, startedAt, endedAt }) {
   const usage = value.usage;
   const calls = Array.isArray(value.toolCalls) ? value.toolCalls : [];
@@ -226,8 +253,14 @@ export async function sessionTranscript({
   const selected = new Map(turns.map((turn) => [turn.id, turn]));
   const since = page.at(-1)?.startedAt;
   const until = Math.max(0, ...page.map((row) => row.endedAt || now));
+  const world = session.scope === "world";
   let source = "unavailable";
-  if (since && owners.get(session.backend + "/" + session.id)?.size === 1) {
+  let frameworkTurns = all;
+  if (
+    since &&
+    validLocalSession(session.backend, session.id) &&
+    owners.get(session.backend + "/" + session.id)?.size === 1
+  ) {
     const raw = await readLocalSession({
       root: dataRoot,
       agentId,
@@ -239,23 +272,28 @@ export async function sessionTranscript({
         ? AbortSignal.any([signal, AbortSignal.timeout(9000)])
         : AbortSignal.timeout(9000),
     });
+    // A running turn can enter the restricted path while its log is being read.
+    if (world) frameworkTurns = storedTurns(db, agentId, session);
     /** @type {Map<string, StoredTurn>} */
     const nativeTurns = new Map();
-    for (const turn of all) {
+    for (const turn of frameworkTurns) {
       const ids = turn.value.backendTurnIds || [turn.value.backendTurnId];
       if (Array.isArray(ids))
         for (const id of ids)
           if (typeof id === "string" && !nativeTurns.has(id))
             nativeTurns.set(id, turn);
     }
+    const restricted = world
+      ? new Set(frameworkTurns.filter(restrictedWorldTurn).map(({ id }) => id))
+      : new Set();
     for (const entry of raw.entries) {
       // A native ID proves the turn when present. Older records and ACP can
       // lack it, so use the stored turn interval within this single conversation scope.
       const owner =
         (entry.nativeTurn && nativeTurns.get(entry.nativeTurn)) ||
-        timedTurn(all, entry.at, now) ||
-        timedTurn(all, entry.at, now, true);
-      if (owner)
+        timedTurn(frameworkTurns, entry.at, now) ||
+        timedTurn(frameworkTurns, entry.at, now, true);
+      if (owner && !restricted.has(owner.id))
         selected.get(owner.id)?.steps.push({
           kind: entry.kind,
           at: entry.at,
@@ -266,6 +304,15 @@ export async function sessionTranscript({
       ? raw.source
       : "unavailable";
   }
+  if (world)
+    for (const { id, value } of frameworkTurns) {
+      const speech = value.worldSpeech;
+      if (time(speech?.eventSeq) && time(speech?.at))
+        selected.get(id)?.delivered.push({
+          at: speech.at,
+          ...display(speech.text),
+        });
+    }
   if (selected.size && session.scope === "desktop") {
     // The room commits a visible reply after the model turn finishes, so time
     // overlap cannot establish which turn produced the message.
