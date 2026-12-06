@@ -468,7 +468,15 @@ async function fixtureReply(p, requestId, text) {
 const openingWindowMs = 1_200;
 
 async function startLateLookup(t, f) {
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const dateStart = Date.now();
+  const performanceStart = performance.now();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: dateStart });
+  // The opening wait measures elapsed time with performance.now().
+  t.mock.method(
+    performance,
+    "now",
+    () => performanceStart + (Date.now() - dateStart),
+  );
   const turn = f.start();
   await Promise.race([f.lookupEntered, turn]);
   assert.equal(f.lookups(), 1);
