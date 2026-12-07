@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertSocialToolResult } from "../src/backends/native-social.mjs";
+import { assertDesktopToolResult } from "../src/backends/native-desktop.mjs";
 import { desktopSessionToolAuthorized } from "../src/tools/catalog.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -197,19 +197,15 @@ test("native desktop attachment readers preserve bounded image output", () => {
   };
   const result = { content: [image] };
   assert.doesNotThrow(() =>
-    assertSocialToolResult("qq_image_read", result, 65536, true),
+    assertDesktopToolResult("qq_image_read", result, 65536),
   );
   assert.throws(
-    () => assertSocialToolResult("qq_image_read", result, 65536),
-    /SOCIAL_TOOL_RESULT_LIMIT/,
-  );
-  assert.throws(
-    () => assertSocialToolResult("memory_read", result, 65536, true),
+    () => assertDesktopToolResult("memory_read", result, 65536),
     /SOCIAL_TOOL_RESULT_LIMIT/,
   );
   assert.throws(
     () =>
-      assertSocialToolResult(
+      assertDesktopToolResult(
         "sticker_read",
         { content: Array(13).fill(image) },
         65536,

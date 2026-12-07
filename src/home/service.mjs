@@ -1,12 +1,5 @@
 // @ts-check
-import {
-  assertSocialSend,
-  trackSocial,
-  socialSources,
-  socialContextAllowed,
-  assertRoomItemShareable,
-} from "../core/social-protection.mjs";
-import { HomeSocialService } from "./social-service.mjs";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { HomeRooms } from "./rooms.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { worldLayoutCommitOptions } from "../gaia/habitat-scene-store.mjs";
@@ -32,16 +25,6 @@ export class HomeService {
     this.stories = new StoryCircle(() => runtime.gaia.layoutDatabase());
     this.gardenDelegations = new GardenDelegations(runtime, this);
     this.identityReady = false;
-    this.social = new HomeSocialService(runtime, this, {
-      assertSend: assertSocialSend,
-      sources: socialSources,
-      allowed: socialContextAllowed,
-      assertRoomItem: assertRoomItemShareable,
-      trackSource: (/** @type {any} */ ctx, /** @type {any} */ record) => {
-        trackSocial(ctx, record);
-        ctx.persistTaint?.();
-      },
-    });
     this.rooms = new HomeRooms(this);
   }
   /** @type {ReturnType<typeof createCultivatedGardenService>|undefined} */
@@ -67,33 +50,23 @@ export class HomeService {
   }
   syncAgents() {
     this.identityReady = false;
-    const db = this.social.db,
-      ids = new Set(this.ids());
-    this.social.store.transaction((now) => {
-      for (const row of db
-        .prepare("SELECT agent_id,generation,active FROM habitat_residents")
+    const db = this.runtime.gaia.layoutDatabase();
+    const ids = new Set(this.ids());
+    withImmediateTransaction(db, () => {
+      const deactivate = db.prepare(
+        "UPDATE habitat_residents SET active=0 WHERE agent_id=?",
+      );
+      for (const { agent_id } of db
+        .prepare("SELECT agent_id FROM habitat_residents WHERE active=1")
         .all())
-        if (!ids.has(row.agent_id)) {
-          if (row.active)
-            this.social.store.invalidateIdentityInTransaction(
-              { agentId: row.agent_id, generation: row.generation },
-              "identity_invalidated",
-              now,
-            );
-          db.prepare(
-            "UPDATE habitat_residents SET active=0 WHERE agent_id=?",
-          ).run(row.agent_id);
-        }
-      for (const id of ids) {
-        const prior = db
-          .prepare("SELECT active FROM habitat_residents WHERE agent_id=?")
-          .get(id);
-        if (!prior?.active)
-          db.prepare(
-            "INSERT OR REPLACE INTO habitat_residents(agent_id,generation,active) VALUES(?,?,1)",
-          ).run(id, randomUUID());
-      }
-      this.social.syncPolicyInTransaction(now);
+        if (!ids.has(agent_id)) deactivate.run(agent_id);
+      const activate = db.prepare(
+        "INSERT INTO habitat_residents(agent_id,generation,active) VALUES(?,?,1) ON CONFLICT(agent_id) DO UPDATE SET generation=excluded.generation,active=1 WHERE active=0",
+      );
+      const active = db.prepare(
+        "SELECT 1 FROM habitat_residents WHERE agent_id=? AND active=1",
+      );
+      for (const id of ids) if (!active.get(id)) activate.run(id, randomUUID());
     });
     this.identityReady = true;
   }
@@ -104,7 +77,8 @@ export class HomeService {
   generation(id) {
     if (!this.identityReady) this.syncAgents();
     if (!this.ids().includes(id)) throw Error("HOME_ROOM_NOT_FOUND");
-    const row = this.social.db
+    const row = this.runtime.gaia
+      .layoutDatabase()
       .prepare(
         "SELECT generation FROM habitat_residents WHERE agent_id=? AND active=1",
       )

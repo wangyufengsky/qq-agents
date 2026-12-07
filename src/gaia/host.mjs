@@ -16,7 +16,6 @@ import {
   projectSocietyRole,
   societySnapshotStillVisible,
 } from "./society-role.mjs";
-import { queueSocietyVisit } from "./society-visits.mjs";
 import { creationAct, creationActionStatus } from "./world-packs.mjs";
 import { creationSceneAct, creationSceneStatus } from "./creation-scene.mjs";
 import { projectCreationRole, creationStillVisible } from "./creation-role.mjs";
@@ -32,7 +31,10 @@ import {
 import { WorldKernel } from "./kernel.mjs";
 import { WORLD } from "../core/world-scope.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
-import { initializeWorldLayouts } from "./habitat-scene-store.mjs";
+import {
+  initializeWorldLayouts,
+  initializeWorldResidents,
+} from "./habitat-scene-store.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 import { registeredWorldId } from "./host-identity.mjs";
 
@@ -144,6 +146,7 @@ export class GaiaHost {
       world.configureAdminSpeechBudget(() => this.runtime.config.desktopHome);
       world.setupCommunity();
       world.recoverResidentSignalSubmissions();
+      initializeWorldResidents(world.db);
       initializeWorldLayouts(world.db);
       attachWorldEvidence(
         this.runtime.memory.db,
@@ -345,11 +348,6 @@ export class GaiaHost {
         societyActionStatus(world, agentId, requestId),
       ),
     );
-  }
-
-  /** @param {any} ctx @param {{requestId:string,targetKind:"compose"|"invitation"|"visit",target:string}} args */
-  processSocietyVisit(ctx, args) {
-    return queueSocietyVisit(this.runtime, ctx, args);
   }
 
   /** @param {string} agentId @param {unknown} request */

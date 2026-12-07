@@ -68,8 +68,6 @@ test("console visits use the shared participant-scoped letter reader and immedia
   await f.render(first);
   const old = f.views[0];
   assert.equal(old.options.agentId, "agent-a");
-  assert.equal(old.options.presentation, "letters");
-  assert.equal(old.options.roomOwnerAgentId, undefined);
   assert.equal(old.options.api, f.api);
   assert.equal(old.options.isActive(), true);
   assert.match(first.root.textContent, /agent-a/);

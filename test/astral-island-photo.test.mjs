@@ -113,16 +113,6 @@ test("current island photos are local at capture and remain shareable as histori
   assert.equal(meta.homeScene.islandSource.placeId, placeId);
   assert.equal(meta.homeScene.layoutRevision, 1);
   assert.equal(meta.homeScene.tagline, null);
-  assert.throws(
-    () =>
-      assertHomeSceneMedia(
-        f.runtime,
-        { ...f.ctx, runtimeKind: "subject-social" },
-        meta,
-      ),
-    /HOME_SOURCE_DENIED/,
-  );
-
   await act(f, "move", "garden");
   assert.equal(capture[mediaLease](), false);
   const read = await f.runtime.callTool(f.ctx, "sticker_read", {
@@ -169,13 +159,6 @@ test("current island selection normalizes the legacy style while keeping local a
   assert.equal(schema.safeParse({ ...args, page: 2 }).success, false);
   const placeId = newIsland(f.runtime, "星砂岛");
   await act(f, "move", placeId);
-  const originalKind = f.ctx.runtimeKind;
-  f.ctx.runtimeKind = "subject-social";
-  await assert.rejects(
-    homeSceneView(f.runtime, f.ctx, args),
-    /HOME_SOURCE_DENIED/,
-  );
-  f.ctx.runtimeKind = originalKind;
   const result = await homeSceneView(
     f.runtime,
     f.ctx,

@@ -44,7 +44,6 @@ import { gaiaIntentionDefinitions } from "./gaia-intention.mjs";
 import { gaiaDefinitions } from "./gaia-definitions.mjs";
 import { gardenDefinitions } from "./garden.mjs";
 import { homeDefinitions } from "./home.mjs";
-import { socialDefinitions } from "./home-social.mjs";
 import { boardDefinitions } from "./board.mjs";
 import { storyDefinitions } from "./story-circle.mjs";
 const str = z.string(),
@@ -186,7 +185,6 @@ export const definitions = {
   ...gaiaIntentionDefinitions,
   ...gardenDefinitions,
   ...storyDefinitions,
-  ...socialDefinitions,
   memory_search: [
     "聊天屏蔽词显示为 ****。检索自己的跨会话经历/日记，私聊也能回忆自己的普通群聊记录。conversationType=group/private筛选聊天类型；conversation仅接受具体来源键。省略来源筛选会跨会话搜索。@world 的听闻按本人实际收到时的地点和在场轮次归档，需属于当前身份代次；加入统一世界后的旧桌面档案仍从原入口查阅。hasMore时用continueWith续查，不能将第一页当成全部记忆。相邻发言不等于同一话题，按ID展开原文并判断适合表达的回忆。",
     z

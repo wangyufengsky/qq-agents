@@ -199,7 +199,7 @@ export function turnEnvironment(runtime, agent, ctx, backendType) {
     parts.push(
       ctx.compactChat
         ? "希望由主人格稍后判断时，用 subject_inbox_submit 提议；世界动作可填 world-action，决定与行动回执会在后续开场显示。"
-        : "可用 subject_inbox_submit 把休息、联系、管理员托付的 QQ 提醒、工作接力、专注、相处回顾、串门和共同活动、小窝布置或发布提议交给主人格。想稍后由主人格决定的世界动作，可传 world-action 及当前可操作对象与版本。获准的原工具仍可直接使用；决定与行动回执在本会话后续开场可见。",
+        : "可用 subject_inbox_submit 把休息、联系、管理员托付的 QQ 提醒、工作接力、专注、相处回顾、小窝布置或发布提议交给主人格。想稍后由主人格决定的世界动作，可传 world-action 及当前可操作对象与版本。获准的原工具仍可直接使用；决定与行动回执在本会话后续开场可见。",
     );
   if (ctx.allowedTools?.includes("subject_mail"))
     parts.push(

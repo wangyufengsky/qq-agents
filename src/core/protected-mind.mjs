@@ -2,7 +2,6 @@
 import {
   parseSocialMarker,
   socialRecordSources,
-  socialWindowHistoryAllowed,
   trackSocial,
 } from "./social-protection.mjs";
 import {
@@ -11,7 +10,6 @@ import {
   privateGithubSources,
 } from "../github/policy.mjs";
 import { sourceClass } from "./outbound-policy.mjs";
-import { recallBoundary } from "./recall-boundary.mjs";
 
 /** @type {WeakMap<object, any>} */
 const protectedLookups = new WeakMap();
@@ -73,16 +71,12 @@ function referencedEvidence(value) {
  *
  * @param {any} runtime
  * @param {any} ctx
- * @param {{ ids?: Iterable<string>, allowPrivateRepositoryInContext?: boolean, allowCurrentSocialWindow?: boolean }} [options]
+ * @param {{ ids?: Iterable<string>, allowPrivateRepositoryInContext?: boolean }} [options]
  */
 export function restrictedSources(
   runtime,
   ctx,
-  {
-    ids = ctx.privateRead || [],
-    allowPrivateRepositoryInContext = false,
-    allowCurrentSocialWindow = false,
-  } = {},
+  { ids = ctx.privateRead || [], allowPrivateRepositoryInContext = false } = {},
 ) {
   const protectedWork = Boolean(runtime.protectedWork?.context(ctx));
   const operationIds = new Set();
@@ -151,14 +145,7 @@ export function restrictedSources(
       protectedRepositories = [];
   }
 
-  let protectedSocialSources = [...social].sort();
-  if (
-    allowCurrentSocialWindow &&
-    protectedSocialSources.length &&
-    socialWindowHistoryAllowed(runtime, ctx, protectedSocialSources)
-  )
-    protectedSocialSources = [];
-
+  const protectedSocialSources = [...social].sort();
   const sortedOperationIds = [...operationIds].sort();
   const protectedOperations = sortedOperationIds.length > 0;
   /** @type {("protected-work" | "operations" | "private-repository" | "social-private")[]} */
@@ -217,18 +204,6 @@ export function trackMindRecords(runtime, ctx, notes, kind = "work-note") {
     if (!note || typeof note !== "object") continue;
     if (note.id) ctx.privateRead.add(note.id);
     trackSocial(ctx, note);
-    if (ctx.runtimeKind === "subject-social")
-      for (const scope of [
-        note.conversation,
-        note.writtenIn?.conversation,
-        typeof note.writtenIn === "string" ? note.writtenIn : null,
-        note.createdIn?.conversation,
-        typeof note.createdIn === "string" ? note.createdIn : null,
-      ]) {
-        if (typeof scope !== "string") continue;
-        if (scope.startsWith("@work:"))
-          ctx.privateRead.add("operations:" + scope);
-      }
     for (const id of [
       ...(note.evidence || []),
       ...(note.counterEvidence || []),
@@ -281,35 +256,4 @@ export function trackMindRecords(runtime, ctx, notes, kind = "work-note") {
   for (const repo of privateGithubSources(ctx, runtime))
     ctx.privateRead.add(githubMarker(repo));
   ctx.persistTaint?.();
-}
-
-/** Every actual returned memory shape is traversed, including nested card/item
- * history and mood recent arrays. Container IDs are not provenance IDs.
- * @param {any} runtime @param {any} ctx @param {any} result */
-export function trackSocialMindOutput(runtime, ctx, result) {
-  if (ctx.runtimeKind !== "subject-social") return;
-  const pending = [result],
-    seen = new Set(),
-    records = [];
-  while (pending.length) {
-    const value = pending.pop();
-    if (!value || typeof value !== "object" || seen.has(value)) continue;
-    seen.add(value);
-    if (seen.size > 1000) {
-      ctx.socialSendingClosed = true;
-      throw Error("SOCIAL_SOURCE_DENIED");
-    }
-    if (!Array.isArray(value)) records.push({ ...value, id: undefined });
-    pending.push(
-      ...Object.values(value).filter((v) => v && typeof v === "object"),
-    );
-  }
-  trackMindRecords(runtime, ctx, records, "social-input");
-  for (const value of records)
-    try {
-      recallBoundary(runtime, ctx).assert(value);
-    } catch {
-      ctx.socialSendingClosed = true;
-      throw Error("SOCIAL_SOURCE_DENIED");
-    }
 }

@@ -496,7 +496,6 @@ test("ACP desktop exposes a strict action entry and a single-use current-turn im
   let frameSubmitted = 0;
   const { run, inputSubmitted } = startFakeTurn(fixture, {
     desktop: true,
-    social: true,
     conversation: "@desktop",
     tools: toolSpecs([
       "desktop_screen_view",
@@ -1563,7 +1562,7 @@ test("Antigravity registers exact image bytes through its real MCP subprocess", 
   assert(!fs.existsSync(target));
 });
 
-test("Antigravity social adapter delivers only current registered pixels through MCP and native hooks", async (t) => {
+test("Antigravity native adapter delivers only current registered pixels through MCP and native hooks", async (t) => {
   const { backend, params, launches } = setup(t, "media");
   const image = {
     type: "image",
@@ -1572,7 +1571,6 @@ test("Antigravity social adapter delivers only current registered pixels through
   };
   await backend.run({
     ...params,
-    social: true,
     callTool: async () => ({ content: [image] }),
   });
   const workspace = launches[0].options.cwd;
@@ -1836,7 +1834,6 @@ for (const cliProtocol of ["headless", null]) {
     const desktop = {
       ...params,
       conversation: "@desktop",
-      social: true,
       desktop: true,
       desktopUnified: true,
     };

@@ -83,7 +83,6 @@ export const areaActions = {
     href: storyPath,
   },
   habitat: { title: "居民所在地" },
-  social: { title: "往来管理" },
   desktop: { title: "桌面小窝设置" },
   library: { title: "故事书架" },
   edit: { local: true },

@@ -1181,10 +1181,6 @@ body:has(#astral-home:not([hidden])) {
   color: var(--astral-ink);
   font: inherit;
 }
-#astral-chat-filter {
-  display: flex;
-  gap: 6px;
-}
 .astral-chat-directory,
 .astral-chat-flow,
 .astral-chat-members,
@@ -1269,15 +1265,6 @@ body:has(#astral-home:not([hidden])) {
 }
 #astral-chat-pane:not(:has(.astral-chat)) {
   padding: 18px;
-}
-#astral-chat-pane.astral-chat-private {
-  overflow-y: auto;
-}
-.astral-chat-latest {
-  height: 1px;
-}
-.astral-chat-private .social-message {
-  border-color: var(--astral-line);
 }
 .astral-chat-header,
 .astral-chat-window-head {

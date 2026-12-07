@@ -6,6 +6,7 @@ import {
   promptFor,
   readDecision,
 } from "../../src/home/desktop-decision.mjs";
+import { closeDesktopSessions } from "../../src/backends/desktop-sessions.mjs";
 import { BackendRegistry } from "../../src/backends/index.mjs";
 import { startSubjectPilot } from "./subject-pilot.mjs";
 import { startDshTrial } from "./dsh-trial.mjs";
@@ -129,9 +130,7 @@ function trace(event, request, id, code) {
 function retire(actor, session) {
   const backend = backends.get(actor);
   if (!backend) return;
-  const cleanup = backend
-    .closeSocialSessions({ windowId: session })
-    .catch(() => {});
+  const cleanup = closeDesktopSessions(backend, session).catch(() => {});
   closing.add(cleanup);
   void cleanup.finally(() => closing.delete(cleanup));
 }
@@ -152,12 +151,7 @@ async function run(id, request) {
   ]);
   const binding = {
     runId: randomUUID(),
-    windowId: request.kind === "opportunity" ? null : request.session,
-    actorIdentity: { generation: request.actor },
-    target: {
-      kind:
-        request.kind === "opportunity" ? "desktop-opportunity" : "desktop-room",
-    },
+    ...(request.kind !== "opportunity" && { roomSessionId: request.session }),
   };
   let decision;
   const callTool = (name, args) => {
@@ -179,7 +173,6 @@ async function run(id, request) {
       release = subjectPilot?.visits.beginDesktop(controller);
     await backend.runDesktop({
       binding,
-      budget: null,
       instructions: `${instructions[request.actor]} 你正在独立的桌面小窝试用环境中。聊天只发生在当前桌面房间。使用当前提供的决定工具，不使用电脑、文件、QQ 或其他工具。`,
       prompt: promptFor(request),
       signal,
@@ -188,7 +181,7 @@ async function run(id, request) {
       beforeInput: () => signal.throwIfAborted(),
       onRunStarted: () => trace("started", request, id),
       callTool,
-      ...(scope ? { socialContextToken: scope.id } : {}),
+      ...(scope ? { desktopContextToken: scope.id } : {}),
     });
     signal.throwIfAborted();
     if (!decision) throw Error("DESKTOP_DECISION_MISSING");

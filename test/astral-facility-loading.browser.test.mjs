@@ -106,7 +106,7 @@ test("Astral opens every facility and directory panel without loading the paper 
         ["intro", ".home-text-card"],
         ["works", ".home-text-card"],
         ["gifts", ".gift-shelf"],
-        ["letters", ".letter-kicker"],
+        ["letters", 'a[href="/?view=visits"]'],
       ]) {
         await openReader(action, content);
         await closeReader();
@@ -121,7 +121,6 @@ test("Astral opens every facility and directory panel without loading the paper 
       const directory = page.locator("#astral-home-directory");
       for (const [action, content] of [
         ["habitat", ".habitat-controls select"],
-        ["social", ".social-settings-fold"],
         ["desktop", ".desktop-settings"],
       ]) {
         if ((await directory.getAttribute("open")) === null)
@@ -130,11 +129,6 @@ test("Astral opens every facility and directory panel without loading the paper 
           .locator(`[data-astral-directory-action="${action}"]`)
           .click();
         await reader.locator(content).first().waitFor();
-        if (action === "social") {
-          await reader.getByText("实例社交设置", { exact: true }).click();
-          await reader.getByRole("button", { name: "读取当前设置" }).click();
-          await reader.locator(".social-settings").waitFor();
-        }
         await assertFits(reader);
         await closeReader();
       }

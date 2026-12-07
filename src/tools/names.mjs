@@ -1,5 +1,4 @@
 // Shared by configuration defaults and the tool registry without loading handlers.
-import { SOCIAL_TOOLS } from "../home/social-tool-names.mjs";
 export const GAIA_WORLD_TOOLS = Object.freeze([
   "gaia_say",
   "gaia_rest",
@@ -173,7 +172,6 @@ export const TOOL_NAMES = Object.freeze([
   "garden_read",
   "garden_act",
   "story_circle",
-  ...SOCIAL_TOOLS,
   "memory_search",
   "memory_recall",
   "memory_related",

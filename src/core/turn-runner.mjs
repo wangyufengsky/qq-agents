@@ -63,8 +63,6 @@ export class TurnRunner {
       const resident = this.runtime.running.get(agentId + "|" + WORLD);
       if (resident) await resident.done;
     }
-    if (conversation !== SUBJECT && conversation !== WORLD)
-      this.runtime.socialRuntime?.preempt(agentId);
     const release =
       conversation === SUBJECT || conversation === WORLD
         ? this.runtime.subjectExecution.acquire(agentId, {})

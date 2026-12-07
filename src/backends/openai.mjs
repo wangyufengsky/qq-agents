@@ -1,8 +1,6 @@
 // @ts-check
 import { WORLD } from "../core/world-scope.mjs";
-import { closeSocialSessions, socialSessionPool } from "./social-sessions.mjs";
 import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
-import { runOpenAISocial } from "./openai-social.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -77,36 +75,6 @@ function forgetSentImages(messages) {
 export class OpenAIBackend {
   worldPrivateToolResults = true;
 
-  /** @param {{windowId?: string, actorGeneration?: string}} [filter] */
-  async closeSocialSessions(filter = {}) {
-    await closeSocialSessions(this, filter);
-  }
-  /** Isolated social execution never enters the ordinary session loop.
-   * @param {any} params */
-  async runSocial(params) {
-    const controller = new AbortController();
-    this.active.add(controller);
-    try {
-      return await runOpenAISocial({
-        ...params,
-        signal: AbortSignal.any([params.signal, controller.signal]),
-        endpoint: this.endpoint("/chat/completions"),
-        model: this.config.model,
-        profileId: this.config.socialProfile,
-        vision: this.config.vision === true,
-        formatToolResult: (
-          /** @type {any} */ call,
-          /** @type {any} */ result,
-          /** @type {AbortSignal} */ signal,
-        ) => this.toolMessages(call, async () => result, signal),
-        headers: () => this.headers(),
-        fetch: this.fetch,
-        sessionPool: socialSessionPool(this, async () => {}),
-      });
-    } finally {
-      this.active.delete(controller);
-    }
-  }
   /**
    * @param {BackendConfig} config
    * @param {import("./session-contract.mjs").BackendAgent} agent
@@ -689,7 +657,6 @@ export class OpenAIBackend {
   async close() {
     this.closing = true;
     await this.cancel();
-    await this.closeSocialSessions();
     await this.external.close();
   }
 }

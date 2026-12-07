@@ -1,13 +1,11 @@
 // @ts-check
-/** Social state, actor generations and grants share the world writer.
+/** Historical social tables keep their source schema for import and reconciliation.
  * @param {import("node:sqlite").DatabaseSync} db @param {{seed?:boolean}} [options] */
 export function migrateHomeSocial(db, { seed = true } = {}) {
   const ownTransaction = !db.isTransaction;
   if (ownTransaction) db.exec("BEGIN IMMEDIATE");
   try {
     db.exec(`
-      CREATE TABLE IF NOT EXISTS habitat_residents(
-        agent_id TEXT PRIMARY KEY, generation TEXT NOT NULL, active INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS habitat_visit_grant_receipts(
         guest_generation TEXT NOT NULL, request_id TEXT NOT NULL,
         visit_id TEXT NOT NULL, owner_generation TEXT NOT NULL,

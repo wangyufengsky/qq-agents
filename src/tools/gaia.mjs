@@ -7,7 +7,6 @@ import {
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
-import { societyVisitActionSchema } from "./gaia-social-visits.mjs";
 import {
   gaiaDefinitions,
   gaiaObservationSchema,
@@ -102,8 +101,6 @@ export function gaiaTool(runtime, ctx, name, args) {
         (requestId) => runtime.gaia.creationStatus(ctx.agentId, requestId),
       );
     }
-    const visit = societyVisitActionSchema.safeParse(args);
-    if (visit.success) return runtime.gaia.processSocietyVisit(ctx, visit.data);
     const social = societyCommandSchema.safeParse(args);
     if (social.success)
       return sourcedOutput(

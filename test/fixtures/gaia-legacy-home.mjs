@@ -57,7 +57,7 @@ export async function createLegacyHomeFixture({
   ]);
   const settings = config(agentCount);
   settings.board.enabled = true;
-  settings.homeSocial.enabled = true;
+  settings.homeSocial = { ...settings.homeSocial, enabled: true };
   settings.gaia = {
     enabled: paired,
     avatarRoles: settings.agents.map(({ id }) => id),
@@ -484,7 +484,7 @@ export function assertMigratedHomeFixture(
       .get(expected.social.visitId).used,
     1,
   );
-  assert.equal(runtime.config.homeSocial.enabled, !recovered);
+  assert.equal(runtime.config.homeSocial.enabled, undefined);
   assert.equal(runtime.jobs.size, 0);
   assert.ok(
     [...runtime.transports.values()].every(

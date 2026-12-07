@@ -4,7 +4,7 @@ import {
   MAX_DESKTOP_CAPTURE_DISPLAYS,
   MAX_DESKTOP_CAPTURE_ENCODED,
 } from "../home/desktop-capture-protocol.mjs";
-import { socialSessionPool } from "./social-sessions.mjs";
+import { desktopSessionPool } from "./desktop-sessions.mjs";
 import {
   beforeSessionInput,
   SessionUnavailableFailure,
@@ -20,17 +20,6 @@ import {
 } from "../tools/names.mjs";
 import { desktopToolCandidate } from "../tools/desktop-policy.mjs";
 import { registry } from "../tools/registry.mjs";
-import { SOCIAL_TOOLS } from "../home/social-tool-names.mjs";
-
-const allowed = new Set([
-  ...SOCIAL_TOOLS.filter((name) => name !== "home_social_process"),
-  "room_scene_view",
-  "self_read",
-  "work_notes",
-  "person_notes",
-  "person_items",
-  "mood_read",
-]);
 const desktopAllowed = new Set([
   DESKTOP_ACTIVITY_DECISION,
   DESKTOP_DECISION,
@@ -49,24 +38,21 @@ const desktopImageTypes = new Set([
 
 /** Only registered image readers may add pixels outside the text quota.
  * @param {string} name @param {any} result @param {number} maxTextBytes
- * @param {boolean} [desktop]
  * @param {boolean} [unified] */
-export function assertSocialToolResult(
+export function assertDesktopToolResult(
   name,
   result,
   maxTextBytes,
-  desktop = false,
   unified = false,
 ) {
   const content = Array.isArray(result?.content) ? result.content : [],
     images = content.filter((/** @type {any} */ item) => item.type === "image");
   if (images.length) {
     const regularImage =
-      desktop &&
-      (desktopMedia.has(name) ||
-        (unified && ![DESKTOP_SCREEN_VIEW, "garden_read"].includes(name)));
-    const screen = desktop && name === DESKTOP_SCREEN_VIEW;
-    const garden = desktop && name === "garden_read";
+      desktopMedia.has(name) ||
+      (unified && ![DESKTOP_SCREEN_VIEW, "garden_read"].includes(name));
+    const screen = name === DESKTOP_SCREEN_VIEW;
+    const garden = name === "garden_read";
     const imageLimit = screen
       ? MAX_DESKTOP_CAPTURE_BYTES
       : (regularImage ? 8 : 4) * 1024 * 1024;
@@ -109,22 +95,10 @@ export function assertSocialToolResult(
     throw Error("SOCIAL_TOOL_RESULT_LIMIT");
 }
 
-/** Each window owns a separate session per actor; submitted prompts never retry.
+/** Desktop turns retain their room session when provided; submitted prompts never retry.
  * @param {any} backend @param {any} params
- * @param {(session: any, conversation: string) => Promise<void>} dispose
- * @param {"social" | "desktop"} [surface] */
-export async function runNativeSocial(
-  backend,
-  params,
-  dispose,
-  surface = "social",
-) {
-  if (
-    params.budget !== null ||
-    params.outputCap != null ||
-    params.maxInferences != null
-  )
-    throw Error("SOCIAL_BACKEND_UNSUPPORTED");
+ * @param {(session: any, conversation: string) => Promise<void>} dispose */
+export async function runNativeDesktop(backend, params, dispose) {
   if (!params.binding?.runId || !Array.isArray(params.tools))
     throw Error("SOCIAL_RESPONSE_INVALID");
   const tools = params.tools.map((/** @type {any} */ tool) => ({
@@ -132,23 +106,18 @@ export async function runNativeSocial(
     description: tool.function?.description,
     inputSchema: tool.function?.parameters,
   }));
-  const unified =
-    surface === "desktop" &&
-    params.desktopUnified === true &&
-    params.managedContext;
-  const permitted = surface === "desktop" ? desktopAllowed : allowed;
+  const unified = params.desktopUnified === true && params.managedContext;
   if (
     tools.some((/** @type {any} */ tool) =>
       unified
         ? !Object.hasOwn(registry, tool.name)
-        : !permitted.has(tool.name) &&
-          !(surface === "desktop" && desktopToolCandidate(tool.name)),
+        : !desktopAllowed.has(tool.name) && !desktopToolCandidate(tool.name),
     )
   )
     throw Error("SOCIAL_TOOL_DENIED");
   const names = new Set(tools.map((/** @type {any} */ tool) => tool.name));
-  const managed = surface === "desktop" ? params.managedContext : undefined;
-  const pool = managed ? null : socialSessionPool(backend, dispose);
+  const managed = params.managedContext;
+  const pool = managed ? null : desktopSessionPool(backend, dispose);
   const capsule =
     managed ??
     (await pool.acquire(
@@ -180,17 +149,16 @@ export async function runNativeSocial(
     if (unified) await beforeSessionInput(capsule.session, check);
     else await check();
     await backend.run({
-      social: true,
-      desktop: surface === "desktop",
+      desktop: true,
       ...(unified && {
         desktopUnified: true,
-        desktopBridgeContext: params.socialContextToken,
+        desktopBridgeContext: params.desktopContextToken,
       }),
       conversation: capsule.conversation,
       instructions: capsule.session ? undefined : params.instructions,
       prompt: params.prompt,
-      appendPrompt: surface === "desktop" ? params.appendPrompt : undefined,
-      inputImages: surface === "desktop" ? params.inputImages : undefined,
+      appendPrompt: params.appendPrompt,
+      inputImages: params.inputImages,
       tools,
       session: capsule.session,
       signal,
@@ -221,11 +189,10 @@ export async function runNativeSocial(
         // never of tool results that have not reached a later model request.
         await consume();
         const result = await params.callTool(name, args);
-        assertSocialToolResult(
+        assertDesktopToolResult(
           name,
           result,
           params.maxToolResultBytes,
-          surface === "desktop",
           Boolean(unified),
         );
         if (!params.shouldStop?.()) await check();
@@ -233,7 +200,7 @@ export async function runNativeSocial(
       },
     });
     if (!params.shouldStop?.()) await consume();
-    if ((managed || capsule.windowId) && (invalidated || !capsule.session))
+    if ((managed || capsule.roomSessionId) && (invalidated || !capsule.session))
       throw Error("SOCIAL_TURN_FAILED");
     signal.throwIfAborted();
     completed = true;

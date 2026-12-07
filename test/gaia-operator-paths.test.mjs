@@ -26,8 +26,6 @@ function setup(t) {
   const active = generationRoot(root, binding.cutId);
   fs.mkdirSync(path.join(active, "gaia"), { recursive: true });
   const policy = config(1);
-  policy.homeSocial.enabled = true;
-  policy.homeSocial.exchangeEnabled = true;
   policy.globalPaused = false;
   const configFile = path.join(active, "config.json");
   fs.writeFileSync(configFile, JSON.stringify(policy));
@@ -102,8 +100,6 @@ function setup(t) {
       name,
       ...(action === "apply" ? ["--confirm", confirm] : []),
     ]);
-  const recover = () =>
-    run("home-social-recover.mjs", ["--data", root, "--retention-days", "30"]);
   return {
     root,
     active,
@@ -114,7 +110,6 @@ function setup(t) {
     worldFile,
     assertCold,
     input,
-    recover,
     manifest,
     confirm,
   };
@@ -127,7 +122,6 @@ test("online input preview and offline writers use the published generation unde
     const preview = f.input("preview");
     assert.equal(preview.status, 0, preview.stderr);
     assert.match(f.input("apply").stderr, /DATA_DIRECTORY_LOCKED/);
-    assert.match(f.recover().stderr, /STOP_DESTINATION_BEFORE_SOCIAL_RECOVERY/);
   } finally {
     controlLock.release();
   }
@@ -175,28 +169,11 @@ test("online input preview and offline writers use the published generation unde
   const applied = f.input("apply");
   assert.equal(applied.status, 0, applied.stderr);
   assert.equal(JSON.parse(applied.stdout).applied, 1);
-  const recovered = f.recover();
-  assert.equal(recovered.status, 0, recovered.stderr);
-  const policy = JSON.parse(fs.readFileSync(f.configFile, "utf8"));
-  assert.equal(policy.globalPaused, true);
-  assert.equal(policy.homeSocial.enabled, false);
-  assert.equal(policy.homeSocial.exchangeEnabled, false);
-  const world = new DatabaseSync(f.worldFile, { readOnly: true });
-  try {
-    assert.equal(
-      world
-        .prepare("SELECT recovery_epoch FROM habitat_social_recovery_state")
-        .get().recovery_epoch,
-      JSON.parse(recovered.stdout).recoveryEpoch,
-    );
-  } finally {
-    world.close();
-  }
   f.assertCold();
   assert.equal(fs.existsSync(path.join(f.root, "process.lock")), false);
 });
 
-test("both operator CLIs refuse a mismatched or lost published pair before changing policy", (t) => {
+test("the input operator CLI refuse a mismatched or lost published pair before changing policy", (t) => {
   const f = setup(t);
   const original = fs.readFileSync(f.configFile);
   const world = new DatabaseSync(f.worldFile);
@@ -204,25 +181,17 @@ test("both operator CLIs refuse a mismatched or lost published pair before chang
   world.close();
   assert.match(f.input("preview").stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
   assert.match(f.input("apply").stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
-  assert.equal(
-    JSON.parse(f.recover().stderr).error,
-    "GAIA_HABITAT_MIGRATION_CONFLICT",
-  );
   assert.equal(fs.existsSync(f.manifest), false);
   fs.renameSync(f.personalFile, f.personalFile + ".moved");
   assert.match(f.input("preview").stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
   assert.match(f.input("apply").stderr, /GAIA_HABITAT_MIGRATION_CONFLICT/);
-  assert.equal(
-    JSON.parse(f.recover().stderr).error,
-    "GAIA_HABITAT_MIGRATION_CONFLICT",
-  );
   assert.equal(fs.existsSync(f.personalFile), false);
   assert.deepEqual(fs.readFileSync(f.configFile), original);
   f.assertCold();
   assert.equal(fs.existsSync(path.join(f.root, "process.lock")), false);
 });
 
-test("operator CLIs retain their database version boundaries in the published generation", (t) => {
+test("operator preview and apply retain the personal database version boundary in the published generation", (t) => {
   const f = setup(t);
   const personal = new DatabaseSync(f.personalFile);
   personal.exec("PRAGMA user_version=999");
@@ -235,14 +204,6 @@ test("operator CLIs retain their database version boundaries in the published ge
     f.input("apply").stderr,
     /INPUT_BASELINE_UPGRADED_COPY_REQUIRED/,
   );
-  const world = new DatabaseSync(f.worldFile);
-  world.exec("PRAGMA user_version=999");
-  world.close();
-  const before = fs.readFileSync(f.configFile);
-  const result = f.recover();
-  assert.equal(result.status, 1);
-  assert.equal(JSON.parse(result.stderr).error, "GAIA_DATABASE_INCOMPATIBLE");
-  assert.deepEqual(fs.readFileSync(f.configFile), before);
   assert.equal(fs.existsSync(f.manifest), false);
   f.assertCold();
 });

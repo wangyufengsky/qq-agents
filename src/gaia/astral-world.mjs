@@ -181,22 +181,17 @@ function publicDesign(db, id) {
   };
 }
 
-/** @param {ReturnType<typeof occupants>} roles @param {string} place @param {string} [sole] */
-function atPlace(roles, place, sole) {
+/** @param {ReturnType<typeof occupants>} roles @param {string} place */
+function atPlace(roles, place) {
   return [...roles.values()]
-    .filter((v) => v.placeId === place && (!sole || v.resident.id === sole))
+    .filter((v) => v.placeId === place)
     .map((v) => v.resident);
 }
 
 /** Build only this authorized photo's place. The operator's world index is never used
  * as the source for a resident tool result.
- * @param {any} runtime @param {string} type @param {string|undefined} ownerAgentId @param {{page?:number,social?:boolean}} [options] */
-export function astralHomePlace(
-  runtime,
-  type,
-  ownerAgentId,
-  { page, social = false } = {},
-) {
+ * @param {any} runtime @param {string} type @param {string|undefined} ownerAgentId @param {{page?:number}} [options] */
+export function astralHomePlace(runtime, type, ownerAgentId, { page } = {}) {
   runtime.home.rosterRevision();
   return runtime.gaia.readLayoutSnapshot(() => {
     const db = runtime.gaia.layoutDatabase();
@@ -225,7 +220,7 @@ export function astralHomePlace(
           }
         : publicDesign(db, type)),
       ...furnishings(runtime, type, owner?.id, page),
-      residents: id ? atPlace(roles, id, social ? owner?.id : undefined) : [],
+      residents: id ? atPlace(roles, id) : [],
       facilities: owner ? [] : placedItems(db, type),
     };
   });

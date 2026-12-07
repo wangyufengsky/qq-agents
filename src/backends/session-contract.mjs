@@ -11,7 +11,7 @@ export { canonical } from "../core/canonical-value.mjs";
  *   headers: Record<string, string>, args: string[], env: Record<string, string>,
  *   allowedTools: string[]}} ToolServerConfig
  * @typedef {{id: string, type: "dsh" | "codex" | "openai" | "antigravity", label: string, provider: string,
- *   baseUrl?: string, apiKeyEnv?: string, contextWindow?: number, maxToolRounds?: number, socialProfile?: string|null,
+ *   baseUrl?: string, apiKeyEnv?: string, contextWindow?: number, maxToolRounds?: number,
  *   requestTimeoutMs?: number, vision?: boolean, sendEffort?: boolean, functionalAgentOnly?: boolean,
  *   recovery: {autoReconnect: boolean, dshInstance?: string}, command: string,
  *   env?: Record<string, string>, home?: string, preset: string, model: string, effort: string,
@@ -26,7 +26,7 @@ export { canonical } from "../core/canonical-value.mjs";
  *   cumulativeTokens?: number, basis: string}} UsageReport
  * @typedef {{eventId: string, index: number, label: string, mediaId?: string, data?: string, mimeType?: string}} InputImage
  * @typedef {Readonly<{provider: string, model: string, effort: string}>} ModelSelection
- * @typedef {{inputImages?: InputImage[], conversation?: string, game?: boolean, protectedWork?: boolean, social?: boolean, dream?: boolean, desktop?: boolean, desktopUnified?: boolean, desktopBridgeContext?: string, prompt: string, instructions?: string,
+ * @typedef {{inputImages?: InputImage[], conversation?: string, game?: boolean, protectedWork?: boolean, dream?: boolean, desktop?: boolean, desktopUnified?: boolean, desktopBridgeContext?: string, prompt: string, instructions?: string,
  *   modelSelection?: ModelSelection, effort?: string, privateMail?: boolean,
  *   onUsage?: (usage: UsageReport) => void, signal: AbortSignal, tools: ToolSpec[],
  *   callTool: (name: string, args: any) => Promise<unknown>, session?: StoredSession | null,
@@ -112,7 +112,6 @@ export function backendRequestConfig(config) {
     ...(config.type === "antigravity" ? { cliReuse: config.cliReuse } : {}),
     ...(config.type === "openai"
       ? {
-          socialProfile: config.socialProfile ?? null,
           contextWindow: config.contextWindow,
           maxToolRounds: config.maxToolRounds ?? OPENAI_DEFAULTS.maxToolRounds,
           requestTimeoutMs:

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import {
   DesktopAttachments,
@@ -114,7 +114,7 @@ test("desktop uploads require a local token, the room lease and an opted-in reci
   let nativePrompt;
   let nativeImages;
   backend.runDesktop = (params) =>
-    runNativeSocial(backend, params, async () => {}, "desktop");
+    runNativeDesktop(backend, params, async () => {});
   backend.run = async (params) => {
     nativePrompt = params.prompt;
     nativeImages = params.inputImages;

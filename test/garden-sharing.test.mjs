@@ -3,7 +3,7 @@ import { gardenLayers } from "../public/garden-art/art.js";
 import { fixedWeather, keepNeutralWeather } from "./garden-fixtures.mjs";
 import assert from "node:assert/strict";
 import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
@@ -473,7 +473,7 @@ test("desktop replies publish an authorized garden attachment and retrieve the s
     conversation: "group:20000",
   });
   backend.runDesktop = (params) =>
-    runNativeSocial(backend, params, async () => {}, "desktop");
+    runNativeDesktop(backend, params, async () => {});
   backend.run = async (params) => {
     await params.beforeInputSubmitted();
     params.onInputSubmitted?.();

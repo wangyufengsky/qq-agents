@@ -7,7 +7,7 @@ import { DreamScheduler } from "../dream/scheduler.mjs";
 import { DreamRunner } from "../dream/runner.mjs";
 import { QzoneApprovals } from "./qzone-approvals.mjs";
 import { SubjectExecution } from "./subject-execution.mjs";
-import { SocialRuntime } from "../home/social-runtime.mjs";
+import { HomeSocialArchive } from "../home/social-service.mjs";
 import { DesktopHost } from "../home/desktop-host.mjs";
 import { DesktopRoleMailbox } from "../home/desktop-role-mailbox.mjs";
 import { SubjectMail } from "./subject-mail.mjs";
@@ -26,13 +26,7 @@ import { gardenPublicScope, gardenToolNames } from "../tools/garden.mjs";
 import { HOME_TOOLS } from "../home/policy.mjs";
 import { HomeService } from "../home/service.mjs";
 import { HomeSourceDenied } from "../home/rooms.mjs";
-import {
-  socialSources,
-  socialContextAllowed,
-  assertSocialSend,
-  trackSocial,
-  assertRoomItemShareable,
-} from "./social-protection.mjs";
+import { socialSources } from "./social-protection.mjs";
 import { contextProtection, restrictedSources } from "./protected-mind.mjs";
 import { ownsReactionTarget } from "./reactions.mjs";
 import { GaiaLife } from "../gaia/life.mjs";
@@ -224,16 +218,7 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
-    this.homeSocialSources = {
-      assertSend: assertSocialSend,
-      trackSource: trackSocial,
-      assertRoomItem: assertRoomItemShareable,
-      sources: socialSources,
-      allowed: socialContextAllowed,
-    };
-    this.socialSourceAllowed = socialContextAllowed;
-    this.homeSocial = this.home.social;
-    this.socialRuntime = new SocialRuntime(this);
+    this.homeSocial = new HomeSocialArchive(this);
     this.qzoneApprovals = new QzoneApprovals(this);
     this.banter = new BanterCoordinator({
       botIds: this.config.connections.map((c) => c.accountId),
@@ -305,21 +290,11 @@ export class Runtime {
   }
   syncGaia() {
     try {
-      if (!this.habitatStorageReady && this.homeSocial) {
+      if (!this.habitatStorageReady) {
         // Bind the calendar before admitting the offline parent interval.
         this.home.garden.syncClock(this.now(), false, false);
         this.home.syncAgents();
         this.habitatStorageReady = true;
-      }
-      if (
-        this.runtimeInitialized &&
-        !this.habitatRuntimeReady &&
-        this.homeSocial
-      ) {
-        // Configuration refreshes can open storage, but only the owning process
-        // startup retires in-flight work left by a previous process.
-        this.homeSocial.store.interruptRuntime(randomUUID());
-        this.habitatRuntimeReady = true;
       }
       this.gaia.tick();
       this.faults.delete("gaia");
@@ -346,19 +321,15 @@ export class Runtime {
       });
     }
     if (
-      this.homeSocial?.maintain &&
+      !this.faults.has("gaia") &&
       (!this.nextSocialMaintenanceAt ||
         this.now() >= this.nextSocialMaintenanceAt)
     ) {
-      this.homeSocial.maintain();
+      this.homeSocial.pruneBodies();
       this.nextSocialMaintenanceAt = this.now() + 60000;
     }
     this.desktopVisits.refresh?.();
-    if (this.maintenance.active) {
-      this.socialRuntime?.stop("maintenance");
-      return;
-    }
-    if (this.homeSocial) this.socialRuntime.tick();
+    if (this.maintenance.active) return;
     if (!this.nextCursorCleanupAt || this.now() >= this.nextCursorCleanupAt) {
       new AppCursors(this.memory).cleanup(this.now());
       this.nextCursorCleanupAt = this.now() + 60000;
@@ -640,12 +611,6 @@ export class Runtime {
       );
       return [DESKTOP_DECISION, DESKTOP_HISTORY, ...permitted];
     }
-    if (conversation?.startsWith("@social:"))
-      return this.config.homeSocial?.enabled
-        ? this.socialRuntime
-            .tools({ conversation })
-            .filter((n) => toolAvailable(a, n, conversation))
-        : [];
     if (isWorkScope(conversation))
       return this.protectedWork.tools(a, conversation);
     const selected =
@@ -698,8 +663,6 @@ export class Runtime {
       if (conversation === SUBJECT || gardenDelegationScope(conversation))
         selected.push("garden_act");
     }
-    if (conversation === SUBJECT && this.config.homeSocial?.enabled)
-      selected.push("home_social_capabilities", "home_social_process");
     const imageGeneration = backendCapabilities(
       this.config.backends.find((b) => b.id === a.backendId)?.type,
     ).imageGeneration;
@@ -767,16 +730,6 @@ export class Runtime {
         !this.subject.internalAllowed(a, Boolean(ctx?.gaiaLifeId))
       )
         codes.push("SUBJECT_NOT_ALLOWED");
-      return codes;
-    }
-    if (
-      ctx?.runtimeKind === "subject-social" &&
-      conversation?.startsWith("@social:")
-    ) {
-      if (this.config.mode !== "live") codes.push("ISOLATED_MODE");
-      if (this.config.globalPaused) codes.push("GLOBAL_PAUSED");
-      if (a.paused) codes.push("AGENT_PAUSED");
-      if (!this.config.homeSocial?.enabled) codes.push("SOCIAL_DISABLED");
       return codes;
     }
     if (this.config.mode !== "live") codes.push("ISOLATED_MODE");
@@ -1631,8 +1584,6 @@ export class Runtime {
   }
   async executeTool(ctx, name, args = {}) {
     const a = this.assertActive(ctx);
-    if (ctx.runtimeKind === "subject-social")
-      this.socialRuntime.assertToolAllowed(ctx, name);
     for (const repo of privateGithubSources(ctx, this))
       ctx.privateRead.add(githubMarker(repo));
     for (const marker of socialSources(this, ctx)) ctx.privateRead.add(marker);

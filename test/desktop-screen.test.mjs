@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { deriveRelayToken } from "../src/core/relay-auth.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createDesktopRoomHost } from "../src/home/desktop-host.mjs";
@@ -66,8 +66,8 @@ async function setup(
     const backend = runtime.backendConnections.adapter(runtime.agent(actor));
     let capability;
     backend.runDesktop = (params) => {
-      capability = params.socialContextToken;
-      return runNativeSocial(backend, params, async () => {}, "desktop");
+      capability = params.desktopContextToken;
+      return runNativeDesktop(backend, params, async () => {});
     };
     backend.run = async (params) => {
       await params.beforeInputSubmitted();
@@ -433,7 +433,7 @@ test("the normal room gives both present roles full observation and dialogue in 
   for (const { id } of host.live.here()) {
     const backend = runtime.backendConnections.adapter(runtime.agent(id));
     backend.runDesktop = (params) =>
-      runNativeSocial(backend, params, async () => {}, "desktop");
+      runNativeDesktop(backend, params, async () => {});
     backend.run = async (params) => {
       await params.beforeInputSubmitted();
       params.onInputSubmitted();

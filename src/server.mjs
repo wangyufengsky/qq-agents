@@ -338,7 +338,7 @@ export function createServer({
     const auditSocialRejection = (code) => {
       if (!socialReadRequest || socialReadAudited) return;
       socialReadAudited = true;
-      (runtime.homeSocial || runtime.home?.social)?.auditAdminAccess({
+      runtime.homeSocial?.auditAdminAccess({
         principal: equal(req.headers["x-admin-token"], token)
           ? "instance-administrator"
           : "unauthenticated",
@@ -674,8 +674,6 @@ export function createServer({
           return deny("MCP_RELAY_AUTH_REQUIRED", 403);
         try {
           const catalogRequest = await readBody(undefined, ctx);
-          if (ctx.runtimeKind === "subject-social")
-            runtime.socialRuntime.assertContext(ctx);
           return send(mcpResult(scopedCatalog(runtime, ctx, catalogRequest)));
         } catch (e) {
           runtime.diagnostics.report(e, {
@@ -784,30 +782,16 @@ export function createServer({
             ctx.backendInputEpoch !== ctx.inputEpoch
           )
             throw Error("BACKEND_INPUT_NOT_SUBMITTED");
-          if (
-            !relay &&
-            (stdio ||
-              (ctx.requiresInputSubmission &&
-                ctx.runtimeKind !== "subject-social"))
-          )
+          if (!relay && (stdio || ctx.requiresInputSubmission))
             throw Error("MCP_RELAY_AUTH_REQUIRED");
-          if (ctx.runtimeKind === "subject-social") {
-            runtime.socialRuntime.assertContext(ctx);
-            runtime.socialRuntime.assertToolAllowed(ctx, data.name);
-            // The current catalogue is the same authority used by bridge_tools.
-            // A rejected tool name must not acknowledge any model input.
-            scopedCatalog(runtime, ctx, { names: [data.name] });
-            await ctx.socialConsumeInput?.();
-          }
-          const result = await (ctx.runtimeKind === "subject-social"
-            ? runtime.socialRuntime.callTool(ctx, data.name, data.arguments)
-            : runtime.callModelTool(ctx, data.name, data.arguments, {
-                deferInput: true,
-              }));
-          if (ctx.runtimeKind === "subject-social")
-            runtime.socialRuntime.assertContext(ctx);
-          if (ctx.runtimeKind === "subject-social")
-            return send(mcpResult(result));
+          const result = await runtime.callModelTool(
+            ctx,
+            data.name,
+            data.arguments,
+            {
+              deferInput: true,
+            },
+          );
           return await present(result);
         } catch (e) {
           runtime.diagnostics.report(e, {
@@ -817,8 +801,7 @@ export function createServer({
             conversation: ctx.conversation,
             durationMs: Date.now() - startedAt,
           });
-          if (ctx.runtimeKind !== "subject-social" && ctx.inputEpoch === epoch)
-            return await present(e);
+          if (ctx.inputEpoch === epoch) return await present(e);
           return send({
             isError: true,
             content: [
@@ -855,7 +838,7 @@ export function createServer({
       }
       if (url.pathname.startsWith("/api/home-social/")) {
         const auth = "instance-administrator";
-        const service = runtime.homeSocial || runtime.home?.social;
+        const service = runtime.homeSocial;
         if (!service) return deny("HOME_UNAVAILABLE", 503);
         if (
           url.pathname === "/api/home-social/overview" &&
@@ -868,7 +851,6 @@ export function createServer({
         const action = {
           "/api/home-social/read": "adminRead",
           "/api/home-social/lease-renew": "adminRenew",
-          "/api/home-social/moderate": "moderate",
         }[url.pathname];
         if (!action) return send({ error: "NOT_FOUND" }, 404);
         if (req.method !== "POST") return deny("METHOD", 405);
@@ -891,23 +873,9 @@ export function createServer({
         try {
           // The service owns business-denial and successful-read audit transactions.
           if (action === "adminRead") socialReadAudited = true;
-          return send(await service[action](auth, input));
+          return send(service[action](auth, input));
         } catch (error) {
-          if (
-            [
-              "REVISION_CONFLICT",
-              "IDEMPOTENCY_MISMATCH",
-              "CONFIG_CONFLICT",
-            ].includes(error.message)
-          )
-            return send({ error: error.message }, 409);
-          if (
-            [
-              "AUDIENCE_DENIED",
-              "IDENTITY_DENIED",
-              "SOURCE_RESTRICTED",
-            ].includes(error.message)
-          )
+          if (["AUDIENCE_DENIED", "IDENTITY_DENIED"].includes(error.message))
             return send({ error: error.message }, 403);
           throw error;
         }
@@ -1994,10 +1962,7 @@ export function createServer({
         if (req.method !== "GET") return deny("METHOD", 405);
         return sendProjection({
           ...astralChatDirectory(runtime),
-          visits:
-            (runtime.homeSocial || runtime.home?.social)?.adminChatVisits(
-              "instance-administrator",
-            ) ?? [],
+          visits: [],
         });
       }
       if (url.pathname === "/api/gaia/chats/messages") {

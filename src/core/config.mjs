@@ -1,5 +1,4 @@
 import { desktopHomePolicy } from "../home/desktop-home-policy.mjs";
-import { homeSocialPolicySchema } from "../home/social-policy.mjs";
 import { homePolicySchema } from "../home/policy.mjs";
 import { gamePolicy, agentGamePolicy } from "../games/framework/policy.mjs";
 import fs from "node:fs";
@@ -287,7 +286,11 @@ export const configSchema = z
       })
       .strict()
       .prefault({}),
-    homeSocial: homeSocialPolicySchema,
+    homeSocial: z
+      .strictObject({
+        retentionDays: z.number().int().min(1).max(365).default(30),
+      })
+      .prefault({}),
     desktopHome: desktopHomePolicy,
     board: z
       .object({
@@ -408,7 +411,6 @@ export const configSchema = z
           requestTimeoutMs: z.number().int().min(5000).max(600000).optional(),
           vision: z.boolean().optional(),
           sendEffort: z.boolean().optional(),
-          socialProfile: z.enum(["openai-gpt-4.1-mini"]).nullable().optional(),
           cliProtocol: z.enum(["headless", "acp"]).optional(),
           cliReuse: z
             .object({
@@ -529,7 +531,6 @@ export const configSchema = z
               "requestTimeoutMs",
               "vision",
               "sendEffort",
-              "socialProfile",
             ].every((k) => backend[k] === undefined),
           "These settings apply to an OpenAI-compatible backend",
         ),
@@ -652,25 +653,102 @@ export const configSchema = z
   })
   .strict();
 
-// Slang learning was removed in 0.5.3. Earlier configs still carry its
-// settings and tool names; drop them so they load and are not written back.
-function withoutSlang(input) {
+// Remove fields from retired features before applying the current configuration schema.
+const retiredHomeTools = new Set([
+  "home_social_capabilities",
+  "home_visit_invite",
+  "home_visit_inbox",
+  "home_visit_invitation_read",
+  "home_visit_decide",
+  "home_visit_read",
+  "home_visit_mark_read",
+  "home_visit_send",
+  "home_visit_end",
+  "home_visit_retract",
+  "home_visit_room_read",
+  "home_visit_grant_reduce",
+  "home_social_block",
+  "home_social_operation_read",
+  "home_exchange_propose",
+  "home_exchange_decide",
+  "home_exchange_status",
+  "home_exchange_yield",
+  "home_exchange_close",
+  "home_social_process",
+]);
+function withoutRetiredConfig(input) {
   if (!Array.isArray(input?.agents)) return input;
-  return {
-    ...input,
-    agents: input.agents.map((a) => {
-      if (!a || typeof a !== "object" || Array.isArray(a)) return a;
-      const { slang, ...agent } = a;
-      if (Array.isArray(agent.tools))
-        agent.tools = agent.tools.filter(
-          (t) => typeof t !== "string" || !t.startsWith("slang_"),
-        );
-      return agent;
-    }),
-  };
+  const normalized = { ...input };
+  if (
+    input.homeSocial &&
+    typeof input.homeSocial === "object" &&
+    !Array.isArray(input.homeSocial)
+  ) {
+    const {
+      enabled,
+      exchangeEnabled,
+      durationMinutes,
+      maxTurns,
+      maxMessagesPerTurn,
+      invitationTtlHours,
+      visitTtlHours,
+      maxInvitationsPerDay,
+      maxMessagesPerVisitPerDay,
+      cooldownHours,
+      resourceBudget,
+      ...archive
+    } = input.homeSocial;
+    normalized.homeSocial = archive;
+  }
+  if (Array.isArray(input.backends))
+    normalized.backends = input.backends.map((backend) => {
+      if (!backend || typeof backend !== "object" || Array.isArray(backend))
+        return backend;
+      const { socialProfile, ...current } = backend;
+      return current;
+    });
+  normalized.agents = input.agents.map((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+    const { slang, ...agent } = row;
+    if (Array.isArray(agent.tools))
+      agent.tools = agent.tools.filter(
+        (name) =>
+          !retiredHomeTools.has(name) &&
+          (typeof name !== "string" || !name.startsWith("slang_")),
+      );
+    if (
+      agent.home &&
+      typeof agent.home === "object" &&
+      !Array.isArray(agent.home)
+    ) {
+      const { social, ...home } = agent.home;
+      agent.home = home;
+    }
+    const functional = agent.functionalAgents;
+    if (
+      functional &&
+      typeof functional === "object" &&
+      !Array.isArray(functional)
+    ) {
+      agent.functionalAgents = { ...functional };
+      for (const key of ["qq", "subject"])
+        if (
+          !Array.isArray(functional[key]) &&
+          Array.isArray(functional[key]?.tools)
+        )
+          agent.functionalAgents[key] = {
+            ...functional[key],
+            tools: functional[key].tools.filter(
+              (name) => !retiredHomeTools.has(name),
+            ),
+          };
+    }
+    return agent;
+  });
+  return normalized;
 }
 export function validateConfig(input) {
-  const c = configSchema.parse(withoutSlang(input));
+  const c = configSchema.parse(withoutRetiredConfig(input));
   for (const rows of [c.connections, c.backends, c.agents])
     if (new Set(rows.map((r) => r.id)).size !== rows.length)
       throw Error("DUPLICATE_ID");

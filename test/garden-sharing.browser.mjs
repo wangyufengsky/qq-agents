@@ -9,7 +9,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron, chromium } from "playwright-core";
 import { desktopResourcePath } from "../desktop/home/resource-protocol.mjs";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import {
   gardenPlantSnapshot,
@@ -303,7 +303,7 @@ test("actual Chromium produces a shareable astral garden PNG and renders the des
   const backend = runtime.backendConnections.adapter(runtime.agent(role.id));
   let received;
   backend.runDesktop = (params) =>
-    runNativeSocial(backend, params, async () => {}, "desktop");
+    runNativeDesktop(backend, params, async () => {});
   backend.run = async (params) => {
     await params.beforeInputSubmitted();
     params.onInputSubmitted?.();

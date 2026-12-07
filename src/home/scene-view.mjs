@@ -176,10 +176,8 @@ export function homeScenePage(type, ids, page = 1) {
 /** @param {any} runtime @param {any} ctx @param {string} type @param {number} [page] @param {boolean} [legacyPaper] */
 function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
   const a = runtime.home.rooms.authorize(ctx);
-  const social = ctx.runtimeKind === "subject-social";
   const style = "astral";
   const legacyHall = type === "hall" && legacyPaper;
-  if (social && type !== "room") throw Error("HOME_SOURCE_DENIED");
   if (a.home.sceneView?.enabled !== true)
     throw Error("HOME_SCENE_VIEW_DISABLED");
   if (type === "current") {
@@ -205,13 +203,13 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
   const view = runtime.home.read(type, type === "room" ? a.id : undefined);
   validateLayout(view.layout, type, runtime.home.ids());
   const ownDisplay =
-    !social && (type === "room" || legacyHall)
+    type === "room" || legacyHall
       ? runtime.home.rooms.display(a.id)
       : undefined;
   const ownTagline = ownDisplay?.items.find(
     (/** @type {any} */ item) => item.slot === "tagline",
   );
-  const place = astralHomePlace(runtime, type, a.id, { page, social });
+  const place = astralHomePlace(runtime, type, a.id, { page });
   const residents =
     type !== "room" && !legacyHall
       ? place.residents
@@ -225,19 +223,13 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
                 ),
           )
           .map((/** @type {any} */ resident) => {
-            if (social)
-              return {
-                id: resident.id,
-                name: resident.name,
-                state: resident.state,
-              };
             if (resident.id !== a.id) return resident;
             return {
               ...resident,
               taglineRevision: ownTagline?.itemRevision || 0,
             };
           });
-  if (type === "room" && !social && ownTagline?.visible)
+  if (type === "room" && ownTagline?.visible)
     place.roomTagline = ownTagline.body;
   return {
     type,
@@ -254,7 +246,7 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
     assetVersions: Object.fromEntries(
       Object.entries(catalog).map(([id, asset]) => [id, asset.assetVersion]),
     ),
-    ...(social ? {} : { roomContent: type === "room" ? ownDisplay : null }),
+    roomContent: type === "room" ? ownDisplay : null,
     residents,
   };
 }
@@ -304,8 +296,7 @@ export async function homeSceneView(
     committed: true,
   };
   const modelImageAttached =
-    (backend?.type !== "openai" || backend.vision === true) &&
-    !ctx.socialResourceBudget;
+    backend?.type !== "openai" || backend.vision === true;
   const now = runtime.now(),
     previous = last.get(runtime)?.get(ctx.agentId);
   if (previous !== undefined && now - previous < 5000)
@@ -338,8 +329,7 @@ export async function homeSceneView(
   }
   runtime.assertActive(ctx);
   if (!matches()) throw Error("HOME_REVISION_CONFLICT");
-  const social = ctx.runtimeKind === "subject-social";
-  const canSave = !social && (args.type === "room" || !legacyPaper);
+  const canSave = args.type === "room" || !legacyPaper;
   let notice = modelImageAttached
     ? "已生成实际场景图。"
     : "已生成图片，当前模型未启用视觉，未看见像素。";
@@ -347,10 +337,6 @@ export async function homeSceneView(
   if (canSave)
     notice +=
       " 可用 mediaId 通过 sticker_read 再看，或在原有会话授权下通过 qq_send 分享。";
-  if (social)
-    notice = modelImageAttached
-      ? "已生成自己房间的实际场景图，仅含家具与本人名字；图片供本次交流查看，不包含私人文字槽或信件正文。"
-      : "已生成场景图，但当前视觉能力或资源预算不支持图片输入；以下为结构化布局，模型未看见像素。";
   const image = {
     ...description,
     imageAvailable: true,

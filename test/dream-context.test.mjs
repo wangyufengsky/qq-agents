@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { sessionSignature } from "../src/backends/session-contract.mjs";
 import { cognitionContext } from "../src/dream/context-builder.mjs";
 import { beginDesktopContext } from "../src/home/desktop-context.mjs";
@@ -306,7 +306,7 @@ test("QQ and desktop omit stale cognitions at native input while delivering the 
             { kind: "chat", messages: [], people: [] },
             controller.signal,
           );
-          await runNativeSocial(
+          await runNativeDesktop(
             backend,
             {
               ...exchange,
@@ -317,7 +317,6 @@ test("QQ and desktop omit stale cognitions at native input while delivering the 
               onRunStarted() {},
             },
             async () => {},
-            "desktop",
           );
           await exchange.finish();
         } else {
@@ -421,7 +420,7 @@ test("retained QQ and desktop sessions invalidate previously delivered cognition
             { kind: "chat", messages: [], people: [] },
             controller.signal,
           );
-          await runNativeSocial(
+          await runNativeDesktop(
             native,
             {
               ...exchange,
@@ -432,7 +431,6 @@ test("retained QQ and desktop sessions invalidate previously delivered cognition
               onRunStarted() {},
             },
             async () => {},
-            "desktop",
           );
           await exchange.finish();
           f.runtime.capabilities.delete(ctx.token);
