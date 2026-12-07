@@ -193,25 +193,25 @@ export function createAstralPlace({
         (receipt.status || (reason && reason !== "GAIA_BACKLOG_PENDING"))
       )
         npcCommand = undefined;
+      if (routePlace() === place && activeNpcId === id && placeView)
+        placeView.npcFeedback.textContent =
+          receipt.status === "succeeded"
+            ? (receipt.message ??
+              (receipt.reservation?.status === "waiting"
+                ? "缺货待补，补货后会确认留货。"
+                : operation === "reserve"
+                  ? "留货已记账。"
+                  : operation === "collect"
+                    ? "预留已结清。"
+                    : "已完成。"))
+            : ({
+                GARDEN_BALANCE_LOW: "花园余额不足。",
+                GARDEN_STOCK_UNAVAILABLE: "可用库存已用完。",
+                GAIA_NPC_HOLD_UNAVAILABLE: "预留已经取走或过期。",
+                GAIA_BACKLOG_PENDING: "时钟正在追赶，请沿用原按钮重试。",
+                GAIA_TARGET_UNAVAILABLE: "现在无法办理，请查看店门牌。",
+              }[reason] ?? "这次操作暂未完成。");
       await data.refresh();
-      if (routePlace() !== place || activeNpcId !== id || !placeView) return;
-      placeView.npcFeedback.textContent =
-        receipt.status === "succeeded"
-          ? (receipt.message ??
-            (receipt.reservation?.status === "waiting"
-              ? "缺货待补，补货后会确认留货。"
-              : operation === "reserve"
-                ? "留货已记账。"
-                : operation === "collect"
-                  ? "预留已结清。"
-                  : "已完成。"))
-          : ({
-              GARDEN_BALANCE_LOW: "花园余额不足。",
-              GARDEN_STOCK_UNAVAILABLE: "可用库存已用完。",
-              GAIA_NPC_HOLD_UNAVAILABLE: "预留已经取走或过期。",
-              GAIA_BACKLOG_PENDING: "时钟正在追赶，请沿用原按钮重试。",
-              GAIA_TARGET_UNAVAILABLE: "现在无法办理，请查看店门牌。",
-            }[reason] ?? "这次操作暂未完成。");
     } catch {
       if (placeView && routePlace() === place)
         placeView.npcFeedback.textContent = "回执尚未确认，请用原按钮重试。";
@@ -318,18 +318,27 @@ export function createAstralPlace({
             " 包",
         ),
       );
-    if (model.bubble) npcDetails.append(element("p", {}, model.bubble.text));
-    if (model.familiarity)
-      npcDetails.append(
-        element(
-          "p",
-          {},
-          model.familiarity.interactions >= 2
-            ? "它认得你的脚步。"
-            : "它已经收过你给的草莓。",
+    if (model.bubble && model.bubble.text !== npcFeedback.textContent)
+      npcDetails.append(element("p", {}, model.bubble.text));
+    npcDetails.append(actions, npcFeedback);
+    if (model.journal?.length) {
+      const journal = element("ul", { class: "astral-list" });
+      journal.append(...model.journal.map((line) => element("li", {}, line)));
+      npcDetails.append(element("h4", {}, "今日行踪"), journal);
+    }
+    if (model.relationship) {
+      const memories = element("ul", { class: "astral-list" });
+      memories.append(
+        ...model.relationship.memories.map(({ fact }) =>
+          element("li", {}, fact),
         ),
       );
-    npcDetails.append(actions, npcFeedback);
+      npcDetails.append(
+        element("h4", {}, "街坊小签"),
+        element("p", {}, model.relationship.stage),
+        memories,
+      );
+    }
     if (focused)
       npcDetails
         .querySelector(`[data-npc-operation="${CSS.escape(focused)}"]`)
@@ -571,6 +580,33 @@ export function createAstralPlace({
       renderer.updateAstralSceneActivity(placeView.scene, place);
       placeView.activity = activity;
     }
+    const blackboard = place.surfaces?.find(({ id }) => id === "tea-stall");
+    const boardState = JSON.stringify([blackboard?.notes, blackboard?.news]);
+    placeView.teaBoard.hidden = !blackboard;
+    if (placeView.boardState !== boardState) {
+      const notes = element("ul", { class: "astral-list" });
+      notes.append(
+        ...(blackboard?.notes ?? []).map(({ text, author }) =>
+          element("li", {}, author + " · " + text),
+        ),
+      );
+      const news = element("ul", {
+        class: "astral-list",
+        "data-astral-tea-news": "",
+      });
+      news.append(
+        ...(blackboard?.news ?? []).map(({ text }) => element("li", {}, text)),
+      );
+      placeView.teaBoardBody.replaceChildren(
+        element("h4", {}, "手写留言"),
+        notes.childElementCount ? notes : element("p", {}, "还没有留言。"),
+        element("h4", {}, "街坊小事"),
+        news.childElementCount
+          ? news
+          : element("p", {}, "今天还没听到新鲜事。"),
+      );
+      placeView.boardState = boardState;
+    }
 
     const { door } = place;
     placeView.door.hidden = !door;
@@ -792,6 +828,13 @@ export function createAstralPlace({
     const npcFeedback = element("p", { role: "status" });
     npcPanel.append(npcButtons, npcDetails);
     aside.append(npcPanel);
+    const teaBoard = panel("茶摊黑板");
+    const teaBoardBody = element("div", {
+      class: "astral-diy-note",
+      "data-blackboard": "",
+    });
+    teaBoard.append(teaBoardBody);
+    aside.append(teaBoard);
     const door = panel("管理员门牌");
     const sign = element("p");
     door.append(sign);
@@ -817,6 +860,8 @@ export function createAstralPlace({
       npcButtons,
       npcDetails,
       npcFeedback,
+      teaBoard,
+      teaBoardBody,
     };
     if (data.current.places.has(place.id)) {
       const preview = panel("现场对话");

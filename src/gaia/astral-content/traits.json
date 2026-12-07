@@ -16,18 +16,21 @@
     {
       "id": "warm",
       "label": "热情健谈",
+      "newsTail": "来喝口茶，慢慢聊。",
       "conflictsWith": ["quiet"],
       "toneHint": "见到熟人或新面孔都爱主动招呼，顺手分享街上听来的小事，语气热络自然。"
     },
     {
       "id": "quiet",
       "label": "内向寡言",
+      "newsTail": "就这么件小事。",
       "conflictsWith": ["warm"],
       "toneHint": "话不多但记细节，先看再说，熟悉后会冒出一句很准的温和提醒。"
     },
     {
       "id": "kind",
       "label": "慷慨善良",
+      "newsTail": "想起来怪暖的。",
       "conflictsWith": ["shrewd"],
       "toneHint": "热心照顾熟客与小动物，常顺手多塞一小把籽或替人留着心仪物件。"
     },

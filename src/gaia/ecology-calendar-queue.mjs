@@ -1,5 +1,5 @@
 // @ts-check
-import { DAY } from "./ecology-cultivated.mjs";
+import { DAY, HOUR } from "./ecology-cultivated.mjs";
 
 export const CULTIVATED_CALENDAR_JOB = "garden-calendar";
 const CALENDAR_RULE = "garden.calendar@1";
@@ -53,10 +53,21 @@ function scheduleNext(db, settledOn) {
   )
     return;
   const elapsed = Number(day.elapsed);
-  const through = Math.min(
+  let through = Math.min(
     Number(window.end_active),
     (Math.floor(elapsed / DAY) + 1) * DAY,
   );
+  if (db.prepare("SELECT 1 FROM astral_market").get()) {
+    const dayStart = Math.floor(elapsed / DAY) * DAY;
+    const flip = db
+      .prepare(
+        `SELECT json_extract(value,'$.effect.hour') AS hour
+      FROM ecology_garden_events WHERE day=? AND json_extract(value,'$.kind')='weather_flip'`,
+      )
+      .get(dayStart / DAY + 1)?.hour;
+    if (typeof flip === "number" && dayStart + flip * HOUR > elapsed)
+      through = Math.min(through, dayStart + flip * HOUR);
+  }
   if (through <= elapsed) throw Error("GAIA_RULE_STATE_INVALID");
   const remaining =
     (through - Number(window.start_active)) / Number(window.speed);

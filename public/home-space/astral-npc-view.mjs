@@ -10,6 +10,11 @@ const stateLabels = {
   walking: "在路上",
   forage: "正在觅食",
   roost: "在树梢歇息",
+  hosting: "正在沏茶",
+  brewing: "在换新茶",
+  tidying: "在擦桌收盏",
+  resting: "歇脚喝茶",
+  strolling: "在街上散步",
 };
 
 export function buildNpcCardModel(world, place, id) {
@@ -19,7 +24,8 @@ export function buildNpcCardModel(world, place, id) {
   const npc = location?.npcs.find((entry) => entry.id === id);
   if (!npc) return undefined;
   const local = location.id === place.id;
-  const open = local && npc.state === "trade" && !world.marketPaused;
+  const open =
+    local && ["trade", "resting"].includes(npc.state) && !world.marketPaused;
   const trading = open && npc.offer?.sellable;
   const hold = npc.holds?.find(({ status }) => status === "held");
   const state =
@@ -41,7 +47,8 @@ export function buildNpcCardModel(world, place, id) {
     holds: npc.holds,
     offer: local ? npc.offer : undefined,
     bubble: local ? npc.bubble : undefined,
-    familiarity: local ? npc.familiarity : undefined,
+    journal: npc.journal,
+    relationship: local ? npc.relationship : undefined,
     actions:
       npc.kind === "animal"
         ? {
@@ -52,19 +59,18 @@ export function buildNpcCardModel(world, place, id) {
               !world.marketPaused,
           }
         : {
-            talk:
-              local &&
-              ["trade", "settling", "walking"].includes(npc.state) &&
-              !world.marketPaused,
-            reserve:
-              trading &&
-              !hold &&
-              !npc.holds?.some(({ status }) => status === "waiting"),
-            buy: trading && npc.offer.quantity > 0,
-            collect:
-              local &&
-              Boolean(hold) &&
-              (open || (npc.state === "settling" && !world.marketPaused)),
+            talk: local && npc.talkable && !world.marketPaused,
+            ...(npc.offer && {
+              reserve:
+                trading &&
+                !hold &&
+                !npc.holds?.some(({ status }) => status === "waiting"),
+              buy: trading && npc.offer.quantity > 0,
+              collect:
+                local &&
+                Boolean(hold) &&
+                (open || (npc.state === "settling" && !world.marketPaused)),
+            }),
           },
   };
 }

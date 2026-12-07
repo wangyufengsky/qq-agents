@@ -10,8 +10,10 @@ import {
 } from "../tools/garden.mjs";
 import {
   allowsGardenPropertyRole,
+  gardenPauseReason,
   performGardenAction,
 } from "../home/garden-console.mjs";
+import { WORLD } from "../core/world-scope.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import { definitions } from "../tools/definitions.mjs";
 import {
@@ -224,6 +226,11 @@ export function projectHabitat(runtime, agentId, view, ctx) {
       add("service:games", "games", "五子棋", 0, gameOperations);
   }
   const astral = localAstralView(runtime.gaia.layoutDatabase(), view, agentId);
+  const npcPaused =
+    runtime.gaia.hostState()?.paused ||
+    gardenPauseReason(runtime) ||
+    !runtime.writable(runtime.agent(agentId), WORLD);
+  const canManage = allowsGardenPropertyRole(runtime, agentId);
   for (const npc of astral.npcs) {
     entities.push({
       id: npc.id,
@@ -235,25 +242,22 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     });
     const ownsHold = npc.holds?.some(({ status }) => status === "held");
     const waits = npc.holds?.some(({ status }) => status === "waiting");
-    const canManage = allowsGardenPropertyRole(runtime, agentId);
-    const trade = npc.offer?.sellable && canManage;
+    const open = ["trade", "resting"].includes(npc.state);
+    const trade = open && npc.offer?.sellable && canManage;
     const operations =
-      !npc.nearby || view.journey
+      npcPaused || !npc.nearby || view.journey
         ? []
-        : npc.state === "trade"
-          ? [
-              "talk",
-              ...(trade && !waits && !ownsHold ? ["reserve"] : []),
-              ...(trade && npc.offer?.quantity ? ["buy"] : []),
-              ...(ownsHold && canManage ? ["collect"] : []),
-            ]
-          : npc.state === "settling"
-            ? ["talk", ...(ownsHold && canManage ? ["collect"] : [])]
-            : npc.state === "walking" && npc.kind === "human"
-              ? ["talk"]
-              : npc.state === "forage" && placeId === "garden" && canManage
-                ? ["feed"]
-                : [];
+        : [
+            ...(npc.talkable ? ["talk"] : []),
+            ...(trade && !waits && !ownsHold ? ["reserve"] : []),
+            ...(trade && npc.offer?.quantity ? ["buy"] : []),
+            ...(ownsHold && canManage && (open || npc.state === "settling")
+              ? ["collect"]
+              : []),
+            ...(npc.state === "forage" && placeId === "garden" && canManage
+              ? ["feed"]
+              : []),
+          ];
     if (npc.bubble?.suggestedAction && !operations.includes("reserve"))
       delete npc.bubble.suggestedAction;
     availableActions = [

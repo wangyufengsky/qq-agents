@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { backup, DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import test from "node:test";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
@@ -9,7 +11,15 @@ import { publicBlueprintKey } from "../src/gaia/astral-topology-store.mjs";
 import { HomeStore } from "../src/home/store.mjs";
 import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
 import { astralWorld, savePublicBlueprint } from "../src/gaia/astral-world.mjs";
-import { marketPlace, runAstralNpcTurn } from "../src/gaia/astral-npcs.mjs";
+import {
+  astralNpcViews,
+  astralTeaNews,
+  marketPlace,
+  restoreAstralMarket,
+  runAstralNpcTurn,
+} from "../src/gaia/astral-npcs.mjs";
+import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
 import {
   addGardenHarvest,
   readGardenEconomy,
@@ -24,7 +34,7 @@ import {
 } from "../public/home-space/astral-pixel-motion.mjs";
 import { pixelWalkable } from "../public/home-space/astral-tiles.mjs";
 import { buildNpcCardModel } from "../public/home-space/astral-npc-view.mjs";
-import { config, context, fixture, settle } from "./helpers.mjs";
+import { config, context, fixture, settle, temp } from "./helpers.mjs";
 
 const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
 const merchant = "seed-keeper";
@@ -231,13 +241,13 @@ test("garden hold survives reopening and a public sellout, then settles once in 
 test("holds expire back into the same counter and a rule-only bird recognizes verified feed", async (t) => {
   const f = setup(t);
   f.advance(8 * HOUR);
-  const db = f.world().db;
+  let db = f.world().db;
   withImmediateTransaction(db, () =>
     addGardenHarvest(db, {
       cropId: "strawberry",
       plantedBy: a,
       quality: "normal",
-      quantity: 4,
+      quantity: 5,
       harvestedAt: 0,
     }),
   );
@@ -256,6 +266,17 @@ test("holds expire back into the same counter and a rule-only bird recognizes ve
         .get().interactions,
     ),
     3,
+  );
+  db.prepare(
+    "UPDATE astral_npc_kinship SET interactions=5 WHERE npc_id='tail-bird'",
+  ).run();
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(8 * HOUR + 1);
+  db = f.world().db;
+  assert.equal(
+    (await f.interact(a, "feed", "same-day-after-restart", "tail-bird")).gift,
+    undefined,
   );
   db.prepare(
     "UPDATE astral_npc_kinship SET interactions=101,rewarded_day=NULL WHERE npc_id='tail-bird'",
@@ -553,17 +574,17 @@ test("the optional merchant turn spends the existing budget once and receives on
   assert.match(confirmed.my.reservations[0].notice, /补货后已确认/);
   await runAstralNpcTurn(f.runtime, f.world());
   await runAstralNpcTurn(f.runtime, f.world());
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].trigger, "restock");
-  assert.equal(calls[1].ownHold, true);
-  answer = "慢慢看，檐下还算暖和。";
+  assert.equal(calls.length, 1);
+  answer = JSON.stringify({ type: "say", text: "慢慢看，檐下还算暖和。" });
   const talk = await f.interact(a, "talk");
   assert.equal(talk.status, "succeeded");
   assert.match(talk.message, /雨/);
   await runAstralNpcTurn(f.runtime, f.world());
-  assert.equal(calls.length, 3);
-  assert.equal(calls[2].ownHold, false);
-  assert.equal(calls[2].anchor, "tea-stall");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].ownHold, false);
+  assert.equal(calls[1].anchor, "tea-stall");
+  assert.equal(calls[1].relationship.stage, "熟络");
+  assert.ok(calls[1].journal.length > 0);
   assert.doesNotMatch(JSON.stringify(calls), /room:|definitions|agent-1/);
   assert.equal(
     (await f.call(a, "gaia_observe", { detail: "l1", focus: "npc" })).npcs.find(
@@ -683,6 +704,430 @@ for (const decision of ["confirm and collect", "withdraw"]) {
     );
   });
 }
+
+test("background rules and invalidated visits make zero model calls, while shelter conversation reaches its visitor", async (t) => {
+  const f = setup(t, { sponsor: true, rain: true });
+  const tea = "tea-host";
+  const ask = (agentId, requestId, text) =>
+    f.act(agentId, {
+      action: "npc.interact",
+      operation: "talk",
+      target: tea,
+      requestId,
+      text,
+    });
+  const calls = [];
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
+  adapter.config = { type: "openai", model: "fixture-model" };
+  adapter.request = async (_path, { body }) => {
+    calls.push(JSON.parse(body.messages[1].content));
+    return {
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              type: "say",
+              text: "老榆那头还下着呢，给你挪一张干凳子。",
+            }),
+          },
+        },
+      ],
+    };
+  };
+  f.advance(6 * HOUR + 30_000);
+  await f.move(a, "tide-market/tea-stall");
+  await f.move(b, "tide-market/tea-stall");
+  await f.interact(a, "reserve", "hold-without-model");
+  await f.interact(b, "buy");
+  assert.equal(
+    (await f.interact(b, "reserve", "wait-without-model")).reservation.status,
+    "waiting",
+  );
+  f.world().db
+    .exec(`INSERT INTO astral_npc_turns(npc_id,owner,place_id,at_ms,trigger,input)
+    SELECT id,NULL,place_id,due_ms,'restock','' FROM astral_npcs WHERE id='seed-keeper'`);
+  for (let i = 0; i < 3; i++) await runAstralNpcTurn(f.runtime, f.world());
+  f.advance(15 * HOUR + 30_000);
+  const look = { detail: "l1", focus: "npc" };
+  const seen = await f.call(b, "gaia_observe", look);
+  assert.ok(seen.seen.teaNews.some(({ text }) => text.includes("避过雨")));
+  assert.ok(seen.actions.includes("tea-host/talk"));
+  assert.equal(
+    (await ask(a, "leave-after-talk", "私下问雨")).status,
+    "succeeded",
+  );
+  await f.move(a, "tide-market/north-entry");
+  await f.move(a, "tide-market/tea-stall");
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 0);
+  await ask(a, "pause-after-talk", "暂停前的私语");
+  const memory = f.runtime.memory.bind(a);
+  const active = memory.state("@world");
+  memory.setState("@world", { ...active, paused: true });
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 0);
+  memory.setState("@world", active);
+  await ask(a, "restart-after-talk", "重启前的私语");
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(DAY + 6 * HOUR + 30_000);
+  assert.equal((await f.seeMerchant(b)).holds[0].status, "held");
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 0);
+  const greeting = await ask(a, "present-at-tea", "雨还大吗？");
+  assert.match(greeting.message, /茶|檐/);
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].anchor, "tea-stall");
+  assert.equal(calls[0].weather, "drizzle");
+  assert.equal(calls[0].relationship.memories.length, 3);
+  assert.equal(calls[0].relationship.stage, "熟络");
+  assert.ok(calls[0].news.length <= 2);
+  assert.doesNotMatch(
+    JSON.stringify(calls),
+    /私下问雨|重启前的私语|hold-without-model|wait-without-model/,
+  );
+  const personal = await f.call(a, "gaia_observe", look);
+  assert.match(personal.seen.npcs.find(({ id }) => id === tea).reply, /干凳子/);
+  assert.doesNotMatch(
+    JSON.stringify(await f.call(b, "gaia_observe", look)),
+    /干凳子|hold-without-model/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(astralWorld(f.runtime)),
+    /干凳子|hold-without-model|wait-without-model/,
+  );
+});
+
+test("an upgraded market settles a weather boundary and journeys before recording the same encounters in single-item catch-up", async (t) => {
+  const f = setup(t);
+  const until = 15 * HOUR + 30_000;
+  const change = 15 * HOUR;
+  const owner = f.world().observe(a).avatar.id;
+  const dir = temp(t);
+  const baseline = join(dir, "legacy.sqlite");
+  const paths = ["stepped.sqlite", "catchup.sqlite"].map((name) =>
+    join(dir, name),
+  );
+  await backup(f.world().db, baseline);
+  await f.runtime.close();
+  const legacy = new DatabaseSync(baseline);
+  try {
+    legacy.exec(`DROP TABLE astral_npc_meeting_due; DROP TABLE astral_npc_news_heard; DROP TABLE astral_npc_news;
+      DROP TABLE astral_npc_moments; DROP TABLE astral_npc_memories;
+      DELETE FROM astral_npcs WHERE id='tea-host'`);
+    legacy
+      .prepare("INSERT INTO astral_npc_kinship VALUES('tail-bird',?,101,0,0)")
+      .run(owner);
+    legacy
+      .prepare("INSERT OR REPLACE INTO ecology_garden_events VALUES(1,?)")
+      .run(
+        JSON.stringify({
+          id: "fixture-rain",
+          name: "市集转雨",
+          status: "open",
+          kind: "weather_flip",
+          effect: { kind: "weather_flip", hour: 15 },
+          targetWeather: { kind: "drizzle", label: "小雨", growthRate: 1 },
+        }),
+      );
+    for (const file of paths) await backup(legacy, file);
+  } finally {
+    legacy.close();
+  }
+  const snapshots = [];
+  for (const [index, file] of paths.entries()) {
+    const open = () =>
+      new WorldKernel(file, { clock: () => 0, batchSize: index ? 1 : 32 });
+    let world = open();
+    try {
+      restoreAstralMarket(world.db);
+      const garden = createCultivatedGardenService(world);
+      garden.syncClock(0, true, false);
+      assert.equal(
+        world.db
+          .prepare(
+            "SELECT interactions FROM astral_npc_kinship WHERE npc_id='tail-bird' AND owner=?",
+          )
+          .get(owner).interactions,
+        101,
+      );
+      assert.equal(
+        astralNpcViews(world.db, f.island, owner).find(
+          ({ id }) => id === "tea-host",
+        ).state,
+        "closed",
+      );
+      const to = (time, boundary) => {
+        for (let n = 0; n < 100; n++) {
+          const { backlogged } = world.advance(time);
+          if (boundary ? boundary() : !backlogged) return;
+        }
+        assert.fail("world failed to drain the finite batch");
+      };
+      to(change - 2000);
+      withImmediateTransaction(world.db, () =>
+        addGardenHarvest(world.db, {
+          cropId: "strawberry",
+          plantedBy: a,
+          quality: "normal",
+          quantity: 1,
+          harvestedAt: 0,
+        }),
+      );
+      const fed = world.act(a, {
+        action: "npc.interact",
+        operation: "feed",
+        target: "tail-bird",
+        requestId: "fixture-public-feed",
+      });
+      assert.equal(fed.status, "succeeded");
+      assert.equal(fed.gift, undefined);
+      // An older database can have an already-committed leg ending at the weather deadline.
+      world.db
+        .prepare(
+          "UPDATE astral_npcs SET due_ms=?,activity='walking',journey=? WHERE id='tail-bird'",
+        )
+        .run(
+          change,
+          JSON.stringify({
+            place: f.island,
+            anchor: "old-elm",
+            start: change - 4000,
+            end: change,
+          }),
+        );
+      if (index) {
+        assert.equal(world.advance(until).backlogged, true);
+        assert.equal(world.clockState().logicalMs, change);
+        world.close();
+        world = open();
+        restoreAstralMarket(world.db);
+        createCultivatedGardenService(world);
+      }
+      const merchants = () =>
+        world.db
+          .prepare(
+            "SELECT id,due_ms,journey FROM astral_npcs WHERE id IN ('seed-keeper','pastry-chef') ORDER BY due_ms,id",
+          )
+          .all();
+      to(
+        change,
+        index
+          ? () =>
+              merchants().every(
+                ({ journey }) =>
+                  journey && JSON.parse(journey).anchor === "tea-stall",
+              )
+          : undefined,
+      );
+      const matches = () =>
+        world.db
+          .prepare(
+            `
+        SELECT e.seq,e.at_ms,e.payload FROM events e WHERE type='astral.npc-met'
+        AND json_extract(payload,'$.npcIds[0]')='pastry-chef'
+        AND json_extract(payload,'$.npcIds[1]')='seed-keeper'`,
+          )
+          .all();
+      assert.equal(matches().length, 0);
+      const legs = merchants();
+      for (const leg of legs)
+        assert.equal(JSON.parse(leg.journey).anchor, "tea-stall");
+      assert.notEqual(legs[0].due_ms, legs[1].due_ms);
+      to(
+        legs[0].due_ms,
+        index
+          ? () =>
+              world.db
+                .prepare(
+                  "SELECT 1 FROM astral_npc_news_heard WHERE npc_id='tea-host' AND news_seq=?",
+                )
+                .get(fed.eventSeq)
+          : undefined,
+      );
+      assert.equal(matches().length, 0);
+      assert.ok(
+        world.db
+          .prepare("SELECT journey FROM astral_npcs WHERE id=?")
+          .get(legs[1].id).journey,
+      );
+      const rumor = astralTeaNews(
+        world.db,
+        f.island,
+        world.clockState().logicalMs,
+      ).find(({ eventSeq }) => eventSeq === fed.eventSeq);
+      assert.match(rumor?.text ?? "", /花籽杂货铺掌柜.*喂了缺半根尾羽的小鸟/);
+      to(legs[1].due_ms, index ? () => matches().length === 1 : undefined);
+      const [meeting] = matches();
+      assert.equal(meeting.at_ms, legs[1].due_ms);
+      const { arrivals } = JSON.parse(meeting.payload);
+      assert.equal(arrivals.length, 2);
+      for (const seq of arrivals)
+        assert.equal(
+          world.db
+            .prepare("SELECT type,place_id FROM events WHERE seq=?")
+            .get(seq).place_id,
+          f.island,
+        );
+      assert.match(
+        world.db
+          .prepare("SELECT fact FROM astral_npc_news WHERE event_seq=?")
+          .get(meeting.seq).fact,
+        /避过雨/,
+      );
+      assert.ok(
+        world.db
+          .prepare(
+            "SELECT 1 FROM astral_npc_news_heard WHERE npc_id='pastry-chef' AND news_seq=? AND via IS NOT NULL",
+          )
+          .get(fed.eventSeq),
+      );
+      world.db
+        .prepare("INSERT INTO astral_npc_meeting_due VALUES(?)")
+        .run(meeting.at_ms);
+      to(until);
+      assert.equal(matches().length, 1);
+      snapshots.push(
+        world.db
+          .prepare(
+            `SELECT e.at_ms,m.npc_id,m.anchor,m.journal,n.fact FROM astral_npc_moments m
+        JOIN events e ON e.seq=m.event_seq LEFT JOIN astral_npc_news n ON n.event_seq=e.seq
+        ORDER BY e.at_ms,m.npc_id,m.journal`,
+          )
+          .all(),
+      );
+      world.command("admin", { type: "pause", requestId: "market-pause" });
+      assert.equal(world.advance(until + HOUR).logicalMs, until);
+      assert.equal(matches().length, 1);
+    } finally {
+      world.close();
+    }
+  }
+  assert.deepEqual(snapshots[0], snapshots[1]);
+});
+
+test("a restart between simultaneous arrivals keeps the meeting pending and a late legacy arrival cannot invent another", (t) => {
+  const f = setup(t, { rain: true });
+  const at = 15 * HOUR;
+  f.advance(at - 1000);
+  const world = f.world();
+  const { db } = world;
+  const arrival = (db, id, end, origin) =>
+    db
+      .prepare(
+        "UPDATE astral_npcs SET anchor=?,activity='walking',journey=?,due_ms=? WHERE id=?",
+      )
+      .run(
+        origin,
+        JSON.stringify({
+          place: f.island,
+          anchor: "tea-stall",
+          start: end - 4000,
+          end,
+        }),
+        end,
+        id,
+      );
+  const pairCount = (db) =>
+    db
+      .prepare(
+        `
+    SELECT count(*) AS n FROM events WHERE type='astral.npc-met'
+    AND json_extract(payload,'$.npcIds[0]')='pastry-chef'
+    AND json_extract(payload,'$.npcIds[1]')='seed-keeper'`,
+      )
+      .get().n;
+  arrival(db, "pastry-chef", at, "pastry-shop");
+  arrival(db, merchant, at, "seed-shop");
+  world.batchSize = 1;
+  for (let i = 0; i < 10; i++) {
+    assert.equal(world.advance(at).backlogged, true);
+    const inTransit = db
+      .prepare(
+        "SELECT count(*) AS n FROM astral_npcs WHERE id IN ('pastry-chef','seed-keeper') AND journey IS NOT NULL",
+      )
+      .get().n;
+    if (inTransit === 1) break;
+  }
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM astral_npcs WHERE id IN ('pastry-chef','seed-keeper') AND journey IS NOT NULL",
+      )
+      .get().n,
+    1,
+  );
+  assert.equal(pairCount(db), 0);
+  assert.ok(
+    db.prepare("SELECT 1 FROM astral_npc_meeting_due WHERE due_ms=?").get(at),
+  );
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(at);
+  const resumed = f.world().db;
+  assert.equal(pairCount(resumed), 1);
+  f.advance(at + 1000);
+  arrival(resumed, merchant, at - 1, "seed-shop");
+  f.advance(at + 1000);
+  assert.equal(pairCount(resumed), 1);
+  const recovered = resumed
+    .prepare(
+      `SELECT e.at_ms,m.journal FROM astral_npc_moments m
+    JOIN events e ON e.seq=m.event_seq WHERE m.npc_id=? ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(merchant);
+  assert.equal(recovered.at_ms, at + 1000);
+  assert.doesNotMatch(recovered.journal, /雨/);
+});
+
+test("a dry sellout leaves a counter trace and the pastry chef takes the elm detour", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  await f.move(a, "tide-market/seed-shop");
+  await f.interact(a, "buy");
+  await f.interact(a, "buy");
+  f.advance(8 * HOUR + 75_000);
+  const away = await f.call(a, "gaia_observe", { detail: "l0" });
+  assert.match(away.here.counterTrace, /卖空了花籽/);
+  assert.equal(
+    away.seen.npcs.find(({ id }) => id === merchant).anchor,
+    "tea-stall",
+  );
+  assert.equal(away.seen.teaNews, undefined);
+  assert.equal(
+    (await f.talk(a, "留在空柜台远处")).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  await f.move(a, "tide-market/tea-stall");
+  const rule = await f.interact(a, "talk", "fixture-rule-tea", "tea-host");
+  assert.match(rule.message, /茶还热着/);
+  assert.equal(
+    f
+      .world()
+      .db.prepare(
+        "SELECT count(*) n FROM astral_npc_turns WHERE status='pending'",
+      )
+      .get().n,
+    0,
+  );
+  f.advance(20 * HOUR + 30_000);
+  await f.move(a, "tide-market/old-elm");
+  const { npcs } = await f.call(a, "gaia_observe", {
+    detail: "l1",
+    focus: "npc",
+  });
+  const chef = npcs.find(({ id }) => id === "pastry-chef");
+  assert.equal(chef.anchor, "old-elm");
+  assert.equal(chef.state, "strolling");
+  assert.ok(chef.journal.some((line) => line.includes("围裙还留着甜香")));
+  assert.ok(chef.journal.length >= 4 && chef.journal.length <= 6);
+  assert.ok(
+    chef.journal.every(
+      (line) => [...line].length >= 15 && [...line].length <= 25,
+    ),
+  );
+});
 
 test("a bird-only island does not claim the market before a shop can enroll", async (t) => {
   const f = setup(t, { draft: true });
@@ -1331,7 +1776,7 @@ test("the configured pastry shop joins an existing market and keeps both stores'
   const enlarged = astralWorld(f.runtime).places.find(
     ({ id }) => id === f.island,
   ).blueprint;
-  assert.equal(enlarged.tiles.length, 97);
+  assert.equal(enlarged.tiles.length, 98);
   assert.ok(Buffer.byteLength(JSON.stringify(enlarged)) < 64_000);
   t.diagnostic(
     `Tide market: ${f.board.tiles.length} tiles / ${Buffer.byteLength(JSON.stringify(f.board))} bytes. All DIY: ${enlarged.tiles.length} tiles / ${Buffer.byteLength(JSON.stringify(enlarged))} bytes.`,

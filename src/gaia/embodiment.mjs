@@ -28,7 +28,7 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {"open"|"knock"|"dnd"} DoorMode */
 /** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_epoch:number,resident_active:number}} Avatar */
 /** @typedef {{requestId:string,action:"room.door",mode:DoorMode}|{requestId:string,action:"room.answer",target:string,knockId:string,accept:boolean}|{requestId:string,action:"room.dismiss",target:string}} RoomAction */
-/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean,turnId?:string,npcPaused?:boolean,npcTalk?:{owner:string,epoch:number}}} RoomPolicy */
+/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean,turnId?:string,npcPaused?:boolean,npcModel?:boolean,npcTalk?:{owner:string,epoch:number}}} RoomPolicy */
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
 /** @typedef {RoomAction|import("zod").infer<typeof npcInteraction>|import("zod").infer<typeof moveCommand>|{requestId:string,action:"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
@@ -809,7 +809,7 @@ export class Embodiment {
           at,
           paused: world.paused || policy.npcPaused,
           turnId: policy.turnId,
-          fromTalk: Boolean(policy.npcTalk),
+          npcModel: policy.npcModel,
         },
         action,
       );

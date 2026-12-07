@@ -5,7 +5,11 @@ import { expireCreationProposal } from "./creation-scene.mjs";
 import { settleCultivatedGrowth } from "./ecology-cultivated-jobs.mjs";
 import { settlePlantStage } from "./ecology-growth.mjs";
 import { settlePackRule } from "./world-packs.mjs";
-import { expireAstralHold, settleAstralNpc } from "./astral-npcs.mjs";
+import {
+  expireAstralHold,
+  settleAstralMeetings,
+  settleAstralNpc,
+} from "./astral-npcs.mjs";
 
 /** @typedef {import("./society-state.mjs").State} State */
 
@@ -20,6 +24,7 @@ const rules = {
   cultivated: settleCultivatedGrowth,
   "astral-hold": expireAstralHold,
   "astral-npc": settleAstralNpc,
+  "astral-meeting": settleAstralMeetings,
 };
 /** @typedef {{kind:"native"|"astral-journey"|keyof typeof rules,id:string,dueMs:number}} Deadline */
 
@@ -37,6 +42,13 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
   const astral = Boolean(
     db.prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_npcs'").get(),
   );
+  const meetings =
+    astral &&
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='astral_npc_meeting_due'",
+      )
+      .get();
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
@@ -87,6 +99,7 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     )`
         : ""
     }
+    SELECT kind,id,dueMs FROM (
     SELECT kind,id,dueMs FROM queued
     ${
       society
@@ -107,7 +120,8 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     UNION ALL SELECT 'astral-journey',avatar,due_ms FROM astral_avatar_journeys WHERE due_ms<=:target`
         : ""
     }
-    ORDER BY dueMs,kind,id LIMIT 1
+    ${meetings ? "UNION ALL SELECT 'astral-meeting',CAST(due_ms AS TEXT),due_ms FROM astral_npc_meeting_due WHERE due_ms<=:target" : ""}
+    ) ORDER BY dueMs,CASE kind WHEN 'astral-npc' THEN 1 WHEN 'astral-meeting' THEN 2 ELSE 0 END,kind,id LIMIT 1
   `);
   return (/** @type {number} */ logical, /** @type {number} */ target) =>
     /** @type {Deadline|undefined} */ (

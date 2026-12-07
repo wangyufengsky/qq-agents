@@ -83,6 +83,7 @@ export function gaiaTool(runtime, ctx, name, args) {
     }
     const npc = npcInteraction.safeParse(args);
     if (npc.success) {
+      if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
       if (npc.data.text) {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, npc.data.text);

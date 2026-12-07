@@ -669,6 +669,11 @@ body:has(#astral-home:not([hidden])) {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.astral-pixel-bubbles span[data-ambient] {
+  padding: 3px 6px;
+  background: #eee3c8;
+  border-color: #bba98b;
+}
 .astral-npc-card {
   margin-top: 14px;
   padding: 14px;

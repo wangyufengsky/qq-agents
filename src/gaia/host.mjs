@@ -411,6 +411,8 @@ export class GaiaHost {
       throw Error("GAIA_TARGET_UNAVAILABLE");
     return world.act(agentId, request, {
       ...context,
+      npcModel: Boolean(this.runtime.config.gaia.npcModelRole),
+      npcPaused: context?.npcPaused || this.runtime.agent(agentId).paused,
       current: (id, generation) =>
         this.boundWorld(id) === world && generation === this.#bound.get(id),
       canAnswer: (id) => {

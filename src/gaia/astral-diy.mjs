@@ -201,8 +201,9 @@ export function retainAstralDiy(board, shops) {
 }
 
 /** @param {DiyBlueprint} board @param {Shop[]} shops @param {number} clock
- * @param {number[]|"admin"} [near] @param {string} [flag] */
-export function astralDiyAppearance(board, shops, clock, near, flag) {
+ * @param {number[]|"admin"} [near] @param {string} [flag]
+ * @param {ReturnType<typeof import("./astral-npc-life.mjs").npcNews>} [news] */
+export function astralDiyAppearance(board, shops, clock, near, flag, news) {
   return surfaces(board, shops, flag).map(({ id, label, at }) => {
     const entry = board.diy?.[id];
     const readable =
@@ -216,6 +217,7 @@ export function astralDiyAppearance(board, shops, clock, near, flag) {
       label,
       at,
       ...(entry?.pixels && { pixels: entry.pixels }),
+      ...(id === "tea-stall" && readable && news?.length && { news }),
       ...(readable &&
         entry?.pixels && {
           author: entry.author.name,
