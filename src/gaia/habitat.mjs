@@ -237,22 +237,23 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     const waits = npc.holds?.some(({ status }) => status === "waiting");
     const canManage = allowsGardenPropertyRole(runtime, agentId);
     const trade = npc.offer?.sellable && canManage;
-    const operations = !npc.nearby
-      ? []
-      : npc.state === "trade"
-        ? [
-            "talk",
-            ...(trade && !waits && !ownsHold ? ["reserve"] : []),
-            ...(trade && npc.offer?.quantity ? ["buy"] : []),
-            ...(ownsHold && canManage ? ["collect"] : []),
-          ]
-        : npc.state === "settling"
-          ? ["talk", ...(ownsHold && canManage ? ["collect"] : [])]
-          : npc.state === "walking" && npc.kind === "human"
-            ? ["talk"]
-            : npc.state === "forage" && placeId === "garden" && canManage
-              ? ["feed"]
-              : [];
+    const operations =
+      !npc.nearby || view.journey
+        ? []
+        : npc.state === "trade"
+          ? [
+              "talk",
+              ...(trade && !waits && !ownsHold ? ["reserve"] : []),
+              ...(trade && npc.offer?.quantity ? ["buy"] : []),
+              ...(ownsHold && canManage ? ["collect"] : []),
+            ]
+          : npc.state === "settling"
+            ? ["talk", ...(ownsHold && canManage ? ["collect"] : [])]
+            : npc.state === "walking" && npc.kind === "human"
+              ? ["talk"]
+              : npc.state === "forage" && placeId === "garden" && canManage
+                ? ["feed"]
+                : [];
     availableActions = [
       ...availableActions,
       ...operations.map(

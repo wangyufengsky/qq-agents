@@ -795,6 +795,8 @@ export class Embodiment {
         !policy.current(agentId, avatar.generation)
       )
         return reject("GAIA_TARGET_UNAVAILABLE");
+      if (activeAstralJourney(this.db, avatar.id))
+        return reject("GAIA_ACTIVITY_BUSY");
       return npcInteractionResult(
         this.db,
         {
@@ -817,10 +819,7 @@ export class Embodiment {
     const { target } = action;
     const activity = this.#ownActivity(avatar.id);
     if (action.action === "cancel") {
-      const journey = this.db
-        .prepare("SELECT request_id FROM astral_avatar_journeys WHERE avatar=?")
-        .get(avatar.id);
-      if (journey?.request_id === target) {
+      if (activeAstralJourney(this.db, avatar.id)?.id === target) {
         interruptAstralJourney(this.db, avatar.id, at);
         return { status: "canceled", activityId: target };
       }
@@ -830,13 +829,8 @@ export class Embodiment {
     }
     if (action.action === "move") {
       const direct = this.#exits(avatar).some(({ id }) => id === target);
-      if (
-        this.db
-          .prepare("SELECT 1 FROM astral_avatar_journeys WHERE avatar=?")
-          .get(avatar.id)
-      )
+      if (activity || activeAstralJourney(this.db, avatar.id))
         return reject("GAIA_ACTIVITY_BUSY");
-      if (activity) return reject("GAIA_ACTIVITY_BUSY");
       if (avatar.version !== action.expectedVersion)
         return reject("GAIA_VERSION_CONFLICT");
       const room =

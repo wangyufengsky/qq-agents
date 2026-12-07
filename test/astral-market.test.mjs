@@ -343,6 +343,7 @@ test("a timed voyage settles its original receipt and a nearby speech can stop a
   const sailing = await f.call(a, "gaia_observe", { detail: "l0" });
   assert.equal(sailing.my.journey.mode, "boat");
   assert.deepEqual(sailing.cancel, { action: "cancel", target: "take-ferry" });
+  assert.equal((await f.interact(a, "talk")).reason, "GAIA_ACTIVITY_BUSY");
   assert(
     !f
       .world()
@@ -370,6 +371,16 @@ test("a timed voyage settles its original receipt and a nearby speech can stop a
     expectedVersion: f.world().observe(b).avatar.version,
   });
   assert.equal(walk.status, "running");
+  const walking = await f.call(b, "gaia_observe", { detail: "full" });
+  assert.ok(
+    !walking.availableActions.some(({ action }) => action === "npc.interact"),
+  );
+  const beforeWalkingTrade = readGardenEconomy(f.world().db);
+  assert.equal(
+    (await f.interact(b, "buy", "walking-buy")).reason,
+    "GAIA_ACTIVITY_BUSY",
+  );
+  assert.deepEqual(readGardenEconomy(f.world().db), beforeWalkingTrade);
   f.advance(DAY + 6 * HOUR + 8_450);
   assert.equal(f.world().residentTraveling(b), true);
   assert.equal(
@@ -499,6 +510,7 @@ test("the optional merchant turn spends the existing budget once and receives on
   assert.equal(calls[0].trigger, "restock");
   assert.equal(calls[0].ownHold, true);
   const talk = await f.interact(a, "talk");
+  assert.equal(talk.status, "succeeded");
   assert.match(talk.message, /雨/);
   await runAstralNpcTurn(f.runtime, f.world());
   assert.equal(calls.length, 2);
