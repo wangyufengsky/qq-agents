@@ -144,6 +144,9 @@ export function createAstralPlace({
   let placeView, gardenArt, sceneCleanup, hallPageNumber;
   let activeNpcId;
   let npcCommand;
+  let npcVisit,
+    npcDraft = "",
+    npcCard = 0;
   const npcActionLabels = {
     talk: "搭话",
     reserve: "留一包",
@@ -151,6 +154,53 @@ export function createAstralPlace({
     collect: "取预留",
     feed: "喂一颗草莓",
   };
+
+  function revokeNpcVisit({ id, token }) {
+    if (!id) return;
+    void fetch("/api/gaia/astral-npc-visit", {
+      method: "DELETE",
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      body: JSON.stringify({ id }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function leaveNpcPlace() {
+    if (npcVisit) revokeNpcVisit(npcVisit);
+    npcCommand?.controller?.abort();
+    npcVisit = npcCommand = undefined;
+    npcDraft = "";
+    npcCard++;
+    const input = placeView?.npcDetails.querySelector("[data-npc-text]");
+    if (input) input.value = "";
+    if (placeView) placeView.npcFeedback.textContent = "";
+  }
+
+  window.addEventListener("pagehide", leaveNpcPlace);
+
+  async function npcVisitId(placeId, worldId, token) {
+    if (npcVisit?.deadline > performance.now() + 6000) return npcVisit.id;
+    if (npcVisit) revokeNpcVisit(npcVisit);
+    const visit = { token };
+    npcVisit = visit;
+    const response = await fetch("/api/gaia/astral-npc-visit", {
+      method: "POST",
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      body: JSON.stringify({ placeId, worldId }),
+    });
+    if (!response.ok) {
+      if (npcVisit === visit && [401, 403].includes(response.status))
+        data.hideAccess();
+      throw Error();
+    }
+    const { id, validForMs } = await response.json();
+    Object.assign(visit, { id, deadline: performance.now() + validForMs });
+    if (npcVisit !== visit) {
+      revokeNpcVisit(visit);
+      return;
+    }
+    return id;
+  }
 
   async function useNpc(place, id, operation) {
     const token = data.authorizedToken();
@@ -164,26 +214,52 @@ export function createAstralPlace({
       placeView.npcFeedback.textContent = "上一笔尚未确认，请用原按钮重试。";
       return;
     }
-    npcCommand ??= { place, id, operation, requestId: crypto.randomUUID() };
+    npcCommand ??= {
+      place,
+      id,
+      operation,
+      requestId: crypto.randomUUID(),
+      text: operation === "talk" ? npcDraft.trim() : "",
+      world: data.current.world.worldId,
+      card: npcCard,
+    };
     const sent = npcCommand;
+    sent.controller = new AbortController();
     sent.sending = true;
+    const stillViewing = () =>
+      routePlace() === place &&
+      activeNpcId === id &&
+      placeView &&
+      npcCard === sent.card &&
+      data.current?.world.worldId === sent.world &&
+      data.credential() === token;
     try {
+      if (operation === "talk") {
+        placeView.npcFeedback.textContent = "在等回话…";
+        sent.visitId ??= await npcVisitId(place, sent.world, token);
+        if (!sent.visitId || !stillViewing()) {
+          if (npcCommand === sent) npcCommand = undefined;
+          return;
+        }
+      }
       const response = await fetch("/api/gaia/astral-npc", {
         method: "POST",
+        signal: sent.controller.signal,
         headers: { "x-admin-token": token, "content-type": "application/json" },
         body: JSON.stringify({
           placeId: place,
+          ...(sent.visitId && { visitId: sent.visitId }),
           command: {
             action: "npc.interact",
             target: id,
             operation,
             requestId: sent.requestId,
+            ...(sent.text && { text: sent.text }),
           },
         }),
       });
       if (response.status === 401 || response.status === 403) {
-        npcCommand = undefined;
-        data.hideAccess();
+        if (stillViewing()) data.hideAccess();
         return;
       }
       const receipt = await response.json();
@@ -193,7 +269,7 @@ export function createAstralPlace({
         (receipt.status || (reason && reason !== "GAIA_BACKLOG_PENDING"))
       )
         npcCommand = undefined;
-      if (routePlace() === place && activeNpcId === id && placeView)
+      if (stillViewing())
         placeView.npcFeedback.textContent =
           receipt.status === "succeeded"
             ? (receipt.message ??
@@ -211,9 +287,9 @@ export function createAstralPlace({
                 GAIA_BACKLOG_PENDING: "时钟正在追赶，请沿用原按钮重试。",
                 GAIA_TARGET_UNAVAILABLE: "现在无法办理，请查看店门牌。",
               }[reason] ?? "这次操作暂未完成。");
-      await data.refresh();
+      if (stillViewing()) await data.refresh();
     } catch {
-      if (placeView && routePlace() === place)
+      if (stillViewing())
         placeView.npcFeedback.textContent = "回执尚未确认，请用原按钮重试。";
     } finally {
       sent.sending = false;
@@ -244,6 +320,7 @@ export function createAstralPlace({
     if (!model || placeView.npcKey === key) return;
     placeView.npcKey = key;
     const focused = document.activeElement?.dataset.npcOperation;
+    const writing = document.activeElement?.hasAttribute("data-npc-text");
     const close = element(
       "button",
       { type: "button", "aria-label": "关闭常驻角色卡" },
@@ -251,6 +328,8 @@ export function createAstralPlace({
     );
     close.onclick = () => {
       activeNpcId = undefined;
+      npcDraft = "";
+      npcCard++;
       npcFeedback.textContent = "";
       syncNpcCard(world, place);
       npcButtons.querySelector("button")?.focus();
@@ -280,6 +359,21 @@ export function createAstralPlace({
         ),
     );
     const actions = element("div", { class: "astral-actions" });
+    let input;
+    if (model.actions.talk) {
+      input = element("input", {
+        type: "text",
+        maxlength: "160",
+        "aria-label": "想说的话",
+        placeholder: "想说的话（选填）",
+        "data-npc-text": "",
+      });
+      input.value = npcDraft;
+      input.oninput = () => {
+        npcDraft = input.value;
+      };
+      actions.append(input);
+    }
     for (const [operation, allowed] of Object.entries(model.actions)) {
       const button = element(
         "button",
@@ -343,9 +437,12 @@ export function createAstralPlace({
       npcDetails
         .querySelector(`[data-npc-operation="${CSS.escape(focused)}"]`)
         ?.focus({ preventScroll: true });
+    if (writing) input?.focus({ preventScroll: true });
   }
 
   function openNpc(id) {
+    npcDraft = "";
+    npcCard++;
     activeNpcId = id;
     placeView.npcFeedback.textContent = "";
     const current = data.current;
@@ -1065,7 +1162,7 @@ export function createAstralPlace({
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
     if (enteringPlace) {
       activeNpcId = undefined;
-      npcCommand = undefined;
+      leaveNpcPlace();
     }
     let heading;
     let place = current.viewPlaces.get(id);
@@ -1164,6 +1261,7 @@ export function createAstralPlace({
   }
 
   function clear() {
+    leaveNpcPlace();
     sceneCleanup?.();
     sceneCleanup = undefined;
     placeView = undefined;

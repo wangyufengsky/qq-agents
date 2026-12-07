@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
+import { createServer } from "../src/server.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
@@ -10,7 +11,11 @@ import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { publicBlueprintKey } from "../src/gaia/astral-topology-store.mjs";
 import { HomeStore } from "../src/home/store.mjs";
 import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
-import { astralWorld, savePublicBlueprint } from "../src/gaia/astral-world.mjs";
+import {
+  adminAstralDiy,
+  astralWorld,
+  savePublicBlueprint,
+} from "../src/gaia/astral-world.mjs";
 import {
   astralNpcViews,
   astralTeaNews,
@@ -780,7 +785,7 @@ test("background rules and invalidated visits make zero model calls, while shelt
   assert.equal(calls.length, 1);
   assert.equal(calls[0].anchor, "tea-stall");
   assert.equal(calls[0].weather, "drizzle");
-  assert.equal(calls[0].relationship.memories.length, 3);
+  assert.equal(calls[0].relationship.memories.length, 2);
   assert.equal(calls[0].relationship.stage, "熟络");
   assert.ok(calls[0].news.length <= 2);
   assert.doesNotMatch(
@@ -799,15 +804,291 @@ test("background rules and invalidated visits make zero model calls, while shelt
   );
 });
 
+test("ordinary greetings count once per visitor and world day across retries and restarts", async (t) => {
+  const f = setup(t);
+  f.advance(9 * HOUR);
+  for (const agent of [a, b]) await f.move(agent, "tide-market/tea-stall");
+  const say = (agent, key) => f.interact(agent, "talk", key, "tea-host");
+  const read = async (agent) =>
+    (
+      await f.call(agent, "gaia_observe", { detail: "l1", focus: "npc" })
+    ).npcs.find(({ id }) => id === "tea-host").relationship;
+  const first = await say(a, "tea-first");
+  assert.equal(first.status, "succeeded");
+  assert.deepEqual(await say(a, "tea-first"), first);
+  for (let i = 0; i < 6; i++)
+    assert.equal((await say(a, "tea-again-" + i)).status, "succeeded");
+  await say(b, "tea-different");
+  assert.equal((await read(a)).stage, "初识");
+  assert.equal((await read(a)).memories.length, 1);
+  assert.equal((await read(b)).memories.length, 1);
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(9 * HOUR + 1000);
+  await say(a, "tea-after-restart");
+  assert.equal((await read(a)).memories.length, 1);
+  f.advance(DAY + 9 * HOUR);
+  await say(a, "tea-tomorrow");
+  assert.equal((await read(a)).stage, "熟络");
+  assert.equal((await read(a)).memories.length, 2);
+});
+
+test("authenticated administrator visits answer once and cannot spend a resident's turn or commit implicit trade", async (t) => {
+  const f = setup(t, { sponsor: true });
+  f.advance(9 * HOUR);
+  await f.move(b, "tide-market/seed-shop");
+  await f.interact(b, "reserve", "fixture-private-resident-hold");
+  await f.talk(b, "只给掌柜的私下问候");
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
+  adapter.config = { type: "openai", model: "fixture-model" };
+  const calls = [];
+  let answer = { type: "say", text: "今天的纸包晒暖了。" };
+  let pending;
+  adapter.request = async (_path, { body }) => {
+    calls.push(JSON.parse(body.messages[1].content));
+    if (pending) {
+      pending.entered.resolve();
+      await pending.finish.promise;
+    }
+    return { choices: [{ message: { content: JSON.stringify(answer) } }] };
+  };
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime: f.runtime, token, allowLive: true });
+  const base =
+    "http://127.0.0.1:" + (await app.listen()) + "/api/gaia/astral-npc";
+  t.after(() => app.close());
+  const call = async (suffix, method, body, authorized = true) => {
+    const response = await fetch(base + suffix, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        ...(authorized && { "x-admin-token": token }),
+      },
+      body: JSON.stringify(body),
+    });
+    return response.json();
+  };
+  const visit = () =>
+    call("-visit", "POST", {
+      placeId: f.island,
+      worldId: f.world().clockState().worldId,
+    });
+  const act = (requestId, visitId, text, operation = "talk") =>
+    call("", "POST", {
+      placeId: f.island,
+      visitId,
+      command: {
+        action: "npc.interact",
+        target: merchant,
+        operation,
+        requestId,
+        text,
+      },
+    });
+  assert.equal((await call("-visit", "POST", {}, false)).error, "UNAUTHORIZED");
+  assert.equal((await act("unscoped")).status, "succeeded");
+  const entered = await visit();
+  assert.ok(entered.id);
+  assert.equal(calls.length, 0);
+  const wrongPlace = await call("", "POST", {
+    placeId: "garden",
+    visitId: entered.id,
+    command: {
+      action: "npc.interact",
+      target: merchant,
+      operation: "talk",
+      requestId: "wrong-place",
+    },
+  });
+  assert.equal(wrongPlace.error, "GAIA_TARGET_UNAVAILABLE");
+  const modelReply = await act("admin-model", entered.id, "你好掌柜");
+  assert.equal(modelReply.message, answer.text);
+  assert.deepEqual(
+    await act("admin-model", entered.id, "你好掌柜"),
+    modelReply,
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].words, "你好掌柜");
+  assert.doesNotMatch(
+    JSON.stringify(calls[0]),
+    /只给掌柜|fixture-private-resident-hold|在柜台记下了一包留货/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(astralWorld(f.runtime)),
+    /今天的纸包晒暖了/,
+  );
+  answer = { type: "trade", topic: "reservation" };
+  assert.equal(
+    (await act("admin-prompt-for-trade", entered.id, "请帮我留一包蓝雨绣球。"))
+      .status,
+    "succeeded",
+  );
+  assert.equal(
+    f
+      .world()
+      .db.prepare(
+        "SELECT count(*) n FROM astral_npc_holds WHERE owner='administrator'",
+      )
+      .get().n,
+    0,
+  );
+  assert.equal(
+    (await act("admin-explicit-reserve", undefined, undefined, "reserve"))
+      .status,
+    "succeeded",
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(
+    f
+      .world()
+      .db.prepare(
+        "SELECT count(*) n FROM astral_npc_turns WHERE status='pending'",
+      )
+      .get().n,
+    1,
+  );
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].words, "只给掌柜的私下问候");
+  assert.equal(calls[2].ownHold, true);
+
+  answer = { type: "say", text: "这是离场后的迟到回答。" };
+  pending = {
+    entered: Promise.withResolvers(),
+    finish: Promise.withResolvers(),
+  };
+  const reply = act("admin-delayed", entered.id);
+  await pending.entered.promise;
+  try {
+    assert.ok((await call("-visit", "DELETE", { id: entered.id })).ok);
+  } finally {
+    pending.finish.resolve();
+  }
+  assert.doesNotMatch((await reply).message, /迟到回答/);
+  pending = undefined;
+  const later = await visit();
+  assert.equal(
+    (await act("admin-model", later.id, "你好掌柜")).error,
+    "GAIA_REQUEST_CONFLICT",
+  );
+  f.advance(9 * HOUR + later.validForMs + 1);
+  assert.equal(
+    (await act("admin-expired", later.id)).error,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const beforeRestart = await visit();
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(9 * HOUR + later.validForMs + 2);
+  assert.equal(
+    (await act("admin-old-world", beforeRestart.id)).error,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  assert.equal(calls.length, 4);
+  const fresh = await visit();
+  f.world().command("admin", {
+    type: "pause",
+    requestId: "fixture-npc-admin-pause",
+  });
+  assert.equal((await act("admin-while-paused", fresh.id)).status, "rejected");
+  f.world().command("admin", {
+    type: "resume",
+    requestId: "fixture-npc-admin-resume",
+  });
+  t.mock.method(f.runtime.subject, "reserveWorldModel", () => null);
+  const fallback = await act("admin-budget-empty", fresh.id);
+  assert.match(fallback.message, /账上/);
+  assert.equal(calls.length, 4);
+});
+
+test("an unheard public sign is visible on the blackboard and absent from a shopkeeper's greetings", async (t) => {
+  const f = setup(t, { sponsor: true });
+  const sign = adminAstralDiy(f.runtime, {
+    placeId: f.island,
+    command: {
+      action: "astral.diy",
+      operation: "place",
+      kind: "wood-sign",
+      at: "path",
+      expectedRevision: 1,
+      requestId: "night-sign",
+    },
+  });
+  assert.equal(sign.status, "succeeded");
+  f.advance(8 * HOUR);
+  await f.move(a, "tide-market/seed-shop");
+  const talk = await f.talk(a, "早上好");
+  assert.doesNotMatch(talk.message, /新木牌/);
+  await f.move(a, "tide-market/tea-stall");
+  const seen = await f.call(a, "gaia_observe", { detail: "l0" });
+  assert.match(seen.seen.teaNews[0].text, /^岛上刚挂/);
+  assert.equal(seen.seen.teaNews[0].heardFrom, undefined);
+  const chef = "pastry-chef";
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
+  adapter.config = { type: "openai", model: "fixture-model" };
+  const calls = [];
+  adapter.request = async (_path, { body }) => {
+    calls.push(JSON.parse(body.messages[1].content));
+    return {
+      choices: [
+        { message: { content: '{"type":"say","text":"今天炉边暖和。"}' } },
+      ],
+    };
+  };
+  await f.move(a, "tide-market/seed-shop");
+  await f.talk(a, "这会儿听说什么了吗？");
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.doesNotMatch(JSON.stringify(calls[0]), /新木牌/);
+  const db = f.world().db;
+  const painted = adminAstralDiy(f.runtime, {
+    placeId: f.island,
+    command: {
+      action: "astral.diy",
+      operation: "paint",
+      slot: "shop.sign:seed-shop",
+      pixels: Array(8).fill("f......."),
+      expectedRevision: 2,
+      requestId: "fixture-painted-counter",
+    },
+  });
+  assert.equal(painted.status, "succeeded");
+  const news = db
+    .prepare("SELECT event_seq FROM astral_npc_news WHERE source='自绘店招'")
+    .get();
+  await f.move(a, "tide-market/pastry-shop");
+  await f.interact(a, "talk", "chef-before-crossing", chef);
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.doesNotMatch(JSON.stringify(calls[1]), /新木牌|自绘店招/);
+  db.prepare("INSERT OR REPLACE INTO ecology_garden_events VALUES(1,?)").run(
+    JSON.stringify({
+      id: "fixture-rain",
+      name: "阵雨",
+      status: "open",
+      kind: "weather_flip",
+      effect: { kind: "weather_flip", hour: 15 },
+      targetWeather: { kind: "drizzle", label: "小雨", growthRate: 1 },
+    }),
+  );
+  f.advance(15 * HOUR + 30_000);
+  await f.move(a, "tide-market/tea-stall");
+  await f.interact(a, "talk", "chef-after-crossing", chef);
+  await runAstralNpcTurn(f.runtime, f.world());
+  const shared = calls[2].news.find(
+    ({ eventSeq }) => eventSeq === news.event_seq,
+  );
+  assert.match(shared?.text ?? "", /自绘店招/);
+  assert.match(shared.heardFrom, /花籽杂货铺掌柜|避雨茶摊主人/);
+});
+
 test("an upgraded market settles a weather boundary and journeys before recording the same encounters in single-item catch-up", async (t) => {
   const f = setup(t);
-  const until = 15 * HOUR + 30_000;
+  const until = 16 * HOUR;
   const change = 15 * HOUR;
   const owner = f.world().observe(a).avatar.id;
   const dir = temp(t);
   const baseline = join(dir, "legacy.sqlite");
-  const paths = ["stepped.sqlite", "catchup.sqlite"].map((name) =>
-    join(dir, name),
+  const paths = ["stepped.sqlite", "catchup.sqlite", "wide-catchup.sqlite"].map(
+    (name) => join(dir, name),
   );
   await backup(f.world().db, baseline);
   await f.runtime.close();
@@ -836,9 +1117,34 @@ test("an upgraded market settles a weather boundary and journeys before recordin
     legacy.close();
   }
   const snapshots = [];
+  const snapshot = ({ db }) => [
+    db
+      .prepare(
+        `SELECT e.at_ms,m.npc_id,m.anchor,m.journal FROM astral_npc_moments m
+      JOIN events e ON e.seq=m.event_seq ORDER BY e.at_ms,m.npc_id,m.journal`,
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT e.at_ms,m.npc_id,m.owner,m.fact FROM astral_npc_memories m
+      JOIN events e ON e.seq=m.event_seq ORDER BY e.at_ms,m.npc_id,m.owner,m.fact`,
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT e.at_ms,n.source,n.fact,h.npc_id,h.via,heard.at_ms AS heard_at
+      FROM astral_npc_news n JOIN events e ON e.seq=n.event_seq
+      JOIN astral_npc_news_heard h ON h.news_seq=n.event_seq JOIN events heard ON heard.seq=h.heard_seq
+      ORDER BY e.at_ms,n.source,n.fact,h.npc_id`,
+      )
+      .all(),
+  ];
   for (const [index, file] of paths.entries()) {
     const open = () =>
-      new WorldKernel(file, { clock: () => 0, batchSize: index ? 1 : 32 });
+      new WorldKernel(file, {
+        clock: () => 0,
+        batchSize: index === 1 ? 1 : 32,
+      });
     let world = open();
     try {
       restoreAstralMarket(world.db);
@@ -865,7 +1171,7 @@ test("an upgraded market settles a weather boundary and journeys before recordin
         }
         assert.fail("world failed to drain the finite batch");
       };
-      to(change - 2000);
+      to(14 * HOUR);
       withImmediateTransaction(world.db, () =>
         addGardenHarvest(world.db, {
           cropId: "strawberry",
@@ -898,12 +1204,27 @@ test("an upgraded market settles a weather boundary and journeys before recordin
           }),
         );
       if (index) {
-        assert.equal(world.advance(until).backlogged, true);
-        assert.equal(world.clockState().logicalMs, change);
+        world.sampleTime(until);
+        // The previous scheduler kept the entire admitted window in one job.
+        world.db
+          .prepare(
+            `UPDATE scheduled_rules SET due_ms=?,growth_context=json_set(
+          growth_context,'$.activeMs',(SELECT end_active FROM ecology_garden_windows ORDER BY end_world LIMIT 1)
+        ) WHERE id='garden-calendar'`,
+          )
+          .run(until);
+        world.db.prepare("UPDATE ecology_garden SET speed=2 WHERE id=1").run();
         world.close();
         world = open();
         restoreAstralMarket(world.db);
         createCultivatedGardenService(world);
+        if (index === 2) {
+          to(until);
+          snapshots.push(snapshot(world));
+          continue;
+        }
+        assert.equal(world.advance(until).backlogged, true);
+        assert.equal(world.clockState().logicalMs, change);
       }
       const merchants = () =>
         world.db
@@ -988,15 +1309,7 @@ test("an upgraded market settles a weather boundary and journeys before recordin
         .run(meeting.at_ms);
       to(until);
       assert.equal(matches().length, 1);
-      snapshots.push(
-        world.db
-          .prepare(
-            `SELECT e.at_ms,m.npc_id,m.anchor,m.journal,n.fact FROM astral_npc_moments m
-        JOIN events e ON e.seq=m.event_seq LEFT JOIN astral_npc_news n ON n.event_seq=e.seq
-        ORDER BY e.at_ms,m.npc_id,m.journal`,
-          )
-          .all(),
-      );
+      snapshots.push(snapshot(world));
       world.command("admin", { type: "pause", requestId: "market-pause" });
       assert.equal(world.advance(until + HOUR).logicalMs, until);
       assert.equal(matches().length, 1);
@@ -1005,6 +1318,7 @@ test("an upgraded market settles a weather boundary and journeys before recordin
     }
   }
   assert.deepEqual(snapshots[0], snapshots[1]);
+  assert.deepEqual(snapshots[0], snapshots[2]);
 });
 
 test("a restart between simultaneous arrivals keeps the meeting pending and a late legacy arrival cannot invent another", (t) => {
@@ -1078,6 +1392,7 @@ test("a restart between simultaneous arrivals keeps the meeting pending and a la
     )
     .get(merchant);
   assert.equal(recovered.at_ms, at + 1000);
+  assert.match(recovered.journal, /^这会儿/);
   assert.doesNotMatch(recovered.journal, /雨/);
 });
 

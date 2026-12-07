@@ -72,6 +72,22 @@ export function recordNpcMemory(db, npc, owner, at, seq, fact) {
   );
 }
 
+/** @param {Db} db @param {string} npc @param {string} owner @param {number} at
+ * @param {number} seq @param {string} fact */
+export function recordNpcGreeting(db, npc, owner, at, seq, fact) {
+  if (
+    !db
+      .prepare(
+        `
+    SELECT 1 FROM astral_npc_memories m JOIN events e ON e.seq=m.event_seq
+    WHERE m.npc_id=? AND m.owner=? AND e.at_ms>=? AND e.type='astral.npc-addressed' LIMIT 1
+  `,
+      )
+      .get(npc, owner, at - (at % DAY))
+  )
+    recordNpcMemory(db, npc, owner, at, seq, fact);
+}
+
 /** @param {Db} db @param {string} npc @param {string} owner @param {boolean} animal */
 export function npcRelationship(db, npc, owner, animal) {
   const count = Number(
@@ -100,20 +116,24 @@ export function npcRelationship(db, npc, owner, animal) {
   return { stage, memories };
 }
 
-/** @param {Db} db @param {number} seq @param {string} place @param {string} source @param {string} fact */
-export function recordNpcNews(db, seq, place, source, fact) {
+/** @param {Db} db @param {number} seq @param {string} place @param {string} source
+ * @param {string} fact @param {string[]|undefined} [witnesses] */
+export function recordNpcNews(db, seq, place, source, fact, witnesses) {
   db.prepare("INSERT INTO astral_npc_news VALUES(?,?,?,?)").run(
     seq,
     place,
     source,
     fact,
   );
+  const audience = witnesses ? JSON.stringify(witnesses) : null;
   db.prepare(
     `
     INSERT INTO astral_npc_news_heard(npc_id,news_seq,heard_seq)
-    SELECT id,?,? FROM astral_npcs WHERE place_id=? AND journey IS NULL AND activity<>'closed'
+    SELECT id,?,? FROM astral_npcs
+    WHERE place_id=? AND journey IS NULL AND activity<>'closed'
+      AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))
   `,
-  ).run(seq, seq, place);
+  ).run(seq, seq, place, audience, audience);
 }
 
 /** @param {Db} db @param {number} seq @param {number} at @param {string} from
@@ -142,7 +162,7 @@ export function npcNews(db, place, now, npc, tail = "", board = false) {
     LEFT JOIN astral_npc_news_heard h ON h.news_seq=n.event_seq AND h.npc_id=$npc
     LEFT JOIN events heard ON heard.seq=h.heard_seq
     WHERE e.at_ms>$start AND e.at_ms<=$now
-      AND (n.place_id=$place OR (h.npc_id IS NOT NULL AND ($board=0 OR heard.place_id=$place)))
+      AND (($board=1 AND n.place_id=$place) OR (h.npc_id IS NOT NULL AND ($board=0 OR heard.place_id=$place)))
     ORDER BY max(n.event_seq,coalesce(h.heard_seq,0)) DESC,h.via IS NOT NULL DESC,n.event_seq DESC LIMIT 2`,
     )
     .all({
@@ -156,13 +176,13 @@ export function npcNews(db, place, now, npc, tail = "", board = false) {
       eventSeq,
       source,
       ...(via && { heardFrom: via }),
-      text: "听" + (via ?? source) + "说，" + fact + tail,
+      text: via ? "听" + via + "提起，" + fact + tail : String(fact),
     }));
 }
 
 /** @param {number} at @param {boolean|undefined} rain */
 function light(at, rain) {
-  if (rain === undefined) return "这一刻";
+  if (rain === undefined) return "这会儿";
   const hour = (at % DAY) / HOUR;
   if (hour < 6 || hour >= 20) return "夜灯下";
   if (rain) return hour < 12 ? "晨雨里" : "细雨里";

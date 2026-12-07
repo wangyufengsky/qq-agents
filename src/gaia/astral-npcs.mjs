@@ -1,5 +1,5 @@
 // @ts-check
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
@@ -40,6 +40,7 @@ import {
   npcNews,
   npcRelationship,
   passNpcNews,
+  recordNpcGreeting,
   recordNpcMemory,
   recordNpcMoment,
   recordNpcNews,
@@ -59,6 +60,8 @@ export const astralAdminOwner = "administrator";
 /** @typedef {{text:string,hold?:{id:string,status:"held"|"waiting"},suggestedAction?:ReserveAction}} NpcReply */
 /** @typedef {{place:string,anchor:string,start:number,end:number,path?:number[][]}} NpcJourney */
 /** @typedef {import("../core/runtime.mjs").Runtime & {configChanging?:boolean}} Runtime */
+/** @typedef {import("./kernel.mjs").WorldKernel} World */
+/** @typedef {{id:number,words:string,valid:()=>boolean}} AdminTurn */
 
 export const astralNpcSchema = `
 CREATE TABLE IF NOT EXISTS astral_market (
@@ -446,14 +449,14 @@ function spokenInput(input) {
     : undefined;
 }
 
-/** @param {Db} db @param {string|null} owner @param {string} npc */
+/** @param {Db} db @param {string|null} owner @param {string|null} npc */
 function latestSpoken(db, owner, npc) {
   const row = db
     .prepare(
       `SELECT id,input FROM astral_npc_turns
-    WHERE owner=? AND npc_id=? AND trigger='spoken' ORDER BY id DESC LIMIT 1`,
+    WHERE owner=? AND (? IS NULL OR npc_id=?) AND trigger='spoken' ORDER BY id DESC LIMIT 1`,
     )
-    .get(owner, npc);
+    .get(owner, npc, npc);
   const request = spokenInput(row?.input);
   return row && request ? { id: Number(row.id), request } : undefined;
 }
@@ -566,8 +569,8 @@ function asksToReserve(text, crop) {
   );
 }
 
-/** @param {Runtime} runtime @param {import('./kernel.mjs').WorldKernel} world */
-export async function runAstralNpcTurn(runtime, world) {
+/** @param {Runtime} runtime @param {World} world @param {AdminTurn} [admin] */
+export async function runAstralNpcTurn(runtime, world, admin) {
   const { db } = world;
   const configuration =
     /** @type {import('zod').infer<typeof import('../core/config.mjs').configSchema>} */ (
@@ -581,20 +584,29 @@ export async function runAstralNpcTurn(runtime, world) {
     gardenPauseReason(runtime) ||
     runtime.gaia.gardenPropertyWorld() !== world ||
     sponsor.paused ||
+    (admin && !admin.valid()) ||
     runtime.games.busy(sponsor.backendId) ||
     [...runtime.running.keys()].some((key) => key.startsWith(sponsor.id + "|"))
   )
     return;
   if (runtime.subjectExecution.busy(sponsor.id)) return;
-  const pending = db
-    .prepare(
-      "SELECT id FROM astral_npc_turns WHERE status='pending' AND trigger='spoken' ORDER BY id LIMIT 1",
-    )
-    .get();
+  const pending =
+    admin ??
+    db
+      .prepare(
+        "SELECT id FROM astral_npc_turns WHERE status='pending' AND trigger='spoken' AND owner<>? ORDER BY id LIMIT 1",
+      )
+      .get(astralAdminOwner);
   if (!pending) return;
   const row = /** @type {Turn|undefined} */ (
     withImmediateTransaction(db, () => {
       if (!world.settleActionTime() || world.clockState().paused) return;
+      if (admin)
+        return db
+          .prepare(
+            "SELECT * FROM astral_npc_turns WHERE id=? AND owner=? AND trigger='spoken'",
+          )
+          .get(admin.id, astralAdminOwner);
       return db
         .prepare(
           "UPDATE astral_npc_turns SET status='claimed' WHERE id=? AND status='pending' RETURNING *",
@@ -618,8 +630,8 @@ export async function runAstralNpcTurn(runtime, world) {
       gaia.npcModelRole === sponsor.id &&
       !sponsor.paused;
     const subject = () => {
-      if (!spoken || !row.owner || row.owner === astralAdminOwner) return;
-      const newest = latestSpoken(db, row.owner, row.npc_id);
+      if (!spoken || !row.owner) return;
+      const newest = latestSpoken(db, row.owner, admin ? null : row.npc_id);
       if (
         newest?.id !== row.id ||
         newest.request.superseded ||
@@ -631,6 +643,9 @@ export async function runAstralNpcTurn(runtime, world) {
           .prepare("SELECT * FROM astral_npcs WHERE id=? AND place_id=?")
           .get(row.npc_id, row.place_id)
       );
+      if (!npc || !npcCanTalk(npc)) return;
+      if (row.owner === astralAdminOwner)
+        return admin?.valid() ? { npc, agentId: null } : undefined;
       const visitor = db
         .prepare(
           `SELECT a.agent_id,a.visit_epoch,e.version FROM avatars a JOIN entities e ON e.id=a.entity_id
@@ -639,8 +654,6 @@ export async function runAstralNpcTurn(runtime, world) {
         .get(row.owner, row.place_id);
       const role = agents.find(({ id }) => id === visitor?.agent_id);
       if (
-        !npc ||
-        !npcCanTalk(npc) ||
         !visitor ||
         !role ||
         visitor.visit_epoch !== spoken.visitEpoch ||
@@ -687,19 +700,25 @@ export async function runAstralNpcTurn(runtime, world) {
               character.label +
               "。" +
               ("persona" in character ? (character.persona ?? "") : "") +
-              '请用 JSON {"type":"say","text":"一句自然回应"} 回答，可聊今日行踪、熟悉程度或已有见闻。只使用给出的事实，不猜测或复述客人的私事，不宣称完成交易。客人明确请你留种时可提议 {"type":"trade","topic":"reservation"}，由账本确认并回话。性格：' +
+              '请用 JSON {"type":"say","text":"一句自然回应"} 回答，可聊今日行踪、熟悉程度或已有见闻。只使用给出的事实，不猜测或复述客人的私事，不宣称完成交易。' +
+              (admin
+                ? "留货由来客使用柜台按钮单独办理。"
+                : '客人明确请你留种时可提议 {"type":"trade","topic":"reservation"}，由账本确认并回话。') +
+              "性格：" +
               hints.join(" "),
           },
           {
             role: "user",
             content: JSON.stringify({
               trigger: "talk",
-              words: spoken?.text,
+              words: admin ? admin.words : spoken?.text,
               anchor: npc.anchor,
               activity: view.state,
               weather: astralWeather(db)?.kind,
               offer: view.offer?.sellable ? view.offer : undefined,
-              ownHold: view.holds?.some(({ status }) => status === "held"),
+              ownHold: admin
+                ? undefined
+                : view.holds?.some(({ status }) => status === "held"),
               relationship: view.relationship,
               journal: view.journal,
               news: view.news,
@@ -710,7 +729,14 @@ export async function runAstralNpcTurn(runtime, world) {
     });
     const live =
       current() &&
-      withImmediateTransaction(db, () => world.settleActionTime() && subject());
+      withImmediateTransaction(
+        db,
+        () =>
+          world.settleActionTime() &&
+          !world.clockState().paused &&
+          world.clockState().logicalMs - row.at_ms <= HOUR &&
+          subject(),
+      );
     if (!live) return;
     const words = String(choices[0].message.content)
       .trim()
@@ -723,6 +749,7 @@ export async function runAstralNpcTurn(runtime, world) {
     }
     const intent = npcIntent.safeParse(proposed);
     if (!intent.success) return;
+    if (admin) return "text" in intent.data ? intent.data.text : undefined;
     if ("text" in intent.data) {
       if (!reply?.hold) reply = { ...reply, text: intent.data.text };
       return;
@@ -734,6 +761,7 @@ export async function runAstralNpcTurn(runtime, world) {
     if (intent.data.type === "trade") {
       if (
         !spoken ||
+        !live.agentId ||
         !row.owner ||
         !spoken.intentId ||
         !spoken.turnId ||
@@ -778,7 +806,11 @@ export async function runAstralNpcTurn(runtime, world) {
     // Preserve the rule reply if the optional turn fails, without replaying it.
   } finally {
     release?.();
-    if (!runtime.closed && runtime.gaia.gardenPropertyWorld() === world)
+    if (
+      !admin &&
+      !runtime.closed &&
+      runtime.gaia.gardenPropertyWorld() === world
+    )
       withImmediateTransaction(db, () => {
         const current = db
           .prepare("SELECT input,reply FROM astral_npc_turns WHERE id=?")
@@ -1134,7 +1166,8 @@ export function settleAstralMeetings({ db, now }, id) {
           seq,
           first.place_id,
           firstName,
-          "刚和" + secondName + "在茶檐下避过雨。",
+          firstName + "和" + secondName + "刚在茶檐下避过雨。",
+          [first.id, second.id],
         );
       for (const npc of [first, second])
         recordNpcMoment(db, {
@@ -1301,19 +1334,20 @@ export function astralNpcViews(db, place, owner) {
     const crop = offer && settings?.crops[offer.cropId];
     const holds =
       entry.trade && viewerHolds?.filter(({ npcId }) => npcId === id);
-    const latest = owner
-      ? db
-          .prepare(
-            `SELECT id AS seq,reply,at_ms FROM astral_npc_turns
+    const latest =
+      owner && owner !== astralAdminOwner
+        ? db
+            .prepare(
+              `SELECT id AS seq,reply,at_ms FROM astral_npc_turns
       WHERE npc_id=? AND owner=? AND place_id=? AND trigger='spoken' AND reply IS NOT NULL ORDER BY id DESC LIMIT 1`,
-          )
-          .get(id, owner, place)
-      : undefined;
+            )
+            .get(id, owner, place)
+        : undefined;
     let response =
       typeof latest?.reply === "string" ? readReply(latest.reply) : null;
-    const confirmed = holds?.find(
-      ({ status, notice }) => status === "held" && notice,
-    );
+    const confirmed =
+      owner !== astralAdminOwner &&
+      holds?.find(({ status, notice }) => status === "held" && notice);
     if (confirmed && (!response || response.hold?.id === confirmed.id))
       response = holdReply(confirmed.id, "held");
     const linked = response?.hold;
@@ -1522,7 +1556,7 @@ export function npcInteractionResult(
     const greetingPlace =
       astralBlueprintAt(db, place)?.anchors.find(({ id }) => id === npc.anchor)
         ?.label ?? "花园";
-    recordNpcMemory(
+    recordNpcGreeting(
       db,
       target,
       owner,
@@ -1642,7 +1676,7 @@ export function npcInteractionResult(
       db,
       fed.eventSeq,
       place,
-      "花园那边的街坊",
+      "花园投喂",
       "有人在花园喂了缺半根尾羽的小鸟。",
     );
     const gift =
@@ -1844,22 +1878,77 @@ export function npcInteractionResult(
   return traded;
 }
 
-/** @param {Runtime} runtime @param {unknown} input */
-export function astralAdminAction(runtime, input) {
+/** The server calls this only after authenticating the console's existing credential.
+ * @param {Runtime} runtime */
+export function createAstralAdminNpcVisits(runtime) {
+  const validForMs = 60_000;
+  /** @type {Map<string,{world:World,place:string,expires:number}>} */
+  const visits = new Map();
+  return {
+    /** @param {unknown} input */
+    enter(input) {
+      const { placeId, worldId } = z
+        .strictObject({
+          placeId: z.string().min(1).max(128),
+          worldId: z.string().uuid(),
+        })
+        .parse(input);
+      const world = runtime.gaia.publicWorld();
+      if (
+        world.clockState().worldId !== worldId ||
+        !world.db
+          .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+          .get(placeId)
+      )
+        throw Error("GAIA_TARGET_UNAVAILABLE");
+      const now = runtime.now();
+      for (const [id, visit] of visits)
+        if (visit.expires <= now) visits.delete(id);
+      const id = randomUUID();
+      visits.set(id, { world, place: placeId, expires: now + validForMs });
+      return { id, validForMs };
+    },
+    /** @param {unknown} input */
+    leave(input) {
+      const { id } = z.strictObject({ id: z.string().uuid() }).parse(input);
+      visits.delete(id);
+      return { ok: true };
+    },
+    /** @param {string} id @param {World} world @param {string} place */
+    valid(id, world, place) {
+      const visit = visits.get(id);
+      return (
+        visit?.world === world &&
+        visit.place === place &&
+        visit.expires > runtime.now()
+      );
+    },
+  };
+}
+
+/** @param {Runtime} runtime @param {unknown} input
+ * @param {(id:string,world:World,place:string)=>boolean} [visitIsHere] */
+export async function astralAdminAction(runtime, input, visitIsHere) {
   if (runtime.closed || runtime.configChanging || runtime.maintenance.active)
     throw Error("UPDATE_IN_PROGRESS");
   const parsed = z
     .strictObject({
       placeId: z.string().min(1).max(128),
       command: npcInteraction,
+      visitId: z.string().uuid().optional(),
     })
     .parse(input);
-  const { placeId: place, command: action } = parsed;
+  const { placeId: place, command: action, visitId } = parsed;
   const world = runtime.gaia.publicWorld();
   const { db } = world;
+  const valid = () => Boolean(visitId && visitIsHere?.(visitId, world, place));
+  if (visitId && (action.operation !== "talk" || !valid()))
+    throw Error("GAIA_TARGET_UNAVAILABLE");
   const digest = createHash("sha256")
     .update(JSON.stringify(parsed))
     .digest("hex");
+  /** @type {number|undefined} */
+  let turn;
   const result = withImmediateTransaction(db, () => {
     const previous = db
       .prepare(
@@ -1892,8 +1981,31 @@ export function astralAdminAction(runtime, input) {
       digest,
       JSON.stringify(receipt),
     );
+    if (value.status === "succeeded" && action.operation === "talk" && valid())
+      turn = latestSpoken(db, astralAdminOwner, action.target)?.id;
     return receipt;
   });
   if (!result) throw Error("GAIA_BACKLOG_PENDING");
-  return result;
+  if (turn === undefined) return result;
+  const message = await runAstralNpcTurn(runtime, world, {
+    id: turn,
+    words: action.text ?? "",
+    valid,
+  });
+  if (
+    !message ||
+    !valid() ||
+    runtime.gaia.gardenPropertyWorld() !== world ||
+    gardenPauseReason(runtime) ||
+    world.clockState().paused ||
+    latestSpoken(db, astralAdminOwner, null)?.id !== turn
+  )
+    return result;
+  // The result belongs to the same request and visit digest, never the
+  // administrator-wide world projection or a resident's speech.
+  const final = { ...result, message };
+  db.prepare(
+    "UPDATE astral_admin_receipts SET result=? WHERE request_id=?",
+  ).run(JSON.stringify(final), action.requestId);
+  return final;
 }
