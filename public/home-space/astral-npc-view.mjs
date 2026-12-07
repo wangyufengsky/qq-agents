@@ -30,7 +30,7 @@ export function buildNpcCardModel(world, place, id) {
   const hold = npc.holds?.find(({ status }) => status === "held");
   const state =
     npc.state === "trade" && npc.anchor === "tea-stall"
-      ? "避雨代售"
+      ? "茶摊代售"
       : npc.state === "trade" && location.kind === "garden"
         ? "花园巡摊"
         : stateLabels[npc.state];
@@ -46,20 +46,18 @@ export function buildNpcCardModel(world, place, id) {
       : undefined,
     holds: npc.holds,
     offer: local ? npc.offer : undefined,
+    snack: local ? npc.snack : undefined,
     bubble: local ? npc.bubble : undefined,
     journal: npc.journal,
     relationship: local ? npc.relationship : undefined,
     actions:
       npc.kind === "animal"
         ? {
-            feed:
-              local &&
-              location.kind === "garden" &&
-              npc.state === "forage" &&
-              !world.marketPaused,
+            feed: local && npc.feedable && !world.marketPaused,
           }
         : {
             talk: local && npc.talkable && !world.marketPaused,
+            ...(local && npc.snack && { taste: open && npc.snack.available }),
             ...(npc.offer && {
               reserve:
                 trading &&

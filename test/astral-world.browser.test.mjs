@@ -1115,6 +1115,11 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
             blueprint: place.blueprint,
             marketActive: true,
             dayPhase: phase,
+            season: { id: place.season.id },
+            tide: place.tide,
+            sky: place.sky,
+            weather: place.weather,
+            growth: place.growth.map(({ kind, at }) => ({ kind, at })),
           },
           { preview: true, shared: true },
         );

@@ -13,6 +13,7 @@ import { packSchema } from "./pack-storage.mjs";
 import { astralTopologySchema } from "./astral-topology-store.mjs";
 import { astralNpcSchema } from "./astral-npcs.mjs";
 import { astralNavigationSchema } from "./astral-navigation.mjs";
+import { astralTownSchema, seedAstralTownClock } from "./astral-town.mjs";
 
 import { residentSchema } from "./resident-signals.mjs";
 import { worldDoorSchema } from "./world-door.mjs";
@@ -261,9 +262,11 @@ export function openWorldDatabase(
         astralTopologySchema +
         astralNpcSchema +
         astralNavigationSchema +
+        astralTownSchema +
         `
       CREATE INDEX IF NOT EXISTS events_place_speech ON events(place_id,seq) WHERE type='resident.spoke';`,
     );
+    seedAstralTownClock(db);
     return db;
   } catch (error) {
     db.close();

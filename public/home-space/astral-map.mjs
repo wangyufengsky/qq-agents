@@ -275,13 +275,23 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
           previewScene(current.scene, garden, Boolean(garden.parentPlaceId)),
         );
       }
-      if (phaseChanged)
-        for (const [id, scene] of previews)
-          if (scene.classList.contains("astral-pixel-scene"))
-            current.scene.updateAstralSceneActivity(
-              scene,
-              macroPreviewPlace(places.get(id), dayPhase),
-            );
+      for (const [id, scene] of previews) {
+        if (!scene.classList.contains("astral-pixel-scene")) continue;
+        const place = places.get(id);
+        const old = previous?.get(id);
+        if (
+          phaseChanged ||
+          place.tide !== old?.tide ||
+          place.sky !== old?.sky ||
+          place.season?.id !== old?.season?.id ||
+          place.weather !== old?.weather ||
+          JSON.stringify(place.growth) !== JSON.stringify(old?.growth)
+        )
+          current.scene.updateAstralSceneActivity(
+            scene,
+            macroPreviewPlace(place, dayPhase),
+          );
+      }
       updateMapActivity(current);
       return;
     }

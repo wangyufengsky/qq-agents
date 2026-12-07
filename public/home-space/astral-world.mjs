@@ -45,6 +45,84 @@ function setupAttribution() {
   });
 }
 
+function createTownChronicle(data) {
+  const dialog = element("dialog", {
+    class: "astral-dialog astral-chronicle",
+    "aria-labelledby": "astral-chronicle-title",
+  });
+  const title = element("h2", { id: "astral-chronicle-title" }, "星屿小镇志");
+  const status = element("p", { role: "status" });
+  const pages = element("ol", { class: "astral-list" });
+  const actions = element("div", { class: "astral-actions" });
+  const newer = element("button", { type: "button" }, "较新");
+  const older = element("button", { type: "button" }, "较早");
+  const close = element("button", { type: "button", autofocus: "" }, "关闭");
+  actions.append(newer, older, close);
+  dialog.append(title, status, pages, actions);
+  shell.append(dialog);
+  let request, cursors, next;
+
+  async function load(cursorStack) {
+    const token = data.authorizedToken();
+    if (!token) return;
+    const controller = new AbortController();
+    request = controller;
+    newer.disabled = older.disabled = true;
+    status.textContent = "正在翻页…";
+    const before = cursorStack.at(-1);
+    try {
+      const response = await fetch(
+        "/api/gaia/astral-town-chronicle" + (before ? "?before=" + before : ""),
+        {
+          headers: { "x-admin-token": token },
+          signal: homeRequestSignal(controller.signal),
+        },
+      );
+      if (controller.signal.aborted || token !== data.authorizedToken()) return;
+      if ([401, 403].includes(response.status)) return data.hideAccess();
+      if (!response.ok) throw Error();
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+      cursors = cursorStack;
+      next = result.next;
+      pages.replaceChildren(
+        ...result.entries.map(({ text }) => element("li", {}, text)),
+      );
+      status.textContent = result.entries.length ? "" : "还没有纪念页。";
+    } catch {
+      if (!controller.signal.aborted)
+        status.textContent = "暂时无法读取，关闭后可重新打开。";
+    } finally {
+      if (request === controller) {
+        newer.disabled = cursors.length <= 1;
+        older.disabled = !next;
+      }
+    }
+  }
+
+  function dismiss() {
+    request?.abort();
+    pages.replaceChildren();
+    if (dialog.open) dialog.close();
+  }
+  close.onclick = dismiss;
+  newer.onclick = () => void load(cursors.slice(0, -1));
+  older.onclick = () => void load([...cursors, next]);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    dismiss();
+  });
+  return {
+    open() {
+      cursors = [undefined];
+      next = null;
+      dialog.showModal();
+      void load(cursors);
+    },
+    close: dismiss,
+  };
+}
+
 async function openWorld() {
   const gate = byId("astral-gate");
   const worldPage = byId("astral-world");
@@ -80,12 +158,15 @@ async function openWorld() {
       camera.clear();
       editorSlot.close?.();
       editorSlot.close = undefined;
+      chronicle.close();
       place.clear();
       place.clearFeedback();
       worldMap.clear();
       announce("");
     },
   });
+  const chronicle = createTownChronicle(data);
+  byId("astral-town-chronicle-open").onclick = chronicle.open;
   const worldMap = createAstralMap({ worldPage, data, editorSlot, announce });
   const camera = createAstralCamera({
     worldPage,
@@ -115,6 +196,7 @@ async function openWorld() {
     announce,
     directory,
     onAssetsReady: renderRoute,
+    openChronicle: chronicle.open,
   });
 
   function renderRoute(focus = false) {
@@ -128,6 +210,7 @@ async function openWorld() {
     renderedLocation = location.href;
     if (focus) {
       editorSlot.close?.();
+      chronicle.close();
       place.clearFeedback();
     }
     const inPlace = Boolean(bookmark.id);

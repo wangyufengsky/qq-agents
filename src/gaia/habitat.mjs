@@ -254,9 +254,8 @@ export function projectHabitat(runtime, agentId, view, ctx) {
             ...(ownsHold && canManage && (open || npc.state === "settling")
               ? ["collect"]
               : []),
-            ...(npc.state === "forage" && placeId === "garden" && canManage
-              ? ["feed"]
-              : []),
+            ...(npc.feedable && canManage ? ["feed"] : []),
+            ...(npc.snack?.available && canManage ? ["taste"] : []),
           ];
     if (npc.bubble?.suggestedAction && !operations.includes("reserve"))
       delete npc.bubble.suggestedAction;

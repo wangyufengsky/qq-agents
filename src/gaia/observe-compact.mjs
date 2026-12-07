@@ -19,6 +19,7 @@ import { HomeStore } from "../home/store.mjs";
 import { publicBlueprintKey } from "./astral-topology-store.mjs";
 import { astralDecorationKind, astralDiyAppearance } from "./astral-diy.mjs";
 import { signPalette } from "../../public/home-space/astral-sign-art.mjs";
+import { astralChronicle, astralGrowthView } from "./astral-town.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
@@ -72,6 +73,11 @@ export function localAstralView(db, view, agentId) {
   const clock = Number(
     db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
   );
+  const publicPlace = db
+    .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+    .get(id);
+  const townChronicle = publicPlace ? astralChronicle(db, { place: id }) : [];
+  const growth = astralGrowthView(db, id, board);
   const diy = saved && {
     blueprintRevision: Number(saved.layoutRevision),
     palette: signPalette(saved.layout.palette),
@@ -97,6 +103,9 @@ export function localAstralView(db, view, agentId) {
     shops,
     signs,
     landmarks,
+    atmosphere: astralAtmosphere(db, clock),
+    ...(townChronicle.length && { townChronicle }),
+    ...(growth.length && { growth }),
     ...(diy && { diy }),
     ...(position && { position }),
   };
@@ -160,6 +169,9 @@ export function compactAstralObservation(
     landmarks,
     position,
     diy,
+    atmosphere,
+    townChronicle,
+    growth,
   } = view.astral;
   const teaNews = diy?.surfaces.find(({ news }) => news?.length)?.news;
   const visit = db
@@ -182,7 +194,7 @@ export function compactAstralObservation(
     2,
     "0",
   );
-  const { dayPhase, weather } = astralAtmosphere(db, view.logicalMs);
+  const { dayPhase, weather, tide, sky, season } = atmosphere;
   const exits = view.exits
     .filter((exit) => !exit.ownerAgentId)
     .slice(0, 6)
@@ -254,7 +266,15 @@ export function compactAstralObservation(
     }));
   const journey = activeAstralJourney(db, view.avatar.id);
   const brief = {
-    as_of: { seq, at: hour + ":" + minute, phase: dayPhase, weather },
+    as_of: {
+      seq,
+      at: hour + ":" + minute,
+      phase: dayPhase,
+      weather,
+      tide,
+      sky,
+      season,
+    },
     here: {
       id,
       label,
@@ -280,6 +300,8 @@ export function compactAstralObservation(
         ),
       ],
       ...(teaNews && { teaNews }),
+      ...(townChronicle && { townChronicle }),
+      ...(growth && { growth }),
     },
     exits,
     my: {

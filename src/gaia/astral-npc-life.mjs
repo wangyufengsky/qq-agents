@@ -117,7 +117,7 @@ export function npcRelationship(db, npc, owner, animal) {
 }
 
 /** @param {Db} db @param {number} seq @param {string} place @param {string} source
- * @param {string} fact @param {string[]|undefined} [witnesses] */
+ * @param {string} fact @param {string[]} witnesses */
 export function recordNpcNews(db, seq, place, source, fact, witnesses) {
   db.prepare("INSERT INTO astral_npc_news VALUES(?,?,?,?)").run(
     seq,
@@ -125,15 +125,14 @@ export function recordNpcNews(db, seq, place, source, fact, witnesses) {
     source,
     fact,
   );
-  const audience = witnesses ? JSON.stringify(witnesses) : null;
   db.prepare(
     `
     INSERT INTO astral_npc_news_heard(npc_id,news_seq,heard_seq)
     SELECT id,?,? FROM astral_npcs
     WHERE place_id=? AND journey IS NULL AND activity<>'closed'
-      AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))
+      AND id IN (SELECT value FROM json_each(?))
   `,
-  ).run(seq, seq, place, audience, audience);
+  ).run(seq, seq, place, JSON.stringify(witnesses));
 }
 
 /** @param {Db} db @param {number} seq @param {number} at @param {string} from
@@ -155,15 +154,30 @@ export function passNpcNews(db, seq, at, from, to, speaker) {
 /** @param {Db} db @param {string} place @param {number} now
  * @param {string} npc @param {string} [tail] @param {boolean} [board] */
 export function npcNews(db, place, now, npc, tail = "", board = false) {
+  // Collapse adjacent feed notices after applying the board's audience and order.
+  const order = "recent DESC,via IS NOT NULL DESC,eventSeq DESC";
   return db
     .prepare(
-      `SELECT n.event_seq AS eventSeq,n.source,n.fact,h.via FROM astral_npc_news n
+      `WITH visible AS (
+    SELECT n.event_seq AS eventSeq,n.source,n.fact,h.via,
+      max(n.event_seq,coalesce(h.heard_seq,0)) AS recent,
+      CASE WHEN e.type='astral.bird-fed' THEN json_array(n.place_id,n.fact,h.via) END AS feedKey
+    FROM astral_npc_news n
     JOIN events e ON e.seq=n.event_seq
     LEFT JOIN astral_npc_news_heard h ON h.news_seq=n.event_seq AND h.npc_id=$npc
     LEFT JOIN events heard ON heard.seq=h.heard_seq
     WHERE e.at_ms>$start AND e.at_ms<=$now
       AND (($board=1 AND n.place_id=$place) OR (h.npc_id IS NOT NULL AND ($board=0 OR heard.place_id=$place)))
-    ORDER BY max(n.event_seq,coalesce(h.heard_seq,0)) DESC,h.via IS NOT NULL DESC,n.event_seq DESC LIMIT 2`,
+    )
+    ${
+      board
+        ? `, display AS (
+      SELECT *, lag(feedKey) OVER (ORDER BY ${order}) AS previousFeedKey FROM visible
+    )
+    SELECT eventSeq,source,fact,via FROM display WHERE feedKey IS NULL OR feedKey IS NOT previousFeedKey`
+        : "SELECT eventSeq,source,fact,via FROM visible"
+    }
+    ORDER BY ${order} LIMIT 2`,
     )
     .all({
       $place: place,
