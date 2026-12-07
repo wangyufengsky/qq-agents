@@ -150,6 +150,8 @@
     "src/home/astral-photo.mjs",
     "src/gaia/astral-content.mjs",
     "src/gaia/astral-diy.mjs",
+    "src/gaia/astral-tile-point.mjs",
+    "src/gaia/astral-topology-store.mjs",
     "src/home/store.mjs",
     "src/home/garden-explorer-visits.mjs",
     "src/home/garden-calendar.mjs",

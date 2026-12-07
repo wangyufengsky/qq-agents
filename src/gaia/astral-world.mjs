@@ -30,7 +30,10 @@ import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { roomDoorModes } from "./embodiment.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
-import { publicBlueprintKey, routeAnchorIds } from "./astral-topology.mjs";
+import {
+  publicBlueprintKey,
+  routeAnchorIds,
+} from "./astral-topology-store.mjs";
 import {
   astralAdminOwner,
   astralAtmosphere,

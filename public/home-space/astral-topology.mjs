@@ -1,4 +1,7 @@
-import { projectionAccessDenied } from "./projection-poll.mjs";
+import {
+  homeRequestSignal,
+  projectionAccessDenied,
+} from "./projection-poll.mjs";
 function create(tag, text) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -48,6 +51,9 @@ export function openAstralTopology({
     ["connect", "新增双向航路"],
   ]);
   const name = control("input", "岛屿名称", { type: "text", maxlength: "60" });
+  const blueprint = control("select", "初始图纸");
+  const blank = ["", "空白岛屿"];
+  options(blueprint.field, [blank]);
   const from = control("select", "相连的公共岛屿");
   options(from.field, placeOptions);
   const to = control("select", "终点公共岛屿");
@@ -61,7 +67,14 @@ export function openAstralTopology({
   const status = create("p");
   status.setAttribute("role", "status");
   buttons.append(save, close);
-  form.append(operation.label, name.label, from.label, to.label, buttons);
+  form.append(
+    operation.label,
+    name.label,
+    blueprint.label,
+    from.label,
+    to.label,
+    buttons,
+  );
   dialog.append(heading, form, status);
   document.getElementById("astral-home").append(dialog);
 
@@ -74,6 +87,7 @@ export function openAstralTopology({
     const connect = connecting();
     const fromId = from.field.value;
     name.label.hidden = connect;
+    blueprint.label.hidden = connect;
     to.label.hidden = !connect;
     save.textContent = connect ? "新增航路" : "新增岛屿";
     if (connect) {
@@ -93,7 +107,7 @@ export function openAstralTopology({
       submitting ||
       !fromId ||
       (connect ? !to.field.value : !name.field.value.trim());
-    for (const { field } of [operation, name, from, to])
+    for (const { field } of [operation, name, blueprint, from, to])
       field.disabled = submitting;
     close.disabled = submitting;
   }
@@ -107,12 +121,16 @@ export function openAstralTopology({
     event.preventDefault();
     if (save.disabled) return;
     const action = operation.field.value;
+    const blueprintTemplateId = blueprint.field.value;
     const body = {
       action,
       from: from.field.value,
       ...(connecting()
         ? { to: to.field.value }
-        : { name: name.field.value.trim() }),
+        : {
+            name: name.field.value.trim(),
+            ...(blueprintTemplateId && { blueprintTemplateId }),
+          }),
     };
     // A lost response can follow a committed write, so retry the same payload with its original ID.
     const draft = JSON.stringify(body);
@@ -131,7 +149,7 @@ export function openAstralTopology({
         },
         body: JSON.stringify({ ...body, requestId }),
         cache: "no-store",
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        signal: homeRequestSignal(controller.signal),
       });
       if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) {
@@ -144,7 +162,11 @@ export function openAstralTopology({
         return;
       }
       const result = await response.json();
-      committed = { action, placeId: result.placeId, name: body.name };
+      committed = {
+        action,
+        placeId: result.placeId,
+        blueprintTemplateId: body.blueprintTemplateId,
+      };
       dialog.close();
     } catch {
       if (!controller.signal.aborted)
@@ -166,6 +188,29 @@ export function openAstralTopology({
   });
   reflect();
   dialog.showModal();
+  async function loadTemplates() {
+    try {
+      const response = await fetch("/api/gaia/astral-blueprint-templates", {
+        headers: { "x-admin-token": token },
+        cache: "no-store",
+        signal: homeRequestSignal(controller.signal),
+      });
+      if (!dialog.open || controller.signal.aborted) return;
+      if (projectionAccessDenied(response)) return onInvalid();
+      if (!response.ok) throw Error();
+      const { templates } = await response.json();
+      options(blueprint.field, [
+        blank,
+        ...templates.map(({ id, label }) => [id, label]),
+      ]);
+    } catch {
+      if (!dialog.open || controller.signal.aborted) return;
+      const unavailable = create("option", "内置样板暂不可用");
+      unavailable.disabled = true;
+      blueprint.field.append(unavailable);
+    }
+  }
+  void loadTemplates();
   return () => {
     controller.abort();
     if (dialog.open) dialog.close();

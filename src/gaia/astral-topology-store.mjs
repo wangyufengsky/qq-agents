@@ -1,0 +1,42 @@
+// @ts-check
+// Existing kernels can still traverse the shared places and connections.
+export const astralTopologySchema = `
+CREATE TABLE IF NOT EXISTS habitat_world_islands (
+  place_id TEXT PRIMARY KEY REFERENCES places,
+  label TEXT NOT NULL,
+  event_seq INTEGER NOT NULL UNIQUE REFERENCES events
+);
+CREATE TABLE IF NOT EXISTS habitat_topology_requests (
+  request_id TEXT PRIMARY KEY,
+  digest TEXT NOT NULL,
+  place_id TEXT NOT NULL REFERENCES places
+);
+CREATE TABLE IF NOT EXISTS habitat_connection_routes (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  route TEXT NOT NULL CHECK(json_valid(route)),
+  PRIMARY KEY(from_id,to_id),
+  FOREIGN KEY(from_id,to_id) REFERENCES connections(from_id,to_id) ON DELETE CASCADE
+);
+`;
+
+/** @param {string} placeId */
+export function publicBlueprintKey(placeId) {
+  return "astral-public:" + placeId;
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} placeId */
+export function routeAnchorIds(db, placeId) {
+  const anchors = db
+    .prepare(
+      `
+    SELECT json_extract(r.route,'$.fromAnchorId') AS id
+    FROM connections c JOIN habitat_connection_routes r USING(from_id,to_id) WHERE c.from_id=?
+    UNION
+    SELECT json_extract(r.route,'$.toAnchorId') AS id
+    FROM connections c JOIN habitat_connection_routes r USING(from_id,to_id) WHERE c.to_id=?
+  `,
+    )
+    .all(placeId, placeId);
+  return anchors.map(({ id }) => id).filter((id) => typeof id === "string");
+}

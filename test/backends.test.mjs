@@ -9,6 +9,7 @@ import {
 import { DshBackend } from "../src/backends/dsh.mjs";
 import { apply as guard } from "../src/backends/dsh-guard.mjs";
 import { toolSpecs } from "../src/tools/index.mjs";
+import { registry } from "../src/tools/registry.mjs";
 import { temp, config } from "./helpers.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { mediaAccess, mediaSubmitted } from "../src/tools/media-lease.mjs";
@@ -285,6 +286,137 @@ test("Codex protocol uses restricted dynamic tools and isolated session state", 
   rpc.complete();
   await run;
 });
+
+test("Codex receives standard array schemas across the registered tool catalog", async (t) => {
+  const cfg = config();
+  const rpc = new Rpc();
+  const backend = new CodexBackend(cfg.backends[0], cfg.agents[0], {
+    root: temp(t),
+    rpc,
+  });
+  t.after(() => backend.close());
+  const names = Object.keys(registry);
+  const coordinates = new Map();
+  function scan(schema, path, points) {
+    if (!schema || typeof schema !== "object") return;
+    if (schema.type === "array") {
+      assert.equal(Object.hasOwn(schema, "prefixItems"), false, path);
+      assert.ok(
+        schema.items &&
+          typeof schema.items === "object" &&
+          !Array.isArray(schema.items),
+        path,
+      );
+      if (
+        schema.items.type === "integer" &&
+        schema.minItems === 2 &&
+        schema.maxItems === 2
+      )
+        points.push(schema);
+    }
+    for (const [key, child] of Object.entries(schema))
+      if (!["const", "enum", "default", "examples"].includes(key))
+        scan(child, path + "." + key, points);
+  }
+  for (const options of [
+    {},
+    { dream: true, desktopBodyV2: false, privateMail: true },
+    { desktopUnified: true, worldMail: true },
+    {
+      desktopBodyInteractions: true,
+      desktopPublicWave: true,
+      desktopWindowApproach: true,
+    },
+  ]) {
+    const run = backend.run({
+      prompt: "fixture prompt",
+      signal: new AbortController().signal,
+      tools: toolSpecs(names, options),
+      saveSession() {},
+    });
+    await tick();
+    rpc.complete();
+    await run;
+    const { dynamicTools } = rpc.calls.findLast(
+      ({ method }) => method === "thread/start",
+    ).args;
+    assert.deepEqual(
+      dynamicTools.map(({ name }) => name),
+      names,
+    );
+    for (const { name, inputSchema } of dynamicTools) {
+      const points = [];
+      scan(inputSchema, name, points);
+      coordinates.set(name, points);
+    }
+  }
+  for (const [name, count] of [
+    ["gaia_act", 3],
+    ["subject_inbox_submit", 1],
+  ]) {
+    const points = coordinates.get(name);
+    assert.equal(points.length, count);
+    for (const { items, minItems, maxItems } of points)
+      assert.deepEqual(
+        { items, minItems, maxItems },
+        {
+          items: { type: "integer", minimum: 0, maximum: 19 },
+          minItems: 2,
+          maxItems: 2,
+        },
+      );
+  }
+  for (const at of [
+    [19, 11],
+    [0, 0],
+    [0],
+    [0, 0, 0],
+    [1.1, 1],
+    [1, 1.1],
+    [20, 1],
+    [1, 12],
+    [-1, 1],
+    [1, "2"],
+  ]) {
+    const valid =
+      at.length === 2 &&
+      at.every(Number.isInteger) &&
+      at[0] >= 0 &&
+      at[0] < 20 &&
+      at[1] >= 0 &&
+      at[1] < 12;
+    const move = { action: "move", target: at, expectedVersion: 1 };
+    const requestId = "fixture-point";
+    assert.equal(
+      registry.gaia_act.schema.safeParse({ ...move, requestId }).success,
+      valid,
+    );
+    assert.equal(
+      registry.gaia_act.schema.safeParse({
+        action: "astral.diy",
+        operation: "place",
+        kind: "sea-bench",
+        at,
+        expectedRevision: 1,
+        requestId,
+      }).success,
+      valid,
+    );
+    assert.equal(
+      registry.subject_inbox_submit.schema.safeParse({
+        requestId,
+        proposal: {
+          kind: "world-action",
+          tool: "gaia_act",
+          parameters: move,
+          note: "坐标测试",
+        },
+      }).success,
+      valid,
+    );
+  }
+});
+
 test("Codex server requests execute only current thread/turn tools", async (t) => {
   const root = temp(t),
     rpc = new Rpc(),

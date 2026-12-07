@@ -11,6 +11,7 @@ import {
 } from "./gaia/astral-world.mjs";
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
+import { loadAstralContent } from "./gaia/astral-content.mjs";
 import { astralAdminAction } from "./gaia/astral-npcs.mjs";
 import {
   AstralRouteAnchorError,
@@ -2016,6 +2017,20 @@ export function createServer({
         return send(astralAdminAction(runtime, await readBody(4096)));
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-diy")
         return send(adminAstralDiy(runtime, await readBody(4096)));
+      if (url.pathname === "/api/gaia/astral-blueprint-templates") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        const { islands, blueprints } = loadAstralContent();
+        const id = url.searchParams.get("id");
+        if (id === null)
+          return send({
+            templates: [...islands.values()].map(({ id, label }) => ({
+              id,
+              label,
+            })),
+          });
+        const blueprint = blueprints.get(id);
+        return blueprint ? send({ blueprint }) : deny("NOT_FOUND", 404);
+      }
       if (
         (req.method === "POST" &&
           url.pathname === "/api/gaia/astral-topology") ||
