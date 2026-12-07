@@ -219,6 +219,14 @@ export function validateAstralContent(input) {
   const blueprints = new Map();
   for (const island of islands.values()) {
     const refs = new Set(island.objects.map(({ ref }) => ref));
+    for (const { sprite, routine } of characters.values())
+      if (
+        sprite &&
+        routine?.some(({ anchor, rainAnchor }) =>
+          [anchor, rainAnchor].some((ref) => ref?.startsWith(island.id + "/")),
+        )
+      )
+        refs.add(sprite);
     if (island.access.cart) refs.add(island.access.cart.ref);
     const definitions = [...refs].map((ref) => {
       const result = prefabs.get(ref);
@@ -367,6 +375,8 @@ export function validateAstralContent(input) {
     traits,
     characters: resolvedCharacters,
     prefabs,
+    palette: art.palette,
+    tiles: art.tiles,
     islands,
     events,
     blueprints,

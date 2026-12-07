@@ -434,6 +434,18 @@ export class GaiaHost {
     );
     return (
       habitatStillVisible(current, prior) &&
+      (prior.astral.diy?.surfaces.every(
+        ({ id, text, author, notes }) =>
+          !author ||
+          current.astral.diy?.surfaces.some(
+            (surface) =>
+              surface.id === id &&
+              surface.author === author &&
+              surface.text === text &&
+              JSON.stringify(surface.notes) === JSON.stringify(notes),
+          ),
+      ) ??
+        true) &&
       societySnapshotStillVisible(current, prior) &&
       creationStillVisible(current, prior)
     );

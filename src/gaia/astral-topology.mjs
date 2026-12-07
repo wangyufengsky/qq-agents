@@ -4,7 +4,10 @@ import { connectLivingToHallNeighbors } from "./community-routes.mjs";
 import { z } from "zod";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { HomeStore } from "../home/store.mjs";
-import { validateSavedBlueprint } from "../home/astral-layout.mjs";
+import {
+  astralGeometry,
+  validateSavedBlueprint,
+} from "../home/astral-layout.mjs";
 import { astralContentIdPattern } from "../../public/home-space/astral-tiles.mjs";
 
 // Existing kernels can still traverse the shared places and connections.
@@ -131,7 +134,7 @@ export function saveAstralTopology(runtime, input) {
       ])) {
         if (anchor)
           validateSavedBlueprint(
-            store.read(publicBlueprintKey(place), null).layout,
+            astralGeometry(store.read(publicBlueprintKey(place), null).layout),
             {
               allowGrid: true,
               requiredAnchors: [anchor],

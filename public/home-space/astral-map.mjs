@@ -1,5 +1,10 @@
 import { astralHref } from "./home-router.mjs";
 import { areaKind } from "./area-kinds.mjs";
+import {
+  macroGardenPlots,
+  macroPreviewPlace,
+  mapRoute,
+} from "./astral-map-view.mjs";
 
 export const byId = (id) => document.getElementById(id);
 export const placeHref = (id) => astralHref(id);
@@ -101,7 +106,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   worldResidents.hidden = true;
   byId("astral-residents").append(worldResidents);
 
-  let topology, residentDirectory;
+  let topology, residentDirectory, dayPhase;
   let islands = new Map();
   let previews = new Map();
   let connectedLines = new Map();
@@ -112,18 +117,48 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     routes.setAttribute("class", "astral-routes");
     routes.setAttribute("aria-hidden", "true");
     connectedLines = new Map(mapPlaces.map(({ id }) => [id, []]));
+    const publicIds = new Set(
+      mapPlaces.filter(({ canDesign }) => canDesign).map(({ id }) => id),
+    );
     const drawn = new Set();
-    for (const { from, to } of world.edges) {
-      if (from === to || !connectedLines.has(from) || !connectedLines.has(to))
-        continue;
+    for (const { from, to, route } of world.edges) {
+      if (from === to || !publicIds.has(from) || !publicIds.has(to)) continue;
       // A round trip shares one visible route while Gaia retains both directions.
       const pair = JSON.stringify([from, to].sort());
       if (drawn.has(pair)) continue;
       drawn.add(pair);
+      const { kind, ferry, openWhen } = mapRoute(route);
+      const group = svg("g");
+      group.dataset.routeKind = kind;
       const line = svg("line");
-      routes.append(line);
-      connectedLines.get(from).push({ line, endpoint: 1 });
-      connectedLines.get(to).push({ line, endpoint: 2 });
+      group.append(line);
+      let boat;
+      if (ferry) {
+        boat = svg("g");
+        boat.dataset.ferry = "";
+        const hull = svg("path");
+        hull.setAttribute("d", "M-8 3h16l-3 4H-5z");
+        hull.setAttribute("fill", "#bd895b");
+        const sail = svg("path");
+        sail.setAttribute(
+          "d",
+          "M0 -9v11h-8v-2h2v-2h2v-2h2v-3zM2 -5v7h5v-2H5v-2H3v-3z",
+        );
+        sail.setAttribute("fill", "#f2deae");
+        boat.append(hull, sail);
+        if (openWhen) {
+          const marker = svg("text");
+          marker.setAttribute("x", "10");
+          marker.setAttribute("y", "-4");
+          marker.textContent = openWhen === "day" ? "☀" : "☾";
+          boat.append(marker);
+        }
+        group.append(boat);
+      }
+      routes.append(group);
+      const drawnRoute = { line, boat, points: [null, null] };
+      connectedLines.get(from).push({ drawnRoute, endpoint: 1 });
+      connectedLines.get(to).push({ drawnRoute, endpoint: 2 });
     }
     plane.replaceChildren(routes);
     islands = new Map();
@@ -178,16 +213,19 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   }
 
   function previewScene(renderer, place, child) {
-    const scene = renderer.renderAstralScene(place, {
-      preview: true,
-      shared: true,
-    });
+    const scene = renderer.renderAstralScene(
+      macroPreviewPlace(place, dayPhase),
+      {
+        preview: true,
+        shared: true,
+      },
+    );
     if (child) scene.classList.add("astral-area-preview");
     previews.set(place.id, scene);
     return scene;
   }
 
-  function updateMapActivity({ places, scene: renderer }, previous) {
+  function updateMapActivity({ places }) {
     const entries = [];
     const counts = new Map([...islands.keys()].map((id) => [id, 0]));
     for (const place of places.values()) {
@@ -201,34 +239,6 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
           href: placeHref(place.id),
           suffix: parent ? parent.name + " · " + place.name : place.name,
         });
-      if (!previous) continue;
-      const prior = previous.get(place.id);
-      const scene = previews.get(place.id);
-      if (
-        JSON.stringify([place.plots, place.facilities]) !==
-        JSON.stringify([prior.plots, prior.facilities])
-      )
-        scene.replaceWith(previewScene(renderer, place, Boolean(parent)));
-      else {
-        const moved =
-          JSON.stringify(place.residents) !== JSON.stringify(prior.residents);
-        const visual = ({ npcs, weather, dayPhase, shopSign }) => [
-          npcs,
-          weather,
-          dayPhase,
-          shopSign,
-        ];
-        const changed =
-          JSON.stringify(visual(place)) !== JSON.stringify(visual(prior));
-        if (scene.classList.contains("astral-pixel-scene")) {
-          if (moved || changed)
-            renderer.updateAstralSceneActivity(scene, place);
-        } else {
-          if (moved)
-            renderer.updateAstralSceneResidents(scene, place.residents);
-          if (changed) renderer.updateAstralSceneActivity(scene, place);
-        }
-      }
     }
     for (const [id, island] of islands) {
       const { name, kind } = places.get(id);
@@ -247,9 +257,31 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
 
   function update(current, previous, camera) {
     const { world, places } = current;
+    const phase = world.atmosphere?.dayPhase;
+    const phaseChanged = phase !== dayPhase;
+    dayPhase = phase;
+    if (phaseChanged) plane.closest(".astral-map-panel").dataset.phase = phase;
     const nextTopology = topologyOf(world);
     if (nextTopology === topology) {
-      updateMapActivity(current, previous);
+      const garden = places.get("garden");
+      const gardenScene = previews.get("garden");
+      if (
+        gardenScene &&
+        JSON.stringify(macroGardenPlots(garden.plots)) !==
+          JSON.stringify(macroGardenPlots(previous?.get("garden")?.plots))
+      ) {
+        gardenScene.replaceWith(
+          previewScene(current.scene, garden, Boolean(garden.parentPlaceId)),
+        );
+      }
+      if (phaseChanged)
+        for (const [id, scene] of previews)
+          if (scene.classList.contains("astral-pixel-scene"))
+            current.scene.updateAstralSceneActivity(
+              scene,
+              macroPreviewPlace(places.get(id), dayPhase),
+            );
+      updateMapActivity(current);
       return;
     }
     const added = previous
@@ -293,9 +325,17 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       button.style.left = `${point.x}px`;
       button.style.top = `${point.y}px`;
     }
-    for (const { line, endpoint } of connectedLines.get(id)) {
+    for (const { drawnRoute, endpoint } of connectedLines.get(id)) {
+      const { boat, line, points } = drawnRoute;
       line.setAttribute("x" + endpoint, point.x);
       line.setAttribute("y" + endpoint, point.y);
+      points[endpoint - 1] = point;
+      const [a, b] = points;
+      if (boat && a && b)
+        boat.setAttribute(
+          "transform",
+          `translate(${(a.x + b.x) / 2} ${(a.y + b.y) / 2})`,
+        );
     }
   }
 
@@ -306,6 +346,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   function clear() {
     newIslands.clear();
     topology = undefined;
+    dayPhase = undefined;
     residentDirectory = undefined;
     islands.clear();
     previews.clear();

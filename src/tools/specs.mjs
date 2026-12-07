@@ -147,6 +147,12 @@ export function toolSpecs(
         { target: "draft-7", io: "input" },
       );
       inputSchema.type = "object";
+      if (name === "gaia_act" && inputSchema.oneOf) {
+        // Keep action discovery flat when one action selects its shape by operation.
+        inputSchema.oneOf = inputSchema.oneOf.flatMap(
+          (option) => option.oneOf ?? [option],
+        );
+      }
       if (name === FUNCTIONAL_AGENT_RESULT)
         Object.assign(
           inputSchema,

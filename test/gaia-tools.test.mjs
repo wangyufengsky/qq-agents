@@ -95,6 +95,19 @@ test("real QQ bridge discovers strict Gaia contracts and binds requester identit
   assert.match(JSON.stringify(actionSchema), /"const":"activity.create"/);
   assert.match(JSON.stringify(actionSchema), /"const":"activity.invite"/);
   assert.doesNotMatch(JSON.stringify(actionSchema), /"const":"process-visit"/);
+  const diy = actionSchema.oneOf.filter(
+    (entry) => entry.properties.action.const === "astral.diy",
+  );
+  assert.deepEqual(
+    diy.map(({ properties }) => properties.operation.const),
+    ["place", "move", "remove", "paint", "write"],
+  );
+  assert.ok(
+    diy.every(
+      ({ required, additionalProperties }) =>
+        required.includes("expectedRevision") && additionalProperties === false,
+    ),
+  );
   for (const action of ["room.door", "room.answer", "room.dismiss"]) {
     const shape = actionSchema.oneOf.find(
       (entry) => entry.properties.action.const === action,

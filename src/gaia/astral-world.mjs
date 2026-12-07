@@ -1,5 +1,7 @@
 // @ts-check
 import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
+import { createHash } from "node:crypto";
+import { containsCredential } from "../core/secrets.mjs";
 import { z } from "zod";
 import { HomeStore } from "../home/store.mjs";
 import { residentArt } from "../home/resident-art.mjs";
@@ -14,9 +16,15 @@ import {
 import { defaultGarden } from "../../public/garden-art/garden.js";
 import { gardenPlantSnapshot } from "../home/garden-catalog.mjs";
 import { boardNotes } from "../home/garden-companion.mjs";
-import { astralSkinKeys } from "../../public/home-space/astral-blueprint.mjs";
+import {
+  astralSkinKeys,
+  checkAstralBlueprintSize,
+} from "../../public/home-space/astral-blueprint.mjs";
 import { CultivatedGardenState } from "./ecology-garden-state.mjs";
-import { validateSavedBlueprint } from "../home/astral-layout.mjs";
+import {
+  astralGeometry,
+  validateSavedBlueprint,
+} from "../home/astral-layout.mjs";
 import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { roomDoorModes } from "./embodiment.mjs";
@@ -27,14 +35,25 @@ import {
   astralAtmosphere,
   astralGardenNpcs,
   astralNpcViews,
-  astralShopSign,
+  astralShopSigns,
   bindAstralMarket,
+  validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   astralAvatarPosition,
   validateAstralFooting,
 } from "./astral-navigation.mjs";
+import {
+  applyAstralDiy,
+  astralDiyAppearance,
+  astralDiyCommand,
+  retainAstralDiy,
+} from "./astral-diy.mjs";
+import {
+  AstralRouteAnchorError,
+  AstralTileLayoutError,
+} from "../../public/home-space/astral-tiles.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
@@ -195,14 +214,31 @@ function furnishings(runtime, kind, owner, page) {
   };
 }
 
-/** @param {Db} db @param {string} id */
-function publicDesign(db, id) {
+/** @param {Db} db @param {string} id @param {number[]|"admin"} [near] */
+function publicDesign(db, id, near) {
   const result = new HomeStore(db).read(publicBlueprintKey(id), null);
+  if (!result.layout)
+    return { blueprintRevision: Number(result.layoutRevision) };
+  const { diy: _internal, ...blueprint } = result.layout;
+  const surfaces =
+    blueprint.grid &&
+    astralDiyAppearance(
+      result.layout,
+      astralShopSigns(db, id, blueprint),
+      logicalClock(db),
+      near,
+      near === "admin" ? "flag:administrator" : undefined,
+    );
   return {
     blueprintRevision: Number(result.layoutRevision),
-    ...(result.layout && { blueprint: result.layout }),
+    blueprint,
+    ...(surfaces?.length && { surfaces }),
   };
 }
+
+/** @param {Db} db */
+const logicalClock = (db) =>
+  Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms);
 
 /** @param {ReturnType<typeof occupants>} roles @param {string} place */
 function atPlace(roles, place) {
@@ -300,7 +336,7 @@ export function astralCurrentPublicIsland(runtime, agentId) {
     const location = db
       .prepare(
         `
-      SELECT e.place_id,e.version FROM avatars a
+      SELECT e.id AS avatar_id,e.place_id,e.version FROM avatars a
       JOIN entities e ON e.id=a.entity_id
       JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation AND h.active=1
       WHERE a.agent_id=? AND a.generation=?`,
@@ -316,12 +352,16 @@ export function astralCurrentPublicIsland(runtime, agentId) {
       place: {
         id,
         ...area,
-        ...publicDesign(db, id),
+        ...publicDesign(
+          db,
+          id,
+          astralAvatarPosition(db, String(location.avatar_id), id)?.at,
+        ),
         ...furnishings(runtime, area.kind),
         residents: atPlace(occupants(runtime, db, id), id),
         facilities: placedItems(db, id),
         npcs: astralNpcViews(db, id),
-        shopSign: astralShopSign(db, id),
+        ...shopDisplay(db, id),
         ...worldAtmosphere(db),
       },
       islandSource: { worldId, placeId: id },
@@ -512,7 +552,7 @@ export function astralWorld(
               }
             : adminRoom
               ? {}
-              : { canDesign: true, ...publicDesign(db, id) }),
+              : { canDesign: true, ...publicDesign(db, id, "admin") }),
           ...(mapSlot !== undefined && { mapSlot }),
           ...(doorSign && (id === PORCH || adminRoom) && { door: doorSign }),
           ...(adminRoom &&
@@ -531,7 +571,7 @@ export function astralWorld(
               npcs: garden
                 ? astralGardenNpcs(db, astralAdminOwner)
                 : astralNpcViews(db, id, astralAdminOwner),
-              shopSign: astralShopSign(db, id),
+              ...shopDisplay(db, id),
             }),
           residents: atPlace(roles, id).filter(
             ({ id: agentId }) => !adminRoom || (world && door.isHere(agentId)),
@@ -594,6 +634,14 @@ const privateDoorChange = z.strictObject({
   mode: z.enum(roomDoorModes),
 });
 
+/** @param {Db} db @param {string} place */
+function shopDisplay(db, place) {
+  const shops = astralShopSigns(db, place);
+  return shops.length
+    ? { shops, shopSign: shops[0].text, marketActive: true }
+    : {};
+}
+
 /** @param {import("../core/runtime.mjs").Runtime & {updateMaintenance?:boolean}} runtime @param {unknown} input */
 export function savePrivateRoomDoor(runtime, input) {
   if (
@@ -643,69 +691,275 @@ const change = z.strictObject({
   requestId: z.uuid(),
   blueprint: z.unknown(),
 });
-/** @param {any} runtime @param {unknown} input */
-export function savePublicBlueprint(runtime, input) {
+/** @param {any} runtime */
+function authorizeLayoutChange(runtime) {
   if (
     runtime.closed ||
     runtime.updateMaintenance ||
     runtime.maintenance.snapshot().active
   )
     throw Error("UPDATE_IN_PROGRESS");
-  const data = change.parse(input);
-  if (data.blueprint === undefined) throw Error("HOME_SCENE_INVALID");
+}
+
+/** @param {any} runtime @param {Db} db @param {string} id @param {unknown} value */
+function validatePublicLayout(runtime, db, id, value) {
+  const requiredAnchors = routeAnchorIds(db, id);
+  const kind = findArea(id) ? id : "island";
+  const blueprint =
+    value === null && !requiredAnchors.length
+      ? null
+      : validateSavedBlueprint(value, {
+          allowGrid: kind === "island",
+          requiredAnchors,
+          skinKeys:
+            kind === "island"
+              ? undefined
+              : astralSkinKeys(kind, {
+                  furnitureIds: layoutTemplates(runtime, kind).flatMap(
+                    ({ objects }) => objects.map(({ id }) => id),
+                  ),
+                  cropIds: kind === "garden" ? gardenCropIds(db) : [],
+                  facilityKinds: placedItems(db, id).map(({ kind }) => kind),
+                }),
+        });
+  const pixel = blueprint?.grid ? blueprint : null;
+  validateAstralFooting(db, id, pixel);
+  return { blueprint, entries: validateAstralMarketDesign(db, id, pixel) };
+}
+
+/** @param {unknown} layout */
+function assertStoredLayoutSize(layout) {
+  try {
+    checkAstralBlueprintSize(JSON.stringify(layout));
+  } catch (cause) {
+    throw Error("HOME_SCENE_INVALID", { cause });
+  }
+}
+
+/** @param {Db} db @param {string} placeId */
+function requirePublicPlace(db, placeId) {
+  if (
+    !db
+      .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+      .get(placeId)
+  )
+    throw Error("HOME_WRITE_DENIED");
+}
+
+/** @param {Db} db @param {string} id @param {number} revision
+ * @param {ReturnType<typeof validateAstralMarketDesign>} entries */
+function recordAstralLayout(db, id, revision, entries) {
+  bindAstralMarket(db, id, entries);
+  db.prepare(
+    `INSERT INTO events(at_ms,type,payload,place_id)
+    SELECT logical_ms,'habitat.astral-design-changed',?,? FROM world`,
+  ).run(JSON.stringify({ layoutRevision: revision }), id);
+}
+
+/** @param {any} runtime @param {unknown} input */
+export function savePublicBlueprint(runtime, input) {
+  authorizeLayoutChange(runtime);
+  const { placeId, expectedRevision, requestId, blueprint } =
+    change.parse(input);
+  if (blueprint === undefined) throw Error("HOME_SCENE_INVALID");
   /** @type {Db} */
   const db = runtime.gaia.layoutDatabase();
-  const result = new HomeStore(db).commit(
-    publicBlueprintKey(data.placeId),
-    {
-      expectedRevision: data.expectedRevision,
-      requestId: data.requestId,
-      layout: data.blueprint,
-    },
+  const store = new HomeStore(db);
+  const key = publicBlueprintKey(placeId);
+  /** @type {ReturnType<typeof validateAstralMarketDesign>} */
+  let entries;
+  const result = store.commit(
+    key,
+    { expectedRevision, requestId, layout: blueprint },
     null,
     (value) => {
-      const id = data.placeId;
-      const requiredAnchors = routeAnchorIds(db, id);
-      if (value === null && !requiredAnchors.length) {
-        validateAstralFooting(db, id, null);
-        return value;
-      }
-      const kind = findArea(id) ? id : "island";
-      const blueprint = validateSavedBlueprint(value, {
-        allowGrid: kind === "island",
-        requiredAnchors,
-        skinKeys: astralSkinKeys(kind, {
-          furnitureIds: layoutTemplates(runtime, kind).flatMap(({ objects }) =>
-            objects.map(({ id }) => id),
-          ),
-          cropIds: kind === "garden" ? gardenCropIds(db) : [],
-          facilityKinds: placedItems(db, id).map(({ kind }) => kind),
-        }),
-      });
-      validateAstralFooting(db, id, blueprint.grid ? blueprint : null);
-      return blueprint;
+      const validated = validatePublicLayout(runtime, db, placeId, value);
+      entries = validated.entries;
+      const { diy } = store.read(key, null).layout ?? {};
+      if (!diy || !validated.blueprint?.grid) return validated.blueprint;
+      const retained = retainAstralDiy(
+        { ...validated.blueprint, diy },
+        astralShopSigns(db, placeId, validated.blueprint),
+      );
+      assertStoredLayoutSize(retained);
+      return retained;
     },
     runtime.now(),
     {
-      beforeWrite() {
-        if (
-          !db
-            .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
-            .get(data.placeId)
-        )
-          throw Error("HOME_WRITE_DENIED");
-      },
-      afterWrite(_key, _data, receipt) {
-        bindAstralMarket(db, data.placeId, receipt.layout);
-        db.prepare(
-          `INSERT INTO events(at_ms,type,payload,place_id)
-        SELECT logical_ms,'habitat.astral-design-changed',?,? FROM world`,
-        ).run(
-          JSON.stringify({ layoutRevision: receipt.layoutRevision }),
-          data.placeId,
-        );
+      beforeWrite: () => requirePublicPlace(db, placeId),
+      afterWrite(_key, _input, receipt) {
+        recordAstralLayout(db, placeId, receipt.layoutRevision, entries);
       },
     },
   );
   return { blueprintRevision: result.layoutRevision };
+}
+
+/** @param {import("../core/runtime.mjs").Runtime} runtime @param {unknown} input */
+export function adminAstralDiy(runtime, input) {
+  const { placeId, command } = z
+    .strictObject({
+      placeId: z.string().min(1).max(128),
+      command: astralDiyCommand,
+    })
+    .parse(input);
+  if (command.operation === "write" && containsCredential(command.text))
+    throw Error("SENSITIVE_OUTPUT_BLOCKED");
+  return runAstralDiy(runtime, command, placeId);
+}
+
+/** @param {any} runtime @param {import("./astral-diy.mjs").DiyCommand} command
+ * @param {string|undefined} adminPlace @param {{agentId:string,worldTurn?:any}} [ctx] */
+export function runAstralDiy(runtime, command, adminPlace, ctx) {
+  authorizeLayoutChange(runtime);
+  const world = ctx
+    ? runtime.gaia.boundWorld(ctx.agentId)
+    : runtime.gaia.publicWorld();
+  if (!world) throw Error("GAIA_AVATAR_UNBOUND");
+  /** @type {Db} */
+  const db = world.db;
+  const agent = ctx && runtime.agent(ctx.agentId);
+  const generation = ctx && runtime.home.generation(ctx.agentId);
+  const author = ctx
+    ? {
+        id: ctx.agentId + ":" + generation,
+        name: agent.name,
+        flag: "flag:" + ctx.agentId,
+      }
+    : {
+        id: "administrator",
+        name: "管理员",
+        flag: "flag:administrator",
+        admin: /** @type {const} */ (true),
+      };
+  const id = ctx ? world.observe(ctx.agentId).place.id : adminPlace;
+  const store = new HomeStore(db);
+  const key = publicBlueprintKey(id);
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([author.id, command.requestId]))
+    .digest("hex");
+  const beforeWrite = () => {
+    requirePublicPlace(db, id);
+    if (!expansionIsland(db, id)) throw Error("HOME_WRITE_DENIED");
+    if (ctx) {
+      if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
+      if (world.clockState().paused) throw Error("GAIA_LIFE_UNAVAILABLE");
+      if (
+        runtime.gaia.boundWorld(ctx.agentId) !== world ||
+        runtime.home.generation(ctx.agentId) !== generation ||
+        world.observe(ctx.agentId).place.id !== id
+      )
+        throw Error("HOME_WRITE_DENIED");
+    }
+  };
+  const { expectedRevision, dryRun, requestId } = command;
+  /** @type {ReturnType<typeof validateAstralMarketDesign>} */
+  let entries;
+  const apply = () => {
+    const { layout } = store.read(key, null);
+    if (!layout?.grid) throw Error("HOME_WRITE_DENIED");
+    const validate = (
+      /** @type {import("./astral-diy.mjs").DiyBlueprint} */ candidate,
+    ) => {
+      assertStoredLayoutSize(candidate);
+      entries = validatePublicLayout(
+        runtime,
+        db,
+        id,
+        astralGeometry(candidate),
+      ).entries;
+    };
+    return applyAstralDiy(
+      layout,
+      command,
+      author,
+      astralShopSigns(db, id, layout),
+      logicalClock(db),
+      "diy-" + fingerprint.slice(0, 16),
+      validate,
+    );
+  };
+  try {
+    if (dryRun)
+      return world.readSnapshot(() => {
+        beforeWrite();
+        if (store.read(key, null).layoutRevision !== expectedRevision)
+          throw Error("HOME_REVISION_CONFLICT");
+        const { board, ...preview } = apply();
+        return {
+          status: "preview",
+          requestId,
+          blueprintRevision: expectedRevision,
+          ...preview,
+          ...(!ctx && {
+            blueprint: astralGeometry(board),
+            surfaces: astralDiyAppearance(
+              board,
+              astralShopSigns(db, id, board),
+              logicalClock(db),
+              "admin",
+              author.flag,
+            ),
+          }),
+        };
+      });
+    const result = store.commit(
+      key,
+      { expectedRevision, requestId: fingerprint, layout: command },
+      null,
+      () => apply().board,
+      runtime.now(),
+      {
+        beforeWrite,
+        afterWrite(_key, _input, receipt) {
+          recordAstralLayout(db, id, receipt.layoutRevision, entries);
+        },
+      },
+    );
+    const target =
+      command.operation === "place"
+        ? "diy-" + fingerprint.slice(0, 16)
+        : command.operation === "paint"
+          ? command.slot
+          : command.target;
+    const at = result.layout.objects.find(
+      (/** @type {{id:string}} */ object) => object.id === target,
+    )?.at;
+    return {
+      status: "succeeded",
+      requestId,
+      blueprintRevision: result.layoutRevision,
+      target,
+      ...(at && { at }),
+    };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    if (
+      error.message === "HOME_REVISION_CONFLICT" ||
+      error.message === "GAIA_TARGET_UNAVAILABLE"
+    )
+      return {
+        status: "rejected",
+        requestId,
+        reason: error.message,
+        blueprintRevision: store.read(key, null).layoutRevision,
+      };
+    const cause = error.cause;
+    if (
+      cause instanceof AstralRouteAnchorError ||
+      cause instanceof AstralTileLayoutError
+    )
+      return {
+        status: "rejected",
+        requestId,
+        reason: error.message,
+        blueprintRevision: expectedRevision,
+        ...(cause instanceof AstralRouteAnchorError && {
+          anchorId: cause.anchorId,
+          anchorReason: cause.reason,
+        }),
+        ...(cause.layout && { layout: cause.layout }),
+      };
+    throw error;
+  }
 }

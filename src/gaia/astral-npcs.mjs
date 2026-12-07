@@ -5,6 +5,7 @@ import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
 import { publicBlueprintKey } from "./astral-topology.mjs";
 import { HomeStore } from "../home/store.mjs";
+import { astralGeometry } from "../home/astral-layout.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
 import { gardenPropertyPolicy } from "./property-garden-actions.mjs";
@@ -31,7 +32,7 @@ export const astralAdminOwner = "administrator";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,label?:string,kind:string,at:number[]}} Anchor */
-/** @typedef {{grid:{unit:string},access:{entry:string,cart?:{ref:string}},anchors:Anchor[],objects:{id:string,ref:string,at:number[],name?:string}[],base:{rows:string[],legend:Record<string,{ref:string,terrain:string}>},definitions:{id:string,parts:{ref:string,at:number[]}[]}[],tiles:{id:string,frames:string[][]}[],palette:{hex:string}[]}} PixelBlueprint */
+/** @typedef {{grid:{unit:string},access:{entry:string,cart?:{ref:string,to:string}},anchors:Anchor[],objects:{id:string,ref:string,at:number[],name?:string}[],base:{rows:string[],legend:Record<string,{ref:string,terrain:string}>},definitions:{id:string,label?:string,parts:{ref:string,at:number[]}[]}[],tiles:{id:string,frames:string[][]}[],palette:{hex:string}[]}} PixelBlueprint */
 /** @typedef {{id:string,place_id:string,anchor:string,activity:string,journey:string|null,replenished_day:number|null}} NpcRow */
 /** @typedef {{id:string,npcId:string,cropId:string,price:number,expiresAt:number,status:string,name?:string,notice?:string}} Hold */
 /** @typedef {{id:number,npc_id:string,owner:string|null,place_id:string,at_ms:number,trigger:string,input:string,reply:string|null}} Turn */
@@ -206,7 +207,16 @@ export function marketPlace(db) {
 /** @param {Db} db */
 export function restoreAstralMarket(db) {
   withImmediateTransaction(db, () => {
-    if (marketPlace(db)) return;
+    const existing = marketPlace(db);
+    if (existing) {
+      const board = astralBlueprintAt(db, existing) ?? null;
+      bindAstralMarket(
+        db,
+        existing,
+        validateAstralMarketDesign(db, existing, board),
+      );
+      return;
+    }
     const candidates = db
       .prepare(
         `SELECT p.id FROM places p JOIN habitat_world_islands i ON i.place_id=p.id
@@ -216,50 +226,69 @@ export function restoreAstralMarket(db) {
     for (const { id: key } of candidates) {
       const id = String(key);
       const board = astralBlueprintAt(db, id);
-      if (board) bindAstralMarket(db, id, board, true);
+      if (!board) continue;
+      let entries;
+      try {
+        entries = validateAstralMarketDesign(db, id, board);
+      } catch (error) {
+        // A legacy blueprint could be published before NPC anchors were checked.
+        if (error instanceof Error && error.message === "HOME_SCENE_INVALID")
+          continue;
+        throw error;
+      }
+      bindAstralMarket(db, id, entries);
       if (marketPlace(db)) break;
     }
   });
 }
 
 /** @param {Db} db @param {string} placeId @param {PixelBlueprint|null} blueprint */
-export function bindAstralMarket(db, placeId, blueprint, restoring = false) {
+export function validateAstralMarketDesign(db, placeId, blueprint) {
   const existing = marketPlace(db);
-  if (existing && existing !== placeId) return;
-  const required = [
-    ...new Set(
-      roster().flatMap(({ routine }) =>
-        routine.flatMap(({ anchor, rainAnchor }) =>
-          [anchor, rainAnchor].flatMap((ref) =>
-            ref?.startsWith("tide-market/") ? [ref.split("/")[1]] : [],
-          ),
-        ),
-      ),
-    ),
-  ];
+  if (existing && existing !== placeId) return [];
   if (!blueprint?.grid || !blueprint.access.cart) {
     if (existing) throw Error("GAIA_NPC_LAYOUT_REQUIRED");
-    return;
+    return [];
   }
-  if (
-    !existing &&
-    !required.every((id) =>
-      blueprint.anchors.some((anchor) => anchor.id === id),
-    )
-  )
-    return;
+  const anchors = new Set(blueprint.anchors.map(({ id }) => id));
+  const registered = new Set(
+    db
+      .prepare("SELECT id FROM astral_npcs")
+      .all()
+      .map(({ id }) => id),
+  );
+  const eligible = roster().flatMap((entry) => {
+    const required = entry.routine.flatMap(({ anchor, rainAnchor }) =>
+      [anchor, rainAnchor].flatMap((ref) =>
+        ref?.startsWith("tide-market/") ? [ref.split("/")[1]] : [],
+      ),
+    );
+    return registered.has(entry.id) ||
+      (required.length && required.every((id) => anchors.has(id)))
+      ? [{ entry, required }]
+      : [];
+  });
+  if (!existing && !eligible.some(({ entry }) => entry.trade)) return [];
   try {
-    validatePixelBlueprint(blueprint, required);
+    validatePixelBlueprint(astralGeometry(blueprint), [
+      ...new Set(eligible.flatMap(({ required }) => required)),
+    ]);
   } catch (cause) {
-    if (restoring) return;
     throw Error("HOME_SCENE_INVALID", { cause });
   }
-  if (existing) return;
-  db.prepare("INSERT INTO astral_market VALUES(1,?)").run(placeId);
+  return eligible.flatMap(({ entry }) =>
+    registered.has(entry.id) ? [] : [entry],
+  );
+}
+
+/** @param {Db} db @param {string} placeId @param {ReturnType<typeof roster>} entries */
+export function bindAstralMarket(db, placeId, entries) {
+  if (!entries.length) return;
+  db.prepare("INSERT OR IGNORE INTO astral_market VALUES(1,?)").run(placeId);
   const at = Number(
     db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
   );
-  for (const entry of roster()) {
+  for (const entry of entries) {
     db.prepare(
       "INSERT INTO astral_npcs(id,place_id,anchor,activity,due_ms) VALUES(?,?,?,'closed',?)",
     ).run(entry.id, placeId, entry.routine[0].anchor.split("/")[1], at);
@@ -1016,6 +1045,11 @@ export function astralNpcViews(db, place, owner) {
       kind: entry.kind,
       sprite: entry.sprite,
       anchor,
+      ...(entry.trade &&
+        blueprint?.access.cart?.to ===
+          entry.routine[0].anchor.split("/")[1] && {
+          cart: blueprint.access.cart.ref,
+        }),
       ...(at && { at }),
       state: activity,
       ...(journey && { walking: true }),
@@ -1060,29 +1094,50 @@ export function astralGardenNpcs(db, owner) {
   }));
 }
 
-/** @param {Db} db @param {string} place */
-export function astralShopSign(db, place) {
+/** @param {Db} db @param {string} place @param {PixelBlueprint|undefined} [board] */
+export function astralShopSigns(
+  db,
+  place,
+  board = astralBlueprintAt(db, place),
+) {
   if (
+    !board ||
     !db
       .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_market'")
       .get() ||
     marketPlace(db) !== place
   )
-    return undefined;
-  const stock = roster().find((entry) => entry.trade);
-  if (!stock) throw Error("GAIA_RULE_STATE_INVALID");
-  const npc = db
-    .prepare(
-      "SELECT place_id,anchor,activity,journey FROM astral_npcs WHERE id=?",
-    )
-    .get(stock.id);
-  if (!npc) throw Error("GAIA_RULE_STATE_INVALID");
-  if (npc.activity === "walking") return "掌柜在路上，稍后回来。";
-  if (npc.activity === "closed") return "今日打烊。";
-  if (npc.activity === "settling") return "黄昏清点，可取预留。";
-  if (npc.place_id === "garden") return "掌柜推车去了花园。";
-  if (npc.anchor === "tea-stall") return "下雨了，掌柜在避雨茶摊。";
-  return "花籽杂货铺营业中。";
+    return [];
+  const byId = new Map(
+    db
+      .prepare("SELECT id,place_id,anchor,activity FROM astral_npcs")
+      .all()
+      .map((npc) => [npc.id, npc]),
+  );
+  return roster().flatMap((entry) => {
+    const npc = byId.get(entry.id);
+    if (!entry.trade || !npc) return [];
+    const anchorId = entry.routine[0].anchor.split("/")[1];
+    const anchor = board.anchors.find(({ id }) => id === anchorId);
+    if (!anchor) throw Error("GAIA_RULE_STATE_INVALID");
+    const label = anchor.label ?? entry.label;
+    let state = String(npc.activity);
+    let text = label + "营业中。";
+    if (state === "walking") text = "掌柜在路上，稍后回来。";
+    else if (state === "closed") text = "今日打烊。";
+    else if (state === "settling") text = "黄昏清点，可取预留。";
+    else if (npc.place_id === "garden") {
+      state = "away";
+      text = "掌柜推车去了花园。";
+    } else if (npc.anchor !== anchorId) {
+      const current = board.anchors.find(({ id }) => id === npc.anchor);
+      state = "away";
+      text = "掌柜在" + (current?.label ?? "附近") + "。";
+    }
+    return [
+      { id: entry.id, label, at: anchor.at, anchor: anchorId, state, text },
+    ];
+  });
 }
 
 /** @param {Db} db @param {{avatar:{id:string,generation?:string|null,visit_epoch?:number},agentId:string|null,place:string,at:number,paused?:boolean|number,turnId?:string,fromTalk?:boolean}} context @param {import('zod').infer<typeof npcInteraction>} action */

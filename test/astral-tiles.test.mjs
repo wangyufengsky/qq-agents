@@ -8,8 +8,27 @@ import {
 import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { validateAstralTiles } from "../public/home-space/astral-tiles.mjs";
+import {
+  composeSignTile,
+  signPalette,
+  validSignRow,
+} from "../public/home-space/astral-sign-art.mjs";
 
 const sample = () => loadAstralContent().blueprints.get("tide-market");
+
+test("the sign matrix only uses locked colors and restores the unmodified preset", () => {
+  const { palette, tiles } = sample();
+  const colors = signPalette(palette);
+  assert.equal(Object.keys(colors).length, 13);
+  assert.equal(validSignRow("6.q0fvbd"), true);
+  assert.equal(validSignRow("66666661"), false);
+  assert.equal(validSignRow("66666666."), false);
+  const [base] = tiles.find(({ id }) => id === "sign-fish-0-0").frames;
+  const painted = composeSignTile(base, Array(8).fill("f......."), palette);
+  assert.equal(painted[4].slice(4, 12), "f6666666");
+  assert.equal(painted[4].slice(12), base[4].slice(12));
+  assert.equal(composeSignTile(base, null, palette), base);
+});
 
 test("the tide market keeps the pier, sheltered counter and actual cart footprint connected", () => {
   const blueprint = sample();

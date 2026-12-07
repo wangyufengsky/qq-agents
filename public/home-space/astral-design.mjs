@@ -8,6 +8,8 @@ import {
   validateAstralBlueprint,
 } from "./astral-blueprint.mjs";
 import { renderAstralScene } from "./astral-scene.mjs";
+import { renderAstralPixelScene } from "./astral-pixel-scene.mjs";
+import { markAstralTiles } from "./astral-tile-overlay.mjs";
 
 function node(tag, label) {
   const element = document.createElement(tag);
@@ -70,6 +72,7 @@ export function openAstralDesign({
   let sending = false;
   let conflict = false;
   let committed;
+  let draft;
   function paint(blueprint) {
     stage.replaceChildren(
       renderAstralScene({ ...place, blueprint }, { gardenArt }),
@@ -85,6 +88,7 @@ export function openAstralDesign({
       throw Error("请输入有效的 JSON。");
     }
     checkAstralBlueprintSize(JSON.stringify(blueprint));
+    draft = blueprint;
     const skinKeys = astralSkinKeys(place.kind, {
       furnitureIds: place.sceneObjects?.map(
         ({ instanceId, id }) => instanceId ?? id,
@@ -100,19 +104,35 @@ export function openAstralDesign({
     });
   }
   function showError(error) {
-    if (error.anchorId) {
-      status.textContent =
-        error.reason === "missing"
-          ? `航路仍引用锚点「${error.anchorId}」。请保留该锚点。`
-          : `航路锚点「${error.anchorId}」无法从入口到达。请留出通路。`;
-      return;
-    }
+    const anchorMessage = error.anchorId
+      ? error.reason === "missing"
+        ? `航路仍引用锚点「${error.anchorId}」。请保留该锚点。`
+        : `航路锚点「${error.anchorId}」无法从入口到达。请留出通路。`
+      : "";
     const cells = error.layout?.blockedCells
       .slice(0, 6)
       .map(([x, y]) => "(" + x + ", " + y + ")");
     status.textContent =
-      error.message +
+      (anchorMessage || (error.layout ? "" : error.message)) +
+      (error.layout?.suggest.join(" ") ?? "") +
       (cells?.length ? " 受影响的格子 " + cells.join("、") + "。" : "");
+    if (error.layout && draft?.grid) {
+      const scene = renderAstralPixelScene(place, draft, {
+        document,
+        preview: true,
+      });
+      stage.replaceChildren(scene);
+      markAstralTiles(
+        scene,
+        error.layout.blockedCells,
+        "blocked",
+        error.anchorId
+          ? "航路受阻"
+          : error.layout.blocked.some(({ reason }) => reason === "cart")
+            ? "推车受阻"
+            : "",
+      );
+    }
   }
   function updateControls() {
     field.disabled = sending;
@@ -164,6 +184,7 @@ export function openAstralDesign({
           showError({
             anchorId: failure.anchorId,
             reason: failure.anchorReason,
+            layout: failure.layout,
           });
         else if (failure.layout)
           showError({

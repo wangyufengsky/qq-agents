@@ -270,7 +270,7 @@ export function validatePixelBlueprint(blueprint, requiredAnchors = []) {
     ({ id, reason }) => reason === "unreachable" && required.has(id),
   );
   if (unreachable)
-    throw new AstralRouteAnchorError(unreachable.id, "unreachable");
+    throw new AstralRouteAnchorError(unreachable.id, "unreachable", layout);
   if (!layout.ok) throw new AstralTileLayoutError(layout);
   return blueprint;
 }
@@ -283,10 +283,11 @@ export class AstralTileLayoutError extends Error {
 }
 
 export class AstralRouteAnchorError extends Error {
-  constructor(anchorId, reason) {
+  constructor(anchorId, reason, layout = undefined) {
     super("HOME_SCENE_INVALID");
     this.anchorId = anchorId;
     this.reason = reason;
+    this.layout = layout;
   }
 }
 

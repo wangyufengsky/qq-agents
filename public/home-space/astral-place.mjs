@@ -8,6 +8,7 @@ import { doorLabel } from "./astral-admin-chat.mjs";
 import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import { buildNpcCardModel } from "./astral-npc-view.mjs";
+import { astralDiyPanel } from "./astral-diy-panel.mjs";
 import {
   byId,
   element,
@@ -222,8 +223,9 @@ export function createAstralPlace({
   function syncNpcCard(world, place) {
     const { npcPanel, npcButtons, npcDetails, npcFeedback } = placeView;
     const visible = (place.npcs ?? []).map(({ id, label }) => ({ id, label }));
-    if (place.shopSign && !visible.some(({ id }) => id === "seed-keeper"))
-      visible.unshift({ id: "seed-keeper", label: "花籽杂货铺门牌" });
+    for (const { id, label } of place.shops ?? [])
+      if (!visible.some((entry) => entry.id === id))
+        visible.unshift({ id, label: label + "门牌" });
     const buttonsKey = JSON.stringify(visible);
     if (buttonsKey !== placeView.npcListKey) {
       npcButtons.replaceChildren(
@@ -560,6 +562,8 @@ export function createAstralPlace({
       place.weather,
       place.dayPhase,
       place.shopSign,
+      place.shops,
+      place.surfaces,
       place.chatSummary,
       residents,
     ]);
@@ -577,6 +581,7 @@ export function createAstralPlace({
     }
     updateChatPreview();
     syncNpcCard(world, place);
+    placeView.diy?.update(place);
   }
 
   function privateDoorControl(place) {
@@ -772,6 +777,11 @@ export function createAstralPlace({
     });
     stage.append(scene);
     const aside = element("aside", { class: "astral-place-aside" });
+    const diy =
+      place.canDesign && place.kind === "island" && place.blueprint?.grid
+        ? astralDiyPanel({ place, scene, renderer: data.current.scene, data })
+        : undefined;
+    if (diy) aside.append(diy.root);
     const npcPanel = panel("常驻角色");
     const npcButtons = element("div", { class: "astral-actions" });
     const npcDetails = element("div", { class: "astral-npc-card" });
@@ -790,6 +800,7 @@ export function createAstralPlace({
     attendees.append(nobody, residentList);
     placeView = {
       scene,
+      diy,
       subtitle,
       door,
       sign,
@@ -1033,6 +1044,8 @@ export function createAstralPlace({
         weather,
         dayPhase,
         shopSign,
+        shops,
+        surfaces,
         ...layout
       } = place;
       const structure = JSON.stringify([

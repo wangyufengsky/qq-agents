@@ -16,6 +16,50 @@ import {
   validateLayout,
 } from "../src/home/layout.mjs";
 import { roomPresets } from "../public/home-space/room-presets.mjs";
+import {
+  macroPreviewPlace,
+  mapRoute,
+} from "../public/home-space/astral-map-view.mjs";
+
+test("macro art consumes public geometry and route style without local actor or note details", () => {
+  const projection = macroPreviewPlace(
+    {
+      id: "island:test",
+      kind: "island",
+      name: "测试岛",
+      canDesign: true,
+      npcs: [{ at: [10, 5] }],
+      residents: [{ at: [4, 7] }],
+      shops: [{ text: "private sign", holds: [{ id: "personal hold" }] }],
+      surfaces: [{ text: "local-only note" }],
+      chatSummary: { preview: "unshared text" },
+      blueprint: {
+        version: 1,
+        base: "land",
+        objects: [{ id: "object", ref: "bench", name: "local-only label" }],
+        anchors: [],
+      },
+    },
+    "dusk",
+  );
+  assert.equal(projection.dayPhase, "dusk");
+  assert.equal(projection.blueprint.objects[0].ref, "bench");
+  assert.doesNotMatch(
+    JSON.stringify(projection),
+    /at":|private sign|personal hold|local-only|unshared text/,
+  );
+  assert.equal(mapRoute().kind, "legacy");
+  assert.equal(mapRoute({ kind: "boardwalk" }).kind, "boardwalk");
+  assert.equal(mapRoute({ kind: "stone-path" }).kind, "stone-path");
+  assert.deepEqual(
+    mapRoute({ kind: "sea-route", requiresBoat: true, openWhen: "night" }),
+    {
+      kind: "sea-route",
+      ferry: true,
+      openWhen: "night",
+    },
+  );
+});
 
 class SvgNode {
   children = [];

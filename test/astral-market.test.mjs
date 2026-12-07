@@ -21,21 +21,25 @@ import {
 } from "../public/home-space/astral-pixel-motion.mjs";
 import { pixelWalkable } from "../public/home-space/astral-tiles.mjs";
 import { buildNpcCardModel } from "../public/home-space/astral-npc-view.mjs";
-import { config, context, fixture } from "./helpers.mjs";
+import { config, context, fixture, settle } from "./helpers.mjs";
 
 const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
 const merchant = "seed-keeper";
 
-function setup(t, { sponsor, rain, draft, thirdManager } = {}) {
+function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
   const cfg = config(3);
   cfg.gaia.avatarRoles = [a, b, c];
   if (sponsor) cfg.gaia.npcModelRole = a;
+  if (run) {
+    cfg.gaia.lifeEnabled = true;
+    cfg.gaia.lifeRoles = { [a]: "world" };
+  }
   for (const agent of cfg.agents) {
     agent.home.enabled = true;
     agent.tools.push(...GAIA_TOOLS);
   }
   let at = 0;
-  const { runtime } = fixture(t, { cfg, clock: () => new Date(at) });
+  const { runtime } = fixture(t, { cfg, clock: () => new Date(at), run });
   runtime.initializeRuntime();
   const settings = defaultGardenSettings();
   const weather = rain ? "drizzle" : "sun";
@@ -685,7 +689,10 @@ test("publishing preserves standing tiles, routes in progress, and the tea stall
   tea.required = false;
   assert.throws(
     () => f.publish(water),
-    (error) => error.cause?.anchorId === "tea-stall",
+    (error) =>
+      error.cause?.anchorId === "tea-stall" &&
+      error.cause.layout.blockedCells.some(([x, y]) => x === 0 && y === 0) &&
+      error.cause.layout.suggest.length > 0,
   );
   assert.equal(marketPlace(f.world().db), undefined);
   assert.equal(f.publish(f.board).blueprintRevision, 1);
@@ -739,6 +746,181 @@ test("publishing preserves standing tiles, routes in progress, and the tea stall
     "completed",
   );
   assert.equal(f.publish(moved, 1).blueprintRevision, 2);
+});
+
+test("a text-only world turn repairs blocked DIY through real tools and persists the painted shop", async (t) => {
+  const instruction =
+    "先试摆朝海长椅堵住推车路，看到挡路格后改放海边，再画花籽铺招牌。";
+  const pixels = [
+    "..ffff..",
+    ".ffffff.",
+    "ff.ii.ff",
+    "ff.ii.ff",
+    "ff.ii.ff",
+    ".ffffff.",
+    "..ffff..",
+    "........",
+  ];
+  let finished = false;
+  const f = setup(t, {
+    run: async ({ prompt, callTool }) => {
+      assert.ok(prompt.includes(instruction));
+      const seen = await callTool("gaia_observe", {
+        detail: "l1",
+        focus: "map",
+      });
+      assert.equal(seen.diy.blueprintRevision, 1);
+      const diy = (fields) =>
+        callTool("gaia_act", {
+          action: "astral.diy",
+          expectedRevision: seen.diy.blueprintRevision,
+          requestId: randomUUID(),
+          ...fields,
+        });
+      const invalid = await diy({
+        operation: "place",
+        kind: "sea-bench",
+        at: [9, 7],
+        dryRun: true,
+      });
+      assert.equal(invalid.status, "rejected");
+      assert.ok(
+        invalid.layout.blockedCells.some(([x, y]) => x === 9 && y === 7),
+      );
+      assert.ok(invalid.layout.suggest.length);
+      const anchor = await diy({
+        operation: "place",
+        kind: "sea-bench",
+        at: [9, 0],
+        dryRun: true,
+      });
+      assert.equal(anchor.anchorId, "north-entry");
+      assert.ok(
+        anchor.layout.blockedCells.some(([x, y]) => x === 9 && y === 0),
+      );
+      const preview = await diy({
+        operation: "place",
+        kind: "sea-bench",
+        at: "sea",
+        dryRun: true,
+      });
+      assert.equal(preview.status, "preview");
+      assert.equal(preview.blueprintRevision, 1);
+      const placed = await diy({
+        operation: "place",
+        kind: "sea-bench",
+        at: preview.at,
+      });
+      assert.equal(placed.blueprintRevision, 2);
+      const image = {
+        operation: "paint",
+        expectedRevision: 2,
+        requestId: randomUUID(),
+        slot: "shop.sign:seed-shop",
+        pixels,
+      };
+      const painted = await diy(image);
+      assert.equal(painted.blueprintRevision, 3);
+      assert.deepEqual(await diy(image), painted);
+      const stale = await diy({ operation: "remove", target: placed.target });
+      assert.equal(stale.reason, "HOME_REVISION_CONFLICT");
+      assert.equal(stale.blueprintRevision, 3);
+      finished = true;
+      return { text: "海边长椅和招牌已发布。" };
+    },
+  });
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    from: "garden",
+    to: f.island,
+    requestId: randomUUID(),
+    route: { kind: "boardwalk", toAnchorId: "north-entry" },
+  });
+  await f.move(a, f.island);
+  await f.move(b, f.island);
+  f.world().publishResidentSpeech(f.world().residentPresence(b), {
+    requestId: "fixture-diy-speech",
+    text: instruction,
+  });
+  assert.equal(
+    f.runtime.worldResidents.wake(a, { kind: "fixture-local-interaction" }),
+    true,
+  );
+  f.runtime.worldResidents.tick();
+  await settle(f.runtime);
+  assert.equal(finished, true);
+  const far = await f.call(b, "gaia_observe", { detail: "l1", focus: "map" });
+  const sign = far.diy.surfaces.find(({ id }) => id === "shop.sign:seed-shop");
+  assert.deepEqual(sign.pixels, pixels);
+  assert.equal(sign.author, undefined);
+  await f.move(b, "tide-market/seed-shop");
+  const near = await f.call(b, "gaia_observe", { detail: "l0" });
+  assert.equal(
+    near.diy.signs.find(({ id }) => id === sign.id).author,
+    f.runtime.agent(a).name,
+  );
+  const world = f.world();
+  f.runtime.gaia.close();
+  const reopened = astralWorld(f.runtime).places.find(
+    ({ id }) => id === f.island,
+  );
+  assert.notEqual(f.world(), world);
+  assert.equal(reopened.blueprintRevision, 3);
+  assert.deepEqual(
+    reopened.surfaces.find(({ id }) => id === sign.id).pixels,
+    pixels,
+  );
+  assert.ok(
+    reopened.blueprint.objects.some(({ ref }) => ref === "diy-sea-bench"),
+  );
+});
+
+test("DIY keeps flag ownership, private places and time-limited public notes within their scope", async (t) => {
+  const f = setup(t);
+  const edit = (agent, expectedRevision, fields) =>
+    f.act(agent, {
+      action: "astral.diy",
+      expectedRevision,
+      ...fields,
+    });
+  const flag = {
+    operation: "paint",
+    slot: "flag:" + a,
+    pixels: Array(8).fill("f......."),
+  };
+  await assert.rejects(() => edit(a, 1, flag), /HOME_WRITE_DENIED/);
+  await f.move(a, f.island);
+  await f.move(b, f.island);
+  assert.equal((await edit(a, 1, flag)).blueprintRevision, 2);
+  await assert.rejects(() => edit(b, 2, flag), /HOME_WRITE_DENIED/);
+  await assert.rejects(
+    () => edit(a, 2, { ...flag, author: b }),
+    /Unrecognized key.*author/,
+  );
+  const note = {
+    operation: "write",
+    target: "tea-stall",
+    text: "<清晨海面有小星光>",
+  };
+  assert.equal((await edit(a, 2, note)).blueprintRevision, 3);
+  const far = await f.call(b, "gaia_observe", { detail: "l1", focus: "map" });
+  assert.doesNotMatch(JSON.stringify(far), /清晨海面/);
+  await f.move(b, "避雨茶摊");
+  const near = await f.call(b, "gaia_observe", { detail: "l1", focus: "map" });
+  assert.equal(
+    near.diy.surfaces.find(({ id }) => id === note.target).text,
+    note.text,
+  );
+  f.advance(2 * DAY);
+  const expired = await f.call(b, "gaia_observe", {
+    detail: "l1",
+    focus: "map",
+  });
+  assert.doesNotMatch(JSON.stringify(expired), /清晨海面/);
+  assert.equal(
+    (await edit(a, 3, { ...flag, pixels: null })).blueprintRevision,
+    4,
+  );
 });
 
 test("the garden and market share action budgets and retain sold-price holds after a crop is disabled", async (t) => {
