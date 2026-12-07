@@ -180,7 +180,7 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
     await page
       .getByRole("link", { name: "在管理台查看访问归档" })
       .getAttribute("href"),
-    "/?view=visits",
+    "/?view=visits&agentId=agent-0",
   );
 
   await page.goto(home + "stories/?shelf=library");

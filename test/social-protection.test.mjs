@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { exportToFile } from "../src/memory/export.mjs";
 import test from "node:test";
@@ -24,6 +26,8 @@ import {
 import { recallBoundary } from "../src/core/recall-boundary.mjs";
 import { sourceClass } from "../src/core/outbound-policy.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
+import { withExportManifest } from "../src/memory/export-format.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
 
 function setup(t) {
   const cfg = config(2);
@@ -260,6 +264,167 @@ test("streamed worker export omits social private text and preserves protection"
   const raw = await fs.readFile(output, "utf8");
   assert.equal(raw.includes("OTHER_ROLE_PRIVATE_WORKER"), false);
   assert.equal(raw.includes(f.marker), true);
+});
+
+test("inline and streamed role exports and offline restore redact a social evidence chain in any row order", async (t) => {
+  const f = setup(t),
+    memory = f.store.bind("agent-0");
+  const root = randomUUID(),
+    middle = randomUUID(),
+    diaryId = randomUUID(),
+    foreign = randomUUID(),
+    secret = "SYNTHETIC_SOCIAL_CHAIN_PRIVATE",
+    ordinary = "SYNTHETIC_ORDINARY_MEMORY";
+  const append = (id, body, payload, target = memory) =>
+    target.append(
+      {
+        dedupe: id,
+        conversation: "@subject",
+        kind: "subject.log",
+        direction: "internal",
+        body,
+        payload,
+      },
+      id,
+    );
+  const leaf = append(randomUUID(), secret + "_leaf", {
+    evidence: [diaryId],
+    evidenceSnapshot: {
+      references: [{ id: diaryId, body: secret + "_snapshot" }],
+    },
+  }).id;
+  const plain = append(randomUUID(), ordinary, {
+    evidence: [foreign],
+    summary: ordinary,
+  }).id;
+  append(middle, secret + "_middle", {
+    app: { source: { eventId: root }, summary: secret + "_app" },
+  });
+  append(root, secret + "_root", {
+    protectedSocialSources: [f.marker],
+    summary: secret + "_summary",
+  });
+  append(
+    foreign,
+    secret + "_foreign",
+    { protectedSocialSources: [f.marker] },
+    f.store.bind("agent-1"),
+  );
+  const diaryMetadata = JSON.stringify({ evidence: [middle] });
+  memory.db
+    .prepare("INSERT INTO diaries VALUES(?,?,?,?,?,?,?,?,?)")
+    .run(
+      diaryId,
+      "agent-0",
+      secret + "_title",
+      secret + "_diary",
+      1,
+      new Date().toISOString(),
+      new Date().toISOString(),
+      diaryMetadata,
+      "ai-diary",
+    );
+  memory.db
+    .prepare(
+      "INSERT INTO diary_revisions(id,revision,title,body,metadata,written_at) VALUES(?,?,?,?,?,?)",
+    )
+    .run(
+      diaryId,
+      1,
+      secret + "_title",
+      secret + "_diary",
+      diaryMetadata,
+      new Date().toISOString(),
+    );
+
+  const assertRedacted = ({ events, diaries, diary_revisions: revisions }) => {
+    assert.equal(
+      JSON.stringify({ events, diaries, revisions }).includes(secret),
+      false,
+    );
+    const payload = (id) =>
+      JSON.parse(events.find((row) => row.id === id).payload);
+    for (const id of [root, middle, leaf]) {
+      assert.deepEqual(payload(id).protectedSocialSources, [f.marker]);
+      assert.equal(events.find((row) => row.id === id).body, "");
+    }
+    assert.deepEqual(payload(leaf).evidence, [diaryId]);
+    assert.equal(payload(leaf).evidenceSnapshot.references[0].id, diaryId);
+    assert.equal(payload(middle).app.source.eventId, root);
+    for (const rows of [diaries, revisions]) {
+      const row = rows.find(({ id }) => id === diaryId);
+      assert.ok(row);
+      assert.deepEqual(JSON.parse(row.metadata), {
+        evidence: [middle],
+        protectedSocialSources: [f.marker],
+      });
+      assert.equal(row.title, "");
+      assert.equal(row.body, "");
+    }
+    assert.equal(events.find((row) => row.id === plain).body, ordinary);
+    assert.deepEqual(payload(plain), {
+      evidence: [foreign],
+      summary: ordinary,
+    });
+  };
+  const inline = memory.export();
+  assertRedacted(inline.tables);
+  const output = path.join(f.root, "role-export.json");
+  await exportToFile(f.store, "agent-0", output);
+  const streamed = JSON.parse(await fs.readFile(output, "utf8"));
+  assertRedacted(streamed.tables);
+  assert.deepEqual(streamed.tables.events, inline.tables.events);
+
+  // Create an old but manifest-valid export carrying the original bodies and
+  // evidence-only records to exercise the offline restore boundary directly.
+  const legacyTables = { ...inline.tables };
+  for (const table of ["events", "diaries", "diary_revisions"]) {
+    const order = table === "events" ? "seq" : "rowid";
+    legacyTables[table] =
+      table === "diary_revisions"
+        ? memory.db
+            .prepare(
+              "SELECT r.* FROM diary_revisions r JOIN diaries d ON d.id=r.id WHERE d.agent_id=? ORDER BY r.rowid",
+            )
+            .all("agent-0")
+        : memory.db
+            .prepare(
+              `SELECT * FROM ${table} WHERE agent_id=? ORDER BY ${order}`,
+            )
+            .all("agent-0");
+  }
+  assert.ok(JSON.stringify(legacyTables).includes(secret));
+  const legacy = path.join(f.root, "raw-role-export.json");
+  const { tables: _tables, manifest: _manifest, ...header } = inline;
+  await fs.writeFile(
+    legacy,
+    JSON.stringify(withExportManifest(header, legacyTables)),
+    { mode: 0o600 },
+  );
+  const destination = path.join(f.root, "offline-restore");
+  execFileSync(process.execPath, [
+    fileURLToPath(new URL("../scripts/export.mjs", import.meta.url)),
+    "--restore",
+    "--data",
+    destination,
+    "--agent",
+    "agent-0",
+    "--file",
+    legacy,
+  ]);
+  const restored = new MemoryStore(path.join(destination, "memory.sqlite"));
+  try {
+    assertRedacted(
+      Object.fromEntries(
+        ["events", "diaries", "diary_revisions"].map((table) => [
+          table,
+          restored.db.prepare(`SELECT * FROM ${table}`).all(),
+        ]),
+      ),
+    );
+  } finally {
+    restored.close();
+  }
 });
 
 test("all social source families share validation, merge and export recognition", () => {

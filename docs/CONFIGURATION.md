@@ -589,7 +589,6 @@ QQ 掉线、自动重连用完次数时，管理台会显示，但主人在 QQ �
 {
   "enabled": false,
   "publishing": false,
-  "social": { "enabled": false },
   "sceneView": { "enabled": false },
   "projectSnapshots": { "enabled": false },
   "maxWritesPerDay": 20,
@@ -628,7 +627,7 @@ QQ 掉线、自动重连用完次数时，管理台会显示，但主人在 QQ �
 
 ## 旧串门归档保留期
 
-`homeSocial.retentionDays` 默认为 30 天，可设为 1–365 天。旧邀请和拜访从原结束或到期时间计算保留期。到期后清理正文，编号、历史状态和证据指针保留。已隐藏、撤回或清理的正文不显示。
+`homeSocial.retentionDays` 默认为 30 天，可设为 1–365 天。旧邀请和拜访从原结束或到期时间计算保留期。到期后清理正文，编号、历史状态和证据指针保留。保存更长的保留期前，先按原保留期清理已到期正文。已隐藏、撤回或清理的正文不显示。
 
 载入旧配置时忽略已退役的实例开关、额度、`agents[].home.social` 及 `backends[].socialProfile`。角色及其 QQ、主人格功能配置的工具清单只移除已退役串门工具，其他工具仍按原规则验证。显式空数组与省略仍有不同的授权含义。启动不会改写配置文件，正常保存使用当前格式。详见[归档与恢复](GAIA-RECOVERY.md#旧串门归档与恢复)。
 

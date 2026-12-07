@@ -73,6 +73,7 @@
     "scripts/check.mjs",
     "scripts/export.mjs",
     "src/core/secrets.mjs",
+    "src/memory/evidence-references.mjs",
     "src/memory/protection.mjs",
     "src/apps/screenshot-page.mjs",
     "src/memory/export-format.mjs",

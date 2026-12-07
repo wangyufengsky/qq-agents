@@ -128,27 +128,40 @@ export class HomeSocialArchive {
       throw Error("INVALID_CURSOR");
     return position;
   }
-  /** @param {any} row */
-  invitationMeta(row) {
+  residentNames() {
+    const generations = new Map(
+      this.db
+        .prepare(
+          "SELECT agent_id,generation FROM habitat_residents WHERE active=1",
+        )
+        .all()
+        .map((/** @type {any} */ row) => [row.agent_id, row.generation]),
+    );
+    const names = new Map(
+      this.runtime.config.agents.map((/** @type {any} */ agent) => [
+        agent.id,
+        agent.name,
+      ]),
+    );
+    return (
+      /** @type {string} */ agentId,
+      /** @type {string} */ identityGeneration,
+    ) => ({
+      agentId,
+      identityGeneration,
+      name:
+        generations.get(agentId) === identityGeneration
+          ? names.get(agentId) || agentId
+          : agentId,
+    });
+  }
+  /** @param {any} row @param {ReturnType<HomeSocialArchive["residentNames"]>} resident */
+  invitationMeta(row, resident) {
     return {
       id: row.id,
       revision: row.revision,
-      owner: {
-        agentId: row.host_agent_id,
-        identityGeneration: row.host_generation,
-        name:
-          this.runtime.config.agents.find(
-            (/** @type {any} */ a) => a.id === row.host_agent_id,
-          )?.name || "已移除角色",
-      },
-      visitor: {
-        agentId: row.guest_agent_id,
-        identityGeneration: row.guest_generation,
-        name:
-          this.runtime.config.agents.find(
-            (/** @type {any} */ a) => a.id === row.guest_agent_id,
-          )?.name || "已移除角色",
-      },
+      owner: resident(row.host_agent_id, row.host_generation),
+      visitor: resident(row.guest_agent_id, row.guest_generation),
       invitationRevision: row.revision,
       hostIdentity: {
         agentId: row.host_agent_id,
@@ -172,27 +185,13 @@ export class HomeSocialArchive {
         : null,
     };
   }
-  /** @param {any} row */
-  visitMeta(row) {
+  /** @param {any} row @param {ReturnType<HomeSocialArchive["residentNames"]>} resident */
+  visitMeta(row, resident) {
     return {
       id: row.id,
       revision: row.revision,
-      owner: {
-        agentId: row.host_agent_id,
-        identityGeneration: row.host_generation,
-        name:
-          this.runtime.config.agents.find(
-            (/** @type {any} */ a) => a.id === row.host_agent_id,
-          )?.name || "已移除角色",
-      },
-      visitor: {
-        agentId: row.guest_agent_id,
-        identityGeneration: row.guest_generation,
-        name:
-          this.runtime.config.agents.find(
-            (/** @type {any} */ a) => a.id === row.guest_agent_id,
-          )?.name || "已移除角色",
-      },
+      owner: resident(row.host_agent_id, row.host_generation),
+      visitor: resident(row.guest_agent_id, row.guest_generation),
       visitId: row.id,
       invitationId: row.invitation_id,
       hostIdentity: {
@@ -290,12 +289,13 @@ export class HomeSocialArchive {
         .prepare(from + filter + " ORDER BY " + order + " LIMIT ? OFFSET ?")
         .all(...args, a.limit + 1, a.kind === "visit" ? 0 : after),
       items = rows.slice(0, a.limit);
+    const resident = this.residentNames();
     return {
       items: items.map((/** @type {any} */ row) => ({
         kind: row.kind,
         ...(row.kind === "invitation"
-          ? this.invitationMeta(row)
-          : this.visitMeta(row)),
+          ? this.invitationMeta(row, resident)
+          : this.visitMeta(row, resident)),
       })),
       nextCursor:
         rows.length > a.limit
@@ -395,6 +395,7 @@ export class HomeSocialArchive {
       a = adminReadSchema.parse(input);
       const now = this.runtime.now();
       this.expireAdminReading(now);
+      const resident = this.residentNames();
       if (a.kind === "invitation") {
         row = this.db
           .prepare("SELECT * FROM habitat_social_invitations WHERE id=?")
@@ -402,7 +403,7 @@ export class HomeSocialArchive {
         if (!row || !this.invitationRetained(row))
           throw Error("AUDIENCE_DENIED");
         output = {
-          ...this.invitationMeta(row),
+          ...this.invitationMeta(row, resident),
           purpose: row.purpose,
           ...(row.reason ? { reason: row.reason } : {}),
           lease: { expiresAt: now + 30_000 },
@@ -455,20 +456,13 @@ export class HomeSocialArchive {
             )
             .get(a.id);
         output = {
-          ...this.visitMeta(row),
+          ...this.visitMeta(row, resident),
           latestSequence,
           messages: items.map((/** @type {any} */ m) => ({
             messageId: m.id,
             sequence: m.sequence,
             messageRevision: m.revision,
-            author: {
-              agentId: m.author_agent_id,
-              identityGeneration: m.author_generation,
-              name:
-                this.runtime.config.agents.find(
-                  (/** @type {any} */ a) => a.id === m.author_agent_id,
-                )?.name || "已移除角色",
-            },
+            author: resident(m.author_agent_id, m.author_generation),
             authorIdentity: {
               agentId: m.author_agent_id,
               generation: m.author_generation,

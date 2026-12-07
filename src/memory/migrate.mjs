@@ -3,7 +3,7 @@ import { DREAM_TABLES, DREAM_PORTABLE_CURSOR } from "../dream/schema.mjs";
 import { boardEvidenceEntryId } from "../gaia/board-evidence.mjs";
 import { worldEvidenceConnection } from "../dream/board-history.mjs";
 import { reconcileDreamPurges } from "../dream/purge.mjs";
-import { socialSafeExportRow } from "./protection.mjs";
+import { socialEvidenceIndex, socialSafeExportRow } from "./protection.mjs";
 import { QQDraftStore } from "./qq-drafts.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 export { inspectLegacy, importLegacy } from "./legacy-import.mjs";
@@ -182,10 +182,13 @@ export function restoreExport(
     return mapped;
   };
   const dreamSeqs = { diaries: [0], corrections: [0] };
+  const socialEvidence = socialEvidenceIndex(
+    (table) => data.tables[table] || [],
+  );
   memory.store.transaction(() => {
     for (const [table, cols] of Object.entries(columns)) {
       for (const original of data.tables[table] || []) {
-        const row = socialSafeExportRow(table, original);
+        const row = socialSafeExportRow(table, original, socialEvidence);
         // Portable role data preserves evidence and unresolved locks, but does
         // not authorize running an old draft on this instance.
         if (table === "qq_drafts") {

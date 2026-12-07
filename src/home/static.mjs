@@ -166,7 +166,6 @@ const liveFiles = new Set([
   "paper-nest-hand-common.woff2",
   "projection-poll.mjs",
   "responsive.css",
-  "social.css",
   "social.mjs",
   "stories.css",
   "stories.mjs",

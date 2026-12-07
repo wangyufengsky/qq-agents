@@ -142,6 +142,9 @@ export async function commitConfig(runtime, next, revision) {
     runtime.gaia.settleDepartures(
       [...nextResidents].filter((id) => !oldResidents.has(id)),
     );
+    // Settle bodies already expired under the old policy before extending it.
+    if (next.homeSocial.retentionDays > before.homeSocial.retentionDays)
+      runtime.homeSocial.pruneBodies();
     // Commit before revoking permissions; a failed disk write leaves old work usable.
     const saved = runtime.configStore.save(next, revision);
     try {

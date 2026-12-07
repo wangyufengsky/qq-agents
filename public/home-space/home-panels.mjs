@@ -101,9 +101,10 @@ export const homePanels = {
   desktop: { title: title("desktop"), mount: mountDesktopSettings },
   letters: {
     title: ({ ownerName }) => `${ownerName}的信件`,
-    mount(root) {
+    mount(root, { route }) {
       const link = el("a", "", "在管理台查看访问归档");
-      link.href = "/?view=visits";
+      link.href =
+        "/?" + new URLSearchParams({ view: "visits", agentId: route.agentId });
       root.append(link);
     },
   },

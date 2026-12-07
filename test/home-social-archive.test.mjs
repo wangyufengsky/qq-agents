@@ -16,6 +16,7 @@ import {
   socialGrantMarker,
   socialInvitationMarker,
 } from "../src/core/social-protection.mjs";
+import { SOCIAL_ADMIN_PRINCIPAL } from "../src/home/social-policy.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import {
   importWorldSocial,
@@ -547,6 +548,167 @@ test("cold start and paired restore leave old work inert, preserve generations a
     undefined,
   );
   assert.equal(models, 0);
+});
+
+test("extending retention through config save settles unread expired messages and invitations before saving", async (t) => {
+  const day = 86400000,
+    now = Date.now();
+  const cfg = config(2);
+  cfg.homeSocial.retentionDays = 1;
+  const { runtime, configStore } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+  });
+  runtime.initializeRuntime();
+  const expired = seedArchivedVisit(runtime, {
+    at: now - 2 * day,
+    expires: now - day - 1,
+  });
+  const { pending } = expired.seedWork();
+  const recent = seedArchivedVisit(runtime, {
+    at: now - day,
+    expires: now - day + 1,
+  });
+  expired.append("过期但未清理的合成信件");
+  recent.append("尚未过期的合成信件");
+  const db = expired.db;
+  const message = (id) =>
+    db
+      .prepare(
+        "SELECT body,body_cleared_at FROM habitat_social_messages WHERE visit_id=?",
+      )
+      .get(id);
+  const invite = (id) =>
+    db
+      .prepare(
+        "SELECT purpose,reason,body_cleared_at FROM habitat_social_invitations WHERE id=?",
+      )
+      .get(id);
+  db.prepare(
+    "UPDATE habitat_social_invitations SET reason='合成邀请说明'",
+  ).run();
+  assert.equal(message(expired.id).body_cleared_at, null);
+  assert.equal(invite(expired.invitation).purpose, "合成邀请");
+  assert.equal(invite(pending).reason, "合成邀请说明");
+
+  const token = randomUUID();
+  const server = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  try {
+    const save = () =>
+      fetch(base + "/api/config", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-admin-token": token },
+        body: JSON.stringify({
+          config: { ...cfg, homeSocial: { retentionDays: 30 } },
+          revision: configStore.revision,
+        }),
+      });
+    const saveFailure = t.mock.method(configStore, "save", () => {
+      throw Error("CONFIG_SAVE_FAILED");
+    });
+    const failed = await save();
+    assert.equal(failed.status, 500);
+    assert.match(await failed.text(), /CONFIG_SAVE_FAILED/);
+    saveFailure.mock.restore();
+    assert.equal(runtime.config.homeSocial.retentionDays, 1);
+    assert.equal(
+      new ConfigStore(configStore.file).value.homeSocial.retentionDays,
+      1,
+    );
+    assert.deepEqual(
+      { ...message(expired.id) },
+      { body: "", body_cleared_at: now },
+    );
+    for (const id of [expired.invitation, pending])
+      assert.deepEqual(
+        { ...invite(id) },
+        { purpose: "", reason: "", body_cleared_at: now },
+      );
+    assert.equal(message(recent.id).body, "尚未过期的合成信件");
+    assert.equal(invite(recent.invitation).purpose, "合成邀请");
+
+    const saved = await save();
+    assert.equal(saved.status, 200, await saved.text());
+    assert.equal(runtime.config.homeSocial.retentionDays, 30);
+    assert.equal(
+      new ConfigStore(configStore.file).value.homeSocial.retentionDays,
+      30,
+    );
+    const read = (kind, id) =>
+      fetch(base + "/api/home-social/read", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-admin-token": token },
+        body: JSON.stringify({ kind, id }),
+      });
+    const expiredRead = await read("visit", expired.id);
+    assert.equal(expiredRead.status, 200);
+    const [expiredMessage] = (await expiredRead.json()).messages;
+    assert.equal(expiredMessage.state, "expired");
+    assert.equal(Object.hasOwn(expiredMessage, "body"), false);
+    for (const id of [expired.invitation, pending]) {
+      const response = await read("invitation", id);
+      assert.equal(response.status, 403);
+      assert.match(await response.text(), /AUDIENCE_DENIED/);
+    }
+    const recentRead = await read("visit", recent.id);
+    assert.equal(
+      (await recentRead.json()).messages[0].body,
+      "尚未过期的合成信件",
+    );
+    const recentInvite = await read("invitation", recent.invitation);
+    assert.equal((await recentInvite.json()).purpose, "合成邀请");
+  } finally {
+    await server.close();
+  }
+});
+
+test("archive names identify matching generations and preserve historical IDs after a role is recreated", (t) => {
+  const cfg = config(2);
+  const { runtime, configStore } = fixture(t, { cfg });
+  const { id, invitation, host, guest, append } = seedArchivedVisit(runtime);
+  append("合成旧代次来信");
+  const overview = () =>
+    runtime.homeSocial.adminOverview(SOCIAL_ADMIN_PRINCIPAL).items;
+  const read = (kind, target) =>
+    runtime.homeSocial.adminRead(SOCIAL_ADMIN_PRINCIPAL, { kind, id: target });
+  const owner = {
+    agentId: "agent-0",
+    identityGeneration: host,
+    name: cfg.agents[0].name,
+  };
+  const visitor = {
+    agentId: "agent-1",
+    identityGeneration: guest,
+    name: cfg.agents[1].name,
+  };
+  const assertPeople = (expectedOwner) => {
+    for (const record of [
+      ...overview(),
+      read("visit", id),
+      read("invitation", invitation),
+    ]) {
+      assert.deepEqual(record.owner, expectedOwner);
+      assert.deepEqual(record.visitor, visitor);
+    }
+    assert.deepEqual(read("visit", id).messages[0].author, expectedOwner);
+  };
+  assertPeople(owner);
+
+  configStore.save({ ...cfg, agents: [cfg.agents[1]] }, configStore.revision);
+  runtime.home.syncAgents();
+  const renamed = { ...cfg.agents[0], name: "合成新一代昵称" };
+  configStore.save(
+    { ...cfg, agents: [renamed, cfg.agents[1]] },
+    configStore.revision,
+  );
+  runtime.home.syncAgents();
+  assert.notEqual(runtime.home.generation("agent-0"), host);
+  assert.equal(runtime.home.generation("agent-1"), guest);
+  assertPeople({ ...owner, name: "agent-0" });
+  const current = seedArchivedVisit(runtime);
+  current.append("合成新代次来信");
+  assert.equal(read("visit", current.id).messages[0].author.name, renamed.name);
 });
 
 test("legacy memory residents and protected archive rows import and reconcile without resetting generations", (t) => {

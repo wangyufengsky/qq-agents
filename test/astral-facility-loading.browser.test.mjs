@@ -106,7 +106,10 @@ test("Astral opens every facility and directory panel without loading the paper 
         ["intro", ".home-text-card"],
         ["works", ".home-text-card"],
         ["gifts", ".gift-shelf"],
-        ["letters", 'a[href="/?view=visits"]'],
+        [
+          "letters",
+          `a[href="/?view=visits&agentId=${encodeURIComponent(room.ownerAgentId)}"]`,
+        ],
       ]) {
         await openReader(action, content);
         await closeReader();

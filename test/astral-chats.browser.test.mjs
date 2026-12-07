@@ -712,6 +712,37 @@ test("old visit bookmarks link to the console without requesting private detail"
   assert.deepEqual(f.errors, []);
 });
 
+test("the second resident’s room opens the console archive for that resident", async (t) => {
+  const f = await launch(t);
+  if (!f) return;
+  const { page, runtime, base, token } = f;
+  const owner = "agent-1";
+  runtime.gaia.worldFor(owner);
+  const graph = await fetch(base + "/api/gaia/astral-world", {
+    headers: { "x-admin-token": token },
+  });
+  assert.equal(graph.status, 200);
+  const room = (await graph.json()).places.find(
+    ({ ownerAgentId }) => ownerAgentId === owner,
+  );
+  assert.ok(room);
+  await f.goto(encodeURIComponent(room.id));
+  await page.getByRole("button", { name: "查看信件" }).click();
+  const overview = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/home-social/overview",
+  );
+  await page.getByRole("link", { name: "在管理台查看访问归档" }).click();
+  const response = await overview;
+  assert.equal(response.status(), 200);
+  const url = new URL(response.url());
+  assert.equal(url.searchParams.get("agentId"), owner);
+  assert.equal(url.searchParams.get("kind"), "visit");
+  assert.equal(new URL(page.url()).searchParams.get("agentId"), owner);
+  assert.equal(new URL(page.url()).searchParams.get("view"), "visits");
+  assert.deepEqual(f.errors, []);
+});
+
 test("console archive pages audit access, preserve tombstones and clear lease text", async (t) => {
   const f = await launch(t, { width: 390, height: 860 });
   if (!f) return;

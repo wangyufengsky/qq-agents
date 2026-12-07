@@ -586,7 +586,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     await letters
       .getByRole("link", { name: "在管理台查看访问归档" })
       .getAttribute("href"),
-    "/?view=visits",
+    "/?view=visits&agentId=" + encodeURIComponent(room.ownerAgentId),
   );
   await letters.getByRole("button", { name: "返回当前场景" }).click();
   await page.getByRole("button", { name: "查看布置" }).click();

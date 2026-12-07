@@ -9,6 +9,10 @@ import {
   githubPrivateContext,
   privateGithubSources,
 } from "../github/policy.mjs";
+import {
+  evidenceColumns,
+  referencedEvidence,
+} from "../memory/evidence-references.mjs";
 import { sourceClass } from "./outbound-policy.mjs";
 
 /** @type {WeakMap<object, any>} */
@@ -20,42 +24,19 @@ function protectedLookup(runtime) {
   let lookup = protectedLookups.get(db);
   if (!lookup) {
     lookup = db.prepare(
-      "SELECT conversation AS origin_conversation, payload AS value FROM events WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL, metadata AS value FROM diaries WHERE agent_id=?1 AND id=?2 UNION ALL SELECT conversation, value FROM work_notes WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL, value FROM intentions WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL, value FROM self_candidates WHERE agent_id=?1 AND id=?2",
+      Object.entries(evidenceColumns)
+        .map(([table, column]) => {
+          const scope =
+            table === "events" || table === "work_notes"
+              ? "conversation"
+              : "NULL";
+          return `SELECT ${scope} AS origin_conversation, ${column} AS value FROM ${table} WHERE agent_id=?1 AND id=?2`;
+        })
+        .join("\nUNION ALL\n"),
     );
     protectedLookups.set(db, lookup);
   }
   return lookup;
-}
-
-/** Collect referenced evidence IDs from any stored event/diary/mind record.
- * @param {any} value */
-function referencedEvidence(value) {
-  return [
-    ...(value.evidence || []),
-    ...(value.counterEvidence || []),
-    ...(value.app?.evidence || []),
-    ...(value.eventIds || []),
-    ...[
-      value.rootEventId,
-      value.sourceEventId,
-      value.confirmedEventId,
-      value.source?.eventId,
-      value.app?.source?.eventId,
-    ].filter((/** @type {any} */ id) => typeof id === "string"),
-    ...(value.sources || [])
-      .flatMap((/** @type {any} */ source) => [
-        source.eventId,
-        source.sourceEventId,
-        source.recordId,
-      ])
-      .filter((/** @type {any} */ id) => typeof id === "string"),
-    ...(value.evidenceSnapshot?.references || [])
-      .map((/** @type {any} */ reference) => reference.id)
-      .filter((/** @type {any} */ id) => typeof id === "string"),
-    ...(value.counterEvidenceSnapshot?.references || [])
-      .map((/** @type {any} */ reference) => reference.id)
-      .filter((/** @type {any} */ id) => typeof id === "string"),
-  ];
 }
 
 /**
