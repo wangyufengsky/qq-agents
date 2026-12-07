@@ -21,6 +21,7 @@ export const astralDecorations = {
   "wood-sign": "手写木牌",
   "star-planter": "星光花箱",
 };
+export const adminDiyFlag = "flag:admin.public";
 
 /** @param {string} ref */
 export function astralDecorationKind(ref) {
@@ -57,7 +58,11 @@ const common = {
   dryRun: z.boolean().optional(),
 };
 const target = z.string().regex(astralContentIdPattern);
-const slot = z.string().regex(/^(shop\.sign|flag):[a-z][a-z0-9_-]{0,47}$/);
+const slot = z.union([
+  z.string().regex(/^shop\.sign:[a-z][a-z0-9_-]{0,47}$/),
+  z.string().regex(/^flag:[a-z][a-z0-9_-]{0,63}$/),
+  z.literal(adminDiyFlag),
+]);
 const row = z.string().refine(validSignRow);
 export const astralDiyCommand = z.discriminatedUnion("operation", [
   z.strictObject({

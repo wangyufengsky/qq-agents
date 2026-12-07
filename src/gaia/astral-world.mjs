@@ -46,6 +46,7 @@ import {
 } from "./astral-navigation.mjs";
 import {
   applyAstralDiy,
+  adminDiyFlag,
   astralDiyAppearance,
   astralDiyCommand,
   retainAstralDiy,
@@ -227,7 +228,7 @@ function publicDesign(db, id, near) {
       astralShopSigns(db, id, blueprint),
       logicalClock(db),
       near,
-      near === "admin" ? "flag:administrator" : undefined,
+      near === "admin" ? adminDiyFlag : undefined,
     );
   return {
     blueprintRevision: Number(result.layoutRevision),
@@ -829,7 +830,7 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
     : {
         id: "administrator",
         name: "管理员",
-        flag: "flag:administrator",
+        flag: adminDiyFlag,
         admin: /** @type {const} */ (true),
       };
   const id = ctx ? world.observe(ctx.agentId).place.id : adminPlace;

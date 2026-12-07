@@ -6,6 +6,7 @@ import {
   validateAstralContent,
 } from "../src/gaia/astral-content.mjs";
 import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
+import { adminDiyFlag, astralDiyCommand } from "../src/gaia/astral-diy.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { validateAstralTiles } from "../public/home-space/astral-tiles.mjs";
 import {
@@ -28,6 +29,25 @@ test("the sign matrix only uses locked colors and restores the unmodified preset
   assert.equal(painted[4].slice(4, 12), "f6666666");
   assert.equal(painted[4].slice(12), base[4].slice(12));
   assert.equal(composeSignTile(base, null, palette), base);
+  const command = {
+    action: "astral.diy",
+    operation: "paint",
+    requestId: "fixture-flag",
+    expectedRevision: 1,
+    pixels: null,
+  };
+  assert.ok(
+    astralDiyCommand.safeParse({ ...command, slot: "flag:" + "a".repeat(64) })
+      .success,
+  );
+  assert.ok(
+    astralDiyCommand.safeParse({ ...command, slot: adminDiyFlag }).success,
+  );
+  assert.equal(
+    astralDiyCommand.safeParse({ ...command, slot: "flag:" + "a".repeat(65) })
+      .success,
+    false,
+  );
 });
 
 test("the tide market keeps the pier, sheltered counter and actual cart footprint connected", () => {
