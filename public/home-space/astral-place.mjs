@@ -651,6 +651,13 @@ export function createAstralPlace({
           if (!token) return;
           const editor = loaded.openAstralDesign({
             place: data.current.places.get(place.id),
+            routeAnchors: () =>
+              data.current.world.edges
+                .flatMap(({ from, to, route }) => [
+                  from === place.id ? route?.fromAnchorId : undefined,
+                  to === place.id ? route?.toAnchorId : undefined,
+                ])
+                .filter(Boolean),
             gardenArt,
             token,
             onInvalid: data.hideAccess,
@@ -809,7 +816,9 @@ export function createAstralPlace({
         sceneCleanup = undefined;
         heading = renderPlace(place, navigation, hall);
         placeView.structure = structure;
-        if (placeView.scene.querySelector("[data-astral-pet]"))
+        if (placeView.scene.classList.contains("astral-pixel-scene"))
+          sceneCleanup = current.scene.bindAstralPixelScene(placeView.scene);
+        else if (placeView.scene.querySelector("[data-astral-pet]"))
           sceneCleanup = bindAstralPets(placeView.scene);
         if (landmark && document.activeElement === document.body)
           placePage.querySelector(landmark)?.focus({ preventScroll: true });

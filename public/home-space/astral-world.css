@@ -313,11 +313,11 @@ body:has(#astral-home:not([hidden])) {
 .astral-island[data-moving] {
   will-change: transform;
 }
-.astral-island > svg {
+.astral-island > .astral-scene {
   width: 100%;
   pointer-events: none;
 }
-.astral-island > svg.astral-area-preview {
+.astral-island > .astral-area-preview {
   position: absolute;
   right: 0;
   bottom: 22px;
@@ -483,6 +483,44 @@ body:has(#astral-home:not([hidden])) {
   width: 100%;
   max-width: 850px;
   max-height: 67svh;
+}
+.astral-pixel-scene {
+  position: relative;
+  width: min(100%, 320px);
+}
+.astral-stage:has(> .astral-pixel-scene) {
+  min-height: 0;
+  padding-block: 12px;
+}
+.astral-pixel-scene canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.astral-pixel-facilities {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.astral-pixel-facilities [role="button"] {
+  pointer-events: auto;
+}
+.astral-pixel-residents button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: max(5%, 24px);
+  max-width: 8.75%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.astral-pixel-residents button:focus-visible {
+  outline: 2px solid #fff2b8;
 }
 .astral-stage svg [role="button"] {
   cursor: pointer;

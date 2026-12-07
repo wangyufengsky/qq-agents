@@ -23,6 +23,16 @@ import {
 } from "./astral-patterns.mjs";
 import { resolveRoomBlueprint } from "./room-presets.mjs";
 import { renderAstralResident } from "./astral-pet.mjs";
+import { pixelHeight, pixelWidth } from "./astral-tiles.mjs";
+import {
+  renderAstralPixelScene,
+  updateAstralPixelResidents,
+} from "./astral-pixel-scene.mjs";
+
+export {
+  astralPixelReady,
+  bindAstralPixelScene,
+} from "./astral-pixel-scene.mjs";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
 let sceneNumber = 0;
@@ -36,6 +46,8 @@ const plotBadgeColors = {
 };
 
 export function updateAstralSceneResidents(scene, residents) {
+  if (scene.classList.contains("astral-pixel-scene"))
+    return updateAstralPixelResidents(scene, residents);
   residenceUpdates.get(scene)(residents);
 }
 const viewBox = "-175 -154 350 266";
@@ -251,7 +263,9 @@ function furniture(place) {
 
 function sceneAppearance(place, area) {
   const saved =
-    place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
+    place.blueprint == null || place.blueprint.grid
+      ? null
+      : validateAstralBlueprint(place.blueprint);
   const blueprint = resolveRoomBlueprint(saved, area.presets?.[place.ownerArt]);
   const appearance = blueprint ? undefined : area.appearance?.(place.id);
   const selectedColors =
@@ -310,7 +324,7 @@ export function renderAstralFurnitureThumbnail(
   return root;
 }
 
-/** Render the audience-filtered read model as an SVG document element. */
+/** Render the audience-filtered read model. */
 export function renderAstralScene(
   place,
   {
@@ -319,12 +333,30 @@ export function renderAstralScene(
     shared = false,
     gardenArt,
     onActivate,
+    pixelPhase,
+    pixelScale,
   } = {},
 ) {
+  const pixel = place.blueprint?.grid
+    ? renderAstralPixelScene(place, validateAstralBlueprint(place.blueprint), {
+        document,
+        preview,
+        onActivate,
+        pixelPhase,
+        pixelScale,
+      })
+    : undefined;
+  if (pixel && !place.facilities?.length) return pixel;
   const element = svgElement(document);
   const root = element("svg");
-  root.setAttribute("class", "astral-scene");
-  root.setAttribute("viewBox", viewBox);
+  root.setAttribute(
+    "class",
+    pixel ? "astral-pixel-facilities" : "astral-scene",
+  );
+  root.setAttribute(
+    "viewBox",
+    pixel ? `0 0 ${pixelWidth} ${pixelHeight}` : viewBox,
+  );
   root.setAttribute(
     "role",
     preview ? "presentation" : onActivate ? "group" : "img",
@@ -403,7 +435,8 @@ export function renderAstralScene(
   const title = element("title");
   title.textContent = titleText;
   root.prepend(title);
-  root.append(part(blueprint?.base ?? appearance?.surface ?? area.surface));
+  if (!pixel)
+    root.append(part(blueprint?.base ?? appearance?.surface ?? area.surface));
   const layers = [];
   const anchors = new Map(
     (blueprint?.anchors ?? []).map((anchor) => [anchor.slot, anchor]),
@@ -415,6 +448,7 @@ export function renderAstralScene(
       tagline,
       nameplateBody,
       at,
+      screenAt,
       surface,
       scale = 1,
       flip = false,
@@ -428,7 +462,8 @@ export function renderAstralScene(
     ...parts
   ) {
     const wall = astralWallPlane[surface];
-    const [x, y] = wall ? projectAstralWall(wall, at) : project(at);
+    const [x, y] =
+      screenAt ?? (wall ? projectAstralWall(wall, at) : project(at));
     const along = flip ? -scale : scale;
     const transform = wall
       ? `matrix(${[
@@ -476,6 +511,12 @@ export function renderAstralScene(
     return { group: node, floor: Number(!floor), depth: y + order * 0.5 };
   }
   const placeNode = (...args) => layers.push(makeLayer(...args));
+  if (pixel) {
+    addFacilities();
+    root.append(...layers.map(({ group }) => group));
+    pixel.append(root);
+    return pixel;
+  }
   const wallGroups = new Map();
   function drawOnWall(surface, group) {
     if (!wallGroups.has(surface)) {
@@ -718,37 +759,43 @@ export function renderAstralScene(
     }
   }
 
-  const facilities = place.facilities ?? [];
-  for (const [index, facility] of facilities.entries()) {
-    const type = facility.kind ?? facility.id;
-    const facilityStyle = facilityDefinition(type, facility.id);
-    const key = facilityStyle.kind;
-    const anchor =
-      anchors.get("facility." + facility.id) ??
-      anchors.get("facility." + type) ??
-      anchors.get("facility." + key);
-    const skin =
-      blueprint?.skins && Object.hasOwn(blueprint.skins, type)
-        ? blueprint.skins[type]
-        : undefined;
-    const ref = anchor?.ref ?? skin ?? facilityStyle.ref;
-    const at = anchor?.at ??
-      facility.at ??
-      facilityStyle.at ?? [
-        1 + (index % 4) * 1.35,
-        5.2 - (Math.floor(index / 4) % 3) * 1.45,
-      ];
-    placeNode(
-      {
-        id: facility.id,
-        action: "facility:" + key,
-        name: facility.label ?? facility.name ?? facilityStyle.label,
-        at,
-        attributes: { "data-facility": type },
-      },
-      part(ref),
-    );
+  function addFacilities() {
+    for (const [index, facility] of (place.facilities ?? []).entries()) {
+      const type = facility.kind ?? facility.id;
+      const facilityStyle = facilityDefinition(type, facility.id);
+      const key = facilityStyle.kind;
+      const anchor =
+        anchors.get("facility." + facility.id) ??
+        anchors.get("facility." + type) ??
+        anchors.get("facility." + key);
+      const skin =
+        blueprint?.skins && Object.hasOwn(blueprint.skins, type)
+          ? blueprint.skins[type]
+          : undefined;
+      const ref = anchor?.ref ?? skin ?? facilityStyle.ref;
+      const at = anchor?.at ??
+        facility.at ??
+        facilityStyle.at ?? [
+          1 + (index % 4) * 1.35,
+          5.2 - (Math.floor(index / 4) % 3) * 1.45,
+        ];
+      placeNode(
+        {
+          id: facility.id,
+          action: "facility:" + key,
+          name: facility.label ?? facility.name ?? facilityStyle.label,
+          at,
+          ...(pixel && {
+            screenAt: [24 + (index % 7) * 42, 181 - Math.floor(index / 7) * 29],
+            scale: 0.55,
+          }),
+          attributes: { "data-facility": type },
+        },
+        part(ref),
+      );
+    }
   }
+  addFacilities();
   function residentLayers(residents, previous = new Map()) {
     const additional = residents.length - area.residentSlots.length;
     const columns = Math.ceil(Math.sqrt(Math.max(1, additional)));

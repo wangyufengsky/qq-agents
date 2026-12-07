@@ -23,6 +23,7 @@ function button(label) {
 
 export function openAstralDesign({
   place,
+  routeAnchors,
   gardenArt,
   token,
   loadLatest,
@@ -91,10 +92,27 @@ export function openAstralDesign({
       cropIds: place.cropIds,
       facilityKinds: place.facilities.map(({ kind }) => kind),
     });
-    return validateAstralBlueprint(blueprint, { allowPreset: false, skinKeys });
+    return validateAstralBlueprint(blueprint, {
+      allowPreset: false,
+      allowGrid: place.kind === "island",
+      requiredAnchors: routeAnchors(),
+      skinKeys,
+    });
   }
   function showError(error) {
-    status.textContent = error.message;
+    if (error.anchorId) {
+      status.textContent =
+        error.reason === "missing"
+          ? `航路仍引用锚点「${error.anchorId}」。请保留该锚点。`
+          : `航路锚点「${error.anchorId}」无法从入口到达。请留出通路。`;
+      return;
+    }
+    const cells = error.layout?.blockedCells
+      .slice(0, 6)
+      .map(([x, y]) => "(" + x + ", " + y + ")");
+    status.textContent =
+      error.message +
+      (cells?.length ? " 受影响的格子 " + cells.join("、") + "。" : "");
   }
   function updateControls() {
     field.disabled = sending;
@@ -142,7 +160,17 @@ export function openAstralDesign({
           conflict = true;
           status.textContent =
             "此场所的图纸已变化。请重新读取当前版本，草稿会保留。";
-        } else status.textContent = "图纸保存失败。请检查图纸后重试。";
+        } else if (failure.anchorId)
+          showError({
+            anchorId: failure.anchorId,
+            reason: failure.anchorReason,
+          });
+        else if (failure.layout)
+          showError({
+            message: failure.layout.suggest.join(" "),
+            layout: failure.layout,
+          });
+        else status.textContent = "图纸保存失败。请检查图纸后重试。";
         return;
       }
       committed = blueprint;

@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "islands": [
+    {
+      "id": "tide-market",
+      "label": "潮汐市集",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~,,,,,,,##,,,,,,,~~",
+          "~,,,,,,,,##,,,,,,,,~",
+          "~,,,,,,,,##,,,,,,,,~",
+          "~,,,,,,,,##,,,,,,,,~",
+          "~,,,,,,,,##,,,,,,,,~",
+          "~,,##############,,~",
+          "~.###############.,~",
+          "~........==.......~~",
+          "~~.......==......~~~",
+          "~~sssssss==ssssss~~~",
+          "~~~~~~~~~==~~~~~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "pier",
+          "ref": "pier",
+          "at": [9, 7]
+        },
+        {
+          "id": "ferry",
+          "ref": "ferry",
+          "at": [11, 9]
+        },
+        {
+          "id": "seed-shop",
+          "ref": "seed-shop",
+          "at": [3, 1]
+        },
+        {
+          "id": "tea-stall",
+          "ref": "tea-stall",
+          "at": [12, 2]
+        },
+        {
+          "id": "old-elm",
+          "ref": "old-elm",
+          "at": [15, 1]
+        },
+        {
+          "id": "blue-flower",
+          "ref": "sign-flower",
+          "at": [2, 4]
+        },
+        {
+          "id": "blue-fish",
+          "ref": "sign-fish",
+          "at": [11, 7]
+        },
+        {
+          "id": "paw",
+          "ref": "sign-paw",
+          "at": [15, 4]
+        },
+        {
+          "id": "star-moon",
+          "ref": "sign-star-moon",
+          "at": [8, 4]
+        },
+        {
+          "id": "merchant-illustration",
+          "ref": "merchant-figure",
+          "at": [6, 5]
+        },
+        {
+          "id": "tail-bird-illustration",
+          "ref": "tail-bird",
+          "at": [16, 5]
+        }
+      ],
+      "anchors": [
+        {
+          "id": "north-entry",
+          "kind": "entry",
+          "label": "市集北口",
+          "at": [9, 0]
+        },
+        {
+          "id": "garden-exit",
+          "kind": "garden_exit",
+          "label": "花园方向",
+          "at": [9, 0]
+        },
+        {
+          "id": "pier",
+          "kind": "pier",
+          "label": "潮汐码头",
+          "at": [9, 9]
+        },
+        {
+          "id": "seed-shop",
+          "kind": "door",
+          "label": "花籽杂货铺",
+          "at": [5, 5]
+        },
+        {
+          "id": "tea-stall",
+          "kind": "counter",
+          "label": "避雨茶摊",
+          "at": [13, 4]
+        },
+        {
+          "id": "old-elm",
+          "kind": "point",
+          "label": "老榆树",
+          "at": [16, 5]
+        }
+      ],
+      "access": {
+        "entry": "north-entry",
+        "cart": {
+          "from": "pier",
+          "to": "seed-shop",
+          "ref": "seed-cart"
+        }
+      }
+    }
+  ]
+}

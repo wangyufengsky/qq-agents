@@ -10,6 +10,10 @@ import {
 } from "./gaia/astral-world.mjs";
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
+import {
+  AstralRouteAnchorError,
+  AstralTileLayoutError,
+} from "../public/home-space/astral-tiles.mjs";
 import { dreamAdmin } from "./dream/admin.mjs";
 import { DESKTOP_SCREEN_VIEW } from "./tools/names.mjs";
 import { MAX_DESKTOP_CAPTURE_WIRE_BYTES } from "./home/desktop-capture-protocol.mjs";
@@ -2006,15 +2010,38 @@ export function createServer({
           projection ? { ...world, homeProjection: projection } : world,
         );
       }
-      if (req.method === "POST" && url.pathname === "/api/gaia/astral-topology")
-        return send(saveAstralTopology(runtime, await readBody(4096)));
+      if (
+        (req.method === "POST" &&
+          url.pathname === "/api/gaia/astral-topology") ||
+        (req.method === "PUT" && url.pathname === "/api/gaia/astral-blueprint")
+      ) {
+        try {
+          return req.method === "POST"
+            ? send(saveAstralTopology(runtime, await readBody(4096)))
+            : send(savePublicBlueprint(runtime, await readBody(96 * 1024)));
+        } catch (error) {
+          if (error?.cause instanceof AstralRouteAnchorError)
+            return send(
+              {
+                error: "HOME_SCENE_INVALID",
+                anchorId: error.cause.anchorId,
+                anchorReason: error.cause.reason,
+              },
+              400,
+            );
+          if (error?.cause instanceof AstralTileLayoutError)
+            return send(
+              { error: "HOME_SCENE_INVALID", layout: error.cause.layout },
+              400,
+            );
+          throw error;
+        }
+      }
       if (
         req.method === "PUT" &&
         url.pathname === "/api/gaia/private-room-door"
       )
         return send(savePrivateRoomDoor(runtime, await readBody(4096)));
-      if (req.method === "PUT" && url.pathname === "/api/gaia/astral-blueprint")
-        return send(savePublicBlueprint(runtime, await readBody(96 * 1024)));
       if (url.pathname === "/api/gaia/membership") {
         if (req.method === "GET") return send(worldMembership(runtime));
         if (req.method === "PUT") {

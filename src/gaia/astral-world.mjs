@@ -21,6 +21,7 @@ import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { roomDoorModes } from "./embodiment.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
+import { publicBlueprintKey, routeAnchorIds } from "./astral-topology.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
@@ -174,7 +175,7 @@ function furnishings(runtime, kind, owner, page) {
 
 /** @param {Db} db @param {string} id */
 function publicDesign(db, id) {
-  const result = new HomeStore(db).read("astral-public:" + id, null);
+  const result = new HomeStore(db).read(publicBlueprintKey(id), null);
   return {
     blueprintRevision: Number(result.layoutRevision),
     ...(result.layout && { blueprint: result.layout }),
@@ -514,13 +515,23 @@ export function astralWorld(
       }));
     const visible = new Set(places.map((p) => p.id));
     const edges = db
-      .prepare("SELECT from_id,to_id FROM connections ORDER BY from_id,to_id")
+      .prepare(
+        `
+        SELECT c.from_id,c.to_id,r.route FROM connections c
+        LEFT JOIN habitat_connection_routes r USING(from_id,to_id)
+        ORDER BY c.from_id,c.to_id
+      `,
+      )
       .all()
       .filter(
         (row) =>
           visible.has(String(row.from_id)) && visible.has(String(row.to_id)),
       )
-      .map((row) => ({ from: String(row.from_id), to: String(row.to_id) }));
+      .map((row) => ({
+        from: String(row.from_id),
+        to: String(row.to_id),
+        ...(typeof row.route === "string" && { route: JSON.parse(row.route) }),
+      }));
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
       entryPlaceId: visible.has("living") ? "living" : null,
@@ -599,7 +610,7 @@ export function savePublicBlueprint(runtime, input) {
   /** @type {Db} */
   const db = runtime.gaia.layoutDatabase();
   const result = new HomeStore(db).commit(
-    "astral-public:" + data.placeId,
+    publicBlueprintKey(data.placeId),
     {
       expectedRevision: data.expectedRevision,
       requestId: data.requestId,
@@ -607,10 +618,13 @@ export function savePublicBlueprint(runtime, input) {
     },
     null,
     (value) => {
-      if (value === null) return value;
       const id = data.placeId;
+      const requiredAnchors = routeAnchorIds(db, id);
+      if (value === null && !requiredAnchors.length) return value;
       const kind = findArea(id) ? id : "island";
       return validateSavedBlueprint(value, {
+        allowGrid: kind === "island",
+        requiredAnchors,
         skinKeys: astralSkinKeys(kind, {
           furnitureIds: layoutTemplates(runtime, kind).flatMap(({ objects }) =>
             objects.map(({ id }) => id),

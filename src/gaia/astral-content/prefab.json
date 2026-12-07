@@ -1,0 +1,2983 @@
+{
+  "version": 1,
+  "palette": [
+    {
+      "id": "grass",
+      "hex": "#94ad73"
+    },
+    {
+      "id": "moss",
+      "hex": "#65865e"
+    },
+    {
+      "id": "soil",
+      "hex": "#76503e"
+    },
+    {
+      "id": "stone",
+      "hex": "#a89781"
+    },
+    {
+      "id": "cliff",
+      "hex": "#6e6870"
+    },
+    {
+      "id": "shade",
+      "hex": "#454651"
+    },
+    {
+      "id": "wood",
+      "hex": "#a77c53"
+    },
+    {
+      "id": "timber",
+      "hex": "#684b40"
+    },
+    {
+      "id": "honey",
+      "hex": "#ddbb7d"
+    },
+    {
+      "id": "roof",
+      "hex": "#617e76"
+    },
+    {
+      "id": "tile",
+      "hex": "#425f63"
+    },
+    {
+      "id": "leaf",
+      "hex": "#477963"
+    },
+    {
+      "id": "sage",
+      "hex": "#88a667"
+    },
+    {
+      "id": "light",
+      "hex": "#d5db96"
+    },
+    {
+      "id": "rose",
+      "hex": "#d68786"
+    },
+    {
+      "id": "gold",
+      "hex": "#ecc77c"
+    },
+    {
+      "id": "glass",
+      "hex": "#a3d3ca"
+    },
+    {
+      "id": "fabric",
+      "hex": "#527f88"
+    },
+    {
+      "id": "paper",
+      "hex": "#eee3c8"
+    },
+    {
+      "id": "wall",
+      "hex": "#d5c5a6"
+    },
+    {
+      "id": "ink",
+      "hex": "#353b42"
+    },
+    {
+      "id": "sea-deep",
+      "hex": "#254163"
+    },
+    {
+      "id": "sea-mid",
+      "hex": "#37668a"
+    },
+    {
+      "id": "sea-light",
+      "hex": "#5893a6"
+    },
+    {
+      "id": "sea-foam",
+      "hex": "#dff1eb"
+    },
+    {
+      "id": "sand-wet",
+      "hex": "#bfa078"
+    },
+    {
+      "id": "wood-dark",
+      "hex": "#462f26"
+    },
+    {
+      "id": "leaf-dark",
+      "hex": "#2c5244"
+    },
+    {
+      "id": "amber",
+      "hex": "#e59a4c"
+    },
+    {
+      "id": "star-blue",
+      "hex": "#68bee8"
+    },
+    {
+      "id": "star-glow",
+      "hex": "#c8f0ff"
+    },
+    {
+      "id": "ink-dark",
+      "hex": "#231d1c"
+    }
+  ],
+  "tiles": [
+    {
+      "id": "grass",
+      "frames": [
+        [
+          "0000000000000000",
+          "0000000000000000",
+          "000d000000000000",
+          "00cc000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "000000000111c000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ]
+      ]
+    },
+    {
+      "id": "sand",
+      "frames": [
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjiijjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jj88jjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "pppppppppppppppp",
+          "pppppppppppppppp"
+        ]
+      ]
+    },
+    {
+      "id": "cobble",
+      "frames": [
+        [
+          "3333333343333333",
+          "3jjjjjj343333333",
+          "3jjjjjj34jjjjjj3",
+          "3jjjjjj34jjjjjj3",
+          "3jjjjjj34jjjjjj3",
+          "3jjjjjj34jjjjjj3",
+          "333333334jjjjjj3",
+          "4444444444444444",
+          "3333333333433333",
+          "33jjjjjjj34jjjj3",
+          "33jjjjjjj34jjjj3",
+          "33jjjjjjj34jjjj3",
+          "33jjjjjjj34jjjj3",
+          "33jjjjjjj34jjjj3",
+          "3333333333433333",
+          "3333333333433333"
+        ]
+      ]
+    },
+    {
+      "id": "sea",
+      "frames": [
+        [
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mnnnnnmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmnnnnmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmlllmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm"
+        ],
+        [
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmnnnnnmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmnnnnmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmlllmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm"
+        ],
+        [
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmnnnnnmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmnnnnmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmlllmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "lmmmmmllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllmmmmll",
+          "lllltlllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll"
+        ],
+        [
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llmmmmmlllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "lllllllllmmmmlll",
+          "llllltllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll"
+        ],
+        [
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "lllmmmmmllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllmmmmllll",
+          "lllllltlllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll",
+          "llllllllllllllll"
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "shore",
+      "frames": [
+        [
+          "pppppppppppppppp",
+          "pppppppppppppppp",
+          "pppppppppppppppp",
+          "nooooooooooonnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnmmmmnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn"
+        ],
+        [
+          "pppppppppppppppp",
+          "pppppppppppppppp",
+          "pppppppppppppppp",
+          "nnooooooooooonnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnmmmmnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn"
+        ],
+        [
+          "pppppppppppppppp",
+          "pppppppppppppppp",
+          "pppppppppppppppp",
+          "nnnooooooooooonn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnmmmmnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn"
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "pier-planks",
+      "frames": [
+        [
+          "q66666666666666q",
+          "q88888888888888q",
+          "q77777777777777q",
+          "q66666666666666q",
+          "q66666666666666q",
+          "q88888888888888q",
+          "q77777777777777q",
+          "q66666666666666q",
+          "q66666666666666q",
+          "q88888888888888q",
+          "q77777777777777q",
+          "q66666666666666q",
+          "q66666666666666q",
+          "q88888888888888q",
+          "q77777777777777q",
+          "q66666666666666q"
+        ]
+      ]
+    },
+    {
+      "id": "ferry-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "............77..",
+          "...........qqqq.",
+          "...........qffq.",
+          "...........qffq.",
+          "...........qffq.",
+          "...........qqqq.",
+          "............77..",
+          "............7766"
+        ]
+      ]
+    },
+    {
+      "id": "ferry-1-0",
+      "frames": [
+        [
+          "................",
+          ".......eeee.....",
+          ".......eeee.....",
+          "........qq......",
+          "........qqiii...",
+          "........qqiii...",
+          "........qqiii...",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "........qqiiijjj",
+          "66666666qqiiijjj"
+        ]
+      ]
+    },
+    {
+      "id": "ferry-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "jiiii...........",
+          "jiiii...........",
+          "jiiii...........",
+          "jiiii...........",
+          "jiiiijjjj......."
+        ]
+      ]
+    },
+    {
+      "id": "ferry-0-1",
+      "frames": [
+        [
+          ".....8888...7766",
+          ".....7788.....66",
+          ".....77.......66",
+          "..qq888888888888",
+          "..qqqqqqqqqqqqqq",
+          "..qqqqqqqqqqqqqq",
+          ".....77777777777",
+          ".....77777777777",
+          ".nnnn77777777777",
+          ".nnnn77777777777",
+          "..........qqqqqq",
+          "..........qqqqqq",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "ferry-1-1",
+      "frames": [
+        [
+          "66666666qqiiijjj",
+          "66666666qq666...",
+          "66666666qq666...",
+          "88888888qq888888",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "7777777777777777",
+          "7777777777777777",
+          "7777777777777777",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "ferry-2-1",
+      "frames": [
+        [
+          "jiiiijjjj.......",
+          "................",
+          "................",
+          "888888888888qq..",
+          "qqqqqqqqqqqqqq..",
+          "qqqqqqqqqqqqqq..",
+          "77777777777.....",
+          "77777777777.....",
+          "77777777777nnnn.",
+          "77777777777nnnn.",
+          "qqqqqq..........",
+          "qqqqqq..........",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-0-2",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-1-2",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-2-2",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-3-2",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-4-2",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq.."
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-0-3",
+      "frames": [
+        [
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqgggg",
+          "..qqqiiiiiqqgggg",
+          "..qqqiiiiiqqgggg"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiiiiiii",
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqffff",
+          "..qqqiiiiiqqfiii",
+          "..qqqiiiiiqqfiii"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-1-3",
+      "frames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "qqqqqqqqqqiiiiii",
+          "qqqqqqqqqqiiiiii",
+          "gqqgggggqqiiiiii",
+          "gqqgggggqqiiiiii",
+          "gqqgggggqqiiiiii"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "qqqqqqqqqqiiiiii",
+          "qqqqqqqqqqiiiiii",
+          "fqqfffffqqiiiiii",
+          "iqqssssfqqiiiiii",
+          "iqqssssfqqiiiiii"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-2-3",
+      "frames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iqqqqqqqqqqqqqqi",
+          "iqqqqqqqqqqqqqqi",
+          "iqq6666666666qqi",
+          "iqq6666666666qqi",
+          "iqq66nnnnnn66qqi"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iqqqqqqqqqqqqqqi",
+          "iqqqqqqqqqqqqqqi",
+          "iqq6666666666qqi",
+          "iqq6666666666qqi",
+          "iqq66ffffff66qqi"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-3-3",
+      "frames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiitttttiff"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-4-3",
+      "frames": [
+        [
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "iiiiiiiiiiiqqq..",
+          "ffiiiiiiiiiqqq.."
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-0-4",
+      "frames": [
+        [
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqgggg",
+          "..qqqiiiiiqqgggg",
+          "..qqqiiiiiqqgggg",
+          "..qqqiiiiiqtttqq",
+          "..qqqiiiiiqtttqq",
+          "..qqqiiii6666666",
+          "..qqqiiii6666666",
+          "..qqqiiii6666666",
+          "..qqqjjjj6666666",
+          "..qqqjjjjjjjjjjj",
+          "..qqqjjjjjjjjjjj",
+          "..qqqqqqqqqqqqqq",
+          "..qqqqqqqqqqqqqq",
+          "..qqqqqqqqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqqqqq",
+          "..qqqiiiiiqqffff",
+          "..qqqiiiiiqqffff",
+          "..qqqiiiiiqqffff",
+          "..qqqiiiiiqtttqq",
+          "..qqqiiiiiqtttqq",
+          "..qqqiiii6666666",
+          "..qqqiiii6666666",
+          "..qqqiiii6666666",
+          "..qqqjjjj6666666",
+          "..qqqjjjjjjjjjjj",
+          "..qqqjjjjjjjjjjj",
+          "..qqqqqqqqqqqqqq",
+          "..qqqqqqqqqqqqqq",
+          "..qqqqqqqqqqqqqq"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-1-4",
+      "frames": [
+        [
+          "qqqqqqqqqqiiiiii",
+          "qqqqqqqqqqiiiiii",
+          "gqqgggggqqiiiiii",
+          "gqqgggggqqiiiiii",
+          "gqqgggggqqiiiiii",
+          "eeeqqfffqqiiiiii",
+          "eeeqqfffqqiiiiii",
+          "66666666666iiiii",
+          "66666666666iiiii",
+          "66666666666iiiii",
+          "66666666666jjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "qqqqqqqqqqiiiiii",
+          "qqqqqqqqqqiiiiii",
+          "fqqfffffqqiiiiii",
+          "fqqfffffqqiiiiii",
+          "fqqfffffqqiiiiii",
+          "eeeqqfffqqiiiiii",
+          "eeeqqfffqqiiiiii",
+          "66666666666iiiii",
+          "66666666666iiiii",
+          "66666666666iiiii",
+          "66666666666jjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-2-4",
+      "frames": [
+        [
+          "iqq66nnnnnn66qqi",
+          "iqq66nnnnnn66qqi",
+          "iqq66nnnnnn66qqi",
+          "iqq66nnnnnn66qqi",
+          "iqq66nnnnnn66qqi",
+          "iqq66nnnnnn66qqi",
+          "iqq6666666666qqi",
+          "iqq6666666666qqi",
+          "iqq66666666ffqqi",
+          "iqq66666666ffqqi",
+          "jqq6666666666qqj",
+          "jqq6666666666qqj",
+          "jqq6666666666qqj",
+          "qqq6666666666qqq",
+          "qqq6666666666qqq",
+          "qqq6666666666qqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "iqq66fiiiif66qqi",
+          "iqq66fiiiif66qqi",
+          "iqq66fiiiif66qqi",
+          "iqq66ffffff66qqi",
+          "iqq66ffffff66qqi",
+          "iqq66ffffff66qqi",
+          "iqq6666666666qqi",
+          "iqq6666666666qqi",
+          "iqq66666666ffqqi",
+          "iqq66666666ffqqi",
+          "jqq6666666666qqj",
+          "jqq6666666666qqj",
+          "jqq6666666666qqj",
+          "qqq6666666666qqq",
+          "qqq6666666666qqq",
+          "qqq6666666666qqq"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-3-4",
+      "frames": [
+        [
+          "iiiiiqqqtttttqff",
+          "iiiiiqqqtttttqff",
+          "iiiiiqq8ttttt8ff",
+          "iiiiiqq8ttttt8ff",
+          "iiiiiqq8ttttt8ff",
+          "iiiiiqq888888888",
+          "iiiiiqq888888888",
+          "iiiiiqq888888888",
+          "iiiiiqq888888888",
+          "iiiiiqq888888888",
+          "jjjjjqq888888888",
+          "jjjjjqq888888888",
+          "jjjjjqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ]
+    },
+    {
+      "id": "shop-wall-4-4",
+      "frames": [
+        [
+          "ffqeeeeqiiiqqq..",
+          "ffqeeeeqiiiqqq..",
+          "ff8eeeeqiiiqqq..",
+          "ff8eeeeqiiiqqq..",
+          "ff8eeeeqiiiqqq..",
+          "888888qqiiiqqq..",
+          "888888qqiiiqqq..",
+          "888888qqiiiqqq..",
+          "888888qqiiiqqq..",
+          "888888qqiiiqqq..",
+          "888888qqjjjqqq..",
+          "888888qqjjjqqq..",
+          "qqqqqqqqjjjqqq..",
+          "qqqqqqqqqqqqqq..",
+          "qqqqqqqqqqqqqq..",
+          "qqqqqqqqqqqqqq.."
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-3-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          ".............qqq",
+          ".............qqq",
+          ".............qqq",
+          "..............ee"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-4-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "qqqqqqqq........",
+          "qqqqqqqq........",
+          "qqqqqqqq........",
+          "eeeeeee........."
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-0-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "......aaaaaaaaaa",
+          "......aaaaaaaaaa",
+          "......aaaaaaaaaa",
+          "......aaaaaaaaaa",
+          "......aaaaaaaaaa",
+          "..99999999999999",
+          "..99999999999999",
+          "..99ggggg999gggg",
+          "..99ggggg999gggg",
+          "..99999999999999",
+          "..99999999999999",
+          "..99999999999999",
+          "..99999999999999",
+          "..ggggg999ggggg9"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-1-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "9999999999999999",
+          "9999999999999999",
+          "g999ggggg999gggg",
+          "g999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "99ggggg999ggggg9"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-2-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "9999999999999999",
+          "9999999999999999",
+          "g999ggggg999gggg",
+          "g999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "99ggggg999ggggg9"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-3-1",
+      "frames": [
+        [
+          "..............ee",
+          "..............ee",
+          "aaaaaaaaaaaaaaee",
+          "aaaaaaaaaaaaaaee",
+          "aaaaaaaaaaaaaaee",
+          "aaaaaaaaaaaaaaee",
+          "aaaaaaaaaaaaaaee",
+          "99999999999999ee",
+          "99999999999999ee",
+          "g999ggggg999ggee",
+          "g999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "99ggggg999ggggg9"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-4-1",
+      "frames": [
+        [
+          "eeeeeee.........",
+          "eeeeeee.........",
+          "eeeeeeeaaa......",
+          "eeeeeeeaaa......",
+          "eeeeeeeaaa......",
+          "eeeeeeeaaa......",
+          "eeeeeeeaaa......",
+          "eeeeeee9999999..",
+          "eeeeeee9999999..",
+          "eeeeeeegg99999..",
+          "g999ggggg99999..",
+          "99999999999999..",
+          "99999999999999..",
+          "99999999999999..",
+          "99999999999999..",
+          "99ggggg9999999.."
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-0-2",
+      "frames": [
+        [
+          "..ggggg999ggggg9",
+          "..99999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999ggggg999gggg",
+          "9999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "......eeeeiiiiee"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-1-2",
+      "frames": [
+        [
+          "99ggggg999ggggg9",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "g999ggggg999gggg",
+          "g999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "eeiiiieeeeiiiiee"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-2-2",
+      "frames": [
+        [
+          "99ggggg999ggggg9",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "g999ggggg999gggg",
+          "g999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "eeiiiieeeeiiiiee"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-3-2",
+      "frames": [
+        [
+          "99ggggg999ggggg9",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "g999ggggg999gggg",
+          "g999ggggg999gggg",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "eeiiiieeeeiiiiee"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-4-2",
+      "frames": [
+        [
+          "99ggggg9999999..",
+          "99999999999999..",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "g999ggggg9999999",
+          "g999ggggg9999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "eeiiiieeeeiiii.."
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-0-3",
+      "frames": [
+        [
+          "......eeeeiiiiee",
+          "......eeeeiiiiee",
+          "......eeeeiiiiee",
+          "......eeeeiiiiee",
+          "......eeeeiiiiee",
+          "......eeeeiiiiee",
+          "......eeeeiiiiee",
+          ".....qqqqqqqqqqq",
+          ".....qqqqqqqqqqq",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-1-3",
+      "frames": [
+        [
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-2-3",
+      "frames": [
+        [
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-3-3",
+      "frames": [
+        [
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "eeiiiieeeeiiiiee",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shop-roof-4-3",
+      "frames": [
+        [
+          "eeiiiieeeeiiii..",
+          "eeiiiieeeeiiii..",
+          "eeiiiieeeeiiii..",
+          "eeiiiieeeeiiii..",
+          "eeiiiieeeeiiii..",
+          "eeiiiieeeeiiii..",
+          "eeiiiieeeeiiii..",
+          "qqqqqqqqqqq.....",
+          "qqqqqqqqqqq.....",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq........."
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "......qqqq......"
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq...."
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-0-1",
+      "frames": [
+        [
+          "....qqq.........",
+          "....qqq..ajjjjjj",
+          "....qqq..aaaaaaa",
+          "....qqq..aaaaaaa",
+          "....qqqqqqqqqqqq",
+          "....qq8888888888",
+          "....qq8888888888",
+          "....qq6666666666",
+          "....qq6666666666",
+          "....qq6666666666",
+          "....qqqqqqqqqqqq",
+          "....qqqqqqqqqqqq",
+          "....qqqqqqqqqqqq",
+          "....qqqqqqqqqqqq",
+          "....qqq.........",
+          "....qqq........."
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-1-1",
+      "frames": [
+        [
+          "......qffq......",
+          "aa....qffq......",
+          "aa....qffq......",
+          "aa....qqqqiiiiif",
+          "qqqqqqqqqqiiiiif",
+          "8888888888iiiii8",
+          "8888888888888888",
+          "6666666666666666",
+          "6666666666666666",
+          "6666666666666666",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-2-1",
+      "frames": [
+        [
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          "f........qqq....",
+          "fqqqqqqqqqqq....",
+          "888888888qqq....",
+          "888888888qqq....",
+          "666666666qqq....",
+          "666666666qqq....",
+          "666666666qqq....",
+          "qqqqqqqqqqqq....",
+          "qqqqqqqqqqqq....",
+          "qqqqqqqqqqqq....",
+          "qqqqqqqqqqqq....",
+          ".........qqq....",
+          ".........qqq...."
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-0-2",
+      "frames": [
+        [
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "....qqq.........",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tea-woodwork-2-2",
+      "frames": [
+        [
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          ".........qqq....",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          ".......rrrrrrrrr",
+          ".......rrrrrrrrr",
+          ".......rrrrrrrrr",
+          "....bbbbbbbbbbbb",
+          "....bbbbbbbbbbbb",
+          "...iiiibbbbiiiib",
+          "...iiiicccciiiic",
+          "...iiiicccciiiic",
+          "...iiiicccciiiic",
+          ".rriiiicccciiiic",
+          ".rriiiicccciiiic",
+          ".rriiiicccciiiic",
+          ".rriiiicccciiiic",
+          ".rriiiicccciiiic"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "rrrrrrrrrrrrrrrr",
+          "rrrrrrrrrrrrrrrr",
+          "rrrrrrrrrrrrrrrr",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbiiiibbbbiiiib",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "rrrrrrrrr.......",
+          "rrrrrrrrr.......",
+          "rrrrrrrrr.......",
+          "bbbbbbbbbbbb....",
+          "bbbbbbbbbbbb....",
+          "bbbiiiibbbbiiii.",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic",
+          "ccciiiicccciiiic"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-0-1",
+      "frames": [
+        [
+          ".rrrrrrrrrrrrrrr",
+          ".rrrrrrrrrrrrrrr",
+          ".rrrrrrrrrrrrrrr",
+          ".bbbbbbbbbbbbbbb",
+          ".bbbbbbbbbbbbbbb",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          ".....888........"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-1-1",
+      "frames": [
+        [
+          "rrrrrrrrrrrrrrrr",
+          "rrrrrrrrrrrrrrrr",
+          "rrrrrrrrrrrrrrrr",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-2-1",
+      "frames": [
+        [
+          "rrrrrrrrrrrrrrr.",
+          "rrrrrrrrrrrrrrr.",
+          "rrrrrrrrrrrrrrr.",
+          "bbbbbbbbbbbbbbb.",
+          "bbbbbbbbbbbbbbb.",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "........888....."
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-0-2",
+      "frames": [
+        [
+          ".....888........",
+          ".....888........",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tea-canopy-2-2",
+      "frames": [
+        [
+          "........888.....",
+          "........888.....",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "elm-trunk-0-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "............qqqq",
+          "............qqqq",
+          "............qqqq",
+          "............qqqq",
+          "............qqqq"
+        ]
+      ]
+    },
+    {
+      "id": "elm-trunk-1-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...........qqqqq",
+          "...........qqqqq",
+          "....qqqqqqqqqqqq",
+          "....qqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqq66666qqqqq",
+          "qqqqqq66666qq...",
+          "qqqqqq66666qq...",
+          "qqqqqq66666qq..."
+        ]
+      ]
+    },
+    {
+      "id": "elm-trunk-2-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "qqqqq...........",
+          "qqqqq...........",
+          "qqqqq...........",
+          "qqqqq...........",
+          "qqqqq...........",
+          "qqqqq...........",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "elm-trunk-1-2",
+      "frames": [
+        [
+          "....q666666qq...",
+          "....q666666qq...",
+          "....q666666qq...",
+          "....q666666qq...",
+          "....q666666qq...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q..."
+        ]
+      ]
+    },
+    {
+      "id": "elm-trunk-1-3",
+      "frames": [
+        [
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          "....q6666777q...",
+          ".777777777777777",
+          ".777777777777777",
+          ".777777777777777",
+          ".777777777777777",
+          ".777777777777777",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "elm-trunk-2-3",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "7...............",
+          "7...............",
+          "7...............",
+          "7...............",
+          "7...............",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "..............rr",
+          "..............rr",
+          "............bbbb",
+          "............bccc",
+          "............bccc",
+          "............bccc",
+          "......rrrrrrbccc",
+          "......rrrrrrbccc",
+          "......bbbbbbbccc",
+          "......bbbbbbbccc",
+          "......bbcccccccc",
+          "......bbcddddccc",
+          "..rrrrbbcddddccc",
+          "..rrrrbbcccccccc"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "rrrrrrrrrrrrrrrr",
+          "rrrrrrrrrrrrrrrr",
+          "bbbbbbbbbbbbbbbb",
+          "cccccccccccccccc",
+          "dddddddddccccccc",
+          "dddddddddccccccc",
+          "dddddddddccccccc",
+          "cccccccccccccccc",
+          "cccccccccccccccc",
+          "cccccccccccccccc",
+          "cccccccccccccccc",
+          "cccccccccccccccc",
+          "cccccccccccccccc",
+          "cccccccccccccccc"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "rr..............",
+          "rr..............",
+          "bb..............",
+          "bb..............",
+          "bb..............",
+          "bb..............",
+          "bbrrrrrrrr......",
+          "bbrrrrrrrr......",
+          "bbbbbbbbbb......",
+          "bbbbbbbbbb......",
+          "cccccccbbb......",
+          "cccccccbbb......",
+          "cccccccbbbrrrr..",
+          "cccccccbbbrrrr.."
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-0-1",
+      "frames": [
+        [
+          "..rrbbbbcccccccc",
+          "..rrbbbbcccccccc",
+          "..rrbbbbcccccccc",
+          "..rrbbbbcccccccc",
+          "..rrbbbbcccccccc",
+          "..rrbbbbbbbbbbbb",
+          "..rrbbbbbbbbbbbb",
+          "..rrbbbbbbbbbbbb",
+          "..rrbbbbbbbbbbbb",
+          "..rrbbbbbbbbbbbb",
+          "..rrbbbbbbbbbbbb",
+          "..rrbbbbbbbbbbbb",
+          "..rrrrbbbbbbbbbb",
+          "..rrrrbbbbbbbbbb",
+          "......rrrrrrbbbb",
+          "......rrrrrrbbbb"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-1-1",
+      "frames": [
+        [
+          "cccccccccccccddd",
+          "cbbbbbbbbbbbbddd",
+          "cbbbbbbbbbbbbbcc",
+          "cbbbbbbbbbbbbbcc",
+          "cbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "q66888888888866q",
+          "q66666666666666q",
+          "q66666666666666q"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-2-1",
+      "frames": [
+        [
+          "dccccccbbbrrrr..",
+          "dccccccbbbrrrr..",
+          "cccccccbbbrrrr..",
+          "cccccccbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbbbbbbbbbrrrr..",
+          "bbrrrrrrrr......",
+          "bbrrrrrrrr......"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-0-2",
+      "frames": [
+        [
+          "......rrrrrrbbbb",
+          "......rrrrrrbbbb",
+          "......rrrrrrbbbb",
+          "......rrrrrrbbbb",
+          "..............rr",
+          ".........q....rr",
+          ".........q......",
+          ".........q......",
+          ".........q......",
+          ".......qqqqq....",
+          ".......qfffq....",
+          ".......qfffq....",
+          ".......qfffq....",
+          ".......qqqqq....",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-1-2",
+      "frames": [
+        [
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "bbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbb",
+          "rrrrrrrrrrrrrrrr",
+          "rrrrrrrrrrrrrrrr",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "elm-crown-2-2",
+      "frames": [
+        [
+          "bbrrrrrrrr......",
+          "bbrrrrrrrr......",
+          "bbrrrrrrrr......",
+          "bbrrrrrrrr......",
+          "rr..............",
+          "rr..............",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "sign-fish-0-0",
+      "frames": [
+        [
+          "................",
+          "....v......v....",
+          "..q8v888888v8q..",
+          "..q6666666666q..",
+          "..q6666666666q..",
+          "..q6666ttt666q..",
+          "..q66ttuivt66q..",
+          "..q6httttttt6q..",
+          "..q6h6ttttt66q..",
+          "..q6666hth666q..",
+          "..q6666666666q..",
+          "..q66u66u6u66q..",
+          "..q7777777777q..",
+          "..qqqqqqqqqqqq..",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "sign-paw-0-0",
+      "frames": [
+        [
+          "................",
+          "....v......v....",
+          "..q8v888888v8q..",
+          "..q6666666666q..",
+          "..q6666666666q..",
+          "..q66e6ee6e66q..",
+          "..q66e6ee6e66q..",
+          "..q6666666666q..",
+          "..q666eeee666q..",
+          "..q66eeiiee66q..",
+          "..q66eeeeee66q..",
+          "..q666qeeq666q..",
+          "..q7777777777q..",
+          "..qqqqqqqqqqqq..",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "sign-flower-0-0",
+      "frames": [
+        [
+          "................",
+          "....v......v....",
+          "..q8v888888v8q..",
+          "..q6666666666q..",
+          "..q6666tt6666q..",
+          "..q666tuut666q..",
+          "..q66tuffut66q..",
+          "..q666tuut666q..",
+          "..q6666b06666q..",
+          "..q6660b06666q..",
+          "..q6666b60666q..",
+          "..q6666b66666q..",
+          "..q7777777777q..",
+          "..qqqqqqqqqqqq..",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "sign-star-moon-0-0",
+      "frames": [
+        [
+          "................",
+          "....v......v....",
+          "..q8v888888v8q..",
+          "..q6666666666q..",
+          "..q6hhhhhhhh6q..",
+          "..q6h6ff66uh6q..",
+          "..q6hff66uiu6q..",
+          "..q6hfs666uh6q..",
+          "..q6hff6666h6q..",
+          "..q6hsfff6uh6q..",
+          "..q6h6sf666h6q..",
+          "..q6hhhhhhhh6q..",
+          "..q7777777777q..",
+          "..qqqqqqqqqqqq..",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "merchant-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "......qq..qq....",
+          "......iq..qi....",
+          "......iq..qi....",
+          ".....siqssqis...",
+          ".....ssssssss...",
+          "...88eeeeeeee88.",
+          "..p8888888888eep",
+          "..pppppppppppppp",
+          "......iviivi....",
+          "......eiiiie....",
+          "......iiiiii....",
+          "....r11eeeee1r..",
+          "....r11jjfj11r.."
+        ]
+      ]
+    },
+    {
+      "id": "merchant-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          ".tutfff.........",
+          ".tttfffeee......",
+          ".tttfffeee......"
+        ]
+      ]
+    },
+    {
+      "id": "merchant-0-1",
+      "frames": [
+        [
+          "....r1iiiiii1rqq",
+          "....r1iiiiii1r..",
+          "....r1iiiiii1r..",
+          "....rriiiiiirr..",
+          "......qq..qq....",
+          "......qq..qq....",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "merchant-1-1",
+      "frames": [
+        [
+          "qqqqqqqqqqq.....",
+          "q888888888q.....",
+          "q666666666q.....",
+          "q666666666q.....",
+          "qvvvqqqvvvq.....",
+          ".v8v...v8v......",
+          ".vvv...vvv......",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tail-bird-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...........78...",
+          "....68886.vv....",
+          "..ffv67777v.....",
+          "...sii7qq7v.....",
+          "...vioooivv.....",
+          "...vvvvvvvv.....",
+          "......s.s.......",
+          "......s.s.......",
+          "................",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "...........78...",
+          "..........vv....",
+          "....68886.......",
+          "..ffv67777v.....",
+          "...sii7qq7v.....",
+          "...vioooivv.....",
+          "...vvvvvvvv.....",
+          "................",
+          "......s.s.......",
+          "......s.s.......",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 650
+    }
+  ],
+  "prefabs": [
+    {
+      "id": "pier",
+      "label": "潮汐码头",
+      "placement": "pier",
+      "footprint": [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [0, 2],
+        [1, 2],
+        [0, 3],
+        [1, 3]
+      ],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [0, 0],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [1, 0],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [0, 1],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [1, 1],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [0, 2],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [1, 2],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [0, 3],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "pier-planks",
+          "at": [1, 3],
+          "layer": "ground"
+        }
+      ]
+    },
+    {
+      "id": "ferry",
+      "label": "渡口小船",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "ferry-0-0",
+          "at": [0, 0],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "ferry-1-0",
+          "at": [1, 0],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "ferry-2-0",
+          "at": [2, 0],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "ferry-0-1",
+          "at": [0, 1],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "ferry-1-1",
+          "at": [1, 1],
+          "layer": "ground"
+        },
+        {
+          "shape": "tile",
+          "ref": "ferry-2-1",
+          "at": [2, 1],
+          "layer": "ground"
+        }
+      ],
+      "lights": [
+        {
+          "at": [13, 13],
+          "radius": 24,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "seed-shop",
+      "label": "花籽杂货铺",
+      "footprint": [
+        [0, 1],
+        [1, 1],
+        [2, 1],
+        [3, 1],
+        [4, 1],
+        [0, 2],
+        [1, 2],
+        [2, 2],
+        [3, 2],
+        [4, 2],
+        [0, 3],
+        [1, 3],
+        [2, 3],
+        [3, 3],
+        [4, 3]
+      ],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "shop-wall-0-2",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-1-2",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-2-2",
+          "at": [2, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-3-2",
+          "at": [3, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-4-2",
+          "at": [4, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-0-3",
+          "at": [0, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-1-3",
+          "at": [1, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-2-3",
+          "at": [2, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-3-3",
+          "at": [3, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-4-3",
+          "at": [4, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-0-4",
+          "at": [0, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-1-4",
+          "at": [1, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-2-4",
+          "at": [2, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-3-4",
+          "at": [3, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-wall-4-4",
+          "at": [4, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-3-0",
+          "at": [3, -1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-4-0",
+          "at": [4, -1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-0-1",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-1-1",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-2-1",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-3-1",
+          "at": [3, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-4-1",
+          "at": [4, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-0-2",
+          "at": [0, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-1-2",
+          "at": [1, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-2-2",
+          "at": [2, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-3-2",
+          "at": [3, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-4-2",
+          "at": [4, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-0-3",
+          "at": [0, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-1-3",
+          "at": [1, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-2-3",
+          "at": [2, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-3-3",
+          "at": [3, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "shop-roof-4-3",
+          "at": [4, 2],
+          "layer": "overhead"
+        }
+      ],
+      "lights": [
+        {
+          "at": [18, 49],
+          "radius": 30,
+          "kind": "warm"
+        },
+        {
+          "at": [40, 50],
+          "radius": 22,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "tea-stall",
+      "label": "避雨茶摊",
+      "footprint": [
+        [0, 1],
+        [1, 1],
+        [2, 1]
+      ],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-0-0",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-1-0",
+          "at": [1, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-2-0",
+          "at": [2, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-2-1",
+          "at": [2, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-0-2",
+          "at": [0, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-woodwork-2-2",
+          "at": [2, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-0-1",
+          "at": [0, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-1-1",
+          "at": [1, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-2-1",
+          "at": [2, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-0-2",
+          "at": [0, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "tea-canopy-2-2",
+          "at": [2, 2],
+          "layer": "overhead"
+        }
+      ],
+      "lights": [
+        {
+          "at": [24, 14],
+          "radius": 22,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "old-elm",
+      "label": "老榆树",
+      "footprint": [[1, 3]],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "elm-trunk-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-trunk-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-trunk-2-1",
+          "at": [2, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-trunk-1-2",
+          "at": [1, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-trunk-1-3",
+          "at": [1, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-trunk-2-3",
+          "at": [2, 3]
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-0-1",
+          "at": [0, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-1-1",
+          "at": [1, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-2-1",
+          "at": [2, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-0-2",
+          "at": [0, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-1-2",
+          "at": [1, 2],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "elm-crown-2-2",
+          "at": [2, 2],
+          "layer": "overhead"
+        }
+      ],
+      "lights": [
+        {
+          "at": [11, 42],
+          "radius": 26,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "sign-fish",
+      "label": "蓝鱼木牌",
+      "footprint": [[0, 0]],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sign-fish-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "sign-paw",
+      "label": "猫爪木牌",
+      "footprint": [[0, 0]],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sign-paw-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "sign-flower",
+      "label": "蓝花木牌",
+      "footprint": [[0, 0]],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sign-flower-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "sign-star-moon",
+      "label": "星月徽章木牌",
+      "footprint": [[0, 0]],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sign-star-moon-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "merchant-figure",
+      "label": "花籽商人与种子推车图样",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "merchant-0-0",
+          "at": [0, -1]
+        },
+        {
+          "shape": "tile",
+          "ref": "merchant-1-0",
+          "at": [1, -1]
+        },
+        {
+          "shape": "tile",
+          "ref": "merchant-0-1",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "merchant-1-1",
+          "at": [1, 0]
+        }
+      ]
+    },
+    {
+      "id": "seed-cart",
+      "label": "种子推车的路线占地",
+      "footprint": [
+        [0, 0],
+        [1, 0]
+      ],
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "merchant-0-0",
+          "at": [0, -1]
+        },
+        {
+          "shape": "tile",
+          "ref": "merchant-1-0",
+          "at": [1, -1]
+        },
+        {
+          "shape": "tile",
+          "ref": "merchant-0-1",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "merchant-1-1",
+          "at": [1, 0]
+        }
+      ]
+    },
+    {
+      "id": "tail-bird",
+      "label": "缺半根尾羽的小鸟",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "tail-bird-0-0",
+          "at": [0, 0]
+        }
+      ]
+    }
+  ]
+}

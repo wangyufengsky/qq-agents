@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "id": "market-greeting",
+      "island": "tide-market",
+      "label": "市集问候",
+      "actor": "tea-host",
+      "actions": [
+        { "type": "move", "anchor": "tide-market/tea-stall" },
+        { "type": "say", "text": "茶还温着，进来坐。" }
+      ]
+    }
+  ]
+}

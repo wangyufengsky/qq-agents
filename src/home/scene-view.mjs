@@ -144,16 +144,21 @@ export async function renderOwnedHomeImage(
 }
 
 /** @param {any} snapshot
- * @param {{viewport?:string,signal?:AbortSignal,executablePath?:string,launchTimeoutMs?:number}} [options] */
+ * @param {{viewport?:string,signal?:AbortSignal,executablePath?:string,launchTimeoutMs?:number,capturedAt?:Date}} [options] */
 export function renderHomeScene(
   snapshot,
-  { viewport = "desktop", ...options } = {},
+  { viewport = "desktop", capturedAt, ...options } = {},
 ) {
   return renderOwnedHomeImage(
-    (context) => drawAstralPhoto(context, snapshot.place, options.signal),
+    (context) =>
+      drawAstralPhoto(context, snapshot.place, options.signal, capturedAt),
     {
       ...options,
-      viewportSize: { width: viewport === "mobile" ? 390 : 960, height: 800 },
+      viewportSize: {
+        width:
+          viewport === "mobile" && !snapshot.place.blueprint?.grid ? 390 : 960,
+        height: 800,
+      },
     },
   );
 }
@@ -250,6 +255,21 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
     residents,
   };
 }
+/** @param {ReturnType<typeof snapshot>} captured */
+function describeSnapshot(captured) {
+  const { place, ...snapshotFields } = captured;
+  const { blueprint: _blueprint, ...visiblePlace } = place;
+  if (!("view" in snapshotFields))
+    return { ...snapshotFields, place: visiblePlace };
+  const { view, template, ...visible } = snapshotFields;
+  const { layout, ...visibleView } = view;
+  return {
+    ...visible,
+    place: visiblePlace,
+    view: visibleView,
+    effectiveScene: describeHomeScene(layout, template),
+  };
+}
 /** @param {any} runtime @param {any} ctx @param {any} args
  * @param {typeof renderHomeScene} render */
 export async function homeSceneView(
@@ -279,18 +299,12 @@ export async function homeSceneView(
   const styleNotice = legacyPaper
     ? " style=paper 为旧参数，本次使用星屿样式（style=astral）。"
     : "";
+  // The renderer and lease need the source geometry. The model already gets
+  // the image and the effective furniture list without the authored data.
   const description = {
     [mediaLease]: lease,
-    ...before,
+    ...describeSnapshot(before),
     ...(legacyPaper && { requestedStyle: "paper" }),
-    ...("view" in before && before.view && before.template
-      ? {
-          effectiveScene: describeHomeScene(
-            before.view.layout,
-            before.template,
-          ),
-        }
-      : {}),
     viewport: args.viewport,
     capturedAt: new Date(runtime.now()).toISOString(),
     committed: true,
@@ -307,6 +321,7 @@ export async function homeSceneView(
   try {
     buffer = await render(before, {
       viewport: args.viewport,
+      capturedAt: new Date(description.capturedAt),
       signal: AbortSignal.any([
         ctx.controller.signal,
         AbortSignal.timeout(20000),
