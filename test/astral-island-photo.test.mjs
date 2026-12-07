@@ -238,6 +238,11 @@ test(
         .waitFor({ state: "attached" });
     }
     await page.locator('#astral-place [data-world-growth="flowers"]').waitFor();
+    const feedNotes = page
+      .locator("[data-astral-tea-news]")
+      .getByText("有人在浅滩喂了缺半根尾羽的小鸟。", { exact: true });
+    await feedNotes.first().waitFor();
+    assert.equal(await feedNotes.count(), 1);
     finishOldPhoto();
     await stalePhoto;
     const evidence = process.env.XINGYU_SCREENSHOT_DIR;
@@ -306,16 +311,18 @@ test(
         Buffer.from(data, "base64"),
       );
     const photo = await browser.newPage();
-    await photo.evaluate(async (source) => {
-      const img = document.createElement("img");
-      img.src = "data:image/png;base64," + source;
-      await img.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
-      canvas.getContext("2d").drawImage(img, 0, 0);
-      document.body.append(canvas);
-    }, data);
+    const decodePhoto = (source) =>
+      photo.evaluate(async (source) => {
+        const img = document.createElement("img");
+        img.src = "data:image/png;base64," + source;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        canvas.getContext("2d").drawImage(img, 0, 0);
+        document.body.replaceChildren(canvas);
+      }, source);
+    await decodePhoto(data);
     assert.deepEqual(
       await photo.locator("canvas").evaluate(snapshotColors),
       grown,
@@ -335,6 +342,68 @@ test(
       await page.screenshot({
         path: path.join(evidence, "wave2-star-map.png"),
       });
+    await page.getByRole("button", { name: "小镇志", exact: true }).click();
+    await drawer.getByText(/檐角亮起暖黄小灯/).waitFor();
+    assert.deepEqual(await drawer.locator("li").allTextContents(), pages);
+    await page.keyboard.press("Escape");
+    advance(DAY + 15 * HOUR + 36_000);
+    const original = astralCurrentPublicIsland(f.runtime, f.ctx.agentId).place
+      .blueprint;
+    const colliding = structuredClone(original);
+    colliding.objects.find(({ id }) => id === "old-elm").at = [10, 1];
+    colliding.objects.find(({ id }) => id === "tea-stall").at = [14, 2];
+    const publish = (blueprint, expectedRevision) =>
+      savePublicBlueprint(f.runtime, {
+        placeId,
+        expectedRevision,
+        blueprint,
+        requestId: randomUUID(),
+      });
+    publish(colliding, 2);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const single = page.locator(
+      '#astral-plane [data-place-id="' +
+        placeId +
+        '"] [data-world-growth="flowers"]',
+    );
+    const sharedTile = (canvas) => {
+      const scale = canvas.width / 320;
+      return Array.from(
+        canvas.getContext("2d").getImageData(213 * scale, 53 * scale, 1, 1)
+          .data,
+      );
+    };
+    const macroPixel = await single.locator("canvas").evaluate(sharedTile);
+    await page.goto(url);
+    await page.locator('#astral-place [data-world-growth="flowers"]').waitFor();
+    const nearPixel = await pixels.evaluate(sharedTile);
+    assert.deepEqual(nearPixel, macroPixel);
+    assert.ok(nearPixel[2] > nearPixel[0]);
+    const collidingShot = await f.runtime.callTool(
+      f.ctx,
+      "room_scene_view",
+      args,
+    );
+    assert.deepEqual(image(collidingShot).place.growth, [
+      { kind: "flowers", label: "淡蓝野花", at: [13, 3] },
+    ]);
+    await decodePhoto(collidingShot.content[1].data);
+    assert.deepEqual(
+      await photo.locator("canvas").evaluate(sharedTile),
+      nearPixel,
+    );
+    if (evidence)
+      await writeFile(
+        path.join(evidence, "wave2-collision-room-scene-view.png"),
+        Buffer.from(collidingShot.content[1].data, "base64"),
+      );
+    publish(original, 3);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page
+      .locator('#astral-place [data-world-growth="eave flowers"]')
+      .waitFor();
+    await page.getByRole("link", { name: "返回星图" }).click();
+    await distant.waitFor();
     await page.getByRole("button", { name: "小镇志", exact: true }).click();
     await drawer.getByText(/檐角亮起暖黄小灯/).waitFor();
     assert.deepEqual(await drawer.locator("li").allTextContents(), pages);
@@ -469,6 +538,7 @@ test("publishing the pixel market drives the live scene and the current-island P
   await editor.getByRole("button", { name: "关闭", exact: true }).click();
 
   await page.goto(marketUrl);
+  await page.getByRole("heading", { name: "潮汐市集", exact: true }).waitFor();
   await launcher.click();
   await field.fill(JSON.stringify(bad));
   await page.getByRole("button", { name: "预览图纸" }).click();

@@ -39,8 +39,11 @@ import {
   residentsAt,
 } from "./resident-signals.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
-import { astralWeather, refreshAstralWeather } from "./astral-npcs.mjs";
-import { recordAstralWeather } from "./astral-town.mjs";
+import {
+  astralCalendarWeather,
+  recordAstralWeather,
+  wakeAstralNpcs,
+} from "./astral-town.mjs";
 
 const MAX_BATCH = 1000;
 
@@ -870,20 +873,18 @@ export class WorldKernel {
       ) {
         if (!this.#cultivatedCalendar) throw Error("GAIA_RULE_STATE_INVALID");
         const market = this.db.prepare("SELECT 1 FROM astral_market").get();
-        const previousWeather = market && astralWeather(this.db)?.kind;
+        const previousWeather = market ? astralCalendarWeather(this.db) : null;
         settleCultivatedCalendar(
           this.db,
           due.dueMs,
           this.#cultivatedCalendar.settle,
         );
         if (market) {
+          const weather = astralCalendarWeather(this.db);
           if (settledAt <= due.dueMs)
-            recordAstralWeather(this.db, due.dueMs, previousWeather);
-          refreshAstralWeather(
-            this.db,
-            Math.max(settledAt, due.dueMs),
-            previousWeather,
-          );
+            recordAstralWeather(this.db, due.dueMs, previousWeather, weather);
+          if (previousWeather !== weather)
+            wakeAstralNpcs(this.db, Math.max(settledAt, due.dueMs));
         }
       } else if (due.kind === "astral-journey") {
         this.#embodiment.finishJourney(

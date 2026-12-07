@@ -1,11 +1,9 @@
 // @ts-check
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
+import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
+import { routeAnchorIds } from "./astral-topology-store.mjs";
 import { validateAstralTiles } from "../../public/home-space/astral-tiles.mjs";
-import {
-  astralBlueprintAt,
-  astralWeather,
-  marketPlace,
-} from "./astral-npcs.mjs";
+import { astralBlueprintAt, marketPlace } from "./astral-npcs.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {import("./astral-npcs.mjs").PixelBlueprint} Board */
@@ -93,7 +91,7 @@ export const astralRain = (weather) =>
   weather === "drizzle" || weather === "storm";
 
 /** @param {Db} db @param {number} at */
-export function astralWeatherKnown(db, at) {
+function astralWeatherKnown(db, at) {
   if (
     !townTable(db) ||
     !db
@@ -108,7 +106,7 @@ export function astralWeatherKnown(db, at) {
       .prepare(
         `
     SELECT 1 FROM astral_town_clock WHERE id=1 AND weather_ms=?
-    UNION ALL SELECT 1 FROM ecology_garden_windows WHERE start_world<? AND end_world>=?
+    UNION ALL SELECT 1 FROM ecology_garden_windows WHERE start_world<=? AND end_world>=?
     LIMIT 1
   `,
       )
@@ -116,9 +114,33 @@ export function astralWeatherKnown(db, at) {
   );
 }
 
-/** @param {Db} db @param {number} at @param {string|null} [weather] */
-export function astralSky(db, at, weather = astralWeather(db)?.kind) {
-  if (weather !== "sun" || !astralWeatherKnown(db, at)) return null;
+/** @param {Db} db */
+export function astralCalendarWeather(db) {
+  const garden = db
+    .prepare("SELECT elapsed FROM ecology_garden WHERE id=1")
+    .get();
+  if (!garden) return null;
+  const elapsed = Number(garden.elapsed);
+  const day = Math.floor(elapsed / DAY) + 1;
+  const event = db
+    .prepare("SELECT value FROM ecology_garden_events WHERE day=?")
+    .get(day);
+  const value = event && JSON.parse(String(event.value));
+  const weather =
+    value?.kind === "weather_flip" && elapsed % DAY >= value.effect.hour * HOUR
+      ? value.targetWeather
+      : new CultivatedGardenClimate(db).weather(day);
+  return /** @type {string|null} */ (weather?.kind ?? null);
+}
+
+/** @param {Db} db @param {number} at */
+export function astralWeather(db, at) {
+  return astralWeatherKnown(db, at) ? astralCalendarWeather(db) : null;
+}
+
+/** @param {Db} db @param {number} at @param {string|null} weather */
+export function astralSky(db, at, weather) {
+  if (weather !== "sun") return null;
   const day = Math.floor(at / DAY) + 1;
   const hour = (at % DAY) / HOUR;
   if (day % 4 === 3 && hour >= 6 && hour < 9) return "sea-fog";
@@ -131,14 +153,37 @@ export function astralSky(db, at, weather = astralWeather(db)?.kind) {
     : null;
 }
 
-/** @param {Db} db @param {number} at @param {string|undefined} previous */
-export function recordAstralWeather(db, at, previous) {
-  const cleared = astralRain(previous) && astralWeather(db)?.kind === "sun";
+/** @param {Db} db @param {number} at @param {string|null} previous @param {string|null} weather */
+export function recordAstralWeather(db, at, previous, weather) {
+  const cleared = astralRain(previous) && weather === "sun";
   db.prepare(
     `UPDATE astral_town_clock
     SET weather_ms=?, rain_cleared_ms=CASE WHEN ? THEN ? ELSE rain_cleared_ms END WHERE id=1
   `,
   ).run(at, Number(cleared), at);
+}
+
+/** @param {Db} db @param {number} at */
+export function wakeAstralNpcs(db, at) {
+  // Finish the active leg before choosing a new destination.
+  db.prepare(
+    "UPDATE astral_npcs SET due_ms=min(due_ms,?) WHERE journey IS NULL",
+  ).run(at);
+}
+
+/** @param {{db:Db,now:number}} clock */
+export function settleAstralWeatherBoundary({ db, now }) {
+  const admitted = db
+    .prepare(
+      `
+    SELECT 1 FROM ecology_garden_windows WHERE start_world<=? AND end_world>=? LIMIT 1
+  `,
+    )
+    .get(now, now);
+  db.prepare(
+    "UPDATE astral_town_clock SET weather_ms=?,rain_cleared_ms=NULL WHERE id=1",
+  ).run(admitted ? now : null);
+  wakeAstralNpcs(db, now);
 }
 
 /** @param {Db} db */
@@ -151,7 +196,8 @@ function townTable(db) {
 /** @param {Db} db @param {number} at @param {string} key @param {string|null} place @param {string} note */
 function addPage(db, at, key, place, note) {
   const day = Math.floor(at / DAY) + 1;
-  const atmosphere = astralSky(db, at);
+  const weather = astralWeather(db, at);
+  const atmosphere = astralSky(db, at, weather);
   const mood =
     atmosphere === "sea-fog"
       ? "海雾晨"
@@ -159,7 +205,7 @@ function addPage(db, at, key, place, note) {
         ? "雨后晴光"
         : atmosphere === "meteors"
           ? "流星夜"
-          : astralRain(astralWeather(db)?.kind) && astralWeatherKnown(db, at)
+          : astralRain(weather)
             ? "檐雨"
             : at % DAY >= 20 * HOUR || at % DAY < 6 * HOUR
               ? "星灯"
@@ -231,30 +277,66 @@ function growthSlot(board, kind) {
     })
   )
     return undefined;
-  // A slot must leave the full pushcart route and the foot routes usable.
+  return at;
+}
+
+/** @param {Db} db @param {string} place @param {Board} board @param {Growth[]} kinds */
+function projectGrowth(db, place, board, kinds) {
+  if (!kinds.length) return [];
+  const required = new Set(routeAnchorIds(db, place));
+  const optional = board.anchors.filter(({ required }) => required === false);
+  if (optional.length) {
+    const ids = new Set(optional.map(({ id }) => id));
+    const unreachable = new Set(
+      validateAstralTiles(board, ids)
+        .blocked.filter(({ reason }) => reason === "unreachable")
+        .map(({ id }) => id),
+    );
+    for (const id of ids) if (!unreachable.has(id)) required.add(id);
+  }
   const marker = Symbol("world growth slot");
+  const objects = /** @type {{id:string,ref:string|symbol,at:number[]}[]} */ ([
+    ...board.objects,
+  ]);
   const check = {
     ...board,
     definitions: [
       ...board.definitions,
       { id: marker, footprint: [[0, 0]], parts: [] },
     ],
-    objects: [...board.objects, { id: marker, ref: marker, at }],
+    objects,
   };
-  return validateAstralTiles(check).ok ? at : undefined;
+  // A new object must fit alongside earlier projections without closing a route.
+  const occupied = new Set();
+  return kinds.flatMap((kind) => {
+    const at = growthSlot(board, kind);
+    if (!at || occupied.has(at.join(","))) return [];
+    check.objects.push({ id: kind, ref: marker, at });
+    if (!validateAstralTiles(check, required).ok) {
+      check.objects.pop();
+      return [];
+    }
+    occupied.add(at.join(","));
+    return [{ kind, label: growth[kind].label, at }];
+  });
+}
+
+/** @param {Db} db @param {string} place */
+function grownKinds(db, place) {
+  return db
+    .prepare(
+      "SELECT kind FROM world_growth WHERE place_id=? ORDER BY at_ms,kind",
+    )
+    .all(place)
+    .map(({ kind }) => /** @type {Growth} */ (kind));
 }
 
 /** @param {Db} db @param {string} place @param {Board|undefined} board */
 export function astralGrowthView(db, place, board) {
   if (!board || !townTable(db)) return [];
-  return db
-    .prepare("SELECT kind FROM world_growth WHERE place_id=? ORDER BY kind")
-    .all(place)
-    .flatMap((row) => {
-      const kind = /** @type {Growth} */ (row.kind);
-      const at = growthSlot(board, kind);
-      return at ? [{ kind, label: growth[kind].label, at }] : [];
-    });
+  return projectGrowth(db, place, board, grownKinds(db, place)).sort(
+    (left, right) => left.kind.localeCompare(right.kind),
+  );
 }
 
 /** @param {Db} db @param {string} place @param {Growth} kind */
@@ -286,21 +368,22 @@ export function settleAstralGrowth(db, place, at, candidate) {
   if (marketPlace(db) !== place) return;
   const board = astralBlueprintAt(db, place);
   if (!board) return;
-  const grown = new Set(
-    db
-      .prepare("SELECT kind FROM world_growth WHERE place_id=?")
-      .all(place)
-      .map(({ kind }) => kind),
+  const grown = grownKinds(db, place);
+  const eligible = (
+    candidate
+      ? [candidate]
+      : /** @type {Growth[]} */ (Object.keys(growth)).sort()
+  ).filter(
+    (kind) =>
+      !grown.includes(kind) &&
+      growthCount(db, place, kind) >= growth[kind].count,
   );
-  for (const kind of candidate
-    ? [candidate]
-    : /** @type {Growth[]} */ (Object.keys(growth))) {
-    if (
-      grown.has(kind) ||
-      growthCount(db, place, kind) < growth[kind].count ||
-      !growthSlot(board, kind)
-    )
-      continue;
+  if (!eligible.length) return;
+  for (const { kind } of projectGrowth(db, place, board, [
+    ...grown,
+    ...eligible,
+  ])) {
+    if (grown.includes(kind)) continue;
     db.prepare("INSERT INTO world_growth VALUES(?,?,?)").run(place, kind, at);
     addPage(db, at, place + ":" + kind, place, growth[kind].note);
   }

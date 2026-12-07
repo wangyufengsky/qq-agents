@@ -10,7 +10,10 @@ import {
   settleAstralMeetings,
   settleAstralNpc,
 } from "./astral-npcs.mjs";
-import { settleAstralSeason } from "./astral-town.mjs";
+import {
+  settleAstralSeason,
+  settleAstralWeatherBoundary,
+} from "./astral-town.mjs";
 
 /** @typedef {import("./society-state.mjs").State} State */
 
@@ -27,6 +30,7 @@ const rules = {
   "astral-npc": settleAstralNpc,
   "astral-meeting": settleAstralMeetings,
   "astral-season": settleAstralSeason,
+  "astral-weather": settleAstralWeatherBoundary,
 };
 /** @typedef {{kind:"native"|"astral-journey"|keyof typeof rules,id:string,dueMs:number}} Deadline */
 
@@ -54,6 +58,15 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
   const town = db
     .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_town_clock'")
     .get();
+  // Consecutive calendar windows share a valid endpoint. Weather expires
+  // only when the world advances past an endpoint with no admitted successor.
+  const gardenWindows =
+    town &&
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='ecology_garden_windows'",
+      )
+      .get();
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
@@ -127,6 +140,19 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     }
     ${meetings ? "UNION ALL SELECT 'astral-meeting',CAST(due_ms AS TEXT),due_ms FROM astral_npc_meeting_due WHERE due_ms<=:target" : ""}
     ${town ? "UNION ALL SELECT 'astral-season',CAST(next_season_ms AS TEXT),next_season_ms FROM astral_town_clock WHERE next_season_ms<=:target" : ""}
+    ${
+      gardenWindows
+        ? `UNION ALL SELECT 'astral-weather','garden-window',dueMs FROM (
+      SELECT CASE
+        WHEN weather_ms IS NULL THEN max(head.start_world,:logical)
+        WHEN head.start_world IS NULL OR head.start_world>weather_ms THEN weather_ms+1
+      END AS dueMs
+      FROM astral_town_clock LEFT JOIN (
+        SELECT start_world FROM ecology_garden_windows ORDER BY end_world LIMIT 1
+      ) head ON 1
+    ) WHERE dueMs<=:target`
+        : ""
+    }
     ) ORDER BY dueMs,CASE kind WHEN 'astral-season' THEN 1 WHEN 'astral-npc' THEN 2 WHEN 'astral-meeting' THEN 3 ELSE 0 END,kind,id LIMIT 1
   `);
   return (/** @type {number} */ logical, /** @type {number} */ target) =>

@@ -39,6 +39,7 @@ import {
   astralAtmosphere,
   astralGardenNpcs,
   astralNpcViews,
+  astralNpcWitnesses,
   astralShopSigns,
   astralTeaNews,
   bindAstralMarket,
@@ -984,20 +985,13 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
                   command.operation === "paint" &&
                   "shop.sign:" + id === command.slot,
               )?.at;
-          const witnesses = astralNpcViews(db, id).flatMap((npc) =>
-            at &&
-            npc.at &&
-            Math.abs(at[0] - npc.at[0]) + Math.abs(at[1] - npc.at[1]) <= 2
-              ? [npc.id]
-              : [],
-          );
           recordNpcNews(
             db,
             seq,
             id,
             wood ? "手写木牌" : "自绘店招",
             wood ? "岛上刚挂了一块新木牌。" : "街上刚添了一面自绘店招。",
-            witnesses,
+            astralNpcWitnesses(db, id, at),
           );
         },
       },

@@ -30,7 +30,7 @@ export function buildNpcCardModel(world, place, id) {
   const hold = npc.holds?.find(({ status }) => status === "held");
   const state =
     npc.state === "trade" && npc.anchor === "tea-stall"
-      ? "避雨代售"
+      ? "茶摊代售"
       : npc.state === "trade" && location.kind === "garden"
         ? "花园巡摊"
         : stateLabels[npc.state];

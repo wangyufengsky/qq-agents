@@ -8,7 +8,6 @@ import { HomeStore } from "../home/store.mjs";
 import { astralGeometry } from "../home/astral-layout.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import { WORLD } from "../core/world-scope.mjs";
-import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
 import { gardenPropertyPolicy } from "./property-garden-actions.mjs";
 import {
   consumeGardenHarvest,
@@ -39,7 +38,7 @@ import {
   astralSky,
   astralSnack,
   astralTide,
-  astralWeatherKnown,
+  astralWeather,
   recordAstralGrowth,
   seedAstralTownClock,
   settleAstralGrowth,
@@ -261,6 +260,12 @@ export function restoreAstralMarket(db) {
         existing,
         validateAstralMarketDesign(db, existing, board),
       );
+      settleAstralGrowth(
+        db,
+        existing,
+        Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
+        "basket",
+      );
       return;
     }
     const candidates = db
@@ -378,29 +383,10 @@ export function bindAstralMarket(db, placeId, entries) {
   }
 }
 
-/** @param {Db} db */
-export function astralWeather(db) {
-  const garden = db
-    .prepare("SELECT elapsed FROM ecology_garden WHERE id=1")
-    .get();
-  if (!garden) return null;
-  const elapsed = Number(garden.elapsed);
-  const day = Math.floor(elapsed / DAY) + 1;
-  const climate = new CultivatedGardenClimate(db);
-  const event = db
-    .prepare("SELECT value FROM ecology_garden_events WHERE day=?")
-    .get(day);
-  const value = event && JSON.parse(String(event.value));
-  return value?.kind === "weather_flip" &&
-    elapsed % DAY >= value.effect.hour * HOUR
-    ? value.targetWeather
-    : climate.weather(day);
-}
-
 /** @param {Db} db @param {number} at */
 export function astralAtmosphere(db, at) {
   const hour = (at % DAY) / HOUR;
-  const weather = astralWeather(db)?.kind ?? null;
+  const weather = astralWeather(db, at);
   const { id, label } = astralSeason(at);
   return {
     dayPhase:
@@ -418,15 +404,6 @@ export function astralAtmosphere(db, at) {
     tide: astralTide(at),
     season: { id, label },
   };
-}
-
-/** @param {Db} db @param {number} now @param {string|undefined} previous */
-export function refreshAstralWeather(db, now, previous) {
-  if (previous === astralWeather(db)?.kind) return;
-  // Finish the active leg before choosing a new destination.
-  db.prepare(
-    "UPDATE astral_npcs SET due_ms=min(due_ms,?) WHERE journey IS NULL",
-  ).run(now);
 }
 
 /** @param {Db} db @param {number} at @param {string} type @param {string} place @param {string} npc */
@@ -742,7 +719,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
               words: admin ? admin.words : spoken?.text,
               anchor: npc.anchor,
               activity: view.state,
-              weather: astralWeather(db)?.kind,
+              weather: astralWeather(db, world.clockState().logicalMs),
               offer: view.offer?.sellable ? view.offer : undefined,
               ownHold: admin
                 ? undefined
@@ -882,8 +859,8 @@ export function settleAstralNpc({ db, now }, id) {
   const clock = (now % DAY) / HOUR;
   const routine = entry.routine.findLast(({ hour }) => hour <= clock);
   if (!routine) throw Error("GAIA_RULE_STATE_INVALID");
-  const weather = astralWeather(db)?.kind;
-  const rain = astralRain(weather);
+  const weather = astralWeather(db, now);
+  const rain = weather === null ? undefined : astralRain(weather);
   let [island, anchor] = (
     rain && routine.rainAnchor ? routine.rainAnchor : routine.anchor
   ).split("/");
@@ -1159,15 +1136,15 @@ export function settleAstralMeetings({ db, now }, id) {
       LEFT JOIN events e ON e.seq=(SELECT m.event_seq FROM astral_npc_moments m
         WHERE m.npc_id=n.id AND m.anchor=n.anchor AND m.arrival=1 ORDER BY m.event_seq DESC LIMIT 1)
         AND e.place_id=n.place_id
-      WHERE n.journey IS NULL AND n.activity<>'closed' ORDER BY n.id
+      WHERE (n.journey IS NULL OR (e.at_ms=? AND json_extract(n.journey,'$.start')=?))
+        AND n.activity<>'closed' ORDER BY n.id
     `,
         )
-        .all()
+        .all(at, at)
     );
-  const weather = astralWeather(db)?.kind;
-  const rain = astralRain(weather);
+  const weather = astralWeather(db, at);
+  const rain = weather === null ? undefined : astralRain(weather);
   const fog = astralSky(db, now, weather) === "sea-fog";
-  const weatherKnown = fog || (rain && astralWeatherKnown(db, now));
   for (const [index, first] of present.entries()) {
     for (const second of present.slice(index + 1)) {
       if (
@@ -1203,7 +1180,7 @@ export function settleAstralMeetings({ db, now }, id) {
         anchor: first.anchor,
         arrivals: [first.seq, second.seq],
       });
-      if (weatherKnown && first.anchor === "tea-stall")
+      if (sheltered || (fog && first.anchor === "tea-stall"))
         recordAstralGrowth(db, first.place_id, "eave", seq, at);
       const fact = sheltered
         ? "一起在避雨茶摊听过檐上的雨。"
@@ -1342,6 +1319,36 @@ function npcTile(board, anchor, trip, clock) {
   );
 }
 
+/** @param {number[]|undefined} left @param {number[]|undefined} right */
+function withinTwoTiles(left, right) {
+  return Boolean(
+    left &&
+    right &&
+    Math.abs(left[0] - right[0]) + Math.abs(left[1] - right[1]) <= 2,
+  );
+}
+
+/** @param {Db} db @param {string} place @param {string|number[]|undefined} origin */
+export function astralNpcWitnesses(db, place, origin) {
+  const board = astralBlueprintAt(db, place);
+  const at =
+    typeof origin === "string"
+      ? board?.anchors.find(({ id }) => id === origin)?.at
+      : origin;
+  return db
+    .prepare(
+      `SELECT id,anchor FROM astral_npcs
+    WHERE place_id=? AND journey IS NULL AND activity<>'closed'`,
+    )
+    .all(place)
+    .filter(
+      ({ anchor }) =>
+        !board ||
+        withinTwoTiles(at, board.anchors.find(({ id }) => id === anchor)?.at),
+    )
+    .map(({ id }) => String(id));
+}
+
 /** @param {Db} db @param {string} owner @param {NpcRow} npc */
 function npcNearby(db, owner, npc) {
   const board = astralBlueprintAt(db, npc.place_id);
@@ -1355,11 +1362,7 @@ function npcNearby(db, owner, npc) {
     npc.journey ? JSON.parse(npc.journey) : undefined,
     Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
   );
-  return Boolean(
-    ours &&
-    theirs &&
-    Math.abs(ours[0] - theirs[0]) + Math.abs(ours[1] - theirs[1]) <= 2,
-  );
+  return withinTwoTiles(ours, theirs);
 }
 
 /** @param {Db} db @param {string} place @param {number} now */
@@ -1687,8 +1690,7 @@ export function npcInteractionResult(
         opener,
         relationship?.stage === "熟络" && "又见面了。",
         relationship?.stage === "老街坊" && "老街坊啦，你知道哪儿坐着最舒坦。",
-        ["drizzle", "storm"].includes(astralWeather(db)?.kind) &&
-          "外面有雨，先到檐下吧。",
+        astralRain(astralWeather(db, at)) && "外面有雨，先到檐下吧。",
         held
           ? holdReply(held.id, "held").text
           : waiting
@@ -1773,6 +1775,7 @@ export function npcInteractionResult(
       place,
       feedingPlace + "投喂",
       "有人在" + feedingPlace + "喂了缺半根尾羽的小鸟。",
+      astralNpcWitnesses(db, place, npc.anchor),
     );
     const gift =
       familiar.interactions >= forage.giftEvery &&
