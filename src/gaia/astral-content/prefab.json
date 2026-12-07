@@ -2331,6 +2331,385 @@
         ]
       ],
       "frameMs": 650
+    },
+    {
+      "id": "diy-sea-bench-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "qqqqqqqqqqqqqqqq",
+          "q886666666666666",
+          "q666666666666666",
+          "q777777777777777",
+          ".666666666666666",
+          "6888888888888888",
+          "q777777777777777",
+          ".......77.......",
+          ".......7q.......",
+          ".......qq.......",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "diy-sea-bench-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "qqqqqqqqqqqqqqqq",
+          "666666666666688q",
+          "666666666666666q",
+          "777777777777777q",
+          "666666666666666.",
+          "8888888888888886",
+          "777777777777777q",
+          ".......77.......",
+          ".......q7.......",
+          ".......qq.......",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "diy-warm-lamp-0",
+      "frames": [
+        [
+          ".......q........",
+          ".....qqqqq......",
+          "......qssq......",
+          "......qffq......",
+          "......q88q......",
+          "......qqqq......",
+          ".......q7.......",
+          ".......q6.......",
+          ".......q6.......",
+          ".......q6.......",
+          ".......q6.......",
+          ".......q6.......",
+          "......qqqq......",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          ".......q........",
+          ".....qqqqq......",
+          "......qffq......",
+          "......qffq......",
+          "......qiiq......",
+          "......qqqq......",
+          ".......q7.......",
+          ".......q6.......",
+          ".......q6.......",
+          ".......q6.......",
+          ".......q6.......",
+          ".......q6.......",
+          "......qqqq......",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "diy-wood-sign-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "..qqqqqqqqqqqq..",
+          "..q888888888q...",
+          "..q888ii8888q...",
+          "..q8ii88ii88q...",
+          "..q888888888q...",
+          "..qqqqqqqqqqqq..",
+          "......q66q......",
+          "......q66q......",
+          "......q66q......",
+          "......q66q......",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "diy-star-planter-0",
+      "frames": [
+        [
+          "................",
+          ".......t........",
+          ".......ut.......",
+          "......tlut......",
+          ".....bl1lb......",
+          "....l1bd1bl.....",
+          "....l1lbb1lb....",
+          "..qqqqqqqqqqqq..",
+          "..q666666666q...",
+          "..q8s888s888q...",
+          "..q666666666q...",
+          "...qqqqqqqqqq...",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          ".......u........",
+          ".......uu.......",
+          "......uluu......",
+          ".....bl1lb......",
+          "....l1bd1bl.....",
+          "....l1lbb1lb....",
+          "..qqqqqqqqqqqq..",
+          "..q666666666q...",
+          "..q8s888s888q...",
+          "..q666666666q...",
+          "...qqqqqqqqqq...",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "pastry-awning-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..77777777777777",
+          "..eeiieeiieeiiee",
+          "..eeiieeiieeiiee",
+          "..eeiieeiieeiiee",
+          "..eeiieeiieeiiee",
+          "..eeiieeiieeiiee",
+          "..sseesseesseess",
+          "..sseesseesseess",
+          "..77777777777777"
+        ]
+      ]
+    },
+    {
+      "id": "pastry-awning-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "7777777777777777",
+          "iieeiieeiieeiiee",
+          "iieeiieeiieeiiee",
+          "iieeiieeiieeiiee",
+          "iieeiieeiieeiiee",
+          "iieeiieeiieeiiee",
+          "sseesseesseessee",
+          "sseesseesseessee",
+          "7777777777777777"
+        ]
+      ]
+    },
+    {
+      "id": "pastry-awning-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "77777777777777..",
+          "eeiieeiieeiiee..",
+          "eeiieeiieeiiee..",
+          "eeiieeiieeiiee..",
+          "eeiieeiieeiiee..",
+          "eeiieeiieeiiee..",
+          "sseesseesseess..",
+          "sseesseesseess..",
+          "77777777777777.."
+        ]
+      ]
+    },
+    {
+      "id": "pastry-wall-0-1",
+      "frames": [
+        [
+          "..iiiiiiiiiiiiii",
+          "..iiiiiiiiiiiiii",
+          "..iiiiiiiiiiiiii",
+          "..j666666666666j",
+          "..j66sfffffs666j",
+          "..j66sfiiiis666j",
+          "..j66sfiiiis666j",
+          "..j66sfffffs666j",
+          "..j666666666666j",
+          "..j8eeeeeeeeee8j",
+          "..j888888888888j",
+          "..j888888888888j",
+          "..j888888888888j",
+          "..j888888888888j",
+          "qqqqqqqqqqqqqqqq",
+          "7777777777777777"
+        ]
+      ]
+    },
+    {
+      "id": "pastry-wall-1-1",
+      "frames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "j66666666666666j",
+          "j6ffffffffffff6j",
+          "j6fssffddffssf6j",
+          "j6fssffddffssf6j",
+          "j6fssffddffssf6j",
+          "j6sffffffffffs6j",
+          "j66666666666666j",
+          "j8iiiiiiiiiiii8j",
+          "j88888888888888j",
+          "j88888888888888j",
+          "j88888888888888j",
+          "qqqqqqqqqqqqqqqq",
+          "7777777777777777"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "iiiiiiiiiiiiiiii",
+          "j66666666666666j",
+          "j6ffffffffffff6j",
+          "j6fffffiifffff6j",
+          "j6fffffiifffff6j",
+          "j6fffffiifffff6j",
+          "j6ffffffffffff6j",
+          "j66666666666666j",
+          "j8iiiiiiiiiiii8j",
+          "j88888888888888j",
+          "j88888888888888j",
+          "j88888888888888j",
+          "qqqqqqqqqqqqqqqq",
+          "7777777777777777"
+        ]
+      ]
+    },
+    {
+      "id": "pastry-wall-2-1",
+      "frames": [
+        [
+          "iiiiiiiiiiiiii..",
+          "iiiiiiiiiiiiii..",
+          "iiiiiiiiiiiiii..",
+          "j666666666666j..",
+          "j66677ssss776j..",
+          "j6667sffffs76j..",
+          "j6667sffffs76j..",
+          "j66677ssss776j..",
+          "j666777777776j..",
+          "j66677q777776j..",
+          "j666777777776j..",
+          "j666777777776j..",
+          "j666777777776j..",
+          "j666777777776j..",
+          "qqqqqqqqqqqqqqqq",
+          "7777777777777777"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "iiiiiiiiiiiiii..",
+          "iiiiiiiiiiiiii..",
+          "iiiiiiiiiiiiii..",
+          "j666666666666j..",
+          "j66677ffff776j..",
+          "j6667ffffff76j..",
+          "j6667ffffff76j..",
+          "j66677ffff776j..",
+          "j666777777776j..",
+          "j66677q777776j..",
+          "j666777777776j..",
+          "j666777777776j..",
+          "j666777777776j..",
+          "j666777777776j..",
+          "qqqqqqqqqqqqqqqq",
+          "7777777777777777"
+        ]
+      ]
+    },
+    {
+      "id": "sign-croissant-0-0",
+      "frames": [
+        [
+          "................",
+          "....v......v....",
+          "..q8v888888v8q..",
+          "..q6666666666q..",
+          "..q6..6666..6q..",
+          "..q6.6sffs6.6q..",
+          "..q66sfiiis66q..",
+          "..q66sfsfsf66q..",
+          "..q6qssffssq6q..",
+          "..q6.qq66qq.6q..",
+          "..q6..q..q..6q..",
+          "..q6666666666q..",
+          "..q7777777777q..",
+          "..qqqqqqqqqqqq..",
+          "................",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "pastry-chef-0-0",
+      "frames": [
+        [
+          "................",
+          ".....iiiiii.....",
+          "....iiiiiiii....",
+          "...jjiiiiijj....",
+          "....jjiiiijj....",
+          "....qiiiiiqq....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....q888888q....",
+          "....qieeieeq....",
+          "....qeiiiieq....",
+          "....qeiiiieq....",
+          "....qeeeeeeq....",
+          ".....qq77qq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
     }
   ],
   "prefabs": [
@@ -2975,6 +3354,150 @@
         {
           "shape": "tile",
           "ref": "tail-bird-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "sea-bench",
+      "label": "朝海长椅",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "diy-sea-bench-0",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "diy-sea-bench-1",
+          "at": [1, 0]
+        }
+      ],
+      "footprint": [
+        [0, 0],
+        [1, 0]
+      ]
+    },
+    {
+      "id": "warm-lamp",
+      "label": "暖光路灯",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "diy-warm-lamp-0",
+          "at": [0, 0]
+        }
+      ],
+      "footprint": [[0, 0]],
+      "lights": [
+        {
+          "at": [8, 5],
+          "radius": 24,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "wood-sign",
+      "label": "手写木牌",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "diy-wood-sign-0",
+          "at": [0, 0]
+        }
+      ],
+      "footprint": [[0, 0]]
+    },
+    {
+      "id": "star-planter",
+      "label": "星光花箱",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "diy-star-planter-0",
+          "at": [0, 0]
+        }
+      ],
+      "footprint": [[0, 0]],
+      "lights": [
+        {
+          "at": [8, 8],
+          "radius": 14,
+          "kind": "star"
+        }
+      ]
+    },
+    {
+      "id": "pastry-shop",
+      "label": "暖炉点心铺",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "pastry-awning-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "pastry-awning-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "pastry-awning-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "pastry-wall-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "pastry-wall-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "pastry-wall-2-1",
+          "at": [2, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1],
+        [2, 1]
+      ],
+      "lights": [
+        {
+          "at": [24, 24],
+          "radius": 26,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "sign-croissant",
+      "label": "牛角包木牌",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sign-croissant-0-0",
+          "at": [0, 0]
+        }
+      ],
+      "footprint": [[0, 0]]
+    },
+    {
+      "id": "pastry-chef",
+      "label": "暖炉点心师",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "pastry-chef-0-0",
           "at": [0, 0]
         }
       ]

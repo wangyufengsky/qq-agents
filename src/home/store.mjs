@@ -44,6 +44,17 @@ export class HomeStore {
       ? { layoutRevision: row.revision, layout: JSON.parse(row.layout) }
       : { layoutRevision: 0, layout: structuredClone(fallback) };
   }
+  /** @param {string} key @param {string} requestId @param {string} scope */
+  hasRequestOutside(key, requestId, scope) {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM ${this.operationTable}
+       WHERE request_id=? AND scene_key!=? AND scene_key GLOB ? LIMIT 1`,
+        )
+        .get(requestId, key, scope),
+    );
+  }
   /** @param {string} key @param {any} input @param {any} fallback @param {(layout:any)=>any} validate @param {number} now
    * @param {{beforeWrite?:()=>void,afterWrite?:(key:string,data:z.infer<typeof request>,result:{layoutRevision:number,layout:any})=>void}} [options] */
   commit(key, input, fallback, validate, now, options) {

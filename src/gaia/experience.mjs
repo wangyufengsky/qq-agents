@@ -13,7 +13,7 @@ import {
 } from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
 import { createHash } from "node:crypto";
-import { rememberAstralSign } from "./observe-compact.mjs";
+import { observedAstralSigns, rememberAstralSign } from "./observe-compact.mjs";
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} seen */
 export function currentWorldExperience(runtime, ctx, tool, seen) {
@@ -452,7 +452,7 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
- * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:{signs:unknown[]}}} [scope]
+ * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:ReturnType<typeof import("./observe-compact.mjs").localAstralView>}} [scope]
  */
 function stageExperiences(
   runtime,
@@ -509,7 +509,7 @@ function stageExperiences(
               scope.avatar.id,
               scope.place.id,
               projection.as_of.seq,
-              scope.astral.signs,
+              observedAstralSigns(scope.astral),
             );
         }
         const now = runtime.now();

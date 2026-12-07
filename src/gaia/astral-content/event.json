@@ -7,8 +7,30 @@
       "label": "市集问候",
       "actor": "tea-host",
       "actions": [
-        { "type": "move", "anchor": "tide-market/tea-stall" },
-        { "type": "say", "text": "茶还温着，进来坐。" }
+        {
+          "type": "move",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "type": "say",
+          "text": "茶还温着，进来坐。"
+        }
+      ]
+    },
+    {
+      "id": "pastry-morning-aroma",
+      "island": "tide-market",
+      "label": "晨间出炉",
+      "actor": "pastry-chef",
+      "actions": [
+        {
+          "type": "move",
+          "anchor": "tide-market/pastry-shop"
+        },
+        {
+          "type": "say",
+          "text": "第一炉奶油点心刚出炉，趁热。"
+        }
       ]
     }
   ]

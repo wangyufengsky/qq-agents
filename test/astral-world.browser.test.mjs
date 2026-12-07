@@ -46,6 +46,13 @@ test("Astral World renders the live graph, preserves a personal layout and opens
       action: { kind: "plant", plot: 1, cropId: "clover" },
     },
   );
+  saveAstralTopology(runtime, {
+    action: "connect",
+    from: "garden",
+    to: "living",
+    requestId: globalThis.crypto.randomUUID(),
+    route: { kind: "boardwalk" },
+  });
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token, allowLive: true });
   const base = `http://127.0.0.1:${await app.listen()}`;
@@ -91,6 +98,9 @@ test("Astral World renders the live graph, preserves a personal layout and opens
 
   await page.reload();
   await page.locator("#astral-world").waitFor();
+  await page
+    .locator('.astral-routes [data-route-kind="boardwalk"] line')
+    .waitFor({ state: "attached" });
   const scene = page.locator(".astral-island");
   const visiblePlaces = graph.places.filter((place) => !place.parentPlaceId);
   assert.equal(await scene.count(), visiblePlaces.length);
@@ -107,7 +117,9 @@ test("Astral World renders the live graph, preserves a personal layout and opens
       .count(),
     1,
   );
-  const visibleIds = new Set(visiblePlaces.map((place) => place.id));
+  const visibleIds = new Set(
+    visiblePlaces.filter(({ canDesign }) => canDesign).map(({ id }) => id),
+  );
   const visibleEdges = graph.edges.filter(
     ({ from, to }) => visibleIds.has(from) && visibleIds.has(to),
   );
@@ -974,6 +986,36 @@ test("public design protects drafts, reconciles concurrent changes and restores 
   }, token);
   await launcher.click();
   assert.doesNotMatch(await field.inputValue(), /one-login-draft/);
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  const island = saveAstralTopology(runtime, {
+    action: "create-island",
+    from: "living",
+    name: "外观测试岛",
+    requestId: crypto.randomUUID(),
+  }).placeId;
+  await page.goto(base + "/home-space/#place/" + encodeURIComponent(island));
+  await launcher.click();
+  const invalid = { ...draft, skins: { "invented-skin": "wood-bench" } };
+  await field.fill(JSON.stringify(invalid));
+  await preview.click();
+  assert.match(await status.textContent(), /未知的家具 ID、作物 ID 或设施种类/);
+  const put = (blueprint) =>
+    fetch(base + "/api/gaia/astral-blueprint", {
+      method: "PUT",
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      body: JSON.stringify({
+        placeId: island,
+        requestId: crypto.randomUUID(),
+        expectedRevision: 0,
+        blueprint,
+      }),
+    });
+  assert.equal((await put(invalid)).status, 400);
+  const valid = { ...draft, skins: { bench: "wood-bench" } };
+  await field.fill(JSON.stringify(valid));
+  await preview.click();
+  assert.match(await status.textContent(), /预览已更新/);
+  assert.equal((await put(valid)).status, 200);
 });
 
 test("root login opens Astral World and the explicit console survives history and deep links", async (t) => {

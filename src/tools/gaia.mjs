@@ -8,6 +8,8 @@ import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs"
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { npcInteraction } from "../gaia/astral-npcs.mjs";
+import { astralDiyCommand } from "../gaia/astral-diy.mjs";
+import { runAstralDiy } from "../gaia/astral-world.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   gaiaDefinitions,
@@ -73,6 +75,12 @@ export function gaiaTool(runtime, ctx, name, args) {
       : result;
   }
   if (name === "gaia_act") {
+    const diy = astralDiyCommand.safeParse(args);
+    if (diy.success) {
+      runtime.home.rooms.assertNoProtectedSource(ctx);
+      runtime.assertSafeOutput(ctx, JSON.stringify(diy.data));
+      return runAstralDiy(runtime, diy.data, undefined, ctx);
+    }
     const npc = npcInteraction.safeParse(args);
     if (npc.success) {
       if (npc.data.text) {

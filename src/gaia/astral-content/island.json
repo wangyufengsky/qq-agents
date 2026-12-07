@@ -101,6 +101,16 @@
           "id": "tail-bird-illustration",
           "ref": "tail-bird",
           "at": [16, 5]
+        },
+        {
+          "id": "pastry-shop",
+          "ref": "pastry-shop",
+          "at": [13, 6]
+        },
+        {
+          "id": "croissant-sign",
+          "ref": "sign-croissant",
+          "at": [12, 7]
         }
       ],
       "anchors": [
@@ -139,6 +149,12 @@
           "kind": "point",
           "label": "老榆树",
           "at": [16, 5]
+        },
+        {
+          "id": "pastry-shop",
+          "kind": "counter",
+          "label": "暖炉点心铺",
+          "at": [14, 8]
         }
       ],
       "access": {

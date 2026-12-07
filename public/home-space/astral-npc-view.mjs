@@ -35,7 +35,9 @@ export function buildNpcCardModel(world, place, id) {
     placeId: location.id,
     location: location.name,
     local,
-    sign: npc.offer ? place.shopSign : undefined,
+    sign: npc.offer
+      ? place.shops?.find((shop) => shop.id === id)?.text
+      : undefined,
     holds: npc.holds,
     offer: local ? npc.offer : undefined,
     bubble: local ? npc.bubble : undefined,

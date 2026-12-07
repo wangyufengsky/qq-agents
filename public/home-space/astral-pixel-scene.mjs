@@ -13,8 +13,26 @@ import {
   visualPath,
 } from "./astral-pixel-motion.mjs";
 import { npcIllustrations } from "./astral-npc-view.mjs";
+import { paintedSignFrame } from "./astral-sign-art.mjs";
 
 const pixelScenes = new WeakMap();
+
+function actorOffsets(entries) {
+  const groups = new Map();
+  for (const { at, id } of entries) {
+    if (!at) continue;
+    const key = at.join(",");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
+  }
+  const offsets = new Map();
+  for (const group of groups.values())
+    if (group.length > 1)
+      group.forEach((id, i) =>
+        offsets.set(id, (i / (group.length - 1) - 0.5) * 14),
+      );
+  return offsets;
+}
 
 export function astralPixelPhase(date = new Date()) {
   const hour = date.getUTCHours();
@@ -107,6 +125,7 @@ export function renderAstralPixelScene(
   const tiles = blueprint.tiles;
   let residents = [];
   let npcs = [];
+  let paintedSigns = [];
   let atmosphere = place;
   const actors = new Map();
   let ready = Promise.resolve();
@@ -199,14 +218,15 @@ export function renderAstralPixelScene(
       paint.drawImage(sprites.get(ref), x * tileSize, y * tileSize);
     paint.clearRect(0, 0, pixelWidth, pixelHeight);
     layers.ground.forEach(drawPart);
-    const fixtures = atmosphere.shopSign
-      ? layers.standing.filter(({ id }) => !npcIllustrations.has(id))
-      : layers.standing;
+    const fixtures =
+      atmosphere.marketActive || atmosphere.shops?.length
+        ? layers.standing.filter(({ id }) => !npcIllustrations.has(id))
+        : layers.standing;
     const spritesForNpcs = npcs.flatMap((actor) => {
       const parts = prefabs.get(actor.sprite)?.parts ?? [];
       const cart =
-        actor.id === "npc:seed-keeper" && actor.state !== "settling"
-          ? (prefabs.get(blueprint.access.cart?.ref)?.parts ?? [])
+        actor.cart && actor.state !== "settling"
+          ? (prefabs.get(actor.cart)?.parts ?? [])
           : [];
       return [
         ...parts,
@@ -238,36 +258,33 @@ export function renderAstralPixelScene(
       }
     }
     layers.overhead.forEach(drawPart);
-    if (shop && atmosphere.shopSign) {
-      const [x, y] = tileCenter(shop.at);
+    for (const { at, state } of atmosphere.shops ?? []) {
+      const [x, y] = tileCenter(at);
       paint.fillStyle = "#533d32";
       paint.fillRect(x - 21, y - 17, 14, 9);
-      paint.fillStyle = atmosphere.shopSign.includes("营业")
-        ? "#9cbc79"
-        : atmosphere.shopSign.includes("清点")
-          ? "#dfa761"
-          : atmosphere.shopSign.includes("打烊")
-            ? "#8f9bad"
-            : "#8bd4c4";
+      paint.fillStyle =
+        { trade: "#9cbc79", settling: "#dfa761", closed: "#8f9bad" }[state] ??
+        "#8bd4c4";
       paint.fillRect(x - 19, y - 15, 10, 5);
     }
+    for (const { frame, at, flag } of paintedSigns)
+      paint.drawImage(
+        bitmap(frame),
+        at[0] * tileSize - (flag ? 0 : 12),
+        at[1] * tileSize - (flag ? 0 : 15),
+      );
     present();
   }
 
   const entry = blueprint.anchors.find(
     ({ id }) => id === blueprint.access.entry,
   );
-  const shop = blueprint.anchors.find(({ id }) => id === "seed-shop");
   const controls = document.createElement("div");
   const bubbles = document.createElement("div");
-  const sign = document.createElement("button");
+  const shopButtons = new Map();
   if (onActivate && !preview) {
     controls.className = "astral-pixel-residents";
     bubbles.className = "astral-pixel-bubbles";
-    sign.className = "astral-shop-sign";
-    sign.type = "button";
-    sign.onclick = () => onActivate("npc:seed-keeper");
-    controls.append(sign);
     root.append(controls, bubbles);
   }
   const window = document.defaultView;
@@ -290,6 +307,7 @@ export function renderAstralPixelScene(
     const actor = Object.assign(previous ?? { id, bubbleSeq: 0 }, {
       sprite: entry.sprite,
       state: entry.state,
+      cart: entry.cart,
       goal,
       end: positionAt,
       motion,
@@ -358,20 +376,42 @@ export function renderAstralPixelScene(
   function updateActivity(next) {
     atmosphere = next;
     phase = next.dayPhase ?? pixelPhase;
-    sign.hidden = !next.shopSign;
-    if (next.shopSign) {
-      const at = shop?.at;
-      if (at) {
+    paintedSigns = (next.surfaces ?? []).flatMap(({ id, at, pixels }) =>
+      pixels
+        ? [
+            {
+              at,
+              flag: id.startsWith("flag:"),
+              frame: paintedSignFrame(pixels, blueprint.palette),
+            },
+          ]
+        : [],
+    );
+    if (controls.parentNode) {
+      const visible = new Set();
+      for (const { id, at, label, state, text } of next.shops ?? []) {
+        visible.add(id);
+        let sign = shopButtons.get(id);
+        if (!sign) {
+          sign = document.createElement("button");
+          sign.className = "astral-shop-sign";
+          sign.type = "button";
+          sign.onclick = () => onActivate("npc:" + id);
+          controls.append(sign);
+          shopButtons.set(id, sign);
+        }
         const [x, y] = tileCenter(at);
         position(sign, x - 14, y - 10);
-        sign.setAttribute("aria-label", next.shopSign);
-        sign.title = next.shopSign;
-        sign.textContent = next.shopSign.includes("打烊")
-          ? "闭"
-          : next.shopSign.includes("营业")
-            ? "开"
-            : "牌";
+        sign.setAttribute("aria-label", label + "门牌");
+        sign.title = text;
+        sign.textContent =
+          state === "closed" ? "闭" : state === "trade" ? "开" : "牌";
       }
+      for (const [id, sign] of shopButtons)
+        if (!visible.has(id)) {
+          sign.remove();
+          shopButtons.delete(id);
+        }
     }
     const roster = next.residents ?? [];
     const pending = [];
@@ -393,13 +433,7 @@ export function renderAstralPixelScene(
     const startY = south
       ? clamp(entryY, 16 + ySpan, pixelHeight - 14)
       : clamp(entryY, 16, pixelHeight - 14 - ySpan);
-    const groups = new Map();
-    for (const resident of roster) {
-      if (!resident.at) continue;
-      const cell = resident.at.join(",");
-      if (!groups.has(cell)) groups.set(cell, []);
-      groups.get(cell).push(resident.id);
-    }
+    const residentOffsets = actorOffsets(roster);
     residents = roster.map((resident, i) => {
       const [x, y] = resident.at
         ? tileCenter(resident.at)
@@ -407,11 +441,7 @@ export function renderAstralPixelScene(
             startX + (i % columns) * gap,
             startY + Math.floor(i / columns) * gap * (south ? -1 : 1),
           ];
-      const group = resident.at && groups.get(resident.at.join(","));
-      const offset =
-        group?.length > 1
-          ? (group.indexOf(resident.id) / (group.length - 1) - 0.5) * 14
-          : 0;
+      const offset = residentOffsets.get(resident.id) ?? 0;
       const actor = updateActor(resident, [x + offset, y], "resident");
       const url = astralPetPortrait(resident);
       if (actor.url !== url) {
@@ -424,18 +454,23 @@ export function renderAstralPixelScene(
       }
       return actor;
     });
-    npcs = (next.npcs ?? [])
-      .filter(({ at, state }) => at && state !== "closed")
-      .map((npc) => {
-        const [x, y] = tileCenter(npc.at);
-        const actor = updateActor(
-          npc,
-          [x, npc.state === "roost" ? y - 3 * tileSize : y],
-          "npc",
-        );
-        acceptBubble(actor, npc.bubble);
-        return actor;
-      });
+    const activeNpcs = (next.npcs ?? []).filter(
+      ({ at, state }) => at && state !== "closed",
+    );
+    const npcOffsets = actorOffsets(activeNpcs);
+    npcs = activeNpcs.map((npc) => {
+      const [x, y] = tileCenter(npc.at);
+      const actor = updateActor(
+        npc,
+        [
+          x + (npcOffsets.get(npc.id) ?? 0),
+          npc.state === "roost" ? y - 3 * tileSize : y,
+        ],
+        "npc",
+      );
+      acceptBubble(actor, npc.bubble);
+      return actor;
+    });
     const summary = next.chatSummary;
     const actor = actors.get("resident:" + summary?.speaker?.agentId);
     if (actor && Date.now() - summary.lastAtMs < 12000)

@@ -223,7 +223,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     if (runtime.config.games.enabled && runtime.agent(agentId).games.enabled)
       add("service:games", "games", "五子棋", 0, gameOperations);
   }
-  const astral = localAstralView(runtime.gaia.layoutDatabase(), view);
+  const astral = localAstralView(runtime.gaia.layoutDatabase(), view, agentId);
   for (const npc of astral.npcs) {
     entities.push({
       id: npc.id,

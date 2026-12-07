@@ -4,6 +4,14 @@ import {
   validateAstralBlueprint,
 } from "../../public/home-space/astral-blueprint.mjs";
 
+/** @template T @param {T} layout */
+export function astralGeometry(layout) {
+  if (!layout || typeof layout !== "object" || !("diy" in layout))
+    return layout;
+  const { diy, ...geometry } = layout;
+  return geometry;
+}
+
 /** @param {unknown} value @param {{allowPreset?:boolean,allowGrid?:boolean,skinKeys?:Set<string>,requiredAnchors?:string[]}} [options] */
 export function validateSavedBlueprint(
   value,

@@ -27,11 +27,15 @@ const signLabels = {
 
 /** @param {PixelBlueprint|undefined} board */
 export function astralLandmarkSigns(board) {
-  return (board?.objects ?? []).flatMap(({ id, ref, at, name }) =>
-    Object.hasOwn(signLabels, ref)
-      ? [{ id, at, label: signLabels[ref], ...(name && { name }) }]
-      : [],
-  );
+  return (board?.objects ?? []).flatMap(({ id, ref, at, name }) => {
+    if (!ref.startsWith("sign-")) return [];
+    const label =
+      signLabels[ref] ??
+      board?.definitions
+        .find((entry) => entry.id === ref)
+        ?.label?.replace(/木牌$/, "招牌");
+    return label ? [{ id, at, label, ...(name && { name }) }] : [];
+  });
 }
 
 export const astralNavigationSchema = `

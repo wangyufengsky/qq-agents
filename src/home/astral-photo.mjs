@@ -22,6 +22,7 @@ const scripts = new Set([
     "pixel-motion",
     "pixel-scene",
     "scene",
+    "sign-art",
     "tiles",
   ].map((name) => "/home-space/astral-" + name + ".mjs"),
   ...["catalog", "scene", "templates"].map(

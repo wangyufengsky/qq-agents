@@ -6,10 +6,59 @@ import {
   validateAstralContent,
 } from "../src/gaia/astral-content.mjs";
 import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
+import { adminDiyFlag, astralDiyCommand } from "../src/gaia/astral-diy.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { validateAstralTiles } from "../public/home-space/astral-tiles.mjs";
+import {
+  composeSignTile,
+  paintedSignFrame,
+  signPalette,
+  validSignRow,
+} from "../public/home-space/astral-sign-art.mjs";
 
 const sample = () => loadAstralContent().blueprints.get("tide-market");
+
+test("the sign matrix only uses locked colors and restores the unmodified preset", () => {
+  const { palette, tiles } = sample();
+  const colors = signPalette(palette);
+  assert.equal(Object.keys(colors).length, 13);
+  assert.equal(validSignRow("6.q0fvbd"), true);
+  assert.equal(validSignRow("66666661"), false);
+  assert.equal(validSignRow("66666666."), false);
+  const [base] = tiles.find(({ id }) => id === "sign-fish-0-0").frames;
+  const painted = composeSignTile(base, Array(8).fill("f......."), palette);
+  assert.equal(painted[4].slice(4, 12), "f6666666");
+  assert.equal(painted[4].slice(12), base[4].slice(12));
+  assert.equal(composeSignTile(base, null, palette), base);
+  const renamed = palette.map((color) => ({
+    ...color,
+    id: color.id + "-local",
+  }));
+  assert.deepEqual(signPalette(renamed), colors);
+  assert.deepEqual(
+    paintedSignFrame(Array(8).fill("f......."), renamed),
+    paintedSignFrame(Array(8).fill("f......."), palette),
+  );
+  const command = {
+    action: "astral.diy",
+    operation: "paint",
+    requestId: "fixture-flag",
+    expectedRevision: 1,
+    pixels: null,
+  };
+  assert.ok(
+    astralDiyCommand.safeParse({ ...command, slot: "flag:" + "a".repeat(64) })
+      .success,
+  );
+  assert.ok(
+    astralDiyCommand.safeParse({ ...command, slot: adminDiyFlag }).success,
+  );
+  assert.equal(
+    astralDiyCommand.safeParse({ ...command, slot: "flag:" + "a".repeat(65) })
+      .success,
+    false,
+  );
+});
 
 test("the tide market keeps the pier, sheltered counter and actual cart footprint connected", () => {
   const blueprint = sample();

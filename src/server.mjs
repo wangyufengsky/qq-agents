@@ -7,6 +7,7 @@ import {
   chatResident,
   savePrivateRoomDoor,
   savePublicBlueprint,
+  adminAstralDiy,
 } from "./gaia/astral-world.mjs";
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
@@ -2013,6 +2014,8 @@ export function createServer({
       }
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-npc")
         return send(astralAdminAction(runtime, await readBody(4096)));
+      if (req.method === "POST" && url.pathname === "/api/gaia/astral-diy")
+        return send(adminAstralDiy(runtime, await readBody(4096)));
       if (
         (req.method === "POST" &&
           url.pathname === "/api/gaia/astral-topology") ||
@@ -2029,6 +2032,7 @@ export function createServer({
                 error: "HOME_SCENE_INVALID",
                 anchorId: error.cause.anchorId,
                 anchorReason: error.cause.reason,
+                ...(error.cause.layout && { layout: error.cause.layout }),
               },
               400,
             );
