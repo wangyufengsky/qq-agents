@@ -29,9 +29,13 @@ import {
   astralNpcViews,
   astralShopSign,
   bindAstralMarket,
+  occupiedAstralAnchors,
 } from "./astral-npcs.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
-import { astralAvatarPosition } from "./astral-navigation.mjs";
+import {
+  astralAvatarPosition,
+  validateAstralFooting,
+} from "./astral-navigation.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
@@ -662,10 +666,18 @@ export function savePublicBlueprint(runtime, input) {
     null,
     (value) => {
       const id = data.placeId;
-      const requiredAnchors = routeAnchorIds(db, id);
-      if (value === null && !requiredAnchors.length) return value;
+      const requiredAnchors = [
+        ...new Set([
+          ...routeAnchorIds(db, id),
+          ...occupiedAstralAnchors(db, id),
+        ]),
+      ];
+      if (value === null && !requiredAnchors.length) {
+        validateAstralFooting(db, id, null);
+        return value;
+      }
       const kind = findArea(id) ? id : "island";
-      return validateSavedBlueprint(value, {
+      const blueprint = validateSavedBlueprint(value, {
         allowGrid: kind === "island",
         requiredAnchors,
         skinKeys: astralSkinKeys(kind, {
@@ -676,6 +688,8 @@ export function savePublicBlueprint(runtime, input) {
           facilityKinds: placedItems(db, id).map(({ kind }) => kind),
         }),
       });
+      validateAstralFooting(db, id, blueprint.grid ? blueprint : null);
+      return blueprint;
     },
     runtime.now(),
     {

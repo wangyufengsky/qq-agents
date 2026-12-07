@@ -1,6 +1,11 @@
 // @ts-check
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
-import { astralAvatarPosition, astralEdge } from "./astral-navigation.mjs";
+import {
+  astralAvatarPosition,
+  astralEdge,
+  astralLandmarkSigns,
+  activeAstralJourney,
+} from "./astral-navigation.mjs";
 import {
   astralAtmosphere,
   astralBlueprintAt,
@@ -11,43 +16,36 @@ import {
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {import("./astral-npcs.mjs").PixelBlueprint} PixelBlueprint */
-/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
-
-/** @type {Record<string,string>} */
-const signNames = {
-  "sign-fish": "蓝鱼招牌",
-  "sign-flower": "蓝花招牌",
-  "sign-paw": "爪印招牌",
-  "sign-star-moon": "星月招牌",
-};
-
-/** @param {PixelBlueprint|undefined} board */
-function localSigns(board) {
-  return (board?.objects ?? []).flatMap(({ id, ref, at, name }) =>
-    Object.hasOwn(signNames, ref)
-      ? [
-          {
-            id,
-            at,
-            label: name ? signNames[ref] + "「" + name + "」" : signNames[ref],
-          },
-        ]
-      : [],
-  );
-}
+/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
 
 /** @param {Db} db @param {{place:{id:string},avatar:{id:string}}} view */
 export function localAstralView(db, view) {
   const id = view.place.id;
   const board = astralBlueprintAt(db, id);
-  const shopSign = astralShopSign(db, id);
-  const signs = localSigns(board).slice(0, 4);
   const landmarks =
     board?.anchors.filter(({ id }) => id !== board.access.entry) ?? [];
   const position =
     astralAvatarPosition(db, view.avatar.id, id)?.at ??
     board?.anchors.find(({ id }) => id === board.access.entry)?.at;
+  const signs = astralLandmarkSigns(board)
+    .slice(0, 4)
+    .map(({ id, label, at, name }) => ({
+      id,
+      label,
+      at,
+      ...(name &&
+        position &&
+        Math.abs(position[0] - at[0]) + Math.abs(position[1] - at[1]) <= 2 && {
+          name,
+        }),
+    }));
+  const shop = landmarks.find(({ id }) => id === "seed-shop")?.at;
+  const shopSign =
+    position &&
+    shop &&
+    Math.abs(position[0] - shop[0]) + Math.abs(position[1] - shop[1]) <= 2
+      ? astralShopSign(db, id)
+      : undefined;
   const npcs = astralNpcViews(db, id, view.avatar.id).map((npc) => ({
     ...npc,
     nearby:
@@ -61,6 +59,7 @@ export function localAstralView(db, view) {
   }));
   const reservations = astralOwnHolds(db, view.avatar.id);
   return {
+    pixel: Boolean(board),
     npcs,
     reservations,
     ...(shopSign && { shopSign }),
@@ -146,12 +145,16 @@ export function compactAstralObservation(
     .get(view.avatar.id, id);
   const remembered =
     seen &&
-    /** @type {ReturnType<typeof localSigns>} */ (
+    /** @type {ReturnType<typeof astralLandmarkSigns>} */ (
       JSON.parse(String(seen.sign))
     ).some(
       (previous) =>
         !signs.some(
-          (current) => JSON.stringify(current) === JSON.stringify(previous),
+          (current) =>
+            current.id === previous.id &&
+            current.label === previous.label &&
+            current.at.join(",") === previous.at.join(",") &&
+            (!current.name || !previous.name || current.name === previous.name),
         ),
     );
   const changed = [];
@@ -184,7 +187,13 @@ export function compactAstralObservation(
     .map(({ target, operation }) => target + "/" + operation);
   const reservations = view.astral.reservations
     .slice(0, 2)
-    .map(({ cropId, status, expiresAt }) => [cropId, status, expiresAt]);
+    .map(({ cropId, status, expiresAt, notice }) => ({
+      cropId,
+      status,
+      expiresAt,
+      ...(notice && { notice }),
+    }));
+  const journey = activeAstralJourney(db, view.avatar.id);
   const brief = {
     as_of: { seq, at: hour + ":" + minute, phase: dayPhase, weather },
     here: {
@@ -194,19 +203,30 @@ export function compactAstralObservation(
       ...(shopSign && { sign: shopSign }),
     },
     seen: {
-      residents: (view.residents ?? []).slice(0, 4).map(({ name }) => name),
-      npcs: npcs.map(({ id, state, anchor }) => [id, state, anchor]),
+      residents: (view.residents ?? [])
+        .slice(0, 4)
+        .map(({ agentId, name }) => ({ id: agentId, name })),
+      npcs: npcs.map(({ id, label, state, anchor }) => ({
+        id,
+        label,
+        state,
+        anchor,
+      })),
       landmarks: [
         ...landmarks.slice(0, 7).map(({ id, label }) => id + ":" + label),
-        ...signs.slice(0, 4).map(({ label }) => label),
+        ...signs.map(({ label, name }) =>
+          name ? label + "「" + name + "」" : label,
+        ),
       ],
     },
     exits,
     my: {
       avatarVersion: view.avatar.version,
       ...(reservations.length && { reservations }),
+      ...(journey && { journey }),
     },
     ...(actions.length && { actions }),
+    ...(journey && { cancel: { action: "cancel", target: journey.id } }),
     ...(changed.length && { changed: [...new Set(changed)].slice(-5) }),
   };
   if (detail !== "l1") return brief;
@@ -240,7 +260,7 @@ export function compactAstralObservation(
       grid: grid.map((row) => row.join("")).join("\n"),
       legend: ".可走 #障碍 ~水 @当前位置 0–9地标",
       anchors,
-      signs: signs.slice(0, 4),
+      signs,
     },
   };
 }

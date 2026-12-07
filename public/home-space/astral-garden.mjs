@@ -132,16 +132,17 @@ export function openAstralGardenPlot({
     onClose();
   }
 
-  close.onclick = () => dialog.close();
+  close.onclick = dispose;
   content.onclick = (event) => {
     const button = event.target.closest("[data-garden-act]");
     if (button) void request(gardenActionFrom(button, garden));
   };
   dialog.addEventListener("cancel", (event) => {
-    if (close.disabled) event.preventDefault();
+    event.preventDefault();
+    if (!close.disabled) dispose();
   });
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog && !close.disabled) dialog.close();
+    if (event.target === dialog && !close.disabled) dispose();
   });
   dialog.addEventListener("close", dispose);
   dialog.showModal();

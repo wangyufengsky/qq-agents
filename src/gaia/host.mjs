@@ -38,11 +38,7 @@ import {
 import { readWorldDatabase } from "./storage.mjs";
 import { registeredWorldId } from "./host-identity.mjs";
 import { compactAstralObservation } from "./observe-compact.mjs";
-import {
-  marketPlace,
-  restoreAstralMarket,
-  runAstralNpcTurn,
-} from "./astral-npcs.mjs";
+import { restoreAstralMarket, runAstralNpcTurn } from "./astral-npcs.mjs";
 
 export class GaiaHost {
   /** @type {WorldKernel | undefined} */
@@ -314,10 +310,7 @@ export class GaiaHost {
       const summary =
         options.detail !== "full" &&
         !options.itemAfter &&
-        (options.detail ||
-          view.astral.landmarks.length ||
-          view.astral.npcs.length ||
-          (view.place.id === "garden" && marketPlace(world.db)));
+        (options.detail || view.astral.pixel);
       const events =
         summary && options.sinceSeq !== undefined
           ? this.visibleEventsFor(agentId, options.sinceSeq, 100)

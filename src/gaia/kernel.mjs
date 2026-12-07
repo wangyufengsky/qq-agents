@@ -679,10 +679,13 @@ export class WorldKernel {
             !event.type.startsWith("resident.") &&
             ![
               "astral.npc-reserved",
+              "astral.npc-reservation-waiting",
               "astral.npc-traded",
               "astral.npc-addressed",
               "astral.bird-fed",
             ].includes(event.type) &&
+            (event.type !== "astral.npc-hold-ready" ||
+              event.entityId === view.avatar.id) &&
             event.placeId === view.place.id &&
             (event.entityId === null ||
               visible.has(/** @type {string} */ (event.entityId))),

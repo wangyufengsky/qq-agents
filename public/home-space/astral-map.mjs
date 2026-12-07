@@ -209,10 +209,26 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
         JSON.stringify([prior.plots, prior.facilities])
       )
         scene.replaceWith(previewScene(renderer, place, Boolean(parent)));
-      else if (
-        JSON.stringify(place.residents) !== JSON.stringify(prior.residents)
-      )
-        renderer.updateAstralSceneResidents(scene, place.residents);
+      else {
+        const moved =
+          JSON.stringify(place.residents) !== JSON.stringify(prior.residents);
+        const visual = ({ npcs, weather, dayPhase, shopSign }) => [
+          npcs,
+          weather,
+          dayPhase,
+          shopSign,
+        ];
+        const changed =
+          JSON.stringify(visual(place)) !== JSON.stringify(visual(prior));
+        if (scene.classList.contains("astral-pixel-scene")) {
+          if (moved || changed)
+            renderer.updateAstralSceneActivity(scene, place);
+        } else {
+          if (moved)
+            renderer.updateAstralSceneResidents(scene, place.residents);
+          if (changed) renderer.updateAstralSceneActivity(scene, place);
+        }
+      }
     }
     for (const [id, island] of islands) {
       const { name, kind } = places.get(id);

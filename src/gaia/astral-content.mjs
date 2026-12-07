@@ -45,6 +45,7 @@ const personality = z.union([
 const character = {
   traits: personality.optional(),
   actions: actions.optional(),
+  persona: z.string().min(1).max(200).optional(),
 };
 const routine = z.strictObject({
   hour: z.number().int().min(0).max(23),
@@ -347,6 +348,7 @@ export function validateAstralContent(input) {
         throw Error("character · " + entry.id + " 需要二性格配置");
       resolvedCharacters.push({
         ...entry,
+        persona: entry.persona ?? (template ? template.persona : undefined),
         traits: selection,
         traitPairs: legalTraitPairs(selection, entry.id),
         actions,

@@ -3,6 +3,7 @@
   "templates": [
     {
       "id": "market-host",
+      "persona": "经营自己的摊位，听懂客人的需要，按柜台真实余货和账本回话。",
       "traits": { "from": ["warm", "curious", "kind"] }
     }
   ],

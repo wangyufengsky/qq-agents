@@ -17,6 +17,8 @@ import { parseGardenAction } from "../home/garden-service.mjs";
 import {
   consumeGardenHarvest,
   creditGardenStock,
+  gardenSeedAvailable,
+  gardenTurnUsed,
   gardenReceiptActorMatches,
   postGardenBalance,
   readGardenEconomy,
@@ -286,7 +288,7 @@ function transactGardenProperty(
     case "buy_seed": {
       const crop = settings.crops[action.cropId];
       if (!crop) throw Error("GARDEN_CROP_UNKNOWN");
-      if (!crop.enabled || !crop.market) throw Error("GARDEN_SEED_UNAVAILABLE");
+      if (!gardenSeedAvailable(crop)) throw Error("GARDEN_SEED_UNAVAILABLE");
       if (crop.seedPrice * action.quantity !== action.price)
         throw Error("GARDEN_PRICE_CHANGED");
       postGardenBalance(db, {
@@ -342,6 +344,11 @@ function transactGardenProperty(
     case "merchant_buy":
     case "merchant_buy_fertilizer": {
       const event = currentMerchant(db, day, action.eventId);
+      if (action.kind === "merchant_buy") {
+        const crop = settings.crops[action.cropId];
+        if (!crop || !gardenSeedAvailable(crop))
+          throw Error("GARDEN_SEED_UNAVAILABLE");
+      }
       const offer =
         action.kind === "merchant_buy"
           ? event.seedOffers?.find(
@@ -601,13 +608,7 @@ export function performGardenPropertyAction(
       throw Error("GARDEN_PAUSED");
     if (actor.kind === "agent") {
       if (!actor.turnId) throw Error("GARDEN_TURN_REQUIRED");
-      const used = db
-        .prepare(
-          `SELECT count(*) n FROM property_garden_actions
-        WHERE actor_kind='agent' AND actor_id=? AND turn_id=? AND action<>'set_board_note'`,
-        )
-        .get(actor.id, actor.turnId);
-      if (Number(used?.n) >= settings.turnLimit)
+      if (gardenTurnUsed(db, actor.id, actor.turnId) >= settings.turnLimit)
         throw Error("GARDEN_TURN_LIMIT");
     }
     if (!world.settleActionTime()) return null;

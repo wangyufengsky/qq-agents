@@ -19,11 +19,8 @@ export function buildNpcCardModel(world, place, id) {
   const npc = location?.npcs.find((entry) => entry.id === id);
   if (!npc) return undefined;
   const local = location.id === place.id;
-  const trading =
-    local &&
-    npc.state === "trade" &&
-    npc.offer?.price != null &&
-    !world.marketPaused;
+  const open = local && npc.state === "trade" && !world.marketPaused;
+  const trading = open && npc.offer?.sellable;
   const hold = npc.holds?.find(({ status }) => status === "held");
   const state =
     npc.state === "trade" && npc.anchor === "tea-stall"
@@ -38,7 +35,7 @@ export function buildNpcCardModel(world, place, id) {
     placeId: location.id,
     location: location.name,
     local,
-    sign: place.shopSign,
+    sign: npc.offer ? place.shopSign : undefined,
     holds: npc.holds,
     offer: local ? npc.offer : undefined,
     bubble: local ? npc.bubble : undefined,
@@ -57,12 +54,15 @@ export function buildNpcCardModel(world, place, id) {
               local &&
               ["trade", "settling", "walking"].includes(npc.state) &&
               !world.marketPaused,
-            reserve: trading && npc.offer.quantity > 0 && !hold,
+            reserve:
+              trading &&
+              !hold &&
+              !npc.holds?.some(({ status }) => status === "waiting"),
             buy: trading && npc.offer.quantity > 0,
             collect:
               local &&
               Boolean(hold) &&
-              (trading || (npc.state === "settling" && !world.marketPaused)),
+              (open || (npc.state === "settling" && !world.marketPaused)),
           },
   };
 }

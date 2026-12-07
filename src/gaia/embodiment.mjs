@@ -9,6 +9,7 @@ import {
 import { connectLivingToRoom } from "./community-routes.mjs";
 import { npcInteraction, npcInteractionResult } from "./astral-npcs.mjs";
 import {
+  activeAstralJourney,
   finishAstralJourney,
   interruptAstralJourney,
   moveCommand,
@@ -579,7 +580,10 @@ export class Embodiment {
     const activity = this.#ownActivity(avatar.id);
     /** @type {Affordance[]} */
     const availableActions = [];
-    if (activity)
+    const journey = activeAstralJourney(this.db, avatar.id);
+    if (journey)
+      availableActions.push({ action: "cancel", target: journey.id });
+    else if (activity)
       availableActions.push({ action: "cancel", target: activity.id });
     else {
       for (const exit of exits)
@@ -686,6 +690,7 @@ export class Embodiment {
       })),
       availableActions,
       ...(activity && { activity: activityView(activity) }),
+      ...(journey && { journey }),
       facts,
     };
     return {

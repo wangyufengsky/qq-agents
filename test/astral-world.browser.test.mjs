@@ -254,6 +254,15 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     releaseArt.resolve();
     await plotDialog.getByRole("button", { name: "浇水" }).waitFor();
     await page.locator('#astral-place [data-plot="1"] image').waitFor();
+    // Native close events can be postponed by a busy browser while the
+    // closed dialog is already hidden and the plot can be focused again.
+    await plotDialog.evaluate((node) =>
+      node.addEventListener(
+        "close",
+        (event) => event.stopImmediatePropagation(),
+        { capture: true, once: true },
+      ),
+    );
     await page.keyboard.press("Escape");
     await plotDialog.waitFor({ state: "hidden" });
   } finally {

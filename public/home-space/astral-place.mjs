@@ -187,18 +187,23 @@ export function createAstralPlace({
       }
       const receipt = await response.json();
       const reason = receipt.reason ?? receipt.error;
-      if (receipt.status || (reason && reason !== "GAIA_BACKLOG_PENDING"))
+      if (
+        npcCommand === sent &&
+        (receipt.status || (reason && reason !== "GAIA_BACKLOG_PENDING"))
+      )
         npcCommand = undefined;
       await data.refresh();
       if (routePlace() !== place || activeNpcId !== id || !placeView) return;
       placeView.npcFeedback.textContent =
         receipt.status === "succeeded"
           ? (receipt.message ??
-            (operation === "reserve"
-              ? "留货已记账。"
-              : operation === "collect"
-                ? "预留已结清。"
-                : "已完成。"))
+            (receipt.reservation?.status === "waiting"
+              ? "缺货待补，补货后会确认留货。"
+              : operation === "reserve"
+                ? "留货已记账。"
+                : operation === "collect"
+                  ? "预留已结清。"
+                  : "已完成。"))
           : ({
               GARDEN_BALANCE_LOW: "花园余额不足。",
               GARDEN_STOCK_UNAVAILABLE: "可用库存已用完。",
@@ -256,20 +261,30 @@ export function createAstralPlace({
       { class: "astral-npc-status", "aria-live": "polite" },
       [model.state, model.location].filter(Boolean).join(" · "),
     );
-    const reservations = (model.holds ?? []).map(({ status }) =>
-      element(
-        "li",
-        {},
-        "蓝雨绣球 · " +
-          { held: "已留货", collected: "已结清", expired: "已过期" }[status],
-      ),
+    const reservations = (model.holds ?? []).map(
+      ({ status, name, cropId, notice }) =>
+        element(
+          "li",
+          {},
+          (name ?? cropId) +
+            " · " +
+            {
+              held: "已留货",
+              collected: "已结清",
+              expired: "已过期",
+              waiting: "等待补货",
+            }[status] +
+            (notice ? " · " + notice : ""),
+        ),
     );
     const actions = element("div", { class: "astral-actions" });
     for (const [operation, allowed] of Object.entries(model.actions)) {
       const button = element(
         "button",
         { type: "button", "data-npc-operation": operation },
-        npcActionLabels[operation],
+        operation === "reserve" && !model.offer?.quantity
+          ? "缺货待补"
+          : npcActionLabels[operation],
       );
       button.disabled = !allowed;
       button.onclick = () => void useNpc(place.id, model.id, operation);
@@ -987,7 +1002,10 @@ export function createAstralPlace({
   function update(id, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
-    if (enteringPlace) activeNpcId = undefined;
+    if (enteringPlace) {
+      activeNpcId = undefined;
+      npcCommand = undefined;
+    }
     let heading;
     let place = current.viewPlaces.get(id);
     if (!place) {

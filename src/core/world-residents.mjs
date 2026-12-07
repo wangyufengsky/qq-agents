@@ -355,7 +355,7 @@ export class WorldResidents {
               modelBatchSize - adminSpeech.length,
               { exclude },
             )
-          : { heard: [], arrivals: [] };
+          : { heard: [], arrivals: [], notices: [] };
       // A waiting resident reply still opens an ordinary turn behind passive
       // administrator chatter. Keep the rest of the batch in receipt order.
       if (
@@ -369,16 +369,22 @@ export class WorldResidents {
           1,
           { ordinaryOnly: true },
         );
-        if (ordinary.heard.length || ordinary.arrivals.length) {
+        if (
+          ordinary.heard.length ||
+          ordinary.arrivals.length ||
+          ordinary.notices.length
+        ) {
           batch.heard.pop();
           batch.heard.push(...ordinary.heard);
           batch.arrivals.push(...ordinary.arrivals);
+          batch.notices.push(...ordinary.notices);
         }
       }
       const heard = [...adminSpeech, ...batch.heard].sort(
         (a, b) => a.eventSeq - b.eventSeq,
       );
       const arrivals = batch.arrivals;
+      const notices = batch.notices;
       const life =
         useSharedModelBudget && worldLife && r.subject.lifeHasPriority(agent)
           ? r.gaiaLife.next(agent)
@@ -387,6 +393,7 @@ export class WorldResidents {
         adminSpeech.length ||
         batch.heard.some((item) => !item.speaker.administrator) ||
         arrivals.length ||
+        notices.length ||
         hasRoomKnocks ||
         life;
       if (
@@ -420,6 +427,7 @@ export class WorldResidents {
         useSharedModelBudget,
         heard: heard.map(({ wakePlan: _wakePlan, ...item }) => item),
         arrivals,
+        notices,
         hasRoomKnocks,
         worldFloor: adminSpeech.flatMap(({ eventSeq, wakePlan }) =>
           wakePlan
@@ -437,7 +445,9 @@ export class WorldResidents {
               ]
             : [],
         ),
-        signalIds: [...heard, ...arrivals].map(({ eventSeq }) => eventSeq),
+        signalIds: [...heard, ...arrivals, ...notices].map(
+          ({ eventSeq }) => eventSeq,
+        ),
         admission: {
           used,
           budgetAt: used ? since : now,
@@ -553,7 +563,7 @@ export class WorldResidents {
   }
 
   appendPrompt(ctx) {
-    const { world, presence, heard, arrivals, local, signalIds } =
+    const { world, presence, heard, arrivals, notices, local, signalIds } =
       ctx.worldTurn;
     this.assertVisit(ctx);
     const venue = this.presence(ctx.agentId);
@@ -650,6 +660,7 @@ export class WorldResidents {
             }
           : undefined,
         arrivals,
+        ...(notices?.length && { notices }),
         local: currentLocal.length ? currentLocal : undefined,
         door: doorState,
       }) +

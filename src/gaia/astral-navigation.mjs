@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { astralBlueprintAt, marketPlace } from "./astral-npcs.mjs";
 import {
+  AstralTileLayoutError,
   pixelPath,
   pixelWalkable,
 } from "../../public/home-space/astral-tiles.mjs";
@@ -14,6 +15,23 @@ import { worldRequestIdPattern } from "./request-id.mjs";
 /** @typedef {{place:string,path:number[][]|undefined,mode:"walk"|"quick",arrival:number,edges:Leg[]}} Plan */
 /** @typedef {Plan & {origin:string,version:number,started:number}} Journey */
 /** @typedef {import("./astral-npcs.mjs").PixelBlueprint} PixelBlueprint */
+
+/** @type {Record<string,string>} */
+const signLabels = {
+  "sign-fish": "蓝鱼招牌",
+  "sign-flower": "蓝花招牌",
+  "sign-paw": "爪印招牌",
+  "sign-star-moon": "星月招牌",
+};
+
+/** @param {PixelBlueprint|undefined} board */
+export function astralLandmarkSigns(board) {
+  return (board?.objects ?? []).flatMap(({ id, ref, at, name }) =>
+    Object.hasOwn(signLabels, ref)
+      ? [{ id, at, label: signLabels[ref], ...(name && { name }) }]
+      : [],
+  );
+}
 
 export const astralNavigationSchema = `
 CREATE TABLE IF NOT EXISTS astral_avatar_positions (
@@ -237,27 +255,41 @@ export function planAstralMove(db, avatar, action, at, direct) {
   /** @type {number[][]|undefined} */
   let path;
   if (board) {
-    const end = Array.isArray(target)
-      ? target
-      : exit(
-          board,
-          anchor ??
-            toAnchor ??
-            (direct
-              ? undefined
-              : board.anchors.find(
-                  ({ id, label }) => id === target || label === target,
-                )?.id),
-        );
-    if (
-      !direct &&
-      !qualified &&
-      !Array.isArray(target) &&
-      !board.anchors.some(({ id, label }) => id === target || label === target)
-    )
-      return undefined;
-    if (!start || !end || !(path = pixelPath(pixelWalkable(board), start, end)))
-      return undefined;
+    if (!start) return undefined;
+    const walkable = pixelWalkable(board);
+    const landmark =
+      anchor ??
+      (typeof target === "string" && !direct
+        ? board.anchors.find(
+            ({ id, label }) => id === target || label === target,
+          )?.id
+        : undefined);
+    const sign =
+      !landmark &&
+      astralLandmarkSigns(board).find(
+        ({ id, label }) => id === target || label === target,
+      );
+    if (sign) {
+      const [x, y] = sign.at;
+      for (const at of [
+        [x + 1, y],
+        [x - 1, y],
+        [x, y + 1],
+        [x, y - 1],
+      ]) {
+        const candidate = pixelPath(walkable, start, at);
+        if (candidate && (!path || candidate.length < path.length))
+          path = candidate;
+      }
+    } else {
+      const end = Array.isArray(target)
+        ? target
+        : direct || qualified || landmark
+          ? exit(board, landmark || toAnchor)
+          : undefined;
+      if (end) path = pixelPath(walkable, start, end);
+    }
+    if (!path) return undefined;
   } else if (!direct) return undefined;
   if (mode === "walk") arrival += Math.max(0, (path?.length ?? 1) - 1) * 450;
   return { place: from, path, mode, arrival, edges };
@@ -265,12 +297,30 @@ export function planAstralMove(db, avatar, action, at, direct) {
 
 /** @param {Db} db @param {string} avatar @param {number} at */
 export function interruptAstralJourney(db, avatar, at) {
+  const current = db
+    .prepare(
+      `SELECT e.place_id AS place,j.plan FROM astral_avatar_journeys j
+    JOIN entities e ON e.id=j.avatar WHERE j.avatar=?`,
+    )
+    .get(avatar);
+  if (!current) return undefined;
+  const plan = /** @type {Journey} */ (JSON.parse(String(current.plan)));
+  const place = String(current.place);
+  const position =
+    plan.mode === "walk" && plan.origin === plan.place
+      ? astralAvatarPosition(db, avatar, place)?.at
+      : undefined;
   const row = db
     .prepare(
       "DELETE FROM astral_avatar_journeys WHERE avatar=? RETURNING request_id",
     )
     .get(avatar);
   if (row) {
+    if (position)
+      setAstralAvatarPosition(db, avatar, place, {
+        path: [position],
+        mode: "walk",
+      });
     db.prepare(
       "UPDATE avatar_receipts SET result=json_patch(result,?) WHERE avatar_id=? AND request_id=?",
     ).run(
@@ -280,6 +330,79 @@ export function interruptAstralJourney(db, avatar, at) {
     );
   }
   return row && String(row.request_id);
+}
+
+/** @param {Db} db @param {string} avatar */
+export function activeAstralJourney(db, avatar) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='astral_avatar_journeys'",
+      )
+      .get()
+  )
+    return undefined;
+  const row = db
+    .prepare(
+      "SELECT request_id,due_ms,plan FROM astral_avatar_journeys WHERE avatar=?",
+    )
+    .get(avatar);
+  if (!row) return undefined;
+  const plan = /** @type {Journey} */ (JSON.parse(String(row.plan)));
+  return {
+    id: String(row.request_id),
+    mode: plan.edges.some(({ edge }) => edge.requiresBoat) ? "boat" : plan.mode,
+    destination: plan.place,
+    dueAt: Number(row.due_ms),
+  };
+}
+
+/** @param {Db} db @param {string} place @param {PixelBlueprint|null} board */
+export function validateAstralFooting(db, place, board) {
+  const positions = db
+    .prepare(
+      `SELECT p.x,p.y FROM astral_avatar_positions p
+    JOIN avatars a ON a.entity_id=p.avatar WHERE p.place_id=? AND a.resident_active=1`,
+    )
+    .all(place)
+    .map(({ x, y }) => [Number(x), Number(y)]);
+  for (const { plan } of db
+    .prepare(
+      `SELECT plan FROM astral_avatar_journeys
+    WHERE json_extract(plan,'$.place')=? OR json_extract(plan,'$.origin')=?`,
+    )
+    .all(place, place)) {
+    const journey = /** @type {Journey} */ (JSON.parse(String(plan)));
+    if (journey.place === place) positions.push(...(journey.path ?? []));
+  }
+  for (const { journey } of db
+    .prepare(
+      "SELECT journey FROM astral_npcs WHERE place_id=? AND journey IS NOT NULL",
+    )
+    .all(place)) {
+    const path = /** @type {{path?:number[][]}} */ (JSON.parse(String(journey)))
+      .path;
+    if (path) positions.push(...path);
+  }
+  if (!positions.length) return;
+  const walkable = board && pixelWalkable(board);
+  const start = board?.anchors.find(({ id }) => id === board.access.entry)?.at;
+  const blockedCells = positions.filter(
+    (at) => !walkable || !start || !pixelPath(walkable, start, at),
+  );
+  if (blockedCells.length)
+    throw Error("HOME_SCENE_INVALID", {
+      cause: new AstralTileLayoutError({
+        ok: false,
+        blocked: blockedCells.map((at) => ({
+          reason: "unreachable",
+          id: "resident-position",
+          at,
+        })),
+        blockedCells,
+        suggest: ["保留在场居民和进行中行程的可走格，或等行程结束后再发布。"],
+      }),
+    });
 }
 
 /** @param {Db} db @param {string|null} sender @param {string} place @param {string} callee @param {number} at */
