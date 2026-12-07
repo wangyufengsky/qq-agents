@@ -15,7 +15,7 @@ import {
 } from "./astral-npcs.mjs";
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 import { HomeStore } from "../home/store.mjs";
-import { publicBlueprintKey } from "./astral-topology.mjs";
+import { publicBlueprintKey } from "./astral-topology-store.mjs";
 import { astralDecorationKind, astralDiyAppearance } from "./astral-diy.mjs";
 import { signPalette } from "../../public/home-space/astral-sign-art.mjs";
 

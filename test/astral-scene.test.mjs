@@ -31,6 +31,8 @@ test("macro art consumes public geometry and route style without local actor or 
       npcs: [{ at: [10, 5] }],
       residents: [{ at: [4, 7] }],
       shops: [{ text: "private sign", holds: [{ id: "personal hold" }] }],
+      shopSign: "private sign",
+      shopSigns: [{ text: "private sign" }],
       surfaces: [{ text: "local-only note" }],
       chatSummary: { preview: "unshared text" },
       blueprint: {

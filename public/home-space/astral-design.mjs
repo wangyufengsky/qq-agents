@@ -64,12 +64,16 @@ export function openAstralDesign({
   const close = button("关闭");
   const reload = button("重新读取当前版本");
   tools.append(preview, save, clear, reload, close);
+  const template = button("载入内置样板：潮汐市集");
+  if (place.kind === "island") tools.prepend(template);
   dialog.append(heading, hint, field, stage, comparison, tools, status);
   document.getElementById("astral-home").append(dialog);
 
   const controller = new AbortController();
   let pending;
   let sending = false;
+  let loadingTemplate = false;
+  let templateDraft = false;
   let conflict = false;
   let committed;
   let draft;
@@ -135,15 +139,17 @@ export function openAstralDesign({
     }
   }
   function updateControls() {
-    field.disabled = sending;
-    preview.disabled = sending;
+    const busy = sending || loadingTemplate;
+    field.disabled = busy;
+    preview.disabled = busy;
+    template.disabled = busy;
     save.disabled =
-      sending || conflict || committed !== undefined || !field.value.trim();
+      busy || conflict || committed !== undefined || !field.value.trim();
     clear.disabled =
-      sending || conflict || committed !== undefined || !place.blueprint;
+      busy || conflict || committed !== undefined || !place.blueprint;
     close.disabled = sending;
-    reload.hidden = !conflict;
-    reload.disabled = sending;
+    reload.hidden = !conflict && !templateDraft;
+    reload.disabled = busy;
   }
 
   async function send(blueprint) {
@@ -210,6 +216,7 @@ export function openAstralDesign({
     comparison.hidden = false;
   }
   reload.onclick = async () => {
+    const keepDraft = conflict;
     sending = true;
     updateControls();
     try {
@@ -217,9 +224,17 @@ export function openAstralDesign({
       original = formatted(place.blueprint);
       conflict = false;
       pending = undefined;
-      showCurrent();
-      status.textContent =
-        "已读取当前版本，原草稿仍在输入框内。核对后可重新预览和保存。";
+      if (keepDraft) {
+        showCurrent();
+        status.textContent =
+          "已读取当前版本，原草稿仍在输入框内。核对后可重新预览和保存。";
+      } else {
+        comparison.hidden = true;
+        field.value = original;
+        templateDraft = false;
+        paint(place.blueprint);
+        status.textContent = "已恢复当前已保存的图纸。";
+      }
     } catch {
       if (!controller.signal.aborted)
         status.textContent = "暂时无法重新读取，请检查登录状态后重试。";
@@ -230,12 +245,42 @@ export function openAstralDesign({
   };
 
   field.addEventListener("input", updateControls);
-  preview.onclick = () => {
+  function previewDraft() {
     try {
       paint(read());
       status.textContent = "预览已更新。";
     } catch (error) {
       showError(error);
+    }
+  }
+  preview.onclick = previewDraft;
+  template.onclick = async () => {
+    loadingTemplate = true;
+    updateControls();
+    status.textContent = "正在读取内置样板…";
+    try {
+      const response = await fetch(
+        "/api/gaia/astral-blueprint-templates?id=tide-market",
+        {
+          headers: { "x-admin-token": token },
+          cache: "no-store",
+          signal: homeRequestSignal(controller.signal),
+        },
+      );
+      if (!dialog.open || controller.signal.aborted) return;
+      if (projectionAccessDenied(response)) return onInvalid();
+      if (!response.ok) throw Error();
+      const { blueprint } = await response.json();
+      if (!dialog.open || controller.signal.aborted) return;
+      field.value = formatted(blueprint);
+      templateDraft = true;
+      previewDraft();
+    } catch {
+      if (dialog.open && !controller.signal.aborted)
+        status.textContent = "内置样板读取失败，请重试。";
+    } finally {
+      loadingTemplate = false;
+      updateControls();
     }
   };
   save.onclick = () => {

@@ -8,6 +8,7 @@ import {
   pixelWalkable,
 } from "../../public/home-space/astral-tiles.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
+import { astralTilePoint } from "./astral-tile-point.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{kind?:string,requiresBoat?:boolean,travelSeconds?:number,openWhen?:string,fromAnchorId?:string,toAnchorId?:string}} Edge */
@@ -64,7 +65,7 @@ export const moveCommand = z.strictObject({
       .min(1)
       .max(128)
       .refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value)),
-    z.tuple([z.number().int().min(0).max(19), z.number().int().min(0).max(11)]),
+    astralTilePoint,
   ]),
   expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   mode: z.enum(["quick", "walk"]).optional(),

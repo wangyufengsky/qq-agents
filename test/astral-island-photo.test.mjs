@@ -145,18 +145,69 @@ test("publishing the pixel market drives the live scene and the current-island P
   const rejected = await update(bad);
   assert.equal(rejected.status, 400);
   assert.equal((await rejected.json()).layout.ok, false);
-  await page.goto(base + "/home-space/#place/" + encodeURIComponent(placeId));
-  await page.locator("[data-astral-design-trigger]").click();
+  const marketUrl = base + "/home-space/#place/" + encodeURIComponent(placeId);
+  await page.goto(marketUrl);
+  const launcher = page.locator("[data-astral-design-trigger]");
+  const loadTemplate = page.getByRole("button", {
+    name: "载入内置样板：潮汐市集",
+  });
+  const editor = page.locator(".astral-design");
   const field = page.getByRole("textbox", { name: "星屿图纸 JSON" });
+  const templateUrl = /astral-blueprint-templates\?id=tide-market$/;
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    const gate = Promise.withResolvers();
+    window.releaseAstralTemplate = gate.resolve;
+    window.fetch = async (url, options) => {
+      if (
+        typeof url !== "string" ||
+        !url.endsWith("astral-blueprint-templates?id=tide-market")
+      )
+        return fetch(url, options);
+      // Deliver the original response after the editor has closed.
+      window.fetch = fetch;
+      const response = await fetch(url, { ...options, signal: undefined });
+      await gate.promise;
+      return response;
+    };
+  });
+  await launcher.click();
+  const previousField = await field.elementHandle();
+  const requested = page.waitForResponse(templateUrl);
+  await loadTemplate.click();
+  assert.equal((await requested).status(), 200);
+  await editor.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.goto(base + "/home-space/#place/living");
+  await page.getByRole("heading", { name: "公共客厅", exact: true }).waitFor();
+  await launcher.click();
+  await field.fill("另一个场所的草稿");
+  await page.evaluate(() => window.releaseAstralTemplate());
+  assert.equal(await field.inputValue(), "另一个场所的草稿");
+  assert.equal(await previousField.evaluate((node) => node.value), "");
+  page.once("dialog", (prompt) => prompt.accept());
+  await editor.getByRole("button", { name: "关闭", exact: true }).click();
+
+  await page.goto(marketUrl);
+  await launcher.click();
   await field.fill(JSON.stringify(bad));
   await page.getByRole("button", { name: "预览图纸" }).click();
   await page.getByText(/受影响的格子.*\(9, 0\)/).waitFor();
   await page
     .locator('.astral-design-preview [data-kind="blocked"] [data-cell="9,0"]')
     .waitFor();
-  await field.fill(JSON.stringify(blueprint));
-  await page.getByRole("button", { name: "预览图纸" }).click();
+  await loadTemplate.click();
+  await editor.getByText("预览已更新。", { exact: true }).waitFor();
   await page.locator(".astral-design-preview canvas").waitFor();
+  assert.deepEqual(JSON.parse(await field.inputValue()), blueprint);
+  assert.equal(
+    astralCurrentPublicIsland(f.runtime, f.ctx.agentId).place.blueprintRevision,
+    0,
+  );
+  await editor.getByRole("button", { name: "重新读取当前版本" }).click();
+  await editor.getByText("已恢复当前已保存的图纸。", { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), "");
+  await loadTemplate.click();
+  await editor.getByText("预览已更新。", { exact: true }).waitFor();
   await page.getByRole("button", { name: "保存图纸" }).click();
   const canvas = page.locator("#astral-place .astral-stage canvas");
   await page.waitForFunction(

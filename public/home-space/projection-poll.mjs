@@ -187,9 +187,13 @@ export function createProjectionPoll({ root, read, clear, onHide }) {
     (root.querySelector("dialog[open]") || root).append(notice);
   }
 
-  async function refresh() {
+  async function refresh({ afterWrite = false } = {}) {
     if (document.hidden) return;
-    if (request) return request.done;
+    if (request) {
+      if (!afterWrite) return request.done;
+      // A read started before the write cannot confirm the new state.
+      abandonRequest();
+    }
     clearTimeout(timer);
     const controller = new AbortController();
     // Queue the read so invalidation can always identify and cancel this request.

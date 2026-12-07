@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 const request = z
   .strictObject({
     expectedRevision: z
@@ -62,8 +63,7 @@ export class HomeStore {
       digest = createHash("sha256")
         .update(JSON.stringify(canonical(data)))
         .digest("hex");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    const write = () => {
       options?.beforeWrite?.();
       const prior = this.db
         .prepare(
@@ -72,7 +72,6 @@ export class HomeStore {
         .get(key, data.requestId);
       if (prior) {
         if (prior.digest !== digest) throw Error("HOME_REQUEST_CONFLICT");
-        this.db.exec("COMMIT");
         return { ...JSON.parse(prior.result), replayed: true };
       }
       const current = this.read(key, fallback);
@@ -112,11 +111,11 @@ export class HomeStore {
         )
         .run(key, data.requestId, digest, JSON.stringify(result));
       options?.afterWrite?.(key, data, result);
-      this.db.exec("COMMIT");
       return result;
-    } catch (error) {
-      if (this.db.isTransaction) this.db.exec("ROLLBACK");
-      throw error;
-    }
+    };
+    // Publishing an initial blueprint shares the island and route transaction.
+    return this.db.isTransaction
+      ? write()
+      : withImmediateTransaction(this.db, write);
   }
 }

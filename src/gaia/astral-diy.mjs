@@ -9,6 +9,7 @@ import {
 } from "../../public/home-space/astral-tiles.mjs";
 import { DAY } from "./ecology-cultivated.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
+import { astralTilePoint } from "./astral-tile-point.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
 import {
   signPalette,
@@ -34,19 +35,7 @@ const kind = z.enum(
     Object.keys(astralDecorations)
   ),
 );
-const point = z.tuple([
-  z
-    .number()
-    .int()
-    .min(0)
-    .max(tileColumns - 1),
-  z
-    .number()
-    .int()
-    .min(0)
-    .max(tileRows - 1),
-]);
-const location = z.union([point, z.enum(["sea", "path"])]);
+const location = z.union([astralTilePoint, z.enum(["sea", "path"])]);
 const common = {
   action: z.literal("astral.diy"),
   requestId: z.string().regex(worldRequestIdPattern),

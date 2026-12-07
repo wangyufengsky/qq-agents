@@ -88,6 +88,7 @@ function topologyOf(value) {
       place.ownerArt,
       place.blueprintRevision,
       place.layoutRevision,
+      place.facilities,
     ]),
     value.edges,
   ]);
@@ -380,9 +381,18 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       edges: world.edges,
       token,
       onInvalid: data.hideAccess,
-      onSaved: async ({ action }) => {
-        await data.refresh();
+      onSaved: async ({ action, placeId, blueprintTemplateId }) => {
+        await data.refresh({ afterWrite: true });
         if (action === "connect") announce("已新增双向航路。");
+        if (
+          blueprintTemplateId &&
+          !worldPage.hidden &&
+          !editorSlot.close &&
+          data.current?.token === token &&
+          data.current.world.worldId === world.worldId &&
+          data.current.places.has(placeId)
+        )
+          location.hash = placeHref(placeId).split("#")[1];
       },
       onClose: (saved) => {
         editorSlot.close = undefined;

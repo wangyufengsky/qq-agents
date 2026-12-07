@@ -4,10 +4,8 @@ import test from "node:test";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
-import {
-  publicBlueprintKey,
-  saveAstralTopology,
-} from "../src/gaia/astral-topology.mjs";
+import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
+import { publicBlueprintKey } from "../src/gaia/astral-topology-store.mjs";
 import { HomeStore } from "../src/home/store.mjs";
 import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
 import { astralWorld, savePublicBlueprint } from "../src/gaia/astral-world.mjs";

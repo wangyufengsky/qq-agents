@@ -20,39 +20,53 @@ export function macroGardenPlots(plots) {
 }
 
 export function macroPreviewPlace(place, dayPhase) {
-  const { kind, name, id, canDesign, marketActive, mapSlot, blueprint } = place;
+  // Keep the scene geometry from the authorized projection and omit live detail.
+  const {
+    kind,
+    name,
+    id,
+    mapSlot,
+    sceneObjects,
+    facilities,
+    layout,
+    ownerAgentId,
+    ownerArt,
+    ownerName,
+    marketActive,
+    blueprint,
+  } = place;
   return {
     kind,
     name,
     id,
     dayPhase,
     mapSlot,
-    ...(canDesign && {
-      marketActive,
-      ...(kind === "garden" && { plots: macroGardenPlots(place.plots) }),
-      ...(blueprint && {
-        blueprint: {
-          version: blueprint.version,
-          base: blueprint.base,
-          palette: blueprint.palette,
-          objects: blueprint.objects?.map(({ name, ...shape }) =>
-            blueprint.grid ? shape : { ...shape, name: "摆件" },
-          ),
-          definitions: blueprint.definitions?.map(
-            ({ label, ...shape }) => shape,
-          ),
-          anchors: blueprint.anchors?.map(({ label, ...anchor }) => anchor),
-          ...(blueprint.grid
-            ? {
-                grid: blueprint.grid,
-                tiles: blueprint.tiles,
-                access: blueprint.access,
-              }
-            : blueprint.skins
-              ? { skins: blueprint.skins }
-              : {}),
-        },
-      }),
+    sceneObjects,
+    facilities,
+    layout,
+    ownerAgentId,
+    ownerArt,
+    ownerName,
+    marketActive,
+    ...(kind === "garden" && { plots: macroGardenPlots(place.plots) }),
+    ...(blueprint && {
+      blueprint: {
+        version: blueprint.version,
+        ...(blueprint.base !== undefined && { base: blueprint.base }),
+        palette: blueprint.palette,
+        objects: blueprint.objects?.map(({ name, ...shape }) =>
+          blueprint.grid ? shape : { ...shape, name: "摆件" },
+        ),
+        definitions: blueprint.definitions?.map(({ label, ...shape }) => shape),
+        anchors: blueprint.anchors?.map(({ label, ...anchor }) => anchor),
+        ...(blueprint.preset && { preset: blueprint.preset }),
+        ...(blueprint.skins && { skins: blueprint.skins }),
+        ...(blueprint.grid && {
+          grid: blueprint.grid,
+          tiles: blueprint.tiles,
+          access: blueprint.access,
+        }),
+      },
     }),
   };
 }

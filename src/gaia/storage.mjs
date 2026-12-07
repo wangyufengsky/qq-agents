@@ -10,7 +10,7 @@ import { creationExtensionSchema } from "./creation-extension-schema.mjs";
 import { migrateEcology } from "./ecology-storage.mjs";
 import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
-import { astralTopologySchema } from "./astral-topology.mjs";
+import { astralTopologySchema } from "./astral-topology-store.mjs";
 import { astralNpcSchema } from "./astral-npcs.mjs";
 import { astralNavigationSchema } from "./astral-navigation.mjs";
 

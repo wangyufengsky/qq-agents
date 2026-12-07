@@ -6,6 +6,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { createServer } from "../src/server.mjs";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
+import { adminAstralDiy } from "../src/gaia/astral-world.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
@@ -20,7 +21,7 @@ async function capture(page, name) {
   }
 }
 
-test("Astral World renders the live graph, preserves a personal layout and opens the room on desktop and mobile", async (t) => {
+test("Astral World renders the live graph with furnished rooms, preserves a personal layout and opens the room on desktop and mobile", async (t) => {
   let executablePath;
   try {
     executablePath = findScreenshotBrowser();
@@ -28,11 +29,52 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     t.skip("local Chromium unavailable");
     return;
   }
-  const cfg = config(2);
-  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
-  const { runtime } = fixture(t, { cfg });
+  const cfg = config(3);
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.agents[0].model = "deepseek-fixture";
+  cfg.agents[1].model = "gemini-fixture";
+  let now = Date.parse("2026-06-15T00:00:00.000Z");
+  const { runtime } = fixture(t, {
+    cfg,
+    clock: () => new Date(now),
+  });
   runtime.syncGaia();
   runtime.gaia.worldFor("agent-0");
+  const generation = runtime.home.generation("agent-2");
+  const { layout, layoutRevision } = runtime.home.read("room", "agent-2");
+  runtime.home.rooms.store.saveLayout(
+    generation,
+    {
+      ...layout,
+      palette: "blue",
+      paletteSelected: true,
+      astralBlueprint: {
+        version: 1,
+        preset: "sun",
+        objects: [
+          {
+            id: "custom-lamp",
+            name: "合成家具",
+            ref: "standing-lamp",
+            at: [3, 3],
+          },
+        ],
+      },
+    },
+    layoutRevision,
+    runtime.now(),
+  );
+  const db = runtime.gaia.layoutDatabase();
+  const facility = db.prepare(
+    "INSERT INTO entities(id,place_id,kind,version,state) VALUES(?,?,'item',1,'{}')",
+  );
+  const publishFacility = db.prepare(
+    "INSERT INTO society_items(id,placement,item_type,use_limit,portable) VALUES(?,'public','craft',2,0)",
+  );
+  for (const id of ["study", "admin-room"]) {
+    facility.run("fixture-craft-" + id, id);
+    publishFacility.run("fixture-craft-" + id);
+  }
   keepNeutralWeather(runtime.home.garden);
   runtime.home.garden.initialize(runtime.now(), {
     ...defaultGardenSettings(),
@@ -104,6 +146,42 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const scene = page.locator(".astral-island");
   const visiblePlaces = graph.places.filter((place) => !place.parentPlaceId);
   assert.equal(await scene.count(), visiblePlaces.length);
+  const distant = (id) => page.locator(`.astral-island[data-place-id="${id}"]`);
+  const details = [
+    ["living", '[data-instance="sofa"]'],
+    ["study", '[data-facility="craft"]'],
+    ["admin-room", '[data-facility="craft"]'],
+    ["garden", '[data-plot="1"][data-crop="clover"]'],
+  ];
+  for (const [owner, ref] of [
+    ["agent-0", "theme-tide-coral"],
+    ["agent-1", "theme-sun-yarn"],
+    ["agent-2", "theme-sun-yarn"],
+  ]) {
+    const room = visiblePlaces.find(
+      ({ ownerAgentId }) => ownerAgentId === owner,
+    );
+    assert.ok(room, owner);
+    details.push([room.id, `[data-ref="${ref}"]`]);
+    if (owner === "agent-2")
+      details.push([room.id, '[data-instance="custom-lamp"]']);
+  }
+  for (const [id, selector] of details)
+    assert.equal(
+      await distant(id).locator(selector).count(),
+      1,
+      `${id} ${selector}`,
+    );
+  const customRoom = visiblePlaces.find(
+    ({ ownerAgentId }) => ownerAgentId === "agent-2",
+  );
+  assert.equal(
+    await distant(customRoom.id)
+      .locator("svg.astral-scene")
+      .evaluate((node) => node.style.getPropertyValue("--astral-fabric")),
+    "#627f98",
+  );
+  await capture(page, "main-map-furnished-rooms");
   assert.ok(visiblePlaces.some((place) => place.id === "study"));
   const hall = graph.places.find((place) => place.id === "hall");
   assert.equal(hall.parentPlaceId, "living");
@@ -722,6 +800,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   assert.equal(added.length, 1);
   const [newIsland] = added;
   assert.equal(newIsland.id, committedIsland);
+  assert.equal(newIsland.blueprintRevision, 0);
   for (const edge of [
     { from: newIsland.id, to: garden.id },
     { from: garden.id, to: newIsland.id },
@@ -801,6 +880,97 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByRole("button", { name: "全景" }).click();
   await capture(page, "1.5-three-expansion-islands");
+
+  now += 9 * 60 * 60 * 1000;
+  runtime.syncGaia();
+  await expand.click();
+  const initialBlueprint = expansion.getByLabel("初始图纸");
+  assert.equal(await initialBlueprint.inputValue(), "");
+  await initialBlueprint.selectOption({ label: "潮汐市集" });
+  await expansion.getByRole("textbox", { name: "岛屿名称" }).fill("潮汐样板岛");
+  await expansion.getByLabel("相连的公共岛屿").selectOption(garden.id);
+  await appendIsland.click();
+  await page.locator("#astral-place .astral-pixel-scene canvas").waitFor();
+  const marketWorld = await readWorld();
+  const market = marketWorld.places.find(({ name }) => name === "潮汐样板岛");
+  assert.equal(
+    new URL(page.url()).hash,
+    "#place/" + encodeURIComponent(market.id),
+  );
+  assert.equal(market.blueprintRevision, 1);
+  for (const [from, to] of [
+    [garden.id, market.id],
+    [market.id, garden.id],
+  ])
+    assert.equal(
+      marketWorld.edges.find((edge) => edge.from === from && edge.to === to)
+        .route.kind,
+      "stone-path",
+    );
+  for (const id of ["seed-keeper", "pastry-chef"]) {
+    await page.locator(`#astral-place [data-npc-id="${id}"]`).click();
+    const card = page.locator(".astral-npc-card");
+    await card.waitFor();
+    await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
+  }
+  await capture(page, "built-in-market-first-open");
+  const note = "合成茶摊黑板正文";
+  const result = adminAstralDiy(runtime, {
+    placeId: market.id,
+    command: {
+      action: "astral.diy",
+      operation: "write",
+      target: "tea-stall",
+      text: note,
+      requestId: "fixture-macro-blackboard",
+      expectedRevision: 1,
+    },
+  });
+  assert.equal(result.status, "succeeded");
+  const { places: currentPlaces, atmosphere } = await readWorld();
+  const fromServer = currentPlaces.find(({ id }) => id === market.id);
+  assert.ok(fromServer.npcs.length && fromServer.shops.length);
+  assert.match(JSON.stringify(fromServer.surfaces), new RegExp(note));
+  await page.goto(base + "/home-space/#world");
+  await page.reload();
+  const marketMap = distant(market.id);
+  const thumbnail = marketMap.locator("canvas");
+  await thumbnail.waitFor();
+  assert.equal(
+    await marketMap.locator("[data-npc-id], .astral-shop-sign").count(),
+    0,
+  );
+  assert.doesNotMatch(await marketMap.textContent(), new RegExp(note));
+  assert.deepEqual(
+    await thumbnail.evaluate(
+      async (node, { place, phase }) => {
+        const { renderAstralScene } =
+          await import("/home-space/astral-scene.mjs");
+        const art = renderAstralScene(
+          {
+            kind: place.kind,
+            name: place.name,
+            blueprint: place.blueprint,
+            marketActive: true,
+            dayPhase: phase,
+          },
+          { preview: true, shared: true },
+        );
+        const expected = art.querySelector("canvas").toDataURL();
+        const withDetails = renderAstralScene(
+          { ...place, dayPhase: phase },
+          { preview: true, shared: true },
+        );
+        return [
+          node.toDataURL() === expected,
+          withDetails.querySelector("canvas").toDataURL() !== expected,
+        ];
+      },
+      { place: fromServer, phase: atmosphere.dayPhase },
+    ),
+    [true, true],
+  );
+  await capture(page, "main-map-tide-market");
 
   const deskWorld = runtime.gaia.publicWorld();
   deskWorld.publishAdministratorSpeech(
