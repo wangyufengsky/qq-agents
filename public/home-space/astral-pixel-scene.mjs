@@ -201,20 +201,31 @@ export function renderAstralPixelScene(
     const focused = document.activeElement?.dataset.residentId;
     buttons.replaceChildren();
     const pending = [];
+    const gap = 28;
+    const columns = Math.max(
+      1,
+      Math.min(
+        next.length,
+        Math.max(4, Math.ceil(Math.sqrt(next.length * 1.7))),
+      ),
+    );
+    const rows = Math.ceil(next.length / columns);
+    const [entryX, entryY] = entry.at.map(
+      (cell) => cell * tileSize + tileSize / 2,
+    );
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const xSpan = (columns - 1) * gap;
+    const ySpan = (Math.max(rows, 1) - 1) * gap;
+    const south = entryY > pixelHeight / 2;
+    const startX = clamp(entryX - xSpan / 2, 14, pixelWidth - 14 - xSpan);
+    const startY = south
+      ? clamp(entryY, 16 + ySpan, pixelHeight - 14)
+      : clamp(entryY, 16, pixelHeight - 14 - ySpan);
     residents = next.map((resident, i) => {
       // Residency is still place-wide. The marker is anchored to the entrance
       // for display and does not assign an avatar a tile in the world.
-      const x = Math.max(
-        8,
-        Math.min(pixelWidth - 8, entry.at[0] * tileSize + (i % 4) * 16 + 8),
-      );
-      const y = Math.max(
-        16,
-        Math.min(
-          pixelHeight - 2,
-          entry.at[1] * tileSize - Math.floor(i / 4) * 16 + 14,
-        ),
-      );
+      const x = startX + (i % columns) * gap;
+      const y = startY + Math.floor(i / columns) * gap * (south ? -1 : 1);
       const url = astralPetPortrait(resident);
       const image = url && document.createElement("img");
       if (image) {
@@ -281,10 +292,12 @@ export function bindAstralPixelScene(root) {
       (window.innerHeight * 0.67) / pixelHeight,
     );
     const scale = Math.min(3, Math.max(1, Math.floor(fit)));
-    const physicalScale = Math.floor(Math.min(width / pixelWidth, scale) * dpr);
-    scene.resize(Math.max(1, physicalScale));
+    const physicalScale = Math.max(1, Math.floor(scale * dpr));
+    scene.resize(physicalScale);
     root.style.width =
-      (physicalScale ? (pixelWidth * physicalScale) / dpr : width) + "px";
+      (width < pixelWidth
+        ? width
+        : Math.min(width, (pixelWidth * physicalScale) / dpr)) + "px";
     root.style.translate = "";
     const box = root.getBoundingClientRect();
     const snap = (position) => Math.round(position * dpr) / dpr - position;

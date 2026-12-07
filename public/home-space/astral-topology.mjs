@@ -135,8 +135,10 @@ export function openAstralTopology({
       });
       if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) {
-        status.textContent =
-          response.status === 409
+        const failure = await response.json().catch(() => ({}));
+        status.textContent = failure.anchorId
+          ? `航路锚点「${failure.anchorId}」需要存在且可从入口到达。`
+          : response.status === 409
             ? "地图已有更新，请关闭后重新打开扩建面板。"
             : "世界未更新。请检查岛屿名称或航路后重试。";
         return;

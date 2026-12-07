@@ -17,6 +17,11 @@
       "id": "tea-host",
       "label": "避雨茶摊主人",
       "template": "market-host"
+    },
+    {
+      "id": "tail-bird",
+      "label": "缺半根尾羽的小鸟",
+      "kind": "animal"
     }
   ]
 }

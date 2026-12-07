@@ -23,6 +23,7 @@ function button(label) {
 
 export function openAstralDesign({
   place,
+  routeAnchors,
   gardenArt,
   token,
   loadLatest,
@@ -94,10 +95,18 @@ export function openAstralDesign({
     return validateAstralBlueprint(blueprint, {
       allowPreset: false,
       allowGrid: place.kind === "island",
+      requiredAnchors: routeAnchors(),
       skinKeys,
     });
   }
   function showError(error) {
+    if (error.anchorId) {
+      status.textContent =
+        error.reason === "missing"
+          ? `航路仍引用锚点「${error.anchorId}」。请保留该锚点。`
+          : `航路锚点「${error.anchorId}」无法从入口到达。请留出通路。`;
+      return;
+    }
     const cells = error.layout?.blockedCells
       .slice(0, 6)
       .map(([x, y]) => "(" + x + ", " + y + ")");
@@ -151,7 +160,12 @@ export function openAstralDesign({
           conflict = true;
           status.textContent =
             "此场所的图纸已变化。请重新读取当前版本，草稿会保留。";
-        } else if (failure.layout)
+        } else if (failure.anchorId)
+          showError({
+            anchorId: failure.anchorId,
+            reason: failure.anchorReason,
+          });
+        else if (failure.layout)
           showError({
             message: failure.layout.suggest.join(" "),
             layout: failure.layout,

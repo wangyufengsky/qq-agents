@@ -150,3 +150,61 @@ test("content rejects schema versions, executable fields, runtime state and dang
   input.island.version = 2;
   assert.throws(() => validateAstralContent(input), /expected 1/);
 });
+
+test("each island packs only its own used terrain and prefab tiles under the blueprint limit", () => {
+  const input = source();
+  const original = validateAstralContent(input).blueprints.get("tide-market");
+  const grass = input.prefab.tiles.find(({ id }) => id === "grass");
+  const tiles = Array.from({ length: 24 }, (_, i) => ({
+    id: "cliff-" + i,
+    frames: Array(8).fill(grass.frames[0]),
+  }));
+  input.prefab.tiles.push(...tiles);
+  input.prefab.prefabs.push({
+    id: "cliff-art",
+    parts: tiles.map(({ id }) => ({
+      shape: "tile",
+      ref: id,
+      at: [0, 0],
+      layer: "standing",
+    })),
+  });
+  input.island.islands.push({
+    id: "cliff",
+    label: "悬崖岛",
+    base: {
+      legend: {
+        g: { ref: "grass", terrain: "land" },
+        s: { ref: "sea", terrain: "water" },
+      },
+      rows: Array(12).fill("g".repeat(20)),
+    },
+    objects: [{ id: "art", ref: "cliff-art", at: [4, 4] }],
+    anchors: [{ id: "entry", kind: "entry", at: [5, 5] }],
+    access: { entry: "entry" },
+  });
+  const { blueprints } = validateAstralContent(input);
+  assert.deepEqual(blueprints.get("tide-market"), original);
+  assert.equal(blueprints.get("cliff").tiles.length, tiles.length + 1);
+  assert.ok(!blueprints.get("cliff").tiles.some(({ id }) => id === "sea"));
+  for (const tile of tiles) tile.nightFrames = tile.frames;
+  assert.throws(() => validateAstralContent(input), /64,000/);
+});
+
+test("animal characters accept zero or one trait and human characters require a legal pair", () => {
+  const input = source();
+  const animal = { id: "sample-animal", label: "示例小鸟", kind: "animal" };
+  input.character.characters.push(animal);
+  const resolved = () =>
+    validateAstralContent(input).characters.find(({ id }) => id === animal.id);
+  assert.deepEqual(resolved().traits, []);
+  animal.traits = ["curious"];
+  assert.deepEqual(resolved().traits, ["curious"]);
+  animal.traits = ["curious", "warm"];
+  assert.throws(resolved, /最多使用一个动物习性/);
+  animal.traits = ["unknown"];
+  assert.throws(resolved, /性格不存在或重复/);
+  animal.traits = [];
+  input.character.characters[0].traits = ["curious"];
+  assert.throws(resolved, /没有合法的二性格组合/);
+});

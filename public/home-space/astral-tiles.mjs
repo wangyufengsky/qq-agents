@@ -5,6 +5,7 @@ export const pixelWidth = tileColumns * tileSize;
 export const pixelHeight = tileRows * tileSize;
 export const pixelSymbols = "0123456789abcdefghijklmnopqrstuv";
 export const astralContentIdPattern = /^[a-z][a-z0-9_-]{0,47}$/;
+export const astralTerrainSymbolPattern = /^[a-z0-9~.,#=]$/;
 
 export const astralAnchorKinds = /** @type {const} */ ([
   "entry",
@@ -18,7 +19,7 @@ export const astralAnchorKinds = /** @type {const} */ ([
  * @typedef {{version:1,grid:{unit:"tile",size:16},
  * base:{legend:Record<string,{ref:string,terrain:"land"|"road"|"water"}>,rows:string[]},
  * palette:{id:string,hex:string}[], tiles:{id:string,frames:string[][],nightFrames?:string[][],frameMs?:number}[],
- * definitions:{id:string,label?:string,parts:{shape:"tile",ref:string,at:[number,number],layer?:"ground"|"overhead"}[],
+ * definitions:{id:string,label?:string,parts:{shape:"tile",ref:string,at:[number,number],layer?:"ground"|"standing"|"overhead"}[],
  * footprint?:[number,number][],placement?:"pier",lights?:{at:[number,number],radius:number,kind:"warm"|"star"}[]}[],
  * objects:{id:string,ref:string,at:[number,number],name?:string}[],
  * anchors:{id:string,at:[number,number],kind:(typeof astralAnchorKinds)[number],label?:string,required?:boolean}[],
@@ -87,7 +88,7 @@ export function validatePixelCatalog({ palette, tiles, definitions }) {
   entriesById(palette, pixelSymbols.length, "palette");
   for (const color of palette) fields(color, ["id", "hex"], "palette");
   const symbols = "." + pixelSymbols.slice(0, palette.length);
-  const tileIds = entriesById(tiles, 100, "tiles");
+  const tileIds = entriesById(tiles, Infinity, "tiles");
   for (const tile of tiles) {
     fields(tile, ["id", "frames", "nightFrames", "frameMs"], "tiles");
     requireField(framesValid(tile.frames, symbols), "tiles.frames");
@@ -96,7 +97,7 @@ export function validatePixelCatalog({ palette, tiles, definitions }) {
     if (tile.frameMs !== undefined)
       requireField(integer(tile.frameMs, 100, 5000), "tiles.frameMs");
   }
-  const refs = entriesById(definitions, 60, "definitions");
+  const refs = entriesById(definitions, Infinity, "definitions");
   for (const prefab of definitions) {
     fields(
       prefab,
@@ -132,7 +133,7 @@ export function validatePixelCatalog({ palette, tiles, definitions }) {
           tileIds.has(part.ref) &&
           point(part.at) &&
           (part.layer === undefined ||
-            ["ground", "overhead"].includes(part.layer)),
+            ["ground", "standing", "overhead"].includes(part.layer)),
         "tile",
       );
     }
@@ -170,7 +171,7 @@ export function validatePixelCatalog({ palette, tiles, definitions }) {
   return { tileIds, refs };
 }
 
-export function validatePixelBlueprint(blueprint) {
+export function validatePixelBlueprint(blueprint, requiredAnchors = []) {
   fields(
     blueprint,
     [
@@ -192,6 +193,8 @@ export function validatePixelBlueprint(blueprint) {
     blueprint.version === 1 && grid.unit === "tile" && grid.size === tileSize,
     "grid",
   );
+  requireField(blueprint.tiles?.length <= 100, "tiles");
+  requireField(definitions?.length <= 60, "definitions");
   const { tileIds, refs } = validatePixelCatalog(blueprint);
   fields(base, ["legend", "rows"], "base");
   requireField(
@@ -203,7 +206,7 @@ export function validatePixelBlueprint(blueprint) {
   for (const [symbol, tile] of Object.entries(base.legend)) {
     fields(tile, ["ref", "terrain"], "base.legend");
     requireField(
-      /^[a-z0-9~.,#=]$/.test(symbol) &&
+      astralTerrainSymbolPattern.test(symbol) &&
         tileIds.has(tile.ref) &&
         terrainKinds.includes(tile.terrain),
       "base.legend",
@@ -231,6 +234,8 @@ export function validatePixelBlueprint(blueprint) {
     );
   }
   const anchorIds = entriesById(anchors, 120, "anchors");
+  const missing = requiredAnchors.find((id) => !anchorIds.has(id));
+  if (missing) throw new AstralRouteAnchorError(missing, "missing");
   for (const anchor of anchors) {
     fields(anchor, ["id", "kind", "at", "label", "required"], "anchors");
     requireField(
@@ -259,7 +264,13 @@ export function validatePixelBlueprint(blueprint) {
       "access.cart",
     );
   }
-  const layout = validateAstralTiles(blueprint);
+  const required = new Set(requiredAnchors);
+  const layout = validateAstralTiles(blueprint, required);
+  const unreachable = layout.blocked.find(
+    ({ id, reason }) => reason === "unreachable" && required.has(id),
+  );
+  if (unreachable)
+    throw new AstralRouteAnchorError(unreachable.id, "unreachable");
   if (!layout.ok) throw new AstralTileLayoutError(layout);
   return blueprint;
 }
@@ -268,6 +279,14 @@ export class AstralTileLayoutError extends Error {
   constructor(layout) {
     super(layout.suggest.join(" "));
     this.layout = layout;
+  }
+}
+
+export class AstralRouteAnchorError extends Error {
+  constructor(anchorId, reason) {
+    super("HOME_SCENE_INVALID");
+    this.anchorId = anchorId;
+    this.reason = reason;
   }
 }
 
@@ -297,7 +316,7 @@ function reachable(start, walkable, footprint) {
   return seen;
 }
 
-export function validateAstralTiles(blueprint) {
+export function validateAstralTiles(blueprint, requiredAnchors = new Set()) {
   const blocked = [];
   const cells = new Map();
   const suggestions = new Set();
@@ -349,7 +368,7 @@ export function validateAstralTiles(blueprint) {
   const onFoot = reachable(byId.get(access.entry).at, walkable, [[0, 0]]);
   for (const { id, at, required } of anchors) {
     if (
-      (id === access.entry || required !== false) &&
+      (id === access.entry || required !== false || requiredAnchors.has(id)) &&
       !onFoot.has(pointKey(at))
     )
       block("unreachable", id, at, "留出从场景入口通往标记位置的步行路线。");

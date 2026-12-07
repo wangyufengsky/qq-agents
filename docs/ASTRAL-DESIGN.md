@@ -62,7 +62,9 @@
 
 [五类静态配置](../src/gaia/astral-content/) 由 `npm run check` 校验。每份文件有自己的 `version: 1`。色板按顺序列出令牌与色值，帧用 `0–9`、`a–v` 对应 32 个色位，句点代表透明像素。地形用 `base.legend` 对应 20×12 字符网格。角色可指定两个性格或提供候选池，加载器会列出符合互斥约束的组合。事件与角色共享 `move`、`say`、`trade`、`remember`、`schedule`、`forage` 六类声明。这些数据用于检查引用和渲染样板，角色及事件行为留待后续实现。
 
-拓扑接口可在现有 `create-island` 或 `connect` 动作上附带 `route`。类型为 `boardwalk`、`stone-path` 或 `sea-route`。可指定两端已经发布的像素锚点 `fromAnchorId`、`toAnchorId`，以及 `travelSeconds`、`requiresBoat`、`openWhen`（`day` 或 `night`）。两条方向边会交换锚点，旧连接可用新请求补充属性。现阶段这些字段由世界投影读取，移动仍依照原有连接判断通达。
+拓扑接口可在现有 `create-island` 或 `connect` 动作上附带 `route`。类型为 `boardwalk`、`stone-path` 或 `sea-route`。可指定两端已经发布的像素锚点 `fromAnchorId`、`toAnchorId`，以及 `travelSeconds`、`requiresBoat`、`openWhen`（`day` 或 `night`）。两条方向边会交换锚点，旧连接可用新请求补充属性。现有连接引用的端点必须从场景入口可达。保存或清除图纸时，检查失败会标出受影响的锚点 ID。移动仍依照原有连接判断通达。
+
+场所页可直接点击当前公共设施，照片同时呈现在场设施与居民。模型回执提供已显示的内容、修订和媒体信息，原始图纸仍从编辑入口读取。加载器为各岛图纸挑选本岛地形与 prefab 用到的瓦片，沿用 64,000 字节图纸上限。人文 NPC 使用二性格配置，生态动物 NPC 可以省略习性或指定一个已登记的习性。
 
 ## 最小可复制示例
 

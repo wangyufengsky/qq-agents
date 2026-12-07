@@ -4,6 +4,7 @@ import { connectLivingToHallNeighbors } from "./community-routes.mjs";
 import { z } from "zod";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { HomeStore } from "../home/store.mjs";
+import { validateSavedBlueprint } from "../home/astral-layout.mjs";
 import { astralContentIdPattern } from "../../public/home-space/astral-tiles.mjs";
 
 // Existing kernels can still traverse the shared places and connections.
@@ -67,33 +68,20 @@ export function publicBlueprintKey(placeId) {
   return "astral-public:" + placeId;
 }
 
-/** @param {any} blueprint @param {string} id */
-function hasAnchor(blueprint, id) {
-  return (
-    blueprint?.grid &&
-    blueprint.anchors.some(
-      (/** @type {{id:string}} */ anchor) => anchor.id === id,
-    )
-  );
-}
-
-/** @param {import("node:sqlite").DatabaseSync} db @param {string} placeId @param {any} blueprint */
-export function assertRouteAnchorsRetained(db, placeId, blueprint) {
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} placeId */
+export function routeAnchorIds(db, placeId) {
   const anchors = db
     .prepare(
       `
-    SELECT json_extract(route,'$.fromAnchorId') AS id FROM habitat_connection_routes WHERE from_id=?
+    SELECT json_extract(r.route,'$.fromAnchorId') AS id
+    FROM connections c JOIN habitat_connection_routes r USING(from_id,to_id) WHERE c.from_id=?
     UNION
-    SELECT json_extract(route,'$.toAnchorId') AS id FROM habitat_connection_routes WHERE to_id=?
+    SELECT json_extract(r.route,'$.toAnchorId') AS id
+    FROM connections c JOIN habitat_connection_routes r USING(from_id,to_id) WHERE c.to_id=?
   `,
     )
     .all(placeId, placeId);
-  if (
-    anchors.some(
-      ({ id }) => typeof id === "string" && !hasAnchor(blueprint, id),
-    )
-  )
-    throw Error("HOME_SCENE_INVALID");
+  return anchors.map(({ id }) => id).filter((id) => typeof id === "string");
 }
 
 /** @param {any} runtime @param {unknown} input */
@@ -137,18 +125,18 @@ export function saveAstralTopology(runtime, input) {
     const { route } = action;
     if (route) {
       const store = new HomeStore(db);
-      for (const [place, anchor] of [
+      for (const [place, anchor] of /** @type {const} */ ([
         [action.from, route.fromAnchorId],
         [placeId, route.toAnchorId],
-      ]) {
-        if (
-          anchor &&
-          !hasAnchor(
-            store.read(publicBlueprintKey(String(place)), null).layout,
-            anchor,
-          )
-        )
-          throw Error("HOME_SCENE_INVALID");
+      ])) {
+        if (anchor)
+          validateSavedBlueprint(
+            store.read(publicBlueprintKey(place), null).layout,
+            {
+              allowGrid: true,
+              requiredAnchors: [anchor],
+            },
+          );
       }
     }
     const event = db.prepare(`

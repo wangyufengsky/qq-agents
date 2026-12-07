@@ -33,6 +33,8 @@ body{margin:0;background:#efe6d4;color:#57436b;font-family:system-ui,sans-serif}
 #photo{background:#efe6d4}
 #photo svg.astral-scene{display:block;width:100%;height:auto}
 #photo canvas{display:block;width:100%;height:auto;image-rendering:pixelated}
+#photo .astral-pixel-scene{position:relative}
+#photo .astral-pixel-facilities{position:absolute;inset:0;width:100%;height:100%}
 #photo footer{padding:4px 12px 8px;font-size:10px;text-align:center;overflow-wrap:anywhere}
 </style><body><main id="photo"></main></body></html>`;
 

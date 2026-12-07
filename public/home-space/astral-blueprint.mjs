@@ -5,7 +5,10 @@ import {
 } from "./astral-art.mjs";
 import { areaKind, facilitySkinKinds } from "./area-kinds.mjs";
 import { roomPresets, resolveRoomBlueprint } from "./room-presets.mjs";
-import { validatePixelBlueprint } from "./astral-tiles.mjs";
+import {
+  AstralRouteAnchorError,
+  validatePixelBlueprint,
+} from "./astral-tiles.mjs";
 
 export const astralGradientTokens = new Set(["$glow-warm", "$glow-cool"]);
 export const astralPatternSpecs = Object.freeze({
@@ -165,15 +168,22 @@ export function astralSkinKeys(
   ]);
 }
 
-/** @param {any} input @param {{allowPreset?:boolean,allowGrid?:boolean,skinKeys?:Set<string>}} [options] */
+/** @param {any} input @param {{allowPreset?:boolean,allowGrid?:boolean,skinKeys?:Set<string>,requiredAnchors?:string[]}} [options] */
 export function validateAstralBlueprint(
   input,
-  { allowPreset = true, allowGrid = true, skinKeys = undefined } = {},
+  {
+    allowPreset = true,
+    allowGrid = true,
+    skinKeys = undefined,
+    requiredAnchors = [],
+  } = {},
 ) {
   if (input?.grid !== undefined) {
     need(allowGrid, "grid", "像素图纸仅用于公共星屿");
-    return validatePixelBlueprint(input);
+    return validatePixelBlueprint(input, requiredAnchors);
   }
+  if (requiredAnchors.length)
+    throw new AstralRouteAnchorError(requiredAnchors[0], "missing");
   fields(
     input,
     [

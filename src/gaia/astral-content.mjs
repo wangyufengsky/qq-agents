@@ -5,6 +5,7 @@ import { checkAstralBlueprintSize } from "../../public/home-space/astral-bluepri
 import {
   astralContentIdPattern,
   astralAnchorKinds,
+  astralTerrainSymbolPattern,
   tileSize,
   validatePixelBlueprint,
   validatePixelCatalog,
@@ -38,17 +39,25 @@ const actions = z
   )
   .max(60);
 const personality = z.union([
-  z.tuple([id, id]),
+  z.array(id).max(2),
   z.strictObject({ from: z.array(id).min(2).max(100) }),
 ]);
 const character = {
   traits: personality.optional(),
   actions: actions.optional(),
 };
+const point = z.tuple([z.number().int(), z.number().int()]);
 const prefab = z.strictObject({
   id,
   label: label.optional(),
-  parts: z.array(z.unknown()),
+  parts: z.array(
+    z.strictObject({
+      shape: z.literal("tile"),
+      ref: id,
+      at: point,
+      layer: z.enum(["ground", "standing", "overhead"]).optional(),
+    }),
+  ),
   footprint: z.array(z.unknown()).optional(),
   placement: z.literal("pier").optional(),
   lights: z.array(z.unknown()).optional(),
@@ -75,6 +84,7 @@ export const astralContentSchemas = {
       z.strictObject({
         id,
         label,
+        kind: z.enum(["human", "animal"]).default("human"),
         template: id.optional(),
         ...character,
       }),
@@ -99,13 +109,22 @@ export const astralContentSchemas = {
       z.strictObject({
         id,
         label,
-        base: z.unknown(),
+        base: z.strictObject({
+          legend: z.record(
+            z.string().regex(astralTerrainSymbolPattern),
+            z.strictObject({
+              ref: id,
+              terrain: z.enum(["land", "road", "water"]),
+            }),
+          ),
+          rows: z.array(z.string()),
+        }),
         objects: z
           .array(
             z.strictObject({
               id,
               ref: id,
-              at: z.tuple([z.number().int(), z.number().int()]),
+              at: point,
               name: label.optional(),
             }),
           )
@@ -114,7 +133,7 @@ export const astralContentSchemas = {
           z.strictObject({
             id,
             kind: z.enum(astralAnchorKinds),
-            at: z.tuple([z.number().int(), z.number().int()]),
+            at: point,
             label: label.optional(),
             required: z.boolean().optional(),
           }),
@@ -168,7 +187,7 @@ export function validateAstralContent(input) {
     astralContentSchemas.event.parse(input.event).events,
     "event",
   );
-  validatePixelCatalog({
+  const { tileIds } = validatePixelCatalog({
     palette: art.palette,
     tiles: art.tiles,
     definitions: art.prefabs,
@@ -183,12 +202,22 @@ export function validateAstralContent(input) {
       if (!result) throw Error("island · 未知 prefab " + ref);
       return result;
     });
+    const { rows, legend } = island.base;
+    const usedSymbols = new Set(rows.join(""));
+    const terrain = Object.entries(legend);
+    if (terrain.some(([, { ref }]) => !tileIds.has(ref)))
+      throw Error("island · " + island.id + " 的地形引用未知瓦片");
+    const usedTerrain = terrain.filter(([symbol]) => usedSymbols.has(symbol));
+    const tileRefs = new Set([
+      ...usedTerrain.map(([, { ref }]) => ref),
+      ...definitions.flatMap(({ parts }) => parts.map(({ ref }) => ref)),
+    ]);
     const blueprint = validatePixelBlueprint({
       version: 1,
       grid: { unit: "tile", size: tileSize },
-      base: island.base,
+      base: { rows, legend: Object.fromEntries(usedTerrain) },
       palette: art.palette,
-      tiles: art.tiles,
+      tiles: art.tiles.filter(({ id }) => tileRefs.has(id)),
       definitions,
       objects: island.objects,
       anchors: island.anchors,
@@ -210,14 +239,19 @@ export function validateAstralContent(input) {
       throw Error("traits · " + trait.id + " 的互斥引用无效");
   }
 
-  /** @param {z.infer<typeof personality>} selection @param {string} owner */
-  function legalTraitPairs(selection, owner) {
-    const choices = Array.isArray(selection) ? selection : selection.from;
+  /** @param {string[]} choices @param {string} owner */
+  function checkTraitIds(choices, owner) {
     if (
       new Set(choices).size !== choices.length ||
       choices.some((choice) => !traits.has(choice))
     )
       throw Error("character · " + owner + " 的性格不存在或重复");
+  }
+
+  /** @param {z.infer<typeof personality>} selection @param {string} owner */
+  function legalTraitPairs(selection, owner) {
+    const choices = Array.isArray(selection) ? selection : selection.from;
+    checkTraitIds(choices, owner);
     const pairs = choices.flatMap((a, i) =>
       choices
         .slice(i + 1)
@@ -245,7 +279,10 @@ export function validateAstralContent(input) {
     }
   }
   for (const template of templates.values()) {
-    if (template.traits) legalTraitPairs(template.traits, template.id);
+    const selection = template.traits;
+    if (Array.isArray(selection) && selection.length < 2)
+      checkTraitIds(selection, template.id);
+    else if (selection) legalTraitPairs(selection, template.id);
     checkActions(template.actions ?? [], template.id);
   }
   const resolvedCharacters = [];
@@ -253,13 +290,26 @@ export function validateAstralContent(input) {
     const template = entry.template && templates.get(entry.template);
     if (entry.template && !template)
       throw Error("character · 未知模板 " + entry.template);
-    const traits = entry.traits ?? (template ? template.traits : undefined);
-    if (!traits) throw Error("character · " + entry.id + " 需要二性格配置");
-    const traitPairs = legalTraitPairs(traits, entry.id);
+    const selection = entry.traits ?? (template ? template.traits : undefined);
     const actions =
       entry.actions ?? (template ? template.actions : undefined) ?? [];
     if (entry.actions) checkActions(entry.actions, entry.id);
-    resolvedCharacters.push({ ...entry, traits, traitPairs, actions });
+    if (entry.kind === "animal") {
+      const traits = selection ?? [];
+      if (!Array.isArray(traits) || traits.length > 1)
+        throw Error("character · " + entry.id + " 最多使用一个动物习性");
+      checkTraitIds(traits, entry.id);
+      resolvedCharacters.push({ ...entry, traits, actions });
+    } else {
+      if (!selection)
+        throw Error("character · " + entry.id + " 需要二性格配置");
+      resolvedCharacters.push({
+        ...entry,
+        traits: selection,
+        traitPairs: legalTraitPairs(selection, entry.id),
+        actions,
+      });
+    }
   }
   for (const event of events.values()) {
     if (

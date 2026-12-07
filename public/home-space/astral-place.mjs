@@ -651,6 +651,13 @@ export function createAstralPlace({
           if (!token) return;
           const editor = loaded.openAstralDesign({
             place: data.current.places.get(place.id),
+            routeAnchors: () =>
+              data.current.world.edges
+                .flatMap(({ from, to, route }) => [
+                  from === place.id ? route?.fromAnchorId : undefined,
+                  to === place.id ? route?.toAnchorId : undefined,
+                ])
+                .filter(Boolean),
             gardenArt,
             token,
             onInvalid: data.hideAccess,

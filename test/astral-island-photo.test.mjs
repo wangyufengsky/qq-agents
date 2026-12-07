@@ -25,9 +25,9 @@ const png = Buffer.from(
   "base64",
 );
 
-function setup(t) {
-  const cfg = config(2);
-  cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
+function setup(t, count = 2) {
+  const cfg = config(count);
+  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const a of cfg.agents) {
     a.home.enabled = true;
     a.home.publishing = true;
@@ -44,7 +44,7 @@ function setup(t) {
   f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.initializeRuntime();
   const world = f.runtime.gaia.worldFor("agent-0");
-  f.runtime.gaia.worldFor("agent-1");
+  for (const id of cfg.gaia.avatarRoles.slice(1)) f.runtime.gaia.worldFor(id);
   const ctx = context(f.runtime, "agent-0");
   return { ...f, world, ctx };
 }
@@ -83,9 +83,17 @@ test("publishing the pixel market drives the live scene and the current-island P
     t.skip("local Chromium unavailable");
     return;
   }
-  const f = setup(t);
+  const f = setup(t, 5);
   const placeId = newIsland(f.runtime, "潮汐市集");
   const blueprint = loadAstralContent().blueprints.get("tide-market");
+  f.world.db
+    .prepare(
+      "INSERT INTO entities(id,place_id,kind,version,state) VALUES('sample-craft',?,'item',1,'{}')",
+    )
+    .run(placeId);
+  f.world.db.exec(
+    "INSERT INTO society_items(id,placement,item_type,use_limit,portable) VALUES('sample-craft','public','craft',2,0)",
+  );
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime: f.runtime, token });
   const base = "http://127.0.0.1:" + (await app.listen());
@@ -94,6 +102,8 @@ test("publishing the pixel market drives the live scene and the current-island P
   t.after(() => browser.close());
   const noon = new Date("2026-06-15T12:00:00.000Z");
   f.runtime.clock = () => noon;
+  for (const { id } of f.runtime.config.agents)
+    await act({ ...f, ctx: context(f.runtime, id) }, "move", placeId);
   const page = await browser.newPage({
     viewport: { width: 1600, height: 1000 },
     reducedMotion: "reduce",
@@ -137,6 +147,25 @@ test("publishing the pixel market drives the live scene and the current-island P
     () => document.querySelector("#astral-place canvas")?.width === 960,
   );
   assert.equal(await canvas.evaluate((node) => node.height), 576);
+  const scene = page.locator("#astral-place .astral-pixel-scene");
+  const facility = scene.getByRole("button", { name: "手作台" });
+  await facility.locator("use").waitFor();
+  await facility.click();
+  await page.getByRole("heading", { name: "手作台" }).waitFor();
+  await page.getByRole("button", { name: "返回当前场景" }).click();
+  const people = scene.locator("[data-resident-id]");
+  assert.equal(await people.count(), 5);
+  for (const person of await people.all()) {
+    const name = await person.getAttribute("aria-label");
+    await person.click();
+    await page.getByRole("button", { name: "取消点名 " + name }).waitFor();
+    await page.getByRole("button", { name: "关闭现场对话" }).click();
+  }
+  assert.ok(
+    (await people.nth(4).evaluate((node) => parseFloat(node.style.top))) >
+      (await people.nth(0).evaluate((node) => parseFloat(node.style.top))),
+  );
+  const stagePixels = await scene.screenshot();
   const readPixels = (node) =>
     [
       [0, 0],
@@ -148,6 +177,9 @@ test("publishing the pixel market drives the live scene and the current-island P
       Array.from(node.getContext("2d").getImageData(x, y, 1, 1).data),
     );
   const basePixels = await canvas.evaluate(readPixels);
+  const facilityPixels = (node) =>
+    Array.from(node.getContext("2d").getImageData(35, 495, 70, 49).data);
+  const baseFacilityPixels = await canvas.evaluate(facilityPixels);
   assert.deepEqual(basePixels[0], basePixels[2]);
   assert.equal(basePixels[0][3], 255);
   await page.setViewportSize({ width: 1280, height: 880 });
@@ -174,13 +206,28 @@ test("publishing the pixel market drives the live scene and the current-island P
     await mobile.evaluate(() => document.documentElement.scrollWidth),
     375,
   );
+  await mobile.setViewportSize({ width: 320, height: 812 });
+  await mobile.waitForFunction(() => {
+    const node = document.querySelector("#astral-place .astral-pixel-scene");
+    return (
+      node &&
+      node.parentElement.clientWidth < 320 &&
+      node.getBoundingClientRect().width === node.parentElement.clientWidth
+    );
+  });
 
-  await act(f, "move", placeId);
-  const shot = await homeSceneView(f.runtime, f.ctx, {
+  const shot = await f.runtime.callTool(f.ctx, "room_scene_view", {
     ...args,
     viewport: "mobile",
   });
   assert.equal(image(shot).imageAvailable, true);
+  assert.deepEqual(image(shot).place.facilities, [
+    { id: "sample-craft", kind: "craft", label: "手作台" },
+  ]);
+  assert.equal(image(shot).place.blueprint, undefined);
+  const receiptBytes = Buffer.byteLength(shot.content[0].text);
+  assert.ok(receiptBytes < 4000);
+  t.diagnostic(`pixel photo receipt: ${receiptBytes} UTF-8 bytes`);
   const data = shot.content[1].data;
   const captured = Buffer.from(data, "base64");
   assert.equal(captured.readUInt32BE(16), 960);
@@ -201,20 +248,64 @@ test("publishing the pixel market drives the live scene and the current-island P
     });
   }
   const decoder = await browser.newPage();
-  await decoder.evaluate(async (source) => {
-    const png = document.createElement("img");
-    png.src = "data:image/png;base64," + source;
-    await png.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = png.width;
-    canvas.height = png.height;
-    canvas.getContext("2d").drawImage(png, 0, 0);
-    document.body.append(canvas);
-  }, data);
+  await decoder.evaluate(
+    async (sources) => {
+      for (const source of sources) {
+        const png = document.createElement("img");
+        png.src = "data:image/png;base64," + source;
+        await png.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = png.width;
+        canvas.height = png.height;
+        canvas.getContext("2d").drawImage(png, 0, 0);
+        document.body.append(canvas);
+      }
+    },
+    [data, stagePixels.toString("base64")],
+  );
   assert.deepEqual(
-    await decoder.locator("canvas").evaluate(readPixels),
+    await decoder.locator("canvas").first().evaluate(readPixels),
     basePixels,
   );
+  const painted = await decoder
+    .locator("canvas")
+    .last()
+    .evaluate(facilityPixels);
+  const photographed = await decoder
+    .locator("canvas")
+    .first()
+    .evaluate(facilityPixels);
+  // Subpixel SVG antialiasing differs slightly between the two page origins.
+  // Both must paint the same recognizable silhouette over the bare sea tile.
+  const isPainted = (sample, i) =>
+    Math.abs(sample[i] - baseFacilityPixels[i]) +
+      Math.abs(sample[i + 1] - baseFacilityPixels[i + 1]) +
+      Math.abs(sample[i + 2] - baseFacilityPixels[i + 2]) >
+    20;
+  let combined = 0,
+    overlap = 0;
+  for (let i = 0; i < painted.length; i += 4) {
+    const live = isPainted(painted, i),
+      photo = isPainted(photographed, i);
+    if (live || photo) combined++;
+    if (live && photo) overlap++;
+  }
+  assert.ok(
+    combined > 100 && overlap / combined > 0.85,
+    `facility overlap ${overlap}/${combined}`,
+  );
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    from: placeId,
+    to: "garden",
+    requestId: randomUUID(),
+    route: { kind: "boardwalk", fromAnchorId: "pier" },
+  });
+  await page.locator("[data-astral-design-trigger]").click();
+  page.once("dialog", (confirm) => confirm.accept());
+  await page.getByRole("button", { name: "清除图纸" }).click();
+  await page.getByText("航路仍引用锚点「pier」。请保留该锚点。").waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
   assert.deepEqual(errors, []);
 });
 
@@ -251,6 +342,7 @@ test("current island photos are local at capture and remain shareable as histori
   );
   const authorized = image(capture);
   assert.equal(authorized.place.id, placeId);
+  assert.equal(authorized.place.blueprint, undefined);
   assert.equal(
     authorized.placePath,
     "/home-space/#place/" + encodeURIComponent(placeId),

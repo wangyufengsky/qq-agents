@@ -21,10 +21,7 @@ import { worldGardenFacilities } from "./property-garden-view.mjs";
 import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { roomDoorModes } from "./embodiment.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
-import {
-  assertRouteAnchorsRetained,
-  publicBlueprintKey,
-} from "./astral-topology.mjs";
+import { publicBlueprintKey, routeAnchorIds } from "./astral-topology.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
@@ -621,14 +618,13 @@ export function savePublicBlueprint(runtime, input) {
     },
     null,
     (value) => {
-      if (value === null) {
-        assertRouteAnchorsRetained(db, data.placeId, value);
-        return value;
-      }
       const id = data.placeId;
+      const requiredAnchors = routeAnchorIds(db, id);
+      if (value === null && !requiredAnchors.length) return value;
       const kind = findArea(id) ? id : "island";
-      const blueprint = validateSavedBlueprint(value, {
+      return validateSavedBlueprint(value, {
         allowGrid: kind === "island",
+        requiredAnchors,
         skinKeys: astralSkinKeys(kind, {
           furnitureIds: layoutTemplates(runtime, kind).flatMap(({ objects }) =>
             objects.map(({ id }) => id),
@@ -637,8 +633,6 @@ export function savePublicBlueprint(runtime, input) {
           facilityKinds: placedItems(db, id).map(({ kind }) => kind),
         }),
       });
-      assertRouteAnchorsRetained(db, data.placeId, blueprint);
-      return blueprint;
     },
     runtime.now(),
     {
