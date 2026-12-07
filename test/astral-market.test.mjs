@@ -597,6 +597,86 @@ test("the optional merchant turn spends the existing budget once and receives on
   assert.equal((await f.seeMerchant(b)).bubble, undefined);
 });
 
+for (const decision of ["confirm and collect", "withdraw"]) {
+  test(`a newer ${decision} fences a delayed spoken reservation`, async (t) => {
+    const f = setup(t, { sponsor: true });
+    f.advance(8 * HOUR);
+    await f.move(a, "tide-market/seed-shop");
+    const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
+    adapter.config = { type: "openai", model: "fixture-model" };
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    adapter.request = async () => {
+      entered.resolve();
+      await release.promise;
+      return {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({ type: "trade", topic: "reservation" }),
+            },
+          },
+        ],
+      };
+    };
+    const speech = await f.talk(a, "请帮我留一包蓝雨绣球。", "spoken-once");
+    const model = runAstralNpcTurn(f.runtime, f.world());
+    await entered.promise;
+    try {
+      if (decision === "confirm and collect") {
+        const command = {
+          ...speech.suggestedAction,
+          requestId: "manual-confirm",
+        };
+        await f.move(b, "tide-market/seed-shop");
+        assert.equal(
+          (await f.act(b, command)).reason,
+          "GAIA_TARGET_UNAVAILABLE",
+        );
+        const confirmation = await f.act(a, command);
+        assert.equal(confirmation.status, "succeeded");
+        assert.equal((await f.interact(a, "collect")).status, "succeeded");
+        assert.deepEqual(await f.act(a, command), confirmation);
+        const sameIntent = await f.act(a, {
+          ...command,
+          requestId: "reconfirm",
+        });
+        assert.deepEqual(sameIntent.reservation, confirmation.reservation);
+      } else {
+        assert.equal(
+          (await f.talk(a, "先别留了，我再想想")).status,
+          "succeeded",
+        );
+        assert.equal(
+          (
+            await f.act(a, {
+              ...speech.suggestedAction,
+              requestId: "withdrawn-confirm",
+            })
+          ).reason,
+          "GAIA_TARGET_UNAVAILABLE",
+        );
+      }
+    } finally {
+      release.resolve();
+      await model;
+    }
+    const final = await f.seeMerchant(a);
+    assert.deepEqual(
+      final.holds.map(({ status }) => status),
+      decision === "withdraw" ? [] : ["collected"],
+    );
+    assert.equal(final.offer.quantity, decision === "withdraw" ? 2 : 1);
+    assert.doesNotMatch(final.bubble?.text ?? "", /可以来取|记在账上/);
+    assert.equal(final.bubble?.suggestedAction, undefined);
+    assert.equal(
+      f.world().pendingResidentSignals(a, f.runtime.home.generation(a)).notices
+        .length,
+      0,
+    );
+  });
+}
+
 test("publishing preserves standing tiles, routes in progress, and the tea stall anchor", async (t) => {
   const f = setup(t, { draft: true });
   const water = structuredClone(f.board);
