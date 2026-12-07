@@ -746,7 +746,7 @@ test("the second resident’s room opens the console archive for that resident",
 test("console archive pages audit access, preserve tombstones and clear lease text", async (t) => {
   const f = await launch(t, { width: 390, height: 860 });
   if (!f) return;
-  const { page, base, runtime, token } = f;
+  const { page, base, runtime } = f;
   const at = f.now();
   const { id, db, append } = seedArchivedVisit(runtime);
   append("访问档案第一页的合成正文");
@@ -758,11 +758,6 @@ test("console archive pages audit access, preserve tombstones and clear lease te
 
   await page.clock.install({ time: new Date(at) });
   await page.goto(base + "/?view=visits&agentId=agent-0");
-  const login = page.locator("#token");
-  if (await login.isVisible()) {
-    await login.fill(token);
-    await page.locator("#login-button").click();
-  }
   const archive = page.locator("#visits-records");
   const row = archive.locator('[data-letter-id="' + id + '"]');
   await row.waitFor();
@@ -819,13 +814,8 @@ test("console archive pages audit access, preserve tombstones and clear lease te
 test("console role and backend editors omit old social settings", async (t) => {
   const f = await launch(t);
   if (!f) return;
-  const { page, base, token } = f;
+  const { page, base } = f;
   await page.goto(base + "/?view=agents&agentId=agent-0");
-  const login = page.locator("#token");
-  if (await login.isVisible()) {
-    await login.fill(token);
-    await page.locator("#login-button").click();
-  }
   await page.locator('[data-do="edit-agent"][data-id="agent-0"]').click();
   const editor = page.locator("#editor");
   await editor.locator('[name="homeEnabled"]').waitFor({ state: "attached" });
