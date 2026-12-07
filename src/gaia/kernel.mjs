@@ -40,6 +40,7 @@ import {
 } from "./resident-signals.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 import { astralWeather, refreshAstralWeather } from "./astral-npcs.mjs";
+import { recordAstralWeather } from "./astral-town.mjs";
 
 const MAX_BATCH = 1000;
 
@@ -875,12 +876,15 @@ export class WorldKernel {
           due.dueMs,
           this.#cultivatedCalendar.settle,
         );
-        if (market)
+        if (market) {
+          if (settledAt <= due.dueMs)
+            recordAstralWeather(this.db, due.dueMs, previousWeather);
           refreshAstralWeather(
             this.db,
             Math.max(settledAt, due.dueMs),
             previousWeather,
           );
+        }
       } else if (due.kind === "astral-journey") {
         this.#embodiment.finishJourney(
           world,

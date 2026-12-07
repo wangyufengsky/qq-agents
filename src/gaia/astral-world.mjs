@@ -45,6 +45,7 @@ import {
   validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
 import { recordNpcNews } from "./astral-npc-life.mjs";
+import { astralGrowthView, settleAstralGrowth } from "./astral-town.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   astralAvatarPosition,
@@ -240,6 +241,7 @@ function publicDesign(db, id, near) {
   return {
     blueprintRevision: Number(result.layoutRevision),
     blueprint,
+    ...(blueprint.grid && { growth: astralGrowthView(db, id, blueprint) }),
     ...(surfaces?.length && { surfaces }),
   };
 }
@@ -761,6 +763,7 @@ function requirePublicPlace(db, placeId) {
  * @param {ReturnType<typeof validateAstralMarketDesign>} entries */
 function recordAstralLayout(db, id, revision, entries) {
   bindAstralMarket(db, id, entries);
+  settleAstralGrowth(db, id, logicalClock(db));
   return Number(
     db
       .prepare(

@@ -23,6 +23,7 @@ import {
   restoreAstralMarket,
   runAstralNpcTurn,
 } from "../src/gaia/astral-npcs.mjs";
+import { astralChronicle } from "../src/gaia/astral-town.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
 import {
@@ -1081,7 +1082,11 @@ test("an unheard public sign is visible on the blackboard and absent from a shop
 });
 
 test("an upgraded market settles a weather boundary and journeys before recording the same encounters in single-item catch-up", async (t) => {
-  const f = setup(t);
+  const f = setup(t, { draft: true });
+  f.publish({
+    ...f.board,
+    anchors: f.board.anchors.filter(({ id }) => id !== "shallow"),
+  });
   const until = 16 * HOUR;
   const change = 15 * HOUR;
   const owner = f.world().observe(a).avatar.id;
@@ -1394,6 +1399,440 @@ test("a restart between simultaneous arrivals keeps the meeting pending and a la
   assert.equal(recovered.at_ms, at + 1000);
   assert.match(recovered.journal, /^这会儿/);
   assert.doesNotMatch(recovered.journal, /雨/);
+});
+
+test("Wave 2 grows from real local actions, preserves authored slots, and keeps ambient rules off the model", async (t) => {
+  const f = setup(t, { sponsor: true });
+  const view = () =>
+    astralWorld(f.runtime).places.find(({ id }) => id === f.island);
+  const kinds = () => view().growth.map(({ kind }) => kind);
+  const db = () => f.world().db;
+  const evidence = (kind) =>
+    db()
+      .prepare("SELECT count(*) n FROM world_growth_evidence WHERE kind=?")
+      .get(kind).n;
+  const pages = () => astralChronicle(db(), { limit: 20 });
+  const calls = [];
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
+  adapter.config = { type: "openai", model: "fixture-model" };
+  adapter.request = async (_path, { body }) => {
+    const facts = JSON.parse(body.messages[1].content);
+    calls.push(facts);
+    return {
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              type: "say",
+              text: facts.townChronicle[0].text,
+            }),
+          },
+        },
+      ],
+    };
+  };
+  const diy = (operation, fields) =>
+    adminAstralDiy(f.runtime, {
+      placeId: f.island,
+      command: {
+        action: "astral.diy",
+        operation,
+        requestId: randomUUID(),
+        expectedRevision: view().blueprintRevision,
+        ...fields,
+      },
+    });
+  const covered = diy("place", { kind: "warm-lamp", at: [18, 3] });
+  assert.equal(covered.status, "succeeded");
+  const original = diy("place", { kind: "wood-sign", at: [2, 8] });
+  assert.equal(original.status, "succeeded");
+  const rainOn = (day) => {
+    db()
+      .prepare("INSERT OR REPLACE INTO ecology_garden_events VALUES(?,?)")
+      .run(
+        day,
+        JSON.stringify({
+          id: "fixture-rain",
+          name: "试验降雨",
+          status: "open",
+          kind: "weather_flip",
+          effect: { kind: "weather_flip", hour: 15 },
+          targetWeather: { kind: "drizzle", label: "小雨", growthRate: 1 },
+        }),
+      );
+  };
+  rainOn(1);
+  const pastry = "pastry-chef";
+  f.advance(8 * HOUR);
+  for (const visitor of [a, b]) {
+    assert.equal(
+      (await f.move(visitor, "tide-market/pastry-shop")).status,
+      "succeeded",
+    );
+    assert.equal(
+      (await f.interact(visitor, "taste", undefined, pastry)).status,
+      "rejected",
+    );
+    assert.equal(
+      (await f.interact(visitor, "buy", "fixture-pastry-first", pastry)).status,
+      "succeeded",
+    );
+  }
+  f.advance(8 * HOUR + 60_000);
+  assert.equal(
+    (await f.interact(a, "buy", "fixture-same-day-pastry", pastry)).status,
+    "succeeded",
+  );
+  assert.deepEqual(kinds(), []);
+
+  f.advance(12 * HOUR + 30_000);
+  const bird = "tail-bird";
+  assert.equal(view().tide, "low");
+  assert.equal(view().npcs.find(({ id }) => id === bird).anchor, "shallow");
+  for (const visitor of [a, c])
+    assert.equal(
+      (await f.move(visitor, "tide-market/shallow")).status,
+      "succeeded",
+    );
+  assert.equal(
+    (await f.interact(c, "feed", undefined, bird)).reason,
+    "GARDEN_ROLE_UNAVAILABLE",
+  );
+  assert.equal(
+    (await f.interact(a, "feed", undefined, bird)).reason,
+    "GARDEN_STOCK_UNAVAILABLE",
+  );
+  withImmediateTransaction(db(), () =>
+    addGardenHarvest(db(), {
+      cropId: "strawberry",
+      plantedBy: a,
+      quality: "normal",
+      quantity: 3,
+      harvestedAt: 0,
+    }),
+  );
+  for (const index of [1, 2, 3]) {
+    const id = "fixture-shallow-feed-" + index;
+    const fed = await f.interact(a, "feed", id, bird);
+    assert.equal(fed.status, "succeeded");
+    assert.deepEqual(await f.interact(a, "feed", id, bird), fed);
+  }
+  assert.equal(evidence("flowers"), 3);
+  assert.deepEqual(kinds(), []);
+  assert.equal(pages().length, 0);
+  assert.equal(view().blueprintRevision, 3);
+  db()
+    .exec(`CREATE TRIGGER reject_growth_page BEFORE INSERT ON astral_town_chronicle
+    BEGIN SELECT RAISE(ABORT,'fixture-growth-page-failure'); END;`);
+  assert.throws(
+    () => diy("remove", { target: covered.target }),
+    /fixture-growth-page-failure/,
+  );
+  db().exec("DROP TRIGGER reject_growth_page");
+  assert.equal(view().blueprintRevision, 3);
+  assert.equal(db().prepare("SELECT count(*) n FROM world_growth").get().n, 0);
+  assert.equal(diy("remove", { target: covered.target }).status, "succeeded");
+  assert.deepEqual(kinds(), ["flowers"]);
+  const flowerPage = pages()[0];
+  const after = diy("place", { kind: "warm-lamp", at: [18, 3] });
+  assert.equal(after.status, "succeeded");
+  assert.deepEqual(kinds(), []);
+  assert.equal(db().prepare("SELECT count(*) n FROM world_growth").get().n, 1);
+  assert.equal(diy("remove", { target: after.target }).status, "succeeded");
+  assert.deepEqual(kinds(), ["flowers"]);
+  assert.deepEqual(pages(), [flowerPage]);
+
+  f.advance(15 * HOUR + 30_000);
+  assert.equal(view().weather, "drizzle");
+  assert.equal(evidence("eave"), 1);
+  assert.deepEqual(kinds(), ["flowers"]);
+  f.advance(DAY + 8 * HOUR);
+  rainOn(2);
+  for (const visitor of [a, b, c])
+    assert.equal(
+      (await f.move(visitor, "tide-market/pastry-shop")).status,
+      "succeeded",
+    );
+  assert.equal(
+    (await f.interact(b, "buy", "fixture-pastry-return", pastry)).status,
+    "succeeded",
+  );
+  assert.deepEqual(kinds(), ["flowers"]);
+  assert.equal(
+    (await f.interact(a, "buy", "fixture-pastry-return", pastry)).status,
+    "succeeded",
+  );
+  assert.deepEqual(kinds(), ["basket", "flowers"]);
+  const available = await f.call(a, "gaia_observe", { detail: "l0" });
+  assert.ok(available.actions.includes("pastry-chef/taste"));
+  assert.equal(
+    (await f.interact(c, "taste", undefined, pastry)).reason,
+    "GARDEN_ROLE_UNAVAILABLE",
+  );
+  const taste = await f.interact(a, "taste", "fixture-spring-taste", pastry);
+  assert.equal(taste.snack, "花蜜莓果酥");
+  assert.deepEqual(
+    await f.interact(a, "taste", "fixture-spring-taste", pastry),
+    taste,
+  );
+  assert.equal(
+    (await f.interact(a, "taste", undefined, pastry)).status,
+    "rejected",
+  );
+  assert.equal(evidence("beacon"), 0);
+
+  const dock = saveAstralTopology(f.runtime, {
+    action: "create-island",
+    name: "渡船试验岛",
+    from: f.island,
+    requestId: randomUUID(),
+    route: {
+      kind: "sea-route",
+      fromAnchorId: "pier",
+      requiresBoat: true,
+      travelSeconds: 4,
+    },
+  }).placeId;
+  const dawn = DAY + 8 * HOUR;
+  for (const visitor of [a, b])
+    assert.equal((await f.move(visitor, dock)).status, "running");
+  f.advance(dawn + 60_000);
+  assert.equal(evidence("beacon"), 0);
+  const canceled = await f.move(a, f.island);
+  assert.equal(canceled.status, "running");
+  assert.equal(
+    (await f.act(a, { action: "cancel", target: canceled.activityId })).status,
+    "canceled",
+  );
+  const voyage = {
+    action: "move",
+    requestId: "fixture-return-ferry",
+    target: f.island,
+    expectedVersion: f.world().observe(a).avatar.version,
+  };
+  assert.equal((await f.act(a, voyage)).status, "running");
+  assert.equal((await f.move(b, f.island)).status, "running");
+  assert.equal(evidence("beacon"), 0);
+  f.advance(dawn + 2 * 60_000);
+  assert.equal((await f.act(a, voyage)).status, "completed");
+  assert.equal(evidence("beacon"), 2);
+  assert.deepEqual(kinds(), ["basket", "beacon", "flowers"]);
+
+  f.advance(DAY + 15 * HOUR + 30_000);
+  assert.equal(evidence("eave"), 2);
+  assert.deepEqual(kinds(), ["basket", "beacon", "eave", "flowers"]);
+  const lived = pages();
+  assert.equal(lived.length, 4);
+  assert.equal(view().blueprintRevision, 6);
+  assert.ok(view().blueprint.objects.some(({ id }) => id === original.target));
+  assert.equal(
+    validateSavedBlueprint(view().blueprint, { allowGrid: true }).grid.unit,
+    "tile",
+  );
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(DAY + 15 * HOUR + 30_000);
+  f.advance(2 * DAY + HOUR);
+  assert.equal(view().sky, "after-rain");
+  f.advance(2 * DAY + 7 * HOUR + 30_000);
+  assert.equal(view().sky, "sea-fog");
+  assert.equal(
+    view().npcs.find(({ id }) => id === merchant).anchor,
+    "tea-stall",
+  );
+  assert.equal(view().npcs.find(({ id }) => id === pastry).anchor, "tea-stall");
+  assert.deepEqual(pages(), lived);
+  f.advance(2 * DAY + 9 * HOUR + 30_000);
+  assert.equal(view().sky, null);
+  assert.equal(
+    view().npcs.find(({ id }) => id === pastry).anchor,
+    "pastry-shop",
+  );
+  f.advance(6 * DAY + 22 * HOUR);
+  assert.equal(view().sky, "meteors");
+  f.advance(14 * DAY + 10 * HOUR);
+  assert.equal(view().season.label, "潮汐夏");
+  assert.equal(pages().length, 5);
+  assert.ok(pages().every(({ text }) => [...text].length <= 40));
+  await f.move(a, "tide-market/pastry-shop");
+  assert.equal(
+    (await f.interact(a, "taste", undefined, pastry)).snack,
+    "海盐莓果冻",
+  );
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 0);
+  assert.equal(
+    db().prepare("SELECT count(*) n FROM astral_npc_turns").get().n,
+    0,
+  );
+  const spoken = await f.interact(a, "talk", "fixture-chronicle-talk", pastry);
+  assert.match(spoken.message, /潮汐夏/);
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].townChronicle, pages().slice(0, 2));
+  assert.match(
+    (
+      await f.call(a, "gaia_observe", { detail: "l1", focus: "npc" })
+    ).seen.npcs.find(({ id }) => id === pastry).reply,
+    /潮汐夏/,
+  );
+});
+
+test("Wave 2 upgrades one old market and settles the same milestones in stepped, narrow and wide catch-up runs", async (t) => {
+  const f = setup(t, { draft: true, rain: true });
+  f.publish({
+    ...f.board,
+    anchors: f.board.anchors.filter(({ id }) => id !== "shallow"),
+  });
+  const sign = adminAstralDiy(f.runtime, {
+    placeId: f.island,
+    command: {
+      action: "astral.diy",
+      operation: "place",
+      at: [2, 8],
+      kind: "wood-sign",
+      requestId: randomUUID(),
+      expectedRevision: 1,
+    },
+  });
+  assert.equal(sign.status, "succeeded");
+  const start = 13 * DAY + 5 * HOUR;
+  const activeUntil = 14 * DAY + 16 * HOUR;
+  const offlineUntil = 28 * DAY + 3 * HOUR;
+  for (let at = DAY; at < start; at += DAY) f.advance(at);
+  f.advance(start);
+  const dir = temp(t);
+  const fixturePath = join(dir, "wave-one.sqlite");
+  const saved = (db) =>
+    new HomeStore(db).read(publicBlueprintKey(f.island), null);
+  const roles = (db) => new CultivatedGardenState(db).settings().roles;
+  const permissions = roles(f.world().db);
+  const oldLayout = saved(f.world().db);
+  await backup(f.world().db, fixturePath);
+  const old = new DatabaseSync(fixturePath);
+  const files = [
+    join(dir, "steps.sqlite"),
+    join(dir, "narrow.sqlite"),
+    join(dir, "wide.sqlite"),
+    join(dir, "unadmitted.sqlite"),
+  ];
+  try {
+    old.exec(`DROP TABLE world_growth; DROP TABLE world_growth_evidence;
+      DROP TABLE astral_town_clock; DROP TABLE astral_town_chronicle;`);
+    for (const file of files) await backup(old, file);
+  } finally {
+    old.close();
+  }
+  const final = [];
+  for (const [index, file] of files.entries()) {
+    const open = () =>
+      new WorldKernel(file, {
+        clock: () => start,
+        batchSize: index === 1 ? 1 : 64,
+      });
+    let world = open();
+    try {
+      restoreAstralMarket(world.db);
+      assert.deepEqual(saved(world.db), oldLayout);
+      assert.deepEqual(roles(world.db), permissions);
+      assert.deepEqual(astralChronicle(world.db), []);
+      const drain = (at) => {
+        for (let i = 0; i < 600; i++) if (!world.advance(at).backlogged) return;
+        assert.fail("fixture clock did not drain");
+      };
+      const garden = createCultivatedGardenService(world);
+      garden.syncClock(start, true, false);
+      if (index === 0) {
+        for (let at = start + HOUR; at <= activeUntil; at += HOUR) {
+          if (at === 14 * DAY) {
+            world.db
+              .exec(`CREATE TRIGGER reject_season BEFORE INSERT ON astral_town_chronicle
+              BEGIN SELECT RAISE(ABORT,'fixture-chronicle-failure'); END;`);
+            assert.throws(() => world.advance(at), /fixture-chronicle-failure/);
+            assert.equal(world.clockState().logicalMs, at - HOUR);
+            assert.equal(
+              world.db
+                .prepare("SELECT next_season_ms FROM astral_town_clock")
+                .get().next_season_ms,
+              at,
+            );
+            world.db.exec("DROP TRIGGER reject_season");
+          }
+          drain(at);
+        }
+        garden.syncClock(activeUntil, false, false);
+      } else {
+        const admittedUntil = index === 3 ? 13 * DAY + 8 * HOUR : activeUntil;
+        world.sampleTime(admittedUntil);
+        world.close();
+        world = open();
+        createCultivatedGardenService(world).syncClock(
+          admittedUntil,
+          false,
+          false,
+        );
+      }
+      drain(offlineUntil);
+      assert.deepEqual(saved(world.db), oldLayout);
+      assert.deepEqual(roles(world.db), permissions);
+      const chronicle = astralChronicle(world.db, { limit: 12 });
+      if (index === 3) {
+        assert.equal(
+          new CultivatedGardenState(world.db).clock(),
+          13 * DAY + 8 * HOUR,
+        );
+        assert.equal(
+          world.db
+            .prepare(
+              "SELECT count(*) n FROM world_growth_evidence WHERE kind='eave'",
+            )
+            .get().n,
+          1,
+        );
+        assert.equal(
+          world.db.prepare("SELECT count(*) n FROM world_growth").get().n,
+          0,
+        );
+        assert.deepEqual(
+          chronicle.map(({ day }) => day),
+          [29, 15],
+        );
+        continue;
+      }
+      assert.equal(new CultivatedGardenState(world.db).clock(), activeUntil);
+      assert.deepEqual(
+        chronicle.map(({ day }) => day),
+        [29, 15, 15],
+      );
+      assert.deepEqual(
+        world.db
+          .prepare("SELECT kind FROM world_growth")
+          .all()
+          .map(({ kind }) => kind),
+        ["eave"],
+      );
+      const after = world.clockState();
+      world.command("admin", {
+        type: "pause",
+        requestId: "fixture-town-pause",
+      });
+      drain(offlineUntil + 15 * DAY);
+      assert.equal(world.clockState().logicalMs, after.logicalMs);
+      world.close();
+      world = open();
+      restoreAstralMarket(world.db);
+      assert.deepEqual(astralChronicle(world.db, { limit: 12 }), chronicle);
+      final.push({
+        chronicle,
+        growth: world.db.prepare("SELECT * FROM world_growth").all(),
+        evidence: world.db.prepare("SELECT * FROM world_growth_evidence").all(),
+      });
+    } finally {
+      world.close();
+    }
+  }
+  assert.deepEqual(final[0], final[1]);
+  assert.deepEqual(final[0], final[2]);
 });
 
 test("a dry sellout leaves a counter trace and the pastry chef takes the elm detour", async (t) => {

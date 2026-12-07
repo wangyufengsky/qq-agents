@@ -34,6 +34,11 @@ export function macroPreviewPlace(place, dayPhase) {
     ownerName,
     marketActive,
     blueprint,
+    growth,
+    season,
+    tide,
+    sky,
+    weather,
   } = place;
   return {
     kind,
@@ -48,6 +53,13 @@ export function macroPreviewPlace(place, dayPhase) {
     ownerArt,
     ownerName,
     marketActive,
+    ...(blueprint?.grid && {
+      growth: growth?.map(({ kind, at }) => ({ kind, at })),
+      season: season && { id: season.id },
+      tide,
+      sky,
+      weather,
+    }),
     ...(kind === "garden" && { plots: macroGardenPlots(place.plots) }),
     ...(blueprint && {
       blueprint: {

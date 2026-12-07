@@ -129,6 +129,7 @@ export function createAstralPlace({
   announce,
   directory,
   onAssetsReady,
+  openChronicle,
 }) {
   const facilityFeedback = element("p", {
     role: "status",
@@ -153,6 +154,7 @@ export function createAstralPlace({
     buy: "买一包",
     collect: "取预留",
     feed: "喂一颗草莓",
+    taste: "尝一份",
   };
 
   function revokeNpcVisit({ id, token }) {
@@ -414,6 +416,14 @@ export function createAstralPlace({
       );
     if (model.bubble && model.bubble.text !== npcFeedback.textContent)
       npcDetails.append(element("p", {}, model.bubble.text));
+    if (model.snack)
+      npcDetails.append(
+        element(
+          "p",
+          {},
+          model.snack.name + (model.snack.available ? "" : " · 本季已尝"),
+        ),
+      );
     npcDetails.append(actions, npcFeedback);
     if (model.journal?.length) {
       const journal = element("ul", { class: "astral-list" });
@@ -613,6 +623,12 @@ export function createAstralPlace({
     const subtitle = [
       place.description,
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
+      place.blueprint?.grid && place.season?.label,
+      place.blueprint?.grid && { low: "退潮", high: "涨潮" }[place.tide],
+      place.blueprint?.grid &&
+        { "sea-fog": "海雾晨", "after-rain": "雨后晴光", meteors: "流星夜" }[
+          place.sky
+        ],
     ]
       .filter(Boolean)
       .join(" · ");
@@ -667,6 +683,10 @@ export function createAstralPlace({
       place.npcs,
       place.weather,
       place.dayPhase,
+      place.season,
+      place.tide,
+      place.sky,
+      place.growth,
       place.shopSign,
       place.shops,
       place.surfaces,
@@ -792,6 +812,13 @@ export function createAstralPlace({
     header.append(back, titleRow);
     placePage.replaceChildren(header);
     if (!place) return title;
+    if (place.canDesign) {
+      const actions = element("div", { class: "astral-actions" });
+      const chronicle = element("button", { type: "button" }, "小镇志");
+      chronicle.onclick = openChronicle;
+      actions.append(chronicle);
+      titleRow.append(actions);
+    }
     const subtitle = element("p", { class: "astral-place-subtitle" });
     header.append(subtitle);
     const { parent, areas, neighbors } = navigation;
@@ -1190,6 +1217,10 @@ export function createAstralPlace({
         npcs,
         weather,
         dayPhase,
+        season,
+        tide,
+        sky,
+        growth,
         shopSign,
         shops,
         surfaces,

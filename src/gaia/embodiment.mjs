@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
+import { recordAstralGrowth } from "./astral-town.mjs";
 import {
   ADMIN_ROOM,
   PORCH,
@@ -401,6 +402,14 @@ export class Embodiment {
       if (plan.mode === "walk") recordWalkArrival(this.db, avatar.id, eventSeq);
     }
     setAstralAvatarPosition(this.db, avatar.id, plan.place, plan, eventSeq);
+    if (plan.edges.at(-1)?.edge.requiresBoat)
+      recordAstralGrowth(
+        this.db,
+        plan.place,
+        "beacon",
+        eventSeq,
+        world.logical_ms,
+      );
     return eventSeq;
   }
 

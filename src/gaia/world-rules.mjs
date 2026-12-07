@@ -10,6 +10,7 @@ import {
   settleAstralMeetings,
   settleAstralNpc,
 } from "./astral-npcs.mjs";
+import { settleAstralSeason } from "./astral-town.mjs";
 
 /** @typedef {import("./society-state.mjs").State} State */
 
@@ -25,6 +26,7 @@ const rules = {
   "astral-hold": expireAstralHold,
   "astral-npc": settleAstralNpc,
   "astral-meeting": settleAstralMeetings,
+  "astral-season": settleAstralSeason,
 };
 /** @typedef {{kind:"native"|"astral-journey"|keyof typeof rules,id:string,dueMs:number}} Deadline */
 
@@ -49,6 +51,9 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
         "SELECT 1 FROM sqlite_schema WHERE name='astral_npc_meeting_due'",
       )
       .get();
+  const town = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_town_clock'")
+    .get();
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
@@ -121,7 +126,8 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
         : ""
     }
     ${meetings ? "UNION ALL SELECT 'astral-meeting',CAST(due_ms AS TEXT),due_ms FROM astral_npc_meeting_due WHERE due_ms<=:target" : ""}
-    ) ORDER BY dueMs,CASE kind WHEN 'astral-npc' THEN 1 WHEN 'astral-meeting' THEN 2 ELSE 0 END,kind,id LIMIT 1
+    ${town ? "UNION ALL SELECT 'astral-season',CAST(next_season_ms AS TEXT),next_season_ms FROM astral_town_clock WHERE next_season_ms<=:target" : ""}
+    ) ORDER BY dueMs,CASE kind WHEN 'astral-season' THEN 1 WHEN 'astral-npc' THEN 2 WHEN 'astral-meeting' THEN 3 ELSE 0 END,kind,id LIMIT 1
   `);
   return (/** @type {number} */ logical, /** @type {number} */ target) =>
     /** @type {Deadline|undefined} */ (

@@ -12,6 +12,7 @@ import {
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
 import { loadAstralContent } from "./gaia/astral-content.mjs";
+import { astralChronicle } from "./gaia/astral-town.mjs";
 import {
   astralAdminAction,
   createAstralAdminNpcVisits,
@@ -2015,6 +2016,27 @@ export function createServer({
         });
         return sendProjection(
           projection ? { ...world, homeProjection: projection } : world,
+        );
+      }
+      if (url.pathname === "/api/gaia/astral-town-chronicle") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        const cursor = url.searchParams.get("before");
+        const before = cursor === null ? undefined : Number(cursor);
+        if (
+          before !== undefined &&
+          (!Number.isSafeInteger(before) || before < 1)
+        )
+          return deny("INVALID_REQUEST", 400);
+        return send(
+          runtime.gaia.readLayoutSnapshot(() => {
+            const db = runtime.gaia.layoutDatabase();
+            const entries = astralChronicle(db, { before, limit: 9 });
+            const page = entries.slice(0, 8);
+            return {
+              entries: page,
+              next: entries.length > page.length ? page.at(-1).seq : null,
+            };
+          }),
         );
       }
       if (url.pathname === "/api/gaia/astral-npc-visit") {

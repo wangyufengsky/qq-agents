@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
+  adminAstralDiy,
   astralCurrentPublicIsland,
   savePublicBlueprint,
 } from "../src/gaia/astral-world.mjs";
@@ -22,7 +23,9 @@ import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { createServer } from "../src/server.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
-import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { addGardenHarvest } from "../src/gaia/property-economy.mjs";
+import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -78,6 +81,284 @@ function newIsland(runtime, name) {
 
 const args = { type: "current", style: "astral" };
 const image = (result) => JSON.parse(result.content[0].text);
+
+test(
+  "Wave 2 shows real street growth in the live place, star map, chronicle and room_scene_view photo",
+  { timeout: 45000 },
+  async (t) => {
+    let executablePath;
+    try {
+      executablePath = findScreenshotBrowser();
+    } catch {
+      t.skip("local Chromium unavailable");
+      return;
+    }
+    const epoch = Date.parse("2026-06-15T00:00:00.000Z");
+    let now = epoch;
+    const f = setup(t, 2, () => new Date(now));
+    const garden = defaultGardenSettings();
+    garden.weather.fallback = "sun";
+    for (const [id, entry] of Object.entries(garden.weather.entries))
+      entry.enabled = id === "sun";
+    for (const entry of Object.values(garden.events.entries))
+      entry.enabled = false;
+    garden.roles = {
+      [f.ctx.agentId]: f.runtime.home.generation(f.ctx.agentId),
+    };
+    f.runtime.home.garden.initialize(f.runtime.now(), garden);
+    const placeId = newIsland(f.runtime, "潮汐市集");
+    savePublicBlueprint(f.runtime, {
+      placeId,
+      blueprint: loadAstralContent().blueprints.get("tide-market"),
+      expectedRevision: 0,
+      requestId: randomUUID(),
+    });
+    assert.equal(
+      adminAstralDiy(f.runtime, {
+        placeId,
+        command: {
+          action: "astral.diy",
+          operation: "place",
+          at: [2, 8],
+          kind: "wood-sign",
+          requestId: randomUUID(),
+          expectedRevision: 1,
+        },
+      }).status,
+      "succeeded",
+    );
+    const token = "test-admin-token-placeholder";
+    const app = createServer({ runtime: f.runtime, token });
+    const base = "http://127.0.0.1:" + (await app.listen());
+    t.after(() => app.close());
+    const browser = await chromium.launch({ executablePath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1600, height: 1000 },
+      reducedMotion: "reduce",
+    });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(
+      (value) => window.sessionStorage.setItem("qq-unified-token", value),
+      token,
+    );
+    page.setDefaultTimeout(9000);
+    const advance = (ms) => {
+      now = epoch + ms;
+      for (let i = 0; i < 10; i++) {
+        f.runtime.syncGaia();
+        if (
+          f.runtime.gaia.worldFor(f.ctx.agentId).clockState().logicalMs === ms
+        )
+          return;
+      }
+      assert.fail("fixture clock did not drain");
+    };
+    const rainOn = (day) => {
+      f.runtime.gaia
+        .worldFor(f.ctx.agentId)
+        .db.prepare("INSERT OR REPLACE INTO ecology_garden_events VALUES(?,?)")
+        .run(
+          day,
+          JSON.stringify({
+            id: "fixture-rain",
+            name: "试验降雨",
+            status: "open",
+            kind: "weather_flip",
+            effect: { kind: "weather_flip", hour: 15 },
+            targetWeather: { kind: "drizzle", label: "小雨", growthRate: 1 },
+          }),
+        );
+    };
+    rainOn(1);
+    advance(12 * HOUR + 30_000);
+    const move = (target) =>
+      f.runtime.callTool(f.ctx, "gaia_act", {
+        action: "move",
+        target,
+        requestId: randomUUID(),
+        expectedVersion: f.runtime.gaia
+          .worldFor(f.ctx.agentId)
+          .observe(f.ctx.agentId).avatar.version,
+      });
+    assert.equal((await move("tide-market/shallow")).status, "succeeded");
+    withImmediateTransaction(f.world.db, () =>
+      addGardenHarvest(f.world.db, {
+        cropId: "strawberry",
+        plantedBy: f.ctx.agentId,
+        quality: "normal",
+        quantity: 3,
+        harvestedAt: 0,
+      }),
+    );
+    const url = base + "/home-space/#place/" + encodeURIComponent(placeId);
+    await page.goto(url);
+    const scene = page.locator("#astral-place .astral-pixel-scene");
+    const pixels = scene.locator("canvas");
+    await pixels.waitFor();
+    assert.equal(await scene.getAttribute("data-world-growth"), null);
+    await pixels.evaluate(
+      (canvas) => (canvas.dataset.fixtureWave2 = "same-node"),
+    );
+    const snapshotColors = (canvas) => {
+      const scale = canvas.width / 320;
+      return [
+        [293, 53],
+        [184, 57],
+      ].map(([x, y]) =>
+        Array.from(
+          canvas.getContext("2d").getImageData(x * scale, y * scale, 1, 1).data,
+        ),
+      );
+    };
+    const before = await pixels.evaluate(snapshotColors);
+    let finishOldPhoto;
+    const oldPhoto = homeSceneView(
+      f.runtime,
+      f.ctx,
+      args,
+      () =>
+        new Promise((resolve) => {
+          finishOldPhoto = () => resolve(png);
+        }),
+    );
+    const stalePhoto = assert.rejects(oldPhoto, /HOME_REVISION_CONFLICT/);
+    t.after(() => finishOldPhoto());
+    await scene.locator('[data-npc-id="tail-bird"]').click();
+    const feed = page.getByRole("button", { name: "喂一颗草莓" });
+    for (let index = 0; index < 3; index++) {
+      const receipt = page.waitForResponse((response) =>
+        response.url().endsWith("/api/gaia/astral-npc"),
+      );
+      await feed.click();
+      assert.equal((await (await receipt).json()).status, "succeeded");
+      await page
+        .locator(".astral-npc-card [role='status']")
+        .waitFor({ state: "attached" });
+    }
+    await page.locator('#astral-place [data-world-growth="flowers"]').waitFor();
+    finishOldPhoto();
+    await stalePhoto;
+    const evidence = process.env.XINGYU_SCREENSHOT_DIR;
+    if (evidence) {
+      await mkdir(evidence, { recursive: true });
+      await page.screenshot({
+        path: path.join(evidence, "wave2-low-tide-feeding.png"),
+        fullPage: true,
+      });
+    }
+    await page.getByRole("button", { name: "关闭常驻角色卡" }).click();
+    advance(15 * HOUR + 30_000);
+    advance(DAY + 8 * HOUR);
+    rainOn(2);
+    advance(DAY + 15 * HOUR + 30_000);
+    f.runtime.gaia.close();
+    f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+    advance(DAY + 15 * HOUR + 30_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page
+      .locator('#astral-place [data-world-growth="eave flowers"]')
+      .waitFor();
+    assert.equal(await pixels.getAttribute("data-fixture-wave2"), "same-node");
+    const grown = await pixels.evaluate(snapshotColors);
+    assert.notDeepEqual(grown[0], before[0]);
+    assert.notDeepEqual(grown[1], before[1]);
+    assert.ok(grown[0][2] > grown[0][0] && grown[1][0] > grown[1][2]);
+    await page.getByRole("button", { name: "小镇志", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "星屿小镇志" });
+    await drawer.getByText(/檐角亮起暖黄小灯/).waitFor();
+    const pages = await drawer.locator("li").allTextContents();
+    assert.match(pages[0], /第 2 个潮汐日/);
+    assert.match(pages[1], /第 1 个潮汐日.*淡蓝野花/);
+    assert.equal(pages.length, 2);
+    if (evidence)
+      await page.screenshot({
+        path: path.join(evidence, "wave2-town-chronicle.png"),
+      });
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "hidden" });
+    assert.equal(
+      await page
+        .getByRole("button", { name: "小镇志", exact: true })
+        .evaluate((node) => node === document.activeElement),
+      true,
+    );
+    if (evidence)
+      await page.screenshot({
+        path: path.join(evidence, "wave2-rainy-market.png"),
+        fullPage: true,
+      });
+    const shot = await f.runtime.callTool(f.ctx, "room_scene_view", args);
+    const receipt = image(shot);
+    assert.equal(receipt.imageAvailable, true);
+    assert.equal(receipt.place.blueprintRevision, 2);
+    assert.equal(receipt.place.blueprint, undefined);
+    assert.deepEqual(
+      receipt.place.growth.map(({ kind }) => kind),
+      ["eave", "flowers"],
+    );
+    assert.ok(Buffer.byteLength(shot.content[0].text) < 4000);
+    const data = shot.content[1].data;
+    if (evidence)
+      await writeFile(
+        path.join(evidence, "wave2-room-scene-view.png"),
+        Buffer.from(data, "base64"),
+      );
+    const photo = await browser.newPage();
+    await photo.evaluate(async (source) => {
+      const img = document.createElement("img");
+      img.src = "data:image/png;base64," + source;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      canvas.getContext("2d").drawImage(img, 0, 0);
+      document.body.append(canvas);
+    }, data);
+    assert.deepEqual(
+      await photo.locator("canvas").evaluate(snapshotColors),
+      grown,
+    );
+    await page.getByRole("link", { name: "返回星图" }).click();
+    const distant = page.locator(
+      '#astral-plane [data-place-id="' +
+        placeId +
+        '"] [data-world-growth="eave flowers"]',
+    );
+    await distant.waitFor();
+    assert.deepEqual(
+      await distant.locator("canvas").evaluate(snapshotColors),
+      grown,
+    );
+    if (evidence)
+      await page.screenshot({
+        path: path.join(evidence, "wave2-star-map.png"),
+      });
+    await page.getByRole("button", { name: "小镇志", exact: true }).click();
+    await drawer.getByText(/檐角亮起暖黄小灯/).waitFor();
+    assert.deepEqual(await drawer.locator("li").allTextContents(), pages);
+    await page.keyboard.press("Escape");
+    for (let day = 3; day <= 98; day += 1) advance(day * DAY);
+    await page.getByRole("button", { name: "小镇志", exact: true }).click();
+    await drawer.getByText(/第 99 个潮汐日.*星光冬/).waitFor();
+    const recent = await drawer.locator("li").allTextContents();
+    assert.equal(recent.length, 8);
+    assert.match(recent[7], /檐角亮起暖黄小灯/);
+    await drawer.getByRole("button", { name: "较早" }).click();
+    await drawer.getByText(/榆树开了淡蓝野花/).waitFor();
+    assert.deepEqual(await drawer.locator("li").allTextContents(), [pages[1]]);
+    await drawer.getByRole("button", { name: "较新" }).click();
+    await drawer.getByText(/第 99 个潮汐日.*星光冬/).waitFor();
+    assert.deepEqual(await drawer.locator("li").allTextContents(), recent);
+    assert.deepEqual(errors, []);
+    const anonymous = await fetch(base + "/api/gaia/astral-town-chronicle");
+    assert.equal(anonymous.status, 401);
+    t.diagnostic(
+      `Wave 2 Chromium photo receipt: ${Buffer.byteLength(shot.content[0].text)} UTF-8 bytes`,
+    );
+  },
+);
 
 test("publishing the pixel market drives the live scene and the current-island PNG", async (t) => {
   let executablePath;

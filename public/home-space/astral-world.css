@@ -738,6 +738,22 @@ body:has(#astral-home:not([hidden])) {
   margin-top: 12px;
 }
 
+.astral-chronicle {
+  width: min(27rem, calc(100% - 1rem));
+  max-height: calc(100svh - 1rem);
+  margin: auto 0.5rem auto auto;
+}
+
+.astral-chronicle li {
+  padding-block: 0.55em;
+  border-bottom: 1px solid var(--astral-line);
+  line-height: 1.55;
+}
+
+.astral-chronicle button {
+  min-height: 44px;
+}
+
 .astral-design textarea {
   display: block;
   width: 100%;

@@ -16,6 +16,62 @@ import { npcIllustrations } from "./astral-npc-view.mjs";
 import { paintedSignFrame } from "./astral-sign-art.mjs";
 
 const pixelScenes = new WeakMap();
+const townSprites = {
+  flowers: [
+    "..1....1..",
+    ".111..111.",
+    "..1.1..1..",
+    "..2111.2..",
+    ".32.1.32..",
+    "..2333323.",
+    ".32333323.",
+  ],
+  eave: [
+    "...1...",
+    "...1...",
+    "..111..",
+    ".12221.",
+    ".12321.",
+    ".13331.",
+    "..111..",
+  ],
+  basket: [
+    ".1.1.1.1.",
+    "112121211",
+    "333333333",
+    ".3222223.",
+    ".3232323.",
+    "..33333..",
+  ],
+  beacon: [
+    "..111..",
+    ".12221.",
+    ".12321.",
+    ".12221.",
+    "..111..",
+    "...3...",
+    "...3...",
+    "..333..",
+    "..333..",
+  ],
+};
+const townColors = {
+  flowers: ["#a0ccfa", "#7fa479", "#496e49"],
+  eave: ["#734e36", "#ffd991", "#efa95a"],
+  basket: ["#efb383", "#bb7c4a", "#734c36"],
+  beacon: ["#664b46", "#a2e6db", "#fff0b6"],
+};
+const seasonalTints = {
+  spring: "rgba(179,219,138,0.055)",
+  summer: "rgba(128,221,237,0.065)",
+  autumn: "rgba(230,163,91,0.085)",
+  winter: "rgba(156,176,242,0.085)",
+};
+const skyTints = {
+  "sea-fog": "rgba(199,222,222,0.23)",
+  "after-rain": "rgba(255,213,135,0.14)",
+  meteors: "rgba(86,75,141,0.12)",
+};
 
 function actorOffsets(entries) {
   const groups = new Map();
@@ -95,13 +151,17 @@ export function renderAstralPixelScene(
   const layers = { ground: [], standing: [], overhead: [] };
   const walkable = pixelWalkable(blueprint);
   const lights = [];
+  const shore = [];
+  const oven = blueprint.objects.find(({ ref }) => ref === "pastry-shop");
   const prefabs = new Map(
     blueprint.definitions.map((prefab) => [prefab.id, prefab]),
   );
   for (const [y, row] of blueprint.base.rows.entries())
-    Array.from(row).forEach((symbol, x) =>
-      layers.ground.push({ ref: blueprint.base.legend[symbol].ref, x, y }),
-    );
+    Array.from(row).forEach((symbol, x) => {
+      const terrain = blueprint.base.legend[symbol];
+      layers.ground.push({ ref: terrain.ref, x, y });
+      if (terrain.ref === "shore") shore.push(tileCenter([x, y]));
+    });
   for (const { id, ref, at } of blueprint.objects) {
     const prefab = prefabs.get(ref);
     const sortY =
@@ -133,7 +193,39 @@ export function renderAstralPixelScene(
     phase = pixelPhase,
     previous = [];
   let previousPhase;
+  let previousAmbient;
   let multiplier = pixelScale;
+  function drawTown(ambient) {
+    if (atmosphere.season && oven) {
+      const [x, y] = tileCenter(oven.at);
+      const drift = ambient % 3;
+      paint.fillStyle = "#e9e4d380";
+      paint.fillRect(x + 13 + drift, y - 5 - drift * 2, 4, 2);
+      paint.fillRect(x + 15 + drift, y - 8 - drift * 2, 3, 1);
+    }
+    for (const { kind, at } of atmosphere.growth ?? []) {
+      const [x, y] = tileCenter(at);
+      const sprite = townSprites[kind];
+      const colors = townColors[kind];
+      if (kind === "eave") {
+        paint.fillStyle = colors[0];
+        paint.fillRect(x + 1, y - 3, 8, 1);
+      }
+      sprite.forEach((row, dy) => {
+        for (let dx = 0; dx < row.length; dx++) {
+          const color = colors[Number(row[dx]) - 1];
+          if (!color) continue;
+          paint.fillStyle = color;
+          paint.fillRect(
+            x + dx - (row.length >> 1),
+            y + dy - (sprite.length >> 1),
+            1,
+            1,
+          );
+        }
+      });
+    }
+  }
   function present() {
     const { width, height } = canvas;
     output.imageSmoothingEnabled = false;
@@ -152,6 +244,27 @@ export function renderAstralPixelScene(
           night: "rgba(18,28,58,0.46)",
         }[phase] ?? "transparent";
     if (phase !== "afternoon") output.fillRect(0, 0, width, height);
+    const seasonColor = seasonalTints[atmosphere.season?.id];
+    const skyColor = skyTints[atmosphere.sky];
+    for (const color of [seasonColor, skyColor]) {
+      if (!color) continue;
+      output.fillStyle = color;
+      output.fillRect(0, 0, width, height);
+    }
+    if (atmosphere.sky === "meteors") {
+      output.fillStyle = "#c3cdfa90";
+      for (const [x, y] of [
+        [33, 14],
+        [237, 8],
+      ])
+        for (let i = 0; i < 5; i++)
+          output.fillRect(
+            (x + i) * multiplier,
+            (y - i) * multiplier,
+            (i < 3 ? 1 : 2) * multiplier,
+            multiplier,
+          );
+    }
     if (["drizzle", "storm"].includes(atmosphere.weather)) {
       output.fillStyle = "rgba(58,78,102,0.18)";
       output.fillRect(0, 0, width, height);
@@ -172,7 +285,12 @@ export function renderAstralPixelScene(
     if (phase !== "dusk" && phase !== "night") return;
     output.globalCompositeOperation = "lighter";
     const strength = phase === "night" ? 0.54 : 0.36;
-    for (const light of lights) {
+    const grownLights = (atmosphere.growth ?? []).flatMap(({ kind, at }) => {
+      if (kind !== "eave" && kind !== "beacon") return [];
+      const [x, y] = tileCenter(at);
+      return [{ x, y, radius: 11, kind: kind === "eave" ? "warm" : "star" }];
+    });
+    for (const light of [...lights, ...grownLights]) {
       const x = light.x * multiplier,
         y = light.y * multiplier,
         radius = light.radius * multiplier;
@@ -196,6 +314,10 @@ export function renderAstralPixelScene(
     present();
   }
   function draw(force = false) {
+    const ambient =
+      atmosphere.season && (shore.length || oven)
+        ? Math.floor(elapsed / 900)
+        : 0;
     const frames = tiles.map((tile) => {
       const variants =
         (phase === "dusk" || phase === "night") && tile.nightFrames
@@ -208,16 +330,25 @@ export function renderAstralPixelScene(
     if (
       !force &&
       phase === previousPhase &&
+      ambient === previousAmbient &&
       frames.every((frame, i) => frame === previous[i])
     )
       return;
     previous = frames;
     previousPhase = phase;
+    previousAmbient = ambient;
     const sprites = new Map(tiles.map(({ id }, i) => [id, bitmap(frames[i])]));
     const drawPart = ({ ref, x, y }) =>
       paint.drawImage(sprites.get(ref), x * tileSize, y * tileSize);
     paint.clearRect(0, 0, pixelWidth, pixelHeight);
     layers.ground.forEach(drawPart);
+    if (atmosphere.tide) {
+      paint.fillStyle = atmosphere.tide === "low" ? "#b9d8ccaa" : "#8ecbdb66";
+      shore.forEach(([x, y], i) => {
+        if ((i + ambient) % 3 === 0)
+          paint.fillRect(x - 3, y + (atmosphere.tide === "low" ? 3 : -2), 5, 1);
+      });
+    }
     const fixtures =
       atmosphere.marketActive || atmosphere.shops?.length
         ? layers.standing.filter(({ id }) => !npcIllustrations.has(id))
@@ -271,6 +402,7 @@ export function renderAstralPixelScene(
       }
     }
     layers.overhead.forEach(drawPart);
+    drawTown(ambient);
     for (const { at, state } of atmosphere.shops ?? []) {
       const [x, y] = tileCenter(at);
       paint.fillStyle = "#533d32";
@@ -403,6 +535,11 @@ export function renderAstralPixelScene(
   function updateActivity(next) {
     atmosphere = next;
     phase = next.dayPhase ?? pixelPhase;
+    if (atmosphere.growth?.length)
+      root.dataset.worldGrowth = atmosphere.growth
+        .map(({ kind }) => kind)
+        .join(" ");
+    else delete root.dataset.worldGrowth;
     paintedSigns = (next.surfaces ?? []).flatMap(({ id, at, pixels }) =>
       pixels
         ? [
