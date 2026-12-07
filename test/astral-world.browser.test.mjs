@@ -30,7 +30,10 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
     return;
   }
   const cfg = config(3);
-  cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
+  cfg.gaia = {
+    avatarRoles: cfg.agents.map(({ id }) => id),
+    npcModelRole: "agent-0",
+  };
   cfg.agents[0].model = "deepseek-fixture";
   cfg.agents[1].model = "gemini-fixture";
   let now = Date.parse("2026-06-15T00:00:00.000Z");
@@ -907,10 +910,138 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
         .route.kind,
       "stone-path",
     );
-  for (const id of ["seed-keeper", "pastry-chef"]) {
-    await page.locator(`#astral-place [data-npc-id="${id}"]`).click();
+  for (const id of ["seed-keeper", "pastry-chef", "tea-host"]) {
+    const npc = page.locator(
+      `#astral-place .astral-pixel-residents [data-npc-id="${id}"]`,
+    );
+    await npc.click();
     const card = page.locator(".astral-npc-card");
     await card.waitFor();
+    await card.getByRole("heading", { name: "今日行踪" }).waitFor();
+    await card.getByRole("heading", { name: "街坊小签" }).waitFor();
+    if (id === "tea-host") {
+      assert.equal(
+        await card.locator("[data-npc-operation=reserve]").count(),
+        0,
+      );
+      await card.getByRole("button", { name: "搭话", exact: true }).click();
+      await card
+        .getByRole("status")
+        .getByText(/壶里的茶还热着/)
+        .waitFor();
+      await card.getByText("在避雨茶摊打过招呼。", { exact: true }).waitFor();
+      const adapter = runtime.backendConnections.adapter(
+        runtime.agent("agent-0"),
+      );
+      adapter.config = { type: "openai", model: "fixture-model" };
+      const calls = [];
+      const delayed = {
+        entered: Promise.withResolvers(),
+        finish: Promise.withResolvers(),
+      };
+      adapter.request = async (_path, { body }) => {
+        const { words } = JSON.parse(body.messages[1].content);
+        calls.push(words);
+        if (words === "这句会晚到") {
+          delayed.entered.resolve();
+          await delayed.finish.promise;
+        }
+        return {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  type: "say",
+                  text: words
+                    ? "茶摊听见了：" + words
+                    : "檐下有张空凳子，进来坐。",
+                }),
+              },
+            },
+          ],
+        };
+      };
+      const field = card.getByRole("textbox", { name: "想说的话" });
+      const talk = card.getByRole("button", { name: "搭话", exact: true });
+      await field.focus();
+      assert.equal(calls.length, 0);
+      await talk.click();
+      await card
+        .getByRole("status")
+        .getByText("檐下有张空凳子，进来坐。")
+        .waitFor();
+      const cleared = [];
+      for (const closeFirst of [true, false]) {
+        await field.fill("这句草稿先放一放");
+        if (closeFirst)
+          await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
+        await npc.click();
+        const visible = await field.inputValue();
+        await talk.click();
+        await card
+          .getByRole("status")
+          .getByText("檐下有张空凳子，进来坐。")
+          .waitFor();
+        cleared.push({ closeFirst, visible, words: calls.at(-1) });
+      }
+      assert.deepEqual(cleared, [
+        { closeFirst: true, visible: "", words: "" },
+        { closeFirst: false, visible: "", words: "" },
+      ]);
+      await field.fill("请问今天泡的什么茶？");
+      await page.evaluate(() => window.pollAstralWorld());
+      const visible = await field.inputValue();
+      assert.equal(visible, "请问今天泡的什么茶？");
+      assert.deepEqual(calls, ["", "", ""]);
+      await talk.click();
+      await card
+        .getByRole("status")
+        .getByText("茶摊听见了：请问今天泡的什么茶？")
+        .waitFor();
+      assert.equal(calls.at(-1), visible);
+      assert.doesNotMatch(
+        await card.textContent(),
+        /檐下有张空凳子|壶里的茶还热着/,
+      );
+      await card.scrollIntoViewIfNeeded();
+      await capture(page, "wave1-tea-host-card");
+      await field.fill("这句会晚到");
+      await talk.click();
+      await delayed.entered.promise;
+      const left = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/gaia/astral-npc-visit") &&
+          response.request().method() === "DELETE",
+      );
+      try {
+        await page
+          .locator("#astral-place")
+          .getByRole("link", { name: "返回星图" })
+          .click();
+        assert.ok((await left).ok());
+      } finally {
+        delayed.finish.resolve();
+      }
+      await page.goto(
+        base + "/home-space/#place/" + encodeURIComponent(market.id),
+      );
+      await page
+        .locator(
+          '#astral-place .astral-pixel-residents [data-npc-id="tea-host"]',
+        )
+        .click();
+      assert.doesNotMatch(
+        await card.textContent(),
+        /这句会晚到|请问今天泡的什么茶/,
+      );
+      assert.deepEqual(calls, [
+        "",
+        "",
+        "",
+        "请问今天泡的什么茶？",
+        "这句会晚到",
+      ]);
+    }
     await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
   }
   await capture(page, "built-in-market-first-open");
@@ -927,6 +1058,37 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
     },
   });
   assert.equal(result.status, "succeeded");
+  const sign = adminAstralDiy(runtime, {
+    placeId: market.id,
+    command: {
+      action: "astral.diy",
+      operation: "place",
+      kind: "wood-sign",
+      at: "path",
+      requestId: "fixture-wave1-wood-sign",
+      expectedRevision: 2,
+    },
+  });
+  assert.equal(sign.status, "succeeded");
+  await page.evaluate(() => window.pollAstralWorld());
+  const teaBoard = page
+    .locator("#astral-place [data-blackboard]")
+    .filter({ hasText: "街坊小事" });
+  await teaBoard.getByRole("heading", { name: "手写留言" }).waitFor();
+  await teaBoard.getByText(new RegExp(note)).waitFor();
+  await teaBoard
+    .locator("[data-astral-tea-news]")
+    .getByText(/新木牌/)
+    .waitFor();
+  assert.doesNotMatch(
+    await teaBoard.locator("[data-astral-tea-news]").textContent(),
+    new RegExp(note),
+  );
+  assert.equal(
+    await teaBoard.locator("[data-astral-tea-news]").textContent(),
+    "岛上刚挂了一块新木牌。",
+  );
+  await capture(page, "wave1-tea-stall-blackboard");
   const { places: currentPlaces, atmosphere } = await readWorld();
   const fromServer = currentPlaces.find(({ id }) => id === market.id);
   assert.ok(fromServer.npcs.length && fromServer.shops.length);

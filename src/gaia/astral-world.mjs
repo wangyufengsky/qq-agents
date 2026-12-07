@@ -40,9 +40,11 @@ import {
   astralGardenNpcs,
   astralNpcViews,
   astralShopSigns,
+  astralTeaNews,
   bindAstralMarket,
   validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
+import { recordNpcNews } from "./astral-npc-life.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   astralAvatarPosition,
@@ -233,6 +235,7 @@ function publicDesign(db, id, near) {
       logicalClock(db),
       near,
       near === "admin" ? adminDiyFlag : undefined,
+      near ? astralTeaNews(db, id, logicalClock(db)) : undefined,
     );
   return {
     blueprintRevision: Number(result.layoutRevision),
@@ -758,10 +761,14 @@ function requirePublicPlace(db, placeId) {
  * @param {ReturnType<typeof validateAstralMarketDesign>} entries */
 function recordAstralLayout(db, id, revision, entries) {
   bindAstralMarket(db, id, entries);
-  db.prepare(
-    `INSERT INTO events(at_ms,type,payload,place_id)
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO events(at_ms,type,payload,place_id)
     SELECT logical_ms,'habitat.astral-design-changed',?,? FROM world`,
-  ).run(JSON.stringify({ layoutRevision: revision }), id);
+      )
+      .run(JSON.stringify({ layoutRevision: revision }), id).lastInsertRowid,
+  );
 }
 
 /** @param {any} runtime @param {unknown} input */
@@ -949,7 +956,46 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
       {
         beforeWrite,
         afterWrite(_key, _input, receipt) {
-          recordAstralLayout(db, id, receipt.layoutRevision, entries);
+          const seq = recordAstralLayout(
+            db,
+            id,
+            receipt.layoutRevision,
+            entries,
+          );
+          const wood =
+            command.operation === "place" && command.kind === "wood-sign";
+          const painted =
+            command.operation === "paint" &&
+            command.slot.startsWith("shop.sign:") &&
+            command.pixels;
+          if (!wood && !painted) return;
+          const board = /** @type {import("./astral-diy.mjs").DiyBlueprint} */ (
+            receipt.layout
+          );
+          const at = wood
+            ? board.objects.find(
+                ({ id }) => id === "diy-" + fingerprint.slice(0, 16),
+              )?.at
+            : board.anchors.find(
+                ({ id }) =>
+                  command.operation === "paint" &&
+                  "shop.sign:" + id === command.slot,
+              )?.at;
+          const witnesses = astralNpcViews(db, id).flatMap((npc) =>
+            at &&
+            npc.at &&
+            Math.abs(at[0] - npc.at[0]) + Math.abs(at[1] - npc.at[1]) <= 2
+              ? [npc.id]
+              : [],
+          );
+          recordNpcNews(
+            db,
+            seq,
+            id,
+            wood ? "手写木牌" : "自绘店招",
+            wood ? "岛上刚挂了一块新木牌。" : "街上刚添了一面自绘店招。",
+            witnesses,
+          );
         },
       },
     );

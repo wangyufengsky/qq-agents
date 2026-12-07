@@ -12,6 +12,7 @@ import {
   astralNpcViews,
   astralOwnHolds,
   astralShopSigns,
+  astralTeaNews,
 } from "./astral-npcs.mjs";
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 import { HomeStore } from "../home/store.mjs";
@@ -44,15 +45,17 @@ export function localAstralView(db, view, agentId) {
         }),
     }));
   const signsForShops = astralShopSigns(db, id, board);
-  const shops = signsForShops.map(({ text, at, ...shop }) => ({
+  const shops = signsForShops.map(({ text, trace, at, ...shop }) => ({
     ...shop,
     at,
     ...(position &&
       Math.abs(position[0] - at[0]) + Math.abs(position[1] - at[1]) <= 2 && {
         text,
+        ...(trace && { trace }),
       }),
   }));
   const shopSign = shops.find(({ text }) => text)?.text;
+  const counterTrace = shops.find(({ trace }) => trace)?.trace;
   const npcs = astralNpcViews(db, id, view.avatar.id).map((npc) => ({
     ...npc,
     nearby:
@@ -66,6 +69,9 @@ export function localAstralView(db, view, agentId) {
   }));
   const reservations = astralOwnHolds(db, view.avatar.id);
   const saved = board && new HomeStore(db).read(publicBlueprintKey(id), null);
+  const clock = Number(
+    db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
+  );
   const diy = saved && {
     blueprintRevision: Number(saved.layoutRevision),
     palette: signPalette(saved.layout.palette),
@@ -76,9 +82,10 @@ export function localAstralView(db, view, agentId) {
     surfaces: astralDiyAppearance(
       saved.layout,
       signsForShops,
-      Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
+      clock,
       position,
       "flag:" + agentId,
+      astralTeaNews(db, id, clock),
     ),
   };
   return {
@@ -86,6 +93,7 @@ export function localAstralView(db, view, agentId) {
     npcs,
     reservations,
     ...(shopSign && { shopSign }),
+    ...(counterTrace && { counterTrace }),
     shops,
     signs,
     landmarks,
@@ -131,6 +139,7 @@ const changes = {
   "astral.npc-arrived": "常驻角色到了",
   "astral.npc-left": "常驻角色出发了",
   "astral.npc-restocked": "花籽补货了",
+  "astral.npc-met": "两位街坊碰面了",
 };
 
 /** @param {Db} db @param {ProjectedView} view @param {{events:{type:string,seq:number}[],nextAfter:number}|undefined} eventPage @param {{detail?:string,focus?:string,sinceSeq?:number}} options */
@@ -142,8 +151,17 @@ export function compactAstralObservation(
 ) {
   const { id, label } = view.place;
   const board = astralBlueprintAt(db, id);
-  const { npcs, shopSign, shops, signs, landmarks, position, diy } =
-    view.astral;
+  const {
+    npcs,
+    shopSign,
+    counterTrace,
+    shops,
+    signs,
+    landmarks,
+    position,
+    diy,
+  } = view.astral;
+  const teaNews = diy?.surfaces.find(({ news }) => news?.length)?.news;
   const visit = db
     .prepare("SELECT visit_epoch FROM avatars WHERE entity_id=?")
     .get(view.avatar.id);
@@ -242,16 +260,18 @@ export function compactAstralObservation(
       label,
       ...(at && { anchor: at }),
       ...(shopSign && { sign: shopSign }),
+      ...(counterTrace && { counterTrace }),
     },
     seen: {
       residents: (view.residents ?? [])
         .slice(0, 4)
         .map(({ agentId, name }) => ({ id: agentId, name })),
-      npcs: npcs.map(({ id, label, state, anchor }) => ({
+      npcs: npcs.map(({ id, label, state, anchor, nearby, bubble }) => ({
         id,
         label,
         state,
         anchor,
+        ...(nearby && bubble && { reply: bubble.text }),
       })),
       landmarks: [
         ...landmarks.slice(0, 7).map(({ id, label }) => id + ":" + label),
@@ -259,6 +279,7 @@ export function compactAstralObservation(
           name ? label + "「" + name + "」" : label,
         ),
       ],
+      ...(teaNews && { teaNews }),
     },
     exits,
     my: {
@@ -291,7 +312,15 @@ export function compactAstralObservation(
   };
   if (detail !== "l1") return brief;
   if (focus === "npc")
-    return { ...brief, npcs, shops, reservations: view.astral.reservations };
+    return {
+      ...brief,
+      npcs: npcs.map(({ news, ...npc }) => ({
+        ...npc,
+        ...(npc.nearby && news?.length && { news }),
+      })),
+      shops,
+      reservations: view.astral.reservations,
+    };
   if (focus === "services") return { ...brief, services: view.services };
   if (focus === "society" || focus === "creation")
     return { ...brief, [focus]: view[focus] };

@@ -669,6 +669,11 @@ body:has(#astral-home:not([hidden])) {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.astral-pixel-bubbles span[data-ambient] {
+  padding: 3px 6px;
+  background: #eee3c8;
+  border-color: #bba98b;
+}
 .astral-npc-card {
   margin-top: 14px;
   padding: 14px;
@@ -691,6 +696,15 @@ body:has(#astral-home:not([hidden])) {
 .astral-npc-card button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+.astral-npc-card input[data-npc-text] {
+  flex: 1 1 9rem;
+  min-width: min(100%, 8rem);
+  min-height: var(--touch-target);
+  padding: 6px 8px;
+  color: inherit;
+  background: #2a233e;
+  border: 1px solid #6b597d;
 }
 .astral-stage svg [role="button"] {
   cursor: pointer;

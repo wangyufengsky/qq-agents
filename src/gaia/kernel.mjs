@@ -875,7 +875,12 @@ export class WorldKernel {
           due.dueMs,
           this.#cultivatedCalendar.settle,
         );
-        if (market) refreshAstralWeather(this.db, due.dueMs, previousWeather);
+        if (market)
+          refreshAstralWeather(
+            this.db,
+            Math.max(settledAt, due.dueMs),
+            previousWeather,
+          );
       } else if (due.kind === "astral-journey") {
         this.#embodiment.finishJourney(
           world,

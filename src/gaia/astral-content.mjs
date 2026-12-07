@@ -49,7 +49,16 @@ const character = {
 };
 const routine = z.strictObject({
   hour: z.number().int().min(0).max(23),
-  activity: z.enum(["closed", "trade", "settling", "forage", "roost"]),
+  activity: z.enum([
+    "closed",
+    "trade",
+    "settling",
+    "forage",
+    "roost",
+    "hosting",
+    "brewing",
+    "tidying",
+  ]),
   anchor: anchorRef,
   rainAnchor: anchorRef.optional(),
 });
@@ -80,6 +89,7 @@ export const astralContentSchemas = {
           label,
           conflictsWith: z.array(id).default([]),
           toneHint: text,
+          newsTail: z.string().max(30).optional(),
         }),
       )
       .max(100),

@@ -55,7 +55,30 @@
     {
       "id": "tea-host",
       "label": "避雨茶摊主人",
-      "template": "market-host"
+      "template": "market-host",
+      "persona": "烧茶、擦杯，遇见下雨就请人到檐下坐，把街坊亲眼看到的小事写上黑板。",
+      "traits": ["warm", "curious"],
+      "sprite": "tea-host",
+      "routine": [
+        { "hour": 0, "activity": "closed", "anchor": "tide-market/tea-stall" },
+        { "hour": 6, "activity": "hosting", "anchor": "tide-market/tea-stall" },
+        {
+          "hour": 10,
+          "activity": "brewing",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 14,
+          "activity": "hosting",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 18,
+          "activity": "tidying",
+          "anchor": "tide-market/tea-stall"
+        },
+        { "hour": 21, "activity": "closed", "anchor": "tide-market/tea-stall" }
+      ]
     },
     {
       "id": "tail-bird",

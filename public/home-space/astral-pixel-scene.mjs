@@ -225,9 +225,10 @@ export function renderAstralPixelScene(
     const spritesForNpcs = npcs.flatMap((actor) => {
       const parts = prefabs.get(actor.sprite)?.parts ?? [];
       const cart =
-        actor.cart && actor.state !== "settling"
+        actor.cart && ["walking", "trade"].includes(actor.state)
           ? (prefabs.get(actor.cart)?.parts ?? [])
           : [];
+      if (!parts.length && actor.pixels?.length) return [actor];
       return [
         ...parts,
         ...cart.map((part) => ({ ...part, at: [part.at[0] + 1, part.at[1]] })),
@@ -242,9 +243,21 @@ export function renderAstralPixelScene(
     const ordered = [...fixtures, ...residents, ...spritesForNpcs].sort(
       (a, b) => a.sortY - b.sortY || a.id.localeCompare(b.id),
     );
-    for (const { ref, x, y, image, hop = 0 } of ordered) {
+    for (const { ref, x, y, image, pixels, hop = 0 } of ordered) {
       if (ref) {
         drawPart({ ref, x, y });
+        continue;
+      }
+      if (pixels?.length) {
+        for (const pixel of pixels) {
+          paint.fillStyle = pixel.color;
+          paint.fillRect(
+            Math.round(x - tileSize / 2 + pixel.x),
+            Math.round(y - tileSize / 2 - hop + pixel.y),
+            1,
+            1,
+          );
+        }
         continue;
       }
       if (image?.complete && image.naturalWidth)
@@ -306,6 +319,7 @@ export function renderAstralPixelScene(
     const [x, y] = positionAt;
     const actor = Object.assign(previous ?? { id, bubbleSeq: 0 }, {
       sprite: entry.sprite,
+      pixels: entry.pixels,
       state: entry.state,
       cart: entry.cart,
       goal,
@@ -328,13 +342,25 @@ export function renderAstralPixelScene(
     position(actor.button, actor.x, actor.y - 6);
     return actor;
   }
-  function acceptBubble(actor, message) {
-    if (!bubbles.parentNode || !message?.text || message.seq <= actor.bubbleSeq)
-      return;
-    actor.bubbleSeq = message.seq;
+  function acceptBubble(actor, message, ambient = false) {
+    if (!bubbles.parentNode || !message?.text) return;
+    if (ambient) {
+      if (message.seq <= (actor.pulseSeq ?? 0)) return;
+      actor.pulseSeq = message.seq;
+      if (actor.pending || actor.bubble) return;
+    } else {
+      if (
+        message.seq < actor.bubbleSeq ||
+        (message.seq === actor.bubbleSeq && message.text === actor.bubbleText)
+      )
+        return;
+      actor.bubbleSeq = message.seq;
+      actor.bubbleText = message.text;
+    }
     const now = time();
     actor.pending = {
       ...message,
+      ambient,
       until:
         now +
         (actor.motion
@@ -357,9 +383,10 @@ export function renderAstralPixelScene(
       ) {
         const label = actor.bubble ?? document.createElement("span");
         label.textContent = actor.pending.text;
+        label.toggleAttribute("data-ambient", actor.pending.ambient);
         if (!label.parentNode) bubbles.append(label);
         actor.bubble = label;
-        actor.expires = now + 4500;
+        actor.expires = now + (actor.pending.ambient ? 3000 : 4500);
         actor.pending = undefined;
       }
       if (actor.bubble && actor.expires <= now) {
@@ -469,6 +496,7 @@ export function renderAstralPixelScene(
         "npc",
       );
       acceptBubble(actor, npc.bubble);
+      acceptBubble(actor, npc.pulse, true);
       return actor;
     });
     const summary = next.chatSummary;

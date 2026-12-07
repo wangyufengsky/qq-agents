@@ -12,7 +12,10 @@ import {
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
 import { loadAstralContent } from "./gaia/astral-content.mjs";
-import { astralAdminAction } from "./gaia/astral-npcs.mjs";
+import {
+  astralAdminAction,
+  createAstralAdminNpcVisits,
+} from "./gaia/astral-npcs.mjs";
 import {
   AstralRouteAnchorError,
   AstralTileLayoutError,
@@ -288,6 +291,7 @@ export function createServer({
   let stopping = false,
     closing;
   const requests = new Set();
+  const npcVisits = createAstralAdminNpcVisits(runtime);
   const exportTickets = new Map();
   const expireTickets = () => {
     for (const [ticket, value] of exportTickets)
@@ -2013,8 +2017,22 @@ export function createServer({
           projection ? { ...world, homeProjection: projection } : world,
         );
       }
+      if (url.pathname === "/api/gaia/astral-npc-visit") {
+        if (req.method === "POST")
+          return send(npcVisits.enter(await readBody(1024)));
+        if (req.method === "DELETE")
+          return send(npcVisits.leave(await readBody(1024)));
+        return deny("METHOD", 405);
+      }
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-npc")
-        return send(astralAdminAction(runtime, await readBody(4096)));
+        return send(
+          await astralAdminAction(
+            runtime,
+            await readBody(4096),
+            (id, world, place) =>
+              !res.destroyed && npcVisits.valid(id, world, place),
+          ),
+        );
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-diy")
         return send(adminAstralDiy(runtime, await readBody(4096)));
       if (url.pathname === "/api/gaia/astral-blueprint-templates") {

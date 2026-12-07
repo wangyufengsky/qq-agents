@@ -1,5 +1,5 @@
 // @ts-check
-import { DAY } from "./ecology-cultivated.mjs";
+import { DAY, HOUR } from "./ecology-cultivated.mjs";
 
 export const CULTIVATED_CALENDAR_JOB = "garden-calendar";
 const CALENDAR_RULE = "garden.calendar@1";
@@ -46,17 +46,27 @@ function scheduleNext(db, settledOn) {
     ).run();
     return;
   }
-  if (
-    db
-      .prepare("SELECT 1 FROM scheduled_rules WHERE id=?")
-      .get(CULTIVATED_CALENDAR_JOB)
-  )
-    return;
+  const queued = db
+    .prepare(
+      "SELECT due_ms,growth_context FROM scheduled_rules WHERE id=? AND rule=?",
+    )
+    .get(CULTIVATED_CALENDAR_JOB, CALENDAR_RULE);
   const elapsed = Number(day.elapsed);
-  const through = Math.min(
+  let through = Math.min(
     Number(window.end_active),
     (Math.floor(elapsed / DAY) + 1) * DAY,
   );
+  if (db.prepare("SELECT 1 FROM astral_market").get()) {
+    const dayStart = Math.floor(elapsed / DAY) * DAY;
+    const flip = db
+      .prepare(
+        `SELECT json_extract(value,'$.effect.hour') AS hour
+      FROM ecology_garden_events WHERE day=? AND json_extract(value,'$.kind')='weather_flip'`,
+      )
+      .get(dayStart / DAY + 1)?.hour;
+    if (typeof flip === "number" && dayStart + flip * HOUR > elapsed)
+      through = Math.min(through, dayStart + flip * HOUR);
+  }
   if (through <= elapsed) throw Error("GAIA_RULE_STATE_INVALID");
   const remaining =
     (through - Number(window.start_active)) / Number(window.speed);
@@ -64,6 +74,24 @@ function scheduleNext(db, settledOn) {
     through === window.end_active
       ? Number(window.end_world)
       : Number(window.start_world) + Math.ceil(remaining);
+  const context = JSON.stringify({
+    endWorld: Number(window.end_world),
+    activeMs: through,
+  });
+  if (queued) {
+    const previous = JSON.parse(String(queued.growth_context));
+    // A persisted interval already owns its original speed and end. Shorten
+    // only the unfinished head; settlement schedules its existing tail.
+    if (
+      previous.endWorld === window.end_world &&
+      through < previous.activeMs &&
+      worldDue <= Number(queued.due_ms)
+    )
+      db.prepare(
+        "UPDATE scheduled_rules SET due_ms=?,growth_context=? WHERE id=?",
+      ).run(worldDue, context, CULTIVATED_CALENDAR_JOB);
+    return;
+  }
   if (worldDue < settledOn) throw Error("GAIA_RULE_STATE_INVALID");
   const cause = db
     .prepare(
@@ -82,7 +110,7 @@ function scheduleNext(db, settledOn) {
     worldDue,
     CULTIVATED_CALENDAR_JOB,
     cause.seq,
-    JSON.stringify({ endWorld: Number(window.end_world), activeMs: through }),
+    context,
   );
 }
 
