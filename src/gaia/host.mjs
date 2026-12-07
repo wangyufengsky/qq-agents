@@ -391,7 +391,7 @@ export class GaiaHost {
     );
   }
 
-  /** @param {string} agentId @param {unknown} request @param {{turnId?:string,npcPaused?:boolean}} [context] */
+  /** @param {string} agentId @param {unknown} request @param {Pick<import("./embodiment.mjs").RoomPolicy,"turnId"|"npcPaused"|"npcTalk">} [context] */
   actFor(agentId, request, context) {
     const world = this.worldFor(agentId);
     if (

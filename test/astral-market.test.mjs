@@ -6,7 +6,7 @@ import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { astralWorld, savePublicBlueprint } from "../src/gaia/astral-world.mjs";
-import { runAstralNpcTurn } from "../src/gaia/astral-npcs.mjs";
+import { marketPlace, runAstralNpcTurn } from "../src/gaia/astral-npcs.mjs";
 import {
   addGardenHarvest,
   readGardenEconomy,
@@ -26,7 +26,7 @@ import { config, context, fixture } from "./helpers.mjs";
 const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
 const merchant = "seed-keeper";
 
-function setup(t, { sponsor, rain } = {}) {
+function setup(t, { sponsor, rain, draft, thirdManager } = {}) {
   const cfg = config(3);
   cfg.gaia.avatarRoles = [a, b, c];
   if (sponsor) cfg.gaia.npcModelRole = a;
@@ -48,6 +48,7 @@ function setup(t, { sponsor, rain } = {}) {
   settings.roles = {
     [a]: runtime.home.generation(a),
     [b]: runtime.home.generation(b),
+    ...(thirdManager && { [c]: runtime.home.generation(c) }),
   };
   runtime.home.garden.initialize(runtime.now(), settings);
   const island = saveAstralTopology(runtime, {
@@ -64,7 +65,7 @@ function setup(t, { sponsor, rain } = {}) {
       expectedRevision,
       requestId: randomUUID(),
     });
-  publish(board);
+  if (!draft) publish(board);
   const world = () => runtime.gaia.worldFor(a);
   const advance = (value) => {
     assert.ok(value >= at);
@@ -96,6 +97,18 @@ function setup(t, { sponsor, rain } = {}) {
       operation,
       ...(requestId && { requestId }),
     });
+  const talk = (agent, text, requestId = randomUUID()) =>
+    act(agent, {
+      action: "npc.interact",
+      target: merchant,
+      operation: "talk",
+      text,
+      requestId,
+    });
+  const seeMerchant = async (agent) =>
+    (
+      await call(agent, "gaia_observe", { detail: "l1", focus: "npc" })
+    ).npcs.find(({ id }) => id === merchant);
   return {
     runtime,
     island,
@@ -107,6 +120,8 @@ function setup(t, { sponsor, rain } = {}) {
     act,
     move,
     interact,
+    talk,
+    seeMerchant,
   };
 }
 
@@ -371,6 +386,7 @@ test("a timed voyage settles its original receipt and a nearby speech can stop a
     expectedVersion: f.world().observe(b).avatar.version,
   });
   assert.equal(walk.status, "running");
+  const startingVersion = f.world().observe(b).avatar.version;
   const walking = await f.call(b, "gaia_observe", { detail: "full" });
   assert.ok(
     !walking.availableActions.some(({ action }) => action === "npc.interact"),
@@ -394,6 +410,7 @@ test("a timed voyage settles its original receipt and a nearby speech can stop a
     mentions: [b],
   });
   assert.equal(f.world().residentTraveling(b), false);
+  assert.equal(f.world().observe(b).avatar.version, startingVersion + 1);
   assert.equal(
     (await f.call(b, "gaia_action_status", { requestId: "walk-to-tea" }))
       .status,
@@ -404,17 +421,34 @@ test("a timed voyage settles its original receipt and a nearby speech can stop a
     [6, 5],
   );
   const next = await f.move(b, "避雨茶摊", "walk");
-  f.advance(DAY + 6 * HOUR + 8_900);
+  const beforeCancel = f.world().observe(b).avatar.version;
+  f.advance(DAY + 6 * HOUR + 9_800);
   const midway = (await f.call(b, "gaia_observe", { detail: "full" })).astral
     .position;
+  assert.notDeepEqual(midway, [6, 5]);
   const notYours = await f.act(a, {
     action: "cancel",
     target: next.activityId,
   });
   assert.equal(notYours.reason, "GAIA_TARGET_UNAVAILABLE");
+  const command = {
+    action: "cancel",
+    target: next.activityId,
+    requestId: "cancel-walk",
+  };
+  const canceled = await f.act(b, command);
+  assert.equal(canceled.status, "canceled");
+  assert.deepEqual(await f.act(b, command), canceled);
+  assert.equal(f.world().observe(b).avatar.version, beforeCancel + 1);
   assert.equal(
-    (await f.act(b, { action: "cancel", target: next.activityId })).status,
-    "canceled",
+    (
+      await f.act(b, {
+        action: "move",
+        target: "避雨茶摊",
+        expectedVersion: beforeCancel,
+      })
+    ).reason,
+    "GAIA_VERSION_CONFLICT",
   );
   assert.deepEqual(
     (await f.call(b, "gaia_observe", { detail: "full" })).astral.position,
@@ -454,20 +488,17 @@ test("the optional merchant turn spends the existing budget once and receives on
   const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
   adapter.config = { type: "openai", model: "fixture-model" };
   const calls = [];
+  let answer =
+    "```json\n" +
+    JSON.stringify({ type: "trade", topic: "reservation" }) +
+    "\n```";
   adapter.request = async (path, { body }) => {
     assert.equal(path, "/chat/completions");
     calls.push(JSON.parse(body.messages[1].content));
     return {
       choices: [
         {
-          message: {
-            content:
-              calls.length === 1
-                ? "```json\n" +
-                  JSON.stringify({ type: "trade", topic: "reservation" }) +
-                  "\n```"
-                : "慢慢看，檐下还算暖和。",
-          },
+          message: { content: answer },
         },
       ],
     };
@@ -478,9 +509,18 @@ test("the optional merchant turn spends the existing budget once and receives on
   await f.move(b, "tide-market/tea-stall");
   await f.interact(a, "buy");
   await f.interact(b, "buy");
-  const waiting = await f.interact(b, "reserve", "when-rain-ends");
-  assert.equal(waiting.reservation.status, "waiting");
-  assert.deepEqual(await f.interact(b, "reserve", "when-rain-ends"), waiting);
+  const spoken = await f.talk(b, "请帮我留一包蓝雨绣球。", "when-rain-ends");
+  assert.equal(spoken.suggestedAction.operation, "reserve");
+  assert.equal((await f.seeMerchant(b)).holds.length, 0);
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].trigger, "talk");
+  assert.equal((await f.seeMerchant(b)).holds[0].status, "waiting");
+  assert.match((await f.seeMerchant(b)).bubble.text, /记下待补/);
+  assert.deepEqual(
+    await f.talk(b, "请帮我留一包蓝雨绣球。", "when-rain-ends"),
+    spoken,
+  );
   await f.move(b, "garden");
   f.runtime.gaia.close();
   f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
@@ -506,16 +546,17 @@ test("the optional merchant turn spends the existing budget once and receives on
   assert.match(confirmed.my.reservations[0].notice, /补货后已确认/);
   await runAstralNpcTurn(f.runtime, f.world());
   await runAstralNpcTurn(f.runtime, f.world());
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].trigger, "restock");
-  assert.equal(calls[0].ownHold, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].trigger, "restock");
+  assert.equal(calls[1].ownHold, true);
+  answer = "慢慢看，檐下还算暖和。";
   const talk = await f.interact(a, "talk");
   assert.equal(talk.status, "succeeded");
   assert.match(talk.message, /雨/);
   await runAstralNpcTurn(f.runtime, f.world());
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].ownHold, false);
-  assert.equal(calls[1].anchor, "tea-stall");
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].ownHold, false);
+  assert.equal(calls[2].anchor, "tea-stall");
   assert.doesNotMatch(JSON.stringify(calls), /room:|definitions|agent-1/);
   assert.equal(
     (await f.call(a, "gaia_observe", { detail: "l1", focus: "npc" })).npcs.find(
@@ -523,10 +564,52 @@ test("the optional merchant turn spends the existing budget once and receives on
     ).bubble.text,
     "慢慢看，檐下还算暖和。",
   );
+  answer = "已经写进我的小本子啦，明天来拿就行。";
+  await f.talk(a, "你好，雨还大吗？");
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.doesNotMatch((await f.seeMerchant(a)).bubble.text, /小本子|来拿/);
+  answer = JSON.stringify({ type: "trade", topic: "reservation" });
+  await f.talk(a, "你们这儿可以留货吗？");
+  await runAstralNpcTurn(f.runtime, f.world());
+  const bystander = await f.seeMerchant(a);
+  assert.equal(bystander.holds.length, 0);
+  assert.equal(bystander.bubble.suggestedAction.operation, "reserve");
+  await f.move(c, "tide-market/tea-stall");
+  await f.talk(c, "请帮我留一包蓝雨绣球。", "denied-reservation");
+  await runAstralNpcTurn(f.runtime, f.world());
+  const denied = await f.seeMerchant(c);
+  assert.match(denied.bubble.text, /没能/);
+  assert.equal(denied.bubble.suggestedAction, undefined);
+  assert.equal(denied.holds.length, 0);
+  await f.move(b, "tide-market/tea-stall");
+  assert.match((await f.seeMerchant(b)).bubble.text, /可以来取/);
+  assert.equal((await f.interact(b, "collect")).status, "succeeded");
+  const collected = await f.seeMerchant(b);
+  assert.equal(collected.holds[0].status, "collected");
+  assert.equal(collected.bubble, undefined);
+  assert.match((await f.seeMerchant(c)).bubble.text, /没能/);
+  await f.talk(a, "请帮我留一包蓝雨绣球。", "reserve-in-stock");
+  await runAstralNpcTurn(f.runtime, f.world());
+  const inStock = await f.seeMerchant(a);
+  assert.equal(inStock.holds[0].status, "held");
+  assert.equal(inStock.offer.quantity, 0);
+  assert.match(inStock.bubble.text, /可以来取/);
+  assert.equal((await f.seeMerchant(b)).bubble, undefined);
 });
 
 test("publishing preserves standing tiles, routes in progress, and the tea stall anchor", async (t) => {
-  const f = setup(t);
+  const f = setup(t, { draft: true });
+  const water = structuredClone(f.board);
+  const tea = water.anchors.find(({ id }) => id === "tea-stall");
+  tea.at = [0, 0];
+  tea.required = false;
+  assert.throws(
+    () => f.publish(water),
+    (error) => error.cause?.anchorId === "tea-stall",
+  );
+  assert.equal(marketPlace(f.world().db), undefined);
+  assert.equal(f.publish(f.board).blueprintRevision, 1);
+  assert.equal(marketPlace(f.world().db), f.island);
   await f.move(a, f.island);
   await f.move(a, [8, 3]);
   const draft = structuredClone(f.board);
@@ -547,17 +630,35 @@ test("publishing preserves standing tiles, routes in progress, and the tea stall
     (error) =>
       error.cause?.layout.blockedCells.some(([x, y]) => x === 8 && y === 2),
   );
+  await f.act(a, { action: "cancel", target: walk.activityId });
   const missing = structuredClone(f.board);
   missing.anchors = missing.anchors.filter(({ id }) => id !== "tea-stall");
   assert.throws(
     () => f.publish(missing, 1),
     (error) => error.cause?.anchorId === "tea-stall",
   );
+  const namedWalk = await f.move(a, "避雨茶摊", "walk");
+  assert.equal(namedWalk.status, "running");
+  const moved = structuredClone(f.board);
+  moved.anchors.find(({ id }) => id === "tea-stall").at = [12, 5];
+  assert.ok(pixelWalkable(moved).has("12,5"));
+  assert.throws(
+    () => f.publish(moved, 1),
+    (error) =>
+      error.cause?.layout?.blocked.some(({ id }) => id === "tea-stall"),
+  );
   assert.equal(
     astralWorld(f.runtime).places.find(({ id }) => id === f.island)
       .blueprintRevision,
     1,
   );
+  f.advance(20_000);
+  assert.equal(
+    (await f.call(a, "gaia_action_status", { requestId: namedWalk.requestId }))
+      .status,
+    "completed",
+  );
+  assert.equal(f.publish(moved, 1).blueprintRevision, 2);
 });
 
 test("the garden and market share action budgets and retain sold-price holds after a crop is disabled", async (t) => {
@@ -602,6 +703,64 @@ test("the garden and market share action budgets and retain sold-price holds aft
   assert.equal((await writeNpc("buy")).reason, "GARDEN_SEED_UNAVAILABLE");
   assert.equal((await writeNpc("collect")).status, "succeeded");
 });
+
+for (const refill of ["expired hold", "unchanged daily shelf"]) {
+  test(`waiting holds can be confirmed from an ${refill}`, async (t) => {
+    const f = setup(t, { thirdManager: true });
+    f.advance(8 * HOUR);
+    for (const agent of [a, b, c]) await f.move(agent, "tide-market/seed-shop");
+    const first = await f.interact(a, "reserve");
+    f.advance(8 * HOUR + 30_000);
+    const second = await f.interact(b, "reserve");
+    assert.equal(
+      second.reservation.expiresAt - first.reservation.expiresAt,
+      30_000,
+    );
+    f.advance(DAY + 9 * HOUR);
+    const wait = await f.interact(c, "reserve", "wait-for-stock");
+    assert.equal(wait.reservation.status, "waiting");
+    for (const agent of [a, b]) {
+      await f.interact(agent, "talk");
+      assert.match((await f.seeMerchant(agent)).bubble.text, /可以来取/);
+    }
+    const db = f.world().db;
+    const garden = new CultivatedGardenState(db);
+    const settings = garden.settings();
+    if (refill === "unchanged daily shelf") {
+      settings.crops.hydrangea.enabled = false;
+      withImmediateTransaction(db, () => garden.expandSettings(settings));
+    }
+    f.advance(first.reservation.expiresAt + 1);
+    const expired = await f.seeMerchant(a);
+    assert.equal(expired.holds[0].status, "expired");
+    assert.equal(expired.bubble, undefined);
+    assert.match((await f.seeMerchant(b)).bubble.text, /可以来取/);
+    if (refill === "unchanged daily shelf") {
+      f.advance(second.reservation.expiresAt + 1);
+      assert.equal((await f.seeMerchant(c)).offer.quantity, 2);
+      assert.equal((await f.seeMerchant(c)).holds[0].status, "waiting");
+      settings.crops.hydrangea.enabled = true;
+      withImmediateTransaction(db, () => garden.expandSettings(settings));
+      f.advance(3 * DAY + 6 * HOUR + 10_000);
+    }
+    const owner = await f.seeMerchant(c);
+    assert.equal(owner.holds[0].id, wait.reservation.id);
+    assert.equal(owner.holds[0].status, "held");
+    assert.equal(owner.offer.quantity, refill === "expired hold" ? 0 : 1);
+    assert.match(owner.bubble.text, /可以来取/);
+    assert.deepEqual(await f.interact(c, "reserve", "wait-for-stock"), wait);
+    assert.equal(
+      f.world().pendingResidentSignals(c, f.runtime.home.generation(c)).notices
+        .length,
+      1,
+    );
+    assert.equal(
+      f.world().pendingResidentSignals(b, f.runtime.home.generation(b)).notices
+        .length,
+      0,
+    );
+  });
+}
 
 test("visual retargeting follows the same walkable cells, with a bounded bubble delay", () => {
   const board = loadAstralContent().blueprints.get("tide-market");

@@ -254,6 +254,8 @@ export function projectHabitat(runtime, agentId, view, ctx) {
               : npc.state === "forage" && placeId === "garden" && canManage
                 ? ["feed"]
                 : [];
+    if (npc.bubble?.suggestedAction && !operations.includes("reserve"))
+      delete npc.bubble.suggestedAction;
     availableActions = [
       ...availableActions,
       ...operations.map(

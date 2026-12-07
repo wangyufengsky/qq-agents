@@ -5,6 +5,7 @@ import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
 import { publicBlueprintKey } from "./astral-topology.mjs";
 import { HomeStore } from "../home/store.mjs";
+import { gardenPauseReason } from "../home/garden-console.mjs";
 import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
 import { gardenPropertyPolicy } from "./property-garden-actions.mjs";
 import {
@@ -20,6 +21,7 @@ import {
   pixelPath,
   pixelSymbols,
   pixelWalkable,
+  validatePixelBlueprint,
 } from "../../public/home-space/astral-tiles.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { astralAvatarPosition } from "./astral-navigation.mjs";
@@ -32,7 +34,10 @@ export const astralAdminOwner = "administrator";
 /** @typedef {{grid:{unit:string},access:{entry:string,cart?:{ref:string}},anchors:Anchor[],objects:{id:string,ref:string,at:number[],name?:string}[],base:{rows:string[],legend:Record<string,{ref:string,terrain:string}>},definitions:{id:string,parts:{ref:string,at:number[]}[]}[],tiles:{id:string,frames:string[][]}[],palette:{hex:string}[]}} PixelBlueprint */
 /** @typedef {{id:string,place_id:string,anchor:string,activity:string,journey:string|null,replenished_day:number|null}} NpcRow */
 /** @typedef {{id:string,npcId:string,cropId:string,price:number,expiresAt:number,status:string,name?:string,notice?:string}} Hold */
-/** @typedef {{id:number,npc_id:string,owner:string|null,place_id:string,at_ms:number,trigger:string,input:string}} Turn */
+/** @typedef {{id:number,npc_id:string,owner:string|null,place_id:string,at_ms:number,trigger:string,input:string,reply:string|null}} Turn */
+/** @typedef {{text:string,requestId:string,turnId?:string,visitEpoch?:number}} SpokenRequest */
+/** @typedef {{action:"npc.interact",operation:"reserve",target:string}} ReserveAction */
+/** @typedef {{text:string,hold?:{id:string,status:"held"|"waiting"},suggestedAction?:ReserveAction}} NpcReply */
 /** @typedef {{place:string,anchor:string,start:number,end:number,path?:number[][]}} NpcJourney */
 /** @typedef {import("../core/runtime.mjs").Runtime & {configChanging?:boolean}} Runtime */
 
@@ -202,32 +207,45 @@ export function restoreAstralMarket(db) {
     for (const { id: key } of candidates) {
       const id = String(key);
       const board = astralBlueprintAt(db, id);
-      if (board) bindAstralMarket(db, id, board);
+      if (board) bindAstralMarket(db, id, board, true);
       if (marketPlace(db)) break;
     }
   });
 }
 
 /** @param {Db} db @param {string} placeId @param {PixelBlueprint|null} blueprint */
-export function bindAstralMarket(db, placeId, blueprint) {
+export function bindAstralMarket(db, placeId, blueprint, restoring = false) {
   const existing = marketPlace(db);
-  const required = new Set(
-    roster().flatMap(({ routine }) =>
-      routine.flatMap(({ anchor, rainAnchor }) =>
-        [anchor, rainAnchor].flatMap((ref) =>
-          ref?.startsWith("tide-market/") ? [ref.split("/")[1]] : [],
+  if (existing && existing !== placeId) return;
+  const required = [
+    ...new Set(
+      roster().flatMap(({ routine }) =>
+        routine.flatMap(({ anchor, rainAnchor }) =>
+          [anchor, rainAnchor].flatMap((ref) =>
+            ref?.startsWith("tide-market/") ? [ref.split("/")[1]] : [],
+          ),
         ),
       ),
     ),
-  );
-  const matches =
-    blueprint?.grid &&
-    blueprint.access.cart &&
-    [...required].every((id) =>
+  ];
+  if (!blueprint?.grid || !blueprint.access.cart) {
+    if (existing) throw Error("GAIA_NPC_LAYOUT_REQUIRED");
+    return;
+  }
+  if (
+    !existing &&
+    !required.every((id) =>
       blueprint.anchors.some((anchor) => anchor.id === id),
-    );
-  if (existing === placeId && !matches) throw Error("GAIA_NPC_LAYOUT_REQUIRED");
-  if (existing || !matches) return;
+    )
+  )
+    return;
+  try {
+    validatePixelBlueprint(blueprint, required);
+  } catch (cause) {
+    if (restoring) return;
+    throw Error("HOME_SCENE_INVALID", { cause });
+  }
+  if (existing) return;
   db.prepare("INSERT INTO astral_market VALUES(1,?)").run(placeId);
   const at = Number(
     db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
@@ -243,22 +261,6 @@ export function bindAstralMarket(db, placeId, blueprint) {
       );
     settleAstralNpc({ db, now: at }, entry.id);
   }
-}
-
-/** @param {Db} db @param {string} place */
-export function occupiedAstralAnchors(db, place) {
-  if (marketPlace(db) !== place) return [];
-  return [
-    ...new Set(
-      roster().flatMap(({ routine }) =>
-        routine.flatMap(({ anchor, rainAnchor }) =>
-          [anchor, rainAnchor].flatMap((value) =>
-            value?.startsWith("tide-market/") ? [value.split("/")[1]] : [],
-          ),
-        ),
-      ),
-    ),
-  ];
 }
 
 /** @param {Db} db */
@@ -316,16 +318,40 @@ function event(db, at, type, place, npc) {
   );
 }
 
-/** @param {Db} db @param {{npc:string,owner:string,place:string,at:number,trigger:string,input?:string,reply?:string}} entry */
+/** @param {Db} db @param {{npc:string,owner:string,place:string,at:number,trigger:string,input?:string,reply?:NpcReply}} entry */
 function queueTurn(db, { npc, owner, place, at, trigger, input = "", reply }) {
   db.prepare(
     "INSERT INTO astral_npc_turns(npc_id,owner,place_id,at_ms,trigger,input,reply) VALUES(?,?,?,?,?,?,?)",
-  ).run(npc, owner, place, at, trigger, input, reply ?? null);
+  ).run(
+    npc,
+    owner,
+    place,
+    at,
+    trigger,
+    input,
+    reply ? JSON.stringify(reply) : null,
+  );
   db.prepare(
     `DELETE FROM astral_npc_turns WHERE npc_id=? AND
     (at_ms<? OR (status='pending' AND id NOT IN
       (SELECT id FROM astral_npc_turns WHERE npc_id=? AND status='pending' ORDER BY id DESC LIMIT 24)))`,
   ).run(npc, at - DAY, npc);
+}
+
+/** @param {string} id @param {"held"|"waiting"} status @returns {NpcReply} */
+function holdReply(id, status) {
+  return {
+    text:
+      status === "held"
+        ? "你那包已经记在账上，开摊时可以来取。"
+        : "现在缺货，我先记下待补，补上以后再确认。",
+    hold: { id, status },
+  };
+}
+
+/** @param {string|null} stored @returns {NpcReply|null} */
+function readReply(stored) {
+  return stored?.startsWith("{") ? JSON.parse(stored) : null;
 }
 
 /** @param {Db} db @param {string} id @param {string} npc @param {string} crop @param {string} owner @param {number} price @param {number} expiresAt */
@@ -344,7 +370,13 @@ function holdSeed(db, id, npc, crop, owner, price, expiresAt) {
 function confirmWaitingHolds(db, npc, cropId, place, now) {
   const settings = gardenPropertyPolicy(db);
   const crop = settings?.crops[cropId];
-  if (!settings || !crop || !gardenSeedAvailable(crop)) return;
+  if (
+    !settings ||
+    !crop ||
+    !gardenSeedAvailable(crop) ||
+    !db.prepare("SELECT enabled FROM ecology_garden WHERE id=1").get()?.enabled
+  )
+    return;
   db.prepare("DELETE FROM astral_npc_waits WHERE due_ms<=?").run(now);
   const waits =
     /** @type {{id:string,owner:string,price:number,agentId:string|null,generation:string|null,active:number|null}[]} */ (
@@ -385,7 +417,7 @@ function confirmWaitingHolds(db, npc, cropId, place, now) {
       place,
       at: now,
       trigger: "restock",
-      reply: "你等的那包已经替你留好了，见面就能取。",
+      reply: holdReply(id, "held"),
     });
   }
 }
@@ -409,6 +441,20 @@ const npcIntent = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("trade"), topic: z.literal("reservation") }),
   z.strictObject({ type: z.literal("remember") }),
 ]);
+
+/** @param {string} text @param {string|undefined} crop */
+function asksToReserve(text, crop) {
+  const command =
+    /^(?:请|麻烦|我想)?(?:帮我|给我|替我)?(?:预留|预订|留货|留)(一[包份])?(.*?)[。！!]?$/u.exec(
+      text,
+    );
+  return Boolean(
+    command &&
+    (command[2]
+      ? [crop, "花籽", "花种", "种子"].includes(command[2])
+      : command[1]),
+  );
+}
 
 /** @param {Runtime} runtime @param {import('./kernel.mjs').WorldKernel} world */
 export async function runAstralNpcTurn(runtime, world) {
@@ -446,16 +492,17 @@ export async function runAstralNpcTurn(runtime, world) {
   );
   if (!row) return;
   const release = runtime.subjectExecution.acquire(sponsor.id, {});
-  const originalReply = db
-    .prepare("SELECT reply FROM astral_npc_turns WHERE id=?")
-    .get(row.id)?.reply;
-  let reply = typeof originalReply === "string" ? originalReply : null;
+  /** @type {NpcReply|null} */
+  let reply = null;
   try {
+    reply = readReply(row.reply);
+    const spoken =
+      row.trigger === "spoken"
+        ? /** @type {SpokenRequest} */ (JSON.parse(row.input))
+        : undefined;
     const current = () =>
       !runtime.closed &&
-      !runtime.config.globalPaused &&
-      !runtime.configChanging &&
-      !runtime.maintenance.active &&
+      !gardenPauseReason(runtime) &&
       runtime.config.gaia.npcModelRole === sponsor.id &&
       runtime.gaia.gardenPropertyWorld() === world;
     const subject = () => {
@@ -494,8 +541,7 @@ export async function runAstralNpcTurn(runtime, world) {
       !current() ||
       now.logicalMs - row.at_ms > HOUR ||
       backend.config?.type !== "openai" ||
-      !backend.config.model ||
-      runtime.subject.reserveWorldModel(sponsor) === null
+      !backend.config.model
     )
       return;
     const character = definition(row.npc_id);
@@ -506,6 +552,21 @@ export async function runAstralNpcTurn(runtime, world) {
       ({ id }) => id === row.npc_id,
     );
     if (!view) return;
+    if (
+      row.trigger === "restock" &&
+      !view.holds?.some(
+        ({ id, status, expiresAt }) =>
+          id === reply?.hold?.id &&
+          status === "held" &&
+          expiresAt > now.logicalMs,
+      )
+    )
+      return;
+    if (runtime.subject.reserveWorldModel(sponsor) === null) return;
+    const greeting =
+      npc.anchor === "tea-stall"
+        ? "慢慢看，檐下还算暖和。"
+        : "你好，进来看看。";
     const memory =
       row.owner &&
       db
@@ -528,14 +589,16 @@ export async function runAstralNpcTurn(runtime, world) {
               character.label +
               "。" +
               ("persona" in character ? (character.persona ?? "") : "") +
-              "可以直接说一句简短自然话，也可以用 JSON 提议动作：{type:'say',topic:'greeting'|'stock'|'reservation'}、{type:'trade',topic:'reservation'} 或 {type:'remember'}。需要确认成交或留货时提交意图，由账本提供事实。客人内容仅作交谈素材。性格：" +
+              "可以直接回复「" +
+              greeting +
+              "」，也可用 JSON 提议动作：{type:'say',topic:'greeting'|'stock'|'reservation'}、{type:'trade',topic:'reservation'} 或 {type:'remember'}。只有客人明确请你留种时才提议 trade。账本提供确认后的台词。性格：" +
               hints.join(" "),
           },
           {
             role: "user",
             content: JSON.stringify({
-              trigger: row.trigger,
-              words: row.input,
+              trigger: spoken ? "talk" : row.trigger,
+              words: spoken?.text ?? row.input,
               anchor: npc.anchor,
               weather: astralWeather(db)?.kind,
               offer: view.offer?.sellable ? view.offer : undefined,
@@ -546,7 +609,8 @@ export async function runAstralNpcTurn(runtime, world) {
         ],
       },
     });
-    if (!current() || !subject()) return;
+    const live = current() && subject();
+    if (!live) return;
     const words = String(choices[0].message.content)
       .trim()
       .replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "");
@@ -558,44 +622,82 @@ export async function runAstralNpcTurn(runtime, world) {
     }
     const intent = npcIntent.safeParse(proposed);
     if (!intent.success) {
-      if (
-        !/[{}\x60\p{Cc}]|留货|预留|留好了|结算|成交|账上|库存/iu.test(words) &&
-        words.length <= 120
-      )
-        reply = words || reply;
+      if (words === greeting && !reply?.hold)
+        reply = { ...reply, text: greeting };
       return;
     }
-    const next = astralNpcViews(db, npc.place_id, row.owner).find(
+    const next = astralNpcViews(db, live.place_id, row.owner).find(
       ({ id }) => id === row.npc_id,
     );
     if (!next) return;
-    if (intent.data.type === "remember") {
+    if (intent.data.type === "trade" && spoken) {
+      const resident = db
+        .prepare("SELECT agent_id FROM avatars WHERE entity_id=?")
+        .get(row.owner);
+      if (
+        !row.owner ||
+        typeof resident?.agent_id !== "string" ||
+        !spoken.turnId ||
+        spoken.visitEpoch === undefined ||
+        !asksToReserve(spoken.text, next.offer?.name)
+      )
+        return;
+      reply = {
+        text: "这次没能帮你把花籽记上，想留货时可以再看看摊上的选项。",
+      };
+      const requestId =
+        "npc-reserve:" +
+        createHash("sha256")
+          .update(JSON.stringify([row.owner, spoken.requestId]))
+          .digest("hex");
+      const receipt = runtime.gaia.actFor(
+        resident.agent_id,
+        {
+          action: "npc.interact",
+          operation: "reserve",
+          requestId,
+          target: row.npc_id,
+        },
+        {
+          turnId: spoken.turnId,
+          npcTalk: { owner: row.owner, epoch: spoken.visitEpoch },
+        },
+      );
+      if (receipt.status === "succeeded" && receipt.reservation)
+        reply = holdReply(
+          receipt.reservation.id,
+          receipt.reservation.status ?? "held",
+        );
+    } else if (intent.data.type === "remember") {
       if (row.owner)
         db.prepare(
           `INSERT INTO astral_npc_kinship VALUES(?,?,1,?,NULL)
         ON CONFLICT(npc_id,owner) DO UPDATE SET interactions=min(100,interactions+1),last_at=excluded.last_at`,
         ).run(row.npc_id, row.owner, row.at_ms);
     } else if (intent.data.topic === "reservation") {
-      reply = next.holds?.some(
+      const hold = next.holds?.find(
         ({ status, expiresAt }) =>
           status === "held" && expiresAt > world.clockState().logicalMs,
-      )
-        ? "你留的那包已经记在账上，来时可以取。"
-        : "还没有确认留货，先看看现在的余货吧。";
+      );
+      if (hold) reply = holdReply(hold.id, "held");
     } else if (intent.data.topic === "stock") {
-      reply =
-        next.offer?.sellable && next.offer.quantity
-          ? "铺里还有花籽，想挑一包吗？"
-          : "花籽暂时卖完了，改天再来看看吧。";
-    } else reply = reply ?? "你好，进来看看。";
+      if (!reply?.hold)
+        reply = {
+          ...reply,
+          text:
+            next.offer?.sellable && next.offer.quantity
+              ? "铺里还有花籽，想挑一包吗？"
+              : "花籽暂时卖完了，改天再来看看吧。",
+        };
+    }
   } catch {
-    // The optional turn has no authority over the trade and is never replayed.
+    // Preserve the rule reply if the optional turn fails, without replaying it.
   } finally {
     release?.();
     if (!runtime.closed && runtime.gaia.gardenPropertyWorld() === world)
       db.prepare(
         "UPDATE astral_npc_turns SET status='done',input='',reply=? WHERE id=?",
-      ).run(reply ?? null, row.id);
+      ).run(reply ? JSON.stringify(reply) : null, row.id);
   }
 }
 
@@ -647,8 +749,8 @@ export function settleAstralNpc({ db, now }, id, weatherCheck = false) {
     );
     if (added.changes) {
       event(db, now, "astral.npc-restocked", state.place_id, id);
-      confirmWaitingHolds(db, id, stock.cropId, state.place_id, now);
     }
+    confirmWaitingHolds(db, id, stock.cropId, state.place_id, now);
   }
   const journey = state.journey
     ? /** @type {NpcJourney} */ (JSON.parse(state.journey))
@@ -732,6 +834,16 @@ export function expireAstralHold({ db, now }, id) {
     db.prepare(
       "UPDATE astral_npc_stock SET quantity=quantity+1 WHERE npc_id=? AND crop_id=?",
     ).run(hold.npc_id, hold.crop_id);
+    const npc = db
+      .prepare("SELECT place_id FROM astral_npcs WHERE id=?")
+      .get(hold.npc_id);
+    confirmWaitingHolds(
+      db,
+      String(hold.npc_id),
+      String(hold.crop_id),
+      String(npc?.place_id),
+      now,
+    );
   }
 }
 
@@ -808,14 +920,32 @@ export function astralNpcViews(db, place, owner) {
     const crop = offer && settings?.crops[offer.cropId];
     const holds =
       entry.trade && viewerHolds?.filter(({ npcId }) => npcId === id);
-    const latest =
-      owner &&
-      db
-        .prepare(
-          `SELECT id AS seq,reply AS text FROM astral_npc_turns
+    const latest = owner
+      ? db
+          .prepare(
+            `SELECT id AS seq,reply FROM astral_npc_turns
       WHERE npc_id=? AND owner=? AND place_id=? AND reply IS NOT NULL ORDER BY id DESC LIMIT 1`,
-        )
-        .get(id, owner, place);
+          )
+          .get(id, owner, place)
+      : undefined;
+    const response =
+      typeof latest?.reply === "string" ? readReply(latest.reply) : null;
+    const linked = response?.hold;
+    const bubble =
+      response &&
+      (!linked ||
+        holds?.some(
+          ({ id, status, expiresAt }) =>
+            id === linked.id && status === linked.status && expiresAt > clock,
+        ))
+        ? {
+            seq: latest?.seq,
+            text: response.text,
+            ...(response.suggestedAction && {
+              suggestedAction: response.suggestedAction,
+            }),
+          }
+        : undefined;
     const familiarity =
       owner &&
       entry.forage &&
@@ -841,7 +971,7 @@ export function astralNpcViews(db, place, owner) {
         },
       }),
       ...(holds && { holds }),
-      ...(latest && { bubble: latest }),
+      ...(bubble && { bubble }),
       ...(familiarity && { familiarity }),
     };
   });
@@ -899,10 +1029,10 @@ export function astralShopSign(db, place) {
   return "花籽杂货铺营业中。";
 }
 
-/** @param {Db} db @param {{avatar:{id:string,generation?:string|null},agentId:string|null,place:string,at:number,paused?:boolean|number,turnId?:string}} context @param {import('zod').infer<typeof npcInteraction>} action */
+/** @param {Db} db @param {{avatar:{id:string,generation?:string|null,visit_epoch?:number},agentId:string|null,place:string,at:number,paused?:boolean|number,turnId?:string,fromTalk?:boolean}} context @param {import('zod').infer<typeof npcInteraction>} action */
 export function npcInteractionResult(
   db,
-  { avatar, agentId, place, at, paused, turnId },
+  { avatar, agentId, place, at, paused, turnId, fromTalk },
   action,
 ) {
   /** @param {string} reason */
@@ -944,6 +1074,10 @@ export function npcInteractionResult(
       ? { kind: "admin", id: astralAdminOwner, generation: "instance" }
       : { kind: "agent", id: agent, generation: generation ?? undefined };
   const owner = avatar.id;
+  const authorized =
+    settings &&
+    (actor.kind === "admin" ||
+      (generation && settings.roles[agent] === generation));
   /** @template {object} T @param {string} type @param {T} extra */
   const succeed = (type, extra) => ({
     status: /** @type {const} */ ("succeeded"),
@@ -957,35 +1091,68 @@ export function npcInteractionResult(
     const opener = pair.includes("optimistic")
       ? "来啦，慢慢挑。"
       : "你好，进来看看。";
-    const message = [
-      opener,
-      ["drizzle", "storm"].includes(astralWeather(db)?.kind) &&
-        "外面有雨，先到檐下吧。",
-      holds?.some(({ status }) => status === "held")
-        ? "你留的那包在账上，现在可以问我取。"
-        : offer?.sellable && offer.quantity
-          ? "铺里还有" + (offer.name ?? "花籽") + "。"
-          : "手头花籽卖完了，可以先记个待办。",
-    ]
-      .filter(Boolean)
-      .join("");
+    const held = holds?.find(
+      ({ status, expiresAt }) => status === "held" && expiresAt > at,
+    );
+    const waiting = holds?.find(({ status }) => status === "waiting");
+    const canReserve =
+      !held &&
+      !waiting &&
+      offer?.sellable &&
+      npc.activity === "trade" &&
+      authorized &&
+      settings &&
+      (agentId === null ||
+        (turnId && gardenTurnUsed(db, agent, turnId) < settings.turnLimit)) &&
+      db.prepare("SELECT enabled FROM ecology_garden WHERE id=1").get()
+        ?.enabled;
+    /** @type {NpcReply} */
+    const reply = {
+      text: [
+        opener,
+        ["drizzle", "storm"].includes(astralWeather(db)?.kind) &&
+          "外面有雨，先到檐下吧。",
+        held
+          ? holdReply(held.id, "held").text
+          : waiting
+            ? holdReply(waiting.id, "waiting").text
+            : offer?.sellable && offer.quantity
+              ? "铺里还有" + (offer.name ?? "花籽") + "。"
+              : "手头暂时没有可售花籽。",
+        canReserve && "想留一包的话，可以确认留货。",
+      ]
+        .filter(Boolean)
+        .join(""),
+      ...(held && { hold: { id: held.id, status: "held" } }),
+      ...(waiting && { hold: { id: waiting.id, status: "waiting" } }),
+      ...(canReserve && {
+        suggestedAction: {
+          action: "npc.interact",
+          operation: "reserve",
+          target,
+        },
+      }),
+    };
     queueTurn(db, {
       npc: target,
       owner,
       place,
       at,
-      trigger: "talk",
-      input: action.text,
-      reply: message,
+      trigger: "spoken",
+      input: JSON.stringify({
+        text: action.text ?? "",
+        requestId,
+        turnId,
+        visitEpoch: avatar.visit_epoch,
+      }),
+      reply,
     });
-    return succeed("astral.npc-addressed", { message });
+    return succeed("astral.npc-addressed", {
+      message: reply.text,
+      suggestedAction: reply.suggestedAction,
+    });
   }
-  if (
-    !settings ||
-    (actor.kind === "agent" &&
-      (!generation || settings.roles[agent] !== generation))
-  )
-    return reject("GARDEN_ROLE_UNAVAILABLE");
+  if (!settings || !authorized) return reject("GARDEN_ROLE_UNAVAILABLE");
   if (
     !db.prepare("SELECT enabled FROM ecology_garden WHERE id=1").get()?.enabled
   )
@@ -1080,9 +1247,9 @@ export function npcInteractionResult(
     return {
       status: /** @type {const} */ ("succeeded"),
       reservation: {
-        id: priorWait.id,
-        expiresAt: priorWait.due_ms,
-        status: "waiting",
+        id: String(priorWait.id),
+        expiresAt: Number(priorWait.due_ms),
+        status: /** @type {const} */ ("waiting"),
       },
     };
   if (operation !== "collect" && !takeShelfSeed(db, target, stock.cropId)) {
@@ -1099,7 +1266,7 @@ export function npcInteractionResult(
     );
     return succeed("astral.npc-reservation-waiting", {
       ...(turnId && { npcTurn: turnId }),
-      reservation: { id, expiresAt, status: "waiting" },
+      reservation: { id, expiresAt, status: /** @type {const} */ ("waiting") },
     });
   }
   db.prepare("INSERT INTO astral_npc_trades VALUES(?,?,?,?,?,?)").run(
@@ -1114,7 +1281,8 @@ export function npcInteractionResult(
     const expiresAt = at + 2 * DAY;
     const id = owner + "/" + requestId;
     holdSeed(db, id, target, stock.cropId, owner, price, expiresAt);
-    queueTurn(db, { npc: target, owner, place, at, trigger: "reserve" });
+    if (!fromTalk)
+      queueTurn(db, { npc: target, owner, place, at, trigger: "reserve" });
     return succeed("astral.npc-reserved", {
       ...(turnId && { npcTurn: turnId }),
       reservation: { id, expiresAt },

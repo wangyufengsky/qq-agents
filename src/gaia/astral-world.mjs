@@ -29,7 +29,6 @@ import {
   astralNpcViews,
   astralShopSign,
   bindAstralMarket,
-  occupiedAstralAnchors,
 } from "./astral-npcs.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
@@ -666,12 +665,7 @@ export function savePublicBlueprint(runtime, input) {
     null,
     (value) => {
       const id = data.placeId;
-      const requiredAnchors = [
-        ...new Set([
-          ...routeAnchorIds(db, id),
-          ...occupiedAstralAnchors(db, id),
-        ]),
-      ];
+      const requiredAnchors = routeAnchorIds(db, id);
       if (value === null && !requiredAnchors.length) {
         validateAstralFooting(db, id, null);
         return value;

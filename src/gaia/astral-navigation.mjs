@@ -12,7 +12,8 @@ import { worldRequestIdPattern } from "./request-id.mjs";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{kind?:string,requiresBoat?:boolean,travelSeconds?:number,openWhen?:string,fromAnchorId?:string,toAnchorId?:string}} Edge */
 /** @typedef {{from:string,to:string,edge:Edge}} Leg */
-/** @typedef {{place:string,path:number[][]|undefined,mode:"walk"|"quick",arrival:number,edges:Leg[]}} Plan */
+/** @typedef {{id:string,kind:"anchor"|"sign",at:number[]}} Destination */
+/** @typedef {{place:string,path:number[][]|undefined,mode:"walk"|"quick",arrival:number,edges:Leg[],goal?:Destination|null}} Plan */
 /** @typedef {Plan & {origin:string,version:number,started:number}} Journey */
 /** @typedef {import("./astral-npcs.mjs").PixelBlueprint} PixelBlueprint */
 
@@ -254,6 +255,8 @@ export function planAstralMove(db, avatar, action, at, direct) {
   const board = astralBlueprintAt(db, from);
   /** @type {number[][]|undefined} */
   let path;
+  /** @type {Destination|null} */
+  let goal = null;
   if (board) {
     if (!start) return undefined;
     const walkable = pixelWalkable(board);
@@ -270,6 +273,7 @@ export function planAstralMove(db, avatar, action, at, direct) {
         ({ id, label }) => id === target || label === target,
       );
     if (sign) {
+      goal = { id: sign.id, kind: "sign", at: sign.at };
       const [x, y] = sign.at;
       for (const at of [
         [x + 1, y],
@@ -282,17 +286,35 @@ export function planAstralMove(db, avatar, action, at, direct) {
           path = candidate;
       }
     } else {
+      const anchorId = landmark ?? toAnchor ?? board.access.entry;
       const end = Array.isArray(target)
         ? target
         : direct || qualified || landmark
-          ? exit(board, landmark || toAnchor)
+          ? exit(board, anchorId)
           : undefined;
+      if (end && !Array.isArray(target))
+        goal = { id: anchorId, kind: "anchor", at: end };
       if (end) path = pixelPath(walkable, start, end);
     }
     if (!path) return undefined;
   } else if (!direct) return undefined;
   if (mode === "walk") arrival += Math.max(0, (path?.length ?? 1) - 1) * 450;
-  return { place: from, path, mode, arrival, edges };
+  return { place: from, path, mode, arrival, edges, goal };
+}
+
+/** @param {number[]|undefined} a @param {number[]|undefined} b */
+const sameCell = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
+
+/** @param {PixelBlueprint|null|undefined} board @param {Destination|null|undefined} goal */
+function goalFits(board, goal) {
+  if (!goal) return true;
+  const features =
+    goal.kind === "anchor"
+      ? board?.anchors
+      : astralLandmarkSigns(board ?? undefined);
+  return Boolean(
+    sameCell(features?.find(({ id }) => id === goal.id)?.at, goal.at),
+  );
 }
 
 /** @param {Db} db @param {string} avatar @param {number} at */
@@ -316,11 +338,16 @@ export function interruptAstralJourney(db, avatar, at) {
     )
     .get(avatar);
   if (row) {
-    if (position)
+    if (position) {
       setAstralAvatarPosition(db, avatar, place, {
         path: [position],
         mode: "walk",
       });
+      if (!sameCell(position, plan.path?.[0]))
+        db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(
+          avatar,
+        );
+    }
     db.prepare(
       "UPDATE avatar_receipts SET result=json_patch(result,?) WHERE avatar_id=? AND request_id=?",
     ).run(
@@ -366,6 +393,7 @@ export function validateAstralFooting(db, place, board) {
     )
     .all(place)
     .map(({ x, y }) => [Number(x), Number(y)]);
+  const movedGoals = [];
   for (const { plan } of db
     .prepare(
       `SELECT plan FROM astral_avatar_journeys
@@ -373,7 +401,20 @@ export function validateAstralFooting(db, place, board) {
     )
     .all(place, place)) {
     const journey = /** @type {Journey} */ (JSON.parse(String(plan)));
-    if (journey.place === place) positions.push(...(journey.path ?? []));
+    if (journey.place !== place || !journey.path) continue;
+    positions.push(...journey.path);
+    const goal =
+      journey.goal === undefined
+        ? (astralBlueprintAt(db, place)
+            ?.anchors.filter(({ at }) => sameCell(at, journey.path?.at(-1)))
+            .map(({ id, at }) => ({
+              id,
+              at,
+              kind: /** @type {const} */ ("anchor"),
+            })) ?? [])
+        : [journey.goal];
+    for (const target of goal)
+      if (target && !goalFits(board, target)) movedGoals.push(target);
   }
   for (const { journey } of db
     .prepare(
@@ -390,16 +431,23 @@ export function validateAstralFooting(db, place, board) {
   const blockedCells = positions.filter(
     (at) => !walkable || !start || !pixelPath(walkable, start, at),
   );
-  if (blockedCells.length)
+  if (blockedCells.length || movedGoals.length)
     throw Error("HOME_SCENE_INVALID", {
       cause: new AstralTileLayoutError({
         ok: false,
-        blocked: blockedCells.map((at) => ({
-          reason: "unreachable",
-          id: "resident-position",
-          at,
-        })),
-        blockedCells,
+        blocked: [
+          ...blockedCells.map((at) => ({
+            reason: "unreachable",
+            id: "resident-position",
+            at,
+          })),
+          ...movedGoals.map(({ at, id }) => ({
+            reason: "unreachable",
+            id,
+            at,
+          })),
+        ],
+        blockedCells: [...blockedCells, ...movedGoals.map(({ at }) => at)],
         suggest: ["保留在场居民和进行中行程的可走格，或等行程结束后再发布。"],
       }),
     });
@@ -433,11 +481,6 @@ export function callWalkingResident(db, sender, place, callee, at) {
   )
     return;
   interruptAstralJourney(db, targetId, at);
-  setAstralAvatarPosition(db, targetId, place, {
-    path: [position],
-    mode: "walk",
-  });
-  db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(target.id);
 }
 
 /** @param {Db} db @param {number} now @param {string} avatar @param {(plan:Plan,request:string)=>number} arrive */
@@ -468,6 +511,7 @@ export function finishAstralJourney(db, now, avatar, arrive) {
     current?.place_id === origin &&
     current.version === version &&
     reachable &&
+    goalFits(board || undefined, plan.goal) &&
     fits
       ? {
           status: "completed",

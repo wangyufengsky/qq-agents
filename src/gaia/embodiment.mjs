@@ -28,11 +28,11 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {"open"|"knock"|"dnd"} DoorMode */
 /** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_epoch:number,resident_active:number}} Avatar */
 /** @typedef {{requestId:string,action:"room.door",mode:DoorMode}|{requestId:string,action:"room.answer",target:string,knockId:string,accept:boolean}|{requestId:string,action:"room.dismiss",target:string}} RoomAction */
-/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean,turnId?:string,npcPaused?:boolean}} RoomPolicy */
+/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean,turnId?:string,npcPaused?:boolean,npcTalk?:{owner:string,epoch:number}}} RoomPolicy */
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
 /** @typedef {RoomAction|import("zod").infer<typeof npcInteraction>|import("zod").infer<typeof moveCommand>|{requestId:string,action:"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
-/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string}} Receipt */
+/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string,reservation?:{id:string,expiresAt:number,status?:"waiting"}}} Receipt */
 /** @typedef {{guest_agent_id:string,guest_generation:string,request_id:string}} KnockReceiptKey */
 /** @typedef {{action:Action["action"],target?:string,expectedVersion?:number,knockId?:string,operation?:string}} Affordance */
 
@@ -782,7 +782,7 @@ export class Embodiment {
   }
 
   /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {RoomPolicy} policy
-   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"ownerAgentId">}
+   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"ownerAgentId"|"reservation">}
    */
   #execute(world, agentId, avatar, action, policy) {
     /** @param {string} reason @returns {{status:"rejected",reason:string}} */
@@ -792,7 +792,10 @@ export class Embodiment {
     if (action.action === "npc.interact") {
       if (
         !avatar.resident_active ||
-        !policy.current(agentId, avatar.generation)
+        !policy.current(agentId, avatar.generation) ||
+        (policy.npcTalk &&
+          (avatar.id !== policy.npcTalk.owner ||
+            avatar.visit_epoch !== policy.npcTalk.epoch))
       )
         return reject("GAIA_TARGET_UNAVAILABLE");
       if (activeAstralJourney(this.db, avatar.id))
@@ -806,6 +809,7 @@ export class Embodiment {
           at,
           paused: world.paused || policy.npcPaused,
           turnId: policy.turnId,
+          fromTalk: Boolean(policy.npcTalk),
         },
         action,
       );
