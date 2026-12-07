@@ -110,7 +110,12 @@ export const homeDefinitions = {
           .describe(
             "astral（默认）拍摄已生效的星屿主题、墙面、纹样与家具外观。paper 是临时兼容值，同样拍摄星屿，回执注明 requestedStyle=paper。",
           ),
-        viewport: z.enum(["desktop", "mobile"]).default("desktop"),
+        viewport: z
+          .enum(["desktop", "mobile"])
+          .default("desktop")
+          .describe(
+            "选择矢量场景的桌面或手机视口。像素岛屿照片固定宽 960 像素。",
+          ),
         page: z
           .number()
           .int()

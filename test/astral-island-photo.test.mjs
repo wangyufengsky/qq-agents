@@ -1,8 +1,10 @@
+/* global document, window */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { chromium } from "playwright-core";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { savePublicBlueprint } from "../src/gaia/astral-world.mjs";
@@ -14,6 +16,9 @@ import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { context, config, fixture } from "./helpers.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
+import { loadAstralContent } from "../src/gaia/astral-content.mjs";
+import { createServer } from "../src/server.mjs";
+import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -69,6 +74,149 @@ function newIsland(runtime, name) {
 
 const args = { type: "current", style: "astral" };
 const image = (result) => JSON.parse(result.content[0].text);
+
+test("publishing the pixel market drives the live scene and the current-island PNG", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const f = setup(t);
+  const placeId = newIsland(f.runtime, "潮汐市集");
+  const blueprint = loadAstralContent().blueprints.get("tide-market");
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime: f.runtime, token });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const noon = new Date("2026-06-15T12:00:00.000Z");
+  f.runtime.clock = () => noon;
+  const page = await browser.newPage({
+    viewport: { width: 1600, height: 1000 },
+    reducedMotion: "reduce",
+  });
+  await page.clock.setFixedTime(noon);
+  await page.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(8000);
+  const bad = structuredClone(blueprint);
+  bad.objects.find(({ id }) => id === "paw").at = [9, 0];
+  const update = (draft) =>
+    fetch(base + "/api/gaia/astral-blueprint", {
+      method: "PUT",
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      body: JSON.stringify({
+        placeId,
+        expectedRevision: 0,
+        requestId: randomUUID(),
+        blueprint: draft,
+      }),
+    });
+  const rejected = await update(bad);
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).layout.ok, false);
+  await page.goto(base + "/home-space/#place/" + encodeURIComponent(placeId));
+  await page.locator("[data-astral-design-trigger]").click();
+  const field = page.getByRole("textbox", { name: "星屿图纸 JSON" });
+  await field.fill(JSON.stringify(bad));
+  await page.getByRole("button", { name: "预览图纸" }).click();
+  await page.getByText(/受影响的格子.*\(9, 0\)/).waitFor();
+  await field.fill(JSON.stringify(blueprint));
+  await page.getByRole("button", { name: "预览图纸" }).click();
+  await page.locator(".astral-design-preview canvas").waitFor();
+  await page.getByRole("button", { name: "保存图纸" }).click();
+  const canvas = page.locator("#astral-place .astral-stage canvas");
+  await page.waitForFunction(
+    () => document.querySelector("#astral-place canvas")?.width === 960,
+  );
+  assert.equal(await canvas.evaluate((node) => node.height), 576);
+  const readPixels = (node) =>
+    [
+      [0, 0],
+      [1, 0],
+      [2, 2],
+      [300, 205],
+      [430, 153],
+    ].map(([x, y]) =>
+      Array.from(node.getContext("2d").getImageData(x, y, 1, 1).data),
+    );
+  const basePixels = await canvas.evaluate(readPixels);
+  assert.deepEqual(basePixels[0], basePixels[2]);
+  assert.equal(basePixels[0][3], 255);
+  await page.setViewportSize({ width: 1280, height: 880 });
+  await page.waitForFunction(
+    () => document.querySelector("#astral-place canvas")?.width === 640,
+  );
+  const mobile = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    deviceScaleFactor: 2,
+  });
+  const night = new Date("2026-06-15T22:00:00.000Z");
+  await mobile.clock.setFixedTime(night);
+  mobile.setDefaultTimeout(8000);
+  await mobile.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  await mobile.goto(page.url());
+  const small = mobile.locator("#astral-place .astral-stage canvas");
+  const bounds = await small.boundingBox();
+  assert.ok(bounds.width <= 375 && bounds.width >= 280);
+  assert.equal(await small.evaluate((node) => node.width), bounds.width * 2);
+  assert.equal(
+    await mobile.evaluate(() => document.documentElement.scrollWidth),
+    375,
+  );
+
+  await act(f, "move", placeId);
+  const shot = await homeSceneView(f.runtime, f.ctx, {
+    ...args,
+    viewport: "mobile",
+  });
+  assert.equal(image(shot).imageAvailable, true);
+  const data = shot.content[1].data;
+  const captured = Buffer.from(data, "base64");
+  assert.equal(captured.readUInt32BE(16), 960);
+  assert.ok(captured.readUInt32BE(20) >= 576);
+  f.runtime.clock = () => night;
+  const nightShot = await homeSceneView(f.runtime, f.ctx, args);
+  assert.equal(image(nightShot).imageAvailable, true);
+  const nightPng = Buffer.from(nightShot.content[1].data, "base64");
+  assert.notDeepEqual(nightPng, captured);
+  assert.equal(nightPng.readUInt32BE(16), 960);
+  const directory = process.env.XINGYU_SCREENSHOT_DIR;
+  if (directory) {
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "tide-market-photo.png"), captured);
+    await writeFile(path.join(directory, "tide-market-night.png"), nightPng);
+    await mobile.screenshot({
+      path: path.join(directory, "tide-market-mobile.png"),
+    });
+  }
+  const decoder = await browser.newPage();
+  await decoder.evaluate(async (source) => {
+    const png = document.createElement("img");
+    png.src = "data:image/png;base64," + source;
+    await png.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = png.width;
+    canvas.height = png.height;
+    canvas.getContext("2d").drawImage(png, 0, 0);
+    document.body.append(canvas);
+  }, data);
+  assert.deepEqual(
+    await decoder.locator("canvas").evaluate(readPixels),
+    basePixels,
+  );
+  assert.deepEqual(errors, []);
+});
 
 test("current island photos are local at capture and remain shareable as historical photos", async (t) => {
   const f = setup(t);
@@ -150,6 +298,7 @@ test("current island photos are local at capture and remain shareable as histori
 test("current island selection normalizes the legacy style while keeping local authorization", async (t) => {
   const f = setup(t);
   const schema = homeDefinitions.room_scene_view[1];
+  assert.match(schema.shape.viewport.description, /960/);
   assert.equal(schema.safeParse({ ...args, placeId: "garden" }).success, false);
   assert.equal(schema.safeParse({ ...args, style: "paper" }).success, true);
   assert.equal(

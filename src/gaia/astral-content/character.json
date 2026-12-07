@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "market-host",
+      "traits": { "from": ["warm", "curious", "kind"] }
+    }
+  ],
+  "characters": [
+    {
+      "id": "seed-keeper",
+      "label": "花籽杂货铺掌柜",
+      "template": "market-host",
+      "traits": ["optimistic", "kind"]
+    },
+    {
+      "id": "tea-host",
+      "label": "避雨茶摊主人",
+      "template": "market-host"
+    }
+  ]
+}

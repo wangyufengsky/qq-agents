@@ -809,7 +809,9 @@ export function createAstralPlace({
         sceneCleanup = undefined;
         heading = renderPlace(place, navigation, hall);
         placeView.structure = structure;
-        if (placeView.scene.querySelector("[data-astral-pet]"))
+        if (placeView.scene.classList.contains("astral-pixel-scene"))
+          sceneCleanup = current.scene.bindAstralPixelScene(placeView.scene);
+        else if (placeView.scene.querySelector("[data-astral-pet]"))
           sceneCleanup = bindAstralPets(placeView.scene);
         if (landmark && document.activeElement === document.body)
           placePage.querySelector(landmark)?.focus({ preventScroll: true });

@@ -2,7 +2,8 @@
 /** @typedef {[number, number]} Point */
 /** @typedef {"wall-left"|"wall-right"} Wall */
 /** @typedef {{id:string,name:string,ref:string,at:Point,surface?:Wall|"floor",layer?:"floor",params?:{width:number,height:number,count:number,color:string,accent:string},scale?:number}} ObjectPlacement */
-/** @typedef {{version:number,base:string,palette:Record<string,string>,definitions:{id:string,parts:object[]}[],objects:ObjectPlacement[],anchors:{slot:string,at:Point,ref?:string}[],skins?:Record<string,string>}} RoomBlueprint */
+/** @typedef {{version:number,base:string,palette:Record<string,string>,definitions:{id:string,parts:object[]}[],objects:ObjectPlacement[],anchors:{slot:string,at:Point,ref?:string}[],skins?:Record<string,string>}} VectorRoomBlueprint */
+/** @typedef {VectorRoomBlueprint | import("./astral-tiles.mjs").PixelRoomBlueprint} RoomBlueprint */
 
 /** @param {string} id @param {string} name @param {string} ref @param {Point} at @param {Partial<ObjectPlacement>} [options] @returns {ObjectPlacement} */
 function item(id, name, ref, at, options) {
@@ -89,7 +90,7 @@ const frame = walls.map((side, index) =>
   ),
 );
 
-/** @type {RoomBlueprint} */
+/** @type {VectorRoomBlueprint} */
 const tide = {
   version: 1,
   base: "room-shell",
@@ -204,7 +205,7 @@ const tide = {
   ],
 };
 
-/** @type {RoomBlueprint} */
+/** @type {VectorRoomBlueprint} */
 const sun = {
   version: 1,
   base: "room-shell",
@@ -336,7 +337,7 @@ const sun = {
   ],
 };
 
-/** @type {RoomBlueprint} */
+/** @type {VectorRoomBlueprint} */
 const star = {
   version: 1,
   base: "room-shell",

@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "traits": [
+    {
+      "id": "optimistic",
+      "label": "乐观",
+      "conflictsWith": ["pessimistic"],
+      "toneHint": "看事总往亮处想，遇上下雨或断货也笑呵呵宽慰人，话里带着轻快劲。"
+    },
+    {
+      "id": "pessimistic",
+      "label": "悲观多愁",
+      "conflictsWith": ["optimistic"],
+      "toneHint": "容易先操心刮风下雨或生意冷清，嘴上念叨担忧，真收到好消息时反差感很可爱。"
+    },
+    {
+      "id": "warm",
+      "label": "热情健谈",
+      "conflictsWith": ["quiet"],
+      "toneHint": "见到熟人或新面孔都爱主动招呼，顺手分享街上听来的小事，语气热络自然。"
+    },
+    {
+      "id": "quiet",
+      "label": "内向寡言",
+      "conflictsWith": ["warm"],
+      "toneHint": "话不多但记细节，先看再说，熟悉后会冒出一句很准的温和提醒。"
+    },
+    {
+      "id": "kind",
+      "label": "慷慨善良",
+      "conflictsWith": ["shrewd"],
+      "toneHint": "热心照顾熟客与小动物，常顺手多塞一小把籽或替人留着心仪物件。"
+    },
+    {
+      "id": "shrewd",
+      "label": "精明爱算账",
+      "conflictsWith": ["kind"],
+      "toneHint": "对价格、斤两和行情门儿清，喜欢讨价还价，但讲规矩、说到做到。"
+    },
+    {
+      "id": "meticulous",
+      "label": "细致守时",
+      "conflictsWith": ["free_spirited"],
+      "toneHint": "习惯按点开铺、理货记账井井有条，说话干脆清晰，会留意摆件是否挡路。"
+    },
+    {
+      "id": "free_spirited",
+      "label": "随性洒脱",
+      "conflictsWith": ["meticulous"],
+      "toneHint": "想到哪说到哪，不拘小节，喜欢凭心情小逛一会儿或顺路拐去吹海风。"
+    },
+    {
+      "id": "curious",
+      "label": "爱八卦好奇",
+      "conflictsWith": ["calm"],
+      "toneHint": "对新挂的木牌、外来访客和邻里趣闻充满好奇，爱打听也爱在茶摊传两句新鲜事。"
+    },
+    {
+      "id": "calm",
+      "label": "沉稳淡定",
+      "conflictsWith": ["curious"],
+      "toneHint": "遇事不慌不忙，语速平和笃定，总能给着急找东西的居民指一条清楚的路。"
+    }
+  ]
+}

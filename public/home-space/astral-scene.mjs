@@ -23,6 +23,15 @@ import {
 } from "./astral-patterns.mjs";
 import { resolveRoomBlueprint } from "./room-presets.mjs";
 import { renderAstralResident } from "./astral-pet.mjs";
+import {
+  renderAstralPixelScene,
+  updateAstralPixelResidents,
+} from "./astral-pixel-scene.mjs";
+
+export {
+  astralPixelReady,
+  bindAstralPixelScene,
+} from "./astral-pixel-scene.mjs";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
 let sceneNumber = 0;
@@ -36,6 +45,8 @@ const plotBadgeColors = {
 };
 
 export function updateAstralSceneResidents(scene, residents) {
+  if (scene.classList.contains("astral-pixel-scene"))
+    return updateAstralPixelResidents(scene, residents);
   residenceUpdates.get(scene)(residents);
 }
 const viewBox = "-175 -154 350 266";
@@ -251,7 +262,9 @@ function furniture(place) {
 
 function sceneAppearance(place, area) {
   const saved =
-    place.blueprint == null ? null : validateAstralBlueprint(place.blueprint);
+    place.blueprint == null || place.blueprint.grid
+      ? null
+      : validateAstralBlueprint(place.blueprint);
   const blueprint = resolveRoomBlueprint(saved, area.presets?.[place.ownerArt]);
   const appearance = blueprint ? undefined : area.appearance?.(place.id);
   const selectedColors =
@@ -310,7 +323,7 @@ export function renderAstralFurnitureThumbnail(
   return root;
 }
 
-/** Render the audience-filtered read model as an SVG document element. */
+/** Render the audience-filtered read model. */
 export function renderAstralScene(
   place,
   {
@@ -319,8 +332,22 @@ export function renderAstralScene(
     shared = false,
     gardenArt,
     onActivate,
+    pixelPhase,
+    pixelScale,
   } = {},
 ) {
+  if (place.blueprint?.grid)
+    return renderAstralPixelScene(
+      place,
+      validateAstralBlueprint(place.blueprint),
+      {
+        document,
+        preview,
+        onActivate,
+        pixelPhase,
+        pixelScale,
+      },
+    );
   const element = svgElement(document);
   const root = element("svg");
   root.setAttribute("class", "astral-scene");

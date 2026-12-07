@@ -141,9 +141,11 @@ const liveFiles = new Set([
   "astral-garden.mjs",
   "astral-map.mjs",
   "astral-patterns.mjs",
+  "astral-pixel-scene.mjs",
   "astral-place.mjs",
   "astral-sync.mjs",
   "astral-theme-art.mjs",
+  "astral-tiles.mjs",
   "room-presets.mjs",
   ...["world", "design", "art", "blueprint", "scene", "topology", "pet"].map(
     (name) => `astral-${name}.mjs`,

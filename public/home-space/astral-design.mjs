@@ -91,10 +91,19 @@ export function openAstralDesign({
       cropIds: place.cropIds,
       facilityKinds: place.facilities.map(({ kind }) => kind),
     });
-    return validateAstralBlueprint(blueprint, { allowPreset: false, skinKeys });
+    return validateAstralBlueprint(blueprint, {
+      allowPreset: false,
+      allowGrid: place.kind === "island",
+      skinKeys,
+    });
   }
   function showError(error) {
-    status.textContent = error.message;
+    const cells = error.layout?.blockedCells
+      .slice(0, 6)
+      .map(([x, y]) => "(" + x + ", " + y + ")");
+    status.textContent =
+      error.message +
+      (cells?.length ? " 受影响的格子 " + cells.join("、") + "。" : "");
   }
   function updateControls() {
     field.disabled = sending;
@@ -142,7 +151,12 @@ export function openAstralDesign({
           conflict = true;
           status.textContent =
             "此场所的图纸已变化。请重新读取当前版本，草稿会保留。";
-        } else status.textContent = "图纸保存失败。请检查图纸后重试。";
+        } else if (failure.layout)
+          showError({
+            message: failure.layout.suggest.join(" "),
+            layout: failure.layout,
+          });
+        else status.textContent = "图纸保存失败。请检查图纸后重试。";
         return;
       }
       committed = blueprint;

@@ -4,8 +4,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
+import {
+  assertRouteAnchorsRetained,
+  publicBlueprintKey,
+  saveAstralTopology,
+} from "../src/gaia/astral-topology.mjs";
+import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
+import { initializeWorldLayouts } from "../src/gaia/habitat-scene-store.mjs";
+import { HomeStore } from "../src/home/store.mjs";
 import { backupDatabase } from "../src/memory/backup.mjs";
 import { createServer } from "../src/server.mjs";
 import { fixture } from "./helpers.mjs";
@@ -29,9 +36,13 @@ test("world islands and routes persist with names, receipts and avatar travel af
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = path.join(root, "gaia.sqlite");
   const target = path.join(root, "restored.sqlite");
-  const world = new WorldKernel(source, { create: true, clock: () => 100 });
+  const legacy = new WorldKernel(source, { create: true, clock: () => 100 });
+  legacy.initialize();
+  legacy.db.exec("DROP TABLE habitat_connection_routes");
+  legacy.close();
+  const world = new WorldKernel(source, { clock: () => 100 });
   try {
-    world.initialize();
+    initializeWorldLayouts(world.db);
     world.bindAvatar("fish");
     const apply = (input) =>
       saveAstralTopology(
@@ -55,6 +66,48 @@ test("world islands and routes persist with names, receipts and avatar travel af
     assert.deepEqual(apply(route), second);
     assert.deepEqual(apply(route), second);
     assert.deepEqual(apply(connect(second.placeId, placeId)), first);
+    const blueprint = loadAstralContent().blueprints.get("tide-market");
+    const store = new HomeStore(world.db);
+    for (const id of [placeId, second.placeId])
+      store.commit(
+        publicBlueprintKey(id),
+        {
+          expectedRevision: 0,
+          requestId: randomUUID(),
+          layout: blueprint,
+        },
+        null,
+        (value) => value,
+        100,
+      );
+    const attributes = {
+      kind: "sea-route",
+      fromAnchorId: "pier",
+      toAnchorId: "north-entry",
+      travelSeconds: 120,
+      requiresBoat: true,
+      openWhen: "day",
+    };
+    const update = { ...connect(placeId, second.placeId), route: attributes };
+    assert.deepEqual(apply(update), second);
+    assert.deepEqual(apply(update), second);
+    assert.throws(
+      () => apply({ ...update, route: { ...attributes, openWhen: "night" } }),
+      /GAIA_REQUEST_CONFLICT/,
+    );
+    assert.throws(
+      () =>
+        apply({
+          ...connect(placeId, second.placeId),
+          route: { ...attributes, fromAnchorId: "absent" },
+        }),
+      /HOME_SCENE_INVALID/,
+    );
+    assert.throws(
+      () => assertRouteAnchorsRetained(world.db, placeId, null),
+      /HOME_SCENE_INVALID/,
+    );
+    assertRouteAnchorsRetained(world.db, placeId, blueprint);
     const view = world.observe("fish");
     assert.ok(
       view.exits.some((exit) => exit.id === placeId && exit.label === "月灯岛"),
@@ -92,6 +145,24 @@ test("world islands and routes persist with names, receipts and avatar travel af
         id: placeId,
         label: "月灯岛",
       });
+      const routes = restored.db
+        .prepare("SELECT from_id,route FROM habitat_connection_routes")
+        .all();
+      assert.equal(routes.length, 2);
+      assert.deepEqual(
+        JSON.parse(routes.find(({ from_id }) => from_id === placeId).route),
+        attributes,
+      );
+      assert.deepEqual(
+        JSON.parse(
+          routes.find(({ from_id }) => from_id === second.placeId).route,
+        ),
+        {
+          ...attributes,
+          fromAnchorId: "north-entry",
+          toAnchorId: "pier",
+        },
+      );
       assert.ok(
         restored
           .observe("fish")
@@ -177,6 +248,25 @@ test("astral topology endpoint requires admin and restricts both ends to public 
       ({ from, to }) => from === "garden" && to === placeId,
     ),
   );
+  const route = { kind: "boardwalk" };
+  assert.equal(
+    (await post({ ...connect("garden", placeId), route })).status,
+    200,
+  );
+  const updated = await fetch(base + "/api/gaia/astral-world", {
+    headers: { "x-admin-token": token },
+  }).then((reply) => reply.json());
+  assert.deepEqual(
+    updated.edges.find(({ from, to }) => from === "garden" && to === placeId)
+      .route,
+    { kind: "boardwalk", travelSeconds: 0, requiresBoat: false },
+  );
+  assert.ok(
+    updated.edges.some(
+      ({ from, to, route }) =>
+        from !== placeId && to !== placeId && route === undefined,
+    ),
+  );
   assert.ok(
     projection.edges.some(
       ({ from, to }) => from === placeId && to === "garden",
@@ -190,6 +280,6 @@ test("astral topology endpoint requires admin and restricts both ends to public 
   assert.equal(
     db.prepare("SELECT count(*) AS total FROM habitat_topology_requests").get()
       .total,
-    1,
+    2,
   );
 });

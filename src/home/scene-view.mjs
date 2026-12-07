@@ -144,16 +144,21 @@ export async function renderOwnedHomeImage(
 }
 
 /** @param {any} snapshot
- * @param {{viewport?:string,signal?:AbortSignal,executablePath?:string,launchTimeoutMs?:number}} [options] */
+ * @param {{viewport?:string,signal?:AbortSignal,executablePath?:string,launchTimeoutMs?:number,capturedAt?:Date}} [options] */
 export function renderHomeScene(
   snapshot,
-  { viewport = "desktop", ...options } = {},
+  { viewport = "desktop", capturedAt, ...options } = {},
 ) {
   return renderOwnedHomeImage(
-    (context) => drawAstralPhoto(context, snapshot.place, options.signal),
+    (context) =>
+      drawAstralPhoto(context, snapshot.place, options.signal, capturedAt),
     {
       ...options,
-      viewportSize: { width: viewport === "mobile" ? 390 : 960, height: 800 },
+      viewportSize: {
+        width:
+          viewport === "mobile" && !snapshot.place.blueprint?.grid ? 390 : 960,
+        height: 800,
+      },
     },
   );
 }
@@ -307,6 +312,7 @@ export async function homeSceneView(
   try {
     buffer = await render(before, {
       viewport: args.viewport,
+      capturedAt: new Date(description.capturedAt),
       signal: AbortSignal.any([
         ctx.controller.signal,
         AbortSignal.timeout(20000),

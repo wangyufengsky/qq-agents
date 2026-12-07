@@ -4,6 +4,13 @@ const bundledArtQuery = "";
 const roles = new Set(["fish", "cat", "dragon"]);
 let catalogRequest;
 
+export function astralPetPortrait(role) {
+  const art = role && Object.hasOwn(role, "art") ? role.art : role?.id;
+  return roles.has(art)
+    ? base + art + "/idle.webp" + bundledArtQuery
+    : undefined;
+}
+
 function xml(value) {
   return String(value).replace(
     /[&<>"']/g,
@@ -23,11 +30,12 @@ export function astralPet(
   { x = 0, y = 0, width = 48, height = 48, preview = false } = {},
 ) {
   const art = role && Object.hasOwn(role, "art") ? role.art : role?.id;
+  const portrait = astralPetPortrait(role);
   const name = role?.name ?? role?.label ?? "居民";
-  if (!roles.has(art)) {
+  if (!portrait) {
     return `<g transform="translate(${Number(x)} ${Number(y)})"><title>${xml(name)}</title><circle cx="${Number(width) / 2}" cy="${Number(height) / 2}" r="${Math.min(Number(width), Number(height)) / 4}" fill="#ffedd2" stroke="#9e7352" /><text x="${Number(width) / 2}" y="${Number(height) / 2}" text-anchor="middle" dominant-baseline="central" fill="#684737" font-size="${Number(height) / 4}">${xml(Array.from(String(name))[0] ?? "•")}</text></g>`;
   }
-  return `<svg x="${Number(x)}" y="${Number(y)}" width="${Number(width)}" height="${Number(height)}" viewBox="140 0 360 360" overflow="hidden"${preview ? "" : ` data-astral-pet="${art}"`}><title>${xml(name)}</title><image data-astral-pet-portrait="" width="640" height="360" href="${base + art}/idle.webp${bundledArtQuery}"/></svg>`;
+  return `<svg x="${Number(x)}" y="${Number(y)}" width="${Number(width)}" height="${Number(height)}" viewBox="140 0 360 360" overflow="hidden"${preview ? "" : ` data-astral-pet="${art}"`}><title>${xml(name)}</title><image data-astral-pet-portrait="" width="640" height="360" href="${portrait}"/></svg>`;
 }
 
 export function renderAstralResident(

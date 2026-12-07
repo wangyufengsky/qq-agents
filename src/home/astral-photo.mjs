@@ -2,6 +2,7 @@
 /* global document */
 import { readFile } from "node:fs/promises";
 import { isGardenArtImage } from "../../public/garden-art/art.js";
+import { astralPixelPhase } from "../../public/home-space/astral-pixel-scene.mjs";
 import {
   astralPetAssetFiles,
   astralPetAttribution,
@@ -13,7 +14,7 @@ const scripts = new Set([
   "/home-space/astral-patterns.mjs",
   "/home-space/astral-theme-art.mjs",
   "/home-space/room-presets.mjs",
-  ...["art", "blueprint", "pet", "scene"].map(
+  ...["art", "blueprint", "pet", "pixel-scene", "scene", "tiles"].map(
     (name) => "/home-space/astral-" + name + ".mjs",
   ),
   ...["catalog", "scene", "templates"].map(
@@ -31,13 +32,15 @@ const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 body{margin:0;background:#efe6d4;color:#57436b;font-family:system-ui,sans-serif}
 #photo{background:#efe6d4}
 #photo svg.astral-scene{display:block;width:100%;height:auto}
+#photo canvas{display:block;width:100%;height:auto;image-rendering:pixelated}
 #photo footer{padding:4px 12px 8px;font-size:10px;text-align:center;overflow-wrap:anywhere}
 </style><body><main id="photo"></main></body></html>`;
 
 /** @param {import("playwright-core").BrowserContext} context
  * @param {any} place
- * @param {AbortSignal} [signal] */
-export async function drawAstralPhoto(context, place, signal) {
+ * @param {AbortSignal} [signal]
+ * @param {Date} [capturedAt] */
+export async function drawAstralPhoto(context, place, signal, capturedAt) {
   await context.route("**/*", async (route) => {
     const {
       origin: requested,
@@ -68,8 +71,8 @@ export async function drawAstralPhoto(context, place, signal) {
   const page = await context.newPage();
   await page.goto(origin, { waitUntil: "load", timeout: 10000 });
   await page.evaluate(
-    async ({ place, attribution }) => {
-      const { renderAstralScene } = await import(
+    async ({ place, attribution, pixelPhase }) => {
+      const { renderAstralScene, astralPixelReady } = await import(
         String("/home-space/astral-scene.mjs")
       );
       const gardenArt =
@@ -80,10 +83,13 @@ export async function drawAstralPhoto(context, place, signal) {
         document,
         preview: true,
         gardenArt,
+        pixelPhase,
+        pixelScale: 3,
       });
       const root = document.getElementById("photo");
       if (!root) throw Error("photo");
       root.append(canvas);
+      await astralPixelReady(canvas);
       const images = /** @type {SVGImageElement[]} */ (
         Array.from(canvas.querySelectorAll("image"))
       );
@@ -96,7 +102,10 @@ export async function drawAstralPhoto(context, place, signal) {
           },
         ),
       );
-      if (canvas.querySelector("[data-astral-pet-portrait]")) {
+      if (
+        canvas.hasAttribute("data-astral-pixel-portraits") ||
+        canvas.querySelector("[data-astral-pet-portrait]")
+      ) {
         const words = document.createElement("footer");
         const roles = new Set(
           (place.residents ?? []).map((/** @type {any} */ resident) =>
@@ -118,7 +127,11 @@ export async function drawAstralPhoto(context, place, signal) {
       }
       await document.fonts.ready;
     },
-    { place, attribution: astralPetAttribution },
+    {
+      place,
+      attribution: astralPetAttribution,
+      pixelPhase: astralPixelPhase(capturedAt),
+    },
   );
   signal?.throwIfAborted();
   return page.locator("#photo").screenshot({
