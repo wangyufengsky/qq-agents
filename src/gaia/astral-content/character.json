@@ -4,7 +4,9 @@
     {
       "id": "market-host",
       "persona": "经营自己的摊位，听懂客人的需要，按柜台真实余货和账本回话。",
-      "traits": { "from": ["warm", "curious", "kind"] }
+      "traits": {
+        "from": ["warm", "curious", "kind"]
+      }
     }
   ],
   "characters": [
@@ -14,9 +16,17 @@
       "template": "market-host",
       "traits": ["optimistic", "kind"],
       "sprite": "merchant-figure",
-      "trade": { "cropId": "hydrangea", "capacity": 2, "restockHour": 6 },
+      "trade": {
+        "cropId": "hydrangea",
+        "capacity": 2,
+        "restockHour": 6
+      },
       "routine": [
-        { "hour": 0, "activity": "closed", "anchor": "tide-market/seed-shop" },
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "tide-market/seed-shop"
+        },
         {
           "hour": 6,
           "activity": "trade",
@@ -35,7 +45,11 @@
           "anchor": "tide-market/seed-shop",
           "rainAnchor": "tide-market/tea-stall"
         },
-        { "hour": 20, "activity": "closed", "anchor": "tide-market/seed-shop" }
+        {
+          "hour": 20,
+          "activity": "closed",
+          "anchor": "tide-market/seed-shop"
+        }
       ]
     },
     {
@@ -54,7 +68,11 @@
         "giftEvery": 3
       },
       "routine": [
-        { "hour": 0, "activity": "roost", "anchor": "tide-market/old-elm" },
+        {
+          "hour": 0,
+          "activity": "roost",
+          "anchor": "tide-market/old-elm"
+        },
         {
           "hour": 6,
           "activity": "forage",
@@ -67,7 +85,52 @@
           "anchor": "tide-market/old-elm",
           "rainAnchor": "tide-market/old-elm"
         },
-        { "hour": 18, "activity": "roost", "anchor": "tide-market/old-elm" }
+        {
+          "hour": 18,
+          "activity": "roost",
+          "anchor": "tide-market/old-elm"
+        }
+      ]
+    },
+    {
+      "id": "pastry-chef",
+      "label": "暖炉点心师",
+      "template": "market-host",
+      "persona": "守着海边小烤炉，按点出炉点心，话不多但会记得熟客偏好的火候与口味。",
+      "traits": ["meticulous", "quiet"],
+      "sprite": "pastry-chef",
+      "trade": {
+        "cropId": "strawberry",
+        "capacity": 3,
+        "restockHour": 7
+      },
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "tide-market/pastry-shop"
+        },
+        {
+          "hour": 7,
+          "activity": "trade",
+          "anchor": "tide-market/pastry-shop"
+        },
+        {
+          "hour": 15,
+          "activity": "trade",
+          "anchor": "tide-market/pastry-shop",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 19,
+          "activity": "settling",
+          "anchor": "tide-market/pastry-shop"
+        },
+        {
+          "hour": 21,
+          "activity": "closed",
+          "anchor": "tide-market/pastry-shop"
+        }
       ]
     }
   ]
