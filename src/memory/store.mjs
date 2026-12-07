@@ -32,7 +32,11 @@ import {
   initializeDesktopArchive,
   isGroupConversation,
 } from "../home/desktop-archive.mjs";
-import { socialSafeExportRow, mergeProtection } from "./protection.mjs";
+import {
+  socialSafeExportRow,
+  storedSocialEvidence,
+  mergeProtection,
+} from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import { RECALL_NOTICE_BODY, recallAnnotation } from "./recalls.mjs";
 import fs from "node:fs";
@@ -1531,14 +1535,15 @@ class AgentMemory {
   export() {
     reconcileBoardWithdrawals(this.db);
     const evidence = worldEvidenceConnection(this.db);
+    const socialEvidence = storedSocialEvidence(this.db, this.agentId);
     return withGardenExportPrivacy(
       this.db,
       this.agentId,
       Boolean(evidence),
-      () => this.#exportTables(evidence?.worldId),
+      () => this.#exportTables(evidence?.worldId, socialEvidence),
     );
   }
-  #exportTables(worldId) {
+  #exportTables(worldId, socialEvidence) {
     const tables = {};
     // Restore reassigns seq in export order; keep it ascending so equal-time order survives.
     for (const name of EXPORT_TABLES) {
@@ -1565,7 +1570,9 @@ class AgentMemory {
       exportDreamCheckpoint(this.db, row),
     );
     for (const [table, rows] of Object.entries(tables))
-      tables[table] = rows.map((row) => socialSafeExportRow(table, row));
+      tables[table] = rows.map((row) =>
+        socialSafeExportRow(table, row, socialEvidence),
+      );
     const boardWorldId = tables.cognition_evidence.some(
       (row) => row.source_type === "board",
     )

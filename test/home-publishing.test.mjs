@@ -63,7 +63,6 @@ test("home defaults deny discovery and forged dispatch, with immediate revocatio
   assert.deepEqual(f.runtime.agent("agent-0").home, {
     enabled: false,
     publishing: false,
-    social: { enabled: false },
     projectSnapshots: { enabled: false },
     maxWritesPerDay: 20,
     sceneView: { enabled: false },
@@ -629,8 +628,6 @@ test("home reads distinguish default visible furniture, sparse overrides and tex
   const f = setup(t),
     chat = context(f.runtime, "agent-0", "private:30000"),
     agent = f.runtime.agent("agent-0");
-  f.runtime.config.homeSocial.enabled = true;
-  agent.home.social.enabled = true;
   agent.home.intents.enabled = true;
   const room = await f.call("room_read", {}, chat),
     scene = await f.call("room_scene_read", {}, chat);
@@ -640,7 +637,6 @@ test("home reads distinguish default visible furniture, sparse overrides and tex
   assert.deepEqual(room.enabledFeatures, {
     home: true,
     publishing: true,
-    social: true,
     subject: true,
     intents: true,
   });
@@ -676,23 +672,8 @@ test("home reads distinguish default visible furniture, sparse overrides and tex
     false,
   );
   assert.equal(
-    f.runtime
-      .toolsFor(agent, chat.conversation)
-      .includes("home_social_process"),
-    false,
-  );
-  assert.equal(
     f.runtime.toolsFor(agent, chat.conversation).includes("room_intent_submit"),
     true,
-  );
-  assert.equal(
-    f.runtime.toolsFor(agent, "@subject").includes("home_social_process"),
-    true,
-  );
-  agent.home.social.enabled = false;
-  assert.equal(
-    (await f.call("room_read", {}, chat)).enabledFeatures.social,
-    false,
   );
 });
 

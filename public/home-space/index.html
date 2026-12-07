@@ -7,8 +7,6 @@
     <link rel="stylesheet" href="/home-space/astral-world.css" />
     <link rel="stylesheet" href="/home-space/responsive.css" />
     <link rel="stylesheet" href="/board.css" />
-    <link rel="stylesheet" href="/home-space/social.css" />
-    <link rel="stylesheet" href="/home-space/letters.css" />
     <link rel="stylesheet" href="/home-space/stories.css" />
     <script src="/board-ui.js" defer></script>
     <script src="/home-space/lazy-module.js" defer></script>
@@ -53,11 +51,6 @@
               <li>
                 <button type="button" data-astral-directory-action="habitat">
                   居民所在地
-                </button>
-              </li>
-              <li>
-                <button type="button" data-astral-directory-action="social">
-                  往来管理
                 </button>
               </li>
               <li>
@@ -154,17 +147,6 @@
                 aria-label="搜索会话"
                 placeholder="搜索会话"
               />
-              <div id="astral-chat-filter" role="group" aria-label="筛选会话">
-                <button type="button" data-filter="all" aria-pressed="true">
-                  全部
-                </button>
-                <button type="button" data-filter="place" aria-pressed="false">
-                  场所
-                </button>
-                <button type="button" data-filter="visit" aria-pressed="false">
-                  串门
-                </button>
-              </div>
               <p id="astral-chat-directory-status" role="status"></p>
               <p id="astral-chat-empty" hidden>没有匹配的会话。</p>
               <ul id="astral-chat-directory" class="astral-chat-directory"></ul>

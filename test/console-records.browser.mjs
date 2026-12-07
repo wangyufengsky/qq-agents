@@ -1,85 +1,30 @@
 /* global document, innerWidth */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
 import { fixture, config } from "./helpers.mjs";
+import { seedArchivedVisit } from "./fixtures/home-social-archive.mjs";
 import { createServer } from "../src/server.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 
 const cleanup = [],
   cfg = config(3);
-cfg.homeSocial.enabled = true;
 for (const agent of cfg.agents) {
   agent.home.enabled = true;
-  agent.home.social.enabled = true;
   agent.subject.enabled = true;
   agent.subject.offlineReview = true;
   agent.subject.reviewInSilence = true;
 }
 const f = fixture({ after: (fn) => cleanup.push(fn) }, { cfg });
-const service = f.runtime.homeSocial,
-  db = f.runtime.homeSocial.db;
-function actor(agentId, target) {
-  const base = service.targetBinding(service.identity(agentId), target),
-    turnId = randomUUID();
-  db.prepare(
-    "UPDATE habitat_social_turns SET status='completed' WHERE actor_generation=? AND status='running'",
-  ).run(base.actorIdentity.generation);
-  const ctx = f.runtime.makeContext(agentId, `@social:${turnId}`);
-  ctx.runtimeKind = "subject-social";
-  ctx.socialBinding = {
-    ...base,
-    runId: turnId,
-    turnId,
-    runMode: "async",
-    windowId: null,
-    epoch: 0,
-    fence: 0,
-  };
-  db.prepare(
-    "INSERT INTO habitat_social_turns(id,visit_id,target_kind,target_id,target_host_generation,target_guest_generation,actor_generation,mode,status,epoch,fence,policy_revision,config_revision,created_at) VALUES(?,?,?,?,?,?,?,'async','running',0,0,?,?,?)",
-  ).run(
-    turnId,
-    base.target.kind === "visit" ? base.target.id : null,
-    base.target.kind,
-    base.target.id,
-    base.targetHostGeneration,
-    base.targetGuestGeneration,
-    base.actorIdentity.generation,
-    base.policyRevision,
-    base.configRevision,
-    f.runtime.now(),
-  );
-  return ctx;
-}
-function makeVisit(peer, roomOwner, body) {
-  const owner = actor("agent-0", { kind: "compose", id: peer });
-  const invitationId = service.invite(owner, {
-    requestId: randomUUID(),
-    targetAgentId: peer,
-    roomOwnerAgentId: roomOwner,
-    purpose: "合成访问阅读验收",
-    scope: ["layout"],
-    selectedItems: [],
-  }).result.invitationId;
-  const recipient = actor(peer, { kind: "invitation", id: invitationId });
-  service.invitationRead(recipient, { invitationId });
-  const visitId = service.decide(recipient, {
-    requestId: randomUUID(),
-    invitationId,
-    expectedInvitationRevision: 1,
-    decision: "accept",
-  }).result.visitId;
-  service.send(actor("agent-0", { kind: "visit", id: visitId }), {
-    requestId: randomUUID(),
-    visitId,
-    expectedVisitRevision: 1,
-    body,
-  });
-  return visitId;
-}
-const firstVisit = makeVisit("agent-1", "agent-0", "访问甲的合成对话正文");
-const secondVisit = makeVisit("agent-2", "agent-2", "访问乙的合成对话正文");
+const first = seedArchivedVisit(f.runtime);
+first.append("访问甲的合成对话正文");
+const second = seedArchivedVisit(f.runtime, {
+  hostId: "agent-2",
+  guestId: "agent-0",
+});
+second.append("访问乙的合成对话正文");
+const firstVisit = first.id,
+  secondVisit = second.id,
+  db = first.db;
 const memory = f.store.bind("agent-0");
 memory.append({
   dedupe: "record-menu-fixture",

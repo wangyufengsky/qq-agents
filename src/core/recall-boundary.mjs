@@ -14,11 +14,7 @@ import { WORLD } from "./world-scope.mjs";
 import { residentSpeechWasPresented } from "../gaia/resident-signals.mjs";
 import { hasRecallNotice } from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
-import {
-  socialSources,
-  socialRecordSources,
-  socialContextAllowed,
-} from "./social-protection.mjs";
+import { socialSources, socialRecordSources } from "./social-protection.mjs";
 import {
   hasPeerQzoneRecord,
   PEER_QZONE_NOTICE,
@@ -280,15 +276,9 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         (r) => r.metadata,
       ),
     ];
-    const social = [
-      ...new Set([
-        ...socialSources(runtime, ctx, ids),
-        ...values.flatMap(socialRecordSources),
-      ]),
-    ];
     if (
-      social.length &&
-      (publicOnly || !socialContextAllowed(runtime, ctx, social))
+      socialSources(runtime, ctx, ids).length ||
+      values.some((value) => socialRecordSources(value).length)
     )
       return false;
     if (privileged) {

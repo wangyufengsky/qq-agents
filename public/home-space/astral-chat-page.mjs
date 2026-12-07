@@ -1,7 +1,6 @@
 import { chatAvatar, chatTime, doorLabel } from "./astral-admin-chat.mjs";
 import { byId, element, panel, updateRows } from "./astral-map.mjs";
 import { astralChatHref, astralHref } from "./home-router.mjs";
-import { createSocialView } from "./social.mjs";
 
 const floatViewport = "(min-width: 760px) and (min-height: 520px)";
 const placeIcons = {
@@ -27,7 +26,6 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
   const trigger = byId("astral-chat-open");
   const dot = byId("astral-chat-dot");
   const search = byId("astral-chat-search");
-  const filters = byId("astral-chat-filter");
   const toggle = byId("astral-chat-directory-toggle");
   const directory = byId("astral-chat-directory");
   const notice = byId("astral-chat-directory-status");
@@ -49,35 +47,28 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     selected,
     dispose,
     floating,
-    returnVisit,
     focusPlace;
-  let places,
-    visits = [];
+  let places;
 
   function summary(placeId) {
     const scene = worldPlaces?.get(placeId)?.chatSummary;
     const entry = places?.get(placeId)?.chatSummary;
     return (entry?.lastSeq ?? 0) > (scene?.lastSeq ?? 0) ? entry : scene;
   }
-  const keyFor = (type, id) => type + ":" + id;
   function unread(placeId) {
     return (
       Math.max(summary(placeId)?.lastSeq ?? 0, latest.get(placeId) ?? 0) >
-      (seen.get(keyFor("place", placeId)) ?? 0)
+      (seen.get(placeId) ?? 0)
     );
   }
-  function visitUnread(visit) {
-    return visit.latestSequence > (seen.get(keyFor("visit", visit.id)) ?? 0);
-  }
-  function markSeen(type, id, seq) {
-    const key = keyFor(type, id);
+  function markSeen(key, seq) {
     if (seq <= (seen.get(key) ?? 0)) return;
     seen.set(key, seq);
     paintUnread();
   }
   function paintUnread() {
     const available = places ?? worldPlaces;
-    const any = [...available.keys()].some(unread) || visits.some(visitUnread);
+    const any = [...available.keys()].some(unread);
     dot.hidden = !any;
     trigger.setAttribute("aria-label", any ? "世界会话，有新消息" : "世界会话");
     if (route) paintDirectory();
@@ -85,11 +76,9 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
   }
 
   function paintDirectory() {
-    const filter = filters.querySelector('[aria-pressed="true"]').dataset
-      .filter;
     const query = search.value.trim().toLocaleLowerCase();
     const entries = [];
-    if (filter !== "visit" && places) {
+    if (places) {
       const ordered = [...places.values()].sort(
         (a, b) =>
           Number(b.id === "admin-room") - Number(a.id === "admin-room") ||
@@ -101,7 +90,7 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
         const recent = summary(id);
         const scene = worldPlaces.get(id);
         entries.push({
-          key: keyFor("place", id),
+          key: id,
           href: astralChatHref("place", id),
           title: name,
           icon: placeIcons[kind] ?? "◇",
@@ -111,29 +100,6 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
           present: place.residents.length > 0,
           unread: unread(id),
           pinned: id === "admin-room",
-        });
-      }
-    }
-    if (filter !== "place") {
-      const active = (visit) =>
-        Number(visit.state === "active") +
-        Number(visit.window?.state === "active");
-      const ordered = [...visits].sort(
-        (a, b) =>
-          active(b) - active(a) ||
-          (b.lastMessageAt ?? b.startedAt) - (a.lastMessageAt ?? a.startedAt),
-      );
-      for (const visit of ordered) {
-        const { id, owner, visitor } = visit;
-        entries.push({
-          key: keyFor("visit", id),
-          href: astralChatHref("visit", id),
-          title: owner.name + " · " + visitor.name,
-          art: residents.get(owner.agentId)?.art,
-          at: visit.lastMessageAt ?? visit.startedAt,
-          summary: visit.state === "active" ? "串门进行中" : "串门已结束",
-          present: visit.state === "active",
-          unread: visitUnread(visit),
         });
       }
     }
@@ -189,7 +155,6 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     pane.replaceChildren();
     context.replaceChildren();
     context.hidden = true;
-    pane.classList.remove("astral-chat-private");
   }
 
   function describePlace(id) {
@@ -241,44 +206,32 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     focusPlace = undefined;
   }
 
-  function showVisit(visit) {
-    const token = credential();
-    pane.classList.add("astral-chat-private");
-    const reader = element("div");
-    pane.append(
-      element("h2", {}, visit.owner.name + " · " + visit.visitor.name),
-      reader,
-    );
-    const view = createSocialView({
-      root: reader,
-      isActive: () =>
-        selected === keyFor("visit", visit.id) && credential() === token,
-      api: async (url, body) => (await chat.request(url, { body })).value,
-      onLatestVisible: (seq) => markSeen("visit", visit.id, seq),
-      onBack: () => {
-        returnVisit = visit.id;
-        location.hash = "chat";
-      },
-    });
-    dispose = view.close;
-    void view.detail(visit);
-  }
-
   function select() {
     if (!route) return;
+    if (route.type === "visit") {
+      if (selected) resetSelection();
+      pane.replaceChildren(
+        element("p", {}, "旧串门记录已归档，请前往管理台查看。"),
+        element(
+          "a",
+          { href: "/?view=visits", class: "astral-chat-control" },
+          "查看访问归档",
+        ),
+      );
+      paintDirectory();
+      return;
+    }
     if (!places) {
       pane.textContent = "正在读取会话目录…";
       return;
     }
-    const type = route.type || "place";
     const id = route.type
       ? route.id
       : places.has("admin-room")
         ? "admin-room"
         : places.keys().next().value;
-    const key = keyFor(type, id);
-    if (key === selected && (type !== "place" || places.has(id))) {
-      if (type === "place") describePlace(id);
+    if (id === selected && places.has(id)) {
+      describePlace(id);
       return;
     }
     resetSelection();
@@ -287,15 +240,9 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
       toggle.setAttribute("aria-expanded", "false");
       if (focusInDirectory) toggle.focus({ preventScroll: true });
     }
-    if (type === "place" && places.has(id)) {
-      selected = key;
+    if (places.has(id)) {
+      selected = id;
       showPlace(places.get(id));
-    } else if (type === "visit") {
-      const visit = visits.find((entry) => entry.id === id);
-      if (visit) {
-        selected = key;
-        showVisit(visit);
-      } else pane.textContent = "这次串门已失效或不在当前可用目录中。";
     } else pane.textContent = "这个场所会话当前不可用。";
     paintDirectory();
   }
@@ -314,15 +261,15 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
         if (value.worldId !== world.worldId) return;
         validator = etag;
         places = new Map(value.places.map((place) => [place.id, place]));
-        visits = value.visits;
-        select();
+        if (route?.type !== "visit") select();
         paintUnread();
       }
       notice.textContent = "";
     } catch {
       if (!current.signal.aborted) {
         notice.textContent = "暂时无法更新会话目录。";
-        if (!places && route) pane.textContent = notice.textContent;
+        if (!places && route && route.type !== "visit")
+          pane.textContent = notice.textContent;
       }
     } finally {
       if (running === current) running = undefined;
@@ -440,15 +387,6 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     event.preventDefault();
     closeFloat(true);
   });
-  filters.onclick = (event) => {
-    const button = event.target.closest("[data-filter]");
-    if (!button) return;
-    filters
-      .querySelector('[aria-pressed="true"]')
-      .setAttribute("aria-pressed", "false");
-    button.setAttribute("aria-pressed", "true");
-    paintDirectory();
-  };
   toggle.onclick = () =>
     toggle.setAttribute(
       "aria-expanded",
@@ -475,7 +413,7 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     readResident: (id) => residents.get(id),
     unread,
     summary,
-    markSeen: (id, seq) => markSeen("place", id, seq),
+    markSeen,
     onLatest(id, seq) {
       if (!world || seq <= (latest.get(id) ?? 0)) return;
       latest.set(id, seq);
@@ -487,14 +425,6 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
       route = chatRoute;
       page.hidden = !route;
       if (route) select();
-      if (returnVisit && route && !route.type) {
-        toggle.setAttribute("aria-expanded", "true");
-        const entry = directory.querySelector(
-          `[data-key="${CSS.escape(keyFor("visit", returnVisit))}"] a`,
-        );
-        (entry ?? (toggle.getClientRects().length ? toggle : search)).focus();
-      }
-      returnVisit = undefined;
     },
     update(current) {
       world = current.world;
@@ -526,10 +456,8 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
         route =
         validator =
         places =
-        returnVisit =
         focusPlace =
           undefined;
-      visits = [];
       latest.clear();
       seen.clear();
       residents.clear();

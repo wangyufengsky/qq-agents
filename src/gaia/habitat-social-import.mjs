@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { withImportTransaction } from "../core/sqlite-transaction.mjs";
 import { assertKnownSourceTables } from "./habitat-source-check.mjs";
+import { initializeWorldResidents } from "./habitat-scene-store.mjs";
 import { migrateHomeSocial } from "../home/social-schema.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -39,6 +40,7 @@ const tables = [
 /** @param {Db|null} memory @param {Db} candidate */
 export function importWorldSocial(memory, candidate) {
   return withImportTransaction(candidate, () => {
+    initializeWorldResidents(candidate);
     migrateHomeSocial(candidate, { seed: false });
     const records = socialRows(memory, candidate);
     for (const { target, columns, fields, rows } of records) {

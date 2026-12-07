@@ -1,5 +1,5 @@
 // @ts-check
-/** Shared ownership for ordinary subject and isolated social execution. */
+/** Execution ownership for the ordinary subject. */
 export class SubjectExecution {
   constructor() {
     this.owners = new Map();

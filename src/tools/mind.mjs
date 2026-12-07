@@ -30,7 +30,6 @@ import {
   contextProtection,
   restrictedSources,
   trackMindRecords,
-  trackSocialMindOutput,
 } from "../core/protected-mind.mjs";
 import {
   markPersonCardShown,
@@ -367,18 +366,6 @@ export const mindDefinitions = {
             .strict(),
           z
             .object({
-              kind: z.literal("social"),
-              target: z.discriminatedUnion("kind", [
-                z
-                  .object({ kind: z.literal("compose"), id: text.max(64) })
-                  .strict(),
-                z.object({ kind: z.literal("visit"), id: z.uuid() }).strict(),
-              ]),
-              note: text.max(400).optional(),
-            })
-            .strict(),
-          z
-            .object({
               kind: z.literal("rest"),
               durationMs: restFields.durationMs.optional(),
             })
@@ -424,7 +411,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   subject_inbox_decide: [
-    "主人格和 @world 各自处理收到的提议。@world 只处理主人格递交的 world-action。world-action 用 accept 决定并执行一项世界动作，或用 dismiss 放下，两者都要带简短理由 reason（1 至 240 字）。执行状态为 executing 或待核对时，用原提议 id、当前版本和 accept 完成先前决定，不另开新动作。提交、采纳和真实执行结果分别判断。rest 选休息时长；focus 选专注时长；take 接下工作或相处回顾；social 排队串门或共同活动；accept 也可采纳 QQ 托付提醒、原有联系或小窝提议。批准提醒前用 memory_read 核对原始托付。旧小窝提议用 execute 并传当前版本。contact 另设联系有效期；defer 指定再看时间。",
+    "主人格和 @world 各自处理收到的提议。@world 只处理主人格递交的 world-action。world-action 用 accept 决定并执行一项世界动作，或用 dismiss 放下，两者都要带简短理由 reason（1 至 240 字）。执行状态为 executing 或待核对时，用原提议 id、当前版本和 accept 完成先前决定，不另开新动作。提交、采纳和真实执行结果分别判断。rest 选休息时长；focus 选专注时长；take 接下工作或相处回顾；accept 也可采纳 QQ 托付提醒、原有联系或小窝提议。批准提醒前用 memory_read 核对原始托付。旧小窝提议用 execute 并传当前版本。contact 另设联系有效期；defer 指定再看时间。",
     z.discriminatedUnion("action", [
       z
         .object({
@@ -448,7 +435,6 @@ export const mindDefinitions = {
           durationMs: restFields.durationMs,
         })
         .strict(),
-      z.object({ ...reviewFields, action: z.literal("social") }).strict(),
       z
         .object({ ...reviewFields, action: z.literal("rest"), ...restFields })
         .strict(),
@@ -602,8 +588,6 @@ function executeMindTool(runtime, ctx, name, args) {
       current: (() => {
         const current = identity.withEvidence(identity.current());
         recallBoundary(runtime, ctx).assert(current);
-        if (ctx.runtimeKind === "subject-social")
-          trackMindRecords(runtime, ctx, [current], "self");
         return current;
       })(),
       turnSelfVersion: ctx.selfVersion,
@@ -888,7 +872,6 @@ function executeMindTool(runtime, ctx, name, args) {
 // including when the live record has subsequently disappeared.
 export function mindTool(runtime, ctx, name, args) {
   const result = executeMindTool(runtime, ctx, name, args);
-  trackSocialMindOutput(runtime, ctx, result);
   if (name === "projects" && isDesktopToolContext(ctx)) {
     const projects = result.items || [result.project || result];
     trackMindRecords(

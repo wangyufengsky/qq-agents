@@ -22,6 +22,7 @@ import {
 } from "../src/gaia/checkpoint.mjs";
 import { ConfigStore } from "../src/core/config.mjs";
 import { GaiaHost } from "../src/gaia/host.mjs";
+import { initializeWorldResidents } from "../src/gaia/habitat-scene-store.mjs";
 import { migrateHomeSocial } from "../src/home/social-schema.mjs";
 import {
   DesktopArchive,
@@ -534,7 +535,7 @@ test("paired v8 desktop rollback preserves explicit policy, scoped archive and b
   const savedConfig = readFileSync(configuration.file);
   const { worldId } = oldKernel.initialize();
   oldKernel.setupCommunity();
-  migrateHomeSocial(oldKernel.db);
+  initializeWorldResidents(oldKernel.db);
   const generations = new Map(
     value.gaia.avatarRoles.map((id) => [id, `${id}-legacy-generation`]),
   );

@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { OpenAIBackend } from "../src/backends/openai.mjs";
-import { validateConfig } from "../src/core/config.mjs";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { offerSocietyHistory } from "../src/gaia/experience.mjs";
-import {
-  queueSocietyVisit,
-  societyVisitAffordances,
-} from "../src/gaia/society-visits.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
-import { config, context, fixture, settle } from "./helpers.mjs";
+import { config, context, fixture } from "./helpers.mjs";
 
 const first = "agent-0";
 const second = "agent-1";
@@ -142,128 +136,6 @@ test("a shared society fact becomes separate confirmed experiences with one worl
       })
     ).id,
   );
-});
-
-test("Gaia process-visit affordances use real invitation and consent before issuing a room grant", async (t) => {
-  const cfg = configuration(2);
-  cfg.homeSocial = { ...cfg.homeSocial, enabled: true };
-  cfg.backends = [
-    {
-      id: "social",
-      type: "openai",
-      label: "Fixture social",
-      baseUrl: "https://api.openai.com/v1",
-      model: "gpt-4.1-mini-2025-04-14",
-      socialProfile: "openai-gpt-4.1-mini",
-    },
-  ];
-  for (const role of cfg.agents) {
-    role.backendId = "social";
-    role.home.enabled = true;
-    role.home.social.enabled = true;
-  }
-  const f = fixture(t, { cfg: validateConfig(cfg) });
-  const r = f.runtime;
-  r.clock = () => new Date(100);
-  r.backendFactory = (backend, agent) => {
-    let binding;
-    let round = 0;
-    const adapter = new OpenAIBackend(backend, agent, {
-      root: f.root,
-      fetch: async () => {
-        const turn = binding.target.kind;
-        let call;
-        if (round++ === 0 && turn === "compose")
-          call = [
-            "home_visit_invite",
-            {
-              requestId: randomUUID(),
-              targetAgentId: second,
-              roomOwnerAgentId: second,
-              purpose: "夹具来访",
-              scope: ["layout"],
-              selectedItems: [],
-            },
-          ];
-        if (round === 1 && turn === "invitation")
-          call = [
-            "home_visit_decide",
-            {
-              requestId: randomUUID(),
-              invitationId: binding.target.id,
-              expectedInvitationRevision: 1,
-              decision: "accept",
-            },
-          ];
-        return {
-          ok: true,
-          json: async () => ({
-            usage: { prompt_tokens: 100, completion_tokens: 20 },
-            choices: [
-              {
-                message: call
-                  ? {
-                      tool_calls: [
-                        {
-                          id: randomUUID(),
-                          type: "function",
-                          function: {
-                            name: call[0],
-                            arguments: JSON.stringify(call[1]),
-                          },
-                        },
-                      ],
-                    }
-                  : { content: "夹具结束" },
-              },
-            ],
-          }),
-        };
-      },
-    });
-    const run = adapter.runSocial.bind(adapter);
-    adapter.runSocial = (params) => {
-      binding = params.binding;
-      round = 0;
-      return run(params);
-    };
-    return adapter;
-  };
-  r.initializeRuntime();
-  const sender = context(r, first, "@subject");
-  const receiver = context(r, second, "@subject");
-  const compose = societyVisitAffordances(r, sender).find(
-    ({ targetKind }) => targetKind === "compose",
-  );
-  assert.equal(compose.target, second);
-  const queued = await queueSocietyVisit(r, sender, {
-    ...compose,
-    requestId: "fixture-compose",
-  });
-  assert.equal(queued.result.queued, true);
-  const count = (table) =>
-    r.homeSocial.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
-  assert.equal(count("habitat_social_invitations"), 0);
-  assert.equal(count("habitat_social_visits"), 0);
-  r.socialRuntime.tick();
-  await settle(r);
-  assert.equal(count("habitat_social_invitations"), 1);
-  assert.equal(count("habitat_social_visits"), 0);
-
-  const offered = societyVisitAffordances(r, receiver).find(
-    ({ targetKind }) => targetKind === "invitation",
-  );
-  assert.ok(offered);
-  await queueSocietyVisit(r, receiver, {
-    ...offered,
-    requestId: "fixture-accept",
-  });
-  assert.equal(count("habitat_social_visits"), 0);
-  r.socialRuntime.tick();
-  await settle(r);
-  assert.equal(count("habitat_social_visits"), 1);
-  for (const transport of r.transports.values())
-    assert.equal(transport.sent.length, 0);
 });
 
 test("a real shared activity creates role-scoped life opportunities and confirms a common root", async (t) => {

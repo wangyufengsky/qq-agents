@@ -150,14 +150,11 @@ export class HomeRooms {
         enabledFeatures: {
           home: a.home.enabled === true,
           publishing: a.home.publishing === true,
-          social:
-            this.runtime.config.homeSocial.enabled === true &&
-            a.home.social.enabled === true,
           subject: a.subject.enabled === true,
           intents: a.home.intents.enabled === true,
         },
         capabilityNotice:
-          "capabilities 是本轮可执行权限；enabledFeatures 是配置启用状态，不保证当前已运行或取得对方同意。普通聊天只读房间，提议功能启用时可用 room_intent_submit 递交给 @subject 主人格；布置、发布及发起串门由主人格负责，实际社交对话在独立社交上下文执行。",
+          "capabilities 是本轮可执行权限；enabledFeatures 是配置启用状态，不保证当前已运行或取得对方同意。普通聊天只读房间，提议功能启用时可用 room_intent_submit 递交给 @subject 主人格；布置和发布由主人格负责。",
         limits: {
           slots: 5,
           tagline: 80,

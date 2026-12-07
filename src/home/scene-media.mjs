@@ -17,8 +17,7 @@ export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
   const islandPhoto = publicPhoto && snapshot.type === "current";
   const boundPublicPhoto =
     islandPhoto || (publicPhoto && snapshot.type === "study");
-  if (ctx.runtimeKind === "subject-social" || (!ownRoom && !publicPhoto))
-    throw Error("HOME_SOURCE_DENIED");
+  if (!ownRoom && !publicPhoto) throw Error("HOME_SOURCE_DENIED");
   const resident = snapshot.residents.find(
     (/** @type {any} */ r) => r.id === a.id,
   );
@@ -93,14 +92,13 @@ export function assertHomeSceneMedia(
   const islands = homeSceneIslandSources(source);
   if (
     islands.length &&
-    (ctx.runtimeKind === "subject-social" ||
-      islands.some(
-        (island) =>
-          typeof island?.worldId !== "string" ||
-          typeof island?.placeId !== "string" ||
-          island?.identityGeneration !== source.identityGeneration ||
-          !isPublicAstralIslandSource(runtime, island),
-      ))
+    islands.some(
+      (island) =>
+        typeof island?.worldId !== "string" ||
+        typeof island?.placeId !== "string" ||
+        island?.identityGeneration !== source.identityGeneration ||
+        !isPublicAstralIslandSource(runtime, island),
+    )
   )
     throw Error("HOME_SOURCE_DENIED");
   if (!source.tagline) return;

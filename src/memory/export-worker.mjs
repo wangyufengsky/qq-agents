@@ -1,7 +1,7 @@
 import { redactExcludedGardenRoots } from "./garden-export-privacy.mjs";
 import { legacyGardenExportAllowed } from "./export-legacy-garden.mjs";
 import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
-import { socialSafeExportRow } from "./protection.mjs";
+import { socialSafeExportRow, storedSocialEvidence } from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import fs from "node:fs";
 import {
@@ -164,14 +164,38 @@ try {
     workerData.offline && !evidence
       ? legacyGardenExportAllowed(database, row)
       : gardenEvidenceAllowed(database, row, Boolean(evidence));
-  redactExcludedGardenRoots(db, agentId, gardenAllowed);
-  db.exec("PRAGMA query_only=ON");
   db.exec("PRAGMA cache_size=-2048; PRAGMA mmap_size=0");
   if (
     db.prepare("PRAGMA user_version").get().user_version !==
     DREAM_SCHEMA_VERSION
   )
     throw Error("UNSUPPORTED_EXPORT_SCHEMA");
+  const sources = EXPORT_TABLES.map((name) => [
+    name,
+    name === "diary_revisions"
+      ? "diary_revisions r JOIN diaries d ON d.id=r.id WHERE d.agent_id=?"
+      : `${name} r WHERE r.agent_id=?`,
+  ]);
+  for (const [name, from] of sources) {
+    checkCancelled();
+    // Check encoded column sizes in SQLite before materializing a large row in JS.
+    const columns = db
+      .prepare(`PRAGMA table_info(${name})`)
+      .all()
+      .map((x) => x.name);
+    const size = columns
+      .map((c) => `coalesce(octet_length(r.${c}),0)`)
+      .join("+");
+    if (
+      db
+        .prepare(`SELECT 1 FROM ${from} AND (${size})>? LIMIT 1`)
+        .get(agentId, limits.rowBytes)
+    )
+      throw Error("EXPORT_ROW_BUDGET");
+  }
+  const socialEvidence = storedSocialEvidence(db, agentId, checkCancelled);
+  redactExcludedGardenRoots(db, agentId, gardenAllowed);
+  db.exec("PRAGMA query_only=ON");
   fd = fs.openSync(output, "wx", 0o600);
   let bytes = 0;
   const write = (value) => {
@@ -195,25 +219,7 @@ try {
   const digest = exportDigest(header),
     counts = {};
   write(JSON.stringify(header).slice(0, -1) + ',"tables":{');
-  for (const [i, name] of EXPORT_TABLES.entries()) {
-    const from =
-      name === "diary_revisions"
-        ? "diary_revisions r JOIN diaries d ON d.id=r.id WHERE d.agent_id=?"
-        : `${name} r WHERE r.agent_id=?`;
-    // Check encoded column sizes in SQLite before materializing a large row in JS.
-    const columns = db
-      .prepare(`PRAGMA table_info(${name})`)
-      .all()
-      .map((x) => x.name);
-    const size = columns
-      .map((c) => `coalesce(octet_length(r.${c}),0)`)
-      .join("+");
-    if (
-      db
-        .prepare(`SELECT 1 FROM ${from} AND (${size})>? LIMIT 1`)
-        .get(agentId, limits.rowBytes)
-    )
-      throw Error("EXPORT_ROW_BUDGET");
+  for (const [i, [name, from]] of sources.entries()) {
     write((i ? "," : "") + JSON.stringify(name) + ":[");
     digest.update(name + "\n");
     let count = 0;
@@ -229,6 +235,7 @@ try {
         name === "dream_checkpoints"
           ? exportDreamCheckpoint(db, original)
           : original,
+        socialEvidence,
       );
       if (name === "person_notes")
         row.value = JSON.stringify(

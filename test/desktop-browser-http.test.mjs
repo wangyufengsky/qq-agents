@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { deriveRelayToken } from "../src/core/relay-auth.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
@@ -117,8 +117,8 @@ test("browser control requires the desktop client grant and a current desktop to
   let capability;
   const backend = runtime.backendConnections.adapter(runtime.agent(agentId));
   backend.runDesktop = (params) => {
-    capability = params.socialContextToken;
-    return runNativeSocial(backend, params, async () => {}, "desktop");
+    capability = params.desktopContextToken;
+    return runNativeDesktop(backend, params, async () => {});
   };
   backend.run = async (params) => {
     await params.beforeInputSubmitted();

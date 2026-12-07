@@ -128,7 +128,6 @@ export async function runDesktopTurn(host, request, sourceSignal) {
       ...exchange,
       inputImages: attachments?.images,
       binding: { runId: ctx.turnId },
-      budget: null,
       signal: controller.signal,
       beforeInput: () => {
         check();
@@ -145,7 +144,7 @@ export async function runDesktopTurn(host, request, sourceSignal) {
         ctx.desktopConsumeInput = consume;
       },
       maxToolResultBytes: 65536,
-      socialContextToken: ctx.token,
+      desktopContextToken: ctx.token,
     });
     await ctx.desktopToolTail;
     return lifecycleChoice;

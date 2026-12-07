@@ -176,6 +176,12 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
     await go(url, destination);
     await page.getByRole("dialog", { name }).waitFor();
   }
+  assert.equal(
+    await page
+      .getByRole("link", { name: "在管理台查看访问归档" })
+      .getAttribute("href"),
+    "/?view=visits&agentId=agent-0",
+  );
 
   await page.goto(home + "stories/?shelf=library");
   await page.getByRole("link", { name: "返回书房" }).click();
@@ -193,7 +199,11 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
       await page.screenshot({
         path: path.join(evidence, `8.1-astral-directory-${width}.png`),
       });
-    for (const name of ["居民所在地", "往来管理", "桌面小窝设置"]) {
+    assert.equal(
+      await directory.getByRole("button", { name: "往来管理" }).count(),
+      0,
+    );
+    for (const name of ["居民所在地", "桌面小窝设置"]) {
       const trigger = directory.getByRole("button", { name });
       await trigger.focus();
       await page.keyboard.press("Enter");
@@ -215,7 +225,7 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
     async () => {
       await directory.locator("summary").click();
       const first = directory.getByRole("button", { name: "居民所在地" });
-      const next = directory.getByRole("button", { name: "往来管理" });
+      const next = directory.getByRole("button", { name: "桌面小窝设置" });
       await first.press("Enter");
       await page.getByRole("dialog", { name: "居民所在地" }).waitFor();
       const beforeClose = await first.evaluate(
@@ -250,7 +260,7 @@ test("old paper bookmarks resolve to authorized Astral places, facilities and fo
         closed: false,
         focusRestored: true,
       });
-      const nextDialog = page.getByRole("dialog", { name: "往来管理" });
+      const nextDialog = page.getByRole("dialog", { name: "桌面小窝设置" });
       await nextDialog.waitFor();
       await page.keyboard.press("Escape");
       await nextDialog.waitFor({ state: "hidden" });

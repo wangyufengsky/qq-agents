@@ -5,7 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { deriveRelayToken } from "../src/core/relay-auth.mjs";
 import { createServer } from "../src/server.mjs";
 import { DshBackend } from "../src/backends/dsh.mjs";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import {
   sessionContract,
   sessionSignature,
@@ -137,7 +137,7 @@ test("desktop events share the native session and stable tool declarations", asy
       exchange.tools.some(({ function: tool }) => tool.name === "qq_send"),
       false,
     );
-    await runNativeSocial(
+    await runNativeDesktop(
       backend,
       {
         ...exchange,
@@ -149,7 +149,6 @@ test("desktop events share the native session and stable tool declarations", asy
         maxToolResultBytes: 65536,
       },
       async () => {},
-      "desktop",
     );
     await exchange.finish();
     runtime.capabilities.delete(ctx.token);
@@ -508,7 +507,7 @@ test("desktop interruption preserves the reference unless the provider confirms 
     );
     let failure;
     try {
-      await runNativeSocial(
+      await runNativeDesktop(
         native ? { run: (params) => native(params, controller) } : backend,
         {
           ...exchange,
@@ -523,7 +522,6 @@ test("desktop interruption preserves the reference unless the provider confirms 
           maxToolResultBytes: 65536,
         },
         async () => assert.fail("must not archive live desktop threads"),
-        "desktop",
       );
     } catch (error) {
       failure = error;

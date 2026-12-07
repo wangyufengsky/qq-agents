@@ -5,7 +5,6 @@ import {
   desktopRoleToolsEnabled,
 } from "../tools/desktop-policy.mjs";
 import { desktopProjectReadable } from "../tools/activities.mjs";
-import { createHash } from "node:crypto";
 import { homeRequestId } from "../home/policy.mjs";
 import {
   contactItems,
@@ -44,6 +43,7 @@ const REMINDER_GRACE_MS = 15 * 60000;
 const chat = /^(group|private):\d+$/;
 const reminderExpired = (item, now) =>
   item.reminder != null && item.reminder.expiresAt <= now;
+const archivedProposal = (item) => item.proposal.kind === "social";
 
 export class SubjectInbox {
   constructor(runtime) {
@@ -153,7 +153,9 @@ export class SubjectInbox {
         ctx,
         a,
         { requestId, proposal, usefulUntil },
-        items.filter((item) => item.status === "pending").length,
+        items.filter(
+          (item) => item.status === "pending" && !archivedProposal(item),
+        ).length,
       );
       requestWorldProposalDispatch(this.runtime, a.id);
       return receipt;
@@ -179,7 +181,6 @@ export class SubjectInbox {
       return { ...result, id: `room:${result.intentId}` };
     }
     if (identityGeneration !== undefined) throw Error("INVALID_REQUEST");
-    if (proposal.kind === "social") this.assertSocial(a, proposal.target);
     this.runtime.assertSafeOutput(ctx, JSON.stringify(proposal));
     if (
       a.home?.enabled &&
@@ -199,7 +200,9 @@ export class SubjectInbox {
       return { id, status: old.status, duplicate: true };
     }
     if (
-      items.filter((item) => item.status === "pending").length +
+      items.filter(
+        (item) => item.status === "pending" && !archivedProposal(item),
+      ).length +
         this.worldProposals.pending(a).length >=
       LIMIT
     )
@@ -265,6 +268,7 @@ export class SubjectInbox {
       ...roomItems(this.runtime, a, state, now),
     ].filter(
       (item) =>
+        !archivedProposal(item) &&
         (item.status === "pending" ||
           item.status === "executing" ||
           (item.status === "accepted" && item.proposal.kind === "room")) &&
@@ -435,7 +439,7 @@ export class SubjectInbox {
         ? this.runtime.home.gardenDelegations.feedback(a, source, now)
         : []),
     ]
-      .filter((item) => item.decidedAt != null)
+      .filter((item) => item.decidedAt != null && !archivedProposal(item))
       .sort(
         (a, b) =>
           Number(b.feedbackShown === false) -
@@ -605,26 +609,6 @@ export class SubjectInbox {
     }
     return evidence;
   }
-  assertSocial(a, target) {
-    const r = this.runtime;
-    if (
-      !r.config.homeSocial?.enabled ||
-      !a.home?.enabled ||
-      !a.home.social?.enabled
-    )
-      throw Error("SOCIAL_DISABLED");
-    if (
-      target.kind === "compose" &&
-      !r.config.agents.some(
-        (peer) =>
-          peer.id === target.id &&
-          peer.id !== a.id &&
-          peer.home?.enabled &&
-          peer.home.social?.enabled,
-      )
-    )
-      throw Error("IDENTITY_DENIED");
-  }
   decideRoom(ctx, a, args, now) {
     const state = this.state(a.id),
       id = args.id.slice(5);
@@ -790,7 +774,11 @@ export class SubjectInbox {
     const apply = () => {
       const state = this.state(a.id);
       const item = (state.items || []).find((value) => value.id === args.id);
-      if (!item || !this.sourceAllowed(a, item.source, item.desktopUnified))
+      if (
+        !item ||
+        archivedProposal(item) ||
+        !this.sourceAllowed(a, item.source, item.desktopUnified)
+      )
         throw Error("RECORD_NOT_FOUND");
       if (item.status !== "pending") {
         if (item.status === "accepted" && item.proposal.kind === "reflection") {
@@ -861,18 +849,6 @@ export class SubjectInbox {
         const evidence = this.reflection(ctx, a, item);
         for (const id of evidence) ctx.privateRead.add(id);
         receipt = { evidence };
-      } else if (args.action === "social" && item.proposal.kind === "social") {
-        const { target } = item.proposal;
-        this.assertSocial(a, target);
-        const requestId =
-          "inbox_" + createHash("sha256").update(item.id).digest("hex");
-        const queued = r.socialRuntime.process(
-          ctx,
-          { target, requestId },
-          target.kind === "visit",
-        );
-        if (!queued.result.queued) throw Error("INTENT_STATE");
-        receipt = { socialStatus: "queued" };
       } else if (args.action === "defer") {
         this.checkReviewTime(args.reviewAt, now, item.reminder?.expiresAt);
       } else if (args.action !== "dismiss") {
@@ -914,8 +890,7 @@ export class SubjectInbox {
         ...(reference ? { reference } : {}),
       };
     };
-    const result =
-      args.action === "social" ? apply() : memory.store.transaction(apply);
+    const result = memory.store.transaction(apply);
     if (reviewedReminder && ctx.subjectChecklist)
       ctx.subjectChecklist.reviewedReminder = true;
     return result;

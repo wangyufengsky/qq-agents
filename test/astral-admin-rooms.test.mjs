@@ -108,7 +108,7 @@ test("the administrator can inspect non-Gaia rooms and automatically receives on
 
   for (const place of [
     astralHomePlace(runtime, "hall", real.agentId),
-    astralHomePlace(runtime, "room", real.agentId, { social: true }),
+    astralHomePlace(runtime, "room", real.agentId),
   ]) {
     assert.equal(Object.hasOwn(place, "roomNameplates"), false);
     assert.equal(Object.hasOwn(place, "roomTagline"), false);

@@ -17,7 +17,6 @@ import {
   HOME_READ_TOOLS,
   HOME_TOOLS,
 } from "../home/policy.mjs";
-import { SOCIAL_TOOLS } from "../home/social-tool-names.mjs";
 import { subjectInboxEnabled } from "../core/role-rest.mjs";
 import { z } from "zod";
 import {
@@ -180,7 +179,6 @@ const desktopImplicitTools = new Set([
   "garden_act",
 ]);
 const otherScopeTools = new Set([
-  ...SOCIAL_TOOLS,
   "memory_recall",
   "generated_image_list",
   "protected_work_submit",
@@ -388,15 +386,6 @@ export function toolAvailable(
     return (
       /^(private|group):\d+$/.test(conversation) &&
       agent.tools.some((tool) => canUseDraftTool(agent, tool))
-    );
-  if (SOCIAL_TOOLS.includes(name))
-    return (
-      agent.home?.enabled === true &&
-      agent.home.social?.enabled === true &&
-      ((name === "home_social_process" && conversation === "@subject") ||
-        (name === "home_social_capabilities" && conversation === "@subject") ||
-        (name !== "home_social_process" &&
-          conversation?.startsWith("@social:")))
     );
   if (HOME_TOOLS.includes(name))
     return (

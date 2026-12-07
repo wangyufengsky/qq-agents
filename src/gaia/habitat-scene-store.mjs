@@ -5,6 +5,12 @@ import { initializeStoryTables } from "../home/story-circle.mjs";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 
 /** @param {Db} db */
+export function initializeWorldResidents(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS habitat_residents(
+    agent_id TEXT PRIMARY KEY, generation TEXT NOT NULL, active INTEGER NOT NULL)`);
+}
+
+/** @param {Db} db */
 export function initializeWorldLayouts(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS habitat_world_proposals(

@@ -2,7 +2,6 @@
 import {
   parseSocialMarker,
   socialRecordSources,
-  socialWindowHistoryAllowed,
   trackSocial,
 } from "./social-protection.mjs";
 import {
@@ -10,8 +9,11 @@ import {
   githubPrivateContext,
   privateGithubSources,
 } from "../github/policy.mjs";
+import {
+  evidenceColumns,
+  referencedEvidence,
+} from "../memory/evidence-references.mjs";
 import { sourceClass } from "./outbound-policy.mjs";
-import { recallBoundary } from "./recall-boundary.mjs";
 
 /** @type {WeakMap<object, any>} */
 const protectedLookups = new WeakMap();
@@ -22,42 +24,19 @@ function protectedLookup(runtime) {
   let lookup = protectedLookups.get(db);
   if (!lookup) {
     lookup = db.prepare(
-      "SELECT conversation AS origin_conversation, payload AS value FROM events WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL, metadata AS value FROM diaries WHERE agent_id=?1 AND id=?2 UNION ALL SELECT conversation, value FROM work_notes WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL, value FROM intentions WHERE agent_id=?1 AND id=?2 UNION ALL SELECT NULL, value FROM self_candidates WHERE agent_id=?1 AND id=?2",
+      Object.entries(evidenceColumns)
+        .map(([table, column]) => {
+          const scope =
+            table === "events" || table === "work_notes"
+              ? "conversation"
+              : "NULL";
+          return `SELECT ${scope} AS origin_conversation, ${column} AS value FROM ${table} WHERE agent_id=?1 AND id=?2`;
+        })
+        .join("\nUNION ALL\n"),
     );
     protectedLookups.set(db, lookup);
   }
   return lookup;
-}
-
-/** Collect referenced evidence IDs from any stored event/diary/mind record.
- * @param {any} value */
-function referencedEvidence(value) {
-  return [
-    ...(value.evidence || []),
-    ...(value.counterEvidence || []),
-    ...(value.app?.evidence || []),
-    ...(value.eventIds || []),
-    ...[
-      value.rootEventId,
-      value.sourceEventId,
-      value.confirmedEventId,
-      value.source?.eventId,
-      value.app?.source?.eventId,
-    ].filter((/** @type {any} */ id) => typeof id === "string"),
-    ...(value.sources || [])
-      .flatMap((/** @type {any} */ source) => [
-        source.eventId,
-        source.sourceEventId,
-        source.recordId,
-      ])
-      .filter((/** @type {any} */ id) => typeof id === "string"),
-    ...(value.evidenceSnapshot?.references || [])
-      .map((/** @type {any} */ reference) => reference.id)
-      .filter((/** @type {any} */ id) => typeof id === "string"),
-    ...(value.counterEvidenceSnapshot?.references || [])
-      .map((/** @type {any} */ reference) => reference.id)
-      .filter((/** @type {any} */ id) => typeof id === "string"),
-  ];
 }
 
 /**
@@ -73,16 +52,12 @@ function referencedEvidence(value) {
  *
  * @param {any} runtime
  * @param {any} ctx
- * @param {{ ids?: Iterable<string>, allowPrivateRepositoryInContext?: boolean, allowCurrentSocialWindow?: boolean }} [options]
+ * @param {{ ids?: Iterable<string>, allowPrivateRepositoryInContext?: boolean }} [options]
  */
 export function restrictedSources(
   runtime,
   ctx,
-  {
-    ids = ctx.privateRead || [],
-    allowPrivateRepositoryInContext = false,
-    allowCurrentSocialWindow = false,
-  } = {},
+  { ids = ctx.privateRead || [], allowPrivateRepositoryInContext = false } = {},
 ) {
   const protectedWork = Boolean(runtime.protectedWork?.context(ctx));
   const operationIds = new Set();
@@ -151,14 +126,7 @@ export function restrictedSources(
       protectedRepositories = [];
   }
 
-  let protectedSocialSources = [...social].sort();
-  if (
-    allowCurrentSocialWindow &&
-    protectedSocialSources.length &&
-    socialWindowHistoryAllowed(runtime, ctx, protectedSocialSources)
-  )
-    protectedSocialSources = [];
-
+  const protectedSocialSources = [...social].sort();
   const sortedOperationIds = [...operationIds].sort();
   const protectedOperations = sortedOperationIds.length > 0;
   /** @type {("protected-work" | "operations" | "private-repository" | "social-private")[]} */
@@ -217,18 +185,6 @@ export function trackMindRecords(runtime, ctx, notes, kind = "work-note") {
     if (!note || typeof note !== "object") continue;
     if (note.id) ctx.privateRead.add(note.id);
     trackSocial(ctx, note);
-    if (ctx.runtimeKind === "subject-social")
-      for (const scope of [
-        note.conversation,
-        note.writtenIn?.conversation,
-        typeof note.writtenIn === "string" ? note.writtenIn : null,
-        note.createdIn?.conversation,
-        typeof note.createdIn === "string" ? note.createdIn : null,
-      ]) {
-        if (typeof scope !== "string") continue;
-        if (scope.startsWith("@work:"))
-          ctx.privateRead.add("operations:" + scope);
-      }
     for (const id of [
       ...(note.evidence || []),
       ...(note.counterEvidence || []),
@@ -281,35 +237,4 @@ export function trackMindRecords(runtime, ctx, notes, kind = "work-note") {
   for (const repo of privateGithubSources(ctx, runtime))
     ctx.privateRead.add(githubMarker(repo));
   ctx.persistTaint?.();
-}
-
-/** Every actual returned memory shape is traversed, including nested card/item
- * history and mood recent arrays. Container IDs are not provenance IDs.
- * @param {any} runtime @param {any} ctx @param {any} result */
-export function trackSocialMindOutput(runtime, ctx, result) {
-  if (ctx.runtimeKind !== "subject-social") return;
-  const pending = [result],
-    seen = new Set(),
-    records = [];
-  while (pending.length) {
-    const value = pending.pop();
-    if (!value || typeof value !== "object" || seen.has(value)) continue;
-    seen.add(value);
-    if (seen.size > 1000) {
-      ctx.socialSendingClosed = true;
-      throw Error("SOCIAL_SOURCE_DENIED");
-    }
-    if (!Array.isArray(value)) records.push({ ...value, id: undefined });
-    pending.push(
-      ...Object.values(value).filter((v) => v && typeof v === "object"),
-    );
-  }
-  trackMindRecords(runtime, ctx, records, "social-input");
-  for (const value of records)
-    try {
-      recallBoundary(runtime, ctx).assert(value);
-    } catch {
-      ctx.socialSendingClosed = true;
-      throw Error("SOCIAL_SOURCE_DENIED");
-    }
 }

@@ -11,9 +11,7 @@
   font: inherit;
 }
 .social-letters > button,
-.social-letters .letter-paper > button,
-.social-letters .letter-metadata button,
-.social-letters .letter-message-menu button {
+.social-letters .letter-paper > button {
   margin: 0.3rem 0.4rem 0.3rem 0;
   padding: 0.5rem 0.8rem;
   border: 1px solid #cdbd9d;
@@ -24,12 +22,6 @@
 .social-letters :is(button, summary):focus-visible {
   outline: 2px solid #727950;
   outline-offset: 4px;
-}
-.social-letters .letter-kicker {
-  margin: 0 0 0.5rem;
-  color: #8b7550;
-  letter-spacing: 0.15em;
-  font-size: 0.85rem;
 }
 .social-letters .letter-list {
   list-style: none;
@@ -131,14 +123,6 @@
 .social-letters .letter-metadata summary {
   padding: 0.4rem 0;
 }
-.social-letters .social-usage {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 0.5rem;
-}
-.social-letters .social-usage dd {
-  margin: 0;
-}
 @keyframes letter-unfold {
   from {
     opacity: 0;
@@ -157,12 +141,6 @@
     grid-template-columns: 72px minmax(0, 1fr);
     gap: 0 0.7rem;
   }
-  .social-letters .social-usage {
-    grid-template-columns: 1fr;
-  }
-  .social-letters .social-usage dd {
-    margin-bottom: 0.5rem;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .social-letters *,
@@ -171,16 +149,6 @@
     animation: none !important;
     transition: none !important;
   }
-}
-
-.social-letters .letter-message-menu {
-  color: #85745a;
-  font-size: 0.8rem;
-  margin-top: 0.5rem;
-}
-.social-letters .letter-message-menu summary {
-  width: fit-content;
-  padding: 0.5rem 0;
 }
 
 .social-letters .letter-title:focus {

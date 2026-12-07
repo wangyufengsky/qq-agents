@@ -10,7 +10,7 @@ async function renderVisits(content) {
   const generation = visitsGeneration,
     agentId = roleId;
   content.innerHTML =
-    '<section class="card"><p class="hint">本人作客与接待时留下的信件。</p><div id="visits-records" aria-live="polite">读取访问记录…</div></section>';
+    '<section class="card"><p class="hint">旧串门留下的访问记录与信件，仅供查阅。</p><div id="visits-records" aria-live="polite">读取访问记录…</div></section>';
   const root = content.querySelector("#visits-records");
   if (!agentId) {
     root.textContent = "还没有角色。";
@@ -26,7 +26,6 @@ async function renderVisits(content) {
       api,
       isActive,
       agentId,
-      presentation: "letters",
     });
     await visitsView.render();
   } catch {

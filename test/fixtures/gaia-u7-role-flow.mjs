@@ -9,7 +9,6 @@ import {
 } from "../../src/dream/source-filter.mjs";
 import { commitDream, startDream } from "../../src/dream/store.mjs";
 import { installWorldPack } from "../../src/gaia/world-packs.mjs";
-import { SOCIAL_ADMIN_PRINCIPAL } from "../../src/home/social-policy.mjs";
 import { MemoryStore } from "../../src/memory/store.mjs";
 import { readWorldIntention } from "../../src/memory/world-intentions.mjs";
 import { MediaAssetStore } from "../../src/multimodal/asset-store.mjs";
@@ -154,14 +153,6 @@ export async function continueMigratedResidents(root, old, worldId) {
     await perform(peer, "u7-enter", door());
     assert.equal(layouts().identityGeneration, old.generations.owner);
     await move(peer, "hall", "u7-leave");
-    const social = runtime.home.social;
-    social.moderate(SOCIAL_ADMIN_PRINCIPAL, {
-      requestId: "u7-revoke",
-      policyRevision: social.policy().revision,
-      action: "terminate-visit",
-      targetId: old.social.visitId,
-      expectedRevision: 1,
-    });
     assert.throws(layouts, /AUDIENCE_DENIED/);
     await perform(peer, "u7-independent-entry", door());
     await move(peer, "hall", "u7-leave-again");

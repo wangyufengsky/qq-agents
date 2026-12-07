@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { deriveRelayToken } from "../src/core/relay-auth.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
@@ -24,7 +24,7 @@ function desktop(t, { memoryTools = true, configure = () => {}, clock } = {}) {
     Object.assign(makeBackend(effective, agent), { config: effective });
   const backend = runtime.backendConnections.adapter(runtime.agent("agent-0"));
   backend.runDesktop = (params) =>
-    runNativeSocial(backend, params, async () => {}, "desktop");
+    runNativeDesktop(backend, params, async () => {});
   const memory = store.bind("agent-0");
   const run = (extra) =>
     host.run(
@@ -165,7 +165,7 @@ test("desktop relay admits only current authenticated decision tools and allows 
   let capability;
   const native = backend.runDesktop;
   backend.runDesktop = (params) => {
-    capability = params.socialContextToken;
+    capability = params.desktopContextToken;
     return native(params);
   };
   backend.run = async (params) => {
@@ -369,7 +369,7 @@ test("desktop relay requires role opt-in for additional tools and only queues sa
   let capability;
   const native = backend.runDesktop;
   backend.runDesktop = (params) => {
-    capability = params.socialContextToken;
+    capability = params.desktopContextToken;
     return native(params);
   };
   const relay = (path, data, authenticated = true) =>

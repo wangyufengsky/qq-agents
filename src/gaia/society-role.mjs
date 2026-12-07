@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
 import { societyView } from "./society.mjs";
-import { societyVisitAffordances } from "./society-visits.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
 
@@ -57,11 +56,9 @@ export function projectSocietyRole(
     ...projected,
     history: scopeGameFacts(runtime, world, agentId, projected.history, ctx),
   };
-  const visits = ctx ? societyVisitAffordances(runtime, ctx) : [];
   const availableActions = [
     ...base.availableActions,
     ...(society.availableActions ?? []),
-    ...visits,
   ];
   return {
     ...base,

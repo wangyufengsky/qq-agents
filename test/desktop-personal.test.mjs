@@ -378,7 +378,7 @@ test("restricted results cannot become public replies or revive a retired sessio
       assert.equal(params.managedContext.session, null);
       saveLate = params.managedContext.saveSession;
       saveLate({ backend: "codex", id: "restricted-session" });
-      const ctx = runtime.capabilities.get(params.socialContextToken);
+      const ctx = runtime.capabilities.get(params.desktopContextToken);
       ctx.desktopScreenObserved = true;
       ctx.recordDesktopRestrictedGrant(
         "desktop_screen_view",
@@ -440,7 +440,7 @@ for (const source of ["screen", "native", "browser"]) {
       const marker = `restricted-${source}-${transition}`;
       runtime.backendConnections.adapter(runtime.agent(role.id)).runDesktop =
         async (params) => {
-          const ctx = runtime.capabilities.get(params.socialContextToken);
+          const ctx = runtime.capabilities.get(params.desktopContextToken);
           if (source === "screen") ctx.desktopScreenObserved = true;
           else {
             ctx.desktopPrivateObservation = true;
@@ -542,7 +542,7 @@ test("revoking an unused source does not discard a different source's reply", as
   host.browser.current = (grant) => grant === browserGrant && browserCurrent;
   runtime.backendConnections.adapter(runtime.agent(role.id)).runDesktop =
     async (params) => {
-      const ctx = runtime.capabilities.get(params.socialContextToken);
+      const ctx = runtime.capabilities.get(params.desktopContextToken);
       ctx.desktopScreenObserved = true;
       ctx.recordDesktopRestrictedGrant(
         "desktop_screen_view",

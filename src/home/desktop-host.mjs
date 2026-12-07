@@ -2571,7 +2571,6 @@ export class DesktopHost {
           ? [observationImage]
           : attachmentInput?.images,
         binding: { runId: ctx.turnId },
-        budget: null,
         signal: controller.signal,
         beforeInput: check,
         assertCanStart: () => {
@@ -2594,7 +2593,7 @@ export class DesktopHost {
           ctx.desktopConsumeInput = consume;
         },
         maxToolResultBytes: 65536,
-        socialContextToken: ctx.token,
+        desktopContextToken: ctx.token,
       });
       check();
       if (observation?.scope === "display" && observationImage)

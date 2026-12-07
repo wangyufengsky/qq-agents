@@ -2,7 +2,6 @@ import { element as el } from "./dom.mjs";
 import { areaAction } from "./area-kinds.mjs";
 import { openHabitat } from "./habitat.js";
 import { renderGuide, renderBoardPreferences } from "./interiors.mjs";
-import { createSocialView } from "./social.mjs";
 import { mountHomeContent } from "./home-content-panel.mjs";
 import { mountDesktopSettings } from "./home-desktop-panel.mjs";
 
@@ -41,19 +40,6 @@ function mountLibrary(root, { active }) {
   }
   void load();
   return () => dispose?.();
-}
-
-function mountSocial(root, { api, active, action, route }) {
-  const view = createSocialView({
-    root,
-    api,
-    isActive: active,
-    ...(action === "letters"
-      ? { roomOwnerAgentId: route.agentId, presentation: "letters" }
-      : {}),
-  });
-  view.render();
-  return () => view.close();
 }
 
 function mountBoard(root, { api, active, toast }) {
@@ -113,10 +99,14 @@ export const homePanels = {
   },
   habitat: { title: title("habitat"), mount: mountHabitat },
   desktop: { title: title("desktop"), mount: mountDesktopSettings },
-  social: { title: title("social"), mount: mountSocial },
   letters: {
     title: ({ ownerName }) => `${ownerName}的信件`,
-    mount: mountSocial,
+    mount(root, { route }) {
+      const link = el("a", "", "在管理台查看访问归档");
+      link.href =
+        "/?" + new URLSearchParams({ view: "visits", agentId: route.agentId });
+      root.append(link);
+    },
   },
   board: { title: title("board"), mount: mountBoard },
   intro: { title: title("intro"), mount: mountHomeContent },

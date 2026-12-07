@@ -5,7 +5,6 @@ import {
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { updateWorldMembership } from "../src/gaia/membership.mjs";
 import { savePrivateRoomDoor } from "../src/gaia/astral-world.mjs";
-import { SocialStore } from "../src/home/social-store.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -14,13 +13,11 @@ import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
-import { SOCIAL_ADMIN_PRINCIPAL } from "../src/home/social-policy.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture, settle } from "./helpers.mjs";
 
 function setup(t, { desktop = false, ...options } = {}) {
   const cfg = config();
-  cfg.homeSocial.enabled = true;
   cfg.gaia.avatarRoles = cfg.agents.map(({ id }) => id);
   cfg.gaia.lifeEnabled = true;
   cfg.gaia.lifeRoles = { "agent-0": "subject" };
@@ -31,18 +28,16 @@ function setup(t, { desktop = false, ...options } = {}) {
   }
   for (const agent of cfg.agents) {
     agent.home.enabled = true;
-    agent.home.social.enabled = true;
     agent.subject.enabled = true;
     agent.tools.push(...GAIA_TOOLS);
   }
   const f = fixture(t, { cfg, ...options });
   const home = f.runtime.home,
-    social = home.social,
-    db = f.runtime.homeSocial.db;
+    db = f.runtime.gaia.layoutDatabase();
   const guestId = "agent-1",
     ownerId = "agent-0";
-  const guest = social.identity(guestId).generation,
-    owner = social.identity(ownerId).generation;
+  const guest = home.generation(guestId),
+    owner = home.generation(ownerId);
   const visitId = randomUUID(),
     invitationId = randomUUID();
   const now = f.runtime.now(),
@@ -81,25 +76,14 @@ function setup(t, { desktop = false, ...options } = {}) {
     `INSERT INTO habitat_social_grants(visit_id,invitation_id,room_id,host_generation,guest_generation,scope,policy_revision,expires_at)
     VALUES(?,?,?,?,?,'["layout"]',1,?)`,
   ).run(visitId, invitationId, "room:" + owner, owner, guest, expires);
-  function terminate() {
-    return social.moderate(SOCIAL_ADMIN_PRINCIPAL, {
-      requestId: randomUUID(),
-      policyRevision: social.policy().revision,
-      action: "terminate-visit",
-      targetId: visitId,
-      expectedRevision: 1,
-    });
-  }
   return {
     ...f,
     home,
-    social,
     guestId,
     ownerId,
     guest,
     owner,
     visitId,
-    terminate,
   };
 }
 
@@ -358,7 +342,9 @@ test("private-room seating is independent of legacy grants and hides sources, me
   f.move(ownerId, "hall", "owner-out");
   const original = f.askMove(guestId, room, "independent-guest");
   assert.equal(f.run(guestId, original).status, "succeeded");
-  f.terminate();
+  world.db
+    .prepare("UPDATE habitat_social_grants SET revoked_at=? WHERE visit_id=?")
+    .run(f.runtime.now(), f.visitId);
   const observed = await runtime.callTool(guestCtx, "gaia_observe", {});
   assert.equal(observed.place.ownerAgentId, ownerId);
   assert.equal(observed.place.isOwner, false);
@@ -630,7 +616,7 @@ function knockRequestCount(world) {
     .get().count;
 }
 
-test("a valid old invitation, visit and grant keep their authority at the world cut", (t) => {
+test("old invitation, visit and grant rows retain their history at the world cut", (t) => {
   const f = setup(t);
   const old = new DatabaseSync(":memory:");
   const candidate = new WorldKernel(":memory:", {
@@ -673,10 +659,6 @@ test("a valid old invitation, visit and grant keep their authority at the world 
   assert.equal(counts.habitat_residents, f.runtime.config.agents.length);
   assert.equal(counts.habitat_social_grants, 1);
   assert.deepEqual(candidate.events(), before);
-  const changed = new SocialStore(candidate.db, {
-    clock: () => f.runtime.now(),
-  });
-  changed.interruptRuntime("fixture-restart");
   const visit = candidate.db
     .prepare("SELECT id,status FROM habitat_social_visits")
     .get();

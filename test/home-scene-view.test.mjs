@@ -217,45 +217,6 @@ test("scene image survives MCP and existing OpenAI and Antigravity input adapter
   assert.equal(media.catalog().length, 0);
 });
 
-test("social room snapshots include furniture and name without private display slots or share media", async (t) => {
-  const f = setup(t);
-  const room = await f.runtime.executeTool(f.ctx, "room_read", {});
-  for (const slot of ["tagline", "intro"]) {
-    await f.runtime.executeTool(f.ctx, "room_publish", {
-      identityGeneration: room.identityGeneration,
-      requestId: "private-" + slot,
-      slot,
-      expectedItemRevision: 0,
-      title: "合成资料",
-      body: "PRIVATE_ROOM_" + slot,
-      source: "original-text",
-    });
-  }
-  f.ctx.runtimeKind = "subject-social";
-  let rendered;
-  const result = await homeSceneView(
-    f.runtime,
-    f.ctx,
-    { type: "room" },
-    async (snapshot) => {
-      rendered = snapshot;
-      return png;
-    },
-  );
-  const description = JSON.parse(result.content[0].text);
-  assert.equal(rendered.roomContent, undefined);
-  assert.equal(rendered.residents[0].tagline, undefined);
-  assert.equal(rendered.residents[0].name, f.runtime.agent(f.ctx.agentId).name);
-  assert.doesNotMatch(JSON.stringify(description), /PRIVATE_ROOM_/);
-  assert.equal(description.mediaId, undefined);
-  assert.equal(description.effectiveScene.visibleObjectCount, 13);
-  assert.equal(result.content[1].type, "image");
-  await assert.rejects(
-    homeSceneView(f.runtime, f.ctx, { type: "hall" }),
-    /HOME_SOURCE_DENIED/,
-  );
-});
-
 test("native media dedup preserves independently authorized sources", async () => {
   const { AntigravityMedia } =
     await import("../src/backends/antigravity-media.mjs");

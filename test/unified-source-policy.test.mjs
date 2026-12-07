@@ -15,7 +15,6 @@ import { HomeSourceDenied } from "../src/home/rooms.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import {
   assertRoomItemShareable,
-  assertSocialSend,
   socialMarker,
 } from "../src/core/social-protection.mjs";
 import { restrictedSources } from "../src/core/protected-mind.mjs";
@@ -47,7 +46,6 @@ const SOCIAL_MSG = "00000000-0000-4000-8000-000000000033";
 function setupFull(t) {
   const cfg = config(2);
   cfg.desktopHome.enabled = true;
-  cfg.homeSocial.enabled = true;
   cfg.board.enabled = true;
   cfg.gaia = { ...cfg.gaia, avatarRoles: ["agent-0"] };
   for (const a of cfg.agents) {
@@ -63,7 +61,6 @@ function setupFull(t) {
       enabled: true,
       publishing: true,
       maxWritesPerDay: 50,
-      social: { enabled: true },
       projectSnapshots: { enabled: true },
       sceneView: { enabled: true },
       intents: {
@@ -409,33 +406,6 @@ test("realistic continuous session with opening injection, chats, diaries, >500 
     description: "带着海边灵感的小杯子",
   });
   assert.equal(crafted.status, "completed");
-
-  // 3. subject-social session after reading ordinary chat/mind records can still send in its visit
-  const socialCtx = {
-    agentId: "agent-0",
-    conversation: "@social:test-run",
-    runtimeKind: "subject-social",
-    privateRead: new Set([
-      seeded.groupEvent.id,
-      seeded.chatDiary.id,
-      "unknown-legacy-handle",
-      "peer-qzone:30000",
-    ]),
-    socialBinding: {
-      actorIdentity: {
-        agentId: "agent-0",
-        generation: room.identityGeneration,
-      },
-      target: { kind: "visit", id: SOCIAL_VISIT },
-    },
-    socialSendingClosed: false,
-  };
-  assert.doesNotThrow(() =>
-    assertSocialSend(f.runtime, socialCtx, {
-      kind: "visit",
-      id: SOCIAL_VISIT,
-    }),
-  );
 });
 
 test("security red lines stay strictly enforced across protected work, operations, private repos, cross-visit social and credentials, with accurate capabilities and hints", async (t) => {
@@ -617,28 +587,6 @@ test("security red lines stay strictly enforced across protected work, operation
     }),
     /SENSITIVE_OUTPUT_BLOCKED/,
   );
-
-  // Cross-visit social marker still closes assertSocialSend
-  const socialCtx = {
-    agentId: "agent-0",
-    conversation: "@social:test-run",
-    runtimeKind: "subject-social",
-    privateRead: new Set([crossVisitMarker]),
-    socialBinding: {
-      actorIdentity: { agentId: "agent-0", generation: hostGen },
-      target: { kind: "visit", id: SOCIAL_VISIT },
-    },
-    socialSendingClosed: false,
-  };
-  assert.throws(
-    () =>
-      assertSocialSend(f.runtime, socialCtx, {
-        kind: "visit",
-        id: SOCIAL_VISIT,
-      }),
-    /SOCIAL_SOURCE_DENIED/,
-  );
-  assert.equal(socialCtx.socialSendingClosed, true);
 
   // AUTONOMOUS_NETWORK_REQUIRED error hint is clear and distinct
   const autoHint = safeToolFailure(Error("AUTONOMOUS_NETWORK_REQUIRED"));
@@ -1082,29 +1030,6 @@ test("universal disclosure and external authorization (including fixed reads) re
   }
   assert.equal(fetchCalls, 0);
   assert.equal(f.runtime.transports.get("qq-0").sent.length, 0);
-
-  // Cross-window frozen social marker still fails assertSocialSend.
-  const hostGen = f.runtime.home.generation("agent-0");
-  const crossWindowCtx = {
-    agentId: "agent-0",
-    conversation: "@social:test-frozen",
-    runtimeKind: "subject-social",
-    privateRead: new Set([frozenDiary.id]),
-    socialBinding: {
-      actorIdentity: { agentId: "agent-0", generation: hostGen },
-      target: { kind: "visit", id: SOCIAL_VISIT },
-    },
-    socialSendingClosed: false,
-  };
-  assert.throws(
-    () =>
-      assertSocialSend(f.runtime, crossWindowCtx, {
-        kind: "visit",
-        id: SOCIAL_VISIT,
-      }),
-    /SOCIAL_SOURCE_DENIED/,
-  );
-  assert.equal(crossWindowCtx.socialSendingClosed, true);
 });
 
 test("@world managed browser honors configured network.publicUrls and network.autonomous via formal desktop_browser_control tool entry while enforcing denials", async (t) => {
@@ -1801,8 +1726,8 @@ test("authenticated unified @desktop turn (runDesktopTurn) wires presented admin
   let fillError = null;
   let navResult = null;
   const backend = f.runtime.backendConnections.adapter(agent);
-  backend.runDesktop = async ({ prompt, socialContextToken }) => {
-    const turnCtx = f.runtime.capabilities.get(socialContextToken);
+  backend.runDesktop = async ({ prompt, desktopContextToken }) => {
+    const turnCtx = f.runtime.capabilities.get(desktopContextToken);
     assert.ok(
       turnCtx,
       "unified desktop turn must register live capability ctx",

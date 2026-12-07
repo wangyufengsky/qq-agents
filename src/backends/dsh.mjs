@@ -1,8 +1,8 @@
 // @ts-check
-import { closeSocialSessions } from "./social-sessions.mjs";
+import { closeDesktopSessions } from "./desktop-sessions.mjs";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
-import { runNativeSocial } from "./native-social.mjs";
+import { runNativeDesktop } from "./native-desktop.mjs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { NodeApiClient, unwrap } from "../../vendor/dsh-qq/dsh-client.js";
@@ -424,31 +424,19 @@ export class DshBackend {
       return undefined;
     return { ...session, signature: this.sessionSignature(tools) };
   }
-  /** @param {{windowId?: string, actorGeneration?: string}} [filter] */
-  async closeSocialSessions(filter = {}) {
-    await closeSocialSessions(this, filter);
-  }
-  /** @param {any} params */
-  async runSocial(params) {
-    return this.runIsolated(params, "social");
-  }
   /** @param {any} params */
   async runDesktop(params) {
-    return this.runIsolated(params, "desktop");
-  }
-  /** @param {any} params @param {"social" | "desktop"} surface */
-  async runIsolated(params, surface) {
     if (
       this.config.preset !== "qq-unified" ||
-      typeof params.socialContextToken !== "string" ||
-      params.socialContextToken.length < 20
+      typeof params.desktopContextToken !== "string" ||
+      params.desktopContextToken.length < 20
     )
       throw Error("SOCIAL_BACKEND_UNSUPPORTED");
-    return runNativeSocial(
+    return runNativeDesktop(
       this,
       {
         ...params,
-        prompt: `${params.prompt}\n本轮唯一有效的能力凭据 context=${params.socialContextToken}。历史中的context均已失效；只复制本轮这一个值用于bridge_tools/bridge_call外层，不得披露。`,
+        prompt: `${params.prompt}\n本轮唯一有效的能力凭据 context=${params.desktopContextToken}。历史中的context均已失效；只复制本轮这一个值用于bridge_tools/bridge_call外层，不得披露。`,
       },
       async (session) => {
         if (!session) return;
@@ -459,7 +447,6 @@ export class DshBackend {
           throw Error("SOCIAL_CONTEXT_FINALIZATION_FAILED");
         }
       },
-      surface,
     );
   }
   /**
@@ -937,7 +924,7 @@ export class DshBackend {
   async close() {
     this.closing = true;
     await this.cancel();
-    await this.closeSocialSessions();
+    await closeDesktopSessions(this);
     this.streamAbort?.abort();
     await this.pump;
     await this.external.close();

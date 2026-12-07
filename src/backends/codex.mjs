@@ -1,5 +1,5 @@
 // @ts-check
-import { closeSocialSessions } from "./social-sessions.mjs";
+import { closeDesktopSessions } from "./desktop-sessions.mjs";
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -7,7 +7,7 @@ import {
   codexDesktopBridgeName,
   codexDesktopBridgeSignature,
 } from "./codex-desktop-bridge.mjs";
-import { runNativeSocial } from "./native-social.mjs";
+import { runNativeDesktop } from "./native-desktop.mjs";
 import {
   codexTurnFailure,
   BackendTurnFailure,
@@ -514,33 +514,16 @@ export class CodexBackend {
     }
     if (!(await listed())) throw Error("CODEX_DESKTOP_BRIDGE_UNAVAILABLE");
   }
-  /** @param {{windowId?: string, actorGeneration?: string}} [filter] */
-  async closeSocialSessions(filter = {}) {
-    await closeSocialSessions(this, filter);
-  }
   /** @param {any} params */
   async runDesktop(params) {
-    return this.runIsolated(params, "desktop");
-  }
-  /** @param {any} params */
-  async runSocial(params) {
-    return this.runIsolated(params, "social");
-  }
-  /** @param {any} params @param {"social" | "desktop"} surface */
-  async runIsolated(params, surface) {
-    return runNativeSocial(
-      this,
-      params,
-      async (session) => {
-        if (!session) return;
-        try {
-          await this.rpc.request("thread/archive", { threadId: session.id });
-        } catch {
-          throw Error("SOCIAL_CONTEXT_FINALIZATION_FAILED");
-        }
-      },
-      surface,
-    );
+    return runNativeDesktop(this, params, async (session) => {
+      if (!session) return;
+      try {
+        await this.rpc.request("thread/archive", { threadId: session.id });
+      } catch {
+        throw Error("SOCIAL_CONTEXT_FINALIZATION_FAILED");
+      }
+    });
   }
   /** @param {RunParams} params */
   async run({
@@ -567,14 +550,13 @@ export class CodexBackend {
     recovery,
     protectedWork = false,
     game = false,
-    social = false,
     dream = false,
     privateMail = false,
     desktop = false,
   }) {
     if (privateMail && (session || recovery))
       throw Error("SESSION_REQUIRES_HANDOFF");
-    const isolatedTools = social || dream || privateMail;
+    const isolatedTools = desktop || dream || privateMail;
     const policy =
       protectedWork || game || isolatedTools
         ? {
@@ -1007,7 +989,7 @@ export class CodexBackend {
   async close() {
     this.closing = true;
     await this.cancel();
-    await this.closeSocialSessions();
+    await closeDesktopSessions(this);
     this.rpc.close();
     this.desktopBridge?.close();
     await this.external.close();

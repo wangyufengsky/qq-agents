@@ -1,13 +1,13 @@
 // @ts-check
 import { finalizeMcpOutput, toolOutputText } from "./tool-output.mjs";
-import { closeSocialSessions } from "./social-sessions.mjs";
+import { closeDesktopSessions } from "./desktop-sessions.mjs";
 import {
   desktopCaptureBatch,
   MAX_DESKTOP_CAPTURE_BYTES,
   MAX_DESKTOP_CAPTURE_DISPLAYS,
   MAX_DESKTOP_CAPTURE_ENCODED,
 } from "../home/desktop-capture-protocol.mjs";
-import { runNativeSocial } from "./native-social.mjs";
+import { runNativeDesktop } from "./native-desktop.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
@@ -1028,26 +1028,10 @@ export class AntigravityBackend {
       finishDone();
     }
   }
-  /** @param {{windowId?: string, actorGeneration?: string}} [filter] */
-  async closeSocialSessions(filter = {}) {
-    await closeSocialSessions(this, filter);
-  }
   /** @param {any} params */
   async runDesktop(params) {
-    return this.runIsolated(params, "desktop");
-  }
-  /** @param {any} params */
-  async runSocial(params) {
-    return this.runIsolated(params, "social");
-  }
-  /** @param {any} params @param {"social" | "desktop"} surface */
-  async runIsolated(params, surface) {
-    return runNativeSocial(
-      this,
-      params,
-      (session, conversation) =>
-        this.disposeIsolatedSession(session, conversation),
-      surface,
+    return runNativeDesktop(this, params, (session, conversation) =>
+      this.disposeIsolatedSession(session, conversation),
     );
   }
 
@@ -1187,7 +1171,7 @@ export class AntigravityBackend {
   async runInWorkspace(params) {
     if (
       this.config.cliProtocol !== "acp" &&
-      !params.social &&
+      !params.desktop &&
       !params.dream &&
       this.config.cliReuse?.enabled
     )
@@ -1882,7 +1866,7 @@ export class AntigravityBackend {
   async close() {
     this.closing = true;
     await this.cancel();
-    await this.closeSocialSessions();
+    await closeDesktopSessions(this);
     await this.external.close();
   }
 }

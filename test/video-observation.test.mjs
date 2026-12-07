@@ -27,7 +27,7 @@ import { downloadFileStream } from "../src/transport/file-stream.mjs";
 import { mediaAccess, videoOriginal } from "../src/tools/media-lease.mjs";
 import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
 import { antigravityToolAllowed } from "../src/backends/antigravity-guard.mjs";
-import { runNativeSocial } from "../src/backends/native-social.mjs";
+import { runNativeDesktop } from "../src/backends/native-desktop.mjs";
 import { desktopToken } from "../src/home/desktop-auth.mjs";
 import { createServer } from "../src/server.mjs";
 import { videoLinks } from "../src/multimodal/bilibili-video-source.mjs";
@@ -1476,7 +1476,7 @@ test("a selected desktop file supports detail before overview and across turns",
   const role = live.room.roles[0];
   const backend = runtime.backendConnections.adapter(runtime.agent(role.id));
   backend.runDesktop = (params) =>
-    runNativeSocial(backend, params, async () => {}, "desktop");
+    runNativeDesktop(backend, params, async () => {});
   const examined = Promise.withResolvers();
   const followed = Promise.withResolvers();
   let previousId;

@@ -3,7 +3,6 @@ import {
   DESKTOP_DISPLAY_OBSERVATION_DEFAULTS,
   DESKTOP_PUBLIC_DEFAULTS,
 } from "../home/desktop-home-policy.mjs";
-import { HOME_SOCIAL_DEFAULTS } from "../home/social-policy.mjs";
 // Runtime defaults are source code; examples are generated documentation.
 import { dreamConfigSchema, validateConfig } from "./config.mjs";
 import { imagePreviewLimits } from "../multimodal/limits.mjs";
@@ -35,7 +34,7 @@ export function defaultConfig() {
     mode: "isolated",
     port: 3210,
     globalPaused: true,
-    homeSocial: { ...HOME_SOCIAL_DEFAULTS },
+    homeSocial: { retentionDays: 30 },
     gaia: { version: 1, lifeEnabled: false, avatarRoles: [] },
     desktopHome: {
       enabled: false,
@@ -127,7 +126,6 @@ export function defaultConfig() {
         home: {
           enabled: false,
           publishing: false,
-          social: { enabled: false },
           sceneView: { enabled: false },
           projectSnapshots: { enabled: false },
           maxWritesPerDay: 20,
@@ -233,7 +231,6 @@ export function defaultConfig() {
         home: {
           enabled: false,
           publishing: false,
-          social: { enabled: false },
           sceneView: { enabled: false },
           projectSnapshots: { enabled: false },
           maxWritesPerDay: 20,
