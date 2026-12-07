@@ -1,6 +1,7 @@
 name: Verify
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
 permissions:
@@ -10,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   framework-windows:
+    if: github.event.pull_request.draft != true
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
@@ -138,7 +140,7 @@ jobs:
     # Branch protection requires this context, including when a shard or its preflight fails.
     name: verify (windows-latest)
     needs: windows-tests
-    if: always()
+    if: always() && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -147,6 +149,7 @@ jobs:
           WINDOWS_RESULT: ${{ needs.windows-tests.result }}
         run: test "$WINDOWS_RESULT" = success
   gaia-unification:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -204,6 +207,7 @@ jobs:
           test -x "$QQ_SCREENSHOT_BROWSER"
           node --test --test-timeout=120000 test/gaia-unification-acceptance.test.mjs test/gaia-world-resource-links.test.mjs test/gaia-genesis-retirement.test.mjs
   docker:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
