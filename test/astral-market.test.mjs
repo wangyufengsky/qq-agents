@@ -686,6 +686,61 @@ for (const decision of ["confirm and collect", "withdraw"]) {
   });
 }
 
+test("a bird-only island does not claim the market before a shop can enroll", async (t) => {
+  const f = setup(t, { draft: true });
+  const birdIsland = structuredClone(f.board);
+  birdIsland.anchors.find(({ id }) => id === "seed-shop").id = "cart-parking";
+  birdIsland.access.cart.to = "cart-parking";
+  const pastryAnchor = birdIsland.anchors.find(
+    ({ id }) => id === "pastry-shop",
+  );
+  pastryAnchor.at = [0, 11];
+  pastryAnchor.required = false;
+  assert.equal(f.publish(birdIsland).blueprintRevision, 1);
+  const { db } = f.world();
+  assert.equal(marketPlace(db), undefined);
+  assert.deepEqual(db.prepare("SELECT id FROM astral_npcs").all(), []);
+
+  const market = saveAstralTopology(f.runtime, {
+    action: "create-island",
+    from: "garden",
+    requestId: randomUUID(),
+    name: "正式潮汐市集",
+  }).placeId;
+  assert.equal(
+    savePublicBlueprint(f.runtime, {
+      placeId: market,
+      requestId: randomUUID(),
+      expectedRevision: 0,
+      blueprint: f.board,
+    }).blueprintRevision,
+    1,
+  );
+  assert.equal(marketPlace(db), market);
+  f.advance(8 * HOUR);
+  await f.move(a, "tide-market/pastry-shop");
+  assert.equal(f.world().observe(a).place.id, market);
+  const { npcs } = await f.call(a, "gaia_observe", {
+    detail: "l1",
+    focus: "npc",
+  });
+  assert.equal(npcs.find(({ id }) => id === "pastry-chef").state, "trade");
+  await f.move(a, "tide-market/seed-shop");
+  assert.equal((await f.seeMerchant(a)).state, "trade");
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT npc_id, quantity > 0 AS stocked FROM astral_npc_stock ORDER BY npc_id",
+      )
+      .all()
+      .map(({ npc_id, stocked }) => [npc_id, stocked]),
+    [
+      ["pastry-chef", 1],
+      ["seed-keeper", 1],
+    ],
+  );
+});
+
 test("publishing preserves standing tiles, routes in progress, and the tea stall anchor", async (t) => {
   const f = setup(t, { draft: true });
   const water = structuredClone(f.board);
@@ -1050,6 +1105,19 @@ test("a committed DIY request stays bound to its authorized island", async (t) =
     requestId: randomUUID(),
     expectedRevision: 1,
   };
+  const { db } = f.world();
+  const counts = () =>
+    ["habitat_astral_diy_scope", "habitat_scene_operations"].map(
+      (table) =>
+        db.prepare("SELECT count(*) AS count FROM " + table).get().count,
+    );
+  const before = counts();
+  assert.equal(
+    (await f.act(a, { ...command, dryRun: true })).status,
+    "preview",
+  );
+  assert.deepEqual(counts(), before);
+
   const placed = await f.act(a, command);
   assert.equal(placed.status, "succeeded");
   assert.deepEqual(await f.act(a, command), placed);
@@ -1057,9 +1125,41 @@ test("a committed DIY request stays bound to its authorized island", async (t) =
     () => f.act(a, { ...command, kind: "wood-sign" }),
     /HOME_REQUEST_CONFLICT/,
   );
-  const stale = { ...command, requestId: randomUUID() };
+  const placedCounts = counts();
+  assert.equal(
+    (await f.act(a, { ...command, dryRun: true })).reason,
+    "HOME_REVISION_CONFLICT",
+  );
+  await assert.rejects(
+    () => f.act(a, { ...command, kind: "wood-sign", dryRun: true }),
+    /HOME_REQUEST_CONFLICT/,
+  );
+  assert.equal(
+    (
+      await f.act(a, {
+        ...command,
+        requestId: randomUUID(),
+        expectedRevision: 2,
+        dryRun: true,
+      })
+    ).status,
+    "preview",
+  );
+  assert.deepEqual(counts(), placedCounts);
+
+  const stale = { ...command, requestId: randomUUID(), dryRun: false };
   assert.equal((await f.act(a, stale)).reason, "HOME_REVISION_CONFLICT");
+  assert.equal(
+    (await f.act(a, { ...stale, dryRun: true })).reason,
+    "HOME_REVISION_CONFLICT",
+  );
   await f.move(a, other);
+  const staleCounts = counts();
+  await assert.rejects(
+    () => f.act(a, { ...stale, dryRun: true }),
+    /HOME_REQUEST_CONFLICT/,
+  );
+  assert.deepEqual(counts(), staleCounts);
   await assert.rejects(() => f.act(a, command), /HOME_REQUEST_CONFLICT/);
   await assert.rejects(() => f.act(a, stale), /HOME_REQUEST_CONFLICT/);
   assert.equal((await f.call(a, "gaia_observe", {})).diy.blueprintRevision, 1);

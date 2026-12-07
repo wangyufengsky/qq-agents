@@ -111,7 +111,6 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
         if (place.blueprintRevision !== command.expectedRevision)
           return revisePreview();
         staged = receipt.at ? { ...command, at: receipt.at } : command;
-        draft = receipt.at ? { ...fields, at: receipt.at } : fields;
         guide = receipt.blueprint;
         ghostTarget = receipt.target;
         draftLayer.replaceChildren(

@@ -843,23 +843,41 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
   const fingerprint = createHash("sha256")
     .update(JSON.stringify([author.id, command.requestId]))
     .digest("hex");
+  const { expectedRevision, dryRun, requestId } = command;
+  const digestFor = (/** @type {boolean|undefined} */ previewFlag) =>
+    createHash("sha256")
+      .update(JSON.stringify({ ...command, dryRun: previewFlag }))
+      .digest("hex");
+  const digest = digestFor(dryRun);
   const beforeWrite = () => {
     requirePublicPlace(db, id);
     if (!expansionIsland(db, id)) throw Error("HOME_WRITE_DENIED");
-    if (ctx) {
-      if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
-      if (world.clockState().paused) throw Error("GAIA_LIFE_UNAVAILABLE");
-      if (
-        runtime.gaia.boundWorld(ctx.agentId) !== world ||
-        runtime.home.generation(ctx.agentId) !== generation ||
-        world.observe(ctx.agentId).place.id !== id
+    if (!ctx) return;
+    if (ctx.worldTurn) runtime.worldResidents.assertVisit(ctx);
+    if (world.clockState().paused) throw Error("GAIA_LIFE_UNAVAILABLE");
+    if (
+      runtime.gaia.boundWorld(ctx.agentId) !== world ||
+      runtime.home.generation(ctx.agentId) !== generation ||
+      world.observe(ctx.agentId).place.id !== id
+    )
+      throw Error("HOME_WRITE_DENIED");
+    if (store.hasRequestOutside(key, fingerprint, "astral-public:*"))
+      throw Error("HOME_REQUEST_CONFLICT");
+
+    const bound = db
+      .prepare(
+        "SELECT scene_key,digest FROM habitat_astral_diy_scope WHERE request_id=?",
       )
-        throw Error("HOME_WRITE_DENIED");
-      if (store.hasRequestOutside(key, fingerprint, "astral-public:*"))
-        throw Error("HOME_REQUEST_CONFLICT");
-    }
+      .get(fingerprint);
+    if (!bound) return;
+    // Earlier submissions recorded either false or an omitted dryRun flag.
+    const matches = dryRun
+      ? [false, undefined].some((flag) => bound.digest === digestFor(flag))
+      : bound.digest === digest;
+    if (bound.scene_key !== key || !matches)
+      throw Error("HOME_REQUEST_CONFLICT");
+    return bound;
   };
-  const { expectedRevision, dryRun, requestId } = command;
   /** @type {ReturnType<typeof validateAstralMarketDesign>} */
   let entries;
   const apply = () => {
@@ -912,18 +930,7 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
       });
     if (ctx)
       withImmediateTransaction(db, () => {
-        beforeWrite();
-        const digest = createHash("sha256")
-          .update(JSON.stringify(command))
-          .digest("hex");
-        const bound = db
-          .prepare(
-            "SELECT scene_key,digest FROM habitat_astral_diy_scope WHERE request_id=?",
-          )
-          .get(fingerprint);
-        if (bound && (bound.scene_key !== key || bound.digest !== digest))
-          throw Error("HOME_REQUEST_CONFLICT");
-        if (!bound)
+        if (!beforeWrite())
           db.prepare("INSERT INTO habitat_astral_diy_scope VALUES(?,?,?)").run(
             fingerprint,
             key,

@@ -171,6 +171,28 @@ test("publishing the pixel market drives the live scene and the current-island P
     .locator('.astral-tile-overlay[data-kind="candidate"] span')
     .first()
     .waitFor();
+  const selected = page.locator(
+    '.astral-tile-overlay[data-kind="selected"] [data-cell]',
+  );
+  assert.equal(await selected.getAttribute("data-cell"), "2,8");
+  const competitor = await fetch(base + "/api/gaia/astral-diy", {
+    method: "POST",
+    headers: { "x-admin-token": token, "content-type": "application/json" },
+    body: JSON.stringify({
+      placeId,
+      command: {
+        action: "astral.diy",
+        operation: "place",
+        kind: "warm-lamp",
+        at: [2, 8],
+        expectedRevision: 1,
+        requestId: randomUUID(),
+      },
+    }),
+  });
+  const otherPlacement = await competitor.json();
+  assert.equal(otherPlacement.status, "succeeded");
+  assert.deepEqual(otherPlacement.at, [2, 8]);
   const renamePalette = async (before, after) => {
     const latest = astralCurrentPublicIsland(f.runtime, f.ctx.agentId).place;
     const drawing = structuredClone(latest.blueprint);
@@ -190,8 +212,20 @@ test("publishing the pixel market drives the live scene and the current-island P
     await diy.getByRole("button", { name: "发布布置" }).isEnabled(),
     false,
   );
+  const repreview = page.waitForResponse(
+    (response) =>
+      response.url() === base + "/api/gaia/astral-diy" &&
+      response.request().method() === "POST",
+  );
   await diy.getByRole("button", { name: "用当前图纸重新预览" }).click();
+  const revised = await repreview;
+  const { command: revisedCommand } = revised.request().postDataJSON();
+  assert.equal(revisedCommand.at, "sea");
+  assert.equal(revisedCommand.expectedRevision, 3);
+  assert.equal((await revised.json()).status, "preview");
   await diy.getByText("预览就绪。").waitFor();
+  const recommended = await selected.getAttribute("data-cell");
+  assert.notEqual(recommended, "2,8");
   await diy.getByRole("button", { name: "发布布置" }).click();
   await page.waitForFunction(
     () => !document.querySelector(".astral-diy-panel").open,
@@ -220,10 +254,15 @@ test("publishing the pixel market drives the live scene and the current-island P
   );
   const revision = await renamePalette("gold", "gold-local");
   const placed = astralCurrentPublicIsland(f.runtime, f.ctx.agentId).place;
-  assert.equal(placed.blueprintRevision, 6);
+  assert.equal(placed.blueprintRevision, 7);
   assert.equal(placed.blueprintRevision, revision);
   const bench = placed.blueprint.objects.find(
     ({ ref }) => ref === "diy-sea-bench",
+  );
+  assert.equal(bench.at.join(","), recommended);
+  assert.deepEqual(
+    placed.blueprint.objects.find(({ id }) => id === otherPlacement.target).at,
+    [2, 8],
   );
   const board = placed.surfaces.find(({ id }) => id === "shop.sign:seed-shop");
   assert.equal(board.pixels[0], "f.......");

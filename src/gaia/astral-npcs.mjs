@@ -269,7 +269,6 @@ export function validateAstralMarketDesign(db, placeId, blueprint) {
       ? [{ entry, required }]
       : [];
   });
-  if (!existing && !eligible.some(({ entry }) => entry.trade)) return [];
   const geometry = astralGeometry(blueprint);
   const required = eligible
     .filter(
@@ -297,9 +296,10 @@ export function validateAstralMarketDesign(db, placeId, blueprint) {
       reason === "unreachable" ? [id] : [],
     ),
   );
-  return pending.flatMap(({ entry, required }) =>
+  const admitted = pending.flatMap(({ entry, required }) =>
     required.some((id) => unreachable.has(id)) ? [] : [entry],
   );
+  return existing || admitted.some(({ trade }) => trade) ? admitted : [];
 }
 
 /** @param {Db} db @param {string} placeId @param {ReturnType<typeof roster>} entries */
