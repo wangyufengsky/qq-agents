@@ -265,7 +265,12 @@ export class WorldResidents {
     for (const agent of r.config.agents) {
       if (!this.enabled(agent.id) || roleTurnBusy(r, agent.id)) continue;
       const world = r.gaia.boundWorld(agent.id);
-      if (!world || world.clockState().paused) continue;
+      if (
+        !world ||
+        world.clockState().paused ||
+        world.residentTraveling(agent.id)
+      )
+        continue;
       const presence = world.residentPresence(agent.id);
       const state = this.prepareIdentity(agent.id, presence);
       if (this.status(agent, true) !== "available") continue;
@@ -903,6 +908,7 @@ export class WorldResidents {
       {
         requestId: speech.requestId,
         text: speech.text,
+        ...(speech.callResident && { mentions: [speech.callResident] }),
         attachments: gardenSnapshotAttachment(
           this.runtime,
           ctx,

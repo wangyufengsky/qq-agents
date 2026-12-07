@@ -28,6 +28,7 @@ import {
   reserveHabitatSource,
 } from "./habitat-requests.mjs";
 import { desktopSessionToolAuthorized } from "../tools/catalog.mjs";
+import { localAstralView } from "./observe-compact.mjs";
 
 /** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
 /** @typedef {ReturnType<import("./embodiment.mjs").Embodiment["observe"]>} LocalView */
@@ -222,6 +223,37 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     if (runtime.config.games.enabled && runtime.agent(agentId).games.enabled)
       add("service:games", "games", "五子棋", 0, gameOperations);
   }
+  const astral = localAstralView(runtime.gaia.layoutDatabase(), view);
+  for (const npc of astral.npcs) {
+    entities.push({
+      id: npc.id,
+      kind: "npc",
+      label: npc.label,
+      version: 1,
+      revision: 1,
+      state: { activity: npc.state },
+    });
+    const operations = !npc.nearby
+      ? []
+      : npc.state === "trade"
+        ? ["talk", "reserve", "buy", "collect"]
+        : npc.state === "settling"
+          ? ["talk", "collect"]
+          : npc.state === "forage" && placeId === "garden"
+            ? ["feed"]
+            : [];
+    availableActions = [
+      ...availableActions,
+      ...operations.map(
+        (operation) =>
+          /** @type {const} */ ({
+            action: "npc.interact",
+            target: npc.id,
+            operation,
+          }),
+      ),
+    ];
+  }
   const result = {
     ...view,
     place: {
@@ -246,6 +278,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     availableActions,
     facts,
     services,
+    astral,
   };
   return {
     ...result,

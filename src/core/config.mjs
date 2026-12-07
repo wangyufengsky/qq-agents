@@ -278,6 +278,7 @@ export const configSchema = z
         version: z.literal(1).default(1),
         lifeEnabled: z.boolean().default(false),
         lifeRoles: z.record(id, z.enum(["subject", "world"])).optional(),
+        npcModelRole: id.optional(),
         avatarRoles: z
           .array(id)
           .max(64)

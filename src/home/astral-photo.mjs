@@ -14,9 +14,16 @@ const scripts = new Set([
   "/home-space/astral-patterns.mjs",
   "/home-space/astral-theme-art.mjs",
   "/home-space/room-presets.mjs",
-  ...["art", "blueprint", "pet", "pixel-scene", "scene", "tiles"].map(
-    (name) => "/home-space/astral-" + name + ".mjs",
-  ),
+  ...[
+    "art",
+    "blueprint",
+    "pet",
+    "npc-view",
+    "pixel-motion",
+    "pixel-scene",
+    "scene",
+    "tiles",
+  ].map((name) => "/home-space/astral-" + name + ".mjs"),
   ...["catalog", "scene", "templates"].map(
     (name) => "/home-preview/" + name + ".mjs",
   ),

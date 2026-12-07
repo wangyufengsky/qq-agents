@@ -340,6 +340,7 @@ export class Runtime {
     this.subject.tick();
     this.conversations.tick();
     this.worldResidents.tick();
+    this.gaia.tickNpc();
     this.semanticRecall.tick();
     this.scheduler.tick();
     this.dreamScheduler.tick();

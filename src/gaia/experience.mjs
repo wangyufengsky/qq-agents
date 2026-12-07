@@ -13,6 +13,7 @@ import {
 } from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
 import { createHash } from "node:crypto";
+import { rememberAstralSign } from "./observe-compact.mjs";
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} seen */
 export function currentWorldExperience(runtime, ctx, tool, seen) {
@@ -230,29 +231,47 @@ export function offerSocietyHistory(
   );
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current */
-export function offerWorldExperience(runtime, ctx, tool, projection, current) {
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current @param {any} [output] */
+export function offerWorldExperience(
+  runtime,
+  ctx,
+  tool,
+  projection,
+  current,
+  output = projection,
+) {
+  const delivered =
+    output === projection
+      ? projection
+      : {
+          ...projection,
+          entities: [],
+          facts: [],
+          society: output.society,
+          creation: output.creation,
+        };
   const socialAction =
     ["society", "creation", "creation-scene", "subworld"].includes(
       projection.domain,
     ) && projection.eventSeq !== undefined;
   const facts =
     tool === "gaia_observe"
-      ? societyFacts(projection.society?.history)
+      ? societyFacts(delivered.society?.history)
       : socialAction
         ? societyFacts([projection.societyFact])
         : [];
   // A society receipt and a later history read name the exact same fact.
   // Do not create a second generic receipt root for that event.
-  const works = tool === "gaia_observe" ? workExperiences(projection) : [];
+  const works = tool === "gaia_observe" ? workExperiences(delivered) : [];
   return stageExperiences(
     runtime,
     ctx,
     tool,
-    projection,
+    output,
     current,
     facts,
-    socialAction ? [] : [experience(tool, projection), ...works],
+    socialAction ? [] : [experience(tool, delivered), ...works],
+    projection,
   );
 }
 
@@ -433,7 +452,7 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
- * @param {{worldId:string,logicalMs?:number}} [scope]
+ * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:{signs:unknown[]}}} [scope]
  */
 function stageExperiences(
   runtime,
@@ -476,6 +495,23 @@ function stageExperiences(
       commit() {
         if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
+        if (
+          tool === "gaia_observe" &&
+          projection.as_of &&
+          scope.astral &&
+          scope.avatar &&
+          scope.place
+        ) {
+          const world = runtime.gaia.boundWorld(ctx.agentId);
+          if (world)
+            rememberAstralSign(
+              world.db,
+              scope.avatar.id,
+              scope.place.id,
+              projection.as_of.seq,
+              scope.astral.signs,
+            );
+        }
         const now = runtime.now();
         const observedAvatarId = sourceFacts.length
           ? runtime.gaia

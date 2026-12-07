@@ -5,6 +5,7 @@ import { expireCreationProposal } from "./creation-scene.mjs";
 import { settleCultivatedGrowth } from "./ecology-cultivated-jobs.mjs";
 import { settlePlantStage } from "./ecology-growth.mjs";
 import { settlePackRule } from "./world-packs.mjs";
+import { expireAstralHold, settleAstralNpc } from "./astral-npcs.mjs";
 
 /** @typedef {import("./society-state.mjs").State} State */
 
@@ -17,8 +18,10 @@ const rules = {
   pack: settlePackRule,
   stage: settlePlantStage,
   cultivated: settleCultivatedGrowth,
+  "astral-hold": expireAstralHold,
+  "astral-npc": settleAstralNpc,
 };
-/** @typedef {{kind:"native"|keyof typeof rules,id:string,dueMs:number}} Deadline */
+/** @typedef {{kind:"native"|"astral-journey"|keyof typeof rules,id:string,dueMs:number}} Deadline */
 
 /**
  * The extension stores own their state and rules. Their deadlines share the
@@ -31,6 +34,9 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
   const society = schemaVersion >= 4;
   const creation = schemaVersion >= 5;
   const separatePacks = schemaVersion === 5;
+  const astral = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_npcs'").get(),
+  );
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
@@ -93,6 +99,14 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     }
     ${creation ? "UNION ALL SELECT 'scene',id,dueMs FROM scene" : ""}
     ${separatePacks ? "UNION ALL SELECT 'pack',id,dueMs FROM pack" : ""}
+    ${
+      astral
+        ? `
+    UNION ALL SELECT 'astral-hold',id,due_ms FROM astral_npc_holds WHERE status='held' AND due_ms<=:target
+    UNION ALL SELECT 'astral-npc',id,due_ms FROM astral_npcs WHERE due_ms<=:target
+    UNION ALL SELECT 'astral-journey',avatar,due_ms FROM astral_avatar_journeys WHERE due_ms<=:target`
+        : ""
+    }
     ORDER BY dueMs,kind,id LIMIT 1
   `);
   return (/** @type {number} */ logical, /** @type {number} */ target) =>
@@ -101,7 +115,7 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     );
 }
 
-/** @param {State} ctx @param {Exclude<Deadline["kind"],"native">} kind @param {string} id */
+/** @param {State} ctx @param {keyof typeof rules} kind @param {string} id */
 export function settleWorldDeadline(ctx, kind, id) {
   rules[kind](ctx, id);
 }

@@ -316,24 +316,13 @@ function reachable(start, walkable, footprint) {
   return seen;
 }
 
-export function validateAstralTiles(blueprint, requiredAnchors = new Set()) {
-  const blocked = [];
-  const cells = new Map();
-  const suggestions = new Set();
-  if (!blueprint.grid)
-    return { ok: true, blocked, blockedCells: [], suggest: [] };
-  const { base, definitions, anchors, objects, access } = blueprint;
+export function pixelWalkable(blueprint, block = () => {}) {
+  const { base, definitions, objects } = blueprint;
   const terrain = (x, y) => base.legend[base.rows[y][x]].terrain;
   const walkable = new Set();
   for (let y = 0; y < tileRows; y++)
     for (let x = 0; x < tileColumns; x++)
       if (terrain(x, y) !== "water") walkable.add(pointKey([x, y]));
-
-  function block(reason, id, at, suggestion) {
-    blocked.push({ reason, id, at });
-    cells.set(pointKey(at), at);
-    suggestions.add(suggestion);
-  }
 
   const occupied = new Set();
   const prefabs = new Map(definitions.map((prefab) => [prefab.id, prefab]));
@@ -363,7 +352,33 @@ export function validateAstralTiles(blueprint, requiredAnchors = new Set()) {
       }
     }
   }
+  return walkable;
+}
 
+export function pixelPath(walkable, start, end) {
+  const seen = reachable(start, walkable, [[0, 0]]);
+  if (!seen.has(pointKey(end))) return undefined;
+  const path = [];
+  for (let at = end; at; at = seen.get(pointKey(at))) path.push(at);
+  return path.reverse();
+}
+
+export function validateAstralTiles(blueprint, requiredAnchors = new Set()) {
+  const blocked = [];
+  const cells = new Map();
+  const suggestions = new Set();
+  if (!blueprint.grid)
+    return { ok: true, blocked, blockedCells: [], suggest: [] };
+  const { definitions, anchors, access } = blueprint;
+
+  function block(reason, id, at, suggestion) {
+    blocked.push({ reason, id, at });
+    cells.set(pointKey(at), at);
+    suggestions.add(suggestion);
+  }
+
+  const walkable = pixelWalkable(blueprint, block);
+  const prefabs = new Map(definitions.map((prefab) => [prefab.id, prefab]));
   const byId = new Map(anchors.map((anchor) => [anchor.id, anchor]));
   const onFoot = reachable(byId.get(access.entry).at, walkable, [[0, 0]]);
   for (const { id, at, required } of anchors) {

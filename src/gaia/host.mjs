@@ -37,6 +37,12 @@ import {
 } from "./habitat-scene-store.mjs";
 import { readWorldDatabase } from "./storage.mjs";
 import { registeredWorldId } from "./host-identity.mjs";
+import { compactAstralObservation } from "./observe-compact.mjs";
+import {
+  marketPlace,
+  restoreAstralMarket,
+  runAstralNpcTurn,
+} from "./astral-npcs.mjs";
 
 export class GaiaHost {
   /** @type {WorldKernel | undefined} */
@@ -45,6 +51,7 @@ export class GaiaHost {
   #worldFileIdentity;
   /** @type {Map<string,string>} */
   #bound = new Map();
+  #npcTurn = false;
 
   /** @param {import("../core/runtime.mjs").Runtime & {memory:import("../memory/store.mjs").MemoryStore,configStore:{file:string},diagnostics:import("../core/diagnostics.mjs").Diagnostics}} runtime */
   constructor(runtime) {
@@ -148,6 +155,7 @@ export class GaiaHost {
       world.recoverResidentSignalSubmissions();
       initializeWorldResidents(world.db);
       initializeWorldLayouts(world.db);
+      restoreAstralMarket(world.db);
       attachWorldEvidence(
         this.runtime.memory.db,
         file,
@@ -219,6 +227,22 @@ export class GaiaHost {
     world.advance();
   }
 
+  tickNpc() {
+    const world = this.gardenPropertyWorld();
+    if (!world || this.#npcTurn || !this.runtime.config.gaia.npcModelRole)
+      return;
+    this.#npcTurn = true;
+    this.runtime.trackWork(runAstralNpcTurn(this.runtime, world)).then(
+      () => {
+        this.#npcTurn = false;
+      },
+      (cause) => {
+        this.#npcTurn = false;
+        this.runtime.diagnostics.report(cause, { component: "gaia" });
+      },
+    );
+  }
+
   /** The garden economy can serve administrators and roles who have no avatar. */
   gardenPropertyWorld() {
     return this.#world &&
@@ -281,6 +305,30 @@ export class GaiaHost {
         ),
       ),
     );
+  }
+
+  /** @param {string} agentId @param {any} ctx @param {import("zod").infer<typeof import("../tools/gaia-definitions.mjs").gaiaObservationSchema>} options */
+  modelObservation(agentId, ctx, options) {
+    return this.#readBound(agentId, (world) => {
+      const view = this.observeFor(agentId, ctx, options.itemAfter);
+      const summary =
+        options.detail !== "full" &&
+        !options.itemAfter &&
+        (options.detail ||
+          view.astral.landmarks.length ||
+          view.astral.npcs.length ||
+          (view.place.id === "garden" && marketPlace(world.db)));
+      const events =
+        summary && options.sinceSeq !== undefined
+          ? this.visibleEventsFor(agentId, options.sinceSeq, 100)
+          : undefined;
+      return {
+        view,
+        output: summary
+          ? compactAstralObservation(world.db, view, events, options)
+          : view,
+      };
+    });
   }
 
   /** @param {string} agentId @param {number} [after] @param {number} [limit] */
@@ -350,8 +398,8 @@ export class GaiaHost {
     );
   }
 
-  /** @param {string} agentId @param {unknown} request */
-  actFor(agentId, request) {
+  /** @param {string} agentId @param {unknown} request @param {{turnId?:string,npcPaused?:boolean}} [context] */
+  actFor(agentId, request, context) {
     const world = this.worldFor(agentId);
     if (
       request &&
@@ -369,6 +417,7 @@ export class GaiaHost {
     )
       throw Error("GAIA_TARGET_UNAVAILABLE");
     return world.act(agentId, request, {
+      ...context,
       current: (id, generation) =>
         this.boundWorld(id) === world && generation === this.#bound.get(id),
       canAnswer: (id) => {

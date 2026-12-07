@@ -26,6 +26,7 @@ import { renderAstralResident } from "./astral-pet.mjs";
 import { pixelHeight, pixelWidth } from "./astral-tiles.mjs";
 import {
   renderAstralPixelScene,
+  updateAstralPixelActivity,
   updateAstralPixelResidents,
 } from "./astral-pixel-scene.mjs";
 
@@ -49,6 +50,11 @@ export function updateAstralSceneResidents(scene, residents) {
   if (scene.classList.contains("astral-pixel-scene"))
     return updateAstralPixelResidents(scene, residents);
   residenceUpdates.get(scene)(residents);
+}
+export function updateAstralSceneActivity(scene, place) {
+  if (scene.classList.contains("astral-pixel-scene"))
+    updateAstralPixelActivity(scene, place);
+  else scene.querySelector("[data-astral-npcs]")?.updateNpcs(place.npcs ?? []);
 }
 const viewBox = "-175 -154 350 266";
 const p = (values) => values.map((value) => Number(value.toFixed(2))).join(" ");
@@ -858,6 +864,58 @@ export function renderAstralScene(
 
   let people = residentLayers(place.residents ?? []);
   root.append(...ordered(people).map(({ group }) => group));
+  if (kind === "garden" && !pixel) {
+    const group = element("g", { "data-astral-npcs": "" });
+    group.updateNpcs = (npcs) =>
+      group.replaceChildren(
+        ...npcs.map((npc, i) => {
+          const [x, y] = project([4.9, 2.9 + i * 0.65]);
+          const node = element("g", {
+            transform: "translate(" + x + " " + y + ")",
+            ...(onActivate &&
+              !preview && {
+                role: "button",
+                tabindex: "0",
+                "aria-label": npc.label,
+              }),
+          });
+          const title = element("title");
+          title.textContent = npc.label;
+          node.append(title);
+          for (const { x, y, color } of npc.pixels ?? [])
+            node.append(
+              element("rect", {
+                x: x - 8,
+                y: y - 20,
+                width: 1,
+                height: 1,
+                fill: color,
+              }),
+            );
+          if (onActivate && !preview) {
+            node.append(
+              element("rect", {
+                x: -12,
+                y: -22,
+                width: 24,
+                height: 24,
+                fill: "transparent",
+              }),
+            );
+            node.onclick = () => onActivate("npc:" + npc.id);
+            node.onkeydown = (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                node.onclick();
+              }
+            };
+          }
+          return node;
+        }),
+      );
+    group.updateNpcs(place.npcs ?? []);
+    root.append(group);
+  }
   residenceUpdates.set(root, (residents) => {
     const focused = document.activeElement;
     const next = residentLayers(residents, people);

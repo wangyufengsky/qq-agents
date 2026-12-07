@@ -36,6 +36,10 @@ class SvgNode {
     this.children.push(...children);
   }
 
+  replaceChildren(...children) {
+    this.children = children;
+  }
+
   prepend(child) {
     this.children.unshift(child);
   }

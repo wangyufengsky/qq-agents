@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { callWalkingResident } from "./astral-navigation.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Database */
 /** @typedef {{agentId:string,generation:string,visitEpoch:number}} Resident */
@@ -143,7 +144,7 @@ function normalizeSpeech(speech, placeId, agent) {
     replyTo === undefined
       ? ["speak", text, metadata]
       : ["speak", text, metadata, replyTo];
-  if (!agent && (placeId !== ADMIN_ROOM || mentions.length))
+  if ((!agent && placeId !== ADMIN_ROOM) || mentions.length)
     shape.push({ placeId, mentions });
   const digest = createHash("sha256")
     .update(JSON.stringify(shape))
@@ -183,6 +184,16 @@ export function recordResidentMove(db, avatarId, placeId, eventSeq) {
       agentId: String(mover.agentId),
       generation: mover.generation,
     });
+}
+
+/** @param {Database} db @param {string} avatarId @param {number} eventSeq */
+export function recordWalkArrival(db, avatarId, eventSeq) {
+  db.prepare(
+    `INSERT INTO resident_signals
+    (event_seq,listener_id,listener_agent,listener_generation,listener_epoch,arrived_agent,arrived_generation)
+    SELECT ?,entity_id,agent_id,generation,visit_epoch,agent_id,generation
+    FROM avatars WHERE entity_id=? AND resident_active=1 AND generation IS NOT NULL`,
+  ).run(eventSeq, avatarId);
 }
 
 /**
@@ -303,6 +314,8 @@ export function publishSpeech(
     wallMs,
   );
   enqueueSignal(db, placeId, eventSeq, senderAvatar);
+  for (const id of mentions)
+    callWalkingResident(db, senderAvatar, placeId, id, world.logical_ms);
   const receipt = /** @type {const} */ ({
     worldId: world.id,
     requestId: speech.requestId,
