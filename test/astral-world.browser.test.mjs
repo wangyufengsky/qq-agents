@@ -254,6 +254,15 @@ test("Astral World renders the live graph, preserves a personal layout and opens
     releaseArt.resolve();
     await plotDialog.getByRole("button", { name: "浇水" }).waitFor();
     await page.locator('#astral-place [data-plot="1"] image').waitFor();
+    // Native close events can be postponed by a busy browser while the
+    // closed dialog is already hidden and the plot can be focused again.
+    await plotDialog.evaluate((node) =>
+      node.addEventListener(
+        "close",
+        (event) => event.stopImmediatePropagation(),
+        { capture: true, once: true },
+      ),
+    );
     await page.keyboard.press("Escape");
     await plotDialog.waitFor({ state: "hidden" });
   } finally {
@@ -640,11 +649,13 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const expand = page.getByRole("button", { name: "扩建世界" });
   const expansion = page.getByRole("dialog", { name: "扩建世界" });
   const drafts = [];
+  let committedIsland;
   await page.route("**/api/gaia/astral-topology", async (route) => {
-    drafts.push(route.request().postDataJSON());
+    const draft = route.request().postDataJSON();
+    drafts.push(draft);
     if (drafts.length === 1) {
-      const committed = await route.fetch();
-      assert.equal(committed.status(), 200);
+      // Commit before dropping the response so only the browser retry uses HTTP.
+      committedIsland = saveAstralTopology(runtime, draft).placeId;
       await route.abort("connectionreset");
     } else await route.continue();
   });
@@ -698,6 +709,7 @@ test("Astral World renders the live graph, preserves a personal layout and opens
   const added = expanded.places.filter(({ name }) => name === "观星岛");
   assert.equal(added.length, 1);
   const [newIsland] = added;
+  assert.equal(newIsland.id, committedIsland);
   for (const edge of [
     { from: newIsland.id, to: garden.id },
     { from: garden.id, to: newIsland.id },

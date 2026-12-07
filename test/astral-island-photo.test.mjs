@@ -19,13 +19,14 @@ import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { createServer } from "../src/server.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
   "base64",
 );
 
-function setup(t, count = 2) {
+function setup(t, count = 2, clock) {
   const cfg = config(count);
   cfg.gaia = { avatarRoles: cfg.agents.map(({ id }) => id) };
   for (const a of cfg.agents) {
@@ -40,7 +41,7 @@ function setup(t, count = 2) {
       "sticker_read",
     );
   }
-  const f = fixture(t, { cfg });
+  const f = fixture(t, { cfg, clock });
   f.runtime.media = new MediaAssetStore(path.join(f.root, "media"));
   f.runtime.initializeRuntime();
   const world = f.runtime.gaia.worldFor("agent-0");
@@ -83,7 +84,14 @@ test("publishing the pixel market drives the live scene and the current-island P
     t.skip("local Chromium unavailable");
     return;
   }
-  const f = setup(t, 5);
+  const noon = new Date("2026-06-15T12:00:00.000Z");
+  let now = +noon - 8 * HOUR;
+  const f = setup(t, 5, () => new Date(now));
+  const garden = defaultGardenSettings();
+  garden.weather.fallback = "sun";
+  for (const [id, entry] of Object.entries(garden.weather.entries))
+    entry.enabled = id === "sun";
+  f.runtime.home.garden.initialize(f.runtime.now(), garden);
   const placeId = newIsland(f.runtime, "潮汐市集");
   const blueprint = loadAstralContent().blueprints.get("tide-market");
   f.world.db
@@ -100,8 +108,7 @@ test("publishing the pixel market drives the live scene and the current-island P
   t.after(() => app.close());
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
-  const noon = new Date("2026-06-15T12:00:00.000Z");
-  f.runtime.clock = () => noon;
+  now = +noon;
   for (const { id } of f.runtime.config.agents)
     await act({ ...f, ctx: context(f.runtime, id) }, "move", placeId);
   const page = await browser.newPage({
@@ -115,6 +122,9 @@ test("publishing the pixel market drives the live scene and the current-island P
   );
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  t.after(() => {
+    if (errors.length) t.diagnostic(errors.join("\n"));
+  });
   page.setDefaultTimeout(8000);
   const bad = structuredClone(blueprint);
   bad.objects.find(({ id }) => id === "paw").at = [9, 0];
@@ -148,6 +158,16 @@ test("publishing the pixel market drives the live scene and the current-island P
   );
   assert.equal(await canvas.evaluate((node) => node.height), 576);
   const scene = page.locator("#astral-place .astral-pixel-scene");
+  await scene.locator("[data-npc-id='seed-keeper']").click();
+  const card = page.locator(".astral-npc-card");
+  await card.getByText("营业中 · 潮汐市集", { exact: true }).waitFor();
+  await canvas.evaluate((node) => (node.dataset.fixtureCanvas = "same-node"));
+  await card.getByRole("button", { name: "留一包" }).click();
+  await card.getByText("蓝雨绣球 · 已留货").waitFor();
+  assert.equal(await canvas.getAttribute("data-fixture-canvas"), "same-node");
+  await card.getByRole("button", { name: "取预留" }).click();
+  await card.getByText("蓝雨绣球 · 已结清").waitFor();
+  await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
   const facility = scene.getByRole("button", { name: "手作台" });
   await facility.locator("use").waitFor();
   await facility.click();
@@ -232,7 +252,8 @@ test("publishing the pixel market drives the live scene and the current-island P
   const captured = Buffer.from(data, "base64");
   assert.equal(captured.readUInt32BE(16), 960);
   assert.ok(captured.readUInt32BE(20) >= 576);
-  f.runtime.clock = () => night;
+  now = +night + 3 * HOUR;
+  f.runtime.syncGaia();
   const nightShot = await homeSceneView(f.runtime, f.ctx, args);
   assert.equal(image(nightShot).imageAvailable, true);
   const nightPng = Buffer.from(nightShot.content[1].data, "base64");
@@ -294,6 +315,32 @@ test("publishing the pixel market drives the live scene and the current-island P
     combined > 100 && overlap / combined > 0.85,
     `facility overlap ${overlap}/${combined}`,
   );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const observed = await f.runtime.callTool(f.ctx, "gaia_observe", {
+    detail: "full",
+  });
+  const moved = await f.runtime.callTool(f.ctx, "gaia_act", {
+    action: "move",
+    target: "避雨茶摊",
+    expectedVersion: observed.avatar.version,
+    requestId: randomUUID(),
+  });
+  assert.equal(moved.status, "succeeded");
+  const located = await f.runtime.callTool(f.ctx, "gaia_observe", {});
+  assert.equal(located.here.anchor, "tea-stall");
+  f.world.publishResidentSpeech(f.world.residentPresence("agent-0"), {
+    requestId: randomUUID(),
+    text: "我已经到茶摊了。",
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const moving = page.locator(".astral-pixel-scene[data-astral-moving]");
+  await moving.waitFor();
+  await scene
+    .locator(".astral-pixel-bubbles")
+    .getByText("我已经到茶摊了。")
+    .waitFor();
+  await moving.waitFor({ state: "detached" });
+  assert.equal(await canvas.getAttribute("data-fixture-canvas"), "same-node");
   saveAstralTopology(f.runtime, {
     action: "connect",
     from: placeId,

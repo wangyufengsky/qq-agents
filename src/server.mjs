@@ -10,6 +10,7 @@ import {
 } from "./gaia/astral-world.mjs";
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
+import { astralAdminAction } from "./gaia/astral-npcs.mjs";
 import {
   AstralRouteAnchorError,
   AstralTileLayoutError,
@@ -2010,6 +2011,8 @@ export function createServer({
           projection ? { ...world, homeProjection: projection } : world,
         );
       }
+      if (req.method === "POST" && url.pathname === "/api/gaia/astral-npc")
+        return send(astralAdminAction(runtime, await readBody(4096)));
       if (
         (req.method === "POST" &&
           url.pathname === "/api/gaia/astral-topology") ||

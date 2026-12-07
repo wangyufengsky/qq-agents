@@ -259,6 +259,17 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
 function describeSnapshot(captured) {
   const { place, ...snapshotFields } = captured;
   const { blueprint: _blueprint, ...visiblePlace } = place;
+  if ("npcs" in visiblePlace)
+    visiblePlace.npcs = visiblePlace.npcs.map(
+      (
+        /** @type {{id:string,label:string,state:string,anchor:string}} */ {
+          id,
+          label,
+          state,
+          anchor,
+        },
+      ) => ({ id, label, state, anchor }),
+    );
   if (!("view" in snapshotFields))
     return { ...snapshotFields, place: visiblePlace };
   const { view, template, ...visible } = snapshotFields;

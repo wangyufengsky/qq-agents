@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { callWalkingResident } from "./astral-navigation.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Database */
 /** @typedef {{agentId:string,generation:string,visitEpoch:number}} Resident */
@@ -143,7 +144,7 @@ function normalizeSpeech(speech, placeId, agent) {
     replyTo === undefined
       ? ["speak", text, metadata]
       : ["speak", text, metadata, replyTo];
-  if (!agent && (placeId !== ADMIN_ROOM || mentions.length))
+  if ((!agent && placeId !== ADMIN_ROOM) || mentions.length)
     shape.push({ placeId, mentions });
   const digest = createHash("sha256")
     .update(JSON.stringify(shape))
@@ -183,6 +184,35 @@ export function recordResidentMove(db, avatarId, placeId, eventSeq) {
       agentId: String(mover.agentId),
       generation: mover.generation,
     });
+}
+
+/** @param {Database} db @param {string} avatarId @param {number} eventSeq */
+export function recordWalkArrival(db, avatarId, eventSeq) {
+  db.prepare(
+    `INSERT INTO resident_signals
+    (event_seq,listener_id,listener_agent,listener_generation,listener_epoch,arrived_agent,arrived_generation)
+    SELECT ?,entity_id,agent_id,generation,visit_epoch,agent_id,generation
+    FROM avatars WHERE entity_id=? AND resident_active=1 AND generation IS NOT NULL`,
+  ).run(eventSeq, avatarId);
+}
+
+/** @param {Database} db @param {string} avatarId @param {number} at @param {string} crop @param {string} holdId */
+export function recordNpcHoldReady(db, avatarId, at, crop, holdId) {
+  const event = db
+    .prepare(
+      `INSERT INTO events(at_ms,type,entity_id,place_id,payload)
+    SELECT ?,'astral.npc-hold-ready',e.id,e.place_id,json_object('crop',?,'holdId',?)
+    FROM entities e JOIN avatars a ON a.entity_id=e.id
+    WHERE e.id=? AND a.resident_active=1 AND a.generation IS NOT NULL`,
+    )
+    .run(at, crop, holdId, avatarId);
+  if (event.changes)
+    db.prepare(
+      `INSERT INTO resident_signals
+    (event_seq,listener_id,listener_agent,listener_generation,listener_epoch)
+    SELECT ?,entity_id,agent_id,generation,visit_epoch FROM avatars WHERE entity_id=?`,
+    ).run(event.lastInsertRowid, avatarId);
+  return event.changes ? Number(event.lastInsertRowid) : null;
 }
 
 /**
@@ -303,6 +333,8 @@ export function publishSpeech(
     wallMs,
   );
   enqueueSignal(db, placeId, eventSeq, senderAvatar);
+  for (const id of mentions)
+    callWalkingResident(db, senderAvatar, placeId, id, world.logical_ms);
   const receipt = /** @type {const} */ ({
     worldId: world.id,
     requestId: speech.requestId,
@@ -407,13 +439,13 @@ export function pendingSignals(
   } = {},
 ) {
   const rows =
-    /** @type {(Signal & {senderId:string|null,senderGeneration:string|null,text:string|null,attachments:string|null,wallMs:number|null,replyTo:number|null,arrivedAgent:string|null,arrivedGeneration:string|null,payload:string})[]} */ (
+    /** @type {(Signal & {eventType:string,senderId:string|null,senderGeneration:string|null,text:string|null,attachments:string|null,wallMs:number|null,replyTo:number|null,arrivedAgent:string|null,arrivedGeneration:string|null,payload:string})[]} */ (
       db
         .prepare(
           `SELECT event_seq AS eventSeq, place_id AS placeId,
       listener_epoch AS visitEpoch, listener_generation AS generation, at_ms AS atMs,
       sender_id AS senderId, sender_generation AS senderGeneration, text, attachments, wall_ms AS wallMs,
-      e.cause_seq AS replyTo, arrived_agent AS arrivedAgent,arrived_generation AS arrivedGeneration,e.payload
+      e.cause_seq AS replyTo, arrived_agent AS arrivedAgent,arrived_generation AS arrivedGeneration,e.payload,e.type AS eventType
       FROM resident_signals s JOIN avatars a ON a.entity_id=s.listener_id
       JOIN events e ON e.seq=s.event_seq LEFT JOIN resident_speech m USING(event_seq)
       WHERE a.agent_id=? AND a.generation=? AND a.resident_active=1
@@ -457,7 +489,10 @@ export function pendingSignals(
   const heard = [];
   /** @type {(Signal & {resident:{agentId:string,generation:string}})[]} */
   const arrivals = [];
+  /** @type {(Signal & {kind:"npc-hold-ready",crop:string})[]} */
+  const notices = [];
   for (const {
+    eventType,
     senderId,
     senderGeneration,
     text,
@@ -481,13 +516,24 @@ export function pendingSignals(
         ...(mentions && { mentions }),
         ...(priorityVisit && wakePlan && { wakePlan }),
       });
+    } else if (eventType === "astral.npc-hold-ready") {
+      const { crop, holdId } = JSON.parse(payload);
+      if (
+        db
+          .prepare(
+            `SELECT 1 FROM astral_npc_holds
+        WHERE id=? AND status='held' AND due_ms>(SELECT logical_ms FROM world)`,
+          )
+          .get(holdId)
+      )
+        notices.push({ ...signal, kind: "npc-hold-ready", crop });
     } else if (arrivedAgent && arrivedGeneration)
       arrivals.push({
         ...signal,
         resident: { agentId: arrivedAgent, generation: arrivedGeneration },
       });
   }
-  return { heard, arrivals };
+  return { heard, arrivals, notices };
 }
 
 /** @param {Database} db @param {string} agentId @param {string} generation @param {number[]} ids @param {DeliveryState} state */

@@ -142,6 +142,8 @@ const liveFiles = new Set([
   "astral-map.mjs",
   "astral-patterns.mjs",
   "astral-pixel-scene.mjs",
+  "astral-pixel-motion.mjs",
+  "astral-npc-view.mjs",
   "astral-place.mjs",
   "astral-sync.mjs",
   "astral-theme-art.mjs",

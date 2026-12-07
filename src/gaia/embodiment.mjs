@@ -1,7 +1,21 @@
 // @ts-check
 import { createHash, randomUUID } from "node:crypto";
-import { ADMIN_ROOM, PORCH, recordResidentMove } from "./resident-signals.mjs";
+import {
+  ADMIN_ROOM,
+  PORCH,
+  recordResidentMove,
+  recordWalkArrival,
+} from "./resident-signals.mjs";
 import { connectLivingToRoom } from "./community-routes.mjs";
+import { npcInteraction, npcInteractionResult } from "./astral-npcs.mjs";
+import {
+  activeAstralJourney,
+  finishAstralJourney,
+  interruptAstralJourney,
+  moveCommand,
+  planAstralMove,
+  setAstralAvatarPosition,
+} from "./astral-navigation.mjs";
 
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/;
 const CARE_MS = 1000;
@@ -14,13 +28,13 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {"open"|"knock"|"dnd"} DoorMode */
 /** @typedef {{id:string,place_id:string,version:number,room_id:string,generation:string|null,visit_epoch:number,resident_active:number}} Avatar */
 /** @typedef {{requestId:string,action:"room.door",mode:DoorMode}|{requestId:string,action:"room.answer",target:string,knockId:string,accept:boolean}|{requestId:string,action:"room.dismiss",target:string}} RoomAction */
-/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean}} RoomPolicy */
+/** @typedef {{current:(agentId:string,generation:string|null)=>boolean,canAnswer:(agentId:string)=>boolean,turnId?:string,npcPaused?:boolean,npcTalk?:{owner:string,epoch:number}}} RoomPolicy */
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
-/** @typedef {RoomAction|{requestId:string,action:"move"|"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
-/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string}} Receipt */
+/** @typedef {RoomAction|import("zod").infer<typeof npcInteraction>|import("zod").infer<typeof moveCommand>|{requestId:string,action:"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
+/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string,reservation?:{id:string,expiresAt:number,status?:"waiting"}}} Receipt */
 /** @typedef {{guest_agent_id:string,guest_generation:string,request_id:string}} KnockReceiptKey */
-/** @typedef {{action:Action["action"],target?:string,expectedVersion?:number,knockId?:string}} Affordance */
+/** @typedef {{action:Action["action"],target?:string,expectedVersion?:number,knockId?:string,operation?:string}} Affordance */
 
 export const roomDoorModes = /** @type {const} */ (["open", "knock", "dnd"]);
 export const roomKnockIdPattern = /^[0-9a-f]{64}$/;
@@ -45,6 +59,13 @@ export function normalizeAction(input) {
   )
     throw Error("GAIA_ACTION_INVALID");
   const fields = /** @type {Record<string,unknown>} */ (input);
+  if (fields.action === "npc.interact" || fields.action === "move") {
+    const parsed = (
+      fields.action === "move" ? moveCommand : npcInteraction
+    ).safeParse(fields);
+    if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
+    return parsed.data;
+  }
   const {
     requestId,
     action,
@@ -91,7 +112,7 @@ export function normalizeAction(input) {
     expectedVersion < 1
   )
     throw Error("GAIA_ACTION_INVALID");
-  if (action === "move" || action === "start-care")
+  if (action === "start-care")
     return { requestId, action, target, expectedVersion };
   if (action === "set-moisture" && typeof moist === "boolean")
     return { requestId, action, target, expectedVersion, moist };
@@ -261,6 +282,7 @@ export class Embodiment {
 
   /** @param {World} world @param {Avatar} avatar */
   #deactivate(world, avatar) {
+    interruptAstralJourney(this.db, avatar.id, world.logical_ms);
     this.db
       .prepare(
         "UPDATE avatars SET resident_active=0,visit_epoch=visit_epoch+1 WHERE entity_id=?",
@@ -341,6 +363,10 @@ export class Embodiment {
     const activity = this.#ownActivity(avatar.id);
     if (activity) this.#finish(activity, "interrupted", world.logical_ms, {});
     if (avatar.place_id === placeId) return;
+    interruptAstralJourney(this.db, avatar.id, world.logical_ms);
+    this.db
+      .prepare("DELETE FROM astral_avatar_positions WHERE avatar=?")
+      .run(avatar.id);
     this.#clearKnocks(world, avatar, avatar.place_id === avatar.room_id);
     this.db
       .prepare("UPDATE entities SET place_id=?,version=version+1 WHERE id=?")
@@ -352,6 +378,52 @@ export class Embodiment {
     });
     recordResidentMove(this.db, avatar.id, placeId, eventSeq);
     return eventSeq;
+  }
+
+  /** @param {World} world @param {Avatar} avatar @param {NonNullable<ReturnType<typeof planAstralMove>>} plan @param {string} requestId */
+  #arrive(world, avatar, plan, requestId) {
+    let eventSeq = this.#relocate(
+      world,
+      avatar,
+      plan.place,
+      requestId,
+      "avatar.moved",
+    );
+    if (eventSeq === undefined) {
+      this.db
+        .prepare("UPDATE entities SET version=version+1 WHERE id=?")
+        .run(avatar.id);
+      eventSeq = this.hooks.event(world.logical_ms, "astral.avatar-walked", {
+        entityId: avatar.id,
+        placeId: plan.place,
+        requestId,
+      });
+      if (plan.mode === "walk") recordWalkArrival(this.db, avatar.id, eventSeq);
+    }
+    setAstralAvatarPosition(this.db, avatar.id, plan.place, plan, eventSeq);
+    return eventSeq;
+  }
+
+  /** @param {World} world @param {string} id @param {number} at */
+  finishJourney(world, id, at) {
+    const avatar = this.db
+      .prepare("SELECT agent_id FROM avatars WHERE entity_id=?")
+      .get(id);
+    finishAstralJourney(
+      this.db,
+      at,
+      id,
+      (
+        /** @type {NonNullable<ReturnType<typeof planAstralMove>>} */ plan,
+        /** @type {string} */ requestId,
+      ) =>
+        this.#arrive(
+          { ...world, logical_ms: at },
+          this.requireAvatar(String(avatar?.agent_id)),
+          plan,
+          requestId,
+        ),
+    );
   }
 
   /** @param {World} world @param {string} agentId @param {string} destination @param {string} requestId */
@@ -508,7 +580,10 @@ export class Embodiment {
     const activity = this.#ownActivity(avatar.id);
     /** @type {Affordance[]} */
     const availableActions = [];
-    if (activity)
+    const journey = activeAstralJourney(this.db, avatar.id);
+    if (journey)
+      availableActions.push({ action: "cancel", target: journey.id });
+    else if (activity)
       availableActions.push({ action: "cancel", target: activity.id });
     else {
       for (const exit of exits)
@@ -615,6 +690,7 @@ export class Embodiment {
       })),
       availableActions,
       ...(activity && { activity: activityView(activity) }),
+      ...(journey && { journey }),
       facts,
     };
     return {
@@ -660,7 +736,12 @@ export class Embodiment {
     const stored = JSON.parse(existing.result);
     if (stored.domain !== undefined) throw Error("GAIA_ACTION_NOT_FOUND");
     const result = /** @type {Receipt} */ (stored);
-    if (result.status !== "running" || !result.activityId) return result;
+    if (
+      result.status !== "running" ||
+      !result.activityId ||
+      result.action === "move"
+    )
+      return result;
     const activity = /** @type {Activity|undefined} */ (
       this.db
         .prepare("SELECT * FROM activities WHERE id=? AND avatar_id=?")
@@ -701,13 +782,38 @@ export class Embodiment {
   }
 
   /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {RoomPolicy} policy
-   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"ownerAgentId">}
+   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"ownerAgentId"|"reservation">}
    */
   #execute(world, agentId, avatar, action, policy) {
     /** @param {string} reason @returns {{status:"rejected",reason:string}} */
     const reject = (reason) => ({ status: "rejected", reason });
     const at = world.logical_ms;
     const { requestId } = action;
+    if (action.action === "npc.interact") {
+      if (
+        !avatar.resident_active ||
+        !policy.current(agentId, avatar.generation) ||
+        (policy.npcTalk &&
+          (avatar.id !== policy.npcTalk.owner ||
+            avatar.visit_epoch !== policy.npcTalk.epoch))
+      )
+        return reject("GAIA_TARGET_UNAVAILABLE");
+      if (activeAstralJourney(this.db, avatar.id))
+        return reject("GAIA_ACTIVITY_BUSY");
+      return npcInteractionResult(
+        this.db,
+        {
+          avatar,
+          agentId,
+          place: avatar.place_id,
+          at,
+          paused: world.paused || policy.npcPaused,
+          turnId: policy.turnId,
+          fromTalk: Boolean(policy.npcTalk),
+        },
+        action,
+      );
+    }
     if (
       action.action === "room.door" ||
       action.action === "room.answer" ||
@@ -717,17 +823,56 @@ export class Embodiment {
     const { target } = action;
     const activity = this.#ownActivity(avatar.id);
     if (action.action === "cancel") {
+      if (activeAstralJourney(this.db, avatar.id)?.id === target) {
+        interruptAstralJourney(this.db, avatar.id, at);
+        return { status: "canceled", activityId: target };
+      }
       if (activity?.id !== target) return reject("GAIA_TARGET_UNAVAILABLE");
       const eventSeq = this.#finish(activity, "canceled", at, { requestId });
       return { status: "canceled", eventSeq, activityId: activity.id };
     }
     if (action.action === "move") {
-      if (!this.#exits(avatar).some(({ id }) => id === target))
-        return reject("GAIA_TARGET_UNAVAILABLE");
-      if (activity) return reject("GAIA_ACTIVITY_BUSY");
+      const direct = this.#exits(avatar).some(({ id }) => id === target);
+      if (activity || activeAstralJourney(this.db, avatar.id))
+        return reject("GAIA_ACTIVITY_BUSY");
       if (avatar.version !== action.expectedVersion)
         return reject("GAIA_VERSION_CONFLICT");
-      const room = this.privateRoom(target);
+      const room =
+        direct && typeof target === "string"
+          ? this.privateRoom(target)
+          : undefined;
+      if (!room) {
+        if (
+          !direct &&
+          (!avatar.resident_active ||
+            !policy.current(agentId, avatar.generation))
+        )
+          return reject("GAIA_TARGET_UNAVAILABLE");
+        const plan = planAstralMove(this.db, avatar, action, at, direct);
+        if (!plan) return reject("GAIA_TARGET_UNAVAILABLE");
+        if (plan.arrival > at) {
+          if (world.paused) return reject("GAIA_TARGET_UNAVAILABLE");
+          this.db
+            .prepare("INSERT INTO astral_avatar_journeys VALUES(?,?,?,?)")
+            .run(
+              avatar.id,
+              requestId,
+              plan.arrival,
+              JSON.stringify({
+                ...plan,
+                origin: avatar.place_id,
+                version: avatar.version,
+                started: at,
+              }),
+            );
+          return { status: "running", activityId: requestId };
+        }
+        return {
+          status: "succeeded",
+          eventSeq: this.#arrive(world, avatar, plan, requestId),
+        };
+      }
+      if (typeof target !== "string") return reject("GAIA_TARGET_UNAVAILABLE");
       if (room && room.ownerAgentId !== agentId) {
         if (
           !avatar.resident_active ||
@@ -776,7 +921,7 @@ export class Embodiment {
       );
       return { status: "succeeded", eventSeq };
     }
-    const [entity] = this.#visibleEntities(avatar, agentId, target);
+    const [entity] = this.#visibleEntities(avatar, agentId, action.target);
     if (!entity || !["plant", "potted-plant"].includes(entity.kind))
       return reject("GAIA_TARGET_UNAVAILABLE");
     if (activity || this.targetBusy(entity.id))

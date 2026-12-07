@@ -522,6 +522,55 @@ body:has(#astral-home:not([hidden])) {
 .astral-pixel-residents button:focus-visible {
   outline: 2px solid #fff2b8;
 }
+.astral-pixel-residents .astral-shop-sign {
+  color: #f4e4c2;
+  background: #55452e;
+  border: 1px solid #9d8251;
+  min-height: 20px;
+  aspect-ratio: auto;
+  box-shadow: 2px 2px #231b18b3;
+  font: 600 12px monospace;
+}
+.astral-pixel-bubbles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.astral-pixel-bubbles span {
+  position: absolute;
+  max-width: min(14rem, 45%);
+  transform: translate(-50%, -100%);
+  padding: 5px 9px;
+  color: #3d2e2b;
+  background: #fff5dc;
+  border: 1px solid #926e58;
+  border-radius: 5px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.astral-npc-card {
+  margin-top: 14px;
+  padding: 14px;
+  background: #30263e;
+  border: 1px solid var(--astral-line);
+  border-radius: 8px;
+}
+.astral-npc-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.astral-npc-heading h3 {
+  margin: 0;
+}
+.astral-npc-status {
+  color: #e9d3a8;
+}
+.astral-npc-card button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .astral-stage svg [role="button"] {
   cursor: pointer;
 }

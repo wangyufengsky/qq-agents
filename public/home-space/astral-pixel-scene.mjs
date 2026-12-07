@@ -3,8 +3,16 @@ import {
   pixelHeight,
   pixelSymbols,
   pixelWidth,
+  pixelWalkable,
   tileSize,
 } from "./astral-tiles.mjs";
+import {
+  bubbleDelay,
+  tileCenter,
+  visualFrame,
+  visualPath,
+} from "./astral-pixel-motion.mjs";
+import { npcIllustrations } from "./astral-npc-view.mjs";
 
 const pixelScenes = new WeakMap();
 
@@ -67,6 +75,7 @@ export function renderAstralPixelScene(
   }
 
   const layers = { ground: [], standing: [], overhead: [] };
+  const walkable = pixelWalkable(blueprint);
   const lights = [];
   const prefabs = new Map(
     blueprint.definitions.map((prefab) => [prefab.id, prefab]),
@@ -97,6 +106,9 @@ export function renderAstralPixelScene(
   }
   const tiles = blueprint.tiles;
   let residents = [];
+  let npcs = [];
+  let atmosphere = place;
+  const actors = new Map();
   let ready = Promise.resolve();
   let elapsed = 0,
     phase = pixelPhase,
@@ -108,7 +120,6 @@ export function renderAstralPixelScene(
     output.imageSmoothingEnabled = false;
     output.clearRect(0, 0, width, height);
     output.drawImage(buffer, 0, 0, width, height);
-    if (phase === "afternoon") return;
     if (phase === "dusk") {
       const dusk = output.createLinearGradient(0, 0, 0, height);
       dusk.addColorStop(0, "rgba(164,82,84,0.20)");
@@ -116,9 +127,30 @@ export function renderAstralPixelScene(
       output.fillStyle = dusk;
     } else
       output.fillStyle =
-        phase === "morning" ? "rgba(255,224,178,0.10)" : "rgba(18,28,58,0.46)";
-    output.fillRect(0, 0, width, height);
-    if (phase === "morning") return;
+        {
+          dawn: "rgba(255,214,170,0.14)",
+          morning: "rgba(255,228,185,0.08)",
+          night: "rgba(18,28,58,0.46)",
+        }[phase] ?? "transparent";
+    if (phase !== "afternoon") output.fillRect(0, 0, width, height);
+    if (["drizzle", "storm"].includes(atmosphere.weather)) {
+      output.fillStyle = "rgba(58,78,102,0.18)";
+      output.fillRect(0, 0, width, height);
+      output.fillStyle = "rgba(187,212,230,0.55)";
+      const tick = Math.floor(elapsed / 100);
+      for (let i = 0; i < 10; i++) {
+        const x = (i * 37 + tick * 2) % pixelWidth;
+        const y = (i * 29 + tick * 6) % pixelHeight;
+        for (let step = 0; step < 4; step++)
+          output.fillRect(
+            (x + Math.floor(step / 2)) * multiplier,
+            (y + step) * multiplier,
+            multiplier,
+            multiplier,
+          );
+      }
+    }
+    if (phase !== "dusk" && phase !== "night") return;
     output.globalCompositeOperation = "lighter";
     const strength = phase === "night" ? 0.54 : 0.36;
     for (const light of lights) {
@@ -167,16 +199,36 @@ export function renderAstralPixelScene(
       paint.drawImage(sprites.get(ref), x * tileSize, y * tileSize);
     paint.clearRect(0, 0, pixelWidth, pixelHeight);
     layers.ground.forEach(drawPart);
-    const ordered = [...layers.standing, ...residents].sort(
+    const fixtures = atmosphere.shopSign
+      ? layers.standing.filter(({ id }) => !npcIllustrations.has(id))
+      : layers.standing;
+    const spritesForNpcs = npcs.flatMap((actor) => {
+      const parts = prefabs.get(actor.sprite)?.parts ?? [];
+      const cart =
+        actor.id === "npc:seed-keeper" && actor.state !== "settling"
+          ? (prefabs.get(blueprint.access.cart?.ref)?.parts ?? [])
+          : [];
+      return [
+        ...parts,
+        ...cart.map((part) => ({ ...part, at: [part.at[0] + 1, part.at[1]] })),
+      ].map((part) => ({
+        id: actor.id,
+        ref: part.ref,
+        sortY: actor.y,
+        x: (actor.x - tileSize / 2) / tileSize + part.at[0],
+        y: (actor.y - tileSize / 2 - (actor.hop ?? 0)) / tileSize + part.at[1],
+      }));
+    });
+    const ordered = [...fixtures, ...residents, ...spritesForNpcs].sort(
       (a, b) => a.sortY - b.sortY || a.id.localeCompare(b.id),
     );
-    for (const { ref, x, y, image } of ordered) {
+    for (const { ref, x, y, image, hop = 0 } of ordered) {
       if (ref) {
         drawPart({ ref, x, y });
         continue;
       }
       if (image?.complete && image.naturalWidth)
-        paint.drawImage(image, 140, 0, 360, 360, x - 8, y - 14, 16, 16);
+        paint.drawImage(image, 140, 0, 360, 360, x - 8, y - 14 - hop, 16, 16);
       else {
         paint.fillStyle = "#f4d894";
         paint.fillRect(x - 3, y - 8, 6, 8);
@@ -186,33 +238,153 @@ export function renderAstralPixelScene(
       }
     }
     layers.overhead.forEach(drawPart);
+    if (shop && atmosphere.shopSign) {
+      const [x, y] = tileCenter(shop.at);
+      paint.fillStyle = "#533d32";
+      paint.fillRect(x - 21, y - 17, 14, 9);
+      paint.fillStyle = atmosphere.shopSign.includes("营业")
+        ? "#9cbc79"
+        : atmosphere.shopSign.includes("清点")
+          ? "#dfa761"
+          : atmosphere.shopSign.includes("打烊")
+            ? "#8f9bad"
+            : "#8bd4c4";
+      paint.fillRect(x - 19, y - 15, 10, 5);
+    }
     present();
   }
 
   const entry = blueprint.anchors.find(
     ({ id }) => id === blueprint.access.entry,
   );
-  const buttons = document.createElement("div");
+  const shop = blueprint.anchors.find(({ id }) => id === "seed-shop");
+  const controls = document.createElement("div");
+  const bubbles = document.createElement("div");
+  const sign = document.createElement("button");
   if (onActivate && !preview) {
-    buttons.className = "astral-pixel-residents";
-    root.append(buttons);
+    controls.className = "astral-pixel-residents";
+    bubbles.className = "astral-pixel-bubbles";
+    sign.className = "astral-shop-sign";
+    sign.type = "button";
+    sign.onclick = () => onActivate("npc:seed-keeper");
+    controls.append(sign);
+    root.append(controls, bubbles);
   }
-  function updateResidents(next) {
-    const focused = document.activeElement?.dataset.residentId;
-    buttons.replaceChildren();
+  const window = document.defaultView;
+  const reduced = window?.matchMedia("(prefers-reduced-motion: reduce)");
+  const time = () => window?.performance.now() ?? 0;
+  const instant = () =>
+    preview || !onActivate || reduced?.matches || document.hidden;
+  function position(node, x, y) {
+    if (!node) return;
+    node.style.left = (100 * x) / pixelWidth + "%";
+    node.style.top = (100 * y) / pixelHeight + "%";
+  }
+  function updateActor(entry, positionAt, kind) {
+    const id = kind + ":" + entry.id;
+    const previous = actors.get(id);
+    const goal = entry.at;
+    const motion =
+      goal && visualPath(walkable, previous, goal, time(), instant());
+    const [x, y] = positionAt;
+    const actor = Object.assign(previous ?? { id, bubbleSeq: 0 }, {
+      sprite: entry.sprite,
+      state: entry.state,
+      goal,
+      end: positionAt,
+      motion,
+      ...(motion ? {} : { x, y, hop: 0 }),
+    });
+    actors.set(id, actor);
+    if (!actor.button && controls.parentNode) {
+      const button = document.createElement("button");
+      button.type = "button";
+      if (kind === "resident") button.dataset.residentId = entry.id;
+      else button.dataset.npcId = entry.id;
+      button.setAttribute("aria-label", entry.name ?? entry.label);
+      button.title = entry.name ?? entry.label;
+      button.onclick = () => onActivate(id);
+      controls.append(button);
+      actor.button = button;
+    }
+    position(actor.button, actor.x, actor.y - 6);
+    return actor;
+  }
+  function acceptBubble(actor, message) {
+    if (!bubbles.parentNode || !message?.text || message.seq <= actor.bubbleSeq)
+      return;
+    actor.bubbleSeq = message.seq;
+    const now = time();
+    actor.pending = {
+      ...message,
+      until:
+        now +
+        (actor.motion
+          ? bubbleDelay(visualFrame(actor.motion, now).remaining)
+          : 0),
+    };
+  }
+  function step(now, snap = false) {
+    for (const actor of actors.values()) {
+      if (actor.motion) {
+        const frame = snap ? { remaining: 0 } : visualFrame(actor.motion, now);
+        [actor.x, actor.y] = frame.remaining ? frame.at : actor.end;
+        actor.hop = frame.hop ?? 0;
+        if (!frame.remaining) actor.motion = undefined;
+        position(actor.button, actor.x, actor.y - 6);
+      }
+      if (
+        actor.pending &&
+        (snap || !actor.motion || actor.pending.until <= now)
+      ) {
+        const label = actor.bubble ?? document.createElement("span");
+        label.textContent = actor.pending.text;
+        if (!label.parentNode) bubbles.append(label);
+        actor.bubble = label;
+        actor.expires = now + 4500;
+        actor.pending = undefined;
+      }
+      if (actor.bubble && actor.expires <= now) {
+        actor.bubble.remove();
+        actor.bubble = undefined;
+      }
+      position(actor.bubble, actor.x, actor.y - 15);
+      actor.sortY = actor.y;
+    }
+    root.toggleAttribute("data-astral-moving", activeMotion());
+  }
+  const activeMotion = () =>
+    [...actors.values()].some(({ motion, pending }) => motion || pending);
+  function updateActivity(next) {
+    atmosphere = next;
+    phase = next.dayPhase ?? pixelPhase;
+    sign.hidden = !next.shopSign;
+    if (next.shopSign) {
+      const at = shop?.at;
+      if (at) {
+        const [x, y] = tileCenter(at);
+        position(sign, x - 14, y - 10);
+        sign.setAttribute("aria-label", next.shopSign);
+        sign.title = next.shopSign;
+        sign.textContent = next.shopSign.includes("打烊")
+          ? "闭"
+          : next.shopSign.includes("营业")
+            ? "开"
+            : "牌";
+      }
+    }
+    const roster = next.residents ?? [];
     const pending = [];
     const gap = 28;
     const columns = Math.max(
       1,
       Math.min(
-        next.length,
-        Math.max(4, Math.ceil(Math.sqrt(next.length * 1.7))),
+        roster.length,
+        Math.max(4, Math.ceil(Math.sqrt(roster.length * 1.7))),
       ),
     );
-    const rows = Math.ceil(next.length / columns);
-    const [entryX, entryY] = entry.at.map(
-      (cell) => cell * tileSize + tileSize / 2,
-    );
+    const rows = Math.ceil(roster.length / columns);
+    const [entryX, entryY] = tileCenter(entry.at);
     const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
     const xSpan = (columns - 1) * gap;
     const ySpan = (Math.max(rows, 1) - 1) * gap;
@@ -221,31 +393,61 @@ export function renderAstralPixelScene(
     const startY = south
       ? clamp(entryY, 16 + ySpan, pixelHeight - 14)
       : clamp(entryY, 16, pixelHeight - 14 - ySpan);
-    residents = next.map((resident, i) => {
-      // Residency is still place-wide. The marker is anchored to the entrance
-      // for display and does not assign an avatar a tile in the world.
-      const x = startX + (i % columns) * gap;
-      const y = startY + Math.floor(i / columns) * gap * (south ? -1 : 1);
+    const groups = new Map();
+    for (const resident of roster) {
+      if (!resident.at) continue;
+      const cell = resident.at.join(",");
+      if (!groups.has(cell)) groups.set(cell, []);
+      groups.get(cell).push(resident.id);
+    }
+    residents = roster.map((resident, i) => {
+      const [x, y] = resident.at
+        ? tileCenter(resident.at)
+        : [
+            startX + (i % columns) * gap,
+            startY + Math.floor(i / columns) * gap * (south ? -1 : 1),
+          ];
+      const group = resident.at && groups.get(resident.at.join(","));
+      const offset =
+        group?.length > 1
+          ? (group.indexOf(resident.id) / (group.length - 1) - 0.5) * 14
+          : 0;
+      const actor = updateActor(resident, [x + offset, y], "resident");
       const url = astralPetPortrait(resident);
-      const image = url && document.createElement("img");
-      if (image) {
-        image.src = url;
-        pending.push(image.decode().catch(() => {}));
+      if (actor.url !== url) {
+        actor.url = url;
+        actor.image = url && document.createElement("img");
+        if (actor.image) {
+          actor.image.src = url;
+          pending.push(actor.image.decode().catch(() => {}));
+        }
       }
-      if (buttons.parentNode) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.dataset.residentId = resident.id;
-        button.setAttribute("aria-label", resident.name);
-        button.title = resident.name;
-        button.style.left = (100 * x) / pixelWidth + "%";
-        button.style.top = (100 * (y - 6)) / pixelHeight + "%";
-        button.onclick = () => onActivate("resident:" + resident.id);
-        buttons.append(button);
-        if (focused === resident.id) button.focus({ preventScroll: true });
-      }
-      return { id: resident.id, sortY: y, x, y, image };
+      return actor;
     });
+    npcs = (next.npcs ?? [])
+      .filter(({ at, state }) => at && state !== "closed")
+      .map((npc) => {
+        const [x, y] = tileCenter(npc.at);
+        const actor = updateActor(
+          npc,
+          [x, npc.state === "roost" ? y - 3 * tileSize : y],
+          "npc",
+        );
+        acceptBubble(actor, npc.bubble);
+        return actor;
+      });
+    const summary = next.chatSummary;
+    const actor = actors.get("resident:" + summary?.speaker?.agentId);
+    if (actor && Date.now() - summary.lastAtMs < 12000)
+      acceptBubble(actor, { seq: summary.lastSeq, text: summary.preview });
+    const live = new Set([...residents, ...npcs].map(({ id }) => id));
+    for (const [id, actor] of actors)
+      if (!live.has(id)) {
+        actor.button?.remove();
+        actor.bubble?.remove();
+        actors.delete(id);
+      }
+    step(time(), instant());
     draw(true);
     ready = Promise.all(pending).then(() => {
       root.toggleAttribute(
@@ -256,17 +458,21 @@ export function renderAstralPixelScene(
     });
   }
   resize(pixelScale);
-  updateResidents(place.residents ?? []);
+  updateActivity(place);
   pixelScenes.set(root, {
-    updateResidents,
+    updateActivity,
+    updateResidents: (residents) =>
+      updateActivity({ ...atmosphere, residents }),
+    activeMotion,
     ready: () => ready,
     resize(scale) {
       if (scale !== multiplier) resize(scale);
     },
-    advance(ms) {
-      phase = astralPixelPhase();
+    advance(ms, now, snap = false, moving = false) {
+      phase = atmosphere.dayPhase ?? astralPixelPhase();
       elapsed = ms;
-      draw();
+      step(now, snap);
+      draw(moving || snap || ["drizzle", "storm"].includes(atmosphere.weather));
     },
   });
   return root;
@@ -276,17 +482,21 @@ export function updateAstralPixelResidents(root, residents) {
   pixelScenes.get(root).updateResidents(residents);
 }
 
+export function updateAstralPixelActivity(root, place) {
+  pixelScenes.get(root).updateActivity(place);
+}
+
 export function astralPixelReady(root) {
   return pixelScenes.get(root)?.ready();
 }
 
 export function bindAstralPixelScene(root) {
   const scene = pixelScenes.get(root);
-  const frame = root.parentElement;
+  const container = root.parentElement;
   const window = root.ownerDocument.defaultView;
   const resize = () => {
     const dpr = window.devicePixelRatio;
-    const width = frame.clientWidth;
+    const width = container.clientWidth;
     const fit = Math.min(
       width / pixelWidth,
       (window.innerHeight * 0.67) / pixelHeight,
@@ -304,18 +514,38 @@ export function bindAstralPixelScene(root) {
     root.style.translate = snap(box.left) + "px " + snap(box.top) + "px";
   };
   const observer = new window.ResizeObserver(resize);
-  observer.observe(frame);
+  observer.observe(container);
   window.addEventListener("resize", resize);
   resize();
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const start = window.performance.now();
+  let frame;
+  const animate = (now) => {
+    frame = undefined;
+    if (root.ownerDocument.hidden) return;
+    scene.advance(now - start, now, reduced.matches, true);
+    if (scene.activeMotion()) frame = window.requestAnimationFrame(animate);
+  };
   const timer = window.setInterval(() => {
-    if (!root.ownerDocument.hidden)
-      scene.advance(reduced.matches ? 0 : window.performance.now() - start);
+    if (root.ownerDocument.hidden) return;
+    const now = window.performance.now();
+    if (frame === undefined)
+      scene.advance(reduced.matches ? 0 : now - start, now, reduced.matches);
+    if (!reduced.matches && frame === undefined && scene.activeMotion())
+      frame = window.requestAnimationFrame(animate);
   }, 100);
+  const visibility = () => {
+    if (root.ownerDocument.hidden) {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      frame = undefined;
+    } else scene.advance(0, window.performance.now(), true);
+  };
+  root.ownerDocument.addEventListener("visibilitychange", visibility);
   return () => {
     observer.disconnect();
     window.removeEventListener("resize", resize);
     window.clearInterval(timer);
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+    root.ownerDocument.removeEventListener("visibilitychange", visibility);
   };
 }

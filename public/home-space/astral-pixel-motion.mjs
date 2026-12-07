@@ -1,0 +1,46 @@
+import { pixelPath, tileSize } from "./astral-tiles.mjs";
+
+export function tileCenter([x, y]) {
+  return [x * tileSize + tileSize / 2, y * tileSize + tileSize / 2];
+}
+
+export function visualPath(walkable, previous, goal, now, instant) {
+  if (
+    instant ||
+    !previous ||
+    (previous.goal?.[0] === goal[0] && previous.goal?.[1] === goal[1])
+  )
+    return instant ? undefined : previous?.motion;
+  const cell = [
+    Math.floor(previous.x / tileSize),
+    Math.floor(previous.y / tileSize),
+  ];
+  const points = pixelPath(walkable, cell, goal);
+  if (!points || points.length < 2) return undefined;
+  return {
+    points: [[previous.x, previous.y], ...points.slice(1).map(tileCenter)],
+    startedAt: now,
+    duration: Math.min(1600, Math.max(220, (points.length - 1) * 222)),
+  };
+}
+
+export function visualFrame({ points, startedAt, duration }, now) {
+  const elapsed = Math.max(0, now - startedAt);
+  if (elapsed >= duration) return { at: points.at(-1), remaining: 0 };
+  const progress = (elapsed / duration) * (points.length - 1);
+  const segment = Math.floor(progress);
+  const weight = progress - segment;
+  const before = points[segment];
+  const after = points[segment + 1];
+  return {
+    at: before.map((value, i) =>
+      Math.round(value + (after[i] - value) * weight),
+    ),
+    hop: Math.floor(Math.sin(weight * Math.PI) * 1.5),
+    remaining: points.length - 1 - segment,
+  };
+}
+
+export function bubbleDelay(remaining) {
+  return remaining > 0 && remaining <= 2 ? 550 : 0;
+}

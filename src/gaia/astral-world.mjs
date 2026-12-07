@@ -22,6 +22,19 @@ import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { roomDoorModes } from "./embodiment.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
 import { publicBlueprintKey, routeAnchorIds } from "./astral-topology.mjs";
+import {
+  astralAdminOwner,
+  astralAtmosphere,
+  astralGardenNpcs,
+  astralNpcViews,
+  astralShopSign,
+  bindAstralMarket,
+} from "./astral-npcs.mjs";
+import { gardenPauseReason } from "../home/garden-console.mjs";
+import {
+  astralAvatarPosition,
+  validateAstralFooting,
+} from "./astral-navigation.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,name:string,art:string|null}} Resident */
@@ -47,7 +60,7 @@ function occupants(runtime, db, placeId) {
   for (const row of db
     .prepare(
       `
-    SELECT a.agent_id,a.room_id,e.place_id FROM avatars a
+    SELECT a.agent_id,a.room_id,e.place_id,e.id AS avatar_id FROM avatars a
     JOIN entities e ON e.id=a.entity_id
     JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation AND h.active=1
     WHERE a.resident_active=1 AND (? IS NULL OR e.place_id=?)
@@ -58,7 +71,16 @@ function occupants(runtime, db, placeId) {
     const role = byRole.get(id);
     if (!role || !runtime.config.gaia.avatarRoles.includes(id)) continue;
     roles.set(id, {
-      resident: { id, name: role.name, art: ownerArt(runtime, role) },
+      resident: {
+        id,
+        name: role.name,
+        art: ownerArt(runtime, role),
+        ...astralAvatarPosition(
+          db,
+          String(row.avatar_id),
+          String(row.place_id),
+        ),
+      },
       roomId: String(row.room_id),
       placeId: String(row.place_id),
     });
@@ -240,6 +262,8 @@ export function astralGardenPlace(runtime) {
       ...garden,
       facilities: [...garden.facilities, ...placedItems(db, "garden")],
       residents: atPlace(occupants(runtime, db), "garden"),
+      npcs: astralGardenNpcs(db),
+      ...worldAtmosphere(db),
     };
   });
 }
@@ -296,6 +320,9 @@ export function astralCurrentPublicIsland(runtime, agentId) {
         ...furnishings(runtime, area.kind),
         residents: atPlace(occupants(runtime, db, id), id),
         facilities: placedItems(db, id),
+        npcs: astralNpcViews(db, id),
+        shopSign: astralShopSign(db, id),
+        ...worldAtmosphere(db),
       },
       islandSource: { worldId, placeId: id },
       locationVersion: Number(location.version),
@@ -325,6 +352,14 @@ export function isPublicAstralIslandSource(runtime, source) {
 }
 
 const mapBuiltInPlaces = ["living", "garden", "study", PORCH, ADMIN_ROOM];
+
+/** @param {Db} db */
+function worldAtmosphere(db) {
+  const logical = Number(
+    db.prepare("SELECT logical_ms FROM world").get()?.logical_ms ?? 0,
+  );
+  return astralAtmosphere(db, logical);
+}
 
 /** @param {Db} db */
 function mapSlots(db) {
@@ -444,6 +479,7 @@ export function astralWorld(
     );
     const roles = occupants(runtime, db);
     const slots = mapSlots(db);
+    const atmosphere = worldAtmosphere(db);
     const livingExists = db
       .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
       .get();
@@ -489,6 +525,14 @@ export function astralWorld(
           ...garden,
           ...(garden && { cropIds: gardenCropIds(db) }),
           facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
+          ...(!owner &&
+            !adminRoom && {
+              ...atmosphere,
+              npcs: garden
+                ? astralGardenNpcs(db, astralAdminOwner)
+                : astralNpcViews(db, id, astralAdminOwner),
+              shopSign: astralShopSign(db, id),
+            }),
           residents: atPlace(roles, id).filter(
             ({ id: agentId }) => !adminRoom || (world && door.isHere(agentId)),
           ),
@@ -534,6 +578,8 @@ export function astralWorld(
       }));
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
+      atmosphere,
+      marketPaused: Boolean(gardenPauseReason(runtime)),
       entryPlaceId: visible.has("living") ? "living" : null,
       places,
       homeRooms,
@@ -620,9 +666,12 @@ export function savePublicBlueprint(runtime, input) {
     (value) => {
       const id = data.placeId;
       const requiredAnchors = routeAnchorIds(db, id);
-      if (value === null && !requiredAnchors.length) return value;
+      if (value === null && !requiredAnchors.length) {
+        validateAstralFooting(db, id, null);
+        return value;
+      }
       const kind = findArea(id) ? id : "island";
-      return validateSavedBlueprint(value, {
+      const blueprint = validateSavedBlueprint(value, {
         allowGrid: kind === "island",
         requiredAnchors,
         skinKeys: astralSkinKeys(kind, {
@@ -633,6 +682,8 @@ export function savePublicBlueprint(runtime, input) {
           facilityKinds: placedItems(db, id).map(({ kind }) => kind),
         }),
       });
+      validateAstralFooting(db, id, blueprint.grid ? blueprint : null);
+      return blueprint;
     },
     runtime.now(),
     {
@@ -645,6 +696,7 @@ export function savePublicBlueprint(runtime, input) {
           throw Error("HOME_WRITE_DENIED");
       },
       afterWrite(_key, _data, receipt) {
+        bindAstralMarket(db, data.placeId, receipt.layout);
         db.prepare(
           `INSERT INTO events(at_ms,type,payload,place_id)
         SELECT logical_ms,'habitat.astral-design-changed',?,? FROM world`,

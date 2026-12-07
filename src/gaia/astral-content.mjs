@@ -45,7 +45,14 @@ const personality = z.union([
 const character = {
   traits: personality.optional(),
   actions: actions.optional(),
+  persona: z.string().min(1).max(200).optional(),
 };
+const routine = z.strictObject({
+  hour: z.number().int().min(0).max(23),
+  activity: z.enum(["closed", "trade", "settling", "forage", "roost"]),
+  anchor: anchorRef,
+  rainAnchor: anchorRef.optional(),
+});
 const point = z.tuple([z.number().int(), z.number().int()]);
 const prefab = z.strictObject({
   id,
@@ -87,6 +94,22 @@ export const astralContentSchemas = {
         kind: z.enum(["human", "animal"]).default("human"),
         template: id.optional(),
         ...character,
+        routine: z.array(routine).min(1).max(24).optional(),
+        sprite: id.optional(),
+        trade: z
+          .strictObject({
+            cropId: id,
+            capacity: z.number().int().positive(),
+            restockHour: z.number().int().min(0).max(23),
+          })
+          .optional(),
+        forage: z
+          .strictObject({
+            food: id,
+            reward: id,
+            giftEvery: z.number().int().min(2).max(20),
+          })
+          .optional(),
       }),
     ),
   }),
@@ -287,6 +310,26 @@ export function validateAstralContent(input) {
   }
   const resolvedCharacters = [];
   for (const entry of characters.values()) {
+    if (entry.routine) {
+      const hours = entry.routine.map(({ hour }) => hour);
+      if (
+        hours[0] !== 0 ||
+        hours.some((hour, i) => i > 0 && hour <= hours[i - 1])
+      )
+        throw Error("character · 日程须从 0 时开始并按时序排列");
+      for (const { anchor, rainAnchor } of entry.routine)
+        for (const reference of [anchor, rainAnchor])
+          if (
+            reference &&
+            reference !== "garden/garden" &&
+            !anchors.has(reference)
+          )
+            throw Error("character · 无效日程位置 " + reference);
+    }
+    if (entry.sprite && !prefabs.has(entry.sprite))
+      throw Error("character · 无效角色外观 " + entry.sprite);
+    if (entry.forage && entry.kind !== "animal")
+      throw Error("character · 只有动物使用觅食配置");
     const template = entry.template && templates.get(entry.template);
     if (entry.template && !template)
       throw Error("character · 未知模板 " + entry.template);
@@ -305,6 +348,7 @@ export function validateAstralContent(input) {
         throw Error("character · " + entry.id + " 需要二性格配置");
       resolvedCharacters.push({
         ...entry,
+        persona: entry.persona ?? (template ? template.persona : undefined),
         traits: selection,
         traitPairs: legalTraitPairs(selection, entry.id),
         actions,

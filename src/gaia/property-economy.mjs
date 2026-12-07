@@ -53,6 +53,24 @@ export function gardenReceiptActorMatches(db, agentId, generation, recorded) {
 
 export const legacyGardenReplay = Symbol("legacyGardenReplay");
 
+/** @param {Db} db @param {string} agentId @param {string} turnId */
+export function gardenTurnUsed(db, agentId, turnId) {
+  return Number(
+    db
+      .prepare(
+        `SELECT
+    (SELECT count(*) FROM property_garden_actions WHERE actor_kind='agent'
+     AND actor_id=? AND turn_id=? AND action<>'set_board_note')
+    + (SELECT count(*) FROM avatar_receipts r JOIN avatars a ON a.entity_id=r.avatar_id
+       WHERE a.agent_id=? AND json_extract(r.result,'$.npcTurn')=?) AS used`,
+      )
+      .get(agentId, turnId, agentId, turnId)?.used,
+  );
+}
+
+/** @param {{enabled:boolean,market:boolean}} crop */
+export const gardenSeedAvailable = (crop) => crop.enabled && crop.market;
+
 /** @param {unknown} saved @param {unknown} recorded */
 export function replayGardenActionReceipt(saved, recorded) {
   const result = { ...JSON.parse(String(saved)), replayed: true };

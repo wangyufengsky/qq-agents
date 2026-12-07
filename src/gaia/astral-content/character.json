@@ -3,6 +3,7 @@
   "templates": [
     {
       "id": "market-host",
+      "persona": "经营自己的摊位，听懂客人的需要，按柜台真实余货和账本回话。",
       "traits": { "from": ["warm", "curious", "kind"] }
     }
   ],
@@ -11,7 +12,31 @@
       "id": "seed-keeper",
       "label": "花籽杂货铺掌柜",
       "template": "market-host",
-      "traits": ["optimistic", "kind"]
+      "traits": ["optimistic", "kind"],
+      "sprite": "merchant-figure",
+      "trade": { "cropId": "hydrangea", "capacity": 2, "restockHour": 6 },
+      "routine": [
+        { "hour": 0, "activity": "closed", "anchor": "tide-market/seed-shop" },
+        {
+          "hour": 6,
+          "activity": "trade",
+          "anchor": "tide-market/seed-shop",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 12,
+          "activity": "trade",
+          "anchor": "garden/garden",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 18,
+          "activity": "settling",
+          "anchor": "tide-market/seed-shop",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        { "hour": 20, "activity": "closed", "anchor": "tide-market/seed-shop" }
+      ]
     },
     {
       "id": "tea-host",
@@ -21,7 +46,29 @@
     {
       "id": "tail-bird",
       "label": "缺半根尾羽的小鸟",
-      "kind": "animal"
+      "kind": "animal",
+      "sprite": "tail-bird",
+      "forage": {
+        "food": "strawberry",
+        "reward": "strawberry",
+        "giftEvery": 3
+      },
+      "routine": [
+        { "hour": 0, "activity": "roost", "anchor": "tide-market/old-elm" },
+        {
+          "hour": 6,
+          "activity": "forage",
+          "anchor": "garden/garden",
+          "rainAnchor": "tide-market/old-elm"
+        },
+        {
+          "hour": 15,
+          "activity": "forage",
+          "anchor": "tide-market/old-elm",
+          "rainAnchor": "tide-market/old-elm"
+        },
+        { "hour": 18, "activity": "roost", "anchor": "tide-market/old-elm" }
+      ]
     }
   ]
 }

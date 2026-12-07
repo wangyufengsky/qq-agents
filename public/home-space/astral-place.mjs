@@ -7,6 +7,7 @@ import {
 import { doorLabel } from "./astral-admin-chat.mjs";
 import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
+import { buildNpcCardModel } from "./astral-npc-view.mjs";
 import {
   byId,
   element,
@@ -140,6 +141,206 @@ export function createAstralPlace({
   const directoryFeedback = element("p", { role: "status" });
   directory.append(directoryFeedback);
   let placeView, gardenArt, sceneCleanup, hallPageNumber;
+  let activeNpcId;
+  let npcCommand;
+  const npcActionLabels = {
+    talk: "搭话",
+    reserve: "留一包",
+    buy: "买一包",
+    collect: "取预留",
+    feed: "喂一颗草莓",
+  };
+
+  async function useNpc(place, id, operation) {
+    const token = data.authorizedToken();
+    if (!token || npcCommand?.sending) return;
+    if (
+      npcCommand &&
+      (npcCommand.place !== place ||
+        npcCommand.id !== id ||
+        npcCommand.operation !== operation)
+    ) {
+      placeView.npcFeedback.textContent = "上一笔尚未确认，请用原按钮重试。";
+      return;
+    }
+    npcCommand ??= { place, id, operation, requestId: crypto.randomUUID() };
+    const sent = npcCommand;
+    sent.sending = true;
+    try {
+      const response = await fetch("/api/gaia/astral-npc", {
+        method: "POST",
+        headers: { "x-admin-token": token, "content-type": "application/json" },
+        body: JSON.stringify({
+          placeId: place,
+          command: {
+            action: "npc.interact",
+            target: id,
+            operation,
+            requestId: sent.requestId,
+          },
+        }),
+      });
+      if (response.status === 401 || response.status === 403) {
+        npcCommand = undefined;
+        data.hideAccess();
+        return;
+      }
+      const receipt = await response.json();
+      const reason = receipt.reason ?? receipt.error;
+      if (
+        npcCommand === sent &&
+        (receipt.status || (reason && reason !== "GAIA_BACKLOG_PENDING"))
+      )
+        npcCommand = undefined;
+      await data.refresh();
+      if (routePlace() !== place || activeNpcId !== id || !placeView) return;
+      placeView.npcFeedback.textContent =
+        receipt.status === "succeeded"
+          ? (receipt.message ??
+            (receipt.reservation?.status === "waiting"
+              ? "缺货待补，补货后会确认留货。"
+              : operation === "reserve"
+                ? "留货已记账。"
+                : operation === "collect"
+                  ? "预留已结清。"
+                  : "已完成。"))
+          : ({
+              GARDEN_BALANCE_LOW: "花园余额不足。",
+              GARDEN_STOCK_UNAVAILABLE: "可用库存已用完。",
+              GAIA_NPC_HOLD_UNAVAILABLE: "预留已经取走或过期。",
+              GAIA_BACKLOG_PENDING: "时钟正在追赶，请沿用原按钮重试。",
+              GAIA_TARGET_UNAVAILABLE: "现在无法办理，请查看店门牌。",
+            }[reason] ?? "这次操作暂未完成。");
+    } catch {
+      if (placeView && routePlace() === place)
+        placeView.npcFeedback.textContent = "回执尚未确认，请用原按钮重试。";
+    } finally {
+      sent.sending = false;
+    }
+  }
+
+  function syncNpcCard(world, place) {
+    const { npcPanel, npcButtons, npcDetails, npcFeedback } = placeView;
+    const visible = (place.npcs ?? []).map(({ id, label }) => ({ id, label }));
+    if (place.shopSign && !visible.some(({ id }) => id === "seed-keeper"))
+      visible.unshift({ id: "seed-keeper", label: "花籽杂货铺门牌" });
+    const buttonsKey = JSON.stringify(visible);
+    if (buttonsKey !== placeView.npcListKey) {
+      npcButtons.replaceChildren(
+        ...visible.map(({ id, label }) => {
+          const button = element("button", { type: "button" }, label);
+          button.onclick = () => openNpc(id);
+          return button;
+        }),
+      );
+      placeView.npcListKey = buttonsKey;
+    }
+    const model = activeNpcId && buildNpcCardModel(world, place, activeNpcId);
+    npcPanel.hidden = !visible.length && !model;
+    npcDetails.hidden = !model;
+    const key = JSON.stringify(model);
+    if (!model || placeView.npcKey === key) return;
+    placeView.npcKey = key;
+    const focused = document.activeElement?.dataset.npcOperation;
+    const close = element(
+      "button",
+      { type: "button", "aria-label": "关闭常驻角色卡" },
+      "关闭",
+    );
+    close.onclick = () => {
+      activeNpcId = undefined;
+      npcFeedback.textContent = "";
+      syncNpcCard(world, place);
+      npcButtons.querySelector("button")?.focus();
+    };
+    const title = element("h3", {}, model.label);
+    const head = element("div", { class: "astral-npc-heading" });
+    head.append(title, close);
+    const status = element(
+      "p",
+      { class: "astral-npc-status", "aria-live": "polite" },
+      [model.state, model.location].filter(Boolean).join(" · "),
+    );
+    const reservations = (model.holds ?? []).map(
+      ({ status, name, cropId, notice }) =>
+        element(
+          "li",
+          {},
+          (name ?? cropId) +
+            " · " +
+            {
+              held: "已留货",
+              collected: "已结清",
+              expired: "已过期",
+              waiting: "等待补货",
+            }[status] +
+            (notice ? " · " + notice : ""),
+        ),
+    );
+    const actions = element("div", { class: "astral-actions" });
+    for (const [operation, allowed] of Object.entries(model.actions)) {
+      const button = element(
+        "button",
+        { type: "button", "data-npc-operation": operation },
+        operation === "reserve" && !model.offer?.quantity
+          ? "缺货待补"
+          : npcActionLabels[operation],
+      );
+      button.disabled = !allowed;
+      button.onclick = () => void useNpc(place.id, model.id, operation);
+      actions.append(button);
+    }
+    const holds = element("ul", { class: "astral-list" });
+    holds.append(...reservations);
+    npcDetails.replaceChildren(head, status);
+    if (model.sign) npcDetails.append(element("p", {}, model.sign));
+    if (!model.local)
+      npcDetails.append(
+        element(
+          "a",
+          { href: astralHref(model.placeId) },
+          "前往" + model.location,
+        ),
+      );
+    if (reservations.length) npcDetails.append(holds);
+    if (model.offer?.price != null)
+      npcDetails.append(
+        element(
+          "p",
+          {},
+          model.offer.name +
+            " · " +
+            model.offer.price +
+            " 元 / 包 · 余 " +
+            model.offer.quantity +
+            " 包",
+        ),
+      );
+    if (model.bubble) npcDetails.append(element("p", {}, model.bubble.text));
+    if (model.familiarity)
+      npcDetails.append(
+        element(
+          "p",
+          {},
+          model.familiarity.interactions >= 2
+            ? "它认得你的脚步。"
+            : "它已经收过你给的草莓。",
+        ),
+      );
+    npcDetails.append(actions, npcFeedback);
+    if (focused)
+      npcDetails
+        .querySelector(`[data-npc-operation="${CSS.escape(focused)}"]`)
+        ?.focus({ preventScroll: true });
+  }
+
+  function openNpc(id) {
+    activeNpcId = id;
+    placeView.npcFeedback.textContent = "";
+    const current = data.current;
+    const place = current.viewPlaces.get(placePage.dataset.placeId);
+    if (place) syncNpcCard(current.world, place);
+  }
 
   function visit(id, owner) {
     const { viewPlaces } = data.current;
@@ -295,7 +496,7 @@ export function createAstralPlace({
     return { parent, areas, neighbors };
   }
 
-  function updatePlaceActivity(place, { scene: renderer }) {
+  function updatePlaceActivity(place, { scene: renderer, world }) {
     for (const button of placeView.privateDoor?.children ?? [])
       button.setAttribute(
         "aria-pressed",
@@ -314,7 +515,8 @@ export function createAstralPlace({
     if (residents !== placeView.residents) {
       const { scene, attendees, residentList, nobody } = placeView;
       const oldPets = scene.querySelector("[data-astral-pet]");
-      renderer.updateAstralSceneResidents(scene, place.residents);
+      if (!scene.classList.contains("astral-pixel-scene"))
+        renderer.updateAstralSceneResidents(scene, place.residents);
       const newPets = scene.querySelector("[data-astral-pet]");
       if (Boolean(oldPets) !== Boolean(newPets)) {
         sceneCleanup?.();
@@ -353,6 +555,18 @@ export function createAstralPlace({
       nobody.hidden = Boolean(place.residents.length);
       placeView.residents = residents;
     }
+    const activity = JSON.stringify([
+      place.npcs,
+      place.weather,
+      place.dayPhase,
+      place.shopSign,
+      place.chatSummary,
+      residents,
+    ]);
+    if (activity !== placeView.activity) {
+      renderer.updateAstralSceneActivity(placeView.scene, place);
+      placeView.activity = activity;
+    }
 
     const { door } = place;
     placeView.door.hidden = !door;
@@ -362,6 +576,7 @@ export function createAstralPlace({
         placeView.sign.textContent = label;
     }
     updateChatPreview();
+    syncNpcCard(world, place);
   }
 
   function privateDoorControl(place) {
@@ -494,6 +709,10 @@ export function createAstralPlace({
       shared: true,
       gardenArt,
       onActivate(action, detail) {
+        if (action.startsWith("npc:")) {
+          openNpc(action.slice(4));
+          return;
+        }
         const { world, places, viewPlaces } = data.current;
         if (action.startsWith("resident:") && places.has(place.id)) {
           const id = action.slice(9);
@@ -553,6 +772,12 @@ export function createAstralPlace({
     });
     stage.append(scene);
     const aside = element("aside", { class: "astral-place-aside" });
+    const npcPanel = panel("常驻角色");
+    const npcButtons = element("div", { class: "astral-actions" });
+    const npcDetails = element("div", { class: "astral-npc-card" });
+    const npcFeedback = element("p", { role: "status" });
+    npcPanel.append(npcButtons, npcDetails);
+    aside.append(npcPanel);
     const door = panel("管理员门牌");
     const sign = element("p");
     door.append(sign);
@@ -572,6 +797,10 @@ export function createAstralPlace({
       attendees,
       nobody,
       residentList,
+      npcPanel,
+      npcButtons,
+      npcDetails,
+      npcFeedback,
     };
     if (data.current.places.has(place.id)) {
       const preview = panel("现场对话");
@@ -773,6 +1002,10 @@ export function createAstralPlace({
   function update(id, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
+    if (enteringPlace) {
+      activeNpcId = undefined;
+      npcCommand = undefined;
+    }
     let heading;
     let place = current.viewPlaces.get(id);
     if (!place) {
@@ -796,6 +1029,10 @@ export function createAstralPlace({
         connectionId,
         ownerStatus,
         chatSummary,
+        npcs,
+        weather,
+        dayPhase,
+        shopSign,
         ...layout
       } = place;
       const structure = JSON.stringify([

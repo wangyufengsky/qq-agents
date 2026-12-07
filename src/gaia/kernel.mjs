@@ -39,6 +39,7 @@ import {
   residentsAt,
 } from "./resident-signals.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
+import { astralWeather, refreshAstralWeather } from "./astral-npcs.mjs";
 
 const MAX_BATCH = 1000;
 
@@ -263,6 +264,18 @@ export class WorldKernel {
   residentPresence(agentId) {
     return this.readSnapshot(() =>
       residentPresence(this.db, this.#world().id, agentId),
+    );
+  }
+
+  /** @param {string} agentId */
+  residentTraveling(agentId) {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM astral_avatar_journeys j
+      JOIN avatars a ON a.entity_id=j.avatar WHERE a.agent_id=?`,
+        )
+        .get(agentId),
     );
   }
 
@@ -609,7 +622,7 @@ export class WorldKernel {
       return this.#embodiment.act(
         world,
         agentId,
-        avatar,
+        this.#embodiment.requireAvatar(agentId),
         action,
         replay.digest,
         policy,
@@ -664,6 +677,15 @@ export class WorldKernel {
             !event.type.startsWith("society.") &&
             !event.type.startsWith("creation.") &&
             !event.type.startsWith("resident.") &&
+            ![
+              "astral.npc-reserved",
+              "astral.npc-reservation-waiting",
+              "astral.npc-traded",
+              "astral.npc-addressed",
+              "astral.bird-fed",
+            ].includes(event.type) &&
+            (event.type !== "astral.npc-hold-ready" ||
+              event.entityId === view.avatar.id) &&
             event.placeId === view.place.id &&
             (event.entityId === null ||
               visible.has(/** @type {string} */ (event.entityId))),
@@ -846,10 +868,19 @@ export class WorldKernel {
         due.id === CULTIVATED_CALENDAR_JOB
       ) {
         if (!this.#cultivatedCalendar) throw Error("GAIA_RULE_STATE_INVALID");
+        const market = this.db.prepare("SELECT 1 FROM astral_market").get();
+        const previousWeather = market && astralWeather(this.db)?.kind;
         settleCultivatedCalendar(
           this.db,
           due.dueMs,
           this.#cultivatedCalendar.settle,
+        );
+        if (market) refreshAstralWeather(this.db, due.dueMs, previousWeather);
+      } else if (due.kind === "astral-journey") {
+        this.#embodiment.finishJourney(
+          world,
+          due.id,
+          Math.max(settledAt, due.dueMs),
         );
       } else {
         // A world created by an older runner can contain a late extension

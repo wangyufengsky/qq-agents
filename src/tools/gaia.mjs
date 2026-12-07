@@ -7,6 +7,8 @@ import {
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
+import { npcInteraction } from "../gaia/astral-npcs.mjs";
+import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   gaiaDefinitions,
   gaiaObservationSchema,
@@ -15,7 +17,7 @@ import {
 } from "./gaia-definitions.mjs";
 
 /** @typedef {import("zod").infer<typeof import("../core/config.mjs").configSchema>} Config */
-/** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean,worldTurn?:any}} ctx @param {string} name @param {unknown} args */
+/** @param {import("../core/runtime.mjs").Runtime} runtime @param {{agentId:string,conversation:string,desktopUnified?:boolean,worldTurn?:any,turnId?:string}} ctx @param {string} name @param {unknown} args */
 export function gaiaTool(runtime, ctx, name, args) {
   const available = () =>
     gaiaToolAvailable(
@@ -71,6 +73,26 @@ export function gaiaTool(runtime, ctx, name, args) {
       : result;
   }
   if (name === "gaia_act") {
+    const npc = npcInteraction.safeParse(args);
+    if (npc.success) {
+      if (npc.data.text) {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, npc.data.text);
+      }
+      if (npc.data.operation !== "talk" && !ctx.turnId)
+        throw Error("GARDEN_TURN_REQUIRED");
+      const result = runtime.gaia.actFor(ctx.agentId, npc.data, {
+        turnId: ctx.turnId,
+        npcPaused: Boolean(gardenPauseReason(runtime)),
+      });
+      return offerWorldExperience(
+        runtime,
+        ctx,
+        name,
+        result,
+        () => available() && currentWorldExperience(runtime, ctx, name, result),
+      );
+    }
     const build = creationSceneCommandSchema.safeParse(args);
     if (build.success)
       return sourcedOutput(
@@ -113,16 +135,26 @@ export function gaiaTool(runtime, ctx, name, args) {
       );
   }
   if (name === "gaia_observe") {
-    const { itemAfter } = gaiaObservationSchema.parse(args);
-    const view = runtime.gaia.observeFor(ctx.agentId, ctx, itemAfter);
-    return offerWorldExperience(runtime, ctx, name, view, () => {
-      try {
-        runtime.assertActive(ctx);
-        return available() && runtime.gaia.sameLocalVisibility(ctx, view);
-      } catch {
-        return false;
-      }
-    });
+    const { view, output } = runtime.gaia.modelObservation(
+      ctx.agentId,
+      ctx,
+      gaiaObservationSchema.parse(args),
+    );
+    return offerWorldExperience(
+      runtime,
+      ctx,
+      name,
+      view,
+      () => {
+        try {
+          runtime.assertActive(ctx);
+          return available() && runtime.gaia.sameLocalVisibility(ctx, view);
+        } catch {
+          return false;
+        }
+      },
+      output,
+    );
   }
   if (name === "gaia_action_status") {
     const { requestId } = /** @type {{requestId:string}} */ (args);

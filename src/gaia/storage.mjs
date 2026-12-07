@@ -11,6 +11,8 @@ import { migrateEcology } from "./ecology-storage.mjs";
 import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
 import { astralTopologySchema } from "./astral-topology.mjs";
+import { astralNpcSchema } from "./astral-npcs.mjs";
+import { astralNavigationSchema } from "./astral-navigation.mjs";
 
 import { residentSchema } from "./resident-signals.mjs";
 import { worldDoorSchema } from "./world-door.mjs";
@@ -257,6 +259,8 @@ export function openWorldDatabase(
     db.exec(
       gardenHistorySchema +
         astralTopologySchema +
+        astralNpcSchema +
+        astralNavigationSchema +
         `
       CREATE INDEX IF NOT EXISTS events_place_speech ON events(place_id,seq) WHERE type='resident.spoke';`,
     );
