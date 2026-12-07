@@ -171,6 +171,27 @@ test("publishing the pixel market drives the live scene and the current-island P
     .locator('.astral-tile-overlay[data-kind="candidate"] span')
     .first()
     .waitFor();
+  const renamePalette = async (before, after) => {
+    const latest = astralCurrentPublicIsland(f.runtime, f.ctx.agentId).place;
+    const drawing = structuredClone(latest.blueprint);
+    drawing.palette.find(({ id }) => id === before).id = after;
+    const { blueprintRevision } = savePublicBlueprint(f.runtime, {
+      placeId,
+      expectedRevision: latest.blueprintRevision,
+      requestId: randomUUID(),
+      blueprint: drawing,
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    return blueprintRevision;
+  };
+  await renamePalette("wood", "wood-local");
+  await diy.getByText(/图纸已变化，草稿仍保留/).waitFor();
+  assert.equal(
+    await diy.getByRole("button", { name: "发布布置" }).isEnabled(),
+    false,
+  );
+  await diy.getByRole("button", { name: "用当前图纸重新预览" }).click();
+  await diy.getByText("预览就绪。").waitFor();
   await diy.getByRole("button", { name: "发布布置" }).click();
   await page.waitForFunction(
     () => !document.querySelector(".astral-diy-panel").open,
@@ -179,17 +200,28 @@ test("publishing the pixel market drives the live scene and the current-island P
   await diy.getByRole("button", { name: "自绘店招与小旗" }).click();
   await diy.getByLabel("插槽").selectOption("shop.sign:seed-shop");
   await diy.getByRole("button", { name: "颜色 f", exact: true }).click();
-  await diy
-    .getByRole("button", { name: "第 1 列，第 1 行", exact: true })
-    .click();
+  const pixel = diy.getByRole("button", {
+    name: "第 1 列，第 1 行",
+    exact: true,
+  });
+  await pixel.click();
+  const color = await pixel.evaluate((cell) => cell.style.backgroundColor);
+  await renamePalette("wood-dark", "wood-dark-local");
+  await diy.getByText(/图纸已变化，草稿仍保留/).waitFor();
+  assert.equal(
+    await pixel.evaluate((cell) => cell.style.backgroundColor),
+    color,
+  );
   await diy.getByRole("button", { name: "预览画稿" }).click();
   await diy.getByText("预览就绪。").waitFor();
   await diy.getByRole("button", { name: "发布布置" }).click();
   await page.waitForFunction(
     () => !document.querySelector(".astral-diy-panel").open,
   );
+  const revision = await renamePalette("gold", "gold-local");
   const placed = astralCurrentPublicIsland(f.runtime, f.ctx.agentId).place;
-  assert.equal(placed.blueprintRevision, 3);
+  assert.equal(placed.blueprintRevision, 6);
+  assert.equal(placed.blueprintRevision, revision);
   const bench = placed.blueprint.objects.find(
     ({ ref }) => ref === "diy-sea-bench",
   );
@@ -299,7 +331,7 @@ test("publishing the pixel market drives the live scene and the current-island P
     { id: "sample-craft", kind: "craft", label: "手作台" },
   ]);
   assert.equal(image(shot).place.blueprint, undefined);
-  assert.equal(image(shot).place.blueprintRevision, 3);
+  assert.equal(image(shot).place.blueprintRevision, revision);
   const receiptBytes = Buffer.byteLength(shot.content[0].text);
   assert.ok(receiptBytes < 4000);
   t.diagnostic(`pixel photo receipt: ${receiptBytes} UTF-8 bytes`);
@@ -412,6 +444,69 @@ test("publishing the pixel market drives the live scene and the current-island P
   await page.getByRole("button", { name: "清除图纸" }).click();
   await page.getByText("航路仍引用锚点「pier」。请保留该锚点。").waitFor();
   await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+  await page.evaluate(
+    async ({ token, placeId }) => {
+      const projection = await fetch("/api/gaia/astral-world", {
+        headers: { "x-admin-token": token },
+      }).then((response) => response.json());
+      const place = projection.places.find(({ id }) => id === placeId);
+      // Both merchants use the same tea stall anchor on rainy afternoons.
+      const npcs = place.npcs
+        .filter(({ offer }) => offer)
+        .map((npc) => ({
+          ...npc,
+          at: [13, 4],
+          state: "trade",
+          anchor: "tea-stall",
+        }));
+      const { updateAstralSceneActivity } =
+        await import("/home-space/astral-scene.mjs");
+      updateAstralSceneActivity(
+        document.querySelector("#astral-place .astral-pixel-scene"),
+        {
+          ...place,
+          weather: "drizzle",
+          npcs,
+        },
+      );
+    },
+    { token, placeId },
+  );
+  const seed = scene.locator("[data-npc-id='seed-keeper']");
+  const pastry = scene.locator("[data-npc-id='pastry-chef']");
+  assert.notEqual(
+    await seed.evaluate((node) => node.style.left),
+    await pastry.evaluate((node) => node.style.left),
+  );
+  for (const [hotspot, label] of [
+    [seed, "花籽杂货铺掌柜"],
+    [pastry, "暖炉点心师"],
+  ]) {
+    await hotspot.click();
+    await card.getByText(label, { exact: true }).waitFor();
+    await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
+  }
+  await diy.getByText("岛屿布置", { exact: true }).click();
+  await diy.getByRole("button", { name: "暖光路灯" }).click();
+  await diy.getByText("预览就绪。").waitFor();
+  await diy.getByRole("button", { name: "发布布置" }).click();
+  await page.waitForFunction(
+    () => !document.querySelector(".astral-diy-panel").open,
+  );
+  const lamp = astralCurrentPublicIsland(
+    f.runtime,
+    f.ctx.agentId,
+  ).place.blueprint.objects.find(({ ref }) => ref === "diy-warm-lamp");
+  await diy.getByText("岛屿布置", { exact: true }).click();
+  await diy.getByLabel("已摆放的摆件").selectOption(lamp.id);
+  const movePreview = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/api/gaia/astral-diy") &&
+      request.postDataJSON().command.operation === "move",
+  );
+  await diy.getByRole("button", { name: "挪动", exact: true }).click();
+  assert.equal((await movePreview).postDataJSON().command.at, "path");
+  await diy.getByText("预览就绪。").waitFor();
   assert.deepEqual(errors, []);
 });
 

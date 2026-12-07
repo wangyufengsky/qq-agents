@@ -23,6 +23,7 @@ import {
   pixelSymbols,
   pixelWalkable,
   validatePixelBlueprint,
+  validateAstralTiles,
 } from "../../public/home-space/astral-tiles.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { astralAvatarPosition } from "./astral-navigation.mjs";
@@ -269,15 +270,35 @@ export function validateAstralMarketDesign(db, placeId, blueprint) {
       : [];
   });
   if (!existing && !eligible.some(({ entry }) => entry.trade)) return [];
+  const geometry = astralGeometry(blueprint);
+  const required = eligible
+    .filter(
+      ({ entry }) =>
+        registered.has(entry.id) ||
+        (!existing &&
+          entry.trade &&
+          entry.routine[0].anchor.split("/")[1] === blueprint.access.cart?.to),
+    )
+    .flatMap((entry) => entry.required);
   try {
-    validatePixelBlueprint(astralGeometry(blueprint), [
-      ...new Set(eligible.flatMap(({ required }) => required)),
-    ]);
+    validatePixelBlueprint(geometry, [...new Set(required)]);
   } catch (cause) {
     throw Error("HOME_SCENE_INVALID", { cause });
   }
-  return eligible.flatMap(({ entry }) =>
-    registered.has(entry.id) ? [] : [entry],
+  const pending = eligible.filter(({ entry }) => !registered.has(entry.id));
+  if (!pending.length) return [];
+  // An older island may already use a prospective anchor name for a decorative marker.
+  const layout = validateAstralTiles(
+    geometry,
+    new Set(pending.flatMap((entry) => entry.required)),
+  );
+  const unreachable = new Set(
+    layout.blocked.flatMap(({ id, reason }) =>
+      reason === "unreachable" ? [id] : [],
+    ),
+  );
+  return pending.flatMap(({ entry, required }) =>
+    required.some((id) => unreachable.has(id)) ? [] : [entry],
   );
 }
 
@@ -945,12 +966,18 @@ export function astralOwnHolds(db, owner) {
   const rows = /** @type {Hold[]} */ (
     db
       .prepare(
-        `SELECT h.id,npc_id AS npcId,crop_id AS cropId,price,due_ms AS expiresAt,status,
+        `WITH own AS (
+        SELECT h.id,npc_id AS npcId,crop_id AS cropId,price,due_ms AS expiresAt,status,
           CASE WHEN c.hold_id IS NOT NULL AND h.status='held' THEN '补货后已确认留货，可找商人领取。' END AS notice
         FROM astral_npc_holds h LEFT JOIN astral_npc_confirmations c ON c.hold_id=h.id WHERE owner=?
+        )
+        SELECT * FROM own WHERE status='held' AND expiresAt>(SELECT logical_ms FROM world)
         UNION ALL SELECT id,npc_id,crop_id,price,due_ms,'waiting',NULL FROM astral_npc_waits
         WHERE owner=? AND due_ms>(SELECT logical_ms FROM world)
-        ORDER BY expiresAt DESC LIMIT 5`,
+        UNION ALL SELECT * FROM (
+          SELECT * FROM own WHERE status!='held' ORDER BY expiresAt DESC,id LIMIT 5
+        )
+        ORDER BY expiresAt DESC,id`,
       )
       .all(owner, owner)
   );

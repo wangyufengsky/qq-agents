@@ -226,8 +226,9 @@ export function compactAstralObservation(
     .filter(({ action }) => action === "npc.interact")
     .map(({ target, operation }) => target + "/" + operation);
   const reservations = view.astral.reservations
-    .slice(0, 2)
-    .map(({ cropId, status, expiresAt, notice }) => ({
+    .filter(({ status }) => status === "held" || status === "waiting")
+    .map(({ npcId, cropId, status, expiresAt, notice }) => ({
+      npcId,
       cropId,
       status,
       expiresAt,

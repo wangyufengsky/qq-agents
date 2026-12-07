@@ -122,8 +122,12 @@ function installPrefab(board, type) {
           [...line]
             .map((symbol) => {
               if (symbol === ".") return symbol;
-              const color = palette[pixelSymbols.indexOf(symbol)];
+              const position = pixelSymbols.indexOf(symbol);
+              const color = palette[position];
               let index = board.palette.findIndex(({ id }) => id === color.id);
+              if (index < 0)
+                index = board.palette.findIndex(({ hex }) => hex === color.hex);
+              if (index < 0 && board.palette[position]) index = position;
               if (index < 0 && board.palette.length < pixelSymbols.length) {
                 index = board.palette.length;
                 board.palette.push(color);
@@ -285,7 +289,15 @@ export function applyAstralDiy(
     const surface = surfaces(board, shops, author.flag).find(
       (entry) => entry.id === key,
     );
-    if (!surface) throw Error("GAIA_TARGET_UNAVAILABLE");
+    if (!surface) {
+      if (
+        command.operation === "paint" &&
+        key === author.flag &&
+        flagPins(board).length
+      )
+        throw Error("GAIA_ASTRAL_FLAG_SLOTS_FULL");
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+    }
     if (command.operation === "paint") {
       if (
         key.startsWith("flag:") &&
@@ -298,7 +310,7 @@ export function applyAstralDiy(
       if (
         pixels?.some((line) =>
           [...line].some(
-            (symbol) => !Object.hasOwn(palette, symbol === "." ? "6" : symbol),
+            (symbol) => symbol !== "." && !Object.hasOwn(palette, symbol),
           ),
         )
       )

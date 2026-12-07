@@ -2,6 +2,7 @@
 import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
 import { createHash } from "node:crypto";
 import { containsCredential } from "../core/secrets.mjs";
+import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { z } from "zod";
 import { HomeStore } from "../home/store.mjs";
 import { residentArt } from "../home/resident-art.mjs";
@@ -713,7 +714,10 @@ function validatePublicLayout(runtime, db, id, value) {
           allowGrid: kind === "island",
           requiredAnchors,
           skinKeys:
-            kind === "island"
+            value &&
+            typeof value === "object" &&
+            "grid" in value &&
+            value.grid !== undefined
               ? undefined
               : astralSkinKeys(kind, {
                   furnitureIds: layoutTemplates(runtime, kind).flatMap(
@@ -851,6 +855,8 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
         world.observe(ctx.agentId).place.id !== id
       )
         throw Error("HOME_WRITE_DENIED");
+      if (store.hasRequestOutside(key, fingerprint, "astral-public:*"))
+        throw Error("HOME_REQUEST_CONFLICT");
     }
   };
   const { expectedRevision, dryRun, requestId } = command;
@@ -903,6 +909,26 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
             ),
           }),
         };
+      });
+    if (ctx)
+      withImmediateTransaction(db, () => {
+        beforeWrite();
+        const digest = createHash("sha256")
+          .update(JSON.stringify(command))
+          .digest("hex");
+        const bound = db
+          .prepare(
+            "SELECT scene_key,digest FROM habitat_astral_diy_scope WHERE request_id=?",
+          )
+          .get(fingerprint);
+        if (bound && (bound.scene_key !== key || bound.digest !== digest))
+          throw Error("HOME_REQUEST_CONFLICT");
+        if (!bound)
+          db.prepare("INSERT INTO habitat_astral_diy_scope VALUES(?,?,?)").run(
+            fingerprint,
+            key,
+            digest,
+          );
       });
     const result = store.commit(
       key,

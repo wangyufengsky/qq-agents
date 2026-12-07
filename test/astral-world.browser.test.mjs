@@ -986,6 +986,36 @@ test("public design protects drafts, reconciles concurrent changes and restores 
   }, token);
   await launcher.click();
   assert.doesNotMatch(await field.inputValue(), /one-login-draft/);
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  const island = saveAstralTopology(runtime, {
+    action: "create-island",
+    from: "living",
+    name: "外观测试岛",
+    requestId: crypto.randomUUID(),
+  }).placeId;
+  await page.goto(base + "/home-space/#place/" + encodeURIComponent(island));
+  await launcher.click();
+  const invalid = { ...draft, skins: { "invented-skin": "wood-bench" } };
+  await field.fill(JSON.stringify(invalid));
+  await preview.click();
+  assert.match(await status.textContent(), /未知的家具 ID、作物 ID 或设施种类/);
+  const put = (blueprint) =>
+    fetch(base + "/api/gaia/astral-blueprint", {
+      method: "PUT",
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      body: JSON.stringify({
+        placeId: island,
+        requestId: crypto.randomUUID(),
+        expectedRevision: 0,
+        blueprint,
+      }),
+    });
+  assert.equal((await put(invalid)).status, 400);
+  const valid = { ...draft, skins: { bench: "wood-bench" } };
+  await field.fill(JSON.stringify(valid));
+  await preview.click();
+  assert.match(await status.textContent(), /预览已更新/);
+  assert.equal((await put(valid)).status, 200);
 });
 
 test("root login opens Astral World and the explicit console survives history and deep links", async (t) => {

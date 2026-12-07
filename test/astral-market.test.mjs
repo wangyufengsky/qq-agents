@@ -4,7 +4,12 @@ import test from "node:test";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
-import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
+import {
+  publicBlueprintKey,
+  saveAstralTopology,
+} from "../src/gaia/astral-topology.mjs";
+import { HomeStore } from "../src/home/store.mjs";
+import { validateSavedBlueprint } from "../src/home/astral-layout.mjs";
 import { astralWorld, savePublicBlueprint } from "../src/gaia/astral-world.mjs";
 import { marketPlace, runAstralNpcTurn } from "../src/gaia/astral-npcs.mjs";
 import {
@@ -921,6 +926,16 @@ test("DIY keeps flag ownership, private places and time-limited public notes wit
     (await edit(a, 3, { ...flag, pixels: null })).blueprintRevision,
     4,
   );
+  assert.equal((await edit(a, 4, flag)).blueprintRevision, 5);
+  assert.equal(
+    (await edit(b, 5, { ...flag, slot: "flag:" + b })).blueprintRevision,
+    6,
+  );
+  await f.move(c, f.island);
+  await assert.rejects(
+    () => edit(c, 6, { ...flag, slot: "flag:" + c, dryRun: true }),
+    /GAIA_ASTRAL_FLAG_SLOTS_FULL/,
+  );
 });
 
 test("the garden and market share action budgets and retain sold-price holds after a crop is disabled", async (t) => {
@@ -964,6 +979,169 @@ test("the garden and market share action budgets and retain sold-price holds aft
   withImmediateTransaction(db, () => garden.expandSettings(settings));
   assert.equal((await writeNpc("buy")).reason, "GARDEN_SEED_UNAVAILABLE");
   assert.equal((await writeNpc("collect")).status, "succeeded");
+});
+
+test("legacy optional shore markers do not prevent a market from reopening", async (t) => {
+  const f = setup(t, { draft: true });
+  const legacy = structuredClone(f.board);
+  const shop = legacy.anchors.find(({ id }) => id === "pastry-shop");
+  legacy.anchors = legacy.anchors.filter((anchor) => anchor !== shop);
+  f.publish(legacy);
+  f.advance(8 * HOUR);
+  await f.move(a, "tide-market/seed-shop");
+  const hold = await f.interact(a, "reserve");
+  assert.equal(hold.status, "succeeded");
+  const old = f.world();
+  // Record a blueprint that was legal before the new merchant used this ID.
+  const published = validateSavedBlueprint(
+    {
+      ...legacy,
+      anchors: [...legacy.anchors, { ...shop, at: [0, 11], required: false }],
+    },
+    { allowGrid: true },
+  );
+  new HomeStore(old.db).commit(
+    publicBlueprintKey(f.island),
+    {
+      expectedRevision: 1,
+      requestId: randomUUID(),
+      layout: published,
+    },
+    null,
+    (layout) => layout,
+    f.runtime.now(),
+  );
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  const world = f.world();
+  assert.notEqual(world, old);
+  assert.equal(marketPlace(world.db), f.island);
+  assert.equal((await f.seeMerchant(a)).holds[0].id, hold.reservation.id);
+  assert.equal(
+    world.db.prepare("SELECT 1 FROM astral_npcs WHERE id='pastry-chef'").get(),
+    undefined,
+  );
+  assert.equal(f.publish(f.board, 2).blueprintRevision, 3);
+  assert.ok(
+    world.db.prepare("SELECT 1 FROM astral_npcs WHERE id='pastry-chef'").get(),
+  );
+});
+
+test("a committed DIY request stays bound to its authorized island", async (t) => {
+  const f = setup(t);
+  const other = saveAstralTopology(f.runtime, {
+    action: "create-island",
+    from: f.island,
+    requestId: randomUUID(),
+    name: "隔海广场",
+  }).placeId;
+  savePublicBlueprint(f.runtime, {
+    placeId: other,
+    requestId: randomUUID(),
+    expectedRevision: 0,
+    blueprint: f.board,
+  });
+  await f.move(a, f.island);
+  const command = {
+    action: "astral.diy",
+    operation: "place",
+    kind: "warm-lamp",
+    at: "path",
+    requestId: randomUUID(),
+    expectedRevision: 1,
+  };
+  const placed = await f.act(a, command);
+  assert.equal(placed.status, "succeeded");
+  assert.deepEqual(await f.act(a, command), placed);
+  await assert.rejects(
+    () => f.act(a, { ...command, kind: "wood-sign" }),
+    /HOME_REQUEST_CONFLICT/,
+  );
+  const stale = { ...command, requestId: randomUUID() };
+  assert.equal((await f.act(a, stale)).reason, "HOME_REVISION_CONFLICT");
+  await f.move(a, other);
+  await assert.rejects(() => f.act(a, command), /HOME_REQUEST_CONFLICT/);
+  await assert.rejects(() => f.act(a, stale), /HOME_REQUEST_CONFLICT/);
+  assert.equal((await f.call(a, "gaia_observe", {})).diy.blueprintRevision, 1);
+});
+
+test("active holds survive five newer closed orders from another shop", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  await f.move(a, "tide-market/seed-shop");
+  const active = await f.interact(a, "reserve");
+  assert.equal(active.status, "succeeded");
+  for (const [day, orders] of [3, 2].entries()) {
+    f.advance(day * DAY + 8 * HOUR);
+    await f.move(a, "tide-market/pastry-shop");
+    for (let i = 0; i < orders; i++) {
+      assert.equal(
+        (await f.interact(a, "reserve", randomUUID(), "pastry-chef")).status,
+        "succeeded",
+      );
+      assert.equal(
+        (await f.interact(a, "collect", randomUUID(), "pastry-chef")).status,
+        "succeeded",
+      );
+    }
+  }
+  await f.move(b, "tide-market/pastry-shop");
+  assert.equal(
+    (await f.interact(b, "buy", randomUUID(), "pastry-chef")).status,
+    "succeeded",
+  );
+  const wait = await f.interact(a, "reserve", randomUUID(), "pastry-chef");
+  assert.equal(wait.reservation.status, "waiting");
+  await f.move(a, "tide-market/seed-shop");
+  const brief = await f.call(a, "gaia_observe", { detail: "l0" });
+  assert.deepEqual(
+    brief.my.reservations.map(({ npcId, status }) => [npcId, status]),
+    [
+      ["pastry-chef", "waiting"],
+      [merchant, "held"],
+    ],
+  );
+  const details = await f.call(a, "gaia_observe", {
+    detail: "l1",
+    focus: "npc",
+  });
+  assert.equal(
+    details.reservations.filter(({ status }) => status === "collected").length,
+    5,
+  );
+  assert.equal(
+    details.npcs.find(({ id }) => id === merchant).holds[0].id,
+    active.reservation.id,
+  );
+  const world = astralWorld(f.runtime);
+  const place = world.places.find(({ id }) => id === f.island);
+  // The interaction card receives the same per-owner hold slice as the local view.
+  const ownNpc = {
+    ...place.npcs.find(({ id }) => id === merchant),
+    holds: details.npcs.find(({ id }) => id === merchant).holds,
+  };
+  const ownPlace = { ...place, npcs: [ownNpc] };
+  assert.equal(
+    buildNpcCardModel({ ...world, places: [ownPlace] }, ownPlace, merchant)
+      .actions.collect,
+    true,
+  );
+  assert.equal((await f.interact(a, "collect")).cropId, "hydrangea");
+});
+
+test("both merchants share the configured tea stall while it rains", (t) => {
+  const f = setup(t, { rain: true });
+  f.advance(15 * HOUR + 30_000);
+  const npcs = astralWorld(f.runtime).places.find(
+    ({ id }) => id === f.island,
+  ).npcs;
+  assert.deepEqual(
+    npcs.filter(({ offer }) => offer).map(({ anchor, at }) => [anchor, at]),
+    [
+      ["tea-stall", [13, 4]],
+      ["tea-stall", [13, 4]],
+    ],
+  );
 });
 
 test("the configured pastry shop joins an existing market and keeps both stores' cross-day ledgers separate", async (t) => {

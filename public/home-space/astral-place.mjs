@@ -639,7 +639,7 @@ export function createAstralPlace({
     dot.hidden = !chatPage.unread(placeId);
   }
 
-  function renderPlace(place, navigation, hall) {
+  function renderPlace(place, navigation, hall, previousDiy) {
     placePage.dataset.placeId = place?.id || "";
     const header = element("header");
     const back = element(
@@ -779,9 +779,13 @@ export function createAstralPlace({
     const aside = element("aside", { class: "astral-place-aside" });
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
-        ? astralDiyPanel({ place, scene, renderer: data.current.scene, data })
+        ? (previousDiy ??
+          astralDiyPanel({ place, scene, renderer: data.current.scene, data }))
         : undefined;
-    if (diy) aside.append(diy.root);
+    if (diy) {
+      if (previousDiy) diy.rebind(place, scene);
+      aside.append(diy.root);
+    }
     const npcPanel = panel("常驻角色");
     const npcButtons = element("div", { class: "astral-actions" });
     const npcDetails = element("div", { class: "astral-npc-card" });
@@ -801,6 +805,7 @@ export function createAstralPlace({
     placeView = {
       scene,
       diy,
+      worldId: data.current.world.worldId,
       subtitle,
       door,
       sign,
@@ -1064,7 +1069,17 @@ export function createAstralPlace({
           placeLandmark(document.activeElement);
         sceneCleanup?.();
         sceneCleanup = undefined;
-        heading = renderPlace(place, navigation, hall);
+        const previousDiy =
+          !enteringPlace &&
+          placeView?.worldId === current.world.worldId &&
+          placeView.diy?.hasDraft()
+            ? placeView.diy
+            : undefined;
+        const focusedDiy = previousDiy?.root.contains(document.activeElement)
+          ? document.activeElement
+          : undefined;
+        heading = renderPlace(place, navigation, hall, previousDiy);
+        focusedDiy?.focus({ preventScroll: true });
         placeView.structure = structure;
         if (placeView.scene.classList.contains("astral-pixel-scene"))
           sceneCleanup = current.scene.bindAstralPixelScene(placeView.scene);

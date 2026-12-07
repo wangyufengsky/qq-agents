@@ -17,6 +17,23 @@ import { paintedSignFrame } from "./astral-sign-art.mjs";
 
 const pixelScenes = new WeakMap();
 
+function actorOffsets(entries) {
+  const groups = new Map();
+  for (const { at, id } of entries) {
+    if (!at) continue;
+    const key = at.join(",");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
+  }
+  const offsets = new Map();
+  for (const group of groups.values())
+    if (group.length > 1)
+      group.forEach((id, i) =>
+        offsets.set(id, (i / (group.length - 1) - 0.5) * 14),
+      );
+  return offsets;
+}
+
 export function astralPixelPhase(date = new Date()) {
   const hour = date.getUTCHours();
   if (hour < 6 || hour >= 20) return "night";
@@ -416,13 +433,7 @@ export function renderAstralPixelScene(
     const startY = south
       ? clamp(entryY, 16 + ySpan, pixelHeight - 14)
       : clamp(entryY, 16, pixelHeight - 14 - ySpan);
-    const groups = new Map();
-    for (const resident of roster) {
-      if (!resident.at) continue;
-      const cell = resident.at.join(",");
-      if (!groups.has(cell)) groups.set(cell, []);
-      groups.get(cell).push(resident.id);
-    }
+    const residentOffsets = actorOffsets(roster);
     residents = roster.map((resident, i) => {
       const [x, y] = resident.at
         ? tileCenter(resident.at)
@@ -430,11 +441,7 @@ export function renderAstralPixelScene(
             startX + (i % columns) * gap,
             startY + Math.floor(i / columns) * gap * (south ? -1 : 1),
           ];
-      const group = resident.at && groups.get(resident.at.join(","));
-      const offset =
-        group?.length > 1
-          ? (group.indexOf(resident.id) / (group.length - 1) - 0.5) * 14
-          : 0;
+      const offset = residentOffsets.get(resident.id) ?? 0;
       const actor = updateActor(resident, [x + offset, y], "resident");
       const url = astralPetPortrait(resident);
       if (actor.url !== url) {
@@ -447,18 +454,23 @@ export function renderAstralPixelScene(
       }
       return actor;
     });
-    npcs = (next.npcs ?? [])
-      .filter(({ at, state }) => at && state !== "closed")
-      .map((npc) => {
-        const [x, y] = tileCenter(npc.at);
-        const actor = updateActor(
-          npc,
-          [x, npc.state === "roost" ? y - 3 * tileSize : y],
-          "npc",
-        );
-        acceptBubble(actor, npc.bubble);
-        return actor;
-      });
+    const activeNpcs = (next.npcs ?? []).filter(
+      ({ at, state }) => at && state !== "closed",
+    );
+    const npcOffsets = actorOffsets(activeNpcs);
+    npcs = activeNpcs.map((npc) => {
+      const [x, y] = tileCenter(npc.at);
+      const actor = updateActor(
+        npc,
+        [
+          x + (npcOffsets.get(npc.id) ?? 0),
+          npc.state === "roost" ? y - 3 * tileSize : y,
+        ],
+        "npc",
+      );
+      acceptBubble(actor, npc.bubble);
+      return actor;
+    });
     const summary = next.chatSummary;
     const actor = actors.get("resident:" + summary?.speaker?.agentId);
     if (actor && Date.now() - summary.lastAtMs < 12000)

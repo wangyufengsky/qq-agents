@@ -17,6 +17,11 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
   const section = element("div");
   const save = element("button", { type: "button" }, "发布布置");
   const cancel = element("button", { type: "button" }, "取消预览");
+  const repreview = element(
+    "button",
+    { type: "button", hidden: "" },
+    "用当前图纸重新预览",
+  );
   save.disabled = true;
   cancel.hidden = true;
   root.append(
@@ -26,10 +31,18 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
     status,
     save,
     cancel,
+    repreview,
   );
   const draftLayer = element("div", { class: "astral-diy-draft", hidden: "" });
-  scene.append(draftLayer);
-  let staged, busy, placement, guide, ghostTarget, hover, activePage;
+  let staged,
+    busy,
+    placement,
+    guide,
+    ghostTarget,
+    hover,
+    activePage,
+    draft,
+    dirty;
 
   function reset() {
     staged = undefined;
@@ -41,11 +54,19 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
     markAstralTiles(scene, [], "hover");
     save.disabled = true;
     cancel.hidden = true;
+    repreview.hidden = true;
   }
 
   function state(text, cells) {
     status.textContent = text;
     markAstralTiles(scene, cells);
+  }
+
+  function revisePreview() {
+    reset();
+    guide = ghostTarget = hover = undefined;
+    repreview.hidden = !draft;
+    state("图纸已变化，草稿仍保留。请重新预览当前修订。");
   }
 
   async function submit(fields, publish = false) {
@@ -60,7 +81,10 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
           requestId: crypto.randomUUID(),
           ...fields,
         };
-    if (!publish) reset();
+    if (!publish) {
+      draft = fields;
+      reset();
+    }
     busy = true;
     save.disabled = true;
     cancel.disabled = true;
@@ -84,7 +108,10 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
       if (response.status === 401) return data.hideAccess();
       const receipt = await response.json();
       if (receipt.status === "preview") {
+        if (place.blueprintRevision !== command.expectedRevision)
+          return revisePreview();
         staged = receipt.at ? { ...command, at: receipt.at } : command;
+        draft = receipt.at ? { ...fields, at: receipt.at } : fields;
         guide = receipt.blueprint;
         ghostTarget = receipt.target;
         draftLayer.replaceChildren(
@@ -109,20 +136,22 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
         state("预览就绪。");
         cancel.hidden = false;
       } else if (receipt.status === "succeeded") {
-        reset();
+        clearPlacement();
         state("已发布。");
         await data.refresh();
+        if (root.isConnected) root.open = false;
       } else if (receipt.reason === "HOME_REVISION_CONFLICT") {
-        reset();
-        state("图纸已变化，正在读取当前版本。");
+        revisePreview();
         await data.refresh();
       } else {
         reset();
         state(
           receipt.layout?.suggest.join(" ") ||
-            (receipt.error === "HOME_WRITE_DENIED"
-              ? "当前插槽不可编辑。"
-              : "操作未保存，请核对场所与选中的插槽。"),
+            (receipt.error === "GAIA_ASTRAL_FLAG_SLOTS_FULL"
+              ? "旗位已满。"
+              : receipt.error === "HOME_WRITE_DENIED"
+                ? "当前插槽不可编辑。"
+                : "操作未保存，请核对场所与选中的插槽。"),
           receipt.layout?.blockedCells,
         );
       }
@@ -138,6 +167,7 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
 
   function clearPlacement() {
     placement = guide = undefined;
+    draft = dirty = undefined;
     hover = ghostTarget = undefined;
     scene.removeAttribute("data-placing");
     reset();
@@ -147,6 +177,7 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
     state("");
   };
   save.onclick = () => void submit(undefined, true);
+  repreview.onclick = () => draft && void submit(draft);
 
   const cellAt = (event) => {
     const rect = scene.getBoundingClientRect();
@@ -155,11 +186,11 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
       Math.floor(((event.clientY - rect.top) / rect.height) * tileRows),
     ];
   };
-  scene.addEventListener("click", (event) => {
+  function pickCell(event) {
     if (!placement || !event.target.matches("canvas")) return;
     void submit({ ...placement, at: cellAt(event) });
-  });
-  scene.addEventListener("pointermove", (event) => {
+  }
+  function hoverCell(event) {
     if (!placement || !guide || event.pointerType === "touch") return;
     const at = cellAt(event);
     if (at.join(",") === hover) return;
@@ -169,7 +200,14 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
     );
     const provisional = validateAstralTiles({ ...guide, objects });
     markAstralTiles(scene, provisional.blockedCells, "hover");
-  });
+  }
+  function bindScene() {
+    scene.append(draftLayer);
+    scene.addEventListener("click", pickCell);
+    scene.addEventListener("pointermove", hoverCell);
+    scene.toggleAttribute("data-placing", Boolean(placement));
+  }
+  bindScene();
   root.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       clearPlacement();
@@ -229,8 +267,14 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
           ),
         );
     move.onclick = () => {
-      if (select.value)
-        begin({ operation: "move", target: select.value }, "sea");
+      const prop = place.blueprint.objects.find(
+        ({ id }) => id === select.value,
+      );
+      if (prop)
+        begin(
+          { operation: "move", target: prop.id },
+          prop.ref === "diy-sea-bench" ? "sea" : "path",
+        );
     };
     remove.onclick = () => {
       if (!select.value) return;
@@ -261,6 +305,11 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
   function paintControls() {
     const { select, get } = selectSurface((id) => id.includes(":"));
     if (!get()) return;
+    if (
+      place.surfaces.some(({ id }) => id.startsWith("flag:")) &&
+      !place.surfaces.some(({ id }) => id === "flag:admin.public")
+    )
+      section.append(element("p", {}, "旗位已满。"));
     const palette = signPalette(place.blueprint.palette);
     const grid = element("div", {
       class: "astral-paint-grid",
@@ -298,6 +347,8 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
         colors.firstChild,
     );
     const paint = (i) => {
+      dirty = true;
+      draft = undefined;
       pixels[i] = ink;
       buttons[i].style.backgroundColor = palette[ink] ?? "";
       reset();
@@ -331,6 +382,7 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
       grid.append(cell);
     }
     const load = () => {
+      dirty = draft = undefined;
       reset();
       const current = get();
       pixels = [...(current.pixels?.join("") ?? ".".repeat(64))];
@@ -368,6 +420,7 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
     });
     const preview = element("button", { type: "button" }, "预览短句");
     const show = () => {
+      dirty = draft = undefined;
       reset();
       const surface = get();
       card.toggleAttribute("data-blackboard", surface.id === "tea-stall");
@@ -381,7 +434,11 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
       text.value = surface.id === "tea-stall" ? "" : (surface.text ?? "");
     };
     select.onchange = show;
-    text.oninput = reset;
+    text.oninput = () => {
+      dirty = true;
+      draft = undefined;
+      reset();
+    };
     preview.onclick = () =>
       void submit({
         operation: "write",
@@ -416,10 +473,22 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
   });
   return {
     root,
+    hasDraft: () => root.open && Boolean(dirty || draft),
+    rebind(next, nextScene) {
+      const changed = next.blueprintRevision !== place.blueprintRevision;
+      scene.removeEventListener("click", pickCell);
+      scene.removeEventListener("pointermove", hoverCell);
+      place = next;
+      scene = nextScene;
+      bindScene();
+      if (changed) revisePreview();
+    },
     update(next) {
       if (
         activePage !== noteControls ||
         busy ||
+        dirty ||
+        draft ||
         staged ||
         section.contains(document.activeElement)
       )

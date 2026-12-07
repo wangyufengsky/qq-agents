@@ -11,6 +11,7 @@ import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { validateAstralTiles } from "../public/home-space/astral-tiles.mjs";
 import {
   composeSignTile,
+  paintedSignFrame,
   signPalette,
   validSignRow,
 } from "../public/home-space/astral-sign-art.mjs";
@@ -29,6 +30,15 @@ test("the sign matrix only uses locked colors and restores the unmodified preset
   assert.equal(painted[4].slice(4, 12), "f6666666");
   assert.equal(painted[4].slice(12), base[4].slice(12));
   assert.equal(composeSignTile(base, null, palette), base);
+  const renamed = palette.map((color) => ({
+    ...color,
+    id: color.id + "-local",
+  }));
+  assert.deepEqual(signPalette(renamed), colors);
+  assert.deepEqual(
+    paintedSignFrame(Array(8).fill("f......."), renamed),
+    paintedSignFrame(Array(8).fill("f......."), palette),
+  );
   const command = {
     action: "astral.diy",
     operation: "paint",

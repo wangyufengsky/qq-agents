@@ -40,6 +40,13 @@ export function initializeWorldLayouts(db) {
       result TEXT NOT NULL,
       PRIMARY KEY(scene_key,request_id)
     );
+    CREATE INDEX IF NOT EXISTS habitat_scene_operation_request
+      ON habitat_scene_operations(request_id,scene_key);
+    CREATE TABLE IF NOT EXISTS habitat_astral_diy_scope(
+      request_id TEXT PRIMARY KEY,
+      scene_key TEXT NOT NULL,
+      digest TEXT NOT NULL
+    );
 
       CREATE TABLE IF NOT EXISTS habitat_room_item_sources(generation TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(generation,slot));
       CREATE TABLE IF NOT EXISTS habitat_room_intents (
