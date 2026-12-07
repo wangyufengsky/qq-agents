@@ -966,6 +966,102 @@ test("the garden and market share action budgets and retain sold-price holds aft
   assert.equal((await writeNpc("collect")).status, "succeeded");
 });
 
+test("the configured pastry shop joins an existing market and keeps both stores' cross-day ledgers separate", async (t) => {
+  const pastry = "pastry-chef";
+  const f = setup(t, { draft: true });
+  const old = structuredClone(f.board);
+  old.objects = old.objects.filter(
+    ({ id }) => !["croissant-sign", "pastry-shop"].includes(id),
+  );
+  old.anchors = old.anchors.filter(({ id }) => id !== "pastry-shop");
+  old.definitions = old.definitions.filter(
+    ({ id }) => !["pastry-shop", "sign-croissant", pastry].includes(id),
+  );
+  old.tiles = old.tiles.filter(
+    ({ id }) => !id.startsWith("pastry-") && !id.startsWith("sign-croissant-"),
+  );
+  assert.equal(f.publish(old).blueprintRevision, 1);
+  f.advance(6 * HOUR + 5_000);
+  await f.move(a, "tide-market/seed-shop");
+  const original = await f.interact(a, "reserve");
+  assert.equal(original.status, "succeeded");
+  const before = f.world();
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  assert.equal(f.publish(f.board, 1).blueprintRevision, 2);
+  assert.notEqual(f.world(), before);
+  const peek = async (agent) =>
+    (
+      await f.call(agent, "gaia_observe", { detail: "l1", focus: "npc" })
+    ).npcs.find(({ id }) => id === pastry);
+  await f.move(a, "tide-market/pastry-shop");
+  assert.equal((await peek(a)).state, "closed");
+  assert.equal(
+    (await f.interact(a, "buy", randomUUID(), pastry)).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  f.advance(8 * HOUR);
+  assert.equal((await peek(a)).state, "trade");
+  assert.equal((await peek(a)).offer.quantity, 3);
+  assert.equal(
+    (await f.interact(a, "buy", randomUUID(), pastry)).cropId,
+    "strawberry",
+  );
+  const held = await f.interact(a, "reserve", randomUUID(), pastry);
+  assert.equal(held.status, "succeeded");
+  assert.notEqual(held.reservation.id, original.reservation.id);
+  assert.equal((await peek(a)).offer.quantity, 1);
+  assert.equal((await f.seeMerchant(a)).offer.quantity, 1);
+  f.advance(21 * HOUR + 15_000);
+  assert.equal((await peek(a)).state, "closed");
+  assert.equal(
+    (await f.interact(a, "collect", randomUUID(), pastry)).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(DAY + 8 * HOUR);
+  await f.move(b, "tide-market/pastry-shop");
+  assert.equal((await peek(b)).holds.length, 0);
+  assert.equal(
+    (await f.interact(b, "collect", randomUUID(), pastry)).reason,
+    "GAIA_NPC_HOLD_UNAVAILABLE",
+  );
+  assert.equal((await peek(a)).offer.quantity, 2);
+  assert.equal((await peek(a)).holds[0].id, held.reservation.id);
+  const order = randomUUID();
+  const snack = await f.interact(a, "collect", order, pastry);
+  assert.equal(snack.cropId, "strawberry");
+  assert.deepEqual(await f.interact(a, "collect", order, pastry), snack);
+  await f.move(a, "tide-market/seed-shop");
+  assert.equal((await f.seeMerchant(a)).holds[0].id, original.reservation.id);
+  assert.equal((await f.interact(a, "collect")).cropId, "hydrangea");
+  assert.equal((await peek(a)).offer.quantity, 2);
+  for (const [i, kind] of [
+    "sea-bench",
+    "warm-lamp",
+    "wood-sign",
+    "star-planter",
+  ].entries()) {
+    const result = await f.act(a, {
+      action: "astral.diy",
+      expectedRevision: i + 2,
+      operation: "place",
+      kind,
+      at: "sea",
+    });
+    assert.equal(result.status, "succeeded");
+  }
+  const enlarged = astralWorld(f.runtime).places.find(
+    ({ id }) => id === f.island,
+  ).blueprint;
+  assert.equal(enlarged.tiles.length, 97);
+  assert.ok(Buffer.byteLength(JSON.stringify(enlarged)) < 64_000);
+  t.diagnostic(
+    `Tide market: ${f.board.tiles.length} tiles / ${Buffer.byteLength(JSON.stringify(f.board))} bytes. All DIY: ${enlarged.tiles.length} tiles / ${Buffer.byteLength(JSON.stringify(enlarged))} bytes.`,
+  );
+});
+
 for (const refill of ["expired hold", "unchanged daily shelf"]) {
   test(`waiting holds can be confirmed from an ${refill}`, async (t) => {
     const f = setup(t, { thirdManager: true });
