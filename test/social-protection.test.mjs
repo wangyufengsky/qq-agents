@@ -427,6 +427,165 @@ test("inline and streamed role exports and offline restore redact a social evide
   }
 });
 
+test("person cards and items protect each revision in role export and offline restore", async (t) => {
+  const { store, root, marker } = setup(t);
+  const agentId = "agent-0",
+    personId = "30000",
+    memory = store.bind(agentId);
+  const append = (body, payload = {}) =>
+    memory.append({
+      dedupe: randomUUID(),
+      conversation: "private:" + personId,
+      kind: "message.received",
+      senderId: personId,
+      body,
+      payload,
+    }).id;
+  const ordinary = append("SYNTHETIC_PUBLIC_SOURCE");
+  const source = append("SYNTHETIC_SOCIAL_SOURCE", {
+    protectedSocialSources: [marker],
+  });
+  const intermediate = append("SYNTHETIC_INTERMEDIATE_SOURCE", {
+    sourceEventId: source,
+  });
+  const derived = append("SYNTHETIC_DERIVED_SOURCE", {
+    evidence: [intermediate],
+  });
+
+  const revisions = [
+    { body: "SYNTHETIC_ORDINARY_HISTORY", evidence: [ordinary] },
+    { body: "SYNTHETIC_PRIVATE_HISTORY", evidence: [derived] },
+    { body: "SYNTHETIC_ORDINARY_CURRENT", evidence: [ordinary] },
+  ];
+  let card, item;
+  for (const [expectedRevision, version] of revisions.entries()) {
+    const input = { personId, expectedRevision, ...version };
+    const options = { now: new Date().toISOString() };
+    card = memory.identity.savePersonCard(
+      { ...input, call: "Fixture" },
+      options,
+    );
+    item = memory.identity.savePersonItem(
+      { ...input, kind: "promise", id: item?.id },
+      options,
+    );
+  }
+
+  const current = { person_notes: card, person_items: item };
+  const tables = Object.keys(current);
+  const assertRedacted = (rows) => {
+    const protectedRevisions = [];
+    for (const table of tables) {
+      assert.equal(rows[table].length, 1);
+      const { history, ...record } = JSON.parse(rows[table][0].value);
+      const { history: original, ...expected } = current[table];
+      assert.deepEqual(record, expected, table + " current revision");
+      assert.equal(history.length, original.length);
+      assert.deepEqual(history[1], original[1], table + " ordinary history");
+      assert.equal(history[0].revision, original[0].revision);
+      const { body, evidence, protectedSocialSources } = history[0];
+      protectedRevisions.push({
+        table,
+        body,
+        evidence,
+        protectedSocialSources,
+      });
+    }
+    assert.deepEqual(
+      protectedRevisions,
+      tables.map((table) => ({
+        table,
+        body: "",
+        evidence: [derived],
+        protectedSocialSources: [marker],
+      })),
+    );
+  };
+  const inline = memory.export();
+  await t.test("inline role export", () => assertRedacted(inline.tables));
+  await t.test("streamed file export", async () => {
+    const output = path.join(root, "person-revisions-export.json");
+    await exportToFile(store, agentId, output);
+    assertRedacted(JSON.parse(await fs.readFile(output, "utf8")).tables);
+  });
+  await t.test(
+    "offline restore of an old export with original bodies",
+    async () => {
+      const load = (db, names) =>
+        Object.fromEntries(
+          names.map((table) => [
+            table,
+            db
+              .prepare(
+                `SELECT * FROM ${table} WHERE agent_id=?${table === "events" ? " ORDER BY seq" : ""}`,
+              )
+              .all(agentId),
+          ]),
+        );
+      const { tables: exported, manifest: _manifest, ...header } = inline;
+      const raw = load(memory.db, ["events", ...tables]);
+      for (const table of tables)
+        assert.equal(
+          JSON.parse(raw[table][0].value).history[0].body,
+          revisions[1].body,
+        );
+      const legacy = path.join(root, "raw-person-revisions-export.json");
+      await fs.writeFile(
+        legacy,
+        JSON.stringify(withExportManifest(header, { ...exported, ...raw })),
+        { mode: 0o600 },
+      );
+      const destination = path.join(root, "restored-person-revisions");
+      execFileSync(process.execPath, [
+        fileURLToPath(new URL("../scripts/export.mjs", import.meta.url)),
+        "--restore",
+        "--data",
+        destination,
+        "--agent",
+        agentId,
+        "--file",
+        legacy,
+      ]);
+      const restored = new MemoryStore(path.join(destination, "memory.sqlite"));
+      try {
+        assertRedacted(load(restored.db, tables));
+      } finally {
+        restored.close();
+      }
+    },
+  );
+});
+
+test("direct social labels stay with their person record revision", () => {
+  const marker = socialMarker(randomUUID(), randomUUID());
+  const ordinary = { body: "SYNTHETIC_PUBLIC_TEXT", evidence: [randomUUID()] };
+  const protectedVersion = {
+    body: "SYNTHETIC_PRIVATE_TEXT",
+    evidence: [marker],
+  };
+  const redacted = {
+    ...protectedVersion,
+    body: "",
+    protectedSocialSources: [marker],
+  };
+  for (const table of ["person_notes", "person_items"]) {
+    const exportVersion = (current, previous) =>
+      JSON.parse(
+        socialSafeExportRow(table, {
+          value: JSON.stringify({ ...current, history: [previous] }),
+        }).value,
+      );
+    assert.deepEqual(exportVersion(ordinary, protectedVersion), {
+      ...ordinary,
+      history: [redacted],
+    });
+    assert.deepEqual(exportVersion(protectedVersion, ordinary), {
+      ...redacted,
+      history: [ordinary],
+    });
+  }
+});
+
 test("all social source families share validation, merge and export recognition", () => {
   const markers = [
     socialMarker(randomUUID(), randomUUID()),

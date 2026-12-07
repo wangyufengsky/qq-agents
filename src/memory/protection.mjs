@@ -166,11 +166,21 @@ function redactSocial(value, references, key = "") {
     );
   return value;
 }
+/** @param {any[]} values @param {EvidenceIndex} [index] @param {Set<string>} [inherited] */
+function exportSocialProtection(values, index, inherited) {
+  const sources = new Set(inherited);
+  const references = new Set(values.flatMap(referencedEvidence));
+  for (const value of values) collectSocial(value, sources);
+  for (const id of references)
+    for (const marker of index?.get(id) || []) sources.add(marker);
+  return { sources, references };
+}
+
 /** @param {string} table @param {any} original @param {EvidenceIndex} [index] @returns {any} */
 export function socialSafeExportRow(table, original, index) {
   const row = { ...original };
   const fields = ["payload", "metadata", "value"];
-  const inherited = evidenceColumns[table] && index?.get(row.id);
+  const inherited = evidenceColumns[table] ? index?.get(row.id) : undefined;
   // One protected field protects prose in every field of the record.
   if (
     !inherited &&
@@ -186,27 +196,57 @@ export function socialSafeExportRow(table, original, index) {
     const value = parseEvidence(row[key]);
     if (value !== undefined) parsed[key] = value;
   }
-  const sources = new Set(inherited || []);
-  const references = new Set(Object.values(parsed).flatMap(referencedEvidence));
-  for (const value of Object.values(parsed)) collectSocial(value, sources);
-  for (const id of references)
-    for (const marker of index?.get(id) || []) sources.add(marker);
-  if (!sources.size) return row;
-  const column =
-    table === "diary_revisions"
-      ? "metadata"
-      : evidenceColumns[table] || "value";
-  for (const [key, value] of Object.entries(parsed)) {
-    const redacted = redactSocial(value, references);
-    if (
-      key === column &&
-      redacted &&
-      typeof redacted === "object" &&
-      !Array.isArray(redacted)
-    )
-      redacted.protectedSocialSources = [...sources].sort();
-    row[key] = JSON.stringify(redacted);
+  // Each person record revision has its own evidence and audience.
+  const history =
+    table === "person_notes" || table === "person_items"
+      ? parsed.value?.history
+      : undefined;
+  const hasHistory = Array.isArray(history);
+  if (hasHistory) delete parsed.value.history;
+  const { sources, references } = exportSocialProtection(
+    Object.values(parsed),
+    index,
+    inherited,
+  );
+  let changed = sources.size > 0;
+  if (changed) {
+    const column =
+      table === "diary_revisions"
+        ? "metadata"
+        : evidenceColumns[table] || "value";
+    for (const [key, value] of Object.entries(parsed)) {
+      const redacted = redactSocial(value, references);
+      if (
+        key === column &&
+        redacted &&
+        typeof redacted === "object" &&
+        !Array.isArray(redacted)
+      )
+        redacted.protectedSocialSources = [...sources].sort();
+      parsed[key] = redacted;
+    }
+    for (const key of ["body", "title", "summary"])
+      if (key in row) row[key] = "";
   }
-  for (const key of ["body", "title", "summary"]) if (key in row) row[key] = "";
+  if (hasHistory) {
+    parsed.value.history = history.map((revision) => {
+      const { sources, references } = exportSocialProtection([revision], index);
+      if (!sources.size) return revision;
+      changed = true;
+      const redacted = redactSocial(revision, references);
+      if (
+        redacted &&
+        typeof redacted === "object" &&
+        !Array.isArray(redacted)
+      ) {
+        redacted.body = "";
+        redacted.protectedSocialSources = [...sources].sort();
+      }
+      return redacted;
+    });
+  }
+  if (changed)
+    for (const [key, value] of Object.entries(parsed))
+      row[key] = JSON.stringify(value);
   return row;
 }
