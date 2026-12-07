@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 草稿 PR 跳过 Verify 作业
+### 草稿 PR 跳过 Verify 作业（[#530](https://github.com/wangyufengsky/qq-agents/pull/530)）
 
 草稿 PR 跳过跨平台检查，标记为可审查时自动运行完整检查。普通 PR 和 `main` 推送沿用既有检查名称、旧运行取消机制和 Windows 失败汇总。此项只影响 GitHub Actions，无需更新服务。
 
