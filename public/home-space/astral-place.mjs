@@ -316,7 +316,7 @@ export function createAstralPlace({
     const model = activeNpcId && buildNpcCardModel(world, place, activeNpcId);
     npcPanel.hidden = !visible.length && !model;
     npcDetails.hidden = !model;
-    const key = JSON.stringify(model);
+    const key = JSON.stringify([npcCard, model]);
     if (!model || placeView.npcKey === key) return;
     placeView.npcKey = key;
     const focused = document.activeElement?.dataset.npcOperation;

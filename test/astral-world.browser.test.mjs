@@ -911,9 +911,10 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
       "stone-path",
     );
   for (const id of ["seed-keeper", "pastry-chef", "tea-host"]) {
-    await page
-      .locator(`#astral-place .astral-pixel-residents [data-npc-id="${id}"]`)
-      .click();
+    const npc = page.locator(
+      `#astral-place .astral-pixel-residents [data-npc-id="${id}"]`,
+    );
+    await npc.click();
     const card = page.locator(".astral-npc-card");
     await card.waitFor();
     await card.getByRole("heading", { name: "今日行踪" }).waitFor();
@@ -969,13 +970,35 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
         .getByRole("status")
         .getByText("檐下有张空凳子，进来坐。")
         .waitFor();
+      const cleared = [];
+      for (const closeFirst of [true, false]) {
+        await field.fill("这句草稿先放一放");
+        if (closeFirst)
+          await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
+        await npc.click();
+        const visible = await field.inputValue();
+        await talk.click();
+        await card
+          .getByRole("status")
+          .getByText("檐下有张空凳子，进来坐。")
+          .waitFor();
+        cleared.push({ closeFirst, visible, words: calls.at(-1) });
+      }
+      assert.deepEqual(cleared, [
+        { closeFirst: true, visible: "", words: "" },
+        { closeFirst: false, visible: "", words: "" },
+      ]);
       await field.fill("请问今天泡的什么茶？");
-      assert.deepEqual(calls, [""]);
+      await page.evaluate(() => window.pollAstralWorld());
+      const visible = await field.inputValue();
+      assert.equal(visible, "请问今天泡的什么茶？");
+      assert.deepEqual(calls, ["", "", ""]);
       await talk.click();
       await card
         .getByRole("status")
         .getByText("茶摊听见了：请问今天泡的什么茶？")
         .waitFor();
+      assert.equal(calls.at(-1), visible);
       assert.doesNotMatch(
         await card.textContent(),
         /檐下有张空凳子|壶里的茶还热着/,
@@ -1011,7 +1034,13 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
         await card.textContent(),
         /这句会晚到|请问今天泡的什么茶/,
       );
-      assert.deepEqual(calls, ["", "请问今天泡的什么茶？", "这句会晚到"]);
+      assert.deepEqual(calls, [
+        "",
+        "",
+        "",
+        "请问今天泡的什么茶？",
+        "这句会晚到",
+      ]);
     }
     await card.getByRole("button", { name: "关闭常驻角色卡" }).click();
   }
