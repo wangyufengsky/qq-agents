@@ -38,6 +38,11 @@ import {
 } from "../../public/home-space/astral-tiles.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
+  astralGatheringWindow,
+  fulfillAstralWish,
+  seedAstralSeasonal,
+} from "./astral-seasonal.mjs";
+import {
   activeAstralJourney,
   astralAvatarPosition,
   astralWalkStepMs,
@@ -459,6 +464,7 @@ export function bindAstralMarket(db, placeId, entries) {
   const at = Number(
     db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
   );
+  seedAstralSeasonal(db, at);
   for (const entry of entries) {
     db.prepare(
       "INSERT INTO astral_npcs(id,place_id,anchor,activity,due_ms) VALUES(?,?,?,'closed',?)",
@@ -1101,7 +1107,7 @@ export function settleAstralNpc({ db, now }, id) {
       deviation = "合上暖炉绕去老榆树，围裙还留着甜香。";
     }
   }
-  const place =
+  let place =
     island === "garden"
       ? "garden"
       : island === "starlight-street"
@@ -1111,6 +1117,17 @@ export function settleAstralNpc({ db, now }, id) {
           : island === "lighthouse-post"
             ? postExpansion(db)?.place
             : market;
+  const gathering = !visit && astralGatheringWindow(db, now);
+  if (gathering && gathering.hosts.includes(id)) {
+    if (now < gathering.start) due = Math.min(due, gathering.start);
+    else if (now < gathering.end) {
+      place = gathering.place;
+      anchor = gathering.anchor;
+      activity = "strolling";
+      deviation = "沿着灯光，往" + gathering.label + "走。";
+      due = gathering.end;
+    }
+  }
   if (!place) throw Error("GAIA_RULE_STATE_INVALID");
   const journey = state.journey
     ? /** @type {NpcJourney} */ (JSON.parse(state.journey))
@@ -2055,6 +2072,15 @@ export function npcInteractionResult(
     });
     const fed = succeed("astral.bird-fed", {});
     recordAstralGrowth(db, marketPlace(db), "flowers", fed.eventSeq, at);
+    if (npc.anchor === "shallow" && astralTide(at) === "low")
+      fulfillAstralWish(db, {
+        kind: "tide",
+        agentId,
+        place,
+        at,
+        cause: "npc:" + fed.eventSeq,
+        note: "退潮浅滩喂过小鸟，海风轻轻吹。",
+      });
     const feedingPlace = place === "garden" ? "花园" : "浅滩";
     const familiar = recordNpcMemory(
       db,
@@ -2116,12 +2142,21 @@ export function npcInteractionResult(
       stock.cropId,
       at,
     );
+    const eventSeq = npcEvent(db, at, "astral.snack-tasted", place, {
+      npcId: target,
+      snack: snack.name,
+    });
+    fulfillAstralWish(db, {
+      kind: "snack",
+      agentId,
+      place,
+      at,
+      cause: "npc:" + eventSeq,
+      note: "点心师端出季节点心，炉边飘着甜香。",
+    });
     return {
       status: /** @type {const} */ ("succeeded"),
-      eventSeq: npcEvent(db, at, "astral.snack-tasted", place, {
-        npcId: target,
-        snack: snack.name,
-      }),
+      eventSeq,
       ...(turnId && { npcTurn: turnId }),
       snack: snack.name,
       message: "尝了一份" + snack.name + "。",

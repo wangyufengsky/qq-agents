@@ -39,6 +39,7 @@ import {
   residentsAt,
 } from "./resident-signals.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
+import { seedAstralSeasonal } from "./astral-seasonal.mjs";
 import {
   astralCalendarWeather,
   recordAstralWeather,
@@ -840,6 +841,9 @@ export class WorldKernel {
         .prepare("UPDATE world SET wall_high_ms=?,target_ms=? WHERE id=?")
         .run(wallHighMs, targetMs, world.id);
     Object.assign(world, { wall_high_ms: wallHighMs, target_ms: targetMs });
+    // An upgraded world enables seasonal records at the admitted present,
+    // even when its older deadlines still need to catch up.
+    seedAstralSeasonal(this.db, targetMs);
     if (this.#cultivatedCalendar)
       admitCultivatedTime(this.db, {
         targetMs,

@@ -299,7 +299,8 @@ export function renderAstralPixelScene(
           size,
         );
       }
-    if (!night) return;
+    const gathering = atmosphere.gathering;
+    if (!night && !gathering) return;
     output.globalCompositeOperation = "lighter";
     const strength = phase === "night" ? 0.54 : 0.36;
     const grownLights = (atmosphere.growth ?? []).flatMap(({ kind, at }) => {
@@ -308,7 +309,17 @@ export function renderAstralPixelScene(
       const [x, y] = tileCenter(at);
       return [{ x, y, radius: 11, kind: kind === "eave" ? "warm" : "star" }];
     });
-    for (const light of [...lights, ...grownLights]) {
+    const lamps = gathering
+      ? [
+          [-12, -3],
+          [0, -9],
+          [12, -3],
+        ].map(([dx, dy]) => {
+          const [x, y] = tileCenter(gathering.at);
+          return { x: x + dx, y: y + dy, radius: 10, kind: "gathering" };
+        })
+      : [];
+    for (const light of night ? [...lights, ...grownLights, ...lamps] : lamps) {
       if (
         (light.id?.endsWith("-home") || light.id === "tide-inn") &&
         !occupied.has(light.id)
@@ -318,8 +329,13 @@ export function renderAstralPixelScene(
         y = light.y * multiplier,
         radius = light.radius * multiplier;
       const glow = output.createRadialGradient(x, y, 0, x, y, radius);
-      if (light.kind === "warm") {
-        glow.addColorStop(0, "rgba(255,202,104," + strength + ")");
+      if (light.kind === "warm" || light.kind === "gathering") {
+        glow.addColorStop(
+          0,
+          "rgba(255,202,104," +
+            strength * (light.kind === "gathering" ? 0.6 : 1) +
+            ")",
+        );
         glow.addColorStop(1, "rgba(255,186,84,0)");
       } else {
         glow.addColorStop(0, "rgba(116,214,255," + strength * 0.65 + ")");

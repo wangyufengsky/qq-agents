@@ -146,6 +146,7 @@ const liveFiles = new Set([
   "astral-pixel-scene.mjs",
   "astral-pixel-motion.mjs",
   "astral-npc-view.mjs",
+  "astral-gazette.mjs",
   "astral-place.mjs",
   "astral-sign-art.mjs",
   "astral-sync.mjs",
@@ -203,6 +204,10 @@ export async function serveHomePreview(req, res, url, buildQuery) {
     headers["content-security-policy"] = headers[
       "content-security-policy"
     ].replace("connect-src 'none'", "connect-src 'self'");
+  if (pathname === "/home-space/")
+    headers["content-security-policy"] = headers[
+      "content-security-policy"
+    ].replace("img-src 'self'", "img-src 'self' blob:");
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { ...headers, allow: "GET, HEAD" });
     res.end();

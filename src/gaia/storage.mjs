@@ -16,6 +16,7 @@ import { astralTopologySchema } from "./astral-topology-store.mjs";
 import { astralNpcSchema } from "./astral-npcs.mjs";
 import { astralNavigationSchema } from "./astral-navigation.mjs";
 import { astralTownSchema, seedAstralTownClock } from "./astral-town.mjs";
+import { astralSeasonalSchema } from "./astral-seasonal.mjs";
 
 import { residentSchema } from "./resident-signals.mjs";
 import { worldDoorSchema } from "./world-door.mjs";
@@ -265,6 +266,7 @@ export function openWorldDatabase(
         astralNpcSchema +
         astralNavigationSchema +
         astralTownSchema +
+        astralSeasonalSchema +
         astralPostSchema +
         astralVisitorSchema +
         `

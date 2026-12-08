@@ -361,7 +361,12 @@ test("a spoken blue fish landmark guides a first visit with compact observation,
     JSON.stringify(brief),
     /换了|base|definitions|toneHint|agent-0/,
   );
-  assert.ok(Buffer.byteLength(JSON.stringify(brief)) < 1150);
+  const { wishes, ...local } = brief.seen;
+  assert.ok(wishes.length <= 2);
+  assert.ok(Buffer.byteLength(JSON.stringify(wishes)) < 500);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify({ ...brief, seen: local })) < 1150,
+  );
   assert.equal((await f.move(b, landmark)).status, "succeeded");
   const closed = await f.call(b, "gaia_observe", {
     detail: "l1",
@@ -2124,7 +2129,8 @@ test("Wave 2 grows from real local actions, preserves authored slots, and keeps 
     db()
       .prepare("SELECT count(*) n FROM world_growth_evidence WHERE kind=?")
       .get(kind).n;
-  const pages = () => astralChronicle(db(), { limit: 20 });
+  const pages = () =>
+    astralChronicle(db(), { limit: 20 }).filter(({ author }) => !author);
   const calls = [];
   const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
   adapter.config = { type: "openai", model: "fixture-model" };

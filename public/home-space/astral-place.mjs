@@ -9,6 +9,7 @@ import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import { buildNpcCardModel } from "./astral-npc-view.mjs";
 import { astralDiyPanel } from "./astral-diy-panel.mjs";
+import { openAstralGazette } from "./astral-gazette.mjs";
 import {
   byId,
   element,
@@ -636,6 +637,7 @@ export function createAstralPlace({
       place.description,
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
       place.blueprint?.grid && place.season?.label,
+      place.gathering?.label,
       place.blueprint?.grid && { low: "退潮", high: "涨潮" }[place.tide],
       place.blueprint?.grid &&
         { "sea-fog": "海雾晨", "after-rain": "雨后晴光", meteors: "流星夜" }[
@@ -699,6 +701,7 @@ export function createAstralPlace({
       place.tide,
       place.sky,
       place.growth,
+      place.gathering,
       place.litWindows,
       place.innPlaque,
       place.clockMoving,
@@ -716,7 +719,22 @@ export function createAstralPlace({
     }
     const blackboard = place.surfaces?.find(({ id }) => id === "tea-stall");
     const boardState = JSON.stringify([blackboard?.notes, blackboard?.news]);
-    placeView.teaBoard.hidden = !blackboard;
+    placeView.teaBoard.hidden =
+      !blackboard && (place.postOffice || !place.wishes?.length);
+    placeView.teaBoardBody.hidden = !blackboard;
+    const wishes = JSON.stringify(place.wishes ?? []);
+    placeView.wishBoard.hidden = !place.wishes?.length;
+    if (placeView.wishes !== wishes) {
+      const list = element("ul", { class: "astral-list" });
+      for (const { text, target, label } of place.wishes ?? []) {
+        const wish = element("li", {}, text);
+        if (target !== place.id)
+          wish.append(" ", element("a", { href: placeHref(target) }, label));
+        list.append(wish);
+      }
+      placeView.wishBoard.replaceChildren(element("h4", {}, "小镇心愿"), list);
+      placeView.wishes = wishes;
+    }
     if (placeView.boardState !== boardState) {
       const notes = element("ul", { class: "astral-list" });
       notes.append(
@@ -1195,6 +1213,12 @@ export function createAstralPlace({
     });
     teaBoard.append(teaBoardBody);
     aside.append(teaBoard);
+    const wishBoard = element("div", {
+      class: "astral-diy-note",
+      "data-astral-wishes": "",
+    });
+    if (place.postOffice) aside.append(wishBoard);
+    else teaBoardBody.before(wishBoard);
     const door = panel("管理员门牌");
     const sign = element("p");
     door.append(sign);
@@ -1223,6 +1247,7 @@ export function createAstralPlace({
       npcFeedback,
       teaBoard,
       teaBoardBody,
+      wishBoard,
     };
     if (data.current.places.has(place.id)) {
       const dot = element("span", {
@@ -1273,6 +1298,13 @@ export function createAstralPlace({
       header.append(designFeedback);
     }
     if (toolbar.childElementCount) titleRow.append(toolbar);
+    if (place.kind === "study") {
+      const studyGazette = panel("星屿风物志");
+      const open = element("button", { type: "button" }, "翻阅风物志");
+      open.onclick = () => openAstralGazette(data, open);
+      studyGazette.append(open);
+      aside.append(studyGazette);
+    }
     const actions = placeActions(place);
     if (actions.length) {
       const facilities = panel("场所功能");

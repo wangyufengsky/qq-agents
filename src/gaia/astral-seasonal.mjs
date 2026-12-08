@@ -1,0 +1,217 @@
+// @ts-check
+import { DAY, HOUR } from "./ecology-cultivated.mjs";
+import { marketPlace, astralBlueprintAt } from "./astral-npcs.mjs";
+import { addPage, astralSeason, astralSeasonLength } from "./astral-town.mjs";
+import { postExpansion, townExpansion } from "./astral-topology-store.mjs";
+import { awardAstralSouvenir } from "./property-items.mjs";
+
+/** @typedef {import('node:sqlite').DatabaseSync} Db */
+
+export const astralSeasonalSchema = `
+CREATE TABLE IF NOT EXISTS astral_seasonal_start(
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1), at_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS astral_wish_completions(
+  wish TEXT PRIMARY KEY, cause TEXT NOT NULL UNIQUE, author TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS astral_gathering_photos(
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, generation TEXT NOT NULL, media_id TEXT NOT NULL,
+  place_id TEXT NOT NULL REFERENCES places, cycle INTEGER NOT NULL, at_ms INTEGER NOT NULL,
+  members TEXT NOT NULL CHECK(json_valid(members)), published INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(owner,generation,media_id,cycle)
+);
+`;
+
+/** @param {Db} db @param {number} at */
+export function seedAstralSeasonal(db, at) {
+  db.prepare(
+    `INSERT OR IGNORE INTO astral_seasonal_start
+    SELECT 1,? WHERE EXISTS (SELECT 1 FROM astral_market)`,
+  ).run(at);
+}
+
+/** @param {Db} db */
+function enabledAt(db) {
+  if (
+    !db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_seasonal_start'")
+      .get()
+  )
+    return;
+  const value = db
+    .prepare("SELECT at_ms FROM astral_seasonal_start")
+    .get()?.at_ms;
+  return typeof value === "number" ? value : undefined;
+}
+
+const wishes = /** @type {const} */ ([
+  {
+    kind: "snack",
+    text: "炉边想试烤一盘新果馅，若有刚摘的甜草莓分一颗便好。",
+    souvenir: "seasonal-snack-box",
+    anchor: "pastry-shop",
+    label: "点心铺",
+  },
+  {
+    kind: "post",
+    text: "今晚茶凉故事少，谁新写了短篇，借来折进漂流瓶吧。",
+    souvenir: "ocean-postcard-clip",
+    anchor: "bottle-shore",
+    label: "漂流邮局",
+  },
+  {
+    kind: "sign",
+    text: "街角还空着一小块木牌位，想看看大家手绘的新图样。",
+    souvenir: "traveler-pin",
+    anchor: "handoff",
+    label: "星灯宿街",
+  },
+  {
+    kind: "tide",
+    text: "退潮后的浅滩挺安静，顺路来看看小鸟和晚潮吧。",
+    souvenir: "sea-blue-shell",
+    anchor: "shallow",
+    label: "浅滩",
+  },
+]);
+
+/** @param {Db} db @param {number} at */
+function activeWishes(db, at) {
+  const enabled = enabledAt(db);
+  if (enabled === undefined) return [];
+  const market = marketPlace(db);
+  if (!market) return [];
+  const post = postExpansion(db)?.place;
+  const street = townExpansion(db)?.street;
+  const hasPastry = db
+    .prepare("SELECT 1 FROM astral_npcs WHERE id='pastry-chef'")
+    .get();
+  return [0, 2].flatMap((offset, slot) => {
+    // Stagger two three-day slots so each expires two days before its own renewal.
+    const elapsed = at - enabled - offset * DAY;
+    if (elapsed < 0 || elapsed % (5 * DAY) >= 3 * DAY) return [];
+    const cycle = Math.floor(elapsed / (5 * DAY));
+    const wish = wishes[(cycle * 2 + slot) % wishes.length];
+    const target = {
+      snack: hasPastry && market,
+      post,
+      sign: street,
+      tide: market,
+    }[wish.kind];
+    if (!target) return [];
+    const id = `wish:${cycle}:${slot}`;
+    return [
+      { ...wish, id, target, board: wish.kind === "post" ? post : market },
+    ];
+  });
+}
+
+/** @param {Db} db @param {number} at @param {string} [board] */
+export function astralWishes(db, at, board) {
+  return activeWishes(db, at).flatMap(
+    ({ id, text, target, anchor, label, board: place }) => {
+      if (
+        (board && place !== board) ||
+        db.prepare("SELECT 1 FROM astral_wish_completions WHERE wish=?").get(id)
+      )
+        return [];
+      return [{ text, target, anchor, label, board: place }];
+    },
+  );
+}
+
+/** @param {Db} db @param {{kind:typeof wishes[number]['kind'], agentId:string|null|undefined, place:string, at:number, cause:string, note:string}} action */
+export function fulfillAstralWish(
+  db,
+  { kind, agentId, place, at, cause, note },
+) {
+  if (!agentId) return;
+  if (!db.isTransaction || Array.from(note).length > 20)
+    throw Error("GAIA_RULE_STATE_INVALID");
+  const wish = activeWishes(db, at).find(
+    (wish) => wish.kind === kind && wish.target === place,
+  );
+  if (!wish) return;
+  const resident = db
+    .prepare(
+      `SELECT h.generation FROM avatars a
+    JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation
+    JOIN entities e ON e.id=a.entity_id
+    WHERE h.active=1 AND a.resident_active=1 AND a.agent_id=? AND e.place_id=?`,
+    )
+    .get(agentId, place);
+  if (!resident) return;
+  const result = db
+    .prepare("INSERT OR IGNORE INTO astral_wish_completions VALUES(?,?,?)")
+    .run(wish.id, cause, agentId);
+  if (!result.changes) return;
+  awardAstralSouvenir(
+    db,
+    {
+      kind: "agent",
+      id: agentId,
+      generation: String(resident.generation),
+      name: agentId,
+    },
+    wish.souvenir,
+  );
+  addPage(db, at, wish.id, place, note);
+}
+
+const gatherings = {
+  spring: {
+    label: "花信春茶会",
+    anchor: "tea-stall",
+    hosts: ["tea-host", "seed-keeper"],
+  },
+  summer: {
+    label: "潮汐夏萤火夜",
+    anchor: "shallow",
+    hosts: ["tea-host", "seed-keeper"],
+  },
+  autumn: {
+    label: "暖炉秋点心夜",
+    anchor: "pastry-shop",
+    hosts: ["tea-host", "pastry-chef"],
+  },
+  winter: {
+    label: "星光冬灯塔夜",
+    anchor: "lighthouse",
+    hosts: ["tea-host", "post-keeper"],
+  },
+};
+
+/** @param {Db} db @param {number} at */
+export function astralGatheringWindow(db, at) {
+  const cycle = Math.floor(at / astralSeasonLength);
+  const boundary = cycle * astralSeasonLength;
+  const start = boundary + 18 * HOUR;
+  const end = boundary + 22 * HOUR;
+  if (at >= end) return;
+  const enabled = enabledAt(db);
+  if (enabled === undefined || boundary <= enabled) return;
+  const season = astralSeason(at);
+  const gathering = gatherings[season.id];
+  const place =
+    season.id === "winter" ? postExpansion(db)?.place : marketPlace(db);
+  if (!place) return;
+  const cell = astralBlueprintAt(db, place)?.anchors.find(
+    ({ id }) => id === gathering.anchor,
+  )?.at;
+  if (!cell) return;
+  return { ...gathering, cycle, season: season.label, place, cell, start, end };
+}
+
+/** @param {Db} db @param {string} place @param {number} at */
+export function astralGathering(db, place, at) {
+  const gathering = astralGatheringWindow(db, at);
+  if (gathering?.place !== place || at < gathering.start || at >= gathering.end)
+    return;
+  const { label, anchor, cell, cycle, season } = gathering;
+  return { label, anchor, at: cell, cycle, season };
+}
+
+/** @param {number} cycle */
+export function astralGatheringLabel(cycle) {
+  return gatherings[astralSeason(cycle * astralSeasonLength).id].label;
+}

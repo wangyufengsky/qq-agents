@@ -1961,3 +1961,14 @@ body:has(#astral-home:not([hidden])) {
     0 100%
   );
 }
+.astral-gazette {
+  width: min(37rem, calc(100% - 1rem));
+}
+.astral-gazette-photos figure {
+  margin: 0.75rem 0;
+}
+.astral-gazette-photos img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}

@@ -54,6 +54,11 @@ import {
 } from "./astral-npcs.mjs";
 import { recordNpcNews } from "./astral-npc-life.mjs";
 import {
+  astralGathering,
+  astralWishes,
+  fulfillAstralWish,
+} from "./astral-seasonal.mjs";
+import {
   astralGrowthView,
   settleAstralGrowth,
   wakeAstralNpcs,
@@ -76,7 +81,7 @@ import {
 } from "../../public/home-space/astral-tiles.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{id:string,name:string,art:string|null}} Resident */
+/** @typedef {{id:string,name:string,art:string|null,at?:number[]}} Resident */
 /** @typedef {ReturnType<import("../home/service.mjs").HomeService["overview"]>["residents"][number]} HomeResident */
 
 /** @param {any} runtime @param {any} role */
@@ -242,13 +247,16 @@ function publicDesign(db, id, near) {
   const { diy: _internal, ...blueprint } = result.layout;
   const street = townExpansion(db)?.street === id;
   const post = postExpansion(db)?.place === id;
+  const clock = logicalClock(db);
+  const wishes = astralWishes(db, clock, id);
+  const gathering = astralGathering(db, id, clock);
   const innPlaque = street ? astralInnPlaque(db) : undefined;
   const surfaces =
     blueprint.grid &&
     astralDiyAppearance(
       result.layout,
       astralShopSigns(db, id, blueprint),
-      logicalClock(db),
+      clock,
       near,
       near === "admin" ? adminDiyFlag : undefined,
       near ? astralTeaNews(db, id, logicalClock(db)) : undefined,
@@ -259,6 +267,8 @@ function publicDesign(db, id, near) {
     ...(blueprint.grid && { growth: astralGrowthView(db, id, blueprint) }),
     ...(street && { litWindows: townHomeLights(db, id), innPlaque }),
     ...(post && { postOffice: true }),
+    ...(wishes.length && { wishes }),
+    ...(gathering && { gathering }),
     ...(surfaces?.length && { surfaces }),
   };
 }
@@ -363,36 +373,78 @@ export function astralCurrentPublicIsland(runtime, agentId) {
     const location = db
       .prepare(
         `
-      SELECT e.id AS avatar_id,e.place_id,e.version FROM avatars a
+      SELECT e.id AS avatar_id,e.place_id,e.version,a.resident_active FROM avatars a
       JOIN entities e ON e.id=a.entity_id
       JOIN habitat_residents h ON h.agent_id=a.agent_id AND h.generation=a.generation AND h.active=1
       WHERE a.agent_id=? AND a.generation=?`,
       )
       .get(agentId, runtime.home.generation(agentId));
-    if (!location) throw Error("HOME_SOURCE_DENIED");
+    if (!location?.resident_active) throw Error("HOME_SOURCE_DENIED");
     const id = String(location.place_id);
     const island = expansionIsland(db, id);
     if (!island) throw Error("HOME_SOURCE_DENIED");
     const worldId = String(db.prepare("SELECT id FROM world").get()?.id);
     const area = publicArea(id, island.label);
+    const at = logicalClock(db);
+    const design = publicDesign(
+      db,
+      id,
+      astralAvatarPosition(db, String(location.avatar_id), id)?.at,
+    );
+    const residents = atPlace(occupants(runtime, db, id), id);
+    const npcs = astralNpcViews(db, id);
+    const gathering = design.gathering;
+    const near = (/** @type {number[]|undefined} */ cell) =>
+      gathering &&
+      cell &&
+      Math.abs(cell[0] - gathering.at[0]) +
+        Math.abs(cell[1] - gathering.at[1]) <=
+        2;
+    const moving = new Set(
+      gathering &&
+        db
+          .prepare(
+            `SELECT a.agent_id FROM astral_avatar_journeys j
+      JOIN avatars a ON a.entity_id=j.avatar WHERE a.entity_id IN
+        (SELECT id FROM entities WHERE place_id=?)`,
+          )
+          .all(id)
+          .map(({ agent_id }) => agent_id),
+    );
+    const attendees = residents.filter(
+      (resident) => near(resident.at) && !moving.has(resident.id),
+    );
+    const members = [
+      ...attendees.map(({ id }) => "resident:" + id),
+      ...npcs
+        .filter(
+          (npc) =>
+            npc.kind !== "animal" &&
+            !npc.journey &&
+            !["closed", "stranded", "away"].includes(npc.state) &&
+            near(npc.at),
+        )
+        .map(({ id }) => "npc:" + id),
+    ];
     return {
       place: {
         id,
         ...area,
-        ...publicDesign(
-          db,
-          id,
-          astralAvatarPosition(db, String(location.avatar_id), id)?.at,
-        ),
+        ...design,
         ...furnishings(runtime, area.kind),
-        residents: atPlace(occupants(runtime, db, id), id),
+        residents,
         facilities: placedItems(db, id),
-        npcs: astralNpcViews(db, id),
+        npcs,
         ...shopDisplay(db, id),
         ...worldAtmosphere(db),
       },
       islandSource: { worldId, placeId: id },
       locationVersion: Number(location.version),
+      ...(gathering &&
+        members.length >= 2 &&
+        attendees.some(({ id }) => id === agentId) && {
+          group: { at, cycle: gathering.cycle, members },
+        }),
     };
   });
 }
@@ -1008,51 +1060,68 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
             digest,
           );
       });
-    const result = store.commit(
-      key,
-      { expectedRevision, requestId: fingerprint, layout: command },
-      null,
-      () => apply().board,
-      runtime.now(),
-      {
-        beforeWrite,
-        afterWrite(_key, _input, receipt) {
-          const seq = recordAstralLayout(
-            db,
-            id,
-            receipt.layoutRevision,
-            validated,
-          );
-          const wood =
-            command.operation === "place" && command.kind === "wood-sign";
-          const painted =
-            command.operation === "paint" &&
-            command.slot.startsWith("shop.sign:") &&
-            command.pixels;
-          if (!wood && !painted) return;
-          const board = /** @type {import("./astral-diy.mjs").DiyBlueprint} */ (
-            receipt.layout
-          );
-          const at = wood
-            ? board.objects.find(
-                ({ id }) => id === "diy-" + fingerprint.slice(0, 16),
-              )?.at
-            : board.anchors.find(
-                ({ id }) =>
-                  command.operation === "paint" &&
-                  "shop.sign:" + id === command.slot,
-              )?.at;
-          recordNpcNews(
-            db,
-            seq,
-            id,
-            wood ? "手写木牌" : "自绘店招",
-            wood ? "岛上刚挂了一块新木牌。" : "街上刚添了一面自绘店招。",
-            astralNpcWitnesses(db, id, at),
-          );
+    const commit = () =>
+      store.commit(
+        key,
+        { expectedRevision, requestId: fingerprint, layout: command },
+        null,
+        () => apply().board,
+        runtime.now(),
+        {
+          beforeWrite,
+          afterWrite(_key, _input, receipt) {
+            const seq = recordAstralLayout(
+              db,
+              id,
+              receipt.layoutRevision,
+              validated,
+            );
+            const wood =
+              command.operation === "place" && command.kind === "wood-sign";
+            const painted =
+              command.operation === "paint" &&
+              command.slot.startsWith("shop.sign:") &&
+              command.pixels;
+            if (wood)
+              fulfillAstralWish(db, {
+                kind: "sign",
+                agentId: ctx?.agentId,
+                place: id,
+                at: logicalClock(db),
+                cause: "layout:" + seq,
+                note: "街角添了块手作木牌。",
+              });
+            if (!wood && !painted) return;
+            const board =
+              /** @type {import("./astral-diy.mjs").DiyBlueprint} */ (
+                receipt.layout
+              );
+            const at = wood
+              ? board.objects.find(
+                  ({ id }) => id === "diy-" + fingerprint.slice(0, 16),
+                )?.at
+              : board.anchors.find(
+                  ({ id }) =>
+                    command.operation === "paint" &&
+                    "shop.sign:" + id === command.slot,
+                )?.at;
+            recordNpcNews(
+              db,
+              seq,
+              id,
+              wood ? "手写木牌" : "自绘店招",
+              wood ? "岛上刚挂了一块新木牌。" : "街上刚添了一面自绘店招。",
+              astralNpcWitnesses(db, id, at),
+            );
+          },
         },
-      },
-    );
+      );
+    const result = ctx
+      ? withImmediateTransaction(db, () =>
+          world.settleActionTime() ? commit() : null,
+        )
+      : commit();
+    if (!result) throw Error("GAIA_BACKLOG_PENDING");
     const target =
       command.operation === "place"
         ? "diy-" + fingerprint.slice(0, 16)
