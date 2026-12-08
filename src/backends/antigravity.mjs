@@ -23,6 +23,7 @@ import {
   bridgeReply,
   bridgeBody,
   bridgeHookReason,
+  successfulBridgeResult,
 } from "./antigravity-http.mjs";
 import { sanitizeBackendDiagnostic } from "../core/session-records.mjs";
 import { ExternalTools } from "./external.mjs";
@@ -70,17 +71,6 @@ const acpDesktopActions = new Set([
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_BROWSER_CONTROL,
 ]);
-const acpEagerTools = new Set([
-  ACP_TOOL_CALL,
-  acpReplyName,
-  acpDesktopName,
-  "conversation_read",
-  "qq_delivery_status",
-  "qq_image_read",
-  "sticker_read",
-  VIDEO_READ,
-]);
-
 /** @param {string} name @param {Set<string>} names @param {Set<string> | undefined} permitted @param {string} description */
 function acpActionTool(name, names, permitted, description) {
   const actions = [...names].filter(
@@ -751,25 +741,18 @@ export class AntigravityBackend {
     managedFile(
       path.join(custom, "mcp_config.json"),
       JSON.stringify({
-        mcpServers: {
-          "qq-agents": {
-            command: process.execPath,
-            args: [path.join(here, "antigravity-mcp.mjs")],
-            enabledTools: [...names],
-            // ACP can switch between lazy and native routes across sessions.
-            // Register the reply path before generation using the same allowlist.
-            ...(acp
-              ? {
-                  tools: Object.fromEntries(
-                    [...names]
-                      .filter((name) => acpEagerTools.has(name))
-                      .map((name) => [name, { eager: true }]),
-                  ),
-                }
-              : {}),
-            timeoutSeconds: 660,
-          },
-        },
+        // ACP passes the turn-scoped server on session/new and session/load.
+        // Clear older workspace registrations so the CLI keeps its exact name.
+        mcpServers: acp
+          ? {}
+          : {
+              "qq-agents": {
+                command: process.execPath,
+                args: [path.join(here, "antigravity-mcp.mjs")],
+                enabledTools: [...names],
+                timeoutSeconds: 660,
+              },
+            },
       }),
     );
     const agentFile = path.join(agents, "qq-agents.md");
@@ -1201,6 +1184,8 @@ export class AntigravityBackend {
     void inputSubmission.catch(() => {});
     let live = true;
     let hookDenied = false;
+    let hookToolDenied = false;
+    let bridgeToolSucceeded = false;
     let ioFailed = false;
     let diagnosticActive = true;
     let terminalObserved = false;
@@ -1285,6 +1270,7 @@ export class AntigravityBackend {
       if (req.method === "POST" && req.url === "/hook-denied") {
         hookDenied = true;
         const hookReason = bridgeHookReason(req);
+        hookToolDenied ||= hookReason === "ANTIGRAVITY_HOOK_TOOL_DENIED";
         if (hookReason)
           diagnosticEvent({
             origin: "tool-hook",
@@ -1304,6 +1290,11 @@ export class AntigravityBackend {
       let spec;
       /** @type {any} */
       let result;
+      /** @type {Promise<void> | undefined} */
+      let accepted;
+      let settleAccepted = () => {};
+      let toolSucceeded = false;
+      let outputSucceeded = false;
       try {
         const body = await bridgeBody(req);
         if (body === null) return reply(413, {});
@@ -1329,21 +1320,12 @@ export class AntigravityBackend {
         spec = params.tools.find((tool) => tool.name === name);
         if (name === DESKTOP_DECISION && screenFrame)
           return reply(200, acpScreenWaiting);
-        const accepted = Promise.resolve().then(() => {
-          if (
-            cancelled ||
-            params.signal.aborted ||
-            (!live && !terminalObserved)
-          )
-            throw Error("ABORTED");
-          return params.callTool(name, args || {});
+        accepted = new Promise((resolve) => {
+          settleAccepted = () => resolve();
         });
         pending.add(accepted);
-        try {
-          result = await accepted;
-        } finally {
-          pending.delete(accepted);
-        }
+        result = await params.callTool(name, args || {});
+        toolSucceeded = successfulBridgeResult(result);
         if (!live || params.signal.aborted) return reply(410, {});
         // ACP can replace large textual MCP results with a file path. The
         // model must receive the inline review page before it can act on it.
@@ -1413,7 +1395,8 @@ export class AntigravityBackend {
           inlineChatInput ? 8192 : undefined,
         );
         if (!live || params.signal.aborted) return reply(410, {});
-        if (frame && !content.isError) screenFrame = frame;
+        outputSucceeded = !content.isError;
+        if (frame && outputSucceeded) screenFrame = frame;
         if (!pendingVideoRead)
           res.once("finish", () => {
             if (live && !params.signal.aborted)
@@ -1421,6 +1404,7 @@ export class AntigravityBackend {
           });
         reply(200, content);
       } catch (error) {
+        if (!live || params.signal.aborted) return reply(410, {});
         const { wire: content, receipt } = await finalizeMcpOutput(
           params,
           error,
@@ -1436,12 +1420,21 @@ export class AntigravityBackend {
             return value;
           },
         );
+        if (!live || params.signal.aborted) return reply(410, {});
         res.once("finish", () => {
           if (live && !params.signal.aborted)
             params.commitToolOutput?.(receipt, toolOutputText(content));
         });
         reply(200, content);
       } finally {
+        if (accepted) {
+          // A terminal fences MCP output, but accepted execution still settles.
+          if (!cancelled && !params.signal.aborted)
+            bridgeToolSucceeded ||=
+              toolSucceeded && (live ? outputSucceeded : terminalObserved);
+          pending.delete(accepted);
+          settleAccepted();
+        }
         result?.[videoOriginal]?.dispose();
       }
     });
@@ -1773,6 +1766,16 @@ export class AntigravityBackend {
           terminal?.status,
           hookDenied,
         );
+      if (
+        hookToolDenied &&
+        !bridgeToolSucceeded &&
+        !params.hasConfirmedSends?.()
+      ) {
+        const failure = antigravityFailure("", undefined, true);
+        // The permission failure does not invalidate a completed ACP session.
+        failure.sessionReusable = acpSessionBound;
+        throw failure;
+      }
       if (contextTokens !== null)
         params.onUsage?.({
           source: "measured",

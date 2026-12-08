@@ -30,6 +30,7 @@ export { canonical } from "../core/canonical-value.mjs";
  *   modelSelection?: ModelSelection, npcText?: boolean, effort?: string, privateMail?: boolean,
  *   onUsage?: (usage: UsageReport) => void, signal: AbortSignal, tools: ToolSpec[],
  *   callTool: (name: string, args: any) => Promise<unknown>, session?: StoredSession | null,
+ *   hasConfirmedSends?: () => boolean,
  *   saveSession: (session: StoredSession | null) => void,
  *   onBackendTurn?: (turn: {turnId: string, inputAccepted?: boolean}) => void,
  *   onInputSubmitted?: () => void,

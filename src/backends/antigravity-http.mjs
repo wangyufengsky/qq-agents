@@ -35,3 +35,25 @@ export function bridgeHookReason(req) {
     ? reason
     : undefined;
 }
+
+/** A draft delivery can report failure in a regular MCP response.
+ * @param {unknown} result */
+export function successfulBridgeResult(result) {
+  if (!result || typeof result !== "object") return true;
+  if (result instanceof Error || ("isError" in result && result.isError))
+    return false;
+  if (!("actionResult" in result)) return true;
+  if (
+    result.actionResult === "sent" ||
+    result.actionResult === "partially_sent"
+  )
+    return true;
+  // Preparing a valid review is useful progress even when nothing was sent.
+  const preparation = "preparation" in result && result.preparation;
+  return Boolean(
+    preparation &&
+    typeof preparation === "object" &&
+    "state" in preparation &&
+    (preparation.state === "ready" || preparation.state === "needs_input"),
+  );
+}
