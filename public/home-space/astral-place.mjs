@@ -222,6 +222,11 @@ export function createAstralPlace({
       operation,
       requestId: crypto.randomUUID(),
       text: operation === "talk" ? npcDraft.trim() : "",
+      vendorVisitId:
+        operation === "buy"
+          ? data.current.places.get(place)?.npcs?.find((npc) => npc.id === id)
+              ?.visitId
+          : undefined,
       world: data.current.world.worldId,
       card: npcCard,
     };
@@ -257,6 +262,7 @@ export function createAstralPlace({
             operation,
             requestId: sent.requestId,
             ...(sent.text && { text: sent.text }),
+            ...(sent.vendorVisitId && { vendorVisitId: sent.vendorVisitId }),
           },
         }),
       });
@@ -392,6 +398,8 @@ export function createAstralPlace({
     holds.append(...reservations);
     npcDetails.replaceChildren(head, status);
     if (model.sign) npcDetails.append(element("p", {}, model.sign));
+    if (model.offer?.purchased)
+      npcDetails.append(element("p", {}, "这趟已买过一份。"));
     if (!model.local)
       npcDetails.append(
         element(
@@ -688,6 +696,7 @@ export function createAstralPlace({
       place.sky,
       place.growth,
       place.litWindows,
+      place.innPlaque,
       place.clockMoving,
       place.npcs?.some(({ journey }) => journey?.kind === "walk") &&
         place.logicalMs,
@@ -796,6 +805,143 @@ export function createAstralPlace({
     dot.hidden = !chatPage.unread(placeId);
   }
 
+  function openPostOffice(place, trigger) {
+    const token = data.authorizedToken();
+    if (!token) return;
+    const controller = new AbortController();
+    const dialog = element("dialog", {
+      class: "astral-dialog",
+      "aria-label": "漂流邮局",
+    });
+    const title = element("h2", {}, "漂流邮局");
+    const status = element("p", { role: "status" });
+    const labels = element("div", { class: "astral-actions" });
+    const close = element("button", { type: "button" }, "关闭");
+    close.onclick = () => dialog.close();
+    const illustration = element("div", {
+      class: "astral-postcard-art",
+      "aria-hidden": "true",
+    });
+    illustration.hidden = true;
+    dialog.append(title, illustration, status, labels, close);
+    placePage.append(dialog);
+    dialog.addEventListener(
+      "close",
+      () => {
+        controller.abort();
+        dialog.remove();
+        if (trigger.isConnected) trigger.focus();
+      },
+      { once: true },
+    );
+    dialog.showModal();
+    const headers = {
+      "x-admin-token": token,
+      "content-type": "application/json",
+    };
+    async function post(url, payload) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      if (response.status === 401 || response.status === 403) {
+        dialog.close();
+        data.hideAccess();
+      }
+      if (!response.ok) throw Error("POST_UNAVAILABLE");
+      const result = await response.json();
+      if (result.reason === "GAIA_BACKLOG_PENDING") throw Error(result.reason);
+      return result;
+    }
+    const command = (payload) =>
+      post("/api/gaia/astral-post", {
+        placeId: place.id,
+        command: { action: "astral.post", ...payload },
+      });
+    async function refresh({ bottle } = {}) {
+      labels.replaceChildren();
+      illustration.hidden = !bottle || bottle.status === "sailing";
+      illustration.dataset.motif = bottle?.motif ?? "";
+      if (bottle?.status === "sailing") {
+        status.textContent = "漂流瓶还在海上。";
+        const read = element("button", { type: "button" }, "查看到岸");
+        read.onclick = () => void submit(read, { operation: "read" });
+        labels.append(read);
+        return;
+      }
+      if (bottle?.status === "ready") {
+        status.textContent = "远方来信到了。";
+        const claim = element("button", { type: "button" }, "领取明信片");
+        const requestId = crypto.randomUUID();
+        claim.onclick = () =>
+          submit(claim, { operation: "claim", requestId, bottleId: bottle.id });
+        labels.append(claim);
+        return;
+      }
+      status.textContent = bottle?.text
+        ? [bottle.book?.title && `《${bottle.book.title}》的回信`, bottle.text]
+            .filter(Boolean)
+            .join(" · ")
+        : "从书房的入馆作品里选一本送往远海。";
+      const book = element("select", { "aria-label": "书房作品" });
+      const motif = element("select", { "aria-label": "明信片图案" });
+      for (const [value, label] of [
+        ["lighthouse", "灯塔"],
+        ["sail", "远帆"],
+        ["shore", "浅滩"],
+      ])
+        motif.append(element("option", { value }, label));
+      const send = element("button", { type: "button" }, "投漂流瓶");
+      send.disabled = true;
+      labels.append(book, motif, send);
+      let pending;
+      let offset = 0;
+      const more = element("button", { type: "button" }, "更多作品");
+      const load = async () => {
+        more.disabled = true;
+        const page = await command({ operation: "books", offset });
+        for (const item of page.items)
+          book.append(element("option", { value: item.id }, item.title));
+        send.disabled = !book.options.length;
+        if (!book.options.length && !bottle?.text)
+          status.textContent = "书房还没有入馆作品，等新书上架后再来投瓶。";
+        offset = page.nextOffset;
+        more.hidden = offset === null;
+        more.disabled = false;
+      };
+      more.onclick = () => void load().catch(failed);
+      labels.append(more);
+      send.onclick = () => {
+        const key = [book.value, motif.value].join("/");
+        if (pending?.key !== key)
+          pending = { key, requestId: crypto.randomUUID() };
+        void submit(send, {
+          operation: "send",
+          bookId: book.value,
+          motif: motif.value,
+          requestId: pending.requestId,
+        });
+      };
+      await load();
+    }
+    function failed() {
+      if (dialog.open)
+        status.textContent = "邮局暂时未能确认这次操作，请重试。";
+    }
+    async function submit(button, payload) {
+      button.disabled = true;
+      try {
+        await refresh(await command(payload));
+      } catch {
+        failed();
+        button.disabled = false;
+      }
+    }
+    void command({ operation: "read" }).then(refresh).catch(failed);
+  }
+
   function renderPlace(place, navigation, hall, previousDiy) {
     placePage.dataset.placeId = place?.id || "";
     const header = element("header");
@@ -821,6 +967,11 @@ export function createAstralPlace({
       const chronicle = element("button", { type: "button" }, "小镇志");
       chronicle.onclick = openChronicle;
       actions.append(chronicle);
+      if (place.postOffice) {
+        const post = element("button", { type: "button" }, "漂流邮局");
+        post.onclick = () => openPostOffice(place, post);
+        actions.append(post);
+      }
       titleRow.append(actions);
     }
     const subtitle = element("p", { class: "astral-place-subtitle" });

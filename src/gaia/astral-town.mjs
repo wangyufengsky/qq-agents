@@ -1,7 +1,11 @@
 // @ts-check
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
-import { routeAnchorIds, townExpansion } from "./astral-topology-store.mjs";
+import {
+  postExpansion,
+  routeAnchorIds,
+  townExpansion,
+} from "./astral-topology-store.mjs";
 import { validateAstralTiles } from "../../public/home-space/astral-tiles.mjs";
 import { astralBlueprintAt, marketPlace } from "./astral-npcs.mjs";
 
@@ -44,6 +48,13 @@ const growth = {
     count: 2,
     label: "码头导航灯",
     note: "两次靠岸，码头点起导航灯",
+  },
+  "post-lantern": {
+    base: "lighthouse",
+    offset: [2, 3],
+    count: 1,
+    label: "邮局防风灯",
+    note: "海风送晚，老邮差守着灯塔点起远岸暖光。",
   },
   starlight: {
     base: "star-dais",
@@ -175,8 +186,8 @@ export function wakeAstralNpcs(db, at, topologyChanged = false) {
   // Finish the active leg before choosing a new destination.
   db.prepare(
     `UPDATE astral_npcs SET due_ms=min(due_ms,?)
-    WHERE (journey IS NULL AND activity<>'stranded')
-    OR (? AND (journey IS NULL OR json_extract(journey,'$.segment.kind')='wait'))`,
+    WHERE activity<>'away' AND ((journey IS NULL AND activity<>'stranded')
+    OR (? AND (journey IS NULL OR json_extract(journey,'$.segment.kind')='wait')))`,
   ).run(at, Number(topologyChanged));
 }
 
@@ -375,7 +386,8 @@ function growthCount(db, place, kind) {
 /** @param {Db} db @param {string} place @param {number} at @param {Growth} [candidate] */
 export function settleAstralGrowth(db, place, at, candidate) {
   const reef = townExpansion(db)?.reef === place;
-  if (!reef && marketPlace(db) !== place) return;
+  const post = postExpansion(db)?.place === place;
+  if (!reef && !post && marketPlace(db) !== place) return;
   const board = astralBlueprintAt(db, place);
   if (!board) return;
   const grown = grownKinds(db, place);
@@ -387,6 +399,7 @@ export function settleAstralGrowth(db, place, at, candidate) {
     (kind) =>
       !grown.includes(kind) &&
       (kind === "starlight") === reef &&
+      (kind === "post-lantern") === post &&
       growthCount(db, place, kind) >= growth[kind].count,
   );
   if (!eligible.length) return;
@@ -404,7 +417,11 @@ export function settleAstralGrowth(db, place, at, candidate) {
 export function recordAstralGrowth(db, place, kind, eventSeq, at) {
   if (
     !place ||
-    (kind === "starlight" ? townExpansion(db)?.reef : marketPlace(db)) !== place
+    (kind === "starlight"
+      ? townExpansion(db)?.reef
+      : kind === "post-lantern"
+        ? postExpansion(db)?.place
+        : marketPlace(db)) !== place
   )
     return;
   const count = growthCount(db, place, kind);

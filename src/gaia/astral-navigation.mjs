@@ -557,9 +557,9 @@ export function validateAstralFooting(db, place, board) {
   const relocatedAnchors = [];
   for (const { id, journey, anchor, footing, place_id } of db
     .prepare(
-      `SELECT id,journey,anchor,footing,place_id FROM astral_npcs WHERE place_id=?
-      OR (json_extract(journey,'$.segment.kind')='cross'
-        AND json_extract(journey,'$.segment.to')=?)`,
+      `SELECT id,journey,anchor,footing,place_id FROM astral_npcs WHERE activity<>'away'
+      AND (place_id=? OR (json_extract(journey,'$.segment.kind')='cross'
+        AND json_extract(journey,'$.segment.to')=?))`,
     )
     .all(place, place)) {
     const trip = /** @type {import("./astral-npcs.mjs").NpcJourney|null} */ (

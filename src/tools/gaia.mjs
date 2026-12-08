@@ -7,6 +7,7 @@ import {
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
+import { astralPost, astralPostCommand } from "../gaia/astral-post.mjs";
 import { npcInteraction } from "../gaia/astral-npcs.mjs";
 import { astralDiyCommand } from "../gaia/astral-diy.mjs";
 import { runAstralDiy } from "../gaia/astral-world.mjs";
@@ -75,6 +76,31 @@ export function gaiaTool(runtime, ctx, name, args) {
       : result;
   }
   if (name === "gaia_act") {
+    const post = astralPostCommand.safeParse(args);
+    if (post.success) {
+      if (!ctx.worldTurn) throw Error("TOOL_DISABLED");
+      runtime.worldResidents.assertVisit(ctx);
+      const presence = runtime.worldResidents.presence(ctx.agentId);
+      if (!presence || gardenPauseReason(runtime))
+        throw Error("GAIA_TARGET_UNAVAILABLE");
+      const db = world.db;
+      if (world.residentTraveling(ctx.agentId))
+        throw Error("GAIA_ACTIVITY_BUSY");
+      if (post.data.operation === "send") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, post.data.bookId);
+      }
+      return astralPost(
+        db,
+        {
+          owner: presence.generation,
+          place: presence.placeId,
+          canRead: runtime.agent(ctx.agentId).tools.includes("story_circle"),
+        },
+        post.data,
+        () => world.settleActionTime(),
+      );
+    }
     const diy = astralDiyCommand.safeParse(args);
     if (diy.success) {
       runtime.home.rooms.assertNoProtectedSource(ctx);

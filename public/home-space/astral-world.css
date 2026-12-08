@@ -1782,3 +1782,119 @@ body:has(#astral-home:not([hidden])) {
     inset-block-start: 7px;
   }
 }
+
+.astral-map-viewport[data-season] {
+  background: radial-gradient(
+    ellipse at 72% 68%,
+    var(--astral-sea-tint, transparent),
+    transparent 70%
+  );
+}
+.astral-map-viewport[data-season="spring"] {
+  --astral-sea-tint: #525b9722;
+}
+.astral-map-viewport[data-season="summer"] {
+  --astral-sea-tint: #26649c26;
+}
+.astral-map-viewport[data-season="autumn"] {
+  --astral-sea-tint: #77577625;
+}
+.astral-map-viewport[data-season="winter"] {
+  --astral-sea-tint: #48628c23;
+}
+
+.astral-lighthouse-beam {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  translate: -50% -50%;
+  background: conic-gradient(
+    from 70deg,
+    transparent,
+    #ffe7a828 8deg,
+    #ffe7a803 23deg,
+    transparent 29deg
+  );
+  mask-image: radial-gradient(closest-side, #000, transparent);
+  animation: astral-lighthouse-sweep 20s linear infinite;
+}
+.astral-plane[data-lighthouse="true"] .astral-lighthouse-beam {
+  display: block;
+}
+@keyframes astral-lighthouse-sweep {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .astral-lighthouse-beam {
+    animation: none;
+    background: radial-gradient(closest-side, #ffe7a82c, transparent);
+  }
+}
+
+.astral-postcard-art {
+  position: relative;
+  overflow: hidden;
+  width: min(100%, 340px);
+  height: 108px;
+  border: 4px solid #e5c9a6;
+  border-radius: 3px;
+  background:
+    radial-gradient(circle at 72% 33%, #f3dbb5 0 9px, transparent 10px),
+    linear-gradient(#463b6c, #9b6582 60%, #4c7a92 61%, #32506d);
+}
+.astral-postcard-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.astral-postcard-art[data-motif="lighthouse"]::before {
+  background: repeating-linear-gradient(#e5c9a6 0 9px, #ad6274 9px 16px);
+  clip-path: polygon(
+    22% 78%,
+    24% 34%,
+    22% 34%,
+    22% 26%,
+    26% 20%,
+    30% 26%,
+    30% 34%,
+    28% 34%,
+    31% 78%,
+    36% 78%,
+    36% 90%,
+    16% 90%,
+    16% 83%
+  );
+}
+.astral-postcard-art[data-motif="sail"]::before {
+  background: linear-gradient(#fae4c4 68%, #372c4e 69%);
+  clip-path: polygon(
+    48% 28%,
+    59% 68%,
+    63% 68%,
+    60% 77%,
+    40% 77%,
+    35% 68%,
+    46% 68%,
+    46% 29%,
+    44% 64%,
+    37% 64%
+  );
+}
+.astral-postcard-art[data-motif="shore"]::before {
+  background: linear-gradient(#f5d19f, #9f776f);
+  clip-path: polygon(
+    0 68%,
+    16% 66%,
+    37% 72%,
+    49% 83%,
+    60% 82%,
+    76% 90%,
+    100% 97%,
+    100% 100%,
+    0 100%
+  );
+}

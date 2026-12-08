@@ -42,6 +42,7 @@ function arrange(places, marketId, town) {
     [marketId, [506, 20]],
     [town?.street, [699, -166]],
     [town?.reef, [678, 226]],
+    [town?.post, [960, 78]],
   ]);
   const rooms = [
     [-299, -86],

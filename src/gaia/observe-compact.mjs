@@ -1,4 +1,10 @@
 // @ts-check
+import {
+  postExpansion,
+  publicBlueprintKey,
+  townExpansion,
+} from "./astral-topology-store.mjs";
+import { astralInnPlaque } from "./astral-visitors.mjs";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import {
   astralAvatarPosition,
@@ -18,13 +24,13 @@ import {
 } from "./astral-npcs.mjs";
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 import { HomeStore } from "../home/store.mjs";
-import { publicBlueprintKey } from "./astral-topology-store.mjs";
+
 import { astralDecorationKind, astralDiyAppearance } from "./astral-diy.mjs";
 import { signPalette } from "../../public/home-space/astral-sign-art.mjs";
 import { astralChronicle, astralGrowthView } from "./astral-town.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
+/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
 
 /** @param {Db} db @param {{place:{id:string},avatar:{id:string}}} view @param {string} agentId */
 export function localAstralView(db, view, agentId) {
@@ -100,6 +106,8 @@ export function localAstralView(db, view, agentId) {
   };
   return {
     pixel: Boolean(board),
+    ...(postExpansion(db)?.place === id && { postOffice: true }),
+    ...(townExpansion(db)?.street === id && { innPlaque: astralInnPlaque(db) }),
     npcs,
     ...(transits.length && { transits }),
     ...(litWindows.length && { litWindows }),
@@ -293,11 +301,24 @@ export function compactAstralObservation(
         .slice(0, 4)
         .map(({ agentId, name }) => ({ id: agentId, name })),
       npcs: npcs.map(
-        ({ id, label, state, anchor, nearby, bubble, journey }) => ({
+        ({
           id,
           label,
           state,
           anchor,
+          nearby,
+          bubble,
+          journey,
+          visitId,
+          offer,
+        }) => ({
+          id,
+          label,
+          state,
+          anchor,
+          ...(nearby &&
+            visitId &&
+            offer && { visitId, ...(offer.purchased && { purchased: true }) }),
           ...(journey &&
             journey.kind === "wait" && {
               journey: { kind: journey.kind, to: journey.to, end: journey.end },
@@ -306,6 +327,8 @@ export function compactAstralObservation(
         }),
       ),
       ...(view.astral.transits && { transits: view.astral.transits }),
+      ...(view.astral.postOffice && { postOffice: true }),
+      ...(view.astral.innPlaque && { innPlaque: view.astral.innPlaque }),
       ...(view.astral.litWindows && { litWindows: view.astral.litWindows }),
       landmarks: [
         ...landmarks.slice(0, 7).map(({ id, label }) => id + ":" + label),

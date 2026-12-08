@@ -289,6 +289,138 @@
           "anchor": "stargazing-reef/star-dais"
         }
       ]
+    },
+    {
+      "id": "post-keeper",
+      "label": "守塔老邮差",
+      "sprite": "post-keeper",
+      "persona": "守著老邮局和灯塔。慢声说话，珍惜每一封到岸的信。",
+      "traits": ["calm", "quiet"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "watching",
+          "anchor": "lighthouse-post/lighthouse"
+        },
+        {
+          "hour": 6,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 13,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/bottle-shore"
+        },
+        {
+          "hour": 17,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 18,
+          "activity": "watching",
+          "anchor": "lighthouse-post/lighthouse"
+        }
+      ]
+    },
+    {
+      "id": "sea-poet",
+      "visitor": true,
+      "label": "游吟诗人",
+      "sprite": "sea-poet",
+      "persona": "随潮而来，喜欢听茶摊的故事。",
+      "traits": ["calm", "quiet"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        },
+        {
+          "hour": 8,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 10,
+          "activity": "hosting",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 18,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        }
+      ],
+      "homeAnchor": "starlight-street/tide-inn"
+    },
+    {
+      "id": "sea-merchant",
+      "visitor": true,
+      "label": "外海航海商",
+      "sprite": "sea-merchant",
+      "persona": "带着几份海风吹过的花籽小样，当面交换。",
+      "traits": ["calm", "quiet"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        },
+        {
+          "hour": 8,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 10,
+          "activity": "trade",
+          "anchor": "tide-market/seed-shop"
+        },
+        {
+          "hour": 18,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        }
+      ],
+      "homeAnchor": "starlight-street/tide-inn",
+      "trade": {
+        "cropId": "strawberry",
+        "capacity": 4,
+        "restockHour": 0
+      }
+    },
+    {
+      "id": "sea-botanist",
+      "visitor": true,
+      "label": "寻花植物学家",
+      "sprite": "sea-botanist",
+      "persona": "在岛上认新叶，喜欢停下来看野花。",
+      "traits": ["calm", "quiet"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        },
+        {
+          "hour": 8,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 10,
+          "activity": "hosting",
+          "anchor": "garden/garden"
+        },
+        {
+          "hour": 18,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        }
+      ],
+      "homeAnchor": "starlight-street/tide-inn"
     }
   ]
 }
