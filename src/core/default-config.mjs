@@ -35,7 +35,7 @@ export function defaultConfig() {
     port: 3210,
     globalPaused: true,
     homeSocial: { retentionDays: 30 },
-    gaia: { version: 1, lifeEnabled: false, avatarRoles: [] },
+    gaia: { version: 1, lifeEnabled: false, avatarRoles: [], npcModel: "auto" },
     desktopHome: {
       enabled: false,
       toolRoles: [],

@@ -42,6 +42,12 @@ write(
   "guard.mjs",
   `export const name='qq-unified-tool-guard';\nexport const inject=['tools'];\n${installGuard.toString()}\nexport function apply(ctx){installGuard(ctx,${JSON.stringify(RESTRICTED_TOOL_NAMES)},${JSON.stringify(MCP_ENTRY_NAMES.map((t) => "mcp__qq-unified__" + t))});}\n`,
 );
+write(
+  "npc.mjs",
+  fs.readFileSync(
+    new URL("../src/backends/dsh-npc-preset.mjs", import.meta.url),
+  ),
+);
 const patch = [
   {
     insert: [
@@ -58,6 +64,28 @@ const patch = [
             QQ_UNIFIED_RELAY_TOKEN_FILE: path.join(dataRoot, "relay-token"),
           },
           toolCallTimeoutMs: 660000,
+        },
+      },
+      {
+        id: "preset-qq-town-npc",
+        name: "@deepseek-ai/dsh-agent-preset",
+        config: {
+          id: "qq-town-npc",
+          name: "QQ Town NPC",
+          description: "One isolated text-only exchange",
+          plugins: [
+            {
+              id: "persona",
+              name: "@deepseek-ai/dsh-persona",
+              config: {
+                prefix:
+                  "Answer the fictional town visitor in plain text according to the supplied scenario.",
+                complete: true,
+                includeRuntimeContext: false,
+              },
+            },
+            { id: "qq-npc-text-only", name: "qq-unified-dsh/npc.mjs" },
+          ],
         },
       },
       {

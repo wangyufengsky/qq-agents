@@ -38,6 +38,7 @@ import {
 import { readWorldDatabase } from "./storage.mjs";
 import { registeredWorldId } from "./host-identity.mjs";
 import { compactAstralObservation } from "./observe-compact.mjs";
+import { resolveNpcModel } from "./astral-npc-model.mjs";
 import { restoreAstralMarket, runAstralNpcTurn } from "./astral-npcs.mjs";
 
 export class GaiaHost {
@@ -225,8 +226,7 @@ export class GaiaHost {
 
   tickNpc() {
     const world = this.gardenPropertyWorld();
-    if (!world || this.#npcTurn || !this.runtime.config.gaia.npcModelRole)
-      return;
+    if (!world || this.#npcTurn || !resolveNpcModel(this.runtime)) return;
     this.#npcTurn = true;
     this.runtime.trackWork(runAstralNpcTurn(this.runtime, world)).then(
       () => {
@@ -411,7 +411,7 @@ export class GaiaHost {
       throw Error("GAIA_TARGET_UNAVAILABLE");
     return world.act(agentId, request, {
       ...context,
-      npcModel: Boolean(this.runtime.config.gaia.npcModelRole),
+      npcModel: Boolean(resolveNpcModel(this.runtime)),
       npcPaused: context?.npcPaused || this.runtime.agent(agentId).paused,
       current: (id, generation) =>
         this.boundWorld(id) === world && generation === this.#bound.get(id),

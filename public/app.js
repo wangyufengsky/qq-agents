@@ -1116,7 +1116,7 @@ function settingsMarkup() {
   const world = fold(
     "settings-gaia",
     "模拟世界",
-    '<button data-do="world-membership">加入世界与自主生活</button>',
+    '<div class="card-actions"><button data-do="world-membership">加入世界与自主生活</button><button data-do="npc-model">小镇 NPC 搭话模型</button></div>',
     {
       summary: `${config.gaia?.avatarRoles.length ?? 0} 位居民已选择`,
     },
@@ -1789,6 +1789,65 @@ async function operate(kind, id) {
           return `<fieldset class="wide"><legend>${esc(resident.name)}</legend><p class="hint">${bound ? "化身已在场" : "化身未在场"} · ${life ? esc(subjectCheckStates[state] || state) : "自主生活关闭"} · 额度剩余 ${remaining}/${budget}</p>${select("access-" + id, "参与方式", access, options)}${check("life-" + id, "允许世界事件唤醒主人格", life)}${input("budget-" + id, "每 24 小时共享检查上限", budget, 'type="number" min="1" max="96" required')}</fieldset>`;
         })
         .join("");
+    $("#editor").showModal();
+    return;
+  }
+  if (kind === "npc-model") {
+    editing = { type: "npcModel" };
+    $("#edit-title").textContent = "小镇 NPC 搭话模型";
+    const options = new Map([
+      ["auto", "自动（可用 DSH 使用 deepseek-v4.1-flash）"],
+      ["off", "关闭（纯规则）"],
+    ]);
+    for (const agent of config.agents)
+      options.set("role:" + agent.id, "沿用角色额度 · " + agent.name);
+    const choice = (backendId, model, provider) =>
+      JSON.stringify({ backendId, model, ...(provider && { provider }) });
+    for (const backend of config.backends) {
+      if (
+        backend.functionalAgentOnly ||
+        !(
+          backend.type === "openai" ||
+          (backend.type === "dsh" && backend.preset === "qq-unified")
+        )
+      )
+        continue;
+      const models = backendModels.get(backend.id)?.models ?? [];
+      for (const { id, model = id, provider } of [
+        ...(backend.model
+          ? [{ id: backend.model, provider: backend.provider }]
+          : []),
+        ...models,
+      ]) {
+        options.set(
+          choice(backend.id, model, provider),
+          [backend.label, provider, model].filter(Boolean).join(" · "),
+        );
+      }
+    }
+    const { npcModel, npcModelRole } = config.gaia ?? {};
+    const current =
+      npcModel && typeof npcModel === "object"
+        ? choice(npcModel.backendId, npcModel.model, npcModel.provider)
+        : npcModel === "off"
+          ? "off"
+          : npcModelRole
+            ? "role:" + npcModelRole
+            : "auto";
+    if (!options.has(current))
+      options.set(current, npcModel?.model || npcModelRole);
+    const label = document.createElement("label");
+    label.textContent = "小镇 NPC 搭话模型";
+    const picker = document.createElement("select");
+    picker.name = "npcModel";
+    for (const [value, text] of options)
+      picker.add(new Option(text, value, value === current, value === current));
+    label.append(picker);
+    const hint = document.createElement("p");
+    hint.className = "hint wide";
+    hint.textContent =
+      "只有在场访客主动搭话才可能调用模型。独立模式每 24 小时最多 24 次，模型不可用时沿用当前规则回复。";
+    $("#edit-fields").replaceChildren(label, hint);
     $("#editor").showModal();
     return;
   }
@@ -2503,7 +2562,15 @@ $("#edit-form").onsubmit = (e) => {
     let next = structuredClone(config);
     let githubCredential;
     if (editing.type === "advanced") next = JSON.parse($("#config-json").value);
-    else if (editing.type === "board") {
+    else if (editing.type === "npcModel") {
+      const value = new FormData(e.target).get("npcModel");
+      delete next.gaia.npcModel;
+      if (value !== "off") delete next.gaia.npcModelRole;
+      if (value === "off") next.gaia.npcModel = "off";
+      else if (value.startsWith("role:"))
+        next.gaia.npcModelRole = value.slice(5);
+      else next.gaia.npcModel = value === "auto" ? "auto" : JSON.parse(value);
+    } else if (editing.type === "board") {
       const f = new FormData(e.target);
       next.board = {
         ...config.board,

@@ -132,6 +132,15 @@ export class BackendConnections {
       ),
     );
   }
+  npcAdapter(config) {
+    const adapter = this.runtime.backendFactory(
+      { ...config, toolServers: [] },
+      { id: "astral-npc", backendId: config.id },
+    );
+    if (config.type === "dsh")
+      adapter.reservedEndpoint = (url) => this.reservedEndpoint(url);
+    return adapter;
+  }
   adapter(a) {
     if (this.runtime.closed) throw Error("BACKEND_RECOVERY_FAILED");
     if (this.runtime.reconfiguringAgents.has(a.id))

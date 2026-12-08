@@ -27,7 +27,7 @@ export { canonical } from "../core/canonical-value.mjs";
  * @typedef {{eventId: string, index: number, label: string, mediaId?: string, data?: string, mimeType?: string}} InputImage
  * @typedef {Readonly<{provider: string, model: string, effort: string}>} ModelSelection
  * @typedef {{inputImages?: InputImage[], conversation?: string, game?: boolean, protectedWork?: boolean, dream?: boolean, desktop?: boolean, desktopUnified?: boolean, desktopBridgeContext?: string, prompt: string, instructions?: string,
- *   modelSelection?: ModelSelection, effort?: string, privateMail?: boolean,
+ *   modelSelection?: ModelSelection, npcText?: boolean, effort?: string, privateMail?: boolean,
  *   onUsage?: (usage: UsageReport) => void, signal: AbortSignal, tools: ToolSpec[],
  *   callTool: (name: string, args: any) => Promise<unknown>, session?: StoredSession | null,
  *   saveSession: (session: StoredSession | null) => void,

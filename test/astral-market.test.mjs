@@ -18,12 +18,14 @@ import {
 } from "../src/gaia/astral-world.mjs";
 import {
   astralAtmosphere,
+  astralAdminAction,
   astralNpcViews,
   astralTeaNews,
   marketPlace,
   restoreAstralMarket,
   runAstralNpcTurn,
 } from "../src/gaia/astral-npcs.mjs";
+import { resolveNpcModel } from "../src/gaia/astral-npc-model.mjs";
 import { astralChronicle } from "../src/gaia/astral-town.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
@@ -516,6 +518,103 @@ test("a move receipt retains the digest used by a published pre-market world", a
     digest,
   );
   assert.deepEqual(await f.act(a, legacy), first);
+});
+
+test("independent NPC turns respect off, the live DSH model catalog, visit expiry, retries and their own budget", async (t) => {
+  const f = setup(t, { sponsor: true });
+  f.advance(7 * HOUR);
+  const { runtime } = f;
+  const backendId = runtime.agent(a).backendId;
+  const backend = runtime.config.backends.find(({ id }) => id === backendId);
+  Object.assign(backend, {
+    type: "dsh",
+    preset: "qq-unified",
+    provider: "configured",
+  });
+  runtime.config.backends.unshift({
+    ...backend,
+    id: "memory-pilot-dsh",
+    functionalAgentOnly: true,
+  });
+  let adapters = 0;
+  let discoveries = 0;
+  let calls = 0;
+  let valid = true;
+  let leaveDuringCall = false;
+  t.mock.method(runtime.backendConnections, "npcAdapter", (selected) => {
+    assert.equal(selected.id, backendId);
+    adapters++;
+    return {
+      models: async () => {
+        discoveries++;
+        return {
+          groups: [{ id: "routed", models: [{ id: "deepseek-v4.1-flash" }] }],
+          routableProviders: ["routed"],
+        };
+      },
+      run: async (params) => {
+        assert.equal(params.npcText, true);
+        assert.deepEqual(params.tools, []);
+        assert.deepEqual(params.modelSelection, {
+          model: "deepseek-v4.1-flash",
+          provider: "routed",
+          effort: "",
+        });
+        await params.beforeInputSubmitted();
+        calls++;
+        if (leaveDuringCall) valid = false;
+        return {
+          text: '{"type":"say","text":"沿灯走。"}',
+          provider: "routed",
+          model: "deepseek-v4.1-flash",
+          tools: [],
+        };
+      },
+    };
+  });
+  const visitId = randomUUID();
+  const talk = (requestId = randomUUID()) =>
+    astralAdminAction(
+      runtime,
+      {
+        placeId: f.island,
+        visitId,
+        command: {
+          action: "npc.interact",
+          operation: "talk",
+          target: merchant,
+          text: "你好",
+          requestId,
+        },
+      },
+      () => valid,
+    );
+  runtime.config.gaia.npcModel = "off";
+  assert.equal(resolveNpcModel(runtime), undefined);
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  assert.equal(adapters, 0);
+  delete runtime.config.gaia.npcModelRole;
+  delete runtime.config.gaia.npcModel;
+  assert.equal(resolveNpcModel(runtime)?.backend?.id, backendId);
+  for (let i = 0; i < 3; i++) {
+    runtime.gaia.tickNpc();
+    await settle(runtime);
+    astralWorld(runtime);
+  }
+  assert.equal(discoveries, 0);
+  const requestId = randomUUID();
+  assert.equal((await talk(requestId)).message, "沿灯走。");
+  assert.equal((await talk(requestId)).message, "沿灯走。");
+  assert.equal(calls, 1);
+  leaveDuringCall = true;
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  assert.equal(calls, 2);
+  valid = true;
+  leaveDuringCall = false;
+  for (let i = 2; i < 24; i++) await talk();
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  assert.equal(calls, 24);
+  assert.equal(discoveries, 24);
 });
 
 test("the optional merchant turn spends the existing budget once and receives only its own local facts", async (t) => {

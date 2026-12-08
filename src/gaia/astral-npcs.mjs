@@ -32,6 +32,7 @@ import {
   astralWalkStepMs,
   planPublicAstralRoute,
 } from "./astral-navigation.mjs";
+import { requestNpcText, resolveNpcModel } from "./astral-npc-model.mjs";
 import { recordNpcHoldReady } from "./resident-signals.mjs";
 import {
   astralChronicle,
@@ -149,6 +150,10 @@ CREATE TABLE IF NOT EXISTS astral_npc_turns (
   input TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','claimed','done')),
   reply TEXT
+);
+CREATE TABLE IF NOT EXISTS astral_npc_model_budget (
+  turn_id INTEGER PRIMARY KEY REFERENCES astral_npc_turns,
+  at_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS astral_sign_seen (
   avatar TEXT NOT NULL REFERENCES avatars(entity_id),
@@ -583,20 +588,27 @@ export async function runAstralNpcTurn(runtime, world, admin) {
     /** @type {import('zod').infer<typeof import('../core/config.mjs').configSchema>} */ (
       runtime.config
     );
-  const { agents, gaia } = configuration;
-  const sponsor = agents.find(({ id }) => id === gaia.npcModelRole);
+  const { agents } = configuration;
+  const choice = resolveNpcModel(runtime);
   if (
-    !sponsor ||
+    !choice ||
     runtime.closed ||
     gardenPauseReason(runtime) ||
     runtime.gaia.gardenPropertyWorld() !== world ||
-    sponsor.paused ||
-    (admin && !admin.valid()) ||
-    runtime.games.busy(sponsor.backendId) ||
-    [...runtime.running.keys()].some((key) => key.startsWith(sponsor.id + "|"))
+    (admin && !admin.valid())
   )
     return;
-  if (runtime.subjectExecution.busy(sponsor.id)) return;
+  const sponsor = "sponsor" in choice ? choice.sponsor : undefined;
+  if (
+    sponsor &&
+    (sponsor.paused ||
+      runtime.games.busy(sponsor.backendId) ||
+      [...runtime.running.keys()].some((key) =>
+        key.startsWith(sponsor.id + "|"),
+      ) ||
+      runtime.subjectExecution.busy(sponsor.id))
+  )
+    return;
   const pending =
     admin ??
     db
@@ -622,7 +634,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
     })
   );
   if (!row) return;
-  const release = runtime.subjectExecution.acquire(sponsor.id, {});
+  const release = sponsor && runtime.subjectExecution.acquire(sponsor.id, {});
   /** @type {NpcReply|null} */
   let reply = null;
   try {
@@ -634,8 +646,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
       runtime.gaia.gardenPropertyWorld() === world &&
       !world.clockState().paused &&
       runtime.config === configuration &&
-      gaia.npcModelRole === sponsor.id &&
-      !sponsor.paused;
+      !sponsor?.paused;
     const subject = () => {
       if (!spoken || !row.owner) return;
       const newest = latestSpoken(db, row.owner, admin ? null : row.npc_id);
@@ -676,14 +687,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
     };
     if (!current()) return;
     const visitor = subject();
-    const backend = runtime.backendConnections.adapter(sponsor);
-    if (
-      !visitor ||
-      world.clockState().logicalMs - row.at_ms > HOUR ||
-      backend.config?.type !== "openai" ||
-      !backend.config.model
-    )
-      return;
+    if (!visitor || world.clockState().logicalMs - row.at_ms > HOUR) return;
     const { npc } = visitor;
     const character = definition(row.npc_id);
     const hints = steadyTraits(character)
@@ -693,49 +697,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
       ({ id }) => id === row.npc_id,
     );
     if (!view) return;
-    if (runtime.subject.reserveWorldModel(sponsor) === null) return;
-    const { choices } = await backend.request("/chat/completions", {
-      signal: AbortSignal.timeout(6000),
-      body: {
-        model: backend.config.model,
-        max_tokens: 96,
-        messages: [
-          {
-            role: "system",
-            content:
-              "你是" +
-              character.label +
-              "。" +
-              ("persona" in character ? (character.persona ?? "") : "") +
-              '请用 JSON {"type":"say","text":"一句自然回应"} 回答，可聊今日行踪、熟悉程度、已有见闻或公开镇志。只使用给出的事实，不猜测或复述客人的私事，不宣称完成交易。' +
-              (admin
-                ? "留货由来客使用柜台按钮单独办理。"
-                : '客人明确请你留种时可提议 {"type":"trade","topic":"reservation"}，由账本确认并回话。') +
-              "性格：" +
-              hints.join(" "),
-          },
-          {
-            role: "user",
-            content: JSON.stringify({
-              trigger: "talk",
-              words: admin ? admin.words : spoken?.text,
-              anchor: npc.anchor,
-              activity: view.state,
-              weather: astralWeather(db, world.clockState().logicalMs),
-              offer: view.offer?.sellable ? view.offer : undefined,
-              ownHold: admin
-                ? undefined
-                : view.holds?.some(({ status }) => status === "held"),
-              relationship: view.relationship,
-              journal: view.journal,
-              news: view.news,
-              townChronicle: astralChronicle(db, { place: npc.place_id }),
-            }),
-          },
-        ],
-      },
-    });
-    const live =
+    const liveSubject = () =>
       current() &&
       withImmediateTransaction(
         db,
@@ -745,8 +707,50 @@ export async function runAstralNpcTurn(runtime, world, admin) {
           world.clockState().logicalMs - row.at_ms <= HOUR &&
           subject(),
       );
+    const text = await requestNpcText(
+      runtime,
+      world,
+      choice,
+      row.id,
+      [
+        {
+          role: "system",
+          content:
+            "你是" +
+            character.label +
+            "。" +
+            ("persona" in character ? (character.persona ?? "") : "") +
+            '请用 JSON {"type":"say","text":"一句自然回应"} 回答，可聊今日行踪、熟悉程度、已有见闻或公开镇志。只使用给出的事实，不猜测或复述客人的私事，不宣称完成交易。' +
+            (admin
+              ? "留货由来客使用柜台按钮单独办理。"
+              : '客人明确请你留种时可提议 {"type":"trade","topic":"reservation"}，由账本确认并回话。') +
+            "性格：" +
+            hints.join(" "),
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            trigger: "talk",
+            words: admin ? admin.words : spoken?.text,
+            anchor: npc.anchor,
+            activity: view.state,
+            weather: astralWeather(db, world.clockState().logicalMs),
+            offer: view.offer?.sellable ? view.offer : undefined,
+            ownHold: admin
+              ? undefined
+              : view.holds?.some(({ status }) => status === "held"),
+            relationship: view.relationship,
+            journal: view.journal,
+            news: view.news,
+            townChronicle: astralChronicle(db, { place: npc.place_id }),
+          }),
+        },
+      ],
+      () => Boolean(liveSubject()),
+    );
+    const live = text && liveSubject();
     if (!live) return;
-    const words = String(choices[0].message.content)
+    const words = String(text)
       .trim()
       .replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "");
     let proposed;
