@@ -5,6 +5,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { antigravityHookAllowed } from "../src/backends/antigravity-guard.mjs";
 import { runAcp } from "../src/backends/antigravity-acp.mjs";
 import { AntigravityBackend } from "../src/backends/antigravity.mjs";
@@ -116,10 +117,30 @@ function fake(overrides = {}, updates = []) {
   };
   return { launch, calls, replies, killed: () => killed };
 }
+function assertSessionMcpServers({ mcpServers }) {
+  assert.deepEqual(mcpServers, [
+    {
+      name: "qq-agents",
+      command: process.execPath,
+      args: [
+        fileURLToPath(
+          new URL("../src/backends/antigravity-mcp.mjs", import.meta.url),
+        ),
+      ],
+      env: ["QQ_AGY_ENDPOINT", "QQ_AGY_TOKEN"].map((name) => ({
+        name,
+        value: process.env[name] || "",
+      })),
+      _meta: { antigravity: { forceAllToolsEager: true } },
+    },
+  ]);
+}
 test("ACP preserves the terminal contract, refuses client capabilities, and avoids cumulative occupancy", async () => {
   const f = fake(),
     events = [];
   await runAcp(options, "synthetic prompt", (e) => events.push(e), f.launch);
+  assert.equal(f.calls[1].method, "session/new");
+  assertSessionMcpServers(f.calls[1].params);
   assert.equal(events[0].conversation_id, id);
   assert.equal(events.at(-1).result.status, "SUCCESS");
   assert.equal(events[1].step_update.usage, undefined);
@@ -135,6 +156,7 @@ test("ACP resumes only the supplied session and sets the configured model and ef
   await runAcp({ ...options, session: id }, "next", () => {}, f.launch);
   assert.equal(f.calls[1].method, "session/load");
   assert.equal(f.calls[1].params.sessionId, id);
+  assertSessionMcpServers(f.calls[1].params);
   assert.equal(f.calls[2].params.modelId, "synthetic");
   assert.equal(f.calls[3].params.value, "low");
 });
@@ -845,20 +867,10 @@ test("ACP pre-registers permitted reply and video tools in the native catalogue"
   };
   const workspace = { workspace: root, custom, agents };
   const check = () => {
-    const server = JSON.parse(
-      fs.readFileSync(path.join(custom, "mcp_config.json"), "utf8"),
-    ).mcpServers["qq-agents"];
-    assert.deepEqual(server.enabledTools, [
-      ...params.tools.map(({ name }) => name),
-      "qq_reply_call",
-      "qq_tool_call",
-    ]);
-    assert.deepEqual(server.tools, {
-      qq_reply_call: { eager: true },
-      qq_delivery_status: { eager: true },
-      video_read: { eager: true },
-      qq_tool_call: { eager: true },
-    });
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(path.join(custom, "mcp_config.json"), "utf8")),
+      { mcpServers: {} },
+    );
     const guide = fs.readFileSync(path.join(agents, "qq-agents.md"), "utf8");
     assert.match(
       guide,
@@ -873,8 +885,15 @@ test("ACP pre-registers permitted reply and video tools in the native catalogue"
     );
     assert.doesNotMatch(guide, /call_mcp_tool/);
   };
+  const putLegacyMcp = () =>
+    fs.writeFileSync(
+      path.join(custom, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "qq-agents": { command: "synthetic" } } }),
+    );
+  putLegacyMcp();
   backend.configure(params, workspace, media);
   check();
+  putLegacyMcp();
   backend.configure({ ...params, session: { id } }, workspace, media);
   check();
 });

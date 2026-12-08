@@ -567,42 +567,92 @@ test("a cancellation during terminal MCP completion retires the session", async 
   assert.equal(launches.length, 1);
 });
 
-test("an accepted terminal tool call settles before successful completion", async (t) => {
-  const gate = deferred();
-  const { backend, launches, calls, chat } = setup(t, {
-    callTool: async (name, args) => {
-      calls.push({ name, args });
-      updateControl(launches[0], { pendingEntered: true });
-      return gate.promise;
-    },
-  });
-  const conversation = chat("private:terminal-settlement");
-  const terminal = deferred();
-  let completed = false;
-  const run = conversation
-    .run("pending-terminal", {
+for (const succeeds of [true, false]) {
+  test(`an accepted reused tool that ${succeeds ? "succeeds" : "fails"} after native success settles a hook denial`, async (t) => {
+    const gate = deferred();
+    const entered = deferred();
+    const { root, backend, launches, calls, chat } = setup(t, {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        entered.resolve();
+        await gate.promise;
+        if (!succeeds) throw Error("SYNTHETIC_TOOL_FAILURE");
+        fs.writeFileSync(path.join(root, "authorized-write"), "synthetic");
+        return { ok: true };
+      },
+    });
+    const conversation = chat("private:terminal-settlement");
+    const terminal = deferred();
+    const run = conversation.run("pending-terminal", {
       onTiming(value) {
         if (value.phase === "terminal") terminal.resolve();
       },
-    })
-    .then(() => {
-      completed = true;
+      commitToolOutput() {
+        assert.fail("a terminal tool cannot commit an HTTP receipt");
+      },
     });
-
-  void run.catch(() => {});
-  await terminal.promise;
-  assert.equal(calls.length, 1);
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(completed, false);
-  gate.resolve({
-    content: [{ type: "text", text: "settled synthetic tool result" }],
+    void run.catch(() => {});
+    await entered.promise;
+    assert.equal(calls.length, 1);
+    const worker = [...backend.workers.values()][0];
+    const epoch = worker.turn.epoch;
+    const endpoint = `http://127.0.0.1:${worker.server.address().port}`;
+    const headers = {
+      authorization: `Bearer ${worker.token}`,
+      "content-type": "application/json",
+    };
+    try {
+      const denied = await fetch(`${endpoint}/hook-denied?epoch=${epoch}`, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+        },
+      });
+      assert.equal(denied.status, 200);
+      await denied.arrayBuffer();
+      updateControl(launches[0], { pendingEntered: true });
+      await terminal.promise;
+      const late = await fetch(endpoint + "/call", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "qq_turn_call",
+          arguments: {
+            epoch,
+            name: "probe",
+            arguments: { value: "late tool" },
+          },
+        }),
+      });
+      assert.equal(late.status, 410);
+      await late.arrayBuffer();
+      assert.equal(calls.length, 1);
+      assert(!fs.existsSync(path.join(root, "authorized-write")));
+    } finally {
+      gate.resolve();
+    }
+    if (succeeds) {
+      await run;
+      await waitFor(
+        () =>
+          events(launches[0]).some(
+            (event) =>
+              event.type === "call" &&
+              event.phase === "pending" &&
+              event.status === 410,
+          ),
+        "late HTTP response for the accepted tool",
+      );
+      assert(conversation.state.session);
+      assert.equal(backend.workers.size, 1);
+      assert.equal(launches.length, 1);
+    } else {
+      await assert.rejects(run, { code: "PERMISSION", category: "permission" });
+    }
+    assert.equal(fs.existsSync(path.join(root, "authorized-write")), succeeds);
   });
-  await run;
-  assert.equal(completed, true);
-  assert(conversation.state.session);
-  assert.equal(backend.workers.size, 1);
-  assert.equal(launches.length, 1);
-});
+}
 
 test("trusted success survives worker close and EPIPE while retiring the session", async (t) => {
   for (const failure of ["close-zero", "close-seven", "epipe"]) {
@@ -1057,7 +1107,7 @@ test("a locked old worker media directory is a preparation failure for the new i
   );
 });
 
-test("a reported hook denial does not override success or taint the next turn", async (t) => {
+test("a hook denial with a successful tool does not override success or taint the next turn", async (t) => {
   const { backend, launches, chat } = setup(t);
   const conversation = chat("private:hook-denial-success");
   const run = conversation.run("hold");
@@ -1074,12 +1124,32 @@ test("a reported hook denial does not override success or taint the next turn", 
     `http://127.0.0.1:${address.port}/hook-denied?epoch=${worker.turn.epoch}`,
     {
       method: "POST",
-      headers: { authorization: `Bearer ${worker.token}` },
+      headers: {
+        authorization: `Bearer ${worker.token}`,
+        "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+      },
     },
   );
   assert.equal(response.status, 200);
   await response.arrayBuffer();
   assert.equal(worker.turn.hookDenied, true);
+  const result = await fetch(`http://127.0.0.1:${address.port}/call`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${worker.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "qq_turn_call",
+      arguments: {
+        epoch: worker.turn.epoch,
+        name: "probe",
+        arguments: { value: "synthetic" },
+      },
+    }),
+  });
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).isError, undefined);
   updateControl(launches[0], { release: true });
   await run;
   const session = conversation.state.session;
@@ -1097,6 +1167,35 @@ test("a reported hook denial does not override success or taint the next turn", 
   assert.deepEqual(conversation.state.session, session);
   assert.equal(launches.length, 1);
   assert.equal(worker.available, true);
+});
+
+test("a reused stream ending after a tool hook denial reports permission failure", async (t) => {
+  const { backend, launches, chat } = setup(t);
+  const conversation = chat("private:hook-denial");
+  const run = conversation.run("hold");
+  await waitFor(
+    () =>
+      [...backend.workers.values()].some(
+        (worker) => worker.turn?.inputSubmitted && worker.nativeId,
+      ),
+    "held native turn",
+  );
+  const worker = [...backend.workers.values()][0];
+  const address = worker.server.address();
+  const response = await fetch(
+    `http://127.0.0.1:${address.port}/hook-denied?epoch=${worker.turn.epoch}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${worker.token}`,
+        "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+      },
+    },
+  );
+  assert.equal(response.status, 200);
+  await response.arrayBuffer();
+  updateControl(launches[0], { release: true });
+  await assert.rejects(run, { code: "PERMISSION", category: "permission" });
 });
 
 test("reused worker media cleanup failures preserve terminal outcomes and retire failed sessions", async (t) => {
