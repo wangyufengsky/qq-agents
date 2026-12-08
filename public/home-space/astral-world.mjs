@@ -174,6 +174,8 @@ async function openWorld() {
     paintIsland: worldMap.paintIsland,
     focusIsland: worldMap.focusIsland,
     onSettled: data.flush,
+    onViewChange: () =>
+      worldMap.update(data.current, data.current.places, camera),
   });
   const adminChat = createAstralAdminChat({
     credential: data.authorizedToken,
@@ -219,7 +221,7 @@ async function openWorld() {
     gate.hidden = true;
     directory.hidden = false;
     if (bookmark.missingRoom) announce("这个书签没有可用的居民房间。");
-    chatPage.route(bookmark.chat, bookmark.id);
+    const restorePlaceFocus = chatPage.route(bookmark.chat, bookmark.id);
     worldPage.hidden = inPlace || Boolean(bookmark.chat);
     placePage.hidden = !inPlace;
     const worldLink = byId("astral-world-link");
@@ -259,7 +261,8 @@ async function openWorld() {
       )
     ) {
       window.scrollTo(0, 0);
-      heading.focus({ preventScroll: true });
+      const target = restorePlaceFocus && byId("astral-place-chat-open");
+      (target || heading).focus({ preventScroll: true });
     }
   }
 

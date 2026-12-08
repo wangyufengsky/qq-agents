@@ -754,29 +754,14 @@ export function astralPixelReady(root) {
 
 export function bindAstralPixelScene(root) {
   const scene = pixelScenes.get(root);
-  const container = root.parentElement;
   const window = root.ownerDocument.defaultView;
   const resize = () => {
-    const dpr = window.devicePixelRatio;
-    const width = container.clientWidth;
-    const fit = Math.min(
-      width / pixelWidth,
-      (window.innerHeight * 0.67) / pixelHeight,
-    );
-    const scale = Math.min(3, Math.max(1, Math.floor(fit)));
-    const physicalScale = Math.max(1, Math.floor(scale * dpr));
-    scene.resize(physicalScale);
-    root.style.width =
-      (width < pixelWidth
-        ? width
-        : Math.min(width, (pixelWidth * physicalScale) / dpr)) + "px";
-    root.style.translate = "";
-    const box = root.getBoundingClientRect();
-    const snap = (position) => Math.round(position * dpr) / dpr - position;
-    root.style.translate = snap(box.left) + "px " + snap(box.top) + "px";
+    // CSS fits the artwork, while the existing raster cap limits repaint cost.
+    const scale = Math.min(3, root.clientWidth / pixelWidth);
+    scene.resize(Math.max(1, Math.floor(scale * window.devicePixelRatio)));
   };
   const observer = new window.ResizeObserver(resize);
-  observer.observe(container);
+  observer.observe(root);
   window.addEventListener("resize", resize);
   resize();
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");

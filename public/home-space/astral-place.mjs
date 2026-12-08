@@ -140,6 +140,10 @@ export function createAstralPlace({
     role: "status",
     class: "astral-facility-feedback",
   });
+  const designFeedback = element("p", {
+    role: "status",
+    class: "astral-facility-feedback",
+  });
   const directoryFeedback = element("p", { role: "status" });
   directory.append(directoryFeedback);
   let placeView, gardenArt, sceneCleanup, hallPageNumber;
@@ -800,9 +804,11 @@ export function createAstralPlace({
   function updateChatPreview() {
     if (!placeView?.preview) return;
     const placeId = placePage.dataset.placeId;
-    const { text, dot } = placeView.preview;
-    text.textContent = chatPage.summary(placeId)?.preview ?? "暂无消息";
+    const { open, dot } = placeView.preview;
+    open.title = chatPage.summary(placeId)?.preview ?? "暂无消息";
     dot.hidden = !chatPage.unread(placeId);
+    if (dot.hidden) open.removeAttribute("aria-describedby");
+    else open.setAttribute("aria-describedby", dot.id);
   }
 
   function openPostOffice(place, trigger) {
@@ -942,6 +948,80 @@ export function createAstralPlace({
     void command({ operation: "read" }).then(refresh).catch(failed);
   }
 
+  function designButton(place) {
+    const design = element(
+      "button",
+      { type: "button", "data-astral-design-trigger": "" },
+      "编辑星屿图纸",
+    );
+    const worldId = data.current.world.worldId;
+    const openDesign = async () => {
+      const active = () =>
+        data.current?.world.worldId === worldId &&
+        routePlace() === place.id &&
+        data.current.places.get(place.id)?.canDesign;
+      const loaded = await globalThis.loadOptionalModule(
+        new URL("./astral-design.mjs", import.meta.url),
+        {
+          status: designFeedback,
+          message: "暂时无法打开星屿图纸。",
+          active,
+        },
+      );
+      if (!loaded || editorSlot.close || document.hidden) return;
+      const token = data.authorizedToken();
+      if (!token) return;
+      const editor = loaded.openAstralDesign({
+        place: data.current.places.get(place.id),
+        routeAnchors: () =>
+          data.current.world.edges
+            .flatMap(({ from, to, route }) => [
+              from === place.id ? route?.fromAnchorId : undefined,
+              to === place.id ? route?.toAnchorId : undefined,
+            ])
+            .filter(Boolean),
+        gardenArt,
+        token,
+        onInvalid: data.hideAccess,
+        loadLatest: (signal) =>
+          data.loadLatestDesign({
+            signal,
+            token,
+            worldId,
+            placeId: place.id,
+          }),
+        onSaved: async (blueprint) => {
+          await data.refresh();
+          if (
+            !data.current ||
+            data.credential() !== token ||
+            routePlace() !== place.id
+          )
+            return;
+          placePage
+            .querySelector("[data-astral-design-trigger]")
+            ?.focus({ preventScroll: true });
+          announce(
+            blueprint === null ? "已清除星屿图纸。" : "已保存星屿图纸。",
+          );
+        },
+        onClose: (conflict) => {
+          if (editorSlot.close !== editor) return;
+          editorSlot.close = undefined;
+          if (routePlace() === place.id) {
+            placePage
+              .querySelector("[data-astral-design-trigger]")
+              ?.focus({ preventScroll: true });
+            if (conflict) void data.refresh();
+          }
+        },
+      });
+      editorSlot.close = editor;
+    };
+    design.onclick = () => void openDesign();
+    return design;
+  }
+
   function renderPlace(place, navigation, hall, previousDiy) {
     placePage.dataset.placeId = place?.id || "";
     const header = element("header");
@@ -958,22 +1038,15 @@ export function createAstralPlace({
     const titleRow = element("div", { class: "astral-place-title" });
     titleRow.append(title);
     const privateDoor = place && privateDoorControl(place);
-    if (privateDoor) titleRow.append(privateDoor);
     header.append(back, titleRow);
     placePage.replaceChildren(header);
     if (!place) return title;
-    if (place.canDesign) {
-      const actions = element("div", { class: "astral-actions" });
-      const chronicle = element("button", { type: "button" }, "小镇志");
-      chronicle.onclick = openChronicle;
-      actions.append(chronicle);
-      if (place.postOffice) {
-        const post = element("button", { type: "button" }, "漂流邮局");
-        post.onclick = () => openPostOffice(place, post);
-        actions.append(post);
-      }
-      titleRow.append(actions);
-    }
+    const toolbar = element("div", {
+      class: "astral-actions astral-place-tools",
+      role: "group",
+      "aria-label": "场所操作",
+    });
+    if (privateDoor) header.append(privateDoor);
     const subtitle = element("p", { class: "astral-place-subtitle" });
     header.append(subtitle);
     if (data.current.world.townExpansion?.reef === place.id)
@@ -1134,6 +1207,7 @@ export function createAstralPlace({
     attendees.append(nobody, residentList);
     placeView = {
       scene,
+      aside,
       diy,
       worldId: data.current.world.worldId,
       subtitle,
@@ -1151,29 +1225,56 @@ export function createAstralPlace({
       teaBoardBody,
     };
     if (data.current.places.has(place.id)) {
-      const preview = panel("现场对话");
-      preview.classList.add("astral-chat-preview");
-      const text = element("p");
       const dot = element("span", {
+        id: "astral-place-unread",
         class: "astral-unread",
         title: "有新消息",
         "aria-label": "有新消息",
         hidden: "",
       });
-      preview.firstElementChild.append(dot);
       const open = element(
         "button",
-        { type: "button", id: "astral-place-chat-open" },
+        {
+          type: "button",
+          id: "astral-place-chat-open",
+          "aria-label": "打开现场对话",
+        },
         "打开现场对话",
       );
+      open.prepend(
+        element("span", {
+          class: "astral-place-chat-icon",
+          "aria-hidden": "true",
+        }),
+      );
+      open.append(dot);
       open.onclick = () => chatPage.openFloat(place, open);
-      preview.append(text, open);
-      aside.append(preview);
-      placeView.preview = { text, dot };
+      toolbar.append(open);
+      placeView.preview = { open, dot };
     }
+    if (place.canDesign) {
+      toolbar.append(designButton(place));
+      const chronicle = element(
+        "button",
+        { type: "button", class: "astral-place-ghost" },
+        "小镇志",
+      );
+      chronicle.onclick = openChronicle;
+      toolbar.append(chronicle);
+      if (place.postOffice) {
+        const post = element(
+          "button",
+          { type: "button", class: "astral-place-ghost" },
+          "漂流邮局",
+        );
+        post.onclick = () => openPostOffice(place, post);
+        toolbar.append(post);
+      }
+      header.append(designFeedback);
+    }
+    if (toolbar.childElementCount) titleRow.append(toolbar);
     const actions = placeActions(place);
-    const canDesign = place.canDesign === true;
-    if (actions.length || canDesign) {
+    if (actions.length) {
       const facilities = panel("场所功能");
       const links = element("div", { class: "astral-actions" });
       for (const [label, target] of actions) {
@@ -1203,79 +1304,6 @@ export function createAstralPlace({
       }
       facilities.append(facilityFeedback);
       if (area.panels.plots) facilities.append(gardenArtFeedback);
-      if (canDesign) {
-        const design = element(
-          "button",
-          { type: "button", "data-astral-design-trigger": "" },
-          "编辑星屿图纸",
-        );
-        const worldId = data.current.world.worldId;
-        const openDesign = async () => {
-          const active = () =>
-            data.current?.world.worldId === worldId &&
-            routePlace() === place.id &&
-            data.current.places.get(place.id).canDesign;
-          const loaded = await globalThis.loadOptionalModule(
-            new URL("./astral-design.mjs", import.meta.url),
-            {
-              status: facilityFeedback,
-              message: "暂时无法打开星屿图纸。",
-              active,
-            },
-          );
-          if (!loaded || editorSlot.close || document.hidden) return;
-          const token = data.authorizedToken();
-          if (!token) return;
-          const editor = loaded.openAstralDesign({
-            place: data.current.places.get(place.id),
-            routeAnchors: () =>
-              data.current.world.edges
-                .flatMap(({ from, to, route }) => [
-                  from === place.id ? route?.fromAnchorId : undefined,
-                  to === place.id ? route?.toAnchorId : undefined,
-                ])
-                .filter(Boolean),
-            gardenArt,
-            token,
-            onInvalid: data.hideAccess,
-            loadLatest: (signal) =>
-              data.loadLatestDesign({
-                signal,
-                token,
-                worldId,
-                placeId: place.id,
-              }),
-            onSaved: async (blueprint) => {
-              await data.refresh();
-              if (
-                !data.current ||
-                data.credential() !== token ||
-                routePlace() !== place.id
-              )
-                return;
-              placePage
-                .querySelector("[data-astral-design-trigger]")
-                ?.focus({ preventScroll: true });
-              announce(
-                blueprint === null ? "已清除星屿图纸。" : "已保存星屿图纸。",
-              );
-            },
-            onClose: (conflict) => {
-              if (editorSlot.close !== editor) return;
-              editorSlot.close = undefined;
-              if (routePlace() === place.id) {
-                placePage
-                  .querySelector("[data-astral-design-trigger]")
-                  ?.focus();
-                if (conflict) void data.refresh();
-              }
-            },
-          });
-          editorSlot.close = editor;
-        };
-        design.onclick = () => void openDesign();
-        links.append(design);
-      }
       facilities.append(links);
       aside.append(facilities);
     }
@@ -1350,6 +1378,9 @@ export function createAstralPlace({
   function update(id, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
+    const samePlace =
+      !enteringPlace && placeView.worldId === current.world.worldId;
+    const scrollTop = samePlace ? placeView.aside.scrollTop : 0;
     if (enteringPlace) {
       activeNpcId = undefined;
       leaveNpcPlace();
@@ -1409,16 +1440,14 @@ export function createAstralPlace({
           placeLandmark(document.activeElement);
         sceneCleanup?.();
         sceneCleanup = undefined;
-        const previousDiy =
-          !enteringPlace &&
-          placeView?.worldId === current.world.worldId &&
-          placeView.diy?.hasDraft()
-            ? placeView.diy
-            : undefined;
+        const diy = samePlace ? placeView.diy : undefined;
+        const diyOpen = diy?.root.open;
+        const previousDiy = diy?.hasDraft() ? diy : undefined;
         const focusedDiy = previousDiy?.root.contains(document.activeElement)
           ? document.activeElement
           : undefined;
         heading = renderPlace(place, navigation, hall, previousDiy);
+        if (diyOpen && placeView.diy) placeView.diy.root.open = true;
         focusedDiy?.focus({ preventScroll: true });
         placeView.structure = structure;
         if (placeView.scene.classList.contains("astral-pixel-scene"))
@@ -1429,6 +1458,7 @@ export function createAstralPlace({
           placePage.querySelector(landmark)?.focus({ preventScroll: true });
       } else heading = placePage.querySelector("h1");
       updatePlaceActivity(place, current);
+      placeView.aside.scrollTop = scrollTop;
       if (enteringPlace && garden && !gardenArt)
         void loadGardenArt(place.id, current.world.worldId);
     }
@@ -1454,6 +1484,7 @@ export function createAstralPlace({
 
   function clearFeedback() {
     globalThis.clearOptionalModuleNotice(facilityFeedback);
+    globalThis.clearOptionalModuleNotice(designFeedback);
     globalThis.clearOptionalModuleNotice(directoryFeedback);
     globalThis.clearOptionalModuleNotice(gardenArtFeedback);
   }
