@@ -12,6 +12,12 @@ import {
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
 import { loadAstralContent } from "./gaia/astral-content.mjs";
+import {
+  listWorkshopTemplates,
+  readWorkshopTemplate,
+  saveWorkshopTemplate,
+  workshopCatalog,
+} from "./gaia/astral-workshop.mjs";
 import { adminAstralPost } from "./gaia/astral-post.mjs";
 import { astralChronicle } from "./gaia/astral-town.mjs";
 import {
@@ -2081,27 +2087,47 @@ export function createServer({
         );
       if (req.method === "POST" && url.pathname === "/api/gaia/astral-diy")
         return send(adminAstralDiy(runtime, await readBody(4096)));
-      if (url.pathname === "/api/gaia/astral-blueprint-templates") {
-        if (req.method !== "GET") return deny("METHOD", 405);
+      const blueprintTemplates =
+        url.pathname === "/api/gaia/astral-blueprint-templates";
+      if (blueprintTemplates && req.method === "GET") {
+        if (url.searchParams.get("catalog") === "1")
+          return send(workshopCatalog());
         const { islands, blueprints } = loadAstralContent();
         const id = url.searchParams.get("id");
-        if (id === null)
-          return send({
-            templates: [...islands.values()].map(({ id, label }) => ({
-              id,
-              label,
-            })),
+        if (id === null || id.startsWith("workshop-"))
+          return runtime.gaia.readLayoutSnapshot(() => {
+            const db = runtime.gaia.layoutDatabase();
+            if (id !== null) {
+              const entry = readWorkshopTemplate(db, id);
+              return entry ? send(entry) : deny("NOT_FOUND", 404);
+            }
+            return send({
+              templates: [
+                ...[...islands.values()].map(({ id, label }) => ({
+                  id,
+                  label,
+                })),
+                ...listWorkshopTemplates(db),
+              ],
+            });
           });
         const blueprint = blueprints.get(id);
         return blueprint ? send({ blueprint }) : deny("NOT_FOUND", 404);
       }
       if (
+        (blueprintTemplates && ["POST", "PUT"].includes(req.method)) ||
         (req.method === "POST" &&
           url.pathname === "/api/gaia/astral-topology") ||
         (["POST", "PUT"].includes(req.method) &&
           url.pathname === "/api/gaia/astral-blueprint")
       ) {
         try {
+          if (blueprintTemplates)
+            return send(
+              saveWorkshopTemplate(runtime, await readBody(64_000 + 1024), {
+                preview: req.method === "POST",
+              }),
+            );
           return url.pathname === "/api/gaia/astral-topology"
             ? send(saveAstralTopology(runtime, await readBody(4096)))
             : send(
@@ -2110,6 +2136,14 @@ export function createServer({
                 }),
               );
         } catch (error) {
+          if (
+            [
+              "GAIA_REQUEST_CONFLICT",
+              "HOME_REQUEST_CONFLICT",
+              "HOME_REVISION_CONFLICT",
+            ].includes(error?.message)
+          )
+            return deny(error.message, 409);
           if (error?.cause instanceof AstralRouteAnchorError)
             return send(
               {
@@ -2129,6 +2163,7 @@ export function createServer({
           throw error;
         }
       }
+      if (blueprintTemplates) return deny("METHOD", 405);
       if (
         req.method === "PUT" &&
         url.pathname === "/api/gaia/private-room-door"

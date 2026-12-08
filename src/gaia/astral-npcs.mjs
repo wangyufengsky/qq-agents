@@ -389,6 +389,13 @@ export function restoreAstralMarket(db) {
 
 /** @param {Db} db @param {string} placeId @param {PixelBlueprint|null} blueprint */
 export function validateAstralMarketDesign(db, placeId, blueprint) {
+  // Custom island art cannot register the world's singleton market, including after restart.
+  if (
+    db
+      .prepare("SELECT 1 FROM astral_workshop_islands WHERE place_id=?")
+      .get(placeId)
+  )
+    return [];
   const existing = marketPlace(db);
   if (existing && existing !== placeId) return [];
   if (!blueprint?.grid || !blueprint.access.cart) {

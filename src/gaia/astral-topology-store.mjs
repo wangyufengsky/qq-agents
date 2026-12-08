@@ -6,6 +6,9 @@ CREATE TABLE IF NOT EXISTS habitat_world_islands (
   label TEXT NOT NULL,
   event_seq INTEGER NOT NULL UNIQUE REFERENCES events
 );
+CREATE TABLE IF NOT EXISTS astral_workshop_islands (
+  place_id TEXT PRIMARY KEY REFERENCES habitat_world_islands(place_id)
+);
 CREATE TABLE IF NOT EXISTS habitat_topology_requests (
   request_id TEXT PRIMARY KEY,
   digest TEXT NOT NULL,

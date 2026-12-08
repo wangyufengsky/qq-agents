@@ -274,8 +274,9 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       const island = islands.get(area.parentPlaceId);
       if (island) island.append(previewScene(scene, area, true));
     }
-    byId("astral-expand").hidden =
-      world.places.length > 0 && !world.places.some((place) => place.canDesign);
+    const canDesign = world.places.some((place) => place.canDesign);
+    byId("astral-expand").hidden = world.places.length > 0 && !canDesign;
+    byId("astral-workshop-open").hidden = !canDesign;
     byId("astral-world-summary").textContent = islands.size
       ? `${islands.size} 个地点 · ${routes.querySelectorAll(".astral-route").length} 条航路`
       : view === "all"
@@ -581,6 +582,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     cancelAnimationFrame(travelFrame);
     plane.replaceChildren();
     directory.replaceChildren();
+    workshop.hidden = true;
     byId("astral-topology-status").replaceChildren();
     byId("astral-world-summary").textContent = "";
     worldResidentList.replaceChildren();
@@ -588,6 +590,35 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   }
 
   const expand = byId("astral-expand");
+  const workshop = byId("astral-workshop-open");
+  workshop.onclick = async () => {
+    const loaded = await globalThis.loadOptionalModule(
+      new URL("./astral-workshop.mjs", import.meta.url),
+      {
+        status: byId("astral-topology-status"),
+        message: "暂时无法打开造物台。",
+        active: () => data.current && !worldPage.hidden && !workshop.hidden,
+      },
+    );
+    if (
+      !loaded ||
+      editorSlot.close ||
+      document.hidden ||
+      worldPage.hidden ||
+      workshop.hidden
+    )
+      return;
+    const token = data.authorizedToken();
+    if (!token) return;
+    editorSlot.close = loaded.openAstralWorkshop({
+      token,
+      onInvalid: data.hideAccess,
+      onClose: () => {
+        editorSlot.close = undefined;
+        if (!worldPage.hidden && !workshop.hidden) workshop.focus();
+      },
+    });
+  };
   async function openExpansion() {
     const loaded = await globalThis.loadOptionalModule(
       new URL("./astral-topology.mjs", import.meta.url),
