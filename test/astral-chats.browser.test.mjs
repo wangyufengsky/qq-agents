@@ -130,8 +130,9 @@ test("room conversation is non-modal and carries its draft and mention into the 
     requestId: randomUUID(),
   });
   await f.goto("garden");
-  const preview = page.locator(".astral-chat-preview");
-  await preview.getByText("来自居民的合成现场消息").waitFor();
+  const preview = page.locator("#astral-place-chat-open");
+  await page.getByTitle("来自居民的合成现场消息").waitFor();
+  assert.equal(await preview.getAttribute("title"), "来自居民的合成现场消息");
   await preview.locator(".astral-unread").waitFor();
   const resident = page.locator('#astral-place [data-resident-id="agent-1"]');
   await resident.click();
@@ -318,10 +319,10 @@ test("older history, in-flight retry and unread stay with their own conversation
       afters.push(url.searchParams.get("after"));
   });
   await f.goto("garden");
-  const preview = page.locator(".astral-chat-preview");
+  const preview = page.locator("#astral-place-chat-open");
   await preview.locator(".astral-unread").waitFor();
   assert.deepEqual(afters, []);
-  await preview.getByRole("button").click();
+  await preview.click();
   await floating.getByText("合成历史 55", { exact: true }).waitFor();
   await preview.locator(".astral-unread").waitFor({ state: "hidden" });
   await floating.getByRole("button", { name: "加载更早消息" }).click();

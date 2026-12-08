@@ -47,7 +47,8 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     selected,
     dispose,
     floating,
-    focusPlace;
+    focusPlace,
+    returnToPlace;
   let places;
 
   function summary(placeId) {
@@ -314,6 +315,7 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
     if (agentId) chat.mention(world.worldId, place.id, agentId);
     if (!wide.matches) {
       focusPlace = place.id;
+      if (opener?.id === "astral-place-chat-open") returnToPlace = place.id;
       location.hash = astralChatHref("place", place.id);
       return;
     }
@@ -420,11 +422,16 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
       paintUnread();
     },
     route(chatRoute, placeId) {
+      const restorePlaceFocus =
+        returnToPlace && !chatRoute && placeId === returnToPlace;
+      if (chatRoute?.type !== "place" || chatRoute.id !== returnToPlace)
+        returnToPlace = undefined;
       if (floating && (chatRoute || floating.placeId !== placeId)) closeFloat();
       if (route && !chatRoute) resetSelection();
       route = chatRoute;
       page.hidden = !route;
       if (route) select();
+      return restorePlaceFocus;
     },
     update(current) {
       world = current.world;
@@ -457,6 +464,7 @@ export function createAstralChatPage({ chat, credential, onUnreadChange }) {
         validator =
         places =
         focusPlace =
+        returnToPlace =
           undefined;
       latest.clear();
       seen.clear();

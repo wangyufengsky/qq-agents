@@ -84,6 +84,332 @@ const args = { type: "current", style: "astral" };
 const image = (result) => JSON.parse(result.content[0].text);
 
 test(
+  "Wave 5 Chromium keeps place scenes and chart views isolated",
+  { timeout: 60_000 },
+  async (t) => {
+    let executablePath;
+    try {
+      executablePath = findScreenshotBrowser();
+    } catch {
+      t.skip("local Chromium unavailable");
+      return;
+    }
+    const { runtime } = setup(t, 2, () => new Date("2026-06-15T12:00:00Z"));
+    runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
+    const market = newIsland(runtime, "潮汐市集");
+    savePublicBlueprint(runtime, {
+      placeId: market,
+      blueprint: loadAstralContent().blueprints.get("tide-market"),
+      expectedRevision: 0,
+      requestId: randomUUID(),
+    });
+    saveAstralTopology(runtime, { action: "install-post", preview: false });
+    const projection = astralWorld(runtime);
+    const { street, reef } = projection.townExpansion;
+    const { postOffice } = projection;
+    const future = "fixture-future-island";
+    const town = [market, street, reef, postOffice, future].sort();
+    const token = "test-admin-token-placeholder";
+    const server = createServer({ runtime, token });
+    const base = "http://127.0.0.1:" + (await server.listen()) + "/home-space/";
+    t.after(() => server.close());
+    const browser = await chromium.launch({ executablePath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 560 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(8000);
+    await page.addInitScript(
+      (value) => window.sessionStorage.setItem("qq-unified-token", value),
+      token,
+    );
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const directory = process.env.XINGYU_SCREENSHOT_DIR;
+    if (directory) await mkdir(directory, { recursive: true });
+    const capture = async (name) => {
+      if (directory)
+        await page.screenshot({
+          path: path.join(directory, "wave5-" + name + ".png"),
+        });
+    };
+    let revision = 0;
+    let futureName = "合成新岛";
+    await page.route("**/api/gaia/astral-world", async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const { atmosphere, places, transits } = data;
+      const scene = places.find(({ id }) => id === market);
+      scene.blueprintRevision += revision;
+      scene.npcs.push({
+        id: "fixture-guide",
+        label: "合成向导",
+        state: "watching",
+        journal: Array.from(
+          { length: 14 },
+          (_, i) => `第 ${i + 1} 次巡岛，经过潮汐市集与南码头。`,
+        ).concat(revision ? ["轮询后记下南码头近况。"] : []),
+      });
+      places.push({
+        id: future,
+        kind: "island",
+        canDesign: true,
+        name: futureName,
+        blueprint: places.find(({ id }) => id === reef).blueprint,
+        residents: [],
+        facilities: [],
+      });
+      for (const [id, from, to] of [
+        ["fixture-crossing", "garden", market],
+        ["fixture-in-town", market, street],
+      ])
+        transits.push({
+          id,
+          from,
+          to,
+          start: atmosphere.logicalMs,
+          end: atmosphere.logicalMs + 60_000,
+          edge: { requiresBoat: id === "fixture-crossing" },
+        });
+      const headers = response.headers();
+      delete headers.etag;
+      await route.fulfill({ response, headers, json: data });
+    });
+
+    await page.goto(base + "#place/" + market);
+    const toolbar = page.locator(".astral-place-title .astral-place-tools");
+    const stage = page.locator(".astral-place-grid > .astral-stage");
+    const canvas = stage.locator("canvas");
+    const aside = page.locator(".astral-place-aside");
+    const chat = page.locator("#astral-place-chat-open");
+    const edit = page.locator("[data-astral-design-trigger]");
+    await canvas.waitFor();
+    const initial = await canvas.boundingBox();
+    assert.ok(initial.width > 320);
+    assert.ok(Math.abs(initial.width / initial.height - 20 / 12) < 0.01);
+    assert.ok(initial.x >= 0 && initial.y >= 0);
+    assert.ok(
+      initial.x + initial.width <= 1280 && initial.y + initial.height <= 560,
+    );
+    assert.ok(initial.x + initial.width <= (await aside.boundingBox()).x);
+    assert.equal(await toolbar.locator("button").count(), 3);
+    assert.equal(
+      await toolbar
+        .locator("#astral-place-chat-open, [data-astral-design-trigger]")
+        .count(),
+      2,
+    );
+    assert.equal(
+      await aside
+        .locator("#astral-place-chat-open, [data-astral-design-trigger]")
+        .count(),
+      0,
+    );
+
+    const diy = aside.getByText("岛屿布置", { exact: true });
+    await diy.click();
+    await aside.getByRole("button", { name: "朝海长椅" }).waitFor();
+    assert.deepEqual(await canvas.boundingBox(), initial);
+    await diy.click();
+    const guide = aside.getByRole("button", { name: "合成向导", exact: true });
+    const journal = aside.locator(".astral-npc-card .astral-list li");
+    await guide.click();
+    await aside.getByRole("heading", { name: "今日行踪" }).waitFor();
+    assert.equal(await journal.count(), 14);
+    assert.deepEqual(await canvas.boundingBox(), initial);
+    await capture("desktop-before-scroll");
+    await diy.click();
+    const scrollTop = await aside.evaluate((node) => {
+      const journal = node.querySelector(".astral-npc-card h4");
+      node.scrollTop +=
+        journal.getBoundingClientRect().top -
+        node.getBoundingClientRect().top -
+        24;
+      return node.scrollTop;
+    });
+    assert.ok(scrollTop > 0);
+    const oldCanvas = await canvas.elementHandle();
+    revision++;
+    // Let the page's own interval fetch and apply a newer projection.
+    await journal
+      .last()
+      .filter({ hasText: "轮询后记下南码头近况。" })
+      .waitFor({ timeout: 15_000 });
+    assert.equal(await oldCanvas.evaluate((node) => node.isConnected), false);
+    assert.deepEqual(await canvas.boundingBox(), initial);
+    assert.equal(await aside.evaluate((node) => node.scrollTop), scrollTop);
+    assert.equal(
+      await aside.locator(".astral-diy-panel").evaluate((node) => node.open),
+      true,
+    );
+    await capture("desktop-after-poll");
+
+    const focused = (locator) =>
+      locator.evaluate((node) => document.activeElement === node);
+    await chat.press("Enter");
+    const float = page.getByRole("dialog", { name: "潮汐市集" });
+    await float.getByRole("textbox", { name: "管理员发言" }).waitFor();
+    await page.keyboard.press("Escape");
+    await float.waitFor({ state: "hidden" });
+    assert.equal(await focused(chat), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(edit), true);
+    await page.keyboard.press("Enter");
+    const editor = page.getByRole("dialog", { name: "星屿图纸", exact: true });
+    await editor.waitFor();
+    await page.keyboard.press("Escape");
+    await editor.waitFor({ state: "hidden" });
+    await page.waitForFunction(() =>
+      document.activeElement.matches("[data-astral-design-trigger]"),
+    );
+    await diy.click();
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const narrow = await canvas.boundingBox();
+    const narrowAside = await aside.boundingBox();
+    assert.ok(
+      narrow.x + narrow.width <= 375 &&
+        narrow.y + narrow.height <= narrowAside.y,
+    );
+    assert.deepEqual(
+      await aside.evaluate((node) => [
+        window.getComputedStyle(node).overflowY,
+        node.scrollHeight - node.clientHeight,
+        document.documentElement.scrollWidth,
+      ]),
+      ["visible", 0, 375],
+    );
+    await capture("mobile-375");
+    await page.mouse.move(narrowAside.x + 30, narrowAside.y + 20);
+    await page.mouse.wheel(0, 280);
+    await page.waitForFunction(() => window.scrollY > 0);
+    assert.equal(await aside.evaluate((node) => node.scrollTop), 0);
+    await chat.press("Enter");
+    const fullChat = page.locator("#astral-chat-page");
+    await fullChat.getByRole("textbox", { name: "管理员发言" }).waitFor();
+    await fullChat.getByRole("link", { name: "进入实景" }).press("Enter");
+    await page.waitForFunction(
+      () => document.activeElement.id === "astral-place-chat-open",
+    );
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("link", { name: "返回星图", exact: false }).click();
+    const view = (name) =>
+      page.locator(".astral-views").getByRole("button", { name, exact: true });
+    const map = page.locator("#astral-map");
+    const plane = page.locator("#astral-plane");
+    const islands = plane.locator(".astral-island");
+    const island = (id) =>
+      islands.and(plane.locator(`[data-place-id="${id}"]`));
+    const route = (from, to) =>
+      plane.locator(
+        `[data-from="${from}"][data-to="${to}"], [data-from="${to}"][data-to="${from}"]`,
+      );
+    const crossing = route("garden", market);
+    const crossMarker = plane.locator('[data-transit="fixture-crossing"]');
+    const townMarker = plane.locator('[data-transit="fixture-in-town"]');
+    const position = (id) =>
+      island(id).evaluate((node) => [node.style.left, node.style.top]);
+    const ids = () =>
+      islands.evaluateAll((nodes) =>
+        nodes.map((node) => node.dataset.placeId).sort(),
+      );
+    assert.equal(await view("全局").getAttribute("aria-pressed"), "true");
+    await crossing.first().waitFor({ state: "attached" });
+    assert.equal(await crossMarker.count(), 1);
+    const homeIsland = island("garden");
+    const from = await homeIsland.locator(":scope > span").boundingBox();
+    const near = await island(market).boundingBox();
+    const original = await position("garden");
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      near.x + near.width / 2,
+      near.y + near.height / 2 + 40,
+      { steps: 8 },
+    );
+    await page.mouse.up();
+    const moved = await position("garden");
+    assert.notDeepEqual(moved, original);
+    assert.ok(
+      Math.abs(parseFloat(moved[0]) - parseFloat((await position(market))[0])) <
+        120,
+    );
+
+    await view("小窝").click();
+    assert.equal(await island("garden").count(), 1);
+    for (const id of town) assert.equal(await island(id).count(), 0);
+    assert.equal(await crossing.count(), 0);
+    await view("小镇").click();
+    async function assertTown() {
+      assert.deepEqual(await ids(), town);
+      const links = await page
+        .locator("#astral-places a")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => decodeURIComponent(node.hash.slice(7))).sort(),
+        );
+      assert.deepEqual(links, town);
+      for (const [from, to] of await plane
+        .locator("[data-route-kind]")
+        .evaluateAll((routes) =>
+          routes.map(({ dataset }) => [dataset.from, dataset.to]),
+        ))
+        assert.ok(town.includes(from) && town.includes(to));
+      const routes = await plane.locator(".astral-route").count();
+      assert.equal(
+        await page.locator("#astral-world-summary").textContent(),
+        `5 个地点 · ${routes} 条航路`,
+      );
+      assert.equal(await crossing.count(), 0);
+      assert.equal(await crossMarker.count(), 0);
+      assert.equal(await townMarker.count(), 1);
+    }
+    await assertTown();
+    await map.focus();
+    const tabbed = [];
+    for (let i = 0; i < town.length; i++) {
+      await page.keyboard.press("Tab");
+      tabbed.push(
+        await page.evaluate(() => document.activeElement.dataset.placeId),
+      );
+    }
+    assert.deepEqual(tabbed.sort(), town);
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(view("全局")), true);
+    await island(market).focus();
+    await page.keyboard.press("ArrowRight");
+    const next = await page.evaluate(
+      () => document.activeElement.dataset.placeId,
+    );
+    assert.ok(next !== market && town.includes(next));
+    await capture("town-isolated");
+    const transform = () => plane.evaluate((node) => node.style.transform);
+    const fitted = await transform();
+    await page.getByRole("button", { name: "缩小", exact: true }).click();
+    await map.press("ArrowRight");
+    assert.notEqual(await transform(), fitted);
+    futureName = "合成新岛（轮询）";
+    await island(future)
+      .getByText(futureName, { exact: true })
+      .waitFor({ timeout: 15_000 });
+    await assertTown();
+    await page.reload();
+    await island(future).waitFor();
+    assert.equal(await view("小镇").getAttribute("aria-pressed"), "true");
+    await assertTown();
+    await view("全局").click();
+    assert.ok((await ids()).length > town.length);
+    assert.deepEqual(await position("garden"), moved);
+    await crossing.first().waitFor({ state: "attached" });
+    assert.equal(await crossMarker.count(), 1);
+    await capture("world-restored");
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
   "Wave 3 Chromium charts three views, a real ferry, and occupancy-lit windows in room_scene_view",
   { timeout: 45_000 },
   async (t) => {
@@ -178,10 +504,9 @@ test(
       const view = page.getByRole("button", { name: label, exact: true });
       await view.click();
       assert.equal(await view.getAttribute("aria-pressed"), "true");
-      assert.equal(
-        await page.locator(".astral-island").count(),
-        allIslandCount,
-      );
+      const islandCount = await page.locator(".astral-island").count();
+      if (suffix === "all") assert.equal(islandCount, allIslandCount);
+      else assert.ok(islandCount > 0 && islandCount < allIslandCount);
       transforms.push(await planet.evaluate((node) => node.style.transform));
       await saveEvidence("wave3-atlas-" + suffix);
     }
@@ -201,9 +526,6 @@ test(
     const keyboard = await page.evaluate((streetId) => {
       const map = document.querySelector("#astral-map");
       const plane = document.querySelector("#astral-plane");
-      const street = [...document.querySelectorAll(".astral-island")].find(
-        (island) => island.dataset.placeId === streetId,
-      );
       const view = (name) =>
         [...document.querySelectorAll(".astral-views button")]
           .find((button) => button.textContent.trim() === name)
@@ -228,6 +550,9 @@ test(
       const panDelta = x() - before;
       const panStopped = panMotion.playState === "idle";
       view("小镇");
+      const street = [...document.querySelectorAll(".astral-island")].find(
+        (island) => island.dataset.placeId === streetId,
+      );
       const islandMotion = plane.getAnimations()[0];
       islandMotion.currentTime = 120;
       const islandBefore = parseFloat(street.style.left);
@@ -1057,7 +1382,10 @@ test("publishing the pixel market drives the live scene and the current-island P
   const small = mobile.locator("#astral-place .astral-stage canvas");
   const bounds = await small.boundingBox();
   assert.ok(bounds.width <= 375 && bounds.width >= 280);
-  assert.equal(await small.evaluate((node) => node.width), bounds.width * 2);
+  assert.equal(
+    await small.evaluate((node) => node.width),
+    Math.floor((bounds.width * 2) / 320) * 320,
+  );
   assert.equal(
     await mobile.evaluate(() => document.documentElement.scrollWidth),
     375,
@@ -1108,14 +1436,17 @@ test("publishing the pixel market drives the live scene and the current-island P
   const decoder = await browser.newPage();
   await decoder.evaluate(
     async (sources) => {
-      for (const source of sources) {
+      for (const [index, source] of sources.entries()) {
         const png = document.createElement("img");
         png.src = "data:image/png;base64," + source;
         await png.decode();
         const canvas = document.createElement("canvas");
-        canvas.width = png.width;
-        canvas.height = png.height;
-        canvas.getContext("2d").drawImage(png, 0, 0);
+        // Compare the responsive scene and the fixed-size photo on the same pixel grid.
+        canvas.width = index === 0 ? png.width : 960;
+        canvas.height = index === 0 ? png.height : 576;
+        const context = canvas.getContext("2d");
+        context.imageSmoothingEnabled = false;
+        context.drawImage(png, 0, 0, canvas.width, canvas.height);
         document.body.append(canvas);
       }
     },
