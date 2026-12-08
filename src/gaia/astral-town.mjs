@@ -12,7 +12,9 @@ import { astralBlueprintAt, marketPlace } from "./astral-npcs.mjs";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {import("./astral-npcs.mjs").PixelBlueprint} Board */
 
-const seasonLength = 14 * DAY;
+export const astralSeasonLength = 14 * DAY;
+const seasonLength = astralSeasonLength;
+/** @type {{id:'spring'|'summer'|'autumn'|'winter',label:string,snack:string}[]} */
 const seasons = [
   { id: "spring", label: "花信春", snack: "花蜜莓果酥" },
   { id: "summer", label: "潮汐夏", snack: "海盐莓果冻" },
@@ -259,19 +261,24 @@ export function settleAstralSeason({ db, now }, id) {
 /** @param {Db} db @param {{place?:string,before?:number,limit?:number}} [options] */
 export function astralChronicle(db, { place, before, limit = 2 } = {}) {
   if (!townTable(db)) return [];
+  const signed = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_wish_completions'")
+    .get();
   return db
     .prepare(
       `
-    SELECT seq,day,text FROM astral_town_chronicle
+    SELECT seq,day,text,${signed ? "w.author" : "NULL AS author"} FROM astral_town_chronicle c
+    ${signed ? "LEFT JOIN astral_wish_completions w ON w.wish=c.milestone" : ""}
     WHERE seq<? AND (place_id IS NULL OR ? IS NULL OR place_id=?)
     ORDER BY seq DESC LIMIT ?
   `,
     )
     .all(before ?? Number.MAX_SAFE_INTEGER, place ?? null, place ?? null, limit)
-    .map(({ seq, day, text }) => ({
+    .map(({ seq, day, text, author }) => ({
       seq: Number(seq),
       day: Number(day),
       text: String(text),
+      ...(typeof author === "string" && { author }),
     }));
 }
 

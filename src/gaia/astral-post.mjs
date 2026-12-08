@@ -13,6 +13,7 @@ import { postExpansion } from "./astral-topology-store.mjs";
 import { DAY } from "./ecology-cultivated.mjs";
 import { StoryCircle } from "../home/story-circle.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
+import { fulfillAstralWish } from "./astral-seasonal.mjs";
 
 export const astralPostSchema = `
 CREATE TABLE IF NOT EXISTS astral_bottles (
@@ -120,7 +121,7 @@ function postcard(db, bottle, canRead) {
   };
 }
 
-/** @param {Db} db @param {{owner:string,place:string,canRead:boolean}} actor
+/** @param {Db} db @param {{owner:string,place:string,canRead:boolean,agentId?:string}} actor
  * @param {z.infer<typeof astralPostCommand>} action @param {()=>boolean} [settle] */
 export function astralPost(db, actor, action, settle) {
   const post = postExpansion(db);
@@ -210,6 +211,14 @@ export function astralPost(db, actor, action, settle) {
         due,
         note,
       );
+      fulfillAstralWish(db, {
+        kind: "post",
+        agentId: actor.agentId,
+        place: post.place,
+        at,
+        cause: "post:" + id,
+        note: "一页入馆故事折进漂流瓶，顺潮寄出。",
+      });
     } else {
       id = action.bottleId;
       const current = bottleAt(db, id);

@@ -128,7 +128,8 @@ export function worldGardenGifts(db, owner, day, settings) {
         ...(typeof craft_meta === "string" && {
           craftMeta: JSON.parse(craft_meta),
         }),
-        source: source_id ? sources.get(source_id) : undefined,
+        ...(source_id &&
+          sources.has(source_id) && { source: sources.get(source_id) }),
       }),
     );
   return {

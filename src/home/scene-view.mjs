@@ -1,6 +1,7 @@
 // @ts-check
 import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { mediaLease } from "../tools/media-lease.mjs";
+import { restrictedSources } from "../core/protected-mind.mjs";
 import { buildChildEnv } from "../core/child-env.mjs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -17,6 +18,10 @@ import { findScreenshotBrowser } from "../tools/public-screenshot.mjs";
 import { describeHomeScene, homeTemplate, validateLayout } from "./layout.mjs";
 import { saveHomeSceneMedia } from "./scene-media.mjs";
 import { drawAstralPhoto } from "./astral-photo.mjs";
+import {
+  publishGatheringPhoto,
+  storeGatheringCapture,
+} from "./astral-gazette.mjs";
 import {
   astralCurrentPublicIsland,
   astralHomePlace,
@@ -187,10 +192,8 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
     throw Error("HOME_SCENE_VIEW_DISABLED");
   if (type === "current") {
     if (page !== 1) throw Error("HOME_SCENE_INVALID");
-    const { place, islandSource, locationVersion } = astralCurrentPublicIsland(
-      runtime,
-      a.id,
-    );
+    const { place, islandSource, locationVersion, group } =
+      astralCurrentPublicIsland(runtime, a.id);
     return {
       type,
       style,
@@ -202,6 +205,7 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
       page: 1,
       pages: 1,
       residents: place.residents,
+      group,
     };
   }
   const scenePage = homeScenePage(type, runtime.home.ids(), page);
@@ -258,6 +262,7 @@ function snapshot(runtime, ctx, type, page = 1, legacyPaper = false) {
 /** @param {ReturnType<typeof snapshot>} captured */
 function describeSnapshot(captured) {
   const { place, ...snapshotFields } = captured;
+  if ("group" in snapshotFields) delete snapshotFields.group;
   const { blueprint: _blueprint, ...visiblePlace } = place;
   if ("npcs" in visiblePlace)
     visiblePlace.npcs = visiblePlace.npcs.map(
@@ -289,16 +294,23 @@ export async function homeSceneView(
   args,
   render = renderHomeScene,
 ) {
+  if (args.publishPhotoId)
+    return publishGatheringPhoto(runtime, ctx, args.publishPhotoId);
   const legacyPaper = args.style === "paper";
   const before = snapshot(runtime, ctx, args.type, args.page, legacyPaper);
   const backend = runtime.config.backends.find(
     (/** @type {any} */ b) => b.id === runtime.agent(ctx.agentId).backendId,
   );
-  const fingerprint = JSON.stringify(before);
-  const current = () =>
+  const fingerprintOf = (/** @type {ReturnType<typeof snapshot>} */ frame) =>
     JSON.stringify(
-      snapshot(runtime, ctx, args.type, args.page, legacyPaper),
-    ) === fingerprint;
+      "group" in frame && frame.group
+        ? { ...frame, group: { ...frame.group, at: undefined } }
+        : frame,
+    );
+  const fingerprint = fingerprintOf(before);
+  const current = () =>
+    fingerprintOf(snapshot(runtime, ctx, args.type, args.page, legacyPaper)) ===
+    fingerprint;
   const lease = () => {
     try {
       return current();
@@ -363,13 +375,30 @@ export async function homeSceneView(
   if (canSave)
     notice +=
       " 可用 mediaId 通过 sticker_read 再看，或在原有会话授权下通过 qq_send 分享。";
+  const saved = canSave
+    ? saveHomeSceneMedia(runtime, ctx, before, buffer, description.capturedAt)
+    : undefined;
+  const photoId =
+    saved &&
+    "group" in before &&
+    before.group &&
+    !restrictedSources(runtime, ctx).restricted &&
+    storeGatheringCapture(runtime.gaia.layoutDatabase(), {
+      owner: ctx.agentId,
+      generation: before.identityGeneration,
+      mediaId: saved.mediaId,
+      place: before.place.id,
+      group: before.group,
+    });
+  if (photoId)
+    notice +=
+      " 这张合影默认个人留存，明确愿意收录时可在获准发布的 @subject 主人格会话使用 publishPhotoId。";
   const image = {
     ...description,
     imageAvailable: true,
     modelImageAttached,
-    ...(canSave
-      ? saveHomeSceneMedia(runtime, ctx, before, buffer, description.capturedAt)
-      : {}),
+    ...saved,
+    ...(photoId && { photoId }),
     notice: notice + styleNotice,
   };
   if (!modelImageAttached) return image;

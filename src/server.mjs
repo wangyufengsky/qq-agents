@@ -51,6 +51,7 @@ import { adminGardenView, adminGardenWrite } from "./home/garden-console.mjs";
 import { homeModeration } from "./tools/home.mjs";
 import { containsCredential } from "./core/secrets.mjs";
 import { storyAdmin, storyInput } from "./home/story-circle.mjs";
+import { astralGazette } from "./home/astral-gazette.mjs";
 import { contactItems } from "./core/subject-inbox-sources.mjs";
 import { residentArt } from "./home/resident-art.mjs";
 import { roleRest, subjectInboxEnabled } from "./core/role-rest.mjs";
@@ -905,6 +906,24 @@ export function createServer({
         return send(
           runtime.home.stories.perform(storyAdmin, args, runtime.now()),
         );
+      }
+      if (url.pathname === "/api/home-astral-gazette") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        const query = z
+          .strictObject({
+            beforeEntry: z.coerce.number().int().positive().optional(),
+            beforePhoto: z.coerce.number().int().positive().optional(),
+            photoId: z.uuid().optional(),
+          })
+          .parse(Object.fromEntries(url.searchParams));
+        const result = astralGazette(runtime, query);
+        if (!("png" in result)) return send(result);
+        res.writeHead(200, {
+          "content-type": "image/png",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        return res.end(Buffer.from(result.png, "base64"));
       }
       const gardenRoute =
         /^\/api\/(?:home-garden|home-gardens\/([^/]+))(?:\/(.*))?$/.exec(

@@ -94,6 +94,7 @@ export function gaiaTool(runtime, ctx, name, args) {
         db,
         {
           owner: presence.generation,
+          agentId: ctx.agentId,
           place: presence.placeId,
           canRead: runtime.agent(ctx.agentId).tools.includes("story_circle"),
         },

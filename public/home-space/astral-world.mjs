@@ -86,7 +86,9 @@ function createTownChronicle(data) {
       cursors = cursorStack;
       next = result.next;
       pages.replaceChildren(
-        ...result.entries.map(({ text }) => element("li", {}, text)),
+        ...result.entries.map(({ text, author }) =>
+          element("li", {}, author ? `${text} · ${author}` : text),
+        ),
       );
       status.textContent = result.entries.length ? "" : "还没有纪念页。";
     } catch {

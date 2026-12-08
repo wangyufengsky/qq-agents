@@ -13,6 +13,43 @@ import {
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {Parameters<typeof propertyPrincipalKey>[0] & {name:string}} Person */
 
+const astralSouvenirs = {
+  "seasonal-snack-box": [
+    "季节点心盒",
+    "系着麻绳的小纸盒，还带着暖炉边的余温。",
+  ],
+  "sea-blue-shell": ["海蓝小贝壳", "退潮浅滩拾到的弯壳，迎光透着一点淡海蓝。"],
+  "ocean-postcard-clip": ["远海明信片夹", "夹着远岸寄来的海鸥邮戳，纸角微潮。"],
+  "traveler-pin": ["旅人小徽章", "外海帆船留下的铜色小别针，刻着一道细浪纹。"],
+};
+
+/** @param {Db} db @param {string} owner @param {string} type */
+function holdsSouvenir(db, owner, type) {
+  return Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM society_items i
+    JOIN property_garden_items d ON d.entity_id=i.id
+    WHERE i.owner=? AND i.item_type=? AND d.consumed=0`,
+      )
+      .get(owner, type),
+  );
+}
+
+/** @param {Db} db @param {Person} owner @param {keyof typeof astralSouvenirs} type */
+export function awardAstralSouvenir(db, owner, type) {
+  requireWrite(db);
+  if (holdsSouvenir(db, propertyPrincipalKey(owner), type)) return;
+  const [name, eventNote] = astralSouvenirs[type];
+  return createGardenProperty(db, {
+    owner,
+    giftId: type,
+    name,
+    eventNote,
+    usable: false,
+  });
+}
+
 /** @param {Db} db */
 function requireWrite(db) {
   if (!db.isTransaction) throw Error("GAIA_RULE_STATE_INVALID");
@@ -54,7 +91,7 @@ export function transferPropertyOwnership(
   if (giver === recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
   const row = db
     .prepare(
-      `SELECT e.version,o.lifecycle, ${itemRestrictions}
+      `SELECT e.version,o.lifecycle,i.item_type, ${itemRestrictions}
     FROM society_items i JOIN entities e ON e.id=i.id
     LEFT JOIN pack_objects o ON o.entity_id=i.id WHERE i.id=? AND i.owner=?`,
     )
@@ -68,6 +105,12 @@ export function transferPropertyOwnership(
   const version = Number(row.version);
   if (expectedVersion !== undefined && version !== expectedVersion)
     throw Error("GAIA_VERSION_CONFLICT");
+  const type = String(row.item_type);
+  if (
+    Object.hasOwn(astralSouvenirs, type) &&
+    holdsSouvenir(db, recipient, type)
+  )
+    throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
   const storage = storageFor(db, recipient);
   db.prepare(
     "UPDATE society_items SET owner=?,placement='stored' WHERE id=?",
@@ -166,9 +209,10 @@ export function sendGardenProperty(
       }),
     },
   });
-  db.prepare(
-    "UPDATE property_garden_items SET source_id=? WHERE entity_id=?",
-  ).run(id, entityId);
+  if (!Object.hasOwn(astralSouvenirs, giftId))
+    db.prepare(
+      "UPDATE property_garden_items SET source_id=? WHERE entity_id=?",
+    ).run(id, entityId);
   return {
     itemId,
     giftId,
@@ -271,7 +315,9 @@ export function displayGardenProperty(
   const item = gardenPropertyForOwner(db, itemId, key);
   if (!item || item.placement !== "stored" || propertyUnavailable(item))
     throw Error("GARDEN_ITEM_UNAVAILABLE");
+  const souvenir = Object.hasOwn(astralSouvenirs, String(item.item_type));
   const source =
+    !souvenir &&
     publishNote &&
     item.source_id &&
     db
@@ -283,7 +329,7 @@ export function displayGardenProperty(
   withdrawGardenProperty(db, { owner, slot }, item.entity_id);
   db.prepare(
     "UPDATE property_garden_items SET slot=?,description=?,public_note=? WHERE entity_id=?",
-  ).run(slot, description, note, item.entity_id);
+  ).run(slot, souvenir ? "" : description, note, item.entity_id);
   db.prepare("UPDATE entities SET version=version+1 WHERE id=?").run(
     item.entity_id,
   );

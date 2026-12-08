@@ -28,6 +28,7 @@ import { HomeStore } from "../home/store.mjs";
 import { astralDecorationKind, astralDiyAppearance } from "./astral-diy.mjs";
 import { signPalette } from "../../public/home-space/astral-sign-art.mjs";
 import { astralChronicle, astralGrowthView } from "./astral-town.mjs";
+import { astralGathering, astralWishes } from "./astral-seasonal.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
@@ -84,6 +85,8 @@ export function localAstralView(db, view, agentId) {
   const publicPlace = db
     .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
     .get(id);
+  const wishes = publicPlace ? astralWishes(db, clock) : [];
+  const gathering = publicPlace && astralGathering(db, id, clock);
   const townChronicle = publicPlace ? astralChronicle(db, { place: id }) : [];
   const growth = astralGrowthView(db, id, board);
   const transits = publicPlace ? astralNpcTransits(db, id) : [];
@@ -119,6 +122,8 @@ export function localAstralView(db, view, agentId) {
     landmarks,
     atmosphere: astralAtmosphere(db, clock),
     ...(townChronicle.length && { townChronicle }),
+    ...(wishes.length && { wishes }),
+    ...(gathering && { gathering }),
     ...(growth.length && { growth }),
     ...(diy && { diy }),
     ...(position && { position }),
@@ -338,6 +343,8 @@ export function compactAstralObservation(
       ],
       ...(teaNews && { teaNews }),
       ...(townChronicle && { townChronicle }),
+      ...(view.astral.wishes && { wishes: view.astral.wishes }),
+      ...(view.astral.gathering && { gathering: view.astral.gathering }),
       ...(growth && { growth }),
     },
     exits,

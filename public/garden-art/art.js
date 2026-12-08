@@ -177,12 +177,21 @@ export function gardenEventArtId(event) {
 
 /** @param {"weather"|"event"|"gift"|"crop"|"supply"} group @param {string} kind */
 export function gardenIconFile(group, kind) {
-  if (group === "gift")
+  if (group === "gift") {
+    const souvenirArt = new Map([
+      ["seasonal-snack-box", "gift-wrapped.webp"],
+      ["sea-blue-shell", "gift-shell-music-box.webp"],
+      ["ocean-postcard-clip", "gift-watercolor-postcard.webp"],
+      ["traveler-pin", "gift-clover-charm.webp"],
+    ]);
+    const file = souvenirArt.get(kind);
+    if (file) return file;
     return Object.hasOwn(gardenGifts, kind)
       ? isGardenMerchantGift(kind)
         ? `gift-${kind}.webp`
         : "gift-wrapped.webp"
       : null;
+  }
   if (group === "crop") {
     const file =
       kind === "generic" ? "plant-seedling.webp" : `plant-${kind}-mature.webp`;
