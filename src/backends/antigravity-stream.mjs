@@ -214,11 +214,16 @@ export class AntigravityStreamWorker {
           envelope.arguments,
         );
         if (!this.active(turn)) throw Error("ANTIGRAVITY_TURN_INACTIVE");
-        turn.bridgeToolSucceeded ||= successfulBridgeResult(result);
-        if (!this.live(turn)) return;
-        return finalizeMcpOutput(turn.params, result, (value) =>
-          turn.media.fromTool(value, turn.params.signal),
-        );
+        const output = this.live(turn)
+          ? await finalizeMcpOutput(turn.params, result, (value) =>
+              turn.media.fromTool(value, turn.params.signal),
+            )
+          : undefined;
+        if (this.active(turn))
+          turn.bridgeToolSucceeded ||=
+            successfulBridgeResult(result) &&
+            (!this.live(turn) || !output?.wire.isError);
+        return output;
       });
       turn.pending.add(pending);
       try {

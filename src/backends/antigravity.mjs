@@ -1290,6 +1290,11 @@ export class AntigravityBackend {
       let spec;
       /** @type {any} */
       let result;
+      /** @type {Promise<void> | undefined} */
+      let accepted;
+      let settleAccepted = () => {};
+      let toolSucceeded = false;
+      let outputSucceeded = false;
       try {
         const body = await bridgeBody(req);
         if (body === null) return reply(413, {});
@@ -1315,26 +1320,12 @@ export class AntigravityBackend {
         spec = params.tools.find((tool) => tool.name === name);
         if (name === DESKTOP_DECISION && screenFrame)
           return reply(200, acpScreenWaiting);
-        const accepted = Promise.resolve().then(async () => {
-          if (
-            cancelled ||
-            params.signal.aborted ||
-            (!live && !terminalObserved)
-          )
-            throw Error("ABORTED");
-          const value = await params.callTool(name, args || {});
-          // A native terminal fences new calls and receipts, not the outcome of
-          // the call already accepted for this turn.
-          if (!cancelled && !params.signal.aborted)
-            bridgeToolSucceeded ||= successfulBridgeResult(value);
-          return value;
+        accepted = new Promise((resolve) => {
+          settleAccepted = () => resolve();
         });
         pending.add(accepted);
-        try {
-          result = await accepted;
-        } finally {
-          pending.delete(accepted);
-        }
+        result = await params.callTool(name, args || {});
+        toolSucceeded = successfulBridgeResult(result);
         if (!live || params.signal.aborted) return reply(410, {});
         // ACP can replace large textual MCP results with a file path. The
         // model must receive the inline review page before it can act on it.
@@ -1404,7 +1395,8 @@ export class AntigravityBackend {
           inlineChatInput ? 8192 : undefined,
         );
         if (!live || params.signal.aborted) return reply(410, {});
-        if (frame && !content.isError) screenFrame = frame;
+        outputSucceeded = !content.isError;
+        if (frame && outputSucceeded) screenFrame = frame;
         if (!pendingVideoRead)
           res.once("finish", () => {
             if (live && !params.signal.aborted)
@@ -1412,6 +1404,7 @@ export class AntigravityBackend {
           });
         reply(200, content);
       } catch (error) {
+        if (!live || params.signal.aborted) return reply(410, {});
         const { wire: content, receipt } = await finalizeMcpOutput(
           params,
           error,
@@ -1427,12 +1420,21 @@ export class AntigravityBackend {
             return value;
           },
         );
+        if (!live || params.signal.aborted) return reply(410, {});
         res.once("finish", () => {
           if (live && !params.signal.aborted)
             params.commitToolOutput?.(receipt, toolOutputText(content));
         });
         reply(200, content);
       } finally {
+        if (accepted) {
+          // A terminal fences MCP output, but accepted execution still settles.
+          if (!cancelled && !params.signal.aborted)
+            bridgeToolSucceeded ||=
+              toolSucceeded && (live ? outputSucceeded : terminalObserved);
+          pending.delete(accepted);
+          settleAccepted();
+        }
         result?.[videoOriginal]?.dispose();
       }
     });

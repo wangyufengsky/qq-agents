@@ -1074,6 +1074,7 @@ for (const mode of ["acp", "headless", "reuse"]) {
     "denied",
     "invalid",
     "read",
+    "read-output-failed",
     "confirmed",
     "burst-failed",
     "burst-partial",
@@ -1089,6 +1090,12 @@ for (const mode of ["acp", "headless", "reuse"]) {
       cfg.agents[0].tools.push("qq_send_burst");
       const { runtime, store } = runtimeFixture(t, { cfg });
       runtime.backends.set("agent-0", backend);
+      const outputFailed = scenario === "read-output-failed";
+      if (outputFailed)
+        t.mock.method(runtime, "finalizeToolOutput", (_ctx, result) => {
+          assert(Array.isArray(result.items), "memory_search completed");
+          throw Error("TOOL_OUTPUT_INCOMPLETE");
+        });
       const scope = "private:30000";
       const mem = store.bind("agent-0");
       const gateway = runtime.transports.get("qq-0");
@@ -1166,10 +1173,11 @@ for (const mode of ["acp", "headless", "reuse"]) {
         }
         const burst =
           scenario.startsWith("burst-") || scenario === "draft-prepared";
-        if (burst || ["invalid", "read", "confirmed"].includes(scenario)) {
+        const read = scenario === "read" || outputFailed;
+        if (burst || read || ["invalid", "confirmed"].includes(scenario)) {
           const name = burst
             ? "qq_send_burst"
-            : scenario === "read"
+            : read
               ? "memory_search"
               : "qq_send";
           const args = burst
@@ -1181,7 +1189,7 @@ for (const mode of ["acp", "headless", "reuse"]) {
                   inputReview: { token: "0".repeat(64), decision: "continue" },
                 }),
               }
-            : scenario === "read"
+            : read
               ? { query: "synthetic" }
               : scenario === "confirmed"
                 ? {
@@ -1209,8 +1217,15 @@ for (const mode of ["acp", "headless", "reuse"]) {
           const wire = await response.json();
           assert.equal(
             Boolean(wire.isError),
-            ["invalid", "confirmed"].includes(scenario),
+            outputFailed || ["invalid", "confirmed"].includes(scenario),
           );
+          if (outputFailed) {
+            assert.equal(
+              JSON.parse(wire.content[0].text).code,
+              "TOOL_OUTPUT_INCOMPLETE",
+            );
+            assert.equal(gatewayAttempts, 0);
+          }
           if (burst) {
             const result = JSON.parse(wire.content[0].text);
             assert.equal(result.status, "stopped");
@@ -1254,7 +1269,9 @@ for (const mode of ["acp", "headless", "reuse"]) {
         child.emitFrames(...successfulFrames(id).slice(reuse ? 1 : 0));
         child.closeWith(0);
       }
-      const failed = ["denied", "invalid", "burst-failed"].includes(scenario);
+      const failed =
+        outputFailed ||
+        ["denied", "invalid", "burst-failed"].includes(scenario);
       const confirmations = ["confirmed", "burst-partial"].includes(scenario)
         ? 1
         : 0;
@@ -1263,19 +1280,23 @@ for (const mode of ["acp", "headless", "reuse"]) {
         : confirmations
           ? "sent"
           : "completed-no-send";
-      assert.equal((await turn).status, status);
+      const outcome = await turn;
       const record = mem.identity.get(
         "model_turns",
         mem.state(scope).lastTurnId,
       );
-      assert.equal(record.status, status);
-      assert.equal(record.backendOutcome, failed ? "failed" : "success");
+      assert.deepEqual(
+        [outcome.status, record.status, record.backendOutcome],
+        [status, status, failed ? "failed" : "success"],
+      );
       assert.equal(
         runtime.faults.get("agent-0"),
         failed ? "ANTIGRAVITY_PERMISSION" : undefined,
       );
-      if (failed)
+      if (failed) {
         assert.equal(record.backendFailures[0].category, "permission");
+        assert.equal(record.backendFailures[0].code, "PERMISSION");
+      }
       assert.equal(gateway.sent.length, confirmations);
       if (scenario === "burst-failed" || scenario === "burst-partial") {
         assert.equal(gatewayAttempts, confirmations + 1);
