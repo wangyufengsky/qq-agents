@@ -85,6 +85,8 @@ async function setup(t, { boatWindow, model = false } = {}) {
       method,
       headers: {
         "content-type": "application/json",
+        // Synchronous catch-up can outlive an idle socket on slow runners.
+        connection: "close",
         ...(authorized && { "x-admin-token": token }),
       },
       body: body && JSON.stringify(body),
@@ -268,7 +270,8 @@ test("street workshop validates locked data, publishes atomically and finishes a
   f.db()
     .exec(`CREATE TRIGGER fixture_reject_npc BEFORE INSERT ON astral_town_chronicle
     WHEN new.milestone GLOB 'workshop:*' BEGIN SELECT RAISE(ABORT,'fixture-transaction-failure'); END`);
-  assert.ok(!(await f.raw(workshop, "PUT", request)).ok);
+  const rejected = await f.api(workshop, "PUT", request, 503);
+  assert.equal(rejected.error, "DATABASE_UNAVAILABLE");
   assert.equal((await f.raw(workshop + "?id=" + id)).status, 404);
   assert.deepEqual(counts(), unchanged);
   f.db().exec("DROP TRIGGER fixture_reject_npc");
