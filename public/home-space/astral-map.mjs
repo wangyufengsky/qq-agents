@@ -81,6 +81,9 @@ export function updateResidentRows(list, entries) {
 function topologyOf(value) {
   return JSON.stringify([
     value.worldId,
+    value.marketId,
+    value.townExpansion,
+    value.postOffice,
     value.places.map((place) => [
       place.id,
       place.kind,
@@ -89,12 +92,18 @@ function topologyOf(value) {
       place.mapSlot,
       place.canDesign,
       place.ownerArt,
+      Boolean(place.blueprint?.grid),
       place.blueprintRevision,
       place.layoutRevision,
       place.facilities,
     ]),
     value.edges,
   ]);
+}
+
+function placeView(place) {
+  if (place.kind !== "island") return "home";
+  if (place.blueprint?.grid) return "town";
 }
 
 function newBadge() {
@@ -110,7 +119,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   worldResidents.hidden = true;
   byId("astral-residents").append(worldResidents);
 
-  let topology, residentDirectory, dayPhase;
+  let topology, view, residentDirectory, dayPhase;
   let islands = new Map();
   let previews = new Map();
   let connectedLines = new Map();
@@ -133,16 +142,19 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       mapPlaces.filter(({ canDesign }) => canDesign).map(({ id }) => id),
     );
     const backdrop = svg("g");
-    const aura = svg("ellipse");
-    aura.setAttribute("class", "astral-home-aura");
-    aura.setAttribute("cx", "-24");
-    aura.setAttribute("cy", "-14");
-    aura.setAttribute("rx", "350");
-    aura.setAttribute("ry", "236");
-    backdrop.append(aura);
-    const regions = [["家园星环", -300, -241]];
-    if (world.marketId) regions.push(["潮汐生活带", 359, -183]);
-    if (world.townExpansion) regions.push(["外海", 497, 219]);
+    const regions = [];
+    if (view !== "town") {
+      const aura = svg("ellipse");
+      aura.setAttribute("class", "astral-home-aura");
+      aura.setAttribute("cx", "-24");
+      aura.setAttribute("cy", "-14");
+      aura.setAttribute("rx", "350");
+      aura.setAttribute("ry", "236");
+      backdrop.append(aura);
+      regions.push(["家园星环", -300, -241]);
+    }
+    if (places.has(world.marketId)) regions.push(["潮汐生活带", 359, -183]);
+    if (places.has(world.townExpansion?.reef)) regions.push(["外海", 497, 219]);
     for (const [title, x, y] of regions) {
       const text = svg("text");
       text.setAttribute("class", "astral-region");
@@ -263,18 +275,14 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       if (island) island.append(previewScene(scene, area, true));
     }
     byId("astral-expand").hidden =
-      islands.size > 0 &&
-      ![...places.values()].some((place) => place.canDesign);
+      world.places.length > 0 && !world.places.some((place) => place.canDesign);
     byId("astral-world-summary").textContent = islands.size
       ? `${islands.size} 个地点 · ${routes.querySelectorAll(".astral-route").length} 条航路`
-      : "世界暂时没有场所。可在地点目录打开扩建世界。扩建需要一座已有的公共岛屿。";
-    for (const selector of [
-      "#astral-zoom-out",
-      "#astral-zoom-in",
-      "#astral-fit",
-      "#astral-reset",
-    ])
-      document.querySelector(selector).disabled = !places.size;
+      : view === "all"
+        ? "世界暂时没有场所。可在地点目录打开扩建世界。扩建需要一座已有的公共岛屿。"
+        : "这个视角暂时没有场所。";
+    for (const id of ["astral-zoom-out", "astral-zoom-in"])
+      byId(id).disabled = !mapPlaces.length;
   }
 
   function previewScene(renderer, place, child) {
@@ -293,7 +301,8 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   function updateMapActivity({ places }) {
     const entries = [];
     const counts = new Map([...islands.keys()].map((id) => [id, 0]));
-    for (const place of places.values()) {
+    for (const id of previews.keys()) {
+      const place = places.get(id);
       const parent = places.get(place.parentPlaceId);
       const mapId = parent ? parent.id : place.id;
       counts.set(mapId, counts.get(mapId) + place.residents.length);
@@ -327,7 +336,8 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     dayPhase = phase;
     if (phaseChanged) plane.closest(".astral-map-panel").dataset.phase = phase;
     const nextTopology = topologyOf(world);
-    if (nextTopology === topology) {
+    const nextView = camera.worldView(world.worldId);
+    if (nextTopology === topology && nextView === view) {
       const garden = places.get("garden");
       const gardenScene = previews.get("garden");
       if (
@@ -361,25 +371,36 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       updateTravel(world);
       return;
     }
-    const added = previous
-      ? world.places.filter(
-          ({ id, kind }) => kind === "island" && !previous.has(id),
-        )
-      : [];
-    newIslands.clear();
+    const added =
+      previous && nextTopology !== topology
+        ? world.places.filter(
+            ({ id, kind }) => kind === "island" && !previous.has(id),
+          )
+        : [];
+    if (nextTopology !== topology) newIslands.clear();
     for (const { id } of added) newIslands.add(id);
     topology = nextTopology;
+    view = nextView;
     const mapPlaces = world.places.filter(
       (place) => !places.has(place.parentPlaceId),
+    );
+    const chartPlaces = mapPlaces.filter(
+      (place) => view === "all" || placeView(place) === view,
+    );
+    const visibleIslands = new Set(chartPlaces.map(({ id }) => id));
+    const visiblePlaces = new Map(
+      world.places
+        .filter(({ id, parentPlaceId }) =>
+          visibleIslands.has(places.has(parentPlaceId) ? parentPlaceId : id),
+        )
+        .map((place) => [place.id, place]),
     );
     const active = document.activeElement;
     const islandId = plane.contains(active) && active.dataset.placeId;
     const href = directory.contains(active) && active.getAttribute("href");
 
-    renderMap(current, mapPlaces);
-    camera.setLayout(world.worldId, mapPlaces, {
-      initial: !previous,
-      added: added.length,
+    renderMap({ ...current, places: visiblePlaces }, chartPlaces);
+    camera.setLayout(mapPlaces, visibleIslands, {
       marketId: world.marketId,
       town: { ...world.townExpansion, post: world.postOffice },
     });

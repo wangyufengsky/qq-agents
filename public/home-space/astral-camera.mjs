@@ -107,13 +107,13 @@ export function createAstralCamera({
   paintIsland,
   focusIsland,
   onSettled,
+  onViewChange,
 }) {
   const map = byId("astral-map");
   const plane = byId("astral-plane");
   let positions = new Map();
   let startPositions = new Map();
   let manual = new Map();
-  let families = new Map();
   let layoutKey;
   let view = "all";
   let cameraAnimation;
@@ -143,13 +143,8 @@ export function createAstralCamera({
     if (worldPage.hidden || !map.clientWidth || !map.clientHeight) return;
     stopCameraMotion();
     const before = plane.style.transform;
-    const scoped = [...positions].filter(([id]) => families.get(id) === view);
-    const points =
-      view === "all" || !scoped.length
-        ? [...positions.values()]
-        : scoped.map(([, point]) => point);
-    if (!points.length) return;
-    const box = points.reduce(
+    if (!positions.size) return;
+    const box = [...positions.values()].reduce(
       (bounds, { x, y }) => ({
         left: Math.min(bounds.left, x - 117),
         right: Math.max(bounds.right, x + 117),
@@ -207,35 +202,34 @@ export function createAstralCamera({
     for (const [id, point] of positions) paintIsland(id, point);
   }
 
-  function setLayout(worldId, mapPlaces, { initial, marketId, town }) {
+  function worldView(worldId) {
     const nextKey = "qq-agents:astral-layout:" + worldId;
-    if (nextKey !== layoutKey || initial) {
+    if (nextKey !== layoutKey) {
       fitted = true;
-      view = "all";
+      const savedView = getStorage(nextKey + ":view");
+      view = savedView === "home" || savedView === "town" ? savedView : "all";
       manual = new Map();
       const saved = getStorage(nextKey);
-      for (const { id } of mapPlaces) {
+      for (const id of Object.keys(saved ?? {})) {
         const point = savedPoint(saved, id);
         if (point) manual.set(id, point);
       }
+      layoutKey = nextKey;
     }
-    layoutKey = nextKey;
-    families = new Map(
-      mapPlaces.map(({ id, kind, blueprint }) => [
-        id,
-        kind === "island" ? (blueprint?.grid ? "town" : undefined) : "home",
-      ]),
-    );
+    return view;
+  }
+
+  function setLayout(mapPlaces, visibleIslands, { marketId, town }) {
     startPositions = restorePositions(arrange(mapPlaces, marketId, town));
-    positions = restorePositions(startPositions, manual);
+    const arranged = restorePositions(startPositions, manual);
+    positions = new Map([...arranged].filter(([id]) => visibleIslands.has(id)));
+    // An empty region needs a new fit when it next receives an island.
+    if (!positions.size) fitted = true;
     for (const button of views) {
       button.setAttribute("aria-pressed", String(button.dataset.view === view));
-      button.disabled =
-        !positions.size ||
-        (!town &&
-          button.dataset.view === "town" &&
-          ![...families.values()].includes("town"));
+      button.disabled = !mapPlaces.length;
     }
+    byId("astral-reset").disabled = !mapPlaces.length;
     renderCoordinates();
   }
 
@@ -531,9 +525,17 @@ export function createAstralCamera({
   byId("astral-map-help").textContent =
     "拖动空白处平移，拖动岛屿重新摆放。双指捏合或双击空白处缩放。方向键可平移，聚焦岛屿后可切换岛屿，按住 Shift 可摆放。";
   function selectView(value) {
-    view = value;
-    for (const tab of views)
-      tab.setAttribute("aria-pressed", String(tab.dataset.view === view));
+    if (gesture) return;
+    if (value !== view) {
+      view = value;
+      try {
+        localStorage.setItem(layoutKey + ":view", JSON.stringify(view));
+      } catch {
+        // Keep the view usable when browser storage is unavailable.
+      }
+      fitted = false;
+      onViewChange();
+    }
     fit(true);
   }
   for (const button of views)
@@ -541,9 +543,12 @@ export function createAstralCamera({
   byId("astral-zoom-in").onclick = () => zoom(1.25);
   byId("astral-zoom-out").onclick = () => zoom(1 / 1.25);
   byId("astral-reset").onclick = () => {
-    positions = new Map(startPositions);
+    if (gesture) return;
     manual.clear();
-    renderCoordinates();
+    positions = new Map(
+      [...startPositions].filter(([id]) => positions.has(id)),
+    );
+    if (view === "all") renderCoordinates();
     saveLayout();
     selectView("all");
   };
@@ -563,12 +568,14 @@ export function createAstralCamera({
       if (pointer !== undefined && map.hasPointerCapture(pointer))
         map.releasePointerCapture(pointer);
     delete map.dataset.dragging;
+    layoutKey = undefined;
     positions.clear();
     startPositions.clear();
   }
 
   return {
     clear,
+    worldView,
     setLayout,
     fitIfFitted,
     get gesturing() {

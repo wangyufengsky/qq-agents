@@ -137,8 +137,8 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
       } else if (receipt.status === "succeeded") {
         clearPlacement();
         state("已发布。");
+        root.open = false;
         await data.refresh();
-        if (root.isConnected) root.open = false;
       } else if (receipt.reason === "HOME_REVISION_CONFLICT") {
         revisePreview();
         await data.refresh();
