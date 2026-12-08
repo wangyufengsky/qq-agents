@@ -53,6 +53,7 @@ import {
   validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
 import { recordNpcNews } from "./astral-npc-life.mjs";
+import { workshopNpcAnchorUses } from "./astral-workshop-npcs.mjs";
 import {
   astralGathering,
   astralWishes,
@@ -799,7 +800,14 @@ function authorizeLayoutChange(runtime) {
 function validatePublicLayout(runtime, db, id, value) {
   const routes = routeAnchorIds(db, id);
   const schedule = townScheduleAnchors(db, id);
-  const requiredAnchors = [...new Set([...routes, ...schedule])];
+  const workshop = workshopNpcAnchorUses(db, id);
+  const requiredAnchors = [
+    ...new Set([
+      ...routes,
+      ...schedule,
+      ...workshop.map(({ anchorId }) => anchorId),
+    ]),
+  ];
   const kind = findArea(id) ? id : "island";
   let blueprint;
   try {
@@ -824,13 +832,50 @@ function validatePublicLayout(runtime, db, id, value) {
                   }),
           });
   } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    const cause = error.cause;
     if (
-      error instanceof Error &&
-      error.cause instanceof AstralRouteAnchorError &&
-      schedule.includes(error.cause.anchorId) &&
-      !routes.includes(error.cause.anchorId)
-    )
-      throw Object.assign(error, { scheduleAnchor: true });
+      cause instanceof AstralRouteAnchorError ||
+      cause instanceof AstralTileLayoutError
+    ) {
+      const anchor =
+        cause instanceof AstralRouteAnchorError ? cause.anchorId : undefined;
+      const blocked = new Set(
+        cause.layout?.blocked.map((/** @type {{id:string}} */ { id }) => id),
+      );
+      if (anchor) blocked.add(anchor);
+      const dependencies = workshop.filter(({ anchorId }) =>
+        blocked.has(anchorId),
+      );
+      if (cause.layout) {
+        // Tile layout errors have already passed structural validation. An
+        // unreachable landmark can share a cell with a committed landing.
+        try {
+          validateAstralFooting(
+            db,
+            id,
+            /** @type {import("./astral-npcs.mjs").PixelBlueprint} */ (value),
+          );
+        } catch (footing) {
+          if (!(footing instanceof Error && "npcDependencies" in footing))
+            throw footing;
+          Object.assign(error, {
+            npcDependencies: [
+              ...dependencies,
+              .../** @type {typeof dependencies} */ (footing.npcDependencies),
+            ],
+          });
+        }
+      }
+      if (dependencies.length && !("npcDependencies" in error))
+        Object.assign(error, { npcDependencies: dependencies });
+      if (
+        anchor &&
+        (workshop.some(({ anchorId }) => anchorId === anchor) ||
+          (schedule.includes(anchor) && !routes.includes(anchor)))
+      )
+        Object.assign(error, { scheduleAnchor: true });
+    }
     throw error;
   }
   const pixel = blueprint?.grid ? blueprint : null;
@@ -1165,6 +1210,9 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
           anchorReason: cause.reason,
         }),
         ...(cause.layout && { layout: cause.layout }),
+        ...("npcDependencies" in error && {
+          npcDependencies: error.npcDependencies,
+        }),
       };
     throw error;
   }

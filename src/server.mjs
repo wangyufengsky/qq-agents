@@ -18,6 +18,11 @@ import {
   saveWorkshopTemplate,
   workshopCatalog,
 } from "./gaia/astral-workshop.mjs";
+import {
+  readWorkshopNpc,
+  saveWorkshopNpc,
+  workshopNpcCatalog,
+} from "./gaia/astral-workshop-npcs.mjs";
 import { adminAstralPost } from "./gaia/astral-post.mjs";
 import { astralChronicle } from "./gaia/astral-town.mjs";
 import {
@@ -2089,6 +2094,15 @@ export function createServer({
         return send(adminAstralDiy(runtime, await readBody(4096)));
       const blueprintTemplates =
         url.pathname === "/api/gaia/astral-blueprint-templates";
+      const npcWorkshop = url.pathname === "/api/gaia/astral-workshop-npcs";
+      if (npcWorkshop && req.method === "GET")
+        return runtime.gaia.readLayoutSnapshot(() => {
+          const db = runtime.gaia.layoutDatabase();
+          const id = url.searchParams.get("id");
+          if (id === null) return send(workshopNpcCatalog(db));
+          const npc = readWorkshopNpc(db, id);
+          return npc ? send(npc) : deny("NOT_FOUND", 404);
+        });
       if (blueprintTemplates && req.method === "GET") {
         if (url.searchParams.get("catalog") === "1")
           return send(workshopCatalog());
@@ -2115,13 +2129,20 @@ export function createServer({
         return blueprint ? send({ blueprint }) : deny("NOT_FOUND", 404);
       }
       if (
-        (blueprintTemplates && ["POST", "PUT"].includes(req.method)) ||
+        ((blueprintTemplates || npcWorkshop) &&
+          ["POST", "PUT"].includes(req.method)) ||
         (req.method === "POST" &&
           url.pathname === "/api/gaia/astral-topology") ||
         (["POST", "PUT"].includes(req.method) &&
           url.pathname === "/api/gaia/astral-blueprint")
       ) {
         try {
+          if (npcWorkshop)
+            return send(
+              saveWorkshopNpc(runtime, await readBody(8192), {
+                preview: req.method === "POST",
+              }),
+            );
           if (blueprintTemplates)
             return send(
               saveWorkshopTemplate(runtime, await readBody(64_000 + 1024), {
@@ -2136,6 +2157,11 @@ export function createServer({
                 }),
               );
         } catch (error) {
+          if (error?.npcShift)
+            return send(
+              { error: "HOME_SCENE_INVALID", npcShift: error.npcShift },
+              400,
+            );
           if (
             [
               "GAIA_REQUEST_CONFLICT",
@@ -2151,19 +2177,28 @@ export function createServer({
                 anchorId: error.cause.anchorId,
                 anchorReason: error.cause.reason,
                 ...(error.scheduleAnchor && { scheduleAnchor: true }),
+                ...(error.npcDependencies?.length && {
+                  npcDependencies: error.npcDependencies,
+                }),
                 ...(error.cause.layout && { layout: error.cause.layout }),
               },
               400,
             );
           if (error?.cause instanceof AstralTileLayoutError)
             return send(
-              { error: "HOME_SCENE_INVALID", layout: error.cause.layout },
+              {
+                error: "HOME_SCENE_INVALID",
+                layout: error.cause.layout,
+                ...(error.npcDependencies?.length && {
+                  npcDependencies: error.npcDependencies,
+                }),
+              },
               400,
             );
           throw error;
         }
       }
-      if (blueprintTemplates) return deny("METHOD", 405);
+      if (blueprintTemplates || npcWorkshop) return deny("METHOD", 405);
       if (
         req.method === "PUT" &&
         url.pathname === "/api/gaia/private-room-door"

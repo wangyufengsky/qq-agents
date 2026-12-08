@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { checkAstralBlueprintSize } from "../../public/home-space/astral-blueprint.mjs";
+import { compatibleNpcTraits } from "../../public/home-space/astral-workshop-npc-rules.mjs";
 import {
   astralContentIdPattern,
   astralAnchorKinds,
@@ -306,11 +307,7 @@ export function validateAstralContent(input) {
     const pairs = choices.flatMap((a, i) =>
       choices
         .slice(i + 1)
-        .filter(
-          (b) =>
-            !traits.get(a)?.conflictsWith.includes(b) &&
-            !traits.get(b)?.conflictsWith.includes(a),
-        )
+        .filter((b) => compatibleNpcTraits(traits.get(a), traits.get(b)))
         .map((b) => [a, b]),
     );
     if (!pairs.length)

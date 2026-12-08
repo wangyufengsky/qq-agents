@@ -2,6 +2,7 @@ import { element } from "./astral-map.mjs";
 import { signPalette } from "./astral-sign-art.mjs";
 import { markAstralTiles } from "./astral-tile-overlay.mjs";
 import { tileColumns, tileRows, validateAstralTiles } from "./astral-tiles.mjs";
+import { npcDependencyMessage } from "./astral-workshop-npc-rules.mjs";
 
 const props = {
   "sea-bench": "朝海长椅",
@@ -145,7 +146,8 @@ export function astralDiyPanel({ place, scene, renderer, data }) {
       } else {
         reset();
         state(
-          receipt.layout?.suggest.join(" ") ||
+          npcDependencyMessage(receipt.npcDependencies) ||
+            receipt.layout?.suggest.join(" ") ||
             (receipt.error === "GAIA_ASTRAL_FLAG_SLOTS_FULL"
               ? "旗位已满。"
               : receipt.error === "HOME_WRITE_DENIED"

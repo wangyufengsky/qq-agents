@@ -949,6 +949,119 @@ body:has(#astral-home:not([hidden])) {
   width: min(940px, calc(100% - 26px));
 }
 
+.astral-workshop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.astral-workshop-tabs,
+.astral-npc-workshop-form {
+  margin-block: 12px;
+}
+
+.astral-npc-workshop-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 12px 20px;
+}
+
+.astral-npc-workshop-form > div:not(.astral-actions) {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.astral-npc-workshop-form > .astral-actions {
+  grid-column: 1 / -1;
+}
+
+.astral-workshop-tabs button[aria-selected="true"] {
+  border-color: #f8d797;
+  color: #f8d797;
+}
+
+.astral-npc-workshop-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--astral-line);
+}
+
+.astral-npc-workshop-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.astral-npc-workshop-form textarea {
+  min-height: 5rem;
+}
+
+.astral-npc-traits > div,
+.astral-npc-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.astral-workshop .astral-npc-traits label {
+  display: flex;
+  align-items: center;
+}
+
+.astral-workshop .astral-npc-traits input {
+  width: 16px;
+  min-height: 0;
+  height: 16px;
+}
+
+.astral-npc-traits label:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.astral-npc-traits p {
+  margin: 5px 0 0;
+}
+
+.astral-npc-appearance {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+
+.astral-npc-appearance canvas {
+  width: 80px;
+  height: 80px;
+  image-rendering: pixelated;
+  background: #25283d;
+  border: 1px solid var(--astral-line);
+  border-radius: 8px;
+}
+
+.astral-npc-swatches {
+  margin-top: 6px;
+}
+
+.astral-npc-swatches button::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  background: var(--swatch);
+}
+
+.astral-npc-swatches button {
+  color: var(--astral-ink);
+  background: #25283d;
+  border: 1px solid var(--astral-line);
+  min-height: 32px;
+  padding: 3px 7px;
+}
+
 .astral-workshop-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(240px, 0.5fr);
@@ -1028,7 +1141,8 @@ body:has(#astral-home:not([hidden])) {
 }
 
 @media (max-width: 670px) {
-  .astral-workshop-grid {
+  .astral-workshop-grid,
+  .astral-npc-workshop-form {
     grid-template-columns: 1fr;
   }
 }

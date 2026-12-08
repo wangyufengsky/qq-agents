@@ -11,6 +11,7 @@ import { renderAstralScene } from "./astral-scene.mjs";
 import { renderAstralPixelScene } from "./astral-pixel-scene.mjs";
 import { markAstralTiles } from "./astral-tile-overlay.mjs";
 import { protectAstralDraftOnUnload } from "./home-router.mjs";
+import { npcDependencyMessage } from "./astral-workshop-npc-rules.mjs";
 
 function node(tag, label) {
   const element = document.createElement(tag);
@@ -119,6 +120,7 @@ export function openAstralDesign({
       .slice(0, 6)
       .map(([x, y]) => "(" + x + ", " + y + ")");
     status.textContent =
+      npcDependencyMessage(error.npcDependencies) +
       (anchorMessage || (error.layout ? "" : error.message)) +
       (error.layout?.suggest.join(" ") ?? "") +
       (cells?.length ? " 受影响的格子 " + cells.join("、") + "。" : "");
@@ -193,11 +195,13 @@ export function openAstralDesign({
             anchorId: failure.anchorId,
             reason: failure.anchorReason,
             scheduleAnchor: failure.scheduleAnchor,
+            npcDependencies: failure.npcDependencies,
             layout: failure.layout,
           });
         else if (failure.layout)
           showError({
             message: failure.layout.suggest.join(" "),
+            npcDependencies: failure.npcDependencies,
             layout: failure.layout,
           });
         else
