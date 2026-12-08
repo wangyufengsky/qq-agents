@@ -30,6 +30,22 @@ const photoTool = "room_scene_view";
 const stand = "workshop-station";
 const at = (placeId, anchorId) => ({ placeId, anchorId });
 
+function npcEvents(db, id) {
+  return db
+    .prepare(
+      `
+    SELECT at_ms,type,place_id,payload FROM events
+    WHERE json_extract(payload,'$.npc')=$id
+       OR json_extract(payload,'$.npcId')=$id
+       OR (json_type(payload,'$.npcIds')='array' AND EXISTS(
+         SELECT 1 FROM json_each(events.payload,'$.npcIds') WHERE value=$id
+       ))
+    ORDER BY seq
+  `,
+    )
+    .all({ $id: id });
+}
+
 function weather(settings, kind) {
   settings.weather.fallback = kind;
   for (const [id, entry] of Object.entries(settings.weather.entries))
@@ -161,13 +177,6 @@ async function setup(t, { boatWindow, model = false } = {}) {
   }
   const npc = (id) =>
     db().prepare("SELECT * FROM astral_npcs WHERE id=?").get(id);
-  const events = (id) =>
-    db()
-      .prepare(
-        `SELECT at_ms,type,place_id,payload FROM events
-    WHERE json_extract(payload,'$.npc')=? ORDER BY seq`,
-      )
-      .all(id);
   const layout = (placeId, value, expectedRevision, status = 200) =>
     api(
       blueprint,
@@ -204,7 +213,7 @@ async function setup(t, { boatWindow, model = false } = {}) {
     db,
     world,
     npc,
-    events,
+    events: (id) => npcEvents(db(), id),
     layout,
     call,
     observe,
@@ -332,28 +341,44 @@ test("street workshop validates locked data, publishes atomically and finishes a
         }
         drain(target);
         row = hasWaiting(world.db);
-        snapshots.push([
-          row.place_id,
-          row.anchor,
-          row.activity,
-          row.footing,
-          row.journey,
-          world.db
-            .prepare(
-              `SELECT at_ms,type,place_id,payload FROM events
-            WHERE json_extract(payload,'$.npc')=? ORDER BY seq`,
-            )
-            .all(id),
-        ]);
+        snapshots.push({
+          placeId: row.place_id,
+          anchor: row.anchor,
+          activity: row.activity,
+          footing: row.footing,
+          journey: row.journey,
+          events: npcEvents(world.db, id),
+        });
       }
     } finally {
       world.close();
     }
     results.push(snapshots);
   }
+  for (const [, sailing, landed] of results) {
+    const { segment } = JSON.parse(sailing.journey);
+    assert.equal(segment.kind, "cross");
+    assert.equal(landed.placeId, f.island);
+    assert.ok(
+      sailing.events.some(
+        ({ type, at_ms, place_id }) =>
+          type === "astral.npc-left" &&
+          at_ms === segment.start &&
+          place_id === segment.from,
+      ),
+      "the committed crossing has a departure event",
+    );
+    assert.ok(
+      landed.events.some(
+        ({ type, at_ms, place_id }) =>
+          type === "astral.npc-arrived" &&
+          at_ms === segment.end &&
+          place_id === segment.to,
+      ),
+      "the committed crossing has an arrival event",
+    );
+  }
   assert.deepEqual(results[0], results[1]);
-  assert.equal(JSON.parse(results[0][1][4]).segment.kind, "cross");
-  assert.equal(results[0][2][0], f.island);
   f.advance(DAY + 18 * HOUR + 15_000);
   assert.equal(JSON.parse(f.npc(id).journey).segment.kind, "cross");
   const farewell = {
@@ -362,12 +387,16 @@ test("street workshop validates locked data, publishes atomically and finishes a
     expectedRevision: 2,
     requestId: randomUUID(),
   };
+  const beforeFarewell = f.events(id);
   const left = await f.api(workshop, "PUT", farewell);
+  const afterFarewell = f.events(id);
+  assert.deepEqual(afterFarewell.slice(0, -1), beforeFarewell);
+  assert.equal(afterFarewell.at(-1).type, "astral.npc-archived");
   assert.deepEqual(await f.api(workshop, "PUT", farewell), left);
+  assert.deepEqual(f.events(id), afterFarewell);
   assert.equal(f.npc(id).journey, null);
-  const last = f.events(id);
   f.advance(DAY + 18 * HOUR + 120_000);
-  assert.deepEqual(f.events(id), last);
+  assert.deepEqual(f.events(id), afterFarewell);
 });
 
 test("Chromium publishes a street resident, protects legs and preserves an authorized photo after farewell", async (t) => {
@@ -533,14 +562,16 @@ test("Chromium publishes a street resident, protects legs and preserves an autho
   f.setWeather("drizzle");
   f.advance(DAY + 8 * HOUR);
   assert.equal(f.npc(id).anchor, "tea-stall");
+  const meeting = f.events(id).find(({ type }) => type === "astral.npc-met");
+  assert.ok(meeting);
+  const partner = JSON.parse(meeting.payload).npcIds.find(
+    (member) => member !== id,
+  );
+  assert.ok(partner);
   assert.ok(
-    f
-      .db()
-      .prepare(
-        `SELECT 1 FROM events WHERE type='astral.npc-met'
-    AND EXISTS(SELECT 1 FROM json_each(payload,'$.npcIds') WHERE value=?)`,
-      )
-      .get(id),
+    npcEvents(f.db(), partner).some(
+      ({ payload }) => payload === meeting.payload,
+    ),
   );
   f.setWeather("sun");
   f.advance(2 * DAY + 10 * HOUR);
