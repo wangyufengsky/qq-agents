@@ -66,7 +66,7 @@ export const astralAdminOwner = "administrator";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{id:string,label?:string,kind:string,at:number[],required?:boolean}} Anchor */
 /** @typedef {{grid:{unit:string},access:{entry:string,cart?:{ref:string,to:string}},anchors:Anchor[],objects:{id:string,ref:string,at:number[],name?:string}[],base:{rows:string[],legend:Record<string,{ref:string,terrain:string}>},definitions:{id:string,label?:string,footprint?:number[][],parts:{ref:string,at:number[]}[]}[],tiles:{id:string,frames:string[][]}[],palette:{hex:string}[]}} PixelBlueprint */
-/** @typedef {{id:string,place_id:string,anchor:string,activity:string,journey:string|null,replenished_day:number|null,due_ms:number}} NpcRow */
+/** @typedef {{id:string,place_id:string,anchor:string,footing:string|null,activity:string,journey:string|null,replenished_day:number|null,due_ms:number}} NpcRow */
 /** @typedef {{id:string,npcId:string,cropId:string,price:number,expiresAt:number,status:string,name?:string,notice?:string}} Hold */
 /** @typedef {{id:number,npc_id:string,owner:string|null,place_id:string,at_ms:number,trigger:string,input:string,reply:string|null}} Turn */
 /** @typedef {{id:string,expiresAt:number,status?:"waiting"}} Reservation */
@@ -215,10 +215,40 @@ export function bindTownWatcher(db, place, at) {
 }
 
 /** @param {Db} db @param {string} place */
+export function townScheduleAnchors(db, place) {
+  const town = townExpansion(db);
+  if (!town) return [];
+  const island =
+    place === town.street
+      ? "starlight-street"
+      : place === town.reef
+        ? "stargazing-reef"
+        : place === marketPlace(db)
+          ? "tide-market"
+          : undefined;
+  if (!island) return [];
+  const required = new Set();
+  for (const { id } of db.prepare("SELECT id FROM astral_npcs").all()) {
+    const { homeAnchor, townRoutine, routine } = definition(String(id));
+    for (const ref of [
+      homeAnchor,
+      ...(townRoutine ?? routine ?? []).flatMap(({ anchor, rainAnchor }) => [
+        anchor,
+        rainAnchor,
+      ]),
+    ]) {
+      const [islandId, anchor] = ref?.split("/") ?? [];
+      if (islandId === island) required.add(anchor);
+    }
+  }
+  return [...required];
+}
+
+/** @param {Db} db @param {string} place */
 export function townHomeLights(db, place) {
   if (townExpansion(db)?.street !== place) return [];
   const home = db.prepare(
-    "SELECT anchor FROM astral_npcs WHERE id=? AND place_id=? AND journey IS NULL AND activity='home'",
+    "SELECT anchor FROM astral_npcs WHERE id=? AND place_id=? AND journey IS NULL AND footing IS NULL AND activity='home'",
   );
   return staticContent().characters.flatMap(({ id, homeAnchor }) => {
     const anchor = homeAnchor?.split("/")[1];
@@ -665,6 +695,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
     const spoken = spokenInput(row.input);
     const current = () =>
       !runtime.closed &&
+      !runtime.configChanging &&
       !gardenPauseReason(runtime) &&
       runtime.gaia.gardenPropertyWorld() === world &&
       !world.clockState().paused &&
@@ -1053,6 +1084,7 @@ export function settleAstralNpc({ db, now }, id) {
           : journey.place;
     state.anchor = segment?.anchor ?? journey.anchor;
     state.journey = null;
+    state.footing = null;
     state.activity =
       place === state.place_id && anchor === state.anchor
         ? activity
@@ -1060,7 +1092,7 @@ export function settleAstralNpc({ db, now }, id) {
           ? "roost"
           : "strolling";
     db.prepare(
-      "UPDATE astral_npcs SET place_id=?,anchor=?,activity=?,journey=NULL,due_ms=? WHERE id=?",
+      "UPDATE astral_npcs SET place_id=?,anchor=?,activity=?,journey=NULL,footing=NULL,due_ms=? WHERE id=?",
     ).run(state.place_id, state.anchor, state.activity, due, id);
     if (!waitEnded) {
       const seq = event(db, now, "astral.npc-arrived", state.place_id, id);
@@ -1093,10 +1125,11 @@ export function settleAstralNpc({ db, now }, id) {
         recordAstralGrowth(db, state.place_id, "starlight", seq, now);
     }
   }
-  if (place !== state.place_id || anchor !== state.anchor) {
+  if (place !== state.place_id || anchor !== state.anchor || state.footing) {
     const route = planPublicAstralRoute(db, {
       origin: state.place_id,
       originAnchor: state.anchor,
+      position: state.footing ? JSON.parse(state.footing) : undefined,
       destination: place,
       at: now,
       mode: "walk",
@@ -1121,7 +1154,7 @@ export function settleAstralNpc({ db, now }, id) {
     const segment = route.segments[0];
     if (!segment) {
       db.prepare(
-        "UPDATE astral_npcs SET anchor=?,activity=?,due_ms=? WHERE id=?",
+        "UPDATE astral_npcs SET anchor=?,activity=?,footing=NULL,due_ms=? WHERE id=?",
       ).run(anchor, activity, due, id);
       return;
     }
@@ -1215,7 +1248,7 @@ export function settleAstralMeetings({ db, now }, id) {
         WHERE m.npc_id=n.id AND m.anchor=n.anchor AND m.arrival=1 ORDER BY m.event_seq DESC LIMIT 1)
         AND e.place_id=n.place_id
       WHERE (n.journey IS NULL OR (e.at_ms=? AND json_extract(n.journey,'$.start')=?))
-        AND n.activity NOT IN ('closed','home','stranded') ORDER BY n.id
+        AND n.footing IS NULL AND n.activity NOT IN ('closed','home','stranded') ORDER BY n.id
     `,
         )
         .all(at, at)
@@ -1408,15 +1441,19 @@ function npcCanFeed(npc) {
 }
 
 /** @param {PixelBlueprint|undefined} board @param {string} anchor
- * @param {NpcJourney|undefined} trip @param {number} clock */
-function npcTile(board, anchor, trip, clock) {
+ * @param {NpcJourney|undefined} trip @param {number} clock @param {string|null} [footing]
+ * @returns {number[]|undefined} */
+function npcTile(board, anchor, trip, clock, footing) {
   return (
     trip?.path?.[
       Math.min(
         trip.path.length - 1,
         Math.max(0, Math.floor((clock - trip.start) / astralWalkStepMs)),
       )
-    ] ?? board?.anchors.find(({ id }) => id === anchor)?.at
+    ] ??
+    (footing
+      ? JSON.parse(footing)
+      : board?.anchors.find(({ id }) => id === anchor)?.at)
   );
 }
 
@@ -1438,14 +1475,23 @@ export function astralNpcWitnesses(db, place, origin) {
       : origin;
   return db
     .prepare(
-      `SELECT id,anchor FROM astral_npcs
+      `SELECT id,anchor,footing FROM astral_npcs
     WHERE place_id=? AND journey IS NULL AND activity<>'closed'`,
     )
     .all(place)
     .filter(
-      ({ anchor }) =>
+      ({ anchor, footing }) =>
         !board ||
-        withinTwoTiles(at, board.anchors.find(({ id }) => id === anchor)?.at),
+        withinTwoTiles(
+          at,
+          npcTile(
+            board,
+            String(anchor),
+            undefined,
+            0,
+            /** @type {string|null} */ (footing),
+          ),
+        ),
     )
     .map(({ id }) => String(id));
 }
@@ -1462,6 +1508,7 @@ function npcNearby(db, owner, npc) {
     npc.anchor,
     npc.journey ? JSON.parse(npc.journey) : undefined,
     Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
+    npc.footing,
   );
   return withinTwoTiles(ours, theirs);
 }
@@ -1501,10 +1548,10 @@ export function astralNpcViews(db, place, owner) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_npcs'").get())
     return [];
   const rows =
-    /** @type {Pick<NpcRow,"id"|"anchor"|"activity"|"journey">[]} */ (
+    /** @type {Pick<NpcRow,"id"|"anchor"|"activity"|"journey"|"footing">[]} */ (
       db
         .prepare(
-          "SELECT id,anchor,activity,journey FROM astral_npcs WHERE place_id=? ORDER BY id",
+          "SELECT id,anchor,activity,journey,footing FROM astral_npcs WHERE place_id=? ORDER BY id",
         )
         .all(place)
     );
@@ -1515,7 +1562,7 @@ export function astralNpcViews(db, place, owner) {
   );
   const settings = gardenPropertyPolicy(db);
   const viewerHolds = owner ? astralOwnHolds(db, owner) : undefined;
-  return rows.flatMap(({ id, anchor, activity, journey }) => {
+  return rows.flatMap(({ id, anchor, activity, journey, footing }) => {
     const entry = definition(id);
     const trip = journey
       ? /** @type {NpcJourney} */ (JSON.parse(journey))
@@ -1526,6 +1573,7 @@ export function astralNpcViews(db, place, owner) {
       trip?.segment?.kind === "wait" ? (trip.segment.anchor ?? anchor) : anchor,
       trip,
       clock,
+      footing,
     );
     const offer = /** @type {{cropId:string,quantity:number}|undefined} */ (
       entry.trade &&
@@ -1916,7 +1964,11 @@ export function npcInteractionResult(
       place,
       feedingPlace + "投喂",
       "有人在" + feedingPlace + "喂了缺半根尾羽的小鸟。",
-      astralNpcWitnesses(db, place, npc.anchor),
+      astralNpcWitnesses(
+        db,
+        place,
+        npc.footing ? JSON.parse(npc.footing) : npc.anchor,
+      ),
     );
     const gift =
       familiar.interactions >= forage.giftEvery &&

@@ -1,5 +1,6 @@
 // @ts-check
 import { DAY } from "./ecology-cultivated.mjs";
+import { supportsIndependentNpc } from "./astral-npc-model-policy.mjs";
 
 /** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
 /** @typedef {import("./kernel.mjs").WorldKernel} World */
@@ -9,6 +10,10 @@ const flash = "deepseek-v4.1-flash";
 const independentTurns = new WeakSet();
 const dailyTurns = 24;
 
+/** @param {Runtime} runtime @param {string} id */
+const backendReady = (runtime, id) =>
+  ["ready", "unchecked"].includes(runtime.backendConnections.state(id).state);
+
 /** @param {Runtime} runtime */
 export function resolveNpcModel(runtime) {
   const { gaia, agents, backends } =
@@ -17,17 +22,12 @@ export function resolveNpcModel(runtime) {
     );
   const selected = gaia.npcModel;
   if (selected === "off") return;
-  /** @param {string} id */
-  const ready = (id) =>
-    ["ready", "unchecked"].includes(runtime.backendConnections.state(id).state);
   if (selected && selected !== "auto") {
     const backend = backends.find(({ id }) => id === selected.backendId);
     if (
       backend &&
-      !backend.functionalAgentOnly &&
-      ready(backend.id) &&
-      (backend.type === "openai" ||
-        (backend.type === "dsh" && backend.preset === "qq-unified"))
+      supportsIndependentNpc(backend) &&
+      backendReady(runtime, backend.id)
     )
       return {
         backend,
@@ -43,10 +43,9 @@ export function resolveNpcModel(runtime) {
   const backend = backends.find(
     (b) =>
       b.type === "dsh" &&
-      b.preset === "qq-unified" &&
-      !b.functionalAgentOnly &&
+      supportsIndependentNpc(b) &&
       agents.some(({ backendId }) => backendId === b.id) &&
-      ready(b.id),
+      backendReady(runtime, b.id),
   );
   return (
     backend && {
@@ -71,13 +70,14 @@ export async function requestNpcText(
 ) {
   if (!admitted()) return;
   const signal = AbortSignal.timeout("sponsor" in choice ? 6000 : 25_000);
-  /** @param {any} backend @param {string} model */
-  const completions = async (backend, model) => {
+  /** @param {any} backend @param {string} model @param {()=>void} [onInputDispatch] */
+  const completions = async (backend, model, onInputDispatch) => {
     const { choices, model: routedModel } = await backend.request(
       "/chat/completions",
       {
         signal,
         body: { model, max_tokens: 96, messages },
+        ...(onInputDispatch && { onInputDispatch }),
       },
     );
     if ("sponsor" in choice || routedModel === model)
@@ -94,26 +94,50 @@ export async function requestNpcText(
     return completions(backend, backend.config.model);
   }
   if (independentTurns.has(world)) return;
-  const now = runtime.now();
-  world.db
-    .prepare("DELETE FROM astral_npc_model_budget WHERE at_ms<=?")
-    .run(now - DAY);
-  const reserved = world.db
-    .prepare(
-      `
-    INSERT OR IGNORE INTO astral_npc_model_budget(turn_id,at_ms)
-    SELECT ?,? WHERE (SELECT count(*) FROM astral_npc_model_budget) < ?
-  `,
-    )
-    .run(id, now, dailyTurns);
-  if (!reserved.changes) return;
-  independentTurns.add(world);
   const { backend: config, model, provider, automatic } = choice;
+  const eligible = () => admitted() && backendReady(runtime, config.id);
+  const now = runtime.now();
+  const db = world.db;
+  const occupied = db.prepare(`
+    SELECT count(*) >= ? OR COALESCE(max(turn_id=?),0) AS blocked
+    FROM astral_npc_model_budget WHERE at_ms>?
+  `);
+  if (!eligible() || occupied.get(dailyTurns, id, now - DAY)?.blocked) return;
+  // Both adapters call this synchronously at the transport boundary. Until
+  // then catalog, session, and permission failures leave the quota untouched.
+  const onInputDispatch = () => {
+    if (!eligible()) throw Error("GAIA_TARGET_UNAVAILABLE");
+    const at = runtime.now();
+    db.prepare("DELETE FROM astral_npc_model_budget WHERE at_ms<=?").run(
+      at - DAY,
+    );
+    const reserved = db
+      .prepare(
+        `
+      INSERT OR IGNORE INTO astral_npc_model_budget(turn_id,at_ms)
+      SELECT ?,? WHERE (SELECT count(*) FROM astral_npc_model_budget) < ?
+    `,
+      )
+      .run(id, at, dailyTurns);
+    if (!reserved.changes) throw Error("GAIA_TARGET_UNAVAILABLE");
+  };
+  independentTurns.add(world);
   /** @type {any} */
   let backend;
   try {
-    backend = runtime.backendConnections.npcAdapter(config);
-    if (config.type === "openai") return await completions(backend, model);
+    backend = runtime.backendConnections.npcAdapter(
+      config.type === "openai" ? { ...config, model } : config,
+    );
+    if (config.type === "openai") {
+      const models = await backend.models(signal);
+      if (
+        !models.some((/** @type {{id:string}} */ item) => item.id === model) ||
+        !eligible()
+      )
+        return;
+      const reply = await completions(backend, model, onInputDispatch);
+      return eligible() ? reply : undefined;
+    }
     const catalog = await backend.models(signal);
     const candidates = catalog.groups.filter(
       (/** @type {any} */ group) =>
@@ -129,7 +153,7 @@ export async function requestNpcText(
               group.id === catalog.default?.provider,
           ) ?? candidates[0])
         : undefined);
-    if (!selected || !admitted()) return;
+    if (!selected || !eligible()) return;
     const reply = await backend.run({
       npcText: true,
       modelSelection: { provider: selected.id, model, effort: "" },
@@ -141,14 +165,13 @@ export async function requestNpcText(
       },
       saveSession: () => {},
       signal,
-      beforeInputSubmitted: async () => {
-        if (!admitted()) throw Error("GAIA_TARGET_UNAVAILABLE");
-      },
+      onInputDispatch,
     });
     if (
       reply.model === model &&
       reply.provider === selected.id &&
-      reply.tools.length === 0
+      reply.tools.length === 0 &&
+      eligible()
     )
       return reply.text;
   } finally {

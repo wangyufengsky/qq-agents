@@ -487,6 +487,7 @@ export function createAstralCamera({
       const id = event.target.dataset.placeId;
       event.preventDefault();
       if (id && event.shiftKey) {
+        stopCameraMotion();
         fitted = false;
         const { x, y } = positions.get(id);
         moveIsland(id, x + dx * 24, y + dy * 24);
@@ -495,6 +496,7 @@ export function createAstralCamera({
       } else if (id) {
         moveIslandFocus(id, dx, dy);
       } else {
+        stopCameraMotion();
         camera.x -= dx * 50;
         camera.y -= dy * 50;
         fitted = false;

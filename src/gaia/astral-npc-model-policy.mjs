@@ -1,0 +1,10 @@
+// @ts-check
+
+/** @param {{type:string,preset?:string,functionalAgentOnly?:boolean}} backend */
+export function supportsIndependentNpc(backend) {
+  return (
+    !backend.functionalAgentOnly &&
+    (backend.type === "openai" ||
+      (backend.type === "dsh" && backend.preset === "qq-unified"))
+  );
+}

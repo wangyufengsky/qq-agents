@@ -36,6 +36,7 @@ export { canonical } from "../core/canonical-value.mjs";
  *   finalizeToolOutput?: (original: unknown, options: {encode: (value: any) => {wire: any, text?: string} | Promise<{wire: any, text?: string}>, maxBytes?: number}) => Promise<{wire: any, receipt?: string}>,
  *   commitToolOutput?: (receipt: string | undefined, observedText: string | undefined) => boolean | void,
  *   beforeInputSubmitted?: () => Promise<void>,
+ *   onInputDispatch?: () => void,
  *   appendPrompt?: () => string,
  *   privateContinuation?: {
  *     tools: () => ToolSpec[] | null,

@@ -196,6 +196,55 @@ test(
       boatTo,
     );
     await saveEvidence("wave3-ferry-underway");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const keyboard = await page.evaluate((streetId) => {
+      const map = document.querySelector("#astral-map");
+      const plane = document.querySelector("#astral-plane");
+      const street = [...document.querySelectorAll(".astral-island")].find(
+        (island) => island.dataset.placeId === streetId,
+      );
+      const view = (name) =>
+        [...document.querySelectorAll(".astral-views button")]
+          .find((button) => button.textContent.trim() === name)
+          .click();
+      const arrow = (target, shiftKey = false) =>
+        target.dispatchEvent(
+          new window.KeyboardEvent("keydown", {
+            key: "ArrowRight",
+            shiftKey,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      const x = () =>
+        new window.DOMMatrixReadOnly(window.getComputedStyle(plane).transform)
+          .e;
+      view("小窝");
+      const panMotion = plane.getAnimations()[0];
+      panMotion.currentTime = 120;
+      const before = x();
+      arrow(map);
+      const panDelta = x() - before;
+      const panStopped = panMotion.playState === "idle";
+      view("小镇");
+      const islandMotion = plane.getAnimations()[0];
+      islandMotion.currentTime = 120;
+      const islandBefore = parseFloat(street.style.left);
+      arrow(street, true);
+      return {
+        panDelta,
+        panStopped,
+        islandStopped: islandMotion.playState === "idle",
+        islandDelta: parseFloat(street.style.left) - islandBefore,
+      };
+    }, street);
+    assert.ok(Math.abs(keyboard.panDelta + 50) < 0.1);
+    assert.equal(keyboard.panStopped, true);
+    assert.equal(keyboard.islandStopped, true);
+    assert.equal(keyboard.islandDelta, 24);
+    await saveEvidence("wave3-keyboard-interrupt");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("button", { name: "重置布局" }).click();
     const original = await streetIsland.evaluate((node) => [
       node.style.left,
       node.style.top,
@@ -247,6 +296,26 @@ test(
       afterDusk.content[1].data,
     );
     await saveEvidence("wave3-street-evening");
+    await page.setViewportSize({ width: 375, height: 812 });
+    const plaque = scene.locator("summary[aria-label^='留给远来旅人的空房']");
+    const inscription = scene.getByText("留给远来旅人的空房，还未挂起名字。", {
+      exact: true,
+    });
+    const { left: plaqueLeft, right: plaqueRight } = await plaque.evaluate(
+      (node) => node.getBoundingClientRect().toJSON(),
+    );
+    const { left, right, width } = await inscription.evaluate((node) =>
+      node.getBoundingClientRect().toJSON(),
+    );
+    assert.ok(
+      width > 80 &&
+        left >= 0 &&
+        left < plaqueLeft &&
+        right <= plaqueRight &&
+        right <= 375,
+    );
+    await saveEvidence("wave3-street-plaque-375");
+    await page.setViewportSize({ width: 1440, height: 900 });
     advance(DAY + 6 * HOUR + 180_000);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
@@ -296,6 +365,26 @@ test(
       .locator('#astral-place [data-world-growth="starlight"]')
       .waitFor();
     await saveEvidence("wave3-reef");
+    await page.locator("[data-astral-design-trigger]").click();
+    const reefDraft = page.getByRole("textbox", { name: "星屿图纸 JSON" });
+    const saved = JSON.parse(await reefDraft.inputValue());
+    await reefDraft.fill(
+      JSON.stringify({
+        ...saved,
+        anchors: saved.anchors.filter(({ id }) => id !== "star-dais"),
+      }),
+    );
+    const preview = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/gaia/astral-blueprint") &&
+        response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "预览图纸" }).click();
+    const rejected = await preview;
+    assert.equal(rejected.status(), 400);
+    assert.equal((await rejected.json()).anchorId, "star-dais");
+    await page.getByText(/日程仍引用锚点「star-dais」/).waitFor();
+    await saveEvidence("wave3-reef-protected-preview");
     assert.deepEqual(errors, []);
   },
 );

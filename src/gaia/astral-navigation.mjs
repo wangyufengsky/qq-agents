@@ -551,9 +551,13 @@ export function validateAstralFooting(db, place, board) {
       if (target && !goalFits(board, target)) movedGoals.push(target);
   }
   const previous = astralBlueprintAt(db, place);
-  for (const { journey, place_id } of db
+  /** @type {{id:string,at:number[]}[]} */
+  const npcPositions = [];
+  /** @type {{id:string,footing:string|null}[]} */
+  const relocatedAnchors = [];
+  for (const { id, journey, anchor, footing, place_id } of db
     .prepare(
-      `SELECT journey,anchor,place_id FROM astral_npcs WHERE place_id=?
+      `SELECT id,journey,anchor,footing,place_id FROM astral_npcs WHERE place_id=?
       OR (json_extract(journey,'$.segment.kind')='cross'
         AND json_extract(journey,'$.segment.to')=?)`,
     )
@@ -576,6 +580,21 @@ export function validateAstralFooting(db, place, board) {
     }
     if (place_id !== place) continue;
     if (trip?.path) positions.push(...trip.path);
+    if (!trip) {
+      const key = String(anchor);
+      const at =
+        typeof footing === "string"
+          ? JSON.parse(footing)
+          : routeAnchor(previous, key)?.at;
+      if (at) {
+        npcPositions.push({ id: String(id), at });
+        const pinned = sameCell(at, routeAnchor(board ?? undefined, key)?.at)
+          ? null
+          : JSON.stringify(at);
+        if (pinned !== footing)
+          relocatedAnchors.push({ id: String(id), footing: pinned });
+      }
+    }
     const keeper = segment && routeAnchor(previous, segment.anchor);
     if (keeper) {
       const goal = {
@@ -587,32 +606,31 @@ export function validateAstralFooting(db, place, board) {
       if (!goalFits(board, goal)) movedGoals.push(goal);
     }
   }
-  if (!positions.length && !movedGoals.length) return;
+  if (!positions.length && !movedGoals.length && !npcPositions.length)
+    return relocatedAnchors;
   const walkable = board && pixelWalkable(board);
   const start = board?.anchors.find(({ id }) => id === board.access.entry)?.at;
-  const blockedCells = positions.filter(
-    (at) => !walkable || !start || !pixelPath(walkable, start, at),
-  );
-  if (blockedCells.length || movedGoals.length)
+  const blocked = [
+    ...positions.map((at) => ({ id: "resident-position", at })),
+    ...npcPositions,
+  ].filter(({ at }) => !walkable || !start || !pixelPath(walkable, start, at));
+  blocked.push(...movedGoals);
+  if (blocked.length)
     throw Error("HOME_SCENE_INVALID", {
       cause: new AstralTileLayoutError({
         ok: false,
-        blocked: [
-          ...blockedCells.map((at) => ({
-            reason: "unreachable",
-            id: "resident-position",
-            at,
-          })),
-          ...movedGoals.map(({ at, id }) => ({
-            reason: "unreachable",
-            id,
-            at,
-          })),
+        blocked: blocked.map(({ id, at }) => ({
+          reason: "unreachable",
+          id,
+          at,
+        })),
+        blockedCells: blocked.map(({ at }) => at),
+        suggest: [
+          "保留在场居民、NPC 和进行中行程的可走格，或等行程结束后再发布。",
         ],
-        blockedCells: [...blockedCells, ...movedGoals.map(({ at }) => at)],
-        suggest: ["保留在场居民和进行中行程的可走格，或等行程结束后再发布。"],
       }),
     });
+  return relocatedAnchors;
 }
 
 /** @param {Db} db @param {string|null} sender @param {string} place @param {string} callee @param {number} at */
@@ -662,10 +680,31 @@ export function finishAstralJourney(db, now, avatar, arrive) {
     WHERE id=? AND resident_active=1`,
     )
     .get(avatar);
-  const reachable = edges.every(
-    ({ from, to, edge }) =>
-      JSON.stringify(astralEdge(db, from, to)) === JSON.stringify(edge),
-  );
+  const reachable = edges.every(({ from, to, edge }) => {
+    const currentEdge = astralEdge(db, from, to);
+    if (JSON.stringify(currentEdge) === JSON.stringify(edge)) return true;
+    // Adding ordinary road metadata preserves a walk already committed on a
+    // legacy connection, including its original arrival time.
+    if (
+      Object.keys(edge).length ||
+      currentEdge?.kind !== "stone-path" ||
+      currentEdge.requiresBoat ||
+      currentEdge.openWhen
+    )
+      return false;
+    return [
+      { place: from, anchorId: currentEdge.fromAnchorId },
+      { place: to, anchorId: currentEdge.toAnchorId },
+    ].every(({ place, anchorId }) => {
+      const board = astralBlueprintAt(db, place);
+      if (!board) return !anchorId;
+      const entry = routeAnchor(board);
+      const port = routeAnchor(board, anchorId);
+      return (
+        entry && port && pixelPath(pixelWalkable(board), entry.at, port.at)
+      );
+    });
+  });
   const board = path && astralBlueprintAt(db, place);
   const fits =
     !path || (board && pixelPath(pixelWalkable(board), path[0], path.at(-1)));

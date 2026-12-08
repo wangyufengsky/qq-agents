@@ -18,6 +18,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "../backends/capabilities.mjs";
+import { supportsIndependentNpc } from "../gaia/astral-npc-model-policy.mjs";
 import {
   allowed,
   behaviorSchema,
@@ -767,6 +768,12 @@ export function validateConfig(input) {
     new Set(c.connections.map((r) => r.accountId)).size !== c.connections.length
   )
     throw Error("DUPLICATE_QQ_ACCOUNT");
+  if (typeof c.gaia.npcModel === "object") {
+    const { backendId } = c.gaia.npcModel;
+    const backend = c.backends.find(({ id }) => id === backendId);
+    if (!backend) throw Error("INVALID_REFERENCE");
+    if (!supportsIndependentNpc(backend)) throw Error("CONFIG_SCHEMA_INVALID");
+  }
   const ordinaryPorts = new Set(
     c.backends
       .filter((backend) => !backend.functionalAgentOnly)

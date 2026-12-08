@@ -1,6 +1,7 @@
 import { looksLikeDsh } from "../../vendor/dsh-qq/dsh-endpoint.mjs";
 import { z } from "zod";
 import { backendCapabilities } from "../backends/capabilities.mjs";
+import { supportsIndependentNpc } from "../gaia/astral-npc-model-policy.mjs";
 import { backendRequestConfig } from "../backends/session-contract.mjs";
 import { waitForDrain } from "../updates/drain.mjs";
 import {
@@ -140,6 +141,15 @@ export class BackendConnections {
     if (config.type === "dsh")
       adapter.reservedEndpoint = (url) => this.reservedEndpoint(url);
     return adapter;
+  }
+  npcProbeConfig(config) {
+    const selected = this.runtime.config.gaia.npcModel;
+    if (selected?.backendId === config.id && supportsIndependentNpc(config))
+      return {
+        ...config,
+        model: selected.model,
+        provider: selected.provider ?? config.provider,
+      };
   }
   adapter(a) {
     if (this.runtime.closed) throw Error("BACKEND_RECOVERY_FAILED");
@@ -305,7 +315,18 @@ export class BackendConnections {
     }
     const agents = this.agents(id),
       results = [];
-    if (!agents.length) throw Error("BACKEND_NO_AGENTS");
+    if (!agents.length) {
+      const npcConfig = this.npcProbeConfig(config);
+      if (!npcConfig) throw Error("BACKEND_NO_AGENTS");
+      const backend = this.npcAdapter(npcConfig);
+      try {
+        await backend.health(
+          config.type === "dsh" ? { routable: true } : undefined,
+        );
+      } finally {
+        await backend.close?.();
+      }
+    }
     for (const a of agents) {
       const b = this.adapter(a);
       try {
@@ -371,7 +392,8 @@ export class BackendConnections {
       state.error = null;
       let selected;
       try {
-        if (!agents.length) throw Error("BACKEND_NO_AGENTS");
+        if (!agents.length && !this.npcProbeConfig(config))
+          throw Error("BACKEND_NO_AGENTS");
         if (config.type === "dsh") {
           const candidates = await this.discover({
             configuredUrl: config.baseUrl,

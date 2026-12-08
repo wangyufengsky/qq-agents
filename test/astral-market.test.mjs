@@ -27,7 +27,11 @@ import {
   restoreAstralMarket,
   runAstralNpcTurn,
 } from "../src/gaia/astral-npcs.mjs";
-import { resolveNpcModel } from "../src/gaia/astral-npc-model.mjs";
+import {
+  requestNpcText,
+  resolveNpcModel,
+} from "../src/gaia/astral-npc-model.mjs";
+import { validateConfig } from "../src/core/config.mjs";
 import { astralChronicle } from "../src/gaia/astral-town.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
@@ -562,7 +566,7 @@ test("independent NPC turns respect off, the live DSH model catalog, visit expir
           provider: "routed",
           effort: "",
         });
-        await params.beforeInputSubmitted();
+        params.onInputDispatch();
         calls++;
         if (leaveDuringCall) valid = false;
         return {
@@ -3298,4 +3302,396 @@ test("visual retargeting follows the same walkable cells, with a bounded bubble 
     undefined,
   );
   assert.deepEqual([0, 1, 2, 3].map(bubbleDelay), [0, 550, 550, 0]);
+});
+
+test("review: active town schedules protect a standing keeper and allow a walkable landmark move", (t) => {
+  const f = setup(t);
+  const { street, reef } = saveAstralTopology(f.runtime, {
+    action: "install-town",
+    preview: false,
+  });
+  const source = loadAstralContent().blueprints.get("stargazing-reef");
+  const save = (blueprint, preview = false) =>
+    savePublicBlueprint(
+      f.runtime,
+      {
+        placeId: reef,
+        blueprint,
+        expectedRevision: 1,
+        requestId: randomUUID(),
+      },
+      { preview },
+    );
+  f.advance(20 * HOUR);
+  const db = f.world().db;
+  const keeper = () =>
+    astralNpcViews(db, reef).find(({ id }) => id === "night-watcher");
+  assert.equal(keeper()?.anchor, "star-dais");
+  const removed = structuredClone(source);
+  removed.anchors = removed.anchors.filter(({ id }) => id !== "star-dais");
+  const moved = structuredClone(source);
+  const landmark = moved.anchors.find(({ id }) => id === "star-dais");
+  const originalTile = landmark.at;
+  landmark.at = [originalTile[0] + 1, originalTile[1]];
+  const blocked = structuredClone(moved);
+  const [x, y] = originalTile;
+  const sea = Object.keys(blocked.base.legend).find(
+    (symbol) => blocked.base.legend[symbol].terrain === "water",
+  );
+  assert.ok(sea);
+  blocked.base.rows[y] =
+    blocked.base.rows[y].slice(0, x) + sea + blocked.base.rows[y].slice(x + 1);
+  for (const preview of [true, false]) {
+    assert.throws(() => save(removed, preview), /HOME_SCENE_INVALID/);
+    assert.throws(() => save(null, preview), /HOME_SCENE_INVALID/);
+    assert.throws(
+      () => save(blocked, preview),
+      (error) =>
+        error.cause?.layout.blocked.some(({ id }) => id === "night-watcher"),
+    );
+  }
+  const withoutHome = structuredClone(
+    loadAstralContent().blueprints.get("starlight-street"),
+  );
+  withoutHome.anchors = withoutHome.anchors.filter(
+    ({ id }) => id !== "watch-home",
+  );
+  assert.throws(
+    () =>
+      savePublicBlueprint(f.runtime, {
+        placeId: street,
+        blueprint: withoutHome,
+        expectedRevision: 1,
+        requestId: randomUUID(),
+      }),
+    /HOME_SCENE_INVALID/,
+  );
+  assert.equal(save(moved, true).blueprintRevision, 1);
+  assert.equal(
+    db.prepare("SELECT footing FROM astral_npcs WHERE id='night-watcher'").get()
+      .footing,
+    null,
+  );
+  assert.equal(save(moved).blueprintRevision, 2);
+  assert.deepEqual(keeper().at, originalTile);
+  f.advance(DAY + 7 * HOUR);
+  assert.ok(townHomeLights(db, street).includes("watch-home"));
+});
+
+test("review: decorative landmarks remain editable before town schedules are enabled", (t) => {
+  const f = setup(t);
+  const reef = saveAstralTopology(f.runtime, {
+    action: "create-island",
+    blueprintTemplateId: "stargazing-reef",
+    name: "观星岛",
+    from: f.island,
+    requestId: randomUUID(),
+  }).placeId;
+  const blueprint = structuredClone(
+    loadAstralContent().blueprints.get("stargazing-reef"),
+  );
+  blueprint.anchors = blueprint.anchors.filter(({ id }) => id !== "star-dais");
+  assert.equal(
+    savePublicBlueprint(f.runtime, {
+      placeId: reef,
+      blueprint,
+      expectedRevision: 1,
+      requestId: randomUUID(),
+    }).blueprintRevision,
+    2,
+  );
+});
+
+test("review: town route annotation preserves an active legacy walk and its receipt", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  const active = async () => {
+    const walking = await f.move(a, "tide-market/seed-shop", "walk");
+    assert.equal(walking.status, "running");
+    const status = () =>
+      f.call(a, "gaia_action_status", { requestId: walking.requestId });
+    return {
+      status,
+      due: f
+        .world()
+        .db.prepare("SELECT due_ms FROM astral_avatar_journeys")
+        .get().due_ms,
+    };
+  };
+  const trip = await active();
+  const install = (preview) =>
+    saveAstralTopology(f.runtime, { action: "install-town", preview });
+  const db = f.world().db;
+  assert.equal(install(true).status, "ready");
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM habitat_connection_routes").get().n,
+    0,
+  );
+  assert.equal(install(false).status, "installed");
+  assert.equal((await trip.status()).status, "running");
+  f.advance(trip.due);
+  const receipt = await trip.status();
+  assert.equal(receipt.status, "completed");
+  assert.deepEqual(await trip.status(), receipt);
+  await f.move(a, "garden");
+  const disconnected = await active();
+  db.prepare("DELETE FROM connections WHERE from_id='garden' AND to_id=?").run(
+    f.island,
+  );
+  f.advance(disconnected.due);
+  assert.equal((await disconnected.status()).status, "interrupted");
+});
+
+test("review: handoff participants directly witness their meeting while continuing home", (t) => {
+  const f = setup(t);
+  const { street } = saveAstralTopology(f.runtime, {
+    action: "install-town",
+    preview: false,
+  });
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    from: f.island,
+    to: street,
+    requestId: randomUUID(),
+    route: {
+      kind: "boardwalk",
+      fromAnchorId: "old-elm",
+      toAnchorId: "street-gate",
+      fromPort: "ne",
+      toPort: "s",
+      travelSeconds: 53,
+    },
+  });
+  f.advance(18 * HOUR + 65_000);
+  const db = f.world().db;
+  const meetings = db
+    .prepare(
+      `SELECT e.seq,e.at_ms,e.payload FROM events e
+    JOIN astral_npc_news n ON n.event_seq=e.seq
+    WHERE e.type='astral.npc-met' AND e.place_id=? ORDER BY e.seq`,
+    )
+    .all(street);
+  assert.equal(meetings.length, 2);
+  for (const { seq, at_ms, payload } of meetings) {
+    assert.equal(at_ms, 18 * HOUR + 61_000);
+    const { npcIds } = JSON.parse(payload);
+    const direct = db
+      .prepare(
+        "SELECT npc_id FROM astral_npc_news_heard WHERE news_seq=? AND via IS NULL ORDER BY npc_id",
+      )
+      .all(seq);
+    assert.deepEqual(
+      direct.map(({ npc_id }) => npc_id),
+      npcIds,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM astral_npc_memories WHERE event_seq=?",
+        )
+        .get(seq).n,
+      2,
+    );
+  }
+  assert.equal(
+    astralChronicle(db, { limit: 20 }).filter(({ text }) =>
+      text.includes("在宿街擦肩"),
+    ).length,
+    1,
+  );
+});
+
+test("review: NPC-only backend validates its reference and uses connection check and recovery", async (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  const c = structuredClone(runtime.config);
+  const original = structuredClone(c);
+  const roleBackend = c.backends[0];
+  c.gaia.npcModel = { backendId: roleBackend.id, model: "unsuitable" };
+  const unsupportedRole = () => validateConfig(c);
+  assert.throws(unsupportedRole, /CONFIG_SCHEMA_INVALID/);
+  const selection = { backendId: "npc-only", model: "deepseek-v4.1-flash" };
+  c.gaia.npcModel = selection;
+  const rejectsMissing = (() => {
+    try {
+      validateConfig(c);
+      return false;
+    } catch (error) {
+      return error.message === "INVALID_REFERENCE";
+    }
+  })();
+  c.backends.push({
+    id: selection.backendId,
+    label: "NPC only",
+    type: "dsh",
+    preset: "qq-unified",
+    baseUrl: "http://127.0.0.1:42501",
+  });
+  runtime.configStore.save(c, runtime.configStore.revision);
+  let checked = 0;
+  let failing = false;
+  t.mock.method(runtime.backendConnections, "npcAdapter", (selected) => {
+    assert.equal(selected.model, selection.model);
+    return {
+      health: async () => {
+        checked++;
+        if (failing) throw Error("DSH_INSTANCE_UNAVAILABLE");
+        return { models: [{ id: selection.model }] };
+      },
+    };
+  });
+  const connections = runtime.backendConnections;
+  const check = await connections.check(selection.backendId);
+  assert.equal(check.state, "ready", check.error);
+  assert.equal(rejectsMissing, true);
+  failing = true;
+  assert.equal(
+    (await connections.check(selection.backendId)).state,
+    "disconnected",
+  );
+  failing = false;
+  connections.discover = async () => [
+    {
+      id: "fixture",
+      url: c.backends.at(-1).baseUrl,
+      followsRestart: false,
+    },
+  ];
+  assert.equal(
+    (await connections.recover(selection.backendId, { candidateId: "fixture" }))
+      .state,
+    "ready",
+  );
+  assert.equal(checked, 3);
+  assert.equal(resolveNpcModel(runtime)?.backend.id, selection.backendId);
+  const unsupported = structuredClone(runtime.config);
+  unsupported.backends.at(-1).functionalAgentOnly = true;
+  assert.throws(() => validateConfig(unsupported), /CONFIG_SCHEMA_INVALID/);
+  const off = structuredClone(runtime.config);
+  off.gaia.npcModel = "off";
+  await runtime.changeConfig(off, runtime.configStore.revision);
+  assert.equal(
+    (await connections.check(selection.backendId)).error,
+    "BACKEND_NO_AGENTS",
+  );
+  assert.equal(resolveNpcModel(runtime), undefined);
+  const on = structuredClone(runtime.config);
+  on.gaia.npcModel = selection;
+  await runtime.changeConfig(on, runtime.configStore.revision);
+  assert.equal(connections.state(selection.backendId).state, "unchecked");
+  assert.equal(resolveNpcModel(runtime)?.backend.id, selection.backendId);
+  runtime.configStore.save(original, runtime.configStore.revision);
+  for (const role of runtime.config.agents)
+    connections.adapter(role).health = async () => ({
+      models: [{ id: "ordinary-model" }],
+    });
+  const ordinary = await connections.check(roleBackend.id);
+  assert.equal(ordinary.state, "ready");
+  assert.equal(ordinary.agents.length, 3);
+});
+
+test("review: missing model catalogs never spend independent input quota", async (t) => {
+  const f = setup(t);
+  const world = f.world();
+  const runtime = f.runtime;
+  const backend = { id: "fixture", type: "dsh" };
+  const model = "deepseek-v4.1-flash";
+  const messages = [
+    { role: "system", content: "Synthetic" },
+    { role: "user", content: "Hello" },
+  ];
+  let available = false;
+  let calls = 0;
+  let catalogs = 0;
+  let failure;
+  let submitted;
+  let release;
+  t.mock.method(runtime.backendConnections, "npcAdapter", () => ({
+    models: async () => {
+      catalogs++;
+      return {
+        groups: available ? [{ id: "fixture", models: [{ id: model }] }] : [],
+      };
+    },
+    run: async ({ onInputDispatch }) => {
+      if (failure === "preparation") throw Error("fixture before input");
+      onInputDispatch();
+      calls++;
+      submitted?.();
+      if (release) await release.promise;
+      if (failure) throw Error(failure);
+      return { model, provider: "fixture", tools: [], text: "Hello" };
+    },
+  }));
+  for (let i = 1; i <= 24; i++)
+    assert.equal(
+      await requestNpcText(
+        runtime,
+        world,
+        { backend, model },
+        i,
+        messages,
+        () => true,
+      ),
+      undefined,
+    );
+  available = true;
+  assert.equal(
+    await requestNpcText(
+      runtime,
+      world,
+      { backend, model },
+      25,
+      messages,
+      () => true,
+    ),
+    "Hello",
+  );
+  assert.equal(calls, 1);
+  assert.equal(catalogs, 25);
+  const request = (turn, admitted = () => true) =>
+    requestNpcText(
+      runtime,
+      world,
+      { backend, model },
+      turn,
+      messages,
+      admitted,
+    );
+  const ledger = () =>
+    world.db
+      .prepare("SELECT turn_id FROM astral_npc_model_budget ORDER BY turn_id")
+      .all()
+      .map(({ turn_id }) => turn_id);
+  failure = "preparation";
+  await assert.rejects(request(26), /fixture before input/);
+  assert.deepEqual(ledger(), [25]);
+  let checks = 0;
+  failure = undefined;
+  await assert.rejects(
+    request(26, () => ++checks < 4),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  assert.deepEqual(ledger(), [25]);
+  assert.equal(await request(26), "Hello");
+  for (const [turn, reason] of [
+    [27, "host received input"],
+    [28, "submission receipt lost"],
+  ]) {
+    failure = reason;
+    await assert.rejects(request(turn), new RegExp(reason));
+    assert.equal(await request(turn), undefined);
+  }
+  failure = undefined;
+  const started = Promise.withResolvers();
+  submitted = started.resolve;
+  release = Promise.withResolvers();
+  const active = request(29);
+  await started.promise;
+  assert.equal(await request(29), undefined);
+  assert.equal(await request(30), undefined);
+  release.resolve();
+  assert.equal(await active, "Hello");
+  assert.deepEqual(ledger(), [25, 26, 27, 28, 29]);
+  assert.equal(calls, 5);
 });

@@ -216,11 +216,14 @@ export class DshBackend {
         nonnegative(pressure.pressureTokens),
     };
   }
-  async health() {
+  async health({ routable = false } = {}) {
     const catalog = await this.models();
     const groups = catalog.groups?.filter(
       (/** @type {any} */ g) =>
-        !this.config.provider || g.id === this.config.provider,
+        (!this.config.provider || g.id === this.config.provider) &&
+        (!routable ||
+          !catalog.routableProviders ||
+          catalog.routableProviders.includes(g.id)),
     );
     const models = groups?.flatMap((/** @type {any} */ g) => g.models);
     if (
@@ -524,6 +527,7 @@ export class DshBackend {
     onBackendTurn,
     onInputSubmitted,
     beforeInputSubmitted,
+    onInputDispatch,
     appendPrompt,
     recovery,
   }) {
@@ -570,6 +574,8 @@ export class DshBackend {
     /** @type {any} */
     let sessionId = session?.id;
     const initializing = !sessionId;
+    /** @type {string|undefined} */
+    let npcWorkspace;
     if (!sessionId) {
       const presetId = npcText ? "qq-town-npc" : this.config.preset;
       const presets = unwrap(
@@ -592,26 +598,34 @@ export class DshBackend {
         desktop ? this.agent.id + "-desktop" : this.agent.id,
       );
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (npcText) {
-        dir = fs.mkdtempSync(path.join(dir, "npc-"));
-        fs.writeFileSync(
-          path.join(dir, "npc-model.json"),
-          JSON.stringify(selection),
-          { mode: 0o600 },
+      if (npcText) dir = npcWorkspace = fs.mkdtempSync(path.join(dir, "npc-"));
+      let workspaceId;
+      try {
+        if (npcWorkspace)
+          fs.writeFileSync(
+            path.join(npcWorkspace, "npc-model.json"),
+            JSON.stringify(selection),
+            { mode: 0o600 },
+          );
+        const { workspace } = unwrap(
+          await client.workspace.create(
+            { path: dir },
+            selection ? signal : undefined,
+          ),
+          "workspace",
         );
+        workspaceId = workspace.workspaceId;
+        if ((standalone || desktop) && signal.aborted) throw Error("ABORTED");
+      } catch (error) {
+        if (npcWorkspace)
+          fs.rmSync(npcWorkspace, { recursive: true, force: true });
+        throw error;
       }
-      const w = unwrap(
-        await client.workspace.create(
-          { path: dir },
-          selection ? signal : undefined,
-        ),
-        "workspace",
-      );
       // Keep the create receipt even on abort: it names the session to clean up.
-      if ((standalone || desktop) && signal.aborted) throw Error("ABORTED");
+      // A lost receipt leaves the invocation's workspace intact.
       sessionId = unwrap(
         await client.sessions.create({
-          workspaceId: w.workspace.workspaceId,
+          workspaceId,
           agentPreset: presetId,
           // Name an invocation-owned session rather than adopting a blank
           // desktop session that might already exist in this workspace.
@@ -797,6 +811,10 @@ export class DshBackend {
         if (record.event?.data?.turn !== undefined)
           active.previousTurns.add(String(record.event.data.turn));
       if (appendPrompt) active.inputText += appendPrompt();
+      if (onInputDispatch) {
+        if (signal.aborted) throw Error("ABORTED");
+        onInputDispatch();
+      }
       active.promptPending = true;
       const submission = client.sessions.prompt(
         {
@@ -928,13 +946,16 @@ export class DshBackend {
       active.reattached();
       signal.removeEventListener("abort", active.abort);
       try {
-        if (standalone)
+        if (standalone) {
           await this.stopFunctionalSession(
             client,
             sessionId,
             pendingSubmission,
             active,
           );
+          if (npcWorkspace)
+            fs.rmSync(npcWorkspace, { recursive: true, force: true });
+        }
         // Desktop cleanup must wait for the native admission request to settle
         // before the isolated wrapper stops the session and releases QQ.
         else if (desktop && signal.aborted) {

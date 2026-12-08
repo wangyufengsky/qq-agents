@@ -452,7 +452,10 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   };
   await field.fill(JSON.stringify(blueprint));
   await dialog.getByRole("button", { name: "预览图纸" }).click();
-  assert.match(await dialog.getByRole("status").textContent(), /预览已更新/);
+  await dialog
+    .getByRole("status")
+    .filter({ hasText: "预览已更新。" })
+    .waitFor();
   await dialog.getByRole("button", { name: "保存图纸" }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.waitForFunction(() =>
@@ -1361,7 +1364,7 @@ test("public design protects drafts, reconciles concurrent changes and restores 
   const valid = { ...draft, skins: { bench: "wood-bench" } };
   await field.fill(JSON.stringify(valid));
   await preview.click();
-  assert.match(await status.textContent(), /预览已更新/);
+  await status.filter({ hasText: "预览已更新。" }).waitFor();
   assert.equal((await put(valid)).status, 200);
 });
 

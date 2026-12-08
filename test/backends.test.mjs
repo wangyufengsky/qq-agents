@@ -2,6 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import {
   CodexBackend,
   restrictions,
   windowsCodexSpawn,
@@ -894,6 +902,118 @@ for (const receiptLost of [false, true])
     assert.equal(stopCalls, 1);
     assert.equal(backend.functionalSessionUnverified, receiptLost);
   });
+
+test("DSH NPC cleans only its own workspace after verified stop", async (t) => {
+  for (const mode of ["success", "before submit", "unverified stop"]) {
+    await t.test(mode, { timeout: 5000 }, async (t) => {
+      const root = temp(t);
+      const parent = join(root, "dsh-functional-workspaces", "astral-npc");
+      const prior = join(parent, "npc-prior");
+      mkdirSync(prior, { recursive: true });
+      writeFileSync(join(prior, "npc-model.json"), "previous turn");
+      const { client, push } = dshFake();
+      const backend = new DshBackend(
+        { id: "dsh", preset: "qq-unified" },
+        { id: "astral-npc" },
+        { root, client },
+      );
+      t.after(() => backend.close());
+      const selection = { provider: "fixture", model: "flash", effort: "" };
+      const replyRecords = [
+        {
+          event: {
+            type: "request/header",
+            data: { header: { config: selection, tools: [] } },
+          },
+        },
+        {
+          event: {
+            type: "assistant/message",
+            data: { message: { content: [{ type: "text", text: "Hello" }] } },
+          },
+        },
+      ];
+      client.agentPresets.list = async () => ({
+        result: { ok: true, value: { presets: [{ id: "qq-town-npc" }] } },
+      });
+      let prompted = false;
+      client.events.follow = (sessionId) =>
+        push({
+          payload: {
+            type: "session/snapshot",
+            sessionId,
+            snapshot: {
+              records: prompted ? replyRecords : [],
+              projections: { values: { modelSelection: { next: selection } } },
+            },
+          },
+        });
+      const controller = new AbortController();
+      client.sessions.prompt = async ({ sessionId }) => {
+        prompted = true;
+        if (mode === "unverified stop") controller.abort();
+        else {
+          push({
+            payload: {
+              type: "session/event",
+              sessionId,
+              event: { type: "turn/start", data: { turn: "t" } },
+            },
+          });
+          push({
+            payload: {
+              type: "session/event",
+              sessionId,
+              event: {
+                type: "turn/end",
+                data: { turn: "t", reason: { kind: "completed" } },
+              },
+            },
+          });
+        }
+        return { result: { ok: true, value: { accepted: true } } };
+      };
+      let owned;
+      client.stopSessionWork = async () => {
+        owned = client.calls.find(({ name }) => name === "workspace").args.path;
+        assert.equal(
+          readFileSync(join(owned, "npc-model.json"), "utf8"),
+          JSON.stringify(selection),
+        );
+        if (mode === "unverified stop") throw Error("stop receipt unavailable");
+      };
+      const reply = backend.run({
+        npcText: true,
+        signal: controller.signal,
+        tools: [],
+        prompt: "Synthetic",
+        modelSelection: selection,
+        onInputDispatch: () => {
+          if (mode === "before submit")
+            throw Error("rejected before transport");
+        },
+        saveSession: (session) => assert.equal(session, null),
+      });
+      if (mode === "success") assert.equal((await reply).text, "Hello");
+      else
+        await assert.rejects(
+          reply,
+          mode === "before submit"
+            ? /rejected before transport/
+            : /FUNCTIONAL_AGENT_BACKEND_UNAVAILABLE/,
+        );
+      assert.ok(owned);
+      assert.equal(prompted, mode !== "before submit");
+      assert.equal(existsSync(owned), mode === "unverified stop");
+      assert.equal(
+        readFileSync(join(prior, "npc-model.json"), "utf8"),
+        "previous turn",
+      );
+      if (mode !== "unverified stop")
+        assert.deepEqual(readdirSync(parent), ["npc-prior"]);
+    });
+  }
+});
 
 test("DSH resumes measured capacity from a fresh subscription snapshot", async (t) => {
   const { client, push } = dshFake();

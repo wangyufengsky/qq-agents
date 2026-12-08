@@ -719,11 +719,14 @@ body:has(#astral-home:not([hidden])) {
   position: absolute;
   z-index: 4;
   width: max-content;
-  max-width: 150px;
+  max-width: min(150px, 40vw);
   padding: 6px 9px;
   background: #32283f;
   color: #fff1d7;
   border-radius: 4px;
+}
+.astral-house-plaque[data-align="left"] p {
+  right: 0;
 }
 .astral-ferry-note {
   color: #c7c5dd;

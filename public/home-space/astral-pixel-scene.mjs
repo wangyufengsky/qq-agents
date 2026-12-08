@@ -453,13 +453,15 @@ export function renderAstralPixelScene(
         continue;
       const plaque = document.createElement("details");
       plaque.className = "astral-house-plaque";
+      const [x, y] = tileCenter(at);
+      if (x > pixelWidth / 2) plaque.dataset.align = "left";
       const button = document.createElement("summary");
       button.setAttribute("aria-label", name);
       const detail = document.createElement("p");
       detail.textContent = name;
       plaque.append(button, detail);
       controls.append(plaque);
-      position(plaque, ...tileCenter(at));
+      position(plaque, x, y);
     }
   }
   const window = document.defaultView;

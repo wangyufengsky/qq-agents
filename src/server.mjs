@@ -2074,12 +2074,17 @@ export function createServer({
       if (
         (req.method === "POST" &&
           url.pathname === "/api/gaia/astral-topology") ||
-        (req.method === "PUT" && url.pathname === "/api/gaia/astral-blueprint")
+        (["POST", "PUT"].includes(req.method) &&
+          url.pathname === "/api/gaia/astral-blueprint")
       ) {
         try {
-          return req.method === "POST"
+          return url.pathname === "/api/gaia/astral-topology"
             ? send(saveAstralTopology(runtime, await readBody(4096)))
-            : send(savePublicBlueprint(runtime, await readBody(96 * 1024)));
+            : send(
+                savePublicBlueprint(runtime, await readBody(96 * 1024), {
+                  preview: req.method === "POST",
+                }),
+              );
         } catch (error) {
           if (error?.cause instanceof AstralRouteAnchorError)
             return send(
@@ -2087,6 +2092,7 @@ export function createServer({
                 error: "HOME_SCENE_INVALID",
                 anchorId: error.cause.anchorId,
                 anchorReason: error.cause.reason,
+                ...(error.scheduleAnchor && { scheduleAnchor: true }),
                 ...(error.cause.layout && { layout: error.cause.layout }),
               },
               400,
