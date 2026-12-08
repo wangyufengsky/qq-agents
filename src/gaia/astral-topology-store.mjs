@@ -18,7 +18,19 @@ CREATE TABLE IF NOT EXISTS habitat_connection_routes (
   PRIMARY KEY(from_id,to_id),
   FOREIGN KEY(from_id,to_id) REFERENCES connections(from_id,to_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS astral_town_expansion (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  street TEXT NOT NULL REFERENCES places,
+  reef TEXT NOT NULL REFERENCES places
+);
 `;
+
+/** @param {import("node:sqlite").DatabaseSync} db */
+export function townExpansion(db) {
+  return /** @type {{street:string,reef:string}|undefined} */ (
+    db.prepare("SELECT street,reef FROM astral_town_expansion").get()
+  );
+}
 
 /** @param {string} placeId */
 export function publicBlueprintKey(placeId) {

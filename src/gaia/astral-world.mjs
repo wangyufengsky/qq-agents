@@ -33,6 +33,7 @@ import { worldRequestIdPattern } from "./request-id.mjs";
 import {
   publicBlueprintKey,
   routeAnchorIds,
+  townExpansion,
 } from "./astral-topology-store.mjs";
 import {
   astralAdminOwner,
@@ -44,6 +45,8 @@ import {
   astralShopSigns,
   astralTeaNews,
   bindAstralMarket,
+  marketPlace,
+  townHomeLights,
   validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
 import { recordNpcNews } from "./astral-npc-life.mjs";
@@ -248,6 +251,9 @@ function publicDesign(db, id, near) {
     blueprintRevision: Number(result.layoutRevision),
     blueprint,
     ...(blueprint.grid && { growth: astralGrowthView(db, id, blueprint) }),
+    ...(townExpansion(db)?.street === id && {
+      litWindows: townHomeLights(db, id),
+    }),
     ...(surfaces?.length && { surfaces }),
   };
 }
@@ -486,6 +492,9 @@ export function astralChatDirectory(runtime) {
     const roles = occupants(runtime, db);
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
+      logicalMs: logicalClock(db),
+      marketId: marketPlace(db),
+      townExpansion: townExpansion(db),
       places: visiblePlaces(db, roles).map(({ id, kind, name }) => ({
         id,
         kind,

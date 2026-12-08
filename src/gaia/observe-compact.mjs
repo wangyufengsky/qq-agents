@@ -14,6 +14,7 @@ import {
   astralOwnHolds,
   astralShopSigns,
   astralTeaNews,
+  townHomeLights,
 } from "./astral-npcs.mjs";
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 import { HomeStore } from "../home/store.mjs";
@@ -80,6 +81,7 @@ export function localAstralView(db, view, agentId) {
   const townChronicle = publicPlace ? astralChronicle(db, { place: id }) : [];
   const growth = astralGrowthView(db, id, board);
   const transits = publicPlace ? astralNpcTransits(db, id) : [];
+  const litWindows = publicPlace ? townHomeLights(db, id) : [];
   const diy = saved && {
     blueprintRevision: Number(saved.layoutRevision),
     palette: signPalette(saved.layout.palette),
@@ -100,6 +102,7 @@ export function localAstralView(db, view, agentId) {
     pixel: Boolean(board),
     npcs,
     ...(transits.length && { transits }),
+    ...(litWindows.length && { litWindows }),
     reservations,
     ...(shopSign && { shopSign }),
     ...(counterTrace && { counterTrace }),
@@ -303,6 +306,7 @@ export function compactAstralObservation(
         }),
       ),
       ...(view.astral.transits && { transits: view.astral.transits }),
+      ...(view.astral.litWindows && { litWindows: view.astral.litWindows }),
       landmarks: [
         ...landmarks.slice(0, 7).map(({ id, label }) => id + ":" + label),
         ...signs.map(({ label, name }) =>

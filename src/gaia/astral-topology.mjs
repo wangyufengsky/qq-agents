@@ -11,8 +11,19 @@ import {
 import { astralContentIdPattern } from "../../public/home-space/astral-tiles.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
 import { savePublicBlueprint } from "./astral-world.mjs";
-import { publicBlueprintKey } from "./astral-topology-store.mjs";
-import { wakeAstralNpcs } from "./astral-town.mjs";
+import { publicBlueprintKey, townExpansion } from "./astral-topology-store.mjs";
+import { addPage, wakeAstralNpcs } from "./astral-town.mjs";
+import {
+  astralBlueprintAt,
+  bindTownWatcher,
+  marketPlace,
+} from "./astral-npcs.mjs";
+import {
+  pixelPath,
+  pixelWalkable,
+} from "../../public/home-space/astral-tiles.mjs";
+
+/** @typedef {import("node:sqlite").DatabaseSync} Db */
 
 const endpoint = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const anchorId = z.string().regex(astralContentIdPattern);
@@ -51,6 +62,40 @@ const topology = z.discriminatedUnion("action", [
     to: endpoint,
   }),
 ]);
+const townAction = z.strictObject({
+  action: z.literal("install-town"),
+  preview: z.boolean(),
+});
+const townIslands = [
+  {
+    requestId: "49804752-398f-447c-b09b-9aebd52e41c4",
+    name: "星灯宿街",
+    blueprintTemplateId: "starlight-street",
+    route: {
+      kind: "boardwalk",
+      fromAnchorId: "old-elm",
+      toAnchorId: "street-gate",
+      fromPort: "ne",
+      toPort: "s",
+      travelSeconds: 18,
+    },
+  },
+  {
+    requestId: "474f8c5b-0eb8-4c49-ab0e-71866d707ea8",
+    name: "夜航观星礁",
+    blueprintTemplateId: "stargazing-reef",
+    route: {
+      kind: "sea-route",
+      fromAnchorId: "pier",
+      toAnchorId: "reef-pier",
+      fromPort: "s",
+      toPort: "n",
+      requiresBoat: true,
+      travelSeconds: 135,
+      openWhen: "night",
+    },
+  },
+];
 
 /** @param {any} runtime @param {unknown} input */
 export function saveAstralTopology(runtime, input) {
@@ -60,158 +105,241 @@ export function saveAstralTopology(runtime, input) {
     runtime.maintenance.snapshot().active
   )
     throw Error("UPDATE_IN_PROGRESS");
+  /** @type {Db} */
+  const db = runtime.gaia.layoutDatabase();
+  const town = townAction.safeParse(input);
+  if (town.success)
+    return withImmediateTransaction(db, () =>
+      installTown(runtime, db, town.data.preview),
+    );
   const data = topology.safeParse(input);
   if (!data.success) throw Error("HOME_SCENE_INVALID");
-  const action = data.data;
+  return withImmediateTransaction(db, () =>
+    publishTopology(runtime, db, data.data),
+  );
+}
+
+/** @param {any} runtime @param {Db} db @param {boolean} preview */
+function installTown(runtime, db, preview) {
+  const installed = townExpansion(db);
+  if (installed)
+    return { status: "installed", placeId: installed.street, ...installed };
+  const market = marketPlace(db);
+  const board = market && astralBlueprintAt(db, market);
+  if (!market || !board)
+    return { status: "blocked", missing: ["潮汐市集已发布图纸"] };
+  const walkable = pixelWalkable(board);
+  const entry = board.anchors.find(({ id }) => id === board.access.entry)?.at;
+  const missing = ["north-entry", "old-elm", "pier"].flatMap((id) => {
+    const anchor = board.anchors.find((a) => a.id === id);
+    return entry && anchor && pixelPath(walkable, entry, anchor.at) ? [] : [id];
+  });
+  if (missing.length) return { status: "blocked", missing };
+  if (preview)
+    return {
+      status: "ready",
+      market,
+      islands: townIslands.map(({ name }) => name),
+    };
+  const unmarkedGardenRoad =
+    db
+      .prepare(
+        `
+    SELECT count(*) AS n FROM connections c
+    LEFT JOIN habitat_connection_routes r USING(from_id,to_id)
+    WHERE ((c.from_id='garden' AND c.to_id=?) OR (c.from_id=? AND c.to_id='garden'))
+    AND r.route IS NULL
+  `,
+      )
+      .get(market, market)?.n === 2;
+  if (unmarkedGardenRoad)
+    publishTopology(
+      runtime,
+      db,
+      topology.parse({
+        requestId: "1f0bc3b6-45b7-47a7-a607-773d0867faa6",
+        action: "connect",
+        from: "garden",
+        to: market,
+        route: {
+          kind: "stone-path",
+          toAnchorId: "north-entry",
+          fromPort: "e",
+          toPort: "n",
+          travelSeconds: 8,
+        },
+      }),
+    );
+  const [street, reef] = townIslands.map(
+    (island) =>
+      publishTopology(
+        runtime,
+        db,
+        topology.parse({ ...island, action: "create-island", from: market }),
+      ).placeId,
+  );
+  db.prepare("INSERT INTO astral_town_expansion VALUES(1,?,?)").run(
+    street,
+    reef,
+  );
+  const at = Number(
+    db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
+  );
+  bindTownWatcher(db, street, at);
+  wakeAstralNpcs(db, at, true);
+  addPage(
+    db,
+    at,
+    "town:street-connected",
+    street,
+    "榆树旁铺上栈桥，宿街第一次接上了市集",
+  );
+  return { status: "installed", placeId: street, street, reef };
+}
+
+/** @param {any} runtime @param {Db} db @param {z.infer<typeof topology>} action */
+function publishTopology(runtime, db, action) {
   if (action.action === "connect" && action.from === action.to)
     throw Error("HOME_SCENE_INVALID");
   const digest = createHash("sha256")
     .update(JSON.stringify(action))
     .digest("hex");
-  /** @type {import("node:sqlite").DatabaseSync} */
-  const db = runtime.gaia.layoutDatabase();
-  return withImmediateTransaction(db, () => {
-    const previous = db
-      .prepare(
-        "SELECT digest,place_id FROM habitat_topology_requests WHERE request_id=?",
-      )
-      .get(action.requestId);
-    if (previous) {
-      if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
-      return { placeId: String(previous.place_id) };
-    }
-    const isPublic = db.prepare(
-      "SELECT 1 FROM places WHERE id=? AND access='public'",
-    );
-    if (
-      !isPublic.get(action.from) ||
-      (action.action === "connect" && !isPublic.get(action.to))
+  const previous = db
+    .prepare(
+      "SELECT digest,place_id FROM habitat_topology_requests WHERE request_id=?",
     )
-      throw Error("HOME_WRITE_DENIED");
-    const placeId =
-      action.action === "connect" ? action.to : "island:" + action.requestId;
-    const templateId =
-      action.action === "create-island"
-        ? action.blueprintTemplateId
-        : undefined;
-    const blueprint =
-      templateId && loadAstralContent().blueprints.get(templateId);
-    if (templateId && !blueprint) throw Error("HOME_SCENE_INVALID");
-    const route =
-      action.route ??
-      (blueprint
-        ? routeSchema.parse({
-            kind: "stone-path",
-            toAnchorId: blueprint.access.entry,
-          })
-        : undefined);
-    if (route) {
-      const store = new HomeStore(db);
-      for (const [place, anchor] of /** @type {const} */ ([
-        [action.from, route.fromAnchorId],
-        [placeId, route.toAnchorId],
-      ])) {
-        if (anchor)
-          validateSavedBlueprint(
-            astralGeometry(
-              (place === placeId && blueprint) ||
-                store.read(publicBlueprintKey(place), null).layout,
-            ),
-            {
-              allowGrid: true,
-              requiredAnchors: [anchor],
-            },
-          );
-      }
+    .get(action.requestId);
+  if (previous) {
+    if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+    return { placeId: String(previous.place_id) };
+  }
+  const isPublic = db.prepare(
+    "SELECT 1 FROM places WHERE id=? AND access='public'",
+  );
+  if (
+    !isPublic.get(action.from) ||
+    (action.action === "connect" && !isPublic.get(action.to))
+  )
+    throw Error("HOME_WRITE_DENIED");
+  const placeId =
+    action.action === "connect" ? action.to : "island:" + action.requestId;
+  const templateId =
+    action.action === "create-island" ? action.blueprintTemplateId : undefined;
+  const blueprint =
+    templateId && loadAstralContent().blueprints.get(templateId);
+  if (templateId && !blueprint) throw Error("HOME_SCENE_INVALID");
+  const route =
+    action.route ??
+    (blueprint
+      ? routeSchema.parse({
+          kind: "stone-path",
+          toAnchorId: blueprint.access.entry,
+        })
+      : undefined);
+  if (route) {
+    const store = new HomeStore(db);
+    for (const [place, anchor] of /** @type {const} */ ([
+      [action.from, route.fromAnchorId],
+      [placeId, route.toAnchorId],
+    ])) {
+      if (anchor)
+        validateSavedBlueprint(
+          astralGeometry(
+            (place === placeId && blueprint) ||
+              store.read(publicBlueprintKey(place), null).layout,
+          ),
+          {
+            allowGrid: true,
+            requiredAnchors: [anchor],
+          },
+        );
     }
-    const event = db.prepare(`
+  }
+  const event = db.prepare(`
       INSERT INTO events(at_ms,type,place_id,request_id,payload)
       SELECT logical_ms,?,?,?,? FROM world
     `);
-    if (action.action === "create-island") {
-      db.prepare("INSERT INTO places(id,access) VALUES(?,'public')").run(
-        placeId,
-      );
-      const created = event.run(
-        "habitat.astral-island-created",
-        placeId,
-        action.requestId,
-        JSON.stringify({
-          label: action.name,
-          from: action.from,
-          ...(route && { route }),
-        }),
-      );
-      db.prepare("INSERT INTO habitat_world_islands VALUES(?,?,?)").run(
-        placeId,
-        action.name,
-        created.lastInsertRowid,
-      );
-    }
-    const link = db
-      .prepare(
-        `
+  if (action.action === "create-island") {
+    db.prepare("INSERT INTO places(id,access) VALUES(?,'public')").run(placeId);
+    const created = event.run(
+      "habitat.astral-island-created",
+      placeId,
+      action.requestId,
+      JSON.stringify({
+        label: action.name,
+        from: action.from,
+        ...(route && { route }),
+      }),
+    );
+    db.prepare("INSERT INTO habitat_world_islands VALUES(?,?,?)").run(
+      placeId,
+      action.name,
+      created.lastInsertRowid,
+    );
+  }
+  const link = db
+    .prepare(
+      `
       INSERT INTO connections(from_id,to_id) VALUES(?,?),(?,?)
       ON CONFLICT(from_id,to_id) DO NOTHING
     `,
-      )
-      .run(action.from, placeId, placeId, action.from);
-    let routeChanged = false;
-    if (route) {
-      const save = db.prepare(`
+    )
+    .run(action.from, placeId, placeId, action.from);
+  let routeChanged = false;
+  if (route) {
+    const save = db.prepare(`
         INSERT INTO habitat_connection_routes(from_id,to_id,route) VALUES(?,?,?)
         ON CONFLICT(from_id,to_id) DO UPDATE SET route=excluded.route
         WHERE habitat_connection_routes.route!=excluded.route
       `);
-      const forward = save.run(action.from, placeId, JSON.stringify(route));
-      const reverse = save.run(
-        placeId,
-        action.from,
-        JSON.stringify(
-          routeSchema.parse({
-            ...route,
-            fromAnchorId: route.toAnchorId,
-            toAnchorId: route.fromAnchorId,
-            fromPort: route.toPort,
-            toPort: route.fromPort,
-          }),
-        ),
-      );
-      routeChanged = Boolean(forward.changes || reverse.changes);
-    }
-    if (action.from === "hall" || placeId === "hall")
-      connectLivingToHallNeighbors(db);
-    if (blueprint)
-      savePublicBlueprint(runtime, {
-        placeId,
-        blueprint,
-        expectedRevision: 0,
-        requestId: action.requestId,
-      });
-    if (link.changes || routeChanged)
-      wakeAstralNpcs(
-        db,
-        Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
-        true,
-      );
-    if (action.action === "connect" && (link.changes || routeChanged))
-      event.run(
-        link.changes
-          ? "habitat.astral-route-created"
-          : "habitat.astral-route-updated",
-        action.from,
-        action.requestId,
-        JSON.stringify({
-          from: action.from,
-          to: placeId,
-          ...(route && { route }),
-        }),
-      );
-    db.prepare("INSERT INTO habitat_topology_requests VALUES(?,?,?)").run(
-      action.requestId,
-      digest,
+    const forward = save.run(action.from, placeId, JSON.stringify(route));
+    const reverse = save.run(
       placeId,
+      action.from,
+      JSON.stringify(
+        routeSchema.parse({
+          ...route,
+          fromAnchorId: route.toAnchorId,
+          toAnchorId: route.fromAnchorId,
+          fromPort: route.toPort,
+          toPort: route.fromPort,
+        }),
+      ),
     );
-    return { placeId };
-  });
+    routeChanged = Boolean(forward.changes || reverse.changes);
+  }
+  if (action.from === "hall" || placeId === "hall")
+    connectLivingToHallNeighbors(db);
+  if (blueprint)
+    savePublicBlueprint(runtime, {
+      placeId,
+      blueprint,
+      expectedRevision: 0,
+      requestId: action.requestId,
+    });
+  if (link.changes || routeChanged)
+    wakeAstralNpcs(
+      db,
+      Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
+      true,
+    );
+  if (action.action === "connect" && (link.changes || routeChanged))
+    event.run(
+      link.changes
+        ? "habitat.astral-route-created"
+        : "habitat.astral-route-updated",
+      action.from,
+      action.requestId,
+      JSON.stringify({
+        from: action.from,
+        to: placeId,
+        ...(route && { route }),
+      }),
+    );
+  db.prepare("INSERT INTO habitat_topology_requests VALUES(?,?,?)").run(
+    action.requestId,
+    digest,
+    placeId,
+  );
+  return { placeId };
 }
