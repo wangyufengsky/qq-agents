@@ -543,7 +543,7 @@ export function createAstralPlace({
     let editor;
     const onClose = async ({ message, modified } = {}) => {
       if (editorSlot.close !== editor) return;
-      editorSlot.close = undefined;
+      editorSlot.release();
       if (modified && !document.hidden) await data.refresh();
       if (routePlace() !== route || !data.current) return;
       if (message) feedback.textContent = message;
@@ -1025,7 +1025,7 @@ export function createAstralPlace({
         },
         onClose: (conflict) => {
           if (editorSlot.close !== editor) return;
-          editorSlot.close = undefined;
+          editorSlot.release();
           if (routePlace() === place.id) {
             placePage
               .querySelector("[data-astral-design-trigger]")

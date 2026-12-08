@@ -688,6 +688,7 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
       dialog,
       name,
       board,
+      pixels,
       prompts,
       edit,
       checkDraft,
@@ -696,6 +697,113 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
       },
     };
   }
+
+  for (const finish of ["save", "discard", "revoked"])
+    await t.test(
+      `failed history recovery keeps the workshop until ${finish}`,
+      async (t) => {
+        const {
+          page,
+          dialog,
+          name,
+          board,
+          pixels,
+          prompts,
+          edit,
+          allowDiscard,
+        } = await openFromGarden(t, { legacy: true, classic: true });
+        const artwork = await edit();
+        const original = await dialog.elementHandle();
+        await page.evaluate(() => {
+          const push = window.history.pushState;
+          window.history.pushState = () => {
+            window.history.pushState = push;
+            window.workshopHistoryRejected = true;
+            throw new window.DOMException(
+              "Fixture rejects history mutation",
+              "SecurityError",
+            );
+          };
+        });
+        await page.goBack();
+        await page.waitForFunction(() => window.workshopHistoryRejected);
+        assert.deepEqual(prompts, ["confirm"]);
+        assert.equal(page.url(), base + "#place/garden");
+        assert.equal(
+          await original.evaluate((node) => node.isConnected),
+          true,
+          "the rejected navigation closed the original workshop",
+        );
+        assert.equal(await page.locator("#astral-world").isVisible(), true);
+        assert.equal(await page.locator("#astral-place").isVisible(), false);
+        assert.equal(await name.inputValue(), "航路草稿");
+        assert.equal(await pixels(), artwork);
+        const close = dialog.getByRole("button", { name: "关闭", exact: true });
+        const save = dialog.getByRole("button", { name: "保存样板" });
+        assert.equal(await save.isEnabled(), true);
+        if (finish === "save") {
+          if (shotDir)
+            await page.screenshot({
+              path: join(shotDir, "01-failed-recovery-draft.png"),
+            });
+          await name.fill("航路草稿续编");
+          await board.press("ArrowRight");
+          await board.press("Enter");
+          await page.waitForFunction(
+            (before) =>
+              window.document
+                .querySelector(".astral-workshop canvas")
+                .toDataURL() !== before,
+            artwork,
+          );
+          const response = page.waitForResponse(
+            (event) =>
+              event.url() === f.base + catalog &&
+              event.request().method() === "PUT",
+          );
+          await save.click();
+          const receipt = await (await response).json();
+          await dialog.getByText("样板已保存 · 修订 1。").waitFor();
+          const saved = await f.read(catalog + "?id=" + receipt.id);
+          assert.equal(saved.revision, 1);
+          assert.equal(saved.label, "航路草稿续编");
+          assert.equal(saved.blueprint.base.rows[4].slice(9, 11), "ww");
+          await close.click();
+          assert.deepEqual(prompts, ["confirm"]);
+        } else if (finish === "discard") {
+          allowDiscard();
+          await close.click();
+          assert.deepEqual(prompts, ["confirm", "confirm"]);
+        } else {
+          await page.route(
+            "**" + catalog,
+            (route) =>
+              route.continue({
+                headers: {
+                  ...route.request().headers(),
+                  "x-admin-token": "fixture-expired",
+                },
+              }),
+            { times: 1 },
+          );
+          await save.click();
+          await page
+            .getByText("登录已失效或当前没有权限。", { exact: true })
+            .waitFor();
+          assert.equal(await dialog.count(), 0);
+          assert.deepEqual(prompts, ["confirm"]);
+          await page.reload();
+        }
+        await page.locator("#astral-place").waitFor();
+        assert.equal(page.url(), base + "#place/garden");
+        assert.equal(await dialog.count(), 0);
+        assert.equal(await page.locator("#astral-world").isVisible(), false);
+        if (finish === "save" && shotDir)
+          await page.screenshot({
+            path: join(shotDir, "02-saved-and-synchronized.png"),
+          });
+      },
+    );
 
   for (const classic of [false, true])
     await t.test(

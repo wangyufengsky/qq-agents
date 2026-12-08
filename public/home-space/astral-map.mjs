@@ -614,7 +614,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       token,
       onInvalid: data.hideAccess,
       onClose: () => {
-        editorSlot.close = undefined;
+        editorSlot.release();
         if (!worldPage.hidden && !workshop.hidden) workshop.focus();
       },
     });

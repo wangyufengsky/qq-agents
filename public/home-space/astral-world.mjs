@@ -130,7 +130,13 @@ async function openWorld() {
   const worldPage = byId("astral-world");
   const placePage = byId("astral-place");
   const root = byId("astral-content");
-  const editorSlot = { close: undefined };
+  const editorSlot = {
+    close: undefined,
+    release() {
+      editorSlot.close = undefined;
+      syncUnrestoredRoute();
+    },
+  };
   const directory = byId("astral-home-directory");
   let renderedLocation;
   let restoringHistory;
@@ -166,6 +172,19 @@ async function openWorld() {
     renderRoute(true);
   }
 
+  function syncUnrestoredRoute() {
+    // The address can lead the rendered route if the browser refused recovery.
+    if (
+      restoringHistory ||
+      !renderedLocation ||
+      renderedLocation === location.href ||
+      editorSlot.close?.approveClose
+    )
+      return;
+    activeEntry = historyEntry();
+    renderRoute(true);
+  }
+
   function restoreHistory() {
     const source = activeEntry;
     const url = renderedLocation;
@@ -188,8 +207,7 @@ async function openWorld() {
             url,
           );
         } catch {
-          activeEntry = historyEntry();
-          renderRoute(true);
+          syncUnrestoredRoute();
           return;
         }
       }
@@ -241,6 +259,9 @@ async function openWorld() {
       worldPage.hidden = placePage.hidden = directory.hidden = true;
       directory.open = false;
       renderedLocation = undefined;
+      clearTimeout(restoringHistory?.timer);
+      restoringHistory = undefined;
+      activeEntry = historyEntry();
       chatPage.clear();
       adminChat.clear();
       camera.clear();
@@ -369,10 +390,10 @@ async function openWorld() {
     if (restoringHistory) {
       clearTimeout(restoringHistory.timer);
       restoringHistory = undefined;
-      if (location.href === renderedLocation) {
-        activeEntry = historyEntry();
-        return;
-      }
+    }
+    if (location.href === renderedLocation) {
+      activeEntry = historyEntry();
+      return;
     }
     if (editorSlot.close?.approveClose?.() === false) {
       restoreHistory();
