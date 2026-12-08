@@ -1,5 +1,6 @@
 import { element } from "./astral-map.mjs";
 import { protectAstralDraftOnUnload } from "./home-router.mjs";
+import { astralNpcWorkshop } from "./astral-workshop-npcs.mjs";
 import { checkAstralBlueprintSize } from "./astral-blueprint.mjs";
 import { renderAstralPixelScene } from "./astral-pixel-scene.mjs";
 import { markAstralTiles } from "./astral-tile-overlay.mjs";
@@ -39,7 +40,7 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
   const load = button("载入");
   const close = button("关闭", { autofocus: "" });
   const sources = element("div", { class: "astral-workshop-sources" });
-  sources.append(withLabel("岛屿样板", source), load, close);
+  sources.append(withLabel("岛屿样板", source), load);
 
   const workspace = element("div", {
     class: "astral-workshop-grid",
@@ -121,13 +122,41 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     role: "status",
     class: "astral-workshop-status",
   });
-  dialog.append(heading, sources, workspace, actions, status, json);
+  const tabs = element("div", {
+    class: "astral-actions astral-workshop-tabs",
+    role: "tablist",
+    "aria-label": "造物台分类",
+  });
+  const panels = ["岛屿样板", "街坊 NPC"].map((title, index) => {
+    const id = "astral-workshop-panel-" + index;
+    const tab = button(title, {
+      id: id + "-tab",
+      role: "tab",
+      "aria-controls": id,
+      "aria-selected": String(index === 0),
+      tabindex: index === 0 ? 0 : -1,
+    });
+    const panel = element("div", {
+      id,
+      role: "tabpanel",
+      "aria-labelledby": tab.id,
+    });
+    panel.hidden = index !== 0;
+    tabs.append(tab);
+    return { tab, panel };
+  });
+  panels[0].panel.append(sources, workspace, actions, status, json);
+  const header = element("div", { class: "astral-workshop-header" });
+  header.append(heading, close);
+  dialog.append(header, tabs, ...panels.map(({ panel }) => panel));
   document.getElementById("astral-home").append(dialog);
 
   const controller = new AbortController();
   let catalog, draft, id, baseline, previous, pending, scene, frame, issue;
   let revision = 0;
   let busy = false;
+  let active = 0;
+  let lastFocus;
   let conflict = false;
   let valid = false;
   let tool = ",";
@@ -148,7 +177,58 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
   const changed = () => draft && digest() !== baseline;
   const canDiscard = () =>
     !changed() || confirm("要放弃尚未保存的样板草稿吗？");
-  const approveClose = () => !busy && canDiscard();
+  let npc;
+  const dirty = () => (active === 0 ? changed() : npc?.changed());
+  const approveClose = () =>
+    !busy &&
+    (!dirty() ||
+      confirm(
+        active === 0
+          ? "要放弃尚未保存的样板草稿吗？"
+          : "要放弃尚未发布的街坊草稿吗？",
+      ));
+  dialog.addEventListener("focusin", ({ target }) => {
+    if (panels[active].panel.contains(target)) lastFocus = target;
+  });
+  for (const [index, { tab }] of panels.entries()) {
+    tab.onclick = () => {
+      if (active === index) return;
+      if (!approveClose()) {
+        (lastFocus ?? panels[active].tab).focus();
+        return;
+      }
+      if (index === 1 && changed()) {
+        const [label, savedDraft] = JSON.parse(baseline);
+        loadDraft(savedDraft, label, id, revision);
+      }
+      active = index;
+      lastFocus = undefined;
+      panels.forEach(({ tab, panel }, position) => {
+        const selected = active === position;
+        panel.hidden = !selected;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
+      tab.focus();
+      if (index === 1) {
+        npc ??= astralNpcWorkshop({
+          panel: panels[1].panel,
+          request,
+          run,
+          approveClose,
+        });
+        npc.open();
+      }
+    };
+    tab.onkeydown = (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+        return;
+      event.preventDefault();
+      panels[
+        event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index
+      ].tab.click();
+    };
+  }
 
   function reflect() {
     for (const region of [workspace, json, actions]) region.hidden = !draft;
@@ -167,6 +247,8 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     reload.hidden = !conflict;
     reload.disabled = busy;
     close.disabled = busy;
+    for (const { tab } of panels) tab.disabled = busy;
+    panels[1].panel.inert = busy;
   }
 
   function choose(value) {
@@ -336,8 +418,8 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     }
   };
 
-  async function request(query = "", method = "GET", body) {
-    const response = await fetch(endpoint + query, {
+  async function request(query = "", method = "GET", body, path = endpoint) {
+    const response = await fetch(path + query, {
       method,
       headers: { "x-admin-token": token, "content-type": "application/json" },
       body: body && JSON.stringify(body),
@@ -352,7 +434,7 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     if (!response.ok) throw Object.assign(Error(result.error), { result });
     return result;
   }
-  async function run(apply, fallback) {
+  async function run(apply, fallback, onError) {
     if (busy) return;
     busy = true;
     reflect();
@@ -360,6 +442,7 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
       await apply();
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (onError) return onError(error, fallback);
       if (error.message === "HOME_REVISION_CONFLICT") {
         conflict = true;
         present("当前样板已被其他窗口修改或归档，请重新读取。");
@@ -515,7 +598,7 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
   dialog.addEventListener("cancel", (event) => {
     if (!approveClose()) event.preventDefault();
   });
-  const stopProtecting = protectAstralDraftOnUnload(changed);
+  const stopProtecting = protectAstralDraftOnUnload(dirty);
   function releaseDialog() {
     if (!dialog.isConnected) return;
     stopProtecting();

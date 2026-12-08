@@ -393,12 +393,12 @@ export function renderAstralPixelScene(
         ? layers.standing.filter(({ id }) => !npcIllustrations.has(id))
         : layers.standing;
     const spritesForNpcs = npcs.flatMap((actor) => {
+      if (actor.pixels?.length) return [actor];
       const parts = prefabs.get(actor.sprite)?.parts ?? [];
       const cart =
         actor.cart && ["walking", "trade"].includes(actor.state)
           ? (prefabs.get(actor.cart)?.parts ?? [])
           : [];
-      if (!parts.length && actor.pixels?.length) return [actor];
       return [
         ...parts,
         ...cart.map((part) => ({ ...part, at: [part.at[0] + 1, part.at[1]] })),
@@ -706,7 +706,7 @@ export function renderAstralPixelScene(
         npc,
         [
           x + (npcOffsets.get(npc.id) ?? 0),
-          npc.state === "roost" ? y - 3 * tileSize : y,
+          npc.state === "roost" && !npc.appearance ? y - 3 * tileSize : y,
         ],
         "npc",
       );

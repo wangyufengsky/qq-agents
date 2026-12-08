@@ -189,8 +189,9 @@ export function wakeAstralNpcs(db, at, topologyChanged = false) {
   db.prepare(
     `UPDATE astral_npcs SET due_ms=min(due_ms,?)
     WHERE activity<>'away' AND ((journey IS NULL AND activity<>'stranded')
-    OR (? AND (journey IS NULL OR json_extract(journey,'$.segment.kind')='wait')))`,
-  ).run(at, Number(topologyChanged));
+    OR ((? OR id GLOB 'npc-*') AND json_extract(journey,'$.segment.kind')='wait')
+    OR (? AND journey IS NULL))`,
+  ).run(at, Number(topologyChanged), Number(topologyChanged));
 }
 
 /** @param {{db:Db,now:number}} clock */

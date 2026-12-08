@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { astralBlueprintAt, marketPlace } from "./astral-npcs.mjs";
+import { readWorkshopNpc } from "./astral-workshop-npcs.mjs";
 import {
   AstralTileLayoutError,
   pixelPath,
@@ -89,8 +90,8 @@ export const astralWalkStepMs = 450;
 /** @typedef {{place:string,anchor?:string,start?:number[],arrival:number,edges:Leg[],segments:Segment[]}} RouteState */
 /** @typedef {{path?:number[][],goal?:Destination|null}} RouteGoal */
 
-/** @param {Edge} edge @param {number} at */
-export function astralDeparture(edge, at) {
+/** @param {Edge} edge @param {number} at @param {boolean} [wait] */
+export function astralDeparture(edge, at, wait = edge.requiresBoat) {
   const day = at - (at % DAY);
   const hour = (at - day) / HOUR;
   let departure = at;
@@ -98,7 +99,7 @@ export function astralDeparture(edge, at) {
     departure = day + (hour < 6 ? 6 : 30) * HOUR;
   if (edge.openWhen === "night" && hour >= 6 && hour < 18)
     departure = day + 18 * HOUR;
-  return departure === at || edge.requiresBoat ? departure : undefined;
+  return departure === at || wait ? departure : undefined;
 }
 
 /** @param {PixelBlueprint|undefined} board @param {string} [id] */
@@ -108,7 +109,7 @@ function routeAnchor(board, id) {
   );
 }
 
-/** @param {Db} db @param {{origin:string,destination:string,at:number,position?:number[],originAnchor?:string,direct?:boolean,mode:"walk"|"quick",npc?:boolean,goal:(state:RouteState,board:PixelBlueprint|undefined)=>RouteGoal|undefined}} options */
+/** @param {Db} db @param {{origin:string,destination:string,at:number,position?:number[],originAnchor?:string,direct?:boolean,mode:"walk"|"quick",npc?:boolean,waitForWindows?:boolean,goal:(state:RouteState,board:PixelBlueprint|undefined)=>RouteGoal|undefined}} options */
 export function planPublicAstralRoute(db, options) {
   const {
     origin,
@@ -119,6 +120,7 @@ export function planPublicAstralRoute(db, options) {
     mode,
     direct,
     npc,
+    waitForWindows,
     goal,
   } = options;
   const boards = new Map();
@@ -205,7 +207,11 @@ export function planPublicAstralRoute(db, options) {
       )
         continue;
       const ready = current.arrival + walkMs(path || undefined);
-      const departure = astralDeparture(edge, ready);
+      const departure = astralDeparture(
+        edge,
+        ready,
+        waitForWindows || edge.requiresBoat,
+      );
       if (departure === undefined) continue;
       const travel =
         edge.requiresBoat || mode === "walk"
@@ -551,7 +557,7 @@ export function validateAstralFooting(db, place, board) {
       if (target && !goalFits(board, target)) movedGoals.push(target);
   }
   const previous = astralBlueprintAt(db, place);
-  /** @type {{id:string,at:number[]}[]} */
+  /** @type {{id:string,at:number[],label?:string,shift?:string}[]} */
   const npcPositions = [];
   /** @type {{id:string,footing:string|null}[]} */
   const relocatedAnchors = [];
@@ -566,6 +572,26 @@ export function validateAstralFooting(db, place, board) {
       typeof journey === "string" ? JSON.parse(journey) : null
     );
     const segment = trip?.segment;
+    const custom = readWorkshopNpc(db, String(id));
+    if (custom && segment) {
+      const route = segment.kind === "cross";
+      const cells = route
+        ? [
+            segment.from === place && segment.takeoff,
+            segment.to === place && segment.landing,
+          ].filter(Boolean)
+        : (trip.path ?? []);
+      for (const at of cells)
+        if (at)
+          npcPositions.push({
+            id: custom.id,
+            label: custom.label,
+            shift: route ? "正在走这段航路" : "正在这里走动",
+            at,
+          });
+      // An existing leg has fixed coordinates. Only future legs use a moved anchor.
+      continue;
+    }
     if (segment?.kind === "cross") {
       if (segment.to === place && segment.landing && segment.anchor) {
         const goal = {
@@ -587,7 +613,11 @@ export function validateAstralFooting(db, place, board) {
           ? JSON.parse(footing)
           : routeAnchor(previous, key)?.at;
       if (at) {
-        npcPositions.push({ id: String(id), at });
+        npcPositions.push({
+          id: String(id),
+          at,
+          ...(custom && { label: custom.label, shift: "正在这里站着" }),
+        });
         const pinned = sameCell(at, routeAnchor(board ?? undefined, key)?.at)
           ? null
           : JSON.stringify(at);
@@ -611,25 +641,44 @@ export function validateAstralFooting(db, place, board) {
   const walkable = board && pixelWalkable(board);
   const start = board?.anchors.find(({ id }) => id === board.access.entry)?.at;
   const blocked = [
-    ...positions.map((at) => ({ id: "resident-position", at })),
+    ...positions.map((at) => ({
+      id: "resident-position",
+      at,
+      label: undefined,
+      shift: undefined,
+    })),
     ...npcPositions,
   ].filter(({ at }) => !walkable || !start || !pixelPath(walkable, start, at));
-  blocked.push(...movedGoals);
-  if (blocked.length)
-    throw Error("HOME_SCENE_INVALID", {
-      cause: new AstralTileLayoutError({
-        ok: false,
-        blocked: blocked.map(({ id, at }) => ({
-          reason: "unreachable",
-          id,
-          at,
-        })),
-        blockedCells: blocked.map(({ at }) => at),
-        suggest: [
-          "保留在场居民、NPC 和进行中行程的可走格，或等行程结束后再发布。",
-        ],
+  const dependencies = [
+    ...new Map(
+      blocked.flatMap((entry) => (entry.label ? [[entry.id, entry]] : [])),
+    ).values(),
+  ];
+  const affected = [...blocked, ...movedGoals];
+  if (affected.length)
+    throw Object.assign(
+      Error("HOME_SCENE_INVALID", {
+        cause: new AstralTileLayoutError({
+          ok: false,
+          blocked: affected.map(({ id, at }) => ({
+            reason: "unreachable",
+            id,
+            at,
+          })),
+          blockedCells: affected.map(({ at }) => at),
+          suggest: [
+            "保留在场居民、NPC 和进行中行程的可走格，或等行程结束后再发布。",
+          ],
+        }),
       }),
-    });
+      {
+        npcDependencies: dependencies.map(({ id, label, shift }) => ({
+          id,
+          label,
+          shift,
+        })),
+      },
+    );
   return relocatedAnchors;
 }
 

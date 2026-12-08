@@ -155,6 +155,7 @@
     "src/gaia/astral-tile-point.mjs",
     "src/gaia/astral-topology-store.mjs",
     "src/gaia/astral-workshop.mjs",
+    "src/gaia/astral-workshop-npcs.mjs",
     "src/home/store.mjs",
     "src/home/garden-explorer-visits.mjs",
     "src/home/garden-calendar.mjs",

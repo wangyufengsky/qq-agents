@@ -314,6 +314,7 @@ export function compactAstralObservation(
           nearby,
           bubble,
           journey,
+          appearance,
           visitId,
           offer,
         }) => ({
@@ -321,6 +322,7 @@ export function compactAstralObservation(
           label,
           state,
           anchor,
+          ...(appearance && { appearance }),
           ...(nearby &&
             visitId &&
             offer && { visitId, ...(offer.purchased && { purchased: true }) }),

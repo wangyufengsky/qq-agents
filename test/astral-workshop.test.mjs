@@ -411,7 +411,9 @@ test("Chromium workshop publishes from an old world while preserving DIY and han
   async function reopen(target) {
     await target.getByRole("button", { name: "造物台", exact: true }).click();
     const targetDialog = target.getByRole("dialog", { name: "造物台" });
-    await targetDialog.getByLabel("岛屿样板").selectOption(id);
+    await targetDialog
+      .getByRole("combobox", { name: "岛屿样板", exact: true })
+      .selectOption(id);
     await targetDialog
       .getByRole("button", { name: "载入", exact: true })
       .click();
@@ -986,7 +988,7 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
       await page.goForward();
       await open.click();
       await dialog
-        .getByLabel("岛屿样板")
+        .getByRole("combobox", { name: "岛屿样板", exact: true })
         .selectOption({ label: "航路草稿 · 自定义" });
       await dialog.getByRole("button", { name: "载入", exact: true }).click();
       await dialog.getByRole("button", { name: "归档样板" }).waitFor();
