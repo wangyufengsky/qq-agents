@@ -921,5 +921,57 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
     { headers: { "x-admin-token": token } },
   );
   assert.deepEqual((await entriesOnly.json()).photos, []);
+
+  const restored = f.db();
+  restored.prepare("UPDATE astral_gathering_photos SET published=0").run();
+  const show = restored.prepare(
+    "UPDATE astral_gathering_photos SET published=1 WHERE id=?",
+  );
+  show.run(other.photoId);
+  const revoked = [];
+  const losePhotoAccess = () => {
+    const id = storeGatheringCapture(restored, {
+      owner: a,
+      generation: row.generation,
+      mediaId: row.media_id,
+      place: f.market,
+      group: { at: row.at_ms + 1, cycle: event.cycle, members: [] },
+    });
+    show.run(id);
+    revoked.push(id);
+  };
+  for (let i = 0; i < 9; i++) losePhotoAccess();
+  const headers = { "x-admin-token": token };
+  const gazetteURL = url + "/api/home-astral-gazette";
+  const remaining = await (await fetch(gazetteURL, { headers })).json();
+  assert.deepEqual(
+    remaining.photos.map(({ id }) => id),
+    [other.photoId],
+  );
+  assert.equal(remaining.next.beforePhoto, undefined);
+  restored
+    .prepare("UPDATE astral_gathering_photos SET published=0 WHERE id=?")
+    .run(other.photoId);
+  const hidden = await (await fetch(gazetteURL, { headers })).json();
+  assert.deepEqual(hidden.photos, []);
+  assert.deepEqual(hidden.next, remaining.next);
+  assert.ok(hidden.next.beforeEntry);
+  const older = await (
+    await fetch(gazetteURL + "?" + new URLSearchParams(hidden.next), {
+      headers,
+    })
+  ).json();
+  assert.ok(older.entries.length);
+  assert.deepEqual(older.photos, []);
+  const oldImage = await fetch(gazetteURL + "?photoId=" + revoked[0], {
+    headers,
+  });
+  assert.equal(oldImage.status, 403);
+  show.run(other.photoId);
+  for (let i = 0; i < 24; i++) losePhotoAccess();
+  assert.deepEqual(
+    await (await fetch(gazetteURL, { headers })).json(),
+    remaining,
+  );
   assert.equal(f.calls(), 0);
 });

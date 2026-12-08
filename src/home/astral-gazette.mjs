@@ -12,6 +12,7 @@ import { mergeProtection } from "../memory/protection.mjs";
 
 /** @typedef {import('node:sqlite').DatabaseSync} Db */
 /** @typedef {{id:string,owner:string,generation:string,media_id:string,place_id:string,cycle:number,at_ms:number}} Photo */
+/** @typedef {Photo & {capture_seq:number}} OrderedPhoto */
 
 /** @param {Db} db @param {{owner:string,generation:string,mediaId:string,place:string,group:{at:number,cycle:number,members:string[]}}} capture */
 export function storeGatheringCapture(
@@ -59,6 +60,43 @@ function requirePublicSource(runtime, row) {
   assertHomeSceneMedia(runtime, { agentId: row.owner }, meta, {
     sharing: true,
   });
+}
+
+/** @param {any} runtime @param {Db} db @param {number} limit @param {number} [before] */
+function visiblePhotos(runtime, db, limit, before) {
+  const select = `SELECT capture_seq,id,owner,generation,media_id,place_id,cycle,at_ms
+    FROM astral_gathering_photos WHERE published=1`;
+  const order = " ORDER BY at_ms DESC,capture_seq DESC LIMIT ?";
+  const next = db.prepare(
+    select +
+      ` AND (at_ms,capture_seq)<(
+        SELECT at_ms,capture_seq FROM astral_gathering_photos WHERE capture_seq=? AND published=1
+      )` +
+      order,
+  );
+  /** @type {OrderedPhoto[]} */
+  const visible = [];
+  const batchSize = 32;
+  let batch =
+    before === undefined
+      ? db.prepare(select + order).all(batchSize)
+      : next.all(before, batchSize);
+  while (batch.length) {
+    for (const row of /** @type {OrderedPhoto[]} */ (batch)) {
+      try {
+        requirePublicSource(runtime, row);
+      } catch (error) {
+        if (error instanceof Error && error.message === "HOME_SOURCE_DENIED")
+          continue;
+        throw error;
+      }
+      visible.push(row);
+      if (visible.length === limit) return visible;
+    }
+    if (batch.length < batchSize) break;
+    batch = next.all(batch[batch.length - 1].capture_seq, batchSize);
+  }
+  return visible;
 }
 
 /** @param {any} runtime @param {any} ctx @param {string} id */
@@ -121,26 +159,10 @@ export function astralGazette(runtime, { beforeEntry, beforePhoto, photoId }) {
       return { png: runtime.media.read(row.owner, row.media_id).data };
     }
     const firstPage = beforeEntry === undefined && beforePhoto === undefined;
-    const photoPosition = beforePhoto === undefined ? [] : [beforePhoto];
     const pageSize = 8;
     const photos =
       firstPage || beforePhoto !== undefined
-        ? /** @type {(Photo & {capture_seq:number})[]} */ (
-            db
-              .prepare(
-                `SELECT capture_seq,id,owner,generation,media_id,place_id,cycle,at_ms
-              FROM astral_gathering_photos
-              WHERE published=1 ${
-                photoPosition.length
-                  ? `AND (at_ms,capture_seq)<(
-                SELECT at_ms,capture_seq FROM astral_gathering_photos WHERE capture_seq=? AND published=1
-              )`
-                  : ""
-              }
-              ORDER BY at_ms DESC,capture_seq DESC LIMIT ?`,
-              )
-              .all(...photoPosition, pageSize + 1)
-          )
+        ? visiblePhotos(runtime, db, pageSize + 1, beforePhoto)
         : [];
     const entries =
       firstPage || beforeEntry !== undefined
@@ -156,16 +178,10 @@ export function astralGazette(runtime, { beforeEntry, beforePhoto, photoId }) {
     };
     return {
       entries: entries.slice(0, pageSize),
-      photos: photos.slice(0, pageSize).flatMap((row) => {
-        try {
-          requirePublicSource(runtime, row);
-        } catch (error) {
-          if (error instanceof Error && error.message === "HOME_SOURCE_DENIED")
-            return [];
-          throw error;
-        }
-        return [{ id: row.id, title: astralGatheringLabel(row.cycle) }];
-      }),
+      photos: photos.slice(0, pageSize).map(({ id, cycle }) => ({
+        id,
+        title: astralGatheringLabel(cycle),
+      })),
       next: Object.keys(next).length ? next : null,
     };
   });
