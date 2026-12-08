@@ -208,8 +208,9 @@ export function renderAstralPixelScene(
     }
     for (const { kind, at } of atmosphere.growth ?? []) {
       const [x, y] = tileCenter(at);
-      const sprite = townSprites[kind];
-      const colors = townColors[kind];
+      const art = kind === "post-lantern" ? "beacon" : kind;
+      const sprite = townSprites[art];
+      const colors = townColors[art];
       if (kind === "eave") {
         paint.fillStyle = colors[0];
         paint.fillRect(x + 1, y - 3, 8, 1);
@@ -302,12 +303,17 @@ export function renderAstralPixelScene(
     output.globalCompositeOperation = "lighter";
     const strength = phase === "night" ? 0.54 : 0.36;
     const grownLights = (atmosphere.growth ?? []).flatMap(({ kind, at }) => {
-      if (!["eave", "beacon", "starlight"].includes(kind)) return [];
+      if (!["eave", "beacon", "starlight", "post-lantern"].includes(kind))
+        return [];
       const [x, y] = tileCenter(at);
       return [{ x, y, radius: 11, kind: kind === "eave" ? "warm" : "star" }];
     });
     for (const light of [...lights, ...grownLights]) {
-      if (light.id?.endsWith("-home") && !occupied.has(light.id)) continue;
+      if (
+        (light.id?.endsWith("-home") || light.id === "tide-inn") &&
+        !occupied.has(light.id)
+      )
+        continue;
       const x = light.x * multiplier,
         y = light.y * multiplier,
         radius = light.radius * multiplier;
@@ -444,12 +450,20 @@ export function renderAstralPixelScene(
   const controls = document.createElement("div");
   const bubbles = document.createElement("div");
   const shopButtons = new Map();
+  let innPlaque;
   if (onActivate && !preview) {
     controls.className = "astral-pixel-residents";
     bubbles.className = "astral-pixel-bubbles";
     root.append(controls, bubbles);
     for (const { at, name, id } of blueprint.objects) {
-      if (!name || !(Array.isArray(place.litWindows) || id === "reef-plaque"))
+      if (
+        !name ||
+        !(
+          Array.isArray(place.litWindows) ||
+          place.postOffice ||
+          id === "reef-plaque"
+        )
+      )
         continue;
       const plaque = document.createElement("details");
       plaque.className = "astral-house-plaque";
@@ -459,6 +473,7 @@ export function renderAstralPixelScene(
       button.setAttribute("aria-label", name);
       const detail = document.createElement("p");
       detail.textContent = name;
+      if (id === "inn-plaque") innPlaque = { button, detail, empty: name };
       plaque.append(button, detail);
       controls.append(plaque);
       position(plaque, x, y);
@@ -575,6 +590,11 @@ export function renderAstralPixelScene(
   function updateActivity(next) {
     atmosphere = next;
     phase = next.dayPhase ?? pixelPhase;
+    if (innPlaque) {
+      const text = next.innPlaque ?? innPlaque.empty;
+      innPlaque.detail.textContent = text;
+      innPlaque.button.setAttribute("aria-label", text);
+    }
     if (Array.isArray(next.litWindows))
       root.dataset.litWindows = next.litWindows.join(" ");
     if (atmosphere.growth?.length)

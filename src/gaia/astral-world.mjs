@@ -1,4 +1,5 @@
 // @ts-check
+import { astralInnPlaque, astralOutsideFerry } from "./astral-visitors.mjs";
 import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
 import { createHash } from "node:crypto";
 import { containsCredential } from "../core/secrets.mjs";
@@ -34,6 +35,7 @@ import {
   publicBlueprintKey,
   routeAnchorIds,
   townExpansion,
+  postExpansion,
 } from "./astral-topology-store.mjs";
 import {
   astralAdminOwner,
@@ -238,6 +240,9 @@ function publicDesign(db, id, near) {
   if (!result.layout)
     return { blueprintRevision: Number(result.layoutRevision) };
   const { diy: _internal, ...blueprint } = result.layout;
+  const street = townExpansion(db)?.street === id;
+  const post = postExpansion(db)?.place === id;
+  const innPlaque = street ? astralInnPlaque(db) : undefined;
   const surfaces =
     blueprint.grid &&
     astralDiyAppearance(
@@ -252,9 +257,8 @@ function publicDesign(db, id, near) {
     blueprintRevision: Number(result.layoutRevision),
     blueprint,
     ...(blueprint.grid && { growth: astralGrowthView(db, id, blueprint) }),
-    ...(townExpansion(db)?.street === id && {
-      litWindows: townHomeLights(db, id),
-    }),
+    ...(street && { litWindows: townHomeLights(db, id), innPlaque }),
+    ...(post && { postOffice: true }),
     ...(surfaces?.length && { surfaces }),
   };
 }
@@ -654,6 +658,8 @@ export function astralWorld(
       atmosphere,
       marketId: marketPlace(db),
       townExpansion: townExpansion(db),
+      postOffice: postExpansion(db)?.place,
+      outsideFerry: astralOutsideFerry(db),
       marketPaused: Boolean(gardenPauseReason(runtime)),
       entryPlaceId: visible.has("living") ? "living" : null,
       places,

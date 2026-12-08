@@ -1,4 +1,10 @@
 // @ts-check
+import {
+  postExpansion,
+  publicBlueprintKey,
+  townExpansion,
+} from "./astral-topology-store.mjs";
+import { astralInnPlaque } from "./astral-visitors.mjs";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import {
   astralAvatarPosition,
@@ -18,7 +24,7 @@ import {
 } from "./astral-npcs.mjs";
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 import { HomeStore } from "../home/store.mjs";
-import { publicBlueprintKey } from "./astral-topology-store.mjs";
+
 import { astralDecorationKind, astralDiyAppearance } from "./astral-diy.mjs";
 import { signPalette } from "../../public/home-space/astral-sign-art.mjs";
 import { astralChronicle, astralGrowthView } from "./astral-town.mjs";
@@ -100,6 +106,8 @@ export function localAstralView(db, view, agentId) {
   };
   return {
     pixel: Boolean(board),
+    ...(postExpansion(db)?.place === id && { postOffice: true }),
+    ...(townExpansion(db)?.street === id && { innPlaque: astralInnPlaque(db) }),
     npcs,
     ...(transits.length && { transits }),
     ...(litWindows.length && { litWindows }),
@@ -306,6 +314,8 @@ export function compactAstralObservation(
         }),
       ),
       ...(view.astral.transits && { transits: view.astral.transits }),
+      ...(view.astral.postOffice && { postOffice: true }),
+      ...(view.astral.innPlaque && { innPlaque: view.astral.innPlaque }),
       ...(view.astral.litWindows && { litWindows: view.astral.litWindows }),
       landmarks: [
         ...landmarks.slice(0, 7).map(({ id, label }) => id + ":" + label),

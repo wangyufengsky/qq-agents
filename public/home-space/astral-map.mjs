@@ -223,6 +223,18 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
           part.style.setProperty("--thumbnail-scale", frame.scale);
         }
         coast.append(ledge, thumbnail);
+        if (place.id === world.postOffice) {
+          const tower = place.blueprint.objects.find(
+            ({ id }) => id === "lighthouse",
+          );
+          if (tower) {
+            const light = element("div", { class: "astral-lighthouse-beam" });
+            const point = frame.point(tower.at);
+            light.style.left = 111 + point.x + "px";
+            light.style.top = 94.5 + point.y + "px";
+            coast.append(light);
+          }
+        }
         island.append(coast, name);
       } else island.append(thumbnail, name);
 
@@ -369,7 +381,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       initial: !previous,
       added: added.length,
       marketId: world.marketId,
-      town: world.townExpansion,
+      town: { ...world.townExpansion, post: world.postOffice },
     });
     updateMapActivity(current);
     updateTravel(world);
@@ -416,6 +428,22 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
 
   function positionTrip(marker) {
     const { trip, path } = marker;
+    if (trip.outside) {
+      const center = coordinates.get(trip.from);
+      const frame = thumbnails.get(trip.from);
+      const at = frame?.anchors.get("post-pier");
+      if (!center || !at) return;
+      const offset = frame.point(at);
+      const x = center.x + offset.x,
+        y = center.y + offset.y;
+      path.setAttribute(
+        "d",
+        `M${x - 110} ${y + 72} Q${x - 45} ${y + 28},${x} ${y}`,
+      );
+      marker.length = path.getTotalLength();
+      paintTrip(marker);
+      return;
+    }
     const from = coordinates.get(trip.from);
     const to = coordinates.get(trip.to);
     if (!from || !to) return;
@@ -435,11 +463,18 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   }
 
   function paintTrip({ trip, path, marker, length }) {
-    const progress = Math.min(
-      1,
-      Math.max(0, (travelTime - trip.start) / (trip.end - trip.start)),
-    );
-    const { x, y } = path.getPointAtLength(progress * length);
+    const progress =
+      trip.outside && trip.direction === "docked"
+        ? 1
+        : Math.min(
+            1,
+            Math.max(0, (travelTime - trip.start) / (trip.end - trip.start)),
+          );
+    const position =
+      trip.outside && trip.direction === "outbound" ? 1 - progress : progress;
+    const { x, y } = path.getPointAtLength(position * length);
+    if (trip.outside && trip.direction === "outbound")
+      marker.style.opacity = String(1 - 0.8 * progress);
     marker.setAttribute("transform", `translate(${x} ${y})`);
   }
 
@@ -451,8 +486,27 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     travelLayer.parentElement.dataset.ferryOpen = String(
       world.atmosphere?.nightFerryOpen,
     );
-    markers = (world.transits ?? []).flatMap((trip) => {
-      if (!coordinates.has(trip.from) || !coordinates.has(trip.to)) return [];
+    plane.parentElement.dataset.season = world.atmosphere?.season?.id ?? "";
+    plane.dataset.lighthouse = String(
+      world.atmosphere?.dayPhase === "night" ||
+        world.atmosphere?.dayPhase === "dusk" ||
+        world.atmosphere?.sky === "sea-fog",
+    );
+    const transits = [...(world.transits ?? [])];
+    if (world.outsideFerry && world.postOffice)
+      transits.push({
+        ...world.outsideFerry,
+        id: "outside-ferry",
+        from: world.postOffice,
+        outside: true,
+        edge: { requiresBoat: true },
+      });
+    markers = transits.flatMap((trip) => {
+      if (
+        !coordinates.has(trip.from) ||
+        (!trip.outside && !coordinates.has(trip.to))
+      )
+        return [];
       const path = svg("path");
       path.setAttribute("fill", "none");
       const marker = svg("g");
@@ -537,6 +591,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
         await data.refresh({ afterWrite: true });
         if (action === "connect") announce("已新增双向航路。");
         if (action === "install-town") announce("星灯宿街和夜航观星礁已开放。");
+        if (action === "install-post") announce("流光灯塔邮局已开放。");
         if (
           blueprintTemplateId &&
           !worldPage.hidden &&

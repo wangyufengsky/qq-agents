@@ -50,6 +50,7 @@ export function openAstralTopology({
     ["create-island", "新增公共岛屿"],
     ["connect", "新增双向航路"],
     ["install-town", "发布星灯宿街与夜航观星礁"],
+    ["install-post", "发布流光灯塔邮局"],
   ]);
   const name = control("input", "岛屿名称", { type: "text", maxlength: "60" });
   const blueprint = control("select", "初始图纸");
@@ -85,7 +86,7 @@ export function openAstralTopology({
   let committed;
   let townReady = false;
   const connecting = () => operation.field.value === "connect";
-  const installing = () => operation.field.value === "install-town";
+  const installing = () => operation.field.value.startsWith("install-");
   function reflect() {
     const connect = connecting();
     const install = installing();
@@ -96,7 +97,9 @@ export function openAstralTopology({
     to.label.hidden = !connect;
     save.textContent = install
       ? townReady
-        ? "发布两岛"
+        ? operation.field.value === "install-town"
+          ? "发布两岛"
+          : "发布扩建"
         : "预览扩建"
       : connect
         ? "新增航路"
@@ -124,7 +127,7 @@ export function openAstralTopology({
   }
 
   form.addEventListener("input", () => {
-    if (!installing()) townReady = false;
+    townReady = false;
     reflect();
     status.textContent =
       connecting() && !to.field.value ? "此岛屿已与所有可用公共岛屿相连。" : "";
@@ -179,7 +182,8 @@ export function openAstralTopology({
       if (installing()) {
         if (result.status === "ready") {
           townReady = true;
-          status.textContent = "市集路口、榆树和南码头已连通，可以发布两岛。";
+          status.textContent =
+            "航路已连通，可以发布" + result.islands.join("、") + "。";
           return;
         }
         if (result.status === "blocked") {

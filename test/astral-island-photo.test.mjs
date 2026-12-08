@@ -845,6 +845,7 @@ test("publishing the pixel market drives the live scene and the current-island P
   await editor.getByRole("button", { name: "关闭", exact: true }).click();
 
   await page.goto(marketUrl);
+  await page.reload();
   await page.getByRole("heading", { name: "潮汐市集", exact: true }).waitFor();
   await launcher.click();
   await field.fill(JSON.stringify(bad));
@@ -1477,3 +1478,160 @@ test("putting identical PNG bytes retains every island restriction even with a c
   });
   assert.equal(read[mediaLease](), false);
 });
+
+test(
+  "Wave 4 Chromium displays an outside sail, a private postcard and the inn in an actual photo",
+  { timeout: 45_000 },
+  async (t) => {
+    let executablePath;
+    try {
+      executablePath = findScreenshotBrowser();
+    } catch {
+      t.skip("local Chromium unavailable");
+      return;
+    }
+    const epoch = Date.parse("2026-06-15T00:00:00.000Z");
+    let now = epoch;
+    const { runtime, world, ctx } = setup(t, 2, () => new Date(now));
+    runtime.home.garden.initialize(now, defaultGardenSettings());
+    const market = newIsland(runtime, "潮汐市集");
+    savePublicBlueprint(runtime, {
+      placeId: market,
+      blueprint: loadAstralContent().blueprints.get("tide-market"),
+      expectedRevision: 0,
+      requestId: randomUUID(),
+    });
+    const actor = { key: "admin", name: "你" };
+    const story = (args) =>
+      runtime.home.stories.perform(
+        actor,
+        { requestId: randomUUID(), ...args },
+        now,
+      );
+    const title = "灯塔下的试航故事";
+    const { bookId } = story({ kind: "open", title, text: "起风了。" });
+    const ending = story({
+      kind: "ending",
+      bookId,
+      revision: 1,
+      text: "晚些时候，船终于到岸。",
+    });
+    story({
+      kind: "publish",
+      bookId,
+      revision: 1,
+      endingId: ending.id,
+      title,
+      synopsis: "远船的一次航行。",
+    });
+    const token = "test-admin-token-placeholder";
+    const server = createServer({ runtime, token, allowLive: true });
+    const base = "http://127.0.0.1:" + (await server.listen());
+    t.after(() => server.close());
+    const browser = await chromium.launch({ executablePath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(8_000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(
+      (secret) => window.sessionStorage.setItem("qq-unified-token", secret),
+      token,
+    );
+    const save = async (name, data) => {
+      const dir = process.env.XINGYU_SCREENSHOT_DIR;
+      if (!dir) return;
+      await mkdir(dir, { recursive: true });
+      const target = path.join(dir, name + ".png");
+      if (data) await writeFile(target, Buffer.from(data, "base64"));
+      else await page.screenshot({ path: target });
+    };
+    const advance = (time) => {
+      now = epoch + time;
+      for (let i = 0; i < 100 && world.clockState().logicalMs < time; i++)
+        runtime.syncGaia();
+      assert.equal(world.clockState().logicalMs, time);
+    };
+    await page.goto(base + "/home-space/");
+    await page.getByRole("button", { name: "扩建世界" }).click();
+    await page
+      .getByRole("dialog", { name: "扩建世界" })
+      .getByLabel("操作")
+      .selectOption("install-post");
+    await page.getByRole("button", { name: "预览扩建" }).click();
+    await page.getByText(/航路已连通，可以发布.*流光灯塔邮局/).waitFor();
+    await page.getByRole("button", { name: "发布扩建" }).click();
+    const post = await page
+      .getByRole("button", { name: /流光灯塔邮局/ })
+      .getAttribute("data-place-id");
+    advance(DAY + 8 * HOUR + 60_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page
+      .locator('[data-ferry][data-transit="outside-ferry"]')
+      .waitFor({ state: "attached" });
+    await save("wave4-atlas-first-sail");
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(post));
+    await page.getByRole("button", { name: "漂流邮局" }).click();
+    const mail = page.getByRole("dialog", { name: "漂流邮局" });
+    await mail.getByLabel("书房作品").selectOption(bookId);
+    await mail.getByRole("button", { name: "投漂流瓶" }).click();
+    await mail.getByText("漂流瓶还在海上。").waitFor();
+    await mail.getByRole("button", { name: "关闭" }).click();
+    const street = world.db
+      .prepare("SELECT street FROM astral_town_expansion")
+      .get().street;
+    advance(DAY + 18 * HOUR + 8 * 60_000);
+    const move = await runtime.callTool(ctx, "gaia_act", {
+      action: "move",
+      target: street + "/street-gate",
+      requestId: randomUUID(),
+      expectedVersion: world.observe(ctx.agentId).avatar.version,
+    });
+    assert.equal(move.status, "succeeded");
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(street));
+    await page.reload();
+    const occupant = world.db
+      .prepare(
+        "SELECT place_id,anchor,activity,journey FROM astral_npcs WHERE id='sea-poet'",
+      )
+      .get();
+    assert.equal(occupant?.place_id, street, JSON.stringify(occupant));
+    assert.equal(occupant?.activity, "home", JSON.stringify(occupant));
+    const scene = page.locator('#astral-place [data-lit-windows*="tide-inn"]');
+    await scene.waitFor().catch(async (error) => {
+      await save("wave4-inn-debug");
+      t.diagnostic(
+        JSON.stringify({
+          url: page.url(),
+          headings: await page.locator("h1").allTextContents(),
+          windows: await page
+            .locator("[data-lit-windows]")
+            .evaluateAll((nodes) =>
+              nodes.map((node) => node.dataset.litWindows),
+            ),
+          errors,
+        }),
+      );
+      throw error;
+    });
+    await scene.locator("summary[aria-label^='一位唱潮的诗人']").click();
+    await scene.getByText(/留了一行晚风/).waitFor();
+    await save("wave4-inn-occupied");
+    const photo = await runtime.callTool(ctx, "room_scene_view", args);
+    assert.equal(image(photo).imageAvailable, true);
+    assert.ok(image(photo).place.litWindows.includes("tide-inn"));
+    assert.match(image(photo).place.innPlaque, /唱潮的诗人/);
+    await save("wave4-inn-room-scene-view", photo.content[1].data);
+    advance(4 * DAY);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(post));
+    await page.getByRole("button", { name: "漂流邮局" }).click();
+    await mail.getByRole("button", { name: "领取明信片" }).click();
+    await mail.getByText(/灯塔下的试航故事.*回信/).waitFor();
+    await save("wave4-postcard");
+    assert.deepEqual(errors, []);
+  },
+);

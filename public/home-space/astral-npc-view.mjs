@@ -40,6 +40,7 @@ export function buildNpcCardModel(world, place, id) {
         : stateLabels[npc.state];
   return {
     id,
+    visitId: npc.visitId,
     label: npc.label,
     state,
     placeId: location.id,
@@ -64,6 +65,7 @@ export function buildNpcCardModel(world, place, id) {
             ...(local && npc.snack && { taste: open && npc.snack.available }),
             ...(npc.offer && {
               reserve:
+                !npc.visitId &&
                 trading &&
                 !hold &&
                 !npc.holds?.some(({ status }) => status === "waiting"),
