@@ -258,11 +258,8 @@ export function settleAstralSeason({ db, now }, id) {
     );
 }
 
-/** @param {Db} db @param {{place?:string,before?:number,limit?:number,offset?:number}} [options] */
-export function astralChronicle(
-  db,
-  { place, before, limit = 2, offset = 0 } = {},
-) {
+/** @param {Db} db @param {{place?:string,before?:number,limit?:number}} [options] */
+export function astralChronicle(db, { place, before, limit = 2 } = {}) {
   if (!townTable(db)) return [];
   const signed = db
     .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_wish_completions'")
@@ -273,16 +270,10 @@ export function astralChronicle(
     SELECT seq,day,text,${signed ? "w.author" : "NULL AS author"} FROM astral_town_chronicle c
     ${signed ? "LEFT JOIN astral_wish_completions w ON w.wish=c.milestone" : ""}
     WHERE seq<? AND (place_id IS NULL OR ? IS NULL OR place_id=?)
-    ORDER BY seq DESC LIMIT ? OFFSET ?
+    ORDER BY seq DESC LIMIT ?
   `,
     )
-    .all(
-      before ?? Number.MAX_SAFE_INTEGER,
-      place ?? null,
-      place ?? null,
-      limit,
-      offset,
-    )
+    .all(before ?? Number.MAX_SAFE_INTEGER, place ?? null, place ?? null, limit)
     .map(({ seq, day, text, author }) => ({
       seq: Number(seq),
       day: Number(day),

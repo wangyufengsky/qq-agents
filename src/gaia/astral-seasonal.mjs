@@ -1,11 +1,24 @@
 // @ts-check
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { marketPlace, astralBlueprintAt } from "./astral-npcs.mjs";
-import { addPage, astralSeason, astralSeasonLength } from "./astral-town.mjs";
+import {
+  addPage,
+  astralSeason,
+  astralSeasonLength,
+  astralSnack,
+} from "./astral-town.mjs";
 import { postExpansion, townExpansion } from "./astral-topology-store.mjs";
 import { awardAstralSouvenir } from "./property-items.mjs";
 
 /** @typedef {import('node:sqlite').DatabaseSync} Db */
+
+const gatheringPhotosTable = `
+CREATE TABLE IF NOT EXISTS astral_gathering_photos(
+  capture_seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+  owner TEXT NOT NULL, generation TEXT NOT NULL, media_id TEXT NOT NULL,
+  place_id TEXT NOT NULL REFERENCES places, cycle INTEGER NOT NULL, at_ms INTEGER NOT NULL,
+  members TEXT NOT NULL CHECK(json_valid(members)), published INTEGER NOT NULL DEFAULT 0
+);`;
 
 export const astralSeasonalSchema = `
 CREATE TABLE IF NOT EXISTS astral_seasonal_start(
@@ -14,13 +27,31 @@ CREATE TABLE IF NOT EXISTS astral_seasonal_start(
 CREATE TABLE IF NOT EXISTS astral_wish_completions(
   wish TEXT PRIMARY KEY, cause TEXT NOT NULL UNIQUE, author TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS astral_gathering_photos(
-  id TEXT PRIMARY KEY, owner TEXT NOT NULL, generation TEXT NOT NULL, media_id TEXT NOT NULL,
-  place_id TEXT NOT NULL REFERENCES places, cycle INTEGER NOT NULL, at_ms INTEGER NOT NULL,
-  members TEXT NOT NULL CHECK(json_valid(members)), published INTEGER NOT NULL DEFAULT 0,
-  UNIQUE(owner,generation,media_id,cycle)
-);
+${gatheringPhotosTable}
 `;
+
+/** @param {Db} db */
+export function migrateAstralGatheringPhotos(db) {
+  if (
+    !db
+      .prepare(
+        `SELECT 1 FROM pragma_table_info('astral_gathering_photos')
+      WHERE name='capture_seq'`,
+      )
+      .get()
+  ) {
+    // Remove the old media uniqueness constraint while retaining capture IDs and visibility.
+    db.exec(`ALTER TABLE astral_gathering_photos RENAME TO astral_gathering_photos_previous;
+      ${gatheringPhotosTable}
+      INSERT INTO astral_gathering_photos
+        (capture_seq,id,owner,generation,media_id,place_id,cycle,at_ms,members,published)
+      SELECT rowid,id,owner,generation,media_id,place_id,cycle,at_ms,members,published
+      FROM astral_gathering_photos_previous;
+      DROP TABLE astral_gathering_photos_previous;`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS astral_gathering_public_order
+    ON astral_gathering_photos(at_ms DESC,capture_seq DESC) WHERE published=1;`);
+}
 
 /** @param {Db} db @param {number} at */
 export function seedAstralSeasonal(db, at) {
@@ -47,7 +78,7 @@ function enabledAt(db) {
 const wishes = /** @type {const} */ ([
   {
     kind: "snack",
-    text: "炉边想试烤一盘新果馅，若有刚摘的甜草莓分一颗便好。",
+    text: "潮声绕过暖炉，篮里有刚出炉的季节点心，路过来尝一份吧。",
     souvenir: "seasonal-snack-box",
     anchor: "pastry-shop",
     label: "点心铺",
@@ -83,21 +114,16 @@ function activeWishes(db, at) {
   if (!market) return [];
   const post = postExpansion(db)?.place;
   const street = townExpansion(db)?.street;
-  const hasPastry = db
-    .prepare("SELECT 1 FROM astral_npcs WHERE id='pastry-chef'")
-    .get();
   return [0, 2].flatMap((offset, slot) => {
     // Stagger two three-day slots so each expires two days before its own renewal.
     const elapsed = at - enabled - offset * DAY;
     if (elapsed < 0 || elapsed % (5 * DAY) >= 3 * DAY) return [];
     const cycle = Math.floor(elapsed / (5 * DAY));
     const wish = wishes[(cycle * 2 + slot) % wishes.length];
-    const target = {
-      snack: hasPastry && market,
-      post,
-      sign: street,
-      tide: market,
-    }[wish.kind];
+    const target =
+      wish.kind === "snack"
+        ? astralSnack(db, market, null, at) && market
+        : { post, sign: street, tide: market }[wish.kind];
     if (!target) return [];
     const id = `wish:${cycle}:${slot}`;
     return [

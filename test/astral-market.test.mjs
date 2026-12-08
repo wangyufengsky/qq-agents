@@ -361,7 +361,7 @@ test("a spoken blue fish landmark guides a first visit with compact observation,
     JSON.stringify(brief),
     /换了|base|definitions|toneHint|agent-0/,
   );
-  const { wishes, ...local } = brief.seen;
+  const { wishes = [], ...local } = brief.seen;
   assert.ok(wishes.length <= 2);
   assert.ok(Buffer.byteLength(JSON.stringify(wishes)) < 500);
   assert.ok(

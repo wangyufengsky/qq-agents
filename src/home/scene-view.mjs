@@ -391,7 +391,8 @@ export async function homeSceneView(
       group: before.group,
     });
   if (photoId)
-    notice += " 这张合影默认个人留存，明确愿意收录时可用 publishPhotoId。";
+    notice +=
+      " 这张合影默认个人留存，明确愿意收录时可在获准发布的 @subject 主人格会话使用 publishPhotoId。";
   const image = {
     ...description,
     imageAvailable: true,

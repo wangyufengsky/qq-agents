@@ -39,23 +39,29 @@ export function openAstralGazette(data, trigger) {
         signal: controller.signal,
       },
     );
+    const denial =
+      response.status === 403
+        ? (await response.json().catch(() => null))?.error
+        : undefined;
     if (
       token !== data.authorizedToken() ||
-      [401, 403].includes(response.status)
+      response.status === 401 ||
+      denial === "UNAUTHORIZED"
     ) {
       dialog.close();
       data.hideAccess();
     }
+    if (query.photoId && denial === "HOME_SOURCE_DENIED") throw Error(denial);
     if (!response.ok || controller.signal.aborted)
       throw Error("GAZETTE_UNAVAILABLE");
     return response;
   }
 
-  async function load(offset) {
+  async function load(cursor) {
     more.disabled = true;
     status.textContent = "正在翻阅…";
     try {
-      const result = await (await read({ offset })).json();
+      const result = await (await read(cursor)).json();
       for (const { text, author } of result.entries)
         pages.append(el("li", {}, author ? `${text} · ${author}` : text));
       for (const { id, title } of result.photos) {
@@ -77,10 +83,16 @@ export function openAstralGazette(data, trigger) {
             await image.decode();
             if (controller.signal.aborted) return;
             photo.replaceChildren(image, el("figcaption", {}, title));
-          } catch {
+          } catch (error) {
+            if (controller.signal.aborted) return;
+            if (error.message === "HOME_SOURCE_DENIED") {
+              photo.replaceChildren(
+                el("p", { role: "status" }, "这张合影暂不可见"),
+              );
+              return;
+            }
             show.disabled = false;
-            if (!controller.signal.aborted)
-              status.textContent = "暂时无法查看这张合影。";
+            status.textContent = "暂时无法查看这张合影。";
           }
         };
       }
@@ -88,8 +100,8 @@ export function openAstralGazette(data, trigger) {
         pages.childElementCount || photos.childElementCount
           ? ""
           : "还没有收录。";
-      more.hidden = result.nextOffset === null;
-      more.onclick = () => void load(result.nextOffset);
+      more.hidden = result.next === null;
+      more.onclick = () => void load(result.next);
     } catch {
       if (!controller.signal.aborted) status.textContent = "暂时无法翻阅。";
     } finally {
@@ -97,5 +109,5 @@ export function openAstralGazette(data, trigger) {
     }
   }
   dialog.showModal();
-  void load(0);
+  void load({});
 }

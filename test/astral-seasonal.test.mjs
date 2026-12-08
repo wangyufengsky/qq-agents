@@ -11,12 +11,15 @@ import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { astralNpcViews } from "../src/gaia/astral-npcs.mjs";
 import { astralGathering, astralWishes } from "../src/gaia/astral-seasonal.mjs";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
-import { astralChronicle } from "../src/gaia/astral-town.mjs";
+import { addPage, astralChronicle } from "../src/gaia/astral-town.mjs";
 import { astralWorld, savePublicBlueprint } from "../src/gaia/astral-world.mjs";
 import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { addGardenHarvest } from "../src/gaia/property-economy.mjs";
-import { astralGazette } from "../src/home/astral-gazette.mjs";
+import {
+  astralGazette,
+  storeGatheringCapture,
+} from "../src/home/astral-gazette.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { createServer } from "../src/server.mjs";
@@ -26,7 +29,7 @@ import { withGardenSubject } from "./garden-fixtures.mjs";
 import { config, context, fixture, temp } from "./helpers.mjs";
 
 const [a, b, observer] = ["agent-0", "agent-1", "agent-2"];
-const snackWish = "炉边想试烤一盘新果馅，若有刚摘的甜草莓分一颗便好。";
+const snackWish = "潮声绕过暖炉，篮里有刚出炉的季节点心，路过来尝一份吧。";
 const directory = process.env.XINGYU_SCREENSHOT_DIR;
 
 function setup(t) {
@@ -195,26 +198,37 @@ async function browserFor(t, runtime, executablePath) {
   return { page, url, token };
 }
 
+async function unlockTasting(f, actors = [a, b]) {
+  f.advance(8 * HOUR);
+  for (const actor of actors) await f.move(actor, `${f.market}/pastry-shop`);
+  for (const day of [0, 1]) {
+    if (day) f.advance(DAY + 8 * HOUR);
+    for (const actor of [a, b])
+      assert.equal(
+        (await f.interact(actor, "pastry-chef", "buy")).status,
+        "succeeded",
+      );
+  }
+}
+
 test("Wave 5: resident actions settle four wishes once and move the real souvenir off the old shelf", async (t) => {
   const f = setup(t);
-  const fromGarden = await f.observe(a);
-  const snack = fromGarden.seen.wishes.find(({ text }) => text === snackWish);
+  const hasSnackWish = (wishes = []) =>
+    wishes.some(({ text }) => text === snackWish);
+  const market = () =>
+    astralWorld(f.runtime).places.find(({ id }) => id === f.market);
+  assert.equal(hasSnackWish((await f.observe(a)).seen.wishes), false);
+  assert.equal(hasSnackWish(market().wishes), false);
+  await unlockTasting(f, [a, b, observer]);
+  const afterUnlock = await f.observe(a);
+  const snack = afterUnlock.seen.wishes.find(({ text }) => text === snackWish);
   assert.equal(snack.target, f.market);
-  f.advance(8 * HOUR);
-  for (const actor of [a, b, observer])
-    await f.move(actor, `${snack.target}/${snack.anchor}`);
-  for (const actor of [a, b])
-    assert.equal(
-      (await f.interact(actor, "pastry-chef", "buy")).status,
-      "succeeded",
-    );
-  f.advance(DAY + 8 * HOUR);
-  for (const actor of [a, b])
-    assert.equal(
-      (await f.interact(actor, "pastry-chef", "buy")).status,
-      "succeeded",
-    );
-  assert.ok((await f.observe(a)).actions.includes("pastry-chef/taste"));
+  assert.equal(snack.anchor, "pastry-shop");
+  assert.deepEqual(
+    market().wishes.find(({ text }) => text === snackWish),
+    snack,
+  );
+  assert.ok(afterUnlock.actions.includes("pastry-chef/taste"));
   if (directory) {
     await mkdir(directory, { recursive: true });
     const { page, url } = await browserFor(
@@ -443,6 +457,7 @@ test("Wave 5: resident actions settle four wishes once and move the real souveni
 
 test("Wave 5: a pre-feature save catches up across seasons without inventing attendance or photos", async (t) => {
   const f = setup(t);
+  await unlockTasting(f);
   const start = 13 * DAY + 5 * HOUR;
   const beforeUpgrade = start - 5 * HOUR;
   f.advance(beforeUpgrade);
@@ -468,7 +483,7 @@ test("Wave 5: a pre-feature save catches up across seasons without inventing att
     start + 5 * DAY,
     ...[14, 28, 42, 56].flatMap((day) => [
       day * DAY + 17 * HOUR,
-      day * DAY + 20 * HOUR,
+      day * DAY + 19 * HOUR,
       day * DAY + 22 * HOUR,
     ]),
   ].sort((left, right) => left - right);
@@ -510,6 +525,25 @@ test("Wave 5: a pre-feature save catches up across seasons without inventing att
         const gathering = [f.market, f.post]
           .map((place) => astralGathering(world.db, place, at))
           .find(Boolean);
+        if (gathering) {
+          const expected = {
+            潮汐夏萤火夜: [f.market, "shallow", "seed-keeper"],
+            暖炉秋点心夜: [f.market, "pastry-shop", "pastry-chef"],
+            星光冬灯塔夜: [f.post, "lighthouse", "post-keeper"],
+            花信春茶会: [f.market, "tea-stall", "seed-keeper"],
+          };
+          const [place, anchor, cohost] = expected[gathering.label];
+          assert.equal(gathering.anchor, anchor);
+          const npcs = astralNpcViews(world.db, place);
+          for (const host of ["tea-host", cohost]) {
+            const npc = npcs.find(({ id }) => id === host);
+            assert.deepEqual(
+              [npc?.anchor, npc?.at, !npc?.journey],
+              [anchor, gathering.at, true],
+              `${gathering.label} at 19:00: ${host}`,
+            );
+          }
+        }
         rows.push({ wishes: astralWishes(world.db, at), gathering });
         assert.equal(
           world.db
@@ -573,46 +607,42 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
         id === "tea-host" && anchor === event.anchor && !journey,
     ),
   );
-  const call = (args, agent = a) => f.call(agent, "room_scene_view", args);
+  const call = (args, agent = a, conversation) =>
+    f.call(agent, "room_scene_view", args, conversation);
+  const publish = (photoId, agent = a) =>
+    call({ publishPhotoId: photoId }, agent, "@subject");
+  const captureRow = (id) =>
+    f.db().prepare("SELECT * FROM astral_gathering_photos WHERE id=?").get(id);
   const photo = await call({ type: "current" });
   const [info, pixels] = photo.content;
   const parsed = JSON.parse(info.text);
   assert.equal(parsed.imageAvailable, true);
   assert.ok(parsed.photoId);
+  assert.match(parsed.notice, /@subject 主人格会话/);
   assert.doesNotMatch(info.text, /"members"|"group"/);
-  const row = f
-    .db()
-    .prepare("SELECT members FROM astral_gathering_photos WHERE id=?")
-    .get(parsed.photoId);
+  const row = captureRow(parsed.photoId);
   assert.deepEqual(
     JSON.parse(row.members).filter((name) => name.startsWith("resident:")),
     ["resident:" + a, "resident:" + b],
   );
   const png = Buffer.from(pixels.data, "base64");
   assert.equal(png.subarray(1, 4).toString(), "PNG");
-  const gazette = () => astralGazette(f.runtime, { offset: 0 });
+  const gazette = () => astralGazette(f.runtime, {});
   assert.deepEqual(gazette().photos, []);
   assert.throws(
-    () => astralGazette(f.runtime, { offset: 0, photoId: parsed.photoId }),
+    () => astralGazette(f.runtime, { photoId: parsed.photoId }),
     /HOME_SOURCE_DENIED/,
   );
   await assert.rejects(
-    call({ publishPhotoId: parsed.photoId }, b),
-    /HOME_SOURCE_DENIED/,
+    call({ publishPhotoId: parsed.photoId }),
+    /HOME_WRITE_DENIED/,
   );
-  const protectedCtx = context(f.runtime, a, "@subject");
-  protectedCtx.privateRead.add("operations:fixture");
-  await assert.rejects(
-    f.runtime.callTool(protectedCtx, "room_scene_view", {
-      publishPhotoId: parsed.photoId,
-    }),
-    /HOME_SOURCE_DENIED/,
+  await assert.rejects(publish(parsed.photoId, b), /HOME_SOURCE_DENIED/);
+  const other = JSON.parse(
+    (await call({ type: "current" }, b)).content[0].text,
   );
-  const privateRoom = await call({ type: "room" }, b);
-  assert.equal(JSON.parse(privateRoom.content[0].text).photoId, undefined);
-  const post = { publishPhotoId: parsed.photoId };
-  assert.equal((await call(post)).published, true);
-  assert.equal((await call(post)).published, true);
+  assert.equal((await publish(parsed.photoId)).published, true);
+  assert.equal((await publish(parsed.photoId)).published, true);
   const result = gazette();
   assert.deepEqual(result.photos, [{ id: parsed.photoId, title: event.label }]);
   assert.equal(
@@ -624,6 +654,53 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
     /mediaId|generation|members|islandSource|blueprint|agent-0|agent-1/,
   );
   assert.deepEqual(gazette(), result);
+
+  // Recreate the first Draft's schema, then reopen it through normal world storage.
+  const db = f.db();
+  const historical = [captureRow(parsed.photoId), captureRow(other.photoId)];
+  withImmediateTransaction(db, () =>
+    db.exec(`
+    ALTER TABLE astral_gathering_photos RENAME TO fixture_original;
+    CREATE TABLE astral_gathering_photos(
+      id TEXT PRIMARY KEY, owner TEXT NOT NULL, generation TEXT NOT NULL, media_id TEXT NOT NULL,
+      place_id TEXT NOT NULL REFERENCES places, cycle INTEGER NOT NULL, at_ms INTEGER NOT NULL,
+      members TEXT NOT NULL CHECK(json_valid(members)), published INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(owner,generation,media_id,cycle)
+    );
+    INSERT INTO astral_gathering_photos (rowid,id,owner,generation,media_id,place_id,cycle,at_ms,members,published)
+      SELECT capture_seq,id,owner,generation,media_id,place_id,cycle,at_ms,members,published FROM fixture_original;
+    DROP TABLE fixture_original;
+  `),
+  );
+  f.runtime.gaia.close();
+  f.advance(row.at_ms + 6000);
+  assert.deepEqual(
+    historical.map(({ id }) => captureRow(id)),
+    historical,
+  );
+
+  const secondCapture = await call({ type: "current" });
+  const second = JSON.parse(secondCapture.content[0].text);
+  assert.deepEqual(Buffer.from(secondCapture.content[1].data, "base64"), png);
+  assert.equal(second.mediaId, parsed.mediaId);
+  assert.notEqual(second.photoId, parsed.photoId);
+  const secondRow = captureRow(second.photoId);
+  assert.equal(secondRow.at_ms, row.at_ms + 6000);
+  assert.equal(secondRow.members, row.members);
+  assert.equal(secondRow.published, 0);
+  assert.deepEqual(
+    astralGazette(f.runtime, { beforePhoto: secondRow.capture_seq }).photos,
+    [],
+  );
+  assert.deepEqual(captureRow(parsed.photoId), historical[0]);
+  assert.deepEqual(gazette().photos, result.photos);
+  assert.equal((await publish(parsed.photoId)).published, true);
+  assert.equal(
+    gazette().entries.filter(({ text }) => text.includes("岸边合影")).length,
+    1,
+  );
+  const privateRoom = await call({ type: "room" }, b);
+  assert.equal(JSON.parse(privateRoom.content[0].text).photoId, undefined);
   const publicImage = await fetch(
     url + `/api/home-astral-gazette?photoId=${parsed.photoId}`,
     { headers: { "x-admin-token": token } },
@@ -662,11 +739,187 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
       .label,
     event.label,
   );
-  f.runtime.media.put(a, png, "image/png", { protectedOperations: true });
-  assert.deepEqual(gazette().photos, []);
-  assert.throws(
-    () => astralGazette(f.runtime, { offset: 0, photoId: parsed.photoId }),
+
+  await publish(other.photoId, b);
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await open.click();
+  const imageButton = dialog.getByRole("button", {
+    name: "查看合影 · " + event.label,
+  });
+  await imageButton.nth(1).waitFor();
+  const setPublishing = async (publishing) => {
+    const next = structuredClone(f.runtime.config);
+    next.agents.find(({ id }) => id === a).home.publishing = publishing;
+    await f.runtime.changeConfig(next, f.runtime.configStore.revision);
+  };
+  const photoRequest = (id) => (requestUrl) =>
+    requestUrl.pathname === "/api/home-astral-gazette" &&
+    requestUrl.searchParams.get("photoId") === id;
+  const listed = gazette().photos;
+  const later = dialog
+    .locator("figure")
+    .nth(listed.findIndex(({ id }) => id === other.photoId));
+  await setPublishing(false);
+  const denied = page.waitForResponse((response) =>
+    photoRequest(parsed.photoId)(new URL(response.url())),
+  );
+  await dialog
+    .locator("figure")
+    .nth(listed.findIndex(({ id }) => id === parsed.photoId))
+    .getByRole("button")
+    .click();
+  const deniedImage = await denied;
+  assert.equal(deniedImage.status(), 403);
+  assert.equal((await deniedImage.json()).error, "HOME_SOURCE_DENIED");
+  await dialog.getByText("这张合影暂不可见").waitFor();
+  await dialog.getByText(/岸边合影/).waitFor();
+
+  await page.route(
+    photoRequest(other.photoId),
+    (route) =>
+      route.fulfill({
+        status: 403,
+        json: { error: "CROSS_ORIGIN" },
+      }),
+    { times: 1 },
+  );
+  await later.getByRole("button").click();
+  await dialog.getByText("暂时无法查看这张合影。").waitFor();
+  assert.equal(await dialog.getByText("这张合影暂不可见").count(), 1);
+  await later.getByRole("button").click();
+  assert.ok(
+    await later.getByRole("img").evaluate((image) => image.naturalWidth > 0),
+  );
+  if (directory)
+    await page.screenshot({
+      path: join(directory, "05-gazette-revoked-image.png"),
+    });
+
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await open.click();
+  await page.route(
+    photoRequest(other.photoId),
+    (route) =>
+      route.continue({
+        headers: {
+          ...route.request().headers(),
+          "x-admin-token": "fixture-expired",
+        },
+      }),
+    { times: 1 },
+  );
+  const expired = page.waitForResponse((response) =>
+    photoRequest(other.photoId)(new URL(response.url())),
+  );
+  await imageButton.click();
+  assert.equal((await expired).status(), 401);
+  await page.getByText("登录已失效或当前没有权限。", { exact: true }).waitFor();
+  assert.equal(await dialog.count(), 0);
+
+  await setPublishing(true);
+  const protectedCtx = context(f.runtime, a, "@subject");
+  protectedCtx.privateRead.add("operations:fixture");
+  await assert.rejects(
+    f.runtime.callTool(protectedCtx, "room_scene_view", {
+      publishPhotoId: second.photoId,
+    }),
     /HOME_SOURCE_DENIED/,
   );
+  assert.equal(captureRow(second.photoId).published, 0);
+  f.runtime.media.put(a, png, "image/png", { protectedOperations: true });
+  assert.deepEqual(
+    gazette().photos.map(({ id }) => id),
+    [other.photoId],
+  );
+  assert.throws(
+    () => astralGazette(f.runtime, { photoId: parsed.photoId }),
+    /HOME_SOURCE_DENIED/,
+  );
+
+  // Publish tied captures using the existing image, then insert one newer record per stream mid-read.
+  const addPhoto = async (at) => {
+    const id = storeGatheringCapture(f.db(), {
+      owner: b,
+      generation: historical[1].generation,
+      mediaId: other.mediaId,
+      place: f.market,
+      group: { at, cycle: event.cycle, members: JSON.parse(row.members) },
+    });
+    await publish(id, b);
+    return id;
+  };
+  for (let i = 0; i < 18; i++) await addPhoto(row.at_ms);
+  const originalPhotos = f
+    .db()
+    .prepare(
+      `SELECT id FROM astral_gathering_photos
+    WHERE published=1 AND owner=? ORDER BY at_ms DESC,capture_seq DESC`,
+    )
+    .all(b)
+    .map(({ id }) => id);
+  const originalEntries = astralChronicle(f.db(), { limit: 100 });
+  const readList = async (click) => {
+    const received = page.waitForResponse((response) => {
+      const target = new URL(response.url());
+      return (
+        target.pathname === "/api/home-astral-gazette" &&
+        !target.searchParams.has("photoId")
+      );
+    });
+    await click();
+    const response = await received;
+    assert.equal(response.status(), 200);
+    return {
+      data: await response.json(),
+      params: new URL(response.url()).searchParams,
+    };
+  };
+  await page.reload();
+  const { data: firstPage } = await readList(() => open.click());
+  withImmediateTransaction(f.db(), () =>
+    addPage(
+      f.db(),
+      row.at_ms,
+      "fixture-gazette-new-page",
+      null,
+      "翻页间新镇志。",
+    ),
+  );
+  const newEntry = astralChronicle(f.db(), { limit: 1 })[0];
+  const newPhoto = await addPhoto(row.at_ms);
+  const pages = [firstPage];
+  const more = dialog.getByRole("button", { name: "继续翻阅" });
+  for (let index = 0; index < 2; index++) {
+    const cursor = pages.at(-1).next;
+    const { data, params } = await readList(() => more.click());
+    assert.deepEqual(
+      Object.fromEntries(params),
+      Object.fromEntries(new URLSearchParams(cursor)),
+    );
+    pages.push(data);
+  }
+  assert.equal(pages[1].next.beforeEntry, undefined);
+  assert.equal(typeof pages[1].next.beforePhoto, "number");
+  assert.deepEqual(pages[2].entries, []);
+  assert.equal(pages[2].next, null);
+  assert.deepEqual(
+    pages.flatMap(({ photos }) => photos.map(({ id }) => id)),
+    originalPhotos,
+  );
+  assert.deepEqual(
+    pages.flatMap(({ entries }) => entries),
+    originalEntries,
+  );
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  const { data: reopened } = await readList(() => open.click());
+  assert.equal(reopened.photos[0].id, newPhoto);
+  assert.deepEqual(reopened.entries[0], newEntry);
+
+  // A chronicle-only continuation must never restart the exhausted photo list.
+  const entriesOnly = await fetch(
+    url + "/api/home-astral-gazette?beforeEntry=" + newEntry.seq,
+    { headers: { "x-admin-token": token } },
+  );
+  assert.deepEqual((await entriesOnly.json()).photos, []);
   assert.equal(f.calls(), 0);
 });

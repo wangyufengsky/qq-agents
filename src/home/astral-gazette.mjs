@@ -18,11 +18,12 @@ export function storeGatheringCapture(
   db,
   { owner, generation, mediaId, place, group },
 ) {
+  const id = randomUUID();
   db.prepare(
-    `INSERT OR IGNORE INTO astral_gathering_photos
+    `INSERT INTO astral_gathering_photos
     (id,owner,generation,media_id,place_id,cycle,at_ms,members) VALUES(?,?,?,?,?,?,?,?)`,
   ).run(
-    randomUUID(),
+    id,
     owner,
     generation,
     mediaId,
@@ -31,14 +32,7 @@ export function storeGatheringCapture(
     group.at,
     JSON.stringify(group.members),
   );
-  return String(
-    db
-      .prepare(
-        `SELECT id FROM astral_gathering_photos
-    WHERE owner=? AND generation=? AND media_id=? AND cycle=?`,
-      )
-      .get(owner, generation, mediaId, group.cycle)?.id,
-  );
+  return id;
 }
 
 /** @param {any} runtime @param {Photo} row */
@@ -69,15 +63,9 @@ function requirePublicSource(runtime, row) {
 
 /** @param {any} runtime @param {any} ctx @param {string} id */
 export function publishGatheringPhoto(runtime, ctx, id) {
-  const a = runtime.home.rooms.authorize(ctx);
+  const a = runtime.home.rooms.authorize(ctx, true);
   runtime.home.rooms.assertNoProtectedSource(ctx);
-  if (
-    runtime.configChanging ||
-    runtime.updateMaintenance ||
-    runtime.maintenance.active ||
-    a.home.sceneView?.enabled !== true
-  )
-    throw Error("HOME_WRITE_DENIED");
+  if (a.home.sceneView?.enabled !== true) throw Error("HOME_WRITE_DENIED");
   const db = /** @type {Db} */ (runtime.gaia.layoutDatabase());
   return withImmediateTransaction(db, () => {
     const row = /** @type {Photo|undefined} */ (
@@ -115,8 +103,8 @@ export function publishGatheringPhoto(runtime, ctx, id) {
   });
 }
 
-/** @param {any} runtime @param {{offset:number,photoId?:string}} query */
-export function astralGazette(runtime, { offset, photoId }) {
+/** @param {any} runtime @param {{beforeEntry?:number,beforePhoto?:number,photoId?:string}} query */
+export function astralGazette(runtime, { beforeEntry, beforePhoto, photoId }) {
   return runtime.gaia.readLayoutSnapshot(() => {
     const db = /** @type {Db} */ (runtime.gaia.layoutDatabase());
     if (photoId) {
@@ -132,18 +120,43 @@ export function astralGazette(runtime, { offset, photoId }) {
       requirePublicSource(runtime, row);
       return { png: runtime.media.read(row.owner, row.media_id).data };
     }
-    const photos = /** @type {Photo[]} */ (
-      db
-        .prepare(
-          `SELECT id,owner,generation,media_id,place_id,cycle,at_ms
-      FROM astral_gathering_photos WHERE published=1 ORDER BY at_ms DESC,id DESC LIMIT 9 OFFSET ?`,
-        )
-        .all(offset)
-    );
-    const entries = astralChronicle(db, { offset, limit: 9 });
+    const firstPage = beforeEntry === undefined && beforePhoto === undefined;
+    const photoPosition = beforePhoto === undefined ? [] : [beforePhoto];
+    const pageSize = 8;
+    const photos =
+      firstPage || beforePhoto !== undefined
+        ? /** @type {(Photo & {capture_seq:number})[]} */ (
+            db
+              .prepare(
+                `SELECT capture_seq,id,owner,generation,media_id,place_id,cycle,at_ms
+              FROM astral_gathering_photos
+              WHERE published=1 ${
+                photoPosition.length
+                  ? `AND (at_ms,capture_seq)<(
+                SELECT at_ms,capture_seq FROM astral_gathering_photos WHERE capture_seq=? AND published=1
+              )`
+                  : ""
+              }
+              ORDER BY at_ms DESC,capture_seq DESC LIMIT ?`,
+              )
+              .all(...photoPosition, pageSize + 1)
+          )
+        : [];
+    const entries =
+      firstPage || beforeEntry !== undefined
+        ? astralChronicle(db, { before: beforeEntry, limit: pageSize + 1 })
+        : [];
+    const next = {
+      ...(entries.length > pageSize && {
+        beforeEntry: entries[pageSize - 1].seq,
+      }),
+      ...(photos.length > pageSize && {
+        beforePhoto: photos[pageSize - 1].capture_seq,
+      }),
+    };
     return {
-      entries: entries.slice(0, 8),
-      photos: photos.slice(0, 8).flatMap((row) => {
+      entries: entries.slice(0, pageSize),
+      photos: photos.slice(0, pageSize).flatMap((row) => {
         try {
           requirePublicSource(runtime, row);
         } catch (error) {
@@ -153,8 +166,7 @@ export function astralGazette(runtime, { offset, photoId }) {
         }
         return [{ id: row.id, title: astralGatheringLabel(row.cycle) }];
       }),
-      nextOffset:
-        Math.max(entries.length, photos.length) > 8 ? offset + 8 : null,
+      next: Object.keys(next).length ? next : null,
     };
   });
 }

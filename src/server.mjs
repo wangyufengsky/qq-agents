@@ -911,12 +911,8 @@ export function createServer({
         if (req.method !== "GET") return deny("METHOD", 405);
         const query = z
           .strictObject({
-            offset: z.coerce
-              .number()
-              .int()
-              .nonnegative()
-              .max(Number.MAX_SAFE_INTEGER - 8)
-              .default(0),
+            beforeEntry: z.coerce.number().int().positive().optional(),
+            beforePhoto: z.coerce.number().int().positive().optional(),
             photoId: z.uuid().optional(),
           })
           .parse(Object.fromEntries(url.searchParams));
