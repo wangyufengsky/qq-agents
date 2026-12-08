@@ -181,6 +181,117 @@ test(
 );
 
 test(
+  "Chromium refits a town that becomes empty between polls",
+  { timeout: 90_000 },
+  async (t) => {
+    let executablePath;
+    try {
+      executablePath = findScreenshotBrowser();
+    } catch {
+      t.skip("local Chromium unavailable");
+      return;
+    }
+    const { runtime } = setup(t, 2, () => new Date("2026-06-15T12:00:00Z"));
+    runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
+    const blueprints = loadAstralContent().blueprints;
+    const publish = (placeId, blueprint, expectedRevision) =>
+      savePublicBlueprint(runtime, {
+        placeId,
+        blueprint,
+        expectedRevision,
+        requestId: randomUUID(),
+      });
+    const reef = newIsland(runtime, "测试观星礁");
+    publish(reef, blueprints.get("stargazing-reef"), 0);
+    const token = "test-admin-token-placeholder";
+    const server = createServer({ runtime, token });
+    const base = "http://127.0.0.1:" + (await server.listen()) + "/home-space/";
+    t.after(() => server.close());
+    const browser = await chromium.launch({ executablePath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 560 },
+      reducedMotion: "reduce",
+    });
+    await page.addInitScript(
+      (value) => window.sessionStorage.setItem("qq-unified-token", value),
+      token,
+    );
+    await page.goto(base);
+    const map = page.locator("#astral-map");
+    const plane = page.locator("#astral-plane");
+    const islands = plane.locator(".astral-island");
+    const camera = () => plane.evaluate((node) => node.style.transform);
+    const town = page.locator('.astral-views [data-view="town"]');
+    await town.click();
+    assert.deepEqual(
+      await islands.evaluateAll((nodes) =>
+        nodes.map((node) => node.dataset.placeId),
+      ),
+      [reef],
+    );
+    const initiallyFitted = await camera();
+    await map.press("ArrowRight");
+    await map.press("-");
+    const reefCamera = await camera();
+    assert.notEqual(reefCamera, initiallyFitted);
+
+    publish(reef, null, 1);
+    const empty = page.getByText("这个视角暂时没有场所。", { exact: true });
+    await empty.waitFor({ timeout: 20_000 });
+    assert.equal(await islands.count(), 0);
+    assert.equal(await camera(), reefCamera);
+
+    const emptyRoutes = await plane.locator(".astral-routes").elementHandle();
+    const market = newIsland(runtime, "潮汐市集");
+    // The second snapshot includes the new vector island, which is still outside town.
+    await page.waitForFunction((node) => !node.isConnected, emptyRoutes, {
+      timeout: 20_000,
+    });
+    assert.equal(await empty.isVisible(), true);
+    assert.equal(await islands.count(), 0);
+    assert.equal(await camera(), reefCamera);
+
+    const blueprint = structuredClone(blueprints.get("tide-market"));
+    publish(market, blueprint, 0);
+    const island = plane.locator(`[data-place-id="${market}"]`);
+    await island.waitFor({ state: "attached", timeout: 20_000 });
+    assert.equal(await town.getAttribute("aria-pressed"), "true");
+    assert.equal(await islands.count(), 1);
+    const viewport = await map.boundingBox();
+    const first = await island.boundingBox();
+    const directory = process.env.XINGYU_SCREENSHOT_DIR;
+    if (directory) {
+      await mkdir(directory, { recursive: true });
+      await page.screenshot({
+        path: path.join(directory, "wave5-town-refilled.png"),
+      });
+    }
+    assert.ok(
+      first.x >= viewport.x &&
+        first.y >= viewport.y &&
+        first.x + first.width <= viewport.x + viewport.width &&
+        first.y + first.height <= viewport.y + viewport.height,
+      `Refilled town island ${JSON.stringify(first)} is outside ${JSON.stringify(viewport)}`,
+    );
+
+    const refitted = await camera();
+    await map.press("ArrowLeft");
+    await map.press("-");
+    const manual = await camera();
+    assert.notEqual(manual, refitted);
+    const previous = await island.elementHandle();
+    blueprint.objects[0].name = "持续小镇的摆件";
+    publish(market, blueprint, 1);
+    await page.waitForFunction((node) => !node.isConnected, previous, {
+      timeout: 20_000,
+    });
+    assert.equal(await islands.count(), 1);
+    assert.deepEqual(await camera(), manual);
+  },
+);
+
+test(
   "Wave 5 Chromium keeps place scenes and chart views isolated",
   { timeout: 60_000 },
   async (t) => {

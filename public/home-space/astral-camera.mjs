@@ -143,8 +143,6 @@ export function createAstralCamera({
     if (worldPage.hidden || !map.clientWidth || !map.clientHeight) return;
     stopCameraMotion();
     const before = plane.style.transform;
-    // Keep a requested fit pending until the selected region has an island.
-    fitted = true;
     if (!positions.size) return;
     const box = [...positions.values()].reduce(
       (bounds, { x, y }) => ({
@@ -165,6 +163,7 @@ export function createAstralCamera({
       y: map.clientHeight / 2 - ((box.top + box.bottom) / 2) * scale,
       scale,
     };
+    fitted = true;
     updateCamera();
     if (animate && !reduceMotion.matches && before) {
       const motion = plane.animate(
@@ -224,6 +223,8 @@ export function createAstralCamera({
     startPositions = restorePositions(arrange(mapPlaces, marketId, town));
     const arranged = restorePositions(startPositions, manual);
     positions = new Map([...arranged].filter(([id]) => visibleIslands.has(id)));
+    // An empty region needs a new fit when it next receives an island.
+    if (!positions.size) fitted = true;
     for (const button of views) {
       button.setAttribute("aria-pressed", String(button.dataset.view === view));
       button.disabled = !mapPlaces.length;
