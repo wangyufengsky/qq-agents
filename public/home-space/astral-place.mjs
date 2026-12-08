@@ -398,6 +398,8 @@ export function createAstralPlace({
     holds.append(...reservations);
     npcDetails.replaceChildren(head, status);
     if (model.sign) npcDetails.append(element("p", {}, model.sign));
+    if (model.offer?.purchased)
+      npcDetails.append(element("p", {}, "这趟已买过一份。"));
     if (!model.local)
       npcDetails.append(
         element(
@@ -899,14 +901,12 @@ export function createAstralPlace({
       const more = element("button", { type: "button" }, "更多作品");
       const load = async () => {
         more.disabled = true;
-        const page = await post("/api/home-stories", {
-          kind: "list",
-          shelf: "library",
-          offset,
-        });
+        const page = await command({ operation: "books", offset });
         for (const item of page.items)
           book.append(element("option", { value: item.id }, item.title));
         send.disabled = !book.options.length;
+        if (!book.options.length && !bottle?.text)
+          status.textContent = "书房还没有入馆作品，等新书上架后再来投瓶。";
         offset = page.nextOffset;
         more.hidden = offset === null;
         more.disabled = false;

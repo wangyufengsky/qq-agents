@@ -54,7 +54,7 @@ const growth = {
     offset: [2, 3],
     count: 1,
     label: "邮局防风灯",
-    note: "海風送晚，老邮差守着灯塔点起远岸暖光。",
+    note: "海风送晚，老邮差守着灯塔点起远岸暖光。",
   },
   starlight: {
     base: "star-dais",

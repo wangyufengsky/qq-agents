@@ -4170,6 +4170,51 @@ test("merchant sales are per visit and an old successful receipt cannot debit la
   );
   assert.equal(merchant.state, "trade");
   assert.equal(merchant.visitId, 2);
+  for (const agent of [a, b]) await f.move(agent, "tide-market/seed-shop");
+  const offer = async (agent) => {
+    const seen = await f.call(agent, "gaia_observe", {
+      detail: "l1",
+      focus: "npc",
+    });
+    const full = await f.call(agent, "gaia_observe", { detail: "full" });
+    return {
+      npc: seen.npcs.find(({ id }) => id === "sea-merchant"),
+      actions: full.availableActions.filter(
+        ({ target }) => target === "sea-merchant",
+      ),
+      brief: seen.seen.npcs.find(({ id }) => id === "sea-merchant"),
+    };
+  };
+  const firstBuyer = await offer(a);
+  const buyAction = firstBuyer.actions.find(
+    ({ operation }) => operation === "buy",
+  );
+  assert.equal(buyAction.vendorVisitId, 2);
+  assert.equal(firstBuyer.brief.visitId, 2);
+  assert.ok(
+    !firstBuyer.actions.some(({ operation }) => operation === "reserve"),
+  );
+  assert.equal((await f.act(a, buyAction)).status, "succeeded");
+  const after = await offer(a);
+  assert.equal(after.npc.offer.purchased, true);
+  assert.ok(
+    !after.actions.some(
+      ({ operation }) => operation === "buy" || operation === "reserve",
+    ),
+  );
+  assert.ok(
+    (await offer(b)).actions.some(({ operation }) => operation === "buy"),
+  );
+  const card = () => {
+    const atlas = astralWorld(runtime);
+    return buildNpcCardModel(
+      atlas,
+      atlas.places.find(({ id }) => id === f.island),
+      "sea-merchant",
+    );
+  };
+  assert.equal(card().actions.buy, true);
+  assert.equal(Object.hasOwn(card().actions, "reserve"), false);
   const buy = {
     action: "npc.interact",
     target: "sea-merchant",
@@ -4182,6 +4227,8 @@ test("merchant sales are per visit and an old successful receipt cannot debit la
   const first = await counter(buy);
   assert.equal(first.status, "succeeded");
   assert.equal(first.cropId, "strawberry");
+  assert.equal(card().actions.buy, false);
+  assert.equal(card().offer.purchased, true);
   assert.deepEqual(await counter(buy), first);
   assert.equal(
     (await counter({ ...buy, requestId: randomUUID() })).reason,
@@ -4216,4 +4263,146 @@ test("merchant sales are per visit and an old successful receipt cannot debit la
     ).offer.quantity,
     4,
   );
+});
+
+test("resident postal tools list actual library entries, reject a walking dispatch, and replay a claimed card", async (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  runtime.agent(a).subject.enabled = true;
+  runtime.agent(a).tools.push("story_circle");
+  const { placeId } = saveAstralTopology(runtime, {
+    action: "install-post",
+    preview: false,
+  });
+  const story = (args) =>
+    runtime.callTool(context(runtime, a, "@subject"), "story_circle", {
+      ...args,
+      requestId: randomUUID(),
+    });
+  const title = "海岸巡记";
+  const { bookId } = await story({
+    kind: "open",
+    title,
+    text: "潮水贴着北岸。",
+  });
+  const ending = await story({
+    kind: "ending",
+    bookId,
+    revision: 1,
+    text: "陆地传来钟声。",
+  });
+  await story({
+    kind: "publish",
+    bookId,
+    revision: 1,
+    endingId: ending.id,
+    title,
+    synopsis: "一卷海岸见闻。",
+  });
+  await story({ kind: "open", title: "还在写的手稿", text: "未入馆。" });
+  const world = f.world();
+  const post = (operation, args) =>
+    runtime.withContext(a, "@world", (ctx) => {
+      ctx.worldTurn = { world, presence: world.residentPresence(a) };
+      return runtime.callTool(ctx, "gaia_act", {
+        action: "astral.post",
+        operation,
+        ...args,
+      });
+    });
+  const reach = await f.move(a, placeId + "/postbox", "walk");
+  assert.equal(reach.status, "running");
+  const due = () =>
+    world.db.prepare("SELECT due_ms FROM astral_avatar_journeys").get().due_ms;
+  f.advance(due());
+  assert.equal(world.residentPresence(a).placeId, placeId);
+  const books = await post("books");
+  assert.deepEqual(books, { items: [{ id: bookId, title }], nextOffset: null });
+  const write = {
+    requestId: randomUUID(),
+    bookId: books.items[0].id,
+    motif: "lighthouse",
+  };
+  const walk = await f.move(a, placeId + "/bottle-shore", "walk");
+  assert.equal(walk.status, "running");
+  await assert.rejects(post("send", write), /GAIA_ACTIVITY_BUSY/);
+  f.advance(due());
+  const sent = await post("send", write);
+  assert.equal(sent.bottle.status, "sailing");
+  assert.deepEqual(await post("read"), sent);
+  assert.deepEqual(await post("send", write), sent);
+  f.advance(sent.bottle.dueMs);
+  const claim = { requestId: randomUUID(), bottleId: sent.bottle.id };
+  const received = await post("claim", claim);
+  assert.equal(received.bottle.status, "claimed");
+  assert.deepEqual(received.bottle.book, { id: bookId, title });
+  assert.deepEqual(await post("claim", claim), received);
+  assert.deepEqual(await post("read"), received);
+  runtime.agent(a).tools = runtime
+    .agent(a)
+    .tools.filter((tool) => tool !== "story_circle");
+  assert.equal((await post("claim", claim)).bottle.book, undefined);
+  await assert.rejects(post("books"), /GAIA_TARGET_UNAVAILABLE/);
+  assert.equal(
+    world.db.prepare("SELECT count(*) AS n FROM astral_post_experiences").get()
+      .n,
+    1,
+  );
+});
+
+test("the post expansion validates the old inn and a departed traveler releases the pier tile", (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  const { street } = saveAstralTopology(runtime, {
+    action: "install-town",
+    preview: false,
+  });
+  const save = (placeId, blueprint, expectedRevision, preview = false) =>
+    savePublicBlueprint(
+      runtime,
+      { placeId, blueprint, expectedRevision, requestId: randomUUID() },
+      { preview },
+    );
+  const host = new HomeStore(f.world().db);
+  const read = (place) => host.read(publicBlueprintKey(place), null);
+  const original = read(street).layout;
+  const withoutInn = {
+    ...original,
+    anchors: original.anchors.filter(({ id }) => id !== "tide-inn"),
+  };
+  save(street, withoutInn, 1);
+  const install = (preview) =>
+    saveAstralTopology(runtime, { action: "install-post", preview });
+  assert.deepEqual(install(true), { status: "blocked", missing: ["tide-inn"] });
+  assert.deepEqual(install(false), {
+    status: "blocked",
+    missing: ["tide-inn"],
+  });
+  assert.equal(read(street).layoutRevision, 2);
+  assert.equal(
+    f
+      .world()
+      .db.prepare("SELECT count(*) AS n FROM astral_post_expansion")
+      .get().n,
+    0,
+  );
+  save(street, original, 2);
+  assert.equal(install(true).status, "ready");
+  const { placeId: post } = install(false);
+  const changed = structuredClone(read(post).layout);
+  changed.anchors.find(({ id }) => id === "post-pier").at = [1, 6];
+  changed.base.rows[6] = "~" + changed.base.rows[6].slice(1);
+  assert.doesNotThrow(() => save(post, changed, 1, true));
+  f.advance(DAY + 8 * HOUR + 180_000);
+  assert.throws(() => save(post, changed, 1, true), /HOME_SCENE_INVALID/);
+  for (let day = 1; day <= 4; day++) f.advance(day * DAY + 14 * HOUR);
+  assert.equal(
+    f
+      .world()
+      .db.prepare("SELECT activity FROM astral_npcs WHERE id='sea-poet'")
+      .get().activity,
+    "away",
+  );
+  assert.doesNotThrow(() => save(post, changed, 1, true));
+  assert.equal(save(post, changed, 1).blueprintRevision, 2);
 });

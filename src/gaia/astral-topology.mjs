@@ -218,6 +218,20 @@ function installPost(runtime, db, preview) {
     return { status: "blocked", missing: ["pier"] };
   const name = "流光灯塔邮局";
   const installedTown = townExpansion(db);
+  if (installedTown) {
+    const street = astralBlueprintAt(db, installedTown.street);
+    const gate = street?.anchors.find(
+      ({ id }) => id === street.access.entry,
+    )?.at;
+    const inn = street?.anchors.find(({ id }) => id === "tide-inn")?.at;
+    if (
+      !street ||
+      !gate ||
+      !inn ||
+      !pixelPath(pixelWalkable(street), gate, inn)
+    )
+      return { status: "blocked", missing: ["tide-inn"] };
+  }
   if (!installedTown) {
     const ready = installTown(runtime, db, true);
     if (ready.status === "blocked") return ready;

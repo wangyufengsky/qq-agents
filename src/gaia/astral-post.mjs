@@ -11,6 +11,7 @@ import {
 import { npcEvent, recordNpcNews } from "./astral-npc-life.mjs";
 import { postExpansion } from "./astral-topology-store.mjs";
 import { DAY } from "./ecology-cultivated.mjs";
+import { StoryCircle } from "../home/story-circle.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
 
 export const astralPostSchema = `
@@ -42,6 +43,12 @@ const requestId = z.string().regex(worldRequestIdPattern);
 const motif = z.enum(["lighthouse", "sail", "shore"]);
 
 export const astralPostCommand = z.discriminatedUnion("operation", [
+  z.strictObject({
+    action: z.literal("astral.post"),
+    operation: z.literal("books"),
+    query: z.string().trim().max(80).default(""),
+    offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  }),
   z.strictObject({
     action: z.literal("astral.post"),
     operation: z.literal("read"),
@@ -119,6 +126,25 @@ export function astralPost(db, actor, action, settle) {
   const post = postExpansion(db);
   if (!post || actor.place !== post.place)
     throw Error("GAIA_TARGET_UNAVAILABLE");
+  if (action.operation === "books") {
+    if (!actor.canRead) throw Error("GAIA_TARGET_UNAVAILABLE");
+    const page =
+      /** @type {{items:{id:string,title:string}[],nextOffset:number|null}} */ (
+        new StoryCircle(() => db).read(
+          { key: actor.owner },
+          {
+            kind: "list",
+            shelf: "library",
+            query: action.query,
+            offset: action.offset,
+          },
+        )
+      );
+    return {
+      items: page.items.map(({ id, title }) => ({ id, title })),
+      nextOffset: page.nextOffset,
+    };
+  }
   if (action.operation === "read") {
     const active = /** @type {Bottle|undefined} */ (
       db

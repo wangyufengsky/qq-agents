@@ -192,6 +192,7 @@ export function openAstralTopology({
             "north-entry": "市集北口",
             "old-elm": "榆树桥口",
             pier: "南码头",
+            "tide-inn": "宿街潮汐小客栈",
           };
           status.textContent =
             "请在图纸中补齐这些位置或步行通路。 " +

@@ -32,12 +32,23 @@ export function buildNpcCardModel(world, place, id) {
     local && ["trade", "resting"].includes(npc.state) && !world.marketPaused;
   const trading = open && npc.offer?.sellable;
   const hold = npc.holds?.find(({ status }) => status === "held");
+  const localState =
+    id === "post-keeper"
+      ? {
+          watching: "在灯塔值守",
+          hosting:
+            npc.anchor === "bottle-shore" ? "在浅滩巡看" : "在邮局照看邮件",
+        }[npc.state]
+      : npc.visitId
+        ? { hosting: "在岛上走走", leaving: "准备离港" }[npc.state]
+        : undefined;
   const state =
-    npc.state === "trade" && npc.anchor === "tea-stall"
+    localState ??
+    (npc.state === "trade" && npc.anchor === "tea-stall"
       ? "茶摊代售"
       : npc.state === "trade" && location.kind === "garden"
         ? "花园巡摊"
-        : stateLabels[npc.state];
+        : stateLabels[npc.state]);
   return {
     id,
     visitId: npc.visitId,
@@ -64,11 +75,12 @@ export function buildNpcCardModel(world, place, id) {
             talk: local && npc.talkable && !world.marketPaused,
             ...(local && npc.snack && { taste: open && npc.snack.available }),
             ...(npc.offer && {
-              reserve:
-                !npc.visitId &&
-                trading &&
-                !hold &&
-                !npc.holds?.some(({ status }) => status === "waiting"),
+              ...(!npc.visitId && {
+                reserve:
+                  trading &&
+                  !hold &&
+                  !npc.holds?.some(({ status }) => status === "waiting"),
+              }),
               buy: trading && npc.offer.quantity > 0,
               collect:
                 local &&

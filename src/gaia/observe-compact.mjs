@@ -30,7 +30,7 @@ import { signPalette } from "../../public/home-space/astral-sign-art.mjs";
 import { astralChronicle, astralGrowthView } from "./astral-town.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
+/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
 
 /** @param {Db} db @param {{place:{id:string},avatar:{id:string}}} view @param {string} agentId */
 export function localAstralView(db, view, agentId) {
@@ -301,11 +301,24 @@ export function compactAstralObservation(
         .slice(0, 4)
         .map(({ agentId, name }) => ({ id: agentId, name })),
       npcs: npcs.map(
-        ({ id, label, state, anchor, nearby, bubble, journey }) => ({
+        ({
           id,
           label,
           state,
           anchor,
+          nearby,
+          bubble,
+          journey,
+          visitId,
+          offer,
+        }) => ({
+          id,
+          label,
+          state,
+          anchor,
+          ...(nearby &&
+            visitId &&
+            offer && { visitId, ...(offer.purchased && { purchased: true }) }),
           ...(journey &&
             journey.kind === "wait" && {
               journey: { kind: journey.kind, to: journey.to, end: journey.end },

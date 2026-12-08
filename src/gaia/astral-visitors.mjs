@@ -62,6 +62,17 @@ export function astralVisit(db, id) {
   );
 }
 
+/** @param {Db} db @param {number} visitId @param {string} owner */
+export function astralVisitorPurchased(db, visitId, owner) {
+  return Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM astral_visitor_purchases WHERE cycle=? AND owner=?",
+      )
+      .get(visitId, owner),
+  );
+}
+
 /** @param {Db} db */
 export function astralInnPlaque(db) {
   const visit = astralVisit(db);

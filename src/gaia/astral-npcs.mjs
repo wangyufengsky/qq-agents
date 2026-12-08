@@ -10,6 +10,7 @@ import {
 } from "./astral-topology-store.mjs";
 import {
   astralVisit,
+  astralVisitorPurchased,
   checkInAstralVisitor,
   checkOutAstralVisitor,
   sailAstralVisitorAway,
@@ -894,8 +895,9 @@ export async function runAstralNpcTurn(runtime, world, admin) {
       if (!reply?.hold)
         reply = {
           ...reply,
-          text:
-            next.offer?.sellable && next.offer.quantity
+          text: next.offer?.purchased
+            ? "你这趟已经挑过一包了。"
+            : next.offer?.sellable && next.offer.quantity
               ? "铺里还有花籽，想挑一包吗？"
               : "花籽暂时卖完了，改天再来看看吧。",
         };
@@ -1654,6 +1656,10 @@ export function astralNpcViews(db, place, owner) {
           .get(id)
     );
     const crop = offer && settings?.crops[offer.cropId];
+    const purchased =
+      id === "sea-merchant" && visit && owner
+        ? astralVisitorPurchased(db, visit.cycle, owner)
+        : false;
     const holds =
       entry.trade && viewerHolds?.filter(({ npcId }) => npcId === id);
     const latest =
@@ -1727,9 +1733,8 @@ export function astralNpcViews(db, place, owner) {
             anchor,
           }),
         }),
-        ...(blueprint &&
-          entry.sprite &&
-          !blueprint.definitions.some(({ id }) => id === entry.sprite) && {
+        ...(entry.sprite &&
+          !blueprint?.definitions.some(({ id }) => id === entry.sprite) && {
             pixels: npcPixels(entry.sprite),
           }),
         ...(trip && {
@@ -1740,7 +1745,14 @@ export function astralNpcViews(db, place, owner) {
         ...(offer && {
           offer: {
             ...offer,
-            sellable: Boolean(crop && gardenSeedAvailable(crop)),
+            sellable: Boolean(
+              crop &&
+              gardenSeedAvailable(crop) &&
+              !purchased &&
+              (!visit ||
+                (visit.phase === "visiting" && clock < visit.return_ms)),
+            ),
+            ...(purchased && { purchased }),
             ...(crop && { name: crop.name, price: crop.seedPrice }),
           },
         }),
@@ -1768,24 +1780,20 @@ export function astralGardenNpcs(db, owner) {
 
 /** @param {string|undefined} sprite */
 function npcPixels(sprite) {
-  const { definitions, tiles, palette } = /** @type {PixelBlueprint} */ (
-    staticContent().blueprints.get("tide-market")
-  );
-  return (definitions.find(({ id }) => id === sprite)?.parts ?? []).flatMap(
-    ({ ref, at }) => {
-      const [frame] = tiles.find(({ id }) => id === ref)?.frames ?? [];
-      if (!frame) throw Error("GAIA_RULE_STATE_INVALID");
-      const pixels = [];
-      for (const [y, row] of frame.entries()) {
-        for (const [x, symbol] of [...row].entries()) {
-          const color = palette[pixelSymbols.indexOf(symbol)]?.hex;
-          if (color)
-            pixels.push({ x: x + at[0] * 16, y: y + at[1] * 16, color });
-        }
+  if (!sprite) return [];
+  const { prefabs, tiles, palette } = staticContent();
+  return (prefabs.get(sprite)?.parts ?? []).flatMap(({ ref, at }) => {
+    const [frame] = tiles.find(({ id }) => id === ref)?.frames ?? [];
+    if (!frame) throw Error("GAIA_RULE_STATE_INVALID");
+    const pixels = [];
+    for (const [y, row] of frame.entries()) {
+      for (const [x, symbol] of [...row].entries()) {
+        const color = palette[pixelSymbols.indexOf(symbol)]?.hex;
+        if (color) pixels.push({ x: x + at[0] * 16, y: y + at[1] * 16, color });
       }
-      return pixels;
-    },
-  );
+    }
+    return pixels;
+  });
 }
 
 /** @param {Db} db @param {string} place @param {PixelBlueprint|undefined} [board] */
@@ -1889,11 +1897,7 @@ export function npcInteractionResult(
     operation !== "talk" &&
     (operation !== "buy" ||
       action.vendorVisitId !== visit?.cycle ||
-      db
-        .prepare(
-          "SELECT 1 FROM astral_visitor_purchases WHERE cycle=? AND owner=?",
-        )
-        .get(visit?.cycle ?? 0, avatar.id))
+      (visit && astralVisitorPurchased(db, visit.cycle, avatar.id)))
   )
     return reject("GAIA_TARGET_UNAVAILABLE");
   const entry = definition(target);
@@ -1984,9 +1988,11 @@ export function npcInteractionResult(
           ? holdReply(held.id, "held").text
           : waiting
             ? holdReply(waiting.id, "waiting").text
-            : offer?.sellable && offer.quantity
-              ? "铺里还有" + (offer.name ?? "花籽") + "。"
-              : stock && "手头暂时没有可售花籽。",
+            : offer?.purchased
+              ? "你这趟已经挑过一包了。"
+              : offer?.sellable && offer.quantity
+                ? "铺里还有" + (offer.name ?? "花籽") + "。"
+                : stock && "手头暂时没有可售花籽。",
         canReserve && "想留一包的话，可以确认留货。",
         !held && !waiting && news?.[0]?.text,
         !held && !waiting && astralChronicle(db, { place, limit: 1 })[0]?.text,

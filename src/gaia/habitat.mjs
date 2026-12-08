@@ -249,7 +249,9 @@ export function projectHabitat(runtime, agentId, view, ctx) {
         ? []
         : [
             ...(npc.talkable ? ["talk"] : []),
-            ...(trade && !waits && !ownsHold ? ["reserve"] : []),
+            ...(trade && !npc.visitId && !waits && !ownsHold
+              ? ["reserve"]
+              : []),
             ...(trade && npc.offer?.quantity ? ["buy"] : []),
             ...(ownsHold && canManage && (open || npc.state === "settling")
               ? ["collect"]
@@ -267,6 +269,8 @@ export function projectHabitat(runtime, agentId, view, ctx) {
             action: "npc.interact",
             target: npc.id,
             operation,
+            ...(operation === "buy" &&
+              npc.visitId && { vendorVisitId: npc.visitId }),
           }),
       ),
     ];

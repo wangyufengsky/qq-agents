@@ -10,6 +10,7 @@ import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
   adminAstralDiy,
   astralCurrentPublicIsland,
+  astralWorld,
   savePublicBlueprint,
 } from "../src/gaia/astral-world.mjs";
 import { homeSceneView } from "../src/home/scene-view.mjs";
@@ -1555,6 +1556,99 @@ test(
         runtime.syncGaia();
       assert.equal(world.clockState().logicalMs, time);
     };
+    const photoPage = await browser.newPage();
+    const visitPhoto = async (id, place, target) => {
+      if (target) {
+        const movement = await runtime.callTool(ctx, "gaia_act", {
+          action: "move",
+          target,
+          requestId: randomUUID(),
+          expectedVersion: world.observe(ctx.agentId).avatar.version,
+        });
+        if (movement.status === "running") {
+          const due = world.db
+            .prepare("SELECT due_ms FROM astral_avatar_journeys")
+            .get().due_ms;
+          advance(due);
+        } else assert.equal(movement.status, "succeeded");
+      }
+      const projected = astralWorld(runtime).places.find(
+        (entry) => entry.id === place,
+      );
+      const visitor = projected.npcs.find((entry) => entry.id === id);
+      assert.ok(visitor?.pixels.length > 20);
+      await page.goto(base + "/home-space/#place/" + encodeURIComponent(place));
+      await page.reload();
+      const heading = page.getByRole("heading", {
+        name: projected.name,
+        exact: true,
+      });
+      await heading.waitFor();
+      if (place === "garden")
+        assert.ok(
+          (await page
+            .locator("#astral-place [data-astral-npcs] g")
+            .filter({ has: page.locator("title", { hasText: visitor.label }) })
+            .locator("rect[fill]:not([fill=transparent])")
+            .count()) > 20,
+        );
+      await save("wave4-" + id + (place === "garden" ? "-garden" : "-scene"));
+      if (place === "garden") return;
+      const photo = await runtime.callTool(ctx, "room_scene_view", args);
+      assert.equal(image(photo).imageAvailable, true);
+      assert.ok(image(photo).place.npcs.some((entry) => entry.id === id));
+      const remove = world.db.prepare(
+        "UPDATE astral_npcs SET activity=? WHERE id=?",
+      );
+      let control;
+      remove.run("away", id);
+      try {
+        now += 5000;
+        control = await runtime.callTool(ctx, "room_scene_view", args);
+      } finally {
+        remove.run(visitor.state, id);
+      }
+      assert.equal(image(control).imageAvailable, true);
+      const differentPixels = await photoPage.evaluate(
+        async ({ shown, empty }) => {
+          async function decode(data) {
+            const picture = new window.Image();
+            picture.src = "data:image/png;base64," + data;
+            await picture.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = picture.width;
+            canvas.height = picture.height;
+            const frame = canvas.getContext("2d");
+            frame.drawImage(picture, 0, 0);
+            return frame.getImageData(0, 0, canvas.width, canvas.height).data;
+          }
+          const [left, right] = await Promise.all([
+            decode(shown),
+            decode(empty),
+          ]);
+          if (left.length !== right.length) return -1;
+          let differences = 0;
+          for (let i = 0; i < left.length; i += 4)
+            if (
+              Math.abs(left[i] - right[i]) +
+                Math.abs(left[i + 1] - right[i + 1]) +
+                Math.abs(left[i + 2] - right[i + 2]) >
+              32
+            )
+              differences++;
+          return differences;
+        },
+        { shown: photo.content[1].data, empty: control.content[1].data },
+      );
+      assert.ok(differentPixels >= 40, id + ": " + differentPixels);
+      t.diagnostic(
+        id +
+          " PNG changed " +
+          differentPixels +
+          " pixels against the empty control",
+      );
+      await save("wave4-" + id + "-photo", photo.content[1].data);
+    };
     await page.goto(base + "/home-space/");
     await page.getByRole("button", { name: "扩建世界" }).click();
     await page
@@ -1583,6 +1677,8 @@ test(
     const street = world.db
       .prepare("SELECT street FROM astral_town_expansion")
       .get().street;
+    advance(DAY + 11 * HOUR);
+    await visitPhoto("sea-poet", market, "tide-market/tea-stall");
     advance(DAY + 18 * HOUR + 8 * 60_000);
     const move = await runtime.callTool(ctx, "gaia_act", {
       action: "move",
@@ -1632,6 +1728,13 @@ test(
     await mail.getByRole("button", { name: "领取明信片" }).click();
     await mail.getByText(/灯塔下的试航故事.*回信/).waitFor();
     await save("wave4-postcard");
+    await mail.getByRole("button", { name: "关闭" }).click();
+    advance(7 * DAY + 11 * HOUR);
+    await visitPhoto("sea-merchant", market, "tide-market/seed-shop");
+    advance(13 * DAY + 9 * HOUR);
+    await visitPhoto("sea-botanist", post, post + "/postbox");
+    advance(13 * DAY + 11 * HOUR);
+    await visitPhoto("sea-botanist", "garden");
     assert.deepEqual(errors, []);
   },
 );
