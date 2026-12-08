@@ -394,7 +394,13 @@ export class BackendConnections {
       try {
         if (!agents.length && !this.npcProbeConfig(config))
           throw Error("BACKEND_NO_AGENTS");
-        if (config.type === "dsh") {
+        // A pinned NPC endpoint can be probed directly when it comes back up.
+        const retryFixedNpcEndpoint =
+          automatic &&
+          !agents.length &&
+          config.baseUrl &&
+          !config.recovery?.dshInstance;
+        if (config.type === "dsh" && !retryFixedNpcEndpoint) {
           const candidates = await this.discover({
             configuredUrl: config.baseUrl,
           });
@@ -415,7 +421,7 @@ export class BackendConnections {
           automatic &&
           (r.config.globalPaused ||
             r.closed ||
-            agents.every((a) => r.agent(a.id).paused) ||
+            (agents.length > 0 && agents.every((a) => r.agent(a.id).paused)) ||
             this.functionalBackendWork(id).length > 0 ||
             [...r.capabilities.values()].some((ctx) =>
               agents.some((a) => a.id === ctx.agentId),
@@ -567,10 +573,13 @@ export class BackendConnections {
           r.trackJob(this.check(config.id), "backend:" + config.id);
         continue;
       }
+      if (!config.recovery?.autoReconnect || this.operations.has(config.id))
+        continue;
+      const agents = this.agents(config.id);
       if (
-        !config.recovery?.autoReconnect ||
-        this.operations.has(config.id) ||
-        !this.agents(config.id).some((a) => !a.paused)
+        agents.length
+          ? agents.every((a) => a.paused)
+          : !this.npcProbeConfig(config)
       )
         continue;
       const s = this.state(config.id),
@@ -588,7 +597,7 @@ export class BackendConnections {
         if (
           this.functionalBackendWork(config.id).length > 0 ||
           [...r.capabilities.values()].some((ctx) =>
-            this.agents(config.id).some((a) => a.id === ctx.agentId),
+            agents.some((a) => a.id === ctx.agentId),
           )
         )
           continue;

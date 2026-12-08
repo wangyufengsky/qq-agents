@@ -200,7 +200,7 @@ Antigravity 可选 `cliReuse` 只适用于此后端：`enabled` 默认 `false`�
 在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」中可以选择以下模式。
 
 - 自动（`gaia.npcModel: "auto"` 或旧配置缺省）。普通角色使用的 DSH 后端若目录提供可用的 `deepseek-v4.1-flash`，以该目录中的 provider/model 配对运行。无可用模型时使用规则回复。
-- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向普通 `qq-unified` DSH 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
+- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向普通 `qq-unified` DSH 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
 - 沿用角色。现有 `gaia.npcModelRole` 指定已配置 OpenAI 兼容模型的角色，继续检查该角色暂停状态并消耗其 `maxChecksPerDay`。
 - 关闭（`gaia.npcModel: "off"`）。使用纯规则回复，优先于保留的旧角色设置。
 

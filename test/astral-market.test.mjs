@@ -3590,6 +3590,154 @@ test("review: NPC-only backend validates its reference and uses connection check
   assert.equal(ordinary.agents.length, 3);
 });
 
+test("a selected NPC-only DSH backend reconnects before the next in-person talk", async (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  const manager = runtime.backendConnections;
+  const start = 7 * HOUR;
+  f.advance(start);
+  const model = "deepseek-v4.1-flash";
+  const primary = {
+    id: "npc-only",
+    label: "NPC only",
+    type: "dsh",
+    preset: "qq-unified",
+    baseUrl: "http://127.0.0.1:42501",
+    recovery: { autoReconnect: true },
+  };
+  const spare = {
+    ...primary,
+    id: "npc-spare",
+    baseUrl: "http://127.0.0.1:42502",
+  };
+  const config = structuredClone(runtime.config);
+  config.backends.push(primary, spare, {
+    ...primary,
+    id: "memory-only",
+    baseUrl: "http://127.0.0.1:42503",
+    functionalAgentOnly: true,
+  });
+  config.gaia.npcModel = { backendId: primary.id, model };
+  runtime.configStore.save(config, runtime.configStore.revision);
+  assert.deepEqual(manager.agents(primary.id), []);
+
+  let online = false;
+  let catalogs = 0;
+  let turns = 0;
+  const probes = [];
+  t.mock.method(manager, "probeRecallHost", () =>
+    assert.fail("unused memory host probed"),
+  );
+  t.mock.method(manager, "discover", () =>
+    assert.fail("fixed NPC endpoint rediscovered"),
+  );
+  t.mock.method(manager, "npcAdapter", (backend) => ({
+    health: async (options) => {
+      assert.deepEqual(options, { routable: true });
+      assert.equal(backend.model, model);
+      assert.equal(
+        backend.baseUrl,
+        backend.id === primary.id ? primary.baseUrl : spare.baseUrl,
+      );
+      probes.push(backend.id);
+      if (!online) throw Error("DSH_INSTANCE_UNAVAILABLE");
+      return { models: [{ id: model }] };
+    },
+    models: async () => {
+      catalogs++;
+      return { groups: [{ id: "routed", models: [{ id: model }] }] };
+    },
+    run: async (params) => {
+      assert.equal(backend.id, primary.id);
+      assert.deepEqual(params.tools, []);
+      params.onInputDispatch();
+      turns++;
+      return {
+        model,
+        provider: "routed",
+        tools: [],
+        text: '{"type":"say","text":"沿灯走。"}',
+      };
+    },
+  }));
+  const tick = async () => {
+    manager.tick();
+    await manager.drain();
+  };
+  const talk = () =>
+    astralAdminAction(
+      runtime,
+      {
+        placeId: f.island,
+        visitId: randomUUID(),
+        command: {
+          action: "npc.interact",
+          operation: "talk",
+          target: merchant,
+          text: "你好",
+          requestId: randomUUID(),
+        },
+      },
+      () => true,
+    );
+
+  await tick();
+  assert.equal(manager.state(primary.id).state, "disconnected");
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  f.advance(start + 4_999);
+  await tick();
+  assert.deepEqual(probes, [primary.id]);
+  f.advance(start + 5_000);
+  await tick();
+  assert.equal(manager.state(primary.id).attempts, 1);
+  assert.equal(manager.state(primary.id).state, "disconnected");
+  assert.deepEqual(probes, [primary.id, primary.id]);
+
+  online = true;
+  f.advance(start + 9_999);
+  await tick();
+  assert.equal(manager.state(primary.id).state, "disconnected");
+  await runtime.pause("all", true);
+  f.advance(start + 10_000);
+  await tick();
+  assert.deepEqual(probes, [primary.id, primary.id]);
+  await runtime.pause("all", false);
+  await tick();
+  assert.deepEqual(probes, [primary.id, primary.id, primary.id]);
+  assert.equal(manager.state(primary.id).state, "ready");
+  assert.equal(manager.state(primary.id).attempts, 0);
+  assert.deepEqual([catalogs, turns], [0, 0]);
+  assert.equal((await talk()).message, "沿灯走。");
+  assert.deepEqual([catalogs, turns], [1, 1]);
+
+  const select = async (npcModel) => {
+    const next = structuredClone(runtime.config);
+    next.gaia.npcModel = npcModel;
+    await runtime.changeConfig(next, runtime.configStore.revision);
+  };
+  await select({ backendId: spare.id, model });
+  f.advance(start + 40_000);
+  await tick();
+  assert.deepEqual(probes, [primary.id, primary.id, primary.id, spare.id]);
+  await manager.handle({
+    id: spare.id,
+    action: "settings",
+    autoReconnect: false,
+  });
+  f.advance(start + 71_000);
+  await tick();
+  assert.equal(probes.length, 4);
+  await manager.handle({
+    id: spare.id,
+    action: "settings",
+    autoReconnect: true,
+  });
+  await select("off");
+  await tick();
+  assert.equal(probes.length, 4);
+  assert.deepEqual([catalogs, turns], [1, 1]);
+});
+
 test("review: missing model catalogs never spend independent input quota", async (t) => {
   const f = setup(t);
   const world = f.world();
