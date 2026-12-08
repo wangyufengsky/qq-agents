@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 修复 Antigravity ACP 重复注册导致的回复丢失
+### 修复 Antigravity ACP 重复注册导致的回复丢失（[#541](https://github.com/wangyufengsky/qq-agents/pull/541)）
 
 ACP 在新建和续接会话时只注册一份 `qq-agents` MCP，显式启用 Eager，并清除旧工作区中的重复配置。权限钩子继续精确校验工具名。原生回合结束时，若当轮收到工具拒绝且没有成功的桥接工具或已确认的发送，框架记录权限失败，便于在管理台定位。
 
