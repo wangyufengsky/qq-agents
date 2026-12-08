@@ -553,7 +553,9 @@ body:has(#astral-home:not([hidden])) {
   gap: 7px;
 }
 .astral-actions a,
-.astral-actions button {
+.astral-actions button,
+.astral-workshop-sources button,
+.astral-workshop-tools button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -567,7 +569,9 @@ body:has(#astral-home:not([hidden])) {
   cursor: pointer;
 }
 .astral-actions a:hover,
-.astral-actions button:hover {
+.astral-actions button:hover,
+.astral-workshop-sources button:hover,
+.astral-workshop-tools button:hover {
   background: var(--astral-accent);
   color: #291f3a !important;
 }
@@ -941,6 +945,94 @@ body:has(#astral-home:not([hidden])) {
   max-height: 34svh;
 }
 
+.astral-workshop {
+  width: min(940px, calc(100% - 26px));
+}
+
+.astral-workshop-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 0.5fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.astral-workshop-sources,
+.astral-workshop-tools {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.astral-workshop-sources label,
+.astral-workshop-tools label {
+  flex: 1;
+}
+
+.astral-workshop-inspector,
+.astral-workshop label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.astral-workshop-inspector {
+  gap: 12px;
+}
+
+.astral-workshop input,
+.astral-workshop select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 8px;
+  background: #191727;
+  color: var(--astral-ink);
+  border: 1px solid var(--astral-line);
+}
+
+.astral-workshop button[aria-pressed="true"] {
+  border-color: #f8d797;
+  color: #f8d797;
+}
+
+.astral-workshop .astral-workshop-stage {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  aspect-ratio: 5 / 3;
+}
+
+.astral-workshop-stage > .astral-pixel-scene {
+  width: 100%;
+  height: 100%;
+}
+
+.astral-workshop-cursor {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  cursor: crosshair;
+}
+
+.astral-tile-overlay[data-kind="cursor"] > span {
+  border: 2px solid #fff;
+}
+
+.astral-workshop-status {
+  min-height: 1.5em;
+}
+
+.astral-workshop-json textarea {
+  margin-block: 8px;
+  min-height: 6rem;
+}
+
+@media (max-width: 670px) {
+  .astral-workshop-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .astral-actions button:disabled {
   opacity: 0.55;
   cursor: default;
@@ -986,7 +1078,7 @@ body:has(#astral-home:not([hidden])) {
   gap: 8px;
 }
 
-.astral-directory-heading .astral-actions:has(button[hidden]) {
+.astral-directory-heading .astral-actions:has(#astral-expand[hidden]) {
   display: none;
 }
 

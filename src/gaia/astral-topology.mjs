@@ -11,6 +11,7 @@ import {
 import { astralContentIdPattern } from "../../public/home-space/astral-tiles.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
 import { savePublicBlueprint } from "./astral-world.mjs";
+import { readWorkshopTemplate } from "./astral-workshop.mjs";
 import {
   postExpansion,
   publicBlueprintKey,
@@ -54,6 +55,7 @@ const topology = z.discriminatedUnion("action", [
     ...operation,
     action: z.literal("create-island"),
     blueprintTemplateId: anchorId.optional(),
+    blueprintTemplateRevision: z.number().int().positive().optional(),
     name: z
       .string()
       .trim()
@@ -303,11 +305,30 @@ function publishTopology(runtime, db, action) {
     action.action === "connect" ? action.to : "island:" + action.requestId;
   const templateId =
     action.action === "create-island" ? action.blueprintTemplateId : undefined;
+  const revision =
+    action.action === "create-island"
+      ? action.blueprintTemplateRevision
+      : undefined;
+  const custom = templateId?.startsWith("workshop-")
+    ? readWorkshopTemplate(db, templateId)
+    : null;
+  if (
+    templateId?.startsWith("workshop-") &&
+    (!custom || custom.archived || revision !== custom.revision)
+  )
+    throw Error("HOME_REVISION_CONFLICT");
+  if (revision !== undefined && !custom) throw Error("HOME_SCENE_INVALID");
   const blueprint =
-    templateId && loadAstralContent().blueprints.get(templateId);
+    custom?.blueprint ??
+    (templateId && loadAstralContent().blueprints.get(templateId));
   if (templateId && !blueprint) throw Error("HOME_SCENE_INVALID");
   const route =
-    action.route ??
+    (action.route && custom
+      ? {
+          ...action.route,
+          toAnchorId: action.route.toAnchorId ?? custom.blueprint.access.entry,
+        }
+      : action.route) ??
     (blueprint
       ? routeSchema.parse({
           kind: "stone-path",
@@ -354,6 +375,8 @@ function publishTopology(runtime, db, action) {
       action.name,
       created.lastInsertRowid,
     );
+    if (custom)
+      db.prepare("INSERT INTO astral_workshop_islands VALUES(?)").run(placeId);
   }
   const link = db
     .prepare(

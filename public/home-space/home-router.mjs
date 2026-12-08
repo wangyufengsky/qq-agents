@@ -2,6 +2,16 @@ import { areaKind } from "./area-kinds.mjs";
 
 export const hallPageSize = areaKind("hall").route.layout.residentsPerPage;
 
+export function protectAstralDraftOnUnload(changed) {
+  const preventUnload = (event) => {
+    if (!changed()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  };
+  window.addEventListener("beforeunload", preventUnload);
+  return () => window.removeEventListener("beforeunload", preventUnload);
+}
+
 export function sceneURL(r) {
   return (
     "/api/home/scene?" +

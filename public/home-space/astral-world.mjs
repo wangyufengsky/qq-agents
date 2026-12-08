@@ -130,9 +130,113 @@ async function openWorld() {
   const worldPage = byId("astral-world");
   const placePage = byId("astral-place");
   const root = byId("astral-content");
-  const editorSlot = { close: undefined };
+  const editorSlot = {
+    close: undefined,
+    release() {
+      editorSlot.close = undefined;
+      syncUnrestoredRoute();
+    },
+  };
   const directory = byId("astral-home-directory");
   let renderedLocation;
+  let restoringHistory;
+  const browserNavigation = window.navigation;
+  const historyEntry = () => ({
+    key: browserNavigation?.currentEntry?.key,
+    state: history.state,
+    length: history.length,
+  });
+  function markHistoryPosition(
+    astralPosition = 0,
+    astralTrail = crypto.randomUUID(),
+  ) {
+    history.replaceState({ ...history.state, astralPosition, astralTrail }, "");
+  }
+  if (history.state?.astralPosition === undefined) markHistoryPosition();
+  let activeEntry = historyEntry();
+
+  function acceptHistory() {
+    if (history.state?.astralPosition === undefined) {
+      // An unmarked traversal is ambiguous in the classic History API.
+      if (
+        activeEntry.state?.astralPosition !== undefined &&
+        history.length === activeEntry.length + 1
+      )
+        markHistoryPosition(
+          activeEntry.state.astralPosition + 1,
+          activeEntry.state.astralTrail ?? null,
+        );
+      else markHistoryPosition();
+    }
+    activeEntry = historyEntry();
+    renderRoute(true);
+  }
+
+  function syncUnrestoredRoute() {
+    // The address can lead the rendered route if the browser refused recovery.
+    if (
+      restoringHistory ||
+      !renderedLocation ||
+      renderedLocation === location.href ||
+      editorSlot.close?.approveClose
+    )
+      return;
+    activeEntry = historyEntry();
+    renderRoute(true);
+  }
+
+  function restoreHistory() {
+    const source = activeEntry;
+    const url = renderedLocation;
+    const attempt = {};
+    restoringHistory = attempt;
+    function restoreWithoutTraversal() {
+      if (restoringHistory !== attempt) return;
+      clearTimeout(attempt.timer);
+      restoringHistory = undefined;
+      if (location.href !== url) {
+        try {
+          // Keep the destination intact when the browser cannot revisit the source entry.
+          history.pushState(
+            {
+              ...source.state,
+              astralPosition: 0,
+              astralTrail: crypto.randomUUID(),
+            },
+            "",
+            url,
+          );
+        } catch {
+          syncUnrestoredRoute();
+          return;
+        }
+      }
+      activeEntry = historyEntry();
+    }
+    try {
+      if (source.key) {
+        const { committed, finished } = browserNavigation.traverseTo(
+          source.key,
+        );
+        void Promise.all([committed, finished]).catch(restoreWithoutTraversal);
+        return;
+      }
+      const target = history.state;
+      const offset =
+        (target?.astralTrail ?? null) === (source.state?.astralTrail ?? null)
+          ? source.state?.astralPosition - target?.astralPosition
+          : 0;
+      if (offset) {
+        // Unlike traverseTo, history.go may fail without an event or a receipt.
+        attempt.timer = setTimeout(restoreWithoutTraversal, 1000);
+        history.go(offset);
+        return;
+      }
+    } catch {
+      // History mutations can be rejected by the browser.
+    }
+    restoreWithoutTraversal();
+  }
 
   function announce(text) {
     byId("astral-announcement").textContent = text;
@@ -155,6 +259,9 @@ async function openWorld() {
       worldPage.hidden = placePage.hidden = directory.hidden = true;
       directory.open = false;
       renderedLocation = undefined;
+      clearTimeout(restoringHistory?.timer);
+      restoringHistory = undefined;
+      activeEntry = historyEntry();
       chatPage.clear();
       adminChat.clear();
       camera.clear();
@@ -204,7 +311,14 @@ async function openWorld() {
   });
 
   function renderRoute(focus = false) {
-    if (!data.current) return;
+    if (restoringHistory || !data.current) return;
+    // Projection refreshes must let the hashchange handler approve the route first.
+    if (
+      !focus &&
+      editorSlot.close?.approveClose &&
+      renderedLocation !== location.href
+    )
+      return;
     const bookmark = readAstralBookmark(data.current.viewPlaces);
     if (bookmark.archive) {
       location.replace(bookmark.archive);
@@ -272,12 +386,20 @@ async function openWorld() {
     event.preventDefault();
     root.focus();
   };
-  window.addEventListener("hashchange", (event) => {
-    if (editorSlot.close?.approveClose && !editorSlot.close.approveClose()) {
-      history.replaceState(null, "", event.oldURL);
+  window.addEventListener("hashchange", () => {
+    if (restoringHistory) {
+      clearTimeout(restoringHistory.timer);
+      restoringHistory = undefined;
+    }
+    if (location.href === renderedLocation) {
+      activeEntry = historyEntry();
       return;
     }
-    renderRoute(true);
+    if (editorSlot.close?.approveClose?.() === false) {
+      restoreHistory();
+      return;
+    }
+    acceptHistory();
   });
   await data.refresh();
 }

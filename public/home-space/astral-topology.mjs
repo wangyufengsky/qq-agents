@@ -85,6 +85,8 @@ export function openAstralTopology({
   let pending;
   let committed;
   let townReady = false;
+  let templateRevisions = new Map();
+  let chooseTemplate = false;
   const connecting = () => operation.field.value === "connect";
   const installing = () => operation.field.value.startsWith("install-");
   function reflect() {
@@ -119,6 +121,7 @@ export function openAstralTopology({
     }
     save.disabled =
       submitting ||
+      (!connect && !install && chooseTemplate) ||
       (!install &&
         (!fromId || (connect ? !to.field.value : !name.field.value.trim())));
     for (const { field } of [operation, name, blueprint, from, to])
@@ -132,11 +135,17 @@ export function openAstralTopology({
     status.textContent =
       connecting() && !to.field.value ? "此岛屿已与所有可用公共岛屿相连。" : "";
   });
+  blueprint.field.addEventListener("change", () => {
+    chooseTemplate = false;
+    reflect();
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (save.disabled) return;
     const action = operation.field.value;
     const blueprintTemplateId = blueprint.field.value;
+    const blueprintTemplateRevision =
+      templateRevisions.get(blueprintTemplateId);
     const body = installing()
       ? { action, preview: !townReady }
       : {
@@ -147,6 +156,7 @@ export function openAstralTopology({
             : {
                 name: name.field.value.trim(),
                 ...(blueprintTemplateId && { blueprintTemplateId }),
+                ...(blueprintTemplateRevision && { blueprintTemplateRevision }),
               }),
         };
     // A lost response can follow a committed write, so retry the same payload with its original ID.
@@ -171,11 +181,19 @@ export function openAstralTopology({
       if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
-        status.textContent = failure.anchorId
-          ? `航路锚点「${failure.anchorId}」需要存在且可从入口到达。`
-          : response.status === 409
-            ? "地图已有更新，请关闭后重新打开扩建面板。"
-            : "世界未更新。请检查岛屿名称或航路后重试。";
+        if (
+          failure.error === "HOME_REVISION_CONFLICT" &&
+          blueprintTemplateRevision
+        ) {
+          chooseTemplate = true;
+          await loadTemplates();
+          status.textContent = "样板已更新或归档，请重新选择初始图纸。";
+        } else
+          status.textContent = failure.anchorId
+            ? `航路锚点「${failure.anchorId}」需要存在且可从入口到达。`
+            : response.status === 409
+              ? "地图已有更新，请关闭后重新打开扩建面板。"
+              : "世界未更新。请检查岛屿名称或航路后重试。";
         return;
       }
       const result = await response.json();
@@ -238,13 +256,22 @@ export function openAstralTopology({
       if (projectionAccessDenied(response)) return onInvalid();
       if (!response.ok) throw Error();
       const { templates } = await response.json();
+      templateRevisions = new Map(
+        templates.map(({ id, revision }) => [id, revision]),
+      );
       options(blueprint.field, [
         blank,
         ...templates.map(({ id, label }) => [id, label]),
       ]);
+      if (chooseTemplate) {
+        const prompt = create("option", "请选择初始图纸");
+        prompt.disabled = true;
+        prompt.selected = true;
+        blueprint.field.prepend(prompt);
+      }
     } catch {
       if (!dialog.open || controller.signal.aborted) return;
-      const unavailable = create("option", "内置样板暂不可用");
+      const unavailable = create("option", "样板暂不可用");
       unavailable.disabled = true;
       blueprint.field.append(unavailable);
     }

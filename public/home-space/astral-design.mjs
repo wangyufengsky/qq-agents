@@ -10,6 +10,7 @@ import {
 import { renderAstralScene } from "./astral-scene.mjs";
 import { renderAstralPixelScene } from "./astral-pixel-scene.mjs";
 import { markAstralTiles } from "./astral-tile-overlay.mjs";
+import { protectAstralDraftOnUnload } from "./home-router.mjs";
 
 function node(tag, label) {
   const element = document.createElement(tag);
@@ -307,12 +308,9 @@ export function openAstralDesign({
   clear.onclick = () => {
     if (confirm("清除此场所的星屿图纸并恢复基础场景？")) void send(null);
   };
-  const preventUnload = (event) => {
-    if (field.value === original || committed !== undefined) return;
-    event.preventDefault();
-    event.returnValue = "";
-  };
-  window.addEventListener("beforeunload", preventUnload);
+  const stopProtecting = protectAstralDraftOnUnload(
+    () => field.value !== original && committed === undefined,
+  );
   const canClose = () =>
     !sending &&
     (field.value === original ||
@@ -325,7 +323,7 @@ export function openAstralDesign({
   });
   function releaseDialog() {
     if (!dialog.isConnected) return;
-    window.removeEventListener("beforeunload", preventUnload);
+    stopProtecting();
     controller.abort();
     dialog.remove();
     onClose(conflict);

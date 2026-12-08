@@ -287,7 +287,7 @@ test("built-in catalog is admin-only and island publication, routes and market b
   );
   assert.equal(
     (await fetch(catalogUrl, { method: "POST", headers })).status,
-    405,
+    400,
   );
   const catalog = await fetch(catalogUrl, { headers });
   assert.equal(catalog.status, 200);
