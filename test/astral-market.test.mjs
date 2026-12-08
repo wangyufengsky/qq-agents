@@ -94,7 +94,8 @@ function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
   const advance = (value) => {
     assert.ok(value >= at);
     at = value;
-    for (let step = 0; step < 10; step++) {
+    // A day can now contain several timed deadlines per cross-island trip.
+    for (let step = 0; step < 32; step++) {
       runtime.syncGaia();
       if (world().clockState().logicalMs === at) return;
     }
@@ -999,6 +1000,7 @@ test("authenticated administrator visits answer once and cannot spend a resident
     type: "resume",
     requestId: "fixture-npc-admin-resume",
   });
+  f.advance(9 * HOUR + later.validForMs + 10_000);
   t.mock.method(f.runtime.subject, "reserveWorldModel", () => null);
   const fallback = await act("admin-budget-empty", fresh.id);
   assert.match(fallback.message, /账上/);
@@ -1264,32 +1266,19 @@ test("an upgraded market settles a weather boundary and journeys before recordin
       for (const leg of legs)
         assert.equal(JSON.parse(leg.journey).anchor, "tea-stall");
       assert.notEqual(legs[0].due_ms, legs[1].due_ms);
-      to(
-        legs[0].due_ms,
-        index
-          ? () =>
-              world.db
-                .prepare(
-                  "SELECT 1 FROM astral_npc_news_heard WHERE npc_id='tea-host' AND news_seq=?",
-                )
-                .get(fed.eventSeq)
-          : undefined,
+      to(change + 30_000);
+      const rumor = world.db
+        .prepare(
+          `SELECT fact,via FROM astral_npc_news_heard JOIN astral_npc_news ON event_seq=news_seq
+        WHERE npc_id='tea-host' AND news_seq=?`,
+        )
+        .get(fed.eventSeq);
+      assert.match(
+        (rumor?.via ?? "") + (rumor?.fact ?? ""),
+        /花籽杂货铺掌柜.*喂了缺半根尾羽的小鸟/,
       );
-      assert.equal(matches().length, 0);
-      assert.ok(
-        world.db
-          .prepare("SELECT journey FROM astral_npcs WHERE id=?")
-          .get(legs[1].id).journey,
-      );
-      const rumor = astralTeaNews(
-        world.db,
-        f.island,
-        world.clockState().logicalMs,
-      ).find(({ eventSeq }) => eventSeq === fed.eventSeq);
-      assert.match(rumor?.text ?? "", /花籽杂货铺掌柜.*喂了缺半根尾羽的小鸟/);
-      to(legs[1].due_ms, index ? () => matches().length === 1 : undefined);
       const [meeting] = matches();
-      assert.equal(meeting.at_ms, legs[1].due_ms);
+      assert.ok(meeting.at_ms >= legs[1].due_ms);
       const { arrivals } = JSON.parse(meeting.payload);
       assert.equal(arrivals.length, 2);
       for (const seq of arrivals)
@@ -2086,7 +2075,9 @@ test("Wave 2 upgrades one old market and settles the same milestones in stepped,
       assert.deepEqual(roles(world.db), permissions);
       assert.deepEqual(astralChronicle(world.db), []);
       const drain = (at) => {
-        for (let i = 0; i < 600; i++) if (!world.advance(at).backlogged) return;
+        const days = Math.ceil((at - world.clockState().logicalMs) / DAY);
+        for (let i = 0; i <= (days + 1) * 64; i++)
+          if (!world.advance(at).backlogged) return;
         assert.fail("fixture clock did not drain");
       };
       const garden = createCultivatedGardenService(world);

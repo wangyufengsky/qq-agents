@@ -164,11 +164,13 @@ export function recordAstralWeather(db, at, previous, weather) {
 }
 
 /** @param {Db} db @param {number} at */
-export function wakeAstralNpcs(db, at) {
+export function wakeAstralNpcs(db, at, topologyChanged = false) {
   // Finish the active leg before choosing a new destination.
   db.prepare(
-    "UPDATE astral_npcs SET due_ms=min(due_ms,?) WHERE journey IS NULL",
-  ).run(at);
+    `UPDATE astral_npcs SET due_ms=min(due_ms,?)
+    WHERE (journey IS NULL AND activity<>'stranded')
+    OR (? AND (journey IS NULL OR json_extract(journey,'$.segment.kind')='wait'))`,
+  ).run(at, Number(topologyChanged));
 }
 
 /** @param {{db:Db,now:number}} clock */

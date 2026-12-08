@@ -12,6 +12,7 @@ import { astralContentIdPattern } from "../../public/home-space/astral-tiles.mjs
 import { loadAstralContent } from "./astral-content.mjs";
 import { savePublicBlueprint } from "./astral-world.mjs";
 import { publicBlueprintKey } from "./astral-topology-store.mjs";
+import { wakeAstralNpcs } from "./astral-town.mjs";
 
 const endpoint = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const anchorId = z.string().regex(astralContentIdPattern);
@@ -20,6 +21,8 @@ const routeSchema = z
     kind: z.enum(["boardwalk", "stone-path", "sea-route"]),
     fromAnchorId: anchorId.optional(),
     toAnchorId: anchorId.optional(),
+    fromPort: z.enum(["n", "ne", "e", "se", "s", "sw", "w", "nw"]).optional(),
+    toPort: z.enum(["n", "ne", "e", "se", "s", "sw", "w", "nw"]).optional(),
     travelSeconds: z.number().int().min(0).max(86400).default(0),
     requiresBoat: z.boolean().default(false),
     openWhen: z.enum(["day", "night"]).optional(),
@@ -169,6 +172,8 @@ export function saveAstralTopology(runtime, input) {
             ...route,
             fromAnchorId: route.toAnchorId,
             toAnchorId: route.fromAnchorId,
+            fromPort: route.toPort,
+            toPort: route.fromPort,
           }),
         ),
       );
@@ -183,6 +188,12 @@ export function saveAstralTopology(runtime, input) {
         expectedRevision: 0,
         requestId: action.requestId,
       });
+    if (link.changes || routeChanged)
+      wakeAstralNpcs(
+        db,
+        Number(db.prepare("SELECT logical_ms FROM world").get()?.logical_ms),
+        true,
+      );
     if (action.action === "connect" && (link.changes || routeChanged))
       event.run(
         link.changes

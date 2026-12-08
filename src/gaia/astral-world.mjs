@@ -39,6 +39,7 @@ import {
   astralAtmosphere,
   astralGardenNpcs,
   astralNpcViews,
+  astralNpcTransits,
   astralNpcWitnesses,
   astralShopSigns,
   astralTeaNews,
@@ -46,7 +47,11 @@ import {
   validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
 import { recordNpcNews } from "./astral-npc-life.mjs";
-import { astralGrowthView, settleAstralGrowth } from "./astral-town.mjs";
+import {
+  astralGrowthView,
+  settleAstralGrowth,
+  wakeAstralNpcs,
+} from "./astral-town.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   astralAvatarPosition,
@@ -635,6 +640,7 @@ export function astralWorld(
       places,
       homeRooms,
       edges,
+      transits: astralNpcTransits(db),
     };
   });
 }
@@ -737,8 +743,9 @@ function validatePublicLayout(runtime, db, id, value) {
                 }),
         });
   const pixel = blueprint?.grid ? blueprint : null;
+  const entries = validateAstralMarketDesign(db, id, pixel);
   validateAstralFooting(db, id, pixel);
-  return { blueprint, entries: validateAstralMarketDesign(db, id, pixel) };
+  return { blueprint, entries };
 }
 
 /** @param {unknown} layout */
@@ -765,6 +772,7 @@ function requirePublicPlace(db, placeId) {
 function recordAstralLayout(db, id, revision, entries) {
   bindAstralMarket(db, id, entries);
   settleAstralGrowth(db, id, logicalClock(db));
+  wakeAstralNpcs(db, logicalClock(db), true);
   return Number(
     db
       .prepare(

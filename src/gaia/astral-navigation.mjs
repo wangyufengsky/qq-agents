@@ -11,7 +11,7 @@ import { worldRequestIdPattern } from "./request-id.mjs";
 import { astralTilePoint } from "./astral-tile-point.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{kind?:string,requiresBoat?:boolean,travelSeconds?:number,openWhen?:string,fromAnchorId?:string,toAnchorId?:string}} Edge */
+/** @typedef {{kind?:string,requiresBoat?:boolean,travelSeconds?:number,openWhen?:string,fromAnchorId?:string,toAnchorId?:string,fromPort?:string,toPort?:string}} Edge */
 /** @typedef {{from:string,to:string,edge:Edge}} Leg */
 /** @typedef {{id:string,kind:"anchor"|"sign",at:number[]}} Destination */
 /** @typedef {{place:string,path:number[][]|undefined,mode:"walk"|"quick",arrival:number,edges:Leg[],goal?:Destination|null}} Plan */
@@ -83,19 +83,180 @@ export function astralEdge(db, from, to) {
   return row && (typeof row.route === "string" ? JSON.parse(row.route) : {});
 }
 
+export const astralWalkStepMs = 450;
+
+/** @typedef {{kind:"walk"|"wait"|"cross",from:string,to:string,start:number,end:number,path?:number[][],anchor?:string,takeoff?:number[],landing?:number[],edge?:Edge}} Segment */
+/** @typedef {{place:string,anchor?:string,start?:number[],arrival:number,edges:Leg[],segments:Segment[]}} RouteState */
+/** @typedef {{path?:number[][],goal?:Destination|null}} RouteGoal */
+
 /** @param {Edge} edge @param {number} at */
-function edgeDuration(edge, at) {
-  const hour = (at % DAY) / HOUR;
-  let wait = 0;
+export function astralDeparture(edge, at) {
+  const day = at - (at % DAY);
+  const hour = (at - day) / HOUR;
+  let departure = at;
   if (edge.openWhen === "day" && (hour < 6 || hour >= 18))
-    wait = ((hour < 6 ? 6 : 30) - hour) * HOUR;
+    departure = day + (hour < 6 ? 6 : 30) * HOUR;
   if (edge.openWhen === "night" && hour >= 6 && hour < 18)
-    wait = (18 - hour) * HOUR;
-  if (wait && !edge.requiresBoat) return undefined;
-  return Math.round(
-    wait +
-      (edge.requiresBoat ? Math.max(1, edge.travelSeconds ?? 0) * 1000 : 0),
+    departure = day + 18 * HOUR;
+  return departure === at || edge.requiresBoat ? departure : undefined;
+}
+
+/** @param {PixelBlueprint|undefined} board @param {string} [id] */
+function routeAnchor(board, id) {
+  return board?.anchors.find(
+    ({ id: key }) => key === (id ?? board.access.entry),
   );
+}
+
+/** @param {Db} db @param {{origin:string,destination:string,at:number,position?:number[],originAnchor?:string,direct?:boolean,mode:"walk"|"quick",npc?:boolean,goal:(state:RouteState,board:PixelBlueprint|undefined)=>RouteGoal|undefined}} options */
+export function planPublicAstralRoute(db, options) {
+  const {
+    origin,
+    destination,
+    at,
+    position,
+    originAnchor,
+    mode,
+    direct,
+    npc,
+    goal,
+  } = options;
+  const boards = new Map();
+  /** @param {string} place */
+  function boardAt(place) {
+    if (!boards.has(place)) boards.set(place, astralBlueprintAt(db, place));
+    return /** @type {PixelBlueprint|undefined} */ (boards.get(place));
+  }
+  /** @param {number[][]|undefined} path */
+  const walkMs = (path) =>
+    mode === "quick" || !path || path.length < 2
+      ? 0
+      : npc
+        ? Math.max(4000, path.length * astralWalkStepMs)
+        : (path.length - 1) * astralWalkStepMs;
+  const entry = routeAnchor(boardAt(origin), originAnchor);
+  /** @type {RouteState[]} */
+  const queue = [
+    {
+      place: origin,
+      anchor: entry?.id ?? originAnchor,
+      start: position ?? entry?.at,
+      arrival: at,
+      edges: [],
+      segments: [],
+    },
+  ];
+  const visited = new Set();
+  const publicEdges = db.prepare(`
+    SELECT c.to_id AS toId,r.route FROM connections c JOIN places p ON p.id=c.to_id AND p.access='public'
+    LEFT JOIN habitat_connection_routes r USING(from_id,to_id)
+    WHERE c.from_id=? ORDER BY c.to_id`);
+  /** @type {(RouteState & RouteGoal)|undefined} */
+  let best;
+  while (queue.length) {
+    queue.sort((left, right) => left.arrival - right.arrival);
+    const [current] = queue.splice(0, 1);
+    if (best && current.arrival >= best.arrival) break;
+    const key = JSON.stringify([current.place, current.anchor, current.start]);
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const board = boardAt(current.place);
+    if (current.place === destination) {
+      const final = goal(current, board);
+      if (final) {
+        const arrival = current.arrival + walkMs(final.path);
+        if (!best || arrival < best.arrival) {
+          const segments = [...current.segments];
+          if (arrival > current.arrival)
+            segments.push({
+              kind: "walk",
+              from: destination,
+              to: destination,
+              start: current.arrival,
+              end: arrival,
+              path: final.path,
+              anchor: final.goal?.id,
+            });
+          best = { ...current, ...final, arrival, segments };
+        }
+      }
+    }
+    if (direct && current.place !== origin) continue;
+    for (const { toId: rawId, route: stored } of publicEdges.all(
+      current.place,
+    )) {
+      const toId = String(rawId);
+      if (direct && toId !== destination) continue;
+      const edge = /** @type {Edge} */ (
+        typeof stored === "string" ? JSON.parse(stored) : {}
+      );
+      const exit = routeAnchor(board, edge.fromAnchorId);
+      const arrivalBoard = boardAt(toId);
+      const landing = routeAnchor(arrivalBoard, edge.toAnchorId);
+      const path =
+        board &&
+        current.start &&
+        exit &&
+        pixelPath(pixelWalkable(board), current.start, exit.at);
+      if (
+        (board && !path) ||
+        (arrivalBoard &&
+          (!landing || !pixelWalkable(arrivalBoard).has(landing.at.join(","))))
+      )
+        continue;
+      const ready = current.arrival + walkMs(path || undefined);
+      const departure = astralDeparture(edge, ready);
+      if (departure === undefined) continue;
+      const travel =
+        edge.requiresBoat || mode === "walk"
+          ? Math.max(edge.requiresBoat ? 1 : 0, edge.travelSeconds ?? 0) * 1000
+          : 0;
+      const arrival = departure + Math.max(npc ? 1 : 0, travel);
+      const segments = [...current.segments];
+      const exitId = exit?.id ?? current.anchor ?? edge.fromAnchorId;
+      if (ready > current.arrival)
+        segments.push({
+          kind: "walk",
+          from: current.place,
+          to: current.place,
+          start: current.arrival,
+          end: ready,
+          path: path || undefined,
+          anchor: exitId,
+        });
+      if (departure > ready)
+        segments.push({
+          kind: "wait",
+          from: current.place,
+          to: toId,
+          start: ready,
+          end: departure,
+          path: exit && [exit.at],
+          anchor: exitId,
+          edge,
+        });
+      segments.push({
+        kind: "cross",
+        from: current.place,
+        to: toId,
+        start: departure,
+        end: arrival,
+        anchor: landing?.id ?? edge.toAnchorId ?? toId,
+        takeoff: exit?.at,
+        landing: landing?.at,
+        edge,
+      });
+      queue.push({
+        place: toId,
+        arrival,
+        anchor: landing?.id,
+        start: landing?.at,
+        edges: [...current.edges, { from: current.place, to: toId, edge }],
+        segments,
+      });
+    }
+  }
+  return best;
 }
 
 /** @param {Db} db @param {string} avatar @param {string} place @returns {{at:number[],motion?:unknown}|undefined} */
@@ -124,7 +285,10 @@ export function astralAvatarPosition(db, avatar, place) {
       );
       const cursor = Math.max(
         0,
-        Math.min(plan.path.length - 1, Math.floor((at - plan.started) / 450)),
+        Math.min(
+          plan.path.length - 1,
+          Math.floor((at - plan.started) / astralWalkStepMs),
+        ),
       );
       return { at: plan.path[cursor] };
     }
@@ -187,77 +351,43 @@ export function planAstralMove(db, avatar, action, at, direct) {
   )
     return undefined;
   const mode = action.mode ?? "quick";
-  const originBlueprint = astralBlueprintAt(db, origin);
-  /** @param {PixelBlueprint|undefined} blueprint @param {string} [id] */
-  const exit = (blueprint, id) =>
-    blueprint?.anchors.find(
-      (entry) => entry.id === (id ?? blueprint.access.entry),
-    )?.at;
-  /** @type {{place:string,arrival:number,start:number[]|undefined,edges:Leg[]}[]} */
-  const queue = [
-    {
-      place: origin,
-      arrival: at,
-      start:
-        astralAvatarPosition(db, avatar.id, origin)?.at ??
-        exit(originBlueprint),
-      edges: [],
-    },
-  ];
-  const visited = new Set();
-  const publicEdges = db.prepare(`
-    SELECT c.to_id AS toId,r.route FROM connections c JOIN places p ON p.id=c.to_id AND p.access='public'
-    LEFT JOIN habitat_connection_routes r USING(from_id,to_id)
-    WHERE c.from_id=? ORDER BY c.to_id`);
-  let route;
-  for (; queue.length;) {
-    queue.sort((left, right) => left.arrival - right.arrival);
-    const [current] = queue.splice(0, 1);
-    if (current.place === destination) {
-      route = current;
-      break;
-    }
-    if (direct && current.place !== origin) continue;
-    const key = JSON.stringify([current.place, current.start]);
-    if (visited.has(key)) continue;
-    visited.add(key);
-    const board = astralBlueprintAt(db, current.place);
-    for (const { toId: rawId, route: stored } of publicEdges.all(
-      current.place,
-    )) {
-      const toId = String(rawId);
-      if (direct && toId !== destination) continue;
-      const edge = /** @type {Edge} */ (
-        typeof stored === "string" ? JSON.parse(stored) : {}
-      );
-      const end = exit(board, edge.fromAnchorId);
-      const path =
-        board &&
-        current.start &&
-        end &&
-        pixelPath(pixelWalkable(board), current.start, end);
-      if (board && !path) continue;
-      const walkTime =
-        mode === "walk" ? Math.max(0, (path?.length ?? 1) - 1) * 450 : 0;
-      const travelStart = current.arrival + walkTime;
-      const duration = edgeDuration(edge, travelStart);
-      if (duration === undefined) continue;
-      queue.push({
-        place: toId,
-        arrival:
-          travelStart +
-          (duration ||
-            (mode === "walk" ? (edge.travelSeconds ?? 0) * 1000 : 0)),
-        start: exit(astralBlueprintAt(db, toId), edge.toAnchorId),
-        edges: [...current.edges, { from: current.place, to: toId, edge }],
-      });
-    }
-  }
+  if (typeof destination !== "string") return undefined;
+  const route = planPublicAstralRoute(db, {
+    origin,
+    destination,
+    at,
+    mode,
+    direct: direct || !qualified,
+    position: astralAvatarPosition(db, avatar.id, origin)?.at,
+    goal: ({ start, edges }, board) =>
+      residentGoal(
+        board,
+        start,
+        edges.at(-1)?.edge.toAnchorId,
+        target,
+        direct,
+        qualified,
+        anchor,
+      ),
+  });
   if (!route) return undefined;
-  const { place: from, start, edges } = route;
-  let { arrival } = route;
-  const toAnchor = edges.at(-1)?.edge.toAnchorId;
-  const board = astralBlueprintAt(db, from);
+  const { place, path, arrival, edges, goal } = route;
+  return { place, path, mode, arrival, edges, goal };
+}
+
+/** @param {PixelBlueprint|undefined} board @param {number[]|undefined} start
+ * @param {string|undefined} toAnchor @param {string|number[]} target
+ * @param {boolean} direct @param {boolean} qualified @param {string|undefined} anchor
+ * @returns {RouteGoal|undefined} */
+function residentGoal(
+  board,
+  start,
+  toAnchor,
+  target,
+  direct,
+  qualified,
+  anchor,
+) {
   /** @type {number[][]|undefined} */
   let path;
   /** @type {Destination|null} */
@@ -295,7 +425,7 @@ export function planAstralMove(db, avatar, action, at, direct) {
       const end = Array.isArray(target)
         ? target
         : direct || qualified || landmark
-          ? exit(board, anchorId)
+          ? routeAnchor(board, anchorId)?.at
           : undefined;
       if (end && !Array.isArray(target))
         goal = { id: anchorId, kind: "anchor", at: end };
@@ -303,8 +433,7 @@ export function planAstralMove(db, avatar, action, at, direct) {
     }
     if (!path) return undefined;
   } else if (!direct) return undefined;
-  if (mode === "walk") arrival += Math.max(0, (path?.length ?? 1) - 1) * 450;
-  return { place: from, path, mode, arrival, edges, goal };
+  return { path, goal };
 }
 
 /** @param {number[]|undefined} a @param {number[]|undefined} b */
@@ -421,16 +550,44 @@ export function validateAstralFooting(db, place, board) {
     for (const target of goal)
       if (target && !goalFits(board, target)) movedGoals.push(target);
   }
-  for (const { journey } of db
+  const previous = astralBlueprintAt(db, place);
+  for (const { journey, place_id } of db
     .prepare(
-      "SELECT journey FROM astral_npcs WHERE place_id=? AND journey IS NOT NULL",
+      `SELECT journey,anchor,place_id FROM astral_npcs WHERE place_id=?
+      OR (json_extract(journey,'$.segment.kind')='cross'
+        AND json_extract(journey,'$.segment.to')=?)`,
     )
-    .all(place)) {
-    const path = /** @type {{path?:number[][]}} */ (JSON.parse(String(journey)))
-      .path;
-    if (path) positions.push(...path);
+    .all(place, place)) {
+    const trip = /** @type {import("./astral-npcs.mjs").NpcJourney|null} */ (
+      typeof journey === "string" ? JSON.parse(journey) : null
+    );
+    const segment = trip?.segment;
+    if (segment?.kind === "cross") {
+      if (segment.to === place && segment.landing && segment.anchor) {
+        const goal = {
+          kind: /** @type {const} */ ("anchor"),
+          id: segment.anchor,
+          at: segment.landing,
+        };
+        positions.push(goal.at);
+        if (!goalFits(board, goal)) movedGoals.push(goal);
+      }
+      continue;
+    }
+    if (place_id !== place) continue;
+    if (trip?.path) positions.push(...trip.path);
+    const keeper = segment && routeAnchor(previous, segment.anchor);
+    if (keeper) {
+      const goal = {
+        kind: /** @type {const} */ ("anchor"),
+        id: keeper.id,
+        at: keeper.at,
+      };
+      positions.push(goal.at);
+      if (!goalFits(board, goal)) movedGoals.push(goal);
+    }
   }
-  if (!positions.length) return;
+  if (!positions.length && !movedGoals.length) return;
   const walkable = board && pixelWalkable(board);
   const start = board?.anchors.find(({ id }) => id === board.access.entry)?.at;
   const blockedCells = positions.filter(
