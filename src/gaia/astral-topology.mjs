@@ -16,6 +16,7 @@ import {
   publicBlueprintKey,
   townExpansion,
 } from "./astral-topology-store.mjs";
+import { bindAstralPost } from "./astral-visitors.mjs";
 import { addPage, wakeAstralNpcs } from "./astral-town.mjs";
 import {
   astralBlueprintAt,
@@ -256,6 +257,7 @@ function installPost(runtime, db, preview) {
     placeId,
     at,
   );
+  bindAstralPost(db, placeId, at);
   return { status: "installed", placeId };
 }
 

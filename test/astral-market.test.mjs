@@ -579,16 +579,20 @@ test("independent NPC turns respect off, the live DSH model catalog, visit expir
     };
   });
   const visitId = randomUUID();
-  const talk = (requestId = randomUUID()) =>
+  const talk = (
+    requestId = randomUUID(),
+    place = f.island,
+    target = merchant,
+  ) =>
     astralAdminAction(
       runtime,
       {
-        placeId: f.island,
+        placeId: place,
         visitId,
         command: {
           action: "npc.interact",
           operation: "talk",
-          target: merchant,
+          target,
           text: "你好",
           requestId,
         },
@@ -604,21 +608,70 @@ test("independent NPC turns respect off, the live DSH model catalog, visit expir
   assert.equal(resolveNpcModel(runtime)?.backend?.id, backendId);
   const beforeNpcTurn = JSON.stringify(runtime.config);
   const residentAdapters = [...runtime.backends];
-  saveAstralTopology(runtime, { action: "install-town", preview: false });
+  const { placeId: post } = saveAstralTopology(runtime, {
+    action: "install-post",
+    preview: false,
+  });
+  const { astralPost } = await import("../src/gaia/astral-post.mjs");
+  const owner = { key: "admin", name: "你" };
+  const story = (args) =>
+    runtime.home.stories.perform(
+      owner,
+      { ...args, requestId: randomUUID() },
+      0,
+    );
+  const { bookId } = story({ kind: "open", title: "远帆", text: "潮起。" });
+  const ending = story({
+    kind: "ending",
+    bookId,
+    revision: 1,
+    text: "帆影归来。",
+  });
+  story({
+    kind: "publish",
+    bookId,
+    revision: 1,
+    endingId: ending.id,
+    title: "远帆",
+    synopsis: "一页海潮。",
+  });
+  const sender = { owner: "administrator", place: post, canRead: true };
+  const sent = astralPost(f.world().db, sender, {
+    action: "astral.post",
+    operation: "send",
+    bookId,
+    motif: "sail",
+    requestId: randomUUID(),
+  });
   for (const time of [
     18 * HOUR + 45_000,
     18 * HOUR + 130_000,
     DAY + 10 * HOUR,
+    3 * DAY + 10 * HOUR,
   ]) {
     f.advance(time);
     runtime.gaia.tickNpc();
     await settle(runtime);
     astralWorld(runtime);
   }
+  const reply = astralPost(f.world().db, sender, {
+    action: "astral.post",
+    operation: "claim",
+    bottleId: sent.bottle.id,
+    requestId: randomUUID(),
+  });
+  assert.equal(reply.bottle.book.title, "远帆");
+  assert.equal(calls, 0);
   assert.equal(discoveries, 0);
   const requestId = randomUUID();
-  assert.equal((await talk(requestId)).message, "沿灯走。");
-  assert.equal((await talk(requestId)).message, "沿灯走。");
+  assert.equal(
+    (await talk(requestId, post, "post-keeper")).message,
+    "沿灯走。",
+  );
+  assert.equal(
+    (await talk(requestId, post, "post-keeper")).message,
+    "沿灯走。",
+  );
   assert.equal(calls, 1);
   leaveDuringCall = true;
   assert.doesNotMatch((await talk()).message, /沿灯走/);
@@ -3842,4 +3895,325 @@ test("review: missing model catalogs never spend independent input quota", async
   assert.equal(await active, "Hello");
   assert.deepEqual(ledger(), [25, 26, 27, 28, 29]);
   assert.equal(calls, 5);
+});
+
+test("lighthouse installation keeps the shared pier and visitor facts across two offline cycles", async (t) => {
+  const f = setup(t);
+  const edited = structuredClone(f.board);
+  edited.anchors.find(({ id }) => id === "pier").at = [9, 8];
+  assert.equal(f.publish(edited, 1).blueprintRevision, 2);
+  const sign = adminAstralDiy(f.runtime, {
+    placeId: f.island,
+    command: {
+      action: "astral.diy",
+      operation: "place",
+      kind: "wood-sign",
+      at: "sea",
+      expectedRevision: 2,
+      requestId: randomUUID(),
+    },
+  });
+  assert.equal(sign.status, "succeeded");
+  const revision = new HomeStore(f.world().db).read(
+    publicBlueprintKey(f.island),
+    null,
+  ).layoutRevision;
+  const crossing = await f.move(a, "tide-market/seed-shop", "walk");
+  assert.equal(crossing.status, "running");
+  const due = f
+    .world()
+    .db.prepare("SELECT due_ms FROM astral_avatar_journeys")
+    .get().due_ms;
+  const install = (preview) =>
+    saveAstralTopology(f.runtime, {
+      action: "install-post",
+      preview,
+    });
+  assert.equal(install(true).status, "ready");
+  const { placeId: post } = install(false);
+  assert.deepEqual(install(false), { status: "installed", placeId: post });
+  const current = new HomeStore(f.world().db).read(
+    publicBlueprintKey(f.island),
+    null,
+  );
+  assert.equal(current.layoutRevision, revision);
+  assert.deepEqual(
+    current.layout.anchors.find(({ id }) => id === "pier").at,
+    [9, 8],
+  );
+  assert.equal(
+    current.layout.objects.filter(({ id }) => id.startsWith("diy-")).length,
+    1,
+  );
+  f.advance(due);
+  assert.equal(
+    (await f.call(a, "gaia_action_status", { requestId: crossing.requestId }))
+      .status,
+    "completed",
+  );
+  const world = astralWorld(f.runtime);
+  const { street, reef } = world.townExpansion;
+  const edge = (to) =>
+    world.edges.find(
+      ({ from, to: destination }) => from === f.island && destination === to,
+    ).route;
+  assert.equal(edge(post).fromAnchorId, "pier");
+  assert.equal(edge(post).openWhen, undefined);
+  assert.equal(edge(reef).fromAnchorId, "pier");
+  assert.equal(edge(reef).openWhen, "night");
+  const baseline = join(temp(t), "baseline.sqlite");
+  await backup(f.world().db, baseline);
+  const results = [];
+  for (const batchSize of [1, 32]) {
+    const file = join(temp(t), "replay.sqlite");
+    const inDb = new DatabaseSync(baseline);
+    await backup(inDb, file);
+    inDb.close();
+    const open = () => new WorldKernel(file, { batchSize, clock: () => 0 });
+    let dbWorld = open();
+    function advance(ms) {
+      for (let i = 0; i < 3000; i++)
+        if (!dbWorld.advance(ms).backlogged) return;
+      assert.fail("visitor clock did not settle");
+    }
+    try {
+      if (batchSize === 1) {
+        advance(DAY + 8 * HOUR + 60_000);
+        assert.equal(
+          dbWorld.db.prepare("SELECT phase FROM astral_visitor_visits").get()
+            .phase,
+          "inbound",
+        );
+        assert.equal(
+          astralNpcViews(dbWorld.db, post).some(({ id }) => id === "sea-poet"),
+          false,
+        );
+        dbWorld.close();
+        dbWorld = open();
+        advance(DAY + 18 * HOUR + 8 * 60_000);
+        assert.ok(townHomeLights(dbWorld.db, street).includes("tide-inn"));
+        dbWorld.close();
+        dbWorld = open();
+        advance(2 * DAY + 12 * HOUR);
+        assert.equal(
+          townHomeLights(dbWorld.db, street).includes("tide-inn"),
+          false,
+        );
+        assert.equal(
+          dbWorld.db
+            .prepare("SELECT checkin_ms FROM astral_visitor_visits")
+            .get().checkin_ms > 0,
+          true,
+        );
+      }
+      advance(10 * DAY);
+      const visits = dbWorld.db
+        .prepare("SELECT * FROM astral_visitor_visits ORDER BY cycle")
+        .all();
+      assert.deepEqual(
+        visits.map(({ cycle, npc_id, phase }) => [cycle, npc_id, phase]),
+        [
+          [1, "sea-poet", "departed"],
+          [2, "sea-merchant", "departed"],
+        ],
+      );
+      assert.equal(
+        astralNpcViews(dbWorld.db, post).some(
+          ({ id }) => id === "sea-merchant",
+        ),
+        false,
+      );
+      const pages = dbWorld.db
+        .prepare(
+          "SELECT milestone,day,text FROM astral_town_chronicle WHERE milestone LIKE 'visitor:%' ORDER BY seq",
+        )
+        .all();
+      assert.equal(pages.length, 4);
+      results.push({ visits, pages });
+    } finally {
+      dbWorld.close();
+    }
+  }
+  assert.deepEqual(results[0], results[1]);
+});
+
+test("drift mail is idempotent through restart and projects only the current authorized story", async (t) => {
+  const { astralPost } = await import("../src/gaia/astral-post.mjs");
+  const f = setup(t);
+  const { placeId: place } = saveAstralTopology(f.runtime, {
+    action: "install-post",
+    preview: false,
+  });
+  const actor = { key: f.runtime.home.generation(a), name: a };
+  const create = (title) =>
+    f.runtime.home.stories.perform(
+      actor,
+      {
+        kind: "open",
+        title,
+        text: "只留在书里的正文",
+        requestId: randomUUID(),
+      },
+      0,
+    );
+  const publish = (title) => {
+    const { bookId } = create(title);
+    const draft = f.runtime.home.stories.perform(
+      actor,
+      {
+        kind: "ending",
+        bookId,
+        revision: 1,
+        text: "尾声",
+        requestId: randomUUID(),
+      },
+      0,
+    );
+    f.runtime.home.stories.perform(
+      actor,
+      {
+        kind: "publish",
+        bookId,
+        endingId: draft.id,
+        revision: 1,
+        title,
+        synopsis: "短笺",
+        requestId: randomUUID(),
+      },
+      0,
+    );
+    return bookId;
+  };
+  const sender = { place, owner: actor.key, canRead: true };
+  const other = { place, owner: f.runtime.home.generation(b), canRead: true };
+  const command = (who, args) =>
+    astralPost(f.world().db, who, { action: "astral.post", ...args });
+  const unused = {
+    operation: "send",
+    requestId: randomUUID(),
+    motif: "lighthouse",
+  };
+  assert.throws(
+    () => command(sender, { ...unused, bookId: create("在写").bookId }),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  const bookId = publish("远岸旅记");
+  const send = { ...unused, bookId };
+  const sailing = command(sender, send);
+  assert.deepEqual(command(sender, send), sailing);
+  assert.throws(
+    () => command(sender, { ...send, motif: "shore" }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+  assert.throws(
+    () => command(sender, { ...send, requestId: randomUUID() }),
+    /GAIA_ACTIVITY_BUSY/,
+  );
+  const withdrawn = publish("随潮撤回的故事");
+  const otherMail = command(other, {
+    ...send,
+    requestId: randomUUID(),
+    bookId: withdrawn,
+  });
+  f.world()
+    .db.prepare("DELETE FROM habitat_story_books WHERE id=?")
+    .run(withdrawn);
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(2 * DAY);
+  const claim = {
+    operation: "claim",
+    requestId: randomUUID(),
+    bottleId: sailing.bottle.id,
+  };
+  assert.throws(() => command(other, claim), /GAIA_TARGET_UNAVAILABLE/);
+  const result = command(sender, claim);
+  assert.equal(result.bottle.book.title, "远岸旅记");
+  assert.deepEqual(command(sender, claim), result);
+  assert.equal(
+    command({ ...sender, canRead: false }, claim).bottle.book,
+    undefined,
+  );
+  assert.equal(command(other, { operation: "read" }).bottle.book, undefined);
+  const fallback = command(other, { ...claim, bottleId: otherMail.bottle.id });
+  assert.equal(fallback.bottle.text, "信纸有些潮，远海捎来一声平安。");
+  const db = f.world().db;
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM astral_post_experiences").get().n,
+    2,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) n FROM astral_town_chronicle WHERE milestone LIKE 'post:reply:%'",
+      )
+      .get().n,
+    2,
+  );
+  const projected = JSON.stringify(astralWorld(f.runtime));
+  for (const withheld of [
+    "远岸旅记",
+    "随潮撤回的故事",
+    sender.owner,
+    sailing.bottle.id,
+  ])
+    assert.ok(!projected.includes(withheld));
+});
+
+test("merchant sales are per visit and an old successful receipt cannot debit later stock", async (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  saveAstralTopology(runtime, { action: "install-post", preview: false });
+  f.advance(7 * DAY + 10 * HOUR + 8 * 60_000);
+  const merchant = astralNpcViews(f.world().db, f.island).find(
+    ({ id }) => id === "sea-merchant",
+  );
+  assert.equal(merchant.state, "trade");
+  assert.equal(merchant.visitId, 2);
+  const buy = {
+    action: "npc.interact",
+    target: "sea-merchant",
+    operation: "buy",
+    vendorVisitId: merchant.visitId,
+    requestId: randomUUID(),
+  };
+  const counter = (command) =>
+    astralAdminAction(runtime, { placeId: f.island, command });
+  const first = await counter(buy);
+  assert.equal(first.status, "succeeded");
+  assert.equal(first.cropId, "strawberry");
+  assert.deepEqual(await counter(buy), first);
+  assert.equal(
+    (await counter({ ...buy, requestId: randomUUID() })).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  assert.equal(
+    (
+      await counter({
+        action: "npc.interact",
+        target: "sea-merchant",
+        operation: "reserve",
+        requestId: randomUUID(),
+      })
+    ).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  for (let day = 8; day <= 25; day++)
+    f.advance(day * DAY + 10 * HOUR + 8 * 60_000);
+  const next = astralNpcViews(f.world().db, f.island).find(
+    ({ id }) => id === "sea-merchant",
+  );
+  assert.equal(next.visitId, 5);
+  assert.equal(next.offer.quantity, 4);
+  assert.deepEqual(await counter(buy), first);
+  assert.equal(
+    (await counter({ ...buy, requestId: randomUUID() })).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  assert.equal(
+    astralNpcViews(f.world().db, f.island).find(
+      ({ id }) => id === "sea-merchant",
+    ).offer.quantity,
+    4,
+  );
 });

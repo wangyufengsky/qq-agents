@@ -12,6 +12,7 @@ import {
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
 import { loadAstralContent } from "./gaia/astral-content.mjs";
+import { adminAstralPost } from "./gaia/astral-post.mjs";
 import { astralChronicle } from "./gaia/astral-town.mjs";
 import {
   astralAdminAction,
@@ -2017,6 +2018,10 @@ export function createServer({
         return sendProjection(
           projection ? { ...world, homeProjection: projection } : world,
         );
+      }
+      if (url.pathname === "/api/gaia/astral-post") {
+        if (req.method !== "POST") return deny("METHOD", 405);
+        return send(adminAstralPost(runtime, await readBody(4096)));
       }
       if (url.pathname === "/api/gaia/astral-town-chronicle") {
         if (req.method !== "GET") return deny("METHOD", 405);

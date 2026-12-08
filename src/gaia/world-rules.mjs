@@ -1,4 +1,6 @@
 // @ts-check
+import { settleAstralVisitor } from "./astral-visitors.mjs";
+import { settleAstralBottle } from "./astral-post.mjs";
 import { expireActivity } from "./society-activities.mjs";
 import { expireGift, expireItemUse, expireProposal } from "./society-items.mjs";
 import { expireCreationProposal } from "./creation-scene.mjs";
@@ -27,6 +29,8 @@ const rules = {
   stage: settlePlantStage,
   cultivated: settleCultivatedGrowth,
   "astral-hold": expireAstralHold,
+  "astral-bottle": settleAstralBottle,
+  "astral-visitor": settleAstralVisitor,
   "astral-npc": settleAstralNpc,
   "astral-meeting": settleAstralMeetings,
   "astral-season": settleAstralSeason,
@@ -67,6 +71,12 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
         "SELECT 1 FROM sqlite_schema WHERE name='ecology_garden_windows'",
       )
       .get();
+  const bottles = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_bottles'")
+    .get();
+  const visitors = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_visitor_clock'")
+    .get();
   const query = db.prepare(`
     WITH queued AS (
       SELECT id,due_ms AS dueMs,
@@ -138,6 +148,8 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     UNION ALL SELECT 'astral-journey',avatar,due_ms FROM astral_avatar_journeys WHERE due_ms<=:target`
         : ""
     }
+    ${bottles ? "UNION ALL SELECT 'astral-bottle',id,due_ms FROM astral_bottles WHERE status='sailing' AND due_ms<=:target" : ""}
+    ${visitors ? "UNION ALL SELECT 'astral-visitor','visit',next_ms FROM astral_visitor_clock WHERE next_ms<=:target" : ""}
     ${meetings ? "UNION ALL SELECT 'astral-meeting',CAST(due_ms AS TEXT),due_ms FROM astral_npc_meeting_due WHERE due_ms<=:target" : ""}
     ${town ? "UNION ALL SELECT 'astral-season',CAST(next_season_ms AS TEXT),next_season_ms FROM astral_town_clock WHERE next_season_ms<=:target" : ""}
     ${

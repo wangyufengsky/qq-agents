@@ -111,6 +111,7 @@ export const astralContentSchemas = {
         townRoutine: z.array(routine).min(1).max(24).optional(),
         homeAnchor: anchorRef.optional(),
         sprite: id.optional(),
+        visitor: z.literal(true).optional(),
         trade: z
           .strictObject({
             cropId: id,
@@ -234,9 +235,10 @@ export function validateAstralContent(input) {
   const blueprints = new Map();
   for (const island of islands.values()) {
     const refs = new Set(island.objects.map(({ ref }) => ref));
-    for (const { sprite, routine, townRoutine } of characters.values())
+    for (const { sprite, routine, townRoutine, visitor } of characters.values())
       if (
         sprite &&
+        !visitor &&
         [...(routine ?? []), ...(townRoutine ?? [])].some(
           ({ anchor, rainAnchor }) =>
             [anchor, rainAnchor].some((ref) =>
