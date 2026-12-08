@@ -1,4 +1,5 @@
 import { element } from "./astral-map.mjs";
+import { protectAstralDraftOnUnload } from "./home-router.mjs";
 import { checkAstralBlueprintSize } from "./astral-blueprint.mjs";
 import { renderAstralPixelScene } from "./astral-pixel-scene.mjs";
 import { markAstralTiles } from "./astral-tile-overlay.mjs";
@@ -513,19 +514,25 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
   dialog.addEventListener("cancel", (event) => {
     if (busy || !canDiscard()) event.preventDefault();
   });
-  dialog.addEventListener("close", () => {
+  const stopProtecting = protectAstralDraftOnUnload(changed);
+  function releaseDialog() {
+    if (!dialog.isConnected) return;
+    stopProtecting();
     controller.abort();
     cancelAnimationFrame(frame);
     dialog.remove();
     onClose();
-  });
+  }
+  dialog.addEventListener("close", releaseDialog);
   dialog.showModal();
   void run(async () => {
     await initialize();
     loadDraft(emptyWorkshopDraft(), "");
   }, "暂时无法读取岛屿样板，请重试载入。");
-  return () => {
-    controller.abort();
+  const dispose = () => {
     if (dialog.open) dialog.close();
+    releaseDialog();
   };
+  dispose.approveClose = canDiscard;
+  return dispose;
 }

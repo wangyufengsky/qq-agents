@@ -597,3 +597,223 @@ test("Chromium workshop publishes from an old world while preserving DIY and han
   assert.equal(f.calls(), 0);
   assert.deepEqual(errors, []);
 });
+
+test("Chromium protects an unsaved workshop across navigation and releases it on sign-out", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const f = await setup(t);
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const base = f.base + "/home-space/";
+  const shotDir = process.env.ASTRAL_WORKSHOP_NAVIGATION_DIR;
+  if (shotDir) await mkdir(shotDir, { recursive: true });
+
+  async function openFromGarden(t) {
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(8000);
+    await page.addInitScript(
+      (value) => window.sessionStorage.setItem("qq-unified-token", value),
+      token,
+    );
+    const prompts = [];
+    let discard = false;
+    page.on("dialog", (prompt) => {
+      prompts.push(prompt.type());
+      return discard ? prompt.accept() : prompt.dismiss();
+    });
+    await page.goto(base + "#place/garden");
+    await page.getByRole("link", { name: "返回星图" }).click();
+    const open = page.getByRole("button", { name: "造物台", exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "造物台" });
+    const name = dialog.getByLabel("样板名称");
+    const board = dialog.locator(".astral-workshop-cursor");
+    const pixels = () =>
+      dialog.locator("canvas").evaluate((canvas) => canvas.toDataURL());
+    await name.waitFor();
+    const blank = await pixels();
+    async function edit() {
+      await name.fill("航路草稿");
+      await dialog.getByRole("button", { name: "木栈板" }).click();
+      await board.press("Enter");
+      await page.waitForFunction(
+        (original) =>
+          window.document
+            .querySelector(".astral-workshop canvas")
+            .toDataURL() !== original,
+        blank,
+      );
+      assert.equal(
+        await dialog.getByRole("button", { name: "保存样板" }).isEnabled(),
+        true,
+      );
+      return pixels();
+    }
+    async function checkDraft(artwork) {
+      assert.equal(page.url(), base + "#world");
+      assert.equal(await name.inputValue(), "航路草稿");
+      assert.equal(await pixels(), artwork);
+    }
+    return {
+      page,
+      open,
+      dialog,
+      name,
+      board,
+      prompts,
+      edit,
+      checkDraft,
+      allowDiscard() {
+        discard = true;
+      },
+    };
+  }
+
+  await t.test(
+    "back cancellation preserves the live draft and both history entries",
+    async (t) => {
+      const {
+        page,
+        open,
+        dialog,
+        name,
+        board,
+        prompts,
+        edit,
+        checkDraft,
+        allowDiscard,
+      } = await openFromGarden(t);
+      const artwork = await edit();
+      const length = await page.evaluate(() => window.history.length);
+      await page.goBack();
+      await page.waitForURL(base + "#world");
+      assert.deepEqual(prompts, ["confirm"]);
+      await checkDraft(artwork);
+      assert.equal(
+        await board.evaluate(
+          (node) => node === node.ownerDocument.activeElement,
+        ),
+        true,
+      );
+      if (shotDir)
+        await page.screenshot({ path: join(shotDir, "01-back-cancelled.png") });
+      await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await page.keyboard.press("Escape");
+      assert.deepEqual(prompts, ["confirm", "confirm", "confirm"]);
+      await checkDraft(artwork);
+      allowDiscard();
+      await page.goBack();
+      await page.locator("#astral-place").waitFor();
+      assert.equal(page.url(), base + "#place/garden");
+      assert.equal(await dialog.count(), 0);
+      await page.goForward();
+      await open.click();
+      await name.waitFor();
+      assert.equal(await name.inputValue(), "");
+      assert.equal(await page.evaluate(() => window.history.length), length);
+      assert.deepEqual(prompts, ["confirm", "confirm", "confirm", "confirm"]);
+
+      await edit();
+      await dialog.getByRole("button", { name: "保存样板" }).click();
+      await dialog.getByText("样板已保存 · 修订 1。").waitFor();
+      await page.goBack();
+      await page.locator("#astral-place").waitFor();
+      assert.equal(page.url(), base + "#place/garden");
+      await page.goForward();
+      await open.click();
+      await dialog
+        .getByLabel("岛屿样板")
+        .selectOption({ label: "航路草稿 · 自定义" });
+      await dialog.getByRole("button", { name: "载入", exact: true }).click();
+      await dialog.getByRole("button", { name: "归档样板" }).waitFor();
+      assert.equal(await name.inputValue(), "航路草稿");
+      await page.reload();
+      await open.waitFor();
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(prompts, ["confirm", "confirm", "confirm", "confirm"]);
+    },
+  );
+
+  await t.test(
+    "refresh asks once and either keeps or discards the same draft",
+    async (t) => {
+      const {
+        page,
+        open,
+        dialog,
+        name,
+        prompts,
+        edit,
+        checkDraft,
+        allowDiscard,
+      } = await openFromGarden(t);
+      const artwork = await edit();
+      const length = await page.evaluate(() => window.history.length);
+      const chromiumSession = await page.context().newCDPSession(page);
+      // A cancelled reload has no load event for Playwright to wait for.
+      await Promise.all([
+        page.waitForEvent("dialog"),
+        chromiumSession.send("Page.reload"),
+      ]);
+      assert.deepEqual(
+        prompts,
+        ["beforeunload"],
+        "Refresh left the editor without a native prompt",
+      );
+      await checkDraft(artwork);
+      if (shotDir)
+        await page.screenshot({
+          path: join(shotDir, "02-refresh-cancelled.png"),
+        });
+      allowDiscard();
+      await page.reload();
+      await open.click();
+      await name.waitFor();
+      assert.equal(await name.inputValue(), "");
+      assert.equal(await page.evaluate(() => window.history.length), length);
+      assert.deepEqual(prompts, ["beforeunload", "beforeunload"]);
+      await dialog.getByRole("button", { name: "石路", exact: true }).click();
+      await page.reload();
+      await open.waitFor();
+      assert.deepEqual(prompts, ["beforeunload", "beforeunload"]);
+      await open.click();
+      await edit();
+      await dialog.getByRole("button", { name: "保存样板" }).click();
+      await dialog.getByText("样板已保存 · 修订 1。").waitFor();
+      await page.reload();
+      await open.waitFor();
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(prompts, ["beforeunload", "beforeunload"]);
+    },
+  );
+
+  await t.test(
+    "lost permission closes a dirty workshop without blocking reload",
+    async (t) => {
+      const { page, dialog, prompts, edit } = await openFromGarden(t);
+      await edit();
+      await page.route("**" + catalog, (route) =>
+        route.continue({
+          headers: {
+            ...route.request().headers(),
+            "x-admin-token": "fixture-expired",
+          },
+        }),
+      );
+      await dialog.getByRole("button", { name: "保存样板" }).click();
+      await page
+        .getByText("登录已失效或当前没有权限。", { exact: true })
+        .waitFor();
+      assert.equal(await dialog.count(), 0);
+      await page.reload();
+      await page.getByRole("button", { name: "造物台", exact: true }).waitFor();
+      assert.deepEqual(prompts, []);
+    },
+  );
+});
