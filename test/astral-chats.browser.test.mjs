@@ -134,6 +134,13 @@ test("room conversation is non-modal and carries its draft and mention into the 
   await page.getByTitle("来自居民的合成现场消息").waitFor();
   assert.equal(await preview.getAttribute("title"), "来自居民的合成现场消息");
   await preview.locator(".astral-unread").waitFor();
+  if (process.env.XINGYU_SCREENSHOT_DIR)
+    await page.locator(".astral-place-title").screenshot({
+      path: path.join(
+        process.env.XINGYU_SCREENSHOT_DIR,
+        "wave5-place-unread.png",
+      ),
+    });
   const resident = page.locator('#astral-place [data-resident-id="agent-1"]');
   await resident.click();
   const input = floating.getByRole("textbox", { name: "管理员发言" });

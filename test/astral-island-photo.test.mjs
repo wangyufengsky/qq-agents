@@ -84,6 +84,103 @@ const args = { type: "current", style: "astral" };
 const image = (result) => JSON.parse(result.content[0].text);
 
 test(
+  "Chromium fits the first island after polling an empty region",
+  { timeout: 60_000 },
+  async (t) => {
+    let executablePath;
+    try {
+      executablePath = findScreenshotBrowser();
+    } catch {
+      t.skip("local Chromium unavailable");
+      return;
+    }
+    const { runtime } = setup(t, 2, () => new Date("2026-06-15T12:00:00Z"));
+    runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
+    const token = "test-admin-token-placeholder";
+    const server = createServer({ runtime, token });
+    const base = "http://127.0.0.1:" + (await server.listen()) + "/home-space/";
+    t.after(() => server.close());
+    const browser = await chromium.launch({ executablePath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 560 },
+      reducedMotion: "reduce",
+    });
+    await page.addInitScript(
+      (value) => window.sessionStorage.setItem("qq-unified-token", value),
+      token,
+    );
+    await page.goto(base);
+    const map = page.locator("#astral-map");
+    const plane = page.locator("#astral-plane");
+    const matrix = () =>
+      plane.evaluate((node) => {
+        const transform = new window.DOMMatrixReadOnly(
+          window.getComputedStyle(node).transform,
+        );
+        return { x: transform.e, y: transform.f, scale: transform.a };
+      });
+    const scope = page.locator(".astral-views");
+    await scope.getByRole("button", { name: "小窝", exact: true }).click();
+    const home = await matrix();
+    for (let i = 0; i < 30; i++) await map.press("ArrowRight");
+    assert.equal((await matrix()).x, home.x - 1500);
+    const town = scope.getByRole("button", { name: "小镇", exact: true });
+    await town.click();
+    assert.equal(await plane.locator(".astral-island").count(), 0);
+
+    const market = newIsland(runtime, "潮汐市集");
+    const blueprint = structuredClone(
+      loadAstralContent().blueprints.get("tide-market"),
+    );
+    const publish = (expectedRevision) =>
+      savePublicBlueprint(runtime, {
+        placeId: market,
+        blueprint,
+        expectedRevision,
+        requestId: randomUUID(),
+      });
+    publish(0);
+    const island = plane.locator(`[data-place-id="${market}"]`);
+    await island.waitFor({ state: "attached", timeout: 20_000 });
+    assert.equal(await town.getAttribute("aria-pressed"), "true");
+    assert.equal(await plane.locator(".astral-island").count(), 1);
+    assert.equal(await page.locator("#astral-places a").count(), 1);
+    const viewport = await map.boundingBox();
+    const first = await island.boundingBox();
+    assert.ok(
+      first.x >= viewport.x &&
+        first.y >= viewport.y &&
+        first.x + first.width <= viewport.x + viewport.width &&
+        first.y + first.height <= viewport.y + viewport.height,
+      `First island ${JSON.stringify(first)} is outside ${JSON.stringify(viewport)}`,
+    );
+    const directory = process.env.XINGYU_SCREENSHOT_DIR;
+    if (directory) {
+      await mkdir(directory, { recursive: true });
+      await page.screenshot({
+        path: path.join(directory, "wave5-first-town-island.png"),
+      });
+    }
+
+    const fitted = await matrix();
+    await map.press("ArrowLeft");
+    await map.press("-");
+    const manual = await matrix();
+    assert.ok(manual.x !== fitted.x && manual.scale < fitted.scale);
+    const previous = await island.elementHandle();
+    blueprint.objects[0].name = "轮询更新的市集摆件";
+    publish(1);
+    // A new blueprint revision rebuilds the island on the next page poll.
+    await page.waitForFunction((node) => !node.isConnected, previous, {
+      timeout: 20_000,
+    });
+    assert.equal(await island.count(), 1);
+    assert.deepEqual(await matrix(), manual);
+  },
+);
+
+test(
   "Wave 5 Chromium keeps place scenes and chart views isolated",
   { timeout: 60_000 },
   async (t) => {

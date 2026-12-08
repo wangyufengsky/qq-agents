@@ -638,6 +638,9 @@ body:has(#astral-home:not([hidden])) {
 #astral-home #astral-place-chat-open:hover {
   background: #f4e1fa;
 }
+#astral-place-chat-open .astral-unread {
+  background: #a92658;
+}
 .astral-place-tools .astral-place-ghost:not(:hover) {
   border-color: transparent;
   background: transparent;
