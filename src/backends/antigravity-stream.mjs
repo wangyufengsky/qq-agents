@@ -164,6 +164,7 @@ export class AntigravityStreamWorker {
         return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       turn.hookDenied = true;
       const hookReason = bridgeHookReason(req);
+      turn.hookToolDenied ||= hookReason === "ANTIGRAVITY_HOOK_TOOL_DENIED";
       if (hookReason) this.report(turn, { origin: "tool-hook", hookReason });
       return reply(200, {});
     }
@@ -220,8 +221,9 @@ export class AntigravityStreamWorker {
         if (!this.live(turn))
           return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
         res.once("finish", () => {
-          if (this.live(turn))
-            turn.params.commitToolOutput?.(receipt, toolOutputText(content));
+          if (!this.live(turn)) return;
+          turn.bridgeToolSucceeded ||= !content.isError;
+          turn.params.commitToolOutput?.(receipt, toolOutputText(content));
         });
         reply(200, content);
       } finally {
@@ -286,6 +288,8 @@ export class AntigravityStreamWorker {
       failed: false,
       resourceWarning: false,
       hookDenied: false,
+      hookToolDenied: false,
+      bridgeToolSucceeded: false,
       media: new AntigravityMedia(this.mediaRoot),
       pending: new Set(),
       inputSubmitted: false,
@@ -540,6 +544,12 @@ export class AntigravityStreamWorker {
             turn.hookDenied,
           ),
         );
+      if (
+        turn.hookToolDenied &&
+        !turn.bridgeToolSucceeded &&
+        !turn.params.hasConfirmedSends?.()
+      )
+        return this.fail(antigravityFailure("", undefined, true));
       if (turn.contextTokens !== null)
         turn.params.onUsage?.({
           source: "measured",

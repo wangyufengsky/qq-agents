@@ -1057,7 +1057,7 @@ test("a locked old worker media directory is a preparation failure for the new i
   );
 });
 
-test("a reported hook denial does not override success or taint the next turn", async (t) => {
+test("a hook denial with a successful tool does not override success or taint the next turn", async (t) => {
   const { backend, launches, chat } = setup(t);
   const conversation = chat("private:hook-denial-success");
   const run = conversation.run("hold");
@@ -1074,12 +1074,32 @@ test("a reported hook denial does not override success or taint the next turn", 
     `http://127.0.0.1:${address.port}/hook-denied?epoch=${worker.turn.epoch}`,
     {
       method: "POST",
-      headers: { authorization: `Bearer ${worker.token}` },
+      headers: {
+        authorization: `Bearer ${worker.token}`,
+        "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+      },
     },
   );
   assert.equal(response.status, 200);
   await response.arrayBuffer();
   assert.equal(worker.turn.hookDenied, true);
+  const result = await fetch(`http://127.0.0.1:${address.port}/call`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${worker.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "qq_turn_call",
+      arguments: {
+        epoch: worker.turn.epoch,
+        name: "probe",
+        arguments: { value: "synthetic" },
+      },
+    }),
+  });
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).isError, undefined);
   updateControl(launches[0], { release: true });
   await run;
   const session = conversation.state.session;
@@ -1097,6 +1117,35 @@ test("a reported hook denial does not override success or taint the next turn", 
   assert.deepEqual(conversation.state.session, session);
   assert.equal(launches.length, 1);
   assert.equal(worker.available, true);
+});
+
+test("a reused stream ending after a tool hook denial reports permission failure", async (t) => {
+  const { backend, launches, chat } = setup(t);
+  const conversation = chat("private:hook-denial");
+  const run = conversation.run("hold");
+  await waitFor(
+    () =>
+      [...backend.workers.values()].some(
+        (worker) => worker.turn?.inputSubmitted && worker.nativeId,
+      ),
+    "held native turn",
+  );
+  const worker = [...backend.workers.values()][0];
+  const address = worker.server.address();
+  const response = await fetch(
+    `http://127.0.0.1:${address.port}/hook-denied?epoch=${worker.turn.epoch}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${worker.token}`,
+        "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+      },
+    },
+  );
+  assert.equal(response.status, 200);
+  await response.arrayBuffer();
+  updateControl(launches[0], { release: true });
+  await assert.rejects(run, { code: "PERMISSION", category: "permission" });
 });
 
 test("reused worker media cleanup failures preserve terminal outcomes and retire failed sessions", async (t) => {

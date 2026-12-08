@@ -342,6 +342,7 @@ export async function runAcp(
               name,
               value: process.env[name] || "",
             })),
+            _meta: { antigravity: { forceAllToolsEager: true } },
           },
         ],
         ...(options.session ? { sessionId: options.session } : {}),

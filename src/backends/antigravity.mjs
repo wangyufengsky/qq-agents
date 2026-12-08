@@ -70,17 +70,6 @@ const acpDesktopActions = new Set([
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_BROWSER_CONTROL,
 ]);
-const acpEagerTools = new Set([
-  ACP_TOOL_CALL,
-  acpReplyName,
-  acpDesktopName,
-  "conversation_read",
-  "qq_delivery_status",
-  "qq_image_read",
-  "sticker_read",
-  VIDEO_READ,
-]);
-
 /** @param {string} name @param {Set<string>} names @param {Set<string> | undefined} permitted @param {string} description */
 function acpActionTool(name, names, permitted, description) {
   const actions = [...names].filter(
@@ -751,25 +740,18 @@ export class AntigravityBackend {
     managedFile(
       path.join(custom, "mcp_config.json"),
       JSON.stringify({
-        mcpServers: {
-          "qq-agents": {
-            command: process.execPath,
-            args: [path.join(here, "antigravity-mcp.mjs")],
-            enabledTools: [...names],
-            // ACP can switch between lazy and native routes across sessions.
-            // Register the reply path before generation using the same allowlist.
-            ...(acp
-              ? {
-                  tools: Object.fromEntries(
-                    [...names]
-                      .filter((name) => acpEagerTools.has(name))
-                      .map((name) => [name, { eager: true }]),
-                  ),
-                }
-              : {}),
-            timeoutSeconds: 660,
-          },
-        },
+        // ACP passes the turn-scoped server on session/new and session/load.
+        // Clear older workspace registrations so the CLI keeps its exact name.
+        mcpServers: acp
+          ? {}
+          : {
+              "qq-agents": {
+                command: process.execPath,
+                args: [path.join(here, "antigravity-mcp.mjs")],
+                enabledTools: [...names],
+                timeoutSeconds: 660,
+              },
+            },
       }),
     );
     const agentFile = path.join(agents, "qq-agents.md");
@@ -1201,6 +1183,8 @@ export class AntigravityBackend {
     void inputSubmission.catch(() => {});
     let live = true;
     let hookDenied = false;
+    let hookToolDenied = false;
+    let bridgeToolSucceeded = false;
     let ioFailed = false;
     let diagnosticActive = true;
     let terminalObserved = false;
@@ -1285,6 +1269,7 @@ export class AntigravityBackend {
       if (req.method === "POST" && req.url === "/hook-denied") {
         hookDenied = true;
         const hookReason = bridgeHookReason(req);
+        hookToolDenied ||= hookReason === "ANTIGRAVITY_HOOK_TOOL_DENIED";
         if (hookReason)
           diagnosticEvent({
             origin: "tool-hook",
@@ -1414,11 +1399,12 @@ export class AntigravityBackend {
         );
         if (!live || params.signal.aborted) return reply(410, {});
         if (frame && !content.isError) screenFrame = frame;
-        if (!pendingVideoRead)
-          res.once("finish", () => {
-            if (live && !params.signal.aborted)
-              params.commitToolOutput?.(receipt, toolOutputText(content));
-          });
+        res.once("finish", () => {
+          if (!live || params.signal.aborted) return;
+          bridgeToolSucceeded ||= !content.isError;
+          if (!pendingVideoRead)
+            params.commitToolOutput?.(receipt, toolOutputText(content));
+        });
         reply(200, content);
       } catch (error) {
         const { wire: content, receipt } = await finalizeMcpOutput(
@@ -1773,6 +1759,16 @@ export class AntigravityBackend {
           terminal?.status,
           hookDenied,
         );
+      if (
+        hookToolDenied &&
+        !bridgeToolSucceeded &&
+        !params.hasConfirmedSends?.()
+      ) {
+        const failure = antigravityFailure("", undefined, true);
+        // The permission failure does not invalidate a completed ACP session.
+        failure.sessionReusable = acpSessionBound;
+        throw failure;
+      }
       if (contextTokens !== null)
         params.onUsage?.({
           source: "measured",

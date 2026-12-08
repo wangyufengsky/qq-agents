@@ -1030,6 +1030,138 @@ test("the runtime keeps a default-capacity Antigravity session with the complete
   assert.equal(mem.state(scope).lifecycle.reason, "capacity-guard");
 });
 
+for (const cliProtocol of ["acp", "headless"]) {
+  for (const scenario of ["silent", "denied", "invalid", "read", "confirmed"]) {
+    test(`Antigravity ${cliProtocol} settles a ${scenario} runtime turn`, async (t) => {
+      const { backend, launches } = setup(t, "success", temp(t), {
+        fakeChild: true,
+        cliProtocol,
+      });
+      const cfg = config(1);
+      const { runtime, store } = runtimeFixture(t, { cfg });
+      runtime.backends.set("agent-0", backend);
+      const scope = "private:30000";
+      const mem = store.bind("agent-0");
+      mem.append({
+        dedupe: "fixture-input",
+        conversation: scope,
+        kind: "message.received",
+        direction: "in",
+        senderId: "30000",
+        body: "Synthetic input",
+      });
+      const run = backend.run.bind(backend);
+      let markSubmitted;
+      const submitted = new Promise((resolve) => {
+        markSubmitted = resolve;
+      });
+      backend.run = (params) =>
+        run({
+          ...params,
+          onInputSubmitted() {
+            params.onInputSubmitted();
+            markSubmitted();
+          },
+          async callTool(name, args) {
+            const value = await params.callTool(name, args);
+            // The gateway receipt remains valid even if MCP cannot return it.
+            return scenario === "confirmed"
+              ? {
+                  isError: true,
+                  content: [{ type: "text", text: "Synthetic error" }],
+                }
+              : value;
+          },
+        });
+      const turn = runtime.wake("agent-0", scope);
+      await submitted;
+      const { child, options } = launches[0];
+      const endpoint = options.env.QQ_AGY_ENDPOINT;
+      const headers = {
+        authorization: `Bearer ${options.env.QQ_AGY_TOKEN}`,
+        "content-type": "application/json",
+      };
+      try {
+        if (cliProtocol === "headless") {
+          const configFile = path.join(
+            options.cwd,
+            ".agents",
+            "mcp_config.json",
+          );
+          const { mcpServers } = JSON.parse(
+            fs.readFileSync(configFile, "utf8"),
+          );
+          assert.equal(mcpServers["qq-agents"].timeoutSeconds, 660);
+          assert(mcpServers["qq-agents"].enabledTools.includes("qq_send"));
+          assert.equal(mcpServers["qq-agents"].tools, undefined);
+        }
+        if (["invalid", "read", "confirmed"].includes(scenario)) {
+          const name = scenario === "read" ? "memory_search" : "qq_send";
+          const args =
+            scenario === "read"
+              ? { query: "synthetic" }
+              : scenario === "confirmed"
+                ? {
+                    requestId: "fixture-message",
+                    segments: [{ type: "text", text: "Synthetic reply" }],
+                  }
+                : {};
+          const response = await fetch(endpoint + "/call", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ name, arguments: args }),
+          });
+          assert.equal(response.status, 200);
+          assert.equal(
+            Boolean((await response.json()).isError),
+            scenario !== "read",
+          );
+        }
+        if (scenario !== "silent") {
+          const response = await fetch(endpoint + "/hook-denied", {
+            method: "POST",
+            headers: {
+              ...headers,
+              "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+            },
+          });
+          assert.equal(response.status, 200);
+          await response.arrayBuffer();
+        }
+      } finally {
+        child.emitFrames(
+          ...successfulFrames("00000000-0000-4000-8000-000000000238"),
+        );
+        child.closeWith(0);
+      }
+      const failed = ["denied", "invalid"].includes(scenario);
+      const status = failed
+        ? "failed"
+        : scenario === "confirmed"
+          ? "sent"
+          : "completed-no-send";
+      assert.equal((await turn).status, status);
+      const record = mem.identity.get(
+        "model_turns",
+        mem.state(scope).lastTurnId,
+      );
+      assert.equal(record.status, status);
+      assert.equal(
+        runtime.faults.get("agent-0"),
+        failed ? "ANTIGRAVITY_PERMISSION" : undefined,
+      );
+      if (failed) {
+        assert.equal(record.backendFailures[0].category, "permission");
+        assert.equal(record.backendOutcome, "failed");
+      }
+      assert.equal(
+        runtime.transports.get("qq-0").sent.length,
+        scenario === "confirmed" ? 1 : 0,
+      );
+    });
+  }
+}
+
 test("Antigravity rejects polluted profiles before spawning", async (t) => {
   const { backend, params, launches } = setup(t);
   fs.mkdirSync(path.join(backend.profile, "config"), { recursive: true });
@@ -1053,6 +1185,20 @@ test("Antigravity guards exact server/tool names and drops inherited credentials
   );
   assert.equal(
     antigravityToolAllowed(call("qq-agents", "unknown"), ["probe"]),
+    false,
+  );
+  assert.equal(
+    antigravityToolAllowed(call("qq-agents_2b0213ce", "qq_send"), ["qq_send"]),
+    false,
+  );
+  assert.equal(
+    antigravityToolAllowed(
+      { name: "mcp_qq-agents_2b0213ce_qq_send", args: {} },
+      ["qq_send"],
+      [],
+      undefined,
+      true,
+    ),
     false,
   );
   for (const name of [

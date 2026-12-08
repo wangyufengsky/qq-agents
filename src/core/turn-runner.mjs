@@ -422,6 +422,7 @@ export class TurnRunner {
         }),
         agent: a,
         conversation,
+        hasConfirmedSends: () => ctx.confirmedSends > 0,
         onUsage: (usage) =>
           !runtime.stopped && runtime.contexts.usage(ctx, usage),
         signal: controller.signal,
