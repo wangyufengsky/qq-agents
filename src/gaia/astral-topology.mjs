@@ -11,7 +11,11 @@ import {
 import { astralContentIdPattern } from "../../public/home-space/astral-tiles.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
 import { savePublicBlueprint } from "./astral-world.mjs";
-import { publicBlueprintKey, townExpansion } from "./astral-topology-store.mjs";
+import {
+  postExpansion,
+  publicBlueprintKey,
+  townExpansion,
+} from "./astral-topology-store.mjs";
 import { addPage, wakeAstralNpcs } from "./astral-town.mjs";
 import {
   astralBlueprintAt,
@@ -63,7 +67,7 @@ const topology = z.discriminatedUnion("action", [
   }),
 ]);
 const townAction = z.strictObject({
-  action: z.literal("install-town"),
+  action: z.enum(["install-town", "install-post"]),
   preview: z.boolean(),
 });
 const townIslands = [
@@ -110,7 +114,9 @@ export function saveAstralTopology(runtime, input) {
   const town = townAction.safeParse(input);
   if (town.success)
     return withImmediateTransaction(db, () =>
-      installTown(runtime, db, town.data.preview),
+      town.data.action === "install-post"
+        ? installPost(runtime, db, town.data.preview)
+        : installTown(runtime, db, town.data.preview),
     );
   const data = topology.safeParse(input);
   if (!data.success) throw Error("HOME_SCENE_INVALID");
@@ -195,6 +201,62 @@ function installTown(runtime, db, preview) {
     "榆树旁铺上栈桥，宿街第一次接上了市集",
   );
   return { status: "installed", placeId: street, street, reef };
+}
+
+/** @param {any} runtime @param {Db} db @param {boolean} preview */
+function installPost(runtime, db, preview) {
+  const installed = postExpansion(db);
+  if (installed) return { status: "installed", placeId: installed.place };
+  const market = marketPlace(db);
+  const board = market && astralBlueprintAt(db, market);
+  if (!market || !board)
+    return { status: "blocked", missing: ["潮汐市集已发布图纸"] };
+  const entry = board.anchors.find(({ id }) => id === board.access.entry)?.at;
+  const pier = board.anchors.find(({ id }) => id === "pier")?.at;
+  if (!entry || !pier || !pixelPath(pixelWalkable(board), entry, pier))
+    return { status: "blocked", missing: ["pier"] };
+  const name = "流光灯塔邮局";
+  const installedTown = townExpansion(db);
+  if (!installedTown) {
+    const ready = installTown(runtime, db, true);
+    if (ready.status === "blocked") return ready;
+    if (preview)
+      return {
+        status: "ready",
+        market,
+        islands: [...(ready.islands ?? []), name],
+      };
+    installTown(runtime, db, false);
+  }
+  if (preview) return { status: "ready", market, islands: [name] };
+  const { placeId } = publishTopology(
+    runtime,
+    db,
+    topology.parse({
+      action: "create-island",
+      requestId: "358fc201-78d9-40df-9fb2-b26237fa628c",
+      from: market,
+      name,
+      blueprintTemplateId: "lighthouse-post",
+      route: {
+        kind: "sea-route",
+        fromAnchorId: "pier",
+        toAnchorId: "post-pier",
+        fromPort: "s",
+        toPort: "w",
+        requiresBoat: true,
+        travelSeconds: 175,
+      },
+    }),
+  );
+  const at = Number(
+    db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
+  );
+  db.prepare("INSERT INTO astral_post_expansion VALUES(1,?,?)").run(
+    placeId,
+    at,
+  );
+  return { status: "installed", placeId };
 }
 
 /** @param {any} runtime @param {Db} db @param {z.infer<typeof topology>} action */

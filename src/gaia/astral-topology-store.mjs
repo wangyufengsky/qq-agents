@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS astral_town_expansion (
   street TEXT NOT NULL REFERENCES places,
   reef TEXT NOT NULL REFERENCES places
 );
+CREATE TABLE IF NOT EXISTS astral_post_expansion (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  place_id TEXT NOT NULL REFERENCES places,
+  installed_ms INTEGER NOT NULL
+);
 `;
 
 /** @param {import("node:sqlite").DatabaseSync} db */
@@ -51,4 +56,14 @@ export function routeAnchorIds(db, placeId) {
     )
     .all(placeId, placeId);
   return anchors.map(({ id }) => id).filter((id) => typeof id === "string");
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db */
+export function postExpansion(db) {
+  const row = db
+    .prepare("SELECT place_id,installed_ms FROM astral_post_expansion")
+    .get();
+  return (
+    row && { place: String(row.place_id), installed: Number(row.installed_ms) }
+  );
 }

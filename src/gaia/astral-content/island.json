@@ -408,6 +408,105 @@
       "access": {
         "entry": "reef-pier"
       }
+    },
+    {
+      "id": "lighthouse-post",
+      "label": "流光灯塔邮局",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~~~~~~~~~~~~~~~~",
+          "~~~~~~~~ssssss~~~~~~",
+          "~~~~~sss......ss~~~~",
+          "~~~ss..,,,.......s~~",
+          "~~s...,,,,.#.....s~~",
+          "##....##.###......s~",
+          "############......s~",
+          "~~s...####........s~",
+          "~~~s.....#......ss~~",
+          "~~~~s....#....ss~~~~",
+          "~~~~~sssssssss~~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "lighthouse",
+          "ref": "lighthouse",
+          "at": [12, 2]
+        },
+        {
+          "id": "post-house",
+          "ref": "post-house",
+          "at": [5, 3]
+        },
+        {
+          "id": "postbox",
+          "ref": "wood-sign",
+          "at": [8, 5],
+          "name": "公共邮筒"
+        },
+        {
+          "id": "bottle-sign",
+          "ref": "sign-star-moon",
+          "at": [10, 9],
+          "name": "漂流瓶浅滩"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "post-pier",
+          "kind": "entry",
+          "at": [0, 6],
+          "label": "远海小码头"
+        },
+        {
+          "id": "postbox",
+          "kind": "point",
+          "at": [8, 6],
+          "label": "老邮局木屋"
+        },
+        {
+          "id": "bottle-shore",
+          "kind": "point",
+          "at": [9, 9],
+          "label": "漂流瓶浅滩"
+        },
+        {
+          "id": "lighthouse",
+          "kind": "point",
+          "at": [12, 5],
+          "label": "流光灯塔"
+        }
+      ],
+      "access": {
+        "entry": "post-pier"
+      }
     }
   ]
 }
