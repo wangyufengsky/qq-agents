@@ -687,6 +687,10 @@ export function createAstralPlace({
       place.tide,
       place.sky,
       place.growth,
+      place.litWindows,
+      place.clockMoving,
+      place.npcs?.some(({ journey }) => journey?.kind === "walk") &&
+        place.logicalMs,
       place.shopSign,
       place.shops,
       place.surfaces,
@@ -821,6 +825,14 @@ export function createAstralPlace({
     }
     const subtitle = element("p", { class: "astral-place-subtitle" });
     header.append(subtitle);
+    if (data.current.world.townExpansion?.reef === place.id)
+      header.append(
+        element(
+          "p",
+          { class: "astral-ferry-note" },
+          "日间夜船停航，入夜亮灯开船。",
+        ),
+      );
     const { parent, areas, neighbors } = navigation;
     const area = areaKind(place.kind);
     if (areas.length) {
@@ -1221,6 +1233,10 @@ export function createAstralPlace({
         tide,
         sky,
         growth,
+        litWindows,
+        logicalMs,
+        clockMoving,
+        nightFerryOpen,
         shopSign,
         shops,
         surfaces,

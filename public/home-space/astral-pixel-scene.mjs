@@ -54,12 +54,14 @@ const townSprites = {
     "..333..",
     "..333..",
   ],
+  starlight: ["...3...", "..232..", ".23332.", "..222..", "..111..", ".11111."],
 };
 const townColors = {
   flowers: ["#a0ccfa", "#7fa479", "#496e49"],
   eave: ["#734e36", "#ffd991", "#efa95a"],
   basket: ["#efb383", "#bb7c4a", "#734c36"],
   beacon: ["#664b46", "#a2e6db", "#fff0b6"],
+  starlight: ["#666888", "#79b9dd", "#fff2ad"],
 };
 const seasonalTints = {
   spring: "rgba(179,219,138,0.055)",
@@ -176,6 +178,7 @@ export function renderAstralPixelScene(
       });
     for (const light of prefab.lights ?? [])
       lights.push({
+        id,
         x: at[0] * tileSize + light.at[0],
         y: at[1] * tileSize + light.at[1],
         radius: light.radius,
@@ -282,15 +285,29 @@ export function renderAstralPixelScene(
           );
       }
     }
-    if (phase !== "dusk" && phase !== "night") return;
+    const night = phase === "dusk" || phase === "night";
+    const occupied = new Set(atmosphere.litWindows ?? []);
+    output.fillStyle = "#ffda82";
+    for (const light of lights)
+      if (occupied.has(light.id)) {
+        const size = multiplier * 5;
+        output.fillRect(
+          light.x * multiplier - size / 2,
+          light.y * multiplier - size / 2,
+          size,
+          size,
+        );
+      }
+    if (!night) return;
     output.globalCompositeOperation = "lighter";
     const strength = phase === "night" ? 0.54 : 0.36;
     const grownLights = (atmosphere.growth ?? []).flatMap(({ kind, at }) => {
-      if (kind !== "eave" && kind !== "beacon") return [];
+      if (!["eave", "beacon", "starlight"].includes(kind)) return [];
       const [x, y] = tileCenter(at);
       return [{ x, y, radius: 11, kind: kind === "eave" ? "warm" : "star" }];
     });
     for (const light of [...lights, ...grownLights]) {
+      if (light.id?.endsWith("-home") && !occupied.has(light.id)) continue;
       const x = light.x * multiplier,
         y = light.y * multiplier,
         radius = light.radius * multiplier;
@@ -431,6 +448,19 @@ export function renderAstralPixelScene(
     controls.className = "astral-pixel-residents";
     bubbles.className = "astral-pixel-bubbles";
     root.append(controls, bubbles);
+    for (const { at, name, id } of blueprint.objects) {
+      if (!name || !(Array.isArray(place.litWindows) || id === "reef-plaque"))
+        continue;
+      const plaque = document.createElement("details");
+      plaque.className = "astral-house-plaque";
+      const button = document.createElement("summary");
+      button.setAttribute("aria-label", name);
+      const detail = document.createElement("p");
+      detail.textContent = name;
+      plaque.append(button, detail);
+      controls.append(plaque);
+      position(plaque, ...tileCenter(at));
+    }
   }
   const window = document.defaultView;
   const reduced = window?.matchMedia("(prefers-reduced-motion: reduce)");
@@ -446,8 +476,16 @@ export function renderAstralPixelScene(
     const id = kind + ":" + entry.id;
     const previous = actors.get(id);
     const goal = entry.at;
-    const motion =
-      goal && visualPath(walkable, previous, goal, time(), instant());
+    const trip = entry.journey;
+    const motion = trip
+      ? trip.kind === "walk" &&
+        !instant() &&
+        atmosphere.clockMoving && {
+          points: trip.path.map(tileCenter),
+          startedAt: time() - (atmosphere.logicalMs - trip.start),
+          duration: trip.end - trip.start,
+        }
+      : goal && visualPath(walkable, previous, goal, time(), instant());
     const [x, y] = positionAt;
     const actor = Object.assign(previous ?? { id, bubbleSeq: 0 }, {
       sprite: entry.sprite,
@@ -455,7 +493,7 @@ export function renderAstralPixelScene(
       state: entry.state,
       cart: entry.cart,
       goal,
-      end: positionAt,
+      end: trip?.kind === "walk" && motion ? motion.points.at(-1) : positionAt,
       motion,
       ...(motion ? {} : { x, y, hop: 0 }),
     });
@@ -535,6 +573,8 @@ export function renderAstralPixelScene(
   function updateActivity(next) {
     atmosphere = next;
     phase = next.dayPhase ?? pixelPhase;
+    if (Array.isArray(next.litWindows))
+      root.dataset.litWindows = next.litWindows.join(" ");
     if (atmosphere.growth?.length)
       root.dataset.worldGrowth = atmosphere.growth
         .map(({ kind }) => kind)
@@ -619,7 +659,7 @@ export function renderAstralPixelScene(
       return actor;
     });
     const activeNpcs = (next.npcs ?? []).filter(
-      ({ at, state }) => at && state !== "closed",
+      ({ at, state }) => at && !["closed", "stranded"].includes(state),
     );
     const npcOffsets = actorOffsets(activeNpcs);
     npcs = activeNpcs.map((npc) => {

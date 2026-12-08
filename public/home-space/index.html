@@ -93,13 +93,28 @@
             </div>
             <div class="astral-map-toolbar">
               <div class="astral-actions" role="group" aria-label="星图操作">
+                <div class="astral-views" role="group" aria-label="星图视角">
+                  <button
+                    id="astral-fit"
+                    data-view="all"
+                    type="button"
+                    aria-pressed="true"
+                  >
+                    全局
+                  </button>
+                  <button data-view="home" type="button" aria-pressed="false">
+                    小窝
+                  </button>
+                  <button data-view="town" type="button" aria-pressed="false">
+                    小镇
+                  </button>
+                </div>
                 <button id="astral-zoom-out" type="button" aria-label="缩小">
                   −
                 </button>
                 <button id="astral-zoom-in" type="button" aria-label="放大">
                   +
                 </button>
-                <button id="astral-fit" type="button">全景</button>
                 <button id="astral-reset" type="button">重置布局</button>
               </div>
               <p id="astral-map-help">

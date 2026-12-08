@@ -492,9 +492,6 @@ export function astralChatDirectory(runtime) {
     const roles = occupants(runtime, db);
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
-      logicalMs: logicalClock(db),
-      marketId: marketPlace(db),
-      townExpansion: townExpansion(db),
       places: visiblePlaces(db, roles).map(({ id, kind, name }) => ({
         id,
         kind,
@@ -544,7 +541,17 @@ export function astralWorld(
     );
     const roles = occupants(runtime, db);
     const slots = mapSlots(db);
-    const atmosphere = worldAtmosphere(db);
+    const clock = runtime.gaia.gardenPropertyWorld()?.clockState();
+    const atmosphere = {
+      ...worldAtmosphere(db),
+      logicalMs: logicalClock(db),
+      clockMoving: Boolean(
+        clock &&
+        !clock.paused &&
+        clock.logicalMs === clock.targetMs &&
+        !gardenPauseReason(runtime),
+      ),
+    };
     const livingExists = db
       .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
       .get();
@@ -644,6 +651,8 @@ export function astralWorld(
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
       atmosphere,
+      marketId: marketPlace(db),
+      townExpansion: townExpansion(db),
       marketPaused: Boolean(gardenPauseReason(runtime)),
       entryPlaceId: visible.has("living") ? "living" : null,
       places,

@@ -83,6 +83,224 @@ const args = { type: "current", style: "astral" };
 const image = (result) => JSON.parse(result.content[0].text);
 
 test(
+  "Wave 3 Chromium charts three views, a real ferry, and occupancy-lit windows in room_scene_view",
+  { timeout: 45_000 },
+  async (t) => {
+    let executablePath;
+    try {
+      executablePath = findScreenshotBrowser();
+    } catch {
+      t.skip("local Chromium unavailable");
+      return;
+    }
+    const epoch = Date.parse("2026-06-15T00:00:00.000Z");
+    let now = epoch;
+    const f = setup(t, 3, () => new Date(now));
+    const { runtime, world, ctx } = f;
+    runtime.home.garden.initialize(now, defaultGardenSettings());
+    const market = newIsland(runtime, "潮汐市集");
+    savePublicBlueprint(runtime, {
+      placeId: market,
+      blueprint: loadAstralContent().blueprints.get("tide-market"),
+      expectedRevision: 0,
+      requestId: randomUUID(),
+    });
+    const advance = (time) => {
+      now = epoch + time;
+      for (let i = 0; i < 16 && world.clockState().logicalMs < time; i++)
+        runtime.syncGaia();
+      assert.equal(world.clockState().logicalMs, time);
+    };
+    const token = "test-admin-token-placeholder";
+    const server = createServer({ runtime, token, allowLive: true });
+    const base = "http://127.0.0.1:" + (await server.listen());
+    t.after(() => server.close());
+    const browser = await chromium.launch({ executablePath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(8_000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(
+      (secret) => window.sessionStorage.setItem("qq-unified-token", secret),
+      token,
+    );
+    await page.goto(base + "/home-space/");
+    const saveEvidence = async (name, data) => {
+      const directory = process.env.XINGYU_SCREENSHOT_DIR;
+      if (!directory) return;
+      await mkdir(directory, { recursive: true });
+      const target = path.join(directory, name + ".png");
+      if (data) await writeFile(target, Buffer.from(data, "base64"));
+      else await page.screenshot({ path: target });
+    };
+    await page.getByRole("button", { name: "扩建世界" }).click();
+    await page
+      .getByRole("dialog", { name: "扩建世界" })
+      .getByLabel("操作")
+      .selectOption("install-town");
+    await page.getByRole("button", { name: "预览扩建" }).click();
+    await page
+      .getByRole("dialog")
+      .getByText(/已连通/)
+      .waitFor();
+    await page.getByRole("button", { name: "发布两岛" }).click();
+    const streetIsland = page.getByRole("button", { name: /星灯宿街/ });
+    await streetIsland.waitFor();
+    const street = await streetIsland.getAttribute("data-place-id");
+    const reef = await page
+      .getByRole("button", { name: /夜航观星礁/ })
+      .getAttribute("data-place-id");
+    const planet = page.locator("#astral-plane");
+    const allIslandCount = await page.locator(".astral-island").count();
+    const transforms = [];
+    advance(18 * HOUR + 125_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const ferry = page.locator("[data-ferry][data-transit=night-watcher]");
+    await ferry.waitFor({ state: "attached" });
+    const sea = page.locator('[data-route-kind="sea-route"] .astral-route');
+    assert.match(await sea.getAttribute("d"), /^M.+ C.+/);
+    assert.match(
+      await streetIsland
+        .locator("canvas")
+        .evaluate((canvas) => canvas.parentElement.style.clipPath),
+      /^path\(/,
+    );
+    for (const [label, suffix] of [
+      ["全局", "all"],
+      ["小窝", "home"],
+      ["小镇", "town"],
+    ]) {
+      const view = page.getByRole("button", { name: label, exact: true });
+      await view.click();
+      assert.equal(await view.getAttribute("aria-pressed"), "true");
+      assert.equal(
+        await page.locator(".astral-island").count(),
+        allIslandCount,
+      );
+      transforms.push(await planet.evaluate((node) => node.style.transform));
+      await saveEvidence("wave3-atlas-" + suffix);
+    }
+    assert.equal(new Set(transforms).size, 3);
+    const boatTo = await ferry.getAttribute("transform");
+    advance(18 * HOUR + 202_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.waitForFunction(
+      (before) =>
+        document
+          .querySelector("[data-ferry][data-transit]")
+          ?.getAttribute("transform") !== before,
+      boatTo,
+    );
+    await saveEvidence("wave3-ferry-underway");
+    const original = await streetIsland.evaluate((node) => [
+      node.style.left,
+      node.style.top,
+    ]);
+    await streetIsland.focus();
+    await page.keyboard.press("Shift+ArrowRight");
+    const moved = await streetIsland.evaluate((node) => [
+      node.style.left,
+      node.style.top,
+    ]);
+    assert.notDeepEqual(moved, original);
+    await page.reload();
+    assert.deepEqual(
+      await streetIsland.evaluate((node) => [node.style.left, node.style.top]),
+      moved,
+    );
+    await page.getByRole("button", { name: "重置布局" }).click();
+    assert.deepEqual(
+      await streetIsland.evaluate((node) => [node.style.left, node.style.top]),
+      original,
+    );
+    const move = await runtime.callTool(ctx, "gaia_act", {
+      action: "move",
+      target: street + "/street-gate",
+      requestId: randomUUID(),
+      expectedVersion: world.observe(ctx.agentId).avatar.version,
+    });
+    assert.equal(move.status, "succeeded");
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(street));
+    const scene = page.locator("#astral-place .astral-pixel-scene");
+    await scene.waitFor();
+    await scene.locator("summary[aria-label^='留给远来旅人的空房']").click();
+    await scene
+      .getByText("留给远来旅人的空房，还未挂起名字。", { exact: true })
+      .waitFor();
+    assert.deepEqual(
+      (await scene.getAttribute("data-lit-windows")).split(" ").sort(),
+      ["pastry-home", "seed-home", "tea-home"],
+    );
+    const afterDusk = await runtime.callTool(ctx, "room_scene_view", args);
+    assert.equal(image(afterDusk).imageAvailable, true);
+    assert.deepEqual(image(afterDusk).place.litWindows.sort(), [
+      "pastry-home",
+      "seed-home",
+      "tea-home",
+    ]);
+    await saveEvidence(
+      "wave3-room-scene-view-evening",
+      afterDusk.content[1].data,
+    );
+    await saveEvidence("wave3-street-evening");
+    advance(DAY + 6 * HOUR + 180_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page
+      .locator('#astral-place [data-lit-windows*="watch-home"]')
+      .waitFor();
+    const afterLanding = await runtime.callTool(ctx, "room_scene_view", args);
+    assert.equal(image(afterLanding).imageAvailable, true);
+    assert.ok(image(afterLanding).place.litWindows.includes("watch-home"));
+    const photoPage = await browser.newPage();
+    const sampleWindow = (data, x) =>
+      photoPage.evaluate(
+        async ({ data, x }) => {
+          const png = new window.Image();
+          png.src = "data:image/png;base64," + data;
+          await png.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = png.width;
+          canvas.height = png.height;
+          const paint = canvas.getContext("2d");
+          paint.drawImage(png, 0, 0);
+          const scale = png.width / 320;
+          return Array.from(
+            paint.getImageData(x * scale, 72 * scale, 1, 1).data,
+          ).slice(0, 3);
+        },
+        { data, x },
+      );
+    const watchAt = 14 * 16 + 16;
+    const duskWatch = await sampleWindow(afterDusk.content[1].data, watchAt);
+    const dawnWatch = await sampleWindow(afterLanding.content[1].data, watchAt);
+    assert.ok(duskWatch[0] < 145 && dawnWatch[0] > 225 && dawnWatch[1] > 174);
+    const duskSeed = await sampleWindow(afterDusk.content[1].data, 2 * 16 + 16);
+    const dawnSeed = await sampleWindow(
+      afterLanding.content[1].data,
+      2 * 16 + 16,
+    );
+    assert.ok(duskSeed[0] > 225 && dawnSeed[0] < 145);
+    await saveEvidence(
+      "wave3-room-scene-view-dawn",
+      afterLanding.content[1].data,
+    );
+    await page.goto(base + "/home-space/#place/" + encodeURIComponent(reef));
+    await page
+      .getByText("日间夜船停航，入夜亮灯开船。", { exact: true })
+      .waitFor();
+    await page
+      .locator('#astral-place [data-world-growth="starlight"]')
+      .waitFor();
+    await saveEvidence("wave3-reef");
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
   "Wave 2 shows real street growth in the live place, star map, chronicle and room_scene_view photo",
   { timeout: 45000 },
   async (t) => {

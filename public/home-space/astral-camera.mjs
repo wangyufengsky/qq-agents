@@ -31,9 +31,42 @@ function spiralPoint(slot) {
   return { x: x * 256, y: y * 206 };
 }
 
-function arrange(places) {
+function arrange(places, marketId, town) {
+  const fixed = new Map([
+    ["living", [0, 0]],
+    ["hall", [0, 0]],
+    ["garden", [250, 24]],
+    ["study", [159, -177]],
+    ["admin-room", [-130, 227]],
+    ["porch", [136, 225]],
+    [marketId, [506, 20]],
+    [town?.street, [699, -166]],
+    [town?.reef, [678, 226]],
+  ]);
+  const rooms = [
+    [-299, -86],
+    [-349, 101],
+    [-62, -235],
+  ];
+  let expansion = 0;
+  const ordered = [...places].sort(
+    (left, right) =>
+      Number(left.kind === "island") - Number(right.kind === "island") ||
+      (left.mapSlot ?? Infinity) - (right.mapSlot ?? Infinity),
+  );
   return new Map(
-    places.map(({ id, mapSlot }) => {
+    ordered.map(({ id, kind, blueprint, mapSlot }) => {
+      const point =
+        fixed.get(id) ??
+        (kind === "room"
+          ? rooms.shift()
+          : kind === "island" && blueprint?.grid
+            ? [
+                940 + (expansion % 2) * 238,
+                -155 + Math.floor(expansion++ / 2) * 181,
+              ]
+            : undefined);
+      if (point) return [id, { x: point[0], y: point[1] }];
       let seed = 0;
       for (const char of id) seed = Math.imul(seed, 31) + char.codePointAt(0);
       return [id, spiralPoint(mapSlot ?? 18 + ((seed >>> 0) % 40))];
@@ -42,10 +75,10 @@ function arrange(places) {
 }
 
 // Personal positions and existing islands take priority over new default slots.
-function restorePositions(defaults, saved, previous) {
+function restorePositions(defaults, manual = new Map()) {
   const result = new Map();
   for (const id of defaults.keys()) {
-    const point = previous?.get(id) ?? savedPoint(saved, id);
+    const point = manual.get(id);
     if (point) result.set(id, point);
   }
   const available = (point) =>
@@ -78,21 +111,42 @@ export function createAstralCamera({
   const plane = byId("astral-plane");
   let positions = new Map();
   let startPositions = new Map();
+  let manual = new Map();
+  let families = new Map();
   let layoutKey;
+  let view = "all";
+  let cameraAnimation;
   let camera = { x: 0, y: 0, scale: 1 };
   let fitted = true;
   let gesture, lastTap, pendingPointer;
   let frame = 0;
   let wheels = [];
   let suppressClick = false;
+  const views = [...document.querySelectorAll(".astral-views button")];
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  function stopCameraMotion() {
+    if (!cameraAnimation) return;
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(plane).transform);
+    cameraAnimation.cancel();
+    cameraAnimation = undefined;
+    camera = { x: matrix.e, y: matrix.f, scale: matrix.a };
+    updateCamera();
+  }
 
   function updateCamera() {
     plane.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
   }
 
-  function fit() {
+  function fit(animate = false) {
     if (worldPage.hidden || !map.clientWidth || !map.clientHeight) return;
-    const points = [...positions.values()];
+    stopCameraMotion();
+    const before = plane.style.transform;
+    const scoped = [...positions].filter(([id]) => families.get(id) === view);
+    const points =
+      view === "all" || !scoped.length
+        ? [...positions.values()]
+        : scoped.map(([, point]) => point);
     if (!points.length) return;
     const box = points.reduce(
       (bounds, { x, y }) => ({
@@ -115,6 +169,16 @@ export function createAstralCamera({
     };
     fitted = true;
     updateCamera();
+    if (animate && !reduceMotion.matches && before) {
+      const motion = plane.animate(
+        [{ transform: before }, { transform: plane.style.transform }],
+        { duration: 320, easing: "cubic-bezier(.22,.75,.26,1)" },
+      );
+      cameraAnimation = motion;
+      motion.onfinish = () => {
+        if (cameraAnimation === motion) cameraAnimation = undefined;
+      };
+    }
   }
 
   function scaleCamera(factor, x, y) {
@@ -133,6 +197,7 @@ export function createAstralCamera({
 
   function zoom(factor) {
     if (!positions.size) return;
+    stopCameraMotion();
     scaleCamera(factor, map.clientWidth / 2, map.clientHeight / 2);
     updateCamera();
   }
@@ -141,17 +206,35 @@ export function createAstralCamera({
     for (const [id, point] of positions) paintIsland(id, point);
   }
 
-  function setLayout(worldId, mapPlaces, { initial, added }) {
+  function setLayout(worldId, mapPlaces, { initial, marketId, town }) {
     const nextKey = "qq-agents:astral-layout:" + worldId;
-    if (nextKey !== layoutKey || initial) fitted = true;
-    else if (added && !worldPage.hidden) fitted = false;
+    if (nextKey !== layoutKey || initial) {
+      fitted = true;
+      view = "all";
+      manual = new Map();
+      const saved = getStorage(nextKey);
+      for (const { id } of mapPlaces) {
+        const point = savedPoint(saved, id);
+        if (point) manual.set(id, point);
+      }
+    }
     layoutKey = nextKey;
-    startPositions = arrange(mapPlaces);
-    positions = restorePositions(
-      startPositions,
-      getStorage(layoutKey),
-      initial ? undefined : positions,
+    families = new Map(
+      mapPlaces.map(({ id, kind, blueprint }) => [
+        id,
+        kind === "island" ? (blueprint?.grid ? "town" : undefined) : "home",
+      ]),
     );
+    startPositions = restorePositions(arrange(mapPlaces, marketId, town));
+    positions = restorePositions(startPositions, manual);
+    for (const button of views) {
+      button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      button.disabled =
+        !positions.size ||
+        (!town &&
+          button.dataset.view === "town" &&
+          ![...families.values()].includes("town"));
+    }
     renderCoordinates();
   }
 
@@ -162,10 +245,7 @@ export function createAstralCamera({
   function saveLayout() {
     try {
       const overrides = Object.create(null);
-      for (const [id, { x, y }] of positions) {
-        const start = startPositions.get(id);
-        if (x !== start.x || y !== start.y) overrides[id] = [x, y];
-      }
+      for (const [id, { x, y }] of manual) overrides[id] = [x, y];
       localStorage.setItem(layoutKey, JSON.stringify(overrides));
       announce("已保存个人星图布局。");
     } catch {
@@ -259,6 +339,8 @@ export function createAstralCamera({
     island.style.removeProperty("transform");
     delete island.dataset.moving;
     if (save) {
+      fitted = false;
+      manual.set(id, positions.get(id));
       paintIsland(id, positions.get(id));
       saveLayout();
     } else moveIsland(id, start.x, start.y);
@@ -266,6 +348,7 @@ export function createAstralCamera({
 
   map.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !positions.size) return;
+    stopCameraMotion();
     const { pointerId, pointerType, clientX: x, clientY: y } = event;
     if (gesture) {
       if (pointerType !== "touch" || gesture.pointerType !== "touch") return;
@@ -362,6 +445,7 @@ export function createAstralCamera({
     "wheel",
     (event) => {
       if (!positions.size || event.ctrlKey || event.metaKey) return;
+      stopCameraMotion();
       event.preventDefault();
       wheels.push({
         factor: Math.exp(Math.max(-90, Math.min(90, -event.deltaY)) * 0.003),
@@ -403,8 +487,10 @@ export function createAstralCamera({
       const id = event.target.dataset.placeId;
       event.preventDefault();
       if (id && event.shiftKey) {
+        fitted = false;
         const { x, y } = positions.get(id);
         moveIsland(id, x + dx * 24, y + dy * 24);
+        manual.set(id, positions.get(id));
         saveLayout();
       } else if (id) {
         moveIslandFocus(id, dx, dy);
@@ -441,19 +527,28 @@ export function createAstralCamera({
   });
   byId("astral-map-help").textContent =
     "拖动空白处平移，拖动岛屿重新摆放。双指捏合或双击空白处缩放。方向键可平移，聚焦岛屿后可切换岛屿，按住 Shift 可摆放。";
-  byId("astral-fit").onclick = fit;
+  function selectView(value) {
+    view = value;
+    for (const tab of views)
+      tab.setAttribute("aria-pressed", String(tab.dataset.view === view));
+    fit(true);
+  }
+  for (const button of views)
+    button.onclick = () => selectView(button.dataset.view);
   byId("astral-zoom-in").onclick = () => zoom(1.25);
   byId("astral-zoom-out").onclick = () => zoom(1 / 1.25);
   byId("astral-reset").onclick = () => {
     positions = new Map(startPositions);
+    manual.clear();
     renderCoordinates();
     saveLayout();
-    fit();
+    selectView("all");
   };
 
   new ResizeObserver(fitIfFitted).observe(map);
 
   function clear() {
+    stopCameraMotion();
     cancelAnimationFrame(frame);
     frame = 0;
     pendingPointer = undefined;

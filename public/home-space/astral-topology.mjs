@@ -49,6 +49,7 @@ export function openAstralTopology({
   options(operation.field, [
     ["create-island", "新增公共岛屿"],
     ["connect", "新增双向航路"],
+    ["install-town", "发布星灯宿街与夜航观星礁"],
   ]);
   const name = control("input", "岛屿名称", { type: "text", maxlength: "60" });
   const blueprint = control("select", "初始图纸");
@@ -82,14 +83,24 @@ export function openAstralTopology({
   let submitting = false;
   let pending;
   let committed;
+  let townReady = false;
   const connecting = () => operation.field.value === "connect";
+  const installing = () => operation.field.value === "install-town";
   function reflect() {
     const connect = connecting();
+    const install = installing();
     const fromId = from.field.value;
-    name.label.hidden = connect;
-    blueprint.label.hidden = connect;
+    name.label.hidden = connect || install;
+    blueprint.label.hidden = connect || install;
+    from.label.hidden = install;
     to.label.hidden = !connect;
-    save.textContent = connect ? "新增航路" : "新增岛屿";
+    save.textContent = install
+      ? townReady
+        ? "发布两岛"
+        : "预览扩建"
+      : connect
+        ? "新增航路"
+        : "新增岛屿";
     if (connect) {
       const previousTo = to.field.value;
       options(
@@ -105,14 +116,15 @@ export function openAstralTopology({
     }
     save.disabled =
       submitting ||
-      !fromId ||
-      (connect ? !to.field.value : !name.field.value.trim());
+      (!install &&
+        (!fromId || (connect ? !to.field.value : !name.field.value.trim())));
     for (const { field } of [operation, name, blueprint, from, to])
       field.disabled = submitting;
     close.disabled = submitting;
   }
 
   form.addEventListener("input", () => {
+    if (!installing()) townReady = false;
     reflect();
     status.textContent =
       connecting() && !to.field.value ? "此岛屿已与所有可用公共岛屿相连。" : "";
@@ -122,16 +134,18 @@ export function openAstralTopology({
     if (save.disabled) return;
     const action = operation.field.value;
     const blueprintTemplateId = blueprint.field.value;
-    const body = {
-      action,
-      from: from.field.value,
-      ...(connecting()
-        ? { to: to.field.value }
-        : {
-            name: name.field.value.trim(),
-            ...(blueprintTemplateId && { blueprintTemplateId }),
-          }),
-    };
+    const body = installing()
+      ? { action, preview: !townReady }
+      : {
+          action,
+          from: from.field.value,
+          ...(connecting()
+            ? { to: to.field.value }
+            : {
+                name: name.field.value.trim(),
+                ...(blueprintTemplateId && { blueprintTemplateId }),
+              }),
+        };
     // A lost response can follow a committed write, so retry the same payload with its original ID.
     const draft = JSON.stringify(body);
     const requestId =
@@ -147,7 +161,7 @@ export function openAstralTopology({
           "x-admin-token": token,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ ...body, requestId }),
+        body: JSON.stringify(installing() ? body : { ...body, requestId }),
         cache: "no-store",
         signal: homeRequestSignal(controller.signal),
       });
@@ -162,6 +176,26 @@ export function openAstralTopology({
         return;
       }
       const result = await response.json();
+      if (installing()) {
+        if (result.status === "ready") {
+          townReady = true;
+          status.textContent = "市集路口、榆树和南码头已连通，可以发布两岛。";
+          return;
+        }
+        if (result.status === "blocked") {
+          townReady = false;
+          const labels = {
+            "north-entry": "市集北口",
+            "old-elm": "榆树桥口",
+            pier: "南码头",
+          };
+          status.textContent =
+            "请在图纸中补齐这些位置或步行通路。 " +
+            result.missing.map((id) => labels[id] ?? id).join("、") +
+            "。";
+          return;
+        }
+      }
       committed = {
         action,
         placeId: result.placeId,
