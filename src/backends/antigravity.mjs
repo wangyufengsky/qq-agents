@@ -23,6 +23,7 @@ import {
   bridgeReply,
   bridgeBody,
   bridgeHookReason,
+  successfulBridgeResult,
 } from "./antigravity-http.mjs";
 import { sanitizeBackendDiagnostic } from "../core/session-records.mjs";
 import { ExternalTools } from "./external.mjs";
@@ -1314,14 +1315,19 @@ export class AntigravityBackend {
         spec = params.tools.find((tool) => tool.name === name);
         if (name === DESKTOP_DECISION && screenFrame)
           return reply(200, acpScreenWaiting);
-        const accepted = Promise.resolve().then(() => {
+        const accepted = Promise.resolve().then(async () => {
           if (
             cancelled ||
             params.signal.aborted ||
             (!live && !terminalObserved)
           )
             throw Error("ABORTED");
-          return params.callTool(name, args || {});
+          const value = await params.callTool(name, args || {});
+          // A native terminal fences new calls and receipts, not the outcome of
+          // the call already accepted for this turn.
+          if (!cancelled && !params.signal.aborted)
+            bridgeToolSucceeded ||= successfulBridgeResult(value);
+          return value;
         });
         pending.add(accepted);
         try {
@@ -1399,12 +1405,11 @@ export class AntigravityBackend {
         );
         if (!live || params.signal.aborted) return reply(410, {});
         if (frame && !content.isError) screenFrame = frame;
-        res.once("finish", () => {
-          if (!live || params.signal.aborted) return;
-          bridgeToolSucceeded ||= !content.isError;
-          if (!pendingVideoRead)
-            params.commitToolOutput?.(receipt, toolOutputText(content));
-        });
+        if (!pendingVideoRead)
+          res.once("finish", () => {
+            if (live && !params.signal.aborted)
+              params.commitToolOutput?.(receipt, toolOutputText(content));
+          });
         reply(200, content);
       } catch (error) {
         const { wire: content, receipt } = await finalizeMcpOutput(

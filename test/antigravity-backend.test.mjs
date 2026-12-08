@@ -52,7 +52,7 @@ function setup(
   t,
   mode = "success",
   root = temp(t),
-  { fakeChild = false, cliProtocol = "headless" } = {},
+  { fakeChild = false, cliProtocol = "headless", reuse = false } = {},
 ) {
   const cfg = config();
   const backendConfig = validateConfig({
@@ -65,6 +65,7 @@ function setup(
         model: "fixture-model",
         effort: "",
         ...(cliProtocol ? { cliProtocol } : {}),
+        ...(reuse ? { cliReuse: { enabled: true } } : {}),
       },
     ],
   }).backends[0];
@@ -198,7 +199,15 @@ function successfulFrames(id) {
 
 function assertSafeDiagnostics(entries) {
   const enums = {
-    origin: ["terminal", "process-exit", "stdin", "protocol", "finalization"],
+    origin: [
+      "terminal",
+      "process-exit",
+      "stdin",
+      "protocol",
+      "finalization",
+      "tool-hook",
+    ],
+    hookReason: ["ANTIGRAVITY_HOOK_TOOL_DENIED"],
     phase: ["preparing", "running", "settling", "terminal-observed", "settled"],
     terminalStatus: ["SUCCESS", "ERROR", "CANCELLED", "unrecognized"],
     ioCode: [
@@ -808,62 +817,89 @@ test("Antigravity rejects stdin EPIPE before any terminal result", async (t) => 
   assertSafeDiagnostics(diagnostics);
 });
 
-test("Antigravity cancellation wins while an accepted terminal tool call is settling", async (t) => {
-  const fixture = setup(t, "success", temp(t), { fakeChild: true });
-  let enterTool;
-  const toolEntered = new Promise((resolve) => {
-    enterTool = resolve;
-  });
-  let settleTool;
-  const toolGate = new Promise((resolve) => {
-    settleTool = resolve;
-  });
-  let terminalSeen;
-  const terminalObserved = new Promise((resolve) => {
-    terminalSeen = resolve;
-  });
-  const diagnostics = [];
-  const { run, inputSubmitted } = startFakeTurn(fixture, {
-    async callTool() {
-      enterTool();
-      return toolGate;
-    },
-    onDiagnostic(event) {
-      diagnostics.push(event);
-      if (event.origin === "terminal") terminalSeen();
-    },
-  });
-  await inputSubmitted;
-  const child = fixture.launches[0].child;
-  await child.inputReady;
-  const sessionId = "00000000-0000-4000-8000-000000000203";
-  child.emitFrames(successfulFrames(sessionId)[0]);
-  const request = fetch(
-    `${fixture.launches[0].options.env.QQ_AGY_ENDPOINT}/call`,
-    {
+for (const outcome of ["success", "failed", "cancelled"]) {
+  test(`Antigravity settles a single-process terminal tool with ${outcome}`, async (t) => {
+    const fixture = setup(t, "success", temp(t), { fakeChild: true });
+    let enterTool;
+    const toolEntered = new Promise((resolve) => {
+      enterTool = resolve;
+    });
+    let settleTool;
+    const toolGate = new Promise((resolve) => {
+      settleTool = resolve;
+    });
+    let terminalSeen;
+    const terminalObserved = new Promise((resolve) => {
+      terminalSeen = resolve;
+    });
+    const diagnostics = [];
+    const { run, inputSubmitted } = startFakeTurn(fixture, {
+      async callTool() {
+        enterTool();
+        return toolGate;
+      },
+      onDiagnostic(event) {
+        diagnostics.push(event);
+        if (event.origin === "terminal") terminalSeen();
+      },
+    });
+    await inputSubmitted;
+    const child = fixture.launches[0].child;
+    await child.inputReady;
+    const sessionId = "00000000-0000-4000-8000-000000000203";
+    child.emitFrames(successfulFrames(sessionId)[0]);
+    const endpoint = fixture.launches[0].options.env.QQ_AGY_ENDPOINT;
+    const headers = {
+      authorization: `Bearer ${fixture.launches[0].options.env.QQ_AGY_TOKEN}`,
+      "content-type": "application/json",
+    };
+    const payload = {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "probe", arguments: {} }),
+    };
+    const request = fetch(endpoint + "/call", payload).catch(() => null);
+    await toolEntered;
+    const denied = await fetch(endpoint + "/hook-denied", {
       method: "POST",
       headers: {
-        authorization: `Bearer ${fixture.launches[0].options.env.QQ_AGY_TOKEN}`,
-        "content-type": "application/json",
+        ...headers,
+        "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
       },
-      body: JSON.stringify({ name: "probe", arguments: {} }),
-    },
-  ).catch(() => null);
-  await toolEntered;
-  child.emitFrames(...successfulFrames(sessionId).slice(1));
-  await terminalObserved;
-  child.closeWith(0);
-  await new Promise((resolve) => setImmediate(resolve));
-  fixture.controller.abort();
+    });
+    assert.equal(denied.status, 200);
+    await denied.arrayBuffer();
+    child.emitFrames(...successfulFrames(sessionId).slice(1));
+    await terminalObserved;
+    child.closeWith(0);
+    if (outcome === "cancelled") {
+      fixture.controller.abort();
+      await assert.rejects(run, /ABORTED/);
+    } else {
+      const late = await fetch(endpoint + "/call", payload);
+      assert.equal(late.status, 410);
+      await late.arrayBuffer();
+    }
 
-  await assert.rejects(run, /ABORTED/);
-  settleTool({ content: [{ type: "text", text: "late fixture result" }] });
-  await request;
-  assert.equal(fixture.sessions.at(-1), null);
-  assert(diagnostics.some((event) => event.backendOutcome === "cancelled"));
-  assert(!diagnostics.some((event) => event.backendOutcome === "success"));
-  assertSafeDiagnostics(diagnostics);
-});
+    settleTool({
+      ...(outcome === "failed" && { isError: true }),
+      content: [{ type: "text", text: "late fixture result" }],
+    });
+    if (outcome === "success") await run;
+    if (outcome === "failed") await assert.rejects(run, { code: "PERMISSION" });
+    const response = await request;
+    if (outcome !== "cancelled") {
+      assert.equal(response?.status, 410);
+      await response.arrayBuffer();
+    }
+    assert.equal(
+      fixture.sessions.at(-1),
+      outcome === "success" ? fixture.sessions[0] : null,
+    );
+    assert(diagnostics.some((event) => event.backendOutcome === outcome));
+    assertSafeDiagnostics(diagnostics);
+  });
+}
 
 test("Antigravity keeps a bound session when per-turn preparation fails before input", async (t) => {
   const { backend, params, sessions, launches } = setup(t);
@@ -1030,18 +1066,43 @@ test("the runtime keeps a default-capacity Antigravity session with the complete
   assert.equal(mem.state(scope).lifecycle.reason, "capacity-guard");
 });
 
-for (const cliProtocol of ["acp", "headless"]) {
-  for (const scenario of ["silent", "denied", "invalid", "read", "confirmed"]) {
-    test(`Antigravity ${cliProtocol} settles a ${scenario} runtime turn`, async (t) => {
+for (const mode of ["acp", "headless", "reuse"]) {
+  const reuse = mode === "reuse";
+  const cliProtocol = reuse ? "headless" : mode;
+  for (const scenario of [
+    "silent",
+    "denied",
+    "invalid",
+    "read",
+    "confirmed",
+    "burst-failed",
+    "burst-partial",
+    "draft-prepared",
+  ]) {
+    test(`Antigravity ${mode} settles runtime turns with ${scenario}`, async (t) => {
       const { backend, launches } = setup(t, "success", temp(t), {
         fakeChild: true,
         cliProtocol,
+        reuse,
       });
       const cfg = config(1);
+      cfg.agents[0].tools.push("qq_send_burst");
       const { runtime, store } = runtimeFixture(t, { cfg });
       runtime.backends.set("agent-0", backend);
       const scope = "private:30000";
       const mem = store.bind("agent-0");
+      const gateway = runtime.transports.get("qq-0");
+      const send = gateway.send.bind(gateway);
+      let gatewayAttempts = 0;
+      gateway.send = async (...args) => {
+        gatewayAttempts++;
+        if (
+          scenario === "burst-failed" ||
+          (scenario === "burst-partial" && gatewayAttempts === 2)
+        )
+          throw Error("ONEBOT_REJECTED");
+        return send(...args);
+      };
       mem.append({
         dedupe: "fixture-input",
         conversation: scope,
@@ -1076,12 +1137,16 @@ for (const cliProtocol of ["acp", "headless"]) {
       const turn = runtime.wake("agent-0", scope);
       await submitted;
       const { child, options } = launches[0];
+      const worker = [...backend.workers.values()][0];
+      const epoch = worker?.turn.epoch;
       const endpoint = options.env.QQ_AGY_ENDPOINT;
+      const id = "00000000-0000-4000-8000-000000000238";
       const headers = {
         authorization: `Bearer ${options.env.QQ_AGY_TOKEN}`,
         "content-type": "application/json",
       };
       try {
+        if (reuse) child.emitFrames(successfulFrames(id)[0]);
         if (cliProtocol === "headless") {
           const configFile = path.join(
             options.cwd,
@@ -1092,13 +1157,31 @@ for (const cliProtocol of ["acp", "headless"]) {
             fs.readFileSync(configFile, "utf8"),
           );
           assert.equal(mcpServers["qq-agents"].timeoutSeconds, 660);
-          assert(mcpServers["qq-agents"].enabledTools.includes("qq_send"));
+          assert(
+            mcpServers["qq-agents"].enabledTools.includes(
+              reuse ? "qq_turn_call" : "qq_send",
+            ),
+          );
           assert.equal(mcpServers["qq-agents"].tools, undefined);
         }
-        if (["invalid", "read", "confirmed"].includes(scenario)) {
-          const name = scenario === "read" ? "memory_search" : "qq_send";
-          const args =
-            scenario === "read"
+        const burst =
+          scenario.startsWith("burst-") || scenario === "draft-prepared";
+        if (burst || ["invalid", "read", "confirmed"].includes(scenario)) {
+          const name = burst
+            ? "qq_send_burst"
+            : scenario === "read"
+              ? "memory_search"
+              : "qq_send";
+          const args = burst
+            ? {
+                requestId: "fixture-burst",
+                messages: ["Synthetic first", "Synthetic second"],
+                gapMs: 0,
+                ...(scenario === "draft-prepared" && {
+                  inputReview: { token: "0".repeat(64), decision: "continue" },
+                }),
+              }
+            : scenario === "read"
               ? { query: "synthetic" }
               : scenario === "confirmed"
                 ? {
@@ -1106,38 +1189,78 @@ for (const cliProtocol of ["acp", "headless"]) {
                     segments: [{ type: "text", text: "Synthetic reply" }],
                   }
                 : {};
+          const route = reuse
+            ? {
+                name: "qq_turn_call",
+                arguments: { epoch, name, arguments: args },
+              }
+            : burst && cliProtocol === "acp"
+              ? {
+                  name: "qq_reply_call",
+                  arguments: { name, argumentsJson: JSON.stringify(args) },
+                }
+              : { name, arguments: args };
           const response = await fetch(endpoint + "/call", {
             method: "POST",
             headers,
-            body: JSON.stringify({ name, arguments: args }),
+            body: JSON.stringify(route),
           });
           assert.equal(response.status, 200);
+          const wire = await response.json();
           assert.equal(
-            Boolean((await response.json()).isError),
-            scenario !== "read",
+            Boolean(wire.isError),
+            ["invalid", "confirmed"].includes(scenario),
           );
+          if (burst) {
+            const result = JSON.parse(wire.content[0].text);
+            assert.equal(result.status, "stopped");
+            if (scenario === "draft-prepared") {
+              assert.equal(result.actionResult, "not_sent");
+              assert.equal(result.preparation.state, "ready");
+            } else {
+              assert.equal(
+                result.actionResult,
+                scenario === "burst-partial" ? "partially_sent" : "failed",
+              );
+              assert.equal(result.error, "DELIVERY_FAILED");
+              assert.equal(
+                result.receipts.length,
+                scenario === "burst-partial" ? 1 : 0,
+              );
+              assert.deepEqual(
+                result.draft.items.map(({ status }) => status),
+                scenario === "burst-partial"
+                  ? ["sent", "failed"]
+                  : ["failed", "unsubmitted"],
+              );
+            }
+          }
         }
         if (scenario !== "silent") {
-          const response = await fetch(endpoint + "/hook-denied", {
-            method: "POST",
-            headers: {
-              ...headers,
-              "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+          const response = await fetch(
+            endpoint + "/hook-denied" + (reuse ? "?epoch=" + epoch : ""),
+            {
+              method: "POST",
+              headers: {
+                ...headers,
+                "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+              },
             },
-          });
+          );
           assert.equal(response.status, 200);
           await response.arrayBuffer();
         }
       } finally {
-        child.emitFrames(
-          ...successfulFrames("00000000-0000-4000-8000-000000000238"),
-        );
+        child.emitFrames(...successfulFrames(id).slice(reuse ? 1 : 0));
         child.closeWith(0);
       }
-      const failed = ["denied", "invalid"].includes(scenario);
+      const failed = ["denied", "invalid", "burst-failed"].includes(scenario);
+      const confirmations = ["confirmed", "burst-partial"].includes(scenario)
+        ? 1
+        : 0;
       const status = failed
         ? "failed"
-        : scenario === "confirmed"
+        : confirmations
           ? "sent"
           : "completed-no-send";
       assert.equal((await turn).status, status);
@@ -1146,18 +1269,17 @@ for (const cliProtocol of ["acp", "headless"]) {
         mem.state(scope).lastTurnId,
       );
       assert.equal(record.status, status);
+      assert.equal(record.backendOutcome, failed ? "failed" : "success");
       assert.equal(
         runtime.faults.get("agent-0"),
         failed ? "ANTIGRAVITY_PERMISSION" : undefined,
       );
-      if (failed) {
+      if (failed)
         assert.equal(record.backendFailures[0].category, "permission");
-        assert.equal(record.backendOutcome, "failed");
+      assert.equal(gateway.sent.length, confirmations);
+      if (scenario === "burst-failed" || scenario === "burst-partial") {
+        assert.equal(gatewayAttempts, confirmations + 1);
       }
-      assert.equal(
-        runtime.transports.get("qq-0").sent.length,
-        scenario === "confirmed" ? 1 : 0,
-      );
     });
   }
 }

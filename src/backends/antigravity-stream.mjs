@@ -4,6 +4,7 @@ import {
   bridgeReply,
   bridgeBody,
   bridgeHookReason,
+  successfulBridgeResult,
 } from "./antigravity-http.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./tool-output.mjs";
 import fs from "node:fs";
@@ -204,6 +205,8 @@ export class AntigravityStreamWorker {
       );
       if (!spec) return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
       await turn.inputSubmission;
+      if (!this.live(turn))
+        return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
       const pending = Promise.resolve().then(async () => {
         if (!this.active(turn)) throw Error("ANTIGRAVITY_TURN_INACTIVE");
         const result = await turn.params.callTool(
@@ -211,19 +214,21 @@ export class AntigravityStreamWorker {
           envelope.arguments,
         );
         if (!this.active(turn)) throw Error("ANTIGRAVITY_TURN_INACTIVE");
+        turn.bridgeToolSucceeded ||= successfulBridgeResult(result);
+        if (!this.live(turn)) return;
         return finalizeMcpOutput(turn.params, result, (value) =>
           turn.media.fromTool(value, turn.params.signal),
         );
       });
       turn.pending.add(pending);
       try {
-        const { wire: content, receipt } = await pending;
-        if (!this.live(turn))
+        const output = await pending;
+        if (!output || !this.live(turn))
           return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
+        const { wire: content, receipt } = output;
         res.once("finish", () => {
-          if (!this.live(turn)) return;
-          turn.bridgeToolSucceeded ||= !content.isError;
-          turn.params.commitToolOutput?.(receipt, toolOutputText(content));
+          if (this.live(turn))
+            turn.params.commitToolOutput?.(receipt, toolOutputText(content));
         });
         reply(200, content);
       } finally {

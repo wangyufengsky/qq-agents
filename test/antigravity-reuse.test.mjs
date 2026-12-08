@@ -567,42 +567,92 @@ test("a cancellation during terminal MCP completion retires the session", async 
   assert.equal(launches.length, 1);
 });
 
-test("an accepted terminal tool call settles before successful completion", async (t) => {
-  const gate = deferred();
-  const { backend, launches, calls, chat } = setup(t, {
-    callTool: async (name, args) => {
-      calls.push({ name, args });
-      updateControl(launches[0], { pendingEntered: true });
-      return gate.promise;
-    },
-  });
-  const conversation = chat("private:terminal-settlement");
-  const terminal = deferred();
-  let completed = false;
-  const run = conversation
-    .run("pending-terminal", {
+for (const succeeds of [true, false]) {
+  test(`an accepted reused tool that ${succeeds ? "succeeds" : "fails"} after native success settles a hook denial`, async (t) => {
+    const gate = deferred();
+    const entered = deferred();
+    const { root, backend, launches, calls, chat } = setup(t, {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        entered.resolve();
+        await gate.promise;
+        if (!succeeds) throw Error("SYNTHETIC_TOOL_FAILURE");
+        fs.writeFileSync(path.join(root, "authorized-write"), "synthetic");
+        return { ok: true };
+      },
+    });
+    const conversation = chat("private:terminal-settlement");
+    const terminal = deferred();
+    const run = conversation.run("pending-terminal", {
       onTiming(value) {
         if (value.phase === "terminal") terminal.resolve();
       },
-    })
-    .then(() => {
-      completed = true;
+      commitToolOutput() {
+        assert.fail("a terminal tool cannot commit an HTTP receipt");
+      },
     });
-
-  void run.catch(() => {});
-  await terminal.promise;
-  assert.equal(calls.length, 1);
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(completed, false);
-  gate.resolve({
-    content: [{ type: "text", text: "settled synthetic tool result" }],
+    void run.catch(() => {});
+    await entered.promise;
+    assert.equal(calls.length, 1);
+    const worker = [...backend.workers.values()][0];
+    const epoch = worker.turn.epoch;
+    const endpoint = `http://127.0.0.1:${worker.server.address().port}`;
+    const headers = {
+      authorization: `Bearer ${worker.token}`,
+      "content-type": "application/json",
+    };
+    try {
+      const denied = await fetch(`${endpoint}/hook-denied?epoch=${epoch}`, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "x-qq-hook-reason": "ANTIGRAVITY_HOOK_TOOL_DENIED",
+        },
+      });
+      assert.equal(denied.status, 200);
+      await denied.arrayBuffer();
+      updateControl(launches[0], { pendingEntered: true });
+      await terminal.promise;
+      const late = await fetch(endpoint + "/call", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "qq_turn_call",
+          arguments: {
+            epoch,
+            name: "probe",
+            arguments: { value: "late tool" },
+          },
+        }),
+      });
+      assert.equal(late.status, 410);
+      await late.arrayBuffer();
+      assert.equal(calls.length, 1);
+      assert(!fs.existsSync(path.join(root, "authorized-write")));
+    } finally {
+      gate.resolve();
+    }
+    if (succeeds) {
+      await run;
+      await waitFor(
+        () =>
+          events(launches[0]).some(
+            (event) =>
+              event.type === "call" &&
+              event.phase === "pending" &&
+              event.status === 410,
+          ),
+        "late HTTP response for the accepted tool",
+      );
+      assert(conversation.state.session);
+      assert.equal(backend.workers.size, 1);
+      assert.equal(launches.length, 1);
+    } else {
+      await assert.rejects(run, { code: "PERMISSION", category: "permission" });
+    }
+    assert.equal(fs.existsSync(path.join(root, "authorized-write")), succeeds);
   });
-  await run;
-  assert.equal(completed, true);
-  assert(conversation.state.session);
-  assert.equal(backend.workers.size, 1);
-  assert.equal(launches.length, 1);
-});
+}
 
 test("trusted success survives worker close and EPIPE while retiring the session", async (t) => {
   for (const failure of ["close-zero", "close-seven", "epipe"]) {
