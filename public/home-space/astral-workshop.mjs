@@ -148,6 +148,7 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
   const changed = () => draft && digest() !== baseline;
   const canDiscard = () =>
     !changed() || confirm("要放弃尚未保存的样板草稿吗？");
+  const approveClose = () => !busy && canDiscard();
 
   function reflect() {
     for (const region of [workspace, json, actions]) region.hidden = !draft;
@@ -509,10 +510,10 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     }, "无法验证 JSON，请重试。");
 
   close.onclick = () => {
-    if (canDiscard()) dialog.close();
+    if (approveClose()) dialog.close();
   };
   dialog.addEventListener("cancel", (event) => {
-    if (busy || !canDiscard()) event.preventDefault();
+    if (!approveClose()) event.preventDefault();
   });
   const stopProtecting = protectAstralDraftOnUnload(changed);
   function releaseDialog() {
@@ -533,6 +534,6 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     if (dialog.open) dialog.close();
     releaseDialog();
   };
-  dispose.approveClose = canDiscard;
+  dispose.approveClose = approveClose;
   return dispose;
 }

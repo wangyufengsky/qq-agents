@@ -133,12 +133,92 @@ async function openWorld() {
   const editorSlot = { close: undefined };
   const directory = byId("astral-home-directory");
   let renderedLocation;
-  let historyPosition = history.state?.astralPosition ?? 0;
-  let restoringHistory = false;
-  function markHistoryPosition(position) {
-    history.replaceState({ ...history.state, astralPosition: position }, "");
+  let restoringHistory;
+  const browserNavigation = window.navigation;
+  const historyEntry = () => ({
+    key: browserNavigation?.currentEntry?.key,
+    state: history.state,
+    length: history.length,
+  });
+  function markHistoryPosition(
+    astralPosition = 0,
+    astralTrail = crypto.randomUUID(),
+  ) {
+    history.replaceState({ ...history.state, astralPosition, astralTrail }, "");
   }
-  markHistoryPosition(historyPosition);
+  if (history.state?.astralPosition === undefined) markHistoryPosition();
+  let activeEntry = historyEntry();
+
+  function acceptHistory() {
+    if (history.state?.astralPosition === undefined) {
+      // An unmarked traversal is ambiguous in the classic History API.
+      if (
+        activeEntry.state?.astralPosition !== undefined &&
+        history.length === activeEntry.length + 1
+      )
+        markHistoryPosition(
+          activeEntry.state.astralPosition + 1,
+          activeEntry.state.astralTrail ?? null,
+        );
+      else markHistoryPosition();
+    }
+    activeEntry = historyEntry();
+    renderRoute(true);
+  }
+
+  function restoreHistory() {
+    const source = activeEntry;
+    const url = renderedLocation;
+    const attempt = {};
+    restoringHistory = attempt;
+    function restoreWithoutTraversal() {
+      if (restoringHistory !== attempt) return;
+      clearTimeout(attempt.timer);
+      restoringHistory = undefined;
+      if (location.href !== url) {
+        try {
+          // Keep the destination intact when the browser cannot revisit the source entry.
+          history.pushState(
+            {
+              ...source.state,
+              astralPosition: 0,
+              astralTrail: crypto.randomUUID(),
+            },
+            "",
+            url,
+          );
+        } catch {
+          activeEntry = historyEntry();
+          renderRoute(true);
+          return;
+        }
+      }
+      activeEntry = historyEntry();
+    }
+    try {
+      if (source.key) {
+        const { committed, finished } = browserNavigation.traverseTo(
+          source.key,
+        );
+        void Promise.all([committed, finished]).catch(restoreWithoutTraversal);
+        return;
+      }
+      const target = history.state;
+      const offset =
+        (target?.astralTrail ?? null) === (source.state?.astralTrail ?? null)
+          ? source.state?.astralPosition - target?.astralPosition
+          : 0;
+      if (offset) {
+        // Unlike traverseTo, history.go may fail without an event or a receipt.
+        attempt.timer = setTimeout(restoreWithoutTraversal, 1000);
+        history.go(offset);
+        return;
+      }
+    } catch {
+      // History mutations can be rejected by the browser.
+    }
+    restoreWithoutTraversal();
+  }
 
   function announce(text) {
     byId("astral-announcement").textContent = text;
@@ -286,21 +366,19 @@ async function openWorld() {
     root.focus();
   };
   window.addEventListener("hashchange", () => {
-    const marked = history.state?.astralPosition;
-    const destination = marked ?? historyPosition + 1;
-    if (restoringHistory && destination === historyPosition) {
-      restoringHistory = false;
-      return;
+    if (restoringHistory) {
+      clearTimeout(restoringHistory.timer);
+      restoringHistory = undefined;
+      if (location.href === renderedLocation) {
+        activeEntry = historyEntry();
+        return;
+      }
     }
     if (editorSlot.close?.approveClose?.() === false) {
-      // Undo the history traversal without rewriting the destination's URL.
-      restoringHistory = true;
-      history.go(historyPosition - destination);
+      restoreHistory();
       return;
     }
-    historyPosition = destination;
-    if (marked === undefined) markHistoryPosition(destination);
-    renderRoute(true);
+    acceptHistory();
   });
   await data.refresh();
 }

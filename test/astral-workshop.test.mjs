@@ -613,7 +613,7 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
   const shotDir = process.env.ASTRAL_WORKSHOP_NAVIGATION_DIR;
   if (shotDir) await mkdir(shotDir, { recursive: true });
 
-  async function openFromGarden(t) {
+  async function openFromGarden(t, { legacy = false, classic = false } = {}) {
     const page = await browser.newPage({ reducedMotion: "reduce" });
     t.after(() => page.close());
     page.setDefaultTimeout(8000);
@@ -621,6 +621,15 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
       (value) => window.sessionStorage.setItem("qq-unified-token", value),
       token,
     );
+    if (classic)
+      await page.addInitScript(() =>
+        Object.defineProperty(window, "navigation", { value: undefined }),
+      );
+    const legacyRouter = process.env.ASTRAL_WORKSHOP_LEGACY_ROUTER;
+    if (legacy && legacyRouter)
+      await page.route("**/home-space/astral-world.mjs*", (route) =>
+        route.fulfill({ path: legacyRouter, contentType: "text/javascript" }),
+      );
     const prompts = [];
     let discard = false;
     page.on("dialog", (prompt) => {
@@ -629,6 +638,19 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
     });
     await page.goto(base + "#place/garden");
     await page.getByRole("link", { name: "返回星图" }).click();
+    if (legacy) {
+      await page.waitForURL(base + "#world");
+      if (legacyRouter) {
+        await page.unroute("**/home-space/astral-world.mjs*");
+      } else {
+        // Recreate the entries left by the older router without requiring Git in CI.
+        await page.evaluate(() => {
+          window.history.replaceState(null, "", "#place/garden");
+          window.history.pushState(null, "", "#world");
+        });
+      }
+      await page.reload();
+    }
     const open = page.getByRole("button", { name: "造物台", exact: true });
     await open.click();
     const dialog = page.getByRole("dialog", { name: "造物台" });
@@ -674,6 +696,134 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
       },
     };
   }
+
+  for (const classic of [false, true])
+    await t.test(
+      classic
+        ? "unmarked legacy back without Navigation API"
+        : "unmarked legacy back uses the real browser direction",
+      async (t) => {
+        const { page, dialog, prompts, edit, checkDraft, allowDiscard } =
+          await openFromGarden(t, { legacy: true, classic });
+        const artwork = await edit();
+        const original = await dialog.elementHandle();
+        const length = await page.evaluate(() => window.history.length);
+        await page.goBack();
+        await page.waitForURL(base + "#world").catch((error) => {
+          assert.fail(
+            `Cancel left ${new URL(page.url()).hash} with prompts ${JSON.stringify(prompts)}: ${error.message}`,
+          );
+        });
+        assert.deepEqual(prompts, ["confirm"]);
+        assert.equal(await page.locator("#astral-world").isVisible(), true);
+        assert.equal(await page.locator("#astral-place").isVisible(), false);
+        assert.equal(await original.evaluate((node) => node.isConnected), true);
+        await checkDraft(artwork);
+        if (shotDir && !classic)
+          await page.screenshot({
+            path: join(shotDir, "01-legacy-back-cancelled.png"),
+          });
+        await page.goBack();
+        await page.waitForURL(base + "#world");
+        assert.deepEqual(prompts, ["confirm", "confirm"]);
+        assert.equal(await page.evaluate(() => window.history.length), length);
+        await checkDraft(artwork);
+        allowDiscard();
+        await page.goBack();
+        await page.locator("#astral-place").waitFor();
+        assert.equal(page.url(), base + "#place/garden");
+        assert.deepEqual(prompts, ["confirm", "confirm", "confirm"]);
+      },
+    );
+
+  await t.test(
+    "classic history preserves marked forward traversal and recovers a refused restore",
+    async (t) => {
+      const { page, open, dialog, prompts, edit, checkDraft, allowDiscard } =
+        await openFromGarden(t, { classic: true });
+      await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await page
+        .locator("#astral-places")
+        .getByRole("link", { name: /公共花园/ })
+        .click();
+      await page.locator("#astral-place").waitFor();
+      await page.goBack();
+      await open.click();
+      const artwork = await edit();
+      const length = await page.evaluate(() => window.history.length);
+      await page.goForward();
+      await page.waitForURL(base + "#world");
+      assert.deepEqual(prompts, ["confirm"]);
+      assert.equal(await page.evaluate(() => window.history.length), length);
+      await checkDraft(artwork);
+
+      await page.evaluate(() => {
+        // Playwright traverses independently, so only the app's recovery is refused.
+        window.history.go = () => {};
+      });
+      await page.goForward();
+      await page.waitForURL(base + "#world");
+      assert.deepEqual(prompts, ["confirm", "confirm"]);
+      await checkDraft(artwork);
+      allowDiscard();
+      await page.goBack();
+      await page.locator("#astral-place").waitFor();
+      assert.equal(page.url(), base + "#place/garden");
+      assert.deepEqual(prompts, ["confirm", "confirm", "confirm"]);
+    },
+  );
+
+  await t.test(
+    "back waits for a committed workshop save receipt without asking to discard",
+    async (t) => {
+      const { page, dialog, prompts, edit, checkDraft } =
+        await openFromGarden(t);
+      const artwork = await edit();
+      const committed = Promise.withResolvers();
+      const deliver = Promise.withResolvers();
+      await page.route(
+        "**" + catalog,
+        async (route) => {
+          const response = await route.fetch();
+          committed.resolve({
+            method: route.request().method(),
+            status: response.status(),
+            receipt: await response.json(),
+          });
+          await deliver.promise;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await dialog.getByRole("button", { name: "保存样板" }).click();
+      const { method, status, receipt } = await committed.promise;
+      try {
+        assert.equal(method, "PUT");
+        assert.equal(status, 200);
+        assert.equal(receipt.revision, 1);
+        assert.equal((await f.read(catalog + "?id=" + receipt.id)).revision, 1);
+        await page.goBack();
+        await page.waitForURL(base + "#world");
+        assert.deepEqual(prompts, []);
+        await checkDraft(artwork);
+        assert.equal(
+          await dialog.getByRole("button", { name: "保存样板" }).isDisabled(),
+          true,
+        );
+        if (shotDir)
+          await page.screenshot({
+            path: join(shotDir, "02-waiting-for-save-receipt.png"),
+          });
+      } finally {
+        deliver.resolve();
+      }
+      await dialog.getByText("样板已保存 · 修订 1。").waitFor();
+      await page.goBack();
+      await page.locator("#astral-place").waitFor();
+      assert.equal(page.url(), base + "#place/garden");
+      assert.deepEqual(prompts, []);
+    },
+  );
 
   await t.test(
     "back cancellation preserves the live draft and both history entries",
