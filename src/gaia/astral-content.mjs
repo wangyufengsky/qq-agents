@@ -48,7 +48,7 @@ const character = {
   persona: z.string().min(1).max(200).optional(),
 };
 const routine = z.strictObject({
-  hour: z.number().int().min(0).max(23),
+  hour: z.number().min(0).lt(24),
   activity: z.enum([
     "closed",
     "trade",
@@ -58,6 +58,9 @@ const routine = z.strictObject({
     "hosting",
     "brewing",
     "tidying",
+    "handoff",
+    "home",
+    "watching",
   ]),
   anchor: anchorRef,
   rainAnchor: anchorRef.optional(),
@@ -105,6 +108,8 @@ export const astralContentSchemas = {
         template: id.optional(),
         ...character,
         routine: z.array(routine).min(1).max(24).optional(),
+        townRoutine: z.array(routine).min(1).max(24).optional(),
+        homeAnchor: anchorRef.optional(),
         sprite: id.optional(),
         trade: z
           .strictObject({
@@ -229,11 +234,14 @@ export function validateAstralContent(input) {
   const blueprints = new Map();
   for (const island of islands.values()) {
     const refs = new Set(island.objects.map(({ ref }) => ref));
-    for (const { sprite, routine } of characters.values())
+    for (const { sprite, routine, townRoutine } of characters.values())
       if (
         sprite &&
-        routine?.some(({ anchor, rainAnchor }) =>
-          [anchor, rainAnchor].some((ref) => ref?.startsWith(island.id + "/")),
+        [...(routine ?? []), ...(townRoutine ?? [])].some(
+          ({ anchor, rainAnchor }) =>
+            [anchor, rainAnchor].some((ref) =>
+              ref?.startsWith(island.id + "/"),
+            ),
         )
       )
         refs.add(sprite);
@@ -328,14 +336,15 @@ export function validateAstralContent(input) {
   }
   const resolvedCharacters = [];
   for (const entry of characters.values()) {
-    if (entry.routine) {
-      const hours = entry.routine.map(({ hour }) => hour);
+    for (const routine of [entry.routine, entry.townRoutine]) {
+      if (!routine) continue;
+      const hours = routine.map(({ hour }) => Math.round(hour * 3_600_000));
       if (
         hours[0] !== 0 ||
         hours.some((hour, i) => i > 0 && hour <= hours[i - 1])
       )
         throw Error("character · 日程须从 0 时开始并按时序排列");
-      for (const { anchor, rainAnchor } of entry.routine)
+      for (const { anchor, rainAnchor } of routine)
         for (const reference of [anchor, rainAnchor])
           if (
             reference &&
@@ -344,6 +353,8 @@ export function validateAstralContent(input) {
           )
             throw Error("character · 无效日程位置 " + reference);
     }
+    if (entry.homeAnchor && !anchors.has(entry.homeAnchor))
+      throw Error("character · 无效住所 " + entry.homeAnchor);
     if (entry.sprite && !prefabs.has(entry.sprite))
       throw Error("character · 无效角色外观 " + entry.sprite);
     if (entry.forage && entry.kind !== "animal")

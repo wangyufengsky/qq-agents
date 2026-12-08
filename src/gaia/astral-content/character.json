@@ -50,6 +50,36 @@
           "activity": "closed",
           "anchor": "tide-market/seed-shop"
         }
+      ],
+      "homeAnchor": "starlight-street/seed-home",
+      "townRoutine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/seed-home"
+        },
+        {
+          "hour": 6,
+          "activity": "trade",
+          "anchor": "tide-market/seed-shop",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 12,
+          "activity": "trade",
+          "anchor": "garden/garden",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 18,
+          "activity": "handoff",
+          "anchor": "starlight-street/handoff"
+        },
+        {
+          "hour": 18.016666666666666,
+          "activity": "home",
+          "anchor": "starlight-street/seed-home"
+        }
       ]
     },
     {
@@ -60,8 +90,16 @@
       "traits": ["warm", "curious"],
       "sprite": "tea-host",
       "routine": [
-        { "hour": 0, "activity": "closed", "anchor": "tide-market/tea-stall" },
-        { "hour": 6, "activity": "hosting", "anchor": "tide-market/tea-stall" },
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 6,
+          "activity": "hosting",
+          "anchor": "tide-market/tea-stall"
+        },
         {
           "hour": 10,
           "activity": "brewing",
@@ -77,7 +115,44 @@
           "activity": "tidying",
           "anchor": "tide-market/tea-stall"
         },
-        { "hour": 21, "activity": "closed", "anchor": "tide-market/tea-stall" }
+        {
+          "hour": 21,
+          "activity": "closed",
+          "anchor": "tide-market/tea-stall"
+        }
+      ],
+      "homeAnchor": "starlight-street/tea-home",
+      "townRoutine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/tea-home"
+        },
+        {
+          "hour": 6,
+          "activity": "hosting",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 10,
+          "activity": "brewing",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 14,
+          "activity": "hosting",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 18,
+          "activity": "handoff",
+          "anchor": "starlight-street/handoff"
+        },
+        {
+          "hour": 18.016666666666666,
+          "activity": "home",
+          "anchor": "starlight-street/tea-home"
+        }
       ]
     },
     {
@@ -153,6 +228,65 @@
           "hour": 21,
           "activity": "closed",
           "anchor": "tide-market/pastry-shop"
+        }
+      ],
+      "homeAnchor": "starlight-street/pastry-home",
+      "townRoutine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/pastry-home"
+        },
+        {
+          "hour": 7,
+          "activity": "trade",
+          "anchor": "tide-market/pastry-shop"
+        },
+        {
+          "hour": 15,
+          "activity": "trade",
+          "anchor": "tide-market/pastry-shop",
+          "rainAnchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 18,
+          "activity": "handoff",
+          "anchor": "starlight-street/handoff"
+        },
+        {
+          "hour": 18.016666666666666,
+          "activity": "home",
+          "anchor": "starlight-street/pastry-home"
+        }
+      ]
+    },
+    {
+      "id": "night-watcher",
+      "label": "守夜观星人",
+      "traits": ["curious", "quiet"],
+      "sprite": "night-watcher",
+      "persona": "黄昏从星灯宿街提灯出发，沿南码头夜航至观星礁读星守夜，破晓搭末班船回家。",
+      "homeAnchor": "starlight-street/watch-home",
+      "townRoutine": [
+        {
+          "hour": 0,
+          "activity": "watching",
+          "anchor": "stargazing-reef/star-dais"
+        },
+        {
+          "hour": 5.983333333333333,
+          "activity": "home",
+          "anchor": "starlight-street/watch-home"
+        },
+        {
+          "hour": 18,
+          "activity": "handoff",
+          "anchor": "starlight-street/handoff"
+        },
+        {
+          "hour": 18.025,
+          "activity": "watching",
+          "anchor": "stargazing-reef/star-dais"
         }
       ]
     }

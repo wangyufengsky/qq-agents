@@ -279,36 +279,52 @@ body:has(#astral-home:not([hidden])) {
   overflow: visible;
   pointer-events: none;
 }
-.astral-routes line {
+.astral-route {
+  fill: none;
   stroke: #ae9ad5;
   stroke-opacity: 0.72;
   stroke-width: 1.2;
   stroke-dasharray: 3 6;
   vector-effect: non-scaling-stroke;
 }
-.astral-routes [data-route-kind="boardwalk"] line {
+.astral-routes [data-route-kind="boardwalk"] .astral-route {
   stroke: #ddbb7d;
   stroke-width: 3;
   stroke-dasharray: 3 2;
   filter: drop-shadow(1px 1px #462f26);
 }
-.astral-routes [data-route-kind="stone-path"] line {
+.astral-routes [data-route-kind="stone-path"] .astral-route {
   stroke: #d5c5a6;
   stroke-width: 3;
   stroke-dasharray: 4 4;
   stroke-linecap: round;
 }
-.astral-routes [data-route-kind="sea-route"] line {
+.astral-routes [data-route-kind="sea-route"] .astral-route {
   stroke: #68bee8;
   stroke-width: 1.8;
   stroke-dasharray: 5 6;
 }
-.astral-routes [data-ferry] {
-  shape-rendering: crispEdges;
+.astral-routes[data-ferry-open="false"] [data-open-when="night"] {
+  opacity: 0.38;
 }
-.astral-routes [data-ferry] text {
-  fill: #f2deae;
-  font-size: 11px;
+.astral-home-aura {
+  fill: #aa93dd12;
+  filter: blur(40px);
+}
+.astral-region {
+  fill: #dcd9f995;
+  font-size: 13px;
+  letter-spacing: 0.18em;
+}
+.astral-route-terminal {
+  fill: #d4d6f1;
+}
+.astral-routes [data-transit] {
+  fill: #ffe9a7;
+  filter: drop-shadow(0 0 5px #ffe4a9);
+}
+.astral-routes [data-ferry] path:first-child {
+  fill: #d09360;
 }
 .astral-tile-overlay {
   position: absolute;
@@ -444,6 +460,31 @@ body:has(#astral-home:not([hidden])) {
   bottom: 22px;
   width: 39%;
 }
+.astral-pixel-island {
+  align-content: end;
+}
+.astral-coast {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 -1px 5px #a7dbff66) drop-shadow(0 12px 10px #141224b0);
+}
+.astral-coast > .astral-scene,
+.astral-island-ledge {
+  position: absolute;
+  width: 320px;
+  height: 192px;
+  transform: scale(var(--thumbnail-scale));
+  transform-origin: top left;
+}
+.astral-island-ledge {
+  translate: 0 9px;
+  background: repeating-linear-gradient(169deg, #4e4e68 0 4px, #353c57 5px 9px);
+}
+.astral-pixel-island > span {
+  top: auto;
+  bottom: 8px;
+}
 .astral-areas {
   display: flex;
   flex-wrap: wrap;
@@ -490,6 +531,17 @@ body:has(#astral-home:not([hidden])) {
   justify-content: space-between;
   gap: 14px;
   border-top: 1px solid #483e577d;
+}
+.astral-views {
+  display: flex;
+  margin-inline-end: 7px;
+}
+.astral-views button + button {
+  border-left: 0;
+}
+.astral-views button[aria-pressed="true"] {
+  background: #e3cee9;
+  color: #282139;
 }
 #astral-map-help {
   font-size: 12px;
@@ -651,6 +703,33 @@ body:has(#astral-home:not([hidden])) {
   aspect-ratio: auto;
   box-shadow: 2px 2px #231b18b3;
   font: 600 12px monospace;
+}
+.astral-house-plaque {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+}
+.astral-house-plaque summary {
+  list-style: none;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+}
+.astral-house-plaque p {
+  position: absolute;
+  z-index: 4;
+  width: max-content;
+  max-width: min(150px, 40vw);
+  padding: 6px 9px;
+  background: #32283f;
+  color: #fff1d7;
+  border-radius: 4px;
+}
+.astral-house-plaque[data-align="left"] p {
+  right: 0;
+}
+.astral-ferry-note {
+  color: #c7c5dd;
 }
 .astral-pixel-bubbles {
   position: absolute;

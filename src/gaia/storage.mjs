@@ -266,6 +266,16 @@ export function openWorldDatabase(
         `
       CREATE INDEX IF NOT EXISTS events_place_speech ON events(place_id,seq) WHERE type='resident.spoke';`,
     );
+    withImmediateTransaction(db, () => {
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM pragma_table_info('astral_npcs') WHERE name='footing'",
+          )
+          .get()
+      )
+        db.exec("ALTER TABLE astral_npcs ADD COLUMN footing TEXT");
+    });
     seedAstralTownClock(db);
     return db;
   } catch (error) {

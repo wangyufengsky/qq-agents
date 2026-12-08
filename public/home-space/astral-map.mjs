@@ -4,6 +4,9 @@ import {
   macroGardenPlots,
   macroPreviewPlace,
   mapRoute,
+  chartCurve,
+  pixelThumbnail,
+  reverseRouteMatches,
 } from "./astral-map-view.mjs";
 
 export const byId = (id) => document.getElementById(id);
@@ -111,6 +114,14 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
   let islands = new Map();
   let previews = new Map();
   let connectedLines = new Map();
+  let thumbnails = new Map();
+  let coordinates = new Map();
+  let travelLayer;
+  let travelFrame = 0;
+  let travelTime;
+  let markers = [];
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
   const newIslands = new Set();
 
   function renderMap({ world, places, scene }, mapPlaces) {
@@ -121,46 +132,72 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     const publicIds = new Set(
       mapPlaces.filter(({ canDesign }) => canDesign).map(({ id }) => id),
     );
+    const backdrop = svg("g");
+    const aura = svg("ellipse");
+    aura.setAttribute("class", "astral-home-aura");
+    aura.setAttribute("cx", "-24");
+    aura.setAttribute("cy", "-14");
+    aura.setAttribute("rx", "350");
+    aura.setAttribute("ry", "236");
+    backdrop.append(aura);
+    const regions = [["家园星环", -300, -241]];
+    if (world.marketId) regions.push(["潮汐生活带", 359, -183]);
+    if (world.townExpansion) regions.push(["外海", 497, 219]);
+    for (const [title, x, y] of regions) {
+      const text = svg("text");
+      text.setAttribute("class", "astral-region");
+      text.setAttribute("x", x);
+      text.setAttribute("y", y);
+      text.textContent = title;
+      backdrop.append(text);
+    }
+    routes.append(backdrop);
+    const edgeKey = (from, to) => JSON.stringify([from, to]);
+    const edges = new Map(
+      world.edges.map(({ from, to, route }) => [edgeKey(from, to), route]),
+    );
     const drawn = new Set();
+    cancelAnimationFrame(travelFrame);
+    markers = [];
+    coordinates = new Map();
+    thumbnails = new Map(
+      mapPlaces.map(({ id, blueprint }) => [id, pixelThumbnail(blueprint)]),
+    );
     for (const { from, to, route } of world.edges) {
-      if (from === to || !publicIds.has(from) || !publicIds.has(to)) continue;
-      // A round trip shares one visible route while Gaia retains both directions.
-      const pair = JSON.stringify([from, to].sort());
-      if (drawn.has(pair)) continue;
-      drawn.add(pair);
-      const { kind, ferry, openWhen } = mapRoute(route);
+      const key = edgeKey(from, to);
+      if (
+        from === to ||
+        !publicIds.has(from) ||
+        !publicIds.has(to) ||
+        drawn.has(key)
+      )
+        continue;
+      const reverse = edgeKey(to, from);
+      const paired =
+        edges.has(reverse) && reverseRouteMatches(route, edges.get(reverse));
+      const { kind, openWhen } = mapRoute(route);
       const group = svg("g");
-      group.dataset.routeKind = kind;
-      const line = svg("line");
+      Object.assign(group.dataset, { routeKind: kind, from, to });
+      if (paired) group.dataset.twoWay = "";
+      if (openWhen) group.dataset.openWhen = openWhen;
+      const line = svg("path");
+      line.classList.add("astral-route");
       group.append(line);
-      let boat;
-      if (ferry) {
-        boat = svg("g");
-        boat.dataset.ferry = "";
-        const hull = svg("path");
-        hull.setAttribute("d", "M-8 3h16l-3 4H-5z");
-        hull.setAttribute("fill", "#bd895b");
-        const sail = svg("path");
-        sail.setAttribute(
-          "d",
-          "M0 -9v11h-8v-2h2v-2h2v-2h2v-3zM2 -5v7h5v-2H5v-2H3v-3z",
-        );
-        sail.setAttribute("fill", "#f2deae");
-        boat.append(hull, sail);
-        if (openWhen) {
-          const marker = svg("text");
-          marker.setAttribute("x", "10");
-          marker.setAttribute("y", "-4");
-          marker.textContent = openWhen === "day" ? "☀" : "☾";
-          boat.append(marker);
-        }
-        group.append(boat);
+      if (!paired) {
+        const arrow = svg("circle");
+        arrow.setAttribute("r", "2");
+        arrow.classList.add("astral-route-terminal");
+        group.append(arrow);
       }
       routes.append(group);
-      const drawnRoute = { line, boat, points: [null, null] };
-      connectedLines.get(from).push({ drawnRoute, endpoint: 1 });
-      connectedLines.get(to).push({ drawnRoute, endpoint: 2 });
+      const drawnRoute = { line, from, to, route };
+      connectedLines.get(from).push(drawnRoute);
+      connectedLines.get(to).push(drawnRoute);
+      drawn.add(key);
+      if (paired) drawn.add(reverse);
     }
+    travelLayer = svg("g");
+    routes.append(travelLayer);
     plane.replaceChildren(routes);
     islands = new Map();
     directory.replaceChildren();
@@ -173,7 +210,22 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       });
       const name = element("span", {}, place.name);
 
-      island.append(previewScene(scene, place, false), name);
+      const thumbnail = previewScene(scene, place, false);
+      const frame = thumbnails.get(place.id);
+      if (frame) {
+        island.classList.add("astral-pixel-island");
+        const coast = element("div", { class: "astral-coast" });
+        const ledge = element("div", { class: "astral-island-ledge" });
+        for (const part of [ledge, thumbnail]) {
+          part.style.clipPath = frame.clip;
+          part.style.left = 111 + frame.dx + "px";
+          part.style.top = 94.5 + frame.dy + "px";
+          part.style.setProperty("--thumbnail-scale", frame.scale);
+        }
+        coast.append(ledge, thumbnail);
+        island.append(coast, name);
+      } else island.append(thumbnail, name);
+
       islands.set(place.id, island);
       plane.append(island);
       const entry = row(
@@ -202,7 +254,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       islands.size > 0 &&
       ![...places.values()].some((place) => place.canDesign);
     byId("astral-world-summary").textContent = islands.size
-      ? `${islands.size} 个地点 · ${drawn.size} 条航路`
+      ? `${islands.size} 个地点 · ${routes.querySelectorAll(".astral-route").length} 条航路`
       : "世界暂时没有场所。可在地点目录打开扩建世界。扩建需要一座已有的公共岛屿。";
     for (const selector of [
       "#astral-zoom-out",
@@ -285,7 +337,8 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
           place.sky !== old?.sky ||
           place.season?.id !== old?.season?.id ||
           place.weather !== old?.weather ||
-          JSON.stringify(place.growth) !== JSON.stringify(old?.growth)
+          JSON.stringify(place.growth) !== JSON.stringify(old?.growth) ||
+          JSON.stringify(place.litWindows) !== JSON.stringify(old?.litWindows)
         )
           current.scene.updateAstralSceneActivity(
             scene,
@@ -293,6 +346,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
           );
       }
       updateMapActivity(current);
+      updateTravel(world);
       return;
     }
     const added = previous
@@ -314,8 +368,11 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     camera.setLayout(world.worldId, mapPlaces, {
       initial: !previous,
       added: added.length,
+      marketId: world.marketId,
+      town: world.townExpansion,
     });
     updateMapActivity(current);
+    updateTravel(world);
     if (added.length)
       announce(
         "新增公共星屿：" + added.map(({ name }) => name).join("、") + "。",
@@ -336,20 +393,102 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       button.style.left = `${point.x}px`;
       button.style.top = `${point.y}px`;
     }
-    for (const { drawnRoute, endpoint } of connectedLines.get(id)) {
-      const { boat, line, points } = drawnRoute;
-      line.setAttribute("x" + endpoint, point.x);
-      line.setAttribute("y" + endpoint, point.y);
-      points[endpoint - 1] = point;
-      const [a, b] = points;
-      if (boat && a && b)
-        boat.setAttribute(
-          "transform",
-          `translate(${(a.x + b.x) / 2} ${(a.y + b.y) / 2})`,
-        );
+    coordinates.set(id, point);
+    for (const { line, from, to, route } of connectedLines.get(id)) {
+      const a = coordinates.get(from);
+      const b = coordinates.get(to);
+      if (!a || !b) continue;
+      line.setAttribute(
+        "d",
+        chartCurve(a, b, thumbnails.get(from), thumbnails.get(to), route),
+      );
+      const terminal = line.nextElementSibling;
+      if (terminal) {
+        const { x, y } = line.getPointAtLength(line.getTotalLength());
+        terminal.setAttribute("cx", x);
+        terminal.setAttribute("cy", y);
+      }
     }
+    for (const marker of markers)
+      if (marker.trip.from === id || marker.trip.to === id)
+        positionTrip(marker);
   }
 
+  function positionTrip(marker) {
+    const { trip, path } = marker;
+    const from = coordinates.get(trip.from);
+    const to = coordinates.get(trip.to);
+    if (!from || !to) return;
+    path.setAttribute(
+      "d",
+      chartCurve(
+        from,
+        to,
+        thumbnails.get(trip.from),
+        thumbnails.get(trip.to),
+        trip.edge,
+        trip,
+      ),
+    );
+    marker.length = path.getTotalLength();
+    paintTrip(marker);
+  }
+
+  function paintTrip({ trip, path, marker, length }) {
+    const progress = Math.min(
+      1,
+      Math.max(0, (travelTime - trip.start) / (trip.end - trip.start)),
+    );
+    const { x, y } = path.getPointAtLength(progress * length);
+    marker.setAttribute("transform", `translate(${x} ${y})`);
+  }
+
+  function updateTravel(world) {
+    cancelAnimationFrame(travelFrame);
+    travelFrame = 0;
+    travelLayer.replaceChildren();
+    travelTime = world.atmosphere?.logicalMs;
+    travelLayer.parentElement.dataset.ferryOpen = String(
+      world.atmosphere?.nightFerryOpen,
+    );
+    markers = (world.transits ?? []).flatMap((trip) => {
+      if (!coordinates.has(trip.from) || !coordinates.has(trip.to)) return [];
+      const path = svg("path");
+      path.setAttribute("fill", "none");
+      const marker = svg("g");
+      marker.dataset.transit = trip.id;
+      if (trip.edge?.requiresBoat) {
+        marker.dataset.ferry = "";
+        const hull = svg("path");
+        hull.setAttribute("d", "M-7 3h14l-3 4h-8z");
+        const sail = svg("path");
+        sail.setAttribute("d", "M0 -10v12h-7z M2 -6v8h5z");
+        marker.append(hull, sail);
+      } else {
+        const star = svg("circle");
+        star.setAttribute("r", "3.5");
+        marker.append(star);
+      }
+      travelLayer.append(path, marker);
+      const item = { trip, path, marker, length: 0 };
+      positionTrip(item);
+      return [item];
+    });
+    if (!markers.length) return;
+    const sampled = performance.now();
+    function paint(now) {
+      if (!travelLayer.isConnected || document.hidden) return;
+      const age =
+        reduceMotion.matches || !world.atmosphere.clockMoving
+          ? 0
+          : Math.min(10_000, now - sampled);
+      travelTime = world.atmosphere.logicalMs + age;
+      for (const marker of markers) paintTrip(marker);
+      if (age < 10_000 && !reduceMotion.matches && world.atmosphere.clockMoving)
+        travelFrame = requestAnimationFrame(paint);
+    }
+    paint(sampled);
+  }
   function focusIsland(id) {
     islands.get(id)?.focus({ preventScroll: true });
   }
@@ -362,6 +501,9 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     islands.clear();
     previews.clear();
     connectedLines.clear();
+    coordinates.clear();
+    markers = [];
+    cancelAnimationFrame(travelFrame);
     plane.replaceChildren();
     directory.replaceChildren();
     byId("astral-topology-status").replaceChildren();
@@ -394,6 +536,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
       onSaved: async ({ action, placeId, blueprintTemplateId }) => {
         await data.refresh({ afterWrite: true });
         if (action === "connect") announce("已新增双向航路。");
+        if (action === "install-town") announce("星灯宿街和夜航观星礁已开放。");
         if (
           blueprintTemplateId &&
           !worldPage.hidden &&

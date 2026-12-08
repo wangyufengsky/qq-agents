@@ -144,7 +144,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   await page.reload();
   await page.locator("#astral-world").waitFor();
   await page
-    .locator('.astral-routes [data-route-kind="boardwalk"] line')
+    .locator('.astral-routes [data-route-kind="boardwalk"] .astral-route')
     .waitFor({ state: "attached" });
   const scene = page.locator(".astral-island");
   const visiblePlaces = graph.places.filter((place) => !place.parentPlaceId);
@@ -208,7 +208,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
     new Set(edges.map(({ from, to }) => JSON.stringify([from, to].sort())))
       .size;
   assert.equal(
-    await page.locator(".astral-routes line").count(),
+    await page.locator(".astral-routes .astral-route").count(),
     routeCount(visibleEdges),
   );
   const connected = visiblePlaces.find(({ id }) => id === visibleEdges[0].from);
@@ -217,8 +217,10 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
     `.astral-island[data-place-id="${connected.id}"]`,
   );
   assert.match(await island.getAttribute("aria-label"), /，\d+ 位居民$/);
-  const line = page.locator(".astral-routes line").first();
-  const defaultX = await line.getAttribute("x1");
+  const line = page.locator(".astral-routes .astral-route").first();
+  const defaultX = await line.getAttribute("d");
+  const routeStartX = () => line.evaluate((node) => node.getPointAtLength(0).x);
+  const startX = await routeStartX();
   const bounds = await island.boundingBox();
   assert.ok(bounds);
   await page.mouse.move(
@@ -235,13 +237,14 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   );
   await page.waitForFunction(
     (start) =>
-      document.querySelector(".astral-routes line").getAttribute("x1") !==
-      start,
+      document
+        .querySelector(".astral-routes .astral-route")
+        .getAttribute("d") !== start,
     defaultX,
   );
   await page.mouse.up();
   assert.equal(new URL(page.url()).hash, "");
-  const savedX = await line.getAttribute("x1");
+  const savedX = await line.getAttribute("d");
   assert.notEqual(savedX, defaultX);
   const storageKey = "qq-agents:astral-layout:" + graph.worldId;
   assert.ok(
@@ -250,7 +253,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
 
   await page.reload();
   await page.locator("#astral-world").waitFor();
-  assert.equal(await line.getAttribute("x1"), savedX);
+  assert.equal(await line.getAttribute("d"), savedX);
   const plane = page.locator("#astral-plane");
   const map = page.locator("#astral-map");
   const previous = await plane.evaluate((node) => node.style.transform);
@@ -288,7 +291,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   });
   assert.equal(wheelWrites, 1);
   await page.getByRole("button", { name: "重置布局" }).click();
-  assert.equal(await line.getAttribute("x1"), defaultX);
+  assert.equal(await line.getAttribute("d"), defaultX);
 
   // A pre-upgrade personal position can occupy the new study's default slot.
   const studyIsland = page.locator('.astral-island[data-place-id="study"]');
@@ -306,12 +309,19 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   );
   await page.reload();
   await studyIsland.waitFor();
-  assert.equal(Number(await line.getAttribute("x1")), studyDefault[0]);
+  assert.deepEqual(
+    await island.evaluate((node) => [
+      parseFloat(node.style.left),
+      parseFloat(node.style.top),
+    ]),
+    studyDefault,
+  );
+  assert.notEqual(await line.getAttribute("d"), defaultX);
   assert.notDeepEqual(await studyPosition(), studyDefault);
   await page.getByRole("button", { name: "重置布局" }).click();
   await island.focus();
   await page.keyboard.press("Shift+ArrowRight");
-  assert.equal(Number(await line.getAttribute("x1")), Number(defaultX) + 24);
+  assert.ok(Math.abs((await routeStartX()) - startX - 24) < 8);
   await page.keyboard.press("Enter");
   await page.locator("#astral-place h1").waitFor();
   assert.equal(
@@ -442,7 +452,10 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   };
   await field.fill(JSON.stringify(blueprint));
   await dialog.getByRole("button", { name: "预览图纸" }).click();
-  assert.match(await dialog.getByRole("status").textContent(), /预览已更新/);
+  await dialog
+    .getByRole("status")
+    .filter({ hasText: "预览已更新。" })
+    .waitFor();
   await dialog.getByRole("button", { name: "保存图纸" }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.waitForFunction(() =>
@@ -528,7 +541,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
         ...removedNodes,
       ]);
       return changedNodes.filter((node) =>
-        node.matches?.(".astral-island, .astral-routes, line"),
+        node.matches?.(".astral-island, .astral-routes, .astral-route"),
       ).length;
     };
   });
@@ -831,7 +844,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   await page.getByText("已新增双向航路。", { exact: true }).waitFor();
   const connectedWorld = await readWorld();
   assert.equal(
-    await page.locator(".astral-routes line").count(),
+    await page.locator(".astral-routes .astral-route").count(),
     routeCount(visibleEdges) + 2,
   );
   assert.equal(connectedWorld.places.length, expanded.places.length);
@@ -881,7 +894,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   for (const [id, point] of Object.entries(originalPositions))
     assert.deepEqual(afterRemoteExpansion[id], point);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByRole("button", { name: "全景" }).click();
+  await page.getByRole("button", { name: "全局" }).click();
   await capture(page, "1.5-three-expansion-islands");
 
   now += 9 * 60 * 60 * 1000;
@@ -1351,7 +1364,7 @@ test("public design protects drafts, reconciles concurrent changes and restores 
   const valid = { ...draft, skins: { bench: "wood-bench" } };
   await field.fill(JSON.stringify(valid));
   await preview.click();
-  assert.match(await status.textContent(), /预览已更新/);
+  await status.filter({ hasText: "预览已更新。" }).waitFor();
   assert.equal((await put(valid)).status, 200);
 });
 
@@ -1865,7 +1878,7 @@ test("20 Astral previews share stock definitions and keep their own colors and e
       { png, hex },
     );
   }
-  await page.getByRole("button", { name: "全景" }).click();
+  await page.getByRole("button", { name: "全局" }).click();
   assert.equal(await hasGrass(scene.nth(0), colors[0]), true);
   assert.equal(await hasGrass(scene.nth(1), colors[1]), true);
   await scene
@@ -1998,7 +2011,7 @@ test("Astral World supports mobile gestures, keyboard island navigation and proj
   );
   assert.equal(new URL(page.url()).hash, "");
 
-  await page.getByRole("button", { name: "全景" }).click();
+  await page.getByRole("button", { name: "全局" }).click();
   const [fitted] = await camera();
   const blank = await map.evaluate((node) => {
     const rect = node.getBoundingClientRect();
@@ -2012,10 +2025,10 @@ test("Astral World supports mobile gestures, keyboard island navigation and proj
   await tapAt(tappedAt, blank);
   await tapAt(tappedAt + 0.1, blank);
   assert.ok((await camera())[0] > fitted, "double tap zooms");
-  await page.getByRole("button", { name: "全景" }).click();
+  await page.getByRole("button", { name: "全局" }).click();
   await page.mouse.dblclick(...blank);
   assert.ok((await camera())[0] > fitted, "mouse double click zooms");
-  await page.getByRole("button", { name: "全景" }).click();
+  await page.getByRole("button", { name: "全局" }).click();
 
   const first = await page
     .locator(".astral-island")

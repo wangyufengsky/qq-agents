@@ -108,10 +108,11 @@ export function openAstralDesign({
     });
   }
   function showError(error) {
+    const purpose = error.scheduleAnchor ? "日程" : "航路";
     const anchorMessage = error.anchorId
       ? error.reason === "missing"
-        ? `航路仍引用锚点「${error.anchorId}」。请保留该锚点。`
-        : `航路锚点「${error.anchorId}」无法从入口到达。请留出通路。`
+        ? `${purpose}仍引用锚点「${error.anchorId}」。请保留该锚点。`
+        : `${purpose}锚点「${error.anchorId}」无法从入口到达。请留出通路。`
       : "";
     const cells = error.layout?.blockedCells
       .slice(0, 6)
@@ -131,7 +132,7 @@ export function openAstralDesign({
         error.layout.blockedCells,
         "blocked",
         error.anchorId
-          ? "航路受阻"
+          ? purpose + "受阻"
           : error.layout.blocked.some(({ reason }) => reason === "cart")
             ? "推车受阻"
             : "",
@@ -152,17 +153,17 @@ export function openAstralDesign({
     reload.disabled = busy;
   }
 
-  async function send(blueprint) {
+  async function send(blueprint, checking = false) {
     const draft = JSON.stringify(blueprint);
     const requestId =
       pending?.draft === draft ? pending.requestId : crypto.randomUUID();
-    pending = { draft, requestId };
+    if (!checking) pending = { draft, requestId };
     sending = true;
     updateControls();
-    status.textContent = "正在保存…";
+    status.textContent = checking ? "正在检查图纸…" : "正在保存…";
     try {
       const response = await fetch("/api/gaia/astral-blueprint", {
-        method: "PUT",
+        method: checking ? "POST" : "PUT",
         headers: {
           "x-admin-token": token,
           "content-type": "application/json",
@@ -190,6 +191,7 @@ export function openAstralDesign({
           showError({
             anchorId: failure.anchorId,
             reason: failure.anchorReason,
+            scheduleAnchor: failure.scheduleAnchor,
             layout: failure.layout,
           });
         else if (failure.layout)
@@ -197,14 +199,23 @@ export function openAstralDesign({
             message: failure.layout.suggest.join(" "),
             layout: failure.layout,
           });
-        else status.textContent = "图纸保存失败。请检查图纸后重试。";
+        else
+          status.textContent = checking
+            ? "图纸检查未通过，请核对后重试。"
+            : "图纸保存失败。请检查图纸后重试。";
+        return;
+      }
+      if (checking) {
+        status.textContent = "预览已更新。";
         return;
       }
       committed = blueprint;
       dialog.close();
     } catch {
       if (!controller.signal.aborted)
-        status.textContent = "暂时无法确认存储结果，可重试相同内容。";
+        status.textContent = checking
+          ? "暂时无法检查图纸，可以重试。"
+          : "暂时无法确认存储结果，可重试相同内容。";
     } finally {
       sending = false;
       updateControls();
@@ -247,8 +258,9 @@ export function openAstralDesign({
   field.addEventListener("input", updateControls);
   function previewDraft() {
     try {
-      paint(read());
-      status.textContent = "预览已更新。";
+      const blueprint = read();
+      paint(blueprint);
+      void send(blueprint, true);
     } catch (error) {
       showError(error);
     }

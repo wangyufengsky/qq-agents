@@ -9,7 +9,8 @@
   "gaia": {
     "version": 1,
     "lifeEnabled": false,
-    "avatarRoles": []
+    "avatarRoles": [],
+    "npcModel": "auto"
   },
   "desktopHome": {
     "enabled": false,

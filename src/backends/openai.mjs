@@ -120,22 +120,28 @@ export class OpenAIBackend {
     }
     return headers;
   }
-  /** @param {string} route @param {{body?: unknown, signal?: AbortSignal}} [options] */
-  async request(route, { body, signal } = {}) {
+  /** @param {string} route @param {{body?: unknown, signal?: AbortSignal, onInputDispatch?:()=>void}} [options] */
+  async request(route, { body, signal, onInputDispatch } = {}) {
     const headers = this.headers();
     // Errors are rebuilt rather than chained: a cause could carry response text.
     /** @type {any} */
     let failure;
-    const response = await this.fetch(this.endpoint(route), {
+    const endpoint = this.endpoint(route);
+    const options = {
       method: body === undefined ? "GET" : "POST",
       headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: "error",
+      redirect: /** @type {const} */ ("error"),
       signal: AbortSignal.any([
         ...(signal ? [signal] : []),
         AbortSignal.timeout(this.config.requestTimeoutMs),
       ]),
-    }).catch((e) => {
+    };
+    if (onInputDispatch) {
+      options.signal.throwIfAborted();
+      onInputDispatch();
+    }
+    const response = await this.fetch(endpoint, options).catch((e) => {
       failure = e;
     });
     if (signal?.aborted) throw Error("ABORTED");
@@ -161,13 +167,15 @@ export class OpenAIBackend {
     if (!parsed) throw Error("OPENAI_MALFORMED_RESPONSE");
     return parsed.value;
   }
-  async models() {
-    return (await this.health()).models;
+  /** @param {AbortSignal} [signal] */
+  async models(signal) {
+    return (await this.health({ signal })).models;
   }
-  async health() {
+  /** @param {{signal?: AbortSignal}} [options] */
+  async health({ signal } = {}) {
     /** @type {any} */
     let failure;
-    const result = await this.request("/models").catch((e) => {
+    const result = await this.request("/models", { signal }).catch((e) => {
       failure = e;
     });
     let models = Array.isArray(result?.data)

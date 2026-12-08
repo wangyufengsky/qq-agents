@@ -125,14 +125,14 @@ export function recordNpcNews(db, seq, place, source, fact, witnesses) {
     source,
     fact,
   );
+  // Callers establish presence at the event, including same-time arrivals
+  // that have already started their next walk.
   db.prepare(
     `
     INSERT INTO astral_npc_news_heard(npc_id,news_seq,heard_seq)
-    SELECT id,?,? FROM astral_npcs
-    WHERE place_id=? AND journey IS NULL AND activity<>'closed'
-      AND id IN (SELECT value FROM json_each(?))
+    SELECT DISTINCT value,?,? FROM json_each(?)
   `,
-  ).run(seq, seq, place, JSON.stringify(witnesses));
+  ).run(seq, seq, JSON.stringify(witnesses));
 }
 
 /** @param {Db} db @param {number} seq @param {number} at @param {string} from

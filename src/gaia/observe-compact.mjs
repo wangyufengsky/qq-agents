@@ -10,9 +10,11 @@ import {
   astralAtmosphere,
   astralBlueprintAt,
   astralNpcViews,
+  astralNpcTransits,
   astralOwnHolds,
   astralShopSigns,
   astralTeaNews,
+  townHomeLights,
 } from "./astral-npcs.mjs";
 import { pixelWalkable } from "../../public/home-space/astral-tiles.mjs";
 import { HomeStore } from "../home/store.mjs";
@@ -78,6 +80,8 @@ export function localAstralView(db, view, agentId) {
     .get(id);
   const townChronicle = publicPlace ? astralChronicle(db, { place: id }) : [];
   const growth = astralGrowthView(db, id, board);
+  const transits = publicPlace ? astralNpcTransits(db, id) : [];
+  const litWindows = publicPlace ? townHomeLights(db, id) : [];
   const diy = saved && {
     blueprintRevision: Number(saved.layoutRevision),
     palette: signPalette(saved.layout.palette),
@@ -97,6 +101,8 @@ export function localAstralView(db, view, agentId) {
   return {
     pixel: Boolean(board),
     npcs,
+    ...(transits.length && { transits }),
+    ...(litWindows.length && { litWindows }),
     reservations,
     ...(shopSign && { shopSign }),
     ...(counterTrace && { counterTrace }),
@@ -286,13 +292,21 @@ export function compactAstralObservation(
       residents: (view.residents ?? [])
         .slice(0, 4)
         .map(({ agentId, name }) => ({ id: agentId, name })),
-      npcs: npcs.map(({ id, label, state, anchor, nearby, bubble }) => ({
-        id,
-        label,
-        state,
-        anchor,
-        ...(nearby && bubble && { reply: bubble.text }),
-      })),
+      npcs: npcs.map(
+        ({ id, label, state, anchor, nearby, bubble, journey }) => ({
+          id,
+          label,
+          state,
+          anchor,
+          ...(journey &&
+            journey.kind === "wait" && {
+              journey: { kind: journey.kind, to: journey.to, end: journey.end },
+            }),
+          ...(nearby && bubble && { reply: bubble.text }),
+        }),
+      ),
+      ...(view.astral.transits && { transits: view.astral.transits }),
+      ...(view.astral.litWindows && { litWindows: view.astral.litWindows }),
       landmarks: [
         ...landmarks.slice(0, 7).map(({ id, label }) => id + ":" + label),
         ...signs.map(({ label, name }) =>

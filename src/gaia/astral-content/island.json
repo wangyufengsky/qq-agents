@@ -172,6 +172,242 @@
           "ref": "seed-cart"
         }
       }
+    },
+    {
+      "id": "starlight-street",
+      "label": "星灯宿街",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~ssssssssss~~~~~",
+          "~~~ss,,,,,,,,,,ss~~~",
+          "~~s,,,,,,,,,,,,,,s~~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s################s~",
+          "~s###,,,,,,,,,##,,s~",
+          "~~s###,,,,,,,,,,,,~~",
+          "~~~s##,,,,,,,,,,,,~~",
+          "~~~~##ssssssssss~~~~",
+          "~~~~##~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "seed-home",
+          "ref": "seed-home",
+          "at": [2, 3]
+        },
+        {
+          "id": "pastry-home",
+          "ref": "pastry-home",
+          "at": [6, 3]
+        },
+        {
+          "id": "tea-home",
+          "ref": "tea-home",
+          "at": [10, 3]
+        },
+        {
+          "id": "watch-home",
+          "ref": "watch-home",
+          "at": [14, 3]
+        },
+        {
+          "id": "tide-inn",
+          "ref": "tide-inn",
+          "at": [14, 7]
+        },
+        {
+          "id": "street-pavilion",
+          "ref": "street-pavilion",
+          "at": [7, 7]
+        },
+        {
+          "id": "street-lamp",
+          "ref": "warm-lamp",
+          "at": [5, 7]
+        },
+        {
+          "id": "seed-plaque",
+          "ref": "wood-sign",
+          "at": [2, 5],
+          "name": "花籽掌柜的小屋"
+        },
+        {
+          "id": "pastry-plaque",
+          "ref": "wood-sign",
+          "at": [6, 5],
+          "name": "暖炉点心师的小屋"
+        },
+        {
+          "id": "tea-plaque",
+          "ref": "wood-sign",
+          "at": [10, 5],
+          "name": "避雨茶摊主人的小屋"
+        },
+        {
+          "id": "watch-plaque",
+          "ref": "wood-sign",
+          "at": [14, 5],
+          "name": "守夜人小屋"
+        },
+        {
+          "id": "inn-plaque",
+          "ref": "wood-sign",
+          "at": [17, 8],
+          "name": "留给远来旅人的空房，还未挂起名字。"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "street-gate",
+          "kind": "entry",
+          "at": [4, 11],
+          "label": "宿街南口"
+        },
+        {
+          "id": "handoff",
+          "kind": "point",
+          "at": [5, 8],
+          "label": "宿街街口"
+        },
+        {
+          "id": "seed-home",
+          "kind": "door",
+          "at": [3, 5],
+          "label": "花籽掌柜的小屋"
+        },
+        {
+          "id": "pastry-home",
+          "kind": "door",
+          "at": [7, 5],
+          "label": "暖炉点心师的小屋"
+        },
+        {
+          "id": "tea-home",
+          "kind": "door",
+          "at": [11, 5],
+          "label": "避雨茶摊主人的小屋"
+        },
+        {
+          "id": "watch-home",
+          "kind": "door",
+          "at": [15, 5],
+          "label": "守夜人小屋"
+        },
+        {
+          "id": "tide-inn",
+          "kind": "door",
+          "at": [16, 9],
+          "label": "潮汐小客栈"
+        }
+      ],
+      "access": {
+        "entry": "street-gate"
+      }
+    },
+    {
+      "id": "stargazing-reef",
+      "label": "夜航观星礁",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~##~~~~~~~~~~~~~",
+          "~~~~~##~~~~~~~~~~~~~",
+          "~~~~~##ssssss~~~~~~~",
+          "~~~ss##......ss~~~~~",
+          "~~s..######....s~~~~",
+          "~s.....######...s~~~",
+          "~s.......####...,s~~",
+          "~s..........,...s~~~",
+          "~~s.....,.....ss~~~~",
+          "~~~ss........s~~~~~~",
+          "~~~~~ssssssss~~~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "star-dais",
+          "ref": "star-dais",
+          "at": [10, 5]
+        },
+        {
+          "id": "reef-plaque",
+          "ref": "sign-star-moon",
+          "at": [12, 4],
+          "name": "日间夜船停航，入夜亮灯开船"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "reef-pier",
+          "kind": "entry",
+          "at": [5, 0],
+          "label": "观星礁北码头"
+        },
+        {
+          "id": "star-dais",
+          "kind": "point",
+          "at": [10, 6],
+          "label": "星图石台"
+        }
+      ],
+      "access": {
+        "entry": "reef-pier"
+      }
     }
   ]
 }

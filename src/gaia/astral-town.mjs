@@ -1,7 +1,7 @@
 // @ts-check
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
-import { routeAnchorIds } from "./astral-topology-store.mjs";
+import { routeAnchorIds, townExpansion } from "./astral-topology-store.mjs";
 import { validateAstralTiles } from "../../public/home-space/astral-tiles.mjs";
 import { astralBlueprintAt, marketPlace } from "./astral-npcs.mjs";
 
@@ -44,6 +44,13 @@ const growth = {
     count: 2,
     label: "码头导航灯",
     note: "两次靠岸，码头点起导航灯",
+  },
+  starlight: {
+    base: "star-dais",
+    offset: [4, 1],
+    count: 1,
+    label: "星光石灯",
+    note: "守夜人登上星台，石灯落了第一缕星光",
   },
 };
 /** @typedef {keyof typeof growth} Growth */
@@ -164,11 +171,13 @@ export function recordAstralWeather(db, at, previous, weather) {
 }
 
 /** @param {Db} db @param {number} at */
-export function wakeAstralNpcs(db, at) {
+export function wakeAstralNpcs(db, at, topologyChanged = false) {
   // Finish the active leg before choosing a new destination.
   db.prepare(
-    "UPDATE astral_npcs SET due_ms=min(due_ms,?) WHERE journey IS NULL",
-  ).run(at);
+    `UPDATE astral_npcs SET due_ms=min(due_ms,?)
+    WHERE (journey IS NULL AND activity<>'stranded')
+    OR (? AND (journey IS NULL OR json_extract(journey,'$.segment.kind')='wait'))`,
+  ).run(at, Number(topologyChanged));
 }
 
 /** @param {{db:Db,now:number}} clock */
@@ -194,7 +203,7 @@ function townTable(db) {
 }
 
 /** @param {Db} db @param {number} at @param {string} key @param {string|null} place @param {string} note */
-function addPage(db, at, key, place, note) {
+export function addPage(db, at, key, place, note) {
   const day = Math.floor(at / DAY) + 1;
   const weather = astralWeather(db, at);
   const atmosphere = astralSky(db, at, weather);
@@ -215,7 +224,7 @@ function addPage(db, at, key, place, note) {
     .slice(0, 40)
     .join("");
   db.prepare(
-    "INSERT INTO astral_town_chronicle(milestone,place_id,day,text) VALUES(?,?,?,?)",
+    "INSERT OR IGNORE INTO astral_town_chronicle(milestone,place_id,day,text) VALUES(?,?,?,?)",
   ).run(key, place, day, text);
 }
 
@@ -365,7 +374,8 @@ function growthCount(db, place, kind) {
 
 /** @param {Db} db @param {string} place @param {number} at @param {Growth} [candidate] */
 export function settleAstralGrowth(db, place, at, candidate) {
-  if (marketPlace(db) !== place) return;
+  const reef = townExpansion(db)?.reef === place;
+  if (!reef && marketPlace(db) !== place) return;
   const board = astralBlueprintAt(db, place);
   if (!board) return;
   const grown = grownKinds(db, place);
@@ -376,6 +386,7 @@ export function settleAstralGrowth(db, place, at, candidate) {
   ).filter(
     (kind) =>
       !grown.includes(kind) &&
+      (kind === "starlight") === reef &&
       growthCount(db, place, kind) >= growth[kind].count,
   );
   if (!eligible.length) return;
@@ -391,7 +402,11 @@ export function settleAstralGrowth(db, place, at, candidate) {
 
 /** @param {Db} db @param {string|undefined} place @param {Exclude<Growth,"basket">} kind @param {number} eventSeq @param {number} at */
 export function recordAstralGrowth(db, place, kind, eventSeq, at) {
-  if (!place || marketPlace(db) !== place) return;
+  if (
+    !place ||
+    (kind === "starlight" ? townExpansion(db)?.reef : marketPlace(db)) !== place
+  )
+    return;
   const count = growthCount(db, place, kind);
   if (count >= growth[kind].count) return;
   const cause = kind === "eave" ? Math.floor(at / DAY) : eventSeq;

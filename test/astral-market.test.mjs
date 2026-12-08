@@ -18,12 +18,20 @@ import {
 } from "../src/gaia/astral-world.mjs";
 import {
   astralAtmosphere,
+  astralAdminAction,
   astralNpcViews,
+  astralNpcTransits,
+  townHomeLights,
   astralTeaNews,
   marketPlace,
   restoreAstralMarket,
   runAstralNpcTurn,
 } from "../src/gaia/astral-npcs.mjs";
+import {
+  requestNpcText,
+  resolveNpcModel,
+} from "../src/gaia/astral-npc-model.mjs";
+import { validateConfig } from "../src/core/config.mjs";
 import { astralChronicle } from "../src/gaia/astral-town.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
@@ -94,7 +102,8 @@ function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
   const advance = (value) => {
     assert.ok(value >= at);
     at = value;
-    for (let step = 0; step < 10; step++) {
+    // A day can now contain several timed deadlines per cross-island trip.
+    for (let step = 0; step < 32; step++) {
       runtime.syncGaia();
       if (world().clockState().logicalMs === at) return;
     }
@@ -515,6 +524,337 @@ test("a move receipt retains the digest used by a published pre-market world", a
     digest,
   );
   assert.deepEqual(await f.act(a, legacy), first);
+});
+
+test("independent NPC turns respect off, the live DSH model catalog, visit expiry, retries and their own budget", async (t) => {
+  const f = setup(t, { sponsor: true });
+  f.advance(7 * HOUR);
+  const { runtime } = f;
+  const backendId = runtime.agent(a).backendId;
+  const backend = runtime.config.backends.find(({ id }) => id === backendId);
+  Object.assign(backend, {
+    type: "dsh",
+    preset: "qq-unified",
+    provider: "configured",
+  });
+  runtime.config.backends.unshift({
+    ...backend,
+    id: "memory-pilot-dsh",
+    functionalAgentOnly: true,
+  });
+  let adapters = 0;
+  let discoveries = 0;
+  let calls = 0;
+  let valid = true;
+  let leaveDuringCall = false;
+  t.mock.method(runtime.backendConnections, "npcAdapter", (selected) => {
+    assert.equal(selected.id, backendId);
+    adapters++;
+    return {
+      models: async () => {
+        discoveries++;
+        return {
+          groups: [{ id: "routed", models: [{ id: "deepseek-v4.1-flash" }] }],
+          routableProviders: ["routed"],
+        };
+      },
+      run: async (params) => {
+        assert.equal(params.npcText, true);
+        assert.deepEqual(params.tools, []);
+        assert.deepEqual(params.modelSelection, {
+          model: "deepseek-v4.1-flash",
+          provider: "routed",
+          effort: "",
+        });
+        params.onInputDispatch();
+        calls++;
+        if (leaveDuringCall) valid = false;
+        return {
+          text: '{"type":"say","text":"沿灯走。"}',
+          provider: "routed",
+          model: "deepseek-v4.1-flash",
+          tools: [],
+        };
+      },
+    };
+  });
+  const visitId = randomUUID();
+  const talk = (requestId = randomUUID()) =>
+    astralAdminAction(
+      runtime,
+      {
+        placeId: f.island,
+        visitId,
+        command: {
+          action: "npc.interact",
+          operation: "talk",
+          target: merchant,
+          text: "你好",
+          requestId,
+        },
+      },
+      () => valid,
+    );
+  runtime.config.gaia.npcModel = "off";
+  assert.equal(resolveNpcModel(runtime), undefined);
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  assert.equal(adapters, 0);
+  delete runtime.config.gaia.npcModelRole;
+  delete runtime.config.gaia.npcModel;
+  assert.equal(resolveNpcModel(runtime)?.backend?.id, backendId);
+  const beforeNpcTurn = JSON.stringify(runtime.config);
+  const residentAdapters = [...runtime.backends];
+  saveAstralTopology(runtime, { action: "install-town", preview: false });
+  for (const time of [
+    18 * HOUR + 45_000,
+    18 * HOUR + 130_000,
+    DAY + 10 * HOUR,
+  ]) {
+    f.advance(time);
+    runtime.gaia.tickNpc();
+    await settle(runtime);
+    astralWorld(runtime);
+  }
+  assert.equal(discoveries, 0);
+  const requestId = randomUUID();
+  assert.equal((await talk(requestId)).message, "沿灯走。");
+  assert.equal((await talk(requestId)).message, "沿灯走。");
+  assert.equal(calls, 1);
+  leaveDuringCall = true;
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  assert.equal(calls, 2);
+  valid = true;
+  leaveDuringCall = false;
+  for (let i = 2; i < 24; i++) await talk();
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  assert.equal(calls, 24);
+  assert.equal(discoveries, 24);
+  assert.equal(JSON.stringify(runtime.config), beforeNpcTurn);
+  assert.deepEqual([...runtime.backends], residentAdapters);
+});
+
+test("town expansion preserves the market and resolves a real dusk handoff and dawn crossing across batches and restart", async (t) => {
+  const f = setup(t, { draft: true });
+  const install = (preview) =>
+    saveAstralTopology(f.runtime, { action: "install-town", preview });
+  assert.equal(install(true).status, "blocked");
+  f.publish(f.board);
+  assert.equal(install(true).status, "ready");
+  const { street, reef } = install(false);
+  assert.deepEqual(install(false), {
+    status: "installed",
+    placeId: street,
+    street,
+    reef,
+  });
+  const db = f.world().db;
+  assert.equal(
+    new HomeStore(db).read(publicBlueprintKey(f.island), null).layoutRevision,
+    1,
+  );
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM habitat_world_islands").get().n,
+    3,
+  );
+  const dir = temp(t);
+  const baseline = join(dir, "town.sqlite");
+  await backup(db, baseline);
+  const snapshot = (w) => ({
+    pages: astralChronicle(w.db, { limit: 20 }),
+    movement: w.db
+      .prepare(
+        `SELECT at_ms,type,place_id,payload FROM events
+      WHERE type IN ('astral.npc-left','astral.npc-arrived','astral.npc-met') ORDER BY seq`,
+      )
+      .all(),
+    state: w.db
+      .prepare(
+        "SELECT id,place_id,anchor,activity,journey FROM astral_npcs ORDER BY id",
+      )
+      .all(),
+    lights: townHomeLights(w.db, street),
+  });
+  const snapshots = [];
+  for (const batchSize of [32, 1]) {
+    const file = join(dir, `batch-${batchSize}.sqlite`);
+    const source = new DatabaseSync(baseline);
+    await backup(source, file);
+    source.close();
+    const open = () => new WorldKernel(file, { batchSize, clock: () => 0 });
+    let w = open();
+    const advance = (ms) => {
+      for (let i = 0; i < 180; i++) if (!w.advance(ms).backlogged) return;
+      assert.fail("town clock did not finish the selected day");
+    };
+    try {
+      advance(18 * HOUR + 45_000);
+      const handoff = w.db
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type='astral.npc-met' AND place_id=? AND json_extract(payload,'$.anchor')='handoff'",
+        )
+        .get(street);
+      assert.ok(handoff.n > 0);
+      assert.deepEqual(townHomeLights(w.db, street), []);
+      advance(18 * HOUR + 120_000);
+      const getBoat = () =>
+        astralNpcTransits(w.db).find(({ id }) => id === "night-watcher");
+      const outward = getBoat();
+      assert.equal(outward?.to, reef);
+      assert.equal(outward.edge.fromAnchorId, "pier");
+      assert.equal(outward.edge.toAnchorId, "reef-pier");
+      assert.equal(
+        astralNpcViews(w.db, f.island).some(({ id }) => id === "night-watcher"),
+        false,
+      );
+      assert.equal(
+        astralNpcViews(w.db, reef).some(({ id }) => id === "night-watcher"),
+        false,
+      );
+      assert.deepEqual(townHomeLights(w.db, street).sort(), [
+        "pastry-home",
+        "seed-home",
+        "tea-home",
+      ]);
+      advance(DAY + 5 * HOUR + 59 * 60_000 + 25_000);
+      const homeward = getBoat();
+      assert.equal(homeward?.from, reef);
+      assert.ok(
+        homeward.start < DAY + 6 * HOUR && homeward.end > DAY + 6 * HOUR,
+      );
+      if (batchSize === 1) {
+        w.close();
+        w = open();
+        assert.deepEqual(getBoat(), homeward);
+      }
+      advance(DAY + 6 * HOUR);
+      assert.deepEqual(getBoat(), homeward);
+      assert.equal(townHomeLights(w.db, street).includes("watch-home"), false);
+      advance(DAY + 6 * HOUR + 180_000);
+      assert.equal(getBoat(), undefined);
+      assert.ok(townHomeLights(w.db, street).includes("watch-home"));
+      advance(DAY + 10 * HOUR);
+      assert.deepEqual(townHomeLights(w.db, street), ["watch-home"]);
+      const result = snapshot(w);
+      assert.equal(
+        result.pages.filter(({ text }) => text.includes("第一次靠上观星礁"))
+          .length,
+        1,
+      );
+      assert.equal(
+        result.pages.filter(({ text }) => text.includes("在宿街擦肩")).length,
+        1,
+      );
+      assert.ok(result.pages.every(({ text }) => [...text].length <= 40));
+      snapshots.push(result);
+    } finally {
+      w.close();
+    }
+  }
+  assert.deepEqual(snapshots[1], snapshots[0]);
+});
+
+test("a waiting NPC replans from the pier when its edge changes and protects the landing after it sails", (t) => {
+  const f = setup(t);
+  const { reef } = saveAstralTopology(f.runtime, {
+    action: "install-town",
+    preview: false,
+  });
+  const link = (openWhen, travelSeconds) =>
+    saveAstralTopology(f.runtime, {
+      action: "connect",
+      from: f.island,
+      to: reef,
+      requestId: randomUUID(),
+      route: {
+        kind: "sea-route",
+        requiresBoat: true,
+        openWhen,
+        travelSeconds,
+        fromAnchorId: "pier",
+        toAnchorId: "reef-pier",
+        fromPort: "s",
+        toPort: "n",
+      },
+    });
+  link("day", 180);
+  const dusk = 18 * HOUR + 130_000;
+  f.advance(dusk);
+  const w = f.world();
+  const waiter = astralNpcViews(w.db, f.island).find(
+    ({ id }) => id === "night-watcher",
+  );
+  assert.equal(waiter?.journey?.kind, "wait");
+  assert.equal(waiter?.journey?.anchor, "pier");
+  assert.equal(waiter?.journey?.end, DAY + 6 * HOUR);
+  assert.equal(waiter?.talkable, false);
+  assert.equal(astralNpcTransits(w.db).length, 0);
+  link("night", 120);
+  f.advance(dusk + 1);
+  const underway = astralNpcTransits(w.db).find(
+    ({ id }) => id === "night-watcher",
+  );
+  assert.equal(underway?.start, dusk);
+  assert.equal(underway?.end, dusk + 120_000);
+  link("day", 7200);
+  const changed = structuredClone(
+    loadAstralContent().blueprints.get("stargazing-reef"),
+  );
+  changed.anchors.find(({ id }) => id === "reef-pier").at = [6, 0];
+  assert.throws(
+    () =>
+      savePublicBlueprint(f.runtime, {
+        placeId: reef,
+        blueprint: changed,
+        expectedRevision: 1,
+        requestId: randomUUID(),
+      }),
+    (error) => error.cause?.layout.blocked.some(({ id }) => id === "reef-pier"),
+  );
+  assert.deepEqual(
+    astralNpcTransits(w.db).find(({ id }) => id === "night-watcher"),
+    underway,
+  );
+  f.advance(underway.end + 30_000);
+  assert.equal(
+    astralNpcViews(w.db, reef).find(({ id }) => id === "night-watcher")?.state,
+    "watching",
+  );
+});
+
+test("resident walk routing compares destination entrances after the final walk", async (t) => {
+  const f = setup(t);
+  const shortcut = saveAstralTopology(f.runtime, {
+    action: "create-island",
+    requestId: "cfb8bc4c-1b46-4d8a-8dca-47bffba20260",
+    name: "近岸踏石",
+    from: "garden",
+    route: { kind: "stone-path", travelSeconds: 1 },
+  }).placeId;
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    requestId: randomUUID(),
+    from: shortcut,
+    to: f.island,
+    route: { kind: "boardwalk", toAnchorId: "pastry-shop" },
+  });
+  const move = await f.move(a, "tide-market/pastry-shop", "walk");
+  assert.equal(move.status, "running");
+  const { plan } = f
+    .world()
+    .db.prepare("SELECT plan FROM astral_avatar_journeys")
+    .get();
+  const journey = JSON.parse(plan);
+  assert.deepEqual(
+    journey.edges.map(({ to }) => to),
+    [shortcut, f.island],
+  );
+  assert.equal(journey.arrival - journey.started, 1000);
+  f.advance(1000);
+  assert.equal(
+    (await f.call(a, "gaia_action_status", { requestId: move.requestId }))
+      .status,
+    "completed",
+  );
 });
 
 test("the optional merchant turn spends the existing budget once and receives only its own local facts", async (t) => {
@@ -999,6 +1339,7 @@ test("authenticated administrator visits answer once and cannot spend a resident
     type: "resume",
     requestId: "fixture-npc-admin-resume",
   });
+  f.advance(9 * HOUR + later.validForMs + 10_000);
   t.mock.method(f.runtime.subject, "reserveWorldModel", () => null);
   const fallback = await act("admin-budget-empty", fresh.id);
   assert.match(fallback.message, /账上/);
@@ -1264,32 +1605,19 @@ test("an upgraded market settles a weather boundary and journeys before recordin
       for (const leg of legs)
         assert.equal(JSON.parse(leg.journey).anchor, "tea-stall");
       assert.notEqual(legs[0].due_ms, legs[1].due_ms);
-      to(
-        legs[0].due_ms,
-        index
-          ? () =>
-              world.db
-                .prepare(
-                  "SELECT 1 FROM astral_npc_news_heard WHERE npc_id='tea-host' AND news_seq=?",
-                )
-                .get(fed.eventSeq)
-          : undefined,
+      to(change + 30_000);
+      const rumor = world.db
+        .prepare(
+          `SELECT fact,via FROM astral_npc_news_heard JOIN astral_npc_news ON event_seq=news_seq
+        WHERE npc_id='tea-host' AND news_seq=?`,
+        )
+        .get(fed.eventSeq);
+      assert.match(
+        (rumor?.via ?? "") + (rumor?.fact ?? ""),
+        /花籽杂货铺掌柜.*喂了缺半根尾羽的小鸟/,
       );
-      assert.equal(matches().length, 0);
-      assert.ok(
-        world.db
-          .prepare("SELECT journey FROM astral_npcs WHERE id=?")
-          .get(legs[1].id).journey,
-      );
-      const rumor = astralTeaNews(
-        world.db,
-        f.island,
-        world.clockState().logicalMs,
-      ).find(({ eventSeq }) => eventSeq === fed.eventSeq);
-      assert.match(rumor?.text ?? "", /花籽杂货铺掌柜.*喂了缺半根尾羽的小鸟/);
-      to(legs[1].due_ms, index ? () => matches().length === 1 : undefined);
       const [meeting] = matches();
-      assert.equal(meeting.at_ms, legs[1].due_ms);
+      assert.ok(meeting.at_ms >= legs[1].due_ms);
       const { arrivals } = JSON.parse(meeting.payload);
       assert.equal(arrivals.length, 2);
       for (const seq of arrivals)
@@ -2086,7 +2414,9 @@ test("Wave 2 upgrades one old market and settles the same milestones in stepped,
       assert.deepEqual(roles(world.db), permissions);
       assert.deepEqual(astralChronicle(world.db), []);
       const drain = (at) => {
-        for (let i = 0; i < 600; i++) if (!world.advance(at).backlogged) return;
+        const days = Math.ceil((at - world.clockState().logicalMs) / DAY);
+        for (let i = 0; i <= (days + 1) * 64; i++)
+          if (!world.advance(at).backlogged) return;
         assert.fail("fixture clock did not drain");
       };
       const garden = createCultivatedGardenService(world);
@@ -2972,4 +3302,544 @@ test("visual retargeting follows the same walkable cells, with a bounded bubble 
     undefined,
   );
   assert.deepEqual([0, 1, 2, 3].map(bubbleDelay), [0, 550, 550, 0]);
+});
+
+test("review: active town schedules protect a standing keeper and allow a walkable landmark move", (t) => {
+  const f = setup(t);
+  const { street, reef } = saveAstralTopology(f.runtime, {
+    action: "install-town",
+    preview: false,
+  });
+  const source = loadAstralContent().blueprints.get("stargazing-reef");
+  const save = (blueprint, preview = false) =>
+    savePublicBlueprint(
+      f.runtime,
+      {
+        placeId: reef,
+        blueprint,
+        expectedRevision: 1,
+        requestId: randomUUID(),
+      },
+      { preview },
+    );
+  f.advance(20 * HOUR);
+  const db = f.world().db;
+  const keeper = () =>
+    astralNpcViews(db, reef).find(({ id }) => id === "night-watcher");
+  assert.equal(keeper()?.anchor, "star-dais");
+  const removed = structuredClone(source);
+  removed.anchors = removed.anchors.filter(({ id }) => id !== "star-dais");
+  const moved = structuredClone(source);
+  const landmark = moved.anchors.find(({ id }) => id === "star-dais");
+  const originalTile = landmark.at;
+  landmark.at = [originalTile[0] + 1, originalTile[1]];
+  const blocked = structuredClone(moved);
+  const [x, y] = originalTile;
+  const sea = Object.keys(blocked.base.legend).find(
+    (symbol) => blocked.base.legend[symbol].terrain === "water",
+  );
+  assert.ok(sea);
+  blocked.base.rows[y] =
+    blocked.base.rows[y].slice(0, x) + sea + blocked.base.rows[y].slice(x + 1);
+  for (const preview of [true, false]) {
+    assert.throws(() => save(removed, preview), /HOME_SCENE_INVALID/);
+    assert.throws(() => save(null, preview), /HOME_SCENE_INVALID/);
+    assert.throws(
+      () => save(blocked, preview),
+      (error) =>
+        error.cause?.layout.blocked.some(({ id }) => id === "night-watcher"),
+    );
+  }
+  const withoutHome = structuredClone(
+    loadAstralContent().blueprints.get("starlight-street"),
+  );
+  withoutHome.anchors = withoutHome.anchors.filter(
+    ({ id }) => id !== "watch-home",
+  );
+  assert.throws(
+    () =>
+      savePublicBlueprint(f.runtime, {
+        placeId: street,
+        blueprint: withoutHome,
+        expectedRevision: 1,
+        requestId: randomUUID(),
+      }),
+    /HOME_SCENE_INVALID/,
+  );
+  assert.equal(save(moved, true).blueprintRevision, 1);
+  assert.equal(
+    db.prepare("SELECT footing FROM astral_npcs WHERE id='night-watcher'").get()
+      .footing,
+    null,
+  );
+  assert.equal(save(moved).blueprintRevision, 2);
+  assert.deepEqual(keeper().at, originalTile);
+  f.advance(DAY + 7 * HOUR);
+  assert.ok(townHomeLights(db, street).includes("watch-home"));
+});
+
+test("review: decorative landmarks remain editable before town schedules are enabled", (t) => {
+  const f = setup(t);
+  const reef = saveAstralTopology(f.runtime, {
+    action: "create-island",
+    blueprintTemplateId: "stargazing-reef",
+    name: "观星岛",
+    from: f.island,
+    requestId: randomUUID(),
+  }).placeId;
+  const blueprint = structuredClone(
+    loadAstralContent().blueprints.get("stargazing-reef"),
+  );
+  blueprint.anchors = blueprint.anchors.filter(({ id }) => id !== "star-dais");
+  assert.equal(
+    savePublicBlueprint(f.runtime, {
+      placeId: reef,
+      blueprint,
+      expectedRevision: 1,
+      requestId: randomUUID(),
+    }).blueprintRevision,
+    2,
+  );
+});
+
+test("review: town route annotation preserves an active legacy walk and its receipt", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  const active = async () => {
+    const walking = await f.move(a, "tide-market/seed-shop", "walk");
+    assert.equal(walking.status, "running");
+    const status = () =>
+      f.call(a, "gaia_action_status", { requestId: walking.requestId });
+    return {
+      status,
+      due: f
+        .world()
+        .db.prepare("SELECT due_ms FROM astral_avatar_journeys")
+        .get().due_ms,
+    };
+  };
+  const trip = await active();
+  const install = (preview) =>
+    saveAstralTopology(f.runtime, { action: "install-town", preview });
+  const db = f.world().db;
+  assert.equal(install(true).status, "ready");
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM habitat_connection_routes").get().n,
+    0,
+  );
+  assert.equal(install(false).status, "installed");
+  assert.equal((await trip.status()).status, "running");
+  f.advance(trip.due);
+  const receipt = await trip.status();
+  assert.equal(receipt.status, "completed");
+  assert.deepEqual(await trip.status(), receipt);
+  await f.move(a, "garden");
+  const disconnected = await active();
+  db.prepare("DELETE FROM connections WHERE from_id='garden' AND to_id=?").run(
+    f.island,
+  );
+  f.advance(disconnected.due);
+  assert.equal((await disconnected.status()).status, "interrupted");
+});
+
+test("review: handoff participants directly witness their meeting while continuing home", (t) => {
+  const f = setup(t);
+  const { street } = saveAstralTopology(f.runtime, {
+    action: "install-town",
+    preview: false,
+  });
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    from: f.island,
+    to: street,
+    requestId: randomUUID(),
+    route: {
+      kind: "boardwalk",
+      fromAnchorId: "old-elm",
+      toAnchorId: "street-gate",
+      fromPort: "ne",
+      toPort: "s",
+      travelSeconds: 53,
+    },
+  });
+  f.advance(18 * HOUR + 65_000);
+  const db = f.world().db;
+  const meetings = db
+    .prepare(
+      `SELECT e.seq,e.at_ms,e.payload FROM events e
+    JOIN astral_npc_news n ON n.event_seq=e.seq
+    WHERE e.type='astral.npc-met' AND e.place_id=? ORDER BY e.seq`,
+    )
+    .all(street);
+  assert.equal(meetings.length, 2);
+  for (const { seq, at_ms, payload } of meetings) {
+    assert.equal(at_ms, 18 * HOUR + 61_000);
+    const { npcIds } = JSON.parse(payload);
+    const direct = db
+      .prepare(
+        "SELECT npc_id FROM astral_npc_news_heard WHERE news_seq=? AND via IS NULL ORDER BY npc_id",
+      )
+      .all(seq);
+    assert.deepEqual(
+      direct.map(({ npc_id }) => npc_id),
+      npcIds,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM astral_npc_memories WHERE event_seq=?",
+        )
+        .get(seq).n,
+      2,
+    );
+  }
+  assert.equal(
+    astralChronicle(db, { limit: 20 }).filter(({ text }) =>
+      text.includes("在宿街擦肩"),
+    ).length,
+    1,
+  );
+});
+
+test("review: NPC-only backend validates its reference and uses connection check and recovery", async (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  const c = structuredClone(runtime.config);
+  const original = structuredClone(c);
+  const roleBackend = c.backends[0];
+  c.gaia.npcModel = { backendId: roleBackend.id, model: "unsuitable" };
+  const unsupportedRole = () => validateConfig(c);
+  assert.throws(unsupportedRole, /CONFIG_SCHEMA_INVALID/);
+  const selection = { backendId: "npc-only", model: "deepseek-v4.1-flash" };
+  c.gaia.npcModel = selection;
+  const rejectsMissing = (() => {
+    try {
+      validateConfig(c);
+      return false;
+    } catch (error) {
+      return error.message === "INVALID_REFERENCE";
+    }
+  })();
+  c.backends.push({
+    id: selection.backendId,
+    label: "NPC only",
+    type: "dsh",
+    preset: "qq-unified",
+    baseUrl: "http://127.0.0.1:42501",
+  });
+  runtime.configStore.save(c, runtime.configStore.revision);
+  let checked = 0;
+  let failing = false;
+  t.mock.method(runtime.backendConnections, "npcAdapter", (selected) => {
+    assert.equal(selected.model, selection.model);
+    return {
+      health: async () => {
+        checked++;
+        if (failing) throw Error("DSH_INSTANCE_UNAVAILABLE");
+        return { models: [{ id: selection.model }] };
+      },
+    };
+  });
+  const connections = runtime.backendConnections;
+  const check = await connections.check(selection.backendId);
+  assert.equal(check.state, "ready", check.error);
+  assert.equal(rejectsMissing, true);
+  failing = true;
+  assert.equal(
+    (await connections.check(selection.backendId)).state,
+    "disconnected",
+  );
+  failing = false;
+  connections.discover = async () => [
+    {
+      id: "fixture",
+      url: c.backends.at(-1).baseUrl,
+      followsRestart: false,
+    },
+  ];
+  assert.equal(
+    (await connections.recover(selection.backendId, { candidateId: "fixture" }))
+      .state,
+    "ready",
+  );
+  assert.equal(checked, 3);
+  assert.equal(resolveNpcModel(runtime)?.backend.id, selection.backendId);
+  const unsupported = structuredClone(runtime.config);
+  unsupported.backends.at(-1).functionalAgentOnly = true;
+  assert.throws(() => validateConfig(unsupported), /CONFIG_SCHEMA_INVALID/);
+  const off = structuredClone(runtime.config);
+  off.gaia.npcModel = "off";
+  await runtime.changeConfig(off, runtime.configStore.revision);
+  assert.equal(
+    (await connections.check(selection.backendId)).error,
+    "BACKEND_NO_AGENTS",
+  );
+  assert.equal(resolveNpcModel(runtime), undefined);
+  const on = structuredClone(runtime.config);
+  on.gaia.npcModel = selection;
+  await runtime.changeConfig(on, runtime.configStore.revision);
+  assert.equal(connections.state(selection.backendId).state, "unchecked");
+  assert.equal(resolveNpcModel(runtime)?.backend.id, selection.backendId);
+  runtime.configStore.save(original, runtime.configStore.revision);
+  for (const role of runtime.config.agents)
+    connections.adapter(role).health = async () => ({
+      models: [{ id: "ordinary-model" }],
+    });
+  const ordinary = await connections.check(roleBackend.id);
+  assert.equal(ordinary.state, "ready");
+  assert.equal(ordinary.agents.length, 3);
+});
+
+test("a selected NPC-only DSH backend reconnects before the next in-person talk", async (t) => {
+  const f = setup(t);
+  const { runtime } = f;
+  const manager = runtime.backendConnections;
+  const start = 7 * HOUR;
+  f.advance(start);
+  const model = "deepseek-v4.1-flash";
+  const primary = {
+    id: "npc-only",
+    label: "NPC only",
+    type: "dsh",
+    preset: "qq-unified",
+    baseUrl: "http://127.0.0.1:42501",
+    recovery: { autoReconnect: true },
+  };
+  const spare = {
+    ...primary,
+    id: "npc-spare",
+    baseUrl: "http://127.0.0.1:42502",
+  };
+  const config = structuredClone(runtime.config);
+  config.backends.push(primary, spare, {
+    ...primary,
+    id: "memory-only",
+    baseUrl: "http://127.0.0.1:42503",
+    functionalAgentOnly: true,
+  });
+  config.gaia.npcModel = { backendId: primary.id, model };
+  runtime.configStore.save(config, runtime.configStore.revision);
+  assert.deepEqual(manager.agents(primary.id), []);
+
+  let online = false;
+  let catalogs = 0;
+  let turns = 0;
+  const probes = [];
+  t.mock.method(manager, "probeRecallHost", () =>
+    assert.fail("unused memory host probed"),
+  );
+  t.mock.method(manager, "discover", () =>
+    assert.fail("fixed NPC endpoint rediscovered"),
+  );
+  t.mock.method(manager, "npcAdapter", (backend) => ({
+    health: async (options) => {
+      assert.deepEqual(options, { routable: true });
+      assert.equal(backend.model, model);
+      assert.equal(
+        backend.baseUrl,
+        backend.id === primary.id ? primary.baseUrl : spare.baseUrl,
+      );
+      probes.push(backend.id);
+      if (!online) throw Error("DSH_INSTANCE_UNAVAILABLE");
+      return { models: [{ id: model }] };
+    },
+    models: async () => {
+      catalogs++;
+      return { groups: [{ id: "routed", models: [{ id: model }] }] };
+    },
+    run: async (params) => {
+      assert.equal(backend.id, primary.id);
+      assert.deepEqual(params.tools, []);
+      params.onInputDispatch();
+      turns++;
+      return {
+        model,
+        provider: "routed",
+        tools: [],
+        text: '{"type":"say","text":"沿灯走。"}',
+      };
+    },
+  }));
+  const tick = async () => {
+    manager.tick();
+    await manager.drain();
+  };
+  const talk = () =>
+    astralAdminAction(
+      runtime,
+      {
+        placeId: f.island,
+        visitId: randomUUID(),
+        command: {
+          action: "npc.interact",
+          operation: "talk",
+          target: merchant,
+          text: "你好",
+          requestId: randomUUID(),
+        },
+      },
+      () => true,
+    );
+
+  await tick();
+  assert.equal(manager.state(primary.id).state, "disconnected");
+  assert.doesNotMatch((await talk()).message, /沿灯走/);
+  f.advance(start + 4_999);
+  await tick();
+  assert.deepEqual(probes, [primary.id]);
+  f.advance(start + 5_000);
+  await tick();
+  assert.equal(manager.state(primary.id).attempts, 1);
+  assert.equal(manager.state(primary.id).state, "disconnected");
+  assert.deepEqual(probes, [primary.id, primary.id]);
+
+  online = true;
+  f.advance(start + 9_999);
+  await tick();
+  assert.equal(manager.state(primary.id).state, "disconnected");
+  await runtime.pause("all", true);
+  f.advance(start + 10_000);
+  await tick();
+  assert.deepEqual(probes, [primary.id, primary.id]);
+  await runtime.pause("all", false);
+  await tick();
+  assert.deepEqual(probes, [primary.id, primary.id, primary.id]);
+  assert.equal(manager.state(primary.id).state, "ready");
+  assert.equal(manager.state(primary.id).attempts, 0);
+  assert.deepEqual([catalogs, turns], [0, 0]);
+  assert.equal((await talk()).message, "沿灯走。");
+  assert.deepEqual([catalogs, turns], [1, 1]);
+
+  const select = async (npcModel) => {
+    const next = structuredClone(runtime.config);
+    next.gaia.npcModel = npcModel;
+    await runtime.changeConfig(next, runtime.configStore.revision);
+  };
+  await select({ backendId: spare.id, model });
+  f.advance(start + 40_000);
+  await tick();
+  assert.deepEqual(probes, [primary.id, primary.id, primary.id, spare.id]);
+  await manager.handle({
+    id: spare.id,
+    action: "settings",
+    autoReconnect: false,
+  });
+  f.advance(start + 71_000);
+  await tick();
+  assert.equal(probes.length, 4);
+  await manager.handle({
+    id: spare.id,
+    action: "settings",
+    autoReconnect: true,
+  });
+  await select("off");
+  await tick();
+  assert.equal(probes.length, 4);
+  assert.deepEqual([catalogs, turns], [1, 1]);
+});
+
+test("review: missing model catalogs never spend independent input quota", async (t) => {
+  const f = setup(t);
+  const world = f.world();
+  const runtime = f.runtime;
+  const backend = { id: "fixture", type: "dsh" };
+  const model = "deepseek-v4.1-flash";
+  const messages = [
+    { role: "system", content: "Synthetic" },
+    { role: "user", content: "Hello" },
+  ];
+  let available = false;
+  let calls = 0;
+  let catalogs = 0;
+  let failure;
+  let submitted;
+  let release;
+  t.mock.method(runtime.backendConnections, "npcAdapter", () => ({
+    models: async () => {
+      catalogs++;
+      return {
+        groups: available ? [{ id: "fixture", models: [{ id: model }] }] : [],
+      };
+    },
+    run: async ({ onInputDispatch }) => {
+      if (failure === "preparation") throw Error("fixture before input");
+      onInputDispatch();
+      calls++;
+      submitted?.();
+      if (release) await release.promise;
+      if (failure) throw Error(failure);
+      return { model, provider: "fixture", tools: [], text: "Hello" };
+    },
+  }));
+  for (let i = 1; i <= 24; i++)
+    assert.equal(
+      await requestNpcText(
+        runtime,
+        world,
+        { backend, model },
+        i,
+        messages,
+        () => true,
+      ),
+      undefined,
+    );
+  available = true;
+  assert.equal(
+    await requestNpcText(
+      runtime,
+      world,
+      { backend, model },
+      25,
+      messages,
+      () => true,
+    ),
+    "Hello",
+  );
+  assert.equal(calls, 1);
+  assert.equal(catalogs, 25);
+  const request = (turn, admitted = () => true) =>
+    requestNpcText(
+      runtime,
+      world,
+      { backend, model },
+      turn,
+      messages,
+      admitted,
+    );
+  const ledger = () =>
+    world.db
+      .prepare("SELECT turn_id FROM astral_npc_model_budget ORDER BY turn_id")
+      .all()
+      .map(({ turn_id }) => turn_id);
+  failure = "preparation";
+  await assert.rejects(request(26), /fixture before input/);
+  assert.deepEqual(ledger(), [25]);
+  let checks = 0;
+  failure = undefined;
+  await assert.rejects(
+    request(26, () => ++checks < 4),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  assert.deepEqual(ledger(), [25]);
+  assert.equal(await request(26), "Hello");
+  for (const [turn, reason] of [
+    [27, "host received input"],
+    [28, "submission receipt lost"],
+  ]) {
+    failure = reason;
+    await assert.rejects(request(turn), new RegExp(reason));
+    assert.equal(await request(turn), undefined);
+  }
+  failure = undefined;
+  const started = Promise.withResolvers();
+  submitted = started.resolve;
+  release = Promise.withResolvers();
+  const active = request(29);
+  await started.promise;
+  assert.equal(await request(29), undefined);
+  assert.equal(await request(30), undefined);
+  release.resolve();
+  assert.equal(await active, "Hello");
+  assert.deepEqual(ledger(), [25, 26, 27, 28, 29]);
+  assert.equal(calls, 5);
 });

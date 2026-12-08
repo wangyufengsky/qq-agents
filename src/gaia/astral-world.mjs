@@ -33,20 +33,29 @@ import { worldRequestIdPattern } from "./request-id.mjs";
 import {
   publicBlueprintKey,
   routeAnchorIds,
+  townExpansion,
 } from "./astral-topology-store.mjs";
 import {
   astralAdminOwner,
   astralAtmosphere,
   astralGardenNpcs,
   astralNpcViews,
+  astralNpcTransits,
   astralNpcWitnesses,
   astralShopSigns,
   astralTeaNews,
   bindAstralMarket,
+  marketPlace,
+  townHomeLights,
+  townScheduleAnchors,
   validateAstralMarketDesign,
 } from "./astral-npcs.mjs";
 import { recordNpcNews } from "./astral-npc-life.mjs";
-import { astralGrowthView, settleAstralGrowth } from "./astral-town.mjs";
+import {
+  astralGrowthView,
+  settleAstralGrowth,
+  wakeAstralNpcs,
+} from "./astral-town.mjs";
 import { gardenPauseReason } from "../home/garden-console.mjs";
 import {
   astralAvatarPosition,
@@ -243,6 +252,9 @@ function publicDesign(db, id, near) {
     blueprintRevision: Number(result.layoutRevision),
     blueprint,
     ...(blueprint.grid && { growth: astralGrowthView(db, id, blueprint) }),
+    ...(townExpansion(db)?.street === id && {
+      litWindows: townHomeLights(db, id),
+    }),
     ...(surfaces?.length && { surfaces }),
   };
 }
@@ -530,7 +542,17 @@ export function astralWorld(
     );
     const roles = occupants(runtime, db);
     const slots = mapSlots(db);
-    const atmosphere = worldAtmosphere(db);
+    const clock = runtime.gaia.gardenPropertyWorld()?.clockState();
+    const atmosphere = {
+      ...worldAtmosphere(db),
+      logicalMs: logicalClock(db),
+      clockMoving: Boolean(
+        clock &&
+        !clock.paused &&
+        clock.logicalMs === clock.targetMs &&
+        !gardenPauseReason(runtime),
+      ),
+    };
     const livingExists = db
       .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
       .get();
@@ -630,11 +652,14 @@ export function astralWorld(
     return {
       worldId: String(db.prepare("SELECT id FROM world").get()?.id),
       atmosphere,
+      marketId: marketPlace(db),
+      townExpansion: townExpansion(db),
       marketPaused: Boolean(gardenPauseReason(runtime)),
       entryPlaceId: visible.has("living") ? "living" : null,
       places,
       homeRooms,
       edges,
+      transits: astralNpcTransits(db),
     };
   });
 }
@@ -714,31 +739,46 @@ function authorizeLayoutChange(runtime) {
 
 /** @param {any} runtime @param {Db} db @param {string} id @param {unknown} value */
 function validatePublicLayout(runtime, db, id, value) {
-  const requiredAnchors = routeAnchorIds(db, id);
+  const routes = routeAnchorIds(db, id);
+  const schedule = townScheduleAnchors(db, id);
+  const requiredAnchors = [...new Set([...routes, ...schedule])];
   const kind = findArea(id) ? id : "island";
-  const blueprint =
-    value === null && !requiredAnchors.length
-      ? null
-      : validateSavedBlueprint(value, {
-          allowGrid: kind === "island",
-          requiredAnchors,
-          skinKeys:
-            value &&
-            typeof value === "object" &&
-            "grid" in value &&
-            value.grid !== undefined
-              ? undefined
-              : astralSkinKeys(kind, {
-                  furnitureIds: layoutTemplates(runtime, kind).flatMap(
-                    ({ objects }) => objects.map(({ id }) => id),
-                  ),
-                  cropIds: kind === "garden" ? gardenCropIds(db) : [],
-                  facilityKinds: placedItems(db, id).map(({ kind }) => kind),
-                }),
-        });
+  let blueprint;
+  try {
+    blueprint =
+      value === null && !requiredAnchors.length
+        ? null
+        : validateSavedBlueprint(value, {
+            allowGrid: kind === "island",
+            requiredAnchors,
+            skinKeys:
+              value &&
+              typeof value === "object" &&
+              "grid" in value &&
+              value.grid !== undefined
+                ? undefined
+                : astralSkinKeys(kind, {
+                    furnitureIds: layoutTemplates(runtime, kind).flatMap(
+                      ({ objects }) => objects.map(({ id }) => id),
+                    ),
+                    cropIds: kind === "garden" ? gardenCropIds(db) : [],
+                    facilityKinds: placedItems(db, id).map(({ kind }) => kind),
+                  }),
+          });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.cause instanceof AstralRouteAnchorError &&
+      schedule.includes(error.cause.anchorId) &&
+      !routes.includes(error.cause.anchorId)
+    )
+      throw Object.assign(error, { scheduleAnchor: true });
+    throw error;
+  }
   const pixel = blueprint?.grid ? blueprint : null;
-  validateAstralFooting(db, id, pixel);
-  return { blueprint, entries: validateAstralMarketDesign(db, id, pixel) };
+  const entries = validateAstralMarketDesign(db, id, pixel);
+  const relocatedAnchors = validateAstralFooting(db, id, pixel);
+  return { blueprint, entries, relocatedAnchors };
 }
 
 /** @param {unknown} layout */
@@ -761,10 +801,13 @@ function requirePublicPlace(db, placeId) {
 }
 
 /** @param {Db} db @param {string} id @param {number} revision
- * @param {ReturnType<typeof validateAstralMarketDesign>} entries */
-function recordAstralLayout(db, id, revision, entries) {
+ * @param {Pick<ReturnType<typeof validatePublicLayout>,"entries"|"relocatedAnchors">} layout */
+function recordAstralLayout(db, id, revision, { entries, relocatedAnchors }) {
   bindAstralMarket(db, id, entries);
+  for (const { id: npc, footing } of relocatedAnchors)
+    db.prepare("UPDATE astral_npcs SET footing=? WHERE id=?").run(footing, npc);
   settleAstralGrowth(db, id, logicalClock(db));
+  wakeAstralNpcs(db, logicalClock(db), true);
   return Number(
     db
       .prepare(
@@ -775,8 +818,8 @@ function recordAstralLayout(db, id, revision, entries) {
   );
 }
 
-/** @param {any} runtime @param {unknown} input */
-export function savePublicBlueprint(runtime, input) {
+/** @param {any} runtime @param {unknown} input @param {{preview?:boolean}} [options] */
+export function savePublicBlueprint(runtime, input, { preview = false } = {}) {
   authorizeLayoutChange(runtime);
   const { placeId, expectedRevision, requestId, blueprint } =
     change.parse(input);
@@ -785,29 +828,37 @@ export function savePublicBlueprint(runtime, input) {
   const db = runtime.gaia.layoutDatabase();
   const store = new HomeStore(db);
   const key = publicBlueprintKey(placeId);
-  /** @type {ReturnType<typeof validateAstralMarketDesign>} */
-  let entries;
+  /** @type {ReturnType<typeof validatePublicLayout>} */
+  let validated;
+  /** @param {unknown} value */
+  const validate = (value) => {
+    validated = validatePublicLayout(runtime, db, placeId, value);
+    const { diy } = store.read(key, null).layout ?? {};
+    if (!diy || !validated.blueprint?.grid) return validated.blueprint;
+    const retained = retainAstralDiy(
+      { ...validated.blueprint, diy },
+      astralShopSigns(db, placeId, validated.blueprint),
+    );
+    assertStoredLayoutSize(retained);
+    return retained;
+  };
+  if (preview) {
+    requirePublicPlace(db, placeId);
+    if (store.read(key, null).layoutRevision !== expectedRevision)
+      throw Error("HOME_REVISION_CONFLICT");
+    validate(blueprint);
+    return { blueprintRevision: expectedRevision };
+  }
   const result = store.commit(
     key,
     { expectedRevision, requestId, layout: blueprint },
     null,
-    (value) => {
-      const validated = validatePublicLayout(runtime, db, placeId, value);
-      entries = validated.entries;
-      const { diy } = store.read(key, null).layout ?? {};
-      if (!diy || !validated.blueprint?.grid) return validated.blueprint;
-      const retained = retainAstralDiy(
-        { ...validated.blueprint, diy },
-        astralShopSigns(db, placeId, validated.blueprint),
-      );
-      assertStoredLayoutSize(retained);
-      return retained;
-    },
+    validate,
     runtime.now(),
     {
       beforeWrite: () => requirePublicPlace(db, placeId),
       afterWrite(_key, _input, receipt) {
-        recordAstralLayout(db, placeId, receipt.layoutRevision, entries);
+        recordAstralLayout(db, placeId, receipt.layoutRevision, validated);
       },
     },
   );
@@ -892,8 +943,8 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
       throw Error("HOME_REQUEST_CONFLICT");
     return bound;
   };
-  /** @type {ReturnType<typeof validateAstralMarketDesign>} */
-  let entries;
+  /** @type {Pick<ReturnType<typeof validatePublicLayout>,"entries"|"relocatedAnchors">} */
+  let validated = { entries: [], relocatedAnchors: [] };
   const apply = () => {
     const { layout } = store.read(key, null);
     if (!layout?.grid) throw Error("HOME_WRITE_DENIED");
@@ -901,12 +952,12 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
       /** @type {import("./astral-diy.mjs").DiyBlueprint} */ candidate,
     ) => {
       assertStoredLayoutSize(candidate);
-      entries = validatePublicLayout(
+      validated = validatePublicLayout(
         runtime,
         db,
         id,
         astralGeometry(candidate),
-      ).entries;
+      );
     };
     return applyAstralDiy(
       layout,
@@ -964,7 +1015,7 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
             db,
             id,
             receipt.layoutRevision,
-            entries,
+            validated,
           );
           const wood =
             command.operation === "place" && command.kind === "wood-sign";

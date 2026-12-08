@@ -15,6 +15,10 @@ const stateLabels = {
   tidying: "在擦桌收盏",
   resting: "歇脚喝茶",
   strolling: "在街上散步",
+  waiting: "在渡口候船",
+  handoff: "在街口交班",
+  watching: "在星台值守",
+  stranded: "通路暂时不通",
 };
 
 export function buildNpcCardModel(world, place, id) {

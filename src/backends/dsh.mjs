@@ -150,11 +150,12 @@ export class DshBackend {
     this.client = new NodeApiClient(base, 30000, {});
     return this.client;
   }
-  async models() {
+  /** @param {AbortSignal} [signal] */
+  async models(signal) {
     const c = await this.ready();
     let response;
     try {
-      response = await c.callUnary("session.modelCatalog", {});
+      response = await c.callUnary("session.modelCatalog", {}, signal);
     } catch (e) {
       // The desktop app quit or moved: the remembered endpoint now fails as a
       // bare "fetch failed", which would otherwise leave as INTERNAL_ERROR.
@@ -215,11 +216,14 @@ export class DshBackend {
         nonnegative(pressure.pressureTokens),
     };
   }
-  async health() {
+  async health({ routable = false } = {}) {
     const catalog = await this.models();
     const groups = catalog.groups?.filter(
       (/** @type {any} */ g) =>
-        !this.config.provider || g.id === this.config.provider,
+        (!this.config.provider || g.id === this.config.provider) &&
+        (!routable ||
+          !catalog.routableProviders ||
+          catalog.routableProviders.includes(g.id)),
     );
     const models = groups?.flatMap((/** @type {any} */ g) => g.models);
     if (
@@ -516,19 +520,31 @@ export class DshBackend {
     signal,
     tools,
     modelSelection,
+    npcText,
     effort,
     session,
     saveSession,
     onBackendTurn,
     onInputSubmitted,
     beforeInputSubmitted,
+    onInputDispatch,
     appendPrompt,
     recovery,
   }) {
     // Capture the requested selection before any await. It applies only to
     // this invocation's newly created native session.
     const selection = modelSelection && { ...modelSelection };
-    if (Boolean(selection) !== (this.config.functionalAgentOnly === true))
+    if (
+      npcText
+        ? !selection ||
+          this.config.functionalAgentOnly ||
+          tools.length ||
+          inputImages.length ||
+          desktop ||
+          dream ||
+          privateMail
+        : Boolean(selection) !== (this.config.functionalAgentOnly === true)
+    )
       throw Error("FUNCTIONAL_AGENT_BACKEND_UNSUPPORTED");
     if (selection) {
       if (
@@ -558,18 +574,21 @@ export class DshBackend {
     /** @type {any} */
     let sessionId = session?.id;
     const initializing = !sessionId;
+    /** @type {string|undefined} */
+    let npcWorkspace;
     if (!sessionId) {
+      const presetId = npcText ? "qq-town-npc" : this.config.preset;
       const presets = unwrap(
         await client.agentPresets.list({}, selection ? signal : undefined),
         "presets",
       );
       const list = presets.presets || presets.items || [];
       const preset = list.find(
-        (/** @type {any} */ p) => (p.id || p.name) === this.config.preset,
+        (/** @type {any} */ p) => (p.id || p.name) === presetId,
       );
       if (!preset) throw Error("DSH_UNIFIED_PRESET_NOT_INSTALLED");
       if (preset.broken) throw Error("DSH_UNIFIED_PRESET_BROKEN");
-      const dir = path.join(
+      let dir = path.join(
         /** @type {string} */ (this.root),
         desktop
           ? "dsh-desktop-workspaces"
@@ -579,19 +598,35 @@ export class DshBackend {
         desktop ? this.agent.id + "-desktop" : this.agent.id,
       );
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const w = unwrap(
-        await client.workspace.create(
-          { path: dir },
-          selection ? signal : undefined,
-        ),
-        "workspace",
-      );
+      if (npcText) dir = npcWorkspace = fs.mkdtempSync(path.join(dir, "npc-"));
+      let workspaceId;
+      try {
+        if (npcWorkspace)
+          fs.writeFileSync(
+            path.join(npcWorkspace, "npc-model.json"),
+            JSON.stringify(selection),
+            { mode: 0o600 },
+          );
+        const { workspace } = unwrap(
+          await client.workspace.create(
+            { path: dir },
+            selection ? signal : undefined,
+          ),
+          "workspace",
+        );
+        workspaceId = workspace.workspaceId;
+        if ((standalone || desktop) && signal.aborted) throw Error("ABORTED");
+      } catch (error) {
+        if (npcWorkspace)
+          fs.rmSync(npcWorkspace, { recursive: true, force: true });
+        throw error;
+      }
       // Keep the create receipt even on abort: it names the session to clean up.
-      if ((standalone || desktop) && signal.aborted) throw Error("ABORTED");
+      // A lost receipt leaves the invocation's workspace intact.
       sessionId = unwrap(
         await client.sessions.create({
-          workspaceId: w.workspace.workspaceId,
-          agentPreset: this.config.preset,
+          workspaceId,
+          agentPreset: presetId,
           // Name an invocation-owned session rather than adopting a blank
           // desktop session that might already exist in this workspace.
           ...(standalone || desktop
@@ -721,7 +756,16 @@ export class DshBackend {
       if (recovery && !dshRecoveryReady(snapshot, recovery))
         throw Error("DSH_RECOVERY_STATE_UNVERIFIED");
       const chosen = selection || this.config;
-      if (chosen.model)
+      if (npcText) {
+        const next = /** @type {any} */ (snapshot)?.projections?.values
+          ?.modelSelection?.next;
+        if (
+          !next ||
+          next.provider !== selection?.provider ||
+          next.model !== selection?.model
+        )
+          throw Error("BACKEND_MODEL_UNAVAILABLE");
+      } else if (chosen.model)
         await beforeSessionInput(session, async () => {
           const result = await client.sessions.selectModel(
             {
@@ -767,6 +811,10 @@ export class DshBackend {
         if (record.event?.data?.turn !== undefined)
           active.previousTurns.add(String(record.event.data.turn));
       if (appendPrompt) active.inputText += appendPrompt();
+      if (onInputDispatch) {
+        if (signal.aborted) throw Error("ABORTED");
+        onInputDispatch();
+      }
       active.promptPending = true;
       const submission = client.sessions.prompt(
         {
@@ -810,6 +858,43 @@ export class DshBackend {
         ),
         done.then(() => active.submitInput()),
       ]);
+      if (npcText) {
+        const snapshot = await new Promise((resolve, reject) => {
+          const abort = () => reject(signal.reason);
+          active.followed = (value) => {
+            signal.removeEventListener("abort", abort);
+            resolve(value);
+          };
+          active.followError = reject;
+          signal.throwIfAborted();
+          signal.addEventListener("abort", abort, { once: true });
+          client.events.forget?.(sessionId);
+          client.events.follow(sessionId);
+        });
+        const records = /** @type {any} */ (snapshot).records;
+        const request = records.findLast(
+          (/** @type {any} */ { event }) => event.type === "request/header",
+        )?.event.data.header;
+        if (
+          request?.config.provider !== selection?.provider ||
+          request.config.model !== selection?.model ||
+          request.tools?.length
+        )
+          throw Error("BACKEND_MODEL_UNAVAILABLE");
+        const message = records.findLast(
+          (/** @type {any} */ { event }) => event.type === "assistant/message",
+        )?.event.data;
+        const text = message?.message?.content
+          .filter((/** @type {{type:string}} */ { type }) => type === "text")
+          .map((/** @type {{text:string}} */ { text }) => text)
+          .join("");
+        return {
+          text,
+          model: request.config.model,
+          provider: request.config.provider,
+          tools: [],
+        };
+      }
       return { streamReattached: active.interrupted };
     } catch (/** @type {any} */ e) {
       if (selection || privateMail) throw e;
@@ -861,13 +946,16 @@ export class DshBackend {
       active.reattached();
       signal.removeEventListener("abort", active.abort);
       try {
-        if (standalone)
+        if (standalone) {
           await this.stopFunctionalSession(
             client,
             sessionId,
             pendingSubmission,
             active,
           );
+          if (npcWorkspace)
+            fs.rmSync(npcWorkspace, { recursive: true, force: true });
+        }
         // Desktop cleanup must wait for the native admission request to settle
         // before the isolated wrapper stops the session and releases QQ.
         else if (desktop && signal.aborted) {

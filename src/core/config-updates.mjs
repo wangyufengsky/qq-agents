@@ -30,6 +30,20 @@ export async function commitConfig(runtime, next, revision) {
     groupAdmissionOnly,
     revokedGroups,
   } = impact;
+  const npcOnlyBackends = new Set();
+  if (
+    JSON.stringify(before.gaia.npcModel) !== JSON.stringify(next.gaia.npcModel)
+  )
+    for (const { gaia } of [before, next]) {
+      const id = gaia.npcModel?.backendId;
+      if (
+        id &&
+        ![...before.agents, ...next.agents].some(
+          ({ backendId }) => backendId === id,
+        )
+      )
+        npcOnlyBackends.add(id);
+    }
   let revokedGroupScopes = 0;
   const affectedBackends = new Set(
     [before, next].flatMap((config) =>
@@ -43,7 +57,11 @@ export async function commitConfig(runtime, next, revision) {
         }),
     ),
   );
-  for (const id of new Set([...affectedBackends, ...backendIds]))
+  for (const id of new Set([
+    ...affectedBackends,
+    ...backendIds,
+    ...npcOnlyBackends,
+  ]))
     if (runtime.backendConnections.operations.has(id))
       throw Error("BACKEND_OPERATION_IN_PROGRESS");
   for (const id of connectionIds)
@@ -264,7 +282,8 @@ export async function commitConfig(runtime, next, revision) {
       if (backend) await apply(() => backend.close?.(), true);
     }
     await Promise.allSettled(finishing);
-    for (const id of backendIds) runtime.backendConnections.states.delete(id);
+    for (const id of new Set([...backendIds, ...npcOnlyBackends]))
+      runtime.backendConnections.states.delete(id);
     // Preserve other agents' health observations on a shared backend.
     for (const state of runtime.backendConnections.states.values())
       state.agents = state.agents.filter((a) => !agentIds.has(a.id));
