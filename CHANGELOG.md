@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 优化多平台 Verify CI 第一批
+### 优化多平台 Verify CI 第一批（[#547](https://github.com/wangyufengsky/qq-agents/pull/547)）
 
 Windows 框架检查与测试分片并行，汇总检查仍要求全部成功。Ubuntu 保留完整验证和首次真实房间渲染检查，当 runner 的 FFmpeg 和 FFprobe 支持媒体测试所需能力时复用内置版本。macOS 和 Windows 保留各自的平台验证，通用静态检查集中在 Ubuntu。首次房间渲染达到预算时，测试按公开契约核对有效场景描述、租约和媒体缺省，并在常规测试集中确定性覆盖这一分支。
 
