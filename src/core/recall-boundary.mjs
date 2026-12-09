@@ -210,16 +210,18 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     return !worldSourcesCurrent.get(id);
   }
   function allowed(row) {
+    return (
+      (!row?.fileId ||
+        !runtime.projectWork ||
+        runtime.projectWork.fileAllowed(ctx, row)) &&
+      sourcesAllowed(row)
+    );
+  }
+  function sourcesAllowed(row) {
     if (
       isProjectWork(ctx.conversation) ||
       isProjectWork(row?.conversation) ||
       isProjectWork(row?.writtenIn?.conversation)
-    )
-      return false;
-    if (
-      row?.fileId &&
-      runtime.projectWork &&
-      !runtime.projectWork.fileAllowed(ctx, row)
     )
       return false;
     if (
@@ -339,6 +341,8 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
   }
   return {
     allowed,
+    // Project input verification checks its saved delivery grant separately.
+    sourcesAllowed,
     project,
     assert(row) {
       if (!allowed(row)) throw Error("RECALL_SOURCE_NOT_ALLOWED");

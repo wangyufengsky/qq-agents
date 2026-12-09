@@ -335,7 +335,7 @@ async function loadProjectWork(panel, agentId, projectId, active) {
       const row = document.createElement("div");
       row.className = "project-file";
       const name = document.createElement("span");
-      name.textContent = file.name;
+      name.textContent = file.relativePath ?? file.name;
       row.append(name);
       if (file.readable) {
         const read = document.createElement("button");

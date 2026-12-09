@@ -172,7 +172,8 @@ async function api(url, data, method, signal, request = fetch) {
           "配置保存失败，当前配置和回合保持原状。请检查最近错误中的磁盘诊断。",
         CONFIG_CONFLICT: "配置已变化，请刷新页面后重新核对修改。",
         FILE_NOT_TEXT: "此文件不支持在线文本阅读，请下载到本机查看。",
-        PROJECT_WORK_BUSY: "当前仍在执行中，可先停止或等待本轮结束。",
+        PROJECT_WORK_BUSY:
+          "当前工作仍占用执行器。可先停止，退出待确认时可复核退出。",
         PROJECT_WORK_BACKEND_UNSUPPORTED:
           "当前后端尚无已验证的项目工作隔离环境。",
         PROJECT_WORK_DISABLED: "请先在个人项目中启用独立工作。",

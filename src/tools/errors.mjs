@@ -193,7 +193,25 @@ function safeFailure(error) {
   }
   /** @type {Record<string, string>} */
   const hints = {
-    PROJECT_WORK_BUSY: "当前仍在执行中，可先停止或等待本轮结束。",
+    PROJECT_WORK_DENIED:
+      "请核对项目、原私聊、主人身份和本轮可信来信的 sourceEventId。已撤回或历史来信不能触发新工作。",
+    PROJECT_WORK_REQUEST_CONFLICT:
+      "该 requestId 已用于另一项工作。先查询已有工作的状态，再用新的 requestId 提交不同工作。",
+    PROJECT_WORK_BUSY:
+      "当前工作仍占用执行器。先查 status，若 exitUnverified 为 true，可用对应 workId 调用 stop 复核退场。",
+    PROJECT_WORK_DISABLED: "请在管理台启用此个人项目的独立工作。",
+    PROJECT_WORK_BACKEND_UNSUPPORTED:
+      "当前角色的原生后端没有通过隔离环境校验，请核对安装配置、版本和执行器资格。",
+    PROJECT_WORK_RESULT_INVALID:
+      "执行器结果不完整。先查看工作状态和工作区内已有文件，再决定是否续作。",
+    PROJECT_WORK_ARTIFACT_LIMIT:
+      "本轮附件登记已达上限。先交付已有合法文件，再把余下附件安排到下一轮。",
+    PROJECT_WORK_WORKSPACE_MISSING:
+      "上轮工作目录缺失。恢复包含项目目录的快照，或省略 parentRunId 从新工作区开始。",
+    PROJECT_WORK_WORKSPACE_UNVERIFIED:
+      "上轮工作目录归属无法核实。使用已核验的快照，或省略 parentRunId 从新工作区开始。",
+    PROJECT_WORK_INPUTS_REVOKED:
+      "累计输入已撤权或不可核实。恢复来源授权，或省略 parentRunId 并使用当前获准的输入开始新工作。",
     CODEX_VIDEO_CONTINUATION_PENDING:
       "End this model request now without calling another tool. The bridge will attach the requested frames in the same conversation.",
     VIDEO_SOURCE_DENIED:

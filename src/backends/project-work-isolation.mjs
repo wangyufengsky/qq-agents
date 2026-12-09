@@ -14,6 +14,7 @@ import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
 import { NodeApiClient } from "../../vendor/dsh-qq/dsh-client.js";
 import { ProjectWorkAcpRpc } from "./project-work-acp.mjs";
 import { workDeferred } from "./project-work-native.mjs";
+import { writeState } from "../core/state-file.mjs";
 
 /**
  * @typedef {import("./index.mjs").ProjectWorkIsolation} Isolation
@@ -25,7 +26,8 @@ import { workDeferred } from "./project-work-native.mjs";
  * @typedef {Installation["roles"][string] & {profile:string, signature:string}} Model
  * @typedef {ReturnType<typeof dock>} Docker
  * @typedef {{owner:string, remote:string, cwd:string, signal:AbortSignal, docker:Docker,
- *   model:Model, image:string, toolId:string, closed:boolean,
+ *   model:Model, image:string, toolId:string, closed:boolean, dshState?:string,
+ *   checkEngine:()=>Promise<void>,
  *   report:import("./project-work-native.mjs").ProjectWorkOptions["reportCheck"] | null,
  *   close:(() => void|Promise<void>)[]}} Unit
  * @typedef {import("node:events").EventEmitter & {readyState:number, send:(value:string)=>void, terminate:()=>void}} ExecutorSocket
@@ -97,6 +99,14 @@ const installation = z.strictObject({
   ),
 });
 const unitOwner = "org.qq-agents.project-work";
+const dshReceipt = z.discriminatedUnion("state", [
+  z.strictObject({ owner: z.string(), state: z.enum(["idle", "launching"]) }),
+  z.strictObject({
+    owner: z.string(),
+    state: z.literal("running"),
+    pid: z.number().int().positive(),
+  }),
+]);
 const workerEnv = {
   PATH: "/usr/local/bin:/usr/bin:/bin",
   HOME: "/tmp",
@@ -386,6 +396,16 @@ export function installedProjectWork(root, diagnostics) {
   const ownerOf = (target) =>
     sha([root, target.agentId, target.workId, target.attempt, target.backend]);
   const executionOwner = sha([root, config.engine]);
+  const receiptDir = path.join(root, "project-work-models", ".executions");
+  /** @param {string} owner */
+  const receiptPath = (owner) =>
+    path.join(privateDir(receiptDir), owner + ".json");
+  async function checkEngine() {
+    if (
+      (await execute(docker, ["info", "--format", "{{.ID}}"])) !== config.engine
+    )
+      throw fail();
+  }
   /** @param {Backend} backend @param {Agent} agent */
   const bindRole = (backend, agent) => {
     const model = configured.get(agent.id);
@@ -402,6 +422,7 @@ export function installedProjectWork(root, diagnostics) {
   const tag = (owner) => "qq-project-work-" + owner.slice(0, 32);
   /** @param {string} name @param {string} owner */
   async function remove(name, owner) {
+    await checkEngine();
     const listing = ["ps", "-aq", "--filter", `name=^/${name}$`];
     const container = await execute(docker, listing);
     if (container) {
@@ -413,9 +434,12 @@ export function installedProjectWork(root, diagnostics) {
         container,
       ]);
       if (label !== owner) return false;
+      await checkEngine();
       await execute(docker, ["rm", "--force", container]);
     }
-    return !(await execute(docker, listing));
+    const absent = !(await execute(docker, listing));
+    await checkEngine();
+    return absent;
   }
   return {
     qualify(backend, agent) {
@@ -437,8 +461,17 @@ export function installedProjectWork(root, diagnostics) {
         target.executionOwner !== executionOwner
       )
         throw fail();
-      signal.throwIfAborted();
       const owner = ownerOf(target);
+      const dshState = model.type === "dsh" ? receiptPath(owner) : undefined;
+      if (dshState) {
+        if (
+          fs.lstatSync(dshState, { throwIfNoEntry: false }) &&
+          !dshStopped(dshState, owner)
+        )
+          throw fail();
+        writeState(dshState, { owner, state: "idle" });
+      }
+      signal.throwIfAborted();
       const work = `${tag(owner)}-tool`;
       const remote = `${tag(owner)}-model`;
       /** @type {Unit} */
@@ -452,6 +485,8 @@ export function installedProjectWork(root, diagnostics) {
         docker,
         image: config.image,
         signal,
+        dshState,
+        checkEngine,
         close: [],
         report: null,
       };
@@ -480,6 +515,8 @@ export function installedProjectWork(root, diagnostics) {
           ? ["/native/codex", "exec-server", "--listen", "stdio://"]
           : ["/bin/sleep", "360"]),
       );
+      await checkEngine();
+      signal.throwIfAborted();
       unit.toolId = await execute(docker, args);
       if (!/^[a-f\d]{64}$/.test(unit.toolId)) throw fail();
       signal.throwIfAborted();
@@ -504,13 +541,9 @@ export function installedProjectWork(root, diagnostics) {
       const owner = ownerOf(target);
       const unit = setups.get(owner);
       try {
-        if (
-          signal.aborted ||
-          target.executionOwner !== executionOwner ||
-          (await execute(docker, ["info", "--format", "{{.ID}}"])) !==
-            config.engine
-        )
+        if (signal.aborted || target.executionOwner !== executionOwner)
           return false;
+        await checkEngine();
         if (unit) unit.closed = true;
         const toolStopped = await remove(`${tag(owner)}-tool`, owner);
         const closed = await Promise.allSettled(
@@ -519,7 +552,8 @@ export function installedProjectWork(root, diagnostics) {
         const stopped =
           toolStopped &&
           (await remove(`${tag(owner)}-model`, owner)) &&
-          closed.every((result) => result.status === "fulfilled");
+          closed.every((result) => result.status === "fulfilled") &&
+          (target.backend !== "dsh" || dshStopped(receiptPath(owner), owner));
         if (stopped) setups.delete(owner);
         return stopped && !signal.aborted;
       } catch {
@@ -563,6 +597,8 @@ function modelWorkspace(unit) {
 
 /** @param {Unit} unit @returns {Promise<Lease>} */
 async function dsh(unit) {
+  const state = unit.dshState;
+  if (!state) throw fail();
   const cwd = modelWorkspace(unit);
   const run = tool(unit);
   const profile = privateDir(path.join(unit.model.profile, "dsh"));
@@ -641,6 +677,8 @@ async function dsh(unit) {
       ],
     },
   ]);
+  // The launch fence survives loss of the bridge before it learns the PID.
+  writeState(state, { owner: unit.owner, state: "launching" });
   const child = spawn(
     unit.model.command,
     [
@@ -655,6 +693,7 @@ async function dsh(unit) {
     ],
     {
       cwd,
+      detached: true,
       env: {
         ...localEnv,
         HOME: cwd,
@@ -665,9 +704,17 @@ async function dsh(unit) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  unit.close.push(() => {
+  unit.close.push(async () => {
     fs.rmSync(patch, { force: true });
-    return stopChild(child);
+    if (child.pid) {
+      if (child.exitCode === null && !child.signalCode) {
+        const done = once(child, "exit");
+        if (!processAbsent(-child.pid)) process.kill(-child.pid, "SIGKILL");
+        await done;
+      }
+      if (!processAbsent(child.pid) || !processAbsent(-child.pid)) throw fail();
+    }
+    writeState(state, { owner: unit.owner, state: "idle" });
   });
   /** @type {ReturnType<typeof workDeferred<URL>>} */
   const published = workDeferred();
@@ -683,6 +730,8 @@ async function dsh(unit) {
   inspect(child.stderr);
   child.on("error", () => published.reject(fail()));
   child.on("exit", () => published.reject(fail()));
+  if (!child.pid) throw fail();
+  writeState(state, { owner: unit.owner, state: "running", pid: child.pid });
   const url = await until(published.promise, unit.signal);
   return {
     cwd,
@@ -692,6 +741,32 @@ async function dsh(unit) {
       dshHome: profile,
     }),
   };
+}
+
+/** @param {number} pid */
+function processAbsent(pid) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return /** @type {NodeJS.ErrnoException} */ (error).code === "ESRCH";
+  }
+}
+
+/** @param {string} state @param {string} owner */
+function dshStopped(state, owner) {
+  try {
+    const receipt = dshReceipt.parse(JSON.parse(privateFile(state)));
+    if (receipt.owner !== owner) return false;
+    return (
+      receipt.state === "idle" ||
+      (receipt.state === "running" &&
+        processAbsent(receipt.pid) &&
+        processAbsent(-receipt.pid))
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** @template T @param {Promise<T>} promise @param {AbortSignal} signal */
@@ -849,6 +924,8 @@ async function acp(unit) {
     "/bin/sleep",
     "360",
   ];
+  await unit.checkEngine();
+  unit.signal.throwIfAborted();
   const modelId = await execute(unit.docker, args);
   if (!/^[a-f\d]{64}$/.test(modelId)) throw fail();
   await execute(unit.docker, ["start", modelId]);

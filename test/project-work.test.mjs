@@ -417,15 +417,22 @@ test("an archived owner private request registers one result only in its own inb
   owner.requestEvents.add(another.id);
   owner.requestVersions.set(another.id, semanticInputVersion(secondRow));
   const origin = f.service.qqOrigin(owner, archived.id, [another.id]);
+  const source = f.runtime.files.put(
+    agentId,
+    Buffer.from("input fixture"),
+    "input.txt",
+    f.runtime.agent(agentId).files,
+  );
   const { workId } = f.service.submit(origin, {
     projectId: f.project.id,
     requestId: "owner-work",
     instruction: "制作单页 HTML 时钟",
+    inputs: [source.fileId],
   });
   await f.settle();
   const run = f.service.store.get(agentId, workId);
   assert.deepEqual(
-    run.readSet.map(({ eventId }) => eventId),
+    run.readSet.flatMap(({ eventId }) => (eventId ? [eventId] : [])),
     [archived.id, another.id],
   );
   f.service.registerResult({ ...run, deliveryState: "pending" });
@@ -441,6 +448,12 @@ test("an archived owner private request registers one result only in its own inb
   const meta = f.runtime.files.metadata(agentId, result.artifacts[0].fileId);
   assert.equal(recallBoundary(f.runtime, owner).allowed(meta), true);
   assert.equal(recallBoundary(f.runtime, f.origin).allowed(meta), false);
+  fs.writeFileSync(
+    path.join(f.runtime.files.dir(agentId), source.fileId + ".blocked"),
+    "fixture",
+  );
+  assert.deepEqual(f.service.inbox(owner), []);
+  assert.equal(recallBoundary(f.runtime, owner).allowed(meta), false);
   f.service.acknowledge(owner, [workId]);
   assert.deepEqual(f.service.inbox(owner), []);
   f.runtime.agent(agentId).ownerIds = [];
@@ -751,4 +764,154 @@ test("artifact mentions handle Han prose and explicit relative paths without mat
       );
     });
   }
+});
+
+test("identical artifacts keep both names and independent versions while content is deduplicated", async (t) => {
+  let round = 0;
+  const f = await workFixture(t, ({ cwd }) => {
+    round++;
+    if (round === 1) fs.mkdirSync(path.join(cwd, "templates"));
+    fs.writeFileSync(
+      path.join(cwd, "intro.md"),
+      round === 1 ? "template" : "intro expanded",
+    );
+    fs.writeFileSync(
+      path.join(cwd, "templates", "index.md"),
+      round < 3 ? "template" : "index expanded",
+    );
+    return {
+      artifacts:
+        round === 1
+          ? ["intro.md", "templates/index.md"]
+          : round === 2
+            ? ["intro.md"]
+            : ["templates/index.md"],
+    };
+  });
+  const a = f.submit("templates");
+  await f.settle();
+  const first = f.read().artifacts;
+  assert.deepEqual(
+    first.map(({ name, relativePath, version }) => [
+      name,
+      relativePath,
+      version,
+    ]),
+    [
+      ["intro.md", "intro.md", 1],
+      ["index.md", "templates/index.md", 1],
+    ],
+  );
+  assert.equal(first[0].fileId, first[1].fileId);
+  assert.equal(
+    f.service.store.deliveries(f.origin.agentId, first[0].fileId).length,
+    1,
+  );
+  const b = f.submit("intro", { parentRunId: a.workId });
+  await f.settle();
+  assert.equal(f.read().artifacts[0].version, 2);
+  f.submit("index", { parentRunId: b.workId });
+  await f.settle();
+  assert.equal(f.read().artifacts[0].version, 2);
+});
+
+test("an input copied verbatim retains its original grant and every result entrance rechecks its revocation", async (t) => {
+  let rounds = 0;
+  const f = await workFixture(t, ({ cwd, inputs }) => {
+    if (!rounds++) {
+      fs.copyFileSync(path.join(cwd, inputs[0]), path.join(cwd, "copy.txt"));
+      return { artifacts: ["copy.txt"] };
+    }
+    fs.writeFileSync(path.join(cwd, "derived.txt"), "derived fixture");
+    return { artifacts: ["derived.txt"] };
+  });
+  const files = f.runtime.files;
+  const { agentId } = f.origin;
+  const policy = f.runtime.agent(agentId).files;
+  const original = files.put(
+    agentId,
+    Buffer.from("template input"),
+    "input.txt",
+    policy,
+    { kind: "administrator" },
+  );
+  const first = f.submit("copy", { inputs: [original.fileId] });
+  await f.settle();
+  assert.equal(f.read().artifacts[0].fileId, original.fileId);
+  assert.ok(
+    files
+      .metadata(agentId, original.fileId)
+      .sources.some(({ kind }) => kind === "project-work"),
+  );
+  const second = f.submit("extend", { parentRunId: first.workId });
+  await f.settle();
+  const output = files.metadata(agentId, f.read().artifacts[0].fileId);
+  assert.ok(f.service.fileAllowed(f.origin, output));
+  const metadata = path.join(files.dir(agentId), original.fileId + ".json");
+  const changed = JSON.parse(fs.readFileSync(metadata, "utf8"));
+  fs.writeFileSync(
+    metadata,
+    JSON.stringify({
+      ...changed,
+      sources: changed.sources.filter(({ kind }) => kind !== "administrator"),
+    }),
+  );
+  assert.equal(f.service.fileAllowed(f.origin, output), false);
+  changed.protectionUnknown = true;
+  fs.writeFileSync(metadata, JSON.stringify(changed));
+  assert.deepEqual(f.read().artifacts, []);
+  assert.equal(f.service.fileAllowed(f.origin, output), false);
+  assert.throws(
+    () => f.submit("revoked", { parentRunId: second.workId }),
+    /PROJECT_WORK_INPUTS_REVOKED/,
+  );
+  const run = f.service.store.get(agentId, second.workId);
+  f.service.store.update(
+    { ...run, deliveryState: "pending" },
+    { from: "done", occupied: false },
+  );
+  f.service.registerResult({ ...run, deliveryState: "pending" });
+  assert.equal(
+    f.service.store.get(agentId, second.workId).deliveryState,
+    "withheld",
+  );
+});
+
+test("a project result used as input keeps the exact originating delivery grant", async (t) => {
+  let round = 0;
+  const f = await workFixture(t, ({ cwd }) => {
+    const name = ++round === 1 ? "source.txt" : "derived.txt";
+    fs.writeFileSync(path.join(cwd, name), name);
+    return { artifacts: [name] };
+  });
+  const { agentId } = f.origin;
+  const producer = f.submit("source");
+  await f.settle();
+  const source = f.read().artifacts[0].fileId;
+  const project = f.identity.saveProject(
+    { title: "另一个项目", why: "复用授权附件" },
+    { now: f.runtime.now() },
+  );
+  f.service.setEnabled(f.origin, project.id, true, project.revision);
+  const derived = f.submit("derive", {
+    projectId: project.id,
+    inputs: [source],
+  });
+  await f.settle();
+  const result = () => f.service.view(f.origin, project.id).latest;
+  const artifact = f.runtime.files.metadata(
+    agentId,
+    result().artifacts[0].fileId,
+  );
+  assert.equal(
+    f.service.store.get(agentId, derived.workId).inputReceipts[0].grantRunId,
+    producer.workId,
+  );
+  f.runtime.memory.db
+    .prepare(
+      "DELETE FROM project_work_deliveries WHERE agent_id=? AND run_id=? AND file_id=?",
+    )
+    .run(agentId, producer.workId, source);
+  assert.equal(recallBoundary(f.runtime, f.origin).allowed(artifact), false);
+  assert.deepEqual(result().artifacts, []);
 });

@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { stageWorldMedia } from "./world-media-import.mjs";
 import { WorldKernel } from "./kernel.mjs";
 import { candidateConfig, readCutConfig } from "./migration-config.mjs";
-import { verifyWorldCut } from "./migration-snapshot.mjs";
+import { copyProjectWorkTree, verifyWorldCut } from "./migration-snapshot.mjs";
 import {
   readState,
   syncDirectory,
@@ -120,10 +120,13 @@ export async function stageWorldCut({ snapshot, destination }) {
     mode: 0o600,
     flush: true,
   });
-  for (const name of ["media", "files", "voices", "project-work"]) {
+  for (const name of ["media", "files", "voices"]) {
     const file = path.join(source, "resources", name);
     if (fs.existsSync(file)) copyPrivate(file, path.join(work, name));
   }
+  const projectWork = path.join(source, "resources", "project-work");
+  if (fs.existsSync(projectWork))
+    await copyProjectWorkTree(projectWork, path.join(work, "project-work"));
   stageWorldMedia({
     sourceMedia: path.join(source, "resources", "media"),
     sourceWorldMedia: path.join(source, "resources", "world-media"),

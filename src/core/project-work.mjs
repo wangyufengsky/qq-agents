@@ -263,8 +263,7 @@ export class ProjectWork {
       changes,
       artifactFailures,
     } = run;
-    const readable =
-      this.currentRun(run) && this.sourcesCurrent(run.origin, run.readSet);
+    const readable = this.resultAllowed(run);
     const exitUnverified =
       run.occupied && !["queued", "running"].includes(state);
     return {
@@ -274,16 +273,22 @@ export class ProjectWork {
       createdAt,
       finishedAt,
       summary: readable ? run.summary : undefined,
-      artifacts: readable
-        ? (run.artifacts ?? []).filter(({ fileId }) => {
-            try {
-              const file = this.runtime.files.metadata(run.agentId, fileId);
-              return recallBoundary(this.runtime, run.origin).allowed(file);
-            } catch {
-              return false;
-            }
-          })
-        : [],
+      artifacts:
+        readable && run.deliveryState === "registered"
+          ? (run.artifacts ?? []).filter(({ fileId }) => {
+              try {
+                const file = this.runtime.files.metadata(run.agentId, fileId);
+                return (
+                  this.store
+                    .deliveries(run.agentId, fileId)
+                    .some((grant) => grant.runId === run.workId) &&
+                  recallBoundary(this.runtime, run.origin).sourcesAllowed(file)
+                );
+              } catch {
+                return false;
+              }
+            })
+          : [],
       ...(readable && {
         resetSession,
         checks,
@@ -331,15 +336,27 @@ export class ProjectWork {
     const relations = this.store.deliveries(ctx.agentId, meta.fileId);
     if (!relations.length)
       return !(meta.sources ?? []).some(({ kind }) => kind === "project-work");
-    return relations.some((relation) => {
-      const run = this.store.get(ctx.agentId, relation.runId);
-      return (
-        run &&
-        run.origin.conversation === ctx.conversation &&
-        this.currentRun(run) &&
-        this.sourcesCurrent(run.origin, relation.sources)
-      );
-    });
+    return relations.some((relation) => this.deliveryRun(ctx, relation));
+  }
+
+  deliveryRun(ctx, relation, verifyInputs = true) {
+    const run = this.store.get(ctx.agentId, relation.runId);
+    if (
+      run?.deliveryState === "registered" &&
+      run.origin.conversation === ctx.conversation &&
+      this.currentRun(run) &&
+      this.sourcesCurrent(run.origin, relation.sources) &&
+      (!verifyInputs || this.inputsCurrent(run))
+    )
+      return run;
+  }
+
+  resultAllowed(run) {
+    return (
+      this.currentRun(run) &&
+      this.sourcesCurrent(run.origin, run.readSet) &&
+      this.inputsCurrent(run)
+    );
   }
 
   submit(origin, input) {
@@ -383,11 +400,24 @@ export class ProjectWork {
     const inputReceipts = [
       ...new Map(
         [
+          ...inputs.map((meta) => {
+            const grants = this.store.deliveries(origin.agentId, meta.fileId);
+            const grant = grants.find((entry) =>
+              this.deliveryRun(origin, entry),
+            );
+            if (
+              !grant &&
+              (grants.length ||
+                meta.sources.some(({ kind }) => kind === "project-work"))
+            )
+              throw Error("RECALL_SOURCE_NOT_ALLOWED");
+            return {
+              fileId: meta.fileId,
+              sourceKeys: meta.sources.map(hash),
+              grantRunId: grant?.runId,
+            };
+          }),
           ...(previous?.inputReceipts ?? []),
-          ...inputs.map((meta) => ({
-            fileId: meta.fileId,
-            sources: hash(meta.sources),
-          })),
         ].map((item) => [item.fileId, item]),
       ).values(),
     ];
@@ -606,8 +636,11 @@ export class ProjectWork {
 
   input(origin, id) {
     const meta = this.runtime.files.metadata(origin.agentId, id);
-    recallBoundary(this.runtime, origin, { publicOnly: true }).assert(meta);
     if (
+      !this.runtime.agent(origin.agentId).files.enabled ||
+      !recallBoundary(this.runtime, origin, {
+        publicOnly: true,
+      }).sourcesAllowed(meta) ||
       meta.protectionUnknown ||
       meta.protectedPeerQzoneTargets?.length ||
       meta.bytes >
@@ -622,13 +655,62 @@ export class ProjectWork {
 
   inputsCurrent(run) {
     try {
-      return (
-        Array.isArray(run.inputReceipts) &&
-        run.inputReceipts.every(
-          ({ fileId, sources }) =>
-            hash(this.input(run.origin, fileId).sources) === sources,
-        )
-      );
+      // Follow saved grants explicitly. Calling the general file authorizer
+      // here would resolve a result back through its own content hash.
+      const visiting = new Set();
+      const checked = new Set();
+      const pending = [{ run, leaving: false }];
+      while (pending.length) {
+        const { run: current, leaving } = pending.pop();
+        if (leaving) {
+          visiting.delete(current.workId);
+          checked.add(current.workId);
+          continue;
+        }
+        if (checked.has(current.workId)) continue;
+        if (visiting.has(current.workId)) return false;
+        visiting.add(current.workId);
+        pending.push({ run: current, leaving: true });
+        if (!Array.isArray(current.inputReceipts)) return false;
+        for (const {
+          fileId,
+          sourceKeys,
+          sources,
+          grantRunId,
+        } of current.inputReceipts) {
+          const meta = this.input(current.origin, fileId);
+          const legacy = !Array.isArray(sourceKeys);
+          const admitted = legacy
+            ? meta.sources.findIndex(
+                (_, i) => hash(meta.sources.slice(0, i + 1)) === sources,
+              )
+            : -1;
+          const currentKeys = new Set(meta.sources.map(hash));
+          if (
+            legacy
+              ? admitted < 0 && hash([]) !== sources
+              : !sourceKeys.every((key) => currentKeys.has(key))
+          )
+            return false;
+          const legacyGrants = legacy
+            ? meta.sources
+                .slice(0, admitted + 1)
+                .filter(({ kind }) => kind === "project-work")
+                .map(({ runId }) => runId)
+            : [];
+          const grants = grantRunId ? [grantRunId] : legacyGrants;
+          if (grants.length) {
+            const producer = this.store
+              .deliveries(current.agentId, fileId)
+              .filter((entry) => grants.includes(entry.runId))
+              .map((entry) => this.deliveryRun(current.origin, entry, false))
+              .find(Boolean);
+            if (!producer) return false;
+            pending.push({ run: producer, leaving: false });
+          }
+        }
+      }
+      return true;
     } catch {
       return false;
     }
@@ -636,13 +718,9 @@ export class ProjectWork {
 
   materialize(run, cwd) {
     const r = this.runtime;
-    const boundary = recallBoundary(r, run.origin, { publicOnly: true });
     if (!this.canRun(run)) throw Error("PROJECT_WORK_DENIED");
     const inputs = [];
     if (run.inputs.length) {
-      const admittedSources = new Set(
-        run.readSet.map((source) => JSON.stringify(source)),
-      );
       const dir = path.join(cwd, `inputs-${run.workId}`);
       fs.mkdirSync(dir, { mode: 0o700 });
       for (const id of [...new Set(run.inputs)]) {
@@ -651,15 +729,6 @@ export class ProjectWork {
           id,
           maxArtifactBytes,
         );
-        boundary.assert(meta);
-        if (
-          meta.protectionUnknown ||
-          meta.protectedPeerQzoneTargets?.length ||
-          meta.sources.some(
-            (source) => !admittedSources.has(JSON.stringify(source)),
-          )
-        )
-          throw Error("RECALL_SOURCE_NOT_ALLOWED");
         const filename = `${inputs.length + 1}-${meta.name}`;
         fs.writeFileSync(path.join(dir, filename), buffer, {
           flag: "wx",
@@ -833,6 +902,7 @@ export class ProjectWork {
       if (!this.store.update(finished, { from: run.state, occupied }))
         return false;
       const seen = new Set();
+      const historical = candidates.length ? this.store.workspaceRuns(run) : [];
       const artifactFailures = [];
       for (const [index, candidate] of candidates.entries()) {
         const relativePath =
@@ -841,7 +911,7 @@ export class ProjectWork {
             : candidate;
         if (seen.has(relativePath)) continue;
         seen.add(relativePath);
-        let meta;
+        let meta, name;
         try {
           if (
             typeof relativePath !== "string" ||
@@ -854,14 +924,15 @@ export class ProjectWork {
           if (finished.artifacts.length >= maxArtifacts)
             throw Error("PROJECT_WORK_ARTIFACT_LIMIT");
           const policy = r.agent(run.agentId).files;
-          const { name, buffer } = r.files.snapshot(
+          const snapshot = r.files.snapshot(
             this.cwd(run),
             relativePath,
             Math.min(maxArtifactBytes, policy.maxBytes),
           );
+          name = snapshot.name;
           meta = r.files.put(
             run.agentId,
-            buffer,
+            snapshot.buffer,
             name,
             policy,
             { kind: "project-work", runId: run.workId },
@@ -881,34 +952,31 @@ export class ProjectWork {
           }
           continue;
         }
-        if (finished.artifacts.some((entry) => entry.fileId === meta.fileId))
-          continue;
-        const preceding = this.store
-          .workspaceRuns(run)
-          .find(
-            (prior) =>
-              prior.deliveryState === "registered" &&
-              prior.artifacts?.some(
-                (artifact) => artifact.relativePath === relativePath,
-              ),
-          );
+        const preceding = historical.find(
+          (prior) =>
+            prior.deliveryState === "registered" &&
+            prior.artifacts?.some(
+              (artifact) => artifact.relativePath === relativePath,
+            ),
+        );
         const priorVersion =
           preceding?.artifacts.find(
             (artifact) => artifact.relativePath === relativePath,
           ).version ?? 0;
         const delivery = {
           fileId: meta.fileId,
-          name: meta.name,
+          name,
           relativePath,
           version: priorVersion + 1,
         };
-        this.store.addDelivery({
-          ...delivery,
-          agentId: run.agentId,
-          runId: run.workId,
-          origin: run.origin,
-          sources: run.readSet,
-        });
+        if (!finished.artifacts.some((entry) => entry.fileId === meta.fileId))
+          this.store.addDelivery({
+            ...delivery,
+            agentId: run.agentId,
+            runId: run.workId,
+            origin: run.origin,
+            sources: run.readSet,
+          });
         finished.artifacts.push(delivery);
       }
       if (artifactFailures.length) finished.artifactFailures = artifactFailures;
@@ -940,11 +1008,10 @@ export class ProjectWork {
   registerResult(run, occupied = false) {
     if (run.deliveryState !== "pending") return;
     const r = this.runtime;
-    const authorised =
-      this.currentRun(run) && this.sourcesCurrent(run.origin, run.readSet);
     const registered = r.memory.transaction(() => {
       const latest = this.store.get(run.agentId, run.workId);
       if (latest?.deliveryState !== "pending") return false;
+      const authorised = this.resultAllowed(latest);
       if (authorised && run.origin.channel === "qq") {
         const memory = r.memory.bind(run.agentId);
         const state = memory.state(run.origin.conversation);
@@ -953,12 +1020,13 @@ export class ProjectWork {
         ];
         memory.setState(run.origin.conversation, state);
       }
-      return this.store.update(
+      const updated = this.store.update(
         { ...latest, deliveryState: authorised ? "registered" : "withheld" },
         { from: latest.state, occupied },
       );
+      return updated && authorised;
     });
-    if (registered && authorised && run.origin.channel === "qq")
+    if (registered && run.origin.channel === "qq")
       this.wakeInbox(run.agentId, run.origin.conversation);
   }
 
@@ -983,8 +1051,8 @@ export class ProjectWork {
         !run ||
         run.origin.channel !== "qq" ||
         run.origin.conversation !== ctx.conversation ||
-        !this.currentRun(run) ||
-        !this.sourcesCurrent(run.origin, run.readSet)
+        run.deliveryState !== "registered" ||
+        !this.resultAllowed(run)
       )
         return [];
       const { summary, artifacts, artifactFailures, resetSession } =
