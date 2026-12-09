@@ -1,5 +1,6 @@
 import { globSync } from "node:fs";
 import { basename } from "node:path";
+import { pathToFileURL } from "node:url";
 import weights from "./fixtures/windows-test-weights.json" with { type: "json" };
 
 const fallbackMs = 6300; // Median measured file in the #547 Ready run.
@@ -18,7 +19,10 @@ export function partitionWindowsTests(files = globSync("test/*.test.mjs")) {
   return shards;
 }
 
-if (import.meta.main) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   const files = partitionWindowsTests()[Number(process.argv[2]) - 1];
   if (!files?.length)
     throw Error("Expected a nonempty Windows shard from 1 to 4");

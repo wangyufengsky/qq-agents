@@ -58,7 +58,7 @@ report_tools() {
 }
 
 . /etc/os-release
-arch=$(dpkg --print-architecture)
+arch=$(uname -m)
 version=n8.1.3-1018-g945159fc5b
 build="ffmpeg-$version-linux64-gpl-8.1"
 checksum=3bd3f0fbc19de29dc1ab395ca8539cd4f202d6a95be6a7ff7a8e2ddb966f92da
@@ -67,7 +67,7 @@ archive="$RUNNER_TEMP/qq-media-cache/ffmpeg.tar.xz"
 if [[ $1 == check ]]; then
   if media_tools_available ffmpeg ffprobe; then
     report_tools image
-  elif [[ $ID-$VERSION_ID-$arch == ubuntu-26.04-amd64 ]]; then
+  elif [[ $ID-$VERSION_ID-$arch == ubuntu-26.04-x86_64 ]]; then
     printf 'key=qq-media-%s-%s-%s-%s-%s-%s\n' \
       "${ImageOS:-linux}" "${ImageVersion:-local}" "$ID-$VERSION_ID" "$arch" "$version" "$checksum" >> "$GITHUB_OUTPUT"
   fi
@@ -97,7 +97,7 @@ prebuilt_available() {
   media_tools_available "$prebuilt_bin/ffmpeg" "$prebuilt_bin/ffprobe"
 }
 
-if [[ $ID-$VERSION_ID-$arch == ubuntu-26.04-amd64 ]] && prebuilt_available; then
+if [[ $ID-$VERSION_ID-$arch == ubuntu-26.04-x86_64 ]] && prebuilt_available; then
   select_path "$prebuilt_bin"
   report_tools prebuilt
 else

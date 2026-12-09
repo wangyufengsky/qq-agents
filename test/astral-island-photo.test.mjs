@@ -1386,9 +1386,9 @@ test("publishing the pixel market drives the live scene and the current-island P
   assert.equal(await previousField.evaluate((node) => node.value), "");
   page.once("dialog", (prompt) => prompt.accept());
   await editor.getByRole("button", { name: "关闭", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
 
   await page.goto(marketUrl);
-  await page.reload();
   await page.getByRole("heading", { name: "潮汐市集", exact: true }).waitFor();
   await launcher.click();
   await field.fill(JSON.stringify(bad));
@@ -1519,7 +1519,7 @@ test("publishing the pixel market drives the live scene and the current-island P
   );
   const board = placed.surfaces.find(({ id }) => id === "shop.sign:seed-shop");
   assert.equal(board.pixels[0], "f.......");
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await canvas.waitFor();
   const scene = page.locator("#astral-place .astral-pixel-scene");
   await scene.locator("[data-npc-id='seed-keeper']").click();
