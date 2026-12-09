@@ -10,6 +10,7 @@ import { defaultLayout } from "../src/home/layout.mjs";
 import path from "node:path";
 import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import { assertRoomSceneFallback } from "./fixtures/home-scene-fallback.mjs";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -76,6 +77,34 @@ test("formal tool dispatch keeps failed scene descriptions out of MCP content ar
   assert.equal(result.content, undefined);
   assert.equal(result.mediaId, undefined);
   assert.equal(result.effectiveScene.visibleObjectCount, 13);
+});
+
+test("exhausted scene render budget returns a leased description without pixels", async (t) => {
+  const f = setup(t);
+  const timeout = new AbortController();
+  const reason = new DOMException(
+    "Scene render budget elapsed",
+    "TimeoutError",
+  );
+  const budget = t.mock.method(AbortSignal, "timeout", () => timeout.signal);
+  let observedReason;
+  const result = await homeSceneView(
+    f.runtime,
+    f.ctx,
+    { type: "room", viewport: "desktop" },
+    async (_snapshot, { signal }) => {
+      timeout.abort(reason);
+      observedReason = signal?.reason;
+      signal.throwIfAborted();
+      return png;
+    },
+  );
+  assert.deepEqual(
+    budget.mock.calls.map((call) => call.arguments),
+    [[20000]],
+  );
+  assert.equal(observedReason, reason);
+  assertRoomSceneFallback(result, f.ctx.agentId);
 });
 
 test("real browser renders persisted scene with the packaged desktop and mobile renderer", async (t) => {

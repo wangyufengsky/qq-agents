@@ -21,10 +21,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Check Windows framework identity and CLI isolation before the full suite
+      - name: Check Windows framework identity and CLI isolation
         run: node --test --test-timeout=120000 test/framework.test.mjs test/antigravity-backend.test.mjs
   verify:
-    needs: framework-windows
+    if: github.event.pull_request.draft != true
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +41,37 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 6
         run: |
+          has_components() {
+            local tool=$1 listing=$2
+            shift 2
+            # Recent FFmpeg adds a device flag before the lavfi name.
+            "$tool" -hide_banner "$listing" | awk -v required="$*" '
+              $1 ~ /^[A-Z.]+$/ {
+                count = split($2 == "d" ? $3 : $2, names, ",")
+                for (i = 1; i <= count; i++) present[names[i]] = 1
+              }
+              END {
+                count = split(required, names, " ")
+                for (i = 1; i <= count; i++) if (!present[names[i]]) exit 1
+              }
+            '
+          }
+          # Cover the real animation, image, WAV and video fixtures, including
+          # WebM encoding and the rotated MP4 fixture's input option.
+          if ffmpeg -version >/dev/null && ffprobe -version >/dev/null &&
+             has_components ffmpeg -demuxers lavfi apng gif image2pipe rawvideo webp_pipe wav mov matroska webm srt &&
+             has_components ffmpeg -muxers apng rawvideo image2pipe wav mp4 matroska webm srt &&
+             has_components ffmpeg -decoders apng gif png mjpeg webp mpeg4 vp8 aac opus pcm_s16le mov_text subrip &&
+             has_components ffmpeg -encoders apng png mjpeg rawvideo mpeg4 libvpx aac libopus pcm_s16le mov_text srt &&
+             has_components ffmpeg -filters testsrc2 sine noise select scale setsar xstack volume transpose &&
+             has_components ffprobe -demuxers gif image2pipe wav mov matroska webm &&
+             has_components ffprobe -decoders gif png mjpeg mpeg4 vp8 aac opus pcm_s16le mov_text &&
+             ffmpeg -hide_banner -h full | awk '/^-display_rotation([[:space:]]|\[|:)/ { found = 1 } END { exit !found }'; then
+            ffmpeg -version | head -1
+            ffprobe -version | head -1
+            exit 0
+          fi
+
           # Prefer the independent mirror so DNS failures do not delay every index.
           test -f /etc/apt/apt-mirrors.txt
           printf '%s\tpriority:%s\n' \
@@ -68,8 +99,13 @@ jobs:
         timeout-minutes: 3
         run: node test/home-scene-cold.browser.mjs
       - run: npm run verify
+        if: runner.os == 'Linux'
+      - run: npm test
+        if: runner.os == 'macOS'
+      - run: npm run privacy-scan
+        if: runner.os == 'macOS'
   windows-tests:
-    needs: framework-windows
+    if: github.event.pull_request.draft != true
     strategy:
       fail-fast: false
       matrix:
@@ -131,23 +167,27 @@ jobs:
         timeout-minutes: 4
         run: node --test --test-concurrency=1 --test-timeout=120000 test/home-browser-process.test.mjs test/home-scene-view.test.mjs
       - if: matrix.shard == strategy.job-total
-        run: npm run verify:before-tests
+        name: Check Windows checkout line endings
+        run: |
+          $nonLf = git ls-files --eol | Select-String '^\S+\s+w/(crlf|mixed)\s'
+          if ($nonLf) { throw "Windows checkout contains CRLF or mixed text files: $nonLf" }
       - name: Run Windows test shard ${{ matrix.shard }} of ${{ strategy.job-total }}
         run: npm run test:files -- --test-concurrency=2 --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/*.test.mjs"
       - if: matrix.shard == strategy.job-total
-        run: npm run verify:after-tests
+        run: npm run privacy-scan
   verify-windows:
     # Branch protection requires this context, including when a shard or its preflight fails.
     name: verify (windows-latest)
-    needs: windows-tests
+    needs: [framework-windows, windows-tests]
     if: always() && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Require every Windows shard to succeed
+      - name: Require Windows framework and all shards to succeed
         env:
+          FRAMEWORK_RESULT: ${{ needs.framework-windows.result }}
           WINDOWS_RESULT: ${{ needs.windows-tests.result }}
-        run: test "$WINDOWS_RESULT" = success
+        run: test "$FRAMEWORK_RESULT" = success && test "$WINDOWS_RESULT" = success
   gaia-unification:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest

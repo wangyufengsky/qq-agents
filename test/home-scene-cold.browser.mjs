@@ -7,6 +7,7 @@ import { fixture, config, context } from "./helpers.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { homeSceneView, renderHomeScene } from "../src/home/scene-view.mjs";
 import { mediaLease } from "../src/tools/media-lease.mjs";
+import { assertRoomSceneFallback } from "./fixtures/home-scene-fallback.mjs";
 
 // No browser/version probe precedes this real tool call in the fresh runner.
 const executablePath = findScreenshotBrowser();
@@ -61,11 +62,11 @@ try {
       },
     )
   );
-  assert.equal(result[mediaLease](), true);
   const image = Array.isArray(result.content)
     ? result.content.find((/** @type {any} */ part) => part.type === "image")
     : undefined;
   if (image) {
+    assert.equal(result[mediaLease](), true);
     assert.equal(observedFailure, undefined);
     const png = Buffer.from(image.data, "base64");
     assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
@@ -93,19 +94,11 @@ try {
       generationSignal?.aborted &&
       generationSignal.reason?.name === "TimeoutError" &&
       observedFailure === generationSignal.reason;
-    assert.ok(
-      launchTimeout || totalTimeout,
-      "cold render failed for a non-budget reason",
-    );
-    assert.equal(result.imageAvailable, false);
-    assert.equal(result.reason, "HOME_SCENE_RENDER_FAILED");
-    assert.equal(result.view.ownerAgentId, ctx.agentId);
-    assert.ok(result.view.layout);
-    assert.match(result.notice, /仅为结构化文字描述.*不能声称已看见图片/);
-    assert.ok(
-      !Array.isArray(result.content),
-      "fallback must contain neither image nor image-success content",
-    );
+    if (!launchTimeout && !totalTimeout)
+      throw Error("cold render failed for a non-budget reason", {
+        cause: observedFailure,
+      });
+    assertRoomSceneFallback(result, ctx.agentId);
     console.log(
       JSON.stringify({
         mode: "timeout-fallback",
