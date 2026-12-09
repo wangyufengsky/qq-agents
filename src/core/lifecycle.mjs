@@ -182,6 +182,7 @@ export class ContextLifecycle {
     ctx.inputPages?.clear();
     ctx.requestEvents.clear();
     ctx.requestVersions?.clear();
+    ctx.groupInputEvents?.clear();
     ctx.shownSeq = 0;
   }
   handoff(agentId, conversation, options = {}) {

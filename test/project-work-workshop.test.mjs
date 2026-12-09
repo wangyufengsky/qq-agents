@@ -198,6 +198,50 @@ test("Markdown pages retain their exact work grant when another project shares t
   assert.equal((await fetch(base + otherUrl)).ok, true);
 });
 
+test("Markdown uses the snapshot path when a different extension shares its bytes", async (t) => {
+  const content = "# 说明\n\n" + "时钟设置。\n".repeat(1600);
+  const f = setup(t, {
+    run: ({ cwd, instruction }) => {
+      const artifacts =
+        instruction === "交付另一份"
+          ? ["latest.html"]
+          : ["guide.md", "guide.html"];
+      for (const name of artifacts)
+        fs.writeFileSync(path.join(cwd, name), content);
+      return { artifacts };
+    },
+  });
+  const { base, preview, scope } = await web(t, f);
+  const [markdown, html] = (await (await preview()).json()).files;
+  assert.equal(markdown.fileId, html.fileId);
+  const first = await fetch(base + markdown.textUrl);
+  assert.equal(first.status, 200);
+  const page = await first.json();
+  assert.equal(page.name, "guide.md");
+  assert.equal(page.format, "markdown");
+  assert(page.nextOffset > 0);
+
+  const next = f.service.submit(
+    f.origin,
+    f.task("same-bytes-next-round", { instruction: "交付另一份" }),
+  );
+  await f.work();
+  const [later] = (
+    await (await preview({ ...scope, workId: next.workId })).json()
+  ).files;
+  assert.equal(later.fileId, markdown.fileId);
+  const tail = await (
+    await fetch(base + markdown.textUrl + "?offset=" + page.nextOffset)
+  ).json();
+  assert.equal(tail.name, "guide.md");
+  assert.equal(tail.nextOffset, null);
+  assert.equal(page.text + tail.text, content);
+  assert.equal(
+    await (await fetch(base + later.url.replace("/view/", "/asset/"))).text(),
+    content,
+  );
+});
+
 test("Chromium runs a multifile work in an opaque origin and leaves the console isolated", async (t) => {
   let executablePath;
   try {
@@ -321,6 +365,57 @@ function requestContext(f, conversation, senderId, opts = {}) {
   ctx.requestVersions = new Map([[event.id, semanticInputVersion(row)]]);
   return { event, ctx };
 }
+
+test("group submit checks the sender of incomplete messages in the opening batch", async (t) => {
+  for (const [label, sender, permitted] of [
+    ["ordinary speaker", "30200", false],
+    ["unverified speaker", null, false],
+    ["authorized operator", "30300", true],
+  ]) {
+    await t.test(label, async (t) => {
+      const f = setup(t);
+      f.runtime.conversations.request = () => ({ queued: true });
+      f.service.setEnabled(
+        f.origin,
+        f.project.id,
+        true,
+        f.memory.identity.project(f.project.id).revision,
+        [{ groupId: "20000", operatorIds: ["30300"] }],
+      );
+      const group = "group:20000";
+      const long = requestContext(f, group, sender, {
+        id: "long",
+        body: "一条需要继续翻页的群消息。".repeat(1500),
+      }).event;
+      const task = requestContext(f, group, "30300", { id: "task" }).event;
+      const ctx = f.runtime.makeContext(agentId, group);
+      f.runtime.contexts.prepare(ctx, {}, [], []);
+      const partial = ctx.stagedOpening.items.find(({ id }) => id === long.id);
+      assert.equal(partial?.summaryOmitted, true);
+      f.runtime.contexts.commitOpening(ctx);
+      assert(ctx.requestEvents.has(task.id));
+      assert(!ctx.requestEvents.has(long.id));
+      const status = await f.runtime.callTool(ctx, "project_work", {
+        action: "status",
+        projectId: f.project.id,
+        sourceEventId: task.id,
+      });
+      assert.equal(status.enabled, true);
+      const submit = f.runtime.callTool(
+        ctx,
+        "project_work",
+        f.task(task.id, { action: "submit", sourceEventId: task.id }),
+      );
+      if (permitted) await submit;
+      else await assert.rejects(submit, /PROJECT_WORK_DENIED/);
+      await f.work();
+      assert.deepEqual(
+        f.calls.map(({ instruction }) => instruction),
+        permitted ? ["制作时钟"] : [],
+      );
+    });
+  }
+});
 
 test("group work requires a single direct authorized message and never continues a private workspace", async (t) => {
   const f = setup(t);

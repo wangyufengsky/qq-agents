@@ -9,7 +9,7 @@ import {
   projectWorkBackend,
   PROJECT_WORK_PREFIX,
 } from "./functional-agents.mjs";
-import { currentHumanRequest } from "./input-progress.mjs";
+import { currentHumanRequest, humanInput } from "./input-progress.mjs";
 import { liveInput } from "./live-input.mjs";
 import { allowed } from "./policy.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
@@ -31,6 +31,10 @@ const autonomousTimeMs = 5 * 60_000;
 const autonomousRuns = 2;
 const autonomousCooldownMs = 60 * 60_000;
 const qqId = z.string().regex(/^\d{1,20}$/);
+const inputAccount = ({ payload }) => {
+  const { accountId, raw } = JSON.parse(payload);
+  return String(accountId ?? raw?.self_id);
+};
 export const projectWorkGroups = z
   .array(
     z.strictObject({
@@ -142,11 +146,7 @@ export class ProjectWork {
           source.connection_id !== row.connection_id
         )
           return true;
-        const payload = JSON.parse(source.payload);
-        return (
-          String(payload.accountId ?? payload.raw?.self_id) !==
-          connection.accountId
-        );
+        return inputAccount(source) !== connection.accountId;
       })
     )
       throw Error("PROJECT_WORK_DENIED");
@@ -319,8 +319,7 @@ export class ProjectWork {
           return false;
         const payload = JSON.parse(row.payload);
         return (
-          String(payload.accountId ?? payload.raw?.self_id) ===
-            origin.accountId &&
+          inputAccount(row) === origin.accountId &&
           boundary.allowed({
             id: row.id,
             conversation: row.conversation,
@@ -580,11 +579,15 @@ export class ProjectWork {
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
     if (origin.channel === "qq" && origin.conversation.startsWith("group:")) {
       const role = r.agent(origin.agentId);
-      for (const id of ctx.requestEvents) {
+      for (const id of new Set([
+        ...ctx.requestEvents,
+        ...(ctx.groupInputEvents ?? []),
+      ])) {
         if (id === origin.sourceEventId) continue;
-        const member = currentHumanRequest(r, ctx, id);
+        const member = humanInput(r, ctx, id);
         if (
-          member &&
+          !member ||
+          inputAccount(member) !== origin.accountId ||
           !this.groupGranted(role, { ...origin, requester: member.sender_id })
         )
           throw Error("PROJECT_WORK_DENIED");

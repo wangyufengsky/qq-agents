@@ -151,6 +151,7 @@ export class ProjectWorkPreview {
         {
           offset: Number(url.searchParams.get("offset") ?? 0),
           maxBytes: this.runtime.agent(scope.agentId).files.maxBytes,
+          snapshotPath: asset.relativePath,
         },
       );
       res.writeHead(200, {
