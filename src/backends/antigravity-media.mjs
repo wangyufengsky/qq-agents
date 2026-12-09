@@ -78,8 +78,8 @@ export class AntigravityMedia {
       }
     });
   }
-  /** @param {any} result @param {AbortSignal} signal @param {boolean} [video] */
-  async fromTool(result, signal, video = false) {
+  /** @param {any} result @param {AbortSignal} signal */
+  async fromTool(result, signal) {
     if (this.closed || signal.aborted) throw Error("ANTIGRAVITY_TURN_INACTIVE");
     if (result.isError) return result;
     const access =
@@ -190,7 +190,10 @@ export class AntigravityMedia {
         created.push({
           grant: { path: file, bytes: asset.bytes.length, dev, ino, mtimeMs },
           check,
-          submitted: this.acp && video ? result[mediaSubmitted] : undefined,
+          submitted:
+            this.acp && result[mediaAccess]
+              ? result[mediaSubmitted]
+              : undefined,
         });
       }
     } catch (error) {

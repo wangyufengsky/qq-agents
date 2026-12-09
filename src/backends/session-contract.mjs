@@ -34,7 +34,7 @@ export { canonical } from "../core/canonical-value.mjs";
  *   saveSession: (session: StoredSession | null) => void,
  *   onBackendTurn?: (turn: {turnId: string, inputAccepted?: boolean}) => void,
  *   onInputSubmitted?: () => void,
- *   finalizeToolOutput?: (original: unknown, options: {encode: (value: any) => {wire: any, text?: string} | Promise<{wire: any, text?: string}>, maxBytes?: number}) => Promise<{wire: any, receipt?: string}>,
+ *   finalizeToolOutput?: (original: unknown, options: {encode: (value: any) => {wire: any, text?: string, imageDelivered?: boolean} | Promise<{wire: any, text?: string, imageDelivered?: boolean}>, maxBytes?: number}) => Promise<{wire: any, receipt?: string}>,
  *   commitToolOutput?: (receipt: string | undefined, observedText: string | undefined) => boolean | void,
  *   beforeInputSubmitted?: () => Promise<void>,
  *   onInputDispatch?: () => void,

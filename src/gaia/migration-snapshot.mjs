@@ -59,11 +59,49 @@ function contains(source, child) {
   );
 }
 
-/** @typedef {{name:string,bytes:number,sha256:string}} Entry */
+/** @typedef {{name:string,bytes:number,sha256:string,executable?:true,link?:string}} Entry */
+
+/** @param {string} source @param {string} name */
+function projectFiles(source, name) {
+  const relative =
+    /^(?:resources\/)?project-work\/[^/]+\/[^/]+\/files\/(.+)$/.exec(name)?.[1];
+  return (
+    relative && path.resolve(source, ...relative.split("/").map(() => ".."))
+  );
+}
 
 /** @param {string} source @param {string} name @param {string|null} destination @param {Entry[]} entries */
 async function visit(source, name, destination, entries) {
   const stat = await fs.promises.lstat(source);
+  const project = projectFiles(source, name);
+  if (stat.isSymbolicLink() && project) {
+    const link = await fs.promises.readlink(source);
+    if (
+      !link ||
+      path.isAbsolute(link) ||
+      /[\\:]/.test(link) ||
+      !contains(project, path.resolve(path.dirname(source), link))
+    )
+      throw invalid();
+    // Resolve ownership without opening the target. Both the logical and
+    // effective target must stay under this workspace.
+    const resolved = await fs.promises.realpath(source).catch(() => "");
+    if (!resolved || !contains(await fs.promises.realpath(project), resolved))
+      throw invalid();
+    if (destination)
+      await fs.promises.symlink(
+        link,
+        destination,
+        (await fs.promises.lstat(resolved)).isDirectory() ? "dir" : "file",
+      );
+    entries.push({
+      name,
+      bytes: Buffer.byteLength(link),
+      sha256: createHash("sha256").update(link).digest("hex"),
+      link,
+    });
+    return;
+  }
   if (stat.isDirectory()) {
     if (destination) await fs.promises.mkdir(destination, { mode: 0o700 });
     for (const child of (await fs.promises.readdir(source)).sort()) {
@@ -77,6 +115,7 @@ async function visit(source, name, destination, entries) {
     return;
   }
   if (!stat.isFile()) throw invalid();
+  const executable = project && (stat.mode & 0o100) !== 0;
   const input = await openNoFollowAsync(source);
   let output;
   try {
@@ -89,8 +128,14 @@ async function visit(source, name, destination, entries) {
       if (output) await output.writeFile(chunk);
     }
     if (bytes !== stat.size) throw invalid();
+    if (executable) await output?.chmod(0o700);
     await output?.sync();
-    entries.push({ name, bytes, sha256: hash.digest("hex") });
+    entries.push({
+      name,
+      bytes,
+      sha256: hash.digest("hex"),
+      ...(executable && { executable: true }),
+    });
   } finally {
     try {
       await input.close();
@@ -98,6 +143,11 @@ async function visit(source, name, destination, entries) {
       await output?.close();
     }
   }
+}
+
+/** @param {string} source @param {string} destination */
+export async function copyProjectWorkTree(source, destination) {
+  await visit(source, "project-work", destination, []);
 }
 
 /** @param {ReturnType<typeof worldSourcePaths>} files @param {string|null} dest */
@@ -117,6 +167,7 @@ export async function sourceResourceEntries(files, dest) {
     "media",
     "world-media",
     "files",
+    "project-work",
     "voices",
   ]) {
     const source = path.join(files.root, name);

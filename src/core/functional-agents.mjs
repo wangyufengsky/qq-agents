@@ -47,14 +47,49 @@ const qqDefinition = Object.freeze({
 /** @type {Readonly<{kind: "desktop-dialogue", tools?: never, effort?: never}>} */
 const desktopDefinition = Object.freeze({ kind: "desktop-dialogue" });
 
+export const PROJECT_WORK_PREFIX = "@project-work:";
+
+/** @param {string | undefined} conversation */
+export function isProjectWork(conversation) {
+  return conversation?.startsWith(PROJECT_WORK_PREFIX) === true;
+}
+
+/** @param {Role} role @param {Configuration} config */
+export function projectWorkBackend(role, config) {
+  const work = role.functionalAgents?.work;
+  const backend = config.backends.find(
+    ({ id }) => id === (work?.backendId ?? role.backendId),
+  );
+  return (
+    backend &&
+    roleBackendConfig({ ...role, model: work?.model ?? role.model }, backend)
+  );
+}
+
 /**
  * Resolve a functional identity while leaving the caller's data scope intact.
  * @param {Role} role
  * @param {string} conversation
- * @param {"subject" | "qq" | "memory" | "desktop" | "dream-cognitive" | "dream-imaginative"} [key]
+ * @param {"subject" | "qq" | "memory" | "desktop" | "work" | "dream-cognitive" | "dream-imaginative"} [key]
  * @param {Configuration} [config]
  */
 export function resolveFunctionalAgent(role, conversation, key, config) {
+  if (isProjectWork(conversation)) {
+    if (key && key !== "work") return undefined;
+    return {
+      key: /** @type {const} */ ("work"),
+      kind: /** @type {const} */ ("work"),
+      instanceKey: `${role.id}/work/${conversation}`,
+      definition: role.functionalAgents?.work ?? {
+        kind: /** @type {const} */ ("work"),
+        publicOnly: /** @type {const} */ (true),
+        tools: undefined,
+        effort: undefined,
+        instructions: undefined,
+        delegatesTo: undefined,
+      },
+    };
+  }
   if (key === "dream-cognitive" || key === "dream-imaginative") {
     if (conversation !== "@dream" || !config) return undefined;
     return dreamAgentProfile(role, config, key);

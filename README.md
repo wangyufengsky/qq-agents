@@ -87,6 +87,7 @@ npm start
 | 安装、上线或排查角色不说话 | [第一个群](docs/GETTING-STARTED.md) · [Windows](docs/WINDOWS.md) · [Docker](docs/DOCKER.md) · [故障排查](docs/TROUBLESHOOTING.md)                                         |
 | 启停、升级和恢复数据       | [本机启停](docs/LOCAL-OPERATIONS.md) · [受管启动与升级](docs/UPDATES.md) · [迁移与回退](docs/MIGRATION.md) · [后端恢复](docs/BACKEND-RECOVERY.md)                         |
 | 配置角色的访问范围         | [配置与默认值](docs/CONFIGURATION.md) · [联网策略](docs/CHAT-NETWORK-POLICY.md) · [GitHub 只读访问](docs/GITHUB-READ.md) · [受保护工作](docs/PROTECTED-WORK.md)           |
+| 验证个人项目独立工作       | [项目工作验收与当前支持状态](docs/PROJECT-WORK-ACCEPTANCE.md)                                                                                                             |
 | 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) |
 | 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                              |
 

@@ -210,6 +210,14 @@ const AGENT_TOOL_GROUPS = [
     },
   },
   {
+    id: "project-work",
+    title: "个人项目独立工作",
+    desc: "支持的后端可在管理台和主人私聊受理已启用项目的工作。",
+    builtin: true,
+    builtinLabel: "在「个人项目」页开启",
+    tools: { project_work: "派发或停止个人项目工作" },
+  },
+  {
     id: "creative-intentions",
     builtin: true,
     builtinLabel: "随空闲时间的项目读写权限提供",

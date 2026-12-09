@@ -92,6 +92,7 @@ const components = {
   browser: {},
   // ffmpeg, ffprobe and macOS say read local files only.
   media: {},
+  work: {},
   "game-service": {},
 };
 const targetName = /^[A-Za-z_][A-Za-z0-9_]{0,100}$/;
@@ -116,7 +117,8 @@ export function buildChildEnv(
   if (
     !explicitMappings ||
     typeof explicitMappings !== "object" ||
-    Array.isArray(explicitMappings)
+    Array.isArray(explicitMappings) ||
+    (component === "work" && Object.keys(explicitMappings).length)
   )
     throw Error("INVALID_CHILD_ENV_MAPPING");
   const canonical = (/** @type {string} */ key) =>

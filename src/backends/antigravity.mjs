@@ -11,7 +11,10 @@ import { runNativeDesktop } from "./native-desktop.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "./capabilities.mjs";
+import {
+  ACP_INLINE_RESULT_BYTES,
+  DEFAULT_ANTIGRAVITY_PROTOCOL,
+} from "./capabilities.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
@@ -1343,6 +1346,9 @@ export class AntigravityBackend {
             [
               "conversation_read",
               "memory_read",
+              "memory_search",
+              "memory_related",
+              "file_read",
               "qq_wait_for_messages",
             ].includes(name));
         /** @type {typeof screenFrame} */
@@ -1356,7 +1362,7 @@ export class AntigravityBackend {
               name !== DESKTOP_SCREEN_VIEW ||
               value.isError
             )
-              return media.fromTool(value, params.signal, acpVideo);
+              return media.fromTool(value, params.signal);
             const content = value.content;
             const images = content.filter(
               (/** @type {any} */ item) => item.type === "image",
@@ -1392,7 +1398,7 @@ export class AntigravityBackend {
             };
             return acpScreenWaiting;
           },
-          inlineChatInput ? 8192 : undefined,
+          inlineChatInput ? ACP_INLINE_RESULT_BYTES : undefined,
         );
         if (!live || params.signal.aborted) return reply(410, {});
         outputSucceeded = !content.isError;

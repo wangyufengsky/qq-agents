@@ -1,5 +1,5 @@
 import { VideoAssets } from "../multimodal/video-assets.mjs";
-import { videoOriginal } from "../tools/media-lease.mjs";
+import { mediaSubmitted, videoOriginal } from "../tools/media-lease.mjs";
 import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
@@ -140,6 +140,8 @@ const disclosureGrant = z
       .optional(),
   })
   .strict();
+import { ProjectWork } from "./project-work.mjs";
+
 export class Runtime {
   constructor({
     configStore,
@@ -152,6 +154,8 @@ export class Runtime {
     diagnostics = new Diagnostics(),
     messageTiming = undefined,
     createDesktopHost = (runtime) => new DesktopHost(runtime),
+    projectWorkRunner = undefined,
+    projectWorkReap = undefined,
   }) {
     Object.assign(this, {
       configStore,
@@ -218,6 +222,9 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
+    this.projectWork = new ProjectWork(this, projectWorkRunner, {
+      reap: projectWorkReap,
+    });
     this.homeSocial = new HomeSocialArchive(this);
     this.qzoneApprovals = new QzoneApprovals(this);
     this.banter = new BanterCoordinator({
@@ -384,6 +391,10 @@ export class Runtime {
         mem.state(conversation).replyInputSeq || 0,
       ),
       requestEvents: new Set(),
+      ...(a.files.enabled &&
+        a.ownerIds.some((id) => conversation === `private:${id}`) && {
+          projectWorkReadIds: new Set(),
+        }),
       externalGrants: new Map(),
       confirmedSends: 0,
       shownSeq: 0,
@@ -681,6 +692,10 @@ export class Runtime {
     // keeps the old one, so it goes with file_create, including older configs.
     if (selected.includes("file_create")) selected.push("file_revise");
     if (toolAvailable(a, "qq_draft", conversation)) selected.push("qq_draft");
+    const projectWorkAvailable =
+      toolAvailable(a, "project_work", conversation) &&
+      !!this.projectWork?.backend(a.id);
+    if (projectWorkAvailable) selected.push("project_work");
     if (conversation !== SUBJECT && selected.includes("qq_send"))
       selected.push("qq_delivery_status");
     selected.push(...HOME_TOOLS);
@@ -698,6 +713,7 @@ export class Runtime {
             ? configured.includes("project") && configured.includes("projects")
             : configured.includes(name))) &&
         (!gardenToolNames.includes(name) || gardenOpen) &&
+        (name !== "project_work" || projectWorkAvailable) &&
         (name !== DESKTOP_ROLE_MAIL ||
           this.desktopRoleMailbox.available(a.id)) &&
         toolAvailable(a, name, conversation, this.config) &&
@@ -898,6 +914,7 @@ export class Runtime {
     ctx.controller.abort();
   }
   async cancel(agentId, source = "administrator-cancel") {
+    this.projectWork.cancel(agentId);
     for (const ctx of this.running.values())
       if (ctx.agentId === agentId) this.abortContext(ctx, source);
     for (const [token, ctx] of this.capabilities)
@@ -920,6 +937,7 @@ export class Runtime {
     source = "conversation-pause",
     changes = [],
   ) {
+    this.projectWork.cancel(agentId, conversation);
     this.games.worker.cancel(agentId, conversation);
     const key = agentId + "|" + conversation;
     for (const [token, ctx] of this.capabilities)
@@ -1117,6 +1135,7 @@ export class Runtime {
         results.push({ agentId: a.id, duplicate: true });
         continue;
       }
+      if (e.kind === "message.recalled") this.projectWork.recheck();
       // Reactions remain readable observations. They do not advance new-message
       // watermarks, wake/quiet-window waiters, activity clocks or reply authority.
       if (e.kind === "notice.reaction") continue;
@@ -1324,10 +1343,10 @@ export class Runtime {
   runBackend(...args) {
     return this.turns.runBackend(...args);
   }
-  stageToolInput(ctx, result, commit, records) {
+  stageToolInput(ctx, result, commit, records, boundaryOptions) {
     const expected = JSON.parse(JSON.stringify(result));
     const allowed = () => {
-      const visible = recallBoundary(this, ctx).rows(records);
+      const visible = recallBoundary(this, ctx, boundaryOptions).rows(records);
       return (
         visible.length === records.length &&
         visible.every((row, index) => row === records[index])
@@ -1366,20 +1385,36 @@ export class Runtime {
   async finalizeToolOutput(ctx, original, { encode, maxBytes = Infinity }) {
     const plan = ctx.stagedToolOutputs?.get(original);
     if (!plan) {
+      const submitted = ctx.projectWorkReadIds && original?.[mediaSubmitted];
+      const epoch = ctx.inputEpoch;
+      const scope = submitted ? inputScope(this, ctx) : null;
       if (
         ctx.runtimeKind === "functional-agent" ||
         isDreamKind(ctx.runtimeKind) ||
         ctx.runtimeKind === "desktop"
       )
         this.assertActive(ctx);
-      const { wire } = await encode(original);
+      const { wire, text, imageDelivered } = await encode(original);
       if (
         ctx.runtimeKind === "functional-agent" ||
         isDreamKind(ctx.runtimeKind) ||
         ctx.runtimeKind === "desktop"
       )
         this.assertActive(ctx);
-      return { wire };
+      return submitted &&
+        imageDelivered &&
+        typeof text === "string" &&
+        this.activeOutputEpoch(ctx, epoch, scope)
+        ? {
+            wire,
+            receipt: this.stageOutputReceipt(
+              ctx,
+              { epoch, scope },
+              text,
+              submitted,
+            ),
+          }
+        : { wire };
     }
     ctx.stagedToolOutputs.delete(original);
     const stale = () => !this.activeOutputEpoch(ctx, plan.epoch, plan.scope);
@@ -1413,22 +1448,25 @@ export class Runtime {
       // concurrent tool may finish encoding while the first awaits its receipt.
       if (variant.reserve && !variant.reserve()) continue;
       if (!commit) return { wire };
-      const receipt = randomUUID();
-      let pending = ctx.toolOutputReceipts;
-      if (pending?.epoch !== plan.epoch)
-        pending = ctx.toolOutputReceipts = {
-          epoch: plan.epoch,
-          entries: new Map(),
-        };
-      pending.entries.set(receipt, {
-        digest: createHash("sha256").update(text).digest("hex"),
-        scope: plan.scope,
-        commit,
-      });
-      return { wire, receipt };
+      return {
+        wire,
+        receipt: this.stageOutputReceipt(ctx, plan, text, commit),
+      };
     }
 
     throw Error("TOOL_OUTPUT_INCOMPLETE");
+  }
+  stageOutputReceipt(ctx, { epoch, scope }, text, commit) {
+    const receipt = randomUUID();
+    let pending = ctx.toolOutputReceipts;
+    if (pending?.epoch !== epoch)
+      pending = ctx.toolOutputReceipts = { epoch, entries: new Map() };
+    pending.entries.set(receipt, {
+      digest: createHash("sha256").update(text).digest("hex"),
+      scope,
+      commit,
+    });
+    return receipt;
   }
   commitToolOutput(ctx, receipt, observedText) {
     if (!receipt || typeof observedText !== "string") return false;
@@ -1816,6 +1854,7 @@ export class Runtime {
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.projectWork.close();
     this.desktopVisits.reset?.();
     this.configDrain?.controller.abort(Error("RUNTIME_CLOSING"));
     this.updates?.close();

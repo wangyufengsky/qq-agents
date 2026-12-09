@@ -255,6 +255,19 @@ test("inventory and startup preserve a partial legacy installation and allow pre
 
 test("consistent cuts share an installation and retries cannot re-pair or start a staged world", async (t) => {
   const f = setup(t);
+  const locker = path.join("project-work", "agent-0", "fixture-workspace");
+  fs.mkdirSync(path.join(f.data, locker, "files"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.data, locker, "owner.json"),
+    "fixture-workspace-owner",
+  );
+  fs.writeFileSync(
+    path.join(f.data, locker, "files", "clock.html"),
+    "fixture-clock",
+  );
+  const other = path.join(f.data, "project-work-models");
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, "fixture-profile"), "model-side fixture");
   const first = await snapshotWorldSource(f);
   const second = await snapshotWorldSource({
     ...f,
@@ -268,6 +281,24 @@ test("consistent cuts share an installation and retries cannot re-pair or start 
   };
   const stage = await stageWorldCut(options);
   assert.equal(stage.phase, "staged");
+  assert.equal(
+    fs.readFileSync(
+      path.join(options.destination, locker, "owner.json"),
+      "utf8",
+    ),
+    "fixture-workspace-owner",
+  );
+  assert.equal(
+    fs.readFileSync(
+      path.join(options.destination, locker, "files", "clock.html"),
+      "utf8",
+    ),
+    "fixture-clock",
+  );
+  assert.equal(
+    fs.existsSync(path.join(options.destination, "project-work-models")),
+    false,
+  );
   assert.equal(stage.worldId, first.worldId);
   assert.deepEqual(await stageWorldCut(options), stage);
   const configFile = path.join(options.destination, "config.json");
@@ -830,3 +861,66 @@ test("retirement can resume, source drift prevents publication, and an open worl
   );
   assert.throws(() => selectedWorldPaths(f.data), /MIGRATION_CONFLICT/);
 });
+
+test(
+  "world migration preserves project executables and relative links within the same workspace",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = setup(t);
+    const workspace = path.join(
+      "project-work",
+      "agent-0",
+      "fixture-workspace",
+      "files",
+    );
+    const files = path.join(f.data, workspace);
+    fs.mkdirSync(path.join(files, "scripts"), { recursive: true });
+    fs.writeFileSync(
+      path.join(files, "scripts", "build.sh"),
+      "#!/bin/sh\nprintf 'fixture build'\n",
+      { mode: 0o700 },
+    );
+    fs.symlinkSync("scripts/build.sh", path.join(files, "build"));
+    const external = path.join(f.base, "outside.txt");
+    fs.writeFileSync(external, "outside fixture");
+    const bad = path.join(files, "outside");
+    fs.symlinkSync(path.relative(files, external), bad);
+    await assert.rejects(
+      snapshotWorldSource({
+        ...f,
+        destination: path.join(f.base, "invalid-cut"),
+      }),
+      /BACKUP_INTEGRITY_FAILED/,
+    );
+    fs.unlinkSync(bad);
+    await snapshotWorldSource(f);
+    await verifyWorldCut(f.destination);
+    const stage = path.join(f.base, "candidate");
+    await stageWorldCut({ snapshot: f.destination, destination: stage });
+    const restored = path.join(stage, workspace);
+    assert.equal(
+      fs.statSync(path.join(restored, "scripts", "build.sh")).mode & 0o777,
+      0o700,
+    );
+    assert.equal(
+      fs.readlinkSync(path.join(restored, "build")),
+      "scripts/build.sh",
+    );
+    assert.equal(
+      execFileSync(path.join(restored, "build"), { encoding: "utf8" }),
+      "fixture build",
+    );
+    const manifestPath = path.join(
+      f.destination,
+      "resources",
+      workspace,
+      "scripts",
+      "build.sh",
+    );
+    fs.chmodSync(manifestPath, 0o600);
+    await assert.rejects(
+      verifyWorldCut(f.destination),
+      /BACKUP_INTEGRITY_FAILED/,
+    );
+  },
+);

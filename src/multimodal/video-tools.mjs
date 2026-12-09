@@ -450,7 +450,7 @@ export async function videoTool(runtime, ctx, _name, args) {
           ctx.agentId,
           runtime.desktopVisits.live?.visits.get(ctx.agentId),
         );
-      else if (sourceRow)
+      else if (sourceRow) {
         rememberQqVideo(
           runtime,
           ctx,
@@ -459,6 +459,8 @@ export async function videoTool(runtime, ctx, _name, args) {
           origin.key,
           duration,
         );
+        runtime.projectWork?.recordReadSources(ctx, [sourceRow.id]);
+      }
       return true;
     };
     const result = {

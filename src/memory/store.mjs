@@ -63,6 +63,7 @@ import { migrateMessageIds, observeKnownMessage } from "./message-ids.mjs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
+import { initializeProjectWork } from "./project-work.mjs";
 import {
   createDraftTables,
   MEMORY_DRAFT_SCHEMA_VERSION,
@@ -225,6 +226,7 @@ export class MemoryStore {
       initializeDesktopObservationSummaries(this.db);
       this.due = new ConversationDue(this.db);
       this.transaction(() => {
+        initializeProjectWork(this.db);
         this.due.initialize();
         const hadDreamPurge = this.db
           .prepare(

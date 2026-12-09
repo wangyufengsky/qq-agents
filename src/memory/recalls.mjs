@@ -46,3 +46,18 @@ export function recallNoticeSource(db, row) {
 export function hasRecallNotice(db, row) {
   return recallNoticeSource(db, row) !== null;
 }
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {any} row */
+export function messageWithdrawal(db, row) {
+  if (row.status === "recalled")
+    return { eventId: row.id, at: row.observed_at };
+  if (
+    row.kind === "message.received" &&
+    row.direction === "in" &&
+    row.message_id
+  )
+    return recallNoticeSource(db, row);
+  if (row.kind === "message.sent")
+    return recallAnnotation(db, row.agent_id, row.id).recalled || null;
+  return null;
+}

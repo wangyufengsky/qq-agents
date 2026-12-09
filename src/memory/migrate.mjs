@@ -8,6 +8,7 @@ import { QQDraftStore } from "./qq-drafts.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 export { inspectLegacy, importLegacy } from "./legacy-import.mjs";
 import { INPUT_EXPORT_TABLES, validateExport } from "./export-format.mjs";
+import { PROJECT_WORK_TABLES } from "./project-work.mjs";
 import { validateRestoredWorldIntention } from "./world-intentions.mjs";
 import { validateRestoredCreativeIntention } from "./creative-intentions.mjs";
 import {
@@ -33,7 +34,9 @@ export function restoreExport(
   const archivedScopes = validateArchivedInputScopes(data);
   if (
     Object.hasOwn(data.tables, "qq_drafts") !==
-    Object.hasOwn(data.tables, "qq_draft_items")
+      Object.hasOwn(data.tables, "qq_draft_items") ||
+    Object.hasOwn(data.tables, PROJECT_WORK_TABLES[0]) !==
+      Object.hasOwn(data.tables, PROJECT_WORK_TABLES[1])
   )
     throw Error("EXPORT_INTEGRITY_FAILED");
   /** @type {Record<string,string[]>} */
@@ -110,6 +113,17 @@ export function restoreExport(
     moods: ["agent_id", "id", "value"],
     person_items: ["agent_id", "id", "value"],
     projects: ["agent_id", "id", "value"],
+    project_work_runs: [
+      "agent_id",
+      "id",
+      "project_id",
+      "origin_key",
+      "request_id",
+      "state",
+      "occupied",
+      "value",
+    ],
+    project_work_deliveries: ["agent_id", "run_id", "file_id", "value"],
     memory_corrections: ["agent_id", "id", "value"],
     activity_history: ["agent_id", "project_id", "revision", "value"],
     creative_intentions: ["agent_id", "id", "value"],
@@ -234,6 +248,22 @@ export function restoreExport(
         }
         if (table === "deliveries" && row.status === "pending")
           row.status = "unknown";
+        if (table === "project_work_runs") {
+          const {
+            session: _session,
+            workspaceGeneration: _generation,
+            ...history
+          } = JSON.parse(row.value);
+          if (["queued", "running"].includes(row.state))
+            row.state = "interrupted";
+          row.occupied = 0;
+          row.value = JSON.stringify({
+            ...history,
+            state: row.state,
+            historyOnly: true,
+            deliveryState: "withheld",
+          });
+        }
         // An agent export transports history, not authority to publish from this instance.
         if (
           table === "qzone_approvals" &&
@@ -264,6 +294,7 @@ export function restoreExport(
           const state = JSON.parse(row.value);
           // Local acknowledgement/repair credentials belong to the original installation.
           delete state.readCheckpointReceipts;
+          delete state.projectWorkInbox;
           if (
             /^(group|private):/.test(row.conversation) &&
             (state.inputReviewFromSeq !== undefined ||

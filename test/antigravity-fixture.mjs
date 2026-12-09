@@ -235,6 +235,19 @@ if (args.includes("conversations") && args.includes("list")) {
     }
     responseStep();
     event(result);
+  } else if (mode === "inline-source-output") {
+    const { name, arguments: toolArgs } = JSON.parse(
+      process.env.AGY_FIXTURE_TOOL,
+    );
+    const response = await fetch(endpoint + "/call", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name, arguments: toolArgs }),
+    });
+    if (!response.ok) throw Error("TOOL_FAILED");
+    await response.json();
+    responseStep();
+    event(result);
   } else if (mode === "schema-error") {
     const response = await call("probe");
     const error = JSON.parse((await response.json()).content[0].text);

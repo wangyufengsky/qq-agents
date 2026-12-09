@@ -99,6 +99,10 @@ test("recall confirms an owned sent message by record ID; keeps original and pro
     "（你已撤回）",
   );
   assert.equal(
+    replay.items.find((x) => x.id === original.recordId).body,
+    undefined,
+  );
+  assert.equal(
     f.mem.view({ id: original.recordId }).recallNotice,
     "（你已撤回）",
   );

@@ -15,6 +15,7 @@ export const backendCapabilities = (type) =>
   ] || { compaction: false, imageGeneration: false };
 
 export const DEFAULT_ANTIGRAVITY_PROTOCOL = "acp";
+export const ACP_INLINE_RESULT_BYTES = 8192;
 
 /** @param {any} backend */
 export function supportsMessageImages(backend) {

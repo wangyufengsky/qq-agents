@@ -89,7 +89,11 @@ const SEARCH_RESULTS = 20,
 // The query is escaped into a literal pattern: no user-controlled regex syntax
 // reaches the engine, so matching stays linear and cannot backtrack.
 export function searchFileText(files, agentId, fileId, options = {}) {
-  const { offset = 0, maxBytes = 50 * 1024 * 1024 } = options;
+  const {
+    offset = 0,
+    maxBytes = 50 * 1024 * 1024,
+    limit = SEARCH_RESULTS,
+  } = options;
   const query = typeof options.query === "string" ? options.query : "";
   if (!query.trim() || query.length > 200)
     throw Error("FILE_SEARCH_QUERY_INVALID");
@@ -107,7 +111,7 @@ export function searchFileText(files, agentId, fileId, options = {}) {
     match;
   while (count < SEARCH_COUNT_LIMIT && (match = pattern.exec(text))) {
     count++;
-    if (matches.length === SEARCH_RESULTS) continue;
+    if (matches.length === limit) continue;
     const at = match.index,
       end = at + match[0].length;
     // Lines are counted once, forward from the previous hit, so the whole

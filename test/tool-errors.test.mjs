@@ -79,3 +79,32 @@ test("argument diagnostics show schema paths, array indexes, union branches and 
     ),
   );
 });
+
+test("registered project work errors give specific tool recovery guidance", async () => {
+  const { knownErrorCodes } = await import("../src/core/error-codes.mjs");
+  const cues = {
+    PROJECT_WORK_DENIED: /本轮可信来信.*sourceEventId/,
+    PROJECT_WORK_REQUEST_CONFLICT: /requestId.*已有工作/,
+    PROJECT_WORK_BUSY: /exitUnverified.*stop/,
+    PROJECT_WORK_DISABLED: /启用/,
+    PROJECT_WORK_BACKEND_UNSUPPORTED: /隔离环境/,
+    PROJECT_WORK_RESULT_INVALID: /结果不完整/,
+    PROJECT_WORK_ARTIFACT_LIMIT: /上限/,
+    PROJECT_WORK_WORKSPACE_MISSING: /目录缺失.*parentRunId/,
+    PROJECT_WORK_WORKSPACE_UNVERIFIED: /归属无法核实.*parentRunId/,
+    PROJECT_WORK_INPUTS_REVOKED: /撤权.*parentRunId/,
+  };
+  const registered = [...knownErrorCodes].filter((code) =>
+    code.startsWith("PROJECT_WORK_"),
+  );
+  assert.deepEqual(new Set(registered), new Set(Object.keys(cues)));
+  for (const code of registered) {
+    const found = safeToolFailure(Error(code));
+    assert.equal(found.code, code);
+    assert.match(found.hint, cues[code]);
+    assert.notEqual(
+      found.hint,
+      safeToolFailure(Error("DELIVERY_UNKNOWN")).hint,
+    );
+  }
+});

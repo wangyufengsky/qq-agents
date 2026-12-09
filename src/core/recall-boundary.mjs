@@ -12,7 +12,11 @@ import {
 } from "../memory/world-experience.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { residentSpeechWasPresented } from "../gaia/resident-signals.mjs";
-import { hasRecallNotice } from "../memory/recalls.mjs";
+import {
+  hasRecallNotice,
+  messageWithdrawal,
+  RECALL_NOTICE_BODY,
+} from "../memory/recalls.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import { socialSources, socialRecordSources } from "./social-protection.mjs";
 import {
@@ -20,6 +24,7 @@ import {
   PEER_QZONE_NOTICE,
 } from "./peer-qzone-protection.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
+import { isProjectWork } from "./functional-agents.mjs";
 
 // Boundary checks run per row and per referenced ID; compile each query once.
 const statements = new WeakMap();
@@ -72,7 +77,11 @@ function functionalEventProjection(row) {
 
 // This is a read boundary, not declassification. Stored records and the
 // protection of any context that already saw them remain unchanged.
-export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
+export function recallBoundary(
+  runtime,
+  ctx,
+  { publicOnly = false, redactWithdrawn = false } = {},
+) {
   const functional = ctx.runtimeKind === "functional-agent";
   publicOnly ||= functional;
   const privileged = !publicOnly && !!runtime.protectedWork?.context(ctx);
@@ -209,6 +218,20 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     return !worldSourcesCurrent.get(id);
   }
   function allowed(row) {
+    return (
+      (!row?.fileId ||
+        !runtime.projectWork ||
+        runtime.projectWork.fileAllowed(ctx, row)) &&
+      sourcesAllowed(row)
+    );
+  }
+  function sourcesAllowed(row) {
+    if (
+      isProjectWork(ctx.conversation) ||
+      isProjectWork(row?.conversation) ||
+      isProjectWork(row?.writtenIn?.conversation)
+    )
+      return false;
     if (
       row?.reminder &&
       row.target &&
@@ -302,6 +325,36 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       ].some(restricted) && !ids.some(protectedId)
     );
   }
+  function redactMessage(row) {
+    if (
+      !row.id ||
+      (row.status === "recalled" &&
+        row.recallNotice === RECALL_NOTICE_BODY &&
+        !row.body &&
+        !row.scene)
+    )
+      return row;
+    const db = runtime.memory.db;
+    const stored = prepared(
+      db,
+      "SELECT * FROM events WHERE agent_id=? AND id=?",
+    ).get(ctx.agentId, row.id);
+    const recalled = stored && messageWithdrawal(db, stored);
+    return recalled
+      ? {
+          id: row.id,
+          seq: stored.seq,
+          type: stored.kind,
+          conversation: stored.conversation,
+          direction: stored.direction,
+          occurredAt: stored.occurred_at,
+          status: "recalled",
+          recalled,
+          recallNotice: RECALL_NOTICE_BODY,
+        }
+      : row;
+  }
+
   function project(row) {
     if (!allowed(row)) return null;
     if (functional)
@@ -309,6 +362,10 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
         ...row,
         ...(row.conversation === "@gaia" && { sourceKind: "world-experience" }),
       });
+    if (redactWithdrawn) {
+      const record = redactMessage(row);
+      if (record !== row) return record;
+    }
     // Scene projections omit protection metadata. Check their durable source
     // IDs too, and withhold the whole scene (including participant summaries).
     if (
@@ -322,10 +379,23 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
       const { scene: _scene, ...safe } = row;
       return { ...safe, sceneWithheld: true };
     }
+    if (redactWithdrawn && row.scene) {
+      const { messages: sceneMessages = [], quoted: sceneQuotes = [] } =
+        row.scene;
+      const messages = sceneMessages.map(redactMessage);
+      const quoted = sceneQuotes.map(redactMessage);
+      if (
+        messages.some((item, i) => item !== sceneMessages[i]) ||
+        quoted.some((item, i) => item !== sceneQuotes[i])
+      )
+        return { ...row, scene: { ...row.scene, messages, quoted } };
+    }
     return row;
   }
   return {
     allowed,
+    // Project input verification checks its saved delivery grant separately.
+    sourcesAllowed,
     project,
     assert(row) {
       if (!allowed(row)) throw Error("RECALL_SOURCE_NOT_ALLOWED");
@@ -342,8 +412,8 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
   };
 }
 
-export function recallPage(runtime, ctx, page) {
-  const boundary = recallBoundary(runtime, ctx);
+export function recallPage(runtime, ctx, page, options) {
+  const boundary = recallBoundary(runtime, ctx, options);
   const items = boundary.rows(page.items || []);
   const diaries = page.diaries && boundary.rows(page.diaries);
   const withheld =

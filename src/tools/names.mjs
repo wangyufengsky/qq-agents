@@ -116,6 +116,7 @@ export const TOOL_NAMES = Object.freeze([
   "file_delete",
   "file_import",
   "qq_send_file",
+  "project_work",
   "image_save",
   "media_list",
   "video_read",

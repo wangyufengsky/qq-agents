@@ -279,6 +279,12 @@ export function toolAvailable(
   config,
   unifiedDesktop = false,
 ) {
+  if (conversation.startsWith("@project-work:")) return false;
+  if (name === "project_work")
+    return (
+      agent.files.enabled &&
+      agent.ownerIds.some((id) => conversation === `private:${id}`)
+    );
   if (conversation === WORLD) {
     if (
       !config?.gaia?.avatarRoles.includes(agent.id) ||

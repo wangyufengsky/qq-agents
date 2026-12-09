@@ -196,6 +196,12 @@ async function showProjectDetail(
   };
   root.querySelector("[data-project-refresh]").onclick = () =>
     action(() => renderProjects());
+  if (!p.activity && p.status === "active" && p.revision) {
+    const panel = document.createElement("section");
+    panel.className = "card";
+    root.querySelector(".project-columns").before(panel);
+    void loadProjectWork(panel, agentId, p.id, active);
+  }
   bindProjectFiles(root, agentId, files);
   bindProjectParticipation(
     root.querySelector("#project-participation"),
@@ -244,6 +250,120 @@ async function showProjectDetail(
       p.id,
       files.filter((f) => f.readable).map((f) => ["file:" + f.fileId, f.name]),
     );
+}
+
+async function loadProjectWork(panel, agentId, projectId, active) {
+  const endpoint = "/api/project/work";
+  const target = { agentId, projectId };
+  const status = {
+    queued: "工作中",
+    running: "工作中",
+    done: "空闲",
+    stopped: "已停止",
+    failed: "失败",
+    interrupted: "已中断",
+  };
+  try {
+    const { enabled, revision, supported, latest } = await api(
+      endpoint + "?" + new URLSearchParams(target),
+    );
+    if (!active()) return;
+    const running = latest && ["queued", "running"].includes(latest.state);
+    const busy = running || latest?.exitUnverified;
+    const label = latest?.exitUnverified
+      ? "等待确认执行器退出"
+      : status[latest?.state] || "空闲";
+    const checks = latest?.checks ?? [];
+    const changes = latest?.changes ?? [];
+    const artifactFailures = latest?.artifactFailures ?? [];
+    const files = (latest?.artifacts ?? []).map((file) => ({
+      ...file,
+      readable: /\.(txt|md|csv|json|tsv|log|xml|yaml|yml)$/i.test(file.name),
+    }));
+    panel.innerHTML = `<div class="project-head"><h2>独立工作</h2><span class="pill">${esc(label)}</span></div>
+      <div class="toolbar"><label><input type="checkbox" data-work-enabled ${enabled ? "checked" : ""}> 启用独立工作</label>${latest?.canStop ? `<button type="button" data-work-stop>${latest.exitUnverified ? "复核退出" : "停止"}</button>` : ""}</div>
+      ${supported ? `<form class="toolbar" data-work-task><input name="instruction" aria-label="工作要求" placeholder="写一句工作要求" maxlength="4000" required ${busy || !enabled ? "disabled" : ""}><button ${busy || !enabled ? "disabled" : ""}>${latest && !latest.historyOnly ? "继续" : "开始"}</button>${latest && !latest.historyOnly && !busy && enabled ? '<button type="submit" data-work-new>从新工作区开始</button>' : ""}</form>` : '<p class="hint">当前后端尚无已验证的项目工作隔离环境。</p>'}
+      ${latest?.summary ? `<article><p>${esc(latest.summary)}${latest.resetSession ? " 已新建工作会话。" : ""}</p>${checks.length ? "<details data-work-checks><summary>命令退出码</summary></details>" : ""}<div data-work-files></div></article>` : ""}
+      ${artifactFailures.length ? '<ul data-work-failures aria-label="未登记的附件"></ul>' : ""}
+      ${changes.length ? '<ul data-work-changes aria-label="改动文件"></ul>' : ""}
+      ${latest?.createdAt ? `<details><summary>运行记录</summary><p>${esc(projectDate(latest.createdAt))} · 已提交</p>${latest.finishedAt ? `<p>${esc(projectDate(latest.finishedAt))} · ${esc(label)}</p>` : ""}</details>` : ""}`;
+    const post = async (actionName, data) => {
+      await api(endpoint, { ...target, action: actionName, ...data });
+      if (active()) await loadProjectWork(panel, agentId, projectId, active);
+    };
+    panel.querySelector("[data-work-enabled]").onchange = ({ target: input }) =>
+      action(() => post("toggle", { enabled: input.checked, revision }));
+    const stop = panel.querySelector("[data-work-stop]");
+    if (stop)
+      stop.onclick = () =>
+        action(() => post("stop", { workId: latest.workId }));
+    const form = panel.querySelector("[data-work-task]");
+    if (form)
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        const input = form.elements.instruction;
+        const instruction = input.value.trim();
+        if (!instruction) return;
+        const parentRunId =
+          latest?.historyOnly || event.submitter?.hasAttribute("data-work-new")
+            ? undefined
+            : latest?.workId;
+        const request = JSON.stringify([instruction, parentRunId]);
+        if (input.dataset.requestText !== request) {
+          input.dataset.requestText = request;
+          input.dataset.requestId = crypto.randomUUID();
+        }
+        action(() =>
+          post("submit", {
+            instruction,
+            requestId: input.dataset.requestId,
+            parentRunId,
+          }),
+        );
+      };
+    for (const { name, exitCode } of checks) {
+      const row = document.createElement("p");
+      row.textContent = `${name} · 退出码 ${exitCode}`;
+      panel.querySelector("[data-work-checks]").append(row);
+    }
+    for (const { item, code } of artifactFailures) {
+      const row = document.createElement("li");
+      row.textContent = `附件 ${item} 未登记 · ${code}`;
+      panel.querySelector("[data-work-failures]").append(row);
+    }
+    for (const file of files) {
+      const row = document.createElement("div");
+      row.className = "project-file";
+      const name = document.createElement("span");
+      name.textContent = file.relativePath ?? file.name;
+      row.append(name);
+      if (file.readable) {
+        const read = document.createElement("button");
+        read.textContent = "在线阅读";
+        read.onclick = () => action(() => openDocument(agentId, file.fileId));
+        row.append(read);
+      }
+      const download = document.createElement("button");
+      download.textContent = "下载";
+      download.onclick = () =>
+        action(() => downloadDocument(agentId, file.fileId, file.name));
+      row.append(download);
+      panel.querySelector("[data-work-files]").append(row);
+    }
+    for (const file of changes) {
+      const row = document.createElement("li");
+      row.className = "project-clamp";
+      row.textContent = row.title = file;
+      panel.querySelector("[data-work-changes]").append(row);
+    }
+    if (running)
+      setTimeout(() => {
+        if (active() && panel.isConnected)
+          void loadProjectWork(panel, agentId, projectId, active);
+      }, 1500);
+  } catch {
+    if (active()) panel.textContent = "暂时无法读取项目工作。";
+  }
 }
 async function loadProjectDraft(
   container,

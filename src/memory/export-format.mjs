@@ -2,6 +2,7 @@
 import { DREAM_TABLES } from "../dream/schema.mjs";
 import { createHash } from "node:crypto";
 import { INPUT_VERSION_ALGORITHM } from "./input-state.mjs";
+import { PROJECT_WORK_TABLES } from "./project-work.mjs";
 
 // The ordering is part of the v2 checksum contract and of restore dependencies.
 const V2_TABLES = [
@@ -40,6 +41,7 @@ const ADDED_AFTER_V3 = [
   "creative_intentions",
   "world_intentions",
   "world_intention_revisions",
+  ...PROJECT_WORK_TABLES,
 ];
 export const EXPORT_TABLES = [
   ...V2_TABLES,

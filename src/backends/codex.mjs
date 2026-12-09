@@ -77,6 +77,11 @@ function codexToolOutput(id, result) {
   return {
     wire: { id, result: { success: !result.isError, contentItems } },
     text: codexToolText(contentItems),
+    imageDelivered:
+      !result.isError &&
+      contentItems.some(
+        (/** @type {any} */ item) => item.type === "inputImage",
+      ),
   };
 }
 

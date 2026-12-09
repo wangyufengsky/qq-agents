@@ -29,6 +29,7 @@ import { appDefinitions, appTool } from "../apps/tools.mjs";
 import { githubDefinitions, githubTool } from "../github/tools.mjs";
 import { mindDefinitions, mindTool } from "./mind.mjs";
 import { fileDefinitions, fileTool } from "./file-tools.mjs";
+import { projectWorkDefinitions, projectWorkTool } from "./project-work.mjs";
 import { savedMediaDefinitions, savedMediaTool } from "./saved-media.mjs";
 import { screenshotDefinitions, screenshotTool } from "./screenshots.mjs";
 import { legacyDefinitions, legacyTool } from "./legacy.mjs";
@@ -119,6 +120,7 @@ for (const [group, dispatch] of [
   [githubDefinitions, githubTool],
   [mindDefinitions, mindTool],
   [fileDefinitions, fileTool],
+  [projectWorkDefinitions, projectWorkTool],
   [savedMediaDefinitions, savedMediaTool],
   [screenshotDefinitions, screenshotTool],
   [legacyDefinitions, legacyTool],

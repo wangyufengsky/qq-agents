@@ -914,3 +914,215 @@ test("Antigravity ACP keeps a draft review inline and submits only after the las
   } while (offset !== null);
   assert.equal(read.readThroughSeq, source.seq);
 });
+
+test("Antigravity ACP confirms source-bearing text only within the inline budget", async (t) => {
+  const { FileStore } = await import("../src/tools/files.mjs");
+  const cfg = config(1);
+  cfg.agents[0].ownerIds = ["30000"];
+  cfg.agents[0].files.enabled = true;
+  cfg.agents[0].tools.push("file_read", "memory_related");
+  cfg.backends[0] = validateConfig({
+    ...cfg,
+    backends: [
+      {
+        id: "fixture",
+        label: "Fixture",
+        type: "antigravity",
+        cliProtocol: "acp",
+      },
+    ],
+  }).backends[0];
+  const { runtime, root, store, cleanup } = outputFixture(t, { cfg });
+  const ctx = runtime.makeContext("agent-0", "private:30000");
+  const files = (runtime.files = new FileStore(root + "/files"));
+  const source = store.bind(ctx.agentId).append({
+    conversation: ctx.conversation,
+    connectionId: "qq-0",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    body: "合成附件",
+    dedupe: "inline-source-attachment",
+    senderId: "30000",
+    messageId: "101",
+    payload: { trustedInput: true, accountId: "10000" },
+  });
+  const body = "合".repeat(4000);
+  const { fileId } = files.put(
+    ctx.agentId,
+    Buffer.from(body),
+    "fixture.txt",
+    runtime.agent(ctx.agentId).files,
+    {
+      kind: "qq-attachment",
+      conversation: ctx.conversation,
+      eventId: source.id,
+    },
+  );
+  let request;
+  const children = [];
+  const backend = new AntigravityBackend(cfg.backends[0], cfg.agents[0], {
+    root,
+    spawn: (_command, args, options) => {
+      const child = spawnFixture(
+        process.execPath,
+        [repo + "/test/antigravity-fixture.mjs", ...args],
+        {
+          ...options,
+          env: {
+            ...options.env,
+            AGY_FIXTURE_MODE: "inline-source-output",
+            AGY_FIXTURE_TOOL: JSON.stringify(request),
+          },
+        },
+      );
+      children.push(child);
+      return child.child;
+    },
+  });
+  cleanup.defer(async () => {
+    try {
+      await backend.close();
+    } finally {
+      await Promise.all(children.map((child) => child.close()));
+    }
+  });
+  const read = async (name, toolArgs, oversized = false) => {
+    request = { name, arguments: toolArgs };
+    let delivered;
+    await backend.run({
+      conversation: ctx.conversation,
+      prompt: "synthetic",
+      instructions: "synthetic",
+      tools: [
+        { name, description: "synthetic", inputSchema: { type: "object" } },
+      ],
+      signal: ctx.controller.signal,
+      saveSession: () => {},
+      callTool: (_name, args) => {
+        if (!oversized)
+          return runtime.callTool(ctx, name, args, { deferInput: true });
+        const result = { text: body };
+        runtime.stageToolInput(
+          ctx,
+          result,
+          () => assert.fail("oversized body was recorded"),
+          [],
+        );
+        return result;
+      },
+      finalizeToolOutput: (value, options) =>
+        runtime.finalizeToolOutput(ctx, value, options),
+      commitToolOutput: (receipt, text) => {
+        delivered = { receipt, text };
+        return runtime.commitToolOutput(ctx, receipt, text);
+      },
+    });
+    assert(delivered);
+    assert(
+      Buffer.byteLength(
+        JSON.stringify({
+          content: [{ type: "text", text: delivered.text }],
+        }),
+      ) <= 8192,
+    );
+    return { receipt: delivered.receipt, result: JSON.parse(delivered.text) };
+  };
+  for (const tool of ["file_read", "memory_search", "memory_related"]) {
+    const { receipt, result } = await read(tool, {}, true);
+    assert.equal(receipt, undefined);
+    assert.equal(result.code, "TOOL_OUTPUT_INCOMPLETE");
+  }
+  assert.deepEqual([...ctx.projectWorkReadIds], []);
+  let text = "";
+  let offset = 0;
+  do {
+    const { receipt, result } = await read("file_read", {
+      fileId,
+      offset,
+      maxChars: 8000,
+    });
+    assert(receipt);
+    text += result.text;
+    offset = result.nextOffset;
+  } while (offset !== null);
+  assert.equal(text, body);
+  assert.deepEqual([...ctx.projectWorkReadIds], [source.id]);
+
+  const memory = store.bind(ctx.agentId);
+  const messages = Array.from({ length: 6 }, (_, index) =>
+    memory.append({
+      conversation: ctx.conversation,
+      connectionId: "qq-0",
+      kind: "message.received",
+      direction: "in",
+      status: "observed",
+      origin: "live",
+      body: `花园线索 ${index}。`,
+      senderId: "30000",
+      occurredAt: `2026-01-02T00:00:0${index}Z`,
+      messageId: String(110 + index),
+      dedupe: `inline-memory-${index}`,
+      payload: {
+        trustedInput: true,
+        accountId: "10000",
+        timeKnown: true,
+        segments: [{ type: "reply", data: { id: "101" } }],
+      },
+    }),
+  );
+  const diaries = Array.from({ length: 3 }, (_, index) =>
+    memory.diaryWrite({ title: `花园线索 ${index}`, body: "花圃随笔。" }),
+  );
+  const seenMessages = [];
+  const seenDiaries = [];
+  let search = { query: "花园线索", limit: 3 };
+  for (
+    let page = 0;
+    search && page < messages.length + diaries.length;
+    page++
+  ) {
+    const { receipt, result } = await read("memory_search", search);
+    if (result.items.length) {
+      assert(receipt);
+      for (const item of result.items) {
+        assert.match(item.body, /花园线索/);
+        assert(item.scene.messages.length > 0);
+        assert(ctx.projectWorkReadIds.has(item.id));
+        seenMessages.push(item.id);
+      }
+    }
+    for (const diary of result.diaries) {
+      assert.equal(diary.body, "花圃随笔。");
+      seenDiaries.push(diary.id);
+    }
+    if (page === 0) assert(result.items.length && result.diaries.length);
+    search = result.continueWith?.arguments;
+  }
+  assert.equal(search, undefined);
+  assert.deepEqual(seenMessages, messages.map(({ id }) => id).reverse());
+  assert.deepEqual(seenDiaries.sort(), diaries.map(({ id }) => id).sort());
+
+  const relatedIds = [];
+  let afterSeq = 0;
+  do {
+    const { receipt, result } = await read("memory_related", {
+      id: source.id,
+      limit: 2,
+      afterSeq,
+    });
+    assert(receipt);
+    for (const { record, links } of result.items) {
+      assert.match(record.body, /花园线索/);
+      assert(links.some(({ toId }) => toId === source.id));
+      relatedIds.push(record.id);
+    }
+    if (result.nextAfterSeq !== null) assert(result.nextAfterSeq > afterSeq);
+    afterSeq = result.nextAfterSeq;
+  } while (afterSeq !== null);
+  assert.deepEqual(
+    relatedIds,
+    messages.map(({ id }) => id),
+  );
+});

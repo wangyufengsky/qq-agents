@@ -1,0 +1,1243 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { ProjectWorkStore } from "../memory/project-work.mjs";
+import { hasRecallNotice, recallAnnotation } from "../memory/recalls.mjs";
+import {
+  isProjectWork,
+  projectWorkBackend,
+  PROJECT_WORK_PREFIX,
+} from "./functional-agents.mjs";
+import { currentHumanRequest } from "./input-progress.mjs";
+import { liveInput } from "./live-input.mjs";
+import { allowed } from "./policy.mjs";
+import { knownErrorCodes } from "./error-codes.mjs";
+import { prepared, recallBoundary } from "./recall-boundary.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
+import { containsCredential } from "./secrets.mjs";
+import { quotedMessage, references } from "./person-cards.mjs";
+
+const hash = (value) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const fileId = z.string().regex(/^[a-f0-9]{64}$/);
+const maxArtifactBytes = 2 * 1024 * 1024;
+const maxArtifacts = 5;
+export const projectWorkTask = z.strictObject({
+  projectId: z.uuid(),
+  parentRunId: z.uuid().optional(),
+  instruction: z.string().trim().min(1).max(4000),
+  inputs: z.array(fileId).max(5).default([]),
+  requestId: z.string().min(1).max(200),
+});
+const workOutput = z.object({
+  summary: z.string().trim().optional().catch(undefined),
+  artifacts: z.array(z.unknown()).optional().catch(undefined),
+  text: z.string().optional().catch(undefined),
+  session: z.string().min(1).max(400).optional(),
+});
+
+function combineSources(...lists) {
+  return [
+    ...new Map(
+      lists.flat().map((source) => [JSON.stringify(source), source]),
+    ).values(),
+  ];
+}
+
+export class ProjectWork {
+  constructor(runtime, runnerFor, { timeoutMs = 300000, reap } = {}) {
+    this.runtime = runtime;
+    this.store = new ProjectWorkStore(runtime.memory);
+    this.runnerFor = runnerFor;
+    this.reap = reap;
+    this.timeoutMs = timeoutMs;
+    this.active = new Map();
+    this.reconciling = new Map();
+    const { file } = runtime.memory;
+    this.root = path.join(
+      file === ":memory:" ? runtime.installationRoot : path.dirname(file),
+      "project-work",
+    );
+    this.verifiedOrigins = new WeakMap();
+  }
+
+  consoleOrigin(agentId) {
+    this.runtime.agent(agentId);
+    return this.issue({
+      agentId,
+      channel: "console",
+      conversation: "@project-console",
+      requester: "administrator",
+    });
+  }
+
+  qqOrigin(ctx, sourceEventId, extraSourceIds = []) {
+    const role = this.runtime.assertActive(ctx);
+    const ids = [...new Set([sourceEventId, ...extraSourceIds])];
+    const rows = ids.map((id) => currentHumanRequest(this.runtime, ctx, id));
+    const [row] = rows;
+    if (
+      !row ||
+      ctx.conversation !== `private:${row.sender_id}` ||
+      !role.ownerIds.includes(row.sender_id)
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    const connection = this.runtime.connection(row.connection_id);
+    if (
+      rows.some((source) => {
+        if (
+          !source ||
+          source.sender_id !== row.sender_id ||
+          source.connection_id !== row.connection_id
+        )
+          return true;
+        const payload = JSON.parse(source.payload);
+        return (
+          String(payload.accountId ?? payload.raw?.self_id) !==
+          connection.accountId
+        );
+      })
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    return this.issue(
+      {
+        agentId: role.id,
+        channel: "qq",
+        conversation: row.conversation,
+        requester: row.sender_id,
+        sourceEventId: row.id,
+        sourceEventIds: Object.freeze(ids),
+        connectionId: row.connection_id,
+        accountId: connection.accountId,
+      },
+      ctx,
+    );
+  }
+
+  issue(data, ctx) {
+    const origin = Object.freeze({
+      ...data,
+      generation: this.runtime.home.generation(data.agentId),
+    });
+    this.verifiedOrigins.set(origin, ctx);
+    return origin;
+  }
+
+  key(origin) {
+    const { sourceEventId: _, sourceEventIds: __, ...scope } = origin;
+    return hash(scope);
+  }
+
+  current(origin) {
+    const r = this.runtime;
+    try {
+      const role = r.agent(origin.agentId);
+      if (r.home.generation(role.id) !== origin.generation) return false;
+      if (origin.channel === "console")
+        return origin.conversation === "@project-console";
+      if (
+        origin.channel !== "qq" ||
+        role.connectionId !== origin.connectionId ||
+        r.connection(role.connectionId).accountId !== origin.accountId ||
+        origin.conversation !== `private:${origin.requester}` ||
+        !role.ownerIds.includes(origin.requester) ||
+        !allowed(role, origin.conversation, r.config)
+      )
+        return false;
+      const boundary = recallBoundary(r, origin, { publicOnly: true });
+      return (origin.sourceEventIds ?? [origin.sourceEventId]).every((id) => {
+        const row = liveInput(r, role.id, origin.conversation, id);
+        if (!row || row.sender_id !== origin.requester) return false;
+        const payload = JSON.parse(row.payload);
+        return (
+          String(payload.accountId ?? payload.raw?.self_id) ===
+            origin.accountId &&
+          boundary.allowed({
+            id: row.id,
+            conversation: row.conversation,
+            payload,
+          })
+        );
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  project(origin, projectId) {
+    if (!this.verifiedOrigins.has(origin) || !this.current(origin))
+      throw Error("PROJECT_WORK_DENIED");
+    const project = this.runtime.memory
+      .bind(origin.agentId)
+      .identity.project(projectId);
+    if (!project || project.activity) throw Error("RECORD_NOT_FOUND");
+    return project;
+  }
+
+  currentRun(run) {
+    if (!this.current(run.origin)) return false;
+    const project = this.runtime.memory
+      .bind(run.agentId)
+      .identity.project(run.projectId);
+    return (
+      project?.status === "active" &&
+      project.work?.enabled === true &&
+      !project.activity
+    );
+  }
+
+  canExecute(origin) {
+    const r = this.runtime;
+    const role = r.agent(origin.agentId);
+    if (
+      r.closed ||
+      r.updateMaintenance ||
+      r.maintenance.active ||
+      r.config.mode !== "live" ||
+      r.config.globalPaused ||
+      role.paused ||
+      r.reconfiguringAgents.has(role.id)
+    )
+      return false;
+    return (
+      origin.channel === "console" || r.writable(role, origin.conversation)
+    );
+  }
+
+  backend(agentId) {
+    const role = this.runtime.agent(agentId);
+    const config = projectWorkBackend(role, this.runtime.config);
+    const runner = config && this.runnerFor?.(config, role);
+    return (
+      runner && {
+        runner,
+        type: config.type,
+        signature: hash([config, runner.signature]),
+      }
+    );
+  }
+
+  view(origin, projectId) {
+    const project = this.project(origin, projectId);
+    const latest = this.store.latest(
+      origin.agentId,
+      projectId,
+      this.key(origin),
+    );
+    return {
+      enabled: project.work?.enabled === true,
+      revision: project.revision,
+      supported: !!this.backend(origin.agentId),
+      latest: latest ? this.result(latest) : null,
+    };
+  }
+
+  setEnabled(origin, projectId, enabled, expectedRevision) {
+    if (origin.channel !== "console" || typeof enabled !== "boolean")
+      throw Error("PROJECT_WORK_DENIED");
+    const project = this.project(origin, projectId);
+    const result = this.runtime.memory
+      .bind(origin.agentId)
+      .identity.saveProject(
+        {
+          id: project.id,
+          work: { enabled },
+          expectedRevision,
+          homeSnapshotProvenance: project.homeSnapshotProvenance,
+        },
+        { now: this.runtime.now() },
+      );
+    if (!enabled) {
+      for (const { run, controller } of this.active.values())
+        if (run.agentId === origin.agentId && run.projectId === projectId)
+          controller.abort();
+    }
+    return { enabled, revision: result.revision };
+  }
+
+  result(run) {
+    const {
+      workId,
+      projectId,
+      state,
+      createdAt,
+      finishedAt,
+      resetSession,
+      checks,
+      changes,
+      artifactFailures,
+    } = run;
+    const readable = this.resultAllowed(run);
+    const exitUnverified =
+      run.occupied && !["queued", "running"].includes(state);
+    return {
+      workId,
+      projectId,
+      state,
+      createdAt,
+      finishedAt,
+      summary: readable ? run.summary : undefined,
+      artifacts:
+        readable && run.deliveryState === "registered"
+          ? (run.artifacts ?? []).filter(({ fileId }) => {
+              try {
+                const file = this.runtime.files.metadata(run.agentId, fileId);
+                return (
+                  this.store
+                    .deliveries(run.agentId, fileId)
+                    .some((grant) => grant.runId === run.workId) &&
+                  recallBoundary(this.runtime, run.origin).sourcesAllowed(file)
+                );
+              } catch {
+                return false;
+              }
+            })
+          : [],
+      ...(readable && {
+        resetSession,
+        checks,
+        changes,
+        artifactFailures,
+        errorCode: run.errorCode,
+      }),
+      deliveryState: run.deliveryState,
+      exitUnverified,
+      historyOnly: !!run.historyOnly,
+      canStop: this.active.has(workId) || exitUnverified,
+    };
+  }
+
+  recordReadSources(ctx, eventIds) {
+    if (!ctx.projectWorkReadIds) return;
+    const runtime = this.runtime;
+    const event = prepared(
+      runtime.memory.db,
+      `SELECT id FROM events WHERE agent_id=? AND conversation=? AND id=?
+        AND (connection_id='' OR connection_id IS NULL OR connection_id=?)`,
+    );
+    const connectionId = runtime.agent(ctx.agentId).connectionId;
+    for (const id of eventIds)
+      if (
+        typeof id === "string" &&
+        event.get(ctx.agentId, ctx.conversation, id, connectionId)
+      )
+        ctx.projectWorkReadIds.add(id);
+  }
+
+  contextEventIds(origin) {
+    if (origin.channel !== "qq") return [];
+    const r = this.runtime;
+    const ctx = this.verifiedOrigins.get(origin);
+    if (!ctx) throw Error("PROJECT_WORK_DENIED");
+    r.assertActive(ctx);
+    // An independent executor has no protected-work or same-chat exception.
+    if (restrictedSources(r, ctx).restricted)
+      throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    const { agentId, conversation } = origin;
+    const db = r.memory.db;
+    const event = prepared(
+      db,
+      "SELECT * FROM events WHERE agent_id=? AND conversation=? AND id=?",
+    );
+    const ids = new Set(ctx.projectWorkReadIds);
+    for (const id of origin.sourceEventIds) {
+      const request = event.get(agentId, conversation, id);
+      if (!request) throw Error("PROJECT_WORK_DENIED");
+      for (const messageId of references(request).replies) {
+        const quoted = quotedMessage(db, request, messageId);
+        if (quoted) ids.add(quoted.id);
+      }
+    }
+    return [...ids];
+  }
+
+  sourcesCurrent({ origin, readSet, contextEventIds = [] }) {
+    if (!Array.isArray(readSet) || !Array.isArray(contextEventIds))
+      return false;
+    const r = this.runtime;
+    const db = r.memory.db;
+    const boundary = recallBoundary(r, origin, { publicOnly: true });
+    const event = prepared(
+      db,
+      "SELECT * FROM events WHERE agent_id=? AND id=?",
+    );
+    const eventCurrent = (id) => {
+      const row = event.get(origin.agentId, id);
+      return (
+        row &&
+        row.status !== "recalled" &&
+        row.conversation === origin.conversation &&
+        !(row.kind === "message.received" && hasRecallNotice(db, row)) &&
+        !recallAnnotation(db, origin.agentId, id).recalled &&
+        boundary.sourcesAllowed({
+          id: row.id,
+          conversation: row.conversation,
+          payload: JSON.parse(row.payload),
+        })
+      );
+    };
+    return (
+      readSet.every(
+        ({ conversation, eventId, sourceEventId, recordId }) =>
+          (!conversation ||
+            conversation === origin.conversation ||
+            isProjectWork(conversation)) &&
+          [eventId, sourceEventId, recordId]
+            .filter(Boolean)
+            .every(eventCurrent),
+      ) && contextEventIds.every(eventCurrent)
+    );
+  }
+
+  fileAllowed(ctx, meta) {
+    const relations = this.store.deliveries(ctx.agentId, meta.fileId);
+    if (!relations.length)
+      return !(meta.sources ?? []).some(({ kind }) => kind === "project-work");
+    return relations.some((relation) => this.deliveryRun(ctx, relation));
+  }
+
+  deliveryRun(ctx, relation, verifyInputs = true) {
+    const run = this.store.get(ctx.agentId, relation.runId);
+    if (
+      run?.deliveryState === "registered" &&
+      run.origin.conversation === ctx.conversation &&
+      this.currentRun(run) &&
+      this.sourcesCurrent(run) &&
+      (!verifyInputs || this.inputsCurrent(run))
+    )
+      return run;
+  }
+
+  resultAllowed(run) {
+    return (
+      this.currentRun(run) &&
+      this.sourcesCurrent(run) &&
+      this.inputsCurrent(run)
+    );
+  }
+
+  submit(origin, input) {
+    const task = projectWorkTask.parse(input);
+    const project = this.project(origin, task.projectId);
+    const r = this.runtime;
+    if (!project.work?.enabled || project.status !== "active")
+      throw Error("PROJECT_WORK_DISABLED");
+    if (!this.canExecute(origin)) throw Error("PAUSED");
+    const turnEventIds = this.contextEventIds(origin);
+    if (containsCredential(task.instruction))
+      throw Error("SENSITIVE_OUTPUT_BLOCKED");
+    const originKey = this.key(origin);
+    const previous =
+      task.parentRunId && this.store.get(origin.agentId, task.parentRunId);
+    if (
+      task.parentRunId &&
+      (!previous ||
+        previous.originKey !== originKey ||
+        previous.projectId !== project.id ||
+        !this.currentRun(previous))
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    const latest = this.store.latest(origin.agentId, project.id, originKey);
+    if (
+      previous &&
+      latest?.workId !== previous.workId &&
+      latest?.requestId !== task.requestId
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    const backend = this.backend(origin.agentId);
+    if (!backend) throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+    if (!r.files || !r.agent(origin.agentId).files.enabled)
+      throw Error("FILE_PERMISSION_DISABLED");
+    if (previous?.occupied) throw Error("PROJECT_WORK_BUSY");
+    if (previous) this.assertWorkspace(previous);
+    if (previous && !this.inputsCurrent(previous))
+      throw Error("PROJECT_WORK_INPUTS_REVOKED");
+    const inputs = [...new Set(task.inputs)].map((id) =>
+      this.input(origin, id),
+    );
+    const inputReceipts = [
+      ...new Map(
+        [
+          ...inputs.map((meta) => {
+            const grants = this.store.deliveries(origin.agentId, meta.fileId);
+            const grant = grants.find((entry) =>
+              this.deliveryRun(origin, entry),
+            );
+            if (
+              !grant &&
+              (grants.length ||
+                meta.sources.some(({ kind }) => kind === "project-work"))
+            )
+              throw Error("RECALL_SOURCE_NOT_ALLOWED");
+            return {
+              fileId: meta.fileId,
+              sourceKeys: meta.sources.map(hash),
+              grantRunId: grant?.runId,
+            };
+          }),
+          ...(previous?.inputReceipts ?? []),
+        ].map((item) => [item.fileId, item]),
+      ).values(),
+    ];
+    const readSet = combineSources(
+      previous?.readSet ?? [],
+      ...inputs.map((meta) => meta.sources),
+      (
+        origin.sourceEventIds ??
+        (origin.sourceEventId ? [origin.sourceEventId] : [])
+      ).map((eventId) => ({ conversation: origin.conversation, eventId })),
+    );
+    // Keep actual turn reads and quotes with the run, outside the limit on
+    // model-selected requests and file sources inherited by file metadata.
+    const contextEventIds = [
+      ...new Set([...(previous?.contextEventIds ?? []), ...turnEventIds]),
+    ];
+    if (
+      readSet.length > 90 ||
+      !this.sourcesCurrent({ origin, readSet, contextEventIds })
+    )
+      throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    const workId = randomUUID();
+    const { run, repeat } = this.store.admit({
+      workId,
+      agentId: origin.agentId,
+      projectId: project.id,
+      origin,
+      originKey,
+      parentRunId: previous?.workId,
+      workspaceId: previous?.workspaceId ?? workId,
+      workspaceGeneration: previous?.workspaceGeneration ?? randomUUID(),
+      requestId: task.requestId,
+      requestHash: hash(task),
+      instruction: task.instruction,
+      inputs: task.inputs,
+      inputReceipts,
+      readSet,
+      contextEventIds,
+      configSignature: backend.signature,
+      backend: backend.type,
+      executionOwner: backend.runner.executionOwner,
+      state: "queued",
+      attempt: 1,
+      createdAt: r.now(),
+      deliveryState: "none",
+    });
+    if (!repeat) {
+      const controller = new AbortController();
+      this.active.set(run.workId, { run, controller });
+      r.trackWork(
+        Promise.resolve()
+          .then(() => this.execute(run, backend, previous, controller))
+          .finally(() => this.active.delete(run.workId)),
+      );
+    }
+    return { workId: run.workId, state: run.state, repeat };
+  }
+
+  stop(origin, projectId, workId) {
+    this.project(origin, projectId);
+    const run = this.store.get(origin.agentId, workId);
+    if (
+      !run ||
+      run.projectId !== projectId ||
+      run.originKey !== this.key(origin)
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    const active = this.active.get(workId);
+    active?.controller.abort();
+    if (!active && run.occupied && run.state !== "queued")
+      return this.runtime.trackWork(this.reconcile(run)).then(() => {
+        const latest = this.store.get(run.agentId, workId);
+        return {
+          state: latest.state,
+          stopping: latest.occupied,
+          exitUnverified: latest.occupied,
+        };
+      });
+    return { state: run.state, stopping: !!active };
+  }
+
+  cancel(agentId, conversation) {
+    for (const { run, controller } of this.active.values())
+      if (
+        (!agentId || run.agentId === agentId) &&
+        (!conversation || run.origin.conversation === conversation)
+      )
+        controller.abort();
+  }
+
+  recheck() {
+    for (const { run, controller } of this.active.values())
+      if (!this.canRun(run)) controller.abort();
+  }
+
+  canRun(run) {
+    try {
+      return (
+        this.currentRun(run) &&
+        this.canExecute(run.origin) &&
+        this.runtime.agent(run.agentId).files.enabled &&
+        this.backend(run.agentId)?.signature === run.configSignature &&
+        this.sourcesCurrent(run) &&
+        this.inputsCurrent(run)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  close() {
+    this.cancel();
+  }
+
+  async recover() {
+    for (const run of this.store.pending()) {
+      if (this.active.has(run.workId)) continue;
+      if (run.state === "queued") {
+        this.finish(run, "stopped", false);
+      } else if (run.occupied) {
+        await this.reconcile(run);
+      } else if (run.deliveryState === "pending") {
+        this.registerResult(run);
+      }
+    }
+    const inboxes = this.runtime.memory.db
+      .prepare(
+        `SELECT agent_id,conversation FROM runtime WHERE conversation LIKE 'private:%'
+      AND json_array_length(value,'$.projectWorkInbox') > 0`,
+      )
+      .all();
+    for (const { agent_id: agentId, conversation } of inboxes)
+      if (this.inbox({ agentId, conversation }).length)
+        this.wakeInbox(agentId, conversation);
+  }
+
+  async reconcile(run) {
+    if (!this.reconciling.has(run.workId)) {
+      const operation = (async () => {
+        if (run.backend === "dsh" && run.executionPhase === "preparing") {
+          this.finish(run, "stopped", false);
+          return;
+        }
+        let backend;
+        try {
+          backend = this.backend(run.agentId);
+        } catch {
+          /* A removed role has no runner. */
+        }
+        const quiet =
+          backend?.signature === run.configSignature
+            ? await quietRunner(backend.runner, run)
+            : !!(
+                this.reap &&
+                run.executionOwner &&
+                (await quietRunner({ quiesce: this.reap }, run))
+              );
+        if (quiet || run.state === "running")
+          this.finish(run, quiet ? "stopped" : "interrupted", !quiet);
+      })().finally(() => this.reconciling.delete(run.workId));
+      this.reconciling.set(run.workId, operation);
+    }
+    await this.reconciling.get(run.workId);
+  }
+
+  cwd(run) {
+    if (
+      !/^[a-z\d][a-z\d_-]*$/i.test(run.agentId) ||
+      !z.uuid().safeParse(run.workspaceId).success
+    )
+      throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    return path.join(this.root, run.agentId, run.workspaceId, "files");
+  }
+
+  workspaceOwner(run) {
+    return JSON.stringify([
+      run.agentId,
+      run.projectId,
+      run.originKey,
+      run.workspaceId,
+      run.workspaceGeneration,
+    ]);
+  }
+
+  assertWorkspace(run) {
+    if (run.historyOnly || !run.workspaceGeneration)
+      throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    const cwd = this.cwd(run);
+    const unit = path.dirname(cwd);
+    const marker = path.join(unit, "owner.json");
+    for (const directory of [this.root, path.dirname(unit), unit, cwd]) {
+      const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+      if (!entry) throw Error("PROJECT_WORK_WORKSPACE_MISSING");
+      if (!entry.isDirectory())
+        throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    }
+    if (
+      !fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile() ||
+      fs.readFileSync(marker, "utf8") !== this.workspaceOwner(run)
+    )
+      throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    return cwd;
+  }
+
+  prepareWorkspace(run) {
+    if (!run.parentRunId) {
+      for (const dir of [this.root, path.join(this.root, run.agentId)]) {
+        if (!fs.lstatSync(dir, { throwIfNoEntry: false }))
+          fs.mkdirSync(dir, { mode: 0o700 });
+        if (!fs.lstatSync(dir).isDirectory())
+          throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+      }
+      const cwd = this.cwd(run);
+      const unit = path.dirname(cwd);
+      fs.mkdirSync(unit, { mode: 0o700 });
+      fs.writeFileSync(
+        path.join(unit, "owner.json"),
+        this.workspaceOwner(run),
+        {
+          flag: "wx",
+          mode: 0o600,
+          flush: true,
+        },
+      );
+      fs.mkdirSync(cwd, { mode: 0o700 });
+    }
+    return this.assertWorkspace(run);
+  }
+
+  input(origin, id) {
+    const meta = this.runtime.files.metadata(origin.agentId, id);
+    if (
+      !this.runtime.agent(origin.agentId).files.enabled ||
+      !recallBoundary(this.runtime, origin, {
+        publicOnly: true,
+      }).sourcesAllowed(meta) ||
+      meta.protectionUnknown ||
+      meta.protectedPeerQzoneTargets?.length ||
+      meta.bytes >
+        Math.min(
+          maxArtifactBytes,
+          this.runtime.agent(origin.agentId).files.maxBytes,
+        )
+    )
+      throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    return meta;
+  }
+
+  inputsCurrent(run) {
+    try {
+      // Follow saved grants explicitly. Calling the general file authorizer
+      // here would resolve a result back through its own content hash.
+      const visiting = new Set();
+      const checked = new Set();
+      const pending = [{ run, leaving: false }];
+      while (pending.length) {
+        const { run: current, leaving } = pending.pop();
+        if (leaving) {
+          visiting.delete(current.workId);
+          checked.add(current.workId);
+          continue;
+        }
+        if (checked.has(current.workId)) continue;
+        if (visiting.has(current.workId)) return false;
+        visiting.add(current.workId);
+        pending.push({ run: current, leaving: true });
+        if (!Array.isArray(current.inputReceipts)) return false;
+        for (const {
+          fileId,
+          sourceKeys,
+          sources,
+          grantRunId,
+        } of current.inputReceipts) {
+          const meta = this.input(current.origin, fileId);
+          const legacy = !Array.isArray(sourceKeys);
+          const admitted = legacy
+            ? meta.sources.findIndex(
+                (_, i) => hash(meta.sources.slice(0, i + 1)) === sources,
+              )
+            : -1;
+          const currentKeys = new Set(meta.sources.map(hash));
+          if (
+            legacy
+              ? admitted < 0 && hash([]) !== sources
+              : !sourceKeys.every((key) => currentKeys.has(key))
+          )
+            return false;
+          const legacyGrants = legacy
+            ? meta.sources
+                .slice(0, admitted + 1)
+                .filter(({ kind }) => kind === "project-work")
+                .map(({ runId }) => runId)
+            : [];
+          const grants = grantRunId ? [grantRunId] : legacyGrants;
+          if (grants.length) {
+            const producer = this.store
+              .deliveries(current.agentId, fileId)
+              .filter((entry) => grants.includes(entry.runId))
+              .map((entry) => this.deliveryRun(current.origin, entry, false))
+              .find(Boolean);
+            if (!producer) return false;
+            pending.push({ run: producer, leaving: false });
+          }
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  materialize(run, cwd) {
+    const r = this.runtime;
+    if (!this.canRun(run)) throw Error("PROJECT_WORK_DENIED");
+    const inputs = [];
+    if (run.inputs.length) {
+      const dir = path.join(cwd, `inputs-${run.workId}`);
+      fs.mkdirSync(dir, { mode: 0o700 });
+      for (const id of [...new Set(run.inputs)]) {
+        const { meta, buffer } = r.files.read(
+          run.agentId,
+          id,
+          maxArtifactBytes,
+        );
+        const filename = `${inputs.length + 1}-${meta.name}`;
+        fs.writeFileSync(path.join(dir, filename), buffer, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        inputs.push(`inputs-${run.workId}/${filename}`);
+      }
+    }
+    return inputs;
+  }
+
+  async execute(run, { runner, signature }, previous, controller) {
+    const signal = controller.signal;
+    if (signal.aborted || !this.canRun(run))
+      return this.finish(run, "stopped", false);
+    const cwd = this.cwd(run);
+    const tracksDshLaunch = run.backend === "dsh" && runner.tracksDshLaunch;
+    const running = {
+      ...run,
+      state: "running",
+      ...(tracksDshLaunch && { executionPhase: "preparing" }),
+    };
+    if (!this.store.update(running, { from: run.state, occupied: true }))
+      return;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
+    timeout.unref();
+    let started = false;
+    let result;
+    let before;
+    let errorCode;
+    let resetSession = false;
+    const checks = [];
+    try {
+      this.prepareWorkspace(run);
+      const inputs = this.materialize(run, cwd);
+      before = observeWorkspace(cwd);
+      const options = {
+        workId: run.workId,
+        agentId: run.agentId,
+        attempt: run.attempt,
+        conversation: `${PROJECT_WORK_PREFIX}${run.workId}`,
+        cwd,
+        inputs,
+        instruction: run.instruction,
+        signal,
+        ...(tracksDshLaunch && {
+          beforeDshLaunch: () => {
+            if (running.executionPhase === "launching") return;
+            // The supervisor calls this only after persisting its own idle
+            // receipt and before creating any external execution unit.
+            const launching = { ...running, executionPhase: "launching" };
+            if (
+              !this.store.update(launching, {
+                from: running.state,
+                occupied: true,
+              })
+            )
+              throw Error("PROJECT_WORK_DENIED");
+            running.executionPhase = launching.executionPhase;
+          },
+        }),
+        previousSummary: previous?.summary,
+        reportCheck: (name, exitCode) => {
+          if (
+            !signal.aborted &&
+            checks.length < 10 &&
+            /^[a-z][a-z0-9_-]{0,39}$/.test(name) &&
+            Number.isInteger(exitCode)
+          )
+            checks.push({ name, exitCode });
+        },
+      };
+      const safe =
+        previous &&
+        this.store
+          .workspaceRuns(run)
+          .find(
+            (prior) => prior.session && !prior.occupied && !prior.historyOnly,
+          );
+      let session =
+        safe?.configSignature === signature ? safe.session : undefined;
+      resetSession = !!safe && !session;
+      started = true;
+      try {
+        result = await withAbort(
+          () => runner.run({ ...options, session }),
+          signal,
+        );
+      } catch (error) {
+        if (
+          !session ||
+          error?.code !== "PROJECT_WORK_RESUME_REJECTED" ||
+          error.inputSubmitted !== false ||
+          signal.aborted ||
+          !(await quietRunner(runner, running))
+        )
+          throw error;
+        resetSession = true;
+        session = undefined;
+        checks.length = 0;
+        result = await withAbort(
+          () => runner.run({ ...options, session }),
+          signal,
+        );
+      }
+      result = workOutput.parse(result);
+    } catch (error) {
+      if (knownErrorCodes.has(error?.message)) errorCode = error.message;
+      result = undefined;
+    } finally {
+      clearTimeout(timeout);
+    }
+    const quiet =
+      !started ||
+      running.executionPhase === "preparing" ||
+      (await quietRunner(runner, running));
+    const stopResult = timedOut ? { summary: "工作超时，已请求停止。" } : {};
+    if (!quiet)
+      return this.finish(
+        running,
+        "interrupted",
+        true,
+        timedOut ? { summary: "工作超时，等待确认执行器退出。" } : {},
+      );
+    if (signal.aborted || !this.canRun(run))
+      return this.finish(running, "stopped", false, stopResult);
+    if (!result) return this.finish(running, "failed", false, { errorCode });
+    try {
+      await withAbort(
+        () =>
+          this.runtime.files.acquire(
+            run.agentId,
+            () => {
+              if (signal.aborted || !this.canRun(run))
+                return this.finish(running, "stopped", false);
+              this.assertWorkspace(run);
+              const after = observeWorkspace(cwd);
+              const changes = workspaceChanges(before, after);
+              const candidates = result.artifacts?.length
+                ? result.artifacts
+                : [...after.keys()].filter(
+                    (name) =>
+                      after.get(name) !== before.get(name) &&
+                      mentioned(result.text, name),
+                  );
+              const summary =
+                result.summary && !containsCredential(result.summary)
+                  ? result.summary.replace(/\s+/g, " ").slice(0, 300)
+                  : "工作完成。";
+              this.finish(running, "done", false, {
+                candidates,
+                changes,
+                checks,
+                summary,
+                resetSession,
+                session: result.session,
+              });
+            },
+            { wait: true, signal },
+          ),
+        signal,
+      );
+    } catch {
+      this.finish(running, signal.aborted ? "stopped" : "failed", false);
+    }
+  }
+
+  finish(run, state, occupied, result = {}) {
+    const r = this.runtime;
+    const { occupied: _occupied, ...record } = run;
+    const summaries = {
+      done: "工作完成。",
+      stopped: "工作已停止。",
+      failed: "工作未能完成。",
+      interrupted: "工作已中断，等待确认执行是否退出。",
+    };
+    const { candidates = [], ...details } = result;
+    const finished = {
+      ...record,
+      ...details,
+      state,
+      finishedAt: r.now(),
+      summary: details.summary ?? summaries[state],
+      deliveryState:
+        run.deliveryState === "none" ? "pending" : run.deliveryState,
+      artifacts: [],
+    };
+    const updated = r.memory.transaction(() => {
+      // Reserve the terminal transition before writing any artifact. Orphan
+      // content after a failed transaction has a marker but no delivery grant.
+      if (!this.store.update(finished, { from: run.state, occupied }))
+        return false;
+      const seen = new Set();
+      const historical = candidates.length ? this.store.workspaceRuns(run) : [];
+      const artifactFailures = [];
+      for (const [index, candidate] of candidates.entries()) {
+        const relativePath =
+          typeof candidate === "string"
+            ? candidate.replace(/^\.\//, "")
+            : candidate;
+        if (seen.has(relativePath)) continue;
+        seen.add(relativePath);
+        let meta, name;
+        try {
+          if (
+            typeof relativePath !== "string" ||
+            !relativePath ||
+            relativePath.length > 240
+          )
+            throw Error("INVALID_FILE_NAME");
+          if (relativePath.startsWith("inputs-") && relativePath.includes("/"))
+            throw Error("FILE_PATH_DENIED");
+          if (finished.artifacts.length >= maxArtifacts)
+            throw Error("PROJECT_WORK_ARTIFACT_LIMIT");
+          const policy = r.agent(run.agentId).files;
+          const snapshot = r.files.snapshot(
+            this.cwd(run),
+            relativePath,
+            Math.min(maxArtifactBytes, policy.maxBytes),
+          );
+          name = snapshot.name;
+          meta = r.files.put(
+            run.agentId,
+            snapshot.buffer,
+            name,
+            policy,
+            { kind: "project-work", runId: run.workId },
+            false,
+            [],
+            [],
+            { inheritedSources: run.readSet },
+          );
+        } catch (error) {
+          if (artifactFailures.length < 40) {
+            const code =
+              error?.code === "ENOENT" ? "FILE_NOT_FOUND" : error?.message;
+            artifactFailures.push({
+              item: index + 1,
+              code: knownErrorCodes.has(code) ? code : "FILE_IO_ERROR",
+            });
+          }
+          continue;
+        }
+        const preceding = historical.find(
+          (prior) =>
+            prior.deliveryState === "registered" &&
+            prior.artifacts?.some(
+              (artifact) => artifact.relativePath === relativePath,
+            ),
+        );
+        const priorVersion =
+          preceding?.artifacts.find(
+            (artifact) => artifact.relativePath === relativePath,
+          ).version ?? 0;
+        const delivery = {
+          fileId: meta.fileId,
+          name,
+          relativePath,
+          version: priorVersion + 1,
+        };
+        if (!finished.artifacts.some((entry) => entry.fileId === meta.fileId))
+          this.store.addDelivery({
+            ...delivery,
+            agentId: run.agentId,
+            runId: run.workId,
+            origin: run.origin,
+          });
+        finished.artifacts.push(delivery);
+      }
+      if (artifactFailures.length) finished.artifactFailures = artifactFailures;
+      if (candidates.length && !finished.artifacts.length) {
+        finished.state = "failed";
+        finished.summary = "工作完成，但附件未能登记。";
+      }
+      this.store.update(finished, { from: state, occupied });
+      if (finished.state === "done") {
+        const identity = r.memory.bind(run.agentId).identity;
+        const project = identity.project(run.projectId);
+        if (project?.status === "active")
+          identity.saveProject(
+            {
+              id: project.id,
+              expectedRevision: project.revision,
+              homeSnapshotProvenance: project.homeSnapshotProvenance,
+              progress: "已完成一轮项目工作。",
+              workRunId: run.workId,
+            },
+            { now: r.now() },
+          );
+      }
+      return true;
+    });
+    if (updated) this.registerResult(finished, occupied);
+  }
+
+  registerResult(run, occupied = false) {
+    if (run.deliveryState !== "pending") return;
+    const r = this.runtime;
+    const registered = r.memory.transaction(() => {
+      const latest = this.store.get(run.agentId, run.workId);
+      if (latest?.deliveryState !== "pending") return false;
+      const authorised = this.resultAllowed(latest);
+      if (authorised && run.origin.channel === "qq") {
+        const memory = r.memory.bind(run.agentId);
+        const state = memory.state(run.origin.conversation);
+        state.projectWorkInbox = [
+          ...new Set([...(state.projectWorkInbox ?? []), run.workId]),
+        ];
+        memory.setState(run.origin.conversation, state);
+      }
+      const updated = this.store.update(
+        { ...latest, deliveryState: authorised ? "registered" : "withheld" },
+        { from: latest.state, occupied },
+      );
+      return updated && authorised;
+    });
+    if (registered && run.origin.channel === "qq")
+      this.wakeInbox(run.agentId, run.origin.conversation);
+  }
+
+  wakeInbox(agentId, conversation) {
+    const r = this.runtime;
+    r.trackWork(
+      Promise.resolve()
+        .then(() =>
+          r.conversations.request(agentId, conversation, "project-work", {
+            immediate: true,
+          }),
+        )
+        .catch(() => {}),
+    );
+  }
+
+  inbox(ctx) {
+    const state = this.runtime.memory.bind(ctx.agentId).state(ctx.conversation);
+    return (state.projectWorkInbox ?? []).flatMap((id) => {
+      const run = this.store.get(ctx.agentId, id);
+      if (
+        !run ||
+        run.origin.channel !== "qq" ||
+        run.origin.conversation !== ctx.conversation ||
+        run.deliveryState !== "registered" ||
+        !this.resultAllowed(run)
+      )
+        return [];
+      const { summary, artifacts, artifactFailures, resetSession } =
+        this.result(run);
+      return [{ id, summary, artifacts, artifactFailures, resetSession }];
+    });
+  }
+
+  acknowledge(ctx, ids) {
+    if (!ids?.length) return;
+    const memory = this.runtime.memory.bind(ctx.agentId);
+    const state = memory.state(ctx.conversation);
+    state.projectWorkInbox = (state.projectWorkInbox ?? []).filter(
+      (id) => !ids.includes(id),
+    );
+    memory.setState(ctx.conversation, state);
+  }
+}
+
+async function withAbort(operation, signal) {
+  signal.throwIfAborted();
+  let abort;
+  const stopped = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return operation();
+      }),
+      stopped,
+    ]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function quietRunner(runner, run) {
+  const signal = AbortSignal.timeout(10000);
+  return withAbort(() => runner.quiesce(run, signal), signal).then(
+    (quiet) => quiet === true,
+    () => false,
+  );
+}
+
+function observeWorkspace(cwd) {
+  const result = new Map();
+  const directories = [""];
+  while (directories.length) {
+    const dir = directories.pop();
+    for (const entry of fs.readdirSync(path.join(cwd, dir), {
+      withFileTypes: true,
+    })) {
+      if (
+        entry.name.startsWith(".") ||
+        entry.name.startsWith("inputs-") ||
+        entry.name.includes("\\") ||
+        Array.from(entry.name).some((part) => part.charCodeAt(0) < 32)
+      )
+        continue;
+      const name = dir ? `${dir}/${entry.name}` : entry.name;
+      if (name.length > 240) continue;
+      if (result.size + directories.length >= 200) return result;
+      if (entry.isDirectory()) directories.push(name);
+      else if (entry.isFile()) {
+        const { size, mtimeMs, ino } = fs.lstatSync(path.join(cwd, name));
+        result.set(name, `${size}:${mtimeMs}:${ino}`);
+      }
+    }
+  }
+  return result;
+}
+
+function workspaceChanges(before, after) {
+  return [...new Set([...before.keys(), ...after.keys()])]
+    .filter((name) => before.get(name) !== after.get(name))
+    .sort()
+    .slice(0, 40);
+}
+
+function mentioned(text, name) {
+  if (!text?.includes(name)) return false;
+  // Han prose need not be separated by spaces. A separator in a longer path
+  // or an extension still prevents a match with just the basename.
+  const pathChar = String.raw`[\p{L}\p{N}._:/\\%~-]`;
+  const boundary = `(?<![/\\\\]\\p{Script=Han}+)(?:(?<=\\p{Script=Han})|(?<!${pathChar}))`;
+  return new RegExp(
+    `${boundary}(?:\\./)?${RegExp.escape(name)}(?:(?=\\p{Script=Han})|(?!${pathChar})|(?=\\.(?:\\s|$)))`,
+    "u",
+  ).test(text);
+}

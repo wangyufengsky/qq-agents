@@ -2,6 +2,7 @@ import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
 import { createHash } from "node:crypto";
 import { readFileText, searchFileText, TEXT_FILE } from "./file-text.mjs";
+import { inlineChatInputChars } from "../core/input-review.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
 import { allowed } from "../core/config.mjs";
@@ -176,25 +177,49 @@ export async function fileTool(runtime, ctx, tool, args) {
     trackFileSources(ctx, meta);
     // Search results quote the file, so they share the read's boundary checks
     // and taint above; only the returned window differs.
-    if (args.query !== undefined)
-      return {
-        ...searchFileText(files, a.id, args.fileId, {
-          query: args.query,
-          offset: args.offset,
-          maxBytes: a.files.maxBytes,
-        }),
-        contentRead: true,
-      };
-    return {
-      ...readFileText(files, a.id, args.fileId, {
-        ...args,
-        maxBytes: a.files.maxBytes,
-      }),
-      // Reading an older draft is fine, but the reader must know before it
-      // revises that newer work exists.
-      ...files.versionOf(a.id, args.fileId),
-      contentRead: true,
-    };
+    const result =
+      args.query !== undefined
+        ? {
+            ...searchFileText(files, a.id, args.fileId, {
+              query: args.query,
+              offset: args.offset,
+              maxBytes: a.files.maxBytes,
+              limit:
+                inlineChatInputChars(runtime, ctx) === undefined
+                  ? undefined
+                  : 2,
+            }),
+            contentRead: true,
+          }
+        : {
+            ...readFileText(files, a.id, args.fileId, {
+              ...args,
+              maxChars: inlineChatInputChars(runtime, ctx, args.maxChars),
+              maxBytes: a.files.maxBytes,
+            }),
+            // Reading an older draft is fine, but the reader must know before it
+            // revises that newer work exists.
+            ...files.versionOf(a.id, args.fileId),
+            contentRead: true,
+          };
+    if (ctx.projectWorkReadIds && (result.text || result.matches?.length)) {
+      const sources = meta.sources.filter(
+        ({ kind, conversation }) =>
+          kind === "qq-attachment" && conversation === ctx.conversation,
+      );
+      if (sources.length)
+        runtime.stageToolInput(
+          ctx,
+          result,
+          () =>
+            runtime.projectWork.recordReadSources(
+              ctx,
+              sources.map(({ eventId }) => eventId),
+            ),
+          [meta],
+        );
+    }
+    return result;
   }
 
   if (tool === "qq_send_file") {
@@ -204,9 +229,11 @@ export async function fileTool(runtime, ctx, tool, args) {
   return files.acquire(a.id, async () => {
     if (tool === "file_delete") {
       active(runtime, ctx, "delete");
-      return files.deleteGenerated(a.id, args.fileId, (meta) =>
+      const removed = files.deleteGenerated(a.id, args.fileId, (meta) =>
         recallBoundary(runtime, ctx, { publicOnly: true }).assert(meta),
       );
+      runtime.projectWork.recheck();
+      return removed;
     }
     const restricted = [...ctx.privateRead].some((x) =>
       /^(operations|operations-result):/.test(x),
