@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import { fullTestTier } from "../scripts/lib/test-tier.mjs";
 import { gardenGifts } from "../public/garden-art/gifts.js";
 import { createServer } from "../src/server.mjs";
 import path from "node:path";
@@ -208,7 +209,12 @@ test("the expanded gift catalog supports purchasing, gifting and displaying each
     ([, gift]) => !gift.eventOnly,
   );
   assert.equal(soldGifts.length, 18);
-  for (const [giftId, { name, price, usable }] of soldGifts)
+  const selected = fullTestTier
+    ? soldGifts
+    : soldGifts.filter(([id]) =>
+        ["dried-fish", "pressed-bookmark"].includes(id),
+      );
+  for (const [giftId, { name, price, usable }] of selected)
     await t.test(giftId, async (itemTest) => {
       const f = fixture(itemTest, { giftOffers: [{ giftId, stock: 1 }] });
       const { itemId } = f.act(admin, f.buy(giftId, price));

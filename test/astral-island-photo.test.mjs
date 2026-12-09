@@ -1,4 +1,5 @@
 /* global document, window */
+import { fullTestTier } from "../scripts/lib/test-tier.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -128,7 +129,7 @@ test("shared Chromium isolates test pages, cookies and storage", async (t) => {
 
 test(
   "Chromium fits the first island after polling an empty region",
-  { timeout: 60_000 },
+  { timeout: 60_000, skip: !fullTestTier },
   async (t) => {
     const browser = await browserForTest(t);
     if (!browser) return;
@@ -221,7 +222,7 @@ test(
 
 test(
   "Chromium refits a town that becomes empty between polls",
-  { timeout: 90_000 },
+  { timeout: 90_000, skip: !fullTestTier },
   async (t) => {
     const browser = await browserForTest(t);
     if (!browser) return;

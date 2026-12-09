@@ -608,7 +608,6 @@ test("Chromium protects an unsaved workshop across navigation and releases it on
 
   async function openFromGarden(t, { legacy = false, classic = false } = {}) {
     const page = await newTestPage(t, browser, { reducedMotion: "reduce" });
-    t.after(() => page.close());
     page.setDefaultTimeout(8000);
     await page.addInitScript(
       (value) => window.sessionStorage.setItem("qq-unified-token", value),

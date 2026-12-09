@@ -1,4 +1,5 @@
 import { withExportManifest } from "../src/memory/export-format.mjs";
+import { fullTestTier } from "../scripts/lib/test-tier.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -623,14 +624,18 @@ test("F3 review: restore retains frozen counterevidence; ordinary chat excerpts 
   );
 });
 
-test("F5 large restore remaps a deleted boundary beyond the JS call argument limit", (t) => {
+const deletedBoundaryCase = fullTestTier
+  ? "F5 large restore remaps a deleted boundary beyond the JS call argument limit"
+  : "F5 restore remaps a deleted boundary";
+test(deletedBoundaryCase, (t) => {
   const { runtime, store } = fixture(t, { cfg: enabled() }),
     m = store.bind(id);
   event(m, 1);
   const i = intent(runtime),
     data = m.export(),
     template = data.tables.events[0];
-  data.tables.events = Array.from({ length: 140000 }, (_, n) => ({
+  const eventCount = fullTestTier ? 140000 : 3;
+  data.tables.events = Array.from({ length: eventCount }, (_, n) => ({
     ...template,
     seq: n + 1,
     id: `large-fixture-${n}`,
@@ -639,16 +644,18 @@ test("F5 large restore remaps a deleted boundary beyond the JS call argument lim
   const row = data.tables.intentions[0],
     value = JSON.parse(row.value);
   // The exact historical boundary was deleted; all retained older events stay excluded.
-  value.createdAfterSeq = 140001;
-  value.handoffSeq = 140001;
+  const deletedBoundary = eventCount + 10;
+  value.createdAfterSeq = deletedBoundary;
+  value.handoffSeq = deletedBoundary;
   row.value = JSON.stringify(value);
   const target = new MemoryStore(":memory:");
   t.after(() => target.close());
   event(target.bind("other"), 1);
   restoreExport(target.bind(id), withExportManifest(data, data.tables));
   const restored = target.bind(id).identity.get("intentions", i.id);
-  assert.equal(restored.createdAfterSeq, 140001);
-  assert.equal(restored.handoffSeq, 140001);
+  // Another role already owns the first sequence number in the target.
+  assert.equal(restored.createdAfterSeq, eventCount + 1);
+  assert.equal(restored.handoffSeq, eventCount + 1);
 });
 
 test("F2 same-origin proof is order independent and opaque cards cannot downgrade expanded evidence", (t) => {

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { fullTestTier } from "../scripts/lib/test-tier.mjs";
 import {
   loadBenchmarkSource,
   runBenchmarkTrial,
@@ -179,49 +180,53 @@ test("observation cutoff keeps in-flight work out of the confirmation distributi
   assert.equal(result.timing.samples[0].outcome, "censored");
 });
 
-test("benchmark retains each scenario and changes one batch parameter at a time", async () => {
-  const report = await runMessageTimingBenchmark({
-    repoRoot,
-    baselineRoot: repoRoot,
-    samples: 1,
-    seed: base.seed,
-  });
-  assert.equal(report.synthetic, true);
-  assert.match(report.runner.revision, /^[a-f0-9]{40}$/);
-  assert.match(report.runner.sha256, /^[a-f0-9]{64}$/);
-  assert.equal(typeof report.runner.modified, "boolean");
-  assert.equal(report.cases.length, 12);
-  const cases = Object.fromEntries(
-    report.cases.map((row) => [row.label + ":" + row.scenario, row]),
-  );
-  assert.deepEqual(
-    cases["baseline:fragments"].trialTimings,
-    cases["current:fragments"].trialTimings,
-  );
-  assert.deepEqual(cases["window-candidate:single"].policy, {
-    windowMs: 2000,
-    maxMs: 12000,
-  });
-  assert.deepEqual(cases["cap-candidate:single"].policy, {
-    windowMs: 2000,
-    maxMs: 15000,
-  });
-  assert.equal(
-    cases["current:single"].timing.traceTimings.firstInboundToReady.p50Ms,
-    4000,
-  );
-  assert.equal(
-    cases["window-candidate:single"].timing.traceTimings.firstInboundToReady
-      .p50Ms,
-    2000,
-  );
-  assert.equal(cases["cap-candidate:continuous"].quality.inbound, 16);
-  assert.equal(
-    cases["cap-candidate:continuous"].trialTimings
-      .lastInboundToLatestConfirmation.n,
-    1,
-  );
-});
+test(
+  "benchmark retains each scenario and changes one batch parameter at a time",
+  { skip: !fullTestTier },
+  async () => {
+    const report = await runMessageTimingBenchmark({
+      repoRoot,
+      baselineRoot: repoRoot,
+      samples: 1,
+      seed: base.seed,
+    });
+    assert.equal(report.synthetic, true);
+    assert.match(report.runner.revision, /^[a-f0-9]{40}$/);
+    assert.match(report.runner.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(typeof report.runner.modified, "boolean");
+    assert.equal(report.cases.length, 12);
+    const cases = Object.fromEntries(
+      report.cases.map((row) => [row.label + ":" + row.scenario, row]),
+    );
+    assert.deepEqual(
+      cases["baseline:fragments"].trialTimings,
+      cases["current:fragments"].trialTimings,
+    );
+    assert.deepEqual(cases["window-candidate:single"].policy, {
+      windowMs: 2000,
+      maxMs: 12000,
+    });
+    assert.deepEqual(cases["cap-candidate:single"].policy, {
+      windowMs: 2000,
+      maxMs: 15000,
+    });
+    assert.equal(
+      cases["current:single"].timing.traceTimings.firstInboundToReady.p50Ms,
+      4000,
+    );
+    assert.equal(
+      cases["window-candidate:single"].timing.traceTimings.firstInboundToReady
+        .p50Ms,
+      2000,
+    );
+    assert.equal(cases["cap-candidate:continuous"].quality.inbound, 16);
+    assert.equal(
+      cases["cap-candidate:continuous"].trialTimings
+        .lastInboundToLatestConfirmation.n,
+      1,
+    );
+  },
+);
 
 test("offline CLI only analyzes the versioned timing snapshot and never overwrites output", (t) => {
   const directory = temp(t);

@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 优化多平台 Verify CI 第三批（[#549](https://github.com/wangyufengsky/qq-agents/pull/549)）
+
+普通 PR 的 macOS 和 Windows 验证减少部分规模矩阵，保留真实出图、焦点恢复、系统进程与事务安全用例。Ubuntu、敏感 PR、`main` 推送、每日计划和手动 Verify 保留完整覆盖，本机验证也默认全量。Windows 分片使用两次托管实测更新权重，预检要求指定的原生清理用例确实运行且成功，首次出图失败时增加分阶段耗时。此次调整仅影响开发验证与 CI。
+
 ### 优化多平台 Verify CI 第二批（[#548](https://github.com/wangyufengsky/qq-agents/pull/548)）
 
 星图浏览器测试复用同文件的 Chromium，各用例保持独立浏览器上下文。星图取景测试使用可控时钟推进轮询，仍验证真实定时刷新及首次星屿照片的完整出图链路。Windows 分片按实测耗时平衡，每台 runner 保留独立的受管浏览器首次出图和原生进程清理检查。Ubuntu 优先复用经探测的媒体工具或经校验的预构建包，继续保留 apt 回退。此次调整仅影响开发验证与 CI。

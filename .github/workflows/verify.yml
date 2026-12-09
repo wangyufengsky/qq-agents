@@ -4,6 +4,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
+  schedule:
+    - cron: "17 19 * * *" # Daily at 03:17 in Beijing.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -33,10 +36,16 @@ jobs:
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 15 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ runner.os == 'macOS' && github.event_name == 'pull_request' && 2 || 1 }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
+      - name: Select the macOS test tier
+        if: runner.os == 'macOS'
+        id: test-tier
+        run: node scripts/verify-test-tier.mjs >> "$GITHUB_OUTPUT"
       - name: Check the Linux runner media tools
         if: runner.os == 'Linux'
         id: linux-media
@@ -78,8 +87,12 @@ jobs:
         run: node test/home-scene-cold.browser.mjs
       - run: npm run verify
         if: runner.os == 'Linux'
+        env:
+          QQ_TEST_TIER: full
       - run: npm test
         if: runner.os == 'macOS'
+        env:
+          QQ_TEST_TIER: ${{ steps.test-tier.outputs.tier }}
       - run: npm run privacy-scan
         if: runner.os == 'macOS'
   windows-tests:
@@ -92,10 +105,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
+      - name: Select the Windows test tier
+        id: test-tier
+        shell: bash
+        run: node scripts/verify-test-tier.mjs >> "$GITHUB_OUTPUT"
       - name: Install media test tools on Windows
         timeout-minutes: 8
         run: |
@@ -123,7 +142,8 @@ jobs:
         run: |
           node --test --test-timeout=120000 test/home-scene-windows-preflight.browser.mjs
           if ($LASTEXITCODE -ne 0) { throw "First owned browser render failed: $LASTEXITCODE" }
-          node --test --test-timeout=120000 --test-name-pattern='^native owned browser tree cleans descendants on browser-exit-open-cdp$' test/home-browser-process.test.mjs
+          node test/home-browser-cleanup-windows-preflight.browser.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Native browser cleanup failed: $LASTEXITCODE" }
       - name: Smoke-test Windows native drag and technical window coverage
         if: matrix.shard == strategy.job-total
         timeout-minutes: 6
@@ -153,6 +173,8 @@ jobs:
           $nonLf = git ls-files --eol | Select-String '^\S+\s+w/(crlf|mixed)\s'
           if ($nonLf) { throw "Windows checkout contains CRLF or mixed text files: $nonLf" }
       - name: Run Windows test shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+        env:
+          QQ_TEST_TIER: ${{ steps.test-tier.outputs.tier }}
         run: |
           $files = @(node scripts/windows-test-shards.mjs ${{ matrix.shard }})
           if ($LASTEXITCODE -ne 0) { throw 'Could not assign Windows tests.' }
