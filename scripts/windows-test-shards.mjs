@@ -2,14 +2,17 @@ import { globSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import weights from "./fixtures/windows-test-weights.json" with { type: "json" };
+import { fullTestTier } from "./lib/test-tier.mjs";
 
-const fallbackMs = 6300; // Median measured file in the #547 Ready run.
-const nativeSmokeMs = 32_000; // The fourth runner executes this outside both test slots.
+const fileWeights = fullTestTier
+  ? weights.full
+  : { ...weights.full, ...weights.crossPlatform };
 
 export function partitionWindowsTests(files = globSync("test/*.test.mjs")) {
   const shards = [[], [], [], []];
-  const load = [0, 0, 0, 2 * nativeSmokeMs];
-  const estimate = (file) => weights[basename(file)] ?? fallbackMs;
+  // The fourth runner executes the native smoke outside both test slots.
+  const load = [0, 0, 0, 2 * weights.nativeSmokeMs];
+  const estimate = (file) => fileWeights[basename(file)] ?? weights.fallbackMs;
   const ordered = [...files].sort().sort((a, b) => estimate(b) - estimate(a));
   for (const file of ordered) {
     const shard = load.indexOf(Math.min(...load));

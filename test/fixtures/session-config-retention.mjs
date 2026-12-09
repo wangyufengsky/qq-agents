@@ -5,6 +5,7 @@ import {
   sessionSignature,
   acceptsSession,
 } from "../../src/backends/session-contract.mjs";
+import { fullTestTier } from "../../scripts/lib/test-tier.mjs";
 const cases = [
   [
     "elsewhere display disabled",
@@ -230,7 +231,12 @@ export async function runRetentionCase(
   }
 }
 export function registerRetentionCases(scope, active) {
-  for (const [name, change, expectedRetain] of cases)
+  const selected = fullTestTier
+    ? cases
+    : cases.filter(([name]) =>
+        ["elsewhere display disabled", "model change"].includes(name),
+      );
+  for (const [name, change, expectedRetain] of selected)
     test(`${name}: ${scope} ${active ? "active" : "idle"} session boundary`, (t) =>
       runRetentionCase(t, change, expectedRetain, scope, active));
 }

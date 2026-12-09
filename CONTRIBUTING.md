@@ -25,11 +25,15 @@ npm start
 
 ## 提交前：`npm run verify`
 
-每个 PR 都必须在本机通过 `npm run verify`。Draft PR 跳过 Verify 的全部作业，转为 Ready 后运行。Ubuntu 独立验证真实浏览器的首次房间渲染，再运行完整的 `npm run verify`。媒体工具优先使用通过实际消费路径探测的 runner 内置版本。Ubuntu 26.04 amd64 可恢复或下载固定的 [FFmpeg-Builds 月度构建包](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45)，核对 SHA-256 后解包并再次探测。校验、加载或探测失败时使用 apt 并复验。缓存按镜像版本、发行版、架构和工具构建区分，仅 `main` 的推送作业写入。macOS 编译 Swift 窗口捕捉辅助程序，运行全量 `npm test` 和 `npm run privacy-scan`。
+每个 PR 都必须在本机通过 `npm run verify`。`npm test` 与 `npm run verify` 默认使用 `QQ_TEST_TIER=full`。可以用 `QQ_TEST_TIER=cross-platform npm run verify` 在本机复跑精简档，PowerShell 可先设置 `$env:QQ_TEST_TIER = 'cross-platform'` 再执行。两档使用相同的测试文件入口。精简档减少会话配置、礼物商品、消息时序基准和 F5 恢复的规模矩阵，省去两个仅检查 Chromium 地图轮询和相机行为的用例，保留平台相关、数据事务和权限检查。
 
-Windows 框架与 CLI 隔离检查、四个测试分片并行运行。`verify (windows-latest)` 要求框架作业及四个分片全部成功。每个分片先在本 runner 以 15 秒启动预算首次打开受管浏览器，记录启动、出图和清理耗时，并验证 Windows Job Object 清理后代进程。常规测试由 `npm run test:files` 执行，每片最多同时运行两个文件。测试集包含打包启动及资源字节校验，第四片另检查检出文件的 LF 行尾、原生拖放、窗口覆盖及隐私。
+Draft PR 跳过 Verify 的全部作业，转为 Ready 后运行。Ubuntu 始终使用 `full`。普通 PR 的 macOS 和 Windows 使用 `cross-platform`，当 PR 涉及 [选档脚本列出的路径](scripts/verify-test-tier.mjs) 时升为 `full`，包括会话、运行时配置、消息调度、媒体和桌面入口、礼物交易、SQLite 与恢复、锁文件和选档逻辑。每个相关作业使用检出的 PR 合并提交与其目标分支父提交的完整路径差异选档，检查删除及改名两端。无法确认差异时使用 `full`。推送 `main`、每天北京时间 03:17 的计划运行以及手动运行 Verify 都使用三平台 `full`。发版前可复核目标提交的三平台全量记录，或在 Actions 的 Verify 中手动执行全量；发布流程与权限照常。
 
-`node scripts/windows-test-shards.mjs <1–4>` 列出对应分片的测试文件。分片从当前 `test/*.test.mjs` 自动分配，耗时表来自 [#547 Ready 验证日志](https://github.com/wangyufengsky/qq-agents/actions/runs/48211058796) 的 Windows 顶层测试耗时，按测试名归属文件后求和。缺少数据的新文件按约 6.3 秒的中位数分配。第四片额外计入约 32 秒串行原生烟测，包含 Electron 下载及解压。分片负载用于近似平衡，实际时间还受两路并发重叠、文件初始化及 runner 性能影响。
+Ubuntu 独立验证真实浏览器的首次房间渲染，再执行 `npm run verify`。媒体工具优先使用通过实际消费路径探测的 runner 内置版本。Ubuntu 26.04 amd64 可恢复或下载固定的 [FFmpeg-Builds 月度构建包](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45)，核对 SHA-256 后解包并再次探测。校验、加载或探测失败时使用 apt 并复验。缓存按镜像版本、发行版、架构和工具构建区分，仅 `main` 的推送作业写入。macOS 编译 Swift 窗口捕捉辅助程序，执行选档后的 `npm test` 及 `npm run privacy-scan`。
+
+Windows 框架与 CLI 隔离检查、四个测试分片并行运行。`verify (windows-latest)` 要求框架作业及四个分片全部成功。每个分片先在本 runner 以 15 秒启动预算首次打开受管浏览器，记录启动、出图和清理耗时。随后要求持有 CDP 管道的浏览器退出时，Windows Job Object 清理后代进程的指定用例确实执行且通过。常规测试由 `npm run test:files` 执行，每片最多同时运行两个文件。测试集包含打包启动及资源字节校验，第四片另检查检出文件的 LF 行尾、原生拖放、窗口覆盖及隐私。
+
+`node scripts/windows-test-shards.mjs <1–4>` 按当前 `QQ_TEST_TIER` 列出对应分片。分片从当前 `test/*.test.mjs` 自动分配。耗时来自 [#548 Ready](https://github.com/wangyufengsky/qq-agents/actions/runs/48222105535) 和 [#548 合并后的 main](https://github.com/wangyufengsky/qq-agents/actions/runs/48224716336) 的 Windows 顶层测试，按文件归属求和，取两个样本中较大的值。精简档按各样本省去的用例折算。缺少数据的新文件使用实测文件耗时的中位数。第四片额外计入 25 秒串行原生烟测，包含 Electron 下载及解压。分片权重是负载估算，实际耗时还受两路并发重叠、文件初始化和 runner 性能影响。
 
 `npm run verify` 依次执行：
 
