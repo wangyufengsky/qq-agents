@@ -255,6 +255,19 @@ test("inventory and startup preserve a partial legacy installation and allow pre
 
 test("consistent cuts share an installation and retries cannot re-pair or start a staged world", async (t) => {
   const f = setup(t);
+  const locker = path.join("project-work", "agent-0", "fixture-workspace");
+  fs.mkdirSync(path.join(f.data, locker, "files"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.data, locker, "owner.json"),
+    "fixture-workspace-owner",
+  );
+  fs.writeFileSync(
+    path.join(f.data, locker, "files", "clock.html"),
+    "fixture-clock",
+  );
+  const other = path.join(f.data, "project-work-models");
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, "fixture-profile"), "model-side fixture");
   const first = await snapshotWorldSource(f);
   const second = await snapshotWorldSource({
     ...f,
@@ -268,6 +281,24 @@ test("consistent cuts share an installation and retries cannot re-pair or start 
   };
   const stage = await stageWorldCut(options);
   assert.equal(stage.phase, "staged");
+  assert.equal(
+    fs.readFileSync(
+      path.join(options.destination, locker, "owner.json"),
+      "utf8",
+    ),
+    "fixture-workspace-owner",
+  );
+  assert.equal(
+    fs.readFileSync(
+      path.join(options.destination, locker, "files", "clock.html"),
+      "utf8",
+    ),
+    "fixture-clock",
+  );
+  assert.equal(
+    fs.existsSync(path.join(options.destination, "project-work-models")),
+    false,
+  );
   assert.equal(stage.worldId, first.worldId);
   assert.deepEqual(await stageWorldCut(options), stage);
   const configFile = path.join(options.destination, "config.json");

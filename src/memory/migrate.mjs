@@ -248,6 +248,22 @@ export function restoreExport(
         }
         if (table === "deliveries" && row.status === "pending")
           row.status = "unknown";
+        if (table === "project_work_runs") {
+          const {
+            session: _session,
+            workspaceGeneration: _generation,
+            ...history
+          } = JSON.parse(row.value);
+          if (["queued", "running"].includes(row.state))
+            row.state = "interrupted";
+          row.occupied = 0;
+          row.value = JSON.stringify({
+            ...history,
+            state: row.state,
+            historyOnly: true,
+            deliveryState: "withheld",
+          });
+        }
         // An agent export transports history, not authority to publish from this instance.
         if (
           table === "qzone_approvals" &&
@@ -278,6 +294,7 @@ export function restoreExport(
           const state = JSON.parse(row.value);
           // Local acknowledgement/repair credentials belong to the original installation.
           delete state.readCheckpointReceipts;
+          delete state.projectWorkInbox;
           if (
             /^(group|private):/.test(row.conversation) &&
             (state.inputReviewFromSeq !== undefined ||

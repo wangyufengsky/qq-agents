@@ -207,7 +207,7 @@ export class FileStore {
   constructor(root, { download = downloadFile } = {}) {
     this.root = path.resolve(root);
     this.download = download;
-    this.busy = new Set();
+    this.busy = new Map();
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
   }
   dir(agentId) {
@@ -771,13 +771,20 @@ export class FileStore {
       rootIndex,
     });
   }
-  async acquire(agentId, operation) {
-    if (this.busy.has(agentId)) throw Error("FILE_TRANSFER_BUSY");
-    this.busy.add(agentId);
+  async acquire(agentId, operation, { wait = false, signal } = {}) {
+    while (this.busy.has(agentId)) {
+      if (!wait) throw Error("FILE_TRANSFER_BUSY");
+      signal?.throwIfAborted();
+      await this.busy.get(agentId);
+    }
+    signal?.throwIfAborted();
+    const { promise, resolve } = Promise.withResolvers();
+    this.busy.set(agentId, promise);
     try {
       return await operation();
     } finally {
       this.busy.delete(agentId);
+      resolve();
     }
   }
 }

@@ -117,6 +117,7 @@ export async function sourceResourceEntries(files, dest) {
     "media",
     "world-media",
     "files",
+    "project-work",
     "voices",
   ]) {
     const source = path.join(files.root, name);

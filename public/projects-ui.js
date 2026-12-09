@@ -269,6 +269,10 @@ async function loadProjectWork(panel, agentId, projectId, active) {
     );
     if (!active()) return;
     const running = latest && ["queued", "running"].includes(latest.state);
+    const busy = running || latest?.exitUnverified;
+    const label = latest?.exitUnverified
+      ? "等待确认执行器退出"
+      : status[latest?.state] || "空闲";
     const checks = latest?.checks ?? [];
     const changes = latest?.changes ?? [];
     const artifactFailures = latest?.artifactFailures ?? [];
@@ -276,13 +280,13 @@ async function loadProjectWork(panel, agentId, projectId, active) {
       ...file,
       readable: /\.(txt|md|csv|json|tsv|log|xml|yaml|yml)$/i.test(file.name),
     }));
-    panel.innerHTML = `<div class="project-head"><h2>独立工作</h2><span class="pill">${esc(status[latest?.state] || "空闲")}</span></div>
-      <div class="toolbar"><label><input type="checkbox" data-work-enabled ${enabled ? "checked" : ""}> 启用独立工作</label>${running && latest.canStop ? '<button type="button" data-work-stop>停止</button>' : ""}</div>
-      ${supported ? `<form class="toolbar" data-work-task><input name="instruction" aria-label="工作要求" placeholder="写一句工作要求" maxlength="4000" required ${running || !enabled ? "disabled" : ""}><button ${running || !enabled ? "disabled" : ""}>${latest ? "继续" : "开始"}</button></form>` : '<p class="hint">当前后端尚无已验证的项目工作隔离环境。</p>'}
+    panel.innerHTML = `<div class="project-head"><h2>独立工作</h2><span class="pill">${esc(label)}</span></div>
+      <div class="toolbar"><label><input type="checkbox" data-work-enabled ${enabled ? "checked" : ""}> 启用独立工作</label>${latest?.canStop ? `<button type="button" data-work-stop>${latest.exitUnverified ? "复核退出" : "停止"}</button>` : ""}</div>
+      ${supported ? `<form class="toolbar" data-work-task><input name="instruction" aria-label="工作要求" placeholder="写一句工作要求" maxlength="4000" required ${busy || !enabled ? "disabled" : ""}><button ${busy || !enabled ? "disabled" : ""}>${latest && !latest.historyOnly ? "继续" : "开始"}</button>${latest && !latest.historyOnly && !busy && enabled ? '<button type="submit" data-work-new>从新工作区开始</button>' : ""}</form>` : '<p class="hint">当前后端尚无已验证的项目工作隔离环境。</p>'}
       ${latest?.summary ? `<article><p>${esc(latest.summary)}${latest.resetSession ? " 已新建工作会话。" : ""}</p>${checks.length ? "<details data-work-checks><summary>命令退出码</summary></details>" : ""}<div data-work-files></div></article>` : ""}
       ${artifactFailures.length ? '<ul data-work-failures aria-label="未登记的附件"></ul>' : ""}
       ${changes.length ? '<ul data-work-changes aria-label="改动文件"></ul>' : ""}
-      ${latest?.createdAt ? `<details><summary>运行记录</summary><p>${esc(projectDate(latest.createdAt))} · 已提交</p>${latest.finishedAt ? `<p>${esc(projectDate(latest.finishedAt))} · ${esc(status[latest.state])}</p>` : ""}</details>` : ""}`;
+      ${latest?.createdAt ? `<details><summary>运行记录</summary><p>${esc(projectDate(latest.createdAt))} · 已提交</p>${latest.finishedAt ? `<p>${esc(projectDate(latest.finishedAt))} · ${esc(label)}</p>` : ""}</details>` : ""}`;
     const post = async (actionName, data) => {
       await api(endpoint, { ...target, action: actionName, ...data });
       if (active()) await loadProjectWork(panel, agentId, projectId, active);
@@ -300,15 +304,20 @@ async function loadProjectWork(panel, agentId, projectId, active) {
         const input = form.elements.instruction;
         const instruction = input.value.trim();
         if (!instruction) return;
-        if (input.dataset.requestText !== instruction) {
-          input.dataset.requestText = instruction;
+        const parentRunId =
+          latest?.historyOnly || event.submitter?.hasAttribute("data-work-new")
+            ? undefined
+            : latest?.workId;
+        const request = JSON.stringify([instruction, parentRunId]);
+        if (input.dataset.requestText !== request) {
+          input.dataset.requestText = request;
           input.dataset.requestId = crypto.randomUUID();
         }
         action(() =>
           post("submit", {
             instruction,
             requestId: input.dataset.requestId,
-            parentRunId: latest?.workId,
+            parentRunId,
           }),
         );
       };

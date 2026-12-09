@@ -155,6 +155,7 @@ export class Runtime {
     messageTiming = undefined,
     createDesktopHost = (runtime) => new DesktopHost(runtime),
     projectWorkRunner = undefined,
+    projectWorkReap = undefined,
   }) {
     Object.assign(this, {
       configStore,
@@ -221,7 +222,9 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
-    this.projectWork = new ProjectWork(this, projectWorkRunner);
+    this.projectWork = new ProjectWork(this, projectWorkRunner, {
+      reap: projectWorkReap,
+    });
     this.homeSocial = new HomeSocialArchive(this);
     this.qzoneApprovals = new QzoneApprovals(this);
     this.banter = new BanterCoordinator({
@@ -907,6 +910,7 @@ export class Runtime {
     ctx.controller.abort();
   }
   async cancel(agentId, source = "administrator-cancel") {
+    this.projectWork.cancel(agentId);
     for (const ctx of this.running.values())
       if (ctx.agentId === agentId) this.abortContext(ctx, source);
     for (const [token, ctx] of this.capabilities)
@@ -929,6 +933,7 @@ export class Runtime {
     source = "conversation-pause",
     changes = [],
   ) {
+    this.projectWork.cancel(agentId, conversation);
     this.games.worker.cancel(agentId, conversation);
     const key = agentId + "|" + conversation;
     for (const [token, ctx] of this.capabilities)
@@ -1126,6 +1131,7 @@ export class Runtime {
         results.push({ agentId: a.id, duplicate: true });
         continue;
       }
+      if (e.kind === "message.recalled") this.projectWork.recheck();
       // Reactions remain readable observations. They do not advance new-message
       // watermarks, wake/quiet-window waiters, activity clocks or reply authority.
       if (e.kind === "notice.reaction") continue;

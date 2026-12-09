@@ -204,9 +204,11 @@ export async function fileTool(runtime, ctx, tool, args) {
   return files.acquire(a.id, async () => {
     if (tool === "file_delete") {
       active(runtime, ctx, "delete");
-      return files.deleteGenerated(a.id, args.fileId, (meta) =>
+      const removed = files.deleteGenerated(a.id, args.fileId, (meta) =>
         recallBoundary(runtime, ctx, { publicOnly: true }).assert(meta),
       );
+      runtime.projectWork.recheck();
+      return removed;
     }
     const restricted = [...ctx.privateRead].some((x) =>
       /^(operations|operations-result):/.test(x),

@@ -557,3 +557,38 @@ test("DSH scopes a new work session and binds final text to the current native t
   });
   assert.deepEqual(sequence, [nativeSession]);
 });
+
+test("ACP bounds UTF-8 chunks without discarding a described artifact", async () => {
+  for (const chunks of [
+    [
+      "说明".repeat(9000),
+      "说明".repeat(9000),
+      "\n```json\n" + output + "\n```",
+    ],
+    ["说明".repeat(30000) + "已生成 ./clock.html。"],
+    [output + "\n" + "说明".repeat(30000)],
+    ["说明".repeat(20000) + "\n" + output + "\n" + "附注".repeat(20000)],
+  ]) {
+    const rpc = new FixtureRpc(
+      (method) => {
+        if (method === "session/new") return { sessionId };
+        assert.equal(method, "session/prompt");
+        for (const text of chunks)
+          rpc.update("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text },
+            },
+          });
+        return { stopReason: "end_turn" };
+      },
+      { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+    );
+    const result = await new AcpProjectWork(rpc, cwd).run(workOptions());
+    if (chunks.length === 1 && chunks[0].includes("./clock.html")) {
+      assert.match(result.text, /\.\/clock\.html/);
+      assert.ok(Buffer.byteLength(result.text) <= 32769);
+    } else assert.deepEqual(result.artifacts, ["clock.html"]);
+  }
+});

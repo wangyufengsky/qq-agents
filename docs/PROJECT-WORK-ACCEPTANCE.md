@@ -4,6 +4,55 @@
 
 执行 `npm run accept:work-harness` 可复核 Docker 的文件、网络和停止边界。探针使用已缓存的 `node:24-bookworm-slim` 镜像和一次性合成项目，结束时清理自己创建的容器和网络。下文另列原生后端和真实 QQ 实测。
 
+## 启用原生执行
+
+目前验证的宿主是 Apple Silicon macOS，Docker Desktop 使用本机 Unix socket、Linux arm64 执行环境。工作容器固定采用下列已经验收的 Node 24 Debian slim 镜像 ID。联网获取发行文件和镜像仅在安装阶段进行。启动以及创建工作时使用本机已有镜像。
+
+在服务启动参数 `--data` 指定的安装根目录创建权限为 `0600` 的 `project-work.json`。这是服务启动配置，由本机管理员维护。配置中的角色、后端 ID、模型和 DSH provider 必须与角色实际选用的项目工作后端一致。可在角色的 `functionalAgents.work` 指定独立的后端和模型。下例展示三个可选角色条目，按实际启用的角色保留所需条目。
+
+```json
+{
+  "docker": "/path/to/docker",
+  "socket": "/path/to/docker.sock",
+  "engine": "本机 Docker Engine ID",
+  "image": "sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54",
+  "roles": {
+    "role-a": {
+      "type": "dsh",
+      "backendId": "dsh-work",
+      "model": "deepseek-flash",
+      "provider": "deepseek-official",
+      "command": "/path/to/dsh"
+    },
+    "role-b": {
+      "type": "codex",
+      "backendId": "codex-work",
+      "model": "gpt-6.2-sol",
+      "command": "/path/to/macos/codex",
+      "executor": "/path/to/linux-arm64/codex"
+    },
+    "role-c": {
+      "type": "antigravity",
+      "backendId": "antigravity-work",
+      "model": "gemini-4-neon-low",
+      "command": "/path/to/linux-arm64/antigravity"
+    }
+  }
+}
+```
+
+用 `docker context inspect --format '{{.Endpoints.docker.Host}}'` 核对本机 socket 路径，用 `docker info --format '{{.ID}}'` 核对 Engine ID。安装 DSH `0.2.2-rc.5`、macOS 与 Linux Codex `0.174.0-alpha.17`、Linux Antigravity `1.5.27` 的对应官方发行。管理台会显示角色后端是否具备项目工作环境。
+
+模型认证保存在安装根目录的 `project-work-models/<角色 ID>/`。目录权限为 `0700`，文件权限为 `0600`。
+
+- DSH 使用角色目录中的 `api-key`，模型端 DSH Home 为下级 `dsh/`。示例使用原生 DeepSeek API provider。
+- Codex 使用下级 `codex/` 作为独立 `CODEX_HOME`。按原生 Codex 登录方法在该目录配置文件凭据。安装管理员可指定兼容 Responses API 的 `endpoint`，并为该独立模型侧配置角色目录中的 `api-key`。
+- ACP 使用下级 `acp/`。在同一 Linux arm64 容器镜像中，仅把独立的 `acp/` 目录挂载到 `/state/profile`，并以宿主 UID/GID 运行官方程序的 `acp --gemini-dir /state/profile --app-data-dir cli --login`。也可通过独立 `acp/api-key` 显式选择 Gemini API key 认证。保留模型侧配置中禁用 swarm 和额外 MCP 的设置。
+
+服务配置缺失、平台、引擎、原生版本或角色映射未通过核对时，工作提交会被拒绝。工作容器只有项目目录、基础运行时以及 Codex 所需的只读执行程序。它使用 `none` 网络、非 root 用户和只读根文件系统，模型凭据、Docker socket 和模型 profile 不挂入工作容器。
+
+角色或全局暂停、工作开关关闭、权限撤回会取消已经入队或执行中的工作。执行器退出待确认时继续占用项目，管理台可复核退出。后续续作用同一工作目录和最近可确认的原生会话，必要时才创建新会话。累计记录的输入文件按当前授权复核。文件目录与所有权记录和当前世界数据库一起进入世界快照，角色历史导入不赋予继续执行的授权。旧工作目录缺失或归属无法核对时，可从新工作区开始。
+
 ## 早期本机探针
 
 | 对象            | 版本及环境                      | 实测结果                                                                                                                                                                                                    |
@@ -52,6 +101,20 @@ Codex 通过原生 `environment/add` 使用独占的离线 exec-server。认证�
 Antigravity 的合成模型验收先证实原生 Bash 未开放，断网工作进程无权读取模型认证区、Docker socket 或连接测试网。 真实验收使用独立 Linux 认证卷，认证侧经账号持有人完成官方终端流程。 首次登录因模型侧缺少公开根证书失败，第二次交换返回 `invalid_grant`。 补充公开根证书和明确的终端提示后，同一配置的原生登录及 `session/new` 均通过。 首次真实创建的命令退出序列为 `1, 0, 0`，但回执未通过结果契约，未计为成功。 明确要求返回单个 JSON 对象后重跑，取得表中原生结果。 [Antigravity ACP 认证](https://antigravity.google/docs/ide/extensions/acp/)
 
 三端的六份 HTML 均在本机 Chrome 断网打开。各页面的时钟画面刷新，未出现页面脚本错误或外部请求。
+
+### 正式启动入口复测
+
+2026-12-09 北京时间 22:03，用正式 `src/main.mjs` 启动三份隔离服务。每份使用独立数据目录和 SQLite，经本机 OneBot v11 替身送入白名单主人的私聊事件，请求由本机对话模型替身整理。DSH、Codex 与 ACP 均运行对应发行版的原生进程，模型上游使用本机协议替身。此前真实模型调用见上表。
+
+| 原生执行入口                                             | 创建及续作                                                             | 原入口停止                                                   |
+| -------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
+| DSH `0.2.2-rc.5`，`deepseek-official` / `deepseek-flash` | 原生 Web 和 `runnerCommand`，沿用同一会话，离线命令退出均为 `0`        | 停止请求来自同一私聊，工作容器移除，独立进程组心跳停止       |
+| Codex `0.174.0-alpha.17`，`gpt-6.2-sol`                  | 原生 app-server 和离线 exec-server，沿用同一线程，离线命令退出均为 `0` | 停止请求来自同一私聊，工作容器移除，独立进程组心跳停止       |
+| ACP `1.5.27`，`gemini-4-neon-low`                        | 原生 ACP 与工作 MCP，沿用同一会话，离线命令退出均为 `0`                | 停止请求来自同一私聊，模型和工作容器移除，独立进程组心跳停止 |
+
+三份服务各取得两次 `upload_private_file` 文件回执。测试回执以实际收到的附件字节计算 SHA-256。第一版为 `9f0fcaf97f24a3343eb68567711b10de85a32f6bc1a411b9d34e01e9f1ceb149`，续作为 `2c1a320b7dfe12ebd90bd66866006ff392900fd1d33c7300a44629bbe13474f0`。三个结果均在会话内协商文件草稿并执行确认，停止后归属本轮的容器为 0。另通过隔离管理台入口验证 Codex 同版的 `gpt-5.4` 创建、续作、两次语法检查及长任务停止。当前正式启动资格仅包含表中的三种组合及这一 Codex 组合。
+
+定向回归覆盖角色与全局暂停、撤销文件权限后立即恢复、退出待确认后在线复核、文件下载重叠时只运行一次、累计输入在墓碑后被拒、丢失或错配的工作区、世界快照保存工作区与角色导入只读历史，以及中止或仅检查后从上次会话续作并递增交付版本。正文中紧邻中文的路径、中文文件名和 `./` 通过提及识别，其他路径中的同名文件和扩展名后缀不被当作根目录文件。ACP 的长中文回执按 UTF-8 限制累计输出，在截断前提取完整结构，并保留首尾正文供工作区文件登记。私聊验证涉及两条独立来信和改写后的工作要求，仍逐条核对当轮事件及主人身份。已有可信转录可按同一路径被当前主人来信引用，本轮仅测了文本。
 
 ## QQ 原入口实测进度
 

@@ -120,7 +120,7 @@ export async function stageWorldCut({ snapshot, destination }) {
     mode: 0o600,
     flush: true,
   });
-  for (const name of ["media", "files", "voices"]) {
+  for (const name of ["media", "files", "voices", "project-work"]) {
     const file = path.join(source, "resources", name);
     if (fs.existsSync(file)) copyPrivate(file, path.join(work, name));
   }

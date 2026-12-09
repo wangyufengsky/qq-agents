@@ -31,7 +31,7 @@ export const projectWorkTask = z.strictObject({
 const workOutput = z.object({
   summary: z.string().trim().optional().catch(undefined),
   artifacts: z.array(z.unknown()).optional().catch(undefined),
-  text: z.string().max(8192).optional().catch(undefined),
+  text: z.string().optional().catch(undefined),
   session: z.string().min(1).max(400).optional(),
 });
 
@@ -44,12 +44,19 @@ function combineSources(...lists) {
 }
 
 export class ProjectWork {
-  constructor(runtime, runnerFor, { timeoutMs = 300000 } = {}) {
+  constructor(runtime, runnerFor, { timeoutMs = 300000, reap } = {}) {
     this.runtime = runtime;
     this.store = new ProjectWorkStore(runtime.memory);
     this.runnerFor = runnerFor;
+    this.reap = reap;
     this.timeoutMs = timeoutMs;
     this.active = new Map();
+    this.reconciling = new Map();
+    const { file } = runtime.memory;
+    this.root = path.join(
+      file === ":memory:" ? runtime.installationRoot : path.dirname(file),
+      "project-work",
+    );
     this.verifiedOrigins = new WeakSet();
   }
 
@@ -63,9 +70,11 @@ export class ProjectWork {
     });
   }
 
-  qqOrigin(ctx, sourceEventId) {
+  qqOrigin(ctx, sourceEventId, extraSourceIds = []) {
     const role = this.runtime.assertActive(ctx);
-    const row = currentHumanRequest(this.runtime, ctx, sourceEventId);
+    const ids = [...new Set([sourceEventId, ...extraSourceIds])];
+    const rows = ids.map((id) => currentHumanRequest(this.runtime, ctx, id));
+    const [row] = rows;
     if (
       !row ||
       ctx.conversation !== `private:${row.sender_id}` ||
@@ -73,9 +82,20 @@ export class ProjectWork {
     )
       throw Error("PROJECT_WORK_DENIED");
     const connection = this.runtime.connection(row.connection_id);
-    const payload = JSON.parse(row.payload);
     if (
-      String(payload.accountId ?? payload.raw?.self_id) !== connection.accountId
+      rows.some((source) => {
+        if (
+          !source ||
+          source.sender_id !== row.sender_id ||
+          source.connection_id !== row.connection_id
+        )
+          return true;
+        const payload = JSON.parse(source.payload);
+        return (
+          String(payload.accountId ?? payload.raw?.self_id) !==
+          connection.accountId
+        );
+      })
     )
       throw Error("PROJECT_WORK_DENIED");
     return this.issue({
@@ -84,6 +104,7 @@ export class ProjectWork {
       conversation: row.conversation,
       requester: row.sender_id,
       sourceEventId: row.id,
+      sourceEventIds: Object.freeze(ids),
       connectionId: row.connection_id,
       accountId: connection.accountId,
     });
@@ -99,7 +120,7 @@ export class ProjectWork {
   }
 
   key(origin) {
-    const { sourceEventId: _, ...scope } = origin;
+    const { sourceEventId: _, sourceEventIds: __, ...scope } = origin;
     return hash(scope);
   }
 
@@ -119,17 +140,21 @@ export class ProjectWork {
         !allowed(role, origin.conversation, r.config)
       )
         return false;
-      const row = liveInput(
-        r,
-        role.id,
-        origin.conversation,
-        origin.sourceEventId,
-      );
-      if (!row || row.sender_id !== origin.requester) return false;
-      const payload = JSON.parse(row.payload);
-      return (
-        String(payload.accountId ?? payload.raw?.self_id) === origin.accountId
-      );
+      const boundary = recallBoundary(r, origin, { publicOnly: true });
+      return (origin.sourceEventIds ?? [origin.sourceEventId]).every((id) => {
+        const row = liveInput(r, role.id, origin.conversation, id);
+        if (!row || row.sender_id !== origin.requester) return false;
+        const payload = JSON.parse(row.payload);
+        return (
+          String(payload.accountId ?? payload.raw?.self_id) ===
+            origin.accountId &&
+          boundary.allowed({
+            id: row.id,
+            conversation: row.conversation,
+            payload,
+          })
+        );
+      });
     } catch {
       return false;
     }
@@ -150,7 +175,11 @@ export class ProjectWork {
     const project = this.runtime.memory
       .bind(run.agentId)
       .identity.project(run.projectId);
-    return project?.work?.enabled === true && !project.activity;
+    return (
+      project?.status === "active" &&
+      project.work?.enabled === true &&
+      !project.activity
+    );
   }
 
   canExecute(origin) {
@@ -175,7 +204,13 @@ export class ProjectWork {
     const role = this.runtime.agent(agentId);
     const config = projectWorkBackend(role, this.runtime.config);
     const runner = config && this.runnerFor?.(config, role);
-    return runner && { runner, signature: hash([config, runner.signature]) };
+    return (
+      runner && {
+        runner,
+        type: config.type,
+        signature: hash([config, runner.signature]),
+      }
+    );
   }
 
   view(origin, projectId) {
@@ -230,6 +265,8 @@ export class ProjectWork {
     } = run;
     const readable =
       this.currentRun(run) && this.sourcesCurrent(run.origin, run.readSet);
+    const exitUnverified =
+      run.occupied && !["queued", "running"].includes(state);
     return {
       workId,
       projectId,
@@ -247,9 +284,17 @@ export class ProjectWork {
             }
           })
         : [],
-      ...(readable && { resetSession, checks, changes, artifactFailures }),
+      ...(readable && {
+        resetSession,
+        checks,
+        changes,
+        artifactFailures,
+        errorCode: run.errorCode,
+      }),
       deliveryState: run.deliveryState,
-      canStop: this.active.has(workId),
+      exitUnverified,
+      historyOnly: !!run.historyOnly,
+      canStop: this.active.has(workId) || exitUnverified,
     };
   }
 
@@ -304,16 +349,6 @@ export class ProjectWork {
     if (!project.work?.enabled || project.status !== "active")
       throw Error("PROJECT_WORK_DISABLED");
     if (!this.canExecute(origin)) throw Error("PAUSED");
-    if (
-      origin.channel === "qq" &&
-      !liveInput(
-        r,
-        origin.agentId,
-        origin.conversation,
-        origin.sourceEventId,
-      )?.body.includes(task.instruction)
-    )
-      throw Error("PROJECT_WORK_DENIED");
     if (containsCredential(task.instruction))
       throw Error("SENSITIVE_OUTPUT_BLOCKED");
     const originKey = this.key(origin);
@@ -338,25 +373,31 @@ export class ProjectWork {
     if (!backend) throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
     if (!r.files || !r.agent(origin.agentId).files.enabled)
       throw Error("FILE_PERMISSION_DISABLED");
+    if (previous?.occupied) throw Error("PROJECT_WORK_BUSY");
+    if (previous) this.assertWorkspace(previous);
+    if (previous && !this.inputsCurrent(previous))
+      throw Error("PROJECT_WORK_INPUTS_REVOKED");
     const inputs = [...new Set(task.inputs)].map((id) =>
-      r.files.metadata(origin.agentId, id),
+      this.input(origin, id),
     );
-    const boundary = recallBoundary(r, origin, { publicOnly: true });
-    for (const meta of inputs) {
-      boundary.assert(meta);
-      if (
-        meta.protectionUnknown ||
-        meta.protectedPeerQzoneTargets?.length ||
-        meta.bytes > maxArtifactBytes
-      )
-        throw Error("RECALL_SOURCE_NOT_ALLOWED");
-    }
+    const inputReceipts = [
+      ...new Map(
+        [
+          ...(previous?.inputReceipts ?? []),
+          ...inputs.map((meta) => ({
+            fileId: meta.fileId,
+            sources: hash(meta.sources),
+          })),
+        ].map((item) => [item.fileId, item]),
+      ).values(),
+    ];
     const readSet = combineSources(
       previous?.readSet ?? [],
       ...inputs.map((meta) => meta.sources),
-      origin.sourceEventId
-        ? [{ conversation: origin.conversation, eventId: origin.sourceEventId }]
-        : [],
+      (
+        origin.sourceEventIds ??
+        (origin.sourceEventId ? [origin.sourceEventId] : [])
+      ).map((eventId) => ({ conversation: origin.conversation, eventId })),
     );
     if (readSet.length > 90 || !this.sourcesCurrent(origin, readSet))
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
@@ -369,12 +410,16 @@ export class ProjectWork {
       originKey,
       parentRunId: previous?.workId,
       workspaceId: previous?.workspaceId ?? workId,
+      workspaceGeneration: previous?.workspaceGeneration ?? randomUUID(),
       requestId: task.requestId,
       requestHash: hash(task),
       instruction: task.instruction,
       inputs: task.inputs,
+      inputReceipts,
       readSet,
       configSignature: backend.signature,
+      backend: backend.type,
+      executionOwner: backend.runner.executionOwner,
       state: "queued",
       attempt: 1,
       createdAt: r.now(),
@@ -401,34 +446,60 @@ export class ProjectWork {
       run.originKey !== this.key(origin)
     )
       throw Error("PROJECT_WORK_DENIED");
-    this.active.get(workId)?.controller.abort();
-    return { state: run.state, stopping: this.active.has(workId) };
+    const active = this.active.get(workId);
+    active?.controller.abort();
+    if (!active && run.occupied && run.state !== "queued")
+      return this.runtime.trackWork(this.reconcile(run)).then(() => {
+        const latest = this.store.get(run.agentId, workId);
+        return {
+          state: latest.state,
+          stopping: latest.occupied,
+          exitUnverified: latest.occupied,
+        };
+      });
+    return { state: run.state, stopping: !!active };
+  }
+
+  cancel(agentId, conversation) {
+    for (const { run, controller } of this.active.values())
+      if (
+        (!agentId || run.agentId === agentId) &&
+        (!conversation || run.origin.conversation === conversation)
+      )
+        controller.abort();
+  }
+
+  recheck() {
+    for (const { run, controller } of this.active.values())
+      if (!this.canRun(run)) controller.abort();
+  }
+
+  canRun(run) {
+    try {
+      return (
+        this.currentRun(run) &&
+        this.canExecute(run.origin) &&
+        this.runtime.agent(run.agentId).files.enabled &&
+        this.backend(run.agentId)?.signature === run.configSignature &&
+        this.sourcesCurrent(run.origin, run.readSet) &&
+        this.inputsCurrent(run)
+      );
+    } catch {
+      return false;
+    }
   }
 
   close() {
-    for (const { controller } of this.active.values()) controller.abort();
+    this.cancel();
   }
 
   async recover() {
     for (const run of this.store.pending()) {
+      if (this.active.has(run.workId)) continue;
       if (run.state === "queued") {
         this.finish(run, "stopped", false);
       } else if (run.occupied) {
-        const previousState = run.state;
-        let backend;
-        try {
-          backend = this.backend(run.agentId);
-        } catch {
-          /* A removed role has no runner. */
-        }
-        const quiet =
-          backend?.signature === run.configSignature &&
-          (await quietRunner(backend.runner, run));
-        this.finish(
-          { ...run, state: previousState },
-          previousState === "stopped" ? "stopped" : "interrupted",
-          !quiet,
-        );
+        await this.reconcile(run);
       } else if (run.deliveryState === "pending") {
         this.registerResult(run);
       }
@@ -444,20 +515,129 @@ export class ProjectWork {
         this.wakeInbox(agentId, conversation);
   }
 
+  async reconcile(run) {
+    if (!this.reconciling.has(run.workId)) {
+      const operation = (async () => {
+        let backend;
+        try {
+          backend = this.backend(run.agentId);
+        } catch {
+          /* A removed role has no runner. */
+        }
+        const quiet =
+          backend?.signature === run.configSignature
+            ? await quietRunner(backend.runner, run)
+            : !!(
+                this.reap &&
+                run.executionOwner &&
+                (await quietRunner({ quiesce: this.reap }, run))
+              );
+        if (quiet || run.state === "running")
+          this.finish(run, quiet ? "stopped" : "interrupted", !quiet);
+      })().finally(() => this.reconciling.delete(run.workId));
+      this.reconciling.set(run.workId, operation);
+    }
+    await this.reconciling.get(run.workId);
+  }
+
   cwd(run) {
-    return path.join(
-      this.runtime.installationRoot,
-      "project-work",
+    if (
+      !/^[a-z\d][a-z\d_-]*$/i.test(run.agentId) ||
+      !z.uuid().safeParse(run.workspaceId).success
+    )
+      throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    return path.join(this.root, run.agentId, run.workspaceId, "files");
+  }
+
+  workspaceOwner(run) {
+    return JSON.stringify([
       run.agentId,
+      run.projectId,
+      run.originKey,
       run.workspaceId,
-    );
+      run.workspaceGeneration,
+    ]);
+  }
+
+  assertWorkspace(run) {
+    if (run.historyOnly || !run.workspaceGeneration)
+      throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    const cwd = this.cwd(run);
+    const unit = path.dirname(cwd);
+    const marker = path.join(unit, "owner.json");
+    for (const directory of [this.root, path.dirname(unit), unit, cwd]) {
+      const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+      if (!entry) throw Error("PROJECT_WORK_WORKSPACE_MISSING");
+      if (!entry.isDirectory())
+        throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    }
+    if (
+      !fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile() ||
+      fs.readFileSync(marker, "utf8") !== this.workspaceOwner(run)
+    )
+      throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+    return cwd;
+  }
+
+  prepareWorkspace(run) {
+    if (!run.parentRunId) {
+      for (const dir of [this.root, path.join(this.root, run.agentId)]) {
+        if (!fs.lstatSync(dir, { throwIfNoEntry: false }))
+          fs.mkdirSync(dir, { mode: 0o700 });
+        if (!fs.lstatSync(dir).isDirectory())
+          throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
+      }
+      const cwd = this.cwd(run);
+      const unit = path.dirname(cwd);
+      fs.mkdirSync(unit, { mode: 0o700 });
+      fs.writeFileSync(
+        path.join(unit, "owner.json"),
+        this.workspaceOwner(run),
+        {
+          flag: "wx",
+          mode: 0o600,
+          flush: true,
+        },
+      );
+      fs.mkdirSync(cwd, { mode: 0o700 });
+    }
+    return this.assertWorkspace(run);
+  }
+
+  input(origin, id) {
+    const meta = this.runtime.files.metadata(origin.agentId, id);
+    recallBoundary(this.runtime, origin, { publicOnly: true }).assert(meta);
+    if (
+      meta.protectionUnknown ||
+      meta.protectedPeerQzoneTargets?.length ||
+      meta.bytes >
+        Math.min(
+          maxArtifactBytes,
+          this.runtime.agent(origin.agentId).files.maxBytes,
+        )
+    )
+      throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    return meta;
+  }
+
+  inputsCurrent(run) {
+    try {
+      return (
+        Array.isArray(run.inputReceipts) &&
+        run.inputReceipts.every(
+          ({ fileId, sources }) =>
+            hash(this.input(run.origin, fileId).sources) === sources,
+        )
+      );
+    } catch {
+      return false;
+    }
   }
 
   materialize(run, cwd) {
     const r = this.runtime;
     const boundary = recallBoundary(r, run.origin, { publicOnly: true });
-    if (!this.currentRun(run) || !this.sourcesCurrent(run.origin, run.readSet))
-      throw Error("PROJECT_WORK_DENIED");
+    if (!this.canRun(run)) throw Error("PROJECT_WORK_DENIED");
     const inputs = [];
     if (run.inputs.length) {
       const admittedSources = new Set(
@@ -493,7 +673,7 @@ export class ProjectWork {
 
   async execute(run, { runner, signature }, previous, controller) {
     const signal = controller.signal;
-    if (signal.aborted || !this.currentRun(run) || !this.canExecute(run.origin))
+    if (signal.aborted || !this.canRun(run))
       return this.finish(run, "stopped", false);
     const cwd = this.cwd(run);
     const running = { ...run, state: "running" };
@@ -508,10 +688,11 @@ export class ProjectWork {
     let started = false;
     let result;
     let before;
+    let errorCode;
     let resetSession = false;
     const checks = [];
     try {
-      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+      this.prepareWorkspace(run);
       const inputs = this.materialize(run, cwd);
       before = observeWorkspace(cwd);
       const options = {
@@ -534,9 +715,16 @@ export class ProjectWork {
             checks.push({ name, exitCode });
         },
       };
+      const safe =
+        previous &&
+        this.store
+          .workspaceRuns(run)
+          .find(
+            (prior) => prior.session && !prior.occupied && !prior.historyOnly,
+          );
       let session =
-        previous?.configSignature === signature ? previous.session : undefined;
-      resetSession = !!previous?.session && !session;
+        safe?.configSignature === signature ? safe.session : undefined;
+      resetSession = !!safe && !session;
       started = true;
       try {
         result = await withAbort(
@@ -561,7 +749,8 @@ export class ProjectWork {
         );
       }
       result = workOutput.parse(result);
-    } catch {
+    } catch (error) {
+      if (knownErrorCodes.has(error?.message)) errorCode = error.message;
       result = undefined;
     } finally {
       clearTimeout(timeout);
@@ -571,54 +760,56 @@ export class ProjectWork {
     if (!quiet)
       return this.finish(
         running,
-        signal.aborted ? "stopped" : "interrupted",
+        "interrupted",
         true,
-        stopResult,
+        timedOut ? { summary: "工作超时，等待确认执行器退出。" } : {},
       );
-    if (signal.aborted || !this.currentRun(run) || !this.canExecute(run.origin))
+    if (signal.aborted || !this.canRun(run))
       return this.finish(running, "stopped", false, stopResult);
-    if (!result) return this.finish(running, "failed", false);
+    if (!result) return this.finish(running, "failed", false, { errorCode });
     try {
-      await this.runtime.files.acquire(run.agentId, () => {
-        if (
-          signal.aborted ||
-          !this.currentRun(run) ||
-          !this.canExecute(run.origin)
-        )
-          return this.finish(running, "stopped", false);
-        if (!this.sourcesCurrent(run.origin, run.readSet))
-          return this.finish(running, "failed", false);
-        const after = observeWorkspace(cwd);
-        const changes = workspaceChanges(before, after);
-        const candidates =
-          result.artifacts ??
-          [...after.keys()].filter(
-            (name) =>
-              after.get(name) !== before.get(name) &&
-              mentioned(result.text, name),
-          );
-        const summary =
-          result.summary &&
-          !/[\\/]|[\r\n]/.test(result.summary) &&
-          !containsCredential(result.summary)
-            ? result.summary.slice(0, 300)
-            : "工作完成。";
-        this.finish(running, "done", false, {
-          candidates,
-          changes,
-          checks,
-          summary,
-          resetSession,
-          session: result.session,
-        });
-      });
+      await withAbort(
+        () =>
+          this.runtime.files.acquire(
+            run.agentId,
+            () => {
+              if (signal.aborted || !this.canRun(run))
+                return this.finish(running, "stopped", false);
+              this.assertWorkspace(run);
+              const after = observeWorkspace(cwd);
+              const changes = workspaceChanges(before, after);
+              const candidates = result.artifacts?.length
+                ? result.artifacts
+                : [...after.keys()].filter(
+                    (name) =>
+                      after.get(name) !== before.get(name) &&
+                      mentioned(result.text, name),
+                  );
+              const summary =
+                result.summary && !containsCredential(result.summary)
+                  ? result.summary.replace(/\s+/g, " ").slice(0, 300)
+                  : "工作完成。";
+              this.finish(running, "done", false, {
+                candidates,
+                changes,
+                checks,
+                summary,
+                resetSession,
+                session: result.session,
+              });
+            },
+            { wait: true, signal },
+          ),
+        signal,
+      );
     } catch {
-      this.finish(running, "failed", false);
+      this.finish(running, signal.aborted ? "stopped" : "failed", false);
     }
   }
 
   finish(run, state, occupied, result = {}) {
     const r = this.runtime;
+    const { occupied: _occupied, ...record } = run;
     const summaries = {
       done: "工作完成。",
       stopped: "工作已停止。",
@@ -627,7 +818,7 @@ export class ProjectWork {
     };
     const { candidates = [], ...details } = result;
     const finished = {
-      ...run,
+      ...record,
       ...details,
       state,
       finishedAt: r.now(),
@@ -643,7 +834,11 @@ export class ProjectWork {
         return false;
       const seen = new Set();
       const artifactFailures = [];
-      for (const [index, relativePath] of candidates.entries()) {
+      for (const [index, candidate] of candidates.entries()) {
+        const relativePath =
+          typeof candidate === "string"
+            ? candidate.replace(/^\.\//, "")
+            : candidate;
         if (seen.has(relativePath)) continue;
         seen.add(relativePath);
         let meta;
@@ -688,14 +883,23 @@ export class ProjectWork {
         }
         if (finished.artifacts.some((entry) => entry.fileId === meta.fileId))
           continue;
-        const prior =
-          run.parentRunId && this.store.get(run.agentId, run.parentRunId);
+        const preceding = this.store
+          .workspaceRuns(run)
+          .find(
+            (prior) =>
+              prior.deliveryState === "registered" &&
+              prior.artifacts?.some(
+                (artifact) => artifact.relativePath === relativePath,
+              ),
+          );
         const priorVersion =
-          prior?.artifacts?.find((artifact) => artifact.name === meta.name)
-            ?.version ?? 0;
+          preceding?.artifacts.find(
+            (artifact) => artifact.relativePath === relativePath,
+          ).version ?? 0;
         const delivery = {
           fileId: meta.fileId,
           name: meta.name,
+          relativePath,
           version: priorVersion + 1,
         };
         this.store.addDelivery({
@@ -865,10 +1069,12 @@ function workspaceChanges(before, after) {
 
 function mentioned(text, name) {
   if (!text?.includes(name)) return false;
-  // Match whole relative paths, not a basename inside another path or a URL.
+  // Han prose need not be separated by spaces. A separator in a longer path
+  // or an extension still prevents a match with just the basename.
   const pathChar = String.raw`[\p{L}\p{N}._:/\\%~-]`;
+  const boundary = `(?<![/\\\\]\\p{Script=Han}+)(?:(?<=\\p{Script=Han})|(?<!${pathChar}))`;
   return new RegExp(
-    `(?<!${pathChar})${RegExp.escape(name)}(?:(?!${pathChar})|(?=\\.(?:\\s|$)))`,
+    `${boundary}(?:\\./)?${RegExp.escape(name)}(?:(?=\\p{Script=Han})|(?!${pathChar})|(?=\\.(?:\\s|$)))`,
     "u",
   ).test(text);
 }

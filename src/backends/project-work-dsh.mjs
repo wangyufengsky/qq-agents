@@ -97,19 +97,29 @@ export class DshProjectWork {
           if (dispatched) throw Error("PROJECT_WORK_RESULT_INVALID");
           const { header, records, projections } = p.snapshot;
           const lanes = projections?.values?.inbox;
+          const terminal =
+            Array.isArray(records) &&
+            records.findLast((/** @type {{event:{type:string}}} */ { event }) =>
+              ["turn/start", "turn/end"].includes(event.type),
+            )?.event.type;
           if (
             header?.id !== sessionId ||
             header.cwd !== this.cwd ||
             header.agentPreset !== preset ||
             !Array.isArray(records) ||
-            records.findLast((/** @type {{event:{type:string}}} */ { event }) =>
-              ["turn/start", "turn/end"].includes(event.type),
-            )?.event.type === "turn/start" ||
-            !["next-turn", "next-step"].every(
-              (lane) => Array.isArray(lanes?.[lane]) && !lanes[lane].length,
+            !["next-turn", "next-step"].every((lane) =>
+              Array.isArray(lanes?.[lane]),
             )
           )
             throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+          if (
+            terminal === "turn/start" ||
+            lanes["next-turn"].length ||
+            lanes["next-step"].length
+          ) {
+            if (resumed) throw projectWorkResumeRejected();
+            throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+          }
           ready.resolve();
           continue;
         }

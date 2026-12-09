@@ -44,18 +44,44 @@ export class ProjectWorkStore {
 
   get(agentId, id) {
     const row = this.db
-      .prepare("SELECT value FROM project_work_runs WHERE agent_id=? AND id=?")
+      .prepare(
+        "SELECT value,occupied FROM project_work_runs WHERE agent_id=? AND id=?",
+      )
       .get(agentId, id);
-    return row && JSON.parse(row.value);
+    return row && this.read(row);
   }
 
   latest(agentId, projectId, originKey) {
     const row = this.db
       .prepare(
-        "SELECT value FROM project_work_runs WHERE agent_id=? AND project_id=? AND origin_key=? ORDER BY rowid DESC LIMIT 1",
+        "SELECT value,occupied FROM project_work_runs WHERE agent_id=? AND project_id=? AND origin_key=? ORDER BY rowid DESC LIMIT 1",
       )
       .get(agentId, projectId, originKey);
-    return row && JSON.parse(row.value);
+    return row && this.read(row);
+  }
+
+  read({ value, occupied }) {
+    return { ...JSON.parse(value), occupied: !!occupied };
+  }
+
+  workspaceRuns(run) {
+    return this.db
+      .prepare(
+        `SELECT value,occupied FROM project_work_runs
+        WHERE agent_id=? AND project_id=? AND origin_key=? AND id<>?
+        AND json_extract(value,'$.workspaceId')=?
+        AND json_extract(value,'$.workspaceGeneration')=?
+        ORDER BY rowid DESC`,
+      )
+      .all(
+        run.agentId,
+        run.projectId,
+        run.originKey,
+        run.workId,
+        run.workspaceId,
+        run.workspaceGeneration,
+      )
+      .map((row) => this.read(row));
   }
 
   admit(run) {
@@ -120,10 +146,7 @@ export class ProjectWorkStore {
         "SELECT value,occupied FROM project_work_runs WHERE occupied=1 OR json_extract(value,'$.deliveryState')='pending'",
       )
       .all()
-      .map(({ value, occupied }) => ({
-        ...JSON.parse(value),
-        occupied: !!occupied,
-      }));
+      .map((row) => this.read(row));
   }
 
   deliveries(agentId, fileId) {

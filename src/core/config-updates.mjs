@@ -165,6 +165,7 @@ export async function commitConfig(runtime, next, revision) {
       runtime.homeSocial.pruneBodies();
     // Commit before revoking permissions; a failed disk write leaves old work usable.
     const saved = runtime.configStore.save(next, revision);
+    runtime.projectWork.recheck();
     try {
       runtime.gaia.settleDepartures(
         [...oldResidents].filter((id) => !nextResidents.has(id)),

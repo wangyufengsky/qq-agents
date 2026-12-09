@@ -8,7 +8,65 @@
  * @typedef {import("./index.mjs").ProjectWorkLease} ProjectWorkLease
  */
 
-export const maxProjectWorkResultBytes = 8192;
+const maxProjectWorkResultBytes = 32 * 1024;
+
+export class ProjectWorkOutput {
+  first = "";
+  last = "";
+  overflow = false;
+  /** @type {any} */
+  structured;
+
+  /** @param {string} text */
+  append(text) {
+    if (
+      !this.overflow &&
+      Buffer.byteLength(this.first) + Buffer.byteLength(text) <=
+        maxProjectWorkResultBytes
+    ) {
+      this.first += text;
+      return;
+    }
+    const half = maxProjectWorkResultBytes / 2;
+    if (!this.overflow) {
+      this.last = this.first;
+      this.first = Buffer.from(this.first + text.slice(0, half))
+        .subarray(0, half)
+        .toString()
+        .replace(/\ufffd$/, "");
+      this.overflow = true;
+    }
+    // Scan each bounded window before trimming it. Otherwise prose on both
+    // sides of a complete result can push the result out of both excerpts.
+    for (let offset = 0; offset < text.length; offset += half / 2) {
+      const window = this.last + text.slice(offset, offset + half / 2);
+      const found = findResultObject(window);
+      if (Array.isArray(found?.artifacts)) this.structured = found;
+      this.last = Buffer.from(window)
+        .subarray(-half)
+        .toString()
+        .replace(/^\ufffd+/, "");
+    }
+  }
+
+  /** @param {string} session */
+  result(session) {
+    const text = this.overflow ? this.first + "\n" + this.last : this.first;
+    let result =
+      this.structured ?? findResultObject(this.overflow ? this.last : text);
+    if (this.overflow && !Array.isArray(result?.artifacts)) {
+      const early = findResultObject(this.first);
+      if (Array.isArray(early?.artifacts) || !result) result = early;
+    }
+    const summary =
+      typeof result?.summary === "string"
+        ? result.summary.trim().slice(0, 300)
+        : "";
+    if (Array.isArray(result?.artifacts))
+      return { summary, artifacts: result.artifacts, session };
+    return { summary, text, session };
+  }
+}
 
 /** @param {Pick<ProjectWorkOptions, "instruction"|"inputs"|"previousSummary">} options */
 export function projectWorkPrompt({ instruction, inputs, previousSummary }) {
@@ -25,21 +83,24 @@ export function projectWorkPrompt({ instruction, inputs, previousSummary }) {
 
 /** @param {unknown} text @param {string} session */
 export function projectWorkResult(text, session) {
-  if (
-    typeof text !== "string" ||
-    Buffer.byteLength(text) > maxProjectWorkResultBytes
-  )
-    throw Error("PROJECT_WORK_RESULT_INVALID");
-
-  const result = findResultObject(text);
-  const summary = typeof result?.summary === "string" ? result.summary : "";
-  if (Array.isArray(result?.artifacts))
-    return { summary, artifacts: result.artifacts, session };
-  return { summary, text, session };
+  if (typeof text !== "string") throw Error("PROJECT_WORK_RESULT_INVALID");
+  const output = new ProjectWorkOutput();
+  output.append(text);
+  return output.result(session);
 }
 
 /** @param {string} text */
 function findResultObject(text) {
+  for (const [, block] of text.matchAll(
+    /(?:^|\r?\n)[\t ]*```(?:json)?[\t ]*\r?\n([\s\S]*?)\r?\n[\t ]*```(?=\s|$)/gi,
+  )) {
+    try {
+      const value = JSON.parse(block);
+      if (Array.isArray(value?.artifacts)) return value;
+    } catch {
+      // A code example need not be a project result.
+    }
+  }
   const starts = [];
   const objects = [];
   // Skip quoted strings so braces in summaries and nested display fields do
@@ -112,9 +173,13 @@ export function nativeProjectWorkRunner(
     agentId: role.id,
     workId,
     attempt,
+    ...(qualification.executionOwner && {
+      executionOwner: qualification.executionOwner,
+    }),
   });
   return {
     signature: qualification.signature,
+    executionOwner: qualification.executionOwner,
     /** @param {ProjectWorkOptions & Attempt & {cwd:string}} options */
     async run(options) {
       const target = scope(options);

@@ -1366,7 +1366,7 @@ export function createServer({
           const { projectId, workId } = z
             .strictObject({ projectId: z.uuid(), workId: z.uuid() })
             .parse(input);
-          return send(service.stop(origin, projectId, workId));
+          return send(await service.stop(origin, projectId, workId));
         }
         throw Error("INVALID_ACTION");
       }
@@ -1867,11 +1867,14 @@ export function createServer({
         const data = fileRecoveryRequest.parse(await readBody()),
           a = runtime.agent(data.agentId);
         return send(
-          await runtime.files.acquire(a.id, () =>
-            data.action === "repair"
-              ? runtime.files.repair(a.id, data.fileId, data.name, a.files)
-              : runtime.files.removeDamaged(a.id, data.fileId),
-          ),
+          await runtime.files.acquire(a.id, () => {
+            const result =
+              data.action === "repair"
+                ? runtime.files.repair(a.id, data.fileId, data.name, a.files)
+                : runtime.files.removeDamaged(a.id, data.fileId);
+            runtime.projectWork.recheck();
+            return result;
+          }),
         );
       }
       if (req.method === "POST" && url.pathname === "/api/files/import") {

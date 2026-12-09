@@ -1,9 +1,8 @@
 // @ts-check
 import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
 import {
-  maxProjectWorkResultBytes,
+  ProjectWorkOutput,
   projectWorkPrompt,
-  projectWorkResult,
   projectWorkResumeRejected,
 } from "./project-work-native.mjs";
 
@@ -24,20 +23,6 @@ export class ProjectWorkAcpRpc extends CodexRpc {
       };
     return super.write({ jsonrpc: "2.0", ...message }, onSent);
   }
-}
-
-/** @param {string} profile */
-export function acpWorkArgs(profile) {
-  return [
-    "acp",
-    "--gemini-dir",
-    profile,
-    "--app-data-dir",
-    "cli",
-    "--include-default-customizations=false",
-    "--disable-telemetry",
-    "--sandbox",
-  ];
 }
 
 export class AcpProjectWork {
@@ -111,7 +96,7 @@ export class AcpProjectWork {
   async run(options) {
     await this.open(options.session);
     options.signal.throwIfAborted();
-    let output = "";
+    const output = new ProjectWorkOutput();
     /** @param {import("./project-work-native.mjs").NativeNotification} notice */
     const handle = ({ method, params }) => {
       if (method !== "session/update" || params?.sessionId !== this.session)
@@ -120,9 +105,9 @@ export class AcpProjectWork {
       if (
         update?.sessionUpdate === "agent_message_chunk" &&
         update.content?.type === "text" &&
-        output.length <= maxProjectWorkResultBytes
+        typeof update.content.text === "string"
       )
-        output += update.content.text;
+        output.append(update.content.text);
     };
     this.rpc.on("notification", handle);
     try {
@@ -145,7 +130,7 @@ export class AcpProjectWork {
       );
       if (result?.stopReason !== "end_turn")
         throw Error("PROJECT_WORK_RESULT_INVALID");
-      return projectWorkResult(output, this.session);
+      return output.result(this.session);
     } finally {
       this.prompting = false;
       this.rpc.off("notification", handle);

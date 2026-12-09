@@ -8,7 +8,7 @@
 
 ### 个人项目独立工作基础（[#550](https://github.com/wangyufengsky/qq-agents/pull/550)）
 
-个人项目页提供独立工作的开关与状态。框架增加任务去重、单写入者、停止与重启恢复记录，并将交付文件绑定到原发起会话。DSH、Codex 和 Antigravity ACP 适配器分别使用各自的会话和取消协议，执行环境须证明文件范围、工具断网及完整退场。三端共用的结果解析接受裸 JSON、代码块或带正文的 JSON。有问题的附件单独报告，其他已核验文件继续登记。旧项目默认关闭，普通启动在缺少合格执行环境时拒绝派发。 [实机验收记录](docs/PROJECT-WORK-ACCEPTANCE.md)
+个人项目页提供独立工作的开关与状态。经本机配置的 DSH、Codex 和 Antigravity ACP 使用独立工作容器。暂停或撤权会取消工作，执行器退场待确认时保留占用，管理台可复核退出。续作复核工作区归属与累计输入授权，并沿用最近安全的原生会话和实际附件版本。工作结束后等待文件库登记，按原入口交付已核验的 HTML 等文件，兼容裸 JSON、Markdown 和中文正文。旧项目默认关闭。 [安装与验收记录](docs/PROJECT-WORK-ACCEPTANCE.md)
 
 ### 优化多平台 Verify CI 第三批（[#549](https://github.com/wangyufengsky/qq-agents/pull/549)）
 

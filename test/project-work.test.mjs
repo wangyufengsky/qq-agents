@@ -7,6 +7,7 @@ import { recallBoundary } from "../src/core/recall-boundary.mjs";
 import { sourceClass } from "../src/core/outbound-policy.mjs";
 import { toolAvailable } from "../src/tools/catalog.mjs";
 import { FileStore } from "../src/tools/files.mjs";
+import { fileTool } from "../src/tools/file-tools.mjs";
 import { semanticInputVersion } from "../src/memory/input-state.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
@@ -389,14 +390,44 @@ test("an archived owner private request registers one result only in its own inb
     .get(archived.id);
   owner.requestEvents = new Set([archived.id]);
   owner.requestVersions = new Map([[archived.id, semanticInputVersion(row)]]);
-  const origin = f.service.qqOrigin(owner, archived.id);
+  const another = memory.append({
+    conversation: "private:30000",
+    connectionId: "qq-0",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    body: "做成网页",
+    senderId: "30000",
+    messageId: "90001",
+    dedupe: "fixture-owner-work-second",
+    payload: {
+      trustedInput: true,
+      accountId: "10000",
+      messageNamespace: "onebot",
+    },
+  });
+  assert.throws(
+    () => f.service.qqOrigin(owner, archived.id, [another.id]),
+    /PROJECT_WORK_DENIED/,
+  );
+  const secondRow = memory.db
+    .prepare("SELECT * FROM events WHERE id=?")
+    .get(another.id);
+  owner.requestEvents.add(another.id);
+  owner.requestVersions.set(another.id, semanticInputVersion(secondRow));
+  const origin = f.service.qqOrigin(owner, archived.id, [another.id]);
   const { workId } = f.service.submit(origin, {
     projectId: f.project.id,
     requestId: "owner-work",
-    instruction: "写时钟",
+    instruction: "制作单页 HTML 时钟",
   });
   await f.settle();
   const run = f.service.store.get(agentId, workId);
+  assert.deepEqual(
+    run.readSet.map(({ eventId }) => eventId),
+    [archived.id, another.id],
+  );
   f.service.registerResult({ ...run, deliveryState: "pending" });
   assert.deepEqual(memory.state(owner.conversation).projectWorkInbox, [workId]);
   const [result] = f.service.inbox(owner);
@@ -483,6 +514,15 @@ test("a completed pending result resumes registration and survives export withou
   const target = new MemoryStore(":memory:");
   t.after(() => target.close());
   restoreExport(target.bind(agentId), data);
+  const historical = target.db
+    .prepare("SELECT occupied,value FROM project_work_runs WHERE id=?")
+    .get(workId);
+  assert.equal(historical.occupied, 0);
+  const restored = JSON.parse(historical.value);
+  assert.equal(restored.historyOnly, true);
+  assert.equal(restored.workspaceGeneration, undefined);
+  assert.equal(restored.session, undefined);
+  assert.equal(restored.deliveryState, "withheld");
   const [delivery] = data.tables.project_work_deliveries;
   assert.equal(delivery.run_id, workId);
   assert.equal(
@@ -493,4 +533,222 @@ test("a completed pending result resumes registration and survives export withou
       .get(agentId, delivery.file_id).n,
     1,
   );
+});
+
+test("pause or file permission revocation seals a turn even after immediate resume", async (t) => {
+  for (const action of ["agent", "all", "files"]) {
+    await t.test(action, async (t) => {
+      const started = Promise.withResolvers();
+      const late = Promise.withResolvers();
+      const f = await workFixture(t, ({ cwd, signal }) => {
+        fs.writeFileSync(path.join(cwd, "clock.html"), "partial");
+        started.resolve(signal);
+        return late.promise;
+      });
+      f.submit("pause");
+      const signal = await started.promise;
+      if (action === "files") {
+        const policy = f.runtime.agent(f.origin.agentId).files;
+        for (const enabled of [false, true])
+          await f.runtime.changeFilePermissions(
+            f.origin.agentId,
+            { ...policy, enabled },
+            f.runtime.configStore.revision,
+          );
+      } else {
+        const agentId = action === "all" ? "all" : f.origin.agentId;
+        await f.runtime.pause(agentId, true);
+        await f.runtime.pause(agentId, false);
+      }
+      assert.equal(signal.aborted, true);
+      late.resolve({ artifacts: ["clock.html"] });
+      await f.settle();
+      assert.equal(f.read().state, "stopped");
+      assert.deepEqual(f.read().artifacts, []);
+    });
+  }
+});
+
+test("an unverified stop stays occupied and can be verified in the running service", async (t) => {
+  const began = Promise.withResolvers();
+  const f = await workFixture(
+    t,
+    () => {
+      began.resolve();
+      return new Promise(() => {});
+    },
+    { runner: { quiesce: async () => false } },
+  );
+  const { workId } = f.submit("stop");
+  await began.promise;
+  await f.runtime.pause("all", true);
+  await f.settle();
+  assert.equal(f.read().exitUnverified, true);
+  assert.equal(f.read().canStop, true);
+  await f.runtime.pause("all", false);
+  assert.throws(() => f.submit("still-busy"), /PROJECT_WORK_BUSY/);
+  assert.equal(
+    (await f.service.stop(f.origin, f.project.id, workId)).exitUnverified,
+    true,
+  );
+  f.runner.quiesce = async () => true;
+  assert.equal(
+    (await f.service.stop(f.origin, f.project.id, workId)).exitUnverified,
+    false,
+  );
+  assert.equal(f.read().exitUnverified, false);
+  assert.equal(f.read().canStop, false);
+  assert.equal(f.read().state, "stopped");
+});
+
+test("a download may hold the role file lock while one native run finishes", async (t) => {
+  const downloading = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  let invocations = 0;
+  const f = await workFixture(t, ({ cwd }) => {
+    invocations++;
+    fs.writeFileSync(path.join(cwd, "clock.html"), "clock");
+    finished.resolve();
+    return { artifacts: ["clock.html"] };
+  });
+  const files = f.runtime.files;
+  f.runtime.agent(f.origin.agentId).files.download = true;
+  files.download = async () => {
+    pending.resolve();
+    await downloading.promise;
+    return {
+      buffer: Buffer.from("attachment"),
+      origin: "https://example.test",
+    };
+  };
+  const context = f.runtime.makeContext(f.origin.agentId, "private:30000");
+  const slot = fileTool(f.runtime, context, "file_download", {
+    url: "https://example.test/attachment.txt",
+  });
+  await pending.promise;
+  f.submit("first");
+  await finished.promise;
+  const request = f.settle();
+  await assert.rejects(
+    files.acquire(f.origin.agentId, () => assert.fail()),
+    /FILE_TRANSFER_BUSY/,
+  );
+  assert.equal(f.read().state, "running");
+  downloading.resolve();
+  assert.equal((await slot).name, "attachment.txt");
+  await request;
+  assert.equal(invocations, 1);
+  assert.equal(f.read().artifacts.length, 1);
+});
+
+test("continuation rechecks earlier materialized file IDs and the workspace owner", async (t) => {
+  let calls = 0;
+  const f = await workFixture(t, ({ cwd, inputs }) => {
+    if (!calls++)
+      assert.equal(
+        fs.readFileSync(path.join(cwd, inputs[0]), "utf8"),
+        "allowed",
+      );
+    return { session: "retained" };
+  });
+  const files = f.runtime.files;
+  const { agentId } = f.origin;
+  const source = files.put(
+    agentId,
+    Buffer.from("allowed"),
+    "source.txt",
+    f.runtime.agent(agentId).files,
+  );
+  const first = f.submit("first", { inputs: [source.fileId] });
+  await f.settle();
+  const second = f.submit("check", { parentRunId: first.workId });
+  await f.settle();
+  const run = f.service.store.get(agentId, second.workId);
+  assert.deepEqual(
+    run.inputReceipts.map((entry) => entry.fileId),
+    [source.fileId],
+  );
+  const cwd = f.service.cwd(run);
+  const marker = path.join(path.dirname(cwd), "owner.json");
+  const original = fs.readFileSync(marker);
+  fs.writeFileSync(marker, JSON.stringify({ stolen: true }));
+  assert.throws(
+    () => f.submit("wrong-owner", { parentRunId: second.workId }),
+    /PROJECT_WORK_WORKSPACE_UNVERIFIED/,
+  );
+  fs.writeFileSync(marker, original);
+  fs.writeFileSync(
+    path.join(files.dir(agentId), source.fileId + ".blocked"),
+    "fixture",
+  );
+  assert.throws(
+    () => f.submit("revoked", { parentRunId: second.workId }),
+    /PROJECT_WORK_INPUTS_REVOKED/,
+  );
+  fs.rmSync(cwd, { recursive: true });
+  assert.throws(
+    () => f.submit("missing", { parentRunId: second.workId }),
+    /PROJECT_WORK_WORKSPACE_MISSING/,
+  );
+  assert.equal(fs.existsSync(cwd), false);
+  assert.equal(calls, 2);
+});
+
+test("continuation after a cancelled or check-only run reuses the safe session and delivery version", async (t) => {
+  for (const stop of [false, true]) {
+    await t.test(stop ? "cancelled" : "check only", async (t) => {
+      let iteration = 0;
+      const middle = Promise.withResolvers();
+      const sessions = [];
+      const f = await workFixture(t, ({ cwd, session }) => {
+        sessions.push(session);
+        if (++iteration === 2) {
+          middle.resolve();
+          return stop ? new Promise(() => {}) : { summary: "检查通过" };
+        }
+        fs.writeFileSync(path.join(cwd, "clock.html"), `revision ${iteration}`);
+        return { artifacts: ["clock.html"], session: "safe-session" };
+      });
+      const first = f.submit("first");
+      await f.settle();
+      const check = f.submit("check", { parentRunId: first.workId });
+      await middle.promise;
+      if (stop) f.service.stop(f.origin, f.project.id, check.workId);
+      await f.settle();
+      f.submit("revision", { parentRunId: check.workId });
+      await f.settle();
+      assert.deepEqual(sessions, [undefined, "safe-session", "safe-session"]);
+      assert.equal(f.read().artifacts[0].version, 2);
+      assert.equal(f.read().resetSession, false);
+    });
+  }
+});
+
+test("artifact mentions handle Han prose and explicit relative paths without matching a basename from another path", async (t) => {
+  const cases = [
+    ["已生成clock.html。", ["clock.html"]],
+    ["文件clock.html已保存。", ["clock.html"]],
+    ["已生成报告.md。", ["报告.md"]],
+    ["生成了 ./clock.html", ["clock.html"]],
+    [
+      "展示 src/clock.html、../clock.html、src/我的clock.html、clock.html.bak。",
+      [],
+    ],
+  ];
+  for (const [response, expected] of cases) {
+    await t.test(response, async (t) => {
+      const f = await workFixture(t, ({ cwd }) => {
+        for (const fileName of ["clock.html", "报告.md"])
+          fs.writeFileSync(path.join(cwd, fileName), fileName);
+        return projectWorkResult(response, "safe-session");
+      });
+      f.submit("text");
+      await f.settle();
+      assert.deepEqual(
+        f.read().artifacts.map(({ name }) => name),
+        expected,
+      );
+    });
+  }
 });
