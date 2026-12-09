@@ -32,6 +32,18 @@ test("first owned Chrome launch renders a real PNG and cleans up", async (t) => 
     try {
       assert.equal(options.timeout, 15_000);
       const browser = await launch(options);
+      const close = browser.close.bind(browser);
+      t.mock.method(browser, "close", (...args) => {
+        // Context setup can fail before draw is called. Stop timing the
+        // failed phase when production starts closing the browser.
+        if (stage !== "cleanup") {
+          if (!failed) sample({ failedStage: stage });
+          failed = true;
+          stage = "cleanup";
+          started = performance.now();
+        }
+        return close(...args);
+      });
       advance("context", { version: browser.version() });
       return browser;
     } catch (error) {
@@ -63,6 +75,7 @@ test("first owned Chrome launch renders a real PNG and cleans up", async (t) => 
     assert.equal(png.readUInt32BE(16), 960);
     assert.ok(Math.abs(png.readUInt32BE(20) - (960 * 266) / 350) < 2);
   } catch (error) {
+    if (failed && stage === "cleanup") sample();
     fail(error);
   }
 });

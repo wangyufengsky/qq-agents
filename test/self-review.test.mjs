@@ -644,7 +644,7 @@ test(deletedBoundaryCase, (t) => {
   const row = data.tables.intentions[0],
     value = JSON.parse(row.value);
   // The exact historical boundary was deleted; all retained older events stay excluded.
-  const deletedBoundary = eventCount + (fullTestTier ? 1 : 10);
+  const deletedBoundary = eventCount + 10;
   value.createdAfterSeq = deletedBoundary;
   value.handoffSeq = deletedBoundary;
   row.value = JSON.stringify(value);

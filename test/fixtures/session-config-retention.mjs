@@ -202,10 +202,14 @@ export async function runRetentionCase(
     for (const c of f.runtime.config.connections)
       f.runtime.transports.set(c.id, new FakeTransport());
     await f.runtime.wake("agent-0", scope);
-    const session = m.state(scope).session;
-    const changed = session?.id !== original;
+    const nextId = m.state(scope).session?.id;
+    assert.match(
+      nextId ?? "",
+      /^session-\d+$/,
+      "next turn must save a session ID",
+    );
     assert.equal(
-      changed,
+      nextId !== original,
       !expectedRetain,
       JSON.stringify(m.identity.list("session_history")),
     );
@@ -236,6 +240,11 @@ export function registerRetentionCases(scope, active) {
     : cases.filter(([name]) =>
         ["elsewhere display disabled", "model change"].includes(name),
       );
+  if (!fullTestTier)
+    assert.deepEqual(selected.map(([, , retain]) => retain).sort(), [
+      false,
+      true,
+    ]);
   for (const [name, change, expectedRetain] of selected)
     test(`${name}: ${scope} ${active ? "active" : "idle"} session boundary`, (t) =>
       runRetentionCase(t, change, expectedRetain, scope, active));

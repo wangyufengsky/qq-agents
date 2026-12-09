@@ -47,6 +47,18 @@ test("Verify tiers follow the checked-out PR merge and fail safe on unknown chan
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@users.noreply.github.com");
   git("config", "commit.gpgsign", "false");
+  const paths = [
+    ["src/core/conversations.mjs", "full"],
+    ["src/core/policy.mjs", "full"],
+    ["src/core/functional-contracts.mjs", "full"],
+    ["src/core/functional-agents.mjs", "full"],
+    ["src/gaia/ecology-rule-tables.mjs", "full"],
+    ["src/home/astral-pet-assets.mjs", "full"],
+    ["public/home-space/astral-map-view.mjs", "cross-platform"],
+    ["public/style.css", "cross-platform"],
+    ["src/gaia/astral-workshop-npcs.mjs", "cross-platform"],
+  ];
+  for (const [name] of paths) file(name, "before");
   file("src/core/scheduler.mjs", "scheduler");
   const base = git("commit-tree", tree(), "-m", "base");
   const prEvent = (mergeTree, draft = false) => {
@@ -69,6 +81,14 @@ test("Verify tiers follow the checked-out PR merge and fail safe on unknown chan
       }),
     );
   };
+
+  for (const [name, tier] of paths) {
+    file(name, "after");
+    prEvent(tree());
+    assert.equal(git("diff", "--name-only", base, "HEAD"), name);
+    assert.equal(check("pull_request"), "tier=" + tier, name);
+    file(name, "before");
+  }
 
   file("public/home-space/astral-map-view.mjs", "map");
   file("src/gaia/astral-workshop-npcs.mjs", "workshop");
