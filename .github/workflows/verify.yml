@@ -37,72 +37,30 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Install media test tools on Linux
+      - name: Check the Linux runner media tools
         if: runner.os == 'Linux'
+        id: linux-media
+        run: bash scripts/ci-linux-media-tools.sh check
+      - name: Restore the pinned Linux media package
+        if: runner.os == 'Linux' && steps.linux-media.outputs.key != ''
+        id: linux-media-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qq-media-cache/ffmpeg.tar.xz
+          key: ${{ steps.linux-media.outputs.key }}
+      - name: Select a verified Linux media package or install from apt
+        if: runner.os == 'Linux' && steps.linux-media.outputs.source != 'image'
+        id: linux-media-install
         timeout-minutes: 6
-        run: |
-          set -o pipefail
-          has_components() {
-            local tool=$1 listing=$2
-            shift 2
-            # Recent FFmpeg adds a device flag before the lavfi name.
-            "$tool" -hide_banner "$listing" | awk -v required="$*" '
-              $1 ~ /^[A-Z.]+$/ {
-                count = split($2 == "d" ? $3 : $2, names, ",")
-                for (i = 1; i <= count; i++) present[names[i]] = 1
-              }
-              END {
-                count = split(required, names, " ")
-                for (i = 1; i <= count; i++) if (!present[names[i]]) exit 1
-              }
-            '
-          }
-          media_tools_available() (
-            local ffmpeg_bin=$1 ffprobe_bin=$2 sample_dir
-            # Cover animation, images, WAV and video, including WebM and MP4 rotation.
-            "$ffmpeg_bin" -version >/dev/null 2>&1 && "$ffprobe_bin" -version >/dev/null 2>&1 &&
-            has_components "$ffmpeg_bin" -demuxers lavfi apng gif image2pipe webp_pipe wav mov matroska webm srt &&
-            has_components "$ffmpeg_bin" -muxers rawvideo wav mp4 matroska webm srt &&
-            has_components "$ffmpeg_bin" -decoders apng gif png mjpeg webp mpeg4 vp8 aac opus pcm_s16le mov_text subrip &&
-            has_components "$ffmpeg_bin" -encoders png rawvideo mpeg4 libvpx aac libopus pcm_s16le mov_text srt &&
-            has_components "$ffmpeg_bin" -filters testsrc2 sine noise select scale setsar xstack volume transpose &&
-            has_components "$ffprobe_bin" -demuxers gif image2pipe wav mov matroska webm &&
-            has_components "$ffprobe_bin" -decoders gif png mjpeg mpeg4 vp8 aac opus pcm_s16le mov_text &&
-            "$ffmpeg_bin" -hide_banner -h full | awk '/^-display_rotation([[:space:]]|\[|:)/ { found = 1 } END { exit !found }' ||
-              return 1
-
-            # Decode two RGB frames into APNG and probe a JPEG without forcing its input format.
-            sample_dir=$(mktemp -d) || return 1
-            trap 'rm -rf -- "$sample_dir"' EXIT
-            head -c 24 /dev/zero |
-              "$ffmpeg_bin" -v error -f rawvideo -pixel_format rgb24 -video_size 2x2 -framerate 4 -i pipe:0 \
-                -f apng "$sample_dir/sample.apng" -frames:v 1 -c:v mjpeg -f image2pipe pipe:1 |
-              "$ffprobe_bin" -v error -show_entries stream=width,height -of csv=p=0 pipe:0 |
-              awk '$0 == "2,2" { found = 1 } END { exit !found }' &&
-              test -s "$sample_dir/sample.apng"
-          )
-          if ! media_tools_available ffmpeg ffprobe; then
-            # Prefer the independent mirror so DNS failures do not delay every index.
-            test -f /etc/apt/apt-mirrors.txt
-            printf '%s\tpriority:%s\n' \
-              https://mirrors.mit.edu/ubuntu/ 1 \
-              https://archive.ubuntu.com/ubuntu/ 2 \
-              https://security.ubuntu.com/ubuntu/ 3 | sudo tee /etc/apt/apt-mirrors.txt
-            apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
-            sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
-            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends ffmpeg
-            if ! media_tools_available /usr/bin/ffmpeg /usr/bin/ffprobe; then
-              echo "::error::The system FFmpeg and FFprobe do not support the media tests."
-              exit 1
-            fi
-            # Keep the runner's Node and Git selection when publishing the apt tools.
-            media_bin=$(mktemp -d "$RUNNER_TEMP/qq-media-bin.XXXXXX")
-            ln -s /usr/bin/ffmpeg /usr/bin/ffprobe "$media_bin/"
-            printf '%s\n' "$media_bin" >> "$GITHUB_PATH"
-            export PATH="$media_bin:$PATH"
-          fi
-          ffmpeg -version | sed -n '1p'
-          ffprobe -version | sed -n '1p'
+        run: bash scripts/ci-linux-media-tools.sh install
+      - name: Save the verified Linux media package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.linux-media-install.outputs.source == 'prebuilt' && steps.linux-media-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qq-media-cache/ffmpeg.tar.xz
+          key: ${{ steps.linux-media.outputs.key }}
       - name: Install media test tools on macOS
         if: runner.os == 'macOS'
         run: brew install ffmpeg
@@ -159,6 +117,13 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      # The first owned launch must precede every other browser or native helper probe.
+      - name: Preflight Windows owned browser startup and native cleanup
+        timeout-minutes: 4
+        run: |
+          node --test --test-timeout=120000 test/home-scene-windows-preflight.browser.mjs
+          if ($LASTEXITCODE -ne 0) { throw "First owned browser render failed: $LASTEXITCODE" }
+          node --test --test-timeout=120000 --test-name-pattern='^native owned browser tree cleans descendants on browser-exit-open-cdp$' test/home-browser-process.test.mjs
       - name: Smoke-test Windows native drag and technical window coverage
         if: matrix.shard == strategy.job-total
         timeout-minutes: 6
@@ -182,17 +147,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native desktop drag smoke failed: $LASTEXITCODE" }
           node --test --test-timeout=120000 test/desktop-home-windows-coverage.browser.mjs
           if ($LASTEXITCODE -ne 0) { throw "Windows window coverage probe failed: $LASTEXITCODE" }
-      # Each hosted runner has its own cold compiler and native browser environment.
-      - name: Preflight Windows owned browser startup and native cleanup
-        timeout-minutes: 4
-        run: node --test --test-concurrency=1 --test-timeout=120000 test/home-browser-process.test.mjs test/home-scene-view.test.mjs
       - if: matrix.shard == strategy.job-total
         name: Check Windows checkout line endings
         run: |
           $nonLf = git ls-files --eol | Select-String '^\S+\s+w/(crlf|mixed)\s'
           if ($nonLf) { throw "Windows checkout contains CRLF or mixed text files: $nonLf" }
       - name: Run Windows test shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        run: npm run test:files -- --test-concurrency=2 --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/*.test.mjs"
+        run: |
+          $files = @(node scripts/windows-test-shards.mjs ${{ matrix.shard }})
+          if ($LASTEXITCODE -ne 0) { throw 'Could not assign Windows tests.' }
+          npm run test:files -- --test-concurrency=2 @files
       - if: matrix.shard == strategy.job-total
         run: npm run privacy-scan
   verify-windows:

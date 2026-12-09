@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { chromium } from "playwright-core";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import {
@@ -14,6 +13,7 @@ import {
   savePublicBlueprint,
 } from "../src/gaia/astral-world.mjs";
 import { homeSceneView } from "../src/home/scene-view.mjs";
+import { drawAstralPhoto } from "../src/home/astral-photo.mjs";
 import { assertHomeSceneMedia } from "../src/home/scene-media.mjs";
 import { homeDefinitions } from "../src/tools/home.mjs";
 import { mediaLease } from "../src/tools/media-lease.mjs";
@@ -23,10 +23,16 @@ import { context, config, fixture } from "./helpers.mjs";
 import { astralDesignGuide } from "../public/home-space/astral-blueprint.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { createServer } from "../src/server.mjs";
-import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import {
+  sharedChromium,
+  newTestPage,
+  newTestContext,
+} from "./fixtures/shared-chromium.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { addGardenHarvest } from "../src/gaia/property-economy.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
+
+const browserForTest = sharedChromium(test);
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -83,26 +89,56 @@ function newIsland(runtime, name) {
 const args = { type: "current", style: "astral" };
 const image = (result) => JSON.parse(result.content[0].text);
 
+test("shared Chromium isolates test pages, cookies and storage", async (t) => {
+  const browser = await browserForTest(t);
+  if (!browser) return;
+  const origin = "http://chromium-fixture.invalid";
+  async function open(context) {
+    await context.route(origin + "/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    const page = await context.newPage();
+    await page.goto(origin);
+    return page;
+  }
+  assert.deepEqual(browser.contexts(), []);
+  const first = await newTestContext(t, browser);
+  const page = await open(first);
+  await page.evaluate(() => {
+    document.cookie = "fixture=first";
+    window.localStorage.setItem("fixture", "first");
+    window.sessionStorage.setItem("fixture", "first");
+  });
+  assert.equal((await first.cookies(origin))[0].value, "first");
+  await first.close();
+  assert.equal(page.isClosed(), true);
+  assert.deepEqual(browser.contexts(), []);
+  const second = await newTestContext(t, browser);
+  assert.deepEqual(second.pages(), []);
+  const next = await open(second);
+  assert.deepEqual(await second.cookies(origin), []);
+  assert.deepEqual(
+    await next.evaluate(() => [
+      window.localStorage.getItem("fixture"),
+      window.sessionStorage.getItem("fixture"),
+    ]),
+    [null, null],
+  );
+});
+
 test(
   "Chromium fits the first island after polling an empty region",
   { timeout: 60_000 },
   async (t) => {
-    let executablePath;
-    try {
-      executablePath = findScreenshotBrowser();
-    } catch {
-      t.skip("local Chromium unavailable");
-      return;
-    }
+    const browser = await browserForTest(t);
+    if (!browser) return;
     const { runtime } = setup(t, 2, () => new Date("2026-06-15T12:00:00Z"));
     runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
     const token = "test-admin-token-placeholder";
     const server = createServer({ runtime, token });
     const base = "http://127.0.0.1:" + (await server.listen()) + "/home-space/";
     t.after(() => server.close());
-    const browser = await chromium.launch({ executablePath, headless: true });
-    t.after(() => browser.close());
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 1280, height: 560 },
       reducedMotion: "reduce",
     });
@@ -110,6 +146,7 @@ test(
       (value) => window.sessionStorage.setItem("qq-unified-token", value),
       token,
     );
+    await page.clock.install();
     await page.goto(base);
     const map = page.locator("#astral-map");
     const plane = page.locator("#astral-plane");
@@ -141,6 +178,7 @@ test(
         requestId: randomUUID(),
       });
     publish(0);
+    await page.clock.fastForward(10_000);
     const island = plane.locator(`[data-place-id="${market}"]`);
     await island.waitFor({ state: "attached", timeout: 20_000 });
     assert.equal(await town.getAttribute("aria-pressed"), "true");
@@ -172,6 +210,7 @@ test(
     blueprint.objects[0].name = "轮询更新的市集摆件";
     publish(1);
     // A new blueprint revision rebuilds the island on the next page poll.
+    await page.clock.fastForward(10_000);
     await page.waitForFunction((node) => !node.isConnected, previous, {
       timeout: 20_000,
     });
@@ -184,13 +223,8 @@ test(
   "Chromium refits a town that becomes empty between polls",
   { timeout: 90_000 },
   async (t) => {
-    let executablePath;
-    try {
-      executablePath = findScreenshotBrowser();
-    } catch {
-      t.skip("local Chromium unavailable");
-      return;
-    }
+    const browser = await browserForTest(t);
+    if (!browser) return;
     const { runtime } = setup(t, 2, () => new Date("2026-06-15T12:00:00Z"));
     runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
     const blueprints = loadAstralContent().blueprints;
@@ -207,9 +241,7 @@ test(
     const server = createServer({ runtime, token });
     const base = "http://127.0.0.1:" + (await server.listen()) + "/home-space/";
     t.after(() => server.close());
-    const browser = await chromium.launch({ executablePath, headless: true });
-    t.after(() => browser.close());
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 1280, height: 560 },
       reducedMotion: "reduce",
     });
@@ -217,6 +249,7 @@ test(
       (value) => window.sessionStorage.setItem("qq-unified-token", value),
       token,
     );
+    await page.clock.install();
     await page.goto(base);
     const map = page.locator("#astral-map");
     const plane = page.locator("#astral-plane");
@@ -237,6 +270,7 @@ test(
     assert.notEqual(reefCamera, initiallyFitted);
 
     publish(reef, null, 1);
+    await page.clock.fastForward(10_000);
     const empty = page.getByText("这个视角暂时没有场所。", { exact: true });
     await empty.waitFor({ timeout: 20_000 });
     assert.equal(await islands.count(), 0);
@@ -245,6 +279,7 @@ test(
     const emptyRoutes = await plane.locator(".astral-routes").elementHandle();
     const market = newIsland(runtime, "潮汐市集");
     // The second snapshot includes the new vector island, which is still outside town.
+    await page.clock.fastForward(10_000);
     await page.waitForFunction((node) => !node.isConnected, emptyRoutes, {
       timeout: 20_000,
     });
@@ -254,6 +289,7 @@ test(
 
     const blueprint = structuredClone(blueprints.get("tide-market"));
     publish(market, blueprint, 0);
+    await page.clock.fastForward(10_000);
     const island = plane.locator(`[data-place-id="${market}"]`);
     await island.waitFor({ state: "attached", timeout: 20_000 });
     assert.equal(await town.getAttribute("aria-pressed"), "true");
@@ -283,6 +319,7 @@ test(
     const previous = await island.elementHandle();
     blueprint.objects[0].name = "持续小镇的摆件";
     publish(market, blueprint, 1);
+    await page.clock.fastForward(10_000);
     await page.waitForFunction((node) => !node.isConnected, previous, {
       timeout: 20_000,
     });
@@ -295,13 +332,8 @@ test(
   "Wave 5 Chromium keeps place scenes and chart views isolated",
   { timeout: 60_000 },
   async (t) => {
-    let executablePath;
-    try {
-      executablePath = findScreenshotBrowser();
-    } catch {
-      t.skip("local Chromium unavailable");
-      return;
-    }
+    const browser = await browserForTest(t);
+    if (!browser) return;
     const { runtime } = setup(t, 2, () => new Date("2026-06-15T12:00:00Z"));
     runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
     const market = newIsland(runtime, "潮汐市集");
@@ -321,9 +353,7 @@ test(
     const server = createServer({ runtime, token });
     const base = "http://127.0.0.1:" + (await server.listen()) + "/home-space/";
     t.after(() => server.close());
-    const browser = await chromium.launch({ executablePath, headless: true });
-    t.after(() => browser.close());
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 1280, height: 560 },
       reducedMotion: "reduce",
     });
@@ -621,13 +651,8 @@ test(
   "Wave 3 Chromium charts three views, a real ferry, and occupancy-lit windows in room_scene_view",
   { timeout: 45_000 },
   async (t) => {
-    let executablePath;
-    try {
-      executablePath = findScreenshotBrowser();
-    } catch {
-      t.skip("local Chromium unavailable");
-      return;
-    }
+    const browser = await browserForTest(t);
+    if (!browser) return;
     const epoch = Date.parse("2026-06-15T00:00:00.000Z");
     let now = epoch;
     const f = setup(t, 3, () => new Date(now));
@@ -650,9 +675,7 @@ test(
     const server = createServer({ runtime, token, allowLive: true });
     const base = "http://127.0.0.1:" + (await server.listen());
     t.after(() => server.close());
-    const browser = await chromium.launch({ executablePath, headless: true });
-    t.after(() => browser.close());
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 1440, height: 900 },
       reducedMotion: "reduce",
     });
@@ -858,7 +881,7 @@ test(
     const afterLanding = await runtime.callTool(ctx, "room_scene_view", args);
     assert.equal(image(afterLanding).imageAvailable, true);
     assert.ok(image(afterLanding).place.litWindows.includes("watch-home"));
-    const photoPage = await browser.newPage();
+    const photoPage = await newTestPage(t, browser);
     const sampleWindow = (data, x) =>
       photoPage.evaluate(
         async ({ data, x }) => {
@@ -927,13 +950,8 @@ test(
   "Wave 2 shows real street growth in the live place, star map, chronicle and room_scene_view photo",
   { timeout: 45000 },
   async (t) => {
-    let executablePath;
-    try {
-      executablePath = findScreenshotBrowser();
-    } catch {
-      t.skip("local Chromium unavailable");
-      return;
-    }
+    const browser = await browserForTest(t);
+    if (!browser) return;
     const epoch = Date.parse("2026-06-15T00:00:00.000Z");
     let now = epoch;
     const f = setup(t, 2, () => new Date(now));
@@ -972,9 +990,7 @@ test(
     const app = createServer({ runtime: f.runtime, token });
     const base = "http://127.0.0.1:" + (await app.listen());
     t.after(() => app.close());
-    const browser = await chromium.launch({ executablePath, headless: true });
-    t.after(() => browser.close());
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 1600, height: 1000 },
       reducedMotion: "reduce",
     });
@@ -1151,7 +1167,7 @@ test(
         path.join(evidence, "wave2-room-scene-view.png"),
         Buffer.from(data, "base64"),
       );
-    const photo = await browser.newPage();
+    const photo = await newTestPage(t, browser);
     const decodePhoto = (source) =>
       photo.evaluate(async (source) => {
         const img = document.createElement("img");
@@ -1271,13 +1287,8 @@ test(
 );
 
 test("publishing the pixel market drives the live scene and the current-island PNG", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const noon = new Date("2026-06-15T12:00:00.000Z");
   let now = +noon - 8 * HOUR;
   const f = setup(t, 5, () => new Date(now));
@@ -1300,12 +1311,10 @@ test("publishing the pixel market drives the live scene and the current-island P
   const app = createServer({ runtime: f.runtime, token });
   const base = "http://127.0.0.1:" + (await app.listen());
   t.after(() => app.close());
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
   now = +noon;
   for (const { id } of f.runtime.config.agents)
     await act({ ...f, ctx: context(f.runtime, id) }, "move", placeId);
-  const page = await browser.newPage({
+  const page = await newTestPage(t, browser, {
     viewport: { width: 1600, height: 1000 },
     reducedMotion: "reduce",
   });
@@ -1575,7 +1584,7 @@ test("publishing the pixel market drives the live scene and the current-island P
   await page.waitForFunction(
     () => document.querySelector("#astral-place canvas")?.width === 640,
   );
-  const mobile = await browser.newPage({
+  const mobile = await newTestPage(t, browser, {
     viewport: { width: 375, height: 812 },
     deviceScaleFactor: 2,
   });
@@ -1641,7 +1650,7 @@ test("publishing the pixel market drives the live scene and the current-island P
       path: path.join(directory, "tide-market-mobile.png"),
     });
   }
-  const decoder = await browser.newPage();
+  const decoder = await newTestPage(t, browser);
   await decoder.evaluate(
     async (sources) => {
       for (const [index, source] of sources.entries()) {
@@ -2023,13 +2032,8 @@ test(
   "Wave 4 Chromium displays an outside sail, a private postcard and the inn in an actual photo",
   { timeout: 45_000 },
   async (t) => {
-    let executablePath;
-    try {
-      executablePath = findScreenshotBrowser();
-    } catch {
-      t.skip("local Chromium unavailable");
-      return;
-    }
+    const browser = await browserForTest(t);
+    if (!browser) return;
     const epoch = Date.parse("2026-06-15T00:00:00.000Z");
     let now = epoch;
     const { runtime, world, ctx } = setup(t, 2, () => new Date(now));
@@ -2068,9 +2072,7 @@ test(
     const server = createServer({ runtime, token, allowLive: true });
     const base = "http://127.0.0.1:" + (await server.listen());
     t.after(() => server.close());
-    const browser = await chromium.launch({ executablePath, headless: true });
-    t.after(() => browser.close());
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 1440, height: 900 },
       reducedMotion: "reduce",
     });
@@ -2095,8 +2097,25 @@ test(
         runtime.syncGaia();
       assert.equal(world.clockState().logicalMs, time);
     };
-    const photoPage = await browser.newPage();
-    const visitPhoto = async (id, place, target) => {
+    const photoPage = await newTestPage(t, browser);
+    const paint = () =>
+      homeSceneView(runtime, ctx, args, async (snapshot, options) => {
+        const frame = await browser.newContext({
+          viewport: { width: 960, height: 800 },
+          serviceWorkers: "block",
+        });
+        try {
+          return await drawAstralPhoto(
+            frame,
+            snapshot.place,
+            options.signal,
+            options.capturedAt,
+          );
+        } finally {
+          await frame.close();
+        }
+      });
+    const visitPhoto = async (id, place, target, render = paint) => {
       if (target) {
         const movement = await runtime.callTool(ctx, "gaia_act", {
           action: "move",
@@ -2133,8 +2152,15 @@ test(
         );
       await save("wave4-" + id + (place === "garden" ? "-garden" : "-scene"));
       if (place === "garden") return;
-      const photo = await runtime.callTool(ctx, "room_scene_view", args);
+      const photo = await render();
       assert.equal(image(photo).imageAvailable, true);
+      assert.equal(photo[mediaLease](), true);
+      assert.equal(
+        Buffer.from(photo.content[1].data, "base64")
+          .subarray(0, 8)
+          .toString("hex"),
+        "89504e470d0a1a0a",
+      );
       assert.ok(image(photo).place.npcs.some((entry) => entry.id === id));
       const remove = world.db.prepare(
         "UPDATE astral_npcs SET activity=? WHERE id=?",
@@ -2143,7 +2169,7 @@ test(
       remove.run("away", id);
       try {
         now += 5000;
-        control = await runtime.callTool(ctx, "room_scene_view", args);
+        control = await paint();
       } finally {
         remove.run(visitor.state, id);
       }
@@ -2217,7 +2243,10 @@ test(
       .prepare("SELECT street FROM astral_town_expansion")
       .get().street;
     advance(DAY + 11 * HOUR);
-    await visitPhoto("sea-poet", market, "tide-market/tea-stall");
+    // Keep the first photograph on the real tool and its fresh owned Chrome.
+    await visitPhoto("sea-poet", market, "tide-market/tea-stall", () =>
+      runtime.callTool(ctx, "room_scene_view", args),
+    );
     advance(DAY + 18 * HOUR + 8 * 60_000);
     const move = await runtime.callTool(ctx, "gaia_act", {
       action: "move",
@@ -2255,7 +2284,7 @@ test(
     await scene.locator("summary[aria-label^='一位唱潮的诗人']").click();
     await scene.getByText(/留了一行晚风/).waitFor();
     await save("wave4-inn-occupied");
-    const photo = await runtime.callTool(ctx, "room_scene_view", args);
+    const photo = await paint();
     assert.equal(image(photo).imageAvailable, true);
     assert.ok(image(photo).place.litWindows.includes("tide-inn"));
     assert.match(image(photo).place.innPlaque, /唱潮的诗人/);

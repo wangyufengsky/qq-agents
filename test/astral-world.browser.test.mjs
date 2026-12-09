@@ -3,15 +3,20 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { chromium } from "playwright-core";
 import { createServer } from "../src/server.mjs";
 import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { adminAstralDiy } from "../src/gaia/astral-world.mjs";
-import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import {
+  sharedChromium,
+  newTestPage,
+  newTestContext,
+} from "./fixtures/shared-chromium.mjs";
 import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
 import { keepNeutralWeather } from "./garden-fixtures.mjs";
 import { config, context as actorContext, fixture } from "./helpers.mjs";
+
+const browserForTest = sharedChromium(test);
 
 async function capture(page, name) {
   const directory = process.env.XINGYU_SCREENSHOT_DIR;
@@ -22,13 +27,8 @@ async function capture(page, name) {
 }
 
 test("Astral World renders the live graph with furnished rooms, preserves a personal layout and opens the room on desktop and mobile", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const cfg = config(3);
   cfg.gaia = {
     avatarRoles: cfg.agents.map(({ id }) => id),
@@ -103,9 +103,7 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
   const base = `http://127.0.0.1:${await app.listen()}`;
   t.after(() => app.close());
 
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({
+  const page = await newTestPage(t, browser, {
     viewport: { width: 1280, height: 870 },
     reducedMotion: "reduce",
   });
@@ -1189,22 +1187,17 @@ test("Astral World renders the live graph with furnished rooms, preserves a pers
 });
 
 test("public design protects drafts, reconciles concurrent changes and restores keyboard focus", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const { runtime } = fixture(t);
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token });
   const base = "http://127.0.0.1:" + (await app.listen());
   t.after(() => app.close());
 
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 360, height: 740 },
+  });
   await page.addInitScript((admin) => {
     sessionStorage.setItem("qq-unified-token", admin);
     let hidden = false;
@@ -1369,13 +1362,8 @@ test("public design protects drafts, reconciles concurrent changes and restores 
 });
 
 test("root login opens Astral World and the explicit console survives history and deep links", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const cfg = config(1);
   cfg.mode = "isolated";
   const { runtime } = fixture(t, { cfg });
@@ -1384,9 +1372,7 @@ test("root login opens Astral World and the explicit console survives history an
   const server = createServer({ runtime, token });
   const base = "http://127.0.0.1:" + (await server.listen());
   t.after(() => server.close());
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ reducedMotion: "reduce" });
+  const page = await newTestPage(t, browser, { reducedMotion: "reduce" });
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -1435,7 +1421,7 @@ test("root login opens Astral World and the explicit console survives history an
     .waitFor();
   assert.equal(new URL(page.url()).hash, "#place/living");
 
-  const deep = await browser.newPage();
+  const deep = await newTestPage(t, browser);
   await deep.goto(base + "/home-space/");
   await deep.getByRole("link", { name: "前往管理台登录" }).click();
   assert.equal(deep.url(), base + "/?view=overview");
@@ -1448,13 +1434,8 @@ test("root login opens Astral World and the explicit console survives history an
 });
 
 test("world and facility projections retain the open draft during interruption and clear it on expiry or authorization loss", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const cfg = config(2);
   cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
   cfg.agents[0].subject.enabled = true;
@@ -1478,8 +1459,6 @@ test("world and facility projections retain the open draft during interruption a
   const app = createServer({ runtime, token });
   const base = `http://127.0.0.1:${await app.listen()}`;
   t.after(() => app.close());
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
 
   for (const variant of [
     {
@@ -1501,7 +1480,7 @@ test("world and facility projections retain the open draft during interruption a
       denied: 403,
     },
   ]) {
-    const page = await browser.newPage({
+    const page = await newTestPage(t, browser, {
       viewport: { width: 420, height: 620 },
       reducedMotion: "reduce",
     });
@@ -1701,13 +1680,8 @@ test("world and facility projections retain the open draft during interruption a
 });
 
 test("a cold facility retries at the same URL after Chromium comes back online", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const cfg = config(1);
   cfg.gaia = { avatarRoles: ["agent-0"] };
   const { runtime } = fixture(t, { cfg });
@@ -1717,10 +1691,8 @@ test("a cold facility retries at the same URL after Chromium comes back online",
   const app = createServer({ runtime, token });
   const base = `http://127.0.0.1:${await app.listen()}`;
   t.after(() => app.close());
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
 
-  const context = await browser.newContext({
+  const context = await newTestContext(t, browser, {
     viewport: { width: 1150, height: 840 },
     reducedMotion: "reduce",
   });
@@ -1776,21 +1748,14 @@ test("a cold facility retries at the same URL after Chromium comes back online",
 });
 
 test("20 Astral previews share stock definitions and keep their own colors and exportable geometry", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const { runtime } = fixture(t, { cfg: config(0) });
   const token = "test-admin-token-placeholder";
   const server = createServer({ runtime, token });
   const base = "http://127.0.0.1:" + (await server.listen());
   t.after(() => server.close());
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({
+  const page = await newTestPage(t, browser, {
     viewport: { width: 1280, height: 900 },
   });
   page.setDefaultTimeout(8000);
@@ -1846,7 +1811,7 @@ test("20 Astral previews share stock definitions and keep their own colors and e
     await scene.nth(1).locator(":scope > use").getAttribute("href"),
   );
 
-  const exported = await browser.newPage();
+  const exported = await newTestPage(t, browser);
   async function hasGrass(locator, hex) {
     const png = (await locator.screenshot()).toString("base64");
     return exported.evaluate(
@@ -1907,13 +1872,8 @@ test("20 Astral previews share stock definitions and keep their own colors and e
 });
 
 test("Astral World supports mobile gestures, keyboard island navigation and projection feedback", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const cfg = config(2);
   cfg.gaia = { avatarRoles: ["agent-0", "agent-1"] };
   const { runtime } = fixture(t, { cfg });
@@ -1930,9 +1890,7 @@ test("Astral World supports mobile gestures, keyboard island navigation and proj
   const owner = graph.places.find(({ kind }) => kind === "room");
   owner.ownerStatus = "offline";
 
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
-  const page = await browser.newPage({
+  const page = await newTestPage(t, browser, {
     viewport: { width: 375, height: 812 },
     isMobile: true,
     hasTouch: true,
