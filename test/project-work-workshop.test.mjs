@@ -147,6 +147,57 @@ test("preview and ZIP serve immutable work snapshots under the original delivery
   assert.equal((await preview()).ok, false);
 });
 
+test("Markdown pages retain their exact work grant when another project shares the bytes", async (t) => {
+  const content = "# 时钟说明\n\n" + "说明内容。\n".repeat(1600);
+  const f = setup(t, {
+    run: ({ cwd }) => {
+      fs.writeFileSync(path.join(cwd, "说明.md"), content);
+      return { artifacts: ["说明.md"] };
+    },
+  });
+  const { base, preview, scope, headers } = await web(t, f);
+  const [{ fileId, textUrl }] = (await (await preview()).json()).files;
+  const first = await (await fetch(base + textUrl)).json();
+  assert(first.nextOffset > 0);
+  const tail = await (
+    await fetch(base + textUrl + "?offset=" + first.nextOffset)
+  ).json();
+  assert.equal(first.text + tail.text, content);
+  assert.equal(tail.nextOffset, null);
+
+  const other = f.memory.identity.saveProject(
+    { title: "第二个项目", why: "相同的说明" },
+    { now: f.runtime.now() },
+  );
+  f.service.setEnabled(f.origin, other.id, true, other.revision);
+  const work = f.service.submit(
+    f.origin,
+    f.task("same-content", { projectId: other.id }),
+  );
+  await f.work();
+  const otherScope = { ...scope, projectId: other.id, workId: work.workId };
+  const [{ fileId: reused, textUrl: otherUrl }] = (
+    await (await preview(otherScope)).json()
+  ).files;
+  assert.equal(reused, fileId);
+  const latest = f.memory.identity.project(f.project.id);
+  f.service.setEnabled(f.origin, f.project.id, false, latest.revision);
+  assert.equal(
+    (
+      await fetch(
+        base + `/api/files/read?agentId=${agentId}&fileId=${fileId}`,
+        { headers },
+      )
+    ).ok,
+    true,
+  );
+  assert.equal(
+    (await fetch(base + textUrl + "?offset=" + first.nextOffset)).ok,
+    false,
+  );
+  assert.equal((await fetch(base + otherUrl)).ok, true);
+});
+
 test("Chromium runs a multifile work in an opaque origin and leaves the console isolated", async (t) => {
   let executablePath;
   try {
@@ -156,6 +207,11 @@ test("Chromium runs a multifile work in an opaque origin and leaves the console 
   }
   const f = setup(t);
   const { base, headers } = await web(t, f);
+  const view = f.service.view.bind(f.service);
+  t.mock.method(f.service, "view", (...args) => ({
+    ...view(...args),
+    busyElsewhere: true,
+  }));
   const old = f.memory.identity.saveProject(
     { title: "旧项目", why: "只有文字的个人项目" },
     { now: f.runtime.now() },
@@ -207,10 +263,32 @@ test("Chromium runs a multifile work in an opaque origin and leaves the console 
   const download = page.waitForEvent("download");
   await stage.getByRole("button", { name: "打包下载（ZIP）" }).click();
   assert.equal((await download).suggestedFilename(), "project-work.zip");
+  await page.getByText("群聊授权", { exact: true }).click();
+  const grants = page.getByRole("textbox", { name: "开放的群与操作者" });
+  await grants.fill("20000 30300");
+  await page.waitForResponse((response) =>
+    response.url().includes("/api/project/work?"),
+  );
+  assert.equal(await grants.inputValue(), "20000 30300");
+  assert.equal(await grants.isVisible(), true);
   await page.locator("[data-project-back]").click();
   await page.locator(`[data-project-open="${old.id}"]`).click();
   await page.getByRole("heading", { name: "旧项目", exact: true }).waitFor();
   assert.equal(await stage.isVisible(), false);
+  const runnerFor = f.service.runnerFor.bind(f.service);
+  t.mock.method(f.service, "runnerFor", (...args) => ({
+    ...runnerFor(...args),
+    run: async ({ cwd }) => {
+      fs.writeFileSync(path.join(cwd, "notes.txt"), "可下载的作品");
+      return { artifacts: ["notes.txt"] };
+    },
+  }));
+  f.service.setEnabled(f.origin, old.id, true, old.revision);
+  f.service.submit(f.origin, f.task("download-only", { projectId: old.id }));
+  await f.work();
+  await page.locator("[data-project-refresh]").click();
+  await stage.getByText("本轮作品可以打包下载。").waitFor();
+  assert.equal(await stage.locator("iframe").count(), 0);
 });
 
 function requestContext(f, conversation, senderId, opts = {}) {
@@ -299,16 +377,37 @@ test("group work requires a single direct authorized message and never continues
   ]) {
     await assert.rejects(dispatch(f2(id, sender, opts)), /PROJECT_WORK_DENIED/);
   }
-  const mixed = f2("09");
-  mixed.ctx.requestEvents.add(f2("10", "30200").event.id);
+  const include = (primary, extra) => {
+    primary.ctx.requestEvents.add(extra.event.id);
+    primary.ctx.requestVersions.set(
+      extra.event.id,
+      extra.ctx.requestVersions.get(extra.event.id),
+    );
+  };
+  const mixed = f2("09", "30300");
+  include(mixed, f2("10", "30200"));
   await assert.rejects(dispatch(mixed), /PROJECT_WORK_DENIED/);
   const groupReq = f2("11", "30300");
+  include(groupReq, f2("14", "30300", { body: "先发的另一条直接消息" }));
+  include(groupReq, f2("15", "30000", { body: "另一位获准操作者" }));
   const groupWork = await dispatch(groupReq, {
     instruction: "非现场文本不得进入执行器",
   });
   await f.work();
   assert.notEqual(f.calls[0].cwd, f.calls[1].cwd);
   assert.equal(f.calls[1].instruction, "制作时钟");
+  const mixedAction = (action, target = {}) =>
+    f.runtime.callTool(mixed.ctx, "project_work", {
+      action,
+      projectId: f.project.id,
+      sourceEventId: mixed.event.id,
+      ...target,
+    });
+  assert.equal((await mixedAction("status")).latest.workId, groupWork.workId);
+  assert.equal(
+    (await mixedAction("stop", { workId: groupWork.workId })).state,
+    "done",
+  );
   const [result] = f.service.inbox(groupReq.ctx);
   assert.equal(result.id, groupWork.workId);
   assert.deepEqual(
@@ -346,6 +445,129 @@ test("group work requires a single direct authorized message and never continues
   assert.equal(f.service.inbox(ownerReq.ctx)[0].id, ownerWork.workId);
   update([]);
   assert.deepEqual(f.service.inbox(ownerReq.ctx), []);
+});
+
+test("recovery wakes an unread authorized group result and group history cannot displace a console work", async (t) => {
+  const f = setup(t, {
+    run: ({ cwd, instruction }) => {
+      if (instruction !== "制作时钟") return { summary: "例行检查完成。" };
+      fs.writeFileSync(path.join(cwd, "clock.html"), "<h1>时钟</h1>");
+      return { artifacts: ["clock.html"] };
+    },
+  });
+  const wakes = [];
+  f.runtime.conversations.request = (_role, conversation, reason) => {
+    wakes.push([conversation, reason]);
+    return { queued: true };
+  };
+  const first = f.service.submit(f.origin, f.task("original-console"));
+  await f.work();
+  f.service.setEnabled(
+    f.origin,
+    f.project.id,
+    true,
+    f.memory.identity.project(f.project.id).revision,
+    [
+      { groupId: "20000", operatorIds: [] },
+      { groupId: "20001", operatorIds: [] },
+    ],
+  );
+  const calls = [];
+  for (let i = 0; i < 12; i++) {
+    const group = i === 0 ? "group:20001" : "group:20000";
+    const { ctx, event } = requestContext(f, group, "30000", {
+      id: String(100 + i),
+      body: "检查时钟",
+    });
+    const work = await f.runtime.callTool(
+      ctx,
+      "project_work",
+      f.task(event.id, { action: "submit", sourceEventId: event.id }),
+    );
+    calls.push({ work, event, ctx });
+    await f.work();
+  }
+  const view = f.service.view(f.origin, f.project.id);
+  assert.equal(view.timeline.length, 12);
+  assert(view.timeline.every(({ scope }) => scope === "group"));
+  assert.equal(view.featured.workId, first.workId);
+
+  f.store.db
+    .prepare("UPDATE events SET status='recalled' WHERE id=?")
+    .run(calls[0].event.id);
+  wakes.length = 0;
+  const reopened = (f.runtime.projectWork = new ProjectWork(f.runtime));
+  await reopened.recover();
+  await f.work();
+  assert.deepEqual(wakes, [["group:20000", "project-work"]]);
+  assert.deepEqual(reopened.inbox(calls[0].ctx), []);
+  const { ctx } = calls.at(-1);
+  reopened.acknowledge(
+    ctx,
+    reopened.inbox(ctx).map(({ id }) => id),
+  );
+  await reopened.recover();
+  await f.work();
+  assert.equal(wakes.length, 1);
+});
+
+test("a queued autonomous run recovered after downtime uses no execution time", async (t) => {
+  const cfg = config(1);
+  cfg.agents[0].subject.enabled = true;
+  let now = 1_800_000_000_000;
+  const f = setup(t, {
+    cfg,
+    clock: () => new Date(now),
+    run: ({ cwd }) => {
+      now += 60_000;
+      fs.writeFileSync(path.join(cwd, "clock.html"), "<h1>时钟</h1>");
+      return { artifacts: ["clock.html"] };
+    },
+  });
+  const ctx = f.runtime.makeContext(agentId, "@subject");
+  ctx.projectWorkOpportunity = true;
+  f.runtime.running.set(agentId + "|@subject", ctx);
+  const origin = f.service.subjectOrigin(ctx);
+  const interrupted = t.mock.method(f.service, "execute", async () => {});
+  const queued = f.service.submit(origin, f.task("queued-before-restart"));
+  await f.work();
+  assert.equal(f.service.store.get(agentId, queued.workId).state, "queued");
+  now += 10 * 60_000;
+  await f.service.recover();
+  assert.equal(f.service.store.get(agentId, queued.workId).state, "stopped");
+  assert.throws(
+    () => f.service.submit(origin, f.task("cooling-after-restart")),
+    /PROJECT_WORK_AUTONOMY_LIMIT/,
+  );
+  interrupted.mock.restore();
+  now += 61 * 60_000;
+  const release = Promise.withResolvers();
+  const lock = f.runtime.files.acquire(agentId, () => release.promise);
+  const next = f.service.submit(origin, f.task("after-restart"));
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    const waiting = f.service.store.get(agentId, next.workId);
+    assert.equal(waiting.state, "running");
+    assert.equal(
+      waiting.executionFinishedAt - waiting.executionStartedAt,
+      60_000,
+    );
+    now += 10 * 60_000;
+    f.service.recheck();
+  } finally {
+    release.resolve();
+    await lock;
+  }
+  await f.work();
+  const finished = f.service.store.get(agentId, next.workId);
+  assert.equal(finished.deadline - finished.createdAt, 5 * 60_000);
+  assert.equal(finished.state, "done");
+  assert.equal(
+    finished.executionFinishedAt - finished.executionStartedAt,
+    60_000,
+  );
+  assert.equal(f.calls.length, 1);
+  f.runtime.running.delete(agentId + "|@subject");
 });
 
 test("an existing subject opportunity can advance an enabled work with persisted limits", async (t) => {
@@ -432,6 +654,7 @@ test("presented administrator world speech alone can delegate, with a resident-p
   let f;
   let submitted;
   let opening;
+  let rejectedVisit = false;
   f = setup(t, {
     cfg,
     clock: () => new Date(now),
@@ -446,11 +669,16 @@ test("presented administrator world speech alone can delegate, with a resident-p
       });
       if (phase === "administrator")
         submitted = await callTool("project_work", task);
-      else
+      else {
         await assert.rejects(
           callTool("project_work", task),
           /PROJECT_WORK_DENIED/,
         );
+        if (phase === "prior-visit") {
+          assert.match(prompt, /上次到访的派活/);
+          rejectedVisit = true;
+        }
+      }
     },
   });
   f.runtime.initializeRuntime();
@@ -476,7 +704,7 @@ test("presented administrator world speech alone can delegate, with a resident-p
         generation,
         visitEpoch,
         direction,
-        direction + "-" + role,
+        direction + "-" + role + "-" + visitEpoch,
       ),
     );
   }
@@ -498,6 +726,17 @@ test("presented administrator world speech alone can delegate, with a resident-p
   f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
   await dispatch();
   assert.equal(f.calls.length, 0);
+  phase = "prior-visit";
+  event = world.publishAdministratorSpeech(
+    { requestId: "prior-visit-fixture", text: "上次到访的派活。" },
+    () => {},
+  );
+  door(agentId, "exit");
+  door(agentId, "enter");
+  f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
+  await dispatch();
+  assert.equal(f.calls.length, 0);
+  assert.equal(rejectedVisit, true);
   phase = "administrator";
   event = world.publishAdministratorSpeech(
     {

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { extname } from "node:path";
 import { zipSync } from "fflate";
+import { readFileText } from "../tools/file-text.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 
 export const projectPreviewPrefix = "/project-work-preview/";
@@ -98,6 +99,10 @@ export class ProjectWorkPreview {
         relativePath,
         fileId,
         url: projectPreviewPrefix + key + "/view/" + encodePath(relativePath),
+        ...(/\.md$/i.test(relativePath) && {
+          textUrl:
+            projectPreviewPrefix + key + "/text/" + encodePath(relativePath),
+        }),
       })),
     };
   }
@@ -138,6 +143,23 @@ export class ProjectWorkPreview {
       (file) => file.relativePath === relativePath,
     );
     if (!asset) throw Error("FILE_NOT_FOUND");
+    if (kind === "text" && /\.md$/i.test(relativePath)) {
+      const page = readFileText(
+        this.runtime.files,
+        scope.agentId,
+        asset.fileId,
+        {
+          offset: Number(url.searchParams.get("offset") ?? 0),
+          maxBytes: this.runtime.agent(scope.agentId).files.maxBytes,
+        },
+      );
+      res.writeHead(200, {
+        ...headers,
+        "content-type": "application/json; charset=utf-8",
+      });
+      res.end(JSON.stringify(page));
+      return;
+    }
     const base = projectPreviewPrefix + key + "/asset/";
     const allowed = url.origin + base;
     const source = base + encodePath(relativePath);

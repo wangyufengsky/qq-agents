@@ -128,9 +128,7 @@ export class ProjectWork {
     if (
       !row ||
       (group
-        ? ids.length !== 1 ||
-          ctx.requestEvents.size !== 1 ||
-          !directGroupMessage(row)
+        ? ids.length !== 1 || !directGroupMessage(row)
         : ctx.conversation !== `private:${row.sender_id}` ||
           !role.ownerIds.includes(row.sender_id))
     )
@@ -211,9 +209,10 @@ export class ProjectWork {
       ctx.conversation !== WORLD ||
       !turn?.presented ||
       !turn.heard.some(
-        ({ eventSeq, placeId, speaker }) =>
+        ({ eventSeq, placeId, visitEpoch, speaker }) =>
           sourceId === `heard:${eventSeq}` &&
           placeId === turn.presence.placeId &&
+          visitEpoch === turn.presence.visitEpoch &&
           speaker?.administrator === true,
       )
     )
@@ -412,11 +411,8 @@ export class ProjectWork {
 
   view(origin, projectId) {
     const project = this.project(origin, projectId);
-    const latest = this.store.latest(
-      origin.agentId,
-      projectId,
-      this.key(origin),
-    );
+    const originKey = this.key(origin);
+    const latest = this.store.latest(origin.agentId, projectId, originKey);
     const consoleView = origin.channel === "console";
     const history = consoleView
       ? this.store.projectRuns(origin.agentId, projectId)
@@ -428,8 +424,7 @@ export class ProjectWork {
           : run.origin.conversation.startsWith("group:")
             ? "group"
             : "private";
-      const result =
-        run.originKey === this.key(origin) ? this.result(run) : null;
+      const result = run.originKey === originKey ? this.result(run) : null;
       return {
         scope,
         createdAt: run.createdAt,
@@ -444,13 +439,19 @@ export class ProjectWork {
         }),
       };
     });
-    const featured = history.find(
-      (run) =>
-        run.originKey === this.key(origin) &&
-        run.artifacts?.length &&
-        this.resultAllowed(run) &&
-        run.deliveryState === "registered",
-    );
+    let featured = null;
+    if (consoleView)
+      for (const run of this.store.artifactRuns(
+        origin.agentId,
+        projectId,
+        originKey,
+      )) {
+        const candidate = this.result(run);
+        if (candidate.artifacts.length) {
+          featured = candidate;
+          break;
+        }
+      }
     return {
       enabled: project.work?.enabled === true,
       revision: project.revision,
@@ -464,7 +465,7 @@ export class ProjectWork {
           latest?.workId,
         ),
         timeline,
-        featured: featured ? this.result(featured) : null,
+        featured,
       }),
     };
   }
@@ -577,6 +578,18 @@ export class ProjectWork {
     // An independent executor has no protected-work or same-chat exception.
     if (restrictedSources(r, ctx).restricted)
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    if (origin.channel === "qq" && origin.conversation.startsWith("group:")) {
+      const role = r.agent(origin.agentId);
+      for (const id of ctx.requestEvents) {
+        if (id === origin.sourceEventId) continue;
+        const member = currentHumanRequest(r, ctx, id);
+        if (
+          member &&
+          !this.groupGranted(role, { ...origin, requester: member.sender_id })
+        )
+          throw Error("PROJECT_WORK_DENIED");
+      }
+    }
     const { agentId, conversation } = origin;
     const db = r.memory.db;
     const event = prepared(
@@ -668,23 +681,27 @@ export class ProjectWork {
     const since = now - autonomousWindowMs;
     const recent = this.store.autonomousRuns(run.agentId, run.projectId, since);
     if (
-      recent.length >= autonomousRuns ||
+      recent.filter(({ createdAt }) => createdAt > since).length >=
+        autonomousRuns ||
       recent.some(
         ({ createdAt, finishedAt }) =>
           (finishedAt ?? createdAt) + autonomousCooldownMs > now,
       )
     )
       throw Error("PROJECT_WORK_AUTONOMY_LIMIT");
-    const used = recent.reduce(
-      (ms, earlier) =>
-        ms +
-        Math.max(
-          0,
-          Math.min(now, earlier.finishedAt ?? now) -
-            Math.max(earlier.createdAt, since),
-        ),
-      0,
-    );
+    const used = recent.reduce((ms, earlier) => {
+      const start = Object.hasOwn(earlier, "executionStartedAt")
+        ? earlier.executionStartedAt
+        : earlier.executionPhase !== "preparing"
+          ? earlier.startedAt
+          : undefined;
+      if (start == null) return ms;
+      // A lost executor can only be charged up to the original reservation.
+      const end =
+        earlier.executionFinishedAt ??
+        Math.min(earlier.finishedAt ?? now, earlier.deadline ?? now);
+      return ms + Math.max(0, Math.min(now, end) - Math.max(start, since));
+    }, 0);
     const remaining = autonomousTimeMs - used;
     if (remaining <= 0) throw Error("PROJECT_WORK_AUTONOMY_LIMIT");
     return now + Math.min(remaining, this.timeoutMs);
@@ -874,7 +891,9 @@ export class ProjectWork {
       return (
         this.currentRun(run) &&
         this.canExecute(run.origin) &&
-        (!run.deadline || run.deadline > this.runtime.now()) &&
+        (!run.deadline ||
+          run.executionFinishedAt != null ||
+          run.deadline > this.runtime.now()) &&
         this.runtime.agent(run.agentId).files.enabled &&
         this.backend(run.agentId)?.signature === run.configSignature &&
         this.sourcesCurrent(run) &&
@@ -902,7 +921,8 @@ export class ProjectWork {
     }
     const inboxes = this.runtime.memory.db
       .prepare(
-        `SELECT agent_id,conversation FROM runtime WHERE conversation LIKE 'private:%'
+        `SELECT agent_id,conversation FROM runtime
+      WHERE (conversation LIKE 'private:%' OR conversation LIKE 'group:%')
       AND json_array_length(value,'$.projectWorkInbox') > 0`,
       )
       .all();
@@ -1120,10 +1140,13 @@ export class ProjectWork {
       ...run,
       state: "running",
       startedAt: this.runtime.now(),
+      ...(run.deadline && { executionStartedAt: null }),
       ...(tracksDshLaunch && { executionPhase: "preparing" }),
     };
     if (!this.store.update(running, { from: run.state, occupied: true }))
       return;
+    const active = this.active.get(run.workId);
+    if (active) active.run = running;
     let timedOut = false;
     const timeout = setTimeout(
       () => {
@@ -1194,6 +1217,13 @@ export class ProjectWork {
       let session =
         safe?.configSignature === signature ? safe.session : undefined;
       resetSession = !!safe && !session;
+      if (run.deadline) {
+        running.executionStartedAt = this.runtime.now();
+        if (
+          !this.store.update(running, { from: running.state, occupied: true })
+        )
+          throw Error("PROJECT_WORK_DENIED");
+      }
       started = true;
       try {
         result = await withAbort(
@@ -1223,6 +1253,13 @@ export class ProjectWork {
       result = undefined;
     } finally {
       clearTimeout(timeout);
+      if (started && run.deadline) {
+        running.executionFinishedAt = Math.min(
+          this.runtime.now(),
+          run.deadline,
+        );
+        this.store.update(running, { from: running.state, occupied: true });
+      }
     }
     const quiet =
       !started ||
@@ -1236,7 +1273,7 @@ export class ProjectWork {
         true,
         timedOut ? { summary: "工作超时，等待确认执行器退出。" } : {},
       );
-    if (signal.aborted || !this.canRun(run))
+    if (signal.aborted || !this.canRun(running))
       return this.finish(running, "stopped", false, stopResult);
     if (!result) return this.finish(running, "failed", false, { errorCode });
     try {
@@ -1245,7 +1282,7 @@ export class ProjectWork {
           this.runtime.files.acquire(
             run.agentId,
             () => {
-              if (signal.aborted || !this.canRun(run))
+              if (signal.aborted || !this.canRun(running))
                 return this.finish(running, "stopped", false);
               this.assertWorkspace(run);
               const after = observeWorkspace(cwd);

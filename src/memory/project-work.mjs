@@ -94,6 +94,19 @@ export class ProjectWorkStore {
       .map((row) => this.read(row));
   }
 
+  *artifactRuns(agentId, projectId, originKey) {
+    const rows = this.db
+      .prepare(
+        `SELECT value,occupied FROM project_work_runs
+      WHERE agent_id=? AND project_id=? AND origin_key=?
+        AND json_extract(value,'$.deliveryState')='registered'
+        AND json_array_length(value,'$.artifacts')>0
+      ORDER BY rowid DESC`,
+      )
+      .iterate(agentId, projectId, originKey);
+    for (const row of rows) yield this.read(row);
+  }
+
   occupied(agentId, projectId, except) {
     return Boolean(
       this.db

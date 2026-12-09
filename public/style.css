@@ -482,7 +482,8 @@ textarea {
   font: inherit;
   color: inherit;
 }
-button {
+button,
+.project-preview-link:not([hidden]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -505,11 +506,13 @@ button {
     box-shadow var(--t-fast),
     transform var(--t-fast);
 }
-button:hover {
+button:hover,
+.project-preview-link:hover {
   background: var(--fill-4);
   border-color: var(--line-3);
 }
-button:active {
+button:active,
+.project-preview-link:active {
   transform: translateY(1px);
 }
 button:disabled {
@@ -4711,6 +4714,10 @@ button.mem-more {
 }
 .project-participate [role="status"] {
   overflow-wrap: anywhere;
+}
+
+.project-preview-link {
+  text-decoration: none;
 }
 
 .project-stage iframe {

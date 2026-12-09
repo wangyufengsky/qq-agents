@@ -200,10 +200,13 @@ async function showProjectDetail(
     const preview = document.createElement("section");
     preview.className = "card project-stage";
     preview.hidden = true;
-    const panel = document.createElement("section");
-    panel.className = "card";
-    root.querySelector(".project-columns").before(preview, panel);
-    void loadProjectWork(panel, agentId, p.id, active, preview);
+    const card = document.createElement("section");
+    const panel = document.createElement("div");
+    const groupGrants = document.createElement("div");
+    card.className = "card";
+    card.append(panel, groupGrants);
+    root.querySelector(".project-columns").before(preview, card);
+    void loadProjectWork(panel, agentId, p.id, active, preview, groupGrants);
   }
   bindProjectFiles(root, agentId, files);
   bindProjectParticipation(
@@ -274,7 +277,7 @@ async function showProjectWorkPreview(preview, target, work, active) {
   if (preview.hidden) return;
   const scope = { ...target, workId: work.workId };
   const current = () => active() && preview.dataset.snapshot === key;
-  preview.innerHTML = `<div class="project-head"><h2>作品</h2><div class="toolbar"><a data-preview-open target="_blank" rel="noopener noreferrer" hidden>新窗口打开</a><button type="button" data-preview-zip>打包下载（ZIP）</button></div></div><div class="toolbar" data-preview-tabs aria-label="选择作品"></div><div data-preview-body></div>`;
+  preview.innerHTML = `<div class="project-head"><h2>作品</h2><div class="toolbar"><a data-preview-open class="project-preview-link" target="_blank" rel="noopener noreferrer" hidden>新窗口打开</a><button type="button" data-preview-zip>打包下载（ZIP）</button></div></div><div class="toolbar" data-preview-tabs aria-label="选择作品"></div><div data-preview-body></div>`;
   preview.querySelector("[data-preview-zip]").onclick = () =>
     action(() =>
       downloadAuthenticatedFile(
@@ -286,7 +289,12 @@ async function showProjectWorkPreview(preview, target, work, active) {
   const open = preview.querySelector("[data-preview-open]");
   try {
     const { files } = await api("/api/project/work/preview", scope);
-    if (!current() || !files.length) return;
+    if (!current()) return;
+    if (!files.length) {
+      body.className = "hint";
+      body.textContent = "本轮作品可以打包下载。";
+      return;
+    }
     const tabs = preview.querySelector("[data-preview-tabs]");
     let selected;
     const choose = async (file) => {
@@ -299,23 +307,32 @@ async function showProjectWorkPreview(preview, target, work, active) {
       open.href = file.url;
       open.hidden = false;
       body.replaceChildren();
-      if (/\.md$/i.test(file.relativePath)) {
-        const response = await api(
-          "/api/files/read?" +
-            new URLSearchParams({
-              agentId: target.agentId,
-              fileId: file.fileId,
-            }),
-        );
-        if (!current() || selected !== file) return;
+      if (file.textUrl) {
         const article = document.createElement("article");
         article.className = "document-content";
-        const parsed = new DOMParser().parseFromString(
-          documentMarkdown(response.text, response),
-          "text/html",
-        );
-        article.replaceChildren(...parsed.body.childNodes);
-        body.append(article);
+        const more = document.createElement("button");
+        more.type = "button";
+        more.textContent = "继续阅读";
+        const load = async (offset) => {
+          more.disabled = true;
+          try {
+            const response = await api(
+              file.textUrl + "?" + new URLSearchParams({ offset }),
+            );
+            if (!current() || selected !== file) return;
+            const parsed = new DOMParser().parseFromString(
+              documentMarkdown(response.text, response),
+              "text/html",
+            );
+            article.append(...parsed.body.childNodes);
+            more.hidden = response.nextOffset === null;
+            more.onclick = () => action(() => load(response.nextOffset));
+          } finally {
+            more.disabled = false;
+          }
+        };
+        body.append(article, more);
+        await load(0);
         return;
       }
       const frame = document.createElement("iframe");
@@ -382,7 +399,43 @@ function showProjectWorkTimeline(root, timeline, status) {
   }
 }
 
-async function loadProjectWork(panel, agentId, projectId, active, preview) {
+function bindProjectWorkGroups(container, groups, save) {
+  if (!container || !groups) return;
+  if (!container.firstElementChild)
+    container.innerHTML =
+      '<details><summary>群聊授权</summary><form class="project-work-groups" data-work-groups><label>每行填一个群号，可在后面填操作者的 QQ 号。角色的主人自动可用。</label><textarea name="groups" rows="3" aria-label="开放的群与操作者"></textarea><button>保存群聊授权</button></form></details>';
+  const form = container.querySelector("[data-work-groups]");
+  const text = form.elements.groups;
+  const saved = groups
+    .map(({ groupId, operatorIds }) => [groupId, ...operatorIds].join(" "))
+    .join("\n");
+  if (text.value === text.defaultValue) text.value = saved;
+  text.defaultValue = saved;
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const entries = text.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    action(() =>
+      save(
+        entries.map((line) => {
+          const [groupId, ...operatorIds] = line.split(/[\s,，]+/);
+          return { groupId, operatorIds };
+        }),
+      ),
+    );
+  };
+}
+
+async function loadProjectWork(
+  panel,
+  agentId,
+  projectId,
+  active,
+  preview,
+  groupGrants,
+) {
   const request = (projectWorkRequests.get(panel) ?? 0) + 1;
   projectWorkRequests.set(panel, request);
   const current = () => active() && projectWorkRequests.get(panel) === request;
@@ -427,8 +480,7 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
       ${running ? '<progress aria-label="项目工作正在进行"></progress>' : ""}
       ${latest?.summary ? `<article><p>${esc(latest.summary)}${latest.resetSession ? " 已新建工作会话。" : ""}</p><div data-work-files></div></article>` : ""}
       ${artifactFailures.length ? '<ul data-work-failures aria-label="未登记的附件"></ul>' : ""}
-      ${timeline.length ? "<section data-work-timeline><h3>工作时间线</h3></section>" : ""}
-      ${groups ? `<details><summary>群聊授权</summary><form class="project-work-groups" data-work-groups><label>每行填一个群号，可在后面填操作者的 QQ 号。角色的主人自动可用。</label><textarea name="groups" rows="3" aria-label="开放的群与操作者">${esc(groups.map(({ groupId, operatorIds }) => [groupId, ...operatorIds].join(" ")).join("\n"))}</textarea><button>保存群聊授权</button></form></details>` : ""}`;
+      ${timeline.length ? "<section data-work-timeline><h3>工作时间线</h3></section>" : ""}`;
     if (timeline.length)
       showProjectWorkTimeline(
         panel.querySelector("[data-work-timeline]"),
@@ -437,31 +489,21 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
       );
     const post = async (actionName, data) => {
       await api(endpoint, { ...target, action: actionName, ...data });
-      if (current())
-        await loadProjectWork(panel, agentId, projectId, active, preview);
+      if (active())
+        await loadProjectWork(
+          panel,
+          agentId,
+          projectId,
+          active,
+          preview,
+          groupGrants,
+        );
     };
     panel.querySelector("[data-work-enabled]").onchange = ({ target: input }) =>
       action(() => post("toggle", { enabled: input.checked, revision }));
-    if (groups) {
-      const grants = panel.querySelector("[data-work-groups]");
-      grants.onsubmit = (event) => {
-        event.preventDefault();
-        const entries = grants.elements.groups.value
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        action(() =>
-          post("toggle", {
-            enabled,
-            revision,
-            groups: entries.map((line) => {
-              const [groupId, ...operatorIds] = line.split(/[\s,，]+/);
-              return { groupId, operatorIds };
-            }),
-          }),
-        );
-      };
-    }
+    bindProjectWorkGroups(groupGrants, groups, (groups) =>
+      post("toggle", { enabled, revision, groups }),
+    );
     const stop = panel.querySelector("[data-work-stop]");
     if (stop)
       stop.onclick = () =>
@@ -517,7 +559,14 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
     if (running || busyElsewhere)
       setTimeout(() => {
         if (current() && panel.isConnected)
-          void loadProjectWork(panel, agentId, projectId, active, preview);
+          void loadProjectWork(
+            panel,
+            agentId,
+            projectId,
+            active,
+            preview,
+            groupGrants,
+          );
       }, 1500);
   } catch {
     if (current()) panel.textContent = "暂时无法读取项目工作。";
