@@ -1343,6 +1343,9 @@ export class AntigravityBackend {
             [
               "conversation_read",
               "memory_read",
+              "memory_search",
+              "memory_related",
+              "file_read",
               "qq_wait_for_messages",
             ].includes(name));
         /** @type {typeof screenFrame} */

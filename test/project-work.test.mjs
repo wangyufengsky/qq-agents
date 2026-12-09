@@ -6,6 +6,7 @@ import test from "node:test";
 import { ProjectWork } from "../src/core/project-work.mjs";
 import { presentationVersion } from "../src/core/input-review.mjs";
 import { recallBoundary } from "../src/core/recall-boundary.mjs";
+import { prepareMessageImages } from "../src/core/message-images.mjs";
 import { sourceClass } from "../src/core/outbound-policy.mjs";
 import { toolAvailable } from "../src/tools/catalog.mjs";
 import { FileStore } from "../src/tools/files.mjs";
@@ -742,6 +743,7 @@ for (const source of [
   "scene neighbor",
   "scene quote",
   "QQ image",
+  "automatic image",
   "ACP image",
   "QQ attachment text",
 ]) {
@@ -832,7 +834,8 @@ for (const source of [
       "group:20000",
     );
     append("49", "外会话定位词", "2026-01-03T00:00:05Z", [], "group:20000");
-    memory.setState(conversation, { readThroughSeq: image.seq });
+    if (source !== "automatic image")
+      memory.setState(conversation, { readThroughSeq: image.seq });
     const owner = append("46", "整理一份报告", "2026-01-04T00:00:00Z");
     const ctx = runtime.makeContext(agentId, conversation);
     const row = memory.db
@@ -843,10 +846,62 @@ for (const source of [
     const read = (name, args, options) =>
       runtime.callTool(ctx, name, args, options);
     let recalled;
-    if (source.endsWith("image")) {
+    if (source.endsWith("image"))
       runtime.media = new MediaAssetStore(path.join(root, "media"), {
         fetchBuffer: async () => gif([{}, { color: 1 }]),
       });
+    if (source === "automatic image") {
+      Object.assign(runtime.agent(agentId).behavior.imageInput, {
+        enabled: true,
+        maxImages: 4,
+        animationFrames: 1,
+      });
+      ctx.allowedTools = runtime.toolsFor(runtime.agent(agentId), conversation);
+      ctx.turnId = "fixture-automatic-image";
+      memory.identity.put("model_turns", {
+        id: ctx.turnId,
+        status: "running",
+      });
+      const omitted = append(
+        "50",
+        "提交前已撤回的图片",
+        "2026-01-04T00:00:01Z",
+        imageSegment,
+      );
+      const prepared = {
+        prompt: "fixture",
+        estimatedAdded: 0,
+        newMessages: [image, owner, omitted],
+      };
+      const input = await prepareMessageImages(
+        runtime,
+        ctx,
+        { type: "codex" },
+        prepared,
+      );
+      assert.ok(
+        input.images.some(({ eventId, data }) => eventId === image.id && data),
+        input.images.map(({ label }) => label).join("\n"),
+      );
+      assert.ok(
+        input.images.some(
+          ({ eventId, data }) => eventId === omitted.id && data,
+        ),
+      );
+      assert.deepEqual([...ctx.projectWorkReadIds], []);
+      memory.db
+        .prepare("UPDATE events SET status='recalled' WHERE id=?")
+        .run(omitted.id);
+      input.beforeSubmit();
+      assert.ok(
+        input.images
+          .filter(({ eventId }) => eventId === omitted.id)
+          .every(({ data }) => !data),
+      );
+      input.submitted();
+      assert.deepEqual([...ctx.projectWorkReadIds], [image.id]);
+      recalled = image;
+    } else if (source.endsWith("image")) {
       const finalize = {
         finalizeToolOutput: (result, options) =>
           runtime.finalizeToolOutput(ctx, result, options),

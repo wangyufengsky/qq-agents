@@ -167,7 +167,13 @@ async function handle_memory_search(runtime, ctx, args, name) {
   const r = recallPage(
     runtime,
     ctx,
-    mem.search(query, ctx.conversation),
+    mem.search(
+      {
+        ...query,
+        maxChars: inlineChatInputChars(runtime, ctx, query.maxChars),
+      },
+      ctx.conversation,
+    ),
     pageRecallOptions,
   );
   track(ctx, [...r.items, ...r.diaries]);
@@ -180,7 +186,12 @@ async function handle_memory_related(runtime, ctx, args, name) {
   boundary.assert(mem.readRecord({ id: args.id }, ctx.conversation));
   const functional = ctx.runtimeKind === "functional-agent";
   const r = mem.related(
-    functional ? { ...args, afterSeq: 0 } : args,
+    functional
+      ? { ...args, afterSeq: 0 }
+      : {
+          ...args,
+          maxChars: inlineChatInputChars(runtime, ctx, args.maxChars),
+        },
     ctx.conversation,
   );
   r.items = r.items.flatMap((x) => {

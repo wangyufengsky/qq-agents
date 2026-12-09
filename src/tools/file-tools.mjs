@@ -2,6 +2,7 @@ import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
 import { createHash } from "node:crypto";
 import { readFileText, searchFileText, TEXT_FILE } from "./file-text.mjs";
+import { inlineChatInputChars } from "../core/input-review.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { z } from "zod";
 import { allowed } from "../core/config.mjs";
@@ -183,12 +184,17 @@ export async function fileTool(runtime, ctx, tool, args) {
               query: args.query,
               offset: args.offset,
               maxBytes: a.files.maxBytes,
+              limit:
+                inlineChatInputChars(runtime, ctx) === undefined
+                  ? undefined
+                  : 2,
             }),
             contentRead: true,
           }
         : {
             ...readFileText(files, a.id, args.fileId, {
               ...args,
+              maxChars: inlineChatInputChars(runtime, ctx, args.maxChars),
               maxBytes: a.files.maxBytes,
             }),
             // Reading an older draft is fine, but the reader must know before it
