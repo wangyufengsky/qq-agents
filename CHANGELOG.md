@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 优化多平台 Verify CI 第二批（[#548](https://github.com/wangyufengsky/qq-agents/pull/548)）
+
+星图浏览器测试复用同文件的 Chromium，各用例保持独立浏览器上下文。星图取景测试使用可控时钟推进轮询，仍验证真实定时刷新及首次星屿照片的完整出图链路。Windows 分片按实测耗时平衡，每台 runner 保留独立的受管浏览器首次出图和原生进程清理检查。Ubuntu 优先复用经探测的媒体工具或经校验的预构建包，继续保留 apt 回退。此次调整仅影响开发验证与 CI。
+
 ### 优化多平台 Verify CI 第一批（[#547](https://github.com/wangyufengsky/qq-agents/pull/547)）
 
 Windows 框架检查与测试分片并行，汇总检查仍要求全部成功。Ubuntu 保留完整验证和首次真实房间渲染检查，当 runner 的 FFmpeg 和 FFprobe 支持媒体测试所需能力时复用内置版本。macOS 和 Windows 保留各自的平台验证，通用静态检查集中在 Ubuntu。首次房间渲染达到预算时，测试按公开契约核对有效场景描述、租约和媒体缺省，并在常规测试集中确定性覆盖这一分支。

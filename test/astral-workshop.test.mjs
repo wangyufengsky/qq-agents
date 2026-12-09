@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { chromium } from "playwright-core";
 import {
   copyWorkshopDraft,
   emptyWorkshopDraft,
@@ -15,8 +14,14 @@ import { saveAstralTopology } from "../src/gaia/astral-topology.mjs";
 import { adminAstralDiy } from "../src/gaia/astral-world.mjs";
 import { createServer } from "../src/server.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
-import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
+import {
+  sharedChromium,
+  newTestPage,
+  newTestContext,
+} from "./fixtures/shared-chromium.mjs";
 import { config, context, fixture } from "./helpers.mjs";
+
+const browserForTest = sharedChromium(test);
 
 const catalog = "/api/gaia/astral-blueprint-templates";
 const topology = "/api/gaia/astral-topology";
@@ -252,13 +257,8 @@ test("custom market art persists without market admission on a pre-workshop worl
 });
 
 test("Chromium workshop publishes from an old world while preserving DIY and hand-dragged positions", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const f = await setup(t);
   const market = saveAstralTopology(
     f.runtime,
@@ -289,9 +289,7 @@ test("Chromium workshop publishes from an old world while preserving DIY and han
   f.db().exec("DROP TABLE astral_workshop_islands");
   f.runtime.gaia.close();
 
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
-  const session = await browser.newContext({
+  const session = await newTestContext(t, browser, {
     viewport: { width: 1440, height: 960 },
     reducedMotion: "reduce",
   });
@@ -601,22 +599,15 @@ test("Chromium workshop publishes from an old world while preserving DIY and han
 });
 
 test("Chromium protects an unsaved workshop across navigation and releases it on sign-out", async (t) => {
-  let executablePath;
-  try {
-    executablePath = findScreenshotBrowser();
-  } catch {
-    t.skip("local Chromium unavailable");
-    return;
-  }
+  const browser = await browserForTest(t);
+  if (!browser) return;
   const f = await setup(t);
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
   const base = f.base + "/home-space/";
   const shotDir = process.env.ASTRAL_WORKSHOP_NAVIGATION_DIR;
   if (shotDir) await mkdir(shotDir, { recursive: true });
 
   async function openFromGarden(t, { legacy = false, classic = false } = {}) {
-    const page = await browser.newPage({ reducedMotion: "reduce" });
+    const page = await newTestPage(t, browser, { reducedMotion: "reduce" });
     t.after(() => page.close());
     page.setDefaultTimeout(8000);
     await page.addInitScript(
