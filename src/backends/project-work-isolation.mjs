@@ -448,12 +448,13 @@ export function installedProjectWork(root, diagnostics) {
         return {
           signature: model.signature,
           executionOwner,
+          ...(model.type === "dsh" && { tracksDshLaunch: true }),
           toolNetwork: "offline",
           toolFilesystem: "project",
           termination: "execution-unit",
         };
     },
-    async open(target, cwd, signal) {
+    async open(target, cwd, signal, beforeDshLaunch) {
       const model = configured.get(target.agentId);
       if (
         !model ||
@@ -490,7 +491,7 @@ export function installedProjectWork(root, diagnostics) {
         close: [],
         report: null,
       };
-      setups.set(owner, unit);
+      if (!dshState) setups.set(owner, unit);
       const args = [
         "create",
         "-i",
@@ -517,6 +518,10 @@ export function installedProjectWork(root, diagnostics) {
       );
       await checkEngine();
       signal.throwIfAborted();
+      if (dshState) {
+        beforeDshLaunch?.();
+        setups.set(owner, unit);
+      }
       unit.toolId = await execute(docker, args);
       if (!/^[a-f\d]{64}$/.test(unit.toolId)) throw fail();
       signal.throwIfAborted();
@@ -677,6 +682,7 @@ async function dsh(unit) {
       ],
     },
   ]);
+  unit.signal.throwIfAborted();
   // The launch fence survives loss of the bridge before it learns the PID.
   writeState(state, { owner: unit.owner, state: "launching" });
   const child = spawn(
@@ -729,9 +735,13 @@ async function dsh(unit) {
   inspect(child.stdout);
   inspect(child.stderr);
   child.on("error", () => published.reject(fail()));
-  child.on("exit", () => published.reject(fail()));
-  if (!child.pid) throw fail();
-  writeState(state, { owner: unit.owner, state: "running", pid: child.pid });
+  child.once("exit", () => published.reject(fail()));
+  try {
+    if (!child.pid) throw fail();
+    writeState(state, { owner: unit.owner, state: "running", pid: child.pid });
+  } catch (error) {
+    published.reject(error);
+  }
   const url = await until(published.promise, unit.signal);
   return {
     cwd,

@@ -8,7 +8,7 @@
 
 ### 个人项目独立工作基础（[#550](https://github.com/wangyufengsky/qq-agents/pull/550)）
 
-个人项目页提供独立工作的开关与状态。经本机配置的 DSH、Codex 和 Antigravity ACP 使用独立工作容器。暂停或撤权会取消工作，执行器退场待确认时保留占用，管理台可复核退出。创建执行单元前重新核对 Docker 引擎，DSH 异常恢复时另行核对宿主进程。续作和交付均复核累计输入授权，同内容的不同交付路径分别保留版本。世界快照保存项目脚本的执行位和工作区内相对链接。工作结束后等待文件库登记，按原入口交付已核验的 HTML 等文件，兼容裸 JSON、Markdown 和中文正文。旧项目默认关闭。 [安装与验收记录](docs/PROJECT-WORK-ACCEPTANCE.md)
+个人项目页提供独立工作的开关与状态。经本机配置的 DSH、Codex 和 Antigravity ACP 使用独立工作容器。暂停或撤权会取消工作，执行器退场待确认时保留占用，管理台可复核退出。创建执行单元前重新核对 Docker 引擎，DSH 异常恢复时另行核对宿主进程。DSH 启动失败时记录本轮失败，崩溃恢复可释放确定尚未启动的工作占用。续作和交付均复核累计输入授权，同内容的不同交付路径分别保留版本。世界快照保存项目脚本的执行位和工作区内相对链接。工作结束后等待文件库登记，按原入口交付已核验的 HTML 等文件，兼容裸 JSON、Markdown 和中文正文。旧项目默认关闭。 [安装与验收记录](docs/PROJECT-WORK-ACCEPTANCE.md)
 
 ### 优化多平台 Verify CI 第三批（[#549](https://github.com/wangyufengsky/qq-agents/pull/549)）
 

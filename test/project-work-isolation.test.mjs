@@ -7,7 +7,12 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { BackendRegistry } from "../src/backends/index.mjs";
 import { installedProjectWork } from "../src/backends/project-work-isolation.mjs";
+import { ProjectWork } from "../src/core/project-work.mjs";
+import { createServer } from "../src/server.mjs";
+import { FileStore } from "../src/tools/files.mjs";
+import { config, fixture } from "./helpers.mjs";
 
 test(
   "installed work refuses a replacement Docker engine and rechecks the recorded DSH process after restart",
@@ -186,6 +191,100 @@ console.log("fixture admitted");
     assert.equal(
       await reopened.stopAndVerify(target, AbortSignal.timeout(5000)),
       false,
+    );
+
+    await t.test(
+      "a missing qualified DSH executable fails one work run without taking down the service",
+      async (t) => {
+        const cfg = config(2);
+        Object.assign(cfg.backends[0], backend);
+        for (const agent of cfg.agents) {
+          agent.backendId = backend.id;
+          agent.files.enabled = true;
+        }
+        cfg.agents[0].id = "role";
+        const { root: runtimeRoot, runtime, store } = fixture(t, { cfg });
+        runtime.files = new FileStore(path.join(runtimeRoot, "files"));
+        const registry = new BackendRegistry({ workIsolation: reopened });
+        runtime.projectWork = new ProjectWork(runtime, (selected, role) =>
+          role.id === "role"
+            ? registry.createProjectWork(selected, role)
+            : {
+                signature: "other-role",
+                async run({ cwd }) {
+                  fs.writeFileSync(
+                    path.join(cwd, "done.txt"),
+                    "other role continued",
+                  );
+                  return { artifacts: ["done.txt"] };
+                },
+                async quiesce() {
+                  return true;
+                },
+              },
+        );
+        const makeTask = (agentId) => {
+          const project = store
+            .bind(agentId)
+            .identity.saveProject(
+              { title: "启动夹具", why: "验证运行错误隔离" },
+              { now: runtime.now() },
+            );
+          runtime.projectWork.setEnabled(
+            runtime.projectWork.consoleOrigin(agentId),
+            project.id,
+            true,
+            project.revision,
+          );
+          return { agentId, projectId: project.id };
+        };
+        const failedRole = makeTask("role");
+        const otherRole = makeTask("agent-1");
+        assert.ok(runtime.projectWork.backend("role"));
+        fs.unlinkSync(native);
+        const token = randomUUID().replaceAll("-", "");
+        const app = createServer({ runtime, token });
+        const port = await app.listen();
+        t.after(() => app.close());
+        const request = (url, body) =>
+          fetch(`http://127.0.0.1:${port}${url}`, {
+            headers: {
+              "x-admin-token": token,
+              "content-type": "application/json",
+            },
+            ...(body && { method: "POST", body: JSON.stringify(body) }),
+          });
+        const submit = (scope, requestId) =>
+          request("/api/project/work", {
+            ...scope,
+            action: "submit",
+            instruction: "检查工作环境",
+            requestId,
+          });
+        const failed = await submit(failedRole, "missing-dsh");
+        assert.equal(failed.status, 200);
+        const { workId } = await failed.json();
+        await Promise.all([...runtime.work]);
+        const run = runtime.projectWork.store.get("role", workId);
+        assert.equal(run.state, "failed");
+        assert.equal(run.errorCode, "PROJECT_WORK_BACKEND_UNSUPPORTED");
+        assert.equal(run.executionPhase, "launching");
+        assert.equal(run.occupied, false);
+        assert.equal((await request("/api/status")).status, 200);
+        const next = await submit(otherRole, "other-role");
+        assert.equal(next.status, 200);
+        const nextId = (await next.json()).workId;
+        await Promise.all([...runtime.work]);
+        const completed = runtime.projectWork.store.get(
+          otherRole.agentId,
+          nextId,
+        );
+        assert.equal(completed.state, "done");
+        assert.equal(completed.artifacts[0].name, "done.txt");
+        const retry = await submit(failedRole, "retry-missing");
+        assert.equal(retry.status, 200);
+        await Promise.all([...runtime.work]);
+      },
     );
   },
 );

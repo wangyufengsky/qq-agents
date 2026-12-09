@@ -180,13 +180,21 @@ export function nativeProjectWorkRunner(
   return {
     signature: qualification.signature,
     executionOwner: qualification.executionOwner,
-    /** @param {ProjectWorkOptions & Attempt & {cwd:string}} options */
+    tracksDshLaunch: qualification.tracksDshLaunch,
+    /** @param {ProjectWorkOptions & Attempt & {cwd:string, beforeDshLaunch?:()=>void}} options */
     async run(options) {
       const target = scope(options);
       if (active.has(target.workId)) throw Error("PROJECT_WORK_BUSY");
       const opened = Promise.resolve().then(async () => {
         options.signal.throwIfAborted();
-        const lease = await isolation.open(target, options.cwd, options.signal);
+        const lease = options.beforeDshLaunch
+          ? await isolation.open(
+              target,
+              options.cwd,
+              options.signal,
+              options.beforeDshLaunch,
+            )
+          : await isolation.open(target, options.cwd, options.signal);
         return { session: createSession(lease), lease };
       });
       active.set(target.workId, opened);

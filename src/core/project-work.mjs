@@ -548,6 +548,10 @@ export class ProjectWork {
   async reconcile(run) {
     if (!this.reconciling.has(run.workId)) {
       const operation = (async () => {
+        if (run.backend === "dsh" && run.executionPhase === "preparing") {
+          this.finish(run, "stopped", false);
+          return;
+        }
         let backend;
         try {
           backend = this.backend(run.agentId);
@@ -745,7 +749,12 @@ export class ProjectWork {
     if (signal.aborted || !this.canRun(run))
       return this.finish(run, "stopped", false);
     const cwd = this.cwd(run);
-    const running = { ...run, state: "running" };
+    const tracksDshLaunch = run.backend === "dsh" && runner.tracksDshLaunch;
+    const running = {
+      ...run,
+      state: "running",
+      ...(tracksDshLaunch && { executionPhase: "preparing" }),
+    };
     if (!this.store.update(running, { from: run.state, occupied: true }))
       return;
     let timedOut = false;
@@ -773,6 +782,22 @@ export class ProjectWork {
         inputs,
         instruction: run.instruction,
         signal,
+        ...(tracksDshLaunch && {
+          beforeDshLaunch: () => {
+            if (running.executionPhase === "launching") return;
+            // The supervisor calls this only after persisting its own idle
+            // receipt and before creating any external execution unit.
+            const launching = { ...running, executionPhase: "launching" };
+            if (
+              !this.store.update(launching, {
+                from: running.state,
+                occupied: true,
+              })
+            )
+              throw Error("PROJECT_WORK_DENIED");
+            running.executionPhase = launching.executionPhase;
+          },
+        }),
         previousSummary: previous?.summary,
         reportCheck: (name, exitCode) => {
           if (
@@ -824,7 +849,10 @@ export class ProjectWork {
     } finally {
       clearTimeout(timeout);
     }
-    const quiet = !started || (await quietRunner(runner, running));
+    const quiet =
+      !started ||
+      running.executionPhase === "preparing" ||
+      (await quietRunner(runner, running));
     const stopResult = timedOut ? { summary: "工作超时，已请求停止。" } : {};
     if (!quiet)
       return this.finish(

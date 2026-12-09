@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { ProjectWork } from "../src/core/project-work.mjs";
@@ -18,6 +19,7 @@ import { config, fixture } from "./helpers.mjs";
 
 async function workFixture(t, run, options = {}) {
   const cfg = config(1);
+  if (options.dsh) cfg.backends[0].type = "dsh";
   cfg.agents[0].files.enabled = true;
   cfg.agents[0].ownerIds = ["30000"];
   const { runtime, root } = fixture(t, { cfg });
@@ -257,6 +259,78 @@ test("unconfirmed quiescence keeps the writer occupied across restart", async (t
   await restarted.recover();
   assert.notEqual(restarted.submit(origin, task).workId, workId);
   await f.settle();
+});
+
+test("DSH crash recovery releases preparation and holds launch or legacy records without an exit receipt", async (t) => {
+  for (const executionPhase of ["preparing", "launching", undefined]) {
+    await t.test(executionPhase ?? "legacy", async (t) => {
+      let probes = 0;
+      const runner = {
+        signature: "dsh-fixture",
+        async run() {
+          return { summary: "执行完成" };
+        },
+        async quiesce() {
+          probes++;
+          return false;
+        },
+      };
+      const f = await workFixture(t, runner.run, { runner, dsh: true });
+      const { agentId } = f.origin;
+      const { signature } = f.service.backend(agentId);
+      const workId = randomUUID();
+      const { run } = f.service.store.admit({
+        workId,
+        projectId: f.project.id,
+        agentId,
+        origin: f.origin,
+        originKey: f.service.key(f.origin),
+        requestId: "before-crash",
+        requestHash: "fixture",
+        configSignature: signature,
+        backend: "dsh",
+        attempt: 1,
+        createdAt: f.runtime.now(),
+        state: "queued",
+        deliveryState: "none",
+        readSet: [],
+        inputReceipts: [],
+      });
+      assert.ok(
+        f.service.store.update(
+          { ...run, state: "running", executionPhase },
+          { from: "queued", occupied: true },
+        ),
+      );
+      const restarted = new ProjectWork(f.runtime, () => runner);
+      await restarted.recover();
+      const recovered = restarted.store.get(agentId, workId);
+      const prepared = executionPhase === "preparing";
+      assert.equal(recovered.occupied, !prepared);
+      assert.equal(recovered.state, prepared ? "stopped" : "interrupted");
+      assert.equal(probes, prepared ? 0 : 1);
+      const other = f.identity.saveProject(
+        { title: "新项目", why: "测试角色占用" },
+        { now: f.runtime.now() },
+      );
+      const origin = restarted.consoleOrigin(agentId);
+      restarted.setEnabled(origin, other.id, true, other.revision);
+      const submit = () =>
+        restarted.submit(origin, {
+          projectId: other.id,
+          instruction: "继续另一项工作",
+          requestId: "after-crash",
+        });
+      if (prepared) {
+        runner.quiesce = async () => true;
+        const next = submit();
+        await f.settle();
+        assert.equal(restarted.store.get(agentId, next.workId).state, "done");
+      } else {
+        assert.throws(submit, /PROJECT_WORK_BUSY/);
+      }
+    });
+  }
 });
 
 test("a rejected native resume falls back only before input admission", async (t) => {

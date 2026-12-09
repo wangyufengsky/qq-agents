@@ -18,10 +18,10 @@ export { BACKEND_CAPABILITIES, backendCapabilities } from "./capabilities.mjs";
  * @typedef {{id:string, url:string, cwd:string}} ProjectWorkExecutor
  * @typedef {{name:"qq-agents", command:string, args:string[], env:{name:string,value:string}[], _meta?:object}} ProjectWorkAcpTool
  * @typedef {{rpc?: import("../../vendor/local-bridge/codex-rpc.mjs").CodexRpc, client?: import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient, cwd:string, permissionProfile?:string, executor?:ProjectWorkExecutor, acpTool?:ProjectWorkAcpTool, observeChecks?:(report:import("./project-work-native.mjs").ProjectWorkOptions["reportCheck"])=>()=>void}} ProjectWorkLease
- * @typedef {{signature:string, executionOwner?:string, toolNetwork:"offline"|"shared", toolFilesystem:"project"|"shared", termination:"execution-unit"|"process-group"}} ProjectWorkQualification
+ * @typedef {{signature:string, executionOwner?:string, tracksDshLaunch?:boolean, toolNetwork:"offline"|"shared", toolFilesystem:"project"|"shared", termination:"execution-unit"|"process-group"}} ProjectWorkQualification
  * @typedef {{
  *   qualify: (config: Parameters<BackendFactory>[0], agent: Parameters<BackendFactory>[1]) => ProjectWorkQualification | undefined,
- *   open: (target: ProjectWorkTarget, cwd: string, signal: AbortSignal) => Promise<ProjectWorkLease>,
+ *   open: (target: ProjectWorkTarget, cwd: string, signal: AbortSignal, beforeDshLaunch?:()=>void) => Promise<ProjectWorkLease>,
  *   stopAndVerify: (target: ProjectWorkTarget, signal: AbortSignal) => Promise<boolean>,
  * }} ProjectWorkIsolation
  */
