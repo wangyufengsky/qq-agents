@@ -712,12 +712,12 @@ export class FileStore {
     }
     return { removed: true, blockedForReimport: true };
   }
-  import(agentId, rootIndex, relativePath, policy) {
-    const root = policy.localRoots[rootIndex];
+  snapshot(root, relativePath, maxBytes) {
     if (
       !root ||
       !relativePath ||
       path.isAbsolute(relativePath) ||
+      /^[a-z]:/i.test(relativePath) ||
       /\\|\0/.test(relativePath) ||
       relativePath
         .split("/")
@@ -731,6 +731,7 @@ export class FileStore {
         )
     )
       throw Error("FILE_PATH_DENIED");
+    if (fs.lstatSync(root).isSymbolicLink()) throw Error("FILE_PATH_DENIED");
     const realRoot = fs.realpathSync(root),
       target = path.resolve(realRoot, relativePath);
     if (
@@ -753,15 +754,22 @@ export class FileStore {
     // A directory grant cannot turn another agent's private library into an
     // import source. Files must enter each library through its own ingestion.
     const libraryRoot = fs.realpathSync(this.root);
-    if (inside(libraryRoot, fs.realpathSync(target)))
-      throw Error("FILE_PATH_DENIED");
-    return this.put(
-      agentId,
-      readRegular(target, policy.maxBytes),
-      path.basename(target),
-      policy,
-      { kind: "administrator-directory", rootIndex },
+    if (inside(libraryRoot, target)) throw Error("FILE_PATH_DENIED");
+    return {
+      name: path.basename(target),
+      buffer: readRegular(target, maxBytes),
+    };
+  }
+  import(agentId, rootIndex, relativePath, policy) {
+    const { name, buffer } = this.snapshot(
+      policy.localRoots[rootIndex],
+      relativePath,
+      policy.maxBytes,
     );
+    return this.put(agentId, buffer, name, policy, {
+      kind: "administrator-directory",
+      rootIndex,
+    });
   }
   async acquire(agentId, operation) {
     if (this.busy.has(agentId)) throw Error("FILE_TRANSFER_BUSY");

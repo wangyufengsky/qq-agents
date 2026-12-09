@@ -20,6 +20,7 @@ import {
   PEER_QZONE_NOTICE,
 } from "./peer-qzone-protection.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
+import { isProjectWork } from "./functional-agents.mjs";
 
 // Boundary checks run per row and per referenced ID; compile each query once.
 const statements = new WeakMap();
@@ -209,6 +210,18 @@ export function recallBoundary(runtime, ctx, { publicOnly = false } = {}) {
     return !worldSourcesCurrent.get(id);
   }
   function allowed(row) {
+    if (
+      isProjectWork(ctx.conversation) ||
+      isProjectWork(row?.conversation) ||
+      isProjectWork(row?.writtenIn?.conversation)
+    )
+      return false;
+    if (
+      row?.fileId &&
+      runtime.projectWork &&
+      !runtime.projectWork.fileAllowed(ctx, row)
+    )
+      return false;
     if (
       row?.reminder &&
       row.target &&

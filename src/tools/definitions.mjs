@@ -15,6 +15,7 @@ import { appDefinitions } from "../apps/tools.mjs";
 import { githubDefinitions } from "../github/tools.mjs";
 import { mindDefinitions } from "./mind.mjs";
 import { fileDefinitions } from "./file-tools.mjs";
+import { projectWorkDefinitions } from "./project-work.mjs";
 import { savedMediaDefinitions } from "./saved-media.mjs";
 import { screenshotDefinitions } from "./screenshots.mjs";
 import { z } from "zod";
@@ -170,6 +171,7 @@ export const definitions = {
   ...draftDefinitions,
   ...dreamDefinitions,
   ...fileDefinitions,
+  ...projectWorkDefinitions,
   ...savedMediaDefinitions,
   ...videoDefinitions,
   ...screenshotDefinitions,

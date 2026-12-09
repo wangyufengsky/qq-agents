@@ -747,6 +747,8 @@ export class IdentityMemory {
       evidence = [],
       files = [],
       draftFileId,
+      work,
+      workRunId,
       next,
       blocker,
       status,
@@ -774,6 +776,8 @@ export class IdentityMemory {
       !short(next, 200) ||
       !short(blocker, 200) ||
       !short(outcome, 300) ||
+      (work !== undefined &&
+        (activity || old?.activity || typeof work?.enabled !== "boolean")) ||
       (status !== undefined && !PROJECT_STATUSES.includes(status)) ||
       (draftFileId !== undefined && !/^[a-f0-9]{64}$/.test(draftFileId)) ||
       !Array.isArray(files) ||
@@ -805,17 +809,20 @@ export class IdentityMemory {
       if (linkedFiles.length === 30) linkedFiles.pop();
       linkedFiles.push(manuscript);
     }
-    const step = progress.trim()
-      ? [
-          {
-            at: now,
-            did: progress.trim(),
-            evidence,
-            files,
-            writtenIn: writtenIn ?? null,
-          },
-        ]
-      : [];
+    const step =
+      progress.trim() &&
+      !old?.steps?.some((entry) => workRunId && entry.runId === workRunId)
+        ? [
+            {
+              at: now,
+              did: progress.trim(),
+              evidence,
+              files,
+              writtenIn: writtenIn ?? null,
+              ...(workRunId && { runId: workRunId }),
+            },
+          ]
+        : [];
     const value = {
       id: old?.id || randomUUID(),
       homeSnapshotProvenance,
@@ -823,6 +830,10 @@ export class IdentityMemory {
       why: why === undefined ? old.why : why.trim(),
       status: nextStatus,
       ...(activity ? { activity } : {}),
+      ...(!activity &&
+        (work || old?.work) && {
+          work: { enabled: (work ?? old.work).enabled },
+        }),
       steps: [...step, ...(old?.steps || [])].slice(0, PROJECT_STEPS),
       // Everything it made along the way, newest first.
       files: linkedFiles,

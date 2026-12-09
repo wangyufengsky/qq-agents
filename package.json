@@ -45,6 +45,7 @@
     "verify:before-tests": "npm run check && npm run lint && npm run typecheck && npm run defaults:check",
     "verify:after-tests": "npm run format:check && npm run privacy-scan",
     "acceptance:live": "node scripts/local-acceptance.mjs",
+    "accept:work-harness": "node scripts/accept-work-harness.mjs",
     "memory:benchmark": "node scripts/memory-benchmark.mjs",
     "memory:backup": "node scripts/backup.mjs",
     "lint": "eslint src scripts test public eslint.config.mjs",

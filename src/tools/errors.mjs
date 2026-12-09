@@ -193,6 +193,7 @@ function safeFailure(error) {
   }
   /** @type {Record<string, string>} */
   const hints = {
+    PROJECT_WORK_BUSY: "当前仍在执行中，可先停止或等待本轮结束。",
     CODEX_VIDEO_CONTINUATION_PENDING:
       "End this model request now without calling another tool. The bridge will attach the requested frames in the same conversation.",
     VIDEO_SOURCE_DENIED:

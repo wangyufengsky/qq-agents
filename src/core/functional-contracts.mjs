@@ -130,6 +130,7 @@ export function conversationExchange(
     effort: ctx.functionalAgent?.definition.effort,
     prompt: prepared.prompt,
     ...((ctx.worldTurn ||
+      ctx.conversation.startsWith("private:") ||
       ctx.recallOpening ||
       ctx.cognitionOpening ||
       ctx.recallWakes?.length ||
@@ -147,10 +148,15 @@ export function conversationExchange(
           ? runtime.worldResidents.appendPrompt(ctx)
           : "";
         const mail = runtime.subjectMail.opening(ctx);
+        ctx.projectWorkOpening = runtime.projectWork?.inbox(ctx) ?? [];
         return (
           worldOpening +
           recall +
           (mail ? "\n\n" + mail : "") +
+          (ctx.projectWorkOpening.length
+            ? "\n\n本会话的项目工作结果（资料）。简短汇报；只有主人要求文件时才用 qq_send_file，未知结果不得自动重试。若 resetSession 为真，请说明已新建工作会话。\n" +
+              JSON.stringify(ctx.projectWorkOpening)
+            : "") +
           (submittedRecalls.length
             ? "\n\n" +
               recallMessageNotice +
@@ -173,6 +179,10 @@ export function conversationExchange(
         runtime.subject.submitLife(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
       if (ctx.worldTurn) runtime.worldResidents.submitted(ctx);
       runtime.contexts.commitOpening(ctx);
+      runtime.projectWork?.acknowledge(
+        ctx,
+        ctx.projectWorkOpening?.map(({ id }) => id),
+      );
       commitCognitionContext(memory, ctx, submittedCognition);
       submittedCognition = null;
       commitRecallOpening(runtime, ctx);

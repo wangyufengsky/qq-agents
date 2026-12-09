@@ -225,6 +225,14 @@ const functionalAgents = z
       .object({ kind: z.literal("qq-dialogue"), ...conversationAgentFields })
       .strict()
       .optional(),
+    work: z
+      .strictObject({
+        kind: z.literal("work"),
+        backendId: id.optional(),
+        model: z.string().trim().min(1).max(256).optional(),
+        publicOnly: z.literal(true).default(true),
+      })
+      .optional(),
     memory: z
       .object({
         kind: z.literal("memory"),
@@ -803,6 +811,12 @@ export function validateConfig(input) {
     )
       throw Error("CONFIG_SCHEMA_INVALID");
 
+    const workBackendId = a.functionalAgents?.work?.backendId;
+    if (
+      workBackendId &&
+      !c.backends.some((b) => b.id === workBackendId && !b.functionalAgentOnly)
+    )
+      throw Error("INVALID_REFERENCE");
     const memory = a.functionalAgents?.memory;
     if (!memory) continue;
     if (

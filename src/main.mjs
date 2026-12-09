@@ -132,6 +132,7 @@ try {
   });
   runtime.updates.start();
   runtime.files = new FileStore(path.join(selected.data, "files"));
+  runtime.trackWork(runtime.projectWork.recover());
   runtime.voices = new VoiceStore(path.join(selected.data, "voices"));
   runtime.lifecycle = new Lifecycle(root);
   const githubSecretFile = path.join(root, "secrets.json");

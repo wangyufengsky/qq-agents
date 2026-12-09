@@ -140,6 +140,8 @@ const disclosureGrant = z
       .optional(),
   })
   .strict();
+import { ProjectWork } from "./project-work.mjs";
+
 export class Runtime {
   constructor({
     configStore,
@@ -152,6 +154,7 @@ export class Runtime {
     diagnostics = new Diagnostics(),
     messageTiming = undefined,
     createDesktopHost = (runtime) => new DesktopHost(runtime),
+    projectWorkRunner = undefined,
   }) {
     Object.assign(this, {
       configStore,
@@ -218,6 +221,7 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
+    this.projectWork = new ProjectWork(this, projectWorkRunner);
     this.homeSocial = new HomeSocialArchive(this);
     this.qzoneApprovals = new QzoneApprovals(this);
     this.banter = new BanterCoordinator({
@@ -681,6 +685,10 @@ export class Runtime {
     // keeps the old one, so it goes with file_create, including older configs.
     if (selected.includes("file_create")) selected.push("file_revise");
     if (toolAvailable(a, "qq_draft", conversation)) selected.push("qq_draft");
+    const projectWorkAvailable =
+      toolAvailable(a, "project_work", conversation) &&
+      !!this.projectWork?.backend(a.id);
+    if (projectWorkAvailable) selected.push("project_work");
     if (conversation !== SUBJECT && selected.includes("qq_send"))
       selected.push("qq_delivery_status");
     selected.push(...HOME_TOOLS);
@@ -698,6 +706,7 @@ export class Runtime {
             ? configured.includes("project") && configured.includes("projects")
             : configured.includes(name))) &&
         (!gardenToolNames.includes(name) || gardenOpen) &&
+        (name !== "project_work" || projectWorkAvailable) &&
         (name !== DESKTOP_ROLE_MAIL ||
           this.desktopRoleMailbox.available(a.id)) &&
         toolAvailable(a, name, conversation, this.config) &&
@@ -1816,6 +1825,7 @@ export class Runtime {
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.projectWork.close();
     this.desktopVisits.reset?.();
     this.configDrain?.controller.abort(Error("RUNTIME_CLOSING"));
     this.updates?.close();
