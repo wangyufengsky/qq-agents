@@ -31,7 +31,13 @@ export async function finalizeMcpOutput(
           }
         : mcpResult(value);
     const wire = await project(content);
-    return { wire, text: toolOutputText(wire) };
+    return {
+      wire,
+      text: toolOutputText(wire),
+      imageDelivered:
+        !wire?.isError &&
+        wire?.content?.some((/** @type {any} */ part) => part.type === "image"),
+    };
   };
   try {
     return await (params.finalizeToolOutput

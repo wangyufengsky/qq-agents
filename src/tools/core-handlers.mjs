@@ -23,6 +23,7 @@ import { githubMarker, privateGithubSources } from "../github/policy.mjs";
 import { isDesktopToolContext } from "./desktop-policy.mjs";
 import { allowed } from "../core/config.mjs";
 import { readEventImage, viewImage, assertImageSource } from "./image-read.mjs";
+import { mediaAccess, mediaSubmitted } from "./media-lease.mjs";
 import { synthesize } from "./speech.mjs";
 import { externalArguments, externalResult } from "./external-media.mjs";
 import { taintMedia } from "./legacy.mjs";
@@ -79,22 +80,36 @@ function track(ctx, items) {
   ctx.persistTaint?.();
 }
 
-function stageMemoryRead(runtime, ctx, result, records, commit) {
-  const ids = ctx.projectWorkReadIds;
-  const sources = ids
+const pageRecallOptions = { redactWithdrawn: true };
+
+function stageMemoryRead(
+  runtime,
+  ctx,
+  result,
+  records,
+  commit,
+  options = pageRecallOptions,
+) {
+  const sources = ctx.projectWorkReadIds
     ? records
-        .flatMap((record) => [
-          record,
-          ...(record.scene?.messages || []),
-          ...(record.scene?.quoted || []),
+        .flatMap((record) => {
+          const scene = record.scene;
+          return [
+            ...(record.conversation === ctx.conversation ? [record] : []),
+            ...(scene?.source?.agentId === ctx.agentId &&
+            scene.source.conversation === ctx.conversation &&
+            scene.source.connectionId ===
+              runtime.agent(ctx.agentId).connectionId
+              ? [...(scene.messages || []), ...(scene.quoted || [])]
+              : []),
+          ];
+        })
+        .filter((record) => record.body && record.type !== "message.recalled")
+        .flatMap(({ id, sourceEventId, voiceTranscript }) => [
+          id,
+          sourceEventId,
+          voiceTranscript?.id,
         ])
-        .filter(
-          (record) =>
-            record.conversation === ctx.conversation &&
-            record.id &&
-            record.body &&
-            record.type !== "message.recalled",
-        )
     : [];
   runtime.stageToolInput(
     ctx,
@@ -102,14 +117,11 @@ function stageMemoryRead(runtime, ctx, result, records, commit) {
     sources.length
       ? () => {
           if (commit?.() === false) return false;
-          for (const record of sources) {
-            ids.add(record.id);
-            if (record.sourceEventId) ids.add(record.sourceEventId);
-            if (record.voiceTranscript?.id) ids.add(record.voiceTranscript.id);
-          }
+          runtime.projectWork.recordReadSources(ctx, sources);
         }
       : commit,
     records,
+    options,
   );
   return result;
 }
@@ -152,14 +164,19 @@ async function handle_memory_search(runtime, ctx, args, name) {
     // Pagination can also describe matches outside this projection.
     return { items };
   }
-  const r = recallPage(runtime, ctx, mem.search(query, ctx.conversation));
+  const r = recallPage(
+    runtime,
+    ctx,
+    mem.search(query, ctx.conversation),
+    pageRecallOptions,
+  );
   track(ctx, [...r.items, ...r.diaries]);
   return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, r.items) : r;
 }
 async function handle_memory_related(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
 
-  const boundary = recallBoundary(runtime, ctx);
+  const boundary = recallBoundary(runtime, ctx, pageRecallOptions);
   boundary.assert(mem.readRecord({ id: args.id }, ctx.conversation));
   const functional = ctx.runtimeKind === "functional-agent";
   const r = mem.related(
@@ -167,14 +184,14 @@ async function handle_memory_related(runtime, ctx, args, name) {
     ctx.conversation,
   );
   r.items = r.items.flatMap((x) => {
-    const record = functional
-      ? boundary.project(x.record)
-      : boundary.allowed(x.record) && x.record;
+    const record = boundary.project(x.record);
     if (!record) return [];
     const links = x.links?.filter((link) =>
       boundary.allowed({ id: link.toId }),
     );
-    return [functional ? { record, links: links || [] } : { ...x, links }];
+    return [
+      functional ? { record, links: links || [] } : { ...x, record, links },
+    ];
   });
   track(
     ctx,
@@ -212,7 +229,9 @@ async function handle_memory_read(runtime, ctx, args, name) {
   // A delegated read is evidence for the child only, never a QQ input receipt.
   if (functional) return r;
   const stage = (result, commit) =>
-    stageMemoryRead(runtime, ctx, result, [item], commit);
+    stageMemoryRead(runtime, ctx, result, [item], commit, {
+      redactWithdrawn: false,
+    });
   const pages = (ctx.inputPages ??= new Map());
   const old = pages.get(r.id);
   const continues =
@@ -286,6 +305,7 @@ async function handle_conversation_read(runtime, ctx, args, name) {
       },
       ctx.conversation,
     ),
+    pageRecallOptions,
   );
   track(ctx, r.items);
   if (!r.markReadEligible) {
@@ -460,13 +480,28 @@ async function handle_qq_image_read(runtime, ctx, args, name) {
       asset = image;
     },
   });
-  return viewImage(runtime, ctx, media.id, {
+  const result = await viewImage(runtime, ctx, media.id, {
     animation: args.animation,
     asset,
     original: args.detail === "original",
     eventId: event.id,
     onAuthorized: (meta) => taintMedia(ctx, meta),
   });
+  if (
+    ctx.projectWorkReadIds &&
+    event.conversation === ctx.conversation &&
+    event.connectionId === runtime.agent(ctx.agentId).connectionId
+  )
+    result[mediaSubmitted] = () => {
+      try {
+        result[mediaAccess]();
+      } catch {
+        return false;
+      }
+      runtime.projectWork.recordReadSources(ctx, [event.id]);
+      return true;
+    };
+  return result;
 }
 async function handle_sticker_list(runtime, ctx, args, name) {
   const rows = recallBoundary(runtime, ctx).rows(

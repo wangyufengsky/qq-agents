@@ -176,25 +176,44 @@ export async function fileTool(runtime, ctx, tool, args) {
     trackFileSources(ctx, meta);
     // Search results quote the file, so they share the read's boundary checks
     // and taint above; only the returned window differs.
-    if (args.query !== undefined)
-      return {
-        ...searchFileText(files, a.id, args.fileId, {
-          query: args.query,
-          offset: args.offset,
-          maxBytes: a.files.maxBytes,
-        }),
-        contentRead: true,
-      };
-    return {
-      ...readFileText(files, a.id, args.fileId, {
-        ...args,
-        maxBytes: a.files.maxBytes,
-      }),
-      // Reading an older draft is fine, but the reader must know before it
-      // revises that newer work exists.
-      ...files.versionOf(a.id, args.fileId),
-      contentRead: true,
-    };
+    const result =
+      args.query !== undefined
+        ? {
+            ...searchFileText(files, a.id, args.fileId, {
+              query: args.query,
+              offset: args.offset,
+              maxBytes: a.files.maxBytes,
+            }),
+            contentRead: true,
+          }
+        : {
+            ...readFileText(files, a.id, args.fileId, {
+              ...args,
+              maxBytes: a.files.maxBytes,
+            }),
+            // Reading an older draft is fine, but the reader must know before it
+            // revises that newer work exists.
+            ...files.versionOf(a.id, args.fileId),
+            contentRead: true,
+          };
+    if (ctx.projectWorkReadIds && (result.text || result.matches?.length)) {
+      const sources = meta.sources.filter(
+        ({ kind, conversation }) =>
+          kind === "qq-attachment" && conversation === ctx.conversation,
+      );
+      if (sources.length)
+        runtime.stageToolInput(
+          ctx,
+          result,
+          () =>
+            runtime.projectWork.recordReadSources(
+              ctx,
+              sources.map(({ eventId }) => eventId),
+            ),
+          [meta],
+        );
+    }
+    return result;
   }
 
   if (tool === "qq_send_file") {

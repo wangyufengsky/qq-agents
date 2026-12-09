@@ -1,5 +1,5 @@
 import { VideoAssets } from "../multimodal/video-assets.mjs";
-import { videoOriginal } from "../tools/media-lease.mjs";
+import { mediaSubmitted, videoOriginal } from "../tools/media-lease.mjs";
 import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
@@ -1343,10 +1343,10 @@ export class Runtime {
   runBackend(...args) {
     return this.turns.runBackend(...args);
   }
-  stageToolInput(ctx, result, commit, records) {
+  stageToolInput(ctx, result, commit, records, boundaryOptions) {
     const expected = JSON.parse(JSON.stringify(result));
     const allowed = () => {
-      const visible = recallBoundary(this, ctx).rows(records);
+      const visible = recallBoundary(this, ctx, boundaryOptions).rows(records);
       return (
         visible.length === records.length &&
         visible.every((row, index) => row === records[index])
@@ -1385,20 +1385,36 @@ export class Runtime {
   async finalizeToolOutput(ctx, original, { encode, maxBytes = Infinity }) {
     const plan = ctx.stagedToolOutputs?.get(original);
     if (!plan) {
+      const submitted = ctx.projectWorkReadIds && original?.[mediaSubmitted];
+      const epoch = ctx.inputEpoch;
+      const scope = submitted ? inputScope(this, ctx) : null;
       if (
         ctx.runtimeKind === "functional-agent" ||
         isDreamKind(ctx.runtimeKind) ||
         ctx.runtimeKind === "desktop"
       )
         this.assertActive(ctx);
-      const { wire } = await encode(original);
+      const { wire, text, imageDelivered } = await encode(original);
       if (
         ctx.runtimeKind === "functional-agent" ||
         isDreamKind(ctx.runtimeKind) ||
         ctx.runtimeKind === "desktop"
       )
         this.assertActive(ctx);
-      return { wire };
+      return submitted &&
+        imageDelivered &&
+        typeof text === "string" &&
+        this.activeOutputEpoch(ctx, epoch, scope)
+        ? {
+            wire,
+            receipt: this.stageOutputReceipt(
+              ctx,
+              { epoch, scope },
+              text,
+              submitted,
+            ),
+          }
+        : { wire };
     }
     ctx.stagedToolOutputs.delete(original);
     const stale = () => !this.activeOutputEpoch(ctx, plan.epoch, plan.scope);
@@ -1432,22 +1448,25 @@ export class Runtime {
       // concurrent tool may finish encoding while the first awaits its receipt.
       if (variant.reserve && !variant.reserve()) continue;
       if (!commit) return { wire };
-      const receipt = randomUUID();
-      let pending = ctx.toolOutputReceipts;
-      if (pending?.epoch !== plan.epoch)
-        pending = ctx.toolOutputReceipts = {
-          epoch: plan.epoch,
-          entries: new Map(),
-        };
-      pending.entries.set(receipt, {
-        digest: createHash("sha256").update(text).digest("hex"),
-        scope: plan.scope,
-        commit,
-      });
-      return { wire, receipt };
+      return {
+        wire,
+        receipt: this.stageOutputReceipt(ctx, plan, text, commit),
+      };
     }
 
     throw Error("TOOL_OUTPUT_INCOMPLETE");
+  }
+  stageOutputReceipt(ctx, { epoch, scope }, text, commit) {
+    const receipt = randomUUID();
+    let pending = ctx.toolOutputReceipts;
+    if (pending?.epoch !== epoch)
+      pending = ctx.toolOutputReceipts = { epoch, entries: new Map() };
+    pending.entries.set(receipt, {
+      digest: createHash("sha256").update(text).digest("hex"),
+      scope,
+      commit,
+    });
+    return receipt;
   }
   commitToolOutput(ctx, receipt, observedText) {
     if (!receipt || typeof observedText !== "string") return false;

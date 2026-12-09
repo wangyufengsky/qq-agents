@@ -1,4 +1,4 @@
-import { RECALL_NOTICE_BODY, recallNoticeSource } from "../memory/recalls.mjs";
+import { RECALL_NOTICE_BODY, messageWithdrawal } from "../memory/recalls.mjs";
 import { chatHistory } from "./chat-context.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { references, quotedMessage } from "./person-cards.mjs";
@@ -45,14 +45,8 @@ export function chatRecall(
   };
   const withdrawals = new Map();
   function withdrawal(row) {
-    if (
-      row.kind !== "message.received" ||
-      row.direction !== "in" ||
-      !row.message_id
-    )
-      return null;
     if (!withdrawals.has(row.id))
-      withdrawals.set(row.id, recallNoticeSource(memory.db, row));
+      withdrawals.set(row.id, messageWithdrawal(memory.db, row));
     const recalled = withdrawals.get(row.id);
     // Keep the position in the conversation without replaying the body or
     // offering an automatic continuation that would open the archive.
@@ -65,7 +59,8 @@ export function chatRecall(
           status: "recalled",
           occurredAt: row.occurred_at,
           recalled,
-          recallNotice: RECALL_NOTICE_BODY,
+          recallNotice:
+            row.kind === "message.sent" ? "（你已撤回）" : RECALL_NOTICE_BODY,
         }
       : null;
   }

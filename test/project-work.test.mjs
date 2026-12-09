@@ -16,6 +16,13 @@ import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { buildChildEnv } from "../src/core/child-env.mjs";
 import { projectWorkResult } from "../src/backends/project-work-native.mjs";
+import {
+  finalizeMcpOutput,
+  toolOutputText,
+} from "../src/backends/tool-output.mjs";
+import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
+import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
+import { gif } from "./gif-fixture.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 async function workFixture(t, run, options = {}) {
@@ -730,6 +737,270 @@ test("owner QQ work separates restored protection from actual long-chat dependen
   );
   assert.equal(sends.length, 1);
 });
+
+for (const source of [
+  "scene neighbor",
+  "scene quote",
+  "QQ image",
+  "ACP image",
+  "QQ attachment text",
+]) {
+  test(`owner project work inherits the displayed ${source} and rechecks its recall`, async (t) => {
+    const { runtime, root, service, project, settle } = await workFixture(
+      t,
+      ({ cwd }) => {
+        fs.writeFileSync(path.join(cwd, "report.txt"), "fixture result");
+        return { artifacts: ["report.txt"] };
+      },
+    );
+    const agentId = "agent-0";
+    const conversation = "private:30000";
+    const memory = runtime.memory.bind(agentId);
+    runtime.conversations.request = () => ({ queued: true });
+    runtime
+      .agent(agentId)
+      .tools.push("qq_image_read", "memory_related", "file_read");
+    const append = (
+      messageId,
+      body,
+      occurredAt,
+      segments = [],
+      scope = conversation,
+    ) =>
+      memory.append({
+        conversation: scope,
+        connectionId: "qq-0",
+        kind: "message.received",
+        direction: "in",
+        status: "observed",
+        origin: "live",
+        body,
+        occurredAt,
+        senderId: "30000",
+        messageId,
+        dedupe: `display-fixture-${messageId}`,
+        payload: {
+          trustedInput: true,
+          accountId: "10000",
+          segments,
+          timeKnown: true,
+        },
+      });
+    const quote = append("41", "旧引用正文", "2026-01-01T00:00:00Z");
+    const withdrawnBody = "夹具已撤回的原文不应出现在工具输出";
+    const withdrawn = append("47", withdrawnBody, "2026-01-01T00:00:05Z", [
+      { type: "reply", data: { id: "41" } },
+    ]);
+    const protectedNeighbor = append(
+      "48",
+      "夹具受保护相邻记录",
+      "2026-01-01T00:00:07Z",
+    );
+    memory.db
+      .prepare("UPDATE events SET payload=? WHERE id=?")
+      .run(
+        JSON.stringify({ protectedOperations: true, timeKnown: true }),
+        protectedNeighbor.id,
+      );
+    const neighbor = append("42", "相邻旧正文", "2026-01-02T00:00:00Z");
+    const anchor = append("43", "查询定位词", "2026-01-02T00:00:05Z", [
+      { type: "reply", data: { id: "41" } },
+      { type: "reply", data: { id: "47" } },
+    ]);
+    memory.append({
+      conversation,
+      connectionId: "qq-0",
+      kind: "message.recalled",
+      direction: "in",
+      status: "observed",
+      origin: "live",
+      dedupe: "display-fixture-withdrawn",
+      payload: {
+        trustedInput: true,
+        raw: { notice_type: "friend_recall", message_id: "47" },
+      },
+    });
+    const imageSegment = [
+      { type: "image", data: { url: "https://example.com/fixture.gif" } },
+    ];
+    const image = append("44", "旧图片", "2026-01-03T00:00:00Z", imageSegment);
+    const foreignImage = append(
+      "45",
+      "外会话图片",
+      "2026-01-03T00:00:00Z",
+      imageSegment,
+      "group:20000",
+    );
+    append("49", "外会话定位词", "2026-01-03T00:00:05Z", [], "group:20000");
+    memory.setState(conversation, { readThroughSeq: image.seq });
+    const owner = append("46", "整理一份报告", "2026-01-04T00:00:00Z");
+    const ctx = runtime.makeContext(agentId, conversation);
+    const row = memory.db
+      .prepare("SELECT * FROM events WHERE id=?")
+      .get(owner.id);
+    ctx.requestEvents.add(owner.id);
+    ctx.requestVersions = new Map([[owner.id, semanticInputVersion(row)]]);
+    const read = (name, args, options) =>
+      runtime.callTool(ctx, name, args, options);
+    let recalled;
+    if (source.endsWith("image")) {
+      runtime.media = new MediaAssetStore(path.join(root, "media"), {
+        fetchBuffer: async () => gif([{}, { color: 1 }]),
+      });
+      const finalize = {
+        finalizeToolOutput: (result, options) =>
+          runtime.finalizeToolOutput(ctx, result, options),
+      };
+      const deferred = (id) =>
+        read("qq_image_read", { id }, { deferInput: true });
+      await assert.rejects(deferred(owner.id), /IMAGE_NOT_FOUND/);
+      const omitted = await finalizeMcpOutput(
+        finalize,
+        await deferred(image.id),
+        ({ content }) => ({
+          content: content.filter(({ type }) => type !== "image"),
+        }),
+      );
+      assert.equal(omitted.receipt, undefined);
+      const foreign = await finalizeMcpOutput(
+        finalize,
+        await deferred(foreignImage.id),
+      );
+      assert.equal(foreign.receipt, undefined);
+      if (source === "ACP image") {
+        const media = new AntigravityMedia(root, true);
+        t.after(() => media.close());
+        const presented = await finalizeMcpOutput(
+          finalize,
+          await deferred(image.id),
+          (value) => media.fromTool(value, ctx.controller.signal),
+        );
+        assert.equal(presented.receipt, undefined);
+        assert.ok(presented.wire.content.every(({ type }) => type === "text"));
+        assert.deepEqual([...ctx.projectWorkReadIds], []);
+        const [grant] = media.catalog();
+        media.completeRead(grant.path);
+      } else {
+        const presented = await finalizeMcpOutput(
+          finalize,
+          await deferred(image.id),
+        );
+        assert.deepEqual([...ctx.projectWorkReadIds], []);
+        assert.ok(presented.wire.content.some(({ type }) => type === "image"));
+        assert.ok(
+          runtime.commitToolOutput(
+            ctx,
+            presented.receipt,
+            toolOutputText(presented.wire),
+          ),
+        );
+      }
+      assert.deepEqual([...ctx.projectWorkReadIds], [image.id]);
+      recalled = image;
+    } else if (source === "QQ attachment text") {
+      const attachment = runtime.files.put(
+        agentId,
+        Buffer.from("夹具附件正文"),
+        "source.txt",
+        runtime.agent(agentId).files,
+        { kind: "qq-attachment", conversation, eventId: neighbor.id },
+      );
+      const result = await read("file_read", { fileId: attachment.fileId });
+      assert.equal(result.text, "夹具附件正文");
+      assert.deepEqual([...ctx.projectWorkReadIds], [neighbor.id]);
+      recalled = neighbor;
+    } else {
+      const { items } = await read("memory_search", {
+        conversation,
+        query: "查询定位词",
+        contextBefore: 1,
+        contextAfter: 0,
+      });
+      assert.deepEqual(
+        items.map(({ id }) => id),
+        [anchor.id],
+      );
+      const [match] = items;
+      assert.ok(match.scene.messages.some(({ id }) => id === neighbor.id));
+      assert.ok(match.scene.quoted.some(({ id }) => id === quote.id));
+      assert.equal(
+        match.scene.quoted.find(({ id }) => id === withdrawn.id).status,
+        "recalled",
+      );
+      assert.ok(!JSON.stringify(items).includes(withdrawnBody));
+      const foreign = await read("memory_search", {
+        conversation: "group:20000",
+        query: "外会话定位词",
+        contextBefore: 1,
+      });
+      assert.ok(
+        foreign.items[0].scene.messages.some(
+          ({ id }) => id === foreignImage.id,
+        ),
+      );
+      assert.deepEqual(
+        new Set(ctx.projectWorkReadIds),
+        new Set([anchor.id, neighbor.id, quote.id]),
+      );
+      const pageCtx = runtime.makeContext(agentId, conversation);
+      const withheld = await runtime.callTool(pageCtx, "memory_search", {
+        conversation,
+        query: withdrawnBody,
+        contextAfter: 1,
+      });
+      assert.equal(withheld.items[0].status, "recalled");
+      assert.ok(!JSON.stringify(withheld.items).includes(withdrawnBody));
+      const page = await runtime.callTool(pageCtx, "conversation_read", {
+        limit: 12,
+      });
+      const related = await runtime.callTool(pageCtx, "memory_related", {
+        id: withdrawn.id,
+      });
+      assert.equal(
+        page.items.find(({ id }) => id === withdrawn.id).status,
+        "recalled",
+      );
+      assert.equal(
+        related.items.find(({ record }) => record.id === withdrawn.id).record
+          .status,
+        "recalled",
+      );
+      assert.ok(!JSON.stringify([page, related]).includes(withdrawnBody));
+      assert.ok(!pageCtx.projectWorkReadIds.has(withdrawn.id));
+      recalled = source === "scene neighbor" ? neighbor : quote;
+    }
+
+    const { workId } = await read("project_work", {
+      action: "submit",
+      projectId: project.id,
+      sourceEventId: owner.id,
+      requestId: "fixture-display-source",
+      instruction: "整理报告",
+    });
+    await settle();
+    assert.ok(
+      service.store.get(agentId, workId).contextEventIds.includes(recalled.id),
+    );
+    const [result] = service.inbox(ctx);
+    const [artifact] = result.artifacts;
+    assert.equal(
+      (await fileTool(runtime, ctx, "file_read", artifact)).contentRead,
+      true,
+    );
+    memory.db
+      .prepare("UPDATE events SET status='recalled' WHERE id=?")
+      .run(recalled.id);
+    assert.deepEqual(service.inbox(ctx), []);
+    await assert.rejects(
+      fileTool(runtime, ctx, "file_read", artifact),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+    );
+    assert.throws(
+      () => sendFile(runtime, ctx, { ...artifact, requestId: "first-send" }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+    );
+  });
+}
 
 test("protected inputs and a tombstoned artifact do not become work deliveries", async (t) => {
   const f = await workFixture(t, ({ cwd }) => {

@@ -14,6 +14,11 @@ import {
   MAX_VIDEO_RELAY_FRAME,
 } from "./multimodal/video-policy.mjs";
 import { safeToolFailure } from "./tools/errors.mjs";
+import { imagePreviewLimits } from "./multimodal/limits.mjs";
+
+// Preserve the existing preview budget when a QQ image carries a write receipt.
+const MAX_QQ_IMAGE_RELAY_FRAME =
+  Math.ceil(imagePreviewLimits.resultBytes / 3) * 4 + 65536;
 
 const base = process.env.QQ_UNIFIED_URL || "http://127.0.0.1:3210";
 const url = new URL(base);
@@ -95,7 +100,9 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
           ? MAX_VIDEO_RELAY_FRAME
           : args.name === DESKTOP_SCREEN_VIEW
             ? MAX_DESKTOP_CAPTURE_WIRE_BYTES
-            : undefined,
+            : args.name === "qq_image_read"
+              ? MAX_QQ_IMAGE_RELAY_FRAME
+              : undefined,
       );
     return result;
   } catch (error) {

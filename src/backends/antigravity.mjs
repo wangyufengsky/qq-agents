@@ -1356,7 +1356,7 @@ export class AntigravityBackend {
               name !== DESKTOP_SCREEN_VIEW ||
               value.isError
             )
-              return media.fromTool(value, params.signal, acpVideo);
+              return media.fromTool(value, params.signal);
             const content = value.content;
             const images = content.filter(
               (/** @type {any} */ item) => item.type === "image",

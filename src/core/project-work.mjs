@@ -308,6 +308,23 @@ export class ProjectWork {
     };
   }
 
+  recordReadSources(ctx, eventIds) {
+    if (!ctx.projectWorkReadIds) return;
+    const runtime = this.runtime;
+    const event = prepared(
+      runtime.memory.db,
+      `SELECT id FROM events WHERE agent_id=? AND conversation=? AND id=?
+        AND (connection_id='' OR connection_id IS NULL OR connection_id=?)`,
+    );
+    const connectionId = runtime.agent(ctx.agentId).connectionId;
+    for (const id of eventIds)
+      if (
+        typeof id === "string" &&
+        event.get(ctx.agentId, ctx.conversation, id, connectionId)
+      )
+        ctx.projectWorkReadIds.add(id);
+  }
+
   contextEventIds(origin) {
     if (origin.channel !== "qq") return [];
     const r = this.runtime;

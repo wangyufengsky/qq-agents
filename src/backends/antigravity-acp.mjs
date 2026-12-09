@@ -272,7 +272,7 @@ export async function runAcp(
               update.kind === "read" &&
               typeof file === "string" &&
               file.length <= 2048 &&
-              /\.(?:mp4|jpg)$/.test(file)
+              /\.(?:mp4|png|jpg|webp|gif)$/.test(file)
             )
               mediaReads.set(call, file);
             if (["completed", "failed"].includes(update.status)) {

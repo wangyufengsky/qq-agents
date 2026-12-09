@@ -684,6 +684,11 @@ function presented(
       recordCognitionCitation(ctx.privateRead, id, id);
       if (corrects) ctx.privateRead.add(corrects);
     }
+    if (ctx.projectWorkReadIds && (stage === "active" || stage === "tool"))
+      runtime.projectWork.recordReadSources(
+        ctx,
+        sources.flatMap(({ id, corrects }) => [id, corrects]),
+      );
     ctx.persistTaint?.();
     rememberSources(
       runtime.memory.bind(ctx.agentId),

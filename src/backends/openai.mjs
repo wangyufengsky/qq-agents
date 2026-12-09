@@ -305,7 +305,11 @@ export class OpenAIBackend {
             )
           : mcpResult(value),
       );
-      return { wire, text: wire.tool.content };
+      return {
+        wire,
+        text: wire.tool.content,
+        imageDelivered: wire.images.length > 0,
+      };
     };
     const privateResult =
       typeof original === "object" &&
