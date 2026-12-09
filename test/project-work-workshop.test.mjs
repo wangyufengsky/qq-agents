@@ -12,7 +12,7 @@ import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { createServer } from "../src/server.mjs";
 import { semanticInputVersion } from "../src/memory/input-state.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
-import { config, fixture, settle } from "./helpers.mjs";
+import { config, fixture, raw, settle } from "./helpers.mjs";
 
 const agentId = "agent-0";
 const draft = {
@@ -414,6 +414,91 @@ test("group submit checks the sender of incomplete messages in the opening batch
         permitted ? ["制作时钟"] : [],
       );
     });
+  }
+});
+
+test("group submit checks the complete transport batch beyond the opening page", async (t) => {
+  for (const mixed of [true, false]) {
+    await t.test(
+      mixed ? "unapproved tail" : "all senders authorized",
+      async (t) => {
+        let now = Date.parse("2026-12-09T12:00:00Z");
+        const cfg = config(1);
+        cfg.agents[0].behavior.batchWindowMs = 5000;
+        const f = setup(t, { cfg, clock: () => new Date(now) });
+        f.runtime.random = () => 0;
+        const group = "group:20000";
+        const wakes = [];
+        t.mock.method(
+          f.runtime,
+          "wake",
+          async (_agent, conversation, options) => {
+            wakes.push({ conversation, ...options });
+          },
+        );
+        f.service.setEnabled(
+          f.origin,
+          f.project.id,
+          true,
+          f.memory.identity.project(f.project.id).revision,
+          [{ groupId: "20000", operatorIds: ["30300"] }],
+        );
+        for (let i = 1; i <= 40; i++)
+          await f.runtime.ingest(
+            "qq-0",
+            raw(i, { user_id: i === 39 && mixed ? 30200 : 30300 }),
+          );
+        await f.runtime.ingest(
+          "qq-0",
+          raw(41, { group_id: 20001, user_id: 30200 }),
+        );
+        assert.equal(wakes.length, 0);
+        now += 60_000;
+        assert.equal(
+          f.runtime.conversations.flush(agentId, group).started,
+          true,
+        );
+        await settle(f.runtime);
+        assert.equal(wakes.length, 1);
+        const [{ reasons }] = wakes;
+        const rows = f.store.db
+          .prepare(
+            `SELECT id,seq FROM events
+           WHERE agent_id=? AND conversation=? AND kind='message.received'
+           ORDER BY seq`,
+          )
+          .all(agentId, group);
+        assert.equal(rows.length, 40);
+        assert.equal(reasons[0].firstSeq, rows[0].seq);
+        assert.equal(reasons[0].seq, rows[39].seq);
+
+        const ctx = f.runtime.makeContext(agentId, group);
+        f.runtime.contexts.prepare(ctx, {}, reasons, []);
+        f.runtime.contexts.commitOpening(ctx);
+        const task = rows[0];
+        assert(ctx.requestEvents.has(task.id));
+        assert(!ctx.stagedOpening.items.some(({ id }) => id === rows[38].id));
+        const input = { projectId: f.project.id, sourceEventId: task.id };
+        const status = await f.runtime.callTool(ctx, "project_work", {
+          ...input,
+          action: "status",
+        });
+        assert.equal(status.enabled, true);
+        const submit = f.runtime.callTool(ctx, "project_work", {
+          ...input,
+          action: "submit",
+          requestId: "large-group-batch",
+          instruction: "这段改写不能成为工作指令",
+        });
+        if (mixed) await assert.rejects(submit, /PROJECT_WORK_DENIED/);
+        else await submit;
+        await f.work();
+        assert.deepEqual(
+          f.calls.map(({ instruction }) => instruction),
+          mixed ? [] : ["约定下周见"],
+        );
+      },
+    );
   }
 });
 

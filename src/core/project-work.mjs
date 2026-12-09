@@ -579,10 +579,28 @@ export class ProjectWork {
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
     if (origin.channel === "qq" && origin.conversation.startsWith("group:")) {
       const role = r.agent(origin.agentId);
-      for (const id of new Set([
+      const batch = new Set([
         ...ctx.requestEvents,
         ...(ctx.groupInputEvents ?? []),
-      ])) {
+      ]);
+      if (ctx.groupWakeInputStartSeq <= ctx.sourceStartSeq) {
+        const incoming = prepared(
+          r.memory.db,
+          `SELECT id FROM events
+           WHERE agent_id=? AND connection_id=? AND conversation=?
+             AND seq BETWEEN ? AND ? AND kind='message.received'
+             AND origin='live' AND direction='in'`,
+        );
+        for (const { id } of incoming.iterate(
+          role.id,
+          origin.connectionId,
+          origin.conversation,
+          ctx.groupWakeInputStartSeq,
+          ctx.sourceStartSeq,
+        ))
+          batch.add(id);
+      }
+      for (const id of batch) {
         if (id === origin.sourceEventId) continue;
         const member = humanInput(r, ctx, id);
         if (
