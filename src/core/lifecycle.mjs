@@ -182,6 +182,7 @@ export class ContextLifecycle {
     ctx.inputPages?.clear();
     ctx.requestEvents.clear();
     ctx.requestVersions?.clear();
+    ctx.groupInputEvents?.clear();
     ctx.shownSeq = 0;
   }
   handoff(agentId, conversation, options = {}) {
@@ -698,15 +699,20 @@ export class ContextLifecycle {
       m.db
         .prepare("SELECT MAX(seq) AS seq FROM events WHERE agent_id=?")
         .get(a.id).seq || 0;
-    if (usesOptionalGroupBacklog(r, ctx)) {
-      // Wake anchors are bridge-owned. Keep the current batch and later input
-      // in review while leaving the earlier history available to read on demand.
-      ctx.optionalBacklogThroughSeq = reasons.reduce((through, wake) => {
-        const seq = wake.firstSeq ?? wake.seq;
-        return Number.isSafeInteger(seq) && seq > 0
-          ? Math.min(through, seq - 1)
-          : through;
-      }, ctx.sourceStartSeq);
+    if (ctx.conversation.startsWith("group:")) {
+      // The dispatcher coalesces inbound wakes before we paginate the opening.
+      const firstInput = Math.max(
+        (s.readThroughSeq || 0) + 1,
+        reasons.reduce((first, wake) => {
+          const seq = wake.firstSeq ?? wake.seq;
+          return Number.isSafeInteger(seq) && seq > 0
+            ? Math.min(first, seq)
+            : first;
+        }, ctx.sourceStartSeq + 1),
+      );
+      ctx.groupWakeInputStartSeq = firstInput;
+      if (usesOptionalGroupBacklog(r, ctx))
+        ctx.optionalBacklogThroughSeq = firstInput - 1;
     }
     const history =
       ctx.conversation === SUBJECT || ctx.conversation === WORLD

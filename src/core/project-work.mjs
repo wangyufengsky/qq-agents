@@ -9,7 +9,7 @@ import {
   projectWorkBackend,
   PROJECT_WORK_PREFIX,
 } from "./functional-agents.mjs";
-import { currentHumanRequest } from "./input-progress.mjs";
+import { currentHumanRequest, humanInput } from "./input-progress.mjs";
 import { liveInput } from "./live-input.mjs";
 import { allowed } from "./policy.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
@@ -17,12 +17,63 @@ import { prepared, recallBoundary } from "./recall-boundary.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
 import { containsCredential } from "./secrets.mjs";
 import { quotedMessage, references } from "./person-cards.mjs";
+import { WORLD } from "./world-scope.mjs";
+import { residentSpeechWasPresented } from "../gaia/resident-signals.mjs";
 
 const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const fileId = z.string().regex(/^[a-f0-9]{64}$/);
 const maxArtifactBytes = 2 * 1024 * 1024;
 const maxArtifacts = 5;
+const subjectConversation = "@subject";
+const autonomousWindowMs = 24 * 60 * 60_000;
+const autonomousTimeMs = 5 * 60_000;
+const autonomousRuns = 2;
+const autonomousCooldownMs = 60 * 60_000;
+const qqId = z.string().regex(/^\d{1,20}$/);
+const inputAccount = ({ payload }) => {
+  const { accountId, raw } = JSON.parse(payload);
+  return String(accountId ?? raw?.self_id);
+};
+export const projectWorkGroups = z
+  .array(
+    z.strictObject({
+      groupId: qqId,
+      operatorIds: z.array(qqId).max(20).default([]),
+    }),
+  )
+  .max(20)
+  .refine(
+    (groups) =>
+      new Set(groups.map(({ groupId }) => groupId)).size === groups.length,
+  );
+
+function directGroupMessage(row) {
+  const segments = JSON.parse(row.payload).segments;
+  if (
+    !Array.isArray(segments) ||
+    segments.some(({ type }) =>
+      ["reply", "forward", "node", "quote"].includes(type),
+    )
+  )
+    return false;
+  const text = segments
+    .filter(({ type }) => type === "text")
+    .map(({ data }) => data?.text)
+    .join("")
+    .trim();
+  return (
+    Boolean(text) &&
+    !/^[“”"'「『\s]*(?:主人|群主|管理员)\s*(?:说|让|请我|要求|转述)/.test(text)
+  );
+}
+
+function inboxConversation(origin) {
+  if (origin.channel === "qq") return origin.conversation;
+  if (origin.channel === "subject" || origin.channel === "world")
+    return subjectConversation;
+}
+
 export const projectWorkTask = z.strictObject({
   projectId: z.uuid(),
   parentRunId: z.uuid().optional(),
@@ -72,15 +123,18 @@ export class ProjectWork {
     });
   }
 
-  qqOrigin(ctx, sourceEventId, extraSourceIds = []) {
+  qqOrigin(ctx, sourceEventId, extraSourceIds = [], projectId) {
     const role = this.runtime.assertActive(ctx);
     const ids = [...new Set([sourceEventId, ...extraSourceIds])];
     const rows = ids.map((id) => currentHumanRequest(this.runtime, ctx, id));
     const [row] = rows;
+    const group = ctx.conversation.startsWith("group:");
     if (
       !row ||
-      ctx.conversation !== `private:${row.sender_id}` ||
-      !role.ownerIds.includes(row.sender_id)
+      (group
+        ? ids.length !== 1 || !directGroupMessage(row)
+        : ctx.conversation !== `private:${row.sender_id}` ||
+          !role.ownerIds.includes(row.sender_id))
     )
       throw Error("PROJECT_WORK_DENIED");
     const connection = this.runtime.connection(row.connection_id);
@@ -92,11 +146,7 @@ export class ProjectWork {
           source.connection_id !== row.connection_id
         )
           return true;
-        const payload = JSON.parse(source.payload);
-        return (
-          String(payload.accountId ?? payload.raw?.self_id) !==
-          connection.accountId
-        );
+        return inputAccount(source) !== connection.accountId;
       })
     )
       throw Error("PROJECT_WORK_DENIED");
@@ -110,8 +160,111 @@ export class ProjectWork {
         sourceEventIds: Object.freeze(ids),
         connectionId: row.connection_id,
         accountId: connection.accountId,
+        ...(group && { projectId }),
       },
       ctx,
+    );
+  }
+
+  groupGranted(role, origin) {
+    const group = this.runtime.memory
+      .bind(role.id)
+      .identity.project(origin.projectId)
+      ?.work?.groups?.find(
+        ({ groupId }) => origin.conversation === `group:${groupId}`,
+      );
+    return (
+      group &&
+      (role.ownerIds.includes(origin.requester) ||
+        group.operatorIds.includes(origin.requester))
+    );
+  }
+
+  subjectOrigin(ctx) {
+    const r = this.runtime;
+    const role = r.assertActive(ctx);
+    if (
+      ctx.conversation !== subjectConversation ||
+      ctx.functionalAgent?.kind !== "subject" ||
+      !ctx.projectWorkOpportunity ||
+      r.running.get(`${role.id}|${subjectConversation}`) !== ctx
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    return this.issue(
+      {
+        agentId: role.id,
+        channel: "subject",
+        conversation: subjectConversation,
+        requester: role.id,
+      },
+      ctx,
+    );
+  }
+
+  worldOrigin(ctx, sourceId) {
+    const r = this.runtime;
+    const role = r.assertActive(ctx);
+    const turn = ctx.worldTurn;
+    if (
+      ctx.conversation !== WORLD ||
+      !turn?.presented ||
+      !turn.heard.some(
+        ({ eventSeq, placeId, visitEpoch, speaker }) =>
+          sourceId === `heard:${eventSeq}` &&
+          placeId === turn.presence.placeId &&
+          visitEpoch === turn.presence.visitEpoch &&
+          speaker?.administrator === true,
+      )
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    r.worldResidents.assertVisit(ctx);
+    const { worldId, generation } = turn.presence;
+    const row = prepared(
+      r.memory.db,
+      `SELECT id FROM events WHERE agent_id=? AND conversation=? AND dedupe=?`,
+    ).get(
+      role.id,
+      WORLD,
+      `gaia-resident:${worldId}:${generation}:${sourceId.slice(6)}`,
+    );
+    if (!row) throw Error("PROJECT_WORK_DENIED");
+    return this.issue(
+      {
+        agentId: role.id,
+        channel: "world",
+        conversation: WORLD,
+        requester: "administrator",
+        worldId,
+        residentGeneration: generation,
+        sourceEventId: row.id,
+        sourceEventIds: Object.freeze([row.id]),
+      },
+      ctx,
+    );
+  }
+
+  worldSource(origin) {
+    const r = this.runtime;
+    const presence = r.worldResidents.presence(origin.agentId);
+    if (
+      presence?.worldId !== origin.worldId ||
+      presence?.generation !== origin.residentGeneration
+    )
+      return false;
+    const row = prepared(
+      r.memory.db,
+      `SELECT * FROM events WHERE agent_id=? AND conversation=? AND id=?
+        AND kind='gaia.heard' AND origin='gaia' AND sender_id='@administrator'`,
+    ).get(origin.agentId, WORLD, origin.sourceEventId);
+    if (!row || row.status === "recalled") return false;
+    const payload = JSON.parse(row.payload);
+    return (
+      payload.worldId === origin.worldId &&
+      payload.generation === origin.residentGeneration &&
+      payload.speaker?.administrator === true &&
+      r.gaia.readHistory((db) =>
+        residentSpeechWasPresented(db, origin.agentId, payload, row.body),
+      )
     );
   }
 
@@ -136,23 +289,37 @@ export class ProjectWork {
       if (r.home.generation(role.id) !== origin.generation) return false;
       if (origin.channel === "console")
         return origin.conversation === "@project-console";
+      if (origin.channel === "subject")
+        return (
+          origin.conversation === subjectConversation &&
+          origin.requester === role.id
+        );
+      if (origin.channel === "world")
+        return origin.conversation === WORLD && this.worldSource(origin);
+      const group = origin.conversation.startsWith("group:");
       if (
         origin.channel !== "qq" ||
         role.connectionId !== origin.connectionId ||
         r.connection(role.connectionId).accountId !== origin.accountId ||
-        origin.conversation !== `private:${origin.requester}` ||
-        !role.ownerIds.includes(origin.requester) ||
+        (group
+          ? !this.groupGranted(role, origin)
+          : origin.conversation !== `private:${origin.requester}` ||
+            !role.ownerIds.includes(origin.requester)) ||
         !allowed(role, origin.conversation, r.config)
       )
         return false;
       const boundary = recallBoundary(r, origin, { publicOnly: true });
       return (origin.sourceEventIds ?? [origin.sourceEventId]).every((id) => {
         const row = liveInput(r, role.id, origin.conversation, id);
-        if (!row || row.sender_id !== origin.requester) return false;
+        if (
+          !row ||
+          row.sender_id !== origin.requester ||
+          (group && !directGroupMessage(row))
+        )
+          return false;
         const payload = JSON.parse(row.payload);
         return (
-          String(payload.accountId ?? payload.raw?.self_id) ===
-            origin.accountId &&
+          inputAccount(row) === origin.accountId &&
           boundary.allowed({
             id: row.id,
             conversation: row.conversation,
@@ -166,7 +333,11 @@ export class ProjectWork {
   }
 
   project(origin, projectId) {
-    if (!this.verifiedOrigins.has(origin) || !this.current(origin))
+    if (
+      !this.verifiedOrigins.has(origin) ||
+      (origin.projectId && origin.projectId !== projectId) ||
+      !this.current(origin)
+    )
       throw Error("PROJECT_WORK_DENIED");
     const project = this.runtime.memory
       .bind(origin.agentId)
@@ -197,7 +368,9 @@ export class ProjectWork {
       r.config.mode !== "live" ||
       r.config.globalPaused ||
       role.paused ||
-      r.reconfiguringAgents.has(role.id)
+      r.reconfiguringAgents.has(role.id) ||
+      (origin.channel === "subject" &&
+        r.memory.bind(role.id).state(subjectConversation).paused)
     )
       return false;
     return (
@@ -218,22 +391,85 @@ export class ProjectWork {
     );
   }
 
+  allowsConversation(agentId, conversation) {
+    if (conversation.startsWith("private:")) return true;
+    return this.runtime.memory
+      .bind(agentId)
+      .identity.projects()
+      .some(
+        (project) =>
+          project.status === "active" &&
+          project.work?.enabled &&
+          (conversation === subjectConversation ||
+            conversation === WORLD ||
+            project.work.groups?.some(
+              ({ groupId }) => conversation === `group:${groupId}`,
+            )),
+      );
+  }
+
   view(origin, projectId) {
     const project = this.project(origin, projectId);
-    const latest = this.store.latest(
-      origin.agentId,
-      projectId,
-      this.key(origin),
-    );
+    const originKey = this.key(origin);
+    const latest = this.store.latest(origin.agentId, projectId, originKey);
+    const consoleView = origin.channel === "console";
+    const history = consoleView
+      ? this.store.projectRuns(origin.agentId, projectId)
+      : [];
+    const timeline = history.map((run) => {
+      const scope =
+        run.origin.channel !== "qq"
+          ? run.origin.channel
+          : run.origin.conversation.startsWith("group:")
+            ? "group"
+            : "private";
+      const result = run.originKey === originKey ? this.result(run) : null;
+      return {
+        scope,
+        createdAt: run.createdAt,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        state: run.state,
+        ...(result && {
+          workId: run.workId,
+          summary: result.summary,
+          changes: result.changes,
+          checks: result.checks,
+        }),
+      };
+    });
+    let featured = null;
+    if (consoleView)
+      for (const run of this.store.artifactRuns(
+        origin.agentId,
+        projectId,
+        originKey,
+      )) {
+        const candidate = this.result(run);
+        if (candidate.artifacts.length) {
+          featured = candidate;
+          break;
+        }
+      }
     return {
       enabled: project.work?.enabled === true,
       revision: project.revision,
       supported: !!this.backend(origin.agentId),
       latest: latest ? this.result(latest) : null,
+      ...(consoleView && {
+        groups: project.work?.groups ?? [],
+        busyElsewhere: this.store.occupied(
+          origin.agentId,
+          projectId,
+          latest?.workId,
+        ),
+        timeline,
+        featured,
+      }),
     };
   }
 
-  setEnabled(origin, projectId, enabled, expectedRevision) {
+  setEnabled(origin, projectId, enabled, expectedRevision, groups) {
     if (origin.channel !== "console" || typeof enabled !== "boolean")
       throw Error("PROJECT_WORK_DENIED");
     const project = this.project(origin, projectId);
@@ -242,7 +478,13 @@ export class ProjectWork {
       .identity.saveProject(
         {
           id: project.id,
-          work: { enabled },
+          work: {
+            ...project.work,
+            enabled,
+            ...(groups !== undefined && {
+              groups: projectWorkGroups.parse(groups),
+            }),
+          },
           expectedRevision,
           homeSnapshotProvenance: project.homeSnapshotProvenance,
         },
@@ -253,6 +495,7 @@ export class ProjectWork {
         if (run.agentId === origin.agentId && run.projectId === projectId)
           controller.abort();
     }
+    this.recheck();
     return { enabled, revision: result.revision };
   }
 
@@ -326,7 +569,7 @@ export class ProjectWork {
   }
 
   contextEventIds(origin) {
-    if (origin.channel !== "qq") return [];
+    if (origin.channel === "console") return [];
     const r = this.runtime;
     const ctx = this.verifiedOrigins.get(origin);
     if (!ctx) throw Error("PROJECT_WORK_DENIED");
@@ -334,6 +577,40 @@ export class ProjectWork {
     // An independent executor has no protected-work or same-chat exception.
     if (restrictedSources(r, ctx).restricted)
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    if (origin.channel === "qq" && origin.conversation.startsWith("group:")) {
+      const role = r.agent(origin.agentId);
+      const batch = new Set([
+        ...ctx.requestEvents,
+        ...(ctx.groupInputEvents ?? []),
+      ]);
+      if (ctx.groupWakeInputStartSeq <= ctx.sourceStartSeq) {
+        const incoming = prepared(
+          r.memory.db,
+          `SELECT id FROM events
+           WHERE agent_id=? AND connection_id=? AND conversation=?
+             AND seq BETWEEN ? AND ? AND kind='message.received'
+             AND origin='live' AND direction='in'`,
+        );
+        for (const { id } of incoming.iterate(
+          role.id,
+          origin.connectionId,
+          origin.conversation,
+          ctx.groupWakeInputStartSeq,
+          ctx.sourceStartSeq,
+        ))
+          batch.add(id);
+      }
+      for (const id of batch) {
+        if (id === origin.sourceEventId) continue;
+        const member = humanInput(r, ctx, id);
+        if (
+          !member ||
+          inputAccount(member) !== origin.accountId ||
+          !this.groupGranted(role, { ...origin, requester: member.sender_id })
+        )
+          throw Error("PROJECT_WORK_DENIED");
+      }
+    }
     const { agentId, conversation } = origin;
     const db = r.memory.db;
     const event = prepared(
@@ -341,9 +618,10 @@ export class ProjectWork {
       "SELECT * FROM events WHERE agent_id=? AND conversation=? AND id=?",
     );
     const ids = new Set(ctx.projectWorkReadIds);
-    for (const id of origin.sourceEventIds) {
+    for (const id of origin.sourceEventIds ?? []) {
       const request = event.get(agentId, conversation, id);
       if (!request) throw Error("PROJECT_WORK_DENIED");
+      if (origin.channel !== "qq") continue;
       for (const messageId of references(request).replies) {
         const quoted = quotedMessage(db, request, messageId);
         if (quoted) ids.add(quoted.id);
@@ -403,6 +681,7 @@ export class ProjectWork {
       run?.deliveryState === "registered" &&
       run.origin.conversation === ctx.conversation &&
       this.currentRun(run) &&
+      this.runtime.agent(run.agentId).files.enabled &&
       this.sourcesCurrent(run) &&
       (!verifyInputs || this.inputsCurrent(run))
     )
@@ -412,19 +691,67 @@ export class ProjectWork {
   resultAllowed(run) {
     return (
       this.currentRun(run) &&
+      this.runtime.agent(run.agentId).files.enabled &&
       this.sourcesCurrent(run) &&
       this.inputsCurrent(run)
     );
   }
 
+  autonomousDeadline(run) {
+    const now = this.runtime.now();
+    const since = now - autonomousWindowMs;
+    const recent = this.store.autonomousRuns(run.agentId, run.projectId, since);
+    if (
+      recent.filter(({ createdAt }) => createdAt > since).length >=
+        autonomousRuns ||
+      recent.some(
+        ({ createdAt, finishedAt }) =>
+          (finishedAt ?? createdAt) + autonomousCooldownMs > now,
+      )
+    )
+      throw Error("PROJECT_WORK_AUTONOMY_LIMIT");
+    const used = recent.reduce((ms, earlier) => {
+      const start = Object.hasOwn(earlier, "executionStartedAt")
+        ? earlier.executionStartedAt
+        : earlier.executionPhase !== "preparing"
+          ? earlier.startedAt
+          : undefined;
+      if (start == null) return ms;
+      // A lost executor can only be charged up to the original reservation.
+      const end =
+        earlier.executionFinishedAt ??
+        Math.min(earlier.finishedAt ?? now, earlier.deadline ?? now);
+      return ms + Math.max(0, Math.min(now, end) - Math.max(start, since));
+    }, 0);
+    const remaining = autonomousTimeMs - used;
+    if (remaining <= 0) throw Error("PROJECT_WORK_AUTONOMY_LIMIT");
+    return now + Math.min(remaining, this.timeoutMs);
+  }
+
   submit(origin, input) {
-    const task = projectWorkTask.parse(input);
-    const project = this.project(origin, task.projectId);
+    const request = projectWorkTask.parse(input);
+    const project = this.project(origin, request.projectId);
+    // Group execution uses only the authenticated utterance for instructions,
+    // even when the chat model has recall from another conversation.
+    const task =
+      origin.channel === "qq" && origin.conversation.startsWith("group:")
+        ? {
+            ...request,
+            instruction: liveInput(
+              this.runtime,
+              origin.agentId,
+              origin.conversation,
+              origin.sourceEventId,
+            ).body.trim(),
+          }
+        : request;
     const r = this.runtime;
     if (!project.work?.enabled || project.status !== "active")
       throw Error("PROJECT_WORK_DISABLED");
     if (!this.canExecute(origin)) throw Error("PAUSED");
     const turnEventIds = this.contextEventIds(origin);
+    if (!task.instruction || task.instruction.length > 4000)
+      throw Error("INVALID_REQUEST");
     if (containsCredential(task.instruction))
       throw Error("SENSITIVE_OUTPUT_BLOCKED");
     const originKey = this.key(origin);
@@ -499,30 +826,38 @@ export class ProjectWork {
     )
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
     const workId = randomUUID();
-    const { run, repeat } = this.store.admit({
-      workId,
-      agentId: origin.agentId,
-      projectId: project.id,
-      origin,
-      originKey,
-      parentRunId: previous?.workId,
-      workspaceId: previous?.workspaceId ?? workId,
-      workspaceGeneration: previous?.workspaceGeneration ?? randomUUID(),
-      requestId: task.requestId,
-      requestHash: hash(task),
-      instruction: task.instruction,
-      inputs: task.inputs,
-      inputReceipts,
-      readSet,
-      contextEventIds,
-      configSignature: backend.signature,
-      backend: backend.type,
-      executionOwner: backend.runner.executionOwner,
-      state: "queued",
-      attempt: 1,
-      createdAt: r.now(),
-      deliveryState: "none",
-    });
+    const { run, repeat } = this.store.admit(
+      {
+        workId,
+        agentId: origin.agentId,
+        projectId: project.id,
+        origin,
+        originKey,
+        parentRunId: previous?.workId,
+        workspaceId: previous?.workspaceId ?? workId,
+        workspaceGeneration: previous?.workspaceGeneration ?? randomUUID(),
+        requestId: task.requestId,
+        requestHash: hash(task),
+        instruction: task.instruction,
+        inputs: task.inputs,
+        inputReceipts,
+        readSet,
+        contextEventIds,
+        configSignature: backend.signature,
+        backend: backend.type,
+        executionOwner: backend.runner.executionOwner,
+        state: "queued",
+        attempt: 1,
+        createdAt: r.now(),
+        deliveryState: "none",
+      },
+      origin.channel === "subject"
+        ? (record) => {
+            record.deadline = this.autonomousDeadline(record);
+          }
+        : undefined,
+    );
+
     if (!repeat) {
       const controller = new AbortController();
       this.active.set(run.workId, { run, controller });
@@ -577,6 +912,9 @@ export class ProjectWork {
       return (
         this.currentRun(run) &&
         this.canExecute(run.origin) &&
+        (!run.deadline ||
+          run.executionFinishedAt != null ||
+          run.deadline > this.runtime.now()) &&
         this.runtime.agent(run.agentId).files.enabled &&
         this.backend(run.agentId)?.signature === run.configSignature &&
         this.sourcesCurrent(run) &&
@@ -604,7 +942,8 @@ export class ProjectWork {
     }
     const inboxes = this.runtime.memory.db
       .prepare(
-        `SELECT agent_id,conversation FROM runtime WHERE conversation LIKE 'private:%'
+        `SELECT agent_id,conversation FROM runtime
+      WHERE (conversation LIKE 'private:%' OR conversation LIKE 'group:%')
       AND json_array_length(value,'$.projectWorkInbox') > 0`,
       )
       .all();
@@ -821,15 +1160,27 @@ export class ProjectWork {
     const running = {
       ...run,
       state: "running",
+      startedAt: this.runtime.now(),
+      ...(run.deadline && { executionStartedAt: null }),
       ...(tracksDshLaunch && { executionPhase: "preparing" }),
     };
     if (!this.store.update(running, { from: run.state, occupied: true }))
       return;
+    const active = this.active.get(run.workId);
+    if (active) active.run = running;
     let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, this.timeoutMs);
+    const timeout = setTimeout(
+      () => {
+        timedOut = true;
+        controller.abort();
+      },
+      run.deadline
+        ? Math.max(
+            1,
+            Math.min(this.timeoutMs, run.deadline - this.runtime.now()),
+          )
+        : this.timeoutMs,
+    );
     timeout.unref();
     let started = false;
     let result;
@@ -887,6 +1238,13 @@ export class ProjectWork {
       let session =
         safe?.configSignature === signature ? safe.session : undefined;
       resetSession = !!safe && !session;
+      if (run.deadline) {
+        running.executionStartedAt = this.runtime.now();
+        if (
+          !this.store.update(running, { from: running.state, occupied: true })
+        )
+          throw Error("PROJECT_WORK_DENIED");
+      }
       started = true;
       try {
         result = await withAbort(
@@ -916,6 +1274,13 @@ export class ProjectWork {
       result = undefined;
     } finally {
       clearTimeout(timeout);
+      if (started && run.deadline) {
+        running.executionFinishedAt = Math.min(
+          this.runtime.now(),
+          run.deadline,
+        );
+        this.store.update(running, { from: running.state, occupied: true });
+      }
     }
     const quiet =
       !started ||
@@ -929,7 +1294,7 @@ export class ProjectWork {
         true,
         timedOut ? { summary: "工作超时，等待确认执行器退出。" } : {},
       );
-    if (signal.aborted || !this.canRun(run))
+    if (signal.aborted || !this.canRun(running))
       return this.finish(running, "stopped", false, stopResult);
     if (!result) return this.finish(running, "failed", false, { errorCode });
     try {
@@ -938,7 +1303,7 @@ export class ProjectWork {
           this.runtime.files.acquire(
             run.agentId,
             () => {
-              if (signal.aborted || !this.canRun(run))
+              if (signal.aborted || !this.canRun(running))
                 return this.finish(running, "stopped", false);
               this.assertWorkspace(run);
               const after = observeWorkspace(cwd);
@@ -1107,13 +1472,14 @@ export class ProjectWork {
       const latest = this.store.get(run.agentId, run.workId);
       if (latest?.deliveryState !== "pending") return false;
       const authorised = this.resultAllowed(latest);
-      if (authorised && run.origin.channel === "qq") {
+      const conversation = inboxConversation(run.origin);
+      if (authorised && conversation) {
         const memory = r.memory.bind(run.agentId);
-        const state = memory.state(run.origin.conversation);
+        const state = memory.state(conversation);
         state.projectWorkInbox = [
           ...new Set([...(state.projectWorkInbox ?? []), run.workId]),
         ];
-        memory.setState(run.origin.conversation, state);
+        memory.setState(conversation, state);
       }
       const updated = this.store.update(
         { ...latest, deliveryState: authorised ? "registered" : "withheld" },
@@ -1144,12 +1510,25 @@ export class ProjectWork {
       const run = this.store.get(ctx.agentId, id);
       if (
         !run ||
-        run.origin.channel !== "qq" ||
-        run.origin.conversation !== ctx.conversation ||
+        inboxConversation(run.origin) !== ctx.conversation ||
         run.deliveryState !== "registered" ||
         !this.resultAllowed(run)
       )
         return [];
+      if (ctx.conversation === subjectConversation)
+        return [
+          {
+            id,
+            projectId: run.projectId,
+            state: run.state,
+            summary:
+              run.origin.channel === "world"
+                ? run.state === "done"
+                  ? "现场交给我的作品做好了。"
+                  : "现场交给我的工作已结束。"
+                : run.summary,
+          },
+        ];
       const { summary, artifacts, artifactFailures, resetSession } =
         this.result(run);
       return [{ id, summary, artifacts, artifactFailures, resetSession }];

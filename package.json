@@ -60,6 +60,7 @@
     "@deepseek-ai/dsh-host-apiproxy": "0.1.1-rc.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "cross-spawn": "7.0.6",
+    "fflate": "0.8.3",
     "js-yaml": "5.5.0",
     "playwright-core": "1.65.1",
     "saxes": "6.0.0",

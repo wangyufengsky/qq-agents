@@ -12,7 +12,13 @@ export function readFileText(files, agentId, fileId, options = {}) {
     maxChars > 16000
   )
     throw Error("FILE_READ_RANGE_INVALID");
-  const { meta, text } = loadFileText(files, agentId, fileId, maxBytes);
+  const { meta, name, text } = loadFileText(
+    files,
+    agentId,
+    fileId,
+    maxBytes,
+    options.snapshotPath,
+  );
   const matches = [];
   const query = String(options.query || "").slice(0, 200);
   if (query) {
@@ -30,7 +36,7 @@ export function readFileText(files, agentId, fileId, options = {}) {
     granularity: "grapheme",
   }).segment(text);
   let from = offset < text.length ? graphemes.containing(offset).index : offset;
-  const markdown = /\.md$/i.test(meta.name);
+  const markdown = /\.md$/i.test(name);
   const fenceLine = (at) => {
     if (at === 0) return 0;
     const start = text.lastIndexOf("\n", Math.max(0, at - 1)) + 1;
@@ -48,7 +54,7 @@ export function readFileText(files, agentId, fileId, options = {}) {
   const codeFence = (prefix.match(/^[ \t]*```.*$/gm) || []).length % 2 === 1;
   return {
     fileId: meta.fileId,
-    name: meta.name,
+    name,
     createdAt: meta.createdAt,
     format: markdown ? "markdown" : "text",
     codeFence,
@@ -65,9 +71,11 @@ export function loadFileText(
   agentId,
   fileId,
   maxBytes = 50 * 1024 * 1024,
+  snapshotPath,
 ) {
   const meta = files.metadata(agentId, fileId);
-  if (!TEXT_FILE.test(meta.name)) throw Error("FILE_NOT_TEXT");
+  const name = snapshotPath ?? meta.name;
+  if (!TEXT_FILE.test(name)) throw Error("FILE_NOT_TEXT");
   const { buffer } = files.read(agentId, fileId, maxBytes);
   let text;
   try {
@@ -76,7 +84,7 @@ export function loadFileText(
     throw Error("FILE_NOT_TEXT");
   }
   if (text.includes("\0")) throw Error("FILE_NOT_TEXT");
-  return { meta, text };
+  return { meta, name, text };
 }
 
 const SEARCH_RESULTS = 20,

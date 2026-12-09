@@ -392,7 +392,9 @@ export class Runtime {
       ),
       requestEvents: new Set(),
       ...(a.files.enabled &&
-        a.ownerIds.some((id) => conversation === `private:${id}`) && {
+        (conversation === WORLD ||
+          conversation.startsWith("group:") ||
+          a.ownerIds.some((id) => conversation === `private:${id}`)) && {
           projectWorkReadIds: new Set(),
         }),
       externalGrants: new Map(),
@@ -564,9 +566,16 @@ export class Runtime {
   toolsFor(a, conversation) {
     if (conversation === WORLD) {
       if (!this.worldResidents.enabled(a.id)) return [];
-      return WORLD_SESSION_TOOLS.filter((name) =>
+      const tools = WORLD_SESSION_TOOLS.filter((name) =>
         toolAvailable(a, name, conversation, this.config),
       );
+      if (
+        toolAvailable(a, "project_work", conversation, this.config) &&
+        this.projectWork?.backend(a.id) &&
+        this.projectWork.allowsConversation(a.id, conversation)
+      )
+        tools.push("project_work");
+      return tools;
     }
     if (conversation === DESKTOP_WINDOW_TASK_CONVERSATION) {
       if (!this.config.desktopHome.interactionsEnabled) return [];
@@ -693,8 +702,9 @@ export class Runtime {
     if (selected.includes("file_create")) selected.push("file_revise");
     if (toolAvailable(a, "qq_draft", conversation)) selected.push("qq_draft");
     const projectWorkAvailable =
-      toolAvailable(a, "project_work", conversation) &&
-      !!this.projectWork?.backend(a.id);
+      toolAvailable(a, "project_work", conversation, this.config) &&
+      !!this.projectWork?.backend(a.id) &&
+      this.projectWork.allowsConversation(a.id, conversation);
     if (projectWorkAvailable) selected.push("project_work");
     if (conversation !== SUBJECT && selected.includes("qq_send"))
       selected.push("qq_delivery_status");

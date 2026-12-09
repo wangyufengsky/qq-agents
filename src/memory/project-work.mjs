@@ -84,7 +84,53 @@ export class ProjectWorkStore {
       .map((row) => this.read(row));
   }
 
-  admit(run) {
+  projectRuns(agentId, projectId, limit = 12) {
+    return this.db
+      .prepare(
+        `SELECT value,occupied FROM project_work_runs
+      WHERE agent_id=? AND project_id=? ORDER BY rowid DESC LIMIT ?`,
+      )
+      .all(agentId, projectId, limit)
+      .map((row) => this.read(row));
+  }
+
+  *artifactRuns(agentId, projectId, originKey) {
+    const rows = this.db
+      .prepare(
+        `SELECT value,occupied FROM project_work_runs
+      WHERE agent_id=? AND project_id=? AND origin_key=?
+        AND json_extract(value,'$.deliveryState')='registered'
+        AND json_array_length(value,'$.artifacts')>0
+      ORDER BY rowid DESC`,
+      )
+      .iterate(agentId, projectId, originKey);
+    for (const row of rows) yield this.read(row);
+  }
+
+  occupied(agentId, projectId, except) {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM project_work_runs
+      WHERE occupied=1 AND (agent_id=? OR project_id=?) AND id<>?`,
+        )
+        .get(agentId, projectId, except ?? ""),
+    );
+  }
+
+  autonomousRuns(agentId, projectId, since) {
+    return this.db
+      .prepare(
+        `SELECT value,occupied FROM project_work_runs
+      WHERE agent_id=? AND project_id=?
+        AND json_extract(value,'$.origin.channel')='subject'
+        AND COALESCE(json_extract(value,'$.finishedAt'),json_extract(value,'$.createdAt'))>?`,
+      )
+      .all(agentId, projectId, since)
+      .map((row) => this.read(row));
+  }
+
+  admit(run, approve) {
     return this.memory.transaction(() => {
       const previous = this.db
         .prepare(
@@ -106,6 +152,7 @@ export class ProjectWorkStore {
       ) {
         throw Error("PROJECT_WORK_BUSY");
       }
+      approve?.(run);
       this.db
         .prepare("INSERT INTO project_work_runs VALUES(?,?,?,?,?,?,1,?)")
         .run(
