@@ -103,11 +103,14 @@ function documentMarkdown(text, { codeFence = false } = {}) {
     out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
   return out.join("");
 }
-async function downloadDocument(agentId, fileId, name) {
-  const response = await fetch(
+function downloadDocument(agentId, fileId, name) {
+  return downloadAuthenticatedFile(
     "/api/files/download?" + new URLSearchParams({ agentId, fileId }),
-    { headers: { "x-admin-token": token } },
+    name,
   );
+}
+async function downloadAuthenticatedFile(href, name) {
+  const response = await fetch(href, { headers: { "x-admin-token": token } });
   if (!response.ok) throw Error("文件下载失败");
   const url = URL.createObjectURL(await response.blob()),
     link = document.createElement("a");

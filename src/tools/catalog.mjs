@@ -283,7 +283,11 @@ export function toolAvailable(
   if (name === "project_work")
     return (
       agent.files.enabled &&
-      agent.ownerIds.some((id) => conversation === `private:${id}`)
+      (conversation === "@subject" ||
+        (conversation === WORLD &&
+          config?.gaia?.avatarRoles.includes(agent.id)) ||
+        conversation.startsWith("group:") ||
+        agent.ownerIds.some((id) => conversation === `private:${id}`))
     );
   if (conversation === WORLD) {
     if (

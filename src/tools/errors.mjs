@@ -194,11 +194,13 @@ function safeFailure(error) {
   /** @type {Record<string, string>} */
   const hints = {
     PROJECT_WORK_DENIED:
-      "请核对项目、原私聊、主人身份和本轮可信来信的 sourceEventId。已撤回或历史来信不能触发新工作。",
+      "请核对项目、原入口和本轮可信来源。群聊需开放项目且由获准操作者直发，世界需当前现场管理员发言，主体需正式空闲回合。已撤回或历史来信不能触发新工作。",
     PROJECT_WORK_REQUEST_CONFLICT:
       "该 requestId 已用于另一项工作。先查询已有工作的状态，再用新的 requestId 提交不同工作。",
     PROJECT_WORK_BUSY:
       "当前工作仍占用执行器。先查 status，若 exitUnverified 为 true，可用对应 workId 调用 stop 复核退场。",
+    PROJECT_WORK_AUTONOMY_LIMIT:
+      "本项目的空闲轮次、时长或冷却条件尚未满足。等下次空闲，不要重试。",
     PROJECT_WORK_DISABLED: "请在管理台启用此个人项目的独立工作。",
     PROJECT_WORK_BACKEND_UNSUPPORTED:
       "当前角色的原生后端没有通过隔离环境校验，请核对安装配置、版本和执行器资格。",

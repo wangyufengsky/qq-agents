@@ -832,7 +832,7 @@ export class IdentityMemory {
       ...(activity ? { activity } : {}),
       ...(!activity &&
         (work || old?.work) && {
-          work: { enabled: (work ?? old.work).enabled },
+          work: { ...old?.work, ...work },
         }),
       steps: [...step, ...(old?.steps || [])].slice(0, PROJECT_STEPS),
       // Everything it made along the way, newest first.

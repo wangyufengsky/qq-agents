@@ -130,7 +130,8 @@ export function conversationExchange(
     effort: ctx.functionalAgent?.definition.effort,
     prompt: prepared.prompt,
     ...((ctx.worldTurn ||
-      ctx.conversation.startsWith("private:") ||
+      ctx.conversation === "@subject" ||
+      /^(private|group):/.test(ctx.conversation) ||
       ctx.recallOpening ||
       ctx.cognitionOpening ||
       ctx.recallWakes?.length ||
@@ -154,7 +155,9 @@ export function conversationExchange(
           recall +
           (mail ? "\n\n" + mail : "") +
           (ctx.projectWorkOpening.length
-            ? "\n\n本会话的项目工作结果（资料）。简短汇报；只有主人要求文件时才用 qq_send_file，未知结果不得自动重试。若有 artifactFailures，按条目说明未登记的原因，并继续交付有效附件。若 resetSession 为真，请说明已新建工作会话。\n" +
+            ? (ctx.conversation === "@subject"
+                ? "\n\n居民私有的项目进展。只用于自己了解进度，不能自动向现场或 QQ 转述。\n"
+                : "\n\n本会话的项目工作结果（资料）。简短汇报；只有发起人要求文件时才用 qq_send_file，未知结果不得自动重试。若有 artifactFailures，按条目说明未登记的原因，并继续交付有效附件。若 resetSession 为真，请说明已新建工作会话。\n") +
               JSON.stringify(ctx.projectWorkOpening)
             : "") +
           (submittedRecalls.length

@@ -1,3 +1,8 @@
+import { projectWorkGroups } from "./core/project-work.mjs";
+import {
+  ProjectWorkPreview,
+  projectPreviewPrefix,
+} from "./core/project-work-preview.mjs";
 import { WORLD } from "./core/world-scope.mjs";
 import { reconcileBoardWithdrawals } from "./dream/board-history.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
@@ -307,6 +312,7 @@ export function createServer({
   const requests = new Set();
   const npcVisits = createAstralAdminNpcVisits(runtime);
   const exportTickets = new Map();
+  const projectPreview = new ProjectWorkPreview(runtime);
   const expireTickets = () => {
     for (const [ticket, value] of exportTickets)
       if (value.expiresAt <= runtime.now()) exportTickets.delete(ticket);
@@ -393,13 +399,6 @@ export function createServer({
         ]),
     );
     if (!expectedHosts.has(req.headers.host)) return deny("INVALID_HOST", 403);
-    if (
-      req.headers.origin &&
-      req.headers.origin !== `http://${req.headers.host}`
-    )
-      return deny("CROSS_ORIGIN", 403);
-    if (req.headers["sec-fetch-site"] === "cross-site")
-      return deny("CROSS_SITE", 403);
     const readBody = async (limit, ctx) => {
       const data = await body(req, limit);
       if (stopping || runtime.closed) throw Error("RUNTIME_CLOSING");
@@ -410,6 +409,24 @@ export function createServer({
     try {
       if (stopping || runtime.closed) throw Error("RUNTIME_CLOSING");
       const url = new URL(req.url, "http://" + req.headers.host);
+      if (url.pathname.startsWith(projectPreviewPrefix)) {
+        if (
+          req.method !== "GET" ||
+          url.origin !== "http://" + req.headers.host ||
+          (req.headers.origin &&
+            !["null", url.origin].includes(req.headers.origin))
+        )
+          return deny("NOT_FOUND", 404);
+        return projectPreview.serve(res, url);
+      }
+      if (
+        req.headers.origin &&
+        req.headers.origin !== `http://${req.headers.host}`
+      )
+        return deny("CROSS_ORIGIN", 403);
+      if (req.headers["sec-fetch-site"] === "cross-site")
+        return deny("CROSS_SITE", 403);
+
       if (await serveAstralPetAssets(req, res, url, buildQuery)) return;
       if (await serveHomePreview(req, res, url, buildQuery)) return;
       const gardenResource =
@@ -1337,6 +1354,36 @@ export function createServer({
         delete query.agentId;
         return send(listConsoleProjects(runtime.memory.bind(a.id), query));
       }
+      if (
+        url.pathname === "/api/project/work/preview" &&
+        req.method === "POST"
+      ) {
+        const scope = z
+          .strictObject({
+            agentId: z.string(),
+            projectId: z.uuid(),
+            workId: z.uuid(),
+          })
+          .parse(await readBody(4096));
+        return send(projectPreview.ticket(scope));
+      }
+      if (url.pathname === "/api/project/work/zip" && req.method === "GET") {
+        const scope = z
+          .strictObject({
+            agentId: z.string(),
+            projectId: z.uuid(),
+            workId: z.uuid(),
+          })
+          .parse(Object.fromEntries(url.searchParams));
+        const archive = projectPreview.zip(scope);
+        res.writeHead(200, {
+          "content-type": "application/zip",
+          "content-disposition": 'attachment; filename="project-work.zip"',
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        return res.end(archive);
+      }
       if (url.pathname === "/api/project/work" && req.method === "GET") {
         const agentId = url.searchParams.get("agentId");
         const origin = runtime.projectWork.consoleOrigin(agentId);
@@ -1353,14 +1400,17 @@ export function createServer({
         const origin = service.consoleOrigin(agentId);
         if (action === "submit") return send(service.submit(origin, input));
         if (action === "toggle") {
-          const { projectId, enabled, revision } = z
+          const { projectId, enabled, revision, groups } = z
             .strictObject({
               projectId: z.uuid(),
               enabled: z.boolean(),
               revision: z.number().int().positive(),
+              groups: projectWorkGroups.optional(),
             })
             .parse(input);
-          return send(service.setEnabled(origin, projectId, enabled, revision));
+          return send(
+            service.setEnabled(origin, projectId, enabled, revision, groups),
+          );
         }
         if (action === "stop") {
           const { projectId, workId } = z

@@ -89,6 +89,7 @@ const browserScripts = {
     "openDocument",
     "documentMarkdown",
     "downloadDocument",
+    "downloadAuthenticatedFile",
   ],
   "project-participation.js": ["bindProjectParticipation"],
   "dream-ui.js": ["renderDreams"],

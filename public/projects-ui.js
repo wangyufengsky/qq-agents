@@ -197,10 +197,13 @@ async function showProjectDetail(
   root.querySelector("[data-project-refresh]").onclick = () =>
     action(() => renderProjects());
   if (!p.activity && p.status === "active" && p.revision) {
+    const preview = document.createElement("section");
+    preview.className = "card project-stage";
+    preview.hidden = true;
     const panel = document.createElement("section");
     panel.className = "card";
-    root.querySelector(".project-columns").before(panel);
-    void loadProjectWork(panel, agentId, p.id, active);
+    root.querySelector(".project-columns").before(preview, panel);
+    void loadProjectWork(panel, agentId, p.id, active, preview);
   }
   bindProjectFiles(root, agentId, files);
   bindProjectParticipation(
@@ -252,7 +255,137 @@ async function showProjectDetail(
     );
 }
 
-async function loadProjectWork(panel, agentId, projectId, active) {
+const projectWorkRequests = new WeakMap();
+const projectWorkSources = {
+  console: "管理台",
+  private: "主人私聊",
+  subject: "空闲推进",
+  world: "世界对话",
+  group: "获准群聊",
+};
+
+async function showProjectWorkPreview(preview, target, work, active) {
+  if (!preview) return;
+  const key = JSON.stringify([work?.workId, work?.artifacts]);
+  if (preview.dataset.snapshot === key) return;
+  preview.dataset.snapshot = key;
+  preview.replaceChildren();
+  preview.hidden = !work?.artifacts?.length;
+  if (preview.hidden) return;
+  const scope = { ...target, workId: work.workId };
+  const current = () => active() && preview.dataset.snapshot === key;
+  preview.innerHTML = `<div class="project-head"><h2>作品</h2><div class="toolbar"><a data-preview-open target="_blank" rel="noopener noreferrer" hidden>新窗口打开</a><button type="button" data-preview-zip>打包下载（ZIP）</button></div></div><div class="toolbar" data-preview-tabs aria-label="选择作品"></div><div data-preview-body></div>`;
+  preview.querySelector("[data-preview-zip]").onclick = () =>
+    action(() =>
+      downloadAuthenticatedFile(
+        "/api/project/work/zip?" + new URLSearchParams(scope),
+        "project-work.zip",
+      ),
+    );
+  const body = preview.querySelector("[data-preview-body]");
+  const open = preview.querySelector("[data-preview-open]");
+  try {
+    const { files } = await api("/api/project/work/preview", scope);
+    if (!current() || !files.length) return;
+    const tabs = preview.querySelector("[data-preview-tabs]");
+    let selected;
+    const choose = async (file) => {
+      selected = file;
+      for (const item of tabs.children)
+        item.setAttribute(
+          "aria-pressed",
+          String(item.dataset.path === file.relativePath),
+        );
+      open.href = file.url;
+      open.hidden = false;
+      body.replaceChildren();
+      if (/\.md$/i.test(file.relativePath)) {
+        const response = await api(
+          "/api/files/read?" +
+            new URLSearchParams({
+              agentId: target.agentId,
+              fileId: file.fileId,
+            }),
+        );
+        if (!current() || selected !== file) return;
+        const article = document.createElement("article");
+        article.className = "document-content";
+        const parsed = new DOMParser().parseFromString(
+          documentMarkdown(response.text, response),
+          "text/html",
+        );
+        article.replaceChildren(...parsed.body.childNodes);
+        body.append(article);
+        return;
+      }
+      const frame = document.createElement("iframe");
+      frame.title = file.relativePath;
+      frame.src = file.url;
+      body.append(frame);
+    };
+    if (files.length > 1)
+      for (const file of files) {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.dataset.path = file.relativePath;
+        tab.textContent = file.relativePath;
+        tab.onclick = () => action(() => choose(file));
+        tabs.append(tab);
+      }
+    await choose(files[0]);
+  } catch {
+    if (current()) body.textContent = "作品预览暂不可用。";
+  }
+}
+
+function showProjectWorkTimeline(root, timeline, status) {
+  const element = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  for (const [index, run] of timeline.entries()) {
+    const record = element("details");
+    record.className = "project-run";
+    record.open = index === 0;
+    const state = run.state === "done" ? "完成" : status[run.state];
+    record.append(
+      element(
+        "summary",
+        [
+          projectWorkSources[run.scope] ?? "项目工作",
+          projectDate(run.createdAt),
+          state,
+        ].join(" · "),
+      ),
+    );
+    if (run.summary) record.append(element("p", run.summary));
+    if (run.changes?.length) {
+      const changes = element("ul");
+      changes.setAttribute("aria-label", "改动文件");
+      changes.append(...run.changes.map((name) => element("li", name)));
+      record.append(changes);
+    }
+    const logs = element("details");
+    logs.append(
+      element("summary", "运行记录"),
+      element("p", `${projectDate(run.createdAt)} · 已提交`),
+    );
+    if (run.startedAt)
+      logs.append(element("p", `${projectDate(run.startedAt)} · 开始执行`));
+    if (run.finishedAt)
+      logs.append(element("p", `${projectDate(run.finishedAt)} · ${state}`));
+    for (const { name, exitCode } of run.checks ?? [])
+      logs.append(element("p", `${name} · 退出码 ${exitCode}`));
+    record.append(logs);
+    root.append(record);
+  }
+}
+
+async function loadProjectWork(panel, agentId, projectId, active, preview) {
+  const request = (projectWorkRequests.get(panel) ?? 0) + 1;
+  projectWorkRequests.set(panel, request);
+  const current = () => active() && projectWorkRequests.get(panel) === request;
   const endpoint = "/api/project/work";
   const target = { agentId, projectId };
   const status = {
@@ -264,17 +397,25 @@ async function loadProjectWork(panel, agentId, projectId, active) {
     interrupted: "已中断",
   };
   try {
-    const { enabled, revision, supported, latest } = await api(
-      endpoint + "?" + new URLSearchParams(target),
-    );
-    if (!active()) return;
+    const {
+      enabled,
+      revision,
+      supported,
+      latest,
+      featured,
+      timeline = [],
+      groups,
+      busyElsewhere,
+    } = await api(endpoint + "?" + new URLSearchParams(target));
+    if (!current()) return;
+    void showProjectWorkPreview(preview, target, featured, active);
     const running = latest && ["queued", "running"].includes(latest.state);
-    const busy = running || latest?.exitUnverified;
+    const busy = running || latest?.exitUnverified || busyElsewhere;
     const label = latest?.exitUnverified
       ? "等待确认执行器退出"
-      : status[latest?.state] || "空闲";
-    const checks = latest?.checks ?? [];
-    const changes = latest?.changes ?? [];
+      : busyElsewhere
+        ? "角色正在处理另一项工作"
+        : status[latest?.state] || "空闲";
     const artifactFailures = latest?.artifactFailures ?? [];
     const files = (latest?.artifacts ?? []).map((file) => ({
       ...file,
@@ -283,16 +424,44 @@ async function loadProjectWork(panel, agentId, projectId, active) {
     panel.innerHTML = `<div class="project-head"><h2>独立工作</h2><span class="pill">${esc(label)}</span></div>
       <div class="toolbar"><label><input type="checkbox" data-work-enabled ${enabled ? "checked" : ""}> 启用独立工作</label>${latest?.canStop ? `<button type="button" data-work-stop>${latest.exitUnverified ? "复核退出" : "停止"}</button>` : ""}</div>
       ${supported ? `<form class="toolbar" data-work-task><input name="instruction" aria-label="工作要求" placeholder="写一句工作要求" maxlength="4000" required ${busy || !enabled ? "disabled" : ""}><button ${busy || !enabled ? "disabled" : ""}>${latest && !latest.historyOnly ? "继续" : "开始"}</button>${latest && !latest.historyOnly && !busy && enabled ? '<button type="submit" data-work-new>从新工作区开始</button>' : ""}</form>` : '<p class="hint">当前后端尚无已验证的项目工作隔离环境。</p>'}
-      ${latest?.summary ? `<article><p>${esc(latest.summary)}${latest.resetSession ? " 已新建工作会话。" : ""}</p>${checks.length ? "<details data-work-checks><summary>命令退出码</summary></details>" : ""}<div data-work-files></div></article>` : ""}
+      ${running ? '<progress aria-label="项目工作正在进行"></progress>' : ""}
+      ${latest?.summary ? `<article><p>${esc(latest.summary)}${latest.resetSession ? " 已新建工作会话。" : ""}</p><div data-work-files></div></article>` : ""}
       ${artifactFailures.length ? '<ul data-work-failures aria-label="未登记的附件"></ul>' : ""}
-      ${changes.length ? '<ul data-work-changes aria-label="改动文件"></ul>' : ""}
-      ${latest?.createdAt ? `<details><summary>运行记录</summary><p>${esc(projectDate(latest.createdAt))} · 已提交</p>${latest.finishedAt ? `<p>${esc(projectDate(latest.finishedAt))} · ${esc(label)}</p>` : ""}</details>` : ""}`;
+      ${timeline.length ? "<section data-work-timeline><h3>工作时间线</h3></section>" : ""}
+      ${groups ? `<details><summary>群聊授权</summary><form class="project-work-groups" data-work-groups><label>每行填一个群号，可在后面填操作者的 QQ 号。角色的主人自动可用。</label><textarea name="groups" rows="3" aria-label="开放的群与操作者">${esc(groups.map(({ groupId, operatorIds }) => [groupId, ...operatorIds].join(" ")).join("\n"))}</textarea><button>保存群聊授权</button></form></details>` : ""}`;
+    if (timeline.length)
+      showProjectWorkTimeline(
+        panel.querySelector("[data-work-timeline]"),
+        timeline,
+        status,
+      );
     const post = async (actionName, data) => {
       await api(endpoint, { ...target, action: actionName, ...data });
-      if (active()) await loadProjectWork(panel, agentId, projectId, active);
+      if (current())
+        await loadProjectWork(panel, agentId, projectId, active, preview);
     };
     panel.querySelector("[data-work-enabled]").onchange = ({ target: input }) =>
       action(() => post("toggle", { enabled: input.checked, revision }));
+    if (groups) {
+      const grants = panel.querySelector("[data-work-groups]");
+      grants.onsubmit = (event) => {
+        event.preventDefault();
+        const entries = grants.elements.groups.value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        action(() =>
+          post("toggle", {
+            enabled,
+            revision,
+            groups: entries.map((line) => {
+              const [groupId, ...operatorIds] = line.split(/[\s,，]+/);
+              return { groupId, operatorIds };
+            }),
+          }),
+        );
+      };
+    }
     const stop = panel.querySelector("[data-work-stop]");
     if (stop)
       stop.onclick = () =>
@@ -321,11 +490,6 @@ async function loadProjectWork(panel, agentId, projectId, active) {
           }),
         );
       };
-    for (const { name, exitCode } of checks) {
-      const row = document.createElement("p");
-      row.textContent = `${name} · 退出码 ${exitCode}`;
-      panel.querySelector("[data-work-checks]").append(row);
-    }
     for (const { item, code } of artifactFailures) {
       const row = document.createElement("li");
       row.textContent = `附件 ${item} 未登记 · ${code}`;
@@ -350,19 +514,13 @@ async function loadProjectWork(panel, agentId, projectId, active) {
       row.append(download);
       panel.querySelector("[data-work-files]").append(row);
     }
-    for (const file of changes) {
-      const row = document.createElement("li");
-      row.className = "project-clamp";
-      row.textContent = row.title = file;
-      panel.querySelector("[data-work-changes]").append(row);
-    }
-    if (running)
+    if (running || busyElsewhere)
       setTimeout(() => {
-        if (active() && panel.isConnected)
-          void loadProjectWork(panel, agentId, projectId, active);
+        if (current() && panel.isConnected)
+          void loadProjectWork(panel, agentId, projectId, active, preview);
       }, 1500);
   } catch {
-    if (active()) panel.textContent = "暂时无法读取项目工作。";
+    if (current()) panel.textContent = "暂时无法读取项目工作。";
   }
 }
 async function loadProjectDraft(

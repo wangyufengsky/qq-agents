@@ -4712,3 +4712,26 @@ button.mem-more {
 .project-participate [role="status"] {
   overflow-wrap: anywhere;
 }
+
+.project-stage iframe {
+  display: block;
+  width: 100%;
+  height: clamp(18rem, 52vh, 40rem);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: white;
+}
+
+.project-run {
+  margin-block: 0.5rem;
+}
+
+.project-work-groups {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+
+.project-work-groups textarea {
+  width: min(100%, 32rem);
+}
