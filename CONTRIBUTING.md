@@ -25,7 +25,9 @@ npm start
 
 ## 提交前：`npm run verify`
 
-每个 PR 都必须在本机通过 `npm run verify`。Ubuntu 和 macOS 运行完整命令。Windows 将同一批测试按文件分给四台 runner，每个分片先在本机串行验证受管浏览器启动和原生清理，再执行所属测试。最后一片还执行完整的测试前后检查、原生拖放和窗口覆盖检查。Windows 框架预检通过后才启动分片，分支保护要求四个分片全部成功。
+每个 PR 都必须在本机通过 `npm run verify`。Draft PR 跳过 Verify 的全部作业，转为 Ready 后运行。Ubuntu 独立验证真实浏览器的首次房间渲染，再运行完整的 `npm run verify`。macOS 编译 Swift 窗口捕捉辅助程序，运行全量 `npm test` 和 `npm run privacy-scan`。
+
+Windows 框架与 CLI 隔离检查、四个测试分片并行运行。`verify (windows-latest)` 要求框架作业及四个分片全部成功。每个分片先在本 runner 串行验证受管浏览器启动及原生清理，再按原文件分配运行测试。测试集包含打包启动及资源字节校验，第四片另检查检出文件的 LF 行尾、原生拖放、窗口覆盖及隐私。
 
 `npm run verify` 依次执行：
 
