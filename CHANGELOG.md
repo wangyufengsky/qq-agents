@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 优化多平台 Verify CI 第三批
+### 优化多平台 Verify CI 第三批（[#549](https://github.com/wangyufengsky/qq-agents/pull/549)）
 
 普通 PR 的 macOS 和 Windows 验证减少部分规模矩阵，保留真实出图、焦点恢复、系统进程与事务安全用例。Ubuntu、敏感 PR、`main` 推送、每日计划和手动 Verify 保留完整覆盖，本机验证也默认全量。Windows 分片使用两次托管实测更新权重，预检要求指定的原生清理用例确实运行且成功，首次出图失败时增加分阶段耗时。此次调整仅影响开发验证与 CI。
 
