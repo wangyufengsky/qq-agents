@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ProjectWorkStore } from "../memory/project-work.mjs";
-import { hasRecallNotice } from "../memory/recalls.mjs";
+import { hasRecallNotice, recallAnnotation } from "../memory/recalls.mjs";
 import {
   isProjectWork,
   projectWorkBackend,
@@ -16,6 +16,7 @@ import { knownErrorCodes } from "./error-codes.mjs";
 import { prepared, recallBoundary } from "./recall-boundary.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
 import { containsCredential } from "./secrets.mjs";
+import { quotedMessage, references } from "./person-cards.mjs";
 
 const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -307,7 +308,7 @@ export class ProjectWork {
     };
   }
 
-  contextSources(origin) {
+  contextEventIds(origin) {
     if (origin.channel !== "qq") return [];
     const r = this.runtime;
     const ctx = this.verifiedOrigins.get(origin);
@@ -317,18 +318,26 @@ export class ProjectWork {
     if (restrictedSources(r, ctx).restricted)
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
     const { agentId, conversation } = origin;
+    const db = r.memory.db;
     const event = prepared(
-      r.memory.db,
-      "SELECT id FROM events WHERE agent_id=? AND conversation=? AND id=?",
+      db,
+      "SELECT * FROM events WHERE agent_id=? AND conversation=? AND id=?",
     );
-    return [...ctx.privateRead].flatMap((eventId) =>
-      event.get(agentId, conversation, eventId)
-        ? [{ conversation, eventId }]
-        : [],
-    );
+    const ids = new Set(ctx.projectWorkReadIds);
+    for (const id of origin.sourceEventIds) {
+      const request = event.get(agentId, conversation, id);
+      if (!request) throw Error("PROJECT_WORK_DENIED");
+      for (const messageId of references(request).replies) {
+        const quoted = quotedMessage(db, request, messageId);
+        if (quoted) ids.add(quoted.id);
+      }
+    }
+    return [...ids];
   }
 
-  sourcesCurrent(origin, sources = []) {
+  sourcesCurrent({ origin, readSet, contextEventIds = [] }) {
+    if (!Array.isArray(readSet) || !Array.isArray(contextEventIds))
+      return false;
     const r = this.runtime;
     const db = r.memory.db;
     const boundary = recallBoundary(r, origin, { publicOnly: true });
@@ -336,34 +345,32 @@ export class ProjectWork {
       db,
       "SELECT * FROM events WHERE agent_id=? AND id=?",
     );
-    return sources.every((source) => {
-      if (
-        source.conversation &&
-        source.conversation !== origin.conversation &&
-        !isProjectWork(source.conversation)
-      )
-        return false;
-      for (const id of [
-        source.eventId,
-        source.sourceEventId,
-        source.recordId,
-      ].filter(Boolean)) {
-        const row = event.get(origin.agentId, id);
-        if (
-          !row ||
-          row.status === "recalled" ||
-          row.conversation !== origin.conversation ||
-          (row.kind === "message.received" && hasRecallNotice(db, row)) ||
-          !boundary.sourcesAllowed({
-            id: row.id,
-            conversation: row.conversation,
-            payload: JSON.parse(row.payload),
-          })
-        )
-          return false;
-      }
-      return true;
-    });
+    const eventCurrent = (id) => {
+      const row = event.get(origin.agentId, id);
+      return (
+        row &&
+        row.status !== "recalled" &&
+        row.conversation === origin.conversation &&
+        !(row.kind === "message.received" && hasRecallNotice(db, row)) &&
+        !recallAnnotation(db, origin.agentId, id).recalled &&
+        boundary.sourcesAllowed({
+          id: row.id,
+          conversation: row.conversation,
+          payload: JSON.parse(row.payload),
+        })
+      );
+    };
+    return (
+      readSet.every(
+        ({ conversation, eventId, sourceEventId, recordId }) =>
+          (!conversation ||
+            conversation === origin.conversation ||
+            isProjectWork(conversation)) &&
+          [eventId, sourceEventId, recordId]
+            .filter(Boolean)
+            .every(eventCurrent),
+      ) && contextEventIds.every(eventCurrent)
+    );
   }
 
   fileAllowed(ctx, meta) {
@@ -379,7 +386,7 @@ export class ProjectWork {
       run?.deliveryState === "registered" &&
       run.origin.conversation === ctx.conversation &&
       this.currentRun(run) &&
-      this.sourcesCurrent(run.origin, relation.sources) &&
+      this.sourcesCurrent(run) &&
       (!verifyInputs || this.inputsCurrent(run))
     )
       return run;
@@ -388,7 +395,7 @@ export class ProjectWork {
   resultAllowed(run) {
     return (
       this.currentRun(run) &&
-      this.sourcesCurrent(run.origin, run.readSet) &&
+      this.sourcesCurrent(run) &&
       this.inputsCurrent(run)
     );
   }
@@ -400,7 +407,7 @@ export class ProjectWork {
     if (!project.work?.enabled || project.status !== "active")
       throw Error("PROJECT_WORK_DISABLED");
     if (!this.canExecute(origin)) throw Error("PAUSED");
-    const contextSources = this.contextSources(origin);
+    const turnEventIds = this.contextEventIds(origin);
     if (containsCredential(task.instruction))
       throw Error("SENSITIVE_OUTPUT_BLOCKED");
     const originKey = this.key(origin);
@@ -463,9 +470,16 @@ export class ProjectWork {
         origin.sourceEventIds ??
         (origin.sourceEventId ? [origin.sourceEventId] : [])
       ).map((eventId) => ({ conversation: origin.conversation, eventId })),
-      contextSources,
     );
-    if (readSet.length > 90 || !this.sourcesCurrent(origin, readSet))
+    // Keep actual turn reads and quotes with the run, outside the limit on
+    // model-selected requests and file sources inherited by file metadata.
+    const contextEventIds = [
+      ...new Set([...(previous?.contextEventIds ?? []), ...turnEventIds]),
+    ];
+    if (
+      readSet.length > 90 ||
+      !this.sourcesCurrent({ origin, readSet, contextEventIds })
+    )
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
     const workId = randomUUID();
     const { run, repeat } = this.store.admit({
@@ -483,6 +497,7 @@ export class ProjectWork {
       inputs: task.inputs,
       inputReceipts,
       readSet,
+      contextEventIds,
       configSignature: backend.signature,
       backend: backend.type,
       executionOwner: backend.runner.executionOwner,
@@ -547,7 +562,7 @@ export class ProjectWork {
         this.canExecute(run.origin) &&
         this.runtime.agent(run.agentId).files.enabled &&
         this.backend(run.agentId)?.signature === run.configSignature &&
-        this.sourcesCurrent(run.origin, run.readSet) &&
+        this.sourcesCurrent(run) &&
         this.inputsCurrent(run)
       );
     } catch {
@@ -1039,7 +1054,6 @@ export class ProjectWork {
             agentId: run.agentId,
             runId: run.workId,
             origin: run.origin,
-            sources: run.readSet,
           });
         finished.artifacts.push(delivery);
       }

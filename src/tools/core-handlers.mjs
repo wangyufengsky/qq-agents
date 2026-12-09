@@ -79,6 +79,41 @@ function track(ctx, items) {
   ctx.persistTaint?.();
 }
 
+function stageMemoryRead(runtime, ctx, result, records, commit) {
+  const ids = ctx.projectWorkReadIds;
+  const sources = ids
+    ? records
+        .flatMap((record) => [
+          record,
+          ...(record.scene?.messages || []),
+          ...(record.scene?.quoted || []),
+        ])
+        .filter(
+          (record) =>
+            record.conversation === ctx.conversation &&
+            record.id &&
+            record.body &&
+            record.type !== "message.recalled",
+        )
+    : [];
+  runtime.stageToolInput(
+    ctx,
+    result,
+    sources.length
+      ? () => {
+          if (commit?.() === false) return false;
+          for (const record of sources) {
+            ids.add(record.id);
+            if (record.sourceEventId) ids.add(record.sourceEventId);
+            if (record.voiceTranscript?.id) ids.add(record.voiceTranscript.id);
+          }
+        }
+      : commit,
+    records,
+  );
+  return result;
+}
+
 async function handle_memory_search(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
 
@@ -119,7 +154,7 @@ async function handle_memory_search(runtime, ctx, args, name) {
   }
   const r = recallPage(runtime, ctx, mem.search(query, ctx.conversation));
   track(ctx, [...r.items, ...r.diaries]);
-  return r;
+  return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, r.items) : r;
 }
 async function handle_memory_related(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
@@ -146,18 +181,10 @@ async function handle_memory_related(runtime, ctx, args, name) {
     r.items.map((x) => x.record),
   );
   if (functional) return { anchorId: r.anchorId, items: r.items };
-  if (
-    hasPeerQzoneRecord(
-      runtime,
-      ctx,
-      r.items.map((x) => x.record),
-    )
-  )
-    return {
-      ...r,
-      notice: [r.notice, PEER_QZONE_NOTICE].filter(Boolean).join(" "),
-    };
-  return r;
+  const records = r.items.map((x) => x.record);
+  if (hasPeerQzoneRecord(runtime, ctx, records))
+    r.notice = [r.notice, PEER_QZONE_NOTICE].filter(Boolean).join(" ");
+  return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, records) : r;
 }
 async function handle_memory_read(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
@@ -184,10 +211,8 @@ async function handle_memory_read(runtime, ctx, args, name) {
   track(ctx, [r]);
   // A delegated read is evidence for the child only, never a QQ input receipt.
   if (functional) return r;
-  const stage = (result, commit) => {
-    runtime.stageToolInput(ctx, result, commit, [item]);
-    return result;
-  };
+  const stage = (result, commit) =>
+    stageMemoryRead(runtime, ctx, result, [item], commit);
   const pages = (ctx.inputPages ??= new Map());
   const old = pages.get(r.id);
   const continues =
@@ -280,9 +305,11 @@ async function handle_conversation_read(runtime, ctx, args, name) {
     const checklist = r.items.some(({ id }) =>
       ctx.subjectChecklist?.activityIds.has(id),
     );
-    runtime.stageToolInput(
+    stageMemoryRead(
+      runtime,
       ctx,
       r,
+      r.items,
       checklist || videos.size
         ? () => {
             if (checklist) noteChecklistRead(runtime, ctx, r.items);
@@ -290,25 +317,18 @@ async function handle_conversation_read(runtime, ctx, args, name) {
               (ctx.videoPresented ??= new Map()).set(id, version);
           }
         : undefined,
-      r.items,
     );
     return r;
   }
   const staged = runtime.contexts.stageSeen(ctx, r.items);
   const result = { ...r, ...staged.checkpoint };
-  runtime.stageToolInput(
-    ctx,
-    result,
-    () => {
-      runtime.contexts.commitSeen(ctx, staged);
-      ctx.conversationPageThroughSeq = Math.max(
-        ctx.conversationPageThroughSeq || 0,
-        r.items.at(-1)?.seq || 0,
-      );
-    },
-    r.items,
-  );
-  return result;
+  return stageMemoryRead(runtime, ctx, result, r.items, () => {
+    runtime.contexts.commitSeen(ctx, staged);
+    ctx.conversationPageThroughSeq = Math.max(
+      ctx.conversationPageThroughSeq || 0,
+      r.items.at(-1)?.seq || 0,
+    );
+  });
 }
 async function handle_diary_write(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
