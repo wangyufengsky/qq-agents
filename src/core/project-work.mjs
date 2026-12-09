@@ -13,7 +13,8 @@ import { currentHumanRequest } from "./input-progress.mjs";
 import { liveInput } from "./live-input.mjs";
 import { allowed } from "./policy.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
-import { recallBoundary } from "./recall-boundary.mjs";
+import { prepared, recallBoundary } from "./recall-boundary.mjs";
+import { restrictedSources } from "./protected-mind.mjs";
 import { containsCredential } from "./secrets.mjs";
 
 const hash = (value) =>
@@ -57,7 +58,7 @@ export class ProjectWork {
       file === ":memory:" ? runtime.installationRoot : path.dirname(file),
       "project-work",
     );
-    this.verifiedOrigins = new WeakSet();
+    this.verifiedOrigins = new WeakMap();
   }
 
   consoleOrigin(agentId) {
@@ -98,24 +99,27 @@ export class ProjectWork {
       })
     )
       throw Error("PROJECT_WORK_DENIED");
-    return this.issue({
-      agentId: role.id,
-      channel: "qq",
-      conversation: row.conversation,
-      requester: row.sender_id,
-      sourceEventId: row.id,
-      sourceEventIds: Object.freeze(ids),
-      connectionId: row.connection_id,
-      accountId: connection.accountId,
-    });
+    return this.issue(
+      {
+        agentId: role.id,
+        channel: "qq",
+        conversation: row.conversation,
+        requester: row.sender_id,
+        sourceEventId: row.id,
+        sourceEventIds: Object.freeze(ids),
+        connectionId: row.connection_id,
+        accountId: connection.accountId,
+      },
+      ctx,
+    );
   }
 
-  issue(data) {
+  issue(data, ctx) {
     const origin = Object.freeze({
       ...data,
       generation: this.runtime.home.generation(data.agentId),
     });
-    this.verifiedOrigins.add(origin);
+    this.verifiedOrigins.set(origin, ctx);
     return origin;
   }
 
@@ -303,8 +307,35 @@ export class ProjectWork {
     };
   }
 
+  contextSources(origin) {
+    if (origin.channel !== "qq") return [];
+    const r = this.runtime;
+    const ctx = this.verifiedOrigins.get(origin);
+    if (!ctx) throw Error("PROJECT_WORK_DENIED");
+    r.assertActive(ctx);
+    // An independent executor has no protected-work or same-chat exception.
+    if (restrictedSources(r, ctx).restricted)
+      throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    const { agentId, conversation } = origin;
+    const event = prepared(
+      r.memory.db,
+      "SELECT id FROM events WHERE agent_id=? AND conversation=? AND id=?",
+    );
+    return [...ctx.privateRead].flatMap((eventId) =>
+      event.get(agentId, conversation, eventId)
+        ? [{ conversation, eventId }]
+        : [],
+    );
+  }
+
   sourcesCurrent(origin, sources = []) {
-    const db = this.runtime.memory.db;
+    const r = this.runtime;
+    const db = r.memory.db;
+    const boundary = recallBoundary(r, origin, { publicOnly: true });
+    const event = prepared(
+      db,
+      "SELECT * FROM events WHERE agent_id=? AND id=?",
+    );
     return sources.every((source) => {
       if (
         source.conversation &&
@@ -317,14 +348,17 @@ export class ProjectWork {
         source.sourceEventId,
         source.recordId,
       ].filter(Boolean)) {
-        const row = db
-          .prepare("SELECT * FROM events WHERE agent_id=? AND id=?")
-          .get(origin.agentId, id);
+        const row = event.get(origin.agentId, id);
         if (
           !row ||
           row.status === "recalled" ||
           row.conversation !== origin.conversation ||
-          (row.kind === "message.received" && hasRecallNotice(db, row))
+          (row.kind === "message.received" && hasRecallNotice(db, row)) ||
+          !boundary.sourcesAllowed({
+            id: row.id,
+            conversation: row.conversation,
+            payload: JSON.parse(row.payload),
+          })
         )
           return false;
       }
@@ -366,6 +400,7 @@ export class ProjectWork {
     if (!project.work?.enabled || project.status !== "active")
       throw Error("PROJECT_WORK_DISABLED");
     if (!this.canExecute(origin)) throw Error("PAUSED");
+    const contextSources = this.contextSources(origin);
     if (containsCredential(task.instruction))
       throw Error("SENSITIVE_OUTPUT_BLOCKED");
     const originKey = this.key(origin);
@@ -428,6 +463,7 @@ export class ProjectWork {
         origin.sourceEventIds ??
         (origin.sourceEventId ? [origin.sourceEventId] : [])
       ).map((eventId) => ({ conversation: origin.conversation, eventId })),
+      contextSources,
     );
     if (readSet.length > 90 || !this.sourcesCurrent(origin, readSet))
       throw Error("RECALL_SOURCE_NOT_ALLOWED");

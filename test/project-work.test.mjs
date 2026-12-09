@@ -4,11 +4,13 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { ProjectWork } from "../src/core/project-work.mjs";
+import { presentationVersion } from "../src/core/input-review.mjs";
 import { recallBoundary } from "../src/core/recall-boundary.mjs";
 import { sourceClass } from "../src/core/outbound-policy.mjs";
 import { toolAvailable } from "../src/tools/catalog.mjs";
 import { FileStore } from "../src/tools/files.mjs";
-import { fileTool } from "../src/tools/file-tools.mjs";
+import { fileTool, sendFile } from "../src/tools/file-tools.mjs";
+import { projectWorkTool } from "../src/tools/project-work.mjs";
 import { semanticInputVersion } from "../src/memory/input-state.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
@@ -532,6 +534,126 @@ test("an archived owner private request registers one result only in its own inb
   assert.deepEqual(f.service.inbox(owner), []);
   f.runtime.agent(agentId).ownerIds = [];
   assert.equal(recallBoundary(f.runtime, owner).allowed(meta), false);
+});
+
+test("owner QQ work checks trusted turn sources before dispatch and retains allowed sources for delivery", async (t) => {
+  let executions = 0;
+  const { runtime, service, project, settle } = await workFixture(
+    t,
+    ({ cwd }) => {
+      executions++;
+      fs.writeFileSync(path.join(cwd, "report.txt"), "project result");
+      return { artifacts: ["report.txt"] };
+    },
+  );
+  const agentId = "agent-0";
+  const conversation = "private:30000";
+  const ctx = runtime.makeContext(agentId, conversation);
+  const memory = runtime.memory.bind(agentId);
+  runtime.conversations.request = () => ({ queued: true });
+  const request = memory.append({
+    conversation,
+    connectionId: "qq-0",
+    kind: "message.received",
+    direction: "in",
+    status: "observed",
+    origin: "live",
+    body: "整理一份报告",
+    senderId: "30000",
+    messageId: "90002",
+    dedupe: "fixture-project-source-request",
+    payload: { trustedInput: true, accountId: "10000" },
+  });
+  const event = memory.db.prepare("SELECT * FROM events WHERE id=?");
+  ctx.requestEvents.add(request.id);
+  ctx.requestVersions = new Map([
+    [request.id, semanticInputVersion(event.get(request.id))],
+  ]);
+  ctx.openingReviewInput = new Map([
+    [request.id, presentationVersion(runtime, ctx, request.id)],
+  ]);
+  const appendEvidence = (dedupe, payload) =>
+    memory.append({ conversation, kind: "fixture.evidence", dedupe, payload });
+  const history = appendEvidence("fixture-project-normal", {});
+  const operations = appendEvidence("fixture-project-operations", {
+    protectedOperations: true,
+  });
+  const quoted = appendEvidence("fixture-project-quote", {
+    app: { source: { eventId: operations.id } },
+  });
+  const call = (args) =>
+    projectWorkTool(runtime, ctx, "project_work", {
+      projectId: project.id,
+      sourceEventId: request.id,
+      ...args,
+    });
+  const submit = () =>
+    call({
+      action: "submit",
+      requestId: "fixture-project",
+      instruction: "写报告",
+    });
+  for (const marker of [
+    "operations-result:fixture",
+    "github-private:fixture-owner/fixture-repo",
+    quoted.id,
+  ]) {
+    ctx.privateRead.add(marker);
+    assert.throws(submit, /RECALL_SOURCE_NOT_ALLOWED/);
+    assert.equal(call({ action: "status" }).latest, null);
+    ctx.privateRead.delete(marker);
+  }
+  await settle();
+  assert.equal(executions, 0);
+
+  ctx.privateRead.add("context:" + conversation);
+  ctx.privateRead.add(history.id);
+  const { workId } = submit();
+  await settle();
+  assert.equal(executions, 1);
+  const [
+    {
+      artifacts: [artifact],
+    },
+  ] = service.inbox(ctx);
+  const source = { conversation, eventId: history.id };
+  const meta = runtime.files.metadata(agentId, artifact.fileId);
+  const [delivery] = service.store.deliveries(agentId, artifact.fileId);
+  for (const sources of [
+    service.store.get(agentId, workId).readSet,
+    meta.sources,
+    delivery.sources,
+  ])
+    assert.deepEqual(
+      sources.find(({ eventId }) => eventId === history.id),
+      source,
+    );
+  assert.equal(
+    (await fileTool(runtime, ctx, "file_read", artifact)).contentRead,
+    true,
+  );
+
+  const update = memory.db.prepare("UPDATE events SET payload=? WHERE id=?");
+  update.run(JSON.stringify({ protectedOperations: true }), history.id);
+  assert.deepEqual(service.inbox(ctx), []);
+  await assert.rejects(
+    fileTool(runtime, ctx, "file_read", artifact),
+    /RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const sends = [];
+  runtime.transports.get("qq-0").sendFile = async (target, data, name) => {
+    sends.push({ target, text: data.toString(), name });
+    return { confirmed: true, fileId: "fixture-file" };
+  };
+  const send = () =>
+    sendFile(runtime, ctx, { ...artifact, requestId: "fixture-send" });
+  assert.throws(send, /RECALL_SOURCE_NOT_ALLOWED/);
+  assert.deepEqual(sends, []);
+  update.run("{}", history.id);
+  await send();
+  assert.deepEqual(sends, [
+    { target: conversation, text: "project result", name: "report.txt" },
+  ]);
 });
 
 test("protected inputs and a tombstoned artifact do not become work deliveries", async (t) => {
