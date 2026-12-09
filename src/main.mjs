@@ -119,6 +119,7 @@ try {
         ? new MessageTiming()
         : undefined,
     backendFactory: (c, a) => registry.create(c, a, { root }),
+    projectWorkRunner: (c, a) => registry.createProjectWork(c, a),
     createDesktopHost: createDesktopRoomHost,
   }));
   runtime.initializeRuntime();

@@ -12,14 +12,15 @@ import {
 import { currentHumanRequest } from "./input-progress.mjs";
 import { liveInput } from "./live-input.mjs";
 import { allowed } from "./policy.mjs";
+import { knownErrorCodes } from "./error-codes.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { containsCredential } from "./secrets.mjs";
 
 const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const fileId = z.string().regex(/^[a-f0-9]{64}$/);
-const relative = z.string().min(1).max(240);
 const maxArtifactBytes = 2 * 1024 * 1024;
+const maxArtifacts = 5;
 export const projectWorkTask = z.strictObject({
   projectId: z.uuid(),
   parentRunId: z.uuid().optional(),
@@ -27,9 +28,10 @@ export const projectWorkTask = z.strictObject({
   inputs: z.array(fileId).max(5).default([]),
   requestId: z.string().min(1).max(200),
 });
-const workOutput = z.strictObject({
-  summary: z.string().trim().max(300).default(""),
-  artifacts: z.array(relative).max(5).default([]),
+const workOutput = z.object({
+  summary: z.string().trim().optional().catch(undefined),
+  artifacts: z.array(z.unknown()).optional().catch(undefined),
+  text: z.string().max(8192).optional().catch(undefined),
   session: z.string().min(1).max(400).optional(),
 });
 
@@ -224,6 +226,7 @@ export class ProjectWork {
       resetSession,
       checks,
       changes,
+      artifactFailures,
     } = run;
     const readable =
       this.currentRun(run) && this.sourcesCurrent(run.origin, run.readSet);
@@ -244,7 +247,7 @@ export class ProjectWork {
             }
           })
         : [],
-      ...(readable && { resetSession, checks, changes }),
+      ...(readable && { resetSession, checks, changes, artifactFailures }),
       deliveryState: run.deliveryState,
       canStop: this.active.has(workId),
     };
@@ -585,25 +588,23 @@ export class ProjectWork {
           return this.finish(running, "stopped", false);
         if (!this.sourcesCurrent(run.origin, run.readSet))
           return this.finish(running, "failed", false);
-        const artifacts = [...new Set(result.artifacts)].map((filename) =>
-          this.runtime.files.snapshot(
-            cwd,
-            filename,
-            Math.min(
-              maxArtifactBytes,
-              this.runtime.agent(run.agentId).files.maxBytes,
-            ),
-          ),
-        );
-        const changes = workspaceChanges(before, observeWorkspace(cwd));
+        const after = observeWorkspace(cwd);
+        const changes = workspaceChanges(before, after);
+        const candidates =
+          result.artifacts ??
+          [...after.keys()].filter(
+            (name) =>
+              after.get(name) !== before.get(name) &&
+              mentioned(result.text, name),
+          );
         const summary =
           result.summary &&
           !/[\\/]|[\r\n]/.test(result.summary) &&
           !containsCredential(result.summary)
-            ? result.summary
+            ? result.summary.slice(0, 300)
             : "工作完成。";
         this.finish(running, "done", false, {
-          artifacts,
+          candidates,
           changes,
           checks,
           summary,
@@ -624,7 +625,7 @@ export class ProjectWork {
       failed: "工作未能完成。",
       interrupted: "工作已中断，等待确认执行是否退出。",
     };
-    const { artifacts = [], ...details } = result;
+    const { candidates = [], ...details } = result;
     const finished = {
       ...run,
       ...details,
@@ -640,28 +641,61 @@ export class ProjectWork {
       // content after a failed transaction has a marker but no delivery grant.
       if (!this.store.update(finished, { from: run.state, occupied }))
         return false;
-      for (const { name, buffer } of artifacts) {
-        const meta = r.files.put(
-          run.agentId,
-          buffer,
-          name,
-          r.agent(run.agentId).files,
-          { kind: "project-work", runId: run.workId },
-          false,
-          [],
-          [],
-          { inheritedSources: run.readSet },
-        );
+      const seen = new Set();
+      const artifactFailures = [];
+      for (const [index, relativePath] of candidates.entries()) {
+        if (seen.has(relativePath)) continue;
+        seen.add(relativePath);
+        let meta;
+        try {
+          if (
+            typeof relativePath !== "string" ||
+            !relativePath ||
+            relativePath.length > 240
+          )
+            throw Error("INVALID_FILE_NAME");
+          if (relativePath.startsWith("inputs-") && relativePath.includes("/"))
+            throw Error("FILE_PATH_DENIED");
+          if (finished.artifacts.length >= maxArtifacts)
+            throw Error("PROJECT_WORK_ARTIFACT_LIMIT");
+          const policy = r.agent(run.agentId).files;
+          const { name, buffer } = r.files.snapshot(
+            this.cwd(run),
+            relativePath,
+            Math.min(maxArtifactBytes, policy.maxBytes),
+          );
+          meta = r.files.put(
+            run.agentId,
+            buffer,
+            name,
+            policy,
+            { kind: "project-work", runId: run.workId },
+            false,
+            [],
+            [],
+            { inheritedSources: run.readSet },
+          );
+        } catch (error) {
+          if (artifactFailures.length < 40) {
+            const code =
+              error?.code === "ENOENT" ? "FILE_NOT_FOUND" : error?.message;
+            artifactFailures.push({
+              item: index + 1,
+              code: knownErrorCodes.has(code) ? code : "FILE_IO_ERROR",
+            });
+          }
+          continue;
+        }
         if (finished.artifacts.some((entry) => entry.fileId === meta.fileId))
           continue;
         const prior =
           run.parentRunId && this.store.get(run.agentId, run.parentRunId);
         const priorVersion =
-          prior?.artifacts?.find((artifact) => artifact.name === name)
+          prior?.artifacts?.find((artifact) => artifact.name === meta.name)
             ?.version ?? 0;
         const delivery = {
           fileId: meta.fileId,
-          name,
+          name: meta.name,
           version: priorVersion + 1,
         };
         this.store.addDelivery({
@@ -673,8 +707,13 @@ export class ProjectWork {
         });
         finished.artifacts.push(delivery);
       }
+      if (artifactFailures.length) finished.artifactFailures = artifactFailures;
+      if (candidates.length && !finished.artifacts.length) {
+        finished.state = "failed";
+        finished.summary = "工作完成，但附件未能登记。";
+      }
       this.store.update(finished, { from: state, occupied });
-      if (state === "done") {
+      if (finished.state === "done") {
         const identity = r.memory.bind(run.agentId).identity;
         const project = identity.project(run.projectId);
         if (project?.status === "active")
@@ -744,8 +783,9 @@ export class ProjectWork {
         !this.sourcesCurrent(run.origin, run.readSet)
       )
         return [];
-      const { summary, artifacts, resetSession } = this.result(run);
-      return [{ id, summary, artifacts, resetSession }];
+      const { summary, artifacts, artifactFailures, resetSession } =
+        this.result(run);
+      return [{ id, summary, artifacts, artifactFailures, resetSession }];
     });
   }
 
@@ -821,4 +861,14 @@ function workspaceChanges(before, after) {
     .filter((name) => before.get(name) !== after.get(name))
     .sort()
     .slice(0, 40);
+}
+
+function mentioned(text, name) {
+  if (!text?.includes(name)) return false;
+  // Match whole relative paths, not a basename inside another path or a URL.
+  const pathChar = String.raw`[\p{L}\p{N}._:/\\%~-]`;
+  return new RegExp(
+    `(?<!${pathChar})${RegExp.escape(name)}(?:(?!${pathChar})|(?=\\.(?:\\s|$)))`,
+    "u",
+  ).test(text);
 }

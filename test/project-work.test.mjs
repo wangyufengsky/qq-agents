@@ -12,6 +12,7 @@ import { withExport } from "../src/memory/export.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { buildChildEnv } from "../src/core/child-env.mjs";
+import { projectWorkResult } from "../src/backends/project-work-native.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 async function workFixture(t, run, options = {}) {
@@ -120,6 +121,61 @@ test("work runs reuse only the matching origin and keep two artifact snapshots",
       false,
     );
   }
+});
+
+test("work registers safe named artifacts despite bad items and infers only mentioned changes", async (t) => {
+  const f = await workFixture(t, ({ cwd, inputs, session }) => {
+    if (session) {
+      fs.writeFileSync(path.join(cwd, "report.html"), "second");
+      fs.writeFileSync(path.join(cwd, "note.html"), "not for delivery");
+      return projectWorkResult(
+        "已生成 report.html。旧版 clock.html 保留。../note.html 仅作路径示例。",
+        session,
+      );
+    }
+    fs.writeFileSync(path.join(cwd, "clock.html"), "first");
+    return projectWorkResult(
+      "已完成 " +
+        JSON.stringify({
+          artifacts: [
+            "../outside.html",
+            null,
+            inputs[0],
+            "clock.html",
+            "missing.html",
+          ],
+        }) +
+        " 可交付。",
+      "clock-session",
+    );
+  });
+  const source = f.runtime.files.put(
+    f.origin.agentId,
+    Buffer.from("source file"),
+    "source.txt",
+    f.runtime.agent(f.origin.agentId).files,
+  );
+  const { workId } = f.submit("first", { inputs: [source.fileId] });
+  await f.settle();
+  const first = f.read();
+  assert.deepEqual(
+    first.artifacts.map(({ name }) => name),
+    ["clock.html"],
+  );
+  assert.deepEqual(first.artifactFailures, [
+    { item: 1, code: "FILE_PATH_DENIED" },
+    { item: 2, code: "INVALID_FILE_NAME" },
+    { item: 3, code: "FILE_PATH_DENIED" },
+    { item: 5, code: "FILE_NOT_FOUND" },
+  ]);
+  f.submit("second", { parentRunId: workId });
+  await f.settle();
+  const second = f.read();
+  assert.deepEqual(
+    second.artifacts.map(({ name }) => name),
+    ["report.html"],
+  );
+  assert.deepEqual(second.changes, ["note.html", "report.html"]);
 });
 
 test("a stopped run keeps files and rejects a late native result", async (t) => {

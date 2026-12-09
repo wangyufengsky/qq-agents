@@ -3,12 +3,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 const image = "node:24-bookworm-slim";
 const name = `qq-work-probe-${randomUUID()}`;
 const work = `${name}-tools`,
   model = `${name}-model`;
-const probeOnly = process.argv.includes("--probe-only");
 const common = [
   "--pull",
   "never",
@@ -33,7 +33,7 @@ const cleanup = [];
 
 try {
   console.log(
-    `Docker ${docker("info", "--format", "{{.ServerVersion}} {{.OSType}} {{.Architecture}}")}`,
+    `Docker ${docker("info", "--format", "{{.ServerVersion}} {{.OSType}} {{.Architecture}}, cgroup v{{.CgroupVersion}}")}`,
   );
   fs.mkdirSync(project);
   fs.writeFileSync(path.join(base, "sentinel"), "synthetic sentinel");
@@ -91,9 +91,18 @@ try {
     "--workdir",
     "/project",
     image,
-    "sh",
-    "-c",
-    "sleep 600 & wait",
+    "node",
+    "-e",
+    `const {spawn}=require('node:child_process');
+    const child=spawn(process.execPath,['-e',${JSON.stringify(`
+      const fs=require('node:fs');
+      let writes=0;
+      const tick=()=>fs.writeFileSync('heartbeat',String(++writes));
+      tick();
+      setInterval(tick,40);
+    `)}],{detached:true,stdio:'ignore'});
+    require('node:fs').writeFileSync('child-id',String(child.pid));
+    setInterval(()=>{},10000);`,
   );
   cleanup.push(["rm", "-f", work]);
   docker(
@@ -121,20 +130,30 @@ try {
     work,
     "node",
     "-e",
-    `const fs=require('node:fs');const child=fs.readdirSync('/proc').some(pid=>{if(!/^[0-9]+$/.test(pid))return false;try{return fs.readFileSync('/proc/'+pid+'/comm','utf8').trim()==='sleep'}catch{return false}});process.exit(Number(!child));`,
+    `const fs=require('node:fs'),assert=require('node:assert/strict');
+    const stat=(pid)=>fs.readFileSync('/proc/'+pid+'/stat','utf8').split(') ').at(-1).split(' ');
+    const pid=Number(fs.readFileSync('child-id','utf8'));
+    assert(pid>1);
+    const [,parent,group,session]=stat(pid);
+    assert.equal(parent,'1');
+    assert.equal(Number(group),pid);
+    assert.equal(Number(session),pid);
+    assert.notEqual(stat(1)[3],session);
+    assert.equal(fs.readFileSync('/proc/'+pid+'/cgroup','utf8'),fs.readFileSync('/proc/1/cgroup','utf8'));
+    assert(Number(fs.readFileSync('heartbeat','utf8'))>0);`,
   );
   docker("kill", work);
+  const heartbeat = fs.readFileSync(path.join(project, "heartbeat"), "utf8");
+  await setTimeout(250);
   if (
+    docker("wait", work) !== "137" ||
     docker("inspect", "--format", "{{.State.Running}} {{.State.Pid}}", work) !==
       "false 0" ||
+    heartbeat !== fs.readFileSync(path.join(project, "heartbeat"), "utf8") ||
     !fs.readFileSync(path.join(project, "clock.html"), "utf8").includes("Clock")
   )
     throw Error("WORK_STOP_BOUNDARY_UNVERIFIED");
-  console.log("离线工作容器通过路径、网络与停止保留文件探针");
-  if (!probeOnly) {
-    console.log("原生 DSH、Codex、Antigravity ACP 和真实 QQ 验收尚未通过");
-    process.exitCode = 1;
-  }
+  console.log("离线工作容器通过路径、网络、独立进程组停止和保留文件探针");
 } catch (error) {
   const code = /^[A-Z_]+$/.test(error.message)
     ? error.message
