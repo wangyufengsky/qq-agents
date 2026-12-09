@@ -451,6 +451,7 @@ export class ConversationEngine {
       roleTurnBusy(runtime, id)
     )
       return { queued: true };
+    const readThrough = state.readThroughSeq || 0;
     const pending = state.pendingWakes.filter((x) => {
       if (x.reason === SUBJECT_SOURCE_FEEDBACK_WAKE)
         return worldProposalFeedbackPending(runtime, a, conversation);
@@ -472,8 +473,12 @@ export class ConversationEngine {
           this.deferQueuedContact(id, i, now, a.subject.contactCooldownMs);
         return valid;
       }
-      return x.taskRunId || !x.seq || x.seq > (state.readThroughSeq || 0);
+      return x.taskRunId || !x.seq || x.seq > readThrough;
     });
+    if (conversation.startsWith("group:"))
+      for (const wake of pending)
+        if (wake.firstSeq <= readThrough && wake.seq > readThrough)
+          wake.firstSeq = readThrough + 1;
     const rhythmWake =
       state.roleRestWake ??
       (state.rhythmDeferredUntil <= now ? state.rhythmSleepPeriod : null);

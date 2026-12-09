@@ -701,12 +701,15 @@ export class ContextLifecycle {
         .get(a.id).seq || 0;
     if (ctx.conversation.startsWith("group:")) {
       // The dispatcher coalesces inbound wakes before we paginate the opening.
-      const firstInput = reasons.reduce((first, wake) => {
-        const seq = wake.firstSeq ?? wake.seq;
-        return Number.isSafeInteger(seq) && seq > 0
-          ? Math.min(first, seq)
-          : first;
-      }, ctx.sourceStartSeq + 1);
+      const firstInput = Math.max(
+        (s.readThroughSeq || 0) + 1,
+        reasons.reduce((first, wake) => {
+          const seq = wake.firstSeq ?? wake.seq;
+          return Number.isSafeInteger(seq) && seq > 0
+            ? Math.min(first, seq)
+            : first;
+        }, ctx.sourceStartSeq + 1),
+      );
       ctx.groupWakeInputStartSeq = firstInput;
       if (usesOptionalGroupBacklog(r, ctx))
         ctx.optionalBacklogThroughSeq = firstInput - 1;

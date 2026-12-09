@@ -502,6 +502,69 @@ test("group submit checks the complete transport batch beyond the opening page",
   }
 });
 
+test("a coalesced group wake starts after messages processed in the previous turn", async (t) => {
+  const f = setup(t);
+  f.runtime.random = () => 0;
+  const group = "group:20000";
+  const runKey = `${agentId}|${group}`;
+  const wakes = [];
+  t.mock.method(f.runtime, "wake", async (_agent, _scope, { reasons }) => {
+    wakes.push(reasons);
+  });
+  f.service.setEnabled(
+    f.origin,
+    f.project.id,
+    true,
+    f.memory.identity.project(f.project.id).revision,
+    [{ groupId: "20000", operatorIds: ["30300"] }],
+  );
+  const previous = f.runtime.makeContext(agentId, group);
+  f.runtime.running.set(runKey, previous);
+  try {
+    await f.runtime.ingest("qq-0", raw(1, { user_id: 30200 }));
+    const page = await f.runtime.callTool(previous, "conversation_read", {});
+    await f.runtime.callTool(previous, "qq_mark_read", {
+      throughSeq: page.items[0].seq,
+    });
+    await f.runtime.ingest("qq-0", raw(2, { user_id: 30300 }));
+  } finally {
+    f.runtime.running.delete(runKey);
+  }
+  const { pendingWakes, readThroughSeq } = f.memory.state(group);
+  assert.equal(wakes.length, 0);
+  assert.equal(pendingWakes.length, 1);
+  assert.equal(pendingWakes[0].firstSeq, readThroughSeq);
+  assert(pendingWakes[0].seq > readThroughSeq);
+  assert.equal(f.runtime.conversations.flush(agentId, group).started, true);
+  await settle(f.runtime);
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0][0].firstSeq, readThroughSeq + 1);
+
+  const ctx = f.runtime.makeContext(agentId, group);
+  // A restored wake may still carry the original batch start.
+  f.runtime.contexts.prepare(ctx, {}, pendingWakes, []);
+  f.runtime.contexts.commitOpening(ctx);
+  assert.equal(ctx.groupWakeInputStartSeq, readThroughSeq + 1);
+  assert.equal(ctx.stagedOpening.items.length, 1);
+  const [task] = ctx.stagedOpening.items;
+  assert.equal(task.senderId, "30300");
+  const earlier = await f.runtime.callTool(ctx, "conversation_read", {
+    beforeSeq: task.seq,
+  });
+  assert(earlier.items.some(({ seq }) => seq === readThroughSeq));
+  assert(!ctx.groupInputEvents.has(earlier.items[0].id));
+  await f.runtime.callTool(
+    ctx,
+    "project_work",
+    f.task("next-group-turn", { action: "submit", sourceEventId: task.id }),
+  );
+  await f.work();
+  assert.deepEqual(
+    f.calls.map(({ instruction }) => instruction),
+    ["约定下周见"],
+  );
+});
+
 test("group work requires a single direct authorized message and never continues a private workspace", async (t) => {
   const f = setup(t);
   f.runtime.conversations.request = () => ({ queued: true });

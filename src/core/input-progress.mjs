@@ -70,7 +70,8 @@ export function observeInput(runtime, ctx, items) {
     if (
       groupInput &&
       item.conversation === ctx.conversation &&
-      item.type === "message.received"
+      item.type === "message.received" &&
+      item.seq > (state.readThroughSeq || 0)
     )
       (ctx.groupInputEvents ??= new Set()).add(item.id);
     if (
