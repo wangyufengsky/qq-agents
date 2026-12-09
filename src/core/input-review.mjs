@@ -31,7 +31,7 @@ function inputRef(row) {
 }
 
 /** @param {any} runtime @param {any} ctx */
-function usesInlineChatInput(runtime, ctx) {
+export function usesInlineChatInput(runtime, ctx) {
   const { backendId } = runtime.agent(ctx.agentId);
   const backend = runtime.config.backends.find(
     (/** @type {any} */ backend) => backend.id === backendId,

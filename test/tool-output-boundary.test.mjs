@@ -1020,7 +1020,13 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
       },
     });
     assert(delivered);
-    assert(Buffer.byteLength(delivered.text) <= 8192);
+    assert(
+      Buffer.byteLength(
+        JSON.stringify({
+          content: [{ type: "text", text: delivered.text }],
+        }),
+      ) <= 8192,
+    );
     return { receipt: delivered.receipt, result: JSON.parse(delivered.text) };
   };
   for (const tool of ["file_read", "memory_search", "memory_related"]) {
@@ -1043,4 +1049,80 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
   } while (offset !== null);
   assert.equal(text, body);
   assert.deepEqual([...ctx.projectWorkReadIds], [source.id]);
+
+  const memory = store.bind(ctx.agentId);
+  const messages = Array.from({ length: 6 }, (_, index) =>
+    memory.append({
+      conversation: ctx.conversation,
+      connectionId: "qq-0",
+      kind: "message.received",
+      direction: "in",
+      status: "observed",
+      origin: "live",
+      body: `花园线索 ${index}。`,
+      senderId: "30000",
+      occurredAt: `2026-01-02T00:00:0${index}Z`,
+      messageId: String(110 + index),
+      dedupe: `inline-memory-${index}`,
+      payload: {
+        trustedInput: true,
+        accountId: "10000",
+        timeKnown: true,
+        segments: [{ type: "reply", data: { id: "101" } }],
+      },
+    }),
+  );
+  const diaries = Array.from({ length: 3 }, (_, index) =>
+    memory.diaryWrite({ title: `花园线索 ${index}`, body: "花圃随笔。" }),
+  );
+  const seenMessages = [];
+  const seenDiaries = [];
+  let search = { query: "花园线索", limit: 3 };
+  for (
+    let page = 0;
+    search && page < messages.length + diaries.length;
+    page++
+  ) {
+    const { receipt, result } = await read("memory_search", search);
+    if (result.items.length) {
+      assert(receipt);
+      for (const item of result.items) {
+        assert.match(item.body, /花园线索/);
+        assert(item.scene.messages.length > 0);
+        assert(ctx.projectWorkReadIds.has(item.id));
+        seenMessages.push(item.id);
+      }
+    }
+    for (const diary of result.diaries) {
+      assert.equal(diary.body, "花圃随笔。");
+      seenDiaries.push(diary.id);
+    }
+    if (page === 0) assert(result.items.length && result.diaries.length);
+    search = result.continueWith?.arguments;
+  }
+  assert.equal(search, undefined);
+  assert.deepEqual(seenMessages, messages.map(({ id }) => id).reverse());
+  assert.deepEqual(seenDiaries.sort(), diaries.map(({ id }) => id).sort());
+
+  const relatedIds = [];
+  let afterSeq = 0;
+  do {
+    const { receipt, result } = await read("memory_related", {
+      id: source.id,
+      limit: 2,
+      afterSeq,
+    });
+    assert(receipt);
+    for (const { record, links } of result.items) {
+      assert.match(record.body, /花园线索/);
+      assert(links.some(({ toId }) => toId === source.id));
+      relatedIds.push(record.id);
+    }
+    if (result.nextAfterSeq !== null) assert(result.nextAfterSeq > afterSeq);
+    afterSeq = result.nextAfterSeq;
+  } while (afterSeq !== null);
+  assert.deepEqual(
+    relatedIds,
+    messages.map(({ id }) => id),
+  );
 });

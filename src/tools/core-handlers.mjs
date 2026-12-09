@@ -1,3 +1,4 @@
+import { ACP_INLINE_RESULT_BYTES } from "../backends/capabilities.mjs";
 import { contextCognitions } from "../dream/influence.mjs";
 import { noteChecklistRead } from "../core/subject-checklist.mjs";
 import { trackSocial, socialSources } from "../core/social-protection.mjs";
@@ -17,6 +18,7 @@ import {
   inlineChatInputChars,
   presentationVersion,
   processInput,
+  usesInlineChatInput,
 } from "../core/input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
 import { githubMarker, privateGithubSources } from "../github/policy.mjs";
@@ -126,6 +128,21 @@ function stageMemoryRead(
   return result;
 }
 
+// Memory pages include structured scene and cursor metadata. Keep as much
+// readable content as fits the serialized ACP result, including JSON escapes.
+function memoryPage(runtime, ctx, requested, render) {
+  if (!usesInlineChatInput(runtime, ctx)) return render(requested);
+  let chars = Math.min(requested ?? 6000, 6000);
+  for (;;) {
+    const page = render(chars);
+    const wire = { content: [{ type: "text", text: JSON.stringify(page) }] };
+    if (Buffer.byteLength(JSON.stringify(wire)) <= ACP_INLINE_RESULT_BYTES)
+      return page;
+    if (chars === 512) throw Error("TOOL_OUTPUT_INCOMPLETE");
+    chars = Math.max(512, chars - 1000);
+  }
+}
+
 async function handle_memory_search(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
 
@@ -164,18 +181,17 @@ async function handle_memory_search(runtime, ctx, args, name) {
     // Pagination can also describe matches outside this projection.
     return { items };
   }
-  const r = recallPage(
-    runtime,
-    ctx,
-    mem.search(
-      {
-        ...query,
-        maxChars: inlineChatInputChars(runtime, ctx, query.maxChars),
-      },
-      ctx.conversation,
-    ),
-    pageRecallOptions,
-  );
+  const r = memoryPage(runtime, ctx, query.maxChars, (maxChars) => {
+    const page = recallPage(
+      runtime,
+      ctx,
+      mem.search({ ...query, maxChars }, ctx.conversation),
+      pageRecallOptions,
+    );
+    if (page.continueWith)
+      page.continueWith.arguments.maxChars = query.maxChars;
+    return page;
+  });
   track(ctx, [...r.items, ...r.diaries]);
   return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, r.items) : r;
 }
@@ -185,33 +201,38 @@ async function handle_memory_related(runtime, ctx, args, name) {
   const boundary = recallBoundary(runtime, ctx, pageRecallOptions);
   boundary.assert(mem.readRecord({ id: args.id }, ctx.conversation));
   const functional = ctx.runtimeKind === "functional-agent";
-  const r = mem.related(
-    functional
-      ? { ...args, afterSeq: 0 }
-      : {
-          ...args,
-          maxChars: inlineChatInputChars(runtime, ctx, args.maxChars),
-        },
-    ctx.conversation,
-  );
-  r.items = r.items.flatMap((x) => {
-    const record = boundary.project(x.record);
-    if (!record) return [];
-    const links = x.links?.filter((link) =>
-      boundary.allowed({ id: link.toId }),
+  const read = (maxChars) => {
+    const page = mem.related(
+      functional ? { ...args, afterSeq: 0 } : { ...args, maxChars },
+      ctx.conversation,
     );
-    return [
-      functional ? { record, links: links || [] } : { ...x, record, links },
-    ];
-  });
-  track(
-    ctx,
-    r.items.map((x) => x.record),
-  );
+    page.items = page.items.flatMap((x) => {
+      const record = boundary.project(x.record);
+      if (!record) return [];
+      const links = x.links?.filter((link) =>
+        boundary.allowed({ id: link.toId }),
+      );
+      return [
+        functional ? { record, links: links || [] } : { ...x, record, links },
+      ];
+    });
+    if (
+      !functional &&
+      hasPeerQzoneRecord(
+        runtime,
+        ctx,
+        page.items.map(({ record }) => record),
+      )
+    )
+      page.notice = [page.notice, PEER_QZONE_NOTICE].filter(Boolean).join(" ");
+    return page;
+  };
+  const r = functional
+    ? read(args.maxChars)
+    : memoryPage(runtime, ctx, args.maxChars, read);
+  const records = r.items.map(({ record }) => record);
+  track(ctx, records);
   if (functional) return { anchorId: r.anchorId, items: r.items };
-  const records = r.items.map((x) => x.record);
-  if (hasPeerQzoneRecord(runtime, ctx, records))
-    r.notice = [r.notice, PEER_QZONE_NOTICE].filter(Boolean).join(" ");
   return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, records) : r;
 }
 async function handle_memory_read(runtime, ctx, args, name) {
