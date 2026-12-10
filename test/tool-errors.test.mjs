@@ -83,8 +83,8 @@ test("argument diagnostics show schema paths, array indexes, union branches and 
 test("registered project work errors give specific tool recovery guidance", async () => {
   const { knownErrorCodes } = await import("../src/core/error-codes.mjs");
   const cues = {
-    PROJECT_WORK_DENIED: /获准 QQ 用户.*真实来信/,
-    PROJECT_WORK_SOURCE_REQUIRED: /sourceEventId.*当轮来信/,
+    PROJECT_WORK_DENIED: /sourceEventId.*本轮有效的 QQ 真实来信/,
+    PROJECT_WORK_DAILY_LIMIT_REACHED: /额度已用完.*明天自动重置/,
     PROJECT_WORK_REQUEST_CONFLICT: /requestId.*已有工作/,
     PROJECT_WORK_BUSY: /status.*stop/,
     PROJECT_WORK_DISABLED: /不能接收新任务/,

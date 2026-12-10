@@ -585,7 +585,7 @@ export const configSchema = z
           operations: operationsSchema,
           aliases: z.array(z.string().min(1).max(80)).default([]),
           ownerIds: z.array(qq).default([]),
-          workRequesterIds: z.array(qq).optional(),
+          workDailyLimit: z.number().int().nonnegative().default(3),
           allow: z
             .object({
               groups: z.array(qq).default([]),
@@ -730,7 +730,7 @@ function withoutRetiredConfig(input) {
     });
   normalized.agents = input.agents.map((row) => {
     if (!row || typeof row !== "object" || Array.isArray(row)) return row;
-    const { slang, ...agent } = row;
+    const { slang, workRequesterIds, ...agent } = row;
     if (Array.isArray(agent.tools))
       agent.tools = agent.tools.filter(
         (name) =>

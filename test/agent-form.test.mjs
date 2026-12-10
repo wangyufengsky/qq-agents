@@ -407,19 +407,24 @@ test("a new role starts with empty number lists that still take typed numbers", 
   );
   assert.equal(
     (html.match(/<span class="ids-empty">还没有<\/span>/g) || []).length,
-    5,
+    4,
   );
   assert.match(
     html,
     /data-models disabled title="保存角色后可读取后端的模型目录"/,
   );
+  assert.match(
+    html,
+    /name="workDailyLimit"[^>]*value="3"[^>]*type="number" min="0" step="1" required/,
+  );
+  assert.match(html, /随文件能力开放/);
   const { row } = run("agentForm.parse.bind(agentForm)")(
     formOf(html, {
       id: "agent-c",
       name: "测试三",
       groups: "20000005",
       ownerIds: "30000007",
-      workRequesterIds: "30000008",
+      workDailyLimit: "0",
       aliases: "三三",
       participationShown: "0.05",
     }),
@@ -430,7 +435,7 @@ test("a new role starts with empty number lists that still take typed numbers", 
       JSON.stringify({
         allow: row.allow,
         ownerIds: row.ownerIds,
-        workRequesterIds: row.workRequesterIds,
+        workDailyLimit: row.workDailyLimit,
         aliases: row.aliases,
         effort: row.effort,
         model: row.model,
@@ -440,7 +445,7 @@ test("a new role starts with empty number lists that still take typed numbers", 
     {
       allow: { groups: ["20000005"], users: [] },
       ownerIds: ["30000007"],
-      workRequesterIds: ["30000008"],
+      workDailyLimit: 0,
       aliases: ["三三"],
       effort: "",
       model: "",

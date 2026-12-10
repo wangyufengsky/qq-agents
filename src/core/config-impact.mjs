@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { backendSessionConfig } from "../backends/session-contract.mjs";
 import { allowed } from "./config.mjs";
-import { roleBackendConfig, workRequesters } from "./functional-agents.mjs";
+import { roleBackendConfig } from "./functional-agents.mjs";
 /** @typedef {{id: string, [key: string]: unknown}} Entity */
 /** @typedef {ReturnType<typeof import("./config.mjs").validateConfig>} Configuration */
 /** @typedef {Configuration["agents"][number]} Agent */
@@ -71,6 +71,7 @@ function agentPolicy(value) {
     persona: _persona,
     effort: _effort,
     model: _model,
+    workDailyLimit: _workDailyLimit,
     functionalAgents,
     ...rest
   } = value;
@@ -111,7 +112,6 @@ function agentPolicy(value) {
     scheduler,
     tools: unordered(value.tools),
     ownerIds: unordered(value.ownerIds),
-    workRequesterIds: unordered(workRequesters(value)),
     aliases: unordered(value.aliases),
     allow: { users: unordered(value.allow.users) },
     voice: { ...value.voice, tts: { enabled: value.voice.tts.enabled } },

@@ -21,6 +21,16 @@ export function initializeProjectWork(db) {
   `);
 }
 
+export class ProjectWorkDailyLimitReached extends Error {
+  constructor({ day, used, limit }, administratorSourceAvailable) {
+    super("PROJECT_WORK_DAILY_LIMIT_REACHED");
+    this.day = day;
+    this.used = used;
+    this.limit = limit;
+    this.administratorSourceAvailable = administratorSourceAvailable;
+  }
+}
+
 export class ProjectWorkStore {
   constructor(memory) {
     this.memory = memory;
@@ -94,7 +104,47 @@ export class ProjectWorkStore {
     );
   }
 
-  admit(run) {
+  dailyQuota(agentId, day, limit) {
+    const { used } = this.db
+      .prepare(
+        `SELECT count(*) AS used FROM project_work_runs
+        WHERE agent_id=? AND json_extract(value,'$.quotaDay')=?
+        AND json_extract(value,'$.quotaExempt')=0
+        AND coalesce(json_extract(value,'$.historyOnly'),0)=0`,
+      )
+      .get(agentId, day);
+    return { day, used, limit, remaining: Math.max(0, limit - used) };
+  }
+
+  backfillQuota(agentId, today, dayOf, exempt) {
+    this.memory.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT id,value FROM project_work_runs
+          WHERE agent_id=? AND coalesce(json_extract(value,'$.historyOnly'),0)=0
+          AND (json_extract(value,'$.quotaDay') IS NULL
+            OR json_extract(value,'$.quotaExempt') IS NULL)`,
+        )
+        .all(agentId);
+      const update = this.db.prepare(
+        `UPDATE project_work_runs SET value=json_set(value,
+          '$.quotaDay',?, '$.quotaExempt',json(?)) WHERE agent_id=? AND id=?`,
+      );
+      for (const { id, value } of rows) {
+        const run = JSON.parse(value);
+        if (!Number.isFinite(run.createdAt) || dayOf(run.createdAt) !== today)
+          continue;
+        update.run(
+          run.quotaDay ?? today,
+          JSON.stringify(run.quotaExempt ?? exempt(run.origin)),
+          agentId,
+          id,
+        );
+      }
+    });
+  }
+
+  admit(run, limit, administratorSourceAvailable) {
     return this.memory.transaction(() => {
       const previous = this.db
         .prepare(
@@ -115,6 +165,14 @@ export class ProjectWorkStore {
           .get(run.agentId, run.projectId)
       ) {
         throw Error("PROJECT_WORK_BUSY");
+      }
+      if (!run.quotaExempt && limit !== undefined) {
+        const quota = this.dailyQuota(run.agentId, run.quotaDay, limit);
+        if (quota.used >= quota.limit)
+          throw new ProjectWorkDailyLimitReached(
+            quota,
+            administratorSourceAvailable,
+          );
       }
       // Keep the legacy column populated for existing databases and exports.
       this.db

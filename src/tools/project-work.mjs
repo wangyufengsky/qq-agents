@@ -4,11 +4,17 @@ import { projectWorkTask } from "../core/project-work.mjs";
 
 export const projectWorkDefinitions = {
   project_work: [
-    "派发、查看或停止该角色的个人项目工作。管理台、主人格、现场有管理员发言的世界回合，以及已准入 QQ 会话中名单内用户的当轮真实请求可派活。submit 提供 projectId、instruction、requestId，可选 inputs 或 parentRunId。群聊本轮有多位发言人时，传发起该任务的 sourceEventId。项目各入口共用目录和历史。产物是角色文件库中的普通文件，按用户意图可用 qq_send_file 交付。",
+    "派发、查看或停止该角色的个人项目工作。已准入 QQ 群聊和私聊、主人格、世界会话及管理台都能派活。群友、非管理员私聊、主人格和会话自主发起共用角色每日额度；管理台及管理员当轮真实来信或世界现场发言发起的任务免额度。混合发言时默认按普通额度；查看和停止无需来信或额度。submit 提供 projectId、instruction、requestId，可选 inputs 或 parentRunId。项目各入口共用目录和历史。产物是角色文件库中的普通文件，按用户意图可用 qq_send_file 交付。",
     z.discriminatedUnion("action", [
       projectWorkTask.extend({
         action: z.literal("submit"),
-        sourceEventId: z.string().min(1).optional(),
+        sourceEventId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "可选，仅在本轮同时有管理员与他人发言且任务确由管理员发起需要走免限额时填写，其余场景留空",
+          ),
       }),
       z.strictObject({ action: z.literal("status"), projectId: z.uuid() }),
       z.strictObject({
@@ -27,12 +33,13 @@ export function projectWorkTool(
   { action, sourceEventId, ...input },
 ) {
   const service = runtime.projectWork;
+  const request = { submit: action === "submit", sourceEventId };
   const origin =
     ctx.conversation === "@subject"
       ? service.subjectOrigin(ctx)
       : ctx.conversation === WORLD
-        ? service.worldOrigin(ctx)
-        : service.qqOrigin(ctx, { submit: action === "submit", sourceEventId });
+        ? service.worldOrigin(ctx, request)
+        : service.qqOrigin(ctx, request);
   if (action === "submit") return service.submit(origin, input);
   if (action === "stop")
     return service.stop(origin, input.projectId, input.workId);

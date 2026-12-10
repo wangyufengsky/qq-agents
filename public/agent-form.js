@@ -212,9 +212,9 @@ const AGENT_TOOL_GROUPS = [
   {
     id: "project-work",
     title: "个人项目独立工作",
-    desc: "支持的后端在角色开启文件库后可处理个人项目。获准的 QQ 用户可在已准入的私聊和群聊派活。",
+    desc: "开启文件库并使用支持的后端后，可从管理台、已准入的 QQ 会话、主人格和世界会话派活。",
     builtin: true,
-    builtinLabel: "按角色授权",
+    builtinLabel: "随文件能力开放",
     tools: { project_work: "派发或停止个人项目工作" },
   },
   {
@@ -499,15 +499,6 @@ const agentForm = {
         kind: "person",
         hint: "也就是主人：可以在私聊里登记定时任务，QQ 掉线时的提示也发给他们。",
       }) +
-      ids(
-        "workRequesterIds",
-        "可发布项目任务的 QQ（默认管理员）",
-        row.workRequesterIds || [],
-        {
-          kind: "person",
-          hint: "留空沿用 AI 管理员 QQ。填了号码后，只有名单内的 QQ 用户可在已准入的会话派活、查看和停止。",
-        },
-      ) +
       "<h3>唤醒</h3>" +
       this.words("aliases", "唤醒别名", row.aliases || [], {
         hint: "消息里出现角色名或这些别名，就算叫到它（需开启“提到名字时唤醒”）。空格和逗号会分成几个别名。",
@@ -789,7 +780,14 @@ const agentForm = {
       ) +
       advanced(
         this.foldTitle("能力", `已开启 ${toolCount}/${tools.length} 项工具`),
-        `<p class="hint">每组一个开关；部分开启的组显示为“部分”。展开“高级：逐项工具”可单独调整。</p>${this.toolGroupsMarkup(row)}`,
+        input(
+          "workDailyLimit",
+          "个人项目每日限额",
+          row.workDailyLimit ?? 3,
+          'type="number" min="0" step="1" required',
+        ) +
+          '<p class="hint">群友、主人格与会话自主触发共用每日次数；管理员不占额度、不受限制，填 0 仅限管理员。</p>' +
+          `<p class="hint">每组一个开关；部分开启的组显示为“部分”。展开“高级：逐项工具”可单独调整。</p>${this.toolGroupsMarkup(row)}`,
       ) +
       advanced(
         this.foldTitle(
@@ -1558,10 +1556,6 @@ const agentForm = {
         String(original.wake.cooldownMs / 1000) === get("cooldownSeconds")
           ? original.wake.cooldownMs
           : Math.round(seconds * 1000);
-    const workRequesterIds = numbers(
-      "workRequesterIds",
-      original.workRequesterIds,
-    );
     const row = {
       ...original,
       id: get("id"),
@@ -1770,8 +1764,8 @@ const agentForm = {
       },
       aliases: list("aliases"),
       ownerIds: numbers("ownerIds", original.ownerIds),
-      ...(workRequesterIds.length || original.workRequesterIds !== undefined
-        ? { workRequesterIds }
+      ...(f.has("workDailyLimit")
+        ? { workDailyLimit: Number(get("workDailyLimit")) }
         : {}),
       allow: {
         groups: numbers("groups", original.allow.groups),

@@ -284,9 +284,29 @@ test("stopped project work can be continued immediately", async () => {
     canSubmit: true,
     supported: true,
     latest: { state: "stopped", canStop: false },
+    dailyQuota: { day: "2027-01-15", used: 3, limit: 3, remaining: 0 },
   });
   await promise;
   assert.match(f.root.innerHTML, /已停止/);
   assert.match(f.root.innerHTML, /<button >继续<\/button>/);
+  assert.match(
+    f.root.innerHTML,
+    /class="hint">该角色今日额度：已用 3 \/ 3 次（管理员不占额度、不受限制）/,
+  );
   assert.doesNotMatch(f.root.innerHTML, /从新工作区开始/);
+  const zero = vm.runInContext(
+    "loadProjectWork(root,'agent-a','project-a',()=>true)",
+    f.sandbox,
+  );
+  f.pending[1].resolve({
+    canSubmit: true,
+    supported: true,
+    dailyQuota: { day: "2027-01-15", used: 3, limit: 0, remaining: 0 },
+  });
+  await zero;
+  assert.match(
+    f.root.innerHTML,
+    /该角色今日额度：0 次（仅管理员可触发，不占额度）/,
+  );
+  assert.match(f.root.innerHTML, /<button >开始<\/button>/);
 });

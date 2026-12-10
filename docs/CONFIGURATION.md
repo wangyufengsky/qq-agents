@@ -12,7 +12,7 @@ DSH 明确拒绝普通聊天的内容后，管理台会显示该来源已暂停�
 
 每个角色可以在 `agents[].functionalAgents` 配置功能 Agent。字段省略时，现有主人格和 QQ 对话沿用原来的行为、提示和工具。定义键 `subject` 对应主人格（`kind: "subject"`），`qq` 对应普通 QQ 对话（`kind: "qq-dialogue"`）。两者可设置 `instructions`，并用可选的 `tools` 从当前授权的工具中进一步限缩。使用 DSH 且角色或后端指定了模型时，可以分别设置 `functionalAgents.qq.effort` 和 `functionalAgents.subject.effort`，例如 QQ 对话用 `low`、主人格用 `high`。请选模型目录实际支持的档位。省略时继承角色或后端的思考强度。修改这两项从下一回合生效，沿用已有 Session。 DSH 的选档接口也会保存当前 profile 的默认档位，同一 profile 新开的会话可能继承最近一次选择。
 
-个人项目的 `functionalAgents.work` 可省略。填写时设置 `kind` 为 `work`，可用 `backendId` 或 `model` 覆盖角色当前选择。`publicOnly` 固定为 `true`，材料仍须通过发起会话的来源校验。角色启用文件库后，个人项目可以直接派活。已准入 QQ 会话的派活名单使用角色的 `workRequesterIds`，未单独填写时沿用 `ownerIds`。DSH、Codex 和 Antigravity ACP 直接沿用角色现有登录在项目目录执行。工作可按需联网。参见 [个人项目工作验收](PROJECT-WORK-ACCEPTANCE.md)。
+个人项目的 `functionalAgents.work` 可省略。填写时设置 `kind` 为 `work`，可用 `backendId` 或 `model` 覆盖角色当前选择。`publicOnly` 固定为 `true`，材料仍须通过发起会话的来源校验。角色启用文件库后，可以在管理台、已准入的 QQ 会话、活跃的主人格和已开启的世界会话派活。DSH、Codex 和 Antigravity ACP 直接沿用角色现有登录在项目目录执行。工作可按需联网。参见 [个人项目工作验收](PROJECT-WORK-ACCEPTANCE.md)。
 
 `memory`（`kind: "memory"`）是记忆查证的可选角色定义。显式定义时须启用并指定带 `functionalAgentOnly: true` 的 DSH 后端；此后端使用 `qq-unified` 预设、固定回环地址和独立 DSH profile。未配置角色定义且只有一个带模型和提供方的专用后端时，开启记忆查证的角色可以自动选用它。QQ 定义可以显式通过 `delegatesTo` 缩小委托范围。DSH 会把选模型操作保存为当前 profile 的默认值，所以不同端口仍须分别使用独立 profile。普通角色后端与委托后端须使用不同的 DSH 实例。每次委托都指定有效提供方和模型，`model` 与 `effort` 可覆盖专用后端的默认配置。记忆工具限 `memory_search`、`memory_read`、`memory_related`，实际仍取调用方权限与该范围的交集。查证预算通过 `onDemand.timeoutMs` 和 `onDemand.maxLookups` 缩小，默认分别为 10000 毫秒和 3 次。
 
@@ -189,9 +189,9 @@ Antigravity 可选 `cliReuse` 只适用于此后端：`enabled` 默认 `false`�
 
 「角色」页 → 配置角色。最常改的放在最上面：名称、QQ 账号、AI 后端、模型和思考强度，然后是群白名单、私聊白名单、AI 管理员 QQ、唤醒别名、唤醒方式和普通消息参与率。其余几组折叠在下面，标题旁写着当前状态：唤醒冷却与连发上限、人格与外形、回复失败与掉线提示、能力、语音转写、作息与静默、联网与 GitHub。
 
-- **群号、QQ 号和别名**以标签显示：输入后按回车或点“添加”，点 × 移除；输入了还没添加就离开输入框，也会加上。已保存的角色会从它见过的群和人里提供选项，新建的角色要保存并收到消息后才有选项。保存的仍是 `allow.groups`、`allow.users`、`ownerIds`、`workRequesterIds` 和 `aliases` 数组，格式不变；别名按空格和逗号分开。
+- **群号、QQ 号和别名**以标签显示：输入后按回车或点“添加”，点 × 移除；输入了还没添加就离开输入框，也会加上。已保存的角色会从它见过的群和人里提供选项，新建的角色要保存并收到消息后才有选项。保存的是 `allow.groups`、`allow.users`、`ownerIds` 和 `aliases` 数组；别名按空格和逗号分开。
 
-`agents[].workRequesterIds` 是个人项目的任务发布名单。空数组或缺省沿用 `ownerIds`。非空数组只授权其中的 QQ 号，适用于角色已准入的群聊和私聊。管理台、主人格与获准的世界对话可直接派活。角色需开启文件库并使用支持的本机后端。
+`agents[].workDailyLimit` 是角色的个人项目每日限额，默认 3，接受非负安全整数。在角色的「能力」中保存后立即对新提交生效，已有会话与工作继续运行。普通成员、主人格和会话自主提交跨项目、跨入口共用额度。按角色作息时区切换自然日，未配置时用主动行为时区，再回退到 `Asia/Shanghai`。填 0 时仅管理台或由当轮有效管理员发言发起的新任务可受理。QQ 管理员由角色 `ownerIds` 判定。升级时自动忽略旧字段 `workRequesterIds`。
 
 - **普通群白名单**保存即生效。加群时现有回合继续运行。删群时，只有该角色在失去准入的群里的回合和待处理唤醒会取消，其他群和私聊继续使用原 Session。群仍在全局「私聊模式群」名单中时，角色仍有准入。角色表单也会移除失去准入的群对应的记忆查证试点条目，之后加回群需另行配置试点。用完整配置编辑器时，请同时调整 `functionalAgents.memory.pilot.groups`。仍使用旧试点的角色移除最后一个试点群后，删除 `pilot` 即可关闭原试点。使用新开关的角色可将 `groups` 留空以保留语义和超时设置。
 - **模型**留空用后端的 `model`。输入时会提示后端默认模型和同一后端其他角色用的模型；运行模式下点“读取可用模型”，会读取后端的模型目录（与「连接」页的“读取模型目录”相同），隔离模式下不可用。
