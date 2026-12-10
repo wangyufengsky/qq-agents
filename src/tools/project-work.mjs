@@ -5,7 +5,7 @@ import { projectWorkTask } from "../core/project-work.mjs";
 const sourceEventId = z.string().min(1).max(200);
 export const projectWorkDefinitions = {
   project_work: [
-    "把本轮明确交代的工作交给个人项目执行器。submit 提供 projectId、instruction、requestId。主人私聊填写本轮可信来信的 sourceEventId，合并来信填 sourceEventIds。已开放的 QQ 群只接受获准操作者本轮单条直接来信，执行要求取该条来信原文。世界会话只接受当前现场管理员发言，sourceEventId 使用 heard: 后接事件序号，结果进居民私有收件箱。主人格在正式空闲回合可以自选一个启用工作的项目推进，省略 sourceEventId 并遵守预算。受限来源与已撤回原文不可派活。可提供获准 inputs 或用 parentRunId 续作。status 和 stop 只处理原入口工作，exitUnverified 时可用 stop 复核退场。QQ 文件按发起人的意图用 qq_send_file 和获准 fileId、name 交付；同内容不同名称分别登记。未知投递不可自动重发。",
+    "把本轮明确交代的工作交给个人项目执行器。submit 提供 projectId、instruction、requestId。主人私聊填写本轮可信来信的 sourceEventId，合并来信填 sourceEventIds。已开放的 QQ 群只接受获准操作者本轮单条直接来信，执行要求取该条来信原文。世界会话只接受当前现场管理员发言，sourceEventId 使用 heard: 后接事件序号，结果进居民私有收件箱。主人格在正式空闲回合可以自选一个启用工作的项目推进，省略 sourceEventId 并遵守预算。受限来源与已撤回原文不可派活。可提供获准 inputs 或用 parentRunId 续作。status 和 stop 只处理原入口工作。中断且 canStop 为 true 时，可用 stop 重试取消。中断后继续会使用新的工作区。QQ 文件按发起人的意图用 qq_send_file 和获准 fileId、name 交付；同内容不同名称分别登记。未知投递不可自动重发。",
     z.discriminatedUnion("action", [
       projectWorkTask.extend({
         action: z.literal("submit"),
@@ -52,19 +52,19 @@ export function projectWorkTool(
           latest: latest && {
             workId: latest.workId,
             state: latest.state,
-            exitUnverified: latest.exitUnverified,
+            canStop: latest.canStop,
           },
         }
       : {
           latest: latest && {
             workId: latest.workId,
             state: latest.state,
+            canStop: latest.canStop,
             summary: latest.summary,
             artifacts: latest.artifacts,
             artifactFailures: latest.artifactFailures,
             resetSession: latest.resetSession,
             deliveryState: latest.deliveryState,
-            exitUnverified: latest.exitUnverified,
             errorCode: latest.errorCode,
           },
         }),

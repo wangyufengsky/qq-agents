@@ -1,12 +1,21 @@
 // @ts-check
+import fs from "node:fs";
+import path from "node:path";
+import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
+import { NodeApiClient } from "../../vendor/dsh-qq/dsh-client.js";
+import { buildChildEnv } from "../core/child-env.mjs";
+import { resolveDshInstance } from "./dsh-discovery.mjs";
 import { CodexBackend } from "./codex.mjs";
 import { DshBackend } from "./dsh.mjs";
 import { OpenAIBackend } from "./openai.mjs";
 import { AntigravityBackend } from "./antigravity.mjs";
 import { CodexProjectWork } from "./project-work-codex.mjs";
-import { AcpProjectWork } from "./project-work-acp.mjs";
-import { DshProjectWork } from "./project-work-dsh.mjs";
-import { nativeProjectWorkRunner } from "./project-work-native.mjs";
+import { AcpProjectWork, ProjectWorkAcpRpc } from "./project-work-acp.mjs";
+import { DshProjectWork, stopDshProjectWork } from "./project-work-dsh.mjs";
+import {
+  localWorkProcess,
+  nativeProjectWorkRunner,
+} from "./project-work-native.mjs";
 
 export { BACKEND_CAPABILITIES, backendCapabilities } from "./capabilities.mjs";
 
@@ -14,21 +23,9 @@ export { BACKEND_CAPABILITIES, backendCapabilities } from "./capabilities.mjs";
  * @typedef {DshBackend | CodexBackend | OpenAIBackend | AntigravityBackend} Backend
  * @typedef {(config: import("./session-contract.mjs").BackendConfig,
  *   agent: import("./session-contract.mjs").BackendAgent, options?: any) => Backend} BackendFactory
- * @typedef {{backend:string, agentId:string, workId:string, attempt:number, executionOwner?:string}} ProjectWorkTarget
- * @typedef {{id:string, url:string, cwd:string}} ProjectWorkExecutor
- * @typedef {{name:"qq-agents", command:string, args:string[], env:{name:string,value:string}[], _meta?:object}} ProjectWorkAcpTool
- * @typedef {{rpc?: import("../../vendor/local-bridge/codex-rpc.mjs").CodexRpc, client?: import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient, cwd:string, permissionProfile?:string, executor?:ProjectWorkExecutor, acpTool?:ProjectWorkAcpTool, observeChecks?:(report:import("./project-work-native.mjs").ProjectWorkOptions["reportCheck"])=>()=>void}} ProjectWorkLease
- * @typedef {{signature:string, executionOwner?:string, tracksDshLaunch?:boolean, toolNetwork:"offline"|"shared", toolFilesystem:"project"|"shared", termination:"execution-unit"|"process-group"}} ProjectWorkQualification
- * @typedef {{
- *   qualify: (config: Parameters<BackendFactory>[0], agent: Parameters<BackendFactory>[1]) => ProjectWorkQualification | undefined,
- *   open: (target: ProjectWorkTarget, cwd: string, signal: AbortSignal, beforeDshLaunch?:()=>void) => Promise<ProjectWorkLease>,
- *   stopAndVerify: (target: ProjectWorkTarget, signal: AbortSignal) => Promise<boolean>,
- * }} ProjectWorkIsolation
  */
 export class BackendRegistry {
-  /** @param {{workIsolation?:ProjectWorkIsolation}} [options] */
-  constructor({ workIsolation = undefined } = {}) {
-    this.workIsolation = workIsolation;
+  constructor() {
     /** @type {Map<string, BackendFactory>} */
     this.factories = new Map(
       /** @type {[string, BackendFactory][]} */ ([
@@ -51,57 +48,86 @@ export class BackendRegistry {
     return factory(config, agent, options);
   }
 
-  /** @param {Parameters<BackendFactory>[0] & {type: string}} config @param {Parameters<BackendFactory>[1]} agent */
-  createProjectWork(config, agent) {
-    if (config.type === "dsh" && this.workIsolation)
-      return nativeProjectWorkRunner(
-        this.workIsolation,
-        config,
-        agent,
-        (/** @type {ProjectWorkLease} */ { client, cwd, observeChecks }) => {
-          if (!client || !observeChecks)
-            throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-          return new DshProjectWork(client, cwd, config.model, config.provider);
-        },
+  /**
+   * @param {Parameters<BackendFactory>[0]} config
+   * @param {Parameters<BackendFactory>[1]} agent
+   * @param {{root:string, reservedEndpoint?:(url:string)=>boolean, discoverDsh?:typeof resolveDshInstance}} options
+   */
+  createProjectWork(
+    config,
+    agent,
+    { root, reservedEndpoint, discoverDsh = resolveDshInstance },
+  ) {
+    if (config.type === "dsh") {
+      const client = async () =>
+        new NodeApiClient(
+          (await discoverDsh(config, reservedEndpoint)).url,
+          30000,
+          {},
+        );
+      const runner = nativeProjectWorkRunner(
+        "local-dsh",
+        async (cwd) =>
+          new DshProjectWork(
+            await client(),
+            cwd,
+            config.model,
+            config.provider,
+            config.effort,
+          ),
       );
-    const Session =
-      config.type === "codex"
-        ? CodexProjectWork
-        : config.type === "antigravity"
-          ? AcpProjectWork
-          : undefined;
-    if (!Session || !this.workIsolation) return undefined;
-    return nativeProjectWorkRunner(
-      this.workIsolation,
-      config,
-      agent,
-      (
-        /** @type {ProjectWorkLease} */ {
-          rpc,
-          cwd,
-          permissionProfile,
-          executor,
-          acpTool,
-          observeChecks,
+      return {
+        ...runner,
+        /** @param {string} sessionId @param {AbortSignal} signal @param {string} [cwd] */
+        async recover(sessionId, signal, cwd) {
+          await stopDshProjectWork(
+            await client(),
+            sessionId,
+            signal,
+            cwd && fs.existsSync(cwd) ? fs.realpathSync(cwd) : undefined,
+          );
         },
-      ) => {
-        if (
-          !rpc ||
-          (Session === CodexProjectWork
-            ? !executor
-            : !acpTool || !observeChecks)
-        )
-          throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-        return Session === CodexProjectWork
-          ? new CodexProjectWork(
-              rpc,
-              cwd,
-              config.model,
-              permissionProfile,
-              executor,
-            )
-          : new AcpProjectWork(rpc, cwd, config.model, acpTool);
-      },
-    );
+      };
+    }
+    if (config.type === "codex")
+      return nativeProjectWorkRunner("local-codex", (cwd) => {
+        const home = path.join(root, "codex", agent.id, "home");
+        fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+        const { rpc, close } = localWorkProcess(CodexRpc, {
+          command: config.command || "codex",
+          args: ["app-server", "--stdio"],
+          env: {
+            ...buildChildEnv("codex", config.env),
+            CODEX_HOME: home,
+          },
+          cwd,
+        });
+        return Object.assign(
+          new CodexProjectWork(rpc, cwd, config.model, config.effort),
+          { close },
+        );
+      });
+    if (config.type === "antigravity")
+      return nativeProjectWorkRunner("local-acp", (cwd) => {
+        const { rpc, close } = localWorkProcess(ProjectWorkAcpRpc, {
+          command: config.command || "agy",
+          args: [
+            "acp",
+            "--gemini-dir",
+            path.join(root, "antigravity", agent.id, "profile"),
+            "--app-data-dir",
+            "cli",
+            "--include-default-customizations=false",
+            "--disable-telemetry",
+          ],
+          env: buildChildEnv("antigravity"),
+          cwd,
+        });
+        return Object.assign(
+          new AcpProjectWork(rpc, cwd, config.model, config.effort),
+          { close },
+        );
+      });
+    return undefined;
   }
 }

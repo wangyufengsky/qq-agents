@@ -7,7 +7,7 @@ import {
   workDeferred,
 } from "./project-work-native.mjs";
 
-const preset = "qq-project-work";
+const preset = "standard";
 /** @typedef {Parameters<import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient["sessions"]["create"]>[0]["sessionId"]} NativeSessionId */
 
 /** @param {string} id @returns {NonNullable<NativeSessionId>} */
@@ -23,30 +23,81 @@ function value(response) {
   return response.result.value;
 }
 
+/** @param {any} snapshot @param {string} sessionId @param {string} [cwd] */
+function snapshotBusy(snapshot, sessionId, cwd) {
+  const { header, records, projections, hasMore } = snapshot;
+  const lanes = projections?.values?.inbox;
+  if (
+    header?.id !== sessionId ||
+    (cwd !== undefined && header.cwd !== cwd) ||
+    header.agentPreset !== preset ||
+    !Array.isArray(records) ||
+    !["next-turn", "next-step"].every((lane) => Array.isArray(lanes?.[lane]))
+  )
+    throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+  const terminal = records.findLast(({ event }) =>
+    ["turn/start", "turn/end"].includes(event.type),
+  )?.event.type;
+  // The tail can omit the start of a long, still active turn.
+  const complete =
+    hasMore === false || (hasMore === undefined && records.length === 0);
+  return (
+    terminal === "turn/start" ||
+    (!terminal && !complete) ||
+    lanes["next-turn"].length > 0 ||
+    lanes["next-step"].length > 0
+  );
+}
+
+/**
+ * @param {import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient} client
+ * @param {string} sessionId
+ * @param {AbortSignal} signal
+ * @param {string} [cwd]
+ */
+export async function stopDshProjectWork(client, sessionId, signal, cwd) {
+  const session = workSessionId(sessionId);
+  await client.stopSessionWork(session, { signal });
+  client.events.follow(session);
+  try {
+    // DSH can acknowledge cancellation before the old turn ends.
+    for await (const { payload } of client.events.mux({}, signal)) {
+      if (payload?.sessionId !== session) continue;
+      if (payload.type === "stream/error") {
+        if (payload.error?.code === "session/not-found") return;
+        break;
+      }
+      if (payload.type === "session/snapshot") {
+        if (!snapshotBusy(payload.snapshot, session, cwd)) return;
+        break;
+      }
+    }
+    throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+  } finally {
+    client.events.forget(session);
+  }
+}
+
 export class DshProjectWork {
+  busyResume = false;
+
   /**
    * @param {import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient} client
    * @param {string} cwd
    * @param {string} [model]
    * @param {string} [provider]
+   * @param {string} [effort]
    */
-  constructor(client, cwd, model, provider) {
+  constructor(client, cwd, model, provider, effort) {
     this.client = client;
     this.cwd = cwd;
     this.model = model;
     this.provider = provider;
+    this.effort = effort;
   }
 
   /** @param {AbortSignal} signal */
   async create(signal) {
-    const catalog = value(await this.client.agentPresets.list({}, signal));
-    if (
-      !catalog.presets?.some(
-        (/** @type {{id:string, broken?:boolean}} */ entry) =>
-          entry.id === preset && !entry.broken,
-      )
-    )
-      throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
     const { workspace } = value(
       await this.client.workspace.create({ path: this.cwd }, signal),
     );
@@ -95,29 +146,12 @@ export class DshProjectWork {
         }
         if (p.type === "session/snapshot") {
           if (dispatched) throw Error("PROJECT_WORK_RESULT_INVALID");
-          const { header, records, projections } = p.snapshot;
-          const lanes = projections?.values?.inbox;
-          const terminal =
-            Array.isArray(records) &&
-            records.findLast((/** @type {{event:{type:string}}} */ { event }) =>
-              ["turn/start", "turn/end"].includes(event.type),
-            )?.event.type;
-          if (
-            header?.id !== sessionId ||
-            header.cwd !== this.cwd ||
-            header.agentPreset !== preset ||
-            !Array.isArray(records) ||
-            !["next-turn", "next-step"].every((lane) =>
-              Array.isArray(lanes?.[lane]),
-            )
-          )
-            throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-          if (
-            terminal === "turn/start" ||
-            lanes["next-turn"].length ||
-            lanes["next-step"].length
-          ) {
-            if (resumed) throw projectWorkResumeRejected();
+          if (snapshotBusy(p.snapshot, sessionId, this.cwd)) {
+            if (resumed) {
+              this.busyResume = true;
+              options.onSession?.(sessionId);
+              throw projectWorkResumeRejected();
+            }
             throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
           }
           ready.resolve();
@@ -162,6 +196,7 @@ export class DshProjectWork {
             {
               sessionId,
               model: this.model,
+              reasoningEffort: this.effort || undefined,
               // The SDK derives the provider when it is omitted.
               provider: /** @type {string} */ (this.provider || undefined),
             },
@@ -175,6 +210,7 @@ export class DshProjectWork {
           throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
       }
       signal.throwIfAborted();
+      options.onSession?.(sessionId);
       dispatched = true;
       // Keep the real admission receipt even when the caller stops waiting.
       this.admission = this.client.sessions.prompt({
@@ -184,7 +220,6 @@ export class DshProjectWork {
       });
       value(await this.admission);
       const completed = await events;
-      await this.client.stopSessionWork(sessionId);
       this.completed = true;
       return completed;
     } finally {
@@ -195,9 +230,16 @@ export class DshProjectWork {
   }
 
   async interrupt() {
-    if (!this.completed && this.admission) {
-      await this.admission.catch(() => {});
-      await this.client.stopSessionWork(this.session);
+    const session = this.session;
+    if (!this.completed && session && (this.admission || this.busyResume)) {
+      await this.admission?.catch(() => {});
+      // A late admission must still get a fresh native cancellation budget.
+      await stopDshProjectWork(
+        this.client,
+        session,
+        AbortSignal.timeout(8000),
+        this.cwd,
+      );
     }
   }
 }

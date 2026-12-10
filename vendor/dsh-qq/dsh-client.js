@@ -451,6 +451,8 @@ export class NodeApiClient extends AbstractApiClient {
   }
 
   /**
+   * @param {string} sessionId
+   * @param {{signal?: AbortSignal, timeoutMs?: number}} [options]
    * 退役会话前先移除 pending inbox，再取消正在运行的 turn。
    * DSH 的 session/cancel 保留 inbox，archiveSession 只隐藏会话，均不能代替清队列。
    */

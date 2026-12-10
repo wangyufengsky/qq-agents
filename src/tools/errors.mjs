@@ -198,12 +198,12 @@ function safeFailure(error) {
     PROJECT_WORK_REQUEST_CONFLICT:
       "该 requestId 已用于另一项工作。先查询已有工作的状态，再用新的 requestId 提交不同工作。",
     PROJECT_WORK_BUSY:
-      "当前工作仍占用执行器。先查 status，若 exitUnverified 为 true，可用对应 workId 调用 stop 复核退场。",
+      "当前工作仍在执行。可先用 status 查看，等本轮结束或用 stop 停止。",
     PROJECT_WORK_AUTONOMY_LIMIT:
       "本项目的空闲轮次、时长或冷却条件尚未满足。等下次空闲，不要重试。",
     PROJECT_WORK_DISABLED: "请在管理台启用此个人项目的独立工作。",
     PROJECT_WORK_BACKEND_UNSUPPORTED:
-      "当前角色的原生后端没有通过隔离环境校验，请核对安装配置、版本和执行器资格。",
+      "检查角色是否使用 DSH、Codex 或 Antigravity，以及该后端是否正常运行。",
     PROJECT_WORK_RESULT_INVALID:
       "执行器结果不完整。先查看工作状态和工作区内已有文件，再决定是否续作。",
     PROJECT_WORK_ARTIFACT_LIMIT:

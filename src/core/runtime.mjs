@@ -155,7 +155,6 @@ export class Runtime {
     messageTiming = undefined,
     createDesktopHost = (runtime) => new DesktopHost(runtime),
     projectWorkRunner = undefined,
-    projectWorkReap = undefined,
   }) {
     Object.assign(this, {
       configStore,
@@ -222,9 +221,7 @@ export class Runtime {
       this.contexts.upgradeInstructions(a, self);
     }
     this.home = new HomeService(this);
-    this.projectWork = new ProjectWork(this, projectWorkRunner, {
-      reap: projectWorkReap,
-    });
+    this.projectWork = new ProjectWork(this, projectWorkRunner);
     this.homeSocial = new HomeSocialArchive(this);
     this.qzoneApprovals = new QzoneApprovals(this);
     this.banter = new BanterCoordinator({

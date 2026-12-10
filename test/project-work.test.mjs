@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -15,8 +18,14 @@ import { semanticInputVersion } from "../src/memory/input-state.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
-import { buildChildEnv } from "../src/core/child-env.mjs";
-import { projectWorkResult } from "../src/backends/project-work-native.mjs";
+import {
+  nativeProjectWorkRunner,
+  projectWorkResult,
+} from "../src/backends/project-work-native.mjs";
+import {
+  DshProjectWork,
+  stopDshProjectWork,
+} from "../src/backends/project-work-dsh.mjs";
 import {
   finalizeMcpOutput,
   toolOutputText,
@@ -31,7 +40,7 @@ async function workFixture(t, run, options = {}) {
   if (options.dsh) cfg.backends[0].type = "dsh";
   cfg.agents[0].files.enabled = true;
   cfg.agents[0].ownerIds = ["30000"];
-  const { runtime, root } = fixture(t, { cfg });
+  const { runtime, root } = fixture(t, { cfg, run: options.model });
   runtime.files = new FileStore(path.join(root, "files"));
   const runner = {
     signature: "test",
@@ -239,106 +248,76 @@ test("expiry stops the attempt and registers a distinct timeout result", async (
   }
 });
 
-test("unconfirmed quiescence keeps the writer occupied across restart", async (t) => {
-  const began = Promise.withResolvers();
-  const f = await workFixture(
-    t,
-    () => {
-      began.resolve();
-      return new Promise(() => {});
-    },
-    { runner: { quiesce: async () => false } },
-  );
-  const { workId } = f.submit("first");
-  await began.promise;
-  f.service.stop(f.origin, f.project.id, workId);
-  await f.settle();
-  const restarted = new ProjectWork(f.runtime, () => f.runner);
-  const origin = restarted.consoleOrigin(f.origin.agentId);
-  const task = {
-    projectId: f.project.id,
-    instruction: "再次执行",
-    parentRunId: workId,
-    requestId: "after",
-  };
-  await restarted.recover();
-  assert.throws(() => restarted.submit(origin, task), /PROJECT_WORK_BUSY/);
-  f.runner.quiesce = async () => true;
-  f.runner.run = async () => ({ summary: "完成。" });
-  await restarted.recover();
-  assert.notEqual(restarted.submit(origin, task).workId, workId);
-  await f.settle();
-});
-
-test("DSH crash recovery releases preparation and holds launch or legacy records without an exit receipt", async (t) => {
-  for (const executionPhase of ["preparing", "launching", undefined]) {
-    await t.test(executionPhase ?? "legacy", async (t) => {
-      let probes = 0;
-      const runner = {
-        signature: "dsh-fixture",
-        async run() {
-          return { summary: "执行完成" };
-        },
-        async quiesce() {
-          probes++;
-          return false;
-        },
-      };
-      const f = await workFixture(t, runner.run, { runner, dsh: true });
-      const { agentId } = f.origin;
-      const { signature } = f.service.backend(agentId);
-      const workId = randomUUID();
-      const { run } = f.service.store.admit({
-        workId,
-        projectId: f.project.id,
-        agentId,
-        origin: f.origin,
-        originKey: f.service.key(f.origin),
-        requestId: "before-crash",
-        requestHash: "fixture",
-        configSignature: signature,
-        backend: "dsh",
-        attempt: 1,
-        createdAt: f.runtime.now(),
-        state: "queued",
-        deliveryState: "none",
-        readSet: [],
-        inputReceipts: [],
-      });
-      assert.ok(
-        f.service.store.update(
-          { ...run, state: "running", executionPhase },
-          { from: "queued", occupied: true },
-        ),
-      );
-      const restarted = new ProjectWork(f.runtime, () => runner);
-      await restarted.recover();
-      const recovered = restarted.store.get(agentId, workId);
-      const prepared = executionPhase === "preparing";
-      assert.equal(recovered.occupied, !prepared);
-      assert.equal(recovered.state, prepared ? "stopped" : "interrupted");
-      assert.equal(probes, prepared ? 0 : 1);
-      const other = f.identity.saveProject(
-        { title: "新项目", why: "测试角色占用" },
-        { now: f.runtime.now() },
-      );
-      const origin = restarted.consoleOrigin(agentId);
-      restarted.setEnabled(origin, other.id, true, other.revision);
-      const submit = () =>
-        restarted.submit(origin, {
-          projectId: other.id,
-          instruction: "继续另一项工作",
-          requestId: "after-crash",
+test("restart marks work interrupted, never replays it, and clears the writer", async (t) => {
+  for (const nativeSession of [undefined, "session-fixture"]) {
+    await t.test(
+      nativeSession ? "local DSH session" : "legacy record",
+      async (t) => {
+        const stopped = [];
+        let executions = 0;
+        const runner = {
+          signature: "dsh-fixture",
+          async run() {
+            executions++;
+            return { summary: "执行完成" };
+          },
+          async quiesce() {},
+          async recover(session) {
+            stopped.push(session);
+          },
+        };
+        const f = await workFixture(t, runner.run, { runner, dsh: true });
+        const { agentId } = f.origin;
+        const { signature } = f.service.backend(agentId);
+        const workId = randomUUID();
+        const { run } = f.service.store.admit({
+          workId,
+          projectId: f.project.id,
+          agentId,
+          origin: f.origin,
+          originKey: f.service.key(f.origin),
+          requestId: "before-crash",
+          requestHash: "fixture",
+          configSignature: signature,
+          backend: "dsh",
+          attempt: 1,
+          createdAt: f.runtime.now(),
+          state: "queued",
+          deliveryState: "none",
+          readSet: [],
+          inputReceipts: [],
         });
-      if (prepared) {
-        runner.quiesce = async () => true;
+        assert.ok(
+          f.service.store.update(
+            { ...run, state: "running", nativeSession },
+            { from: "queued", occupied: true },
+          ),
+        );
+        const restarted = new ProjectWork(f.runtime, () => runner);
+        await restarted.recover();
+        const recovered = restarted.store.get(agentId, workId);
+        assert.equal(recovered.occupied, false);
+        assert.equal(recovered.state, "interrupted");
+        assert.equal(executions, 0);
+        assert.deepEqual(stopped, nativeSession ? [nativeSession] : []);
+        const other = f.identity.saveProject(
+          { title: "新项目", why: "测试角色占用" },
+          { now: f.runtime.now() },
+        );
+        const origin = restarted.consoleOrigin(agentId);
+        restarted.setEnabled(origin, other.id, true, other.revision);
+        const submit = () =>
+          restarted.submit(origin, {
+            projectId: other.id,
+            instruction: "继续另一项工作",
+            requestId: "after-crash",
+          });
         const next = submit();
         await f.settle();
         assert.equal(restarted.store.get(agentId, next.workId).state, "done");
-      } else {
-        assert.throws(submit, /PROJECT_WORK_BUSY/);
-      }
-    });
+        assert.equal(executions, 1);
+      },
+    );
   }
 });
 
@@ -363,6 +342,127 @@ test("a rejected native resume falls back only before input admission", async (t
   );
   assert.equal(new Set(calls.map(({ cwd }) => cwd)).size, 1);
   assert.equal(f.read().resetSession, true);
+});
+
+test("a busy DSH resume cannot dispatch a replacement into the old workspace before it is idle", async (t) => {
+  for (const outcome of ["idle", "cancel failed", "still busy"]) {
+    await t.test(outcome, async (t) => {
+      const sessions = new Map();
+      const prompts = [];
+      const cancellations = [];
+      const ok = (value) => ({ result: { ok: true, value } });
+      let busySession;
+      const runner = nativeProjectWorkRunner("dsh-resume-fixture", (cwd) => {
+        const prompt = Promise.withResolvers();
+        let followed;
+        return new DshProjectWork(
+          {
+            workspace: {
+              create: async () => ok({ workspace: { workspaceId: "work" } }),
+            },
+            sessions: {
+              async create({ sessionId }) {
+                sessions.set(sessionId, cwd);
+                return ok({ sessionId });
+              },
+              async prompt(args) {
+                prompts.push({ sessionId: args.sessionId, cwd });
+                prompt.resolve(args.content);
+                return ok({ accepted: true });
+              },
+            },
+            events: {
+              follow: (id) => (followed = id),
+              forget() {},
+              async *mux(_args, signal) {
+                const busy = followed === busySession;
+                const frame = (type, fields) => ({
+                  payload: { type, sessionId: followed, ...fields },
+                });
+                yield frame("session/snapshot", {
+                  snapshot: {
+                    header: {
+                      id: followed,
+                      cwd: sessions.get(followed),
+                      agentPreset: "standard",
+                    },
+                    records: busy ? [{ event: { type: "turn/start" } }] : [],
+                    projections: {
+                      values: {
+                        inbox: {
+                          "next-turn": busy ? ["queued"] : [],
+                          "next-step": [],
+                        },
+                      },
+                    },
+                  },
+                });
+                if (busy || signal.aborted) return;
+                const content = await prompt.promise;
+                const event = (type, data) =>
+                  frame("session/event", {
+                    event: { type, data: { turn: 1, ...data } },
+                  });
+                yield event("turn/start", {});
+                yield event("user/message", {
+                  source: { kind: "user" },
+                  content,
+                });
+                yield event("assistant/message", {
+                  message: {
+                    content: [
+                      {
+                        type: "text",
+                        text: '{"summary":"完成","artifacts":[]}',
+                      },
+                    ],
+                  },
+                });
+                yield event("turn/end", { reason: { kind: "completed" } });
+              },
+            },
+            async stopSessionWork(id, { signal }) {
+              signal.throwIfAborted();
+              cancellations.push(id);
+              if (outcome === "cancel failed")
+                throw Error("PROVIDER_UNAVAILABLE");
+              if (outcome === "idle") busySession = undefined;
+              return { removed: 1 };
+            },
+          },
+          cwd,
+        );
+      });
+      const f = await workFixture(t, runner.run, { runner, dsh: true });
+      const first = f.submit("first");
+      await f.settle();
+      const [original] = prompts;
+      assert.equal(f.read().state, "done");
+      busySession = original.sessionId;
+
+      const resumed = f.submit("resume", { parentRunId: first.workId });
+      await f.settle();
+      assert.deepEqual(cancellations, [original.sessionId]);
+      if (outcome === "idle") {
+        assert.equal(f.read().state, "done");
+        assert.equal(f.read().resetSession, true);
+        assert.equal(prompts.length, 2);
+        assert.notEqual(prompts[1].sessionId, original.sessionId);
+        assert.equal(prompts[1].cwd, original.cwd);
+      } else {
+        assert.deepEqual(prompts, [original]);
+        assert.equal(f.read().state, "interrupted");
+        assert.equal(f.read().canStop, true);
+        const record = f.service.store.get(f.origin.agentId, resumed.workId);
+        assert.equal(record.nativeSession, original.sessionId);
+        f.submit("continue", { parentRunId: resumed.workId });
+        await f.settle();
+        assert.equal(f.read().state, "done");
+        assert.equal(prompts.length, 2);
+        assert.notEqual(prompts[1].cwd, original.cwd);
+      }
+    });
+  }
 });
 
 test("artifact snapshots reject traversal, symlinks, hard links, sensitive names and size", async (t) => {
@@ -425,20 +525,6 @@ test("project work has no ordinary or protected bridge tools", async (t) => {
   assert.equal(
     sourceClass(runtime, { agentId: role.id }, "@project-work:fixture"),
     "project-work",
-  );
-});
-
-test("project work never receives proxy or credential environment mappings", () => {
-  const parent = {
-    PATH: "fixture",
-    HTTPS_PROXY: "fixture",
-    OPENAI_API_KEY: "fixture",
-  };
-  const env = buildChildEnv("work", {}, { parent });
-  assert.deepEqual({ ...env }, { PATH: "fixture" });
-  assert.throws(
-    () => buildChildEnv("work", { ROLE_SECRET: "OPENAI_API_KEY" }, { parent }),
-    /INVALID_CHILD_ENV_MAPPING/,
   );
 });
 
@@ -1179,36 +1265,451 @@ test("pause or file permission revocation seals a turn even after immediate resu
   }
 });
 
-test("an unverified stop stays occupied and can be verified in the running service", async (t) => {
+test("an unacknowledged cancellation keeps its session available for explicit retry", async (t) => {
   const began = Promise.withResolvers();
+  const retried = [];
+  let calls = 0;
   const f = await workFixture(
     t,
-    () => {
-      began.resolve();
+    ({ cwd, onSession }) => {
+      if (calls++) return { summary: "第二轮完成。" };
+      fs.writeFileSync(path.join(cwd, "clock.html"), "partial");
+      onSession("native-stop-fixture");
+      began.resolve(cwd);
       return new Promise(() => {});
     },
-    { runner: { quiesce: async () => false } },
+    {
+      runner: {
+        async quiesce() {
+          if (calls === 1) throw Error("PROVIDER_UNAVAILABLE");
+        },
+        async recover(session) {
+          retried.push(session);
+        },
+      },
+    },
   );
   const { workId } = f.submit("stop");
-  await began.promise;
-  await f.runtime.pause("all", true);
+  const cwd = await began.promise;
+  f.service.stop(f.origin, f.project.id, workId);
   await f.settle();
-  assert.equal(f.read().exitUnverified, true);
+  assert.equal(f.read().state, "interrupted");
   assert.equal(f.read().canStop, true);
-  await f.runtime.pause("all", false);
-  assert.throws(() => f.submit("still-busy"), /PROJECT_WORK_BUSY/);
-  assert.equal(
-    (await f.service.stop(f.origin, f.project.id, workId)).exitUnverified,
-    true,
-  );
-  f.runner.quiesce = async () => true;
-  assert.equal(
-    (await f.service.stop(f.origin, f.project.id, workId)).exitUnverified,
-    false,
-  );
-  assert.equal(f.read().exitUnverified, false);
+  const retry = await f.service.stop(f.origin, f.project.id, workId);
+  assert.equal(retry.stopping, false);
+  assert.deepEqual(retried, ["native-stop-fixture"]);
   assert.equal(f.read().canStop, false);
-  assert.equal(f.read().state, "stopped");
+  assert.equal(
+    fs.readFileSync(path.join(cwd, "clock.html"), "utf8"),
+    "partial",
+  );
+  f.submit("next", { parentRunId: workId });
+  await f.settle();
+  assert.equal(f.read().state, "done");
+});
+
+async function waitUntil(check) {
+  const deadline = AbortSignal.timeout(20000);
+  while (!check()) await delay(20, undefined, { signal: deadline });
+}
+
+test("an admitted DSH turn must be idle before stopped work can reuse its directory", async (t) => {
+  const cases = [
+    { trigger: "stop", idle: true },
+    { trigger: "stop", idle: false },
+    { trigger: "stop", idle: false, truncated: true },
+    { trigger: "stop", idle: false, truncated: true, omitPaging: true },
+    { trigger: "stop", idle: true, truncated: true },
+    { trigger: "timeout", idle: false },
+    { trigger: "revoke", idle: false },
+  ];
+  for (const { trigger, idle, truncated, omitPaging } of cases) {
+    const page = omitPaging ? "without paging metadata" : "truncated";
+    const state = idle ? "idle" : "still active";
+    const name = `${trigger}, ${state}${truncated ? `, ${page}` : ""}`;
+    await t.test(name, async (t) => {
+      const admitted = Promise.withResolvers();
+      const cancelled = [];
+      const confirmed = [];
+      const runs = [];
+      const ok = (value) => ({ result: { ok: true, value } });
+      let session;
+      let sessionIdle = idle;
+      let adapter;
+      const dsh = nativeProjectWorkRunner("dsh-stop-fixture", (cwd) => {
+        const client = {
+          workspace: {
+            create: async () => ok({ workspace: { workspaceId: "work" } }),
+          },
+          sessions: {
+            async create({ sessionId }) {
+              session = sessionId;
+              return ok({ sessionId });
+            },
+            async prompt({ sessionId }) {
+              fs.writeFileSync(path.join(cwd, "partial.txt"), "old work");
+              admitted.resolve(sessionId);
+              return ok({ accepted: true });
+            },
+          },
+          events: {
+            follow() {},
+            forget() {},
+            async *mux(_args, signal) {
+              const checking = cancelled.includes(session);
+              if (checking) confirmed.push(session);
+              const records = [];
+              if (checking) {
+                if (truncated)
+                  for (let i = 0; i < 200; i++)
+                    records.push({ event: { type: "assistant/message" } });
+                if (truncated && sessionIdle)
+                  records.push({ event: { type: "turn/end" } });
+                if (!truncated && !sessionIdle)
+                  records.push({ event: { type: "turn/start" } });
+              }
+              yield {
+                payload: {
+                  type: "session/snapshot",
+                  sessionId: session,
+                  snapshot: {
+                    header: { id: session, cwd, agentPreset: "standard" },
+                    records,
+                    ...(checking && !omitPaging && { hasMore: !!truncated }),
+                    projections: {
+                      values: { inbox: { "next-turn": [], "next-step": [] } },
+                    },
+                  },
+                },
+              };
+              if (!signal.aborted) await once(signal, "abort");
+            },
+          },
+          async stopSessionWork(id, { signal }) {
+            signal.throwIfAborted();
+            cancelled.push(id);
+            return { removed: 0 };
+          },
+        };
+        adapter = new DshProjectWork(client, cwd);
+        return adapter;
+      });
+      const runner = {
+        ...dsh,
+        run(options) {
+          runs.push({ cwd: options.cwd, session: options.session });
+          return runs.length === 1 ? dsh.run(options) : { summary: "完成" };
+        },
+        recover(id, signal, cwd) {
+          const realCwd = fs.realpathSync(cwd);
+          assert.equal(realCwd, runs[0].cwd);
+          return stopDshProjectWork(adapter.client, id, signal, realCwd);
+        },
+      };
+      const f = await workFixture(t, runner.run, { dsh: true, runner });
+      if (trigger === "timeout") t.mock.timers.enable({ apis: ["setTimeout"] });
+      const first = f.submit("first");
+      const oldSession = await admitted.promise;
+      const { agentId } = f.origin;
+      if (trigger === "stop")
+        f.service.stop(f.origin, f.project.id, first.workId);
+      if (trigger === "timeout") t.mock.timers.tick(f.service.timeoutMs);
+      if (trigger === "revoke") {
+        const policy = f.runtime.agent(agentId).files;
+        for (const enabled of [false, true])
+          await f.runtime.changeFilePermissions(
+            agentId,
+            { ...policy, enabled },
+            f.runtime.configStore.revision,
+          );
+      }
+      await f.settle();
+      assert.deepEqual(cancelled, [oldSession]);
+      assert.deepEqual(confirmed, [oldSession]);
+      const stopped = f.service.store.get(agentId, first.workId);
+      assert.equal(stopped.state, idle ? "stopped" : "interrupted");
+      assert.equal(stopped.nativeSession, idle ? undefined : oldSession);
+      assert.equal(stopped.occupied, false);
+      f.submit("continue", { parentRunId: first.workId });
+      await f.settle();
+      assert.equal(f.read().state, "done");
+      assert.equal(runs.length, 2);
+      assert.equal(runs[1].session, undefined);
+      assert.equal(runs[1].cwd === runs[0].cwd, idle);
+      assert.equal(
+        fs.readFileSync(path.join(runs[0].cwd, "partial.txt"), "utf8"),
+        "old work",
+      );
+      assert.equal(fs.existsSync(path.join(runs[1].cwd, "partial.txt")), idle);
+      if (trigger === "stop" && !idle) {
+        const retry = () =>
+          f.service.stop(f.origin, f.project.id, first.workId);
+        assert.equal((await retry()).stopping, true);
+        assert.equal(
+          f.service.store.get(agentId, first.workId).nativeSession,
+          oldSession,
+        );
+        sessionIdle = true;
+        assert.equal((await retry()).stopping, false);
+        assert.equal(
+          f.service.store.get(agentId, first.workId).nativeSession,
+          undefined,
+        );
+      }
+    });
+  }
+});
+
+test(
+  "a delayed DSH admission is cancelled on its own session after the project is interrupted",
+  { concurrency: 2 },
+  async (t) => {
+    await Promise.all(
+      ["stop", "recall"].map((action) =>
+        t.test(action, async (t) => {
+          const prompt = Promise.withResolvers();
+          const receipt = Promise.withResolvers();
+          const cancellations = [];
+          const chatTurns = [];
+          const ok = (value) => ({ result: { ok: true, value } });
+          let workSession;
+          const runner = nativeProjectWorkRunner("dsh-local-fixture", (cwd) => {
+            const client = {
+              workspace: {
+                create: async () => ok({ workspace: { workspaceId: "work" } }),
+              },
+              sessions: {
+                create: async ({ sessionId }) => {
+                  workSession = sessionId;
+                  return ok({ sessionId });
+                },
+                prompt: async ({ sessionId }) => {
+                  prompt.resolve(sessionId);
+                  return receipt.promise;
+                },
+              },
+              events: {
+                follow() {},
+                forget() {},
+                async *mux(_args, signal) {
+                  yield {
+                    payload: {
+                      type: "session/snapshot",
+                      sessionId: workSession,
+                      snapshot: {
+                        header: {
+                          id: workSession,
+                          cwd,
+                          agentPreset: "standard",
+                        },
+                        records: [],
+                        projections: {
+                          values: {
+                            inbox: { "next-turn": [], "next-step": [] },
+                          },
+                        },
+                      },
+                    },
+                  };
+                  if (!signal.aborted) await once(signal, "abort");
+                },
+              },
+              async stopSessionWork(id, { signal }) {
+                signal.throwIfAborted();
+                cancellations.push(id);
+              },
+            };
+            return new DshProjectWork(client, cwd);
+          });
+          const f = await workFixture(t, runner.run, {
+            runner,
+            dsh: true,
+            model: async ({ conversation }) => chatTurns.push(conversation),
+          });
+          const { agentId } = f.origin;
+          const conversation = "private:30000";
+          f.runtime.conversations.request = () => ({ queued: true });
+          const archived = f.runtime.memory.bind(agentId).append({
+            conversation,
+            connectionId: "qq-0",
+            kind: "message.received",
+            direction: "in",
+            status: "observed",
+            origin: "live",
+            body: "写时钟",
+            senderId: "30000",
+            messageId: "91001",
+            dedupe: "late-work-request",
+            payload: { trustedInput: true, accountId: "10000" },
+          });
+          const ctx = f.runtime.makeContext(agentId, conversation);
+          f.runtime.contexts.seen(
+            ctx,
+            f.runtime.memory
+              .bind(agentId)
+              .conversation({ conversation }, conversation).items,
+          );
+          const origin = f.service.qqOrigin(ctx, archived.id);
+          const { workId } = f.service.submit(origin, {
+            projectId: f.project.id,
+            instruction: "写时钟",
+            requestId: "late-native-admission",
+          });
+          const id = await prompt.promise;
+          try {
+            if (action === "stop") f.service.stop(origin, f.project.id, workId);
+            else {
+              f.runtime.memory.db
+                .prepare("UPDATE events SET status='recalled' WHERE id=?")
+                .run(archived.id);
+              f.service.recheck();
+            }
+            await f.runtime.wake(agentId, conversation);
+            assert.deepEqual(chatTurns, [conversation]);
+            await waitUntil(
+              () =>
+                f.service.store.get(agentId, workId).state === "interrupted",
+            );
+            const run = f.service.store.get(agentId, workId);
+            assert.equal(run.occupied, false);
+            assert.equal(run.nativeSession, id);
+            assert.deepEqual(cancellations, []);
+          } finally {
+            receipt.resolve(ok({ accepted: true }));
+            await f.settle();
+          }
+          assert.deepEqual(cancellations, [id]);
+          assert.equal(
+            f.service.store.get(agentId, workId).nativeSession,
+            undefined,
+          );
+          assert.deepEqual(f.service.store.get(agentId, workId).artifacts, []);
+        }),
+      ),
+    );
+  },
+);
+
+test("restart continues in a new cwd while a detached project writer can still write", async (t) => {
+  const f = await workFixture(t, ({ cwd }) => {
+    fs.writeFileSync(path.join(cwd, "clock.html"), "new");
+    return { artifacts: ["clock.html"] };
+  });
+  const { agentId } = f.origin;
+  const { workId: first } = f.submit("first");
+  await f.settle();
+  const previous = f.service.store.get(agentId, first);
+  const oldCwd = f.service.cwd(previous);
+  const workId = randomUUID();
+  const { run } = f.service.store.admit({
+    ...previous,
+    workId,
+    parentRunId: first,
+    requestId: "crashed",
+    state: "queued",
+    occupied: true,
+    deliveryState: "none",
+  });
+  assert(
+    f.service.store.update(
+      { ...run, state: "running" },
+      {
+        from: "queued",
+        occupied: true,
+      },
+    ),
+  );
+  const gate = path.join(f.root, "permit-old-write");
+  const ready = path.join(f.root, "old-writer-ready");
+  const done = path.join(f.root, "old-writer-done");
+  const marker = path.join(oldCwd, "late.txt");
+  const writer = path.join(f.root, "old-writer.cjs");
+  fs.writeFileSync(
+    writer,
+    `const fs = require("node:fs");
+    const gate = ${JSON.stringify(gate)};
+    const poll = setInterval(() => {
+      if (!fs.existsSync(gate)) return;
+      const action = fs.readFileSync(gate, "utf8");
+      if (!action) return;
+      if (action === "write") fs.writeFileSync("late.txt", "old writer");
+      fs.writeFileSync(${JSON.stringify(done)}, "");
+      clearInterval(poll);
+    }, 15);
+    setTimeout(() => process.exit(1), 90000).unref();
+    fs.writeFileSync(${JSON.stringify(ready)}, "");`,
+  );
+  fs.writeFileSync(
+    path.join(oldCwd, "app-server"),
+    `const {spawn} = require("node:child_process");
+    const fs = require("node:fs");
+    const lines = require("node:readline").createInterface({input: process.stdin});
+    lines.once("line", (line) => {
+      const req = JSON.parse(line);
+      const child = spawn(process.execPath, [${JSON.stringify(writer)}], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      child.unref();
+      const poll = setInterval(() => {
+        if (!fs.existsSync(${JSON.stringify(ready)})) return;
+        clearInterval(poll);
+        console.log(JSON.stringify({id: req.id, result: {}}));
+      }, 15);
+    });`,
+  );
+  const launcher = new URL(
+    "../src/backends/project-work-native.mjs",
+    import.meta.url,
+  ).href;
+  const protocol = new URL(
+    "../vendor/local-bridge/codex-rpc.mjs",
+    import.meta.url,
+  ).href;
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { localWorkProcess } from ${JSON.stringify(launcher)};
+    import { CodexRpc } from ${JSON.stringify(protocol)};
+    const {rpc} = localWorkProcess(CodexRpc, {
+      cwd:${JSON.stringify(fs.realpathSync(oldCwd))}, command:process.execPath,
+      args:["app-server"], env:process.env
+    });
+    await rpc.start();
+    process.exit(0);`,
+    ],
+    { stdio: "ignore" },
+  );
+  try {
+    assert.deepEqual(await once(child, "exit"), [0, null]);
+    assert(fs.existsSync(ready));
+    assert.equal(fs.existsSync(marker), false);
+    const reopened = new ProjectWork(f.runtime, () => f.runner);
+    await reopened.recover();
+    const origin = reopened.consoleOrigin(agentId);
+    const result = reopened.submit(origin, {
+      projectId: f.project.id,
+      parentRunId: workId,
+      instruction: "续作",
+      requestId: "after-bridge-exit",
+    });
+    await f.settle();
+    const continued = reopened.store.get(agentId, result.workId);
+    const newCwd = reopened.cwd(continued);
+    assert.notEqual(newCwd, oldCwd);
+    assert.equal(continued.resetSession, true);
+    assert.equal(continued.state, "done");
+    fs.writeFileSync(gate, "write");
+    await waitUntil(() => fs.existsSync(done));
+    assert.equal(fs.readFileSync(marker, "utf8"), "old writer");
+    assert.equal(fs.existsSync(path.join(newCwd, "late.txt")), false);
+  } finally {
+    if (!fs.existsSync(gate)) fs.writeFileSync(gate, "stop");
+    if (fs.existsSync(ready)) await waitUntil(() => fs.existsSync(done));
+  }
 });
 
 test("a download may hold the role file lock while one native run finishes", async (t) => {

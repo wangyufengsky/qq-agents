@@ -6,32 +6,9 @@ import {
   workDeferred,
 } from "./project-work-native.mjs";
 
-export const codexWorkProfile = {
-  "features.shell_tool": true,
-  "features.multi_agent": false,
-  "features.plugins": false,
-  "features.memories": false,
-  "features.skill_search": false,
-  "features.js_repl": false,
-  "features.code_mode": false,
-  "tools.view_image": false,
-  "apps._default.enabled": false,
-  project_doc_max_bytes: 0,
-  web_search: "disabled",
-  "sandbox_workspace_write.network_access": false,
-  "sandbox_workspace_write.exclude_slash_tmp": true,
-  "sandbox_workspace_write.exclude_tmpdir_env_var": true,
-};
-
 /** @param {string} cwd */
 export function codexWorkSandbox(cwd) {
-  return {
-    type: "workspaceWrite",
-    writableRoots: [cwd],
-    networkAccess: false,
-    excludeSlashTmp: true,
-    excludeTmpdirEnvVar: true,
-  };
+  return { type: "workspaceWrite", writableRoots: [cwd], networkAccess: true };
 }
 
 export class CodexProjectWork {
@@ -39,65 +16,36 @@ export class CodexProjectWork {
    * @param {import("../../vendor/local-bridge/codex-rpc.mjs").CodexRpc} rpc
    * @param {string} cwd
    * @param {string} [model]
-   * @param {string} [permissionProfile]
-   * @param {import("./index.mjs").ProjectWorkExecutor} [executor]
+   * @param {string} [effort]
    */
-  constructor(rpc, cwd, model, permissionProfile, executor) {
+  constructor(rpc, cwd, model, effort) {
     this.rpc = rpc;
     this.cwd = cwd;
     this.model = model;
-    this.permissionProfile = permissionProfile;
-    this.executor = executor;
+    this.effort = effort;
     rpc.on("request", ({ id }) => rpc.reject(id));
   }
 
   /** @param {string} [session] */
   async open(session) {
     await this.rpc.start();
-    if (this.executor) {
-      const { id, url, cwd } = this.executor;
-      const endpoint = URL.parse(url);
-      if (
-        this.permissionProfile ||
-        !endpoint ||
-        endpoint.protocol !== "ws:" ||
-        !["127.0.0.1", "[::1]"].includes(endpoint.hostname) ||
-        endpoint.username ||
-        endpoint.password ||
-        endpoint.search ||
-        endpoint.hash ||
-        !/^[a-zA-Z0-9-]{1,80}$/.test(id) ||
-        !cwd.startsWith("/")
-      )
-        throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-      await this.rpc.request("environment/add", {
-        environmentId: id,
-        execServerUrl: endpoint.href,
-        connectTimeoutMs: 5000,
-      });
-      this.environments = [{ environmentId: id, cwd }];
-    }
     const effective = await this.rpc.request("config/read", {
       cwd: this.cwd,
       includeLayers: false,
     });
     if (!effective?.config || typeof effective.config !== "object")
       throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-    if (
-      this.permissionProfile &&
-      effective.config.default_permissions !== this.permissionProfile
-    )
-      throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
     const servers = effective.config.mcp_servers ?? {};
     if (typeof servers !== "object" || Array.isArray(servers))
       throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
     const parameters = {
       cwd: this.cwd,
-      ...(this.permissionProfile ? {} : { sandbox: "workspace-write" }),
+      sandbox: "workspace-write",
       approvalPolicy: "never",
       ...(this.model && { model: this.model }),
       config: {
-        ...codexWorkProfile,
+        "features.shell_tool": true,
+        "sandbox_workspace_write.network_access": true,
         mcp_servers: Object.fromEntries(
           Object.keys(servers).map((name) => [name, { enabled: false }]),
         ),
@@ -111,10 +59,7 @@ export class CodexProjectWork {
             threadId: session,
             excludeTurns: true,
           })
-        : await this.rpc.request("thread/start", {
-            ...parameters,
-            ...(this.environments && { environments: this.environments }),
-          });
+        : await this.rpc.request("thread/start", parameters);
     } catch (error) {
       if (
         session &&
@@ -135,14 +80,7 @@ export class CodexProjectWork {
       opened.thread?.cwd !== this.cwd ||
       opened.approvalPolicy !== "never" ||
       opened.sandbox?.type !== "workspaceWrite" ||
-      opened.sandbox.networkAccess !== false ||
-      (!this.permissionProfile &&
-        (!opened.sandbox.excludeSlashTmp ||
-          !opened.sandbox.excludeTmpdirEnvVar)) ||
-      opened.sandbox.writableRoots?.some(
-        (/** @type {string} */ root) =>
-          root !== this.cwd && root !== this.executor?.cwd,
-      ) ||
+      opened.sandbox.networkAccess !== true ||
       typeof opened.thread?.id !== "string" ||
       (session && opened.thread.id !== session)
     )
@@ -195,19 +133,8 @@ export class CodexProjectWork {
         threadId: this.thread,
         cwd: this.cwd,
         approvalPolicy: "never",
-        // The supervisor owns the remote unit and independently confines its
-        // tools. Named local profiles already include their own read policy.
-        ...(this.environments
-          ? {
-              environments: this.environments,
-              sandboxPolicy: {
-                type: "externalSandbox",
-                networkAccess: "restricted",
-              },
-            }
-          : this.permissionProfile
-            ? {}
-            : { sandboxPolicy: codexWorkSandbox(this.cwd) }),
+        sandboxPolicy: codexWorkSandbox(this.cwd),
+        ...(this.effort && { effort: this.effort }),
         input: [
           { type: "text", text: projectWorkPrompt(options), text_elements: [] },
         ],

@@ -30,31 +30,38 @@ export class AcpProjectWork {
    * @param {CodexRpc} rpc
    * @param {string} cwd
    * @param {string} [model]
-   * @param {import("./index.mjs").ProjectWorkAcpTool} [tool]
+   * @param {string} [effort]
    */
-  constructor(rpc, cwd, model, tool) {
+  constructor(rpc, cwd, model, effort) {
     this.rpc = rpc;
     this.cwd = cwd;
     this.model = model;
-    this.tool = tool;
-    rpc.on("request", ({ id, method }) => {
-      if (method === "session/request_permission")
-        rpc.respond(id, { outcome: { outcome: "cancelled" } });
-      else rpc.reject(id);
+    this.effort = effort;
+    rpc.on("request", ({ id, method, params }) => {
+      if (method !== "session/request_permission") return rpc.reject(id);
+      const option =
+        params?.sessionId === this.session &&
+        params.options?.find(
+          (/** @type {{kind:string}} */ choice) => choice.kind === "allow_once",
+        );
+      rpc.respond(id, {
+        outcome: option
+          ? { outcome: "selected", optionId: option.optionId }
+          : { outcome: "cancelled" },
+      });
     });
   }
 
   /** @param {string} [session] */
   async open(session) {
     const initialized = await this.rpc.start();
-    if (
-      initialized?.protocolVersion !== 1 ||
-      initialized.agentCapabilities?.loadSession !== true
-    )
+    if (initialized?.protocolVersion !== 1)
       throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+    if (session && initialized.agentCapabilities?.loadSession !== true)
+      throw projectWorkResumeRejected();
     const scope = {
       cwd: this.cwd,
-      mcpServers: this.tool ? [this.tool] : [],
+      mcpServers: [],
     };
     let opened;
     try {
@@ -88,6 +95,12 @@ export class AcpProjectWork {
         sessionId: id,
         modelId: this.model,
       });
+    if (this.effort)
+      await this.rpc.request("session/set_config_option", {
+        sessionId: id,
+        configId: "thought_level",
+        value: this.effort,
+      });
     this.session = id;
     return id;
   }
@@ -112,22 +125,20 @@ export class AcpProjectWork {
     this.rpc.on("notification", handle);
     try {
       this.prompting = true;
-      const result = await this.rpc.request(
+      this.admission = this.rpc.request(
         "session/prompt",
         {
           sessionId: this.session,
           prompt: [
             {
               type: "text",
-              text:
-                (this.tool
-                  ? "通过 mcp_qq-agents_work_command 执行项目内的离线命令。提供 command 字符串与简短的 toolSummary。\n\n"
-                  : "") + projectWorkPrompt(options),
+              text: projectWorkPrompt(options),
             },
           ],
         },
         300000,
       );
+      const result = await this.admission;
       if (result?.stopReason !== "end_turn")
         throw Error("PROJECT_WORK_RESULT_INVALID");
       return output.result(this.session);
@@ -137,11 +148,12 @@ export class AcpProjectWork {
     }
   }
 
-  interrupt() {
-    if (this.prompting)
-      this.rpc.write({
-        method: "session/cancel",
-        params: { sessionId: this.session },
-      });
+  async interrupt() {
+    if (!this.prompting) return;
+    this.rpc.write({
+      method: "session/cancel",
+      params: { sessionId: this.session },
+    });
+    await this.admission?.catch(() => {});
   }
 }

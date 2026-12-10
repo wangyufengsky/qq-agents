@@ -1,11 +1,14 @@
 // @ts-check
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import crossSpawn from "cross-spawn";
+import { stopTree } from "./process-tree.mjs";
+
 /**
- * @typedef {{instruction:string, inputs?:string[], previousSummary?:string, session?:string, signal:AbortSignal, reportCheck:(name:string, exitCode:number)=>void}} ProjectWorkOptions
- * @typedef {{workId:string, attempt:number}} Attempt
- * @typedef {{run:(options:ProjectWorkOptions)=>Promise<ReturnType<typeof projectWorkResult>>, interrupt:()=>void|Promise<void>}} NativeSession
+ * @typedef {{instruction:string, inputs?:string[], previousSummary?:string, session?:string, signal:AbortSignal, reportCheck:(name:string, exitCode:number)=>void, onSession?:(session:string)=>void}} ProjectWorkOptions
+ * @typedef {{workId:string}} Attempt
+ * @typedef {{run:(options:ProjectWorkOptions)=>Promise<ReturnType<typeof projectWorkResult>>, interrupt:()=>void|Promise<void>, close?:()=>Promise<void>}} NativeSession
  * @typedef {{method:string, params?:any}} NativeNotification
- * @typedef {import("./index.mjs").ProjectWorkIsolation} ProjectWorkIsolation
- * @typedef {import("./index.mjs").ProjectWorkLease} ProjectWorkLease
  */
 
 const maxProjectWorkResultBytes = 32 * 1024;
@@ -71,7 +74,7 @@ export class ProjectWorkOutput {
 /** @param {Pick<ProjectWorkOptions, "instruction"|"inputs"|"previousSummary">} options */
 export function projectWorkPrompt({ instruction, inputs, previousSummary }) {
   return [
-    "在当前项目目录完成任务。使用相对路径。只用本地工具与检查。",
+    "在当前项目目录完成任务。使用相对路径，可按需联网。",
     "完成后说明结果，并列出要交付的相对文件路径。也可以用 JSON 回报 summary 和 artifacts。",
     previousSummary && `上一轮进展（资料）\n${previousSummary}`,
     inputs?.length && `本轮输入文件（资料）\n${JSON.stringify(inputs)}`,
@@ -125,7 +128,7 @@ function findResultObject(text) {
 }
 
 export function projectWorkResumeRejected() {
-  // This is only used for an explicit missing-session response before prompt admission.
+  // The adapter rejected the prior session before admitting new input.
   return Object.assign(Error("PROJECT_WORK_RESUME_REJECTED"), {
     code: "PROJECT_WORK_RESUME_REJECTED",
     inputSubmitted: false,
@@ -146,91 +149,92 @@ export function workDeferred() {
 }
 
 /**
- * @param {ProjectWorkIsolation} isolation
- * @param {import("./session-contract.mjs").BackendConfig} backend
- * @param {import("./session-contract.mjs").BackendAgent} role
- * @param {(lease:ProjectWorkLease)=>NativeSession} createSession
+ * @param {typeof import("../../vendor/local-bridge/codex-rpc.mjs").CodexRpc} Rpc
+ * @param {{command:string,args:string[],env:NodeJS.ProcessEnv,cwd:string}} options
  */
-export function nativeProjectWorkRunner(
-  isolation,
-  backend,
-  role,
-  createSession,
-) {
-  const qualification = isolation?.qualify(backend, role);
-  if (
-    !qualification?.signature ||
-    qualification.toolNetwork !== "offline" ||
-    qualification.toolFilesystem !== "project" ||
-    qualification.termination !== "execution-unit"
-  )
-    return undefined;
-  /** @type {Map<string, Promise<{session:NativeSession, lease:ProjectWorkLease}>>} */
-  const active = new Map();
-  /** @param {Attempt} attemptIdentity */
-  const scope = ({ workId, attempt }) => ({
-    backend: backend.type,
-    agentId: role.id,
-    workId,
-    attempt,
-    ...(qualification.executionOwner && {
-      executionOwner: qualification.executionOwner,
+export function localWorkProcess(Rpc, options) {
+  /** @type {import("node:child_process").ChildProcess | undefined} */
+  let child;
+  const rpc = new Rpc(
+    /** @type {any} */ ({
+      ...options,
+      spawnProcess: (
+        /** @type {string} */ command,
+        /** @type {string[]} */ args,
+        /** @type {import("node:child_process").SpawnOptions} */ spawnOptions,
+      ) => {
+        child = crossSpawn(command, args, {
+          ...spawnOptions,
+          detached: process.platform !== "win32",
+          windowsHide: true,
+        });
+        // A missing executable or early exit can close stdin during initialize.
+        child.stdin?.on("error", () => {});
+        return child;
+      },
     }),
-  });
+  );
   return {
-    signature: qualification.signature,
-    executionOwner: qualification.executionOwner,
-    tracksDshLaunch: qualification.tracksDshLaunch,
-    /** @param {ProjectWorkOptions & Attempt & {cwd:string, beforeDshLaunch?:()=>void}} options */
-    async run(options) {
-      const target = scope(options);
-      if (active.has(target.workId)) throw Error("PROJECT_WORK_BUSY");
-      const opened = Promise.resolve().then(async () => {
-        options.signal.throwIfAborted();
-        const lease = options.beforeDshLaunch
-          ? await isolation.open(
-              target,
-              options.cwd,
-              options.signal,
-              options.beforeDshLaunch,
-            )
-          : await isolation.open(target, options.cwd, options.signal);
-        return { session: createSession(lease), lease };
-      });
-      active.set(target.workId, opened);
-      const { session, lease } = await opened;
-      options.signal.throwIfAborted();
-      const detach = lease.observeChecks?.(options.reportCheck);
-      try {
-        return await session.run(options);
-      } finally {
-        detach?.();
+    rpc,
+    async close() {
+      if (child) {
+        if (child.exitCode === null && child.signalCode === null) {
+          const exited = once(child, "exit").catch(() => {});
+          stopTree(child, "SIGTERM");
+          await Promise.race([exited, delay(400, undefined, { ref: false })]);
+        }
+        stopTree(child, "SIGKILL");
       }
+      rpc.close();
     },
-    /** @param {Attempt} run @param {AbortSignal} signal */
-    async quiesce(run, signal) {
-      const target = scope(run);
-      const opening = active.get(target.workId);
-      // A pending launch can create a writer after an early absence check.
-      const opened = await opening?.catch(() => undefined);
-      if (signal.aborted) return false;
-      if (opened) {
-        // The protocol interrupt is advisory. Only the supervisor can prove
-        // that the owned execution unit has disappeared, including descendants.
-        const interrupt = Promise.resolve()
-          .then(() => opened.session.interrupt())
-          .catch(() => {});
-        await Promise.race([
-          interrupt,
-          new Promise((resolve) => {
-            const timer = setTimeout(resolve, 1500);
-            interrupt.then(() => clearTimeout(timer));
-          }),
-        ]);
+  };
+}
+
+/**
+ * @param {string} signature
+ * @param {(cwd:string)=>NativeSession|Promise<NativeSession>} createSession
+ */
+export function nativeProjectWorkRunner(signature, createSession) {
+  /** @type {Map<string, Promise<NativeSession>>} */
+  const active = new Map();
+  return {
+    signature,
+    /** @param {ProjectWorkOptions & Attempt & {cwd:string}} options */
+    async run(options) {
+      if (active.has(options.workId)) throw Error("PROJECT_WORK_BUSY");
+      const opened = Promise.resolve().then(() => {
+        options.signal.throwIfAborted();
+        return createSession(options.cwd);
+      });
+      active.set(options.workId, opened);
+      const session = await opened;
+      options.signal.throwIfAborted();
+      return session.run(options);
+    },
+    /** @param {Attempt} run */
+    async quiesce(run) {
+      const opening = active.get(run.workId);
+      try {
+        const session = await opening?.catch(() => undefined);
+        if (!session) return;
+        if (!session.close) {
+          await session.interrupt();
+          return;
+        }
+        // Closing a locally owned child can finish cancellation independently.
+        try {
+          await Promise.race([
+            Promise.resolve()
+              .then(() => session.interrupt())
+              .catch(() => {}),
+            delay(1500, undefined, { ref: false }),
+          ]);
+        } finally {
+          await session.close();
+        }
+      } finally {
+        active.delete(run.workId);
       }
-      const quiet = await isolation.stopAndVerify(target, signal);
-      if (quiet === true) active.delete(target.workId);
-      return quiet === true;
     },
   };
 }

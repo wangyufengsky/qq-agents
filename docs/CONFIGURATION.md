@@ -12,7 +12,7 @@ DSH 明确拒绝普通聊天的内容后，管理台会显示该来源已暂停�
 
 每个角色可以在 `agents[].functionalAgents` 配置功能 Agent。字段省略时，现有主人格和 QQ 对话沿用原来的行为、提示和工具。定义键 `subject` 对应主人格（`kind: "subject"`），`qq` 对应普通 QQ 对话（`kind: "qq-dialogue"`）。两者可设置 `instructions`，并用可选的 `tools` 从当前授权的工具中进一步限缩。使用 DSH 且角色或后端指定了模型时，可以分别设置 `functionalAgents.qq.effort` 和 `functionalAgents.subject.effort`，例如 QQ 对话用 `low`、主人格用 `high`。请选模型目录实际支持的档位。省略时继承角色或后端的思考强度。修改这两项从下一回合生效，沿用已有 Session。 DSH 的选档接口也会保存当前 profile 的默认档位，同一 profile 新开的会话可能继承最近一次选择。
 
-个人项目的 `functionalAgents.work` 可省略。填写时设置 `kind` 为 `work`，可用 `backendId` 或 `model` 覆盖角色当前选择。`publicOnly` 固定为 `true`，材料仍须通过发起会话的来源校验。每个项目在管理台单独开启独立工作。项目开关只允许框架受理任务，当前是否可派发由对应执行环境的隔离状态决定。参见 [个人项目工作验收](PROJECT-WORK-ACCEPTANCE.md)。
+个人项目的 `functionalAgents.work` 可省略。填写时设置 `kind` 为 `work`，可用 `backendId` 或 `model` 覆盖角色当前选择。`publicOnly` 固定为 `true`，材料仍须通过发起会话的来源校验。每个项目在管理台单独开启独立工作。DSH、Codex 和 Antigravity ACP 直接沿用角色现有登录在项目目录执行。工作可按需联网。参见 [个人项目工作验收](PROJECT-WORK-ACCEPTANCE.md)。
 
 `memory`（`kind: "memory"`）是记忆查证的可选角色定义。显式定义时须启用并指定带 `functionalAgentOnly: true` 的 DSH 后端；此后端使用 `qq-unified` 预设、固定回环地址和独立 DSH profile。未配置角色定义且只有一个带模型和提供方的专用后端时，开启记忆查证的角色可以自动选用它。QQ 定义可以显式通过 `delegatesTo` 缩小委托范围。DSH 会把选模型操作保存为当前 profile 的默认值，所以不同端口仍须分别使用独立 profile。普通角色后端与委托后端须使用不同的 DSH 实例。每次委托都指定有效提供方和模型，`model` 与 `effort` 可覆盖专用后端的默认配置。记忆工具限 `memory_search`、`memory_read`、`memory_related`，实际仍取调用方权限与该范围的交集。查证预算通过 `onDemand.timeoutMs` 和 `onDemand.maxLookups` 缩小，默认分别为 10000 毫秒和 3 次。
 

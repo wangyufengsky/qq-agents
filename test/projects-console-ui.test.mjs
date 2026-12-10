@@ -274,7 +274,7 @@ test("an unreadable marked draft does not fall back to other works", async () =>
   );
 });
 
-test("project work awaiting exit disables submission and offers exit verification", async () => {
+test("stopped project work can be continued immediately", async () => {
   const f = workspace();
   const promise = vm.runInContext(
     "loadProjectWork(root,'agent-a','project-a',()=>true)",
@@ -284,11 +284,10 @@ test("project work awaiting exit disables submission and offers exit verificatio
     enabled: true,
     revision: 1,
     supported: true,
-    latest: { state: "stopped", canStop: true, exitUnverified: true },
+    latest: { state: "stopped", canStop: false },
   });
   await promise;
-  assert.match(f.root.innerHTML, /等待确认执行器退出/);
-  assert.match(f.root.innerHTML, /复核退出/);
-  assert.match(f.root.innerHTML, /<button disabled>继续<\/button>/);
-  assert.doesNotMatch(f.root.innerHTML, /已停止|从新工作区开始/);
+  assert.match(f.root.innerHTML, /已停止/);
+  assert.match(f.root.innerHTML, /<button >继续<\/button>/);
+  assert.match(f.root.innerHTML, /从新工作区开始/);
 });

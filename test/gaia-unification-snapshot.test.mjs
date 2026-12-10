@@ -265,7 +265,7 @@ test("consistent cuts share an installation and retries cannot re-pair or start 
     path.join(f.data, locker, "files", "clock.html"),
     "fixture-clock",
   );
-  const other = path.join(f.data, "project-work-models");
+  const other = path.join(f.data, "codex");
   fs.mkdirSync(other);
   fs.writeFileSync(path.join(other, "fixture-profile"), "model-side fixture");
   const first = await snapshotWorldSource(f);
@@ -295,10 +295,7 @@ test("consistent cuts share an installation and retries cannot re-pair or start 
     ),
     "fixture-clock",
   );
-  assert.equal(
-    fs.existsSync(path.join(options.destination, "project-work-models")),
-    false,
-  );
+  assert.equal(fs.existsSync(path.join(options.destination, "codex")), false);
   assert.equal(stage.worldId, first.worldId);
   assert.deepEqual(await stageWorldCut(options), stage);
   const configFile = path.join(options.destination, "config.json");

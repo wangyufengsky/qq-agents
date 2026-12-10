@@ -173,9 +173,9 @@ async function api(url, data, method, signal, request = fetch) {
         CONFIG_CONFLICT: "配置已变化，请刷新页面后重新核对修改。",
         FILE_NOT_TEXT: "此文件不支持在线文本阅读，请下载到本机查看。",
         PROJECT_WORK_BUSY:
-          "当前工作仍占用执行器。可先停止，退出待确认时可复核退出。",
+          "当前工作仍在执行。可先查看运行状态，等本轮结束或停止。",
         PROJECT_WORK_BACKEND_UNSUPPORTED:
-          "当前后端尚无已验证的项目工作隔离环境。",
+          "当前角色的后端暂不可用于项目工作。请检查日常使用的后端。",
         PROJECT_WORK_DISABLED: "请先在个人项目中启用独立工作。",
         PROJECT_WORK_DENIED: "当前身份或私聊不能操作这项项目工作。",
         PROJECT_WORK_REQUEST_CONFLICT:

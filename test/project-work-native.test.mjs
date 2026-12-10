@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { BackendRegistry } from "../src/backends/index.mjs";
+import { temp } from "./helpers.mjs";
 import {
   CodexProjectWork,
   codexWorkSandbox,
@@ -19,13 +25,6 @@ const output = JSON.stringify({
   artifacts: ["clock.html"],
 });
 const turn = "fixture-turn";
-const qualified = {
-  signature: "fixture-containment",
-  toolNetwork: "offline",
-  toolFilesystem: "project",
-  termination: "execution-unit",
-};
-
 class FixtureRpc extends EventEmitter {
   constructor(handle, capabilities) {
     super();
@@ -69,7 +68,7 @@ function workOptions(settings = {}) {
   };
 }
 
-test("Codex binds the same physical workspace and offline policy on new and resumed threads", async () => {
+test("Codex binds the network-enabled workspace on new and resumed threads", async () => {
   for (const session of [undefined, sessionId]) {
     const checks = [];
     const rpc = new FixtureRpc((method) => {
@@ -107,6 +106,10 @@ test("Codex binds the same physical workspace and offline policy on new and resu
     assert.equal(binding.params.cwd, cwd);
     assert.equal(binding.params.sandbox, "workspace-write");
     assert.equal(binding.params.approvalPolicy, "never");
+    assert.equal(
+      binding.params.config["sandbox_workspace_write.network_access"],
+      true,
+    );
     assert.deepEqual(binding.params.config.mcp_servers, {
       inherited: { enabled: false },
     });
@@ -149,84 +152,7 @@ test("Codex interrupt waits for the turn receipt and targets only that turn", as
   await running;
 });
 
-test("Codex keeps a qualified named policy instead of replacing its read scope", async () => {
-  const rpc = new FixtureRpc((method) => {
-    if (method === "config/read")
-      return { config: { default_permissions: "fixture" } };
-    if (method === "turn/start") {
-      rpc.update("item/completed", {
-        threadId: sessionId,
-        turnId: turn,
-        item: { type: "agentMessage", text: output },
-      });
-      rpc.update("turn/completed", {
-        threadId: sessionId,
-        turn: { id: turn, status: "completed" },
-      });
-      return { turn: { id: turn } };
-    }
-    return opensCodex(method);
-  });
-  await new CodexProjectWork(rpc, cwd, undefined, "fixture").run(workOptions());
-  assert.equal(rpc.calls[1].params.sandbox, undefined);
-  assert.equal(rpc.calls[2].params.sandboxPolicy, undefined);
-  await assert.rejects(
-    new CodexProjectWork(rpc, cwd, undefined, "other").open(),
-    /PROJECT_WORK_BACKEND_UNSUPPORTED/,
-  );
-});
-
-test("Codex always binds the admitted remote executor, including after thread resume", async () => {
-  const executor = {
-    id: "fixture-executor",
-    url: "ws://127.0.0.1:11990/executor",
-    cwd: "/project",
-  };
-  const environments = [{ environmentId: executor.id, cwd: executor.cwd }];
-  for (const session of [undefined, sessionId]) {
-    const rpc = new FixtureRpc((method, params) => {
-      if (method === "environment/add") {
-        assert.equal(params.execServerUrl, executor.url);
-        assert.equal(params.environmentId, executor.id);
-        return {};
-      }
-      if (method !== "turn/start") return opensCodex(method);
-      rpc.update("item/completed", {
-        threadId: sessionId,
-        turnId: turn,
-        item: { type: "agentMessage", text: output },
-      });
-      rpc.update("turn/completed", {
-        threadId: sessionId,
-        turn: { id: turn, status: "completed" },
-      });
-      return { turn: { id: turn } };
-    });
-    await new CodexProjectWork(rpc, cwd, undefined, undefined, executor).run(
-      workOptions({ session }),
-    );
-    assert.equal(rpc.calls[2].params.sandbox, "workspace-write");
-    assert.deepEqual(
-      rpc.calls[2].params.environments,
-      session ? undefined : environments,
-    );
-    assert.deepEqual(rpc.calls[3].params.environments, environments);
-    assert.deepEqual(rpc.calls[3].params.sandboxPolicy, {
-      type: "externalSandbox",
-      networkAccess: "restricted",
-    });
-  }
-  const rpc = new FixtureRpc(() => assert.fail("invalid executor was used"));
-  await assert.rejects(
-    new CodexProjectWork(rpc, cwd, undefined, undefined, {
-      ...executor,
-      url: "ws://192.0.2.1:11990/executor",
-    }).open(),
-    /PROJECT_WORK_BACKEND_UNSUPPORTED/,
-  );
-});
-
-test("ACP requires load capability, passes no MCP server and cancels the exact session", async () => {
+test("ACP resumes and cancels the exact session with no bridge MCP", async () => {
   const pending = Promise.withResolvers(),
     prompting = Promise.withResolvers();
   const rpc = new FixtureRpc(
@@ -272,48 +198,63 @@ test("ACP requires load capability, passes no MCP server and cancels the exact s
     new FixtureRpc(() => {}, { protocolVersion: 1 }),
     cwd,
   );
-  await assert.rejects(unsupported.open(), /PROJECT_WORK_BACKEND_UNSUPPORTED/);
+  await assert.rejects(
+    unsupported.open(sessionId),
+    /PROJECT_WORK_RESUME_REJECTED/,
+  );
 });
 
-test("ACP attaches only the lease's offline command route on creation and resume", async () => {
-  const tool = {
-    name: "qq-agents",
-    command: "/fixture/node",
-    args: ["/fixture/work-tool.mjs"],
-    env: [{ name: "FIXTURE_LEASE", value: "fixture-token" }],
-  };
-  for (const session of [undefined, sessionId]) {
-    const rpc = new FixtureRpc(
-      (method) => {
-        if (method === "session/new") return { sessionId };
-        if (method === "session/load") return {};
-        if (method === "session/prompt") {
-          rpc.update("session/update", {
+test("ACP opens local work with its native model, effort and permission request", async () => {
+  const rpc = new FixtureRpc(
+    (method) => {
+      if (method === "session/new") return { sessionId };
+      if (["session/set_model", "session/set_config_option"].includes(method))
+        return {};
+      if (method === "session/prompt") {
+        rpc.emit("request", {
+          id: 7,
+          method: "session/request_permission",
+          params: {
             sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: output },
-            },
-          });
-          return { stopReason: "end_turn" };
-        }
-        assert.fail(method);
-      },
-      { protocolVersion: 1, agentCapabilities: { loadSession: true } },
-    );
-    await new AcpProjectWork(rpc, cwd, undefined, tool).run(
-      workOptions({ session }),
-    );
-    assert.deepEqual(rpc.calls[0], {
-      method: session ? "session/load" : "session/new",
-      params: { cwd, mcpServers: [tool], ...(session && { sessionId }) },
-    });
-    assert.match(
-      rpc.calls[1].params.prompt[0].text,
-      /mcp_qq-agents_work_command/,
-    );
-    assert.doesNotMatch(rpc.calls[1].params.prompt[0].text, /fixture-token/);
-  }
+            options: [
+              { optionId: "reject", kind: "reject_once" },
+              { optionId: "allow", kind: "allow_once" },
+            ],
+          },
+        });
+        rpc.update("session/update", {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: output },
+          },
+        });
+        return { stopReason: "end_turn" };
+      }
+      assert.fail(method);
+    },
+    { protocolVersion: 1 },
+  );
+  const replies = [];
+  rpc.respond = (id, result) => replies.push({ id, result });
+  await new AcpProjectWork(rpc, cwd, "fixture-model", "medium").run(
+    workOptions(),
+  );
+  assert.deepEqual(rpc.calls.slice(0, 3), [
+    { method: "session/new", params: { cwd, mcpServers: [] } },
+    {
+      method: "session/set_model",
+      params: { sessionId, modelId: "fixture-model" },
+    },
+    {
+      method: "session/set_config_option",
+      params: { sessionId, configId: "thought_level", value: "medium" },
+    },
+  ]);
+  assert.deepEqual(replies, [
+    { id: 7, result: { outcome: { outcome: "selected", optionId: "allow" } } },
+  ]);
+  assert.match(rpc.calls[3].params.prompt[0].text, /可按需联网/);
 });
 
 test("native results accept bare, fenced and described artifacts through one parser", () => {
@@ -339,136 +280,199 @@ test("native results accept bare, fenced and described artifacts through one par
   );
 });
 
-test("native work rejects shared model access and process-group-only termination", () => {
-  for (const limits of [
-    { toolNetwork: "shared" },
-    { toolFilesystem: "shared" },
-    { termination: "process-group" },
-    { termination: undefined },
-  ])
-    assert.equal(
-      nativeProjectWorkRunner(
-        { qualify: () => ({ ...qualified, ...limits }) },
-        { type: "dsh" },
-        { id: "fixture-role" },
-        () => assert.fail("unqualified supervisor opened work"),
-      ),
-      undefined,
-    );
-});
-
-test("the runner keeps the writer occupied until the supervisor proves retirement", async () => {
+test("local runner sends the native interrupt and closes an owned session before reuse", async () => {
   const calls = [];
-  let stopped = false;
-  const isolation = {
-    qualify: () => qualified,
-    open: async (...args) => {
-      calls.push(["open", ...args]);
-      return {};
+  const runner = nativeProjectWorkRunner("local-test", (cwd) => ({
+    async run() {
+      calls.push(cwd);
+      return projectWorkResult(output, sessionId);
     },
-    stopAndVerify: async (...args) => {
-      calls.push(["verify", ...args]);
-      return stopped;
+    async interrupt() {
+      calls.push("interrupt");
     },
-  };
-  const runner = nativeProjectWorkRunner(
-    isolation,
-    { type: "codex" },
-    { id: "fixture-role" },
-    () => ({
-      run: async () => ({}),
-      interrupt: () => calls.push(["interrupt"]),
-    }),
-  );
-  const source = { workId: "fixture-work", attempt: 1 };
-  const options = workOptions({ cwd, ...source });
-  const target = { backend: "codex", agentId: "fixture-role", ...source };
+    async close() {
+      calls.push("close");
+    },
+  }));
+  const options = workOptions({ workId: "fixture-work", cwd });
   await runner.run(options);
-  assert.equal(await runner.quiesce(source, options.signal), false);
-  assert.deepEqual(calls, [
-    ["open", target, cwd, options.signal],
-    ["interrupt"],
-    ["verify", target, options.signal],
-  ]);
   await assert.rejects(runner.run(options), /PROJECT_WORK_BUSY/);
-  stopped = true;
-  assert.equal(await runner.quiesce(source, options.signal), true);
-});
-
-test("the native lease records verified command exits only while the turn owns it", async () => {
-  let observe;
-  const checks = [];
-  const source = { workId: "fixture-work", attempt: 1 };
-  const runner = nativeProjectWorkRunner(
-    {
-      qualify: () => qualified,
-      open: async () => ({
-        cwd,
-        observeChecks: (report) => {
-          observe = report;
-          return () => (observe = undefined);
-        },
-      }),
-      stopAndVerify: async () => true,
-    },
-    { type: "dsh" },
-    { id: "fixture-role" },
-    () => ({
-      run: async () => {
-        observe("local-command", 2);
-        observe("local-command", 0);
-        return {};
-      },
-      interrupt() {},
-    }),
-  );
-  const options = workOptions({
-    cwd,
-    ...source,
-    reportCheck: (_, code) => checks.push(code),
-  });
+  await runner.quiesce(options, options.signal);
+  assert.deepEqual(calls, [cwd, "interrupt", "close"]);
   await runner.run(options);
-  assert.deepEqual(checks, [2, 0]);
-  assert.equal(observe, undefined);
-  assert.equal(await runner.quiesce(source, options.signal), true);
+  await runner.quiesce(options, options.signal);
 });
 
-test("the runner cannot release a writer while its execution unit is still opening", async () => {
-  const launching = Promise.withResolvers();
-  const opened = Promise.withResolvers();
-  const controller = new AbortController();
-  let verified = false;
-  const runner = nativeProjectWorkRunner(
-    {
-      qualify: () => qualified,
-      open: () => {
-        launching.resolve();
-        return opened.promise;
-      },
-      stopAndVerify: async () => (verified = true),
-    },
-    { type: "dsh" },
-    { id: "fixture-role" },
-    () => ({
-      run: () => assert.fail("cancelled work admitted"),
-      interrupt() {},
-    }),
-  );
-  const run = { workId: "fixture-work", attempt: 1 };
-  const pending = assert.rejects(
-    runner.run(workOptions({ cwd, ...run, signal: controller.signal })),
-    { name: "AbortError" },
-  );
-  await launching.promise;
-  controller.abort();
-  const quiet = runner.quiesce(run, new AbortController().signal);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(verified, false);
-  opened.resolve({ cwd });
-  assert.equal(await quiet, true);
-  assert.equal(verified, true);
-  await pending;
+test("default registry launches local project processes with the role profiles and project cwd", async (t) => {
+  const server = createServer((_req, res) => res.end("local fixture"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const registry = new BackendRegistry();
+  const role = { id: "fixture-role" };
+  assert(registry.createProjectWork({ type: "dsh" }, role, { root: temp(t) }));
+  for (const type of ["codex", "antigravity"]) {
+    await t.test(type, async (t) => {
+      const root = fs.realpathSync(temp(t));
+      const project = fs.mkdirSync(path.join(root, "work"), {
+        recursive: true,
+      });
+      const evidence = path.join(project, "clock.txt");
+      const command = type === "codex" ? "app-server" : "acp";
+      const profile =
+        type === "codex"
+          ? path.join(root, "codex", role.id, "home")
+          : path.join(root, "antigravity", role.id, "profile");
+      fs.writeFileSync(
+        path.join(project, command),
+        `(${projectCliFixture})(${JSON.stringify({ type, url, project, profile, sessionId, turn })})`,
+      );
+      const runner = registry.createProjectWork(
+        { type, command: process.execPath },
+        role,
+        { root },
+      );
+      const signal = AbortSignal.timeout(10_000);
+      const options = workOptions({ cwd: project, signal });
+      for (const session of [undefined, sessionId]) {
+        const run = { ...options, workId: String(session), session };
+        try {
+          assert.equal((await runner.run(run)).session, sessionId);
+        } finally {
+          await runner.quiesce(run, signal);
+        }
+        assert.equal(
+          fs.readFileSync(evidence, "utf8"),
+          session ? "resume" : "start",
+        );
+      }
+      const run = { ...options, workId: "hold", instruction: "fixture-hold" };
+      const interrupted = assert.rejects(
+        runner.run(run),
+        /PROJECT_WORK_RESULT_INVALID|CODEX_DISCONNECTED/,
+      );
+      try {
+        while (fs.readFileSync(evidence, "utf8") !== "hold") {
+          signal.throwIfAborted();
+          await delay(15);
+        }
+      } finally {
+        await runner.quiesce(run, signal);
+      }
+      await interrupted;
+      assert.equal(fs.readFileSync(evidence, "utf8"), "hold");
+      assert.equal(
+        fs.readFileSync(path.join(project, "cancelled.txt"), "utf8"),
+        sessionId,
+      );
+    });
+  }
 });
+
+function projectCliFixture({ type, url, project, profile, sessionId, turn }) {
+  const assert = require("node:assert/strict");
+  const fs = require("node:fs");
+  const lines = require("node:readline").createInterface({
+    input: process.stdin,
+  });
+  const codex = type === "codex";
+  const send = (value) =>
+    console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+  let resume, promptId;
+  assert.equal(process.cwd(), project);
+  if (codex) {
+    assert.equal(process.env.CODEX_HOME, profile);
+    assert(fs.statSync(profile).isDirectory());
+  } else
+    assert.equal(
+      process.argv[process.argv.indexOf("--gemini-dir") + 1],
+      profile,
+    );
+  lines.on("line", async (line) => {
+    const { id, method, params } = JSON.parse(line);
+    const reply = (result) => send({ id, result });
+    if (method === "initialize")
+      return reply({
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+      });
+    if (method === "config/read") return reply({ config: {} });
+    if (
+      ["thread/start", "thread/resume", "session/new", "session/load"].includes(
+        method,
+      )
+    ) {
+      assert.equal(params.cwd, project);
+      resume = method === "thread/resume" || method === "session/load";
+      if (!codex) return reply({ sessionId });
+      assert.equal(params.sandbox, "workspace-write");
+      assert.equal(
+        params.config["sandbox_workspace_write.network_access"],
+        true,
+      );
+      return reply({
+        cwd: project,
+        thread: { id: sessionId, cwd: project },
+        approvalPolicy: "never",
+        sandbox: { type: "workspaceWrite", networkAccess: true },
+      });
+    }
+    if (method === "turn/start" || method === "session/prompt") {
+      const holding = (params.input ?? params.prompt)[0].text.includes(
+        "fixture-hold",
+      );
+      if (codex) {
+        assert.equal(params.sandboxPolicy.networkAccess, true);
+        reply({ turn: { id: turn } });
+      }
+      assert.equal(await (await fetch(url)).text(), "local fixture");
+      fs.writeFileSync(
+        "clock.txt",
+        holding ? "hold" : resume ? "resume" : "start",
+      );
+      promptId = id;
+      if (holding) return;
+      const text = JSON.stringify({ artifacts: ["clock.txt"] });
+      if (codex) {
+        send({
+          method: "item/completed",
+          params: {
+            threadId: sessionId,
+            turnId: turn,
+            item: { type: "agentMessage", text },
+          },
+        });
+        send({
+          method: "turn/completed",
+          params: {
+            threadId: sessionId,
+            turn: { id: turn, status: "completed" },
+          },
+        });
+      } else {
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text },
+            },
+          },
+        });
+        reply({ stopReason: "end_turn" });
+      }
+    }
+    if (method === "turn/interrupt" || method === "session/cancel") {
+      const bound = params.threadId ?? params.sessionId;
+      assert.equal(bound, sessionId);
+      if (codex) assert.equal(params.turnId, turn);
+      fs.writeFileSync("cancelled.txt", bound);
+      if (codex) reply({});
+      else send({ id: promptId, result: { stopReason: "cancelled" } });
+    }
+  });
+}
 
 test("DSH scopes a new work session and binds final text to the current native turn", async () => {
   const submission = Promise.withResolvers();
@@ -476,10 +480,6 @@ test("DSH scopes a new work session and binds final text to the current native t
   const ok = (value) => ({ result: { ok: true, value } });
   let nativeSession;
   const client = {
-    agentPresets: {
-      list: async () =>
-        ok({ presets: [{ id: "qq-project-work", broken: false }] }),
-    },
     workspace: {
       create: async (options) => {
         assert.deepEqual(options, { path: cwd });
@@ -489,7 +489,7 @@ test("DSH scopes a new work session and binds final text to the current native t
     sessions: {
       create: async ({ workspaceId, agentPreset, sessionId }) => {
         assert.equal(workspaceId, "fixture-workspace");
-        assert.equal(agentPreset, "qq-project-work");
+        assert.equal(agentPreset, "standard");
         nativeSession = sessionId;
         return ok({ sessionId });
       },
@@ -510,7 +510,7 @@ test("DSH scopes a new work session and binds final text to the current native t
               header: {
                 id: nativeSession,
                 cwd,
-                agentPreset: "qq-project-work",
+                agentPreset: "standard",
               },
               records: [],
               projections: {
@@ -555,6 +555,11 @@ test("DSH scopes a new work session and binds final text to the current native t
     ...JSON.parse(output),
     session: nativeSession,
   });
+  assert.deepEqual(sequence, []);
+  const stopped = new DshProjectWork(client, cwd);
+  stopped.session = nativeSession;
+  stopped.admission = Promise.resolve();
+  await stopped.interrupt(new AbortController().signal);
   assert.deepEqual(sequence, [nativeSession]);
 });
 
