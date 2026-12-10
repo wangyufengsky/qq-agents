@@ -550,6 +550,7 @@ export class ProjectWork {
         )
           continue;
         if (
+          source.state === "done" ||
           fs
             .lstatSync(path.join(legacy, `inputs-${source.workId}`), {
               throwIfNoEntry: false,

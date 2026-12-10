@@ -1304,6 +1304,56 @@ test("interrupted and legacy work continue in the shared project directory", asy
   assert.equal(seen[1].session, "new-session");
 });
 
+test("legacy workspace migration retains explicit inputs after staging files were removed", async (t) => {
+  const bytes = Buffer.from("public legacy input");
+  let calls = 0;
+  const f = await workFixture(t, ({ cwd }) => {
+    calls++;
+    assert.deepEqual(fs.readFileSync(path.join(cwd, "draft.txt")), bytes);
+    return { summary: "Draft retained" };
+  });
+  const { agentId } = f.origin;
+  const files = f.runtime.files;
+  const policy = f.runtime.agent(agentId).files;
+  const { fileId } = files.put(agentId, bytes, "input.txt", policy);
+  const workId = randomUUID();
+  const oldCwd = f.service.workspaceDirectory(agentId, workId);
+  fs.mkdirSync(oldCwd, { recursive: true });
+  // The successful old run retained its draft but removed its temporary copy.
+  fs.writeFileSync(path.join(oldCwd, "draft.txt"), bytes);
+  const { run } = f.service.store.admit({
+    workId,
+    workspaceId: workId,
+    projectId: f.project.id,
+    agentId,
+    origin: f.origin,
+    inputs: [fileId],
+    requestId: "legacy",
+    state: "queued",
+    deliveryState: "none",
+    attempt: 1,
+  });
+  assert(
+    f.service.store.update(
+      { ...run, state: "done", deliveryState: "registered" },
+      { from: "queued", occupied: false },
+    ),
+  );
+  const migrated = f.submit("migrate");
+  await f.settle();
+  assert.equal(f.read().state, "done");
+  assert.deepEqual(
+    f.service.store.get(agentId, migrated.workId).materializedInputs,
+    [fileId],
+  );
+
+  files.put(agentId, bytes, "input.txt", policy, {}, true);
+  f.submit("after-protection");
+  await f.settle();
+  assert.equal(f.read().errorCode, "RECALL_SOURCE_NOT_ALLOWED");
+  assert.equal(calls, 1);
+});
+
 test("a download may hold the role file lock while one native run finishes", async (t) => {
   const downloading = Promise.withResolvers();
   const pending = Promise.withResolvers();
