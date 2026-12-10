@@ -1319,7 +1319,7 @@ test(
   },
 );
 
-test("restart continues in a new cwd while the old project process can still write", async (t) => {
+test("restart continues in a new cwd while a detached project writer can still write", async (t) => {
   const f = await workFixture(t, ({ cwd }) => {
     fs.writeFileSync(path.join(cwd, "clock.html"), "new");
     return { artifacts: ["clock.html"] };
@@ -1349,23 +1349,44 @@ test("restart continues in a new cwd while the old project process can still wri
     ),
   );
   const gate = path.join(f.root, "permit-old-write");
+  const ready = path.join(f.root, "old-writer-ready");
+  const done = path.join(f.root, "old-writer-done");
   const marker = path.join(oldCwd, "late.txt");
-  const worker = path.join(oldCwd, "app-server");
+  const writer = path.join(f.root, "old-writer.cjs");
   fs.writeFileSync(
-    worker,
+    writer,
     `const fs = require("node:fs");
-    const lines = require("node:readline").createInterface({input: process.stdin});
-    lines.on("line", (line) => {
-      const req = JSON.parse(line);
-      if (req.method === "initialize") console.log(JSON.stringify({id: req.id, result: {}}));
-    });
-    const deadline = setTimeout(() => process.exit(1), 15000);
+    const gate = ${JSON.stringify(gate)};
     const poll = setInterval(() => {
-      if (!fs.existsSync(${JSON.stringify(gate)})) return;
-      fs.writeFileSync("late.txt", "old writer");
+      if (!fs.existsSync(gate)) return;
+      const action = fs.readFileSync(gate, "utf8");
+      if (!action) return;
+      if (action === "write") fs.writeFileSync("late.txt", "old writer");
+      fs.writeFileSync(${JSON.stringify(done)}, "");
       clearInterval(poll);
-      clearTimeout(deadline);
-    }, 15);`,
+    }, 15);
+    setTimeout(() => process.exit(1), 90000).unref();
+    fs.writeFileSync(${JSON.stringify(ready)}, "");`,
+  );
+  fs.writeFileSync(
+    path.join(oldCwd, "app-server"),
+    `const {spawn} = require("node:child_process");
+    const fs = require("node:fs");
+    const lines = require("node:readline").createInterface({input: process.stdin});
+    lines.once("line", (line) => {
+      const req = JSON.parse(line);
+      const child = spawn(process.execPath, [${JSON.stringify(writer)}], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      child.unref();
+      const poll = setInterval(() => {
+        if (!fs.existsSync(${JSON.stringify(ready)})) return;
+        clearInterval(poll);
+        console.log(JSON.stringify({id: req.id, result: {}}));
+      }, 15);
+    });`,
   );
   const launcher = new URL(
     "../src/backends/project-work-native.mjs",
@@ -1391,9 +1412,10 @@ test("restart continues in a new cwd while the old project process can still wri
     ],
     { stdio: "ignore" },
   );
-  assert.deepEqual(await once(child, "exit"), [0, null]);
-  assert.equal(fs.existsSync(marker), false);
   try {
+    assert.deepEqual(await once(child, "exit"), [0, null]);
+    assert(fs.existsSync(ready));
+    assert.equal(fs.existsSync(marker), false);
     const reopened = new ProjectWork(f.runtime, () => f.runner);
     await reopened.recover();
     const origin = reopened.consoleOrigin(agentId);
@@ -1409,12 +1431,13 @@ test("restart continues in a new cwd while the old project process can still wri
     assert.notEqual(newCwd, oldCwd);
     assert.equal(continued.resetSession, true);
     assert.equal(continued.state, "done");
-    fs.writeFileSync(gate, "");
-    await waitUntil(() => fs.existsSync(marker));
+    fs.writeFileSync(gate, "write");
+    await waitUntil(() => fs.existsSync(done));
     assert.equal(fs.readFileSync(marker, "utf8"), "old writer");
     assert.equal(fs.existsSync(path.join(newCwd, "late.txt")), false);
   } finally {
-    if (!fs.existsSync(gate)) fs.writeFileSync(gate, "");
+    if (!fs.existsSync(gate)) fs.writeFileSync(gate, "stop");
+    if (fs.existsSync(ready)) await waitUntil(() => fs.existsSync(done));
   }
 });
 
