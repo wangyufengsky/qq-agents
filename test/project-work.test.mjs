@@ -351,6 +351,94 @@ test("a rejected native resume falls back only before input admission", async (t
   assert.equal(f.read().resetSession, true);
 });
 
+test("changing the model on the same DSH host still permits recovery and continuation", async (t) => {
+  const nativeSession = `session-${randomUUID()}`;
+  const cancellations = [];
+  const launches = [];
+  let busy = true;
+  const f = await workFixture(t, () => {}, { dsh: true });
+  const { agentId } = f.origin;
+  const role = f.runtime.agent(agentId);
+  const backend = f.runtime.config.backends[0];
+  const originalHost = "http://127.0.0.1:41001";
+  backend.baseUrl = originalHost;
+  role.model = "first-model";
+  f.service.runnerFor = (config) => ({
+    signature: "dsh-model-change-fixture",
+    run({ cwd, session, onSession }) {
+      launches.push({ cwd, session, model: config.model });
+      if (config.model === "first-model") {
+        fs.writeFileSync(path.join(cwd, "partial.txt"), "project draft");
+        onSession(nativeSession);
+        throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+      }
+      assert.equal(
+        fs.readFileSync(path.join(cwd, "partial.txt"), "utf8"),
+        "project draft",
+      );
+      return { summary: "continued on the new model" };
+    },
+    quiesce: () => config.model !== "first-model",
+    async recover(session, _signal, cwd) {
+      cancellations.push({ session, cwd, url: config.baseUrl });
+      if (busy) throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+    },
+  });
+  const first = f.submit("before-model-change");
+  await f.settle();
+  assert.equal(f.read().state, "interrupted");
+  const [original] = launches;
+  role.model = "second-model";
+  role.effort = "medium";
+
+  const restarted = new ProjectWork(f.runtime, f.service.runnerFor);
+  const origin = restarted.consoleOrigin(agentId);
+  const stop = () => restarted.stop(origin, f.project.id, first.workId);
+  const submit = (requestId) =>
+    restarted.submit(origin, {
+      projectId: f.project.id,
+      instruction: "继续项目",
+      parentRunId: first.workId,
+      requestId,
+    });
+  const previous = () => restarted.store.get(agentId, first.workId);
+
+  await restarted.recover();
+  assert.deepEqual(cancellations, [
+    {
+      session: nativeSession,
+      cwd: restarted.cwd(previous()),
+      url: originalHost,
+    },
+  ]);
+  assert.equal(previous().occupied, false);
+  const blocked = submit("old-writer-active");
+  await f.settle();
+  assert.equal(
+    restarted.store.get(agentId, blocked.workId).errorCode,
+    "PROJECT_WORK_BUSY",
+  );
+  assert.equal(launches.length, 1);
+  assert.equal(cancellations.length, 2);
+
+  backend.baseUrl = "http://127.0.0.1:41002";
+  assert.equal((await stop()).stopping, true);
+  assert.equal(cancellations.length, 2);
+  backend.baseUrl = originalHost;
+
+  busy = false;
+  assert.equal((await stop()).stopping, false);
+  assert.equal(previous().nativeSession, undefined);
+  const continued = submit("old-writer-stopped");
+  await f.settle();
+  assert.equal(restarted.store.get(agentId, continued.workId).state, "done");
+  assert.deepEqual(launches[1], {
+    cwd: original.cwd,
+    session: undefined,
+    model: "second-model",
+  });
+});
+
 test("a busy DSH resume cannot dispatch a replacement into the old workspace before it is idle", async (t) => {
   for (const outcome of ["idle", "cancel failed", "still busy"]) {
     await t.test(outcome, async (t) => {

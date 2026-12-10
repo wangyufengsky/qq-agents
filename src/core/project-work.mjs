@@ -202,6 +202,14 @@ export class ProjectWork {
         runner,
         type: config.type,
         signature: hash([config, runner.signature]),
+        // Native cancellation depends on the host, independently of the model.
+        ...(config.type === "dsh" && {
+          dshHost: hash(
+            config.recovery?.dshInstance ??
+              config.baseUrl?.replace(/\/$/, "") ??
+              `auto:${config.id}`,
+          ),
+        }),
       }
     );
   }
@@ -335,6 +343,7 @@ export class ProjectWork {
       instruction: task.instruction,
       inputs: [...new Set(task.inputs)],
       configSignature: backend.signature,
+      dshHost: backend.dshHost,
       backend: backend.type,
       state: "queued",
       attempt: 1,
@@ -442,8 +451,11 @@ export class ProjectWork {
     const signal = AbortSignal.timeout(8000);
     try {
       const backend = this.backend(run.agentId);
-      if (backend?.signature !== run.configSignature || !backend.runner.recover)
-        return;
+      if (!backend?.runner.recover) return;
+      const sameHost = run.dshHost
+        ? backend.dshHost === run.dshHost
+        : backend.signature === run.configSignature;
+      if (!sameHost) return;
       await withAbort(
         () =>
           backend.runner.recover(
