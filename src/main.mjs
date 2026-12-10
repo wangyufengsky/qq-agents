@@ -23,7 +23,6 @@ import { MemoryStore } from "./memory/store.mjs";
 import { MediaAssetStore } from "./multimodal/asset-store.mjs";
 import { Runtime } from "./core/runtime.mjs";
 import { BackendRegistry } from "./backends/index.mjs";
-import { installedProjectWork } from "./backends/project-work-isolation.mjs";
 import { DesktopLauncher } from "./home/desktop-launcher.mjs";
 import { createDesktopRoomHost } from "./home/desktop-host.mjs";
 import { writeDesktopToken } from "./home/desktop-auth.mjs";
@@ -109,8 +108,7 @@ try {
       worldId: selected.current?.worldId,
     },
   ));
-  const workIsolation = installedProjectWork(root, diagnostics);
-  const registry = new BackendRegistry({ workIsolation });
+  const registry = new BackendRegistry();
   const runtime = (lifecycle.runtime = new Runtime({
     diagnostics,
     configStore,
@@ -121,9 +119,13 @@ try {
         ? new MessageTiming()
         : undefined,
     backendFactory: (c, a) => registry.create(c, a, { root }),
-    projectWorkRunner: (c, a) => registry.createProjectWork(c, a),
-    projectWorkReap: (target, signal) =>
-      workIsolation?.stopAndVerify(target, signal),
+    projectWorkRunner: (c, a) =>
+      registry.createProjectWork(c, a, {
+        root,
+        reservedEndpoint: (url) =>
+          !c.functionalAgentOnly &&
+          runtime.backendConnections.reservedEndpoint(url),
+      }),
     createDesktopHost: createDesktopRoomHost,
   }));
   runtime.initializeRuntime();

@@ -7,7 +7,7 @@ import {
   workDeferred,
 } from "./project-work-native.mjs";
 
-const preset = "qq-project-work";
+const preset = "standard";
 /** @typedef {Parameters<import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient["sessions"]["create"]>[0]["sessionId"]} NativeSessionId */
 
 /** @param {string} id @returns {NonNullable<NativeSessionId>} */
@@ -29,24 +29,18 @@ export class DshProjectWork {
    * @param {string} cwd
    * @param {string} [model]
    * @param {string} [provider]
+   * @param {string} [effort]
    */
-  constructor(client, cwd, model, provider) {
+  constructor(client, cwd, model, provider, effort) {
     this.client = client;
     this.cwd = cwd;
     this.model = model;
     this.provider = provider;
+    this.effort = effort;
   }
 
   /** @param {AbortSignal} signal */
   async create(signal) {
-    const catalog = value(await this.client.agentPresets.list({}, signal));
-    if (
-      !catalog.presets?.some(
-        (/** @type {{id:string, broken?:boolean}} */ entry) =>
-          entry.id === preset && !entry.broken,
-      )
-    )
-      throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
     const { workspace } = value(
       await this.client.workspace.create({ path: this.cwd }, signal),
     );
@@ -162,6 +156,7 @@ export class DshProjectWork {
             {
               sessionId,
               model: this.model,
+              reasoningEffort: this.effort || undefined,
               // The SDK derives the provider when it is omitted.
               provider: /** @type {string} */ (this.provider || undefined),
             },
@@ -175,6 +170,7 @@ export class DshProjectWork {
           throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
       }
       signal.throwIfAborted();
+      options.onSession?.(sessionId);
       dispatched = true;
       // Keep the real admission receipt even when the caller stops waiting.
       this.admission = this.client.sessions.prompt({
@@ -184,7 +180,6 @@ export class DshProjectWork {
       });
       value(await this.admission);
       const completed = await events;
-      await this.client.stopSessionWork(sessionId);
       this.completed = true;
       return completed;
     } finally {
@@ -194,10 +189,12 @@ export class DshProjectWork {
     }
   }
 
-  async interrupt() {
-    if (!this.completed && this.admission) {
+  /** @param {AbortSignal} signal */
+  async interrupt(signal) {
+    const session = this.session;
+    if (!this.completed && this.admission && session) {
       await this.admission.catch(() => {});
-      await this.client.stopSessionWork(this.session);
+      await this.client.stopSessionWork(session, { signal });
     }
   }
 }

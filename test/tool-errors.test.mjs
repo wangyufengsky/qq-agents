@@ -85,10 +85,10 @@ test("registered project work errors give specific tool recovery guidance", asyn
   const cues = {
     PROJECT_WORK_DENIED: /本轮可信来源.*获准操作者/,
     PROJECT_WORK_REQUEST_CONFLICT: /requestId.*已有工作/,
-    PROJECT_WORK_BUSY: /exitUnverified.*stop/,
+    PROJECT_WORK_BUSY: /status.*stop/,
     PROJECT_WORK_AUTONOMY_LIMIT: /轮次、时长或冷却/,
     PROJECT_WORK_DISABLED: /启用/,
-    PROJECT_WORK_BACKEND_UNSUPPORTED: /隔离环境/,
+    PROJECT_WORK_BACKEND_UNSUPPORTED: /DSH.*Codex.*Antigravity/,
     PROJECT_WORK_RESULT_INVALID: /结果不完整/,
     PROJECT_WORK_ARTIFACT_LIMIT: /上限/,
     PROJECT_WORK_WORKSPACE_MISSING: /目录缺失.*parentRunId/,

@@ -18,6 +18,7 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
+import { stopTree } from "./process-tree.mjs";
 import { z } from "zod";
 import { execFileSync } from "node:child_process";
 import { buildChildEnv } from "../core/child-env.mjs";
@@ -268,8 +269,6 @@ export function antigravityDiagnostic(params, start, value) {
     console.warn("Antigravity diagnostic recording failed");
   }
 }
-/** @type {WeakSet<import("node:child_process").ChildProcess>} */
-const terminatedGroups = new WeakSet();
 function isolatedEnv() {
   return {
     ...buildChildEnv("antigravity"),
@@ -368,32 +367,6 @@ export function antigravityShellQuote(value, platform = process.platform) {
     return `"${value}"`;
   }
   return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-/** @param {import("node:child_process").ChildProcess} child @param {NodeJS.Signals} signal */
-function stopTree(child, signal) {
-  if (!child.pid || terminatedGroups.has(child)) return;
-  try {
-    if (process.platform === "win32") {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      execFileSync(
-        path.join(
-          process.env.SystemRoot || "C:\\Windows",
-          "System32",
-          "taskkill.exe",
-        ),
-        ["/pid", String(child.pid), "/T", "/F"],
-        { stdio: "ignore", windowsHide: true, timeout: 10000 },
-      );
-    } else {
-      // A dead group leader can leave descendants holding the stdio pipes open.
-      // Escalate the owned group once, independently of the leader's exit state.
-      if (signal === "SIGKILL") terminatedGroups.add(child);
-      process.kill(-child.pid, signal);
-    }
-  } catch {
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill(signal);
-  }
 }
 /** @param {string} text @param {string} status @param {boolean} hookDenied */
 export function antigravityFailure(text, status = "ERROR", hookDenied = false) {
