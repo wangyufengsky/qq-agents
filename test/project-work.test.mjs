@@ -1317,11 +1317,17 @@ test("an admitted DSH turn must be idle before stopped work can reuse its direct
   const cases = [
     { trigger: "stop", idle: true },
     { trigger: "stop", idle: false },
+    { trigger: "stop", idle: false, truncated: true },
+    { trigger: "stop", idle: false, truncated: true, omitPaging: true },
+    { trigger: "stop", idle: true, truncated: true },
     { trigger: "timeout", idle: false },
     { trigger: "revoke", idle: false },
   ];
-  for (const { trigger, idle } of cases) {
-    await t.test(`${trigger}, ${idle ? "idle" : "still active"}`, async (t) => {
+  for (const { trigger, idle, truncated, omitPaging } of cases) {
+    const page = omitPaging ? "without paging metadata" : "truncated";
+    const state = idle ? "idle" : "still active";
+    const name = `${trigger}, ${state}${truncated ? `, ${page}` : ""}`;
+    await t.test(name, async (t) => {
       const admitted = Promise.withResolvers();
       const cancelled = [];
       const confirmed = [];
@@ -1352,16 +1358,24 @@ test("an admitted DSH turn must be idle before stopped work can reuse its direct
             async *mux(_args, signal) {
               const checking = cancelled.includes(session);
               if (checking) confirmed.push(session);
+              const records = [];
+              if (checking) {
+                if (truncated)
+                  for (let i = 0; i < 200; i++)
+                    records.push({ event: { type: "assistant/message" } });
+                if (truncated && sessionIdle)
+                  records.push({ event: { type: "turn/end" } });
+                if (!truncated && !sessionIdle)
+                  records.push({ event: { type: "turn/start" } });
+              }
               yield {
                 payload: {
                   type: "session/snapshot",
                   sessionId: session,
                   snapshot: {
                     header: { id: session, cwd, agentPreset: "standard" },
-                    records:
-                      checking && !sessionIdle
-                        ? [{ event: { type: "turn/start" } }]
-                        : [],
+                    records,
+                    ...(checking && !omitPaging && { hasMore: !!truncated }),
                     projections: {
                       values: { inbox: { "next-turn": [], "next-step": [] } },
                     },
