@@ -11,7 +11,7 @@ import { OpenAIBackend } from "./openai.mjs";
 import { AntigravityBackend } from "./antigravity.mjs";
 import { CodexProjectWork } from "./project-work-codex.mjs";
 import { AcpProjectWork, ProjectWorkAcpRpc } from "./project-work-acp.mjs";
-import { DshProjectWork } from "./project-work-dsh.mjs";
+import { DshProjectWork, stopDshProjectWork } from "./project-work-dsh.mjs";
 import {
   localWorkProcess,
   nativeProjectWorkRunner,
@@ -78,9 +78,14 @@ export class BackendRegistry {
       );
       return {
         ...runner,
-        /** @param {string} sessionId @param {AbortSignal} signal */
-        async recover(sessionId, signal) {
-          await (await client()).stopSessionWork(sessionId, { signal });
+        /** @param {string} sessionId @param {AbortSignal} signal @param {string} [cwd] */
+        async recover(sessionId, signal, cwd) {
+          await stopDshProjectWork(
+            await client(),
+            sessionId,
+            signal,
+            cwd && fs.existsSync(cwd) ? fs.realpathSync(cwd) : undefined,
+          );
         },
       };
     }

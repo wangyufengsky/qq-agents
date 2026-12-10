@@ -962,7 +962,12 @@ export class ProjectWork {
       if (backend?.signature !== run.configSignature || !backend.runner.recover)
         return;
       await withAbort(
-        () => backend.runner.recover(run.nativeSession, signal),
+        () =>
+          backend.runner.recover(
+            run.nativeSession,
+            signal,
+            run.workspaceId ? this.cwd(run) : undefined,
+          ),
         signal,
       );
       this.clearNativeStop(run);

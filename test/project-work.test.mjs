@@ -22,7 +22,10 @@ import {
   nativeProjectWorkRunner,
   projectWorkResult,
 } from "../src/backends/project-work-native.mjs";
-import { DshProjectWork } from "../src/backends/project-work-dsh.mjs";
+import {
+  DshProjectWork,
+  stopDshProjectWork,
+} from "../src/backends/project-work-dsh.mjs";
 import {
   finalizeMcpOutput,
   toolOutputText,
@@ -1309,6 +1312,139 @@ async function waitUntil(check) {
   const deadline = AbortSignal.timeout(20000);
   while (!check()) await delay(20, undefined, { signal: deadline });
 }
+
+test("an admitted DSH turn must be idle before stopped work can reuse its directory", async (t) => {
+  const cases = [
+    { trigger: "stop", idle: true },
+    { trigger: "stop", idle: false },
+    { trigger: "timeout", idle: false },
+    { trigger: "revoke", idle: false },
+  ];
+  for (const { trigger, idle } of cases) {
+    await t.test(`${trigger}, ${idle ? "idle" : "still active"}`, async (t) => {
+      const admitted = Promise.withResolvers();
+      const cancelled = [];
+      const confirmed = [];
+      const runs = [];
+      const ok = (value) => ({ result: { ok: true, value } });
+      let session;
+      let sessionIdle = idle;
+      let adapter;
+      const dsh = nativeProjectWorkRunner("dsh-stop-fixture", (cwd) => {
+        const client = {
+          workspace: {
+            create: async () => ok({ workspace: { workspaceId: "work" } }),
+          },
+          sessions: {
+            async create({ sessionId }) {
+              session = sessionId;
+              return ok({ sessionId });
+            },
+            async prompt({ sessionId }) {
+              fs.writeFileSync(path.join(cwd, "partial.txt"), "old work");
+              admitted.resolve(sessionId);
+              return ok({ accepted: true });
+            },
+          },
+          events: {
+            follow() {},
+            forget() {},
+            async *mux(_args, signal) {
+              const checking = cancelled.includes(session);
+              if (checking) confirmed.push(session);
+              yield {
+                payload: {
+                  type: "session/snapshot",
+                  sessionId: session,
+                  snapshot: {
+                    header: { id: session, cwd, agentPreset: "standard" },
+                    records:
+                      checking && !sessionIdle
+                        ? [{ event: { type: "turn/start" } }]
+                        : [],
+                    projections: {
+                      values: { inbox: { "next-turn": [], "next-step": [] } },
+                    },
+                  },
+                },
+              };
+              if (!signal.aborted) await once(signal, "abort");
+            },
+          },
+          async stopSessionWork(id, { signal }) {
+            signal.throwIfAborted();
+            cancelled.push(id);
+            return { removed: 0 };
+          },
+        };
+        adapter = new DshProjectWork(client, cwd);
+        return adapter;
+      });
+      const runner = {
+        ...dsh,
+        run(options) {
+          runs.push({ cwd: options.cwd, session: options.session });
+          return runs.length === 1 ? dsh.run(options) : { summary: "完成" };
+        },
+        recover(id, signal, cwd) {
+          const realCwd = fs.realpathSync(cwd);
+          assert.equal(realCwd, runs[0].cwd);
+          return stopDshProjectWork(adapter.client, id, signal, realCwd);
+        },
+      };
+      const f = await workFixture(t, runner.run, { dsh: true, runner });
+      if (trigger === "timeout") t.mock.timers.enable({ apis: ["setTimeout"] });
+      const first = f.submit("first");
+      const oldSession = await admitted.promise;
+      const { agentId } = f.origin;
+      if (trigger === "stop")
+        f.service.stop(f.origin, f.project.id, first.workId);
+      if (trigger === "timeout") t.mock.timers.tick(f.service.timeoutMs);
+      if (trigger === "revoke") {
+        const policy = f.runtime.agent(agentId).files;
+        for (const enabled of [false, true])
+          await f.runtime.changeFilePermissions(
+            agentId,
+            { ...policy, enabled },
+            f.runtime.configStore.revision,
+          );
+      }
+      await f.settle();
+      assert.deepEqual(cancelled, [oldSession]);
+      assert.deepEqual(confirmed, [oldSession]);
+      const stopped = f.service.store.get(agentId, first.workId);
+      assert.equal(stopped.state, idle ? "stopped" : "interrupted");
+      assert.equal(stopped.nativeSession, idle ? undefined : oldSession);
+      assert.equal(stopped.occupied, false);
+      f.submit("continue", { parentRunId: first.workId });
+      await f.settle();
+      assert.equal(f.read().state, "done");
+      assert.equal(runs.length, 2);
+      assert.equal(runs[1].session, undefined);
+      assert.equal(runs[1].cwd === runs[0].cwd, idle);
+      assert.equal(
+        fs.readFileSync(path.join(runs[0].cwd, "partial.txt"), "utf8"),
+        "old work",
+      );
+      assert.equal(fs.existsSync(path.join(runs[1].cwd, "partial.txt")), idle);
+      if (trigger === "stop" && !idle) {
+        const retry = () =>
+          f.service.stop(f.origin, f.project.id, first.workId);
+        assert.equal((await retry()).stopping, true);
+        assert.equal(
+          f.service.store.get(agentId, first.workId).nativeSession,
+          oldSession,
+        );
+        sessionIdle = true;
+        assert.equal((await retry()).stopping, false);
+        assert.equal(
+          f.service.store.get(agentId, first.workId).nativeSession,
+          undefined,
+        );
+      }
+    });
+  }
+});
 
 test(
   "a delayed DSH admission is cancelled on its own session after the project is interrupted",

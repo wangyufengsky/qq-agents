@@ -23,13 +23,13 @@ function value(response) {
   return response.result.value;
 }
 
-/** @param {any} snapshot @param {string} sessionId @param {string} cwd */
+/** @param {any} snapshot @param {string} sessionId @param {string} [cwd] */
 function snapshotBusy(snapshot, sessionId, cwd) {
   const { header, records, projections } = snapshot;
   const lanes = projections?.values?.inbox;
   if (
     header?.id !== sessionId ||
-    header.cwd !== cwd ||
+    (cwd !== undefined && header.cwd !== cwd) ||
     header.agentPreset !== preset ||
     !Array.isArray(records) ||
     !["next-turn", "next-step"].every((lane) => Array.isArray(lanes?.[lane]))
@@ -43,6 +43,35 @@ function snapshotBusy(snapshot, sessionId, cwd) {
     lanes["next-turn"].length > 0 ||
     lanes["next-step"].length > 0
   );
+}
+
+/**
+ * @param {import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient} client
+ * @param {string} sessionId
+ * @param {AbortSignal} signal
+ * @param {string} [cwd]
+ */
+export async function stopDshProjectWork(client, sessionId, signal, cwd) {
+  const session = workSessionId(sessionId);
+  await client.stopSessionWork(session, { signal });
+  client.events.follow(session);
+  try {
+    // DSH can acknowledge cancellation before the old turn ends.
+    for await (const { payload } of client.events.mux({}, signal)) {
+      if (payload?.sessionId !== session) continue;
+      if (payload.type === "stream/error") {
+        if (payload.error?.code === "session/not-found") return;
+        break;
+      }
+      if (payload.type === "session/snapshot") {
+        if (!snapshotBusy(payload.snapshot, session, cwd)) return;
+        break;
+      }
+    }
+    throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+  } finally {
+    client.events.forget(session);
+  }
 }
 
 export class DshProjectWork {
@@ -201,31 +230,12 @@ export class DshProjectWork {
     if (!this.completed && session && (this.admission || this.busyResume)) {
       await this.admission?.catch(() => {});
       // A late admission must still get a fresh native cancellation budget.
-      const signal = AbortSignal.timeout(8000);
-      await this.client.stopSessionWork(session, { signal });
-      if (this.busyResume) await this.confirmIdle(session, signal);
-    }
-  }
-
-  /** @param {NonNullable<NativeSessionId>} session @param {AbortSignal} signal */
-  async confirmIdle(session, signal) {
-    this.client.events.follow(session);
-    try {
-      // DSH acknowledges the cancellation request before the old turn ends.
-      for await (const { payload } of this.client.events.mux({}, signal)) {
-        if (payload?.sessionId !== session) continue;
-        if (payload.type === "stream/error") {
-          if (payload.error?.code === "session/not-found") return;
-          break;
-        }
-        if (payload.type === "session/snapshot") {
-          if (!snapshotBusy(payload.snapshot, session, this.cwd)) return;
-          break;
-        }
-      }
-      throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-    } finally {
-      this.client.events.forget(session);
+      await stopDshProjectWork(
+        this.client,
+        session,
+        AbortSignal.timeout(8000),
+        this.cwd,
+      );
     }
   }
 }
