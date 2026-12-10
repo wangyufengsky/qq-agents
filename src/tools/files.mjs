@@ -644,6 +644,12 @@ export class FileStore {
     atomicJSON(target, meta);
     return meta;
   }
+  wasDeletedByAgent(agentId, fileId) {
+    return (
+      validId.test(fileId) &&
+      isGeneratedDeletion(path.join(this.dir(agentId), fileId + ".blocked"))
+    );
+  }
   deleteGenerated(agentId, fileId, assertSource) {
     if (!validId.test(fileId)) throw Error("INVALID_FILE_ID");
     const marker = path.join(this.dir(agentId), fileId + ".blocked");

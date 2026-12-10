@@ -309,6 +309,21 @@ export class ProjectWork {
     );
   }
 
+  checkWorkspaceInputs(agentId, inputs) {
+    for (const id of inputs) {
+      try {
+        if (this.publicFile(agentId, id)) continue;
+      } catch (error) {
+        if (
+          error?.message === "FILE_REMOVED_PROTECTED" &&
+          this.runtime.files.wasDeletedByAgent(agentId, id)
+        )
+          continue;
+      }
+      throw Error("RECALL_SOURCE_NOT_ALLOWED");
+    }
+  }
+
   submit(origin, input) {
     const task = projectWorkTask.parse(input);
     const project = this.project(origin, task.projectId);
@@ -499,7 +514,7 @@ export class ProjectWork {
     return this.workspaceDirectory(run.agentId, run.projectId);
   }
 
-  prepareWorkspace(run) {
+  prepareWorkspace(run, previousRuns) {
     const cwd = this.cwd(run);
     for (const directory of [
       this.root,
@@ -516,7 +531,7 @@ export class ProjectWork {
     if (current) throw Error("PROJECT_WORK_WORKSPACE_UNVERIFIED");
 
     // Seed the shared directory once from the latest available local worktree.
-    for (const prior of this.store.workspaceRuns(run)) {
+    for (const prior of previousRuns) {
       if (!prior.workspaceId || prior.historyOnly) continue;
       const legacy = this.workspaceDirectory(run.agentId, prior.workspaceId);
       if (
@@ -526,6 +541,25 @@ export class ProjectWork {
         !fs.lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory()
       )
         continue;
+      const seedInputs = new Set();
+      for (const source of previousRuns) {
+        if (
+          source.historyOnly ||
+          source.workspaceId !== prior.workspaceId ||
+          !source.inputs?.length
+        )
+          continue;
+        if (
+          fs
+            .lstatSync(path.join(legacy, `inputs-${source.workId}`), {
+              throwIfNoEntry: false,
+            })
+            ?.isDirectory()
+        )
+          for (const id of source.inputs) seedInputs.add(id);
+      }
+      this.checkWorkspaceInputs(run.agentId, seedInputs);
+      this.recordWorkspaceInputs(run, [...seedInputs]);
       const staging = fs.mkdtempSync(path.join(path.dirname(cwd), ".restore-"));
       try {
         fs.cpSync(legacy, staging, {
@@ -549,6 +583,15 @@ export class ProjectWork {
     return false;
   }
 
+  recordWorkspaceInputs(run, inputs) {
+    if (!inputs.length) return;
+    run.materializedInputs = [
+      ...new Set([...(run.materializedInputs ?? []), ...inputs]),
+    ];
+    if (!this.store.update(run, { from: "running", occupied: true }))
+      throw Error("PROJECT_WORK_DENIED");
+  }
+
   materialize(run, cwd) {
     const r = this.runtime;
     if (!this.canRun(run)) throw Error("PROJECT_WORK_DENIED");
@@ -564,6 +607,8 @@ export class ProjectWork {
           id,
           r.agent(run.agentId).files.maxBytes,
         );
+        // Persist the explicit copy before writing it into the shared directory.
+        this.recordWorkspaceInputs(run, [id]);
         const filename = `${inputs.length + 1}-${meta.name}`;
         fs.writeFileSync(path.join(dir, filename), buffer, {
           flag: "wx",
@@ -592,15 +637,21 @@ export class ProjectWork {
     timeout.unref();
     let started = false;
     let result;
-    let before, workspace;
+    let before, workspace, priorInputs;
     let errorCode;
     let resetSession = false;
     let unconfirmedStop;
     const checks = [];
     try {
-      const reusedWorkspace = this.prepareWorkspace(run);
+      const previousRuns = this.store.workspaceRuns(run);
+      const reusedWorkspace = this.prepareWorkspace(running, previousRuns);
       workspace = snapshotRoot(cwd);
-      for (const prior of this.store.workspaceRuns(run)) {
+      priorInputs = new Set(
+        previousRuns
+          .filter((prior) => !prior.workspaceId && !prior.historyOnly)
+          .flatMap((prior) => prior.materializedInputs ?? []),
+      );
+      for (const prior of previousRuns) {
         if (
           !prior.nativeSession ||
           prior.occupied ||
@@ -613,7 +664,11 @@ export class ProjectWork {
           throw Error("PROJECT_WORK_BUSY");
       }
       snapshotRoot(cwd, workspace);
-      const inputs = this.materialize(run, cwd);
+      this.checkWorkspaceInputs(
+        run.agentId,
+        new Set([...priorInputs, ...(running.materializedInputs ?? [])]),
+      );
+      const inputs = this.materialize(running, cwd);
       before = observeWorkspace(cwd, workspace);
       const options = {
         workId: run.workId,
@@ -642,9 +697,7 @@ export class ProjectWork {
         },
       };
       let session;
-      for (const prior of reusedWorkspace
-        ? this.store.workspaceRuns(run)
-        : []) {
+      for (const prior of reusedWorkspace ? previousRuns : []) {
         if (prior.state === "interrupted") break;
         if (
           prior.historyOnly ||
@@ -722,6 +775,19 @@ export class ProjectWork {
             () => {
               if (signal.aborted || !this.canRun(running))
                 return this.finish(running, "stopped");
+              try {
+                this.checkWorkspaceInputs(
+                  run.agentId,
+                  new Set([
+                    ...priorInputs,
+                    ...(running.materializedInputs ?? []),
+                  ]),
+                );
+              } catch (error) {
+                return this.finish(running, "failed", {
+                  errorCode: error.message,
+                });
+              }
               let after;
               try {
                 after = observeWorkspace(cwd, workspace);
@@ -771,7 +837,10 @@ export class ProjectWork {
     const summaries = {
       done: "工作完成。",
       stopped: "工作已停止。",
-      failed: "工作未能完成。",
+      failed:
+        result.errorCode === "RECALL_SOURCE_NOT_ALLOWED"
+          ? "工作区包含受保护或无法核验的输入。"
+          : "工作未能完成。",
       interrupted: "工作已中断，项目文件已保留。",
     };
     const { candidates = [], workspace, ...details } = result;

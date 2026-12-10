@@ -708,6 +708,101 @@ test("protected inputs and a tombstoned artifact do not become work deliveries",
   assert.equal(f.read().artifactFailures.length, 1);
 });
 
+test("a materialized input that becomes protected blocks results and reuse of the shared directory", async (t) => {
+  for (const protection of ["operations", "repository"]) {
+    await t.test(protection, async (t) => {
+      const opened = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      let calls = 0;
+      const f = await workFixture(t, async ({ cwd, inputs }) => {
+        calls++;
+        const original = fs.readFileSync(path.join(cwd, inputs[0]), "utf8");
+        opened.resolve();
+        await release.promise;
+        fs.writeFileSync(
+          path.join(cwd, "derived.txt"),
+          "expanded: " + original,
+        );
+        return { summary: original, artifacts: ["derived.txt"] };
+      });
+      const { agentId } = f.origin;
+      const files = f.runtime.files;
+      const policy = f.runtime.agent(agentId).files;
+      const bytes = Buffer.from("fixture explicit input");
+      const { fileId } = files.put(agentId, bytes, "source.txt", policy);
+      const first = f.submit("protection-transition", { inputs: [fileId] });
+      await opened.promise;
+      files.put(
+        agentId,
+        bytes,
+        "protected.txt",
+        policy,
+        {},
+        protection === "operations",
+        protection === "repository" ? ["example/private"] : [],
+      );
+      assert.equal(f.service.publicFile(agentId, fileId), false);
+      release.resolve();
+      await f.settle();
+      const result = f.read();
+      assert.equal(result.state, "failed");
+      assert.equal(result.errorCode, "RECALL_SOURCE_NOT_ALLOWED");
+      assert.notEqual(result.summary, bytes.toString());
+      assert.deepEqual(result.artifacts, []);
+      assert.deepEqual(
+        files.scan(agentId).items.map((item) => item.fileId),
+        [fileId],
+      );
+
+      const restarted = new ProjectWork(f.runtime, f.service.runnerFor);
+      await restarted.recover();
+      restarted.submit(restarted.consoleOrigin(agentId), {
+        projectId: f.project.id,
+        requestId: "continued-without-new-input",
+        instruction: "继续工作",
+        parentRunId: first.workId,
+      });
+      await f.settle();
+      assert.equal(calls, 1);
+      assert.equal(
+        restarted.view(restarted.consoleOrigin(agentId), f.project.id).latest
+          .errorCode,
+        "RECALL_SOURCE_NOT_ALLOWED",
+      );
+    });
+  }
+});
+
+test("deleting a public generated input does not block shared project continuation", async (t) => {
+  const calls = [];
+  const f = await workFixture(t, ({ cwd }) => {
+    calls.push(cwd);
+    fs.writeFileSync(path.join(cwd, "work.txt"), "round " + calls.length);
+    return { artifacts: ["work.txt"] };
+  });
+  const { agentId } = f.origin;
+  const files = f.runtime.files;
+  const policy = f.runtime.agent(agentId).files;
+  const { fileId } = files.put(
+    agentId,
+    Buffer.from("public input"),
+    "source.txt",
+    policy,
+    { kind: "generated-text" },
+  );
+  f.submit("first", { inputs: [fileId] });
+  await f.settle();
+  assert.equal(f.read().state, "done");
+  files.deleteGenerated(agentId, fileId, () => {
+    assert(f.service.publicFile(agentId, fileId));
+  });
+  f.submit("continue");
+  await f.settle();
+  assert.deepEqual(calls, [calls[0], calls[0]]);
+  assert.equal(f.read().state, "done");
+  assert.equal(f.read().artifacts.length, 1);
+});
+
 test("a completed pending result resumes registration and survives export without another native run", async (t) => {
   let calls = 0;
   const f = await workFixture(t, ({ cwd }) => {
