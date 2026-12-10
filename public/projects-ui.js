@@ -500,8 +500,11 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
         FILE_TOO_LARGE: "文件超过大小限制",
         FILE_QUOTA_EXCEEDED: "文件库空间不足",
         PROJECT_WORK_ARTIFACT_LIMIT: "本轮附件已满",
+        PROJECT_WORK_WORKSPACE_UNVERIFIED: "项目目录已变更",
       }[code];
-      row.textContent = `附件 ${item} 未登记${reason ? ` · ${reason}` : ""}`;
+      row.textContent = item
+        ? `附件 ${item} 未登记${reason ? ` · ${reason}` : ""}`
+        : "项目目录已变更，未登记附件。";
       panel.querySelector("[data-work-failures]").append(row);
     }
     for (const file of files) {

@@ -63,7 +63,7 @@ export class ProjectWorkOutput {
     }
     const summary =
       typeof result?.summary === "string"
-        ? result.summary.trim().slice(0, 300)
+        ? result.summary.trim().slice(0, 2000)
         : "";
     if (Array.isArray(result?.artifacts))
       return { summary, artifacts: result.artifacts, session };

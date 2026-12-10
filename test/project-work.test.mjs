@@ -358,88 +358,100 @@ test("a busy DSH resume cannot dispatch a replacement into the old workspace bef
       const prompts = [];
       const cancellations = [];
       const ok = (value) => ({ result: { ok: true, value } });
-      let busySession;
-      const runner = nativeProjectWorkRunner("dsh-resume-fixture", (cwd) => {
+      let busySession, client;
+      let canStop = outcome === "idle";
+      const dsh = nativeProjectWorkRunner("dsh-resume-fixture", (cwd) => {
         const prompt = Promise.withResolvers();
         let followed;
-        return new DshProjectWork(
-          {
-            workspace: {
-              create: async () => ok({ workspace: { workspaceId: "work" } }),
+        client = {
+          workspace: {
+            create: async () => ok({ workspace: { workspaceId: "work" } }),
+          },
+          sessions: {
+            async list() {
+              return ok({
+                items: [...sessions].map(([sessionId, cwd]) => ({
+                  sessionId,
+                  cwd,
+                  agentPreset: "standard",
+                  running: sessionId === busySession,
+                })),
+              });
             },
-            sessions: {
-              async create({ sessionId }) {
-                sessions.set(sessionId, cwd);
-                return ok({ sessionId });
-              },
-              async prompt(args) {
-                prompts.push({ sessionId: args.sessionId, cwd });
-                prompt.resolve(args.content);
-                return ok({ accepted: true });
-              },
+            async create({ sessionId }) {
+              sessions.set(sessionId, cwd);
+              return ok({ sessionId });
             },
-            events: {
-              follow: (id) => (followed = id),
-              forget() {},
-              async *mux(_args, signal) {
-                const busy = followed === busySession;
-                const frame = (type, fields) => ({
-                  payload: { type, sessionId: followed, ...fields },
-                });
-                yield frame("session/snapshot", {
-                  snapshot: {
-                    header: {
-                      id: followed,
-                      cwd: sessions.get(followed),
-                      agentPreset: "standard",
-                    },
-                    records: busy ? [{ event: { type: "turn/start" } }] : [],
-                    projections: {
-                      values: {
-                        inbox: {
-                          "next-turn": busy ? ["queued"] : [],
-                          "next-step": [],
-                        },
-                      },
-                    },
-                  },
-                });
-                if (busy || signal.aborted) return;
-                const content = await prompt.promise;
-                const event = (type, data) =>
-                  frame("session/event", {
-                    event: { type, data: { turn: 1, ...data } },
-                  });
-                yield event("turn/start", {});
-                yield event("user/message", {
-                  source: { kind: "user" },
-                  content,
-                });
-                yield event("assistant/message", {
-                  message: {
-                    content: [
-                      {
-                        type: "text",
-                        text: '{"summary":"完成","artifacts":[]}',
-                      },
-                    ],
-                  },
-                });
-                yield event("turn/end", { reason: { kind: "completed" } });
-              },
-            },
-            async stopSessionWork(id, { signal }) {
-              signal.throwIfAborted();
-              cancellations.push(id);
-              if (outcome === "cancel failed")
-                throw Error("PROVIDER_UNAVAILABLE");
-              if (outcome === "idle") busySession = undefined;
-              return { removed: 1 };
+            async prompt(args) {
+              prompts.push({ sessionId: args.sessionId, cwd });
+              prompt.resolve(args.content);
+              return ok({ accepted: true });
             },
           },
-          cwd,
-        );
+          events: {
+            follow: (id) => (followed = id),
+            forget() {},
+            async *mux(_args, signal) {
+              const busy = followed === busySession;
+              const frame = (type, fields) => ({
+                payload: { type, sessionId: followed, ...fields },
+              });
+              yield frame("session/snapshot", {
+                snapshot: {
+                  header: {
+                    id: followed,
+                    cwd: sessions.get(followed),
+                    agentPreset: "standard",
+                  },
+                  records: Array.from({ length: 200 }, () => ({
+                    event: { type: "assistant/message" },
+                  })),
+                  hasMore: true,
+                  projections: {
+                    values: { inbox: { "next-turn": [], "next-step": [] } },
+                  },
+                },
+              });
+              if (busy || signal.aborted) return;
+              const content = await prompt.promise;
+              const event = (type, data) =>
+                frame("session/event", {
+                  event: { type, data: { turn: 1, ...data } },
+                });
+              yield event("turn/start", {});
+              yield event("user/message", {
+                source: { kind: "user" },
+                content,
+              });
+              yield event("assistant/message", {
+                message: {
+                  content: [
+                    {
+                      type: "text",
+                      text: '{"summary":"完成","artifacts":[]}',
+                    },
+                  ],
+                },
+              });
+              yield event("turn/end", { reason: { kind: "completed" } });
+            },
+          },
+          async stopSessionWork(id, { signal }) {
+            signal.throwIfAborted();
+            cancellations.push(id);
+            if (canStop) busySession = undefined;
+            else if (outcome === "cancel failed")
+              throw Error("PROVIDER_UNAVAILABLE");
+            return { removed: 1 };
+          },
+        };
+        return new DshProjectWork(client, cwd);
       });
+      const runner = {
+        ...dsh,
+        recover: (id, signal, cwd) =>
+          stopDshProjectWork(client, id, signal, fs.realpathSync(cwd)),
+      };
       const f = await workFixture(t, runner.run, { runner, dsh: true });
       const first = f.submit("first");
       await f.settle();
@@ -462,6 +474,12 @@ test("a busy DSH resume cannot dispatch a replacement into the old workspace bef
         assert.equal(f.read().canStop, true);
         const record = f.service.store.get(f.origin.agentId, resumed.workId);
         assert.equal(record.nativeSession, original.sessionId);
+        f.submit("still-writing", { parentRunId: resumed.workId });
+        await f.settle();
+        assert.equal(f.read().state, "failed");
+        assert.equal(f.read().errorCode, "PROJECT_WORK_BUSY");
+        assert.deepEqual(prompts, [original]);
+        canStop = true;
         f.submit("continue", { parentRunId: resumed.workId });
         await f.settle();
         assert.equal(f.read().state, "done");
@@ -502,6 +520,35 @@ test("artifact snapshots reject traversal, symlinks, hard links, sensitive names
   assert.throws(
     () => runtime.files.snapshot(cwd, "clock.html", 4),
     /FILE_TOO_LARGE/,
+  );
+});
+
+test("a replaced project directory cannot contribute attachments", async (t) => {
+  const f = await workFixture(t, ({ cwd }) => {
+    const projectRoot = path.dirname(cwd);
+    const replacement = path.join(f.root, "replacement");
+    fs.mkdirSync(path.join(replacement, "files"), { recursive: true });
+    fs.writeFileSync(
+      path.join(replacement, "files", "page.md"),
+      "foreign file",
+    );
+    fs.renameSync(projectRoot, projectRoot + ".old");
+    fs.symlinkSync(
+      replacement,
+      projectRoot,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    return { summary: "Completed", artifacts: ["page.md"] };
+  });
+  f.submit("directory-replaced");
+  await f.settle();
+  const run = f.read();
+  assert.equal(run.state, "done");
+  assert.equal(run.summary, "Completed");
+  assert.deepEqual(run.artifacts, []);
+  assert.equal(
+    run.artifactFailures[0].code,
+    "PROJECT_WORK_WORKSPACE_UNVERIFIED",
   );
 });
 
@@ -724,6 +771,19 @@ test("DSH stops preserve the project directory and only keep session IDs when st
             create: async () => ok({ workspace: { workspaceId: "work" } }),
           },
           sessions: {
+            async list() {
+              confirmed.push(session);
+              return ok({
+                items: [
+                  {
+                    sessionId: session,
+                    cwd,
+                    agentPreset: "standard",
+                    running: !sessionIdle,
+                  },
+                ],
+              });
+            },
             async create({ sessionId }) {
               session = sessionId;
               return ok({ sessionId });
@@ -739,7 +799,6 @@ test("DSH stops preserve the project directory and only keep session IDs when st
             forget() {},
             async *mux(_args, signal) {
               const checking = cancelled.includes(session);
-              if (checking) confirmed.push(session);
               const records = [];
               if (checking) {
                 if (truncated)
@@ -812,18 +871,11 @@ test("DSH stops preserve the project directory and only keep session IDs when st
       assert.equal(stopped.state, idle ? "stopped" : "interrupted");
       assert.equal(stopped.nativeSession, idle ? undefined : oldSession);
       assert.equal(stopped.occupied, false);
-      f.submit("continue", { parentRunId: first.workId });
-      await f.settle();
-      assert.equal(f.read().state, "done");
-      assert.equal(runs.length, 2);
-      assert.equal(runs[1].session, undefined);
-      assert.equal(runs[1].cwd, runs[0].cwd);
-      assert.equal(
-        fs.readFileSync(path.join(runs[0].cwd, "partial.txt"), "utf8"),
-        "old work",
-      );
-      assert(fs.existsSync(path.join(runs[1].cwd, "partial.txt")));
-      if (trigger === "stop" && !idle) {
+      if (!idle) {
+        f.submit("while-writing", { parentRunId: first.workId });
+        await f.settle();
+        assert.equal(f.read().errorCode, "PROJECT_WORK_BUSY");
+        assert.equal(runs.length, 1);
         const retry = () =>
           f.service.stop(f.origin, f.project.id, first.workId);
         assert.equal((await retry()).stopping, true);
@@ -833,11 +885,17 @@ test("DSH stops preserve the project directory and only keep session IDs when st
         );
         sessionIdle = true;
         assert.equal((await retry()).stopping, false);
-        assert.equal(
-          f.service.store.get(agentId, first.workId).nativeSession,
-          undefined,
-        );
       }
+      f.submit("continue", { parentRunId: first.workId });
+      await f.settle();
+      assert.equal(f.read().state, "done");
+      assert.equal(runs.length, 2);
+      assert.equal(runs[1].session, undefined);
+      assert.equal(runs[1].cwd, runs[0].cwd);
+      assert.equal(
+        fs.readFileSync(path.join(runs[1].cwd, "partial.txt"), "utf8"),
+        "old work",
+      );
     });
   }
 });
@@ -861,6 +919,17 @@ test(
                 create: async () => ok({ workspace: { workspaceId: "work" } }),
               },
               sessions: {
+                list: async () =>
+                  ok({
+                    items: [
+                      {
+                        sessionId: workSession,
+                        cwd,
+                        agentPreset: "standard",
+                        running: false,
+                      },
+                    ],
+                  }),
                 create: async ({ sessionId }) => {
                   workSession = sessionId;
                   return ok({ sessionId });
@@ -991,13 +1060,28 @@ test("interrupted and legacy work continue in the shared project directory", asy
       fs.readFileSync(path.join(cwd, "clock.html"), "utf8"),
       "prior work",
     );
-    return { artifacts: ["clock.html"], session: "new-session" };
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "inputs-format.md"), "utf8"),
+      "guide",
+    );
+    if (seen.length === 1)
+      assert(!fs.existsSync(path.join(cwd, `inputs-${legacyId}`)));
+    return {
+      artifacts: ["clock.html", "inputs-format.md"],
+      session: "new-session",
+    };
   });
   const { agentId } = f.origin;
   const legacyId = randomUUID();
   const oldCwd = f.service.workspaceDirectory(agentId, legacyId);
   fs.mkdirSync(oldCwd, { recursive: true });
   fs.writeFileSync(path.join(oldCwd, "clock.html"), "prior work");
+  fs.writeFileSync(path.join(oldCwd, "inputs-format.md"), "guide");
+  fs.mkdirSync(path.join(oldCwd, `inputs-${legacyId}`));
+  fs.writeFileSync(
+    path.join(oldCwd, `inputs-${legacyId}`, "1-file.txt"),
+    "old attachment",
+  );
   const { run } = f.service.store.admit({
     workId: legacyId,
     workspaceId: legacyId,
@@ -1023,6 +1107,13 @@ test("interrupted and legacy work continue in the shared project directory", asy
   assert.equal(f.read().state, "done");
   assert.equal(seen[0].cwd, fs.realpathSync(f.service.cwd(run)));
   assert.equal(seen[0].session, undefined);
+  assert(
+    f
+      .read()
+      .artifacts.some(
+        ({ relativePath }) => relativePath === "inputs-format.md",
+      ),
+  );
   assert(fs.existsSync(path.join(oldCwd, "clock.html")));
   f.submit("next", { parentRunId: first.workId });
   await f.settle();

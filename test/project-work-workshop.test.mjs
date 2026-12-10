@@ -380,7 +380,7 @@ function requestContext(f, conversation, senderId, opts = {}) {
 
 test("role requesters share the project across private chat, groups and the console", async (t) => {
   const cfg = config(1);
-  cfg.agents[0].workRequesterIds = ["30300"];
+  cfg.agents[0].workRequesterIds = ["30300", "30400"];
   cfg.agents[0].allow.users.push("30300");
   const f = setup(t, { cfg });
   f.runtime.conversations.request = () => ({ queued: true });
@@ -394,6 +394,7 @@ test("role requesters share the project across private chat, groups and the cons
         ? f.task("request-" + extra.id, {
             action,
             parentRunId: extra.parentRunId,
+            sourceEventId: extra.sourceEventId,
             instruction: "整理后执行",
           })
         : {
@@ -433,10 +434,34 @@ test("role requesters share the project across private chat, groups and the cons
     side.event.id,
     side.ctx.requestVersions.get(side.event.id),
   );
+  await assert.rejects(
+    task(group.ctx, "submit", { id: "unbound-mixed" }),
+    /PROJECT_WORK_SOURCE_REQUIRED/,
+  );
+  await assert.rejects(
+    task(group.ctx, "submit", {
+      id: "wrong-sender",
+      sourceEventId: side.event.id,
+    }),
+    /PROJECT_WORK_DENIED/,
+  );
+  assert.equal((await task(group.ctx, "status")).latest.workId, first.workId);
+
+  const actual = make("28", "group:20000", "30400", { body: "做个时钟" });
+  group.ctx.requestEvents.add(actual.event.id);
+  group.ctx.requestVersions.set(
+    actual.event.id,
+    actual.ctx.requestVersions.get(actual.event.id),
+  );
   const second = await task(group.ctx, "submit", {
     id: "23",
     parentRunId: first.workId,
+    sourceEventId: actual.event.id,
   });
+  assert.equal(
+    f.service.store.get(agentId, second.workId).origin.requester,
+    "30400",
+  );
   await f.work();
   assert.equal(f.calls[0].cwd, f.calls[1].cwd);
   assert.equal(f.calls[1].instruction, "整理后执行");

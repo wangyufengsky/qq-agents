@@ -195,6 +195,8 @@ function safeFailure(error) {
   const hints = {
     PROJECT_WORK_DENIED:
       "QQ群和私聊需要本轮获准 QQ 用户的真实来信。世界对话需要当轮现场管理员发言。请检查当前身份和项目。",
+    PROJECT_WORK_SOURCE_REQUIRED:
+      "群聊本轮有多位发言人。请用 sourceEventId 指明发起这项工作的当轮来信。",
     PROJECT_WORK_REQUEST_CONFLICT:
       "该 requestId 已用于另一项工作。先查询已有工作的状态，再用新的 requestId 提交不同工作。",
     PROJECT_WORK_BUSY:

@@ -388,11 +388,6 @@ export class Runtime {
         mem.state(conversation).replyInputSeq || 0,
       ),
       requestEvents: new Set(),
-      ...(a.files.enabled &&
-        (conversation === WORLD ||
-          conversation.startsWith("group:") ||
-          a.ownerIds.some((id) => conversation === `private:${id}`)) &&
-        {}),
       externalGrants: new Map(),
       confirmedSends: 0,
       shownSeq: 0,

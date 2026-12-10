@@ -15,6 +15,7 @@ import { recallBoundary } from "./recall-boundary.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
 import { containsCredential } from "./secrets.mjs";
 import { WORLD } from "./world-scope.mjs";
+import { snapshotRoot } from "../tools/files.mjs";
 
 const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -68,30 +69,42 @@ export class ProjectWork {
     });
   }
 
-  qqOrigin(ctx) {
+  qqOrigin(ctx, { submit = false, sourceEventId } = {}) {
     const r = this.runtime;
     const role = r.assertActive(ctx);
     const requesters = workRequesters(role);
     const conversation = ctx.conversation;
+    const group = conversation.startsWith("group:");
     if (allowed(role, conversation, r.config)) {
-      for (const id of ctx.requestEvents ?? []) {
-        const row = currentHumanRequest(r, ctx, id);
-        if (
-          row &&
+      const ids =
+        submit && group && sourceEventId
+          ? [sourceEventId]
+          : [...(ctx.requestEvents ?? [])];
+      const requests = ids
+        .map((id) => currentHumanRequest(r, ctx, id))
+        .filter(Boolean);
+      if (
+        submit &&
+        group &&
+        new Set(requests.map((row) => row.sender_id)).size > 1
+      )
+        throw Error("PROJECT_WORK_SOURCE_REQUIRED");
+      const row = requests.find(
+        (row) =>
           requesters.includes(row.sender_id) &&
-          (conversation.startsWith("group:") ||
-            conversation === `private:${row.sender_id}`)
-        )
-          return this.issue(
-            {
-              agentId: role.id,
-              channel: "qq",
-              conversation,
-              requester: row.sender_id,
-            },
-            ctx,
-          );
-      }
+          (group || conversation === `private:${row.sender_id}`),
+      );
+      if (row)
+        return this.issue(
+          {
+            agentId: role.id,
+            channel: "qq",
+            conversation,
+            requester: row.sender_id,
+            ...(submit && group && { sourceEventId: row.id }),
+          },
+          ctx,
+        );
     }
     throw Error("PROJECT_WORK_DENIED");
   }
@@ -415,7 +428,17 @@ export class ProjectWork {
     await Promise.all(stops);
   }
 
-  async stopRecoveredSession(run) {
+  stopRecoveredSession(run) {
+    const earlier = this.pendingStops.get(run.workId);
+    if (earlier) return earlier;
+    const stopping = this.recoverNativeStop(run).finally(() =>
+      this.pendingStops.delete(run.workId),
+    );
+    this.pendingStops.set(run.workId, stopping);
+    return stopping;
+  }
+
+  async recoverNativeStop(run) {
     const signal = AbortSignal.timeout(8000);
     try {
       const backend = this.backend(run.agentId);
@@ -496,11 +519,13 @@ export class ProjectWork {
         fs.cpSync(legacy, staging, {
           recursive: true,
           verbatimSymlinks: true,
-          filter: (source) =>
-            !path
-              .relative(legacy, source)
-              .split(path.sep)[0]
-              .startsWith("inputs-"),
+          filter: (source) => {
+            const relative = path.relative(legacy, source);
+            return (
+              !managedInputDirectory(relative) ||
+              !fs.lstatSync(source).isDirectory()
+            );
+          },
         });
         fs.renameSync(staging, cwd);
       } finally {
@@ -555,21 +580,35 @@ export class ProjectWork {
     timeout.unref();
     let started = false;
     let result;
-    let before;
+    let before, workspace;
     let errorCode;
     let resetSession = false;
     let unconfirmedStop;
     const checks = [];
     try {
       const reusedWorkspace = this.prepareWorkspace(run);
+      workspace = snapshotRoot(cwd);
+      for (const prior of this.store.workspaceRuns(run)) {
+        if (
+          !prior.nativeSession ||
+          prior.occupied ||
+          prior.historyOnly ||
+          prior.workspaceId
+        )
+          continue;
+        await withAbort(() => this.stopRecoveredSession(prior), signal);
+        if (this.store.get(run.agentId, prior.workId)?.nativeSession)
+          throw Error("PROJECT_WORK_BUSY");
+      }
+      snapshotRoot(cwd, workspace);
       const inputs = this.materialize(run, cwd);
-      before = observeWorkspace(cwd);
+      before = observeWorkspace(cwd, workspace);
       const options = {
         workId: run.workId,
         agentId: run.agentId,
         attempt: run.attempt,
         conversation: `${PROJECT_WORK_PREFIX}${run.workId}`,
-        cwd: fs.realpathSync(cwd),
+        cwd: workspace.realPath,
         inputs,
         instruction: run.instruction,
         signal,
@@ -671,7 +710,18 @@ export class ProjectWork {
             () => {
               if (signal.aborted || !this.canRun(running))
                 return this.finish(running, "stopped");
-              const after = observeWorkspace(cwd);
+              let after;
+              try {
+                after = observeWorkspace(cwd, workspace);
+              } catch {
+                return this.finish(running, "done", {
+                  checks,
+                  summary: safeSummary(result.summary),
+                  artifactFailures: [
+                    { code: "PROJECT_WORK_WORKSPACE_UNVERIFIED" },
+                  ],
+                });
+              }
               const changes = workspaceChanges(before, after);
               const candidates = result.artifacts?.length
                 ? result.artifacts
@@ -680,15 +730,12 @@ export class ProjectWork {
                       after.get(name) !== before.get(name) &&
                       mentioned(result.text, name),
                   );
-              const summary =
-                result.summary && !containsCredential(result.summary)
-                  ? result.summary.slice(0, 2000)
-                  : "工作完成。";
               this.finish(running, "done", {
                 candidates,
                 changes,
                 checks,
-                summary,
+                summary: safeSummary(result.summary),
+                workspace,
                 resetSession,
                 session: result.session,
               });
@@ -715,7 +762,7 @@ export class ProjectWork {
       failed: "工作未能完成。",
       interrupted: "工作已中断，项目文件已保留。",
     };
-    const { candidates = [], ...details } = result;
+    const { candidates = [], workspace, ...details } = result;
     const finished = {
       ...record,
       ...details,
@@ -747,7 +794,10 @@ export class ProjectWork {
             relativePath.length > 240
           )
             throw Error("INVALID_FILE_NAME");
-          if (relativePath.startsWith("inputs-") && relativePath.includes("/"))
+          if (
+            relativePath.includes("/") &&
+            managedInputDirectory(relativePath.split("/")[0])
+          )
             throw Error("FILE_PATH_DENIED");
           if (finished.artifacts.length >= maxArtifacts)
             throw Error("PROJECT_WORK_ARTIFACT_LIMIT");
@@ -756,6 +806,7 @@ export class ProjectWork {
             this.cwd(run),
             relativePath,
             policy.maxBytes,
+            workspace,
           );
           name = snapshot.name;
           meta = r.files.put(run.agentId, snapshot.buffer, name, policy, {
@@ -916,25 +967,44 @@ function waitForStop(stopping) {
   return withAbort(() => stopping, signal).catch(() => false);
 }
 
-function observeWorkspace(cwd) {
+function safeSummary(summary) {
+  return summary && !containsCredential(summary)
+    ? summary.slice(0, 2000)
+    : "工作完成。";
+}
+
+function managedInputDirectory(name) {
+  return (
+    name.startsWith("inputs-") && z.uuid().safeParse(name.slice(7)).success
+  );
+}
+
+function observeWorkspace(cwd, workspace) {
+  snapshotRoot(cwd, workspace);
   const result = new Map();
   const directories = [""];
   while (directories.length) {
     const dir = directories.pop();
-    for (const entry of fs.readdirSync(path.join(cwd, dir), {
+    const directory = path.join(cwd, dir);
+    if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory())
+      continue;
+    for (const entry of fs.readdirSync(directory, {
       withFileTypes: true,
     })) {
       if (
         entry.name.startsWith(".") ||
         entry.name === "node_modules" ||
-        entry.name.startsWith("inputs-") ||
+        (!dir && entry.isDirectory() && managedInputDirectory(entry.name)) ||
         entry.name.includes("\\") ||
         Array.from(entry.name).some((part) => part.charCodeAt(0) < 32)
       )
         continue;
       const name = dir ? `${dir}/${entry.name}` : entry.name;
       if (name.length > 240) continue;
-      if (result.size + directories.length >= 3000) return result;
+      if (result.size + directories.length >= 3000) {
+        snapshotRoot(cwd, workspace);
+        return result;
+      }
       if (entry.isDirectory()) directories.push(name);
       else if (entry.isFile()) {
         const { size, mtimeMs, ino } = fs.lstatSync(path.join(cwd, name));
@@ -942,6 +1012,7 @@ function observeWorkspace(cwd) {
       }
     }
   }
+  snapshotRoot(cwd, workspace);
   return result;
 }
 
