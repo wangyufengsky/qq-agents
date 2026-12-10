@@ -9,6 +9,7 @@ import { ProjectWork } from "../src/core/project-work.mjs";
 import { recallBoundary } from "../src/core/recall-boundary.mjs";
 import { sourceClass } from "../src/core/outbound-policy.mjs";
 import { toolAvailable } from "../src/tools/catalog.mjs";
+import { safeToolFailure } from "../src/tools/errors.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { fileTool } from "../src/tools/file-tools.mjs";
 import { withExport } from "../src/memory/export.mjs";
@@ -29,7 +30,12 @@ async function workFixture(t, run, options = {}) {
   if (options.dsh) cfg.backends[0].type = "dsh";
   cfg.agents[0].files.enabled = true;
   cfg.agents[0].ownerIds = ["30000"];
-  const { runtime, root } = fixture(t, { cfg, run: options.model });
+  if (options.agentId) cfg.agents[0].id = options.agentId;
+  const { runtime, root } = fixture(t, {
+    cfg,
+    run: options.model,
+    clock: options.clock,
+  });
   runtime.files = new FileStore(path.join(root, "files"));
   const runner = {
     signature: "test",
@@ -42,7 +48,7 @@ async function workFixture(t, run, options = {}) {
     () => runner,
     options,
   ));
-  const origin = service.consoleOrigin("agent-0");
+  const origin = service.consoleOrigin(cfg.agents[0].id);
   const identity = runtime.memory.bind(origin.agentId).identity;
   const project = identity.saveProject(
     { title: "时钟", why: "合成项目" },
@@ -70,6 +76,184 @@ async function workFixture(t, run, options = {}) {
     settle,
   };
 }
+
+test("ordinary work is charged atomically at admission in the role's local day", async (t) => {
+  let now = Date.parse("2027-01-15T14:59:59.500Z");
+  const f = await workFixture(
+    t,
+    async () => {
+      throw Error("fixture execution failure");
+    },
+    { clock: () => new Date(now) },
+  );
+  const { agentId } = f.origin;
+  const role = f.runtime.agent(agentId);
+  role.workDailyLimit = 2;
+  role.behavior.rhythm.timezone = "Asia/Tokyo";
+  role.behavior.proactive.timezone = "UTC";
+  f.runtime.conversations.request = () => ({ queued: true });
+  const ctx = f.runtime.makeContext(agentId, "group:20000");
+  const origin = f.service.qqOrigin(ctx, { submit: true });
+  const task = (requestId, extra) => ({
+    projectId: f.project.id,
+    requestId,
+    instruction: "办理普通工作",
+    ...extra,
+  });
+  const submit = (id, extra) => f.service.submit(origin, task(id, extra));
+  const read = (workId) => f.service.store.get(agentId, workId);
+  const quota = () => f.service.view(f.origin, f.project.id).dailyQuota;
+  assert.throws(() => submit("invalid", { instruction: "" }), /too_small/);
+  assert.throws(
+    () => submit("invalid-parent", { parentRunId: randomUUID() }),
+    /PROJECT_WORK_DENIED/,
+  );
+  assert.equal(quota().used, 0);
+  const [first, duplicate, competing] = await Promise.allSettled(
+    ["same", "same", "different"].map((requestId) =>
+      Promise.resolve().then(() => submit(requestId)),
+    ),
+  );
+  const { workId } = first.value;
+  assert.deepEqual(duplicate.value, { workId, repeat: true, state: "queued" });
+  assert.equal(competing.reason.message, "PROJECT_WORK_BUSY");
+  assert.throws(
+    () => submit("same", { instruction: "不一样的要求" }),
+    /PROJECT_WORK_REQUEST_CONFLICT/,
+  );
+  assert.deepEqual(quota(), {
+    day: "2027-01-15",
+    used: 1,
+    limit: 2,
+    remaining: 1,
+  });
+  await f.settle();
+  assert.equal(read(workId).state, "failed");
+  assert.equal(read(workId).quotaDay, "2027-01-15");
+  assert.equal(read(workId).createdAt, now);
+  assert.equal(quota().used, 1);
+  const continuation = submit("continuation", { parentRunId: workId });
+  assert.throws(() => submit("busy-at-limit"), /PROJECT_WORK_BUSY/);
+  assert.equal(
+    f.service.stop(origin, f.project.id, continuation.workId).stopping,
+    true,
+  );
+  await f.settle();
+  assert.equal(read(continuation.workId).parentRunId, workId);
+  assert.equal(read(continuation.workId).state, "stopped");
+  assert.deepEqual(quota(), {
+    day: "2027-01-15",
+    used: 2,
+    limit: 2,
+    remaining: 0,
+  });
+  assert.throws(
+    () => submit("over-quota"),
+    (error) => {
+      assert.deepEqual(safeToolFailure(error), {
+        code: "PROJECT_WORK_DAILY_LIMIT_REACHED",
+        day: "2027-01-15",
+        used: 2,
+        limit: 2,
+        hint: "该角色今日个人项目任务额度已用完（已用 2 / 2 次），明天自动重置；管理员任务不占额度也不受限制。",
+      });
+      return true;
+    },
+  );
+  assert.equal(submit("same").workId, workId);
+  now += 500;
+  assert.deepEqual(quota(), {
+    day: "2027-01-16",
+    used: 0,
+    limit: 2,
+    remaining: 2,
+  });
+  assert.equal(submit("same").workId, workId);
+  assert.equal(quota().used, 0);
+  const tomorrow = submit("tomorrow");
+  await f.settle();
+  assert.equal(read(tomorrow.workId).quotaDay, "2027-01-16");
+  assert.equal(quota().used, 1);
+});
+
+test("startup fixes legacy quota attribution before recovery rewrites interrupted work", async (t) => {
+  const now = Date.parse("2027-01-15T16:10:00Z");
+  const f = await workFixture(
+    t,
+    () => assert.fail("recovery must not replay work"),
+    {
+      clock: () => new Date(now),
+      agentId: "administrator",
+    },
+  );
+  const { agentId } = f.origin;
+  const seed = (channel, requester, extra) => {
+    const { run } = f.service.store.admit({
+      workId: randomUUID(),
+      projectId: f.project.id,
+      agentId,
+      origin: { agentId, channel, requester, conversation: "group:20000" },
+      requestId: randomUUID(),
+      requestHash: "legacy",
+      attempt: 1,
+      createdAt: now,
+      state: "queued",
+      deliveryState: "none",
+      ...extra,
+    });
+    if (run.state === "queued")
+      assert(
+        f.service.store.update(
+          { ...run, state: "done" },
+          { from: "queued", occupied: false },
+        ),
+      );
+    return run;
+  };
+  const tests = [
+    [seed("console", "administrator"), true],
+    [seed("world", "administrator"), true],
+    [seed("qq", "30000"), true],
+    [seed("qq", "30300"), false],
+    [seed("subject", agentId), false],
+    [seed("qq", agentId), false],
+    [seed("qq", "30300", { quotaExempt: true }), true],
+  ];
+  // Seed terminal legacy rows and one interrupted writer using the same SQLite store.
+  const imported = seed("subject", agentId, { historyOnly: true });
+  const alreadyStamped = seed("subject", agentId, {
+    historyOnly: true,
+    quotaDay: "2027-01-16",
+    quotaExempt: false,
+  });
+  const old = seed("subject", agentId, { createdAt: now - 30 * 60000 });
+  const interrupted = seed("qq", "30300", { state: "running", occupied: true });
+  tests.push([interrupted, false]);
+  const restarted = new ProjectWork(f.runtime);
+  await restarted.recover();
+  const read = (run) => restarted.store.get(agentId, run.workId);
+  const quota = () =>
+    restarted.view(restarted.consoleOrigin(agentId), f.project.id).dailyQuota;
+  for (const [run, exempt] of tests) {
+    assert.equal(read(run).quotaDay, "2027-01-16");
+    assert.equal(read(run).quotaExempt, exempt);
+  }
+  assert.equal(read(interrupted).state, "interrupted");
+  assert(!Object.hasOwn(read(old), "quotaDay"));
+  assert(!Object.hasOwn(read(imported), "quotaExempt"));
+  assert.equal(read(alreadyStamped).quotaExempt, false);
+  assert.deepEqual(quota(), {
+    day: "2027-01-16",
+    used: 4,
+    limit: 3,
+    remaining: 0,
+  });
+  f.runtime.agent(agentId).ownerIds = ["30300"];
+  await restarted.recover();
+  for (const [run, exempt] of tests)
+    assert.equal(read(run).quotaExempt, exempt);
+  assert.equal(quota().used, 4);
+});
 
 test("project runs keep two snapshots of the same workspace", async (t) => {
   const calls = [];
@@ -241,13 +425,23 @@ test("expiry stops the attempt and registers a distinct timeout result", async (
   );
   const keepAlive = setTimeout(() => {}, 1000);
   try {
-    const { workId } = f.submit("timeout");
+    f.runtime.conversations.request = () => ({ queued: true });
+    const ctx = f.runtime.makeContext(f.origin.agentId, "group:20000");
+    const { workId } = f.service.submit(
+      f.service.qqOrigin(ctx, { submit: true }),
+      {
+        projectId: f.project.id,
+        requestId: "timeout",
+        instruction: "制作时钟",
+      },
+    );
     await f.settle();
     const run = f.service.store.get(f.origin.agentId, workId);
     assert.equal(run.state, "stopped");
     assert.match(run.summary, /超时/);
     assert.equal(run.deliveryState, "registered");
     assert.equal(run.artifacts.length, 0);
+    assert.equal(f.service.view(f.origin, f.project.id).dailyQuota.used, 1);
     assert.equal(
       fs.readFileSync(path.join(f.service.cwd(run), "partial.html"), "utf8"),
       "unfinished clock",

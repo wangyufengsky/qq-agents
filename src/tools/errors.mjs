@@ -2,6 +2,7 @@
 import { ToneReviewSuggested } from "../core/tone-check.mjs";
 import { InputReviewRequired, UnseenWatermark } from "../core/input-review.mjs";
 import { HomeSourceDenied } from "../home/rooms.mjs";
+import { ProjectWorkDailyLimitReached } from "../memory/project-work.mjs";
 import { functionalResultHints } from "./functional-result.mjs";
 
 const draftFailures = new WeakMap();
@@ -123,6 +124,24 @@ function validationIssues(issues) {
 
 /** @param {any} error */
 function safeFailure(error) {
+  if (error instanceof ProjectWorkDailyLimitReached) {
+    const { day, used, limit, administratorSourceAvailable } = error;
+    const message =
+      limit === 0
+        ? "该角色当前仅允许管理员触发个人项目任务（每日限额已设为 0）。"
+        : `该角色今日个人项目任务额度已用完（已用 ${used} / ${limit} 次），明天自动重置；管理员任务不占额度也不受限制。`;
+    return {
+      code: error.message,
+      day,
+      used,
+      limit,
+      hint:
+        message +
+        (administratorSourceAvailable
+          ? "若本任务确由管理员发起，请传入管理员该条消息的 sourceEventId 重试"
+          : ""),
+    };
+  }
   if (error instanceof UnseenWatermark)
     return {
       code: error.message,
@@ -194,9 +213,9 @@ function safeFailure(error) {
   /** @type {Record<string, string>} */
   const hints = {
     PROJECT_WORK_DENIED:
-      "QQ群和私聊需要本轮获准 QQ 用户的真实来信。世界对话需要当轮现场管理员发言。请检查当前身份和项目。",
-    PROJECT_WORK_SOURCE_REQUIRED:
-      "群聊本轮有多位发言人。请用 sourceEventId 指明发起这项工作的当轮来信。",
+      "请检查当前会话与项目归属。若传入 sourceEventId，必须引用本轮有效的 QQ 真实来信或世界现场发言。",
+    PROJECT_WORK_DAILY_LIMIT_REACHED:
+      "该角色今日个人项目任务额度已用完，明天自动重置；管理员任务不占额度也不受限制。",
     PROJECT_WORK_REQUEST_CONFLICT:
       "该 requestId 已用于另一项工作。先查询已有工作的状态，再用新的 requestId 提交不同工作。",
     PROJECT_WORK_BUSY:

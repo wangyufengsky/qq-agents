@@ -178,7 +178,14 @@ async function api(url, data, method, signal, request = fetch) {
           "当前角色的后端暂不可用于项目工作。请检查日常使用的后端。",
         PROJECT_WORK_DISABLED:
           "项目当前不能接收新任务。可以查看历史和已有作品。",
-        PROJECT_WORK_DENIED: "当前会话没有获准的项目请求。",
+        PROJECT_WORK_DENIED: "请检查当前会话、项目归属和提交时引用的当轮发言。",
+        PROJECT_WORK_DAILY_LIMIT_REACHED:
+          value.limit === 0
+            ? "该角色当前仅允许管理员触发个人项目任务（每日限额已设为 0）。"
+            : Number.isSafeInteger(value.used) &&
+                Number.isSafeInteger(value.limit)
+              ? `该角色今日个人项目任务额度已用完（已用 ${value.used} / ${value.limit} 次），明天自动重置；管理员任务不占额度也不受限制。`
+              : "该角色今日个人项目任务额度已用完，明天自动重置；管理员任务不占额度也不受限制。",
         PROJECT_WORK_REQUEST_CONFLICT:
           "这次提交已登记为另一项任务，请刷新项目后重试。",
         PROJECT_WORK_WORKSPACE_UNVERIFIED: "项目目录无法访问，请检查本机目录。",

@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { unzipSync, strFromU8 } from "fflate";
 import { chromium } from "playwright-core";
+import { validateConfig } from "../src/core/config.mjs";
+import { safeToolFailure } from "../src/tools/errors.mjs";
 import { ProjectWork } from "../src/core/project-work.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { sendFile } from "../src/tools/file-tools.mjs";
@@ -378,9 +380,43 @@ function requestContext(f, conversation, senderId, opts = {}) {
   return { event, ctx };
 }
 
-test("role requesters share the project across private chat, groups and the console", async (t) => {
+function quota(f, projectId = f.project.id) {
+  return f.service.view(f.origin, projectId).dailyQuota;
+}
+
+function addRequest(ctx, other) {
+  ctx.requestEvents.add(other.event.id);
+  ctx.requestVersions.set(
+    other.event.id,
+    other.ctx.requestVersions.get(other.event.id),
+  );
+}
+
+function reached(used, limit, administratorSourceAvailable = false) {
+  return (error) => {
+    const failure = safeToolFailure(error);
+    assert.equal(failure.code, "PROJECT_WORK_DAILY_LIMIT_REACHED");
+    assert.equal(failure.used, used);
+    assert.equal(failure.limit, limit);
+    assert.match(failure.day, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(
+      failure.hint.includes(
+        "若本任务确由管理员发起，请传入管理员该条消息的 sourceEventId 重试",
+      ),
+      administratorSourceAvailable,
+    );
+    assert.match(
+      failure.hint,
+      limit === 0
+        ? /每日限额已设为 0/
+        : new RegExp(`已用 ${used} / ${limit} 次`),
+    );
+    return true;
+  };
+}
+
+test("admitted chats share work and deliver artifacts across groups and the console", async (t) => {
   const cfg = config(1);
-  cfg.agents[0].workRequesterIds = ["30300", "30400"];
   cfg.agents[0].allow.users.push("30300");
   const f = setup(t, { cfg });
   f.runtime.conversations.request = () => ({ queued: true });
@@ -409,54 +445,17 @@ test("role requesters share the project across private chat, groups and the cons
   const normal = make("20", "private:30300", "30300");
   assert.equal((await task(normal.ctx, "status")).latest.workId, first.workId);
 
-  for (const [id, conversation, sender] of [
-    ["21", "group:20000", "30000"],
-    ["22", "group:20000", "30200"],
-  ]) {
-    const { ctx } = make(id, conversation, sender, { rank: "admin" });
-    await assert.rejects(task(ctx, "submit", { id }), /PROJECT_WORK_DENIED/);
-    await assert.rejects(task(ctx, "status"), /PROJECT_WORK_DENIED/);
-    await assert.rejects(
-      task(ctx, "stop", { workId: first.workId }),
-      /PROJECT_WORK_DENIED/,
-    );
-  }
-
-  const group = make("23", "group:20000", "30300", {
+  const group = make("23", "group:20000", "30400", {
+    rank: "admin",
     segments: [
       { type: "reply", data: { id: "20" } },
       { type: "forward", data: { id: "fixture" } },
     ],
   });
-  const side = make("24", "group:20000", "30200");
-  group.ctx.requestEvents.add(side.event.id);
-  group.ctx.requestVersions.set(
-    side.event.id,
-    side.ctx.requestVersions.get(side.event.id),
-  );
-  await assert.rejects(
-    task(group.ctx, "submit", { id: "unbound-mixed" }),
-    /PROJECT_WORK_SOURCE_REQUIRED/,
-  );
-  await assert.rejects(
-    task(group.ctx, "submit", {
-      id: "wrong-sender",
-      sourceEventId: side.event.id,
-    }),
-    /PROJECT_WORK_DENIED/,
-  );
-  assert.equal((await task(group.ctx, "status")).latest.workId, first.workId);
-
-  const actual = make("28", "group:20000", "30400", { body: "做个时钟" });
-  group.ctx.requestEvents.add(actual.event.id);
-  group.ctx.requestVersions.set(
-    actual.event.id,
-    actual.ctx.requestVersions.get(actual.event.id),
-  );
   const second = await task(group.ctx, "submit", {
     id: "23",
     parentRunId: first.workId,
-    sourceEventId: actual.event.id,
+    sourceEventId: group.event.id,
   });
   assert.equal(
     f.service.store.get(agentId, second.workId).origin.requester,
@@ -534,7 +533,6 @@ test("role requesters share the project across private chat, groups and the cons
     protectedTurn.ctx.privateRead.delete(marker);
   }
   assert.equal(f.calls.length, 2);
-  f.runtime.agent(agentId).workRequesterIds = [];
   const owner = make("27", "private:30000", "30000");
   assert.equal((await task(owner.ctx, "status")).latest.workId, second.workId);
 });
@@ -566,24 +564,318 @@ test("recovery wakes a pending result in its source chat without replaying work"
   assert.equal(f.calls.length, 1);
 });
 
+test("QQ project work uses current requests, with ordinary quota across chats and projects", async (t) => {
+  const cfg = config(2);
+  cfg.agents[0].allow.users.push("30300");
+  cfg.agents[1].files.enabled = true;
+  const f = setup(t, { cfg });
+  f.runtime.conversations.request = () => ({ queued: true });
+  const { runtime, service } = f;
+  const make = (id, conversation, senderId, rank) =>
+    requestContext(f, conversation, senderId, { id, rank });
+  const submit = (ctx, id, extra) =>
+    runtime.callTool(
+      ctx,
+      "project_work",
+      f.task(id, { action: "submit", ...extra }),
+    );
+  const record = (workId) => service.store.get(agentId, workId);
+  const member = make("member", "private:30300", "30300");
+  const group = make("group-member", "group:20000", "30200", "admin");
+  const administrator = make("group-owner", "group:20000", "30000");
+  const ownerPrivate = make("private-owner", "private:30000", "30000");
+  const autonomous = runtime.makeContext(agentId, "private:30000");
+  const newProject = f.memory.identity.saveProject(
+    { title: "第二项", why: "共用角色额度" },
+    { now: runtime.now() },
+  );
+  for (const { ctx } of [member, group, administrator])
+    assert(
+      runtime
+        .toolsFor(runtime.agent(agentId), ctx.conversation)
+        .includes("project_work"),
+    );
+  assert(
+    !runtime
+      .toolsFor(runtime.agent(agentId), "private:30400")
+      .includes("project_work"),
+  );
+  const foreign = make("foreign", "group:20001", "30000");
+  addRequest(group.ctx, foreign);
+  const recalled = make("recalled", "group:20000", "30000");
+  addRequest(group.ctx, recalled);
+  f.store.db
+    .prepare("UPDATE events SET status='recalled' WHERE id=?")
+    .run(recalled.event.id);
+  const older = make("older", "group:20000", "30000");
+  addRequest(group.ctx, administrator);
+  for (const sourceEventId of [
+    "missing",
+    older.event.id,
+    foreign.event.id,
+    recalled.event.id,
+  ])
+    await assert.rejects(
+      submit(group.ctx, "invalid", { sourceEventId }),
+      /PROJECT_WORK_DENIED/,
+    );
+  await assert.rejects(
+    submit(ownerPrivate.ctx, "wrong-private-source", {
+      sourceEventId: member.event.id,
+    }),
+    /PROJECT_WORK_DENIED/,
+  );
+  const wrongPeer = make("wrong-peer", "private:30300", "30000");
+  addRequest(member.ctx, wrongPeer);
+  await assert.rejects(
+    submit(member.ctx, "wrong-private-peer", {
+      sourceEventId: wrongPeer.event.id,
+    }),
+    /PROJECT_WORK_DENIED/,
+  );
+  assert.equal(quota(f).used, 0);
+
+  const privateWork = await submit(member.ctx, "private", {
+    sourceEventId: member.event.id,
+  });
+  await f.work();
+  assert.equal(record(privateWork.workId).origin.requester, "30300");
+  assert.equal(record(privateWork.workId).quotaExempt, false);
+  const mixed = await submit(group.ctx, "mixed");
+  await f.work();
+  assert.equal(record(mixed.workId).origin.requester, agentId);
+  assert.equal(record(mixed.workId).quotaExempt, false);
+  const callback = await submit(autonomous, "callback", {
+    projectId: newProject.id,
+  });
+  await f.work();
+  assert.equal(record(callback.workId).origin.requester, agentId);
+  assert.equal(record(callback.workId).quotaExempt, false);
+  assert.equal(quota(f).used, 3);
+  assert.deepEqual(quota(f), quota(f, newProject.id));
+  const role = runtime.agent(agentId);
+  await assert.rejects(submit(group.ctx, "mixed-full"), reached(3, 3, true));
+  for (const ctx of [member.ctx, autonomous])
+    await assert.rejects(submit(ctx, "full"), reached(3, 3));
+  await assert.rejects(
+    submit(group.ctx, "explicit-member-full", {
+      sourceEventId: group.event.id,
+    }),
+    reached(3, 3),
+  );
+  assert.equal(
+    (
+      await runtime.callTool(autonomous, "project_work", {
+        action: "status",
+        projectId: f.project.id,
+      })
+    ).latest.workId,
+    mixed.workId,
+  );
+
+  role.workDailyLimit = 0;
+  await assert.rejects(submit(group.ctx, "mixed-zero"), reached(3, 0, true));
+  await assert.rejects(submit(autonomous, "autonomous-zero"), reached(3, 0));
+  for (const [ctx, sourceEventId] of [
+    [ownerPrivate.ctx, ownerPrivate.event.id],
+    [administrator.ctx, undefined],
+    [group.ctx, administrator.event.id],
+  ]) {
+    const accepted = await submit(
+      ctx,
+      "owner-" + ctx.conversation + "-" + sourceEventId,
+      { sourceEventId },
+    );
+    await f.work();
+    assert.equal(record(accepted.workId).quotaExempt, true);
+  }
+  const queued = service.submit(f.origin, f.task("console-zero"));
+  assert.throws(
+    () =>
+      service.submit(
+        service.qqOrigin(ownerPrivate.ctx, { submit: true }),
+        f.task("owner-busy"),
+      ),
+    /PROJECT_WORK_BUSY/,
+  );
+  const stopped = await runtime.callTool(autonomous, "project_work", {
+    action: "stop",
+    projectId: f.project.id,
+    workId: queued.workId,
+  });
+  assert.equal(stopped.stopping, true);
+  await f.work();
+  assert.equal(record(queued.workId).state, "stopped");
+  assert.equal(record(queued.workId).quotaExempt, true);
+  assert.equal(quota(f).used, 3);
+  const peer = "agent-1";
+  const peerProject = f.store
+    .bind(peer)
+    .identity.saveProject(
+      { title: "另一角色的项目", why: "独立额度" },
+      { now: runtime.now() },
+    );
+  const peerCtx = runtime.makeContext(peer, "group:20000");
+  await submit(peerCtx, "peer", { projectId: peerProject.id });
+  await f.work();
+  assert.equal(
+    service.view(service.consoleOrigin(peer), peerProject.id).dailyQuota.used,
+    1,
+  );
+  assert.equal(quota(f).used, 3);
+});
+
+test("work quota replaces the retired field and accepts nonnegative safe integers", () => {
+  const cfg = config(1);
+  const [role] = cfg.agents;
+  delete role.workDailyLimit;
+  role.workRequesterIds = { obsolete: true };
+  const [defaultRole] = validateConfig(cfg).agents;
+  assert.equal(defaultRole.workDailyLimit, 3);
+  assert(!Object.hasOwn(defaultRole, "workRequesterIds"));
+  for (const value of [0, 1001, Number.MAX_SAFE_INTEGER]) {
+    role.workDailyLimit = value;
+    assert.equal(validateConfig(cfg).agents[0].workDailyLimit, value);
+  }
+  for (const value of [-1, 1.5, "3", Number.MAX_SAFE_INTEGER + 1]) {
+    role.workDailyLimit = value;
+    assert.throws(() => validateConfig(cfg), /workDailyLimit/);
+  }
+  role.workDailyLimit = 3;
+  role.unrecognizedSetting = true;
+  assert.throws(() => validateConfig(cfg), /unrecognizedSetting/);
+});
+
+test("saving 3 → 0 → 3 preserves the chat session and active project work", async (t) => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = setup(t, {
+    run: async ({ signal }) => {
+      started.resolve(signal);
+      await finish.promise;
+      return { summary: "项目完成" };
+    },
+  });
+  const token = "test-admin-token-placeholder";
+  const server = createServer({ runtime: f.runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  t.after(() => server.close());
+  const headers = {
+    "x-admin-token": token,
+    "content-type": "application/json",
+  };
+  const save = async (limit) => {
+    const next = structuredClone(f.runtime.config);
+    next.agents[0].workDailyLimit = limit;
+    const response = await fetch(base + "/api/config", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ config: next, revision: f.configStore.revision }),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.reconnectRequired, false);
+    assert.equal(
+      JSON.parse(fs.readFileSync(f.configStore.file)).agents[0].workDailyLimit,
+      limit,
+    );
+    assert.equal(f.runtime.config.agents[0].workDailyLimit, limit);
+  };
+  f.runtime.conversations.request = () => ({ queued: true });
+  const conversation = "group:20000";
+  f.memory.setState(conversation, {
+    ...f.memory.state(conversation),
+    session: { backend: "codex", id: "quota-fixture-session" },
+  });
+  const ctx = f.runtime.makeContext(agentId, conversation);
+  const submit = (id) =>
+    f.runtime.callTool(ctx, "project_work", f.task(id, { action: "submit" }));
+  const { workId } = await submit("before-save");
+  const signal = await started.promise;
+  try {
+    await save(0);
+    assert.equal(f.runtime.capability(ctx.token), ctx);
+    assert.equal(ctx.controller.signal.aborted, false);
+    assert.equal(signal.aborted, false);
+    assert.equal(f.service.store.get(agentId, workId).state, "running");
+    assert.equal(
+      f.memory.state(conversation).session.id,
+      "quota-fixture-session",
+    );
+    const view = await fetch(
+      base +
+        "/api/project/work?" +
+        new URLSearchParams({
+          agentId,
+          projectId: f.project.id,
+        }),
+      { headers },
+    ).then((response) => response.json());
+    assert.equal(view.canSubmit, true);
+    assert.deepEqual(view.dailyQuota, {
+      ...quota(f),
+      used: 1,
+      limit: 0,
+      remaining: 0,
+    });
+  } finally {
+    finish.resolve();
+    await f.work();
+  }
+  assert.equal(f.service.store.get(agentId, workId).state, "done");
+  await assert.rejects(submit("after-zero"), reached(1, 0));
+  const consoleResult = await fetch(base + "/api/project/work", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      ...f.task("console-at-zero"),
+      action: "submit",
+      agentId,
+    }),
+  });
+  assert.equal(consoleResult.status, 200);
+  const consoleWork = await consoleResult.json();
+  await f.work();
+  assert.equal(
+    f.service.store.get(agentId, consoleWork.workId).quotaExempt,
+    true,
+  );
+  assert.equal(quota(f).used, 1);
+  await save(3);
+  const resumed = await submit("after-three");
+  await f.work();
+  assert.equal(f.service.store.get(agentId, resumed.workId).state, "done");
+  assert.equal(f.runtime.capability(ctx.token), ctx);
+  assert.equal(
+    f.memory.state(conversation).session.id,
+    "quota-fixture-session",
+  );
+  assert.equal(quota(f).used, 2);
+});
+
 test("the subject can advance an existing project in ordinary and idle turns", async (t) => {
   const cfg = config(1);
   cfg.agents[0].subject.enabled = true;
   let f;
   let last;
   let requests = 0;
+  let failure;
   f = setup(t, {
     cfg,
     model: async ({ conversation, callTool, tools }) => {
       if (conversation !== "@subject") return;
       assert(tools.some(({ name }) => name === "project_work"));
-      last = await callTool(
-        "project_work",
-        f.task("subject-" + ++requests, { action: "submit" }),
-      );
+      try {
+        last = await callTool(
+          "project_work",
+          f.task("subject-" + ++requests, { action: "submit" }),
+        );
+      } catch (error) {
+        failure = safeToolFailure(error);
+      }
     },
   });
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     await f.runtime.wake(agentId, "@subject", [
       { reason: i ? "subject-opportunity" : "fixture" },
     ]);
@@ -591,6 +883,9 @@ test("the subject can advance an existing project in ordinary and idle turns", a
     await f.work();
   }
   assert.equal(f.calls.length, 3);
+  assert.equal(failure?.code, "PROJECT_WORK_DAILY_LIMIT_REACHED");
+  assert.equal(failure.used, 3);
+  assert.doesNotMatch(failure.hint, /sourceEventId/);
   assert.equal(new Set(f.calls.map(({ cwd }) => cwd)).size, 1);
   assert.equal(
     f.memory.identity.project(f.project.id).steps[0].runId,
@@ -598,7 +893,7 @@ test("the subject can advance an existing project in ordinary and idle turns", a
   );
 });
 
-test("presented administrator world speech alone can delegate, with a resident-private result", async (t) => {
+test("world work shares quota, with exemptions only for current on-site administrator speech", async (t) => {
   const cfg = config(2);
   const peer = "agent-1";
   cfg.gaia = {
@@ -611,31 +906,27 @@ test("presented administrator world speech alone can delegate, with a resident-p
   let now = 1_800_000_000_000;
   let phase;
   let f;
-  let submitted;
   let opening;
-  let rejectedVisit = false;
+  let worldCall;
+  let outcome;
   f = setup(t, {
     cfg,
     clock: () => new Date(now),
     model: async ({ conversation, callTool, tools, prompt }) => {
+      if (conversation === "@subject" && phase === "subject") {
+        outcome = await callTool(
+          "project_work",
+          f.task("subject-shared", { action: "submit" }),
+        );
+      }
       if (conversation !== "@world") return;
       opening = prompt;
-      if (phase === "observe") return;
-      assert(tools.some(({ name }) => name === "project_work"));
-      const task = f.task("world-" + phase, {
-        action: "submit",
-      });
-      if (phase === "administrator")
-        submitted = await callTool("project_work", task);
-      else {
-        await assert.rejects(
-          callTool("project_work", task),
-          /PROJECT_WORK_DENIED/,
-        );
-        if (phase === "prior-visit") {
-          assert.match(prompt, /上次到访的派活/);
-          rejectedVisit = true;
-        }
+      if (!worldCall) return;
+      try {
+        assert(tools.some(({ name }) => name === "project_work"));
+        outcome = await worldCall(callTool, prompt);
+      } catch (error) {
+        outcome = error;
       }
     },
   });
@@ -676,54 +967,160 @@ test("presented administrator world speech alone can delegate, with a resident-p
     walk(role, "hall");
     door(role, "enter");
   }
-  phase = "resident";
-  world.publishResidentSpeech(world.residentPresence(peer), {
-    requestId: "resident-fixture",
-    text: "请制作时钟。",
-  });
-  f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
-  await dispatch();
-  assert.equal(f.calls.length, 0);
-  phase = "prior-visit";
-  world.publishAdministratorSpeech(
-    { requestId: "prior-visit-fixture", text: "上次到访的派活。" },
-    () => {},
+  const regular = f.runtime.makeContext(agentId, "group:20000");
+  await f.runtime.callTool(
+    regular,
+    "project_work",
+    f.task("qq-shared", { action: "submit" }),
   );
+  await f.work();
+  phase = "subject";
+  f.runtime.agent(agentId).subject.enabled = true;
+  await f.runtime.wake(agentId, "@subject", [{ reason: "fixture" }]);
+  await settle(f.runtime);
+  await f.work();
+  assert.equal(quota(f).used, 2);
+  phase = "world";
+  const second = f.memory.identity.saveProject(
+    { title: "世界的项目", why: "跨项目共用额度" },
+    { now: f.runtime.now() },
+  );
+  const projectId = second.id;
+  const trigger = async (run) => {
+    outcome = undefined;
+    worldCall = run;
+    await dispatch();
+    assert.notEqual(outcome, undefined, "expected a presented world turn");
+    return outcome;
+  };
+  const submit = (id, sourceEventId) => (callTool) =>
+    callTool(
+      "project_work",
+      f.task(id, { action: "submit", projectId, sourceEventId }),
+    );
+  const administrator = (requestId, text) =>
+    world.publishAdministratorSpeech({ requestId, text }, () => {});
+  const peerSpeech = (requestId) =>
+    world.publishResidentSpeech(world.residentPresence(peer), {
+      requestId,
+      text: "请制作时钟。",
+    });
+
+  f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
+  const autonomous = await trigger(submit("world-autonomous"));
+  const autonomousRun = f.service.store.get(agentId, autonomous.workId);
+  assert.equal(autonomousRun.origin.requester, agentId);
+  assert.equal(autonomousRun.quotaExempt, false);
+  assert.equal(quota(f, projectId).used, 3);
+
+  peerSpeech("resident-fixture");
+  f.runtime.worldResidents.wake(agentId, { kind: "owner-move" });
+  reached(3, 3)(await trigger(submit("resident-full")));
+
+  const old = administrator("prior-visit-fixture", "上次到访的派活。");
   door(agentId, "exit");
   door(agentId, "enter");
   f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
-  await dispatch();
-  assert.equal(f.calls.length, 0);
-  assert.equal(rejectedVisit, true);
-  phase = "administrator";
-  world.publishAdministratorSpeech(
-    {
-      requestId: "administrator-fixture",
-      text: "请制作时钟。",
-    },
-    () => {},
-  );
-  await dispatch();
-  assert.equal(f.calls.length, 1);
+  const prior = await trigger(async (callTool, prompt) => {
+    assert.match(prompt, /上次到访的派活/);
+    assert(!prompt.includes(`"sourceEventId":"heard:${old.eventSeq}"`));
+    await assert.rejects(
+      submit("old-world-id", `heard:${old.eventSeq}`)(callTool),
+      /PROJECT_WORK_DENIED/,
+    );
+    return submit("prior-visit")(callTool);
+  });
+  reached(3, 3)(prior);
+
+  const pure = administrator("administrator-fixture", "请制作时钟。");
+  const pureWork = await trigger(submit("administrator"));
+  assert.equal(f.service.store.get(agentId, pureWork.workId).quotaExempt, true);
+  assert.match(opening, new RegExp(`"sourceEventId":"heard:${pure.eventSeq}"`));
+  assert.equal(quota(f).used, 3);
+
+  f.runtime.agent(agentId).workDailyLimit = 4;
+  peerSpeech("resident-mixed-budget");
+  administrator("administrator-mixed-budget", "同轮打个招呼。");
+  const mixed = await trigger(submit("mixed-with-budget"));
+  assert.equal(f.service.store.get(agentId, mixed.workId).quotaExempt, false);
+  assert.equal(quota(f).used, 4);
+
+  f.runtime.agent(agentId).workDailyLimit = 0;
+  const mixedPeer = peerSpeech("resident-mixed");
+  const menu = administrator("administrator-mixed", "请继续制作时钟。");
+  const submitted = await trigger(async (callTool, prompt) => {
+    const sourceEventId = `heard:${menu.eventSeq}`;
+    assert(prompt.includes(`"sourceEventId":"${sourceEventId}"`));
+    await assert.rejects(
+      submit("mixed-ordinary")(callTool),
+      reached(4, 0, true),
+    );
+    await assert.rejects(
+      submit("mixed-explicit-peer", `heard:${mixedPeer.eventSeq}`)(callTool),
+      reached(4, 0),
+    );
+    await assert.rejects(
+      submit("earlier-world-id", `heard:${pure.eventSeq}`)(callTool),
+      /PROJECT_WORK_DENIED/,
+    );
+    await assert.rejects(
+      submit("invalid-world-id", "heard:missing")(callTool),
+      /PROJECT_WORK_DENIED/,
+    );
+    return submit("mixed-administrator", sourceEventId)(callTool);
+  });
   assert.equal(
     f.service.store.get(agentId, submitted.workId).origin.channel,
     "world",
   );
+  assert.equal(
+    f.service.store.get(agentId, submitted.workId).quotaExempt,
+    true,
+  );
+  assert.equal(quota(f).used, 4);
+
+  f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
+  assert.equal(
+    await trigger(async (callTool) => {
+      const view = await callTool("project_work", {
+        action: "status",
+        projectId,
+      });
+      assert.equal(view.latest.workId, submitted.workId);
+      const stopped = await callTool("project_work", {
+        action: "stop",
+        projectId,
+        workId: submitted.workId,
+      });
+      assert.equal(stopped.state, "done");
+      door(agentId, "exit");
+      await assert.rejects(
+        callTool("project_work", { action: "status", projectId }),
+        /GAIA_RESIDENT_STALE/,
+      );
+      return true;
+    }),
+    true,
+  );
   const privateContext = f.runtime.makeContext(agentId, "@subject");
-  const [result] = f.service.inbox(privateContext);
-  assert.equal(result.id, submitted.workId);
+  const result = f.service
+    .inbox(privateContext)
+    .find(({ id }) => id === submitted.workId);
   assert.equal(result.summary, "作品完成。");
   assert.equal(result.artifacts.length, 5);
   assert.deepEqual(
     f.service.inbox(f.runtime.makeContext(agentId, "@world")),
     [],
   );
-  phase = "observe";
-  door(agentId, "exit");
+  worldCall = null;
   f.runtime.worldResidents.wake(agentId, { kind: "owner-pet" });
   await dispatch();
   assert.doesNotMatch(opening, /现场交给我的作品做好了|作品完成/);
-  assert.equal(f.service.inbox(privateContext)[0].id, submitted.workId);
+  assert(
+    f.service.inbox(privateContext).some(({ id }) => id === submitted.workId),
+  );
   world.bindAvatar(agentId, "replacement-generation");
-  assert.equal(f.service.inbox(privateContext)[0].id, submitted.workId);
+  assert(
+    f.service.inbox(privateContext).some(({ id }) => id === submitted.workId),
+  );
 });

@@ -5,7 +5,6 @@ import { z } from "zod";
 import { ProjectWorkStore } from "../memory/project-work.mjs";
 import {
   projectWorkBackend,
-  workRequesters,
   PROJECT_WORK_PREFIX,
 } from "./functional-agents.mjs";
 import { currentHumanRequest } from "./input-progress.mjs";
@@ -14,7 +13,7 @@ import { knownErrorCodes } from "./error-codes.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
 import { containsCredential } from "./secrets.mjs";
-import { WORLD } from "./world-scope.mjs";
+import { visitSpeechId, WORLD } from "./world-scope.mjs";
 import { snapshotRoot } from "../tools/files.mjs";
 
 const hash = (value) =>
@@ -22,6 +21,19 @@ const hash = (value) =>
 const fileId = z.string().regex(/^[a-f0-9]{64}$/);
 const maxArtifacts = 30;
 const subjectConversation = "@subject";
+
+function workDayFormatter(role) {
+  const timeZone =
+    role.behavior.rhythm.timezone ||
+    role.behavior.proactive.timezone ||
+    "Asia/Shanghai";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
 
 function inboxConversation(origin) {
   if (origin.channel === "qq") return origin.conversation;
@@ -61,52 +73,38 @@ export class ProjectWork {
 
   consoleOrigin(agentId) {
     this.runtime.agent(agentId);
-    return this.issue({
-      agentId,
-      channel: "console",
-      conversation: "@project-console",
-      requester: "administrator",
-    });
+    return this.issue(
+      {
+        agentId,
+        channel: "console",
+        conversation: "@project-console",
+        requester: "administrator",
+      },
+      undefined,
+      { quotaExempt: true },
+    );
   }
 
   qqOrigin(ctx, { submit = false, sourceEventId } = {}) {
     const r = this.runtime;
     const role = r.assertActive(ctx);
-    const requesters = workRequesters(role);
     const conversation = ctx.conversation;
     const group = conversation.startsWith("group:");
-    if (allowed(role, conversation, r.config)) {
-      const ids =
-        submit && group && sourceEventId
-          ? [sourceEventId]
-          : [...(ctx.requestEvents ?? [])];
-      const requests = ids
-        .map((id) => currentHumanRequest(r, ctx, id))
-        .filter(Boolean);
-      if (
-        submit &&
-        group &&
-        new Set(requests.map((row) => row.sender_id)).size > 1
-      )
-        throw Error("PROJECT_WORK_SOURCE_REQUIRED");
-      const row = requests.find(
-        (row) =>
-          requesters.includes(row.sender_id) &&
-          (group || conversation === `private:${row.sender_id}`),
-      );
-      if (row)
-        return this.issue(
-          {
-            agentId: role.id,
-            channel: "qq",
-            conversation,
+    if (!allowed(role, conversation, r.config))
+      throw Error("PROJECT_WORK_DENIED");
+    const requests = [];
+    if (submit)
+      for (const id of sourceEventId === undefined
+        ? (ctx.requestEvents ?? [])
+        : [sourceEventId]) {
+        const row = currentHumanRequest(r, ctx, id);
+        if (row && (group || conversation === `private:${row.sender_id}`))
+          requests.push({
             requester: row.sender_id,
-            ...(submit && group && { sourceEventId: row.id }),
-          },
-          ctx,
-        );
-    }
-    throw Error("PROJECT_WORK_DENIED");
+            administrator: role.ownerIds.includes(row.sender_id),
+          });
+      }
+    return this.conversationOrigin(ctx, role, "qq", requests, sourceEventId);
   }
 
   subjectOrigin(ctx) {
@@ -129,36 +127,66 @@ export class ProjectWork {
     );
   }
 
-  worldOrigin(ctx) {
+  worldOrigin(ctx, { submit = false, sourceEventId } = {}) {
     const r = this.runtime;
     const role = r.assertActive(ctx);
     const turn = ctx.worldTurn;
-    if (
-      ctx.conversation !== WORLD ||
-      !turn?.presented ||
-      !turn.heard.some(
-        ({ placeId, visitEpoch, speaker }) =>
-          placeId === turn.presence.placeId &&
-          visitEpoch === turn.presence.visitEpoch &&
-          speaker?.administrator === true,
-      )
-    )
+    if (ctx.conversation !== WORLD || !turn?.presented)
       throw Error("PROJECT_WORK_DENIED");
     r.worldResidents.assertVisit(ctx);
+    const requests = [];
+    if (submit)
+      for (const item of turn.heard) {
+        const id = visitSpeechId(item, turn.presence);
+        if (!id || (sourceEventId !== undefined && id !== sourceEventId))
+          continue;
+        const administrator = item.speaker?.administrator === true;
+        requests.push({
+          requester: administrator ? "administrator" : item.speaker?.agentId,
+          administrator,
+        });
+      }
+    return this.conversationOrigin(ctx, role, "world", requests, sourceEventId);
+  }
+
+  conversationOrigin(ctx, role, channel, requests, sourceEventId) {
+    if (sourceEventId !== undefined && !requests.length)
+      throw Error("PROJECT_WORK_DENIED");
+    const requesters = new Set(requests.map(({ requester }) => requester));
+    const quotaExempt =
+      requests.length > 0 &&
+      requests.every(({ administrator }) => administrator);
     return this.issue(
       {
         agentId: role.id,
-        channel: "world",
-        conversation: WORLD,
-        requester: "administrator",
+        channel,
+        conversation: ctx.conversation,
+        requester: (requesters.size === 1 && requests[0].requester) || role.id,
+        ...(sourceEventId !== undefined && { sourceEventId }),
       },
       ctx,
+      {
+        quotaExempt,
+        administratorSourceAvailable:
+          sourceEventId === undefined &&
+          (channel === "world" || ctx.conversation.startsWith("group:")) &&
+          !quotaExempt &&
+          requests.some(({ administrator }) => administrator),
+      },
     );
   }
 
-  issue(data, ctx) {
+  issue(
+    data,
+    ctx,
+    { quotaExempt = false, administratorSourceAvailable = false } = {},
+  ) {
     const origin = Object.freeze(data);
-    this.verifiedOrigins.set(origin, ctx);
+    this.verifiedOrigins.set(origin, {
+      ctx,
+      quotaExempt,
+      administratorSourceAvailable,
+    });
     return origin;
   }
 
@@ -218,11 +246,16 @@ export class ProjectWork {
     const project = this.project(origin, projectId);
     const { agentId } = origin;
     const latest = this.store.latest(agentId, projectId);
-    const supported =
-      !!this.backend(agentId) && this.runtime.agent(agentId).files.enabled;
+    const role = this.runtime.agent(agentId);
+    const supported = !!this.backend(agentId) && role.files.enabled;
     const view = {
       supported,
       canSubmit: supported && project.status === "active",
+      dailyQuota: this.store.dailyQuota(
+        agentId,
+        workDayFormatter(role).format(this.runtime.now()),
+        role.workDailyLimit,
+      ),
       latest: latest ? this.result(latest) : null,
     };
     if (origin.channel !== "console") return view;
@@ -330,14 +363,16 @@ export class ProjectWork {
     const r = this.runtime;
     if (project.status !== "active") throw Error("PROJECT_WORK_DISABLED");
     if (!this.canExecute(origin)) throw Error("PAUSED");
-    const ctx = this.verifiedOrigins.get(origin);
+    const { ctx, quotaExempt, administratorSourceAvailable } =
+      this.verifiedOrigins.get(origin);
     if (ctx && restrictedSources(r, ctx).restricted)
       throw Error("RECALL_SOURCE_NOT_ALLOWED");
     if (containsCredential(task.instruction))
       throw Error("SENSITIVE_OUTPUT_BLOCKED");
     const backend = this.backend(origin.agentId);
     if (!backend) throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-    if (!r.files || !r.agent(origin.agentId).files.enabled)
+    const role = r.agent(origin.agentId);
+    if (!r.files || !role.files.enabled)
       throw Error("FILE_PERMISSION_DISABLED");
     for (const id of task.inputs)
       if (!this.publicFile(origin.agentId, id))
@@ -347,24 +382,31 @@ export class ProjectWork {
       : this.store.latest(origin.agentId, project.id);
     if (task.parentRunId && previous?.projectId !== project.id)
       throw Error("PROJECT_WORK_DENIED");
-    const { run, repeat } = this.store.admit({
-      workId: randomUUID(),
-      agentId: origin.agentId,
-      projectId: project.id,
-      origin,
-      parentRunId: previous?.workId,
-      requestId: task.requestId,
-      requestHash: hash(task),
-      instruction: task.instruction,
-      inputs: [...new Set(task.inputs)],
-      configSignature: backend.signature,
-      dshHost: backend.dshHost,
-      backend: backend.type,
-      state: "queued",
-      attempt: 1,
-      createdAt: r.now(),
-      deliveryState: "none",
-    });
+    const createdAt = r.now();
+    const { run, repeat } = this.store.admit(
+      {
+        workId: randomUUID(),
+        agentId: origin.agentId,
+        projectId: project.id,
+        origin,
+        parentRunId: previous?.workId,
+        requestId: task.requestId,
+        requestHash: hash(task),
+        instruction: task.instruction,
+        inputs: [...new Set(task.inputs)],
+        configSignature: backend.signature,
+        dshHost: backend.dshHost,
+        backend: backend.type,
+        state: "queued",
+        attempt: 1,
+        createdAt,
+        quotaDay: workDayFormatter(role).format(createdAt),
+        quotaExempt,
+        deliveryState: "none",
+      },
+      role.workDailyLimit,
+      administratorSourceAvailable,
+    );
 
     if (!repeat) {
       const controller = new AbortController();
@@ -427,6 +469,20 @@ export class ProjectWork {
   }
 
   async recover() {
+    const now = this.runtime.now();
+    // Fix legacy attribution before recovery reads rows it may write back.
+    for (const role of this.runtime.config.agents) {
+      const { format } = workDayFormatter(role);
+      this.store.backfillQuota(
+        role.id,
+        format(now),
+        format,
+        ({ channel, requester }) =>
+          channel === "console" ||
+          channel === "world" ||
+          (channel === "qq" && role.ownerIds.includes(requester)),
+      );
+    }
     const stops = [];
     for (const run of this.store.pending()) {
       if (this.active.has(run.workId)) continue;

@@ -424,6 +424,7 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
       featured,
       timeline = [],
       busyElsewhere,
+      dailyQuota,
     } = await api(endpoint + "?" + new URLSearchParams(target));
     if (!current()) return;
     const selected = timeline.find(
@@ -443,6 +444,7 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
       readable: /\.(txt|md|csv|json|tsv|log|xml|yaml|yml)$/i.test(file.name),
     }));
     panel.innerHTML = `<div class="project-head"><h2>独立工作</h2><span class="pill">${esc(label)}</span></div>
+      ${dailyQuota ? `<p${dailyQuota.remaining === 0 ? ' class="hint"' : ""}>${dailyQuota.limit === 0 ? "该角色今日额度：0 次（仅管理员可触发，不占额度）" : `该角色今日额度：已用 ${esc(dailyQuota.used)} / ${esc(dailyQuota.limit)} 次（管理员不占额度、不受限制）`}</p>` : ""}
       ${latest?.canStop ? `<div class="toolbar"><button type="button" data-work-stop>${latest.state === "interrupted" ? "重试停止" : "停止"}</button></div>` : ""}
       ${canSubmit ? `<form class="toolbar" data-work-task><input name="instruction" aria-label="工作要求" placeholder="写一句工作要求" maxlength="4000" required ${busy ? "disabled" : ""}><button ${busy ? "disabled" : ""}>${latest ? "继续" : "开始"}</button></form>` : supported ? "" : '<p class="hint">当前角色暂不可派发项目工作，请检查后端和文件库。</p>'}
       ${running ? '<progress aria-label="项目工作正在进行"></progress>' : ""}

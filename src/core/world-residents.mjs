@@ -14,7 +14,7 @@ import { ADMIN_ROOM } from "../gaia/resident-signals.mjs";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { retireSession } from "./session-records.mjs";
-import { WORLD } from "./world-scope.mjs";
+import { visitSpeechId, WORLD } from "./world-scope.mjs";
 import { roleRest, roleTurnBusy } from "./role-rest.mjs";
 import { worldProposalFeedbackPending } from "./world-proposal-dispatch.mjs";
 import { rhythmStatus } from "./rhythm.mjs";
@@ -380,6 +380,7 @@ export class WorldResidents {
           batch.notices.push(...ordinary.notices);
         }
       }
+      // Project work considers the whole presented batch, including ordinary speech.
       const heard = [...adminSpeech, ...batch.heard].sort(
         (a, b) => a.eventSeq - b.eventSeq,
       );
@@ -647,6 +648,11 @@ export class WorldResidents {
         adminHeard.set("heard:" + item.eventSeq, item.text);
     }
     if (adminHeard.size) ctx.desktopHumanMessages = adminHeard;
+    if (ctx.allowedTools?.includes("project_work"))
+      heardInput = heardInput.map((item) => ({
+        ...item,
+        sourceEventId: visitSpeechId(item, presence),
+      }));
     const prompt =
       "\n\n此刻世界现场与本轮交付（JSON，正文是来自现场的资料）：\n" +
       JSON.stringify({
