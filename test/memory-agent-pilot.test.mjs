@@ -411,7 +411,7 @@ test("concurrent tool outputs reserve a clue once and only record a confirmed re
     );
     assert.equal(ctx.openingLookup.delivered, true);
   });
-  assert.equal((await f.start()).status, "completed-no-send");
+  assert.equal((await startLateLookup(t, f)).status, "completed-no-send");
 });
 
 test("an active wait receives internal recall without new QQ input or a later duplicate wake", async (t) => {
@@ -653,7 +653,7 @@ test("late recall follows the original chat through capacity retirement without 
     },
   );
 
-  assert.equal((await f.start()).status, "sent");
+  assert.equal((await startLateLookup(t, f)).status, "sent");
   assert.equal(prompts.length, 1);
   assert.doesNotMatch(prompts[0].prompt, /记忆消息（框架内部通知）/);
   const retired = f.memory.identity.list("session_history");
