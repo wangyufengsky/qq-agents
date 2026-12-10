@@ -644,6 +644,12 @@ export class FileStore {
     atomicJSON(target, meta);
     return meta;
   }
+  wasDeletedByAgent(agentId, fileId) {
+    return (
+      validId.test(fileId) &&
+      isGeneratedDeletion(path.join(this.dir(agentId), fileId + ".blocked"))
+    );
+  }
   deleteGenerated(agentId, fileId, assertSource) {
     if (!validId.test(fileId)) throw Error("INVALID_FILE_ID");
     const marker = path.join(this.dir(agentId), fileId + ".blocked");
@@ -712,7 +718,7 @@ export class FileStore {
     }
     return { removed: true, blockedForReimport: true };
   }
-  snapshot(root, relativePath, maxBytes) {
+  snapshot(root, relativePath, maxBytes, expectedRoot) {
     if (
       !root ||
       !relativePath ||
@@ -731,8 +737,7 @@ export class FileStore {
         )
     )
       throw Error("FILE_PATH_DENIED");
-    if (fs.lstatSync(root).isSymbolicLink()) throw Error("FILE_PATH_DENIED");
-    const realRoot = fs.realpathSync(root),
+    const realRoot = snapshotRoot(root, expectedRoot).realPath,
       target = path.resolve(realRoot, relativePath);
     if (
       [
@@ -755,10 +760,9 @@ export class FileStore {
     // import source. Files must enter each library through its own ingestion.
     const libraryRoot = fs.realpathSync(this.root);
     if (inside(libraryRoot, target)) throw Error("FILE_PATH_DENIED");
-    return {
-      name: path.basename(target),
-      buffer: readRegular(target, maxBytes),
-    };
+    const buffer = readRegular(target, maxBytes);
+    if (expectedRoot) snapshotRoot(root, expectedRoot);
+    return { name: path.basename(target), buffer };
   }
   import(agentId, rootIndex, relativePath, policy) {
     const { name, buffer } = this.snapshot(
@@ -787,4 +791,18 @@ export class FileStore {
       resolve();
     }
   }
+}
+
+export function snapshotRoot(root, expected) {
+  const entry = fs.lstatSync(root, { bigint: true });
+  const realPath = fs.realpathSync(root);
+  if (
+    !entry.isDirectory() ||
+    (expected &&
+      (realPath !== expected.realPath ||
+        entry.dev !== expected.dev ||
+        entry.ino !== expected.ino))
+  )
+    throw Error("FILE_PATH_DENIED");
+  return { realPath, dev: entry.dev, ino: entry.ino };
 }

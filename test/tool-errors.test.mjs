@@ -83,17 +83,15 @@ test("argument diagnostics show schema paths, array indexes, union branches and 
 test("registered project work errors give specific tool recovery guidance", async () => {
   const { knownErrorCodes } = await import("../src/core/error-codes.mjs");
   const cues = {
-    PROJECT_WORK_DENIED: /本轮可信来源.*获准操作者/,
+    PROJECT_WORK_DENIED: /获准 QQ 用户.*真实来信/,
+    PROJECT_WORK_SOURCE_REQUIRED: /sourceEventId.*当轮来信/,
     PROJECT_WORK_REQUEST_CONFLICT: /requestId.*已有工作/,
     PROJECT_WORK_BUSY: /status.*stop/,
-    PROJECT_WORK_AUTONOMY_LIMIT: /轮次、时长或冷却/,
-    PROJECT_WORK_DISABLED: /启用/,
+    PROJECT_WORK_DISABLED: /不能接收新任务/,
     PROJECT_WORK_BACKEND_UNSUPPORTED: /DSH.*Codex.*Antigravity/,
     PROJECT_WORK_RESULT_INVALID: /结果不完整/,
     PROJECT_WORK_ARTIFACT_LIMIT: /上限/,
-    PROJECT_WORK_WORKSPACE_MISSING: /目录缺失.*parentRunId/,
-    PROJECT_WORK_WORKSPACE_UNVERIFIED: /归属无法核实.*parentRunId/,
-    PROJECT_WORK_INPUTS_REVOKED: /撤权.*parentRunId/,
+    PROJECT_WORK_WORKSPACE_UNVERIFIED: /项目目录无法访问/,
   };
   const registered = [...knownErrorCodes].filter((code) =>
     code.startsWith("PROJECT_WORK_"),

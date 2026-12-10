@@ -202,23 +202,6 @@ export async function fileTool(runtime, ctx, tool, args) {
             ...files.versionOf(a.id, args.fileId),
             contentRead: true,
           };
-    if (ctx.projectWorkReadIds && (result.text || result.matches?.length)) {
-      const sources = meta.sources.filter(
-        ({ kind, conversation }) =>
-          kind === "qq-attachment" && conversation === ctx.conversation,
-      );
-      if (sources.length)
-        runtime.stageToolInput(
-          ctx,
-          result,
-          () =>
-            runtime.projectWork.recordReadSources(
-              ctx,
-              sources.map(({ eventId }) => eventId),
-            ),
-          [meta],
-        );
-    }
     return result;
   }
 
@@ -232,7 +215,6 @@ export async function fileTool(runtime, ctx, tool, args) {
       const removed = files.deleteGenerated(a.id, args.fileId, (meta) =>
         recallBoundary(runtime, ctx, { publicOnly: true }).assert(meta),
       );
-      runtime.projectWork.recheck();
       return removed;
     }
     const restricted = [...ctx.privateRead].some((x) =>

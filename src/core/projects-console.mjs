@@ -157,14 +157,6 @@ export function compareConsoleProjects(runtime, agentId, input) {
     const [kind, key] = ref.split(":");
     if (kind === "file") {
       if (!p.files.includes(key)) throw Error("FILE_NOT_FOUND");
-      if (
-        runtime.projectWork &&
-        !runtime.projectWork.fileAllowed(
-          { agentId, conversation: "@project-console" },
-          runtime.files.metadata(agentId, key),
-        )
-      )
-        throw Error("FILE_NOT_FOUND");
       return loadFileText(runtime.files, agentId, key, 2 * 1024 * 1024).text;
     }
     if (!p.activity) throw Error("ACTIVITY_REVISION_NOT_FOUND");

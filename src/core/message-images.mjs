@@ -277,10 +277,6 @@ export async function prepareMessageImages(runtime, ctx, backend, prepared) {
       record();
     },
     submitted() {
-      runtime.projectWork?.recordReadSources(
-        ctx,
-        images.filter((item) => item.data).map((item) => item.eventId),
-      );
       mem.setState(ctx.conversation, {
         ...mem.state(ctx.conversation),
         imageInputThroughSeq: submittedThrough,

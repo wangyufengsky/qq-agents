@@ -25,7 +25,6 @@ import { githubMarker, privateGithubSources } from "../github/policy.mjs";
 import { isDesktopToolContext } from "./desktop-policy.mjs";
 import { allowed } from "../core/config.mjs";
 import { readEventImage, viewImage, assertImageSource } from "./image-read.mjs";
-import { mediaAccess, mediaSubmitted } from "./media-lease.mjs";
 import { synthesize } from "./speech.mjs";
 import { externalArguments, externalResult } from "./external-media.mjs";
 import { taintMedia } from "./legacy.mjs";
@@ -92,39 +91,7 @@ function stageMemoryRead(
   commit,
   options = pageRecallOptions,
 ) {
-  const sources = ctx.projectWorkReadIds
-    ? records
-        .flatMap((record) => {
-          const scene = record.scene;
-          return [
-            ...(record.conversation === ctx.conversation ? [record] : []),
-            ...(scene?.source?.agentId === ctx.agentId &&
-            scene.source.conversation === ctx.conversation &&
-            scene.source.connectionId ===
-              runtime.agent(ctx.agentId).connectionId
-              ? [...(scene.messages || []), ...(scene.quoted || [])]
-              : []),
-          ];
-        })
-        .filter((record) => record.body && record.type !== "message.recalled")
-        .flatMap(({ id, sourceEventId, voiceTranscript }) => [
-          id,
-          sourceEventId,
-          voiceTranscript?.id,
-        ])
-    : [];
-  runtime.stageToolInput(
-    ctx,
-    result,
-    sources.length
-      ? () => {
-          if (commit?.() === false) return false;
-          runtime.projectWork.recordReadSources(ctx, sources);
-        }
-      : commit,
-    records,
-    options,
-  );
+  runtime.stageToolInput(ctx, result, commit, records, options);
   return result;
 }
 
@@ -193,7 +160,7 @@ async function handle_memory_search(runtime, ctx, args, name) {
     return page;
   });
   track(ctx, [...r.items, ...r.diaries]);
-  return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, r.items) : r;
+  return r;
 }
 async function handle_memory_related(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
@@ -233,7 +200,7 @@ async function handle_memory_related(runtime, ctx, args, name) {
   const records = r.items.map(({ record }) => record);
   track(ctx, records);
   if (functional) return { anchorId: r.anchorId, items: r.items };
-  return ctx.projectWorkReadIds ? stageMemoryRead(runtime, ctx, r, records) : r;
+  return r;
 }
 async function handle_memory_read(runtime, ctx, args, name) {
   const mem = runtime.memory.bind(ctx.agentId);
@@ -512,28 +479,13 @@ async function handle_qq_image_read(runtime, ctx, args, name) {
       asset = image;
     },
   });
-  const result = await viewImage(runtime, ctx, media.id, {
+  return viewImage(runtime, ctx, media.id, {
     animation: args.animation,
     asset,
     original: args.detail === "original",
     eventId: event.id,
     onAuthorized: (meta) => taintMedia(ctx, meta),
   });
-  if (
-    ctx.projectWorkReadIds &&
-    event.conversation === ctx.conversation &&
-    event.connectionId === runtime.agent(ctx.agentId).connectionId
-  )
-    result[mediaSubmitted] = () => {
-      try {
-        result[mediaAccess]();
-      } catch {
-        return false;
-      }
-      runtime.projectWork.recordReadSources(ctx, [event.id]);
-      return true;
-    };
-  return result;
 }
 async function handle_sticker_list(runtime, ctx, args, name) {
   const rows = recallBoundary(runtime, ctx).rows(

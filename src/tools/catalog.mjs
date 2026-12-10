@@ -41,7 +41,11 @@ import {
   GAIA_WORLD_TOOLS,
   GAIA_INTENTION,
 } from "./names.mjs";
-import { memoryRecallPolicy } from "../core/functional-agents.mjs";
+import {
+  memoryRecallPolicy,
+  workRequesters,
+} from "../core/functional-agents.mjs";
+import { allowed } from "../core/policy.mjs";
 import { toolSpecs } from "./specs.mjs";
 import { canUseDraftTool } from "../core/draft-input.mjs";
 import { profileConversation } from "../core/profile.mjs";
@@ -286,8 +290,11 @@ export function toolAvailable(
       (conversation === "@subject" ||
         (conversation === WORLD &&
           config?.gaia?.avatarRoles.includes(agent.id)) ||
-        conversation.startsWith("group:") ||
-        agent.ownerIds.some((id) => conversation === `private:${id}`))
+        (allowed(agent, conversation, config) &&
+          (conversation.startsWith("group:") ||
+            workRequesters(agent).some(
+              (id) => conversation === `private:${id}`,
+            ))))
     );
   if (conversation === WORLD) {
     if (

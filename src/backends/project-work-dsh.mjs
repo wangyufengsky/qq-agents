@@ -1,5 +1,6 @@
 // @ts-check
 import { randomUUID } from "node:crypto";
+import { inboxItemsOfProjections } from "../../vendor/dsh-qq/dsh-client.js";
 import {
   projectWorkPrompt,
   projectWorkResult,
@@ -25,7 +26,7 @@ function value(response) {
 
 /** @param {any} snapshot @param {string} sessionId @param {string} [cwd] */
 function snapshotBusy(snapshot, sessionId, cwd) {
-  const { header, records, projections, hasMore } = snapshot;
+  const { header, records, projections } = snapshot;
   const lanes = projections?.values?.inbox;
   if (
     header?.id !== sessionId ||
@@ -38,14 +39,32 @@ function snapshotBusy(snapshot, sessionId, cwd) {
   const terminal = records.findLast(({ event }) =>
     ["turn/start", "turn/end"].includes(event.type),
   )?.event.type;
-  // The tail can omit the start of a long, still active turn.
-  const complete =
-    hasMore === false || (hasMore === undefined && records.length === 0);
+  if (lanes["next-turn"].length || lanes["next-step"].length) return true;
+  if (terminal) return terminal === "turn/start";
+  return records.length || snapshot.hasMore ? undefined : false;
+}
+
+/**
+ * @param {import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient} client
+ * @param {NonNullable<NativeSessionId>} session
+ * @param {AbortSignal} signal
+ * @param {string} [cwd]
+ */
+async function sessionBusy(client, session, signal, cwd) {
+  // The full session list reports the host's live running flag and inbox.
+  const { items } = value(await client.sessions.list({}, signal));
+  const row = items.find(
+    (/** @type {{sessionId: string}} */ item) => item.sessionId === session,
+  );
+  if (!row) return false;
+  if (
+    typeof row.running !== "boolean" ||
+    (cwd !== undefined && row.cwd !== cwd) ||
+    (row.agentPreset !== undefined && row.agentPreset !== preset)
+  )
+    throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
   return (
-    terminal === "turn/start" ||
-    (!terminal && !complete) ||
-    lanes["next-turn"].length > 0 ||
-    lanes["next-step"].length > 0
+    row.running || inboxItemsOfProjections(row.projections?.values).length > 0
   );
 }
 
@@ -58,24 +77,8 @@ function snapshotBusy(snapshot, sessionId, cwd) {
 export async function stopDshProjectWork(client, sessionId, signal, cwd) {
   const session = workSessionId(sessionId);
   await client.stopSessionWork(session, { signal });
-  client.events.follow(session);
-  try {
-    // DSH can acknowledge cancellation before the old turn ends.
-    for await (const { payload } of client.events.mux({}, signal)) {
-      if (payload?.sessionId !== session) continue;
-      if (payload.type === "stream/error") {
-        if (payload.error?.code === "session/not-found") return;
-        break;
-      }
-      if (payload.type === "session/snapshot") {
-        if (!snapshotBusy(payload.snapshot, session, cwd)) return;
-        break;
-      }
-    }
+  if (await sessionBusy(client, session, signal, cwd))
     throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-  } finally {
-    client.events.forget(session);
-  }
 }
 
 export class DshProjectWork {
@@ -146,7 +149,11 @@ export class DshProjectWork {
         }
         if (p.type === "session/snapshot") {
           if (dispatched) throw Error("PROJECT_WORK_RESULT_INVALID");
-          if (snapshotBusy(p.snapshot, sessionId, this.cwd)) {
+          const busy = snapshotBusy(p.snapshot, sessionId, this.cwd);
+          if (
+            busy ??
+            (await sessionBusy(this.client, sessionId, streamSignal, this.cwd))
+          ) {
             if (resumed) {
               this.busyResume = true;
               options.onSession?.(sessionId);

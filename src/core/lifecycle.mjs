@@ -182,7 +182,6 @@ export class ContextLifecycle {
     ctx.inputPages?.clear();
     ctx.requestEvents.clear();
     ctx.requestVersions?.clear();
-    ctx.groupInputEvents?.clear();
     ctx.shownSeq = 0;
   }
   handoff(agentId, conversation, options = {}) {
@@ -699,7 +698,7 @@ export class ContextLifecycle {
       m.db
         .prepare("SELECT MAX(seq) AS seq FROM events WHERE agent_id=?")
         .get(a.id).seq || 0;
-    if (ctx.conversation.startsWith("group:")) {
+    if (usesOptionalGroupBacklog(r, ctx)) {
       // The dispatcher coalesces inbound wakes before we paginate the opening.
       const firstInput = Math.max(
         (s.readThroughSeq || 0) + 1,
@@ -710,9 +709,7 @@ export class ContextLifecycle {
             : first;
         }, ctx.sourceStartSeq + 1),
       );
-      ctx.groupWakeInputStartSeq = firstInput;
-      if (usesOptionalGroupBacklog(r, ctx))
-        ctx.optionalBacklogThroughSeq = firstInput - 1;
+      ctx.optionalBacklogThroughSeq = firstInput - 1;
     }
     const history =
       ctx.conversation === SUBJECT || ctx.conversation === WORLD

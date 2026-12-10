@@ -264,6 +264,11 @@ test("native results accept bare, fenced and described artifacts through one par
       ...JSON.parse(output),
       session: sessionId,
     });
+  const summary = "完成了。\n" + "记录".repeat(350);
+  assert.equal(
+    projectWorkResult(JSON.stringify({ summary }), sessionId).summary,
+    summary,
+  );
   const extras =
     '{"display":{"note":"{ready}"},"artifacts":[null,"clock.html"]}';
   assert.deepEqual(
@@ -487,6 +492,16 @@ test("DSH scopes a new work session and binds final text to the current native t
       },
     },
     sessions: {
+      list: async () =>
+        ok({
+          items: [
+            {
+              sessionId: nativeSession,
+              cwd,
+              running: false,
+            },
+          ],
+        }),
       create: async ({ workspaceId, agentPreset, sessionId }) => {
         assert.equal(workspaceId, "fixture-workspace");
         assert.equal(agentPreset, "standard");

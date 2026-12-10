@@ -54,6 +54,11 @@ export function isProjectWork(conversation) {
   return conversation?.startsWith(PROJECT_WORK_PREFIX) === true;
 }
 
+/** @param {Role} role */
+export function workRequesters(role) {
+  return role.workRequesterIds?.length ? role.workRequesterIds : role.ownerIds;
+}
+
 /** @param {Role} role @param {Configuration} config */
 export function projectWorkBackend(role, config) {
   const work = role.functionalAgents?.work;

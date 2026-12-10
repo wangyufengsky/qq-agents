@@ -27,11 +27,6 @@ export function publicRequestUrl(value) {
 }
 export function sourceClass(runtime, ctx, id) {
   if (id.startsWith("@project-work:")) return "project-work";
-  if (
-    /^[a-f0-9]{64}$/.test(id) &&
-    runtime.projectWork?.store.deliveries(ctx.agentId, id).length
-  )
-    return "project-work";
   if (parseSocialMarker(id)) return "social-private";
   if (id.startsWith("peer-qzone:")) return "peer-qzone";
   if (id.startsWith("github-private:")) return "private-repository";

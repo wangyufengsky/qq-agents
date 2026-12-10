@@ -63,17 +63,7 @@ export function observeInput(runtime, ctx, items) {
   );
   let latest = baseline;
   const scope = inputScope(runtime, ctx);
-  const groupInput = ctx.conversation.startsWith("group:");
   for (const item of items) {
-    // A partial group message still contributes a sender to the batch. Only
-    // complete, current messages can confer authority to act on their body.
-    if (
-      groupInput &&
-      item.conversation === ctx.conversation &&
-      item.type === "message.received" &&
-      item.seq > (state.readThroughSeq || 0)
-    )
-      (ctx.groupInputEvents ??= new Set()).add(item.id);
     if (
       item.summaryOmitted ||
       item.bodyTruncated ||

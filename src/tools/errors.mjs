@@ -194,26 +194,21 @@ function safeFailure(error) {
   /** @type {Record<string, string>} */
   const hints = {
     PROJECT_WORK_DENIED:
-      "请核对项目、原入口和本轮可信来源。群聊需开放项目且由获准操作者直发，世界需当前现场管理员发言，主体需正式空闲回合。已撤回或历史来信不能触发新工作。",
+      "QQ群和私聊需要本轮获准 QQ 用户的真实来信。世界对话需要当轮现场管理员发言。请检查当前身份和项目。",
+    PROJECT_WORK_SOURCE_REQUIRED:
+      "群聊本轮有多位发言人。请用 sourceEventId 指明发起这项工作的当轮来信。",
     PROJECT_WORK_REQUEST_CONFLICT:
       "该 requestId 已用于另一项工作。先查询已有工作的状态，再用新的 requestId 提交不同工作。",
     PROJECT_WORK_BUSY:
       "当前工作仍在执行。可先用 status 查看，等本轮结束或用 stop 停止。",
-    PROJECT_WORK_AUTONOMY_LIMIT:
-      "本项目的空闲轮次、时长或冷却条件尚未满足。等下次空闲，不要重试。",
-    PROJECT_WORK_DISABLED: "请在管理台启用此个人项目的独立工作。",
+    PROJECT_WORK_DISABLED: "项目当前不能接收新任务。可查看历史或已有产物。",
     PROJECT_WORK_BACKEND_UNSUPPORTED:
       "检查角色是否使用 DSH、Codex 或 Antigravity，以及该后端是否正常运行。",
     PROJECT_WORK_RESULT_INVALID:
       "执行器结果不完整。先查看工作状态和工作区内已有文件，再决定是否续作。",
     PROJECT_WORK_ARTIFACT_LIMIT:
       "本轮附件登记已达上限。先交付已有合法文件，再把余下附件安排到下一轮。",
-    PROJECT_WORK_WORKSPACE_MISSING:
-      "上轮工作目录缺失。恢复包含项目目录的快照，或省略 parentRunId 从新工作区开始。",
-    PROJECT_WORK_WORKSPACE_UNVERIFIED:
-      "上轮工作目录归属无法核实。使用已核验的快照，或省略 parentRunId 从新工作区开始。",
-    PROJECT_WORK_INPUTS_REVOKED:
-      "累计输入已撤权或不可核实。恢复来源授权，或省略 parentRunId 并使用当前获准的输入开始新工作。",
+    PROJECT_WORK_WORKSPACE_UNVERIFIED: "项目目录无法访问。请检查本机项目目录。",
     CODEX_VIDEO_CONTINUATION_PENDING:
       "End this model request now without calling another tool. The bridge will attach the requested frames in the same conversation.",
     VIDEO_SOURCE_DENIED:

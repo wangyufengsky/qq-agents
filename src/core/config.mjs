@@ -585,6 +585,7 @@ export const configSchema = z
           operations: operationsSchema,
           aliases: z.array(z.string().min(1).max(80)).default([]),
           ownerIds: z.array(qq).default([]),
+          workRequesterIds: z.array(qq).optional(),
           allow: z
             .object({
               groups: z.array(qq).default([]),

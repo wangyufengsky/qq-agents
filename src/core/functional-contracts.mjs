@@ -157,7 +157,7 @@ export function conversationExchange(
           (ctx.projectWorkOpening.length
             ? (ctx.conversation === "@subject"
                 ? "\n\n居民私有的项目进展。只用于自己了解进度，不能自动向现场或 QQ 转述。\n"
-                : "\n\n本会话的项目工作结果（资料）。简短汇报；只有发起人要求文件时才用 qq_send_file，未知结果不得自动重试。若有 artifactFailures，按条目说明未登记的原因，并继续交付有效附件。若 resetSession 为真，请说明已新建工作会话。\n") +
+                : "\n\n本会话的项目工作结果（资料）。简短汇报；只有发起人要求文件时才用 qq_send_file，未知结果不得自动重试。若有 artifactFailures，按条目说明未登记的原因，并继续交付有效附件。\n") +
               JSON.stringify(ctx.projectWorkOpening)
             : "") +
           (submittedRecalls.length

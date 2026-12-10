@@ -212,9 +212,9 @@ const AGENT_TOOL_GROUPS = [
   {
     id: "project-work",
     title: "个人项目独立工作",
-    desc: "支持的后端可在管理台和主人私聊受理已启用项目的工作。",
+    desc: "支持的后端在角色开启文件库后可处理个人项目。获准的 QQ 用户可在已准入的私聊和群聊派活。",
     builtin: true,
-    builtinLabel: "在「个人项目」页开启",
+    builtinLabel: "按角色授权",
     tools: { project_work: "派发或停止个人项目工作" },
   },
   {
@@ -499,6 +499,15 @@ const agentForm = {
         kind: "person",
         hint: "也就是主人：可以在私聊里登记定时任务，QQ 掉线时的提示也发给他们。",
       }) +
+      ids(
+        "workRequesterIds",
+        "可发布项目任务的 QQ（默认管理员）",
+        row.workRequesterIds || [],
+        {
+          kind: "person",
+          hint: "留空沿用 AI 管理员 QQ。填了号码后，只有名单内的 QQ 用户可在已准入的会话派活、查看和停止。",
+        },
+      ) +
       "<h3>唤醒</h3>" +
       this.words("aliases", "唤醒别名", row.aliases || [], {
         hint: "消息里出现角色名或这些别名，就算叫到它（需开启“提到名字时唤醒”）。空格和逗号会分成几个别名。",
@@ -1549,6 +1558,10 @@ const agentForm = {
         String(original.wake.cooldownMs / 1000) === get("cooldownSeconds")
           ? original.wake.cooldownMs
           : Math.round(seconds * 1000);
+    const workRequesterIds = numbers(
+      "workRequesterIds",
+      original.workRequesterIds,
+    );
     const row = {
       ...original,
       id: get("id"),
@@ -1757,6 +1770,9 @@ const agentForm = {
       },
       aliases: list("aliases"),
       ownerIds: numbers("ownerIds", original.ownerIds),
+      ...(workRequesterIds.length || original.workRequesterIds !== undefined
+        ? { workRequesterIds }
+        : {}),
       allow: {
         groups: numbers("groups", original.allow.groups),
         users: numbers("users", original.allow.users),

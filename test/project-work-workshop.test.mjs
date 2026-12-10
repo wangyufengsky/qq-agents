@@ -12,7 +12,13 @@ import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { createServer } from "../src/server.mjs";
 import { semanticInputVersion } from "../src/memory/input-state.mjs";
 import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
-import { config, fixture, raw, settle } from "./helpers.mjs";
+import {
+  config,
+  fixture,
+  settle,
+  sendReviewed,
+  deliverFixtureToolOutput,
+} from "./helpers.mjs";
 
 const agentId = "agent-0";
 const draft = {
@@ -66,7 +72,6 @@ function setup(t, { cfg = config(1), clock, model, run } = {}) {
     { now: runtime.now() },
   );
   const origin = service.consoleOrigin(agentId);
-  service.setEnabled(origin, project.id, true, project.revision);
   const task = (requestId, more = {}) => ({
     projectId: project.id,
     instruction: "制作时钟",
@@ -99,10 +104,19 @@ async function web(t, f) {
     fetch(base + "/api/project/work/zip?" + new URLSearchParams(values), {
       headers,
     });
-  return { base, scope, preview, zip, headers };
+  const markdown = (relativePath, values = scope, authenticated = true) =>
+    fetch(
+      base +
+        "/api/project/work/markdown?" +
+        new URLSearchParams({ ...values, relativePath }),
+      {
+        headers: authenticated ? headers : {},
+      },
+    );
+  return { base, scope, preview, zip, markdown, headers };
 }
 
-test("preview and ZIP serve immutable work snapshots under the original delivery scope", async (t) => {
+test("preview and ZIP preserve immutable files when a project stops accepting work", async (t) => {
   const f = setup(t);
   const { base, preview, zip, scope } = await web(t, f);
   const authored = f.service.store.get(agentId, scope.workId);
@@ -141,61 +155,37 @@ test("preview and ZIP serve immutable work snapshots under the original delivery
     draft,
   );
   const latest = f.memory.identity.project(f.project.id);
-  f.service.setEnabled(f.origin, f.project.id, false, latest.revision);
-  assert.equal((await fetch(base + html)).ok, false);
-  assert.equal((await zip()).ok, false);
-  assert.equal((await preview()).ok, false);
-});
-
-test("Markdown pages retain their exact work grant when another project shares the bytes", async (t) => {
-  const content = "# 时钟说明\n\n" + "说明内容。\n".repeat(1600);
-  const f = setup(t, {
-    run: ({ cwd }) => {
-      fs.writeFileSync(path.join(cwd, "说明.md"), content);
-      return { artifacts: ["说明.md"] };
+  f.memory.identity.saveProject(
+    {
+      id: latest.id,
+      expectedRevision: latest.revision,
+      status: "paused",
     },
-  });
-  const { base, preview, scope, headers } = await web(t, f);
-  const [{ fileId, textUrl }] = (await (await preview()).json()).files;
-  const first = await (await fetch(base + textUrl)).json();
-  assert(first.nextOffset > 0);
-  const tail = await (
-    await fetch(base + textUrl + "?offset=" + first.nextOffset)
-  ).json();
-  assert.equal(first.text + tail.text, content);
-  assert.equal(tail.nextOffset, null);
-
-  const other = f.memory.identity.saveProject(
-    { title: "第二个项目", why: "相同的说明" },
     { now: f.runtime.now() },
   );
-  f.service.setEnabled(f.origin, other.id, true, other.revision);
-  const work = f.service.submit(
-    f.origin,
-    f.task("same-content", { projectId: other.id }),
+  assert.equal(f.service.view(f.origin, f.project.id).canSubmit, false);
+  assert.throws(
+    () => f.service.submit(f.origin, f.task("paused")),
+    /PROJECT_WORK_DISABLED/,
   );
-  await f.work();
-  const otherScope = { ...scope, projectId: other.id, workId: work.workId };
-  const [{ fileId: reused, textUrl: otherUrl }] = (
-    await (await preview(otherScope)).json()
-  ).files;
-  assert.equal(reused, fileId);
-  const latest = f.memory.identity.project(f.project.id);
-  f.service.setEnabled(f.origin, f.project.id, false, latest.revision);
+  assert((await fetch(base + html)).ok);
+  assert((await zip()).ok);
+  assert((await preview()).ok);
+  const paused = f.memory.identity.project(f.project.id);
+  f.memory.identity.saveProject(
+    {
+      id: paused.id,
+      expectedRevision: paused.revision,
+      status: "done",
+      outcome: "作品已完成",
+    },
+    { now: f.runtime.now() },
+  );
+  assert((await zip()).ok);
   assert.equal(
-    (
-      await fetch(
-        base + `/api/files/read?agentId=${agentId}&fileId=${fileId}`,
-        { headers },
-      )
-    ).ok,
-    true,
+    f.service.view(f.origin, f.project.id).featured.workId,
+    scope.workId,
   );
-  assert.equal(
-    (await fetch(base + textUrl + "?offset=" + first.nextOffset)).ok,
-    false,
-  );
-  assert.equal((await fetch(base + otherUrl)).ok, true);
 });
 
 test("Markdown uses the snapshot path when a different extension shares its bytes", async (t) => {
@@ -211,15 +201,18 @@ test("Markdown uses the snapshot path when a different extension shares its byte
       return { artifacts };
     },
   });
-  const { base, preview, scope } = await web(t, f);
+  const { base, preview, scope, markdown: readMarkdown } = await web(t, f);
   const [markdown, html] = (await (await preview()).json()).files;
   assert.equal(markdown.fileId, html.fileId);
-  const first = await fetch(base + markdown.textUrl);
+  assert.equal(markdown.markdown, true);
+  assert.equal(markdown.url, undefined);
+  assert.equal(
+    (await readMarkdown(markdown.relativePath, scope, false)).status,
+    401,
+  );
+  const first = await readMarkdown(markdown.relativePath);
   assert.equal(first.status, 200);
-  const page = await first.json();
-  assert.equal(page.name, "guide.md");
-  assert.equal(page.format, "markdown");
-  assert(page.nextOffset > 0);
+  assert.equal((await first.json()).text, content);
 
   const next = f.service.submit(
     f.origin,
@@ -230,12 +223,19 @@ test("Markdown uses the snapshot path when a different extension shares its byte
     await (await preview({ ...scope, workId: next.workId })).json()
   ).files;
   assert.equal(later.fileId, markdown.fileId);
-  const tail = await (
-    await fetch(base + markdown.textUrl + "?offset=" + page.nextOffset)
-  ).json();
-  assert.equal(tail.name, "guide.md");
-  assert.equal(tail.nextOffset, null);
-  assert.equal(page.text + tail.text, content);
+  assert.equal(
+    (await (await readMarkdown(markdown.relativePath)).json()).text,
+    content,
+  );
+  assert.equal(
+    (
+      await readMarkdown(markdown.relativePath, {
+        ...scope,
+        workId: next.workId,
+      })
+    ).ok,
+    false,
+  );
   assert.equal(
     await (await fetch(base + later.url.replace("/view/", "/asset/"))).text(),
     content,
@@ -307,14 +307,27 @@ test("Chromium runs a multifile work in an opaque origin and leaves the console 
   const download = page.waitForEvent("download");
   await stage.getByRole("button", { name: "打包下载（ZIP）" }).click();
   assert.equal((await download).suggestedFilename(), "project-work.zip");
-  await page.getByText("群聊授权", { exact: true }).click();
-  const grants = page.getByRole("textbox", { name: "开放的群与操作者" });
-  await grants.fill("20000 30300");
-  await page.waitForResponse((response) =>
-    response.url().includes("/api/project/work?"),
+  const current = f.memory.identity.project(f.project.id);
+  f.memory.identity.saveProject(
+    {
+      id: current.id,
+      expectedRevision: current.revision,
+      status: "done",
+      outcome: "完成",
+    },
+    { now: f.runtime.now() },
   );
-  assert.equal(await grants.inputValue(), "20000 30300");
-  assert.equal(await grants.isVisible(), true);
+  await page.locator("[data-project-refresh]").click();
+  await stage.getByRole("heading", { name: "作品", exact: true }).waitFor();
+  assert.equal(await page.locator("[data-work-task]").count(), 0);
+  assert.equal(
+    await page
+      .locator(
+        "[data-work-timeline] article, [data-work-timeline] details.project-run",
+      )
+      .count(),
+    1,
+  );
   await page.locator("[data-project-back]").click();
   await page.locator(`[data-project-open="${old.id}"]`).click();
   await page.getByRole("heading", { name: "旧项目", exact: true }).waitFor();
@@ -327,7 +340,6 @@ test("Chromium runs a multifile work in an opaque origin and leaves the console 
       return { artifacts: ["notes.txt"] };
     },
   }));
-  f.service.setEnabled(f.origin, old.id, true, old.revision);
   f.service.submit(f.origin, f.task("download-only", { projectId: old.id }));
   await f.work();
   await page.locator("[data-project-refresh]").click();
@@ -366,519 +378,224 @@ function requestContext(f, conversation, senderId, opts = {}) {
   return { event, ctx };
 }
 
-test("group submit checks the sender of incomplete messages in the opening batch", async (t) => {
-  for (const [label, sender, permitted] of [
-    ["ordinary speaker", "30200", false],
-    ["unverified speaker", null, false],
-    ["authorized operator", "30300", true],
-  ]) {
-    await t.test(label, async (t) => {
-      const f = setup(t);
-      f.runtime.conversations.request = () => ({ queued: true });
-      f.service.setEnabled(
-        f.origin,
-        f.project.id,
-        true,
-        f.memory.identity.project(f.project.id).revision,
-        [{ groupId: "20000", operatorIds: ["30300"] }],
-      );
-      const group = "group:20000";
-      const long = requestContext(f, group, sender, {
-        id: "long",
-        body: "一条需要继续翻页的群消息。".repeat(1500),
-      }).event;
-      const task = requestContext(f, group, "30300", { id: "task" }).event;
-      const ctx = f.runtime.makeContext(agentId, group);
-      f.runtime.contexts.prepare(ctx, {}, [], []);
-      const partial = ctx.stagedOpening.items.find(({ id }) => id === long.id);
-      assert.equal(partial?.summaryOmitted, true);
-      f.runtime.contexts.commitOpening(ctx);
-      assert(ctx.requestEvents.has(task.id));
-      assert(!ctx.requestEvents.has(long.id));
-      const status = await f.runtime.callTool(ctx, "project_work", {
-        action: "status",
-        projectId: f.project.id,
-        sourceEventId: task.id,
-      });
-      assert.equal(status.enabled, true);
-      const submit = f.runtime.callTool(
-        ctx,
-        "project_work",
-        f.task(task.id, { action: "submit", sourceEventId: task.id }),
-      );
-      if (permitted) await submit;
-      else await assert.rejects(submit, /PROJECT_WORK_DENIED/);
-      await f.work();
-      assert.deepEqual(
-        f.calls.map(({ instruction }) => instruction),
-        permitted ? ["制作时钟"] : [],
-      );
-    });
-  }
-});
-
-test("group submit checks the complete transport batch beyond the opening page", async (t) => {
-  for (const mixed of [true, false]) {
-    await t.test(
-      mixed ? "unapproved tail" : "all senders authorized",
-      async (t) => {
-        let now = Date.parse("2026-12-09T12:00:00Z");
-        const cfg = config(1);
-        cfg.agents[0].behavior.batchWindowMs = 5000;
-        const f = setup(t, { cfg, clock: () => new Date(now) });
-        f.runtime.random = () => 0;
-        const group = "group:20000";
-        const wakes = [];
-        t.mock.method(
-          f.runtime,
-          "wake",
-          async (_agent, conversation, options) => {
-            wakes.push({ conversation, ...options });
-          },
-        );
-        f.service.setEnabled(
-          f.origin,
-          f.project.id,
-          true,
-          f.memory.identity.project(f.project.id).revision,
-          [{ groupId: "20000", operatorIds: ["30300"] }],
-        );
-        for (let i = 1; i <= 40; i++)
-          await f.runtime.ingest(
-            "qq-0",
-            raw(i, { user_id: i === 39 && mixed ? 30200 : 30300 }),
-          );
-        await f.runtime.ingest(
-          "qq-0",
-          raw(41, { group_id: 20001, user_id: 30200 }),
-        );
-        assert.equal(wakes.length, 0);
-        now += 60_000;
-        assert.equal(
-          f.runtime.conversations.flush(agentId, group).started,
-          true,
-        );
-        await settle(f.runtime);
-        assert.equal(wakes.length, 1);
-        const [{ reasons }] = wakes;
-        const rows = f.store.db
-          .prepare(
-            `SELECT id,seq FROM events
-           WHERE agent_id=? AND conversation=? AND kind='message.received'
-           ORDER BY seq`,
-          )
-          .all(agentId, group);
-        assert.equal(rows.length, 40);
-        assert.equal(reasons[0].firstSeq, rows[0].seq);
-        assert.equal(reasons[0].seq, rows[39].seq);
-
-        const ctx = f.runtime.makeContext(agentId, group);
-        f.runtime.contexts.prepare(ctx, {}, reasons, []);
-        f.runtime.contexts.commitOpening(ctx);
-        const task = rows[0];
-        assert(ctx.requestEvents.has(task.id));
-        assert(!ctx.stagedOpening.items.some(({ id }) => id === rows[38].id));
-        const input = { projectId: f.project.id, sourceEventId: task.id };
-        const status = await f.runtime.callTool(ctx, "project_work", {
-          ...input,
-          action: "status",
-        });
-        assert.equal(status.enabled, true);
-        const submit = f.runtime.callTool(ctx, "project_work", {
-          ...input,
-          action: "submit",
-          requestId: "large-group-batch",
-          instruction: "这段改写不能成为工作指令",
-        });
-        if (mixed) await assert.rejects(submit, /PROJECT_WORK_DENIED/);
-        else await submit;
-        await f.work();
-        assert.deepEqual(
-          f.calls.map(({ instruction }) => instruction),
-          mixed ? [] : ["约定下周见"],
-        );
-      },
-    );
-  }
-});
-
-test("a coalesced group wake starts after messages processed in the previous turn", async (t) => {
-  const f = setup(t);
-  f.runtime.random = () => 0;
-  const group = "group:20000";
-  const runKey = `${agentId}|${group}`;
-  const wakes = [];
-  t.mock.method(f.runtime, "wake", async (_agent, _scope, { reasons }) => {
-    wakes.push(reasons);
-  });
-  f.service.setEnabled(
-    f.origin,
-    f.project.id,
-    true,
-    f.memory.identity.project(f.project.id).revision,
-    [{ groupId: "20000", operatorIds: ["30300"] }],
-  );
-  const previous = f.runtime.makeContext(agentId, group);
-  f.runtime.running.set(runKey, previous);
-  try {
-    await f.runtime.ingest("qq-0", raw(1, { user_id: 30200 }));
-    const page = await f.runtime.callTool(previous, "conversation_read", {});
-    await f.runtime.callTool(previous, "qq_mark_read", {
-      throughSeq: page.items[0].seq,
-    });
-    await f.runtime.ingest("qq-0", raw(2, { user_id: 30300 }));
-  } finally {
-    f.runtime.running.delete(runKey);
-  }
-  const { pendingWakes, readThroughSeq } = f.memory.state(group);
-  assert.equal(wakes.length, 0);
-  assert.equal(pendingWakes.length, 1);
-  assert.equal(pendingWakes[0].firstSeq, readThroughSeq);
-  assert(pendingWakes[0].seq > readThroughSeq);
-  assert.equal(f.runtime.conversations.flush(agentId, group).started, true);
-  await settle(f.runtime);
-  assert.equal(wakes.length, 1);
-  assert.equal(wakes[0][0].firstSeq, readThroughSeq + 1);
-
-  const ctx = f.runtime.makeContext(agentId, group);
-  // A restored wake may still carry the original batch start.
-  f.runtime.contexts.prepare(ctx, {}, pendingWakes, []);
-  f.runtime.contexts.commitOpening(ctx);
-  assert.equal(ctx.groupWakeInputStartSeq, readThroughSeq + 1);
-  assert.equal(ctx.stagedOpening.items.length, 1);
-  const [task] = ctx.stagedOpening.items;
-  assert.equal(task.senderId, "30300");
-  const earlier = await f.runtime.callTool(ctx, "conversation_read", {
-    beforeSeq: task.seq,
-  });
-  assert(earlier.items.some(({ seq }) => seq === readThroughSeq));
-  assert(!ctx.groupInputEvents.has(earlier.items[0].id));
-  await f.runtime.callTool(
-    ctx,
-    "project_work",
-    f.task("next-group-turn", { action: "submit", sourceEventId: task.id }),
-  );
-  await f.work();
-  assert.deepEqual(
-    f.calls.map(({ instruction }) => instruction),
-    ["约定下周见"],
-  );
-});
-
-test("group work requires a single direct authorized message and never continues a private workspace", async (t) => {
-  const f = setup(t);
+test("role requesters share the project across private chat, groups and the console", async (t) => {
+  const cfg = config(1);
+  cfg.agents[0].workRequesterIds = ["30300", "30400"];
+  cfg.agents[0].allow.users.push("30300");
+  const f = setup(t, { cfg });
   f.runtime.conversations.request = () => ({ queued: true });
-  const f2 = (id, sender = "30000", opts = {}) =>
-    requestContext(f, "group:20000", sender, { id, ...opts });
-  const dispatch = ({ ctx, event }, more = {}) =>
+  const make = (id, conversation, sender, opts) =>
+    requestContext(f, conversation, sender, { id, ...opts });
+  const task = (ctx, action, extra = {}) =>
     f.runtime.callTool(
       ctx,
       "project_work",
-      f.task(event.id, {
-        action: "submit",
-        sourceEventId: event.id,
-        ...more,
-      }),
+      action === "submit"
+        ? f.task("request-" + extra.id, {
+            action,
+            parentRunId: extra.parentRunId,
+            sourceEventId: extra.sourceEventId,
+            instruction: "整理后执行",
+          })
+        : {
+            action,
+            projectId: f.project.id,
+            ...(action === "stop" ? { workId: extra.workId } : {}),
+          },
     );
-  await assert.rejects(dispatch(f2("01")), /TOOL_DISABLED|PROJECT_WORK_DENIED/);
-  const update = (groups) =>
-    f.service.setEnabled(
-      f.origin,
-      f.project.id,
-      true,
-      f.memory.identity.project(f.project.id).revision,
-      groups,
-    );
-  update([{ groupId: "20000", operatorIds: ["30300"] }]);
-  const privateReq = requestContext(f, "private:30000", "30000", { id: "02" });
-  const privateWork = await dispatch(privateReq);
+  const first = f.service.submit(f.origin, f.task("from-console"));
   await f.work();
+  const original = f.service.view(f.origin, f.project.id).latest;
+  const normal = make("20", "private:30300", "30300");
+  assert.equal((await task(normal.ctx, "status")).latest.workId, first.workId);
+
+  for (const [id, conversation, sender] of [
+    ["21", "group:20000", "30000"],
+    ["22", "group:20000", "30200"],
+  ]) {
+    const { ctx } = make(id, conversation, sender, { rank: "admin" });
+    await assert.rejects(task(ctx, "submit", { id }), /PROJECT_WORK_DENIED/);
+    await assert.rejects(task(ctx, "status"), /PROJECT_WORK_DENIED/);
+    await assert.rejects(
+      task(ctx, "stop", { workId: first.workId }),
+      /PROJECT_WORK_DENIED/,
+    );
+  }
+
+  const group = make("23", "group:20000", "30300", {
+    segments: [
+      { type: "reply", data: { id: "20" } },
+      { type: "forward", data: { id: "fixture" } },
+    ],
+  });
+  const side = make("24", "group:20000", "30200");
+  group.ctx.requestEvents.add(side.event.id);
+  group.ctx.requestVersions.set(
+    side.event.id,
+    side.ctx.requestVersions.get(side.event.id),
+  );
   await assert.rejects(
-    dispatch(f2("03"), { parentRunId: privateWork.workId }),
+    task(group.ctx, "submit", { id: "unbound-mixed" }),
+    /PROJECT_WORK_SOURCE_REQUIRED/,
+  );
+  await assert.rejects(
+    task(group.ctx, "submit", {
+      id: "wrong-sender",
+      sourceEventId: side.event.id,
+    }),
     /PROJECT_WORK_DENIED/,
   );
-  for (const [id, sender, opts] of [
-    ["04", "30100", { rank: "admin" }],
-    ["05", "30200", {}],
-    ["06", "30000", { segments: [{ type: "reply", data: { id: "02" } }] }],
-    [
-      "07",
-      "30000",
-      { segments: [{ type: "forward", data: { id: "fixture" } }] },
-    ],
-    ["08", "30300", { body: "主人说制作时钟" }],
-    [
-      "13",
-      "30300",
-      {
-        segments: [
-          { type: "at", data: { qq: "10000" } },
-          { type: "text", data: { text: "「主人说制作时钟」" } },
-        ],
-      },
-    ],
-  ]) {
-    await assert.rejects(dispatch(f2(id, sender, opts)), /PROJECT_WORK_DENIED/);
-  }
-  const include = (primary, extra) => {
-    primary.ctx.requestEvents.add(extra.event.id);
-    primary.ctx.requestVersions.set(
-      extra.event.id,
-      extra.ctx.requestVersions.get(extra.event.id),
-    );
-  };
-  const mixed = f2("09", "30300");
-  include(mixed, f2("10", "30200"));
-  await assert.rejects(dispatch(mixed), /PROJECT_WORK_DENIED/);
-  const groupReq = f2("11", "30300");
-  include(groupReq, f2("14", "30300", { body: "先发的另一条直接消息" }));
-  include(groupReq, f2("15", "30000", { body: "另一位获准操作者" }));
-  const groupWork = await dispatch(groupReq, {
-    instruction: "非现场文本不得进入执行器",
+  assert.equal((await task(group.ctx, "status")).latest.workId, first.workId);
+
+  const actual = make("28", "group:20000", "30400", { body: "做个时钟" });
+  group.ctx.requestEvents.add(actual.event.id);
+  group.ctx.requestVersions.set(
+    actual.event.id,
+    actual.ctx.requestVersions.get(actual.event.id),
+  );
+  const second = await task(group.ctx, "submit", {
+    id: "23",
+    parentRunId: first.workId,
+    sourceEventId: actual.event.id,
   });
-  await f.work();
-  assert.notEqual(f.calls[0].cwd, f.calls[1].cwd);
-  assert.equal(f.calls[1].instruction, "制作时钟");
-  const mixedAction = (action, target = {}) =>
-    f.runtime.callTool(mixed.ctx, "project_work", {
-      action,
-      projectId: f.project.id,
-      sourceEventId: mixed.event.id,
-      ...target,
-    });
-  assert.equal((await mixedAction("status")).latest.workId, groupWork.workId);
   assert.equal(
-    (await mixedAction("stop", { workId: groupWork.workId })).state,
+    f.service.store.get(agentId, second.workId).origin.requester,
+    "30400",
+  );
+  await f.work();
+  assert.equal(f.calls[0].cwd, f.calls[1].cwd);
+  assert.equal(f.calls[1].instruction, "整理后执行");
+  assert.equal(
+    (await task(normal.ctx, "stop", { workId: second.workId })).state,
     "done",
   );
-  const [result] = f.service.inbox(groupReq.ctx);
-  assert.equal(result.id, groupWork.workId);
+  const result = f.service.inbox(group.ctx)[0];
+  assert.equal(result.id, second.workId);
+  assert.equal(result.artifacts.length, 5);
   assert.deepEqual(
-    f.service.inbox(f.runtime.makeContext(agentId, "group:20001")),
-    [],
+    f.service.view(f.origin, f.project.id).timeline.map(({ scope }) => scope),
+    ["group", "console"],
   );
-  const artifact = result.artifacts[0];
-  assert.equal(f.service.fileAllowed(groupReq.ctx, artifact), true);
-  const { base, headers } = await web(t, f);
-  const reply = await fetch(base + "/api/project/work/preview", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      agentId,
-      projectId: f.project.id,
-      workId: groupWork.workId,
-    }),
-  });
-  assert.equal(reply.ok, false);
   f.store.db
     .prepare("UPDATE events SET status='recalled' WHERE id=?")
-    .run(groupReq.event.id);
-  assert.deepEqual(f.service.inbox(groupReq.ctx), []);
-  assert.throws(
-    () =>
-      sendFile(f.runtime, groupReq.ctx, {
-        ...artifact,
-        requestId: "attempt-after-recall",
-      }),
-    /RECALL_SOURCE_NOT_ALLOWED/,
+    .run(group.event.id);
+  assert.equal(f.service.inbox(group.ctx)[0].id, second.workId);
+
+  const forward = make("25", "group:20001", "30300");
+  f.runtime.contexts.seen(
+    forward.ctx,
+    f.memory.conversation(
+      { conversation: forward.ctx.conversation },
+      forward.ctx.conversation,
+    ).items,
   );
-  const ownerReq = f2("12");
-  const ownerWork = await dispatch(ownerReq);
-  await f.work();
-  assert.equal(f.service.inbox(ownerReq.ctx)[0].id, ownerWork.workId);
-  update([]);
-  assert.deepEqual(f.service.inbox(ownerReq.ctx), []);
+  const transport = f.runtime.transports.get("qq-0");
+  const sent = [];
+  transport.sendFile = async (conversation, bytes, name) => {
+    sent.push({ conversation, name, text: bytes.toString() });
+    return { confirmed: true, messageId: "40001" };
+  };
+  await sendReviewed(
+    async (args) => {
+      try {
+        return await sendFile(f.runtime, forward.ctx, args);
+      } catch (error) {
+        throw await deliverFixtureToolOutput(
+          {
+            finalizeToolOutput: (value, options) =>
+              f.runtime.finalizeToolOutput(forward.ctx, value, options),
+            commitToolOutput: (receipt, wire) =>
+              f.runtime.commitToolOutput(forward.ctx, receipt, wire),
+          },
+          error,
+        );
+      }
+    },
+    { ...original.artifacts[0], requestId: "publish-console-artifact" },
+  );
+  assert.deepEqual(sent, [
+    {
+      conversation: "group:20001",
+      name: "index.html",
+      text: draft["web/index.html"],
+    },
+  ]);
+
+  const protectedTurn = make("26", "private:30300", "30300");
+  for (const marker of [
+    "operations-result:fixture",
+    "github-private:example/private",
+  ]) {
+    protectedTurn.ctx.privateRead.add(marker);
+    await assert.rejects(
+      task(protectedTurn.ctx, "submit", { id: marker }),
+      /RECALL_SOURCE_NOT_ALLOWED/,
+    );
+    protectedTurn.ctx.privateRead.delete(marker);
+  }
+  assert.equal(f.calls.length, 2);
+  f.runtime.agent(agentId).workRequesterIds = [];
+  const owner = make("27", "private:30000", "30000");
+  assert.equal((await task(owner.ctx, "status")).latest.workId, second.workId);
 });
 
-test("recovery wakes an unread authorized group result and group history cannot displace a console work", async (t) => {
-  const f = setup(t, {
-    run: ({ cwd, instruction }) => {
-      if (instruction !== "制作时钟") return { summary: "例行检查完成。" };
-      fs.writeFileSync(path.join(cwd, "clock.html"), "<h1>时钟</h1>");
-      return { artifacts: ["clock.html"] };
-    },
-  });
+test("recovery wakes a pending result in its source chat without replaying work", async (t) => {
+  const f = setup(t);
   const wakes = [];
   f.runtime.conversations.request = (_role, conversation, reason) => {
     wakes.push([conversation, reason]);
     return { queued: true };
   };
-  const first = f.service.submit(f.origin, f.task("original-console"));
-  await f.work();
-  f.service.setEnabled(
-    f.origin,
-    f.project.id,
-    true,
-    f.memory.identity.project(f.project.id).revision,
-    [
-      { groupId: "20000", operatorIds: [] },
-      { groupId: "20001", operatorIds: [] },
-    ],
+  const { ctx } = requestContext(f, "group:20000", "30000", { id: "30" });
+  const work = await f.runtime.callTool(
+    ctx,
+    "project_work",
+    f.task("group", { action: "submit" }),
   );
-  const calls = [];
-  for (let i = 0; i < 12; i++) {
-    const group = i === 0 ? "group:20001" : "group:20000";
-    const { ctx, event } = requestContext(f, group, "30000", {
-      id: String(100 + i),
-      body: "检查时钟",
-    });
-    const work = await f.runtime.callTool(
-      ctx,
-      "project_work",
-      f.task(event.id, { action: "submit", sourceEventId: event.id }),
-    );
-    calls.push({ work, event, ctx });
-    await f.work();
-  }
-  const view = f.service.view(f.origin, f.project.id);
-  assert.equal(view.timeline.length, 12);
-  assert(view.timeline.every(({ scope }) => scope === "group"));
-  assert.equal(view.featured.workId, first.workId);
-
-  f.store.db
-    .prepare("UPDATE events SET status='recalled' WHERE id=?")
-    .run(calls[0].event.id);
+  await f.work();
   wakes.length = 0;
-  const reopened = (f.runtime.projectWork = new ProjectWork(f.runtime));
+  const reopened = new ProjectWork(f.runtime);
   await reopened.recover();
   await f.work();
   assert.deepEqual(wakes, [["group:20000", "project-work"]]);
-  assert.deepEqual(reopened.inbox(calls[0].ctx), []);
-  const { ctx } = calls.at(-1);
-  reopened.acknowledge(
-    ctx,
-    reopened.inbox(ctx).map(({ id }) => id),
-  );
+  assert.equal(reopened.inbox(ctx)[0].id, work.workId);
+  reopened.acknowledge(ctx, [work.workId]);
   await reopened.recover();
   await f.work();
   assert.equal(wakes.length, 1);
-});
-
-test("a queued autonomous run recovered after downtime uses no execution time", async (t) => {
-  const cfg = config(1);
-  cfg.agents[0].subject.enabled = true;
-  let now = 1_800_000_000_000;
-  const f = setup(t, {
-    cfg,
-    clock: () => new Date(now),
-    run: ({ cwd }) => {
-      now += 60_000;
-      fs.writeFileSync(path.join(cwd, "clock.html"), "<h1>时钟</h1>");
-      return { artifacts: ["clock.html"] };
-    },
-  });
-  const ctx = f.runtime.makeContext(agentId, "@subject");
-  ctx.projectWorkOpportunity = true;
-  f.runtime.running.set(agentId + "|@subject", ctx);
-  const origin = f.service.subjectOrigin(ctx);
-  const interrupted = t.mock.method(f.service, "execute", async () => {});
-  const queued = f.service.submit(origin, f.task("queued-before-restart"));
-  await f.work();
-  assert.equal(f.service.store.get(agentId, queued.workId).state, "queued");
-  now += 10 * 60_000;
-  await f.service.recover();
-  assert.equal(f.service.store.get(agentId, queued.workId).state, "stopped");
-  assert.throws(
-    () => f.service.submit(origin, f.task("cooling-after-restart")),
-    /PROJECT_WORK_AUTONOMY_LIMIT/,
-  );
-  interrupted.mock.restore();
-  now += 61 * 60_000;
-  const release = Promise.withResolvers();
-  const lock = f.runtime.files.acquire(agentId, () => release.promise);
-  const next = f.service.submit(origin, f.task("after-restart"));
-  try {
-    await new Promise((resolve) => setImmediate(resolve));
-    const waiting = f.service.store.get(agentId, next.workId);
-    assert.equal(waiting.state, "running");
-    assert.equal(
-      waiting.executionFinishedAt - waiting.executionStartedAt,
-      60_000,
-    );
-    now += 10 * 60_000;
-    f.service.recheck();
-  } finally {
-    release.resolve();
-    await lock;
-  }
-  await f.work();
-  const finished = f.service.store.get(agentId, next.workId);
-  assert.equal(finished.deadline - finished.createdAt, 5 * 60_000);
-  assert.equal(finished.state, "done");
-  assert.equal(
-    finished.executionFinishedAt - finished.executionStartedAt,
-    60_000,
-  );
   assert.equal(f.calls.length, 1);
-  f.runtime.running.delete(agentId + "|@subject");
 });
 
-test("an existing subject opportunity can advance an enabled work with persisted limits", async (t) => {
+test("the subject can advance an existing project in ordinary and idle turns", async (t) => {
   const cfg = config(1);
   cfg.agents[0].subject.enabled = true;
-  let now = 1_800_000_000_000;
   let f;
-  let modelCalls = 0;
   let last;
+  let requests = 0;
   f = setup(t, {
     cfg,
-    clock: () => new Date(now),
-    run: () => {
-      if (f.calls.length === 1) now += 4 * 60_000;
-      return { summary: "作品完成。" };
-    },
-    model: async ({ callTool, tools }) => {
-      if (!tools.some(({ name }) => name === "project_work")) return;
-      modelCalls++;
+    model: async ({ conversation, callTool, tools }) => {
+      if (conversation !== "@subject") return;
+      assert(tools.some(({ name }) => name === "project_work"));
       last = await callTool(
         "project_work",
-        f.task("idle-" + modelCalls, {
-          action: "submit",
-          ...(last && { parentRunId: last.workId }),
-        }),
-      ).catch((error) => ({ ...last, error: error.message }));
+        f.task("subject-" + ++requests, { action: "submit" }),
+      );
     },
   });
-  async function idle() {
-    f.memory.setState("@subject", {
-      ...f.memory.state("@subject"),
-      nextCheckAt: now - 1,
-      checks: [],
-    });
-    f.runtime.subject.tick();
+  for (let i = 0; i < 3; i++) {
+    await f.runtime.wake(agentId, "@subject", [
+      { reason: i ? "subject-opportunity" : "fixture" },
+    ]);
     await settle(f.runtime);
     await f.work();
   }
-  await idle();
-  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls.length, 3);
+  assert.equal(new Set(f.calls.map(({ cwd }) => cwd)).size, 1);
   assert.equal(
-    f.memory.identity
-      .project(f.project.id)
-      .steps.filter(({ runId }) => runId === last.workId).length,
-    1,
+    f.memory.identity.project(f.project.id).steps[0].runId,
+    last.workId,
   );
-  now += 1_000;
-  await idle();
-  assert.equal(f.calls.length, 1);
-  assert.equal(last.error, "PROJECT_WORK_AUTONOMY_LIMIT");
-  now += 61 * 60_000;
-  await idle();
-  assert.equal(f.calls.length, 2);
-  assert.equal(f.calls[0].cwd, f.calls[1].cwd);
-  const continued = f.service.store.get(agentId, last.workId);
-  assert.equal(continued.deadline - continued.createdAt, 60_000);
-  now += 61 * 60_000;
-  await idle();
-  assert.equal(last.error, "PROJECT_WORK_AUTONOMY_LIMIT");
-  assert.equal(f.calls.length, 2);
-  now += 24 * 60 * 60_000;
-  f.runtime.config.globalPaused = true;
-  await idle();
-  assert.equal(f.calls.length, 2);
-  f.runtime.config.globalPaused = false;
-  f.runtime.agent(agentId).paused = true;
-  await idle();
-  assert.equal(f.calls.length, 2);
 });
 
 test("presented administrator world speech alone can delegate, with a resident-private result", async (t) => {
@@ -892,7 +609,6 @@ test("presented administrator world speech alone can delegate, with a resident-p
   };
   cfg.agents[1].paused = true;
   let now = 1_800_000_000_000;
-  let event;
   let phase;
   let f;
   let submitted;
@@ -908,7 +624,6 @@ test("presented administrator world speech alone can delegate, with a resident-p
       assert(tools.some(({ name }) => name === "project_work"));
       const task = f.task("world-" + phase, {
         action: "submit",
-        sourceEventId: "heard:" + event.eventSeq,
       });
       if (phase === "administrator")
         submitted = await callTool("project_work", task);
@@ -962,7 +677,7 @@ test("presented administrator world speech alone can delegate, with a resident-p
     door(role, "enter");
   }
   phase = "resident";
-  event = world.publishResidentSpeech(world.residentPresence(peer), {
+  world.publishResidentSpeech(world.residentPresence(peer), {
     requestId: "resident-fixture",
     text: "请制作时钟。",
   });
@@ -970,7 +685,7 @@ test("presented administrator world speech alone can delegate, with a resident-p
   await dispatch();
   assert.equal(f.calls.length, 0);
   phase = "prior-visit";
-  event = world.publishAdministratorSpeech(
+  world.publishAdministratorSpeech(
     { requestId: "prior-visit-fixture", text: "上次到访的派活。" },
     () => {},
   );
@@ -981,7 +696,7 @@ test("presented administrator world speech alone can delegate, with a resident-p
   assert.equal(f.calls.length, 0);
   assert.equal(rejectedVisit, true);
   phase = "administrator";
-  event = world.publishAdministratorSpeech(
+  world.publishAdministratorSpeech(
     {
       requestId: "administrator-fixture",
       text: "请制作时钟。",
@@ -997,7 +712,8 @@ test("presented administrator world speech alone can delegate, with a resident-p
   const privateContext = f.runtime.makeContext(agentId, "@subject");
   const [result] = f.service.inbox(privateContext);
   assert.equal(result.id, submitted.workId);
-  assert.equal(result.artifacts, undefined);
+  assert.equal(result.summary, "作品完成。");
+  assert.equal(result.artifacts.length, 5);
   assert.deepEqual(
     f.service.inbox(f.runtime.makeContext(agentId, "@world")),
     [],
@@ -1009,5 +725,5 @@ test("presented administrator world speech alone can delegate, with a resident-p
   assert.doesNotMatch(opening, /现场交给我的作品做好了|作品完成/);
   assert.equal(f.service.inbox(privateContext)[0].id, submitted.workId);
   world.bindAvatar(agentId, "replacement-generation");
-  assert.deepEqual(f.service.inbox(privateContext), []);
+  assert.equal(f.service.inbox(privateContext)[0].id, submitted.workId);
 });
