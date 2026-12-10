@@ -56,14 +56,6 @@ export function projectFiles(runtime, agentId, id) {
     try {
       const m = runtime.files.metadata(agentId, fileId);
       if (!m) throw Error("FILE_NOT_FOUND");
-      if (
-        runtime.projectWork &&
-        !runtime.projectWork.fileAllowed(
-          { agentId, conversation: "@project-console" },
-          m,
-        )
-      )
-        throw Error("FILE_NOT_FOUND");
       return {
         fileId,
         name: m.name,

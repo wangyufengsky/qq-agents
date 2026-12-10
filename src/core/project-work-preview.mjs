@@ -1,8 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { extname } from "node:path";
 import { zipSync } from "fflate";
-import { readFileText } from "../tools/file-text.mjs";
-import { recallBoundary } from "./recall-boundary.mjs";
 
 export const projectPreviewPrefix = "/project-work-preview/";
 const previewTtl = 20 * 60_000;
@@ -57,28 +55,24 @@ export class ProjectWorkPreview {
     const origin = service.consoleOrigin(agentId);
     service.project(origin, projectId);
     const run = service.store.get(agentId, workId);
-    if (
-      run?.projectId !== projectId ||
-      run.originKey !== service.key(origin) ||
-      run.deliveryState !== "registered" ||
-      !service.resultAllowed(run) ||
-      !r.agent(agentId).files.enabled
-    )
+    if (run?.projectId !== projectId || run.deliveryState !== "registered")
       throw Error("FILE_NOT_FOUND");
-    const boundary = recallBoundary(r, origin, { publicOnly: true });
-    return (run.artifacts ?? []).filter(({ fileId, relativePath }) => {
-      if (!safePath(relativePath)) return false;
-      try {
-        return (
-          service.store
-            .deliveries(agentId, fileId)
-            .some(({ runId }) => runId === workId) &&
-          boundary.allowed(r.files.metadata(agentId, fileId))
-        );
-      } catch {
-        return false;
-      }
-    });
+    return service
+      .result(run)
+      .artifacts.filter(({ relativePath }) => safePath(relativePath));
+  }
+
+  markdown(scope, relativePath) {
+    const asset = this.pack(scope).find(
+      (file) => file.relativePath === relativePath,
+    );
+    if (!asset || !/\.md$/i.test(relativePath)) throw Error("FILE_NOT_FOUND");
+    const bytes = this.bytes(scope.agentId, asset.fileId);
+    try {
+      return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+    } catch {
+      throw Error("FILE_NOT_TEXT");
+    }
   }
 
   ticket(scope) {
@@ -90,19 +84,26 @@ export class ProjectWorkPreview {
     for (const [key, ticket] of this.tickets)
       if (ticket.expiresAt <= now) this.tickets.delete(key);
     if (!files.length) return { files: [] };
-    if (this.tickets.size >= 64)
-      this.tickets.delete(this.tickets.keys().next().value);
-    const key = randomBytes(24).toString("hex");
-    this.tickets.set(key, { ...scope, expiresAt: now + previewTtl });
+    let key;
+    if (files.some(({ relativePath }) => !/\.md$/i.test(relativePath))) {
+      if (this.tickets.size >= 64)
+        this.tickets.delete(this.tickets.keys().next().value);
+      key = randomBytes(24).toString("hex");
+      this.tickets.set(key, { ...scope, expiresAt: now + previewTtl });
+    }
     return {
       files: files.map(({ relativePath, fileId }) => ({
         relativePath,
         fileId,
-        url: projectPreviewPrefix + key + "/view/" + encodePath(relativePath),
-        ...(/\.md$/i.test(relativePath) && {
-          textUrl:
-            projectPreviewPrefix + key + "/text/" + encodePath(relativePath),
-        }),
+        ...(/\.md$/i.test(relativePath)
+          ? { markdown: true }
+          : {
+              url:
+                projectPreviewPrefix +
+                key +
+                "/view/" +
+                encodePath(relativePath),
+            }),
       })),
     };
   }
@@ -143,24 +144,6 @@ export class ProjectWorkPreview {
       (file) => file.relativePath === relativePath,
     );
     if (!asset) throw Error("FILE_NOT_FOUND");
-    if (kind === "text" && /\.md$/i.test(relativePath)) {
-      const page = readFileText(
-        this.runtime.files,
-        scope.agentId,
-        asset.fileId,
-        {
-          offset: Number(url.searchParams.get("offset") ?? 0),
-          maxBytes: this.runtime.agent(scope.agentId).files.maxBytes,
-          snapshotPath: asset.relativePath,
-        },
-      );
-      res.writeHead(200, {
-        ...headers,
-        "content-type": "application/json; charset=utf-8",
-      });
-      res.end(JSON.stringify(page));
-      return;
-    }
     const base = projectPreviewPrefix + key + "/asset/";
     const allowed = url.origin + base;
     const source = base + encodePath(relativePath);

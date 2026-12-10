@@ -331,13 +331,7 @@ export class TurnRunner {
                 run.status === "queued",
             ),
       );
-    ctx.projectWorkOpportunity =
-      conversation === SUBJECT &&
-      reasons.some(({ reason }) => reason === "subject-opportunity");
-    ctx.allowedTools =
-      conversation === SUBJECT && !ctx.projectWorkOpportunity
-        ? allowedTools.filter((name) => name !== "project_work")
-        : allowedTools;
+    ctx.allowedTools = allowedTools;
     runtime.running.set(runKey, ctx);
     runtime.messageTiming?.mark(timingId, "processingStarted");
     runtime.conversations.timing?.occupy(agentId, conversation);

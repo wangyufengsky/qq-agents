@@ -176,16 +176,12 @@ async function api(url, data, method, signal, request = fetch) {
           "当前工作仍在执行。可先查看运行状态，等本轮结束或停止。",
         PROJECT_WORK_BACKEND_UNSUPPORTED:
           "当前角色的后端暂不可用于项目工作。请检查日常使用的后端。",
-        PROJECT_WORK_DISABLED: "请先在个人项目中启用独立工作。",
-        PROJECT_WORK_DENIED: "当前身份或私聊不能操作这项项目工作。",
+        PROJECT_WORK_DISABLED:
+          "项目当前不能接收新任务。可以查看历史和已有作品。",
+        PROJECT_WORK_DENIED: "当前会话没有获准的项目请求。",
         PROJECT_WORK_REQUEST_CONFLICT:
           "这次提交已登记为另一项任务，请刷新项目后重试。",
-        PROJECT_WORK_INPUTS_REVOKED:
-          "上轮使用的来源文件已不可用。请检查文件权限，或从新工作区开始。",
-        PROJECT_WORK_WORKSPACE_MISSING:
-          "上轮工作目录已丢失。请恢复包含项目文件的备份，或从新工作区开始。",
-        PROJECT_WORK_WORKSPACE_UNVERIFIED:
-          "无法核对上轮工作目录的归属。请从新工作区开始。",
+        PROJECT_WORK_WORKSPACE_UNVERIFIED: "项目目录无法访问，请检查本机目录。",
         PROJECT_WORK_RESULT_INVALID:
           "执行器没有返回完整结果，请查看项目文件和运行状态。",
         FILE_READ_RANGE_INVALID: "阅读范围无效，请重新打开文件。",

@@ -475,10 +475,6 @@ export class ConversationEngine {
       }
       return x.taskRunId || !x.seq || x.seq > readThrough;
     });
-    if (conversation.startsWith("group:"))
-      for (const wake of pending)
-        if (wake.firstSeq <= readThrough && wake.seq > readThrough)
-          wake.firstSeq = readThrough + 1;
     const rhythmWake =
       state.roleRestWake ??
       (state.rhythmDeferredUntil <= now ? state.rhythmSleepPeriod : null);

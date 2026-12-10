@@ -407,7 +407,7 @@ test("a new role starts with empty number lists that still take typed numbers", 
   );
   assert.equal(
     (html.match(/<span class="ids-empty">还没有<\/span>/g) || []).length,
-    4,
+    5,
   );
   assert.match(
     html,
@@ -419,6 +419,7 @@ test("a new role starts with empty number lists that still take typed numbers", 
       name: "测试三",
       groups: "20000005",
       ownerIds: "30000007",
+      workRequesterIds: "30000008",
       aliases: "三三",
       participationShown: "0.05",
     }),
@@ -429,6 +430,7 @@ test("a new role starts with empty number lists that still take typed numbers", 
       JSON.stringify({
         allow: row.allow,
         ownerIds: row.ownerIds,
+        workRequesterIds: row.workRequesterIds,
         aliases: row.aliases,
         effort: row.effort,
         model: row.model,
@@ -438,6 +440,7 @@ test("a new role starts with empty number lists that still take typed numbers", 
     {
       allow: { groups: ["20000005"], users: [] },
       ownerIds: ["30000007"],
+      workRequesterIds: ["30000008"],
       aliases: ["三三"],
       effort: "",
       model: "",

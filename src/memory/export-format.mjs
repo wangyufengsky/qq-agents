@@ -2,7 +2,6 @@
 import { DREAM_TABLES } from "../dream/schema.mjs";
 import { createHash } from "node:crypto";
 import { INPUT_VERSION_ALGORITHM } from "./input-state.mjs";
-import { PROJECT_WORK_TABLES } from "./project-work.mjs";
 
 // The ordering is part of the v2 checksum contract and of restore dependencies.
 const V2_TABLES = [
@@ -41,7 +40,7 @@ const ADDED_AFTER_V3 = [
   "creative_intentions",
   "world_intentions",
   "world_intention_revisions",
-  ...PROJECT_WORK_TABLES,
+  "project_work_runs",
 ];
 export const EXPORT_TABLES = [
   ...V2_TABLES,
@@ -122,6 +121,8 @@ export function validateExport(data) {
       : V2_TABLES.filter((name) => !ADDED_AFTER_V2.has(name) || present(name))),
     ...DREAM_TABLES.filter(present),
     ...ADDED_AFTER_V3.filter(present),
+    // Verify legacy work receipts before ignoring them during restore.
+    ...(present("project_work_deliveries") ? ["project_work_deliveries"] : []),
   ];
   if (Object.keys(data.tables || {}).length !== tables.length)
     throw Error("EXPORT_INTEGRITY_FAILED");

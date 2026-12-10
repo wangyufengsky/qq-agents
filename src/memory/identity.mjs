@@ -747,7 +747,6 @@ export class IdentityMemory {
       evidence = [],
       files = [],
       draftFileId,
-      work,
       workRunId,
       next,
       blocker,
@@ -776,8 +775,6 @@ export class IdentityMemory {
       !short(next, 200) ||
       !short(blocker, 200) ||
       !short(outcome, 300) ||
-      (work !== undefined &&
-        (activity || old?.activity || typeof work?.enabled !== "boolean")) ||
       (status !== undefined && !PROJECT_STATUSES.includes(status)) ||
       (draftFileId !== undefined && !/^[a-f0-9]{64}$/.test(draftFileId)) ||
       !Array.isArray(files) ||
@@ -830,10 +827,6 @@ export class IdentityMemory {
       why: why === undefined ? old.why : why.trim(),
       status: nextStatus,
       ...(activity ? { activity } : {}),
-      ...(!activity &&
-        (work || old?.work) && {
-          work: { ...old?.work, ...work },
-        }),
       steps: [...step, ...(old?.steps || [])].slice(0, PROJECT_STEPS),
       // Everything it made along the way, newest first.
       files: linkedFiles,

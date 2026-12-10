@@ -281,13 +281,12 @@ test("stopped project work can be continued immediately", async () => {
     f.sandbox,
   );
   f.pending[0].resolve({
-    enabled: true,
-    revision: 1,
+    canSubmit: true,
     supported: true,
     latest: { state: "stopped", canStop: false },
   });
   await promise;
   assert.match(f.root.innerHTML, /已停止/);
   assert.match(f.root.innerHTML, /<button >继续<\/button>/);
-  assert.match(f.root.innerHTML, /从新工作区开始/);
+  assert.doesNotMatch(f.root.innerHTML, /从新工作区开始/);
 });

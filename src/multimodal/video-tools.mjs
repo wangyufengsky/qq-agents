@@ -459,7 +459,6 @@ export async function videoTool(runtime, ctx, _name, args) {
           origin.key,
           duration,
         );
-        runtime.projectWork?.recordReadSources(ctx, [sourceRow.id]);
       }
       return true;
     };

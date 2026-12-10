@@ -1,4 +1,3 @@
-import { projectWorkGroups } from "./core/project-work.mjs";
 import {
   ProjectWorkPreview,
   projectPreviewPrefix,
@@ -1367,6 +1366,20 @@ export function createServer({
           .parse(await readBody(4096));
         return send(projectPreview.ticket(scope));
       }
+      if (
+        url.pathname === "/api/project/work/markdown" &&
+        req.method === "GET"
+      ) {
+        const { relativePath, ...scope } = z
+          .strictObject({
+            agentId: z.string(),
+            projectId: z.uuid(),
+            workId: z.uuid(),
+            relativePath: z.string().max(240),
+          })
+          .parse(Object.fromEntries(url.searchParams));
+        return send(projectPreview.markdown(scope, relativePath));
+      }
       if (url.pathname === "/api/project/work/zip" && req.method === "GET") {
         const scope = z
           .strictObject({
@@ -1399,19 +1412,6 @@ export function createServer({
         const service = runtime.projectWork;
         const origin = service.consoleOrigin(agentId);
         if (action === "submit") return send(service.submit(origin, input));
-        if (action === "toggle") {
-          const { projectId, enabled, revision, groups } = z
-            .strictObject({
-              projectId: z.uuid(),
-              enabled: z.boolean(),
-              revision: z.number().int().positive(),
-              groups: projectWorkGroups.optional(),
-            })
-            .parse(input);
-          return send(
-            service.setEnabled(origin, projectId, enabled, revision, groups),
-          );
-        }
         if (action === "stop") {
           const { projectId, workId } = z
             .strictObject({ projectId: z.uuid(), workId: z.uuid() })
@@ -1905,13 +1905,7 @@ export function createServer({
           limit: 30,
           query: (url.searchParams.get("query") || "").slice(0, 100),
         });
-        const origin = { agentId: a.id, conversation: "@project-console" };
-        return send({
-          ...listing,
-          items: listing.items.filter((meta) =>
-            runtime.projectWork.fileAllowed(origin, meta),
-          ),
-        });
+        return send(listing);
       }
       if (req.method === "POST" && url.pathname === "/api/files/recovery") {
         const data = fileRecoveryRequest.parse(await readBody()),
@@ -1922,7 +1916,6 @@ export function createServer({
               data.action === "repair"
                 ? runtime.files.repair(a.id, data.fileId, data.name, a.files)
                 : runtime.files.removeDamaged(a.id, data.fileId);
-            runtime.projectWork.recheck();
             return result;
           }),
         );
@@ -1953,13 +1946,6 @@ export function createServer({
       if (req.method === "GET" && url.pathname === "/api/files/read") {
         const a = runtime.agent(url.searchParams.get("agentId"));
         const fileId = url.searchParams.get("fileId");
-        if (
-          !runtime.projectWork.fileAllowed(
-            { agentId: a.id, conversation: "@project-console" },
-            runtime.files.metadata(a.id, fileId),
-          )
-        )
-          throw Error("FILE_NOT_FOUND");
         return send({
           ...readFileText(runtime.files, a.id, fileId, {
             offset: Number(url.searchParams.get("offset") || 0),
@@ -1980,13 +1966,6 @@ export function createServer({
           url.searchParams.get("fileId"),
           50 * 1024 * 1024,
         );
-        if (
-          !runtime.projectWork.fileAllowed(
-            { agentId: a.id, conversation: "@project-console" },
-            meta,
-          )
-        )
-          throw Error("FILE_NOT_FOUND");
         res.writeHead(200, {
           "content-type": "application/octet-stream",
           "cache-control": "no-store",

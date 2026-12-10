@@ -4733,12 +4733,6 @@ button.mem-more {
   margin-block: 0.5rem;
 }
 
-.project-work-groups {
-  display: grid;
-  gap: 0.5rem;
-  justify-items: start;
-}
-
-.project-work-groups textarea {
-  width: min(100%, 32rem);
+.project-work-summary {
+  white-space: pre-wrap;
 }

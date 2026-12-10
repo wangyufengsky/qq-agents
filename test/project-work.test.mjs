@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import fs from "node:fs";
@@ -7,14 +6,11 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { ProjectWork } from "../src/core/project-work.mjs";
-import { presentationVersion } from "../src/core/input-review.mjs";
 import { recallBoundary } from "../src/core/recall-boundary.mjs";
-import { prepareMessageImages } from "../src/core/message-images.mjs";
 import { sourceClass } from "../src/core/outbound-policy.mjs";
 import { toolAvailable } from "../src/tools/catalog.mjs";
 import { FileStore } from "../src/tools/files.mjs";
-import { fileTool, sendFile } from "../src/tools/file-tools.mjs";
-import { semanticInputVersion } from "../src/memory/input-state.mjs";
+import { fileTool } from "../src/tools/file-tools.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
@@ -26,13 +22,6 @@ import {
   DshProjectWork,
   stopDshProjectWork,
 } from "../src/backends/project-work-dsh.mjs";
-import {
-  finalizeMcpOutput,
-  toolOutputText,
-} from "../src/backends/tool-output.mjs";
-import { MediaAssetStore } from "../src/multimodal/asset-store.mjs";
-import { AntigravityMedia } from "../src/backends/antigravity-media.mjs";
-import { gif } from "./gif-fixture.mjs";
 import { config, fixture } from "./helpers.mjs";
 
 async function workFixture(t, run, options = {}) {
@@ -59,7 +48,6 @@ async function workFixture(t, run, options = {}) {
     { title: "时钟", why: "合成项目" },
     { now: runtime.now() },
   );
-  service.setEnabled(origin, project.id, true, project.revision);
   const submit = (requestId, more = {}) =>
     service.submit(origin, {
       projectId: project.id,
@@ -83,7 +71,7 @@ async function workFixture(t, run, options = {}) {
   };
 }
 
-test("work runs reuse only the matching origin and keep two artifact snapshots", async (t) => {
+test("project runs keep two snapshots of the same workspace", async (t) => {
   const calls = [];
   const f = await workFixture(t, ({ cwd, session, reportCheck }) => {
     calls.push({ cwd, session });
@@ -132,14 +120,13 @@ test("work runs reuse only the matching origin and keep two artifact snapshots",
       2000,
     );
     assert.equal(buffer.toString(), `<title>${text}</title>`);
-    assert.equal(sourceClass(f.runtime, f.origin, meta.fileId), "project-work");
     assert.ok(recallBoundary(f.runtime, f.origin).allowed(meta));
     assert.equal(
       recallBoundary(f.runtime, {
         agentId: f.origin.agentId,
         conversation: "private:30000",
       }).allowed(meta),
-      false,
+      true,
     );
   }
 });
@@ -197,6 +184,28 @@ test("work registers safe named artifacts despite bad items and infers only ment
     ["report.html"],
   );
   assert.deepEqual(second.changes, ["note.html", "report.html"]);
+});
+
+test("work registers more than five files and respects the role file size limit", async (t) => {
+  const files = Array.from({ length: 7 }, (_, index) => `part-${index}.txt`);
+  const body = Buffer.alloc(2 * 1024 * 1024 + 1, 97);
+  const f = await workFixture(t, ({ cwd }) => {
+    for (const file of files)
+      fs.writeFileSync(path.join(cwd, file), file === files[0] ? body : file);
+    return { artifacts: files, summary: "作品已就绪。\n包含七个文件。" };
+  });
+  f.submit("large-pack");
+  await f.settle();
+  const result = f.read();
+  assert.equal(result.state, "done");
+  assert.equal(result.artifacts.length, files.length);
+  assert.equal(result.summary, "作品已就绪。\n包含七个文件。");
+  assert.equal(f.identity.project(f.project.id).steps[0].did, "作品已就绪");
+  assert.equal(
+    f.runtime.files.metadata(f.origin.agentId, result.artifacts[0].fileId)
+      .bytes,
+    body.length,
+  );
 });
 
 test("a stopped run keeps files and rejects a late native result", async (t) => {
@@ -275,7 +284,6 @@ test("restart marks work interrupted, never replays it, and clears the writer", 
           projectId: f.project.id,
           agentId,
           origin: f.origin,
-          originKey: f.service.key(f.origin),
           requestId: "before-crash",
           requestHash: "fixture",
           configSignature: signature,
@@ -305,7 +313,6 @@ test("restart marks work interrupted, never replays it, and clears the writer", 
           { now: f.runtime.now() },
         );
         const origin = restarted.consoleOrigin(agentId);
-        restarted.setEnabled(origin, other.id, true, other.revision);
         const submit = () =>
           restarted.submit(origin, {
             projectId: other.id,
@@ -459,7 +466,7 @@ test("a busy DSH resume cannot dispatch a replacement into the old workspace bef
         await f.settle();
         assert.equal(f.read().state, "done");
         assert.equal(prompts.length, 2);
-        assert.notEqual(prompts[1].cwd, original.cwd);
+        assert.equal(prompts[1].cwd, original.cwd);
       }
     });
   }
@@ -528,621 +535,6 @@ test("project work has no ordinary or protected bridge tools", async (t) => {
   );
 });
 
-test("an archived owner private request registers one result only in its own inbox", async (t) => {
-  const f = await workFixture(t, ({ cwd }) => {
-    fs.writeFileSync(path.join(cwd, "clock.html"), "owner clock");
-    return { artifacts: ["clock.html"] };
-  });
-  const agentId = f.origin.agentId;
-  const memory = f.runtime.memory.bind(agentId);
-  f.runtime.conversations.request = () => ({ queued: true });
-  const archived = memory.append({
-    conversation: "private:30000",
-    connectionId: "qq-0",
-    kind: "message.received",
-    direction: "in",
-    status: "observed",
-    origin: "live",
-    body: "写时钟",
-    senderId: "30000",
-    messageId: "90000",
-    dedupe: "fixture-owner-work",
-    payload: {
-      trustedInput: true,
-      accountId: "10000",
-      messageNamespace: "onebot",
-    },
-  });
-  const owner = f.runtime.makeContext(agentId, "private:30000");
-  const row = memory.db
-    .prepare("SELECT * FROM events WHERE id=?")
-    .get(archived.id);
-  owner.requestEvents = new Set([archived.id]);
-  owner.requestVersions = new Map([[archived.id, semanticInputVersion(row)]]);
-  const another = memory.append({
-    conversation: "private:30000",
-    connectionId: "qq-0",
-    kind: "message.received",
-    direction: "in",
-    status: "observed",
-    origin: "live",
-    body: "做成网页",
-    senderId: "30000",
-    messageId: "90001",
-    dedupe: "fixture-owner-work-second",
-    payload: {
-      trustedInput: true,
-      accountId: "10000",
-      messageNamespace: "onebot",
-    },
-  });
-  assert.throws(
-    () => f.service.qqOrigin(owner, archived.id, [another.id]),
-    /PROJECT_WORK_DENIED/,
-  );
-  const secondRow = memory.db
-    .prepare("SELECT * FROM events WHERE id=?")
-    .get(another.id);
-  owner.requestEvents.add(another.id);
-  owner.requestVersions.set(another.id, semanticInputVersion(secondRow));
-  const origin = f.service.qqOrigin(owner, archived.id, [another.id]);
-  const source = f.runtime.files.put(
-    agentId,
-    Buffer.from("input fixture"),
-    "input.txt",
-    f.runtime.agent(agentId).files,
-  );
-  const { workId } = f.service.submit(origin, {
-    projectId: f.project.id,
-    requestId: "owner-work",
-    instruction: "制作单页 HTML 时钟",
-    inputs: [source.fileId],
-  });
-  await f.settle();
-  const run = f.service.store.get(agentId, workId);
-  assert.deepEqual(
-    run.readSet.flatMap(({ eventId }) => (eventId ? [eventId] : [])),
-    [archived.id, another.id],
-  );
-  f.service.registerResult({ ...run, deliveryState: "pending" });
-  assert.deepEqual(memory.state(owner.conversation).projectWorkInbox, [workId]);
-  const [result] = f.service.inbox(owner);
-  assert.equal(result.id, workId);
-  assert.equal(result.artifacts.length, 1);
-  assert.equal(f.service.view(f.origin, f.project.id).latest, null);
-  assert.throws(
-    () => f.service.stop(f.origin, f.project.id, workId),
-    /PROJECT_WORK_DENIED/,
-  );
-  const meta = f.runtime.files.metadata(agentId, result.artifacts[0].fileId);
-  assert.equal(recallBoundary(f.runtime, owner).allowed(meta), true);
-  assert.equal(recallBoundary(f.runtime, f.origin).allowed(meta), false);
-  fs.writeFileSync(
-    path.join(f.runtime.files.dir(agentId), source.fileId + ".blocked"),
-    "fixture",
-  );
-  assert.deepEqual(f.service.inbox(owner), []);
-  assert.equal(recallBoundary(f.runtime, owner).allowed(meta), false);
-  f.service.acknowledge(owner, [workId]);
-  assert.deepEqual(f.service.inbox(owner), []);
-  f.runtime.agent(agentId).ownerIds = [];
-  assert.equal(recallBoundary(f.runtime, owner).allowed(meta), false);
-});
-
-test("owner QQ work separates restored protection from actual long-chat dependencies", async (t) => {
-  let executions = 0;
-  const { runtime, service, project, settle } = await workFixture(
-    t,
-    ({ cwd }) => {
-      executions++;
-      fs.writeFileSync(path.join(cwd, "report.txt"), "project result");
-      return { artifacts: ["report.txt"] };
-    },
-  );
-  const agentId = "agent-0";
-  const conversation = "private:30000";
-  const memory = runtime.memory.bind(agentId);
-  const appendEvidence = (dedupe, payload, body = "报告素材") =>
-    memory.append({
-      conversation,
-      kind: "fixture.evidence",
-      dedupe,
-      payload,
-      body,
-    });
-  const previous = runtime.makeContext(agentId, conversation);
-  const historyIds = Array.from(
-    { length: 120 },
-    (_, i) =>
-      appendEvidence(
-        `fixture-project-normal-${i}`,
-        {},
-        i === 1 || i === 2 ? "无关旧消息" : "报告素材",
-      ).id,
-  );
-  previous.privateRead.add("context:" + conversation);
-  for (const id of historyIds) previous.privateRead.add(id);
-  previous.persistTaint();
-  const [earliestId, unrelatedId, laterUnrelatedId] = historyIds;
-  const recall = memory.db.prepare(
-    "UPDATE events SET status='recalled' WHERE id=?",
-  );
-  recall.run(unrelatedId);
-  runtime.conversations.request = () => ({ queued: true });
-  const ownerMessage = {
-    conversation,
-    connectionId: "qq-0",
-    kind: "message.received",
-    direction: "in",
-    status: "observed",
-    origin: "live",
-    senderId: "30000",
-  };
-  const replySource = memory.append({
-    ...ownerMessage,
-    body: "按单页排版",
-    messageId: "90001",
-    dedupe: "fixture-project-old-quote",
-    payload: { trustedInput: true, accountId: "10000" },
-  });
-  memory.setState(conversation, {
-    ...memory.state(conversation),
-    readThroughSeq: replySource.seq,
-  });
-  const request = memory.append({
-    ...ownerMessage,
-    body: "整理一份报告",
-    messageId: "90002",
-    dedupe: "fixture-project-source-request",
-    payload: {
-      trustedInput: true,
-      accountId: "10000",
-      segments: [{ type: "reply", data: { id: "90001" } }],
-    },
-  });
-  const event = memory.db.prepare("SELECT * FROM events WHERE id=?");
-  const makeContext = () => {
-    const ctx = runtime.makeContext(agentId, conversation);
-    ctx.allowedTools = ["memory_read", "memory_search", "project_work"];
-    ctx.requestEvents.add(request.id);
-    ctx.requestVersions = new Map([
-      [request.id, semanticInputVersion(event.get(request.id))],
-    ]);
-    ctx.openingReviewInput = new Map([
-      [replySource.id, presentationVersion(runtime, ctx, replySource.id)],
-      [request.id, presentationVersion(runtime, ctx, request.id)],
-    ]);
-    return ctx;
-  };
-  const operations = appendEvidence("fixture-project-operations", {
-    protectedOperations: true,
-  });
-  const quoted = appendEvidence("fixture-project-quote", {
-    app: { source: { eventId: operations.id } },
-  });
-  const call = (ctx, args) =>
-    runtime.callTool(ctx, "project_work", {
-      projectId: project.id,
-      sourceEventId: request.id,
-      ...args,
-    });
-  const submit = (ctx) =>
-    call(ctx, {
-      action: "submit",
-      requestId: "fixture-project",
-      instruction: "写报告",
-    });
-  const cleanState = memory.state(conversation);
-  for (const marker of [
-    "operations-result:fixture",
-    "github-private:fixture-owner/fixture-repo",
-    quoted.id,
-  ]) {
-    const prior = makeContext();
-    prior.privateRead.add(marker);
-    prior.persistTaint();
-    const restored = makeContext();
-    assert.ok(restored.privateRead.has(marker));
-    await assert.rejects(submit(restored), /RECALL_SOURCE_NOT_ALLOWED/);
-    assert.equal((await call(restored, { action: "status" })).latest, null);
-    memory.setState(conversation, cleanState);
-  }
-  await settle();
-  assert.equal(executions, 0);
-
-  const ctx = makeContext();
-  assert.deepEqual(
-    [...ctx.privateRead],
-    ["context:" + conversation, ...historyIds],
-  );
-  const read = await runtime.callTool(ctx, "memory_read", { id: earliestId });
-  assert.equal(JSON.parse(read.chunk).body, "报告素材");
-  let search = { conversation, query: "报告素材", type: "event", limit: 50 };
-  while (search) {
-    const page = await runtime.callTool(ctx, "memory_search", search);
-    search = page.continueWith?.arguments;
-  }
-  const { workId } = await submit(ctx);
-  await settle();
-  assert.equal(executions, 1);
-  const [
-    {
-      artifacts: [artifact],
-    },
-  ] = service.inbox(ctx);
-  const meta = runtime.files.metadata(agentId, artifact.fileId);
-  const [delivery] = service.store.deliveries(agentId, artifact.fileId);
-  const run = service.store.get(agentId, workId);
-  assert.deepEqual(
-    new Set(run.contextEventIds),
-    new Set([earliestId, ...historyIds.slice(3), replySource.id]),
-  );
-  assert.deepEqual(run.readSet, [{ conversation, eventId: request.id }]);
-  assert.deepEqual(meta.sources, [
-    { conversation, eventId: request.id },
-    { kind: "project-work", runId: workId },
-  ]);
-  assert.equal(delivery.runId, workId);
-  assert.equal(delivery.sources, undefined);
-  assert.equal(
-    (await fileTool(runtime, ctx, "file_read", artifact)).contentRead,
-    true,
-  );
-
-  const sends = [];
-  runtime.transports.get("qq-0").sendFile = async (target, data, name) => {
-    sends.push({ target, text: data.toString(), name });
-    return { confirmed: true, fileId: "fixture-file" };
-  };
-  const send = (requestId) =>
-    sendFile(runtime, ctx, { ...artifact, requestId });
-  await send("fixture-send");
-  assert.deepEqual(sends, [
-    { target: conversation, text: "project result", name: "report.txt" },
-  ]);
-
-  recall.run(laterUnrelatedId);
-  assert.deepEqual(
-    service.inbox(ctx).map(({ id }) => id),
-    [workId],
-  );
-  memory.append({
-    conversation,
-    kind: "action.confirmed",
-    status: "confirmed",
-    dedupe: "fixture-project-source-recalled",
-    payload: { actionKind: "recall", recalledEventId: earliestId },
-  });
-  assert.deepEqual(service.inbox(ctx), []);
-  await assert.rejects(
-    fileTool(runtime, ctx, "file_read", artifact),
-    /RECALL_SOURCE_NOT_ALLOWED/,
-  );
-  assert.throws(
-    () => send("fixture-send-after-recall"),
-    /RECALL_SOURCE_NOT_ALLOWED/,
-  );
-  assert.equal(sends.length, 1);
-});
-
-for (const source of [
-  "scene neighbor",
-  "scene quote",
-  "QQ image",
-  "automatic image",
-  "ACP image",
-  "QQ attachment text",
-]) {
-  test(`owner project work inherits the displayed ${source} and rechecks its recall`, async (t) => {
-    const { runtime, root, service, project, settle } = await workFixture(
-      t,
-      ({ cwd }) => {
-        fs.writeFileSync(path.join(cwd, "report.txt"), "fixture result");
-        return { artifacts: ["report.txt"] };
-      },
-    );
-    const agentId = "agent-0";
-    const conversation = "private:30000";
-    const memory = runtime.memory.bind(agentId);
-    runtime.conversations.request = () => ({ queued: true });
-    runtime
-      .agent(agentId)
-      .tools.push("qq_image_read", "memory_related", "file_read");
-    const append = (
-      messageId,
-      body,
-      occurredAt,
-      segments = [],
-      scope = conversation,
-    ) =>
-      memory.append({
-        conversation: scope,
-        connectionId: "qq-0",
-        kind: "message.received",
-        direction: "in",
-        status: "observed",
-        origin: "live",
-        body,
-        occurredAt,
-        senderId: "30000",
-        messageId,
-        dedupe: `display-fixture-${messageId}`,
-        payload: {
-          trustedInput: true,
-          accountId: "10000",
-          segments,
-          timeKnown: true,
-        },
-      });
-    const quote = append("41", "旧引用正文", "2026-01-01T00:00:00Z");
-    const withdrawnBody = "夹具已撤回的原文不应出现在工具输出";
-    const withdrawn = append("47", withdrawnBody, "2026-01-01T00:00:05Z", [
-      { type: "reply", data: { id: "41" } },
-    ]);
-    const protectedNeighbor = append(
-      "48",
-      "夹具受保护相邻记录",
-      "2026-01-01T00:00:07Z",
-    );
-    memory.db
-      .prepare("UPDATE events SET payload=? WHERE id=?")
-      .run(
-        JSON.stringify({ protectedOperations: true, timeKnown: true }),
-        protectedNeighbor.id,
-      );
-    const neighbor = append("42", "相邻旧正文", "2026-01-02T00:00:00Z");
-    const anchor = append("43", "查询定位词", "2026-01-02T00:00:05Z", [
-      { type: "reply", data: { id: "41" } },
-      { type: "reply", data: { id: "47" } },
-    ]);
-    memory.append({
-      conversation,
-      connectionId: "qq-0",
-      kind: "message.recalled",
-      direction: "in",
-      status: "observed",
-      origin: "live",
-      dedupe: "display-fixture-withdrawn",
-      payload: {
-        trustedInput: true,
-        raw: { notice_type: "friend_recall", message_id: "47" },
-      },
-    });
-    const imageSegment = [
-      { type: "image", data: { url: "https://example.com/fixture.gif" } },
-    ];
-    const image = append("44", "旧图片", "2026-01-03T00:00:00Z", imageSegment);
-    const foreignImage = append(
-      "45",
-      "外会话图片",
-      "2026-01-03T00:00:00Z",
-      imageSegment,
-      "group:20000",
-    );
-    append("49", "外会话定位词", "2026-01-03T00:00:05Z", [], "group:20000");
-    if (source !== "automatic image")
-      memory.setState(conversation, { readThroughSeq: image.seq });
-    const owner = append("46", "整理一份报告", "2026-01-04T00:00:00Z");
-    const ctx = runtime.makeContext(agentId, conversation);
-    const row = memory.db
-      .prepare("SELECT * FROM events WHERE id=?")
-      .get(owner.id);
-    ctx.requestEvents.add(owner.id);
-    ctx.requestVersions = new Map([[owner.id, semanticInputVersion(row)]]);
-    const read = (name, args, options) =>
-      runtime.callTool(ctx, name, args, options);
-    let recalled;
-    if (source.endsWith("image"))
-      runtime.media = new MediaAssetStore(path.join(root, "media"), {
-        fetchBuffer: async () => gif([{}, { color: 1 }]),
-      });
-    if (source === "automatic image") {
-      Object.assign(runtime.agent(agentId).behavior.imageInput, {
-        enabled: true,
-        maxImages: 4,
-        animationFrames: 1,
-      });
-      ctx.allowedTools = runtime.toolsFor(runtime.agent(agentId), conversation);
-      ctx.turnId = "fixture-automatic-image";
-      memory.identity.put("model_turns", {
-        id: ctx.turnId,
-        status: "running",
-      });
-      const omitted = append(
-        "50",
-        "提交前已撤回的图片",
-        "2026-01-04T00:00:01Z",
-        imageSegment,
-      );
-      const prepared = {
-        prompt: "fixture",
-        estimatedAdded: 0,
-        newMessages: [image, owner, omitted],
-      };
-      const input = await prepareMessageImages(
-        runtime,
-        ctx,
-        { type: "codex" },
-        prepared,
-      );
-      assert.ok(
-        input.images.some(({ eventId, data }) => eventId === image.id && data),
-        input.images.map(({ label }) => label).join("\n"),
-      );
-      assert.ok(
-        input.images.some(
-          ({ eventId, data }) => eventId === omitted.id && data,
-        ),
-      );
-      assert.deepEqual([...ctx.projectWorkReadIds], []);
-      memory.db
-        .prepare("UPDATE events SET status='recalled' WHERE id=?")
-        .run(omitted.id);
-      input.beforeSubmit();
-      assert.ok(
-        input.images
-          .filter(({ eventId }) => eventId === omitted.id)
-          .every(({ data }) => !data),
-      );
-      input.submitted();
-      assert.deepEqual([...ctx.projectWorkReadIds], [image.id]);
-      recalled = image;
-    } else if (source.endsWith("image")) {
-      const finalize = {
-        finalizeToolOutput: (result, options) =>
-          runtime.finalizeToolOutput(ctx, result, options),
-      };
-      const deferred = (id) =>
-        read("qq_image_read", { id }, { deferInput: true });
-      await assert.rejects(deferred(owner.id), /IMAGE_NOT_FOUND/);
-      const omitted = await finalizeMcpOutput(
-        finalize,
-        await deferred(image.id),
-        ({ content }) => ({
-          content: content.filter(({ type }) => type !== "image"),
-        }),
-      );
-      assert.equal(omitted.receipt, undefined);
-      const foreign = await finalizeMcpOutput(
-        finalize,
-        await deferred(foreignImage.id),
-      );
-      assert.equal(foreign.receipt, undefined);
-      if (source === "ACP image") {
-        const media = new AntigravityMedia(root, true);
-        t.after(() => media.close());
-        const presented = await finalizeMcpOutput(
-          finalize,
-          await deferred(image.id),
-          (value) => media.fromTool(value, ctx.controller.signal),
-        );
-        assert.equal(presented.receipt, undefined);
-        assert.ok(presented.wire.content.every(({ type }) => type === "text"));
-        assert.deepEqual([...ctx.projectWorkReadIds], []);
-        const [grant] = media.catalog();
-        media.completeRead(grant.path);
-      } else {
-        const presented = await finalizeMcpOutput(
-          finalize,
-          await deferred(image.id),
-        );
-        assert.deepEqual([...ctx.projectWorkReadIds], []);
-        assert.ok(presented.wire.content.some(({ type }) => type === "image"));
-        assert.ok(
-          runtime.commitToolOutput(
-            ctx,
-            presented.receipt,
-            toolOutputText(presented.wire),
-          ),
-        );
-      }
-      assert.deepEqual([...ctx.projectWorkReadIds], [image.id]);
-      recalled = image;
-    } else if (source === "QQ attachment text") {
-      const attachment = runtime.files.put(
-        agentId,
-        Buffer.from("夹具附件正文"),
-        "source.txt",
-        runtime.agent(agentId).files,
-        { kind: "qq-attachment", conversation, eventId: neighbor.id },
-      );
-      const result = await read("file_read", { fileId: attachment.fileId });
-      assert.equal(result.text, "夹具附件正文");
-      assert.deepEqual([...ctx.projectWorkReadIds], [neighbor.id]);
-      recalled = neighbor;
-    } else {
-      const { items } = await read("memory_search", {
-        conversation,
-        query: "查询定位词",
-        contextBefore: 1,
-        contextAfter: 0,
-      });
-      assert.deepEqual(
-        items.map(({ id }) => id),
-        [anchor.id],
-      );
-      const [match] = items;
-      assert.ok(match.scene.messages.some(({ id }) => id === neighbor.id));
-      assert.ok(match.scene.quoted.some(({ id }) => id === quote.id));
-      assert.equal(
-        match.scene.quoted.find(({ id }) => id === withdrawn.id).status,
-        "recalled",
-      );
-      assert.ok(!JSON.stringify(items).includes(withdrawnBody));
-      const foreign = await read("memory_search", {
-        conversation: "group:20000",
-        query: "外会话定位词",
-        contextBefore: 1,
-      });
-      assert.ok(
-        foreign.items[0].scene.messages.some(
-          ({ id }) => id === foreignImage.id,
-        ),
-      );
-      assert.deepEqual(
-        new Set(ctx.projectWorkReadIds),
-        new Set([anchor.id, neighbor.id, quote.id]),
-      );
-      const pageCtx = runtime.makeContext(agentId, conversation);
-      const withheld = await runtime.callTool(pageCtx, "memory_search", {
-        conversation,
-        query: withdrawnBody,
-        contextAfter: 1,
-      });
-      assert.equal(withheld.items[0].status, "recalled");
-      assert.ok(!JSON.stringify(withheld.items).includes(withdrawnBody));
-      const page = await runtime.callTool(pageCtx, "conversation_read", {
-        limit: 12,
-      });
-      const related = await runtime.callTool(pageCtx, "memory_related", {
-        id: withdrawn.id,
-      });
-      assert.equal(
-        page.items.find(({ id }) => id === withdrawn.id).status,
-        "recalled",
-      );
-      assert.equal(
-        related.items.find(({ record }) => record.id === withdrawn.id).record
-          .status,
-        "recalled",
-      );
-      assert.ok(!JSON.stringify([page, related]).includes(withdrawnBody));
-      assert.ok(!pageCtx.projectWorkReadIds.has(withdrawn.id));
-      recalled = source === "scene neighbor" ? neighbor : quote;
-    }
-
-    const { workId } = await read("project_work", {
-      action: "submit",
-      projectId: project.id,
-      sourceEventId: owner.id,
-      requestId: "fixture-display-source",
-      instruction: "整理报告",
-    });
-    await settle();
-    assert.ok(
-      service.store.get(agentId, workId).contextEventIds.includes(recalled.id),
-    );
-    const [result] = service.inbox(ctx);
-    const [artifact] = result.artifacts;
-    assert.equal(
-      (await fileTool(runtime, ctx, "file_read", artifact)).contentRead,
-      true,
-    );
-    memory.db
-      .prepare("UPDATE events SET status='recalled' WHERE id=?")
-      .run(recalled.id);
-    assert.deepEqual(service.inbox(ctx), []);
-    await assert.rejects(
-      fileTool(runtime, ctx, "file_read", artifact),
-      /RECALL_SOURCE_NOT_ALLOWED/,
-    );
-    assert.throws(
-      () => sendFile(runtime, ctx, { ...artifact, requestId: "first-send" }),
-      /RECALL_SOURCE_NOT_ALLOWED/,
-    );
-  });
-}
-
 test("protected inputs and a tombstoned artifact do not become work deliveries", async (t) => {
   const f = await workFixture(t, ({ cwd }) => {
     fs.writeFileSync(path.join(cwd, "clock.html"), "retired clock");
@@ -1176,9 +568,9 @@ test("protected inputs and a tombstoned artifact do not become work deliveries",
   );
   f.submit("tombstone");
   await f.settle();
-  assert.equal(f.read().state, "failed");
+  assert.equal(f.read().state, "done");
   assert.equal(f.read().artifacts.length, 0);
-  assert.deepEqual(f.service.store.deliveries(agentId, old.fileId), []);
+  assert.equal(f.read().artifactFailures.length, 1);
 });
 
 test("a completed pending result resumes registration and survives export without another native run", async (t) => {
@@ -1219,16 +611,7 @@ test("a completed pending result resumes registration and survives export withou
   assert.equal(restored.workspaceGeneration, undefined);
   assert.equal(restored.session, undefined);
   assert.equal(restored.deliveryState, "withheld");
-  const [delivery] = data.tables.project_work_deliveries;
-  assert.equal(delivery.run_id, workId);
-  assert.equal(
-    target.db
-      .prepare(
-        "SELECT count(*) AS n FROM project_work_deliveries WHERE agent_id=? AND file_id=?",
-      )
-      .get(agentId, delivery.file_id).n,
-    1,
-  );
+  assert.equal(data.tables.project_work_deliveries, undefined);
 });
 
 test("pause or file permission revocation seals a turn even after immediate resume", async (t) => {
@@ -1313,12 +696,11 @@ async function waitUntil(check) {
   while (!check()) await delay(20, undefined, { signal: deadline });
 }
 
-test("an admitted DSH turn must be idle before stopped work can reuse its directory", async (t) => {
+test("DSH stops preserve the project directory and only keep session IDs when still busy", async (t) => {
   const cases = [
     { trigger: "stop", idle: true },
     { trigger: "stop", idle: false },
-    { trigger: "stop", idle: false, truncated: true },
-    { trigger: "stop", idle: false, truncated: true, omitPaging: true },
+    { trigger: "stop", idle: true, truncated: true, omitPaging: true },
     { trigger: "stop", idle: true, truncated: true },
     { trigger: "timeout", idle: false },
     { trigger: "revoke", idle: false },
@@ -1363,7 +745,7 @@ test("an admitted DSH turn must be idle before stopped work can reuse its direct
                 if (truncated)
                   for (let i = 0; i < 200; i++)
                     records.push({ event: { type: "assistant/message" } });
-                if (truncated && sessionIdle)
+                if (truncated && sessionIdle && !omitPaging)
                   records.push({ event: { type: "turn/end" } });
                 if (!truncated && !sessionIdle)
                   records.push({ event: { type: "turn/start" } });
@@ -1435,12 +817,12 @@ test("an admitted DSH turn must be idle before stopped work can reuse its direct
       assert.equal(f.read().state, "done");
       assert.equal(runs.length, 2);
       assert.equal(runs[1].session, undefined);
-      assert.equal(runs[1].cwd === runs[0].cwd, idle);
+      assert.equal(runs[1].cwd, runs[0].cwd);
       assert.equal(
         fs.readFileSync(path.join(runs[0].cwd, "partial.txt"), "utf8"),
         "old work",
       );
-      assert.equal(fs.existsSync(path.join(runs[1].cwd, "partial.txt")), idle);
+      assert(fs.existsSync(path.join(runs[1].cwd, "partial.txt")));
       if (trigger === "stop" && !idle) {
         const retry = () =>
           f.service.stop(f.origin, f.project.id, first.workId);
@@ -1465,7 +847,7 @@ test(
   { concurrency: 2 },
   async (t) => {
     await Promise.all(
-      ["stop", "recall"].map((action) =>
+      ["stop", "permissions"].map((action) =>
         t.test(action, async (t) => {
           const prompt = Promise.withResolvers();
           const receipt = Promise.withResolvers();
@@ -1549,7 +931,8 @@ test(
               .bind(agentId)
               .conversation({ conversation }, conversation).items,
           );
-          const origin = f.service.qqOrigin(ctx, archived.id);
+          assert(ctx.requestEvents.has(archived.id));
+          const origin = f.service.qqOrigin(ctx);
           const { workId } = f.service.submit(origin, {
             projectId: f.project.id,
             instruction: "写时钟",
@@ -1559,10 +942,20 @@ test(
           try {
             if (action === "stop") f.service.stop(origin, f.project.id, workId);
             else {
-              f.runtime.memory.db
-                .prepare("UPDATE events SET status='recalled' WHERE id=?")
-                .run(archived.id);
-              f.service.recheck();
+              const policy = f.runtime.agent(agentId).files;
+              await f.runtime.changeFilePermissions(
+                agentId,
+                {
+                  ...policy,
+                  enabled: false,
+                },
+                f.runtime.configStore.revision,
+              );
+              await f.runtime.changeFilePermissions(
+                agentId,
+                policy,
+                f.runtime.configStore.revision,
+              );
             }
             await f.runtime.wake(agentId, conversation);
             assert.deepEqual(chatTurns, [conversation]);
@@ -1590,126 +983,51 @@ test(
   },
 );
 
-test("restart continues in a new cwd while a detached project writer can still write", async (t) => {
-  const f = await workFixture(t, ({ cwd }) => {
-    fs.writeFileSync(path.join(cwd, "clock.html"), "new");
-    return { artifacts: ["clock.html"] };
+test("interrupted and legacy work continue in the shared project directory", async (t) => {
+  const seen = [];
+  const f = await workFixture(t, ({ cwd, session }) => {
+    seen.push({ cwd, session });
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "clock.html"), "utf8"),
+      "prior work",
+    );
+    return { artifacts: ["clock.html"], session: "new-session" };
   });
   const { agentId } = f.origin;
-  const { workId: first } = f.submit("first");
-  await f.settle();
-  const previous = f.service.store.get(agentId, first);
-  const oldCwd = f.service.cwd(previous);
-  const workId = randomUUID();
+  const legacyId = randomUUID();
+  const oldCwd = f.service.workspaceDirectory(agentId, legacyId);
+  fs.mkdirSync(oldCwd, { recursive: true });
+  fs.writeFileSync(path.join(oldCwd, "clock.html"), "prior work");
   const { run } = f.service.store.admit({
-    ...previous,
-    workId,
-    parentRunId: first,
-    requestId: "crashed",
+    workId: legacyId,
+    workspaceId: legacyId,
+    projectId: f.project.id,
+    agentId,
+    origin: f.origin,
+    configSignature: f.service.backend(agentId).signature,
+    requestId: "legacy",
     state: "queued",
-    occupied: true,
     deliveryState: "none",
+    attempt: 1,
   });
   assert(
     f.service.store.update(
       { ...run, state: "running" },
-      {
-        from: "queued",
-        occupied: true,
-      },
+      { from: "queued", occupied: true },
     ),
   );
-  const gate = path.join(f.root, "permit-old-write");
-  const ready = path.join(f.root, "old-writer-ready");
-  const done = path.join(f.root, "old-writer-done");
-  const marker = path.join(oldCwd, "late.txt");
-  const writer = path.join(f.root, "old-writer.cjs");
-  fs.writeFileSync(
-    writer,
-    `const fs = require("node:fs");
-    const gate = ${JSON.stringify(gate)};
-    const poll = setInterval(() => {
-      if (!fs.existsSync(gate)) return;
-      const action = fs.readFileSync(gate, "utf8");
-      if (!action) return;
-      if (action === "write") fs.writeFileSync("late.txt", "old writer");
-      fs.writeFileSync(${JSON.stringify(done)}, "");
-      clearInterval(poll);
-    }, 15);
-    setTimeout(() => process.exit(1), 90000).unref();
-    fs.writeFileSync(${JSON.stringify(ready)}, "");`,
-  );
-  fs.writeFileSync(
-    path.join(oldCwd, "app-server"),
-    `const {spawn} = require("node:child_process");
-    const fs = require("node:fs");
-    const lines = require("node:readline").createInterface({input: process.stdin});
-    lines.once("line", (line) => {
-      const req = JSON.parse(line);
-      const child = spawn(process.execPath, [${JSON.stringify(writer)}], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      child.unref();
-      const poll = setInterval(() => {
-        if (!fs.existsSync(${JSON.stringify(ready)})) return;
-        clearInterval(poll);
-        console.log(JSON.stringify({id: req.id, result: {}}));
-      }, 15);
-    });`,
-  );
-  const launcher = new URL(
-    "../src/backends/project-work-native.mjs",
-    import.meta.url,
-  ).href;
-  const protocol = new URL(
-    "../vendor/local-bridge/codex-rpc.mjs",
-    import.meta.url,
-  ).href;
-  const child = spawn(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { localWorkProcess } from ${JSON.stringify(launcher)};
-    import { CodexRpc } from ${JSON.stringify(protocol)};
-    const {rpc} = localWorkProcess(CodexRpc, {
-      cwd:${JSON.stringify(fs.realpathSync(oldCwd))}, command:process.execPath,
-      args:["app-server"], env:process.env
-    });
-    await rpc.start();
-    process.exit(0);`,
-    ],
-    { stdio: "ignore" },
-  );
-  try {
-    assert.deepEqual(await once(child, "exit"), [0, null]);
-    assert(fs.existsSync(ready));
-    assert.equal(fs.existsSync(marker), false);
-    const reopened = new ProjectWork(f.runtime, () => f.runner);
-    await reopened.recover();
-    const origin = reopened.consoleOrigin(agentId);
-    const result = reopened.submit(origin, {
-      projectId: f.project.id,
-      parentRunId: workId,
-      instruction: "续作",
-      requestId: "after-bridge-exit",
-    });
-    await f.settle();
-    const continued = reopened.store.get(agentId, result.workId);
-    const newCwd = reopened.cwd(continued);
-    assert.notEqual(newCwd, oldCwd);
-    assert.equal(continued.resetSession, true);
-    assert.equal(continued.state, "done");
-    fs.writeFileSync(gate, "write");
-    await waitUntil(() => fs.existsSync(done));
-    assert.equal(fs.readFileSync(marker, "utf8"), "old writer");
-    assert.equal(fs.existsSync(path.join(newCwd, "late.txt")), false);
-  } finally {
-    if (!fs.existsSync(gate)) fs.writeFileSync(gate, "stop");
-    if (fs.existsSync(ready)) await waitUntil(() => fs.existsSync(done));
-  }
+  await f.service.recover();
+  assert.equal(f.service.store.get(agentId, legacyId).state, "interrupted");
+  const first = f.submit("resume");
+  await f.settle();
+  assert.equal(f.read().state, "done");
+  assert.equal(seen[0].cwd, fs.realpathSync(f.service.cwd(run)));
+  assert.equal(seen[0].session, undefined);
+  assert(fs.existsSync(path.join(oldCwd, "clock.html")));
+  f.submit("next", { parentRunId: first.workId });
+  await f.settle();
+  assert.equal(seen[1].cwd, seen[0].cwd);
+  assert.equal(seen[1].session, "new-session");
 });
 
 test("a download may hold the role file lock while one native run finishes", async (t) => {
@@ -1751,59 +1069,6 @@ test("a download may hold the role file lock while one native run finishes", asy
   await request;
   assert.equal(invocations, 1);
   assert.equal(f.read().artifacts.length, 1);
-});
-
-test("continuation rechecks earlier materialized file IDs and the workspace owner", async (t) => {
-  let calls = 0;
-  const f = await workFixture(t, ({ cwd, inputs }) => {
-    if (!calls++)
-      assert.equal(
-        fs.readFileSync(path.join(cwd, inputs[0]), "utf8"),
-        "allowed",
-      );
-    return { session: "retained" };
-  });
-  const files = f.runtime.files;
-  const { agentId } = f.origin;
-  const source = files.put(
-    agentId,
-    Buffer.from("allowed"),
-    "source.txt",
-    f.runtime.agent(agentId).files,
-  );
-  const first = f.submit("first", { inputs: [source.fileId] });
-  await f.settle();
-  const second = f.submit("check", { parentRunId: first.workId });
-  await f.settle();
-  const run = f.service.store.get(agentId, second.workId);
-  assert.deepEqual(
-    run.inputReceipts.map((entry) => entry.fileId),
-    [source.fileId],
-  );
-  const cwd = f.service.cwd(run);
-  const marker = path.join(path.dirname(cwd), "owner.json");
-  const original = fs.readFileSync(marker);
-  fs.writeFileSync(marker, JSON.stringify({ stolen: true }));
-  assert.throws(
-    () => f.submit("wrong-owner", { parentRunId: second.workId }),
-    /PROJECT_WORK_WORKSPACE_UNVERIFIED/,
-  );
-  fs.writeFileSync(marker, original);
-  fs.writeFileSync(
-    path.join(files.dir(agentId), source.fileId + ".blocked"),
-    "fixture",
-  );
-  assert.throws(
-    () => f.submit("revoked", { parentRunId: second.workId }),
-    /PROJECT_WORK_INPUTS_REVOKED/,
-  );
-  fs.rmSync(cwd, { recursive: true });
-  assert.throws(
-    () => f.submit("missing", { parentRunId: second.workId }),
-    /PROJECT_WORK_WORKSPACE_MISSING/,
-  );
-  assert.equal(fs.existsSync(cwd), false);
-  assert.equal(calls, 2);
 });
 
 test("continuation after a cancelled or check-only run reuses the safe session and delivery version", async (t) => {
@@ -1901,115 +1166,11 @@ test("identical artifacts keep both names and independent versions while content
     ],
   );
   assert.equal(first[0].fileId, first[1].fileId);
-  assert.equal(
-    f.service.store.deliveries(f.origin.agentId, first[0].fileId).length,
-    1,
-  );
+  assert.equal(f.runtime.files.list(f.origin.agentId).items.length, 1);
   const b = f.submit("intro", { parentRunId: a.workId });
   await f.settle();
   assert.equal(f.read().artifacts[0].version, 2);
   f.submit("index", { parentRunId: b.workId });
   await f.settle();
   assert.equal(f.read().artifacts[0].version, 2);
-});
-
-test("an input copied verbatim retains its original grant and every result entrance rechecks its revocation", async (t) => {
-  let rounds = 0;
-  const f = await workFixture(t, ({ cwd, inputs }) => {
-    if (!rounds++) {
-      fs.copyFileSync(path.join(cwd, inputs[0]), path.join(cwd, "copy.txt"));
-      return { artifacts: ["copy.txt"] };
-    }
-    fs.writeFileSync(path.join(cwd, "derived.txt"), "derived fixture");
-    return { artifacts: ["derived.txt"] };
-  });
-  const files = f.runtime.files;
-  const { agentId } = f.origin;
-  const policy = f.runtime.agent(agentId).files;
-  const original = files.put(
-    agentId,
-    Buffer.from("template input"),
-    "input.txt",
-    policy,
-    { kind: "administrator" },
-  );
-  const first = f.submit("copy", { inputs: [original.fileId] });
-  await f.settle();
-  assert.equal(f.read().artifacts[0].fileId, original.fileId);
-  assert.ok(
-    files
-      .metadata(agentId, original.fileId)
-      .sources.some(({ kind }) => kind === "project-work"),
-  );
-  const second = f.submit("extend", { parentRunId: first.workId });
-  await f.settle();
-  const output = files.metadata(agentId, f.read().artifacts[0].fileId);
-  assert.ok(f.service.fileAllowed(f.origin, output));
-  const metadata = path.join(files.dir(agentId), original.fileId + ".json");
-  const changed = JSON.parse(fs.readFileSync(metadata, "utf8"));
-  fs.writeFileSync(
-    metadata,
-    JSON.stringify({
-      ...changed,
-      sources: changed.sources.filter(({ kind }) => kind !== "administrator"),
-    }),
-  );
-  assert.equal(f.service.fileAllowed(f.origin, output), false);
-  changed.protectionUnknown = true;
-  fs.writeFileSync(metadata, JSON.stringify(changed));
-  assert.deepEqual(f.read().artifacts, []);
-  assert.equal(f.service.fileAllowed(f.origin, output), false);
-  assert.throws(
-    () => f.submit("revoked", { parentRunId: second.workId }),
-    /PROJECT_WORK_INPUTS_REVOKED/,
-  );
-  const run = f.service.store.get(agentId, second.workId);
-  f.service.store.update(
-    { ...run, deliveryState: "pending" },
-    { from: "done", occupied: false },
-  );
-  f.service.registerResult({ ...run, deliveryState: "pending" });
-  assert.equal(
-    f.service.store.get(agentId, second.workId).deliveryState,
-    "withheld",
-  );
-});
-
-test("a project result used as input keeps the exact originating delivery grant", async (t) => {
-  let round = 0;
-  const f = await workFixture(t, ({ cwd }) => {
-    const name = ++round === 1 ? "source.txt" : "derived.txt";
-    fs.writeFileSync(path.join(cwd, name), name);
-    return { artifacts: [name] };
-  });
-  const { agentId } = f.origin;
-  const producer = f.submit("source");
-  await f.settle();
-  const source = f.read().artifacts[0].fileId;
-  const project = f.identity.saveProject(
-    { title: "另一个项目", why: "复用授权附件" },
-    { now: f.runtime.now() },
-  );
-  f.service.setEnabled(f.origin, project.id, true, project.revision);
-  const derived = f.submit("derive", {
-    projectId: project.id,
-    inputs: [source],
-  });
-  await f.settle();
-  const result = () => f.service.view(f.origin, project.id).latest;
-  const artifact = f.runtime.files.metadata(
-    agentId,
-    result().artifacts[0].fileId,
-  );
-  assert.equal(
-    f.service.store.get(agentId, derived.workId).inputReceipts[0].grantRunId,
-    producer.workId,
-  );
-  f.runtime.memory.db
-    .prepare(
-      "DELETE FROM project_work_deliveries WHERE agent_id=? AND run_id=? AND file_id=?",
-    )
-    .run(agentId, producer.workId, source);
-  assert.equal(recallBoundary(f.runtime, f.origin).allowed(artifact), false);
-  assert.deepEqual(result().artifacts, []);
 });

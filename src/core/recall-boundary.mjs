@@ -217,14 +217,7 @@ export function recallBoundary(
     }
     return !worldSourcesCurrent.get(id);
   }
-  function allowed(row) {
-    return (
-      (!row?.fileId ||
-        !runtime.projectWork ||
-        runtime.projectWork.fileAllowed(ctx, row)) &&
-      sourcesAllowed(row)
-    );
-  }
+  const allowed = sourcesAllowed;
   function sourcesAllowed(row) {
     if (
       isProjectWork(ctx.conversation) ||

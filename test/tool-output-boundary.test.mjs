@@ -1034,7 +1034,6 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
     assert.equal(receipt, undefined);
     assert.equal(result.code, "TOOL_OUTPUT_INCOMPLETE");
   }
-  assert.deepEqual([...ctx.projectWorkReadIds], []);
   let text = "";
   let offset = 0;
   do {
@@ -1043,12 +1042,11 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
       offset,
       maxChars: 8000,
     });
-    assert(receipt);
+    assert.equal(receipt, undefined);
     text += result.text;
     offset = result.nextOffset;
   } while (offset !== null);
   assert.equal(text, body);
-  assert.deepEqual([...ctx.projectWorkReadIds], [source.id]);
 
   const memory = store.bind(ctx.agentId);
   const messages = Array.from({ length: 6 }, (_, index) =>
@@ -1085,11 +1083,10 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
   ) {
     const { receipt, result } = await read("memory_search", search);
     if (result.items.length) {
-      assert(receipt);
+      assert.equal(receipt, undefined);
       for (const item of result.items) {
         assert.match(item.body, /花园线索/);
         assert(item.scene.messages.length > 0);
-        assert(ctx.projectWorkReadIds.has(item.id));
         seenMessages.push(item.id);
       }
     }
@@ -1112,7 +1109,7 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
       limit: 2,
       afterSeq,
     });
-    assert(receipt);
+    assert.equal(receipt, undefined);
     for (const { record, links } of result.items) {
       assert.match(record.body, /花园线索/);
       assert(links.some(({ toId }) => toId === source.id));

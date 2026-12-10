@@ -25,7 +25,7 @@ function value(response) {
 
 /** @param {any} snapshot @param {string} sessionId @param {string} [cwd] */
 function snapshotBusy(snapshot, sessionId, cwd) {
-  const { header, records, projections, hasMore } = snapshot;
+  const { header, records, projections } = snapshot;
   const lanes = projections?.values?.inbox;
   if (
     header?.id !== sessionId ||
@@ -38,12 +38,8 @@ function snapshotBusy(snapshot, sessionId, cwd) {
   const terminal = records.findLast(({ event }) =>
     ["turn/start", "turn/end"].includes(event.type),
   )?.event.type;
-  // The tail can omit the start of a long, still active turn.
-  const complete =
-    hasMore === false || (hasMore === undefined && records.length === 0);
   return (
     terminal === "turn/start" ||
-    (!terminal && !complete) ||
     lanes["next-turn"].length > 0 ||
     lanes["next-step"].length > 0
   );

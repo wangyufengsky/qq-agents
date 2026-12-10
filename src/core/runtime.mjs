@@ -1,5 +1,5 @@
 import { VideoAssets } from "../multimodal/video-assets.mjs";
-import { mediaSubmitted, videoOriginal } from "../tools/media-lease.mjs";
+import { videoOriginal } from "../tools/media-lease.mjs";
 import { dirname } from "node:path";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { isDreamReference, readChatDream } from "../dream/library.mjs";
@@ -391,9 +391,8 @@ export class Runtime {
       ...(a.files.enabled &&
         (conversation === WORLD ||
           conversation.startsWith("group:") ||
-          a.ownerIds.some((id) => conversation === `private:${id}`)) && {
-          projectWorkReadIds: new Set(),
-        }),
+          a.ownerIds.some((id) => conversation === `private:${id}`)) &&
+        {}),
       externalGrants: new Map(),
       confirmedSends: 0,
       shownSeq: 0,
@@ -568,8 +567,7 @@ export class Runtime {
       );
       if (
         toolAvailable(a, "project_work", conversation, this.config) &&
-        this.projectWork?.backend(a.id) &&
-        this.projectWork.allowsConversation(a.id, conversation)
+        this.projectWork?.backend(a.id)
       )
         tools.push("project_work");
       return tools;
@@ -700,8 +698,7 @@ export class Runtime {
     if (toolAvailable(a, "qq_draft", conversation)) selected.push("qq_draft");
     const projectWorkAvailable =
       toolAvailable(a, "project_work", conversation, this.config) &&
-      !!this.projectWork?.backend(a.id) &&
-      this.projectWork.allowsConversation(a.id, conversation);
+      !!this.projectWork?.backend(a.id);
     if (projectWorkAvailable) selected.push("project_work");
     if (conversation !== SUBJECT && selected.includes("qq_send"))
       selected.push("qq_delivery_status");
@@ -715,7 +712,8 @@ export class Runtime {
       (name) =>
         (![DESKTOP_VISIT_TOOL, DESKTOP_INVITATION_TOOL].includes(name) ||
           desktopVisit) &&
-        (!configured ||
+        (name === "project_work" ||
+          !configured ||
           (name === CREATIVE_INTENTION
             ? configured.includes("project") && configured.includes("projects")
             : configured.includes(name))) &&
@@ -1142,7 +1140,6 @@ export class Runtime {
         results.push({ agentId: a.id, duplicate: true });
         continue;
       }
-      if (e.kind === "message.recalled") this.projectWork.recheck();
       // Reactions remain readable observations. They do not advance new-message
       // watermarks, wake/quiet-window waiters, activity clocks or reply authority.
       if (e.kind === "notice.reaction") continue;
@@ -1392,36 +1389,20 @@ export class Runtime {
   async finalizeToolOutput(ctx, original, { encode, maxBytes = Infinity }) {
     const plan = ctx.stagedToolOutputs?.get(original);
     if (!plan) {
-      const submitted = ctx.projectWorkReadIds && original?.[mediaSubmitted];
-      const epoch = ctx.inputEpoch;
-      const scope = submitted ? inputScope(this, ctx) : null;
       if (
         ctx.runtimeKind === "functional-agent" ||
         isDreamKind(ctx.runtimeKind) ||
         ctx.runtimeKind === "desktop"
       )
         this.assertActive(ctx);
-      const { wire, text, imageDelivered } = await encode(original);
+      const { wire } = await encode(original);
       if (
         ctx.runtimeKind === "functional-agent" ||
         isDreamKind(ctx.runtimeKind) ||
         ctx.runtimeKind === "desktop"
       )
         this.assertActive(ctx);
-      return submitted &&
-        imageDelivered &&
-        typeof text === "string" &&
-        this.activeOutputEpoch(ctx, epoch, scope)
-        ? {
-            wire,
-            receipt: this.stageOutputReceipt(
-              ctx,
-              { epoch, scope },
-              text,
-              submitted,
-            ),
-          }
-        : { wire };
+      return { wire };
     }
     ctx.stagedToolOutputs.delete(original);
     const stale = () => !this.activeOutputEpoch(ctx, plan.epoch, plan.scope);
