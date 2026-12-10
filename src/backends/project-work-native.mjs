@@ -128,7 +128,7 @@ function findResultObject(text) {
 }
 
 export function projectWorkResumeRejected() {
-  // This is only used for an explicit missing-session response before prompt admission.
+  // The adapter rejected the prior session before admitting new input.
   return Object.assign(Error("PROJECT_WORK_RESUME_REJECTED"), {
     code: "PROJECT_WORK_RESUME_REJECTED",
     inputSubmitted: false,

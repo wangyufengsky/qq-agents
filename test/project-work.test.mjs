@@ -341,6 +341,127 @@ test("a rejected native resume falls back only before input admission", async (t
   assert.equal(f.read().resetSession, true);
 });
 
+test("a busy DSH resume cannot dispatch a replacement into the old workspace before it is idle", async (t) => {
+  for (const outcome of ["idle", "cancel failed", "still busy"]) {
+    await t.test(outcome, async (t) => {
+      const sessions = new Map();
+      const prompts = [];
+      const cancellations = [];
+      const ok = (value) => ({ result: { ok: true, value } });
+      let busySession;
+      const runner = nativeProjectWorkRunner("dsh-resume-fixture", (cwd) => {
+        const prompt = Promise.withResolvers();
+        let followed;
+        return new DshProjectWork(
+          {
+            workspace: {
+              create: async () => ok({ workspace: { workspaceId: "work" } }),
+            },
+            sessions: {
+              async create({ sessionId }) {
+                sessions.set(sessionId, cwd);
+                return ok({ sessionId });
+              },
+              async prompt(args) {
+                prompts.push({ sessionId: args.sessionId, cwd });
+                prompt.resolve(args.content);
+                return ok({ accepted: true });
+              },
+            },
+            events: {
+              follow: (id) => (followed = id),
+              forget() {},
+              async *mux(_args, signal) {
+                const busy = followed === busySession;
+                const frame = (type, fields) => ({
+                  payload: { type, sessionId: followed, ...fields },
+                });
+                yield frame("session/snapshot", {
+                  snapshot: {
+                    header: {
+                      id: followed,
+                      cwd: sessions.get(followed),
+                      agentPreset: "standard",
+                    },
+                    records: busy ? [{ event: { type: "turn/start" } }] : [],
+                    projections: {
+                      values: {
+                        inbox: {
+                          "next-turn": busy ? ["queued"] : [],
+                          "next-step": [],
+                        },
+                      },
+                    },
+                  },
+                });
+                if (busy || signal.aborted) return;
+                const content = await prompt.promise;
+                const event = (type, data) =>
+                  frame("session/event", {
+                    event: { type, data: { turn: 1, ...data } },
+                  });
+                yield event("turn/start", {});
+                yield event("user/message", {
+                  source: { kind: "user" },
+                  content,
+                });
+                yield event("assistant/message", {
+                  message: {
+                    content: [
+                      {
+                        type: "text",
+                        text: '{"summary":"完成","artifacts":[]}',
+                      },
+                    ],
+                  },
+                });
+                yield event("turn/end", { reason: { kind: "completed" } });
+              },
+            },
+            async stopSessionWork(id, { signal }) {
+              signal.throwIfAborted();
+              cancellations.push(id);
+              if (outcome === "cancel failed")
+                throw Error("PROVIDER_UNAVAILABLE");
+              if (outcome === "idle") busySession = undefined;
+              return { removed: 1 };
+            },
+          },
+          cwd,
+        );
+      });
+      const f = await workFixture(t, runner.run, { runner, dsh: true });
+      const first = f.submit("first");
+      await f.settle();
+      const [original] = prompts;
+      assert.equal(f.read().state, "done");
+      busySession = original.sessionId;
+
+      const resumed = f.submit("resume", { parentRunId: first.workId });
+      await f.settle();
+      assert.deepEqual(cancellations, [original.sessionId]);
+      if (outcome === "idle") {
+        assert.equal(f.read().state, "done");
+        assert.equal(f.read().resetSession, true);
+        assert.equal(prompts.length, 2);
+        assert.notEqual(prompts[1].sessionId, original.sessionId);
+        assert.equal(prompts[1].cwd, original.cwd);
+      } else {
+        assert.deepEqual(prompts, [original]);
+        assert.equal(f.read().state, "interrupted");
+        assert.equal(f.read().canStop, true);
+        const record = f.service.store.get(f.origin.agentId, resumed.workId);
+        assert.equal(record.nativeSession, original.sessionId);
+        f.submit("continue", { parentRunId: resumed.workId });
+        await f.settle();
+        assert.equal(f.read().state, "done");
+        assert.equal(prompts.length, 2);
+        assert.notEqual(prompts[1].cwd, original.cwd);
+      }
+    });
+  }
+});
+
 test("artifact snapshots reject traversal, symlinks, hard links, sensitive names and size", async (t) => {
   const { root, runtime } = await workFixture(t, () => {});
   const cwd = path.join(root, "work"),

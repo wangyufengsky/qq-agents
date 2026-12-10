@@ -8,7 +8,7 @@
 
 ### 个人项目工作沿用本机后端（[#553](https://github.com/wangyufengsky/qq-agents/pull/553)）
 
-启用独立工作后，DSH、Codex 和 Antigravity ACP 复用角色现有的后端登录与模型配置，在项目目录本机执行并允许联网。停止通过后端原生取消，保留已经写入的项目文件。
+启用独立工作后，DSH、Codex 和 Antigravity ACP 复用角色现有的后端登录与模型配置，在项目目录本机执行并允许联网。停止通过后端原生取消，保留已经写入的项目文件。DSH 续作发现旧会话仍忙时先取消，确认空闲后才复用原目录。
 
 ### 个人项目作品工坊与多入口推进（[#552](https://github.com/wangyufengsky/qq-agents/pull/552)）
 

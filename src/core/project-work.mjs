@@ -1186,6 +1186,7 @@ export class ProjectWork {
     let before;
     let errorCode;
     let resetSession = false;
+    let unconfirmedStop;
     const checks = [];
     try {
       this.prepareWorkspace(run);
@@ -1250,7 +1251,12 @@ export class ProjectWork {
           signal.aborted
         )
           throw error;
-        if (!(await waitForStop(stopRunner(runner, running)))) throw error;
+        const stopping = stopRunner(runner, running);
+        if (!(await waitForStop(stopping))) {
+          unconfirmedStop = stopping;
+          throw error;
+        }
+        delete running.nativeSession;
         resetSession = true;
         session = undefined;
         checks.length = 0;
@@ -1274,8 +1280,8 @@ export class ProjectWork {
       }
     }
     if (started) {
-      const stopping = stopRunner(runner, running);
-      if (!(await waitForStop(stopping))) {
+      const stopping = unconfirmedStop ?? stopRunner(runner, running);
+      if (unconfirmedStop || !(await waitForStop(stopping))) {
         this.finish(running, "interrupted", {
           nativeSession: running.nativeSession,
         });

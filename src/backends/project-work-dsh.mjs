@@ -23,7 +23,31 @@ function value(response) {
   return response.result.value;
 }
 
+/** @param {any} snapshot @param {string} sessionId @param {string} cwd */
+function snapshotBusy(snapshot, sessionId, cwd) {
+  const { header, records, projections } = snapshot;
+  const lanes = projections?.values?.inbox;
+  if (
+    header?.id !== sessionId ||
+    header.cwd !== cwd ||
+    header.agentPreset !== preset ||
+    !Array.isArray(records) ||
+    !["next-turn", "next-step"].every((lane) => Array.isArray(lanes?.[lane]))
+  )
+    throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+  const terminal = records.findLast(({ event }) =>
+    ["turn/start", "turn/end"].includes(event.type),
+  )?.event.type;
+  return (
+    terminal === "turn/start" ||
+    lanes["next-turn"].length > 0 ||
+    lanes["next-step"].length > 0
+  );
+}
+
 export class DshProjectWork {
+  busyResume = false;
+
   /**
    * @param {import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient} client
    * @param {string} cwd
@@ -89,29 +113,12 @@ export class DshProjectWork {
         }
         if (p.type === "session/snapshot") {
           if (dispatched) throw Error("PROJECT_WORK_RESULT_INVALID");
-          const { header, records, projections } = p.snapshot;
-          const lanes = projections?.values?.inbox;
-          const terminal =
-            Array.isArray(records) &&
-            records.findLast((/** @type {{event:{type:string}}} */ { event }) =>
-              ["turn/start", "turn/end"].includes(event.type),
-            )?.event.type;
-          if (
-            header?.id !== sessionId ||
-            header.cwd !== this.cwd ||
-            header.agentPreset !== preset ||
-            !Array.isArray(records) ||
-            !["next-turn", "next-step"].every((lane) =>
-              Array.isArray(lanes?.[lane]),
-            )
-          )
-            throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
-          if (
-            terminal === "turn/start" ||
-            lanes["next-turn"].length ||
-            lanes["next-step"].length
-          ) {
-            if (resumed) throw projectWorkResumeRejected();
+          if (snapshotBusy(p.snapshot, sessionId, this.cwd)) {
+            if (resumed) {
+              this.busyResume = true;
+              options.onSession?.(sessionId);
+              throw projectWorkResumeRejected();
+            }
             throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
           }
           ready.resolve();
@@ -191,12 +198,34 @@ export class DshProjectWork {
 
   async interrupt() {
     const session = this.session;
-    if (!this.completed && this.admission && session) {
-      await this.admission.catch(() => {});
+    if (!this.completed && session && (this.admission || this.busyResume)) {
+      await this.admission?.catch(() => {});
       // A late admission must still get a fresh native cancellation budget.
-      await this.client.stopSessionWork(session, {
-        signal: AbortSignal.timeout(8000),
-      });
+      const signal = AbortSignal.timeout(8000);
+      await this.client.stopSessionWork(session, { signal });
+      if (this.busyResume) await this.confirmIdle(session, signal);
+    }
+  }
+
+  /** @param {NonNullable<NativeSessionId>} session @param {AbortSignal} signal */
+  async confirmIdle(session, signal) {
+    this.client.events.follow(session);
+    try {
+      // DSH acknowledges the cancellation request before the old turn ends.
+      for await (const { payload } of this.client.events.mux({}, signal)) {
+        if (payload?.sessionId !== session) continue;
+        if (payload.type === "stream/error") {
+          if (payload.error?.code === "session/not-found") return;
+          break;
+        }
+        if (payload.type === "session/snapshot") {
+          if (!snapshotBusy(payload.snapshot, session, this.cwd)) return;
+          break;
+        }
+      }
+      throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+    } finally {
+      this.client.events.forget(session);
     }
   }
 }
