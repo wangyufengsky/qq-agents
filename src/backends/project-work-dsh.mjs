@@ -189,12 +189,14 @@ export class DshProjectWork {
     }
   }
 
-  /** @param {AbortSignal} signal */
-  async interrupt(signal) {
+  async interrupt() {
     const session = this.session;
     if (!this.completed && this.admission && session) {
       await this.admission.catch(() => {});
-      await this.client.stopSessionWork(session, { signal });
+      // A late admission must still get a fresh native cancellation budget.
+      await this.client.stopSessionWork(session, {
+        signal: AbortSignal.timeout(8000),
+      });
     }
   }
 }

@@ -1,4 +1,5 @@
 // @ts-check
+import fs from "node:fs";
 import path from "node:path";
 import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
 import { NodeApiClient } from "../../vendor/dsh-qq/dsh-client.js";
@@ -85,12 +86,14 @@ export class BackendRegistry {
     }
     if (config.type === "codex")
       return nativeProjectWorkRunner("local-codex", (cwd) => {
+        const home = path.join(root, "codex", agent.id, "home");
+        fs.mkdirSync(home, { recursive: true, mode: 0o700 });
         const { rpc, close } = localWorkProcess(CodexRpc, {
           command: config.command || "codex",
           args: ["app-server", "--stdio"],
           env: {
             ...buildChildEnv("codex", config.env),
-            CODEX_HOME: path.join(root, "codex", agent.id, "home"),
+            CODEX_HOME: home,
           },
           cwd,
         });

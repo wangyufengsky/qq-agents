@@ -7,7 +7,7 @@ import { stopTree } from "./process-tree.mjs";
 /**
  * @typedef {{instruction:string, inputs?:string[], previousSummary?:string, session?:string, signal:AbortSignal, reportCheck:(name:string, exitCode:number)=>void, onSession?:(session:string)=>void}} ProjectWorkOptions
  * @typedef {{workId:string}} Attempt
- * @typedef {{run:(options:ProjectWorkOptions)=>Promise<ReturnType<typeof projectWorkResult>>, interrupt:(signal:AbortSignal)=>void|Promise<void>, close?:()=>Promise<void>}} NativeSession
+ * @typedef {{run:(options:ProjectWorkOptions)=>Promise<ReturnType<typeof projectWorkResult>>, interrupt:()=>void|Promise<void>, close?:()=>Promise<void>}} NativeSession
  * @typedef {{method:string, params?:any}} NativeNotification
  */
 
@@ -211,23 +211,29 @@ export function nativeProjectWorkRunner(signature, createSession) {
       options.signal.throwIfAborted();
       return session.run(options);
     },
-    /** @param {Attempt} run @param {AbortSignal} signal */
-    async quiesce(run, signal) {
-      const opened = active.get(run.workId);
-      active.delete(run.workId);
-      const session = await opened?.catch(() => undefined);
-      if (!session) return;
+    /** @param {Attempt} run */
+    async quiesce(run) {
+      const opening = active.get(run.workId);
       try {
-        const interrupt = Promise.resolve()
-          .then(() => session.interrupt(signal))
-          .catch(() => {});
-        // A local child can be stopped even if its protocol receipt is late.
-        await Promise.race([
-          interrupt,
-          delay(session.close ? 1500 : 8000, undefined, { ref: false }),
-        ]);
+        const session = await opening?.catch(() => undefined);
+        if (!session) return;
+        if (!session.close) {
+          await session.interrupt();
+          return;
+        }
+        // Closing a locally owned child can finish cancellation independently.
+        try {
+          await Promise.race([
+            Promise.resolve()
+              .then(() => session.interrupt())
+              .catch(() => {}),
+            delay(1500, undefined, { ref: false }),
+          ]);
+        } finally {
+          await session.close();
+        }
       } finally {
-        await session.close?.();
+        active.delete(run.workId);
       }
     },
   };

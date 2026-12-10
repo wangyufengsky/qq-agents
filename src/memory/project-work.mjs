@@ -190,7 +190,7 @@ export class ProjectWorkStore {
   pending() {
     return this.db
       .prepare(
-        "SELECT value,occupied FROM project_work_runs WHERE occupied=1 OR json_extract(value,'$.deliveryState')='pending'",
+        "SELECT value,occupied FROM project_work_runs WHERE occupied=1 OR json_extract(value,'$.deliveryState')='pending' OR json_extract(value,'$.nativeSession') IS NOT NULL",
       )
       .all()
       .map((row) => this.read(row));

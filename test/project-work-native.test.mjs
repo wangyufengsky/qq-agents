@@ -380,8 +380,10 @@ function projectCliFixture({ type, url, project, profile, sessionId, turn }) {
     console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
   let resume, promptId;
   assert.equal(process.cwd(), project);
-  if (codex) assert.equal(process.env.CODEX_HOME, profile);
-  else
+  if (codex) {
+    assert.equal(process.env.CODEX_HOME, profile);
+    assert(fs.statSync(profile).isDirectory());
+  } else
     assert.equal(
       process.argv[process.argv.indexOf("--gemini-dir") + 1],
       profile,

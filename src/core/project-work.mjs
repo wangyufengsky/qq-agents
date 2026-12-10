@@ -103,6 +103,7 @@ export class ProjectWork {
     this.runnerFor = runnerFor;
     this.timeoutMs = timeoutMs;
     this.active = new Map();
+    this.pendingStops = new Map();
     const { file } = runtime.memory;
     this.root = path.join(
       file === ":memory:" ? runtime.installationRoot : path.dirname(file),
@@ -542,7 +543,9 @@ export class ProjectWork {
       }),
       deliveryState: run.deliveryState,
       historyOnly: !!run.historyOnly,
-      canStop: this.active.has(workId),
+      canStop:
+        this.active.has(workId) ||
+        (!!run.nativeSession && !this.pendingStops.has(workId)),
     };
   }
 
@@ -772,7 +775,8 @@ export class ProjectWork {
     if (!r.files || !r.agent(origin.agentId).files.enabled)
       throw Error("FILE_PERMISSION_DISABLED");
     if (previous?.occupied) throw Error("PROJECT_WORK_BUSY");
-    if (previous) this.assertWorkspace(previous);
+    const reuseWorkspace = previous && previous.state !== "interrupted";
+    if (reuseWorkspace || previous?.historyOnly) this.assertWorkspace(previous);
     if (previous && !this.inputsCurrent(previous))
       throw Error("PROJECT_WORK_INPUTS_REVOKED");
     const inputs = [...new Set(task.inputs)].map((id) =>
@@ -829,8 +833,10 @@ export class ProjectWork {
         origin,
         originKey,
         parentRunId: previous?.workId,
-        workspaceId: previous?.workspaceId ?? workId,
-        workspaceGeneration: previous?.workspaceGeneration ?? randomUUID(),
+        workspaceId: reuseWorkspace ? previous.workspaceId : workId,
+        workspaceGeneration: reuseWorkspace
+          ? previous.workspaceGeneration
+          : randomUUID(),
         requestId: task.requestId,
         requestHash: hash(task),
         instruction: task.instruction,
@@ -875,6 +881,15 @@ export class ProjectWork {
       throw Error("PROJECT_WORK_DENIED");
     const active = this.active.get(workId);
     active?.controller.abort();
+    if (this.pendingStops.has(workId))
+      return { state: run.state, stopping: true };
+    if (!active && run.nativeSession)
+      return this.runtime
+        .trackWork(this.stopRecoveredSession(run))
+        .then(() => ({
+          state: run.state,
+          stopping: !!this.store.get(run.agentId, workId)?.nativeSession,
+        }));
     return { state: run.state, stopping: !!active };
   }
 
@@ -915,14 +930,17 @@ export class ProjectWork {
   }
 
   async recover() {
+    const stops = [];
     for (const run of this.store.pending()) {
       if (this.active.has(run.workId)) continue;
       if (run.occupied) {
-        if (run.nativeSession) await this.stopRecoveredSession(run);
-        this.finish(run, run.state === "queued" ? "stopped" : "interrupted");
+        if (run.state === "queued") this.finish(run, "stopped");
+        else
+          this.finish(run, "interrupted", { nativeSession: run.nativeSession });
       } else if (run.deliveryState === "pending") {
         this.registerResult(run);
       }
+      if (run.nativeSession) stops.push(this.stopRecoveredSession(run));
     }
     const inboxes = this.runtime.memory.db
       .prepare(
@@ -934,19 +952,34 @@ export class ProjectWork {
     for (const { agent_id: agentId, conversation } of inboxes)
       if (this.inbox({ agentId, conversation }).length)
         this.wakeInbox(agentId, conversation);
+    await Promise.all(stops);
   }
 
   async stopRecoveredSession(run) {
     const signal = AbortSignal.timeout(8000);
     try {
       const backend = this.backend(run.agentId);
-      if (backend?.signature === run.configSignature && backend.runner.recover)
-        await withAbort(
-          () => backend.runner.recover(run.nativeSession, signal),
-          signal,
-        );
+      if (backend?.signature !== run.configSignature || !backend.runner.recover)
+        return;
+      await withAbort(
+        () => backend.runner.recover(run.nativeSession, signal),
+        signal,
+      );
+      this.clearNativeStop(run);
     } catch {
-      // A restarted bridge does not replay a turn or keep a role locked.
+      // Keep the original session ID available for another cancellation.
+    }
+  }
+
+  clearNativeStop(run) {
+    const latest = this.store.get(run.agentId, run.workId);
+    if (
+      latest?.state === "interrupted" &&
+      latest.attempt === run.attempt &&
+      latest.nativeSession === run.nativeSession
+    ) {
+      delete latest.nativeSession;
+      this.store.update(latest, { from: latest.state, occupied: false });
     }
   }
 
@@ -990,7 +1023,7 @@ export class ProjectWork {
   }
 
   prepareWorkspace(run) {
-    if (!run.parentRunId) {
+    if (run.workspaceId === run.workId || !run.parentRunId) {
       for (const dir of [this.root, path.join(this.root, run.agentId)]) {
         if (!fs.lstatSync(dir, { throwIfNoEntry: false }))
           fs.mkdirSync(dir, { mode: 0o700 });
@@ -1193,7 +1226,9 @@ export class ProjectWork {
           );
       let session =
         safe?.configSignature === signature ? safe.session : undefined;
-      resetSession = !!safe && !session;
+      resetSession =
+        (previous && previous.workspaceId !== run.workspaceId) ||
+        (!!safe && !session);
       if (run.deadline) {
         running.executionStartedAt = this.runtime.now();
         if (
@@ -1215,7 +1250,7 @@ export class ProjectWork {
           signal.aborted
         )
           throw error;
-        await stopRunner(runner, running);
+        if (!(await waitForStop(stopRunner(runner, running)))) throw error;
         resetSession = true;
         session = undefined;
         checks.length = 0;
@@ -1238,7 +1273,24 @@ export class ProjectWork {
         this.store.update(running, { from: running.state, occupied: true });
       }
     }
-    if (started) await stopRunner(runner, running);
+    if (started) {
+      const stopping = stopRunner(runner, running);
+      if (!(await waitForStop(stopping))) {
+        this.finish(running, "interrupted", {
+          nativeSession: running.nativeSession,
+        });
+        if (running.nativeSession) {
+          const completion = stopping
+            .then((stopped) => {
+              if (stopped) this.clearNativeStop(running);
+            })
+            .finally(() => this.pendingStops.delete(run.workId));
+          this.pendingStops.set(run.workId, completion);
+          this.runtime.trackWork(completion);
+        }
+        return;
+      }
+    }
     const stopResult = timedOut ? { summary: "工作超时，已停止。" } : {};
     if (signal.aborted || !this.canRun(running))
       return this.finish(running, "stopped", stopResult);
@@ -1294,7 +1346,7 @@ export class ProjectWork {
       done: "工作完成。",
       stopped: "工作已停止。",
       failed: "工作未能完成。",
-      interrupted: "工作已中断。",
+      interrupted: "工作已中断，原目录保留。继续会开启新的工作区。",
     };
     const { candidates = [], ...details } = result;
     const finished = {
@@ -1516,9 +1568,18 @@ async function withAbort(operation, signal) {
   }
 }
 
-async function stopRunner(runner, run) {
+function stopRunner(runner, run) {
+  return Promise.resolve()
+    .then(() => runner.quiesce(run))
+    .then(
+      (stopped) => stopped !== false,
+      () => false,
+    );
+}
+
+function waitForStop(stopping) {
   const signal = AbortSignal.timeout(10000);
-  await withAbort(() => runner.quiesce(run, signal), signal).catch(() => {});
+  return withAbort(() => stopping, signal).catch(() => false);
 }
 
 function observeWorkspace(cwd) {

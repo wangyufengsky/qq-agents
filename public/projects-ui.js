@@ -473,7 +473,7 @@ async function loadProjectWork(
       readable: /\.(txt|md|csv|json|tsv|log|xml|yaml|yml)$/i.test(file.name),
     }));
     panel.innerHTML = `<div class="project-head"><h2>独立工作</h2><span class="pill">${esc(label)}</span></div>
-      <div class="toolbar"><label><input type="checkbox" data-work-enabled ${enabled ? "checked" : ""}> 启用独立工作</label>${latest?.canStop ? `<button type="button" data-work-stop>停止</button>` : ""}</div>
+      <div class="toolbar"><label><input type="checkbox" data-work-enabled ${enabled ? "checked" : ""}> 启用独立工作</label>${latest?.canStop ? `<button type="button" data-work-stop>${latest.state === "interrupted" ? "重试停止" : "停止"}</button>` : ""}</div>
       ${supported ? `<form class="toolbar" data-work-task><input name="instruction" aria-label="工作要求" placeholder="写一句工作要求" maxlength="4000" required ${busy || !enabled ? "disabled" : ""}><button ${busy || !enabled ? "disabled" : ""}>${latest && !latest.historyOnly ? "继续" : "开始"}</button>${latest && !latest.historyOnly && !busy && enabled ? '<button type="submit" data-work-new>从新工作区开始</button>' : ""}</form>` : '<p class="hint">当前后端暂不支持项目工作。</p>'}
       ${running ? '<progress aria-label="项目工作正在进行"></progress>' : ""}
       ${latest?.summary ? `<article><p>${esc(latest.summary)}${latest.resetSession ? " 已新建工作会话。" : ""}</p><div data-work-files></div></article>` : ""}

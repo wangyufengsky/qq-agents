@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -15,7 +18,11 @@ import { semanticInputVersion } from "../src/memory/input-state.mjs";
 import { withExport } from "../src/memory/export.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
-import { projectWorkResult } from "../src/backends/project-work-native.mjs";
+import {
+  nativeProjectWorkRunner,
+  projectWorkResult,
+} from "../src/backends/project-work-native.mjs";
+import { DshProjectWork } from "../src/backends/project-work-dsh.mjs";
 import {
   finalizeMcpOutput,
   toolOutputText,
@@ -30,7 +37,7 @@ async function workFixture(t, run, options = {}) {
   if (options.dsh) cfg.backends[0].type = "dsh";
   cfg.agents[0].files.enabled = true;
   cfg.agents[0].ownerIds = ["30000"];
-  const { runtime, root } = fixture(t, { cfg });
+  const { runtime, root } = fixture(t, { cfg, run: options.model });
   runtime.files = new FileStore(path.join(root, "files"));
   const runner = {
     signature: "test",
@@ -251,6 +258,7 @@ test("restart marks work interrupted, never replays it, and clears the writer", 
             executions++;
             return { summary: "执行完成" };
           },
+          async quiesce() {},
           async recover(session) {
             stopped.push(session);
           },
@@ -1133,23 +1141,26 @@ test("pause or file permission revocation seals a turn even after immediate resu
   }
 });
 
-test("native cancellation is attempted and releases the writer without an exit probe", async (t) => {
+test("an unacknowledged cancellation keeps its session available for explicit retry", async (t) => {
   const began = Promise.withResolvers();
-  let cancelled;
+  const retried = [];
   let calls = 0;
   const f = await workFixture(
     t,
-    ({ cwd }) => {
+    ({ cwd, onSession }) => {
       if (calls++) return { summary: "第二轮完成。" };
       fs.writeFileSync(path.join(cwd, "clock.html"), "partial");
+      onSession("native-stop-fixture");
       began.resolve(cwd);
       return new Promise(() => {});
     },
     {
       runner: {
-        async quiesce(run) {
-          cancelled = run.workId;
-          throw Error("PROVIDER_ALREADY_STOPPED");
+        async quiesce() {
+          if (calls === 1) throw Error("PROVIDER_UNAVAILABLE");
+        },
+        async recover(session) {
+          retried.push(session);
         },
       },
     },
@@ -1158,8 +1169,11 @@ test("native cancellation is attempted and releases the writer without an exit p
   const cwd = await began.promise;
   f.service.stop(f.origin, f.project.id, workId);
   await f.settle();
-  assert.equal(cancelled, workId);
-  assert.equal(f.read().state, "stopped");
+  assert.equal(f.read().state, "interrupted");
+  assert.equal(f.read().canStop, true);
+  const retry = await f.service.stop(f.origin, f.project.id, workId);
+  assert.equal(retry.stopping, false);
+  assert.deepEqual(retried, ["native-stop-fixture"]);
   assert.equal(f.read().canStop, false);
   assert.equal(
     fs.readFileSync(path.join(cwd, "clock.html"), "utf8"),
@@ -1168,6 +1182,240 @@ test("native cancellation is attempted and releases the writer without an exit p
   f.submit("next", { parentRunId: workId });
   await f.settle();
   assert.equal(f.read().state, "done");
+});
+
+async function waitUntil(check) {
+  const deadline = AbortSignal.timeout(20000);
+  while (!check()) await delay(20, undefined, { signal: deadline });
+}
+
+test(
+  "a delayed DSH admission is cancelled on its own session after the project is interrupted",
+  { concurrency: 2 },
+  async (t) => {
+    await Promise.all(
+      ["stop", "recall"].map((action) =>
+        t.test(action, async (t) => {
+          const prompt = Promise.withResolvers();
+          const receipt = Promise.withResolvers();
+          const cancellations = [];
+          const chatTurns = [];
+          const ok = (value) => ({ result: { ok: true, value } });
+          let workSession;
+          const runner = nativeProjectWorkRunner("dsh-local-fixture", (cwd) => {
+            const client = {
+              workspace: {
+                create: async () => ok({ workspace: { workspaceId: "work" } }),
+              },
+              sessions: {
+                create: async ({ sessionId }) => {
+                  workSession = sessionId;
+                  return ok({ sessionId });
+                },
+                prompt: async ({ sessionId }) => {
+                  prompt.resolve(sessionId);
+                  return receipt.promise;
+                },
+              },
+              events: {
+                follow() {},
+                forget() {},
+                async *mux(_args, signal) {
+                  yield {
+                    payload: {
+                      type: "session/snapshot",
+                      sessionId: workSession,
+                      snapshot: {
+                        header: {
+                          id: workSession,
+                          cwd,
+                          agentPreset: "standard",
+                        },
+                        records: [],
+                        projections: {
+                          values: {
+                            inbox: { "next-turn": [], "next-step": [] },
+                          },
+                        },
+                      },
+                    },
+                  };
+                  if (!signal.aborted) await once(signal, "abort");
+                },
+              },
+              async stopSessionWork(id, { signal }) {
+                signal.throwIfAborted();
+                cancellations.push(id);
+              },
+            };
+            return new DshProjectWork(client, cwd);
+          });
+          const f = await workFixture(t, runner.run, {
+            runner,
+            dsh: true,
+            model: async ({ conversation }) => chatTurns.push(conversation),
+          });
+          const { agentId } = f.origin;
+          const conversation = "private:30000";
+          f.runtime.conversations.request = () => ({ queued: true });
+          const archived = f.runtime.memory.bind(agentId).append({
+            conversation,
+            connectionId: "qq-0",
+            kind: "message.received",
+            direction: "in",
+            status: "observed",
+            origin: "live",
+            body: "写时钟",
+            senderId: "30000",
+            messageId: "91001",
+            dedupe: "late-work-request",
+            payload: { trustedInput: true, accountId: "10000" },
+          });
+          const ctx = f.runtime.makeContext(agentId, conversation);
+          f.runtime.contexts.seen(
+            ctx,
+            f.runtime.memory
+              .bind(agentId)
+              .conversation({ conversation }, conversation).items,
+          );
+          const origin = f.service.qqOrigin(ctx, archived.id);
+          const { workId } = f.service.submit(origin, {
+            projectId: f.project.id,
+            instruction: "写时钟",
+            requestId: "late-native-admission",
+          });
+          const id = await prompt.promise;
+          try {
+            if (action === "stop") f.service.stop(origin, f.project.id, workId);
+            else {
+              f.runtime.memory.db
+                .prepare("UPDATE events SET status='recalled' WHERE id=?")
+                .run(archived.id);
+              f.service.recheck();
+            }
+            await f.runtime.wake(agentId, conversation);
+            assert.deepEqual(chatTurns, [conversation]);
+            await waitUntil(
+              () =>
+                f.service.store.get(agentId, workId).state === "interrupted",
+            );
+            const run = f.service.store.get(agentId, workId);
+            assert.equal(run.occupied, false);
+            assert.equal(run.nativeSession, id);
+            assert.deepEqual(cancellations, []);
+          } finally {
+            receipt.resolve(ok({ accepted: true }));
+            await f.settle();
+          }
+          assert.deepEqual(cancellations, [id]);
+          assert.equal(
+            f.service.store.get(agentId, workId).nativeSession,
+            undefined,
+          );
+          assert.deepEqual(f.service.store.get(agentId, workId).artifacts, []);
+        }),
+      ),
+    );
+  },
+);
+
+test("restart continues in a new cwd while the old project process can still write", async (t) => {
+  const f = await workFixture(t, ({ cwd }) => {
+    fs.writeFileSync(path.join(cwd, "clock.html"), "new");
+    return { artifacts: ["clock.html"] };
+  });
+  const { agentId } = f.origin;
+  const { workId: first } = f.submit("first");
+  await f.settle();
+  const previous = f.service.store.get(agentId, first);
+  const oldCwd = f.service.cwd(previous);
+  const workId = randomUUID();
+  const { run } = f.service.store.admit({
+    ...previous,
+    workId,
+    parentRunId: first,
+    requestId: "crashed",
+    state: "queued",
+    occupied: true,
+    deliveryState: "none",
+  });
+  assert(
+    f.service.store.update(
+      { ...run, state: "running" },
+      {
+        from: "queued",
+        occupied: true,
+      },
+    ),
+  );
+  const gate = path.join(f.root, "permit-old-write");
+  const marker = path.join(oldCwd, "late.txt");
+  const worker = path.join(oldCwd, "app-server");
+  fs.writeFileSync(
+    worker,
+    `const fs = require("node:fs");
+    const lines = require("node:readline").createInterface({input: process.stdin});
+    lines.on("line", (line) => {
+      const req = JSON.parse(line);
+      if (req.method === "initialize") console.log(JSON.stringify({id: req.id, result: {}}));
+    });
+    const deadline = setTimeout(() => process.exit(1), 15000);
+    const poll = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(gate)})) return;
+      fs.writeFileSync("late.txt", "old writer");
+      clearInterval(poll);
+      clearTimeout(deadline);
+    }, 15);`,
+  );
+  const launcher = new URL(
+    "../src/backends/project-work-native.mjs",
+    import.meta.url,
+  ).href;
+  const protocol = new URL(
+    "../vendor/local-bridge/codex-rpc.mjs",
+    import.meta.url,
+  ).href;
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { localWorkProcess } from ${JSON.stringify(launcher)};
+    import { CodexRpc } from ${JSON.stringify(protocol)};
+    const {rpc} = localWorkProcess(CodexRpc, {
+      cwd:${JSON.stringify(fs.realpathSync(oldCwd))}, command:process.execPath,
+      args:["app-server"], env:process.env
+    });
+    await rpc.start();
+    process.exit(0);`,
+    ],
+    { stdio: "ignore" },
+  );
+  assert.deepEqual(await once(child, "exit"), [0, null]);
+  assert.equal(fs.existsSync(marker), false);
+  try {
+    const reopened = new ProjectWork(f.runtime, () => f.runner);
+    await reopened.recover();
+    const origin = reopened.consoleOrigin(agentId);
+    const result = reopened.submit(origin, {
+      projectId: f.project.id,
+      parentRunId: workId,
+      instruction: "续作",
+      requestId: "after-bridge-exit",
+    });
+    await f.settle();
+    const continued = reopened.store.get(agentId, result.workId);
+    const newCwd = reopened.cwd(continued);
+    assert.notEqual(newCwd, oldCwd);
+    assert.equal(continued.resetSession, true);
+    assert.equal(continued.state, "done");
+    fs.writeFileSync(gate, "");
+    await waitUntil(() => fs.existsSync(marker));
+    assert.equal(fs.readFileSync(marker, "utf8"), "old writer");
+    assert.equal(fs.existsSync(path.join(newCwd, "late.txt")), false);
+  } finally {
+    if (!fs.existsSync(gate)) fs.writeFileSync(gate, "");
+  }
 });
 
 test("a download may hold the role file lock while one native run finishes", async (t) => {
