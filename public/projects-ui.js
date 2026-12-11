@@ -437,7 +437,15 @@ async function loadProjectWork(panel, agentId, projectId, active, preview) {
     const busy = running || busyElsewhere;
     const label = busyElsewhere
       ? "角色正在处理另一项工作"
-      : status[latest?.state] || "空闲";
+      : (latest?.state === "running" &&
+          {
+            starting: "启动中",
+            submitted: "已提交后端",
+            working: "执行中",
+            reconnecting: "正在恢复工作连接",
+          }[latest.phase]) ||
+        status[latest?.state] ||
+        "空闲";
     const artifactFailures = latest?.artifactFailures ?? [];
     const files = (latest?.artifacts ?? []).map((file) => ({
       ...file,

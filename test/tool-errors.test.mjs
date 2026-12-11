@@ -89,6 +89,8 @@ test("registered project work errors give specific tool recovery guidance", asyn
     PROJECT_WORK_BUSY: /status.*stop/,
     PROJECT_WORK_DISABLED: /不能接收新任务/,
     PROJECT_WORK_BACKEND_UNSUPPORTED: /DSH.*Codex.*Antigravity/,
+    PROJECT_WORK_BACKEND_CANCELLED: /后端已取消/,
+    PROJECT_WORK_BACKEND_FAILED: /后端报告本轮执行失败/,
     PROJECT_WORK_RESULT_INVALID: /结果不完整/,
     PROJECT_WORK_ARTIFACT_LIMIT: /上限/,
     PROJECT_WORK_WORKSPACE_UNVERIFIED: /项目目录无法访问/,

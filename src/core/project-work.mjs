@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { projectWorkTimeoutMs } from "../backends/project-work-native.mjs";
 import { ProjectWorkStore } from "../memory/project-work.mjs";
 import {
   projectWorkBackend,
@@ -52,11 +53,12 @@ const workOutput = z.object({
   summary: z.string().trim().optional().catch(undefined),
   artifacts: z.array(z.unknown()).optional().catch(undefined),
   text: z.string().optional().catch(undefined),
+  presentedPaths: z.array(z.string()).optional(),
   session: z.string().min(1).max(400).optional(),
 });
 
 export class ProjectWork {
-  constructor(runtime, runnerFor, { timeoutMs = 300000 } = {}) {
+  constructor(runtime, runnerFor, { timeoutMs = projectWorkTimeoutMs } = {}) {
     this.runtime = runtime;
     this.store = new ProjectWorkStore(runtime.memory);
     this.runnerFor = runnerFor;
@@ -303,6 +305,12 @@ export class ProjectWork {
       state,
       createdAt,
       finishedAt,
+      startedAt: run.startedAt,
+      firstDisconnectAt: run.firstDisconnectAt,
+      ...(state === "running" && {
+        deadlineAt: run.startedAt + this.timeoutMs,
+        ...this.active.get(workId)?.progress,
+      }),
       summary: run.summary,
       artifacts:
         run.deliveryState === "registered"
@@ -685,7 +693,13 @@ export class ProjectWork {
     if (!this.store.update(running, { from: run.state, occupied: true }))
       return;
     const active = this.active.get(run.workId);
-    if (active) active.run = running;
+    if (active) {
+      active.run = running;
+      active.progress = {
+        phase: "starting",
+        lastActivityAt: running.startedAt,
+      };
+    }
     let timedOut = false;
     const timeout = setTimeout(() => {
       timedOut = true;
@@ -736,6 +750,19 @@ export class ProjectWork {
         inputs,
         instruction: run.instruction,
         signal,
+        timeoutMs: this.timeoutMs,
+        onProgress: (phase) => {
+          if (!active || signal.aborted) return;
+          const now = this.runtime.now();
+          active.progress = { phase, lastActivityAt: now };
+          if (
+            phase === "reconnecting" &&
+            running.firstDisconnectAt === undefined
+          ) {
+            running.firstDisconnectAt = now;
+            this.store.update(running, { from: "running", occupied: true });
+          }
+        },
         onSession: (nativeSession) => {
           signal.throwIfAborted();
           running.nativeSession = nativeSession;
@@ -806,6 +833,8 @@ export class ProjectWork {
       const stopping = unconfirmedStop ?? stopRunner(runner, running);
       if (unconfirmedStop || !(await waitForStop(stopping))) {
         this.finish(running, "interrupted", {
+          errorCode,
+          ...(timedOut && { summary: "工作已超时，尚未确认后端停止。" }),
           nativeSession: running.nativeSession,
         });
         if (running.nativeSession) {
@@ -866,7 +895,9 @@ export class ProjectWork {
                       mentioned(result.text, name),
                   );
               this.finish(running, "done", {
-                candidates,
+                candidates: result.presentedPaths?.length
+                  ? [...new Set([...result.presentedPaths, ...candidates])]
+                  : candidates,
                 changes,
                 checks,
                 summary: safeSummary(result.summary),
@@ -897,8 +928,14 @@ export class ProjectWork {
       failed:
         result.errorCode === "RECALL_SOURCE_NOT_ALLOWED"
           ? "工作区包含受保护或无法核验的输入。"
-          : "工作未能完成。",
-      interrupted: "工作已中断，项目文件已保留。",
+          : ({
+              PROJECT_WORK_BACKEND_CANCELLED: "后端已取消本轮工作。",
+              PROJECT_WORK_BACKEND_FAILED: "后端报告本轮执行失败。",
+              PROJECT_WORK_RESULT_INVALID: "后端返回的交付结果不完整。",
+            }[result.errorCode] ?? "工作未能完成。"),
+      interrupted: result.nativeSession
+        ? "框架未能确认后端已停止，项目文件已保留。"
+        : "工作已中断，项目文件已保留。",
     };
     const { candidates = [], workspace, ...details } = result;
     const finished = {
