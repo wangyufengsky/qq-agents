@@ -116,6 +116,7 @@ export class CodexProjectWork {
           terminal.resolve(params.turn.status);
         }
       } else if (params.turnId === this.turn) {
+        options.onProgress?.("working");
         if (params.item?.type === "agentMessage") output = params.item.text;
         if (
           params.item?.type === "commandExecution" &&
@@ -129,6 +130,7 @@ export class CodexProjectWork {
     this.rpc.on("disconnected", disconnected);
     terminal.promise.catch(() => {});
     try {
+      options.onProgress?.("submitted");
       this.admission = this.rpc.request("turn/start", {
         threadId: this.thread,
         cwd: this.cwd,
@@ -144,8 +146,10 @@ export class CodexProjectWork {
         throw Error("PROJECT_WORK_RESULT_INVALID");
       this.turn = receipt.turn.id;
       for (const message of early) handle(message);
-      if ((await terminal.promise) !== "completed")
-        throw Error("PROJECT_WORK_RESULT_INVALID");
+      const status = await terminal.promise;
+      if (status === "interrupted")
+        throw Error("PROJECT_WORK_BACKEND_CANCELLED");
+      if (status !== "completed") throw Error("PROJECT_WORK_BACKEND_FAILED");
       return projectWorkResult(output, this.thread);
     } finally {
       this.rpc.off("notification", handle);

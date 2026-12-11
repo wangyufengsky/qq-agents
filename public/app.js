@@ -189,6 +189,8 @@ async function api(url, data, method, signal, request = fetch) {
         PROJECT_WORK_REQUEST_CONFLICT:
           "这次提交已登记为另一项任务，请刷新项目后重试。",
         PROJECT_WORK_WORKSPACE_UNVERIFIED: "项目目录无法访问，请检查本机目录。",
+        PROJECT_WORK_BACKEND_CANCELLED: "后端已取消本轮工作，项目文件已保留。",
+        PROJECT_WORK_BACKEND_FAILED: "后端报告本轮执行失败，项目文件已保留。",
         PROJECT_WORK_RESULT_INVALID:
           "执行器没有返回完整结果，请查看项目文件和运行状态。",
         FILE_READ_RANGE_INVALID: "阅读范围无效，请重新打开文件。",

@@ -1,4 +1,6 @@
 // @ts-check
+import { setTimeout as delay } from "node:timers/promises";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inboxItemsOfProjections } from "../../vendor/dsh-qq/dsh-client.js";
 import {
@@ -81,6 +83,28 @@ export async function stopDshProjectWork(client, sessionId, signal, cwd) {
     throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
 }
 
+/**
+ * Follow the same admitted session until its turn ends or the caller stops it.
+ * The mux may close normally when the host recycles a connection.
+ * @param {DshProjectWork["client"]} client
+ * @param {AbortSignal} signal
+ * @param {()=>boolean} dispatched
+ * @param {()=>void} reconnecting
+ */
+async function* followWork(client, signal, dispatched, reconnecting) {
+  for (;;) {
+    try {
+      yield* client.events.mux({}, signal);
+    } catch (error) {
+      if (!dispatched() || signal.aborted) throw error;
+    }
+    signal.throwIfAborted();
+    if (!dispatched()) throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+    reconnecting();
+    await delay(1000, undefined, { signal });
+  }
+}
+
 export class DshProjectWork {
   busyResume = false;
 
@@ -127,7 +151,12 @@ export class DshProjectWork {
       : await this.create(signal);
     this.session = sessionId;
     const prompt = projectWorkPrompt(options);
-    let observing, turn, output;
+    /** @type {number | undefined} */
+    let observing;
+    /** @type {number | undefined} */
+    let turn;
+    /** @type {string | undefined} */
+    let output;
     let dispatched = false;
     const stream = new AbortController();
     const streamSignal = AbortSignal.any([stream.signal, signal]);
@@ -138,18 +167,126 @@ export class DshProjectWork {
       8000,
     );
     this.client.events.follow(sessionId);
+    /** @type {Set<string>} */
+    const presented = new Set();
+    let cursor = -1;
+    const tracking = (/** @type {string} */ phase) =>
+      options.onProgress?.(phase);
+    const accept = (/** @type {any} */ event) => {
+      const { type, data, seq } = event;
+      if (Number.isSafeInteger(seq)) {
+        if (seq <= cursor) return;
+        cursor = seq;
+      }
+      if (type === "turn/start") observing = data.turn;
+      if (
+        type === "user/message" &&
+        observing !== undefined &&
+        turn === undefined &&
+        data.source?.kind === "user" &&
+        data.content?.length === 1 &&
+        data.content[0].type === "text" &&
+        data.content[0].text === prompt
+      )
+        turn = observing;
+      if (type === "turn/end" && data.turn === observing) observing = undefined;
+      if (turn === undefined || data.turn !== turn) return;
+      tracking("working");
+      if (type === "assistant/message" && !data.interrupted)
+        output = data.message.content
+          .filter((/** @type {{type:string}} */ part) => part.type === "text")
+          .map((/** @type {{text:string}} */ part) => part.text)
+          .join("");
+      if (type === "deliverables/presented")
+        for (const file of data.files ?? []) {
+          if (typeof file?.path !== "string") continue;
+          // The host records native absolute paths even for relative presentations.
+          const relative = path.isAbsolute(file.path)
+            ? path.relative(this.cwd, file.path)
+            : file.path;
+          presented.add(relative.split(path.sep).join("/"));
+        }
+      if (type !== "turn/end") return;
+      this.completed = true;
+      if (data.reason?.kind === "aborted")
+        throw Error("PROJECT_WORK_BACKEND_CANCELLED");
+      if (!["completed", "done", "stop"].includes(data.reason?.kind))
+        throw Error("PROJECT_WORK_BACKEND_FAILED");
+      const result = projectWorkResult(
+        output ?? (presented.size ? "" : undefined),
+        sessionId,
+      );
+      return presented.size
+        ? { ...result, presentedPaths: [...presented] }
+        : result;
+    };
     const events = (async () => {
-      for await (const frame of this.client.events.mux({}, streamSignal)) {
+      for await (const frame of followWork(
+        this.client,
+        streamSignal,
+        () => dispatched,
+        () => tracking("reconnecting"),
+      )) {
         const p = frame.payload;
         if (p?.sessionId !== sessionId) continue;
         if (p.type === "stream/error") {
           if (resumed && !dispatched && p.error?.code === "session/not-found")
             throw projectWorkResumeRejected();
+          if (dispatched && p.error?.code !== "session/not-found") {
+            // The client ends its mux after a transient session stream error.
+            tracking("reconnecting");
+            continue;
+          }
           throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
         }
         if (p.type === "session/snapshot") {
-          if (dispatched) throw Error("PROJECT_WORK_RESULT_INVALID");
           const busy = snapshotBusy(p.snapshot, sessionId, this.cwd);
+          if (dispatched) {
+            tracking("reconnecting");
+            let page = p.snapshot;
+            const pages = [page.records];
+            // A reconnect snapshot can be shorter than the missed interval.
+            while (page.hasMore && page.records[0]?.event?.seq > cursor + 1) {
+              const beforeSeq = page.records[0].event.seq;
+              let response;
+              try {
+                response = await this.client.callUnary(
+                  "session/page",
+                  {
+                    address: { kind: "session", sessionId },
+                    beforeSeq,
+                    maxMessages: 64,
+                  },
+                  streamSignal,
+                );
+              } catch (error) {
+                if (streamSignal.aborted) throw error;
+                await delay(1000, undefined, { signal: streamSignal });
+                continue;
+              }
+              page = value(response);
+              if (
+                Array.isArray(page?.records) &&
+                !page.records.length &&
+                !page.hasMore
+              )
+                break;
+              if (
+                !page?.records?.length ||
+                !(page.records[0].event.seq < beforeSeq)
+              )
+                throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
+              pages.push(page.records);
+            }
+            for (const records of pages.reverse()) {
+              for (const { event } of records) {
+                const result = accept(event);
+                if (result) return result;
+              }
+            }
+            tracking(turn === undefined ? "submitted" : "working");
+            continue;
+          }
           if (
             busy ??
             (await sessionBusy(this.client, sessionId, streamSignal, this.cwd))
@@ -161,37 +298,15 @@ export class DshProjectWork {
             }
             throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
           }
+          cursor = p.snapshot.records.at(-1)?.event?.seq ?? -1;
           ready.resolve();
           continue;
         }
         if (!dispatched || p.type !== "session/event") continue;
-        const { type, data } = p.event;
-        if (type === "turn/start") observing = data.turn;
-        if (
-          type === "user/message" &&
-          observing !== undefined &&
-          turn === undefined &&
-          data.source?.kind === "user" &&
-          data.content?.length === 1 &&
-          data.content[0].type === "text" &&
-          data.content[0].text === prompt
-        )
-          turn = observing;
-        if (type === "turn/end" && data.turn === observing)
-          observing = undefined;
-        if (turn === undefined || data.turn !== turn) continue;
-        if (type === "assistant/message" && !data.interrupted)
-          output = data.message.content
-            .filter((/** @type {{type:string}} */ part) => part.type === "text")
-            .map((/** @type {{text:string}} */ part) => part.text)
-            .join("");
-        if (type === "turn/end") {
-          if (!["completed", "done", "stop"].includes(data.reason?.kind))
-            throw Error("PROJECT_WORK_RESULT_INVALID");
-          return projectWorkResult(output, sessionId);
-        }
+        const result = accept(p.event);
+        if (result) return result;
       }
-      throw Error("PROJECT_WORK_RESULT_INVALID");
+      throw Error("PROJECT_WORK_BACKEND_UNSUPPORTED");
     })();
     events.catch((error) => ready.reject(error));
     try {
@@ -219,6 +334,7 @@ export class DshProjectWork {
       signal.throwIfAborted();
       options.onSession?.(sessionId);
       dispatched = true;
+      tracking("submitted");
       // Keep the real admission receipt even when the caller stops waiting.
       this.admission = this.client.sessions.prompt({
         sessionId,

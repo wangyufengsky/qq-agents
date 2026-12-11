@@ -5,11 +5,13 @@ import crossSpawn from "cross-spawn";
 import { stopTree } from "./process-tree.mjs";
 
 /**
- * @typedef {{instruction:string, inputs?:string[], previousSummary?:string, session?:string, signal:AbortSignal, reportCheck:(name:string, exitCode:number)=>void, onSession?:(session:string)=>void}} ProjectWorkOptions
+ * @typedef {{instruction:string, inputs?:string[], previousSummary?:string, session?:string, signal:AbortSignal, onProgress?:(phase:string)=>void, timeoutMs?:number, reportCheck:(name:string, exitCode:number)=>void, onSession?:(session:string)=>void}} ProjectWorkOptions
  * @typedef {{workId:string}} Attempt
  * @typedef {{run:(options:ProjectWorkOptions)=>Promise<ReturnType<typeof projectWorkResult>>, interrupt:()=>void|Promise<void>, close?:()=>Promise<void>}} NativeSession
  * @typedef {{method:string, params?:any}} NativeNotification
  */
+
+export const projectWorkTimeoutMs = 60 * 60 * 1000;
 
 const maxProjectWorkResultBytes = 32 * 1024;
 

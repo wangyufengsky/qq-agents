@@ -2,6 +2,7 @@
 import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
 import {
   ProjectWorkOutput,
+  projectWorkTimeoutMs,
   projectWorkPrompt,
   projectWorkResumeRejected,
 } from "./project-work-native.mjs";
@@ -114,6 +115,7 @@ export class AcpProjectWork {
     const handle = ({ method, params }) => {
       if (method !== "session/update" || params?.sessionId !== this.session)
         return;
+      options.onProgress?.("working");
       const update = params.update;
       if (
         update?.sessionUpdate === "agent_message_chunk" &&
@@ -125,6 +127,7 @@ export class AcpProjectWork {
     this.rpc.on("notification", handle);
     try {
       this.prompting = true;
+      options.onProgress?.("submitted");
       this.admission = this.rpc.request(
         "session/prompt",
         {
@@ -136,11 +139,13 @@ export class AcpProjectWork {
             },
           ],
         },
-        300000,
+        options.timeoutMs ?? projectWorkTimeoutMs,
       );
       const result = await this.admission;
+      if (result?.stopReason === "cancelled")
+        throw Error("PROJECT_WORK_BACKEND_CANCELLED");
       if (result?.stopReason !== "end_turn")
-        throw Error("PROJECT_WORK_RESULT_INVALID");
+        throw Error("PROJECT_WORK_BACKEND_FAILED");
       return output.result(this.session);
     } finally {
       this.prompting = false;

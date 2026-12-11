@@ -223,6 +223,8 @@ function safeFailure(error) {
     PROJECT_WORK_DISABLED: "项目当前不能接收新任务。可查看历史或已有产物。",
     PROJECT_WORK_BACKEND_UNSUPPORTED:
       "检查角色是否使用 DSH、Codex 或 Antigravity，以及该后端是否正常运行。",
+    PROJECT_WORK_BACKEND_CANCELLED: "后端已取消本轮工作，项目文件已保留。",
+    PROJECT_WORK_BACKEND_FAILED: "后端报告本轮执行失败，项目文件已保留。",
     PROJECT_WORK_RESULT_INVALID:
       "执行器结果不完整。先查看工作状态和工作区内已有文件，再决定是否续作。",
     PROJECT_WORK_ARTIFACT_LIMIT:

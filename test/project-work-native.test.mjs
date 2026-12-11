@@ -34,8 +34,12 @@ class FixtureRpc extends EventEmitter {
   async start() {
     return this.capabilities;
   }
-  async request(method, params) {
-    this.calls.push({ method, params });
+  async request(method, params, timeoutMs) {
+    this.calls.push({
+      method,
+      params,
+      ...(timeoutMs !== undefined && { timeoutMs }),
+    });
     return this.handle(method, params);
   }
   update(method, params) {
@@ -139,7 +143,7 @@ test("Codex interrupt waits for the turn receipt and targets only that turn", as
   const adapter = new CodexProjectWork(rpc, cwd);
   const running = assert.rejects(
     adapter.run(workOptions()),
-    /PROJECT_WORK_RESULT_INVALID/,
+    /PROJECT_WORK_BACKEND_CANCELLED/,
   );
   await sent.promise;
   const cancelling = adapter.interrupt();
@@ -169,6 +173,7 @@ test("ACP resumes and cancels the exact session with no bridge MCP", async () =>
   const adapter = new AcpProjectWork(rpc, cwd);
   const running = adapter.run(workOptions({ session: sessionId }));
   await prompting.promise;
+  assert.equal(rpc.calls.at(-1).timeoutMs, 60 * 60_000);
   assert.deepEqual(rpc.calls[0], {
     method: "session/load",
     params: { cwd, mcpServers: [], sessionId },
@@ -354,7 +359,7 @@ test("default registry launches local project processes with the role profiles a
       const run = { ...options, workId: "hold", instruction: "fixture-hold" };
       const interrupted = assert.rejects(
         runner.run(run),
-        /PROJECT_WORK_RESULT_INVALID|CODEX_DISCONNECTED/,
+        /PROJECT_WORK_BACKEND_CANCELLED|CODEX_DISCONNECTED/,
       );
       try {
         while (fs.readFileSync(evidence, "utf8") !== "hold") {
@@ -612,3 +617,98 @@ test("ACP bounds UTF-8 chunks without discarding a described artifact", async ()
     } else assert.deepEqual(result.artifacts, ["clock.html"]);
   }
 });
+
+for (const reason of ["completed", "aborted"])
+  test("DSH reconnects to a dispatched turn ending " + reason, async () => {
+    const submitted = Promise.withResolvers();
+    let connections = 0;
+    let submissions = 0;
+    const id = "session-" + sessionId;
+    const snapshot = (records) => ({
+      payload: {
+        type: "session/snapshot",
+        sessionId: id,
+        snapshot: {
+          header: { id, cwd, agentPreset: "standard" },
+          records,
+          projections: {
+            values: { inbox: { "next-turn": [], "next-step": [] } },
+          },
+        },
+      },
+    });
+    const event = (seq, type, data) => ({ event: { seq, type, data } });
+    const oldMessage = { content: [{ type: "text", text: "old.md" }] };
+    const oldEnd = event(5, "turn/end", {
+      turn: 1,
+      reason: { kind: "completed" },
+    });
+    const progress = [];
+    let missing;
+    const client = {
+      async callUnary(method, { beforeSeq }) {
+        assert.equal(method, "session/page");
+        assert.equal(beforeSeq, 9);
+        return {
+          result: { ok: true, value: { records: missing, hasMore: false } },
+        };
+      },
+      sessions: {
+        prompt: async ({ content }) => {
+          submissions++;
+          submitted.resolve(content);
+          return { result: { ok: true, value: {} } };
+        },
+      },
+      events: {
+        follow() {},
+        forget() {},
+        async *mux() {
+          if (++connections === 1) {
+            yield snapshot([oldEnd]);
+            await submitted.promise;
+            return;
+          }
+          const content = await submitted.promise;
+          const start = (seq, turn) => event(seq, "turn/start", { turn });
+          const input = (seq) =>
+            event(seq, "user/message", { source: { kind: "user" }, content });
+          missing = [
+            start(1, 1),
+            input(2),
+            event(3, "assistant/message", { turn: 1, message: oldMessage }),
+            oldEnd,
+            start(6, 2),
+            input(7),
+            event(8, "deliverables/presented", {
+              turn: 2,
+              files: [{ path: path.resolve(cwd, "clock.html") }],
+            }),
+          ];
+          const page = snapshot([
+            event(9, "turn/end", { turn: 2, reason: { kind: reason } }),
+          ]);
+          page.payload.snapshot.hasMore = true;
+          yield page;
+        },
+      },
+    };
+    const pending = new DshProjectWork(client, cwd).run(
+      workOptions({
+        session: id,
+        signal: AbortSignal.timeout(5000),
+        onProgress: (stage) => progress.push(stage),
+      }),
+    );
+    if (reason === "aborted")
+      await assert.rejects(pending, {
+        message: "PROJECT_WORK_BACKEND_CANCELLED",
+      });
+    else {
+      const result = await pending;
+      assert.deepEqual(result.presentedPaths, ["clock.html"]);
+      assert.equal(result.session, id);
+    }
+    assert.equal(submissions, 1);
+    assert.ok(progress.includes("reconnecting"));
+  });

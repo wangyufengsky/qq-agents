@@ -414,6 +414,41 @@ test("a stopped run keeps files and rejects a late native result", async (t) => 
   assert.equal(f.identity.project(f.project.id).steps.length, 0);
 });
 
+test("an extended work turn stays visible past five minutes and delivers once", async (t) => {
+  const started = Promise.withResolvers();
+  const completed = Promise.withResolvers();
+  const f = await workFixture(t, async ({ cwd, onProgress, timeoutMs }) => {
+    assert.equal(timeoutMs, 60 * 60_000);
+    onProgress("reconnecting");
+    started.resolve(cwd);
+    await completed.promise;
+    onProgress("working");
+    fs.writeFileSync(path.join(cwd, "draft.md"), "finished");
+    fs.writeFileSync(path.join(cwd, "notes.md"), "notes");
+    return { presentedPaths: ["draft.md"], text: "draft.md and notes.md" };
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.submit("long-work");
+  await started.promise;
+  t.mock.timers.tick(13 * 60_000);
+  const status = f.read();
+  assert.equal(status.state, "running");
+  assert.equal(status.phase, "reconnecting");
+  assert.equal(status.deadlineAt - status.startedAt, 60 * 60_000);
+  assert.equal(status.firstDisconnectAt, status.lastActivityAt);
+  completed.resolve();
+  await f.settle();
+  assert.equal(f.read().state, "done");
+  assert.deepEqual(
+    f
+      .read()
+      .artifacts.map((x) => x.name)
+      .sort(),
+    ["draft.md", "notes.md"],
+  );
+  assert.equal(f.read().firstDisconnectAt, status.firstDisconnectAt);
+});
+
 test("expiry stops the attempt and registers a distinct timeout result", async (t) => {
   const f = await workFixture(
     t,
