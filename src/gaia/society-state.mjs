@@ -166,7 +166,7 @@ export function requireRecipient(ctx, agentId) {
   return recipient;
 }
 
-/** @param {State & {requestId?:string}} ctx @param {string} type @param {{target:string,members?:string[],publicPlace?:string|null,cause?:number|null,root?:number|null,payload?:Record<string,unknown>}} data */
+/** @param {Pick<State,"db"|"now"> & {requestId?:string}} ctx @param {string} type @param {{target:string,members?:string[],publicPlace?:string|null,cause?:number|null,root?:number|null,payload?:Record<string,unknown>}} data */
 export function fact(
   ctx,
   type,

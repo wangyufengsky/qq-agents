@@ -35,6 +35,8 @@ import {
 } from "../src/gaia/astral-npc-model.mjs";
 import { validateConfig } from "../src/core/config.mjs";
 import { astralChronicle } from "../src/gaia/astral-town.mjs";
+import standManifest from "../src/gaia/packs/flower-stand.json" with { type: "json" };
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
 import { createCultivatedGardenService } from "../src/gaia/ecology-garden-runtime.mjs";
 import {
@@ -167,6 +169,264 @@ function setup(t, { sponsor, rain, draft, thirdManager, run, subject } = {}) {
     seeMerchant,
   };
 }
+
+const standKit = { packId: "flower-stand", version: 1 };
+async function displayStand(t, { flowers = true, sponsor = false } = {}) {
+  const f = setup(t, { sponsor });
+  f.advance(8 * HOUR);
+  const { db } = f.world();
+  installWorldPack(f.world(), standManifest);
+  if (flowers) {
+    withImmediateTransaction(db, () =>
+      addGardenHarvest(db, {
+        cropId: "strawberry",
+        plantedBy: a,
+        quality: "normal",
+        quantity: 3,
+        harvestedAt: 0,
+      }),
+    );
+    for (let n = 0; n < 3; n++)
+      assert.equal(
+        (await f.interact(a, "feed", undefined, "tail-bird")).status,
+        "succeeded",
+      );
+  }
+  const materials = await f.act(a, { action: "materials.claim", ...standKit });
+  assert.equal(materials.status, "succeeded");
+  const stand = await f.act(a, {
+    action: "item.craft",
+    ...standKit,
+    recipeId: "flower-stand",
+    name: "风铃木花架",
+  });
+  assert.equal(stand.status, "succeeded");
+  assert.equal((await f.move(a, "tide-market/seed-shop")).status, "succeeded");
+  const place = (placement, expectedVersion) =>
+    f.act(a, {
+      action: "item.place",
+      target: stand.target,
+      placement,
+      expectedVersion,
+    });
+  const shown = await place("public", stand.version);
+  assert.equal(shown.status, "succeeded");
+  const view = async (who = a) =>
+    (await f.call(who, "gaia_observe", { detail: "l1", focus: "society" }))
+      .society;
+  const answer = (loan, decision = "accept") => ({
+    action: "stand.respond",
+    target: loan.id,
+    expectedVersion: loan.version,
+    decision,
+    requestId: randomUUID(),
+  });
+  return { ...f, place, shown, stand, view, answer };
+}
+
+test("flower stand lending follows actual display, private consent, restart and world time", async (t) => {
+  const f = await displayStand(t);
+  const hello = await f.talk(a, "早呀");
+  const { standLoan: loan } = hello;
+  assert.ok(loan, JSON.stringify(hello));
+  assert.equal(loan.sourceSeq, f.shown.eventSeq);
+  assert.equal(loan.itemId, f.stand.target);
+  assert.equal((await f.view()).standLoans[0].canRespond, true);
+  assert.deepEqual((await f.view(b)).standLoans, []);
+  for (let i = 1; i < 10; i++)
+    assert.equal((await f.talk(a, "早呀")).standLoan, undefined);
+  const accept = f.answer(loan);
+  assert.equal((await f.act(b, accept)).status, "rejected");
+  const accepted = await f.act(a, accept);
+  assert.equal(accepted.change, "accepted");
+  assert.deepEqual(await f.act(a, accept), accepted);
+  const borrowed = (await f.view()).items.find((i) => i.id === loan.itemId);
+  assert.equal(borrowed.loaned, true);
+  assert.equal(borrowed.placeId, f.island);
+  const scene = astralWorld(f.runtime).places.find((p) => p.id === f.island);
+  assert.equal(scene.flowerShow.untilMs, loan.untilMs);
+  assert.ok(!JSON.stringify(scene).includes(loan.id));
+  assert.equal((await f.place("stored", borrowed.version)).status, "rejected");
+  await f.move(b, "tide-market/seed-shop");
+  assert.equal(
+    (
+      await f.act(a, {
+        action: "item.offer",
+        recipient: b,
+        target: loan.itemId,
+        expectedVersion: borrowed.version,
+      })
+    ).status,
+    "rejected",
+  );
+  const publicView = await f.call(b, "gaia_observe", { detail: "l0" });
+  assert.equal(publicView.seen.flowerShow.untilMs, loan.untilMs);
+  assert.ok(!JSON.stringify(publicView).includes(loan.id));
+  f.runtime.gaia.close();
+  f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+  f.advance(loan.untilMs - 1);
+  assert.equal((await f.view()).standLoans[0].state, "accepted");
+  f.advance(loan.untilMs);
+  const after = await f.view();
+  assert.equal(after.standLoans[0].state, "returned");
+  const back = after.items.find((i) => i.id === loan.itemId);
+  assert.equal(back.placeId, f.island);
+  assert.equal(back.owned, true);
+  assert.ok(!back.loaned);
+  assert.deepEqual(await f.act(a, accept), accepted);
+  assert.equal((await f.place("stored", back.version)).status, "succeeded");
+  const history = await f.call(a, "gaia_observe", {
+    history: { itemId: loan.itemId },
+  });
+  assert.deepEqual(
+    history.events
+      .filter((e) => e.type.startsWith("society.stand."))
+      .map((e) => e.type),
+    [
+      "society.stand.returned",
+      "society.stand.accepted",
+      "society.stand.requested",
+    ],
+  );
+  for (let day = 2; day <= 4; day++) {
+    f.advance(day * DAY + 8 * HOUR);
+    // During sea fog the keeper moves to shelter.
+    const { anchor } = await f.seeMerchant(a);
+    await f.move(a, "tide-market/" + anchor);
+    assert.equal((await f.talk(a, "早呀")).status, "succeeded");
+  }
+  assert.ok(
+    !(await f.seeMerchant(a)).relationship.memories.some((m) =>
+      m.fact.includes("归还"),
+    ),
+  );
+  assert.match((await f.talk(a, "还记得花架吗？")).message, /归还/);
+  assert.doesNotMatch((await f.talk(b, "花架呢？")).message, /归还/);
+});
+
+test("flower stand talk is not consent even with an optional NPC reply and a late withdrawal", async (t) => {
+  const f = await displayStand(t, { sponsor: true });
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(a));
+  adapter.config = { type: "openai", model: "fixture-model" };
+  let calls = 0;
+  adapter.request = async () => {
+    calls++;
+    return {
+      choices: [
+        { message: { content: '{"type":"say","text":"我已经拿到了。"}' } },
+      ],
+    };
+  };
+  const requestId = randomUUID();
+  const talk = await f.talk(a, "聊聊花架吧", requestId);
+  assert.ok(talk.standLoan);
+  await runAstralNpcTurn(f.runtime, f.world());
+  assert.equal(calls, 1);
+  assert.deepEqual(await f.talk(a, "聊聊花架吧", requestId), talk);
+  const view = await f.view();
+  assert.equal(view.standLoans[0].state, "requested");
+  assert.ok(!view.items.find((i) => i.id === talk.standLoan.itemId).loaned);
+  f.world()
+    .db.prepare(
+      "UPDATE society_event_audiences SET public_place=NULL WHERE seq=?",
+    )
+    .run(f.shown.eventSeq);
+  assert.equal((await f.seeMerchant(a)).news, undefined);
+  assert.equal((await f.act(a, f.answer(talk.standLoan))).status, "rejected");
+});
+
+test("flower stand request can be declined, withdrawn or recalled without a second request", async (t) => {
+  for (const choice of ["decline", "withdraw", "recall", "away"]) {
+    const f = await displayStand(t);
+    const { standLoan: loan } = await f.talk(a, "你好");
+    assert.ok(loan);
+    const stage = (await f.seeMerchant(a)).relationship.stage;
+    if (choice === "withdraw" || choice === "away") {
+      if (choice === "withdraw") await f.place("stored", f.shown.version);
+      else
+        f.world()
+          .db.prepare("UPDATE astral_npcs SET activity='away' WHERE id=?")
+          .run(merchant);
+      assert.equal((await f.view()).standLoans[0].state, "canceled");
+      assert.equal((await f.act(a, f.answer(loan))).status, "rejected");
+    } else if (choice === "decline") {
+      assert.equal(
+        (await f.act(a, f.answer(loan, "decline"))).change,
+        "declined",
+      );
+      assert.equal((await f.seeMerchant(a)).relationship.stage, stage);
+    } else {
+      const accepted = await f.act(a, f.answer(loan));
+      const undo = {
+        action: "stand.recall",
+        target: loan.id,
+        expectedVersion: accepted.version,
+        requestId: randomUUID(),
+      };
+      const back = await f.act(a, undo);
+      assert.equal(back.change, "returned");
+      assert.deepEqual(await f.act(a, undo), back);
+    }
+    assert.equal((await f.talk(a, "回头见")).standLoan, undefined);
+    assert.equal(
+      f.world().db.prepare("SELECT count(*) n FROM property_garden_loans").get()
+        .n,
+      0,
+    );
+    await f.runtime.close();
+  }
+});
+
+test("flower stand news travels once at a meeting and ends when the original display is withdrawn", async (t) => {
+  const f = await displayStand(t, { flowers: false });
+  const chef = "pastry-chef";
+  const result = await f.talk(a, "花架？");
+  assert.equal(result.standLoan, undefined);
+  assert.match(result.message, /木花架/);
+  const db = f.world().db;
+  const source = () =>
+    db
+      .prepare(
+        "SELECT npc_id,via FROM astral_npc_news_heard WHERE news_seq=? ORDER BY npc_id",
+      )
+      .all(f.shown.eventSeq);
+  assert.deepEqual(
+    source().map((row) => row.npc_id),
+    [merchant],
+  );
+  db.prepare("INSERT OR REPLACE INTO ecology_garden_events VALUES(1,?)").run(
+    JSON.stringify({
+      id: "fixture-rain",
+      name: "阵雨",
+      status: "open",
+      kind: "weather_flip",
+      effect: { kind: "weather_flip", hour: 15 },
+      targetWeather: { kind: "drizzle", label: "小雨", growthRate: 1 },
+    }),
+  );
+  f.advance(15 * HOUR + 30_000);
+  await f.move(a, "tide-market/tea-stall");
+  const chefView = async () =>
+    (await f.call(a, "gaia_observe", { detail: "l1", focus: "npc" })).npcs.find(
+      (n) => n.id === chef,
+    ).news;
+  const sourceNews = (await chefView()).find(
+    (n) => n.eventSeq === f.shown.eventSeq,
+  );
+  assert.match(sourceNews?.heardFrom ?? "", /掌柜/);
+  assert.ok(sourceNews.heardAt >= 15 * HOUR);
+  assert.match(
+    (await f.interact(a, "talk", undefined, chef)).message,
+    /听.*掌柜.*木花架/,
+  );
+  assert.ok(!source().some((row) => row.npc_id === "post-keeper"));
+  assert.equal((await f.place("stored", f.shown.version)).status, "succeeded");
+  assert.ok(!(await chefView()).some((n) => n.eventSeq === f.shown.eventSeq));
+  assert.doesNotMatch(
+    (await f.interact(a, "talk", undefined, chef)).message,
+    /木花架/,
+  );
+});
 
 test("market brief survives leaving the island and changing conversations", async (t) => {
   const f = setup(t);

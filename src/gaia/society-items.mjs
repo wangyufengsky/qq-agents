@@ -1,4 +1,5 @@
 // @ts-check
+import { noticeStand } from "./stand-loans.mjs";
 import {
   ownerForBoundAvatar,
   propertyPrincipalForAvatar,
@@ -310,6 +311,8 @@ export function itemAction(ctx, args) {
       { ...item, placement: "public", place_id: actor.place },
       args.placement === "public" ? "placed" : "stored",
     );
+    if (args.placement === "public" && item.item_type === "flower-stand")
+      noticeStand(ctx, eventSeq);
     return { target: item.id, eventSeq, version: revision(db, item) };
   }
   if (item.placement !== "public") deny();
@@ -398,13 +401,14 @@ export function itemsView(ctx, itemAfter) {
   const items = (extra ? itemRows.slice(0, -1) : itemRows).map(
     (/** @type {any} */ i) => {
       const holders = i.loaned ? [] : uses(ctx, i);
+      const offsite = i.loaned && i.item_type !== "flower-stand";
       return {
         id: i.id,
         kind: i.item_type,
         version: i.version,
-        placement: i.loaned ? "stored" : i.placement,
+        placement: offsite ? "stored" : i.placement,
         owned: i.owner === owner,
-        placeId: !i.loaned && i.placement === "public" ? i.place_id : null,
+        placeId: !offsite && i.placement === "public" ? i.place_id : null,
         useLimit: i.use_limit,
         occupied: holders.length,
         using: holders.includes(actor.avatar),

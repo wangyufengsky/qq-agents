@@ -90,6 +90,7 @@ export function societySnapshotStillVisible(current, prior) {
   if (prior.residents.some(({ id }) => !residents.has(id))) return false;
   for (const key of /** @type {const} */ ([
     "careRequests",
+    "standLoans",
     "appointments",
     "activities",
     "invitations",

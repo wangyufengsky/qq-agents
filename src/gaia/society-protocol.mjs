@@ -87,6 +87,12 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   }),
   existing("care.cancel"),
   z.strictObject({
+    ...target,
+    action: z.literal("stand.respond"),
+    decision: z.enum(["accept", "decline"]),
+  }),
+  existing("stand.recall"),
+  z.strictObject({
     ...base,
     action: z.literal("appointment.propose"),
     recipient: agent,

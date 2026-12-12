@@ -639,6 +639,7 @@ export function createAstralPlace({
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
       place.blueprint?.grid && place.season?.label,
       place.gathering?.label,
+      place.flowerShow?.label,
       place.blueprint?.grid && { low: "退潮", high: "涨潮" }[place.tide],
       place.blueprint?.grid &&
         { "sea-fog": "海雾晨", "after-rain": "雨后晴光", meteors: "流星夜" }[

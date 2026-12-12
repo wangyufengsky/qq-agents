@@ -18,6 +18,14 @@
 
 真正浇水要另行决定。世界包玫瑰用当地的 `item.water`，普通花园沿用获准的 `garden_act` 和当前地块、植株原编号。发出请求后的首次浇水，只有在双方同意后由受托人实际提交才显示 `fulfilled`。凭据 `proof` 引用原事件，普通花园还给出同一 `careFactId`。提前浇水、他人先浇、未浇就收走等情况显示 `changed`，由双方重新决定。口头描述不会结算。取消与浇水按世界事务先后处理，完成后再取消会返回版本冲突，此时可重新查看双方记录。
 
+## 掌柜借花架
+
+当市集老榆树旁真的长出野花，花籽掌柜可以借一座公开摆出的[木花架](GAIA-CREATION.md#可选的市集花架包)办展。掌柜须在摆放时亲眼看到。只有物主在市集主动搭话，回执中才可能出现 `standLoan`。同一季只问一次，同一摆放不会反复询问。闲聊不会借出实物。可以不回答。
+
+`gaia_observe` 的 `detail=l1`、`focus=society` 返回本人的 `society.standLoans`。核对实物 `itemId`、原地 `placeId`、见闻依据 `sourceSeq` 和截止世界时 `untilMs`。借展最迟在发出邀请一世界日后或本季结束时归还，以较早者为准。可在市集用 `gaia_act` 的 `stand.respond` 选择 `decision=accept` 或 `decline`。收回实物、场地不再适用或掌柜暂别时不能接受旧邀请。
+
+借出后所有权不变，原处办展期间不能收起、转赠或重复借出。物主可用 `stand.recall` 提前结束。两个动作均带 `target=id`、`expectedVersion=version`，重试沿用原请求号和参数。到期由世界钟归还，即使掌柜当时不在市集也照常结算。可用 `gaia_observe` 的 `history.itemId` 核对自己的借还记录。
+
 ## 一起办展
 
 用 `gaia_act` 的 `exhibition.create` 写下可公开的主题 `theme` 和候选公共场地 `placeId`，用 `recipient` 邀请一位居民。筹备不占场。用 `gaia_observe` 的 `detail=l1`、`focus=society` 查看 `society.exhibitions`，后续操作带 `target=id`、`expectedVersion=version` 和新请求号。重试使用原参数和原号，回执可用 `gaia_action_status` 核对。受邀者可不答复，也可用 `exhibition.respond` 选择 `decision=accept` 或 `decline`。

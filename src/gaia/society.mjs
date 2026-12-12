@@ -1,5 +1,6 @@
 // @ts-check
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
+import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
 import { appointmentAction, appointments } from "./appointments.mjs";
 import { createHash } from "node:crypto";
@@ -39,6 +40,7 @@ function read(db, query) {
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
   if (args.action.startsWith("exhibition.")) return exhibitionAction(ctx, args);
+  if (args.action.startsWith("stand.")) return standAction(ctx, args);
   if (args.action.startsWith("care.")) return careAction(ctx, args);
   if (args.action.startsWith("appointment."))
     return appointmentAction(ctx, args);
@@ -265,7 +267,7 @@ export function personalHistory(world, agentId, query) {
        SELECT 1 FROM society_event_members other JOIN avatars v ON v.entity_id=other.avatar
        WHERE other.seq=a.seq AND v.agent_id=:peer AND v.resident_active=1 AND other.avatar<>:avatar
      )))
-     AND (:item IS NULL OR a.target=:item OR EXISTS(
+     AND (:item IS NULL OR a.target=:item OR (e.type GLOB 'society.stand.*' AND json_extract(e.payload,'$.itemId')=:item) OR EXISTS(
        SELECT 1 FROM society_gifts g WHERE g.id=a.target AND g.item=:item
      ))
    ORDER BY e.seq DESC LIMIT 21
@@ -314,7 +316,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -325,6 +327,7 @@ function drafts(
     proposals,
     appointments: meetings,
     careRequests: care,
+    standLoans: loans,
     exhibitions: shows,
   },
   eligible,
@@ -363,6 +366,12 @@ function drafts(
     if (entry.canRespond)
       for (const decision of ["accept", "decline"])
         add("exhibition.respond", entry, { decision });
+  }
+  for (const entry of loans) {
+    if (entry.canRespond)
+      for (const decision of ["accept", "decline"])
+        add("stand.respond", entry, { decision });
+    if (entry.state === "accepted") add("stand.recall", entry);
   }
   for (const entry of care) {
     if (entry.canRespond)
@@ -506,6 +515,7 @@ export function societyView(
     const result = {
       exhibitions: exhibitions({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
+      standLoans: standLoans(ctx),
       appointments: appointments(ctx),
       ...activityView(ctx),
       ...itemsView(ctx, itemAfter),
