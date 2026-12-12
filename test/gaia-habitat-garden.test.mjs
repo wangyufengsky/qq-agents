@@ -1281,3 +1281,87 @@ test("native and compatible gifts archive once after receipt and export only pro
   assert.equal(inline().length, 0);
   assert.equal((await streamed()).length, 0);
 });
+
+for (const allowed of [true, false])
+  test(
+    "garden watering request preserves the helper's existing access: " +
+      allowed,
+    async (t) => {
+      const { runtime, garden } = setup(
+        t,
+        (settings, r) => {
+          if (allowed)
+            settings.roles[recipient.id] = r.home.generation(recipient.id);
+        },
+        true,
+      );
+      runtime.syncGaia();
+      const author = registerGardenTurn(
+        t,
+        runtime,
+        context(runtime, gardener.id, "@subject"),
+      );
+      const friend = registerGardenTurn(
+        t,
+        runtime,
+        context(runtime, recipient.id, "@subject"),
+      );
+      const planted = action(
+        runtime,
+        "care-seed",
+        { kind: "plant", plot: 1, cropId: "clover" },
+        gardener,
+      );
+      const call = (ctx, action, params) =>
+        runtime.callTool(ctx, "gaia_act", {
+          action,
+          requestId: randomUUID(),
+          ...params,
+        });
+      const requests = async (ctx) =>
+        (await runtime.callTool(ctx, "gaia_observe", { detail: "full" }))
+          .society.careRequests;
+      const ask = await call(author, "care.request", {
+        plantId: "garden-plant:" + planted.plantId,
+        recipient: recipient.id,
+      });
+      assert.equal(ask.status, "succeeded");
+      const [pending] = await requests(friend);
+      assert.equal(pending.canRespond, true);
+      const accepted = await call(friend, "care.respond", {
+        target: pending.id,
+        expectedVersion: pending.version,
+        decision: "accept",
+      });
+      assert.equal(accepted.status, "succeeded");
+      const request = {
+        kind: "water",
+        args: { plantId: planted.plantId, plot: 1 },
+        requestId: "care-water",
+      };
+      const water = () => runtime.callTool(friend, "garden_act", request);
+      if (!allowed) {
+        await assert.rejects(water(), /GARDEN_ROLE_UNAVAILABLE/);
+        assert.equal((await requests(author))[0].state, "accepted");
+        action(runtime, "another-water", { kind: "water", ...request.args });
+        assert.equal((await requests(friend))[0].state, "changed");
+        return;
+      }
+      const receipt = await water();
+      assert.ok(receipt.careFactId);
+      const service = await observeGardenService(runtime, friend);
+      const replay = await call(friend, "use-service", {
+        target: service.id,
+        operation: "garden_act",
+        expectedVersion: service.version,
+        requestId: request.requestId,
+        parameters: { kind: request.kind, args: request.args },
+      });
+      assert.equal(replay.replayed, true);
+      assert.equal(garden.turnUsed(recipient.id, friend.turnId), 1);
+      const [item] = await requests(author);
+      assert.equal(item.state, "fulfilled");
+      assert.equal(item.proof.careFactId, receipt.careFactId);
+      assert.deepEqual((await requests(friend))[0].proof, item.proof);
+    },
+  );

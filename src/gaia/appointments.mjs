@@ -5,6 +5,8 @@ import {
   fact,
   outputId,
   requireRecipient,
+  resident,
+  memberRevisions,
 } from "./society-state.mjs";
 import {
   astralAvatarPosition,
@@ -15,33 +17,9 @@ import {
 /** @typedef {{placeId:string,fromMs:number,untilMs:number}} Slot */
 /** @typedef {{id:string,version:number,pair:string[],pending?:Slot & {by:string},confirmed?:Slot & {seq:number,agreedAt:number,epochs:number[],present:boolean[]},ended?:"declined"|"canceled"}} Meeting */
 
-// Each revision is already a private society fact. Only the two bound
-// avatars can see it; no appointment scheduler or second ledger is needed.
 /** @param {Context} ctx @param {string} [id] @returns {(Meeting & {root:number})[]} */
-function latest({ db, actor }, id) {
-  return db
-    .prepare(
-      `SELECT a.root_seq AS root,e.payload,max(e.seq)
-    FROM society_event_members m JOIN society_event_audiences a USING(seq) JOIN events e USING(seq)
-    WHERE m.avatar=? AND e.type LIKE 'society.appointment.%' AND (? IS NULL OR a.target=?)
-    GROUP BY a.root_seq ORDER BY max(e.seq) DESC`,
-    )
-    .all(actor.avatar, id ?? null, id ?? null)
-    .map((/** @type {any} */ r) => ({
-      ...JSON.parse(r.payload),
-      root: r.root,
-    }));
-}
-
-/** @param {Context} ctx @param {string} avatar */
-function resident({ db }, avatar) {
-  return db
-    .prepare(
-      `SELECT a.agent_id AS id,a.visit_epoch AS epoch,e.place_id AS place
-    FROM avatars a JOIN entities e ON e.id=a.entity_id
-    WHERE a.entity_id=? AND a.resident_active=1 AND a.agent_id NOT LIKE 'retired:%'`,
-    )
-    .get(avatar);
+function latest(ctx, id) {
+  return memberRevisions(ctx, "appointment", id);
 }
 
 /** @param {Context} ctx @param {Slot} slot */
