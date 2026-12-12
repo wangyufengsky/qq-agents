@@ -1,4 +1,11 @@
 // @ts-check
+import {
+  teaView,
+  canReserve,
+  reserveTea,
+  tasteTea,
+  proposeTradition,
+} from "./pavilion-tea.mjs";
 import { HomeStore } from "../home/store.mjs";
 import { publicBlueprintKey } from "./astral-topology-store.mjs";
 import {
@@ -302,7 +309,9 @@ function startActivity(ctx, args) {
       .get(place, pack.digest)
   )
     return deny();
+  if (args.teaBatch) reserveTea(ctx, args.teaBatch, activity.durationMs);
   const result = activityAction(ctx, {
+    teaBatch: args.teaBatch,
     action: "activity.create",
     requestId: args.requestId,
     kind: activity.kind,
@@ -356,6 +365,12 @@ function execute(ctx, args) {
       return managePavilion(ctx, args);
     case "construct.propose":
       return propose(ctx, args);
+    case "construct.taste":
+      return tasteTea(ctx, args);
+    case "construct.cancelTea":
+      return activityAction(ctx, args);
+    case "construct.tradition":
+      return proposeTradition(ctx, args.target);
     case "construct.activity":
       return startActivity(ctx, args);
     default:
@@ -526,6 +541,7 @@ export function creationScenesView(world, agentId) {
       .filter((entry) => placeKey(pack, entry.spaceId) === actor.place)
       .map((entry) => ({ ...entry, packId: pack.id, version: pack.version })),
   );
+  const tea = teaView({ ...ctx, actor });
   const live = proposals.filter(
     (p) => p.status === "open" && p.dueMs > ctx.now,
   );
@@ -540,13 +556,24 @@ export function creationScenesView(world, agentId) {
           durationMs: 300_000,
         })),
         ...actions,
+        ...(tea?.actions ?? []),
         ...(pavilion?.open !== false && !activityPlaceOccupied(ctx, actor.place)
-          ? activities.map(({ packId, version, id }) => ({
-              action: "construct.activity",
-              packId,
-              version,
-              activityId: id,
-            }))
+          ? activities.flatMap(({ packId, version, id, durationMs }) => {
+              const start = {
+                action: "construct.activity",
+                packId,
+                version,
+                activityId: id,
+              };
+              return [
+                start,
+                ...(tea?.enabled
+                  ? tea.stock
+                      .filter((item) => canReserve(item, ctx.now + durationMs))
+                      .map((item) => ({ ...start, teaBatch: item.batch }))
+                  : []),
+              ];
+            })
           : []),
         ...live.flatMap((proposal) => [
           ...(proposal.canVote
@@ -573,6 +600,7 @@ export function creationScenesView(world, agentId) {
     spaces,
     activities,
     availableActions,
+    ...(tea && { tea }),
     ...(plans && { pavilionPlans: plans }),
     ...(pavilion && { pavilion }),
   };

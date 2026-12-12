@@ -267,10 +267,17 @@ test("subject discovery and intention feedback distinguish saving from automatic
     assert.match(observe.description, /history\.itemId/);
     assert.match(observe.description, /standLoans/);
     assert.match(observe.description, /pavilionPlans/);
+    assert.match(observe.description, /pastryDonation/);
     for (const action of [
       "construct.design",
       "construct.sponsor",
       "construct.manage",
+      "donate",
+      "harvestIds",
+      "teaBatch",
+      "construct.taste",
+      "construct.cancelTea",
+      "construct.tradition",
     ]) {
       assert.ok(act.description.includes(action));
       assert.ok(JSON.stringify(act.inputSchema).includes(action));

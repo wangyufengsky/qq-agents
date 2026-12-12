@@ -27,11 +27,14 @@ const publicTypes = new Map([
   ["society.activity.created", "公开聚会开始招募"],
   ["society.activity.started", "公开聚会开始"],
   ["society.activity.completed", "公开聚会结束"],
+  ["society.activity.canceled", "公开聚会已取消"],
   ["society.activity.expired", "公开聚会到期"],
   ["society.exhibition.opened", "展览开放"],
   ["society.exhibition.ended", "展览结束"],
   ["creation.space.built", "公共空间建成"],
   ["creation.pavilion.managed", "花亭经营变更"],
+  ["creation.tea.shared", "两位居民共享花亭点心"],
+  ["creation.tea.tradition", "居民提议延续花亭茶会"],
   ["society.item.placed", "物品公开摆放"],
   ["society.item.stored", "物品收回"],
   ["creation.item.planted", "种下作品"],
@@ -143,7 +146,7 @@ function community(db, q, shows) {
     // One gathering may produce several keepsakes with the same origin.
     const root = JSON.stringify([
       place,
-      show?.id ?? row.root_seq,
+      type === "creation.tea.shared" ? seq : (show?.id ?? row.root_seq),
       kind === "item" ? row.target : null,
     ]);
     const source = publicTypes.get(type) ?? "公共记录";

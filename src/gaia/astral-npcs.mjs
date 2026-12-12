@@ -1,4 +1,5 @@
 // @ts-check
+import { bake } from "./pavilion-tea.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
@@ -198,7 +199,16 @@ export const npcInteraction = z
     action: z.literal("npc.interact"),
     requestId: z.string().regex(worldRequestIdPattern),
     target: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
-    operation: z.enum(["talk", "reserve", "buy", "collect", "feed", "taste"]),
+    operation: z.enum([
+      "talk",
+      "reserve",
+      "buy",
+      "collect",
+      "feed",
+      "taste",
+      "donate",
+    ]),
+    harvestIds: z.array(z.uuid()).length(3).optional(),
     text: z.string().trim().min(1).max(160).optional(),
     vendorVisitId: z.number().int().positive().optional(),
     intentId: z
@@ -207,7 +217,10 @@ export const npcInteraction = z
       .optional(),
   })
   .refine(
-    ({ operation, text, intentId, target, vendorVisitId }) =>
+    ({ operation, text, intentId, target, vendorVisitId, harvestIds }) =>
+      (operation === "donate"
+        ? target === "pastry-chef" && Boolean(harvestIds)
+        : !harvestIds) &&
       (text === undefined || operation === "talk") &&
       (intentId === undefined || operation === "reserve") &&
       (vendorVisitId === undefined ||
@@ -2195,6 +2208,29 @@ export function npcInteractionResult(
     return reject("GARDEN_PAUSED");
   if (turnId && gardenTurnUsed(db, agent, turnId) >= settings.turnLimit)
     return reject("GARDEN_TURN_LIMIT");
+  if (operation === "donate" && action.harvestIds) {
+    if (
+      !agentId ||
+      !turnId ||
+      npc.anchor !== "pastry-shop" ||
+      npc.activity !== "trade"
+    )
+      return reject("GAIA_TARGET_UNAVAILABLE");
+    const result = bake(
+      db,
+      at,
+      owner,
+      requestId,
+      action.harvestIds,
+      astralSeason(at).snack,
+    );
+    if (result.reason) return reject(result.reason);
+    return {
+      ...result,
+      status: /** @type {const} */ ("succeeded"),
+      npcTurn: turnId,
+    };
+  }
   if (operation === "feed") {
     const forage = entry.forage;
     if (!forage || !npcCanFeed(npc)) return reject("GAIA_TARGET_UNAVAILABLE");

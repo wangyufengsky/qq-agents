@@ -1,4 +1,5 @@
 // @ts-check
+import { donationTerms } from "./pavilion-tea.mjs";
 import { createHash } from "node:crypto";
 import { areaKind } from "../../public/home-space/area-kinds.mjs";
 import { offerGardenCareExperience } from "./experience.mjs";
@@ -35,7 +36,7 @@ import { localAstralView } from "./observe-compact.mjs";
 /** @typedef {import("../core/runtime.mjs").Runtime} Runtime */
 /** @typedef {ReturnType<import("./embodiment.mjs").Embodiment["observe"]>} LocalView */
 /** @typedef {NonNullable<ReturnType<typeof service>>} Service */
-/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[],roomKnocks?:{guestAgentId:string,knockId:string}[]}} HabitatView */
+/** @typedef {{worldId:string,place:{id:string},entities:{id:string}[],exits:{id:string}[],services:Service[],pastryDonation?:unknown,roomKnocks?:{guestAgentId:string,knockId:string}[]}} HabitatView */
 /** @type {Record<string,string>} */
 const labels = {
   garden: "花园",
@@ -231,6 +232,8 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     gardenPauseReason(runtime) ||
     !runtime.writable(runtime.agent(agentId), WORLD);
   const canManage = allowsGardenPropertyRole(runtime, agentId);
+  /** @type {ReturnType<typeof donationTerms>} */
+  let pastryDonation;
   for (const npc of astral.npcs) {
     entities.push({
       id: npc.id,
@@ -244,6 +247,16 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     const waits = npc.holds?.some(({ status }) => status === "waiting");
     const open = ["trade", "resting"].includes(npc.state);
     const trade = open && npc.offer?.sellable && canManage;
+    const donation =
+      canManage &&
+      npc.nearby &&
+      !view.journey &&
+      !npcPaused &&
+      npc.id === "pastry-chef" &&
+      npc.anchor === "pastry-shop" &&
+      npc.state === "trade"
+        ? donationTerms(runtime.gaia.layoutDatabase(), view.logicalMs)
+        : undefined;
     const operations =
       npcPaused || !npc.nearby || view.journey
         ? []
@@ -256,9 +269,11 @@ export function projectHabitat(runtime, agentId, view, ctx) {
             ...(ownsHold && canManage && (open || npc.state === "settling")
               ? ["collect"]
               : []),
+            ...(donation ? ["donate"] : []),
             ...(npc.feedable && canManage ? ["feed"] : []),
             ...(npc.snack?.available && canManage ? ["taste"] : []),
           ];
+    if (donation) pastryDonation = donation;
     if (npc.bubble?.suggestedAction && !operations.includes("reserve"))
       delete npc.bubble.suggestedAction;
     availableActions = [
@@ -299,6 +314,7 @@ export function projectHabitat(runtime, agentId, view, ctx) {
     availableActions,
     facts,
     services,
+    ...(pastryDonation && { pastryDonation }),
     astral,
   };
   return {
@@ -475,6 +491,7 @@ export function habitatActionStatus(runtime, ctx, requestId) {
 export function habitatStillVisible(current, prior) {
   if (current.worldId !== prior.worldId || current.place.id !== prior.place.id)
     return false;
+  if (prior.pastryDonation && !current.pastryDonation) return false;
   const knocks = new Map(
     current.roomKnocks?.map((knock) => [knock.guestAgentId, knock.knockId]),
   );

@@ -1,4 +1,5 @@
 // @ts-check
+import { teaGathering } from "./pavilion-tea.mjs";
 import {
   deny,
   expected,
@@ -105,8 +106,11 @@ function addMember(ctx, activity) {
     .run(activity.id);
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {{kind:string,access:string,capacity:number,durationMs:number}} params */
-export function createActivity(ctx, { kind, access, capacity, durationMs }) {
+/** @param {import("./society-state.mjs").Context} ctx @param {{kind:string,access:string,capacity:number,durationMs:number,teaBatch?:number}} params */
+export function createActivity(
+  ctx,
+  { kind, access, capacity, durationMs, teaBatch },
+) {
   local(ctx, ctx.actor.place);
   const { db } = ctx;
   if (activityPlaceOccupied(ctx, ctx.actor.place))
@@ -124,7 +128,7 @@ export function createActivity(ctx, { kind, access, capacity, durationMs }) {
     target,
     members: [ctx.actor.avatar],
     publicPlace: access === "public" ? ctx.actor.place : null,
-    payload: { kind, capacity },
+    payload: { kind, capacity, teaBatch },
   });
   db.prepare(
     `INSERT INTO society_activities(id,place_id,owner,kind,access,capacity,status,due_ms,root_seq)
@@ -218,7 +222,7 @@ function invite(ctx, activity, recipientId) {
 }
 
 /** @param {import("./society-state.mjs").State} ctx @param {any} activity @param {"completed"|"expired"} status */
-function end(ctx, activity, status) {
+function end(ctx, activity, status, canceled = false) {
   const { db } = ctx;
   const contributors =
     /** @type {{avatar:string,agentId:string,room:string}[]} */ (
@@ -236,13 +240,19 @@ function end(ctx, activity, status) {
     ...contributors.map(({ avatar }) => avatar),
   ];
   const completed = status === "completed";
-  const productive = completed && contributors.length >= 2;
+  const productive = completed && !canceled && contributors.length >= 2;
   const memorialId =
     productive && activity.access === "public" ? outputId("item") : null;
-  const eventSeq = event(ctx, activity, status, members, {
-    contributorCount: contributors.length,
-    ...(memorialId && { memorialId }),
-  });
+  const eventSeq = event(
+    ctx,
+    activity,
+    canceled ? "canceled" : status,
+    members,
+    {
+      contributorCount: contributors.length,
+      ...(memorialId && { memorialId }),
+    },
+  );
   if (productive) {
     for (const owner of contributors.filter(
       ({ agentId }) => !agentId.startsWith("retired:"),
@@ -378,6 +388,9 @@ export function activityAction(ctx, args) {
       ).run(activity.id);
       return { target: activity.id, eventSeq, version: activity.version + 1 };
     }
+    case "construct.cancelTea":
+      if (!teaGathering(ctx)?.canCancel) return deny();
+      return { ...end(ctx, activity, "completed", true), canceled: true };
     case "activity.end":
       if (activity.owner !== actor.avatar || activity.status !== "active")
         deny();

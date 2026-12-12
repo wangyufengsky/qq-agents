@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "packId": "pavilion-tea",
+  "version": 1,
+  "label": "花亭茶会试验",
+  "requires": [
+    {
+      "packId": "rose-garden",
+      "version": 1,
+      "digest": "83d30d845e9b0bca6e4c7ed435f1a281b3822522256be9d7d2afadb20a143567"
+    }
+  ]
+}
