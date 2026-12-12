@@ -557,15 +557,11 @@ export class Runtime {
   toolsFor(a, conversation) {
     if (conversation === WORLD) {
       if (!this.worldResidents.enabled(a.id)) return [];
-      const tools = WORLD_SESSION_TOOLS.filter((name) =>
-        toolAvailable(a, name, conversation, this.config),
+      return WORLD_SESSION_TOOLS.filter(
+        (name) =>
+          toolAvailable(a, name, conversation, this.config) &&
+          (name !== "project_work" || this.projectWork?.backend(a.id)),
       );
-      if (
-        toolAvailable(a, "project_work", conversation, this.config) &&
-        this.projectWork?.backend(a.id)
-      )
-        tools.push("project_work");
-      return tools;
     }
     if (conversation === DESKTOP_WINDOW_TASK_CONVERSATION) {
       if (!this.config.desktopHome.interactionsEnabled) return [];
