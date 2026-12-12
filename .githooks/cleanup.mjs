@@ -169,6 +169,7 @@ function deployment(main, summary) {
   const roots = new Set([legacy]);
   const protectedPaths = new Set();
   const references = new Set();
+  let incomplete = false;
   /** @param {string} file */
   function record(file) {
     return JSON.parse(fs.readFileSync(file, "utf8"), (_key, value) => {
@@ -193,19 +194,33 @@ function deployment(main, summary) {
       "backupRoot",
       "previousCodeRoot",
     ]) {
-      if (key === "previousCodeRoot" && !info[key]) continue;
+      if (key !== "codeRoot" && info[key] == null) {
+        if (key !== "previousCodeRoot") incomplete = true;
+        continue;
+      }
       if (!path.isAbsolute(info[key]) || !fs.statSync(info[key]).isDirectory())
         throw Error("部署记录不完整");
       protectedPaths.add(fs.realpathSync(info[key]));
     }
-    const snapshot = path.join(info.backupRoot, "deployment.json");
-    if (!summary && fs.existsSync(snapshot)) {
+    if (incomplete)
+      console.log("回滚和备份信息不完整，保留未识别的发布和备份目录");
+    const snapshot =
+      info.backupRoot && path.join(info.backupRoot, "deployment.json");
+    if (!summary && snapshot && fs.existsSync(snapshot)) {
       if (!fs.lstatSync(snapshot).isFile()) throw Error("备份记录不是普通文件");
       record(snapshot);
     }
     roots.add(path.resolve(root));
   }
-  const busy = !summary && root ? processScan() : null;
+  const busy = !summary && root && !incomplete ? processScan() : null;
+  /** @param {string} dir */
+  function disposition(dir) {
+    if (protectedPaths.has(fs.realpathSync(dir))) return "保留";
+    if (incomplete) return "信息未知，保留";
+    if (busy?.(dir)) return "进程占用";
+    if (references.has(path.basename(dir))) return "记录引用";
+    return busy ? "待复核" : "待复核（占用未知）";
+  }
   for (const base of roots) {
     if (!fs.existsSync(base)) continue;
     if (fs.lstatSync(base).isSymbolicLink()) throw Error("部署根目录为链接");
@@ -217,16 +232,7 @@ function deployment(main, summary) {
     );
     if (!summary && root) {
       for (const dir of [...releases, ...backups]) {
-        const kind = protectedPaths.has(fs.realpathSync(dir))
-          ? "保留"
-          : busy?.(dir)
-            ? "进程占用"
-            : references.has(path.basename(dir))
-              ? "记录引用"
-              : busy
-                ? "待复核"
-                : "待复核（占用未知）";
-        console.log(kind, JSON.stringify(dir));
+        console.log(disposition(dir), JSON.stringify(dir));
       }
     }
   }

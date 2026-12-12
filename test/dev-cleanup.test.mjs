@@ -147,3 +147,31 @@ test(
     assert.equal(git("rev-parse", "topic"), git("rev-parse", "main"));
   },
 );
+
+test("minimal launcher records keep unclassified releases and backups without blocking inventory", (t) => {
+  const { cli, root, git } = fixture(t);
+  const app = path.join(root, "deploy");
+  const codeRoot = path.join(app, "releases", "active");
+  for (const dir of [
+    codeRoot,
+    path.join(app, "releases", "old"),
+    path.join(app, "backups", "prior"),
+    path.join(app, "data"),
+  ])
+    fs.mkdirSync(dir, { recursive: true });
+  git("config", "--local", "qqagents.deploymentRoot", app);
+  const file = path.join(app, "data", "deployment.json");
+  fs.writeFileSync(file, JSON.stringify({ codeRoot, managedUpdates: true }));
+  const summary = cli("--summary");
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /发布目录 2，备份 1/);
+  assert.match(summary.stdout, /回滚和备份信息不完整/);
+  const report = cli();
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /保留 .*active/);
+  assert.match(report.stdout, /信息未知，保留 .*old/);
+  assert.match(report.stdout, /信息未知，保留 .*prior/);
+  assert.doesNotMatch(report.stdout, /待复核/);
+  fs.writeFileSync(file, JSON.stringify({ codeRoot, backupRoot: "relative" }));
+  assert.notEqual(cli("--summary").status, 0);
+});
