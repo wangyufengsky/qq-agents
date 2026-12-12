@@ -363,7 +363,7 @@ export function toolAvailable(
     return linkedVideoAvailable(agent, conversation, config);
   if (name === "memory_recall")
     return Boolean(config && memoryRecallPolicy(agent, conversation, config));
-  if (name === "subject_next_wake")
+  if (name === "subject_next_wake" || name === "subject_rest")
     return (
       conversation === "@subject" &&
       (agent.subject.enabled || agent.behavior.proactive.enabled)
@@ -374,7 +374,7 @@ export function toolAvailable(
       (conversation === "@subject" ||
         /^(group|private):\d+$/.test(conversation))
     );
-  if (name.startsWith("subject_inbox_") || name === "subject_rest")
+  if (name.startsWith("subject_inbox_"))
     return (
       subjectInboxEnabled(agent) &&
       (name === "subject_inbox_submit"

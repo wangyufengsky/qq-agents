@@ -1,5 +1,5 @@
 // @ts-check
-import { roleRest, settleRoleRest, subjectInboxEnabled } from "./role-rest.mjs";
+import { roleRest, settleRoleRest, subjectEnabled } from "./role-rest.mjs";
 import {
   zonedParts,
   zonedToUtc,
@@ -14,17 +14,22 @@ const minutes = (value) =>
  * @param {any} behavior @param {number} now
  */
 export function sleepWindow(behavior, now) {
+  return sleepWindows(behavior, now, now + 1).next().value ?? null;
+}
+
+/** @param {any} behavior @param {number} fromMs @param {number} toMs */
+export function* sleepWindows(behavior, fromMs, toMs) {
   const rhythm = behavior.rhythm;
-  if (!rhythm?.enabled) return null;
+  if (!rhythm?.enabled) return;
   const timezone = rhythm.timezone || behavior.proactive.timezone;
-  const local = zonedParts(now, timezone);
+  const local = zonedParts(fromMs, timezone);
   const start = minutes(rhythm.sleep.start),
     end = minutes(rhythm.sleep.end);
   const overnight = start > end;
   // Resolve wall-clock boundaries first. On a repeated DST hour the scheduler's
   // timezone helper selects the earlier occurrence; membership must use those
   // same absolute instants, not the wall-clock minute appearing a second time.
-  for (const startDay of [local, addDays(local, -1)]) {
+  for (let startDay = addDays(local, -1); ; startDay = addDays(startDay, 1)) {
     const endDay = overnight ? addDays(startDay, 1) : startDay;
     const from = zonedToUtc(
       {
@@ -39,10 +44,9 @@ export function sleepWindow(behavior, now) {
       { ...endDay, hour: Math.floor(end / 60), minute: end % 60, second: 0 },
       timezone,
     );
-    if (now >= from && now < until)
-      return { start: from, end: until, timezone };
+    if (from >= toMs) return;
+    if (fromMs < until) yield { start: from, end: until, timezone };
   }
-  return null;
 }
 
 /** One draw per sleep interval is shared by every chat and survives process restarts.
@@ -266,9 +270,14 @@ export function refreshRhythm(runtime, before, after) {
         a?.ownerIds,
       ]);
     const changed = policy(old) !== policy(agent);
+    if (
+      old &&
+      (changed || old.subject.staminaTier !== agent.subject.staminaTier)
+    )
+      runtime.subject.refill(old);
     const cleared =
-      !subjectInboxEnabled(agent) &&
-      subjectInboxEnabled(old) &&
+      !subjectEnabled(agent) &&
+      subjectEnabled(old) &&
       settleRoleRest(runtime, agent);
     if (changed || cleared) refreshAgentRhythm(runtime, agent, changed);
   }

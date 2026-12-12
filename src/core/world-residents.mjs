@@ -27,7 +27,8 @@ const grantId = z.uuid();
 const ref = z.uuid();
 const privateCatalogue = {
   gaia_rest: {
-    description: "为自己的世界会话设置休息时间（分钟）。休息不发表消息。",
+    description:
+      "为自己的世界会话设置休息时间（分钟）。休息加速恢复体力，不发表消息。",
     schema: gaiaRestInputSchema,
   },
   [DESKTOP_SCREEN_VIEW]: {
@@ -337,8 +338,7 @@ export class WorldResidents {
         now - since >= policy.refreshMinutes * 60_000;
       const used = expired || administrator ? 0 : (state.worldBudgetUsed ?? 0);
       const useSharedModelBudget = !administrator && !explicitWake;
-      const ordinaryEligible =
-        !resting && r.subject.worldModelBudgetAvailable(agent);
+      const ordinaryEligible = !resting && r.subject.canAct(agent);
       if (useSharedModelBudget && !ordinaryEligible) continue;
       const hasRoomKnocks =
         optedIn &&
@@ -489,7 +489,7 @@ export class WorldResidents {
     turn.admission.reserved = true;
   }
 
-  finishAdmission(ctx, sharedCheckAt) {
+  finishAdmission(ctx) {
     const turn = ctx.worldTurn;
     if (!turn || turn.admissionFinished) return;
     turn.admissionFinished = true;
@@ -498,8 +498,6 @@ export class WorldResidents {
       !(ctx.inputNotSubmitted || ctx.worldInputWithheld || !ctx.backendEntered)
     )
       return;
-    if (sharedCheckAt != null)
-      this.runtime.subject.refundWorldModel(ctx.agentId, sharedCheckAt);
     if (!turn.admission?.reserved) return;
     turn.admission.reserved = false;
     const memory = this.runtime.memory.bind(ctx.agentId);
@@ -546,6 +544,8 @@ export class WorldResidents {
         "world-resident-generation",
         this.runtime.now(),
       );
+    if (state.worldRestUntil)
+      this.runtime.subject.refill(this.runtime.agent(agentId));
     memory.setState(WORLD, next);
     return next;
   }
@@ -982,6 +982,7 @@ export class WorldResidents {
   rest(ctx, minutes) {
     this.assertIdentity(ctx);
     const memory = this.runtime.memory.bind(ctx.agentId);
+    this.runtime.subject.refill(this.runtime.agent(ctx.agentId));
     const until = this.runtime.now() + minutes * 60_000;
     memory.setState(WORLD, { ...memory.state(WORLD), worldRestUntil: until });
     return { status: "resting", until };

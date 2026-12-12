@@ -161,7 +161,8 @@
       "memoryRecall": "auto",
       "paused": true,
       "subject": {
-        "inboxEnabled": false
+        "inboxEnabled": false,
+        "staminaTier": "balanced"
       },
       "home": {
         "enabled": false,
@@ -316,7 +317,8 @@
       "memoryRecall": "auto",
       "paused": true,
       "subject": {
-        "inboxEnabled": false
+        "inboxEnabled": false,
+        "staminaTier": "balanced"
       },
       "home": {
         "enabled": false,

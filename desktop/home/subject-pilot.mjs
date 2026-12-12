@@ -81,7 +81,7 @@ export async function startSubjectPilot({
           enabled: true,
           offlineReview: true,
           intervalMs: fixturePort === undefined ? 3_600_000 : 60_000,
-          maxChecksPerDay: 8,
+          staminaTier: "relaxed",
         },
         functionalAgents: {
           subject: {

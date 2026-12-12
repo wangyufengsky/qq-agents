@@ -481,7 +481,7 @@ export class GaiaLife {
     return first && { id: first.id };
   }
 
-  /** @param {Agent} agent @param {string} id @param {() => void} [reserveBudget] */
+  /** @param {Agent} agent @param {string} id @param {() => boolean|void} [reserveBudget] */
   begin(agent, id, reserveBudget) {
     const scope = this.#scope(agent);
     if (!scope) return undefined;
@@ -508,7 +508,7 @@ export class GaiaLife {
         scope.memory.setState(STORE, state);
         return undefined;
       }
-      reserveBudget?.();
+      if (reserveBudget?.() === false) return undefined;
       item.status = "reserved";
       item.intentIds = relevance.intentIds;
       state.nextAt = now + MIN_GAP;

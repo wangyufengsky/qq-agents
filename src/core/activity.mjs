@@ -1,3 +1,4 @@
+import { actionCount } from "./stamina.mjs";
 import { chatText } from "../memory/chat-word-mask.mjs";
 // A role's activity timeline: one entry per model turn (a chat reply or a
 // free-time turn), with what that turn actually did attached. Records are
@@ -454,9 +455,7 @@ export function homeSummary(memory, agentId, { now = Date.now() } = {}) {
     .map((r) => parse(r.value));
   const free = turns.filter((t) => t.conversation === SUBJECT);
   const work = (t) =>
-    Array.isArray(t.toolCalls)
-      ? t.toolCalls.filter((c) => c.name !== "subject_log").length
-      : null;
+    Array.isArray(t.toolCalls) ? actionCount(t.toolCalls) : null;
   const count = (sql, ...args) => m.db.prepare(sql).get(agentId, ...args).n;
   const latest = activityPage(memory, agentId, { limit: 1, now }).items[0];
   const subject = parse(
@@ -494,7 +493,10 @@ export function homeSummary(memory, agentId, { now = Date.now() } = {}) {
       ),
       freeTime: free.length,
       freeTimeActive: free.filter((t) => work(t) > 0).length,
-      freeTimeTraced: free.filter((t) => work(t) !== null).length,
+      worldTurns: count(
+        "SELECT COUNT(*) AS n FROM model_turns WHERE agent_id=? AND json_extract(value,'$.conversation')='@world' AND json_extract(value,'$.startedAt')>?",
+        since,
+      ),
       reads: count(
         "SELECT COUNT(DISTINCT json_extract(payload,'$.app.key')) AS n FROM events WHERE agent_id=? AND kind='app.observation' AND observed_at>? AND json_extract(payload,'$.app.operation')='read'",
         sinceIso,

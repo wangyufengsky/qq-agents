@@ -1,4 +1,5 @@
 // @ts-check
+import { staminaTier } from "../core/mind-policy.mjs";
 import { residentLifeMode } from "./life-policy.mjs";
 import { z } from "zod";
 import { GAIA_TOOLS, GAIA_INTENTION } from "../tools/names.mjs";
@@ -7,7 +8,7 @@ const selection = z.strictObject({
   id: z.string().min(1).max(64),
   access: z.enum(["leave", "observe", "act"]).optional(),
   life: z.boolean().optional(),
-  budget: z.number().int().min(1).max(96).optional(),
+  staminaTier: staminaTier.optional(),
 });
 const change = z.strictObject({
   revision: z.string().min(1),
@@ -50,9 +51,12 @@ export function worldMembership(runtime) {
     fault,
     residents: agents.map((agent) => {
       const life = selectedLife(gaia, agent);
-      const budget = runtime.subject.checkStatus(agent, life);
+      const stamina = runtime.subject.checkStatus(
+        agent,
+        residentLifeMode(gaia, agent.id) === "world",
+      );
       const bound = Boolean(runtime.gaia.boundWorld(agent.id));
-      let state = budget.state;
+      let state = stamina.state;
       if (fault || !clock) state = "world-unavailable";
       else if (clock.paused) state = "world-paused";
       else if (!bound) state = "resident-absent";
@@ -76,8 +80,8 @@ export function worldMembership(runtime) {
         access: accessFor(gaia, agent),
         life,
         bound,
-        budget: budget.limit,
-        remaining: budget.remaining,
+        stamina,
+        staminaTier: agent.subject.staminaTier,
         state,
       };
     }),
@@ -137,7 +141,7 @@ export async function updateWorldMembership(runtime, input) {
       if (edit.life) lives[agent.id] = "world";
       else delete lives[agent.id];
     }
-    if (edit.budget !== undefined) agent.subject.maxChecksPerDay = edit.budget;
+    if (edit.staminaTier) agent.subject.staminaTier = edit.staminaTier;
     selectLife ||= edit.life !== undefined || edit.access !== undefined;
   }
   policy.avatarRoles = [...roles];

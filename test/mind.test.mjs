@@ -408,7 +408,6 @@ test("non-contiguous reading cannot advance processing across unseen gap", async
 });
 test("subject opportunities have one per-agent budget, pause and offline gates; no QQ tool", async (t) => {
   const c = enabled();
-  c.agents[0].subject.maxChecksPerDay = 1;
   let calls = 0;
   const f = fixture(t, {
     cfg: c,
@@ -422,8 +421,11 @@ test("subject opportunities have one per-agent budget, pause and offline gates; 
       p.saveSession({ id: "subject", backend: "fixture" });
     },
   });
-  let now = Date.now();
+  let now = Date.UTC(2026, 0, 1);
   f.runtime.clock = () => new Date(now);
+  f.store
+    .bind("agent-0")
+    .setState("@subject", { stamina: { amount: 10, lastRefillAt: now } });
   for (let n = 0; n < 10; n++)
     f.store.bind("agent-0").setState("group:" + n, {});
   f.runtime.tick();

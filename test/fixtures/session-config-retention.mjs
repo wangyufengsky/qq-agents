@@ -36,7 +36,7 @@ const cases = [
   ["subject interval", (c) => (c.agents[0].subject.intervalMs = 7200000), true],
   [
     "subject daily checks",
-    (c) => (c.agents[0].subject.maxChecksPerDay = 20),
+    (c) => (c.agents[0].subject.staminaTier = "energetic"),
     true,
   ],
   [

@@ -801,10 +801,11 @@ test("console overview keeps Qzone approval cards intact and updates only autono
     localStorage: { getItem: () => "", setItem() {} },
     fetch: async () => ({ ok: true, json: async () => ({}) }),
   });
-  vm.runInContext(
-    fs.readFileSync(new URL("../public/app.js", import.meta.url), "utf8"),
-    sandbox,
-  );
+  for (const file of ["app.js", "mind-ui.js"])
+    vm.runInContext(
+      fs.readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8"),
+      sandbox,
+    );
   vm.runInContext(
     `
     tab = "overview";

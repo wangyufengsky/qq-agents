@@ -4,6 +4,8 @@ import {
 } from "./core/project-work-preview.mjs";
 import { WORLD } from "./core/world-scope.mjs";
 import { reconcileBoardWithdrawals } from "./dream/board-history.mjs";
+import { actionCount } from "./core/stamina.mjs";
+import { residentLifeMode } from "./gaia/life-policy.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
 import {
   astralChatDirectory,
@@ -201,7 +203,7 @@ function subjectActivity(m, agentId, now) {
     ...subjectLogs(m, agentId),
     stats24h: {
       turns: turns.length,
-      active: turns.filter((t) => work(t) > 0).length,
+      active: turns.filter((t) => actionCount(t.toolCalls ?? []) > 0).length,
       logged: turns.filter((t) =>
         (t.toolCalls || []).some((c) => c.name === "subject_log" && c.ok),
       ).length,
@@ -211,7 +213,8 @@ function subjectActivity(m, agentId, now) {
   };
 }
 function subjectConsoleState(runtime, a) {
-  if (!subjectInboxEnabled(a)) return { inbox: [], rest: null, focus: null };
+  if (!subjectInboxEnabled(a))
+    return { inbox: [], rest: roleRest(runtime, a), focus: null };
   const inbox = runtime.subjectInbox;
   const state = inbox.state(a.id);
   // Project only the list fields the console renders; viewing does not consume a proposal.
@@ -1563,11 +1566,14 @@ export function createServer({
               ),
           })),
           subject: {
+            checkStatus: runtime.subject.checkStatus(
+              a,
+              residentLifeMode(runtime.config.gaia, a.id) === "world",
+            ),
             ...m.state("@subject"),
             ...subjectActivity(m, a.id, runtime.now()),
             ...subjectConsoleState(runtime, a),
             pendingActivities: runtime.subject.pendingActivities(a.id),
-            checkStatus: runtime.subject.checkStatus(a),
             turns: m.db
               .prepare(
                 "SELECT value FROM model_turns WHERE agent_id=? AND json_extract(value,'$.conversation')='@subject' ORDER BY json_extract(value,'$.startedAt') DESC, id DESC LIMIT 10",
@@ -1708,7 +1714,10 @@ export function createServer({
             );
             return {
               ...homeSummary(runtime.memory, a.id, { now: runtime.now() }),
-              freeTimeCheck: runtime.subject.checkStatus(a),
+              freeTimeCheck: runtime.subject.checkStatus(
+                a,
+                residentLifeMode(runtime.config.gaia, a.id) === "world",
+              ),
               portrait: backend ? residentArt(a, backend)?.id : null,
             };
           }),

@@ -1,8 +1,15 @@
+import { ENTRY, recovery, reserve, settle } from "./stamina.mjs";
+import { WORLD } from "./world-scope.mjs";
 import { dispatchWorldProposalFeedback } from "./world-proposal-dispatch.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
 import { needsSubjectReview } from "./subject-inbox-sources.mjs";
-import { refreshAgentRhythm, rhythmStatus } from "./rhythm.mjs";
-import { roleRest, settleRoleRest, subjectInboxEnabled } from "./role-rest.mjs";
+import { refreshAgentRhythm, rhythmStatus, sleepWindow } from "./rhythm.mjs";
+import {
+  roleRest,
+  settleRoleRest,
+  subjectInboxEnabled,
+  subjectEnabled,
+} from "./role-rest.mjs";
 import { randomUUID } from "node:crypto";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { resolveFunctionalAgent } from "./functional-agents.mjs";
@@ -20,14 +27,6 @@ const terminal = new Set([
   "failed",
   "unknown",
 ]);
-const checksWithinDay = (state, at) =>
-  (state.checks || []).filter((t) => t > at - 86400000);
-function removeCheck(checks, at) {
-  const current = [...(checks || [])];
-  const index = current.lastIndexOf(at);
-  if (index !== -1) current.splice(index, 1);
-  return current;
-}
 const norm = (s) => s.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 export class SubjectCoordinator {
   constructor(runtime) {
@@ -127,6 +126,10 @@ export class SubjectCoordinator {
           }
         }
         const subject = m.state(SUBJECT);
+        // The process owns at most one autonomous turn per role. An interrupted
+        // turn did not complete, even if its input was already acknowledged.
+        if (subject.stamina?.pending)
+          settle(recovery(a, m, subject, runtime.now()).stamina, undefined);
         m.setState(SUBJECT, {
           ...subject,
           contacts: contacts.filter((t) => t > runtime.now() - 86400000),
@@ -175,26 +178,34 @@ export class SubjectCoordinator {
   }
   enabled(a, worldLife = false) {
     return (
-      a.subject.enabled ||
-      a.behavior.proactive.enabled ||
+      subjectEnabled(a) ||
       (worldLife &&
         this.lifeAvailable(a) &&
         residentLifeMode(this.runtime.config.gaia, a.id) === "world")
     );
   }
+  refill(a) {
+    const m = this.memory(a.id),
+      state = m.state(SUBJECT);
+    recovery(a, m, state, this.runtime.now());
+    m.setState(SUBJECT, state);
+  }
   checkStatus(a, worldLife = false) {
     const r = this.runtime,
       now = r.now(),
-      s = this.memory(a.id).state(SUBJECT);
-    const checks = checksWithinDay(s, now).sort((a, b) => a - b);
-    const limit = a.subject.maxChecksPerDay;
-    // If the limit was lowered, more than one old check may need to expire.
-    const budgetReadyAt =
-      checks.length >= limit ? checks[checks.length - limit] + 86400000 : now;
-    const nextEligibleAt = Math.max(
-      s.nextCheckAt || now + a.subject.intervalMs,
-      budgetReadyAt,
+      m = this.memory(a.id),
+      s = m.state(SUBJECT);
+    const stamina = recovery(a, m, s, now).status();
+    m.setState(SUBJECT, s);
+    const worldOnly = worldLife && !this.enabled(a);
+    const dueAt = Math.max(
+      worldOnly
+        ? (m.state(WORLD).worldAutonomyAt ?? now)
+        : (s.nextCheckAt ?? now + a.subject.intervalMs),
+      stamina.readyAt,
+      stamina.restUntil,
     );
+    const nextEligibleAt = sleepWindow(a.behavior, dueAt)?.end ?? dueAt;
     let state;
     if (r.closed || r.config.mode !== "live") state = "inactive";
     else if (!this.enabled(a, worldLife)) state = "disabled";
@@ -209,16 +220,22 @@ export class SubjectCoordinator {
       state = "silenced";
     else if (r.backendConnections.blocked.has(a.id)) state = "recovering";
     else if (r.running.has(a.id + "|" + SUBJECT)) state = "running";
-    else if (roleRest(r, a) || rhythmStatus(r, a).state === "sleeping")
-      state = "sleeping";
-    else if (checks.length >= limit) state = "budget-exhausted";
+    else if (r.running.has(a.id + "|" + WORLD)) state = "world-running";
+    else if (stamina.recoveryMode !== "awake") state = stamina.recoveryMode;
+    else if (roleRest(r, a)) state = "rest-pending";
+    else if (stamina.amount < ENTRY) state = "depleted";
     else state = nextEligibleAt > now ? "waiting" : "due";
     return {
       state,
-      used: checks.length,
-      limit,
-      remaining: Math.max(0, limit - checks.length),
-      nextEligibleAt: ["budget-exhausted", "waiting", "due"].includes(state)
+      ...stamina,
+      worldOnly,
+      nextEligibleAt: [
+        "depleted",
+        "waiting",
+        "due",
+        "sleeping",
+        "resting",
+      ].includes(state)
         ? nextEligibleAt
         : null,
     };
@@ -231,36 +248,42 @@ export class SubjectCoordinator {
     const m = this.memory(a.id),
       state = m.state(SUBJECT),
       nextCheckAt = r.now() + minutes * 60000;
-    if (checksWithinDay(state, nextCheckAt).length >= a.subject.maxChecksPerDay)
-      throw Error("SUBJECT_CHECK_BUDGET");
     m.setState(SUBJECT, { ...state, nextCheckAt, nextCheckNote: note });
     return { nextCheckAt };
   }
-  worldModelBudgetAvailable(a) {
+  canAct(a) {
+    const m = this.memory(a.id),
+      state = m.state(SUBJECT);
+    if (state.stamina?.pending) return false;
+    // The scheduler polls each second. Only a shortfall needs a projection.
     return (
-      checksWithinDay(this.memory(a.id).state(SUBJECT), this.runtime.now())
-        .length < a.subject.maxChecksPerDay
+      !state.stamina ||
+      state.stamina.amount >= ENTRY ||
+      recovery(a, m, state, this.runtime.now()).stamina.amount >= ENTRY
     );
   }
-  reserveWorldModel(a) {
-    const memory = this.memory(a.id);
-    return memory.store.transaction(() => {
-      const state = memory.state(SUBJECT);
-      const at = this.runtime.now();
-      const checks = checksWithinDay(state, at);
-      if (checks.length >= a.subject.maxChecksPerDay) return null;
-      memory.setState(SUBJECT, { ...state, checks: [...checks, at] });
-      return at;
-    });
+  reserveStamina(a, kind, update = () => {}) {
+    const m = this.memory(a.id);
+    const apply = () => {
+      const state = m.state(SUBJECT),
+        now = this.runtime.now();
+      const { stamina } = recovery(a, m, state, now);
+      if (!reserve(stamina, kind)) return false;
+      update(state, now);
+      m.setState(SUBJECT, state);
+      return true;
+    };
+    // Life already holds the queue's immediate transaction.
+    return m.db.isTransaction ? apply() : m.store.transaction(apply);
   }
-  refundWorldModel(agentId, at) {
-    const memory = this.memory(agentId);
-    memory.store.transaction(() => {
-      const state = memory.state(SUBJECT);
-      memory.setState(SUBJECT, {
-        ...state,
-        checks: removeCheck(state.checks, at),
-      });
+  settleStamina(a, calls) {
+    const m = this.memory(a.id);
+    m.store.transaction(() => {
+      const state = m.state(SUBJECT);
+      const current =
+        this.runtime.config.agents.find((agent) => agent.id === a.id) ?? a;
+      settle(recovery(current, m, state, this.runtime.now()).stamina, calls);
+      m.setState(SUBJECT, state);
     });
   }
   lifeAvailable(a) {
@@ -305,8 +328,7 @@ export class SubjectCoordinator {
       reserved?.note === state.nextCheckNote &&
       reserved?.nextCheckAt === state.nextCheckAt;
     if (
-      (!activeContext &&
-        checksWithinDay(state, now).length >= a.subject.maxChecksPerDay) ||
+      (!activeContext && !this.canAct(a)) ||
       (state.nextCheckNote && state.nextCheckAt > now && !deliveringNote)
     )
       return false;
@@ -364,31 +386,24 @@ export class SubjectCoordinator {
   }
   beginLife(a, id) {
     if (!this.lifeHasPriority(a)) return;
-    const r = this.runtime,
-      mem = this.memory(a.id);
     let note;
-    const candidate = r.gaiaLife.begin(a, id, () => {
-      const state = mem.state(SUBJECT),
-        now = r.now();
-      note = state.nextCheckNote;
-      const nextCheckAt = Math.max(
-        state.nextCheckAt || 0,
-        now + a.subject.intervalMs,
-      );
-      mem.setState(SUBJECT, {
-        ...state,
-        checks: [...checksWithinDay(state, now), now],
-        nextCheckAt,
-        gaiaLifeBudget: {
+    const candidate = this.runtime.gaiaLife.begin(a, id, () =>
+      this.reserveStamina(a, "world", (state, now) => {
+        note = state.nextCheckNote;
+        const nextCheckAt = Math.max(
+          state.nextCheckAt || 0,
+          now + a.subject.intervalMs,
+        );
+        state.gaiaLifeBudget = {
           id,
-          checkAt: now,
           incomingSeq: state.lastActivitySeq || 0,
           ...(note && { note }),
           nextCheckAt,
           priorNextCheckAt: state.nextCheckAt,
-        },
-      });
-    });
+        };
+        state.nextCheckAt = nextCheckAt;
+      }),
+    );
     return candidate && { ...candidate, ...(note && { nextCheckNote: note }) };
   }
   submitLife(agentId, id, turnId) {
@@ -402,8 +417,7 @@ export class SubjectCoordinator {
     );
   }
   settleLifeBudget(agentId, id, outcome) {
-    // Called inside the queue's settlement transaction. If the backend may
-    // have received input, its check remains charged even across restart.
+    // Queue acknowledgement consumes the appointment, not the stamina hold.
     const memory = this.memory(agentId);
     const { gaiaLifeBudget: budget, ...state } = memory.state(SUBJECT);
     if (budget?.id !== id) return;
@@ -411,36 +425,31 @@ export class SubjectCoordinator {
       state.nextCheckAt === budget.nextCheckAt &&
       state.nextCheckNote === budget.note;
     if (sameAppointment && outcome === "submitted") delete state.nextCheckNote;
-    if (outcome === "not-submitted") {
-      state.checks = removeCheck(state.checks, budget.checkAt);
-      if (sameAppointment) {
-        if (budget.priorNextCheckAt === undefined) delete state.nextCheckAt;
-        else state.nextCheckAt = budget.priorNextCheckAt;
-      }
+    if (sameAppointment && outcome === "not-submitted") {
+      if (budget.priorNextCheckAt === undefined) delete state.nextCheckAt;
+      else state.nextCheckAt = budget.priorNextCheckAt;
     }
     memory.setState(SUBJECT, state);
   }
   beginOpportunity(a) {
-    const m = this.memory(a.id),
-      state = m.state(SUBJECT),
-      now = this.runtime.now(),
-      checks = checksWithinDay(state, now);
+    const r = this.runtime,
+      state = this.memory(a.id).state(SUBJECT);
     if (
       !state.nextCheckAt ||
-      state.nextCheckAt > now ||
-      checks.length >= a.subject.maxChecksPerDay ||
-      roleRest(this.runtime, a) ||
-      rhythmStatus(this.runtime, a, true).state === "sleeping"
+      state.nextCheckAt > r.now() ||
+      roleRest(r, a) ||
+      rhythmStatus(r, a, true).state === "sleeping"
     )
       return null;
-    const { nextCheckNote, ...remaining } = state;
-    m.setState(SUBJECT, {
-      ...remaining,
-      nextCheckAt: now + a.subject.intervalMs,
-      checks: [...checks, now],
-      lastOpportunityAt: now,
-    });
-    return { nextCheckNote };
+    if (
+      !this.reserveStamina(a, "subject", (s, now) => {
+        delete s.nextCheckNote;
+        s.nextCheckAt = now + a.subject.intervalMs;
+        s.lastOpportunityAt = now;
+      })
+    )
+      return null;
+    return { nextCheckNote: state.nextCheckNote };
   }
   internalAllowed(a, worldLife = false) {
     const r = this.runtime;
@@ -552,11 +561,6 @@ export class SubjectCoordinator {
       throw Error("SUBJECT_REMINDER_ALREADY_PLANNED");
     if (reminders.some((i) => !terminal.has(i.status) && i.expiresAt > now))
       throw Error("SUBJECT_REMINDER_PENDING");
-    if (
-      checksWithinDay(m.state(SUBJECT), Math.max(dueAt, now)).length >=
-      a.subject.maxChecksPerDay
-    )
-      throw Error("SUBJECT_CHECK_BUDGET");
     return this.create(
       ctx,
       {
@@ -576,16 +580,13 @@ export class SubjectCoordinator {
   beginReminder(a, id) {
     const m = this.memory(a.id),
       item = m.identity.get("intentions", id),
-      now = this.runtime.now(),
-      state = m.state(SUBJECT),
-      checks = checksWithinDay(state, now);
+      now = this.runtime.now();
     if (
       !item?.reminder ||
       item.status !== "waiting" ||
       item.reminder.wakeStartedAt != null ||
       item.eligibleAt > now ||
       item.expiresAt <= now ||
-      checks.length >= a.subject.maxChecksPerDay ||
       !this.reminderAllowed(a, item)
     )
       return null;
@@ -594,7 +595,6 @@ export class SubjectCoordinator {
         ...item,
         reminder: { ...item.reminder, wakeStartedAt: now },
       });
-      m.setState(SUBJECT, { ...state, checks: [...checks, now] });
     });
     return {
       target: item.target,
@@ -914,8 +914,7 @@ export class SubjectCoordinator {
     const r = this.runtime,
       now = r.now();
     for (const a of r.config.agents) {
-      if (subjectInboxEnabled(a) && settleRoleRest(r, a))
-        refreshAgentRhythm(r, a);
+      if (this.enabled(a) && settleRoleRest(r, a)) refreshAgentRhythm(r, a);
       const m = this.memory(a.id);
       // Terminal intentions accumulate forever; the 1 Hz tick only needs open ones.
       const open = m.db
@@ -991,10 +990,7 @@ export class SubjectCoordinator {
           i.expiresAt > now &&
           this.reminderAllowed(a, i),
       );
-      if (
-        reminder &&
-        checksWithinDay(s, now).length < a.subject.maxChecksPerDay
-      ) {
+      if (reminder) {
         r.trackJob(
           r.wake(a.id, SUBJECT, {
             reasons: [
@@ -1025,7 +1021,7 @@ export class SubjectCoordinator {
         continue;
       }
       if (s.nextCheckAt > now) continue;
-      if (checksWithinDay(s, now).length >= a.subject.maxChecksPerDay) continue;
+      if (!this.canAct(a)) continue;
       // Busy chats outpace one batch an hour; reading the oldest first left
       // free time a day behind. Show the newest and let older rows be skipped.
       const activities = m.db

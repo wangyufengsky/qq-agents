@@ -138,7 +138,7 @@ test("subject schedules one wake with its latest note and resumes the regular in
   assert.match(prompts[1], /继续整理项目草稿/);
   assert.doesNotMatch(prompts[1], /被替换的备忘/);
   assert.equal(memory.state(subject).nextCheckNote, undefined);
-  assert.deepEqual(memory.state(subject).checks, [now]);
+  assert.equal(memory.state(subject).stamina.amount, 96);
   assert.equal(memory.state(subject).nextCheckAt, now + 3600000);
   now += 3600000;
   await tick();
@@ -146,14 +146,13 @@ test("subject schedules one wake with its latest note and resumes the regular in
   assert.doesNotMatch(prompts[2], /继续整理项目草稿/);
 });
 
-test("a due subject wake waits through rest, pause, silence and a spent check budget", async (t) => {
+test("a due subject wake waits through rest, pause, silence and depleted stamina", async (t) => {
   let now = Date.UTC(2026, 0, 1, 12);
   const prompts = [];
   const f = fixture(t, {
     cfg: enabled((a) => {
       a.subject.inboxEnabled = true;
       a.subject.reviewInSilence = false;
-      a.subject.maxChecksPerDay = 1;
       a.silence = [
         { days: [4], start: "12:12", end: "12:13", timezone: "UTC" },
       ];
@@ -194,8 +193,10 @@ test("a due subject wake waits through rest, pause, silence and a spent check bu
   assert.equal(prompts.length, 1);
   assert.equal(memory.state("@subject").nextCheckAt, wakeAt);
   now += 60000;
-  const spent = now - 86400000 + 60000;
-  memory.setState("@subject", { ...memory.state("@subject"), checks: [spent] });
+  memory.setState("@subject", {
+    ...memory.state("@subject"),
+    stamina: { amount: 0, lastRefillAt: now - 47 * 60000 },
+  });
   await tick();
   assert.equal(prompts.length, 1);
   assert.equal(memory.state("@subject").nextCheckNote, "读回上次草稿");
@@ -205,23 +206,22 @@ test("a due subject wake waits through rest, pause, silence and a spent check bu
   assert.match(prompts[1], /读回上次草稿/);
 });
 
-test("subject cannot schedule a wake when its check budget will still be full", async (t) => {
-  const f = fixture(t, {
-    cfg: enabled((a) => (a.subject.maxChecksPerDay = 1)),
-    run: async (p) => {
-      await assert.rejects(
-        p.callTool("subject_next_wake", { minutes: 10, note: "继续看草稿" }),
-        /SUBJECT_CHECK_BUDGET/,
-      );
-    },
-  });
+test("subject can schedule a wake while depleted without losing its note", async (t) => {
+  const subject = "@subject",
+    now = Date.UTC(2026, 0, 1);
+  const f = fixture(t, { cfg: enabled(), clock: () => new Date(now) });
   const memory = f.store.bind("agent-0");
-  memory.setState("@subject", { checks: [f.runtime.now()] });
-  assert.equal(
-    (await f.runtime.wake("agent-0", "@subject")).status,
-    "completed-no-send",
+  memory.setState(subject, { stamina: { amount: 0, lastRefillAt: now } });
+  await f.runtime.callTool(
+    f.runtime.makeContext("agent-0", subject),
+    "subject_next_wake",
+    { minutes: 10, note: "继续看草稿" },
   );
-  assert.equal(memory.state("@subject").nextCheckAt, undefined);
+  assert.equal(memory.state(subject).nextCheckNote, "继续看草稿");
+  assert.equal(
+    f.runtime.subject.checkStatus(f.runtime.agent("agent-0")).nextEligibleAt,
+    now + 48 * 60000,
+  );
 });
 
 test("tool calls are traced by name and outcome without arguments", async (t) => {

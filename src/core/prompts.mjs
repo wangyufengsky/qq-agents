@@ -211,7 +211,7 @@ export function turnEnvironment(runtime, agent, ctx, backendType) {
     );
   if (ctx.allowedTools?.includes("subject_rest"))
     parts.push(
-      "你可以自主用 subject_rest 决定休息多久，当前及其他正在进行的回合收尾后开始。也可以考虑会话递来的提议，决定现在做、稍后再看或放下。",
+      "你可以自主用 subject_rest 决定休息多久，当前及其他正在进行的回合收尾后开始。休息期间体力恢复更快。",
     );
   if (ctx.conversation.startsWith("group:"))
     parts.push(

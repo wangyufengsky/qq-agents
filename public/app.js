@@ -431,15 +431,6 @@ const homeWhen = (t) =>
         hour: "2-digit",
         minute: "2-digit",
       });
-// How long until a moment; one already passed is about to begin.
-const homeIn = (t) => {
-  const min = Math.round((t - Date.now()) / 60000);
-  return min <= 0
-    ? "即将开始"
-    : min < 60
-      ? `${min} 分钟后`
-      : `${Math.round(min / 60)} 小时后`;
-};
 const homeDid = {
   browsed: "浏览",
   searched: "搜索",
@@ -541,24 +532,13 @@ function homeRoleCard(a) {
     `<div><dt>${label}</dt><dd>${value}</dd></div>`;
   const stats = `<dl class="home-stats">${[
     cell(d ? d.sent : "–", "回复"),
-    d?.freeTimeTraced
-      ? cell(`${d.freeTimeActive}/${d.freeTimeTraced}`, "空闲有行动")
-      : cell(d ? d.freeTime : "–", "空闲时间"),
-    cell(d ? d.reads : "–", "读文章"),
-    cell(d ? d.diaries : "–", "日记"),
+    cell(d ? d.freeTimeActive : "–", "空闲行动"),
+    cell(d ? d.worldTurns : "–", "世界活动"),
+    cell(d ? `${d.reads} · ${d.diaries}` : "–", "阅读 · 日记"),
   ].join("")}</dl>`;
-  let next = "最近 24 小时";
-  const check = h?.freeTimeCheck;
-  if (a.subject?.enabled && check?.nextEligibleAt) {
-    const when = homeWhen(check.nextEligibleAt);
-    next =
-      check.state === "budget-exhausted"
-        ? `空闲额度已用完 · ${when} 可再检查`
-        : `下次空闲时间 ${when} · ${homeIn(check.nextEligibleAt)}`;
-  }
   return `<article class="card home-role hue-${homeHue(a)}"><header class="home-role-head"><span class="avatar home-avatar">${esc(avatarChar(a.name))}</span><div class="home-who"><h3><a class="atlas-action" data-role-destination="atlas" data-agent="${esc(a.id)}" href="/?view=atlas&amp;agentId=${encodeURIComponent(a.id)}">${esc(a.name)}</a></h3><span class="home-sub" title="${esc(sub)}">${esc(sub)}</span></div></header>
     <dl class="home-channels"><div><dt>世界会话</dt><dd title="${esc(world)}">${esc(world)}</dd></div><div><dt>QQ 渠道</dt><dd title="${esc(qq)}">${esc(qq)}</dd></div></dl>
-    ${homeMood(a, h)}${homeLatest(h)}${homePulse(h)}${stats}<footer class="home-role-foot"><span class="hint">${next}</span><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
+    ${homeMood(a, h)}${homeLatest(h)}${homePulse(h)}${stats}${staminaBar(h?.freeTimeCheck)}<footer class="home-role-foot"><div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button class="ghost" data-do="role-settings" data-id="${esc(a.id)}">${icon("settings", "sm")}设置</button></div></footer></article>`;
 }
 // The top of the home page: a greeting, the state of things in one sentence
 // and the last day in numbers.
@@ -588,7 +568,7 @@ function homeTotals() {
   if (!days.length)
     return homeData ? "最近 24 小时还没有动态" : "正在读取最近 24 小时…";
   const sum = (k) => days.reduce((n, d) => n + (d[k] || 0), 0);
-  return `最近 24 小时：回复 <b>${sum("sent")}</b> 条 · 空闲时间 <b>${sum("freeTime")}</b> 次 · 读文章 <b>${sum("reads")}</b> 篇 · 写日记 <b>${sum("diaries")}</b> 篇`;
+  return `最近 24 小时：回复 <b>${sum("sent")}</b> 条 · 空闲行动 <b>${sum("freeTimeActive")}</b> 次 · 世界活动 <b>${sum("worldTurns")}</b> 次 · 读文章 <b>${sum("reads")}</b> 篇 · 写日记 <b>${sum("diaries")}</b> 篇`;
 }
 // " home-enter" the first time the home is drawn after opening it; the 5 s
 // refresh draws it again without, so nothing replays.
@@ -1795,21 +1775,31 @@ async function operate(kind, id) {
           ? "世界时间已暂停"
           : "世界正在运行"
         : "宿主尚未打开世界";
-    $("#edit-fields").innerHTML =
-      `<p class="wide">${esc(world)}。普通加入只开通模拟世界工具。自主生活使用主人格共享的滚动 24 小时检查额度，可能产生模型费用。</p>` +
-      view.residents
-        .map((resident) => {
-          const { id, access, life, bound, remaining, budget, state } =
-            resident;
-          const options = [
-            ["leave", "未加入"],
-            ["observe", "只观察"],
-            ["act", "观察和行动"],
-          ];
-          if (access === "custom") options.push(["custom", "保留现有选择"]);
-          return `<fieldset class="wide"><legend>${esc(resident.name)}</legend><p class="hint">${bound ? "化身已在场" : "化身未在场"} · ${life ? esc(subjectCheckStates[state] || state) : "自主生活关闭"} · 额度剩余 ${remaining}/${budget}</p>${select("access-" + id, "参与方式", access, options)}${check("life-" + id, "允许世界事件唤醒主人格", life)}${input("budget-" + id, "每 24 小时共享检查上限", budget, 'type="number" min="1" max="96" required')}</fieldset>`;
-        })
-        .join("");
+    const fields = $("#edit-fields");
+    fields.innerHTML = `<p class="wide">${esc(world)}。普通加入只开通模拟世界工具。自主生活与主人格共享体力，可能产生模型费用。</p>`;
+    for (const resident of view.residents) {
+      const { id, access, life, bound, stamina, staminaTier, state } = resident;
+      const row = document.createElement("fieldset");
+      row.className = "wide";
+      row.innerHTML = `<legend>${esc(resident.name)}</legend>
+      <p class="hint">${bound ? "化身已在场" : "化身未在场"} · ${life ? esc(subjectCheckStates[state] || state) : "自主生活关闭"} · 体力 ${esc(Math.floor(stamina.amount))} / 100 · 每小时恢复 ${esc(stamina.ratePerHour)} 点</p>
+      <label>参与方式<select name="access-${esc(id)}"></select></label>
+      <label><input type="checkbox" name="life-${esc(id)}" ${life ? "checked" : ""}>允许世界事件唤醒主人格</label>
+      <label>精力档位<select name="tier-${esc(id)}"></select></label>
+      <p class="hint">${esc(staminaHelp)}</p>`;
+      const options = [
+        ["leave", "未加入"],
+        ["observe", "只观察"],
+        ["act", "观察和行动"],
+      ];
+      if (access === "custom") options.push(["custom", "保留现有选择"]);
+      const [accessField, tierField] = row.querySelectorAll("select");
+      for (const [value, label] of options)
+        accessField.add(new Option(label, value, false, value === access));
+      for (const [value, label] of staminaTiers)
+        tierField.add(new Option(label, value, false, value === staminaTier));
+      fields.append(row);
+    }
     $("#editor").showModal();
     return;
   }
@@ -2560,11 +2550,12 @@ $("#edit-form").onsubmit = (e) => {
         const life = access !== "leave" && form.has("life-" + id);
         if (access === "leave" && form.has("life-" + id) && !resident.life)
           throw Error("请先选择居民的参与方式，再开启自主生活。");
-        const budget = Number(form.get("budget-" + id));
+        const staminaTier = form.get("tier-" + id);
         const edit = { id };
         if (access !== resident.access) edit.access = access;
         if (life !== resident.life) edit.life = life;
-        if (budget !== resident.budget) edit.budget = budget;
+        if (staminaTier !== resident.staminaTier)
+          edit.staminaTier = staminaTier;
         if (Object.keys(edit).length > 1) residents.push(edit);
       }
       const result = await api(

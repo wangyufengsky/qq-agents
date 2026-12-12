@@ -85,12 +85,7 @@ export async function requestNpcText(
   };
   if ("sponsor" in choice) {
     const backend = runtime.backendConnections.adapter(choice.sponsor);
-    if (
-      backend.config?.type !== "openai" ||
-      !backend.config.model ||
-      runtime.subject.reserveWorldModel(choice.sponsor) === null
-    )
-      return;
+    if (backend.config?.type !== "openai" || !backend.config.model) return;
     return completions(backend, backend.config.model);
   }
   if (independentTurns.has(world)) return;

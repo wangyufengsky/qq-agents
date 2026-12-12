@@ -41,6 +41,7 @@ async function render(f, tab = "subject") {
     modelExcludesImages: () => false,
     check: () => "",
     input: () => "",
+    select: () => "",
     area: () => "",
     // Shared parts from app.js; mind-pages.test.mjs renders the real ones.
     pageLabels: {
@@ -122,22 +123,57 @@ test("subject history and console survive more than fifty later chat turns", asy
   assert.doesNotMatch(html, /当前 self|工作会话|聊天意图与结果/);
 });
 
-test("subject check status shows rolling budget release and real offline gate without writing state", async (t) => {
+test("home, detail and membership use the same stamina for world-only residents", async (t) => {
+  const cfg = config(1),
+    a = cfg.agents[0];
+  cfg.gaia = {
+    avatarRoles: [a.id],
+    lifeEnabled: true,
+    lifeRoles: { [a.id]: "world" },
+  };
+  a.tools.push("gaia_observe");
+  const now = Date.UTC(2026, 2, 5, 10);
+  const f = await consoleFixture(t, { cfg, clock: () => new Date(now) });
+  f.runtime.initializeRuntime();
+  f.runtime.transports.get(a.connectionId).close();
+  const memory = f.store.bind(a.id);
+  memory.setState("@subject", {
+    stamina: { amount: 2, lastRefillAt: now - 60000 },
+  });
+  const home = (await f.api("/api/home")).agents[0].freeTimeCheck;
+  assert.equal(home.state, "depleted");
+  assert.equal(home.worldOnly, true);
+  assert.deepEqual(
+    (await f.api("/api/mind?agentId=agent-0")).subject.checkStatus,
+    home,
+  );
+  assert.deepEqual(
+    (await f.api("/api/gaia/membership")).residents[0].stamina,
+    home,
+  );
+  assert.match(await render(f), /自然恢复.*回满/s);
+});
+
+test("subject status shows recovery and the real offline gate", async (t) => {
   const cfg = config(1);
   cfg.agents[0].subject.enabled = true;
-  cfg.agents[0].subject.maxChecksPerDay = 2;
+  cfg.agents[0].subject.staminaTier = "balanced";
   const f = await consoleFixture(t, { cfg });
-  const now = Date.now();
+  const now = Date.UTC(2026, 1, 3, 12);
   f.runtime.clock = () => new Date(now);
   const m = f.store.bind("agent-0");
   const checks = [now - 30000, now - 20000, now - 10000];
-  m.setState("@subject", { checks, nextCheckAt: now - 1000 });
+  m.setState("@subject", {
+    checks,
+    nextCheckAt: now - 1000,
+    stamina: { amount: 0, lastRefillAt: now },
+  });
   const before = m.state("@subject");
   let data = await f.api("/api/mind?agentId=agent-0");
-  assert.equal(data.subject.checkStatus.state, "budget-exhausted");
-  assert.equal(data.subject.checkStatus.nextEligibleAt, checks[1] + 86400000);
-  assert.equal(data.subject.checkStatus.remaining, 0);
-  assert.match(await render(f), /检查额度已用完/);
+  assert.equal(data.subject.checkStatus.state, "depleted");
+  assert.equal(data.subject.checkStatus.nextEligibleAt, now + 48 * 60000);
+  assert.equal(data.subject.checkStatus.amount, 0);
+  assert.match(await render(f), /暂停自主活动/);
   f.runtime.transports.get("qq-0").close();
   data = await f.api("/api/mind?agentId=agent-0");
   assert.equal(data.subject.checkStatus.state, "offline");
@@ -145,10 +181,10 @@ test("subject check status shows rolling budget release and real offline gate wi
   assert.deepEqual(m.state("@subject"), before);
 });
 
-test("raising subject quota resumes due checks without disconnecting or erasing spent checks", async (t) => {
+test("changing tier preserves connection, old history and earned stamina", async (t) => {
   const cfg = config(1);
   cfg.agents[0].subject.enabled = true;
-  cfg.agents[0].subject.maxChecksPerDay = 1;
+  cfg.agents[0].subject.staminaTier = "relaxed";
   let calls = 0;
   const f = await consoleFixture(t, {
     cfg,
@@ -156,20 +192,21 @@ test("raising subject quota resumes due checks without disconnecting or erasing 
       calls++;
     },
   });
-  const now = Date.now();
+  const now = Date.UTC(2026, 1, 3, 12);
   f.runtime.clock = () => new Date(now);
   const m = f.store.bind("agent-0");
   m.setState("@subject", {
     checks: [now - 7200000],
+    stamina: { amount: 10, lastRefillAt: now },
     lastOpportunityAt: now - 7200000,
     nextCheckAt: now - 3600000,
   });
   f.runtime.subject.tick();
   await settle(f.runtime);
-  assert.equal(calls, 0);
+  assert.equal(calls, 1);
   const transport = f.runtime.transports.get("qq-0");
   const next = structuredClone(f.runtime.config);
-  next.agents[0].subject.maxChecksPerDay = 24;
+  next.agents[0].subject.staminaTier = "balanced";
   const saved = await f.api(
     "/api/config",
     { config: next, revision: f.configStore.revision },
@@ -181,12 +218,13 @@ test("raising subject quota resumes due checks without disconnecting or erasing 
   f.runtime.subject.tick();
   await settle(f.runtime);
   assert.equal(calls, 1);
-  assert.deepEqual(m.state("@subject").checks, [now - 7200000, now]);
+  assert.deepEqual(m.state("@subject").checks, [now - 7200000]);
+  assert.equal(m.state("@subject").stamina.amount, 6);
   f.runtime.subject.tick();
   await settle(f.runtime);
   assert.equal(calls, 1);
   const data = await f.api("/api/mind?agentId=agent-0");
-  assert.equal(data.subject.checkStatus.state, "waiting");
+  assert.equal(data.subject.checkStatus.state, "depleted");
   assert.equal(data.subject.checkStatus.nextEligibleAt, now + 3600000);
 });
 
@@ -201,7 +239,7 @@ test("interval changes recompute due time while current model work and permissio
         finish = resolve;
       }),
   });
-  const now = Date.now();
+  const now = Date.UTC(2026, 1, 3, 12);
   f.runtime.clock = () => new Date(now);
   const m = f.store.bind("agent-0");
   m.setState("@subject", {
@@ -226,7 +264,7 @@ test("interval changes recompute due time while current model work and permissio
   finish();
   await job;
   const next = structuredClone(f.runtime.config);
-  next.agents[0].subject.maxChecksPerDay = 24;
+  next.agents[0].subject.staminaTier = "balanced";
   next.agents[0].subject.enabled = false;
   assert.equal(
     (await f.runtime.changeConfig(next, f.configStore.revision))

@@ -35,13 +35,16 @@ const subjectCheckStates = {
   "observation-disabled": "主人格未允许观察世界",
   inactive: "运行未启用",
   disabled: "自主思考未开启",
-  paused: "已暂停",
-  offline: "等待 QQ 连接恢复",
-  silenced: "勿扰期间暂停检查",
+  paused: "已暂停自主活动",
+  offline: "离线",
+  silenced: "勿扰中",
   recovering: "后端恢复中",
-  running: "正在思考",
-  "budget-exhausted": "检查额度已用完",
-  sleeping: "睡觉中",
+  running: "正在空闲思考",
+  "world-running": "正在世界活动中",
+  depleted: "暂停自主活动",
+  "rest-pending": "正在收尾，准备休息",
+  resting: "自主休息恢复中",
+  sleeping: "作息睡眠恢复中",
   waiting: "等待下次检查",
   due: "已到时间，等待执行",
 };
@@ -226,7 +229,7 @@ function selfMarkup(a, data) {
 // stand, then the settings. Both of the latter fold, their state on the
 // title line.
 function subjectMarkup(a, data) {
-  return `${subjectLogMarkup(data.subject)}${subjectNotebook(a, data.subject)}${subjectStatusMarkup(data.subject)}${subjectFormMarkup(a)}`;
+  return `${staminaBar(data.subject.checkStatus)}${subjectLogMarkup(data.subject)}${subjectNotebook(a, data.subject)}${subjectStatusMarkup(data.subject)}${subjectFormMarkup(a)}`;
 }
 const proposalLabels = {
   contact: "联系",
@@ -356,6 +359,34 @@ function bindSubjectNotebook(a, s) {
   };
   draw();
 }
+const staminaTiers = [
+  ["relaxed", "舒缓"],
+  ["balanced", "标准"],
+  ["energetic", "充沛"],
+];
+const staminaHelp =
+  "体力只用于空闲思考和世界自主活动，休息或睡眠恢复更快，真人聊天不扣体力。";
+function staminaBar(s) {
+  if (!s) return '<span class="hint">正在读取体力</span>';
+  const amount = Math.floor(s.amount);
+  const fast = s.recoveryMode !== "awake";
+  const mode = amount === 100 ? "已满" : fast ? "加速恢复" : "自然恢复中";
+  let label = subjectCheckStates[s.state] || "等待调度";
+  if (s.state === "depleted")
+    label += " · 预计 " + mindClock(s.nextEligibleAt) + " 恢复可行动";
+  if (s.state === "waiting") {
+    const minutes = Math.ceil((s.nextEligibleAt - s.lastRefillAt) / 60000);
+    label =
+      (s.worldOnly ? "下次世界活动机会 " : "下次空闲时间 ") +
+      mindClock(s.nextEligibleAt) +
+      " · " +
+      minutes +
+      " 分钟后";
+  }
+  if (["resting", "sleeping"].includes(s.state))
+    label += " · 至 " + mindClock(s.restUntil);
+  return `<div class="stamina${fast ? " fast" : s.state === "depleted" ? " low" : ""}"><div><strong>体力 ${amount} / 100</strong><span>${mode}${amount < 100 ? " · " + esc(s.ratePerHour) + " 点/小时" : ""}</span></div><progress aria-label="体力" value="${esc(s.amount)}" max="100"></progress><span>${esc(label)}</span></div>`;
+}
 function subjectStatusMarkup(subject) {
   const checkStatus = subject.checkStatus,
     contacts = (subject.contacts || []).filter(
@@ -371,17 +402,33 @@ function subjectStatusMarkup(subject) {
     .join("");
   const summary = [
     subjectCheckStates[checkStatus.state] || checkStatus.state,
-    `24 小时内 ${checkStatus.used}/${checkStatus.limit} 次`,
+    `体力 ${Math.floor(checkStatus.amount)} / 100`,
     checkStatus.nextEligibleAt
       ? `下次最早 ${mindClock(checkStatus.nextEligibleAt)}`
       : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  const kinds = {
+    subject: "空闲行动",
+    world: "世界活动",
+    reserved: "活动预扣",
+    awake: "自然恢复",
+    rest: "休息恢复",
+    refund: "失败退还",
+  };
+  const changes = (checkStatus.changes || [])
+    .slice()
+    .reverse()
+    .map(
+      ({ kind, at, delta }) =>
+        `<li>${mindAt(at)} ${esc(kinds[kind])} <b>${delta > 0 ? "+" : ""}${Math.abs(delta) < 0.005 ? "&lt;0.01" : +delta.toFixed(2)}</b></li>`,
+    )
+    .join("");
   return mindFold(
     "subject-quota",
-    "检查状态与额度",
-    `<div class="mind-stats">${stat("24 小时检查", `${checkStatus.used} / ${checkStatus.limit}`, `剩余 ${checkStatus.remaining} 次`)}${stat("主动联系", contacts, "最近 24 小时")}${stat("待检查来信", subject.pendingActivities || 0)}${stat("最近机会", subject.lastOpportunityAt ? mindClock(subject.lastOpportunityAt) : "—")}</div><p>${esc(subjectCheckStates[checkStatus.state] || checkStatus.state)} · ${checkStatus.nextEligibleAt ? `下次最早可检查：${mindTime(checkStatus.nextEligibleAt)}（需保持启用及连接条件）` : "恢复上述运行条件后重新计算下次检查时间。"}</p><p class="hint">检查额度按滚动 24 小时计算，午夜不清零。完成但未发送 QQ 也属于已运行的思考。</p><h3 class="mind-subhead">最近 ${(subject.turns || []).length} 次回合</h3>${turns ? `<div class="mind-list">${turns}</div>` : '<p class="hint">尚无空闲时间回合记录；条件检查不等于模型回合完成。</p>'}`,
+    "体力与近期变动",
+    `<div class="mind-stats">${stat("每小时恢复", checkStatus.ratePerHour, checkStatus.amount >= 100 ? "体力已满" : "预计 " + mindClock(checkStatus.fullAt) + " 回满")}${stat("主动联系", contacts, "最近 24 小时")}${stat("待检查来信", subject.pendingActivities || 0)}${stat("最近机会", subject.lastOpportunityAt ? mindClock(subject.lastOpportunityAt) : "—")}</div>${changes ? `<ul class="stamina-changes">${changes}</ul>` : '<p class="hint">暂无体力变动</p>'}<h3 class="mind-subhead">最近 ${(subject.turns || []).length} 次回合</h3>${turns ? `<div class="mind-list">${turns}</div>` : '<p class="hint">尚无空闲时间回合记录；条件检查不等于模型回合完成。</p>'}`,
     { summary: esc(summary) },
   );
 }
@@ -400,7 +447,7 @@ function subjectFormMarkup(a) {
   return mindFold(
     "subject-settings",
     "空闲时间设置与联系范围",
-    `<form id="subject-form"><div class="form-grid">${check("enabled", "启用主体空闲思考", enabled)}${check("inboxEnabled", "允许会话提议、递话与自主休息", p.inboxEnabled)}${check("subjectVideo", "允许主人格自主看公开 B 站视频", p.readTools?.includes("video_read"))}${check("owners", "允许主动联系主人", p.owners)}${check("peers", "允许主动联系同伴角色", p.peers)}${ids("groups", "明确启用的群", p.groups, { kind: "group" })}${ids("users", "额外启用的私聊", p.users, { kind: "person", hint: "联系范围还受回复白名单约束。" })}</div><p class="hint">${esc(agentForm.videoHint(backend, a.model || backend?.model, a.apps, true))}</p><div class="form-grid">${input("interval", "检查间隔（分钟）", p.intervalMs / 60000, 'type="number" min="1" required')}${input("checks", "24 小时检查上限", p.maxChecksPerDay, 'type="number" min="1" required')}${input("contacts", "24 小时主动联系上限", p.maxContactsPerDay, 'type="number" min="1" required')}${range("toolCalls", "每次空闲时间最多调用工具数", p.maxToolCallsPerTurn ?? 8, { min: 1, max: 30, step: 1, unit: " 个" })}${input("cooldown", "联系冷却（分钟）", p.contactCooldownMs / 60000, 'type="number" min="1" required')}${input("unanswered", "未回应冷却（小时）", p.unansweredCooldownMs / 3600000, 'type="number" min="1" required')}</div>${advanced("离线与勿扰时", `${check("offlineReview", "离线时允许内部回顾", p.offlineReview)}${check("reviewInSilence", "勿扰期间允许内部回顾", p.reviewInSilence)}`)}<p class="hint">全局暂停会阻止模型检查；每次空闲时间结束，主体会用日志记下做了什么或为什么休息。仅修改检查间隔和次数会立即生效，保留连接与当前回合；修改权限或联系范围会结束该角色当前的回合，QQ 连接不受影响。</p><button class="primary">保存空闲时间设置</button></form>`,
+    `<form id="subject-form"><div class="form-grid">${check("enabled", "启用主体空闲思考", enabled)}${check("inboxEnabled", "允许会话提议与递话", p.inboxEnabled)}${check("subjectVideo", "允许主人格自主看公开 B 站视频", p.readTools?.includes("video_read"))}${check("owners", "允许主动联系主人", p.owners)}${check("peers", "允许主动联系同伴角色", p.peers)}${ids("groups", "明确启用的群", p.groups, { kind: "group" })}${ids("users", "额外启用的私聊", p.users, { kind: "person", hint: "联系范围还受回复白名单约束。" })}</div><p class="hint">${esc(agentForm.videoHint(backend, a.model || backend?.model, a.apps, true))}</p><div class="form-grid">${input("interval", "检查间隔（分钟）", p.intervalMs / 60000, 'type="number" min="1" required')}${select("staminaTier", "精力档位", p.staminaTier, staminaTiers)}${input("contacts", "24 小时主动联系上限", p.maxContactsPerDay, 'type="number" min="1" required')}${range("toolCalls", "每次空闲时间最多调用工具数", p.maxToolCallsPerTurn ?? 8, { min: 1, max: 30, step: 1, unit: " 个" })}${input("cooldown", "联系冷却（分钟）", p.contactCooldownMs / 60000, 'type="number" min="1" required')}${input("unanswered", "未回应冷却（小时）", p.unansweredCooldownMs / 3600000, 'type="number" min="1" required')}</div><p class="hint">${staminaHelp}</p>${advanced("离线与勿扰时", `${check("offlineReview", "离线时允许内部回顾", p.offlineReview)}${check("reviewInSilence", "勿扰期间允许内部回顾", p.reviewInSilence)}`)}<p class="hint">全局暂停会阻止模型检查；每次空闲时间结束，主体会用日志记下做了什么或为什么休息。仅修改检查间隔和精力档位会立即生效，保留连接与当前回合；修改权限或联系范围会结束该角色当前的回合，QQ 连接不受影响。</p><button class="primary">保存空闲时间设置</button></form>`,
     { summary: esc(summary) },
   );
 }
@@ -600,7 +647,7 @@ function bindSubject(a) {
         offlineReview: f.has("offlineReview"),
         reviewInSilence: f.has("reviewInSilence"),
         intervalMs: Number(f.get("interval")) * 60000,
-        maxChecksPerDay: Number(f.get("checks")),
+        staminaTier: f.get("staminaTier"),
         maxToolCallsPerTurn: Number(f.get("toolCalls")),
         maxContactsPerDay: Number(f.get("contacts")),
         contactCooldownMs: Number(f.get("cooldown")) * 60000,

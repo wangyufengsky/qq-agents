@@ -166,7 +166,7 @@ test("free time shows its log first and folds checks and settings, their state o
     enabled: true,
     groups: ["20000", "20001"],
     users: ["30000"],
-    maxChecksPerDay: 24,
+    staminaTier: "balanced",
     maxContactsPerDay: 3,
   });
   const f = await consoleFixture(t, cfg);
@@ -221,7 +221,7 @@ test("free time shows its log first and folds checks and settings, their state o
   const next = (await (await f.request("/api/mind?agentId=agent-0")).json())
     .subject.checkStatus.nextEligibleAt;
   assert.ok(
-    quota.summary.startsWith("等待下次检查 · 24 小时内 1/24 次 · 下次最早 "),
+    quota.summary.startsWith("等待下次检查 · 体力 100 / 100 · 下次最早 "),
   );
   assert.ok(
     quota.summary.endsWith(
@@ -261,11 +261,13 @@ test("free time shows its log first and folds checks and settings, their state o
   const form = page.node("#subject-form");
   form.fields = formFields(html);
   form.fields.set("groups", "20001");
+  form.fields.set("staminaTier", "energetic");
   form.onsubmit({ preventDefault() {}, target: form });
   await until(() => page.notices.length);
   assert.match(page.notices[0], /空闲时间设置已/);
   const saved = f.runtime.config.agents[0].subject;
   assert.deepEqual(saved.groups, ["20001"]);
+  assert.equal(saved.staminaTier, "energetic");
   assert.deepEqual(saved.users, ["30000"]);
   assert.equal(
     saved.maxToolCallsPerTurn,

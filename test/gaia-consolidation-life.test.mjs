@@ -26,7 +26,6 @@ test("three residents share a bounded world across contention, rest, budget and 
     role.subject.enabled = true;
     role.subject.inboxEnabled = true;
     role.subject.offlineReview = true;
-    role.subject.maxChecksPerDay = role.id === first ? 1 : 2;
     role.tools.push(...GAIA_TOOLS, "subject_rest");
   }
   const submissions = Object.fromEntries(roles.map((id) => [id, 0]));
@@ -196,6 +195,13 @@ test("three residents share a bounded world across contention, rest, budget and 
     r.subject.tick();
     await settle(r);
   }
+  for (const id of roles) {
+    const m = store.bind(id);
+    m.setState(subject, {
+      ...m.state(subject),
+      stamina: { amount: id === first ? 10 : 20, lastRefillAt: now },
+    });
+  }
   await dispatch(runtime);
   assert.deepEqual(Object.values(submissions), [1, 1, 1]);
   assert.ok(roleRest(runtime, runtime.agent(resting)));
@@ -333,10 +339,10 @@ test("three residents share a bounded world across contention, rest, budget and 
       contestedSeats: { accepted: 1, rejected: 1, reason: loser.result.reason },
       inferenceSubmissions: submissions,
       inferenceToolCalls: toolCalls,
-      roleChecks: Object.fromEntries(
+      roleStamina: Object.fromEntries(
         roles.map((id) => [
           id,
-          restarted.memory.bind(id).state(subject).checks.length,
+          restarted.memory.bind(id).state(subject).stamina.amount,
         ]),
       ),
       confirmedExperiences: Object.fromEntries(

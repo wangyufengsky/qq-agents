@@ -145,6 +145,7 @@ for (const [target, timeout] of [
     const before = f.memory.state(subject);
     f.memory.setState(subject, {
       ...before,
+      stamina: { amount: 0, lastRefillAt: accepted.dueAt },
       contacts: [f.runtime.now()],
       lastContactAt: f.runtime.now(),
     });
@@ -178,7 +179,7 @@ for (const [target, timeout] of [
       timeout ? "unknown" : "sent",
     );
     assert.equal(f.memory.state(subject).nextCheckAt, autonomousAt);
-    assert.deepEqual(f.memory.state(subject).checks, [accepted.dueAt]);
+    assert.equal(f.memory.state(subject).stamina.amount, 0);
     await f.tick(accepted.dueAt + minute);
     assert.equal(f.transport.sent.length, 1);
     const receipts = await f.runtime.callTool(

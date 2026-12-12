@@ -73,25 +73,26 @@ export class TurnRunner {
         ? null
         : this.runtime.desktopVisits?.claimQq(agentId, conversation);
     let completed = false;
-    const lifeAdmission = {};
+    const admission = {};
+    let result;
     try {
       if (qq?.drained) await qq.drained;
-      const result = await this.runOrdinaryTurn(agentId, conversation, {
+      result = await this.runOrdinaryTurn(agentId, conversation, {
         reasons,
         timingId,
-        lifeAdmission,
+        admission,
         worldTurn,
       });
       completed = result?.status === "completed-no-send" && !result.privateMail;
       if (!result) this.runtime.messageTiming?.finish(timingId, "skipped");
       return result;
     } catch (error) {
-      if (lifeAdmission.id) {
+      if (admission.id) {
         try {
           this.runtime.subject.finishLife(
             agentId,
-            lifeAdmission.id,
-            lifeAdmission.ctx?.turnId ?? lifeAdmission.id,
+            admission.id,
+            admission.ctx?.turnId ?? admission.id,
             "not-submitted",
           );
         } catch (cause) {
@@ -99,32 +100,56 @@ export class TurnRunner {
             Error("GAIA_LIFE_UNAVAILABLE", { cause }),
             { component: "gaia-life", agentId },
           );
-        } finally {
-          const ctx = lifeAdmission.ctx;
-          if (ctx) {
-            this.runtime.capabilities.delete(ctx.token);
-            const runKey = agentId + "|" + conversation;
-            if (this.runtime.running.get(runKey) === ctx) {
-              this.runtime.running.delete(runKey);
-              this.runtime.conversations.timing?.release(agentId, conversation);
-            }
-            lifeAdmission.resolveDone?.();
-          }
         }
+      }
+      const ctx = admission.ctx;
+      if (ctx && admission.resolveDone) {
+        this.runtime.capabilities.delete(ctx.token);
+        const runKey = agentId + "|" + conversation;
+        if (this.runtime.running.get(runKey) === ctx) {
+          this.runtime.running.delete(runKey);
+          this.runtime.conversations.timing?.release(agentId, conversation);
+        }
+        admission.resolveDone();
       }
       this.runtime.messageTiming?.finish(timingId, "failed");
       throw error;
     } finally {
-      qq?.release();
-      release();
+      try {
+        if (admission.agent) {
+          const ctx = admission.ctx;
+          const success =
+            ["sent", "completed-no-send"].includes(result?.status) &&
+            ctx?.backendInputEpoch &&
+            !ctx.inputNotSubmitted &&
+            !ctx.worldInputWithheld &&
+            !ctx.gaiaLifeWithheld;
+          this.runtime.subject.settleStamina(
+            admission.agent,
+            success ? (ctx.toolCalls ?? []) : undefined,
+          );
+        }
+      } finally {
+        qq?.release();
+        release();
+      }
       if (conversation === SUBJECT)
         this.runtime.desktopVisits?.finishSubject(agentId, completed);
       requestWorldProposalDispatch(this.runtime, agentId);
     }
   }
+  addStaminaHint(admission, params) {
+    if (
+      admission.agent &&
+      this.runtime.memory.bind(admission.agent.id).state(SUBJECT).stamina
+        .amount < 25
+    )
+      params.prompt +=
+        "\n今天已经忙了不少，精力偏低，可以做点轻松的事或歇一会儿。";
+  }
   async runPrivateRoleMail(
     agent,
-    { agentId, conversation, worldTurn, allowedTools },
+    { agentId, conversation, worldTurn, allowedTools, admission },
   ) {
     const runtime = this.runtime;
     const memory = runtime.memory.bind(agentId);
@@ -152,7 +177,6 @@ export class TurnRunner {
       () => runtime.abortContext(ctx, "turn-timeout"),
       agent.behavior.turnTimeoutMs,
     );
-    let checkAt;
     try {
       const self = memory.identity.current();
       const prepared = {
@@ -167,8 +191,11 @@ export class TurnRunner {
         memory,
       });
       if (worldTurn?.useSharedModelBudget) {
-        checkAt = runtime.subject.reserveWorldModel(agent);
-        if (checkAt === null) return { status: "queued", privateMail: true };
+        if (!runtime.subject.reserveStamina(agent, "world"))
+          return { status: "queued", privateMail: true };
+        admission.agent = agent;
+        admission.ctx = ctx;
+        this.addStaminaHint(admission, params);
       }
       runtime.worldResidents.reserveAdmission(ctx.worldTurn);
       ctx.backendEntered = true;
@@ -200,7 +227,7 @@ export class TurnRunner {
       };
     } finally {
       try {
-        runtime.worldResidents.finishAdmission(ctx, checkAt);
+        runtime.worldResidents.finishAdmission(ctx);
         runtime.desktopRoleMailbox.finish(ctx);
       } finally {
         clearTimeout(timer);
@@ -213,7 +240,7 @@ export class TurnRunner {
   async runOrdinaryTurn(
     agentId,
     conversation,
-    { reasons = [], timingId, lifeAdmission, worldTurn } = {},
+    { reasons = [], timingId, admission, worldTurn } = {},
   ) {
     const runtime = this.runtime;
     if (runtime.closed) throw Error("RUNTIME_CLOSING");
@@ -240,7 +267,13 @@ export class TurnRunner {
     if (runtime.games.busy(a.backendId)) throw Error("GAME_BACKEND_BUSY");
     runtime.desktopRoleMailbox.prepareIdentity(agentId, conversation);
     const allowedTools = runtime.toolsFor(a, conversation);
-    const privateCandidate = { agentId, conversation, worldTurn, allowedTools };
+    const privateCandidate = {
+      agentId,
+      conversation,
+      worldTurn,
+      allowedTools,
+      admission,
+    };
     if (
       worldTurn?.useSharedModelBudget !== false &&
       !reasons.some(({ subjectReminderId }) => subjectReminderId) &&
@@ -263,6 +296,7 @@ export class TurnRunner {
     if (conversation === SUBJECT && opportunity) {
       const wake = runtime.subject.beginOpportunity(a);
       if (!wake) return;
+      admission.agent = a;
       if (wake.nextCheckNote)
         reasons = reasons.map((reason) =>
           reason === opportunity
@@ -274,7 +308,8 @@ export class TurnRunner {
     if (lifeReason) {
       lifeCandidate = runtime.subject.beginLife(a, lifeReason.candidateId);
       if (!lifeCandidate) return;
-      lifeAdmission.id = lifeCandidate.id;
+      admission.agent = a;
+      admission.id = lifeCandidate.id;
       reasons = [
         {
           reason: "gaia-life",
@@ -303,10 +338,8 @@ export class TurnRunner {
     ctx.memoryOnlyWake =
       ctx.recallWakes.length > 0 && ctx.recallWakes.length === reasons.length;
     ctx.freshSubject = freshSubject;
-    if (lifeCandidate) {
-      ctx.gaiaLifeId = lifeCandidate.id;
-      lifeAdmission.ctx = ctx;
-    }
+    if (lifeCandidate) ctx.gaiaLifeId = lifeCandidate.id;
+    if (admission.agent) admission.ctx = ctx;
     if (conversation === SUBJECT)
       ctx.subjectChecklist = createSubjectChecklist(reasons);
     ctx.messageTimingId = timingId;
@@ -314,7 +347,7 @@ export class TurnRunner {
     ctx.done = new Promise((resolve) => {
       resolveDone = resolve;
     });
-    if (lifeCandidate) lifeAdmission.resolveDone = resolveDone;
+    if (admission.agent) admission.resolveDone = resolveDone;
     runtime.conversations.begin(ctx);
     runtime.subject.begin(ctx, reasons);
     ctx.scheduleRunId = reasons
@@ -346,11 +379,11 @@ export class TurnRunner {
       runtime.abortContext(ctx, "turn-timeout");
     }, a.behavior.turnTimeoutMs);
     let outcome = "completed-no-send",
-      backend,
-      worldCheckAt;
+      backend;
     // Once the normal turn finalizer owns the reservation, the outer handler
     // must not infer that a backend error means input was never submitted.
-    if (lifeCandidate) lifeAdmission.id = undefined;
+    if (lifeCandidate) admission.id = undefined;
+    admission.resolveDone = undefined;
     try {
       backend = runtime.backendConnections.adapter(a);
       const tools = toolSpecs(ctx.allowedTools, {
@@ -466,9 +499,12 @@ export class TurnRunner {
         worldTurn.useSharedModelBudget !== false &&
         !ctx.gaiaLifeId
       ) {
-        worldCheckAt = runtime.subject.reserveWorldModel(a);
-        if (worldCheckAt === null) return { status: "queued" };
+        if (!runtime.subject.reserveStamina(a, "world"))
+          return { status: "queued" };
+        admission.agent = a;
+        admission.ctx = ctx;
       }
+      this.addStaminaHint(admission, params);
       runtime.worldResidents.reserveAdmission(ctx.worldTurn);
       ctx.backendEntered = true;
       const result = await this.runBackend(ctx, backend, params);
@@ -551,7 +587,7 @@ export class TurnRunner {
         );
     } finally {
       try {
-        runtime.worldResidents.finishAdmission(ctx, worldCheckAt);
+        runtime.worldResidents.finishAdmission(ctx);
         if (ctx.gaiaLifeId)
           runtime.subject.finishLife(
             agentId,
