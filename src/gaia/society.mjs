@@ -246,6 +246,48 @@ export function societyObjectSources(world, agentId, objects) {
   );
 }
 
+/** @typedef {import("zod").infer<typeof import("../tools/gaia-definitions.mjs").gaiaHistoryQuery>} HistoryQuery */
+// Query only the audience index. A gift can be traced back to the same
+// physical item without returning the giver's private message or draft.
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {HistoryQuery} query */
+export function personalHistory(world, agentId, query) {
+  const { db, worldId, now } = state(world);
+  const actor = requireActor(db, agentId);
+  const rows = db
+    .prepare(
+      `WITH page AS (
+   SELECT e.seq,e.at_ms,e.type,e.cause_seq FROM society_event_audiences a
+   JOIN events e USING(seq)
+   LEFT JOIN society_event_members m ON m.seq=a.seq AND m.avatar=:avatar
+   WHERE e.seq<:before AND e.type<>:gameType
+     AND (m.avatar IS NOT NULL OR a.public_place=:place)
+     AND (:peer IS NULL OR (m.avatar IS NOT NULL AND EXISTS(
+       SELECT 1 FROM society_event_members other JOIN avatars v ON v.entity_id=other.avatar
+       WHERE other.seq=a.seq AND v.agent_id=:peer AND v.resident_active=1 AND other.avatar<>:avatar
+     )))
+     AND (:item IS NULL OR a.target=:item OR EXISTS(
+       SELECT 1 FROM society_gifts g WHERE g.id=a.target AND g.item=:item
+     ))
+   ORDER BY e.seq DESC LIMIT 21
+ ) ${facts} ORDER BY e.seq DESC`,
+    )
+    .all({
+      avatar: actor.avatar,
+      place: actor.publicPlace ? actor.place : null,
+      peer: query.withResident ?? null,
+      item: query.itemId ?? null,
+      before: query.beforeSeq ?? Number.MAX_SAFE_INTEGER,
+      gameType: gameObserved,
+    });
+  const events = projectFacts(rows, actor);
+  return {
+    worldId,
+    logicalMs: now,
+    events: events.slice(0, 20),
+    nextBefore: events.length > 20 ? events[19].seq : null,
+  };
+}
+
 /** @param {import("./society-state.mjs").Context} ctx @param {string[]} gameRoomIds */
 function recentFacts(ctx, gameRoomIds) {
   const { db, actor } = ctx;

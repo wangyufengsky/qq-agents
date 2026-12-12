@@ -176,10 +176,26 @@ export function gaiaTool(runtime, ctx, name, args) {
     }
   }
   if (name === "gaia_observe") {
+    const options = gaiaObservationSchema.parse(args);
+    if (options.history) {
+      const query = { ...options.history };
+      const read = () => runtime.gaia.personalHistory(ctx.agentId, query);
+      const page = read();
+      // Newer facts can arrive in flight. Recheck the offered window only.
+      if (page.events.length) query.beforeSeq = page.events[0].seq + 1;
+      return offerSocietyHistory(
+        runtime,
+        ctx,
+        page,
+        () =>
+          available() &&
+          JSON.stringify(read().events) === JSON.stringify(page.events),
+      );
+    }
     const { view, output } = runtime.gaia.modelObservation(
       ctx.agentId,
       ctx,
-      gaiaObservationSchema.parse(args),
+      options,
     );
     return offerWorldExperience(
       runtime,

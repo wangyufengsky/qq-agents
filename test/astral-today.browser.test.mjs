@@ -1,0 +1,173 @@
+/* global document, window */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { join } from "node:path";
+import { createServer } from "../src/server.mjs";
+import { addPage } from "../src/gaia/astral-town.mjs";
+import { astralToday, todayQuery } from "../src/gaia/astral-today.mjs";
+import { sharedChromium, newTestPage } from "./fixtures/shared-chromium.mjs";
+import { config, fixture } from "./helpers.mjs";
+const browserFor = sharedChromium(test);
+
+function setup(t) {
+  const cfg = config(2);
+  cfg.gaia = { avatarRoles: cfg.agents.map((a) => a.id) };
+  const { runtime } = fixture(t, {
+    cfg,
+    clock: () => new Date(1000),
+    run: () => assert.fail("unexpected inference"),
+  });
+  runtime.initializeRuntime();
+  const db = runtime.gaia.worldFor("agent-0").db;
+  const append = (n) =>
+    addPage(db, 1000, "test:" + n, "garden", "花园的第 " + n + " 株野花");
+  const read = (args = {}) => astralToday(runtime, todayQuery.parse(args));
+  return { runtime, db, append, read };
+}
+
+test("today uses stable source cursors, never publishes drafts, and groups public activity receipts", (t) => {
+  const { runtime, db, append, read } = setup(t);
+  const act = (action, requestId, args) =>
+    runtime.gaia.societyActFor("agent-0", { action, requestId, ...args });
+  const created = act("activity.create", "test-party", {
+    kind: "gathering",
+    access: "public",
+    durationMs: 5000,
+    capacity: 2,
+  });
+  assert.equal(created.status, "succeeded");
+  const draft = act("exhibition.create", "test-draft", {
+    theme: "私人展览草稿",
+    placeId: "garden",
+    recipient: "agent-1",
+  });
+  assert.equal(draft.status, "succeeded");
+  const live = read();
+  assert.equal(live.activities.length, 1);
+  assert.doesNotMatch(
+    JSON.stringify(live),
+    /私人展览草稿|requestId|avatar_id|generation/,
+  );
+  const go = (action, prior) =>
+    act(action, action, {
+      target: prior.target,
+      expectedVersion: prior.version,
+    });
+  const started = go("activity.start", created);
+  const ended = go("activity.end", started);
+  assert.equal(ended.status, "succeeded");
+  const history = read();
+  assert.equal(history.activities.length, 0);
+  assert.equal(history.entries.length, 1);
+  assert.deepEqual(
+    history.entries[0].evidence.map((e) => e.seq),
+    [created, started, ended].map((x) => x.eventSeq),
+  );
+  for (let n = 1; n <= 25; n++) append(n);
+  const first = read();
+  assert.equal(first.entries.length, 20);
+  append(26);
+  const next = read({
+    throughPage: first.throughPage,
+    throughEvent: first.throughEvent,
+    ...first.next,
+  });
+  assert.equal(next.entries.length, 6);
+  assert.equal(next.next, null);
+  assert.equal(
+    new Set([...first.entries, ...next.entries].map((e) => e.key)).size,
+    26,
+  );
+  assert.equal(
+    read({ sincePage: first.throughPage, sinceEvent: first.throughEvent })
+      .entries.length,
+    1,
+  );
+  assert.deepEqual(read({ place: "living" }).entries, []);
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM astral_town_chronicle").get().n,
+    26,
+  );
+});
+
+test("today is read-only and restores position, clears on denial and commits only a completed window", async (t) => {
+  const browser = await browserFor(t);
+  if (!browser) return;
+  const { runtime, append, read } = setup(t);
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  assert.notEqual((await fetch(base + "/api/gaia/astral-today")).status, 200);
+  for (let n = 1; n <= 22; n++) append(n);
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 1200, height: 850 },
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  await page.goto(base + "/home-space/");
+  const link = page.getByRole("link", { name: "今日", exact: true });
+  await link.click();
+  const next = page.getByRole("button", { name: "下一页", exact: true });
+  await next.waitFor();
+  const marker = () =>
+    page.evaluate(
+      (id) => window.localStorage.getItem("gaia:today:admin:" + id),
+      read().worldId,
+    );
+  assert.equal(await marker(), null);
+  const timeline = page.locator("#today-changes");
+  assert.equal(await timeline.locator("summary").count(), 20);
+  const directory = process.env.XINGYU_SCREENSHOT_DIR;
+  if (directory)
+    await page.screenshot({ path: join(directory, "gaia-today-wide.png") });
+  const summary = timeline.locator("summary").nth(10);
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await timeline.getByRole("link", { name: "地点往事" }).click();
+  await page.getByRole("heading", { name: /花园的往事/ }).waitFor();
+  await page.goBack();
+  await timeline.locator("details[open] summary").waitFor();
+  assert.equal(
+    await summary.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.equal(await marker(), null);
+  await page.setViewportSize({ width: 360, height: 780 });
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+    true,
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  if (directory)
+    await page.screenshot({ path: join(directory, "gaia-today-narrow.png") });
+  await page.route("**/api/gaia/astral-today?*", (r) => r.abort(), {
+    times: 1,
+  });
+  await next.click();
+  await page.getByText("连接中断，恢复后重新核验。").waitFor();
+  assert.equal(await marker(), null);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.getByRole("button", { name: "上一页", exact: true }).waitFor();
+  assert.equal(await timeline.locator("summary").count(), 2);
+  assert.equal(JSON.parse(await marker()).sincePage, 22);
+  await page.getByRole("link", { name: "星图漫游" }).click();
+  await link.click();
+  await page.getByText("安静的一天，没有新的公开变化。").waitFor();
+  await page.getByRole("link", { name: /全部往事/ }).click();
+  await next.waitFor();
+  await page.route("**/api/gaia/astral-today?*", (r) =>
+    r.fulfill({ status: 403, json: { error: "UNAUTHORIZED" } }),
+  );
+  await next.click();
+  await page.getByText("登录已失效或当前没有权限。").waitFor();
+  assert.equal(await timeline.locator("summary").count(), 0);
+  assert.deepEqual(errors, []);
+});

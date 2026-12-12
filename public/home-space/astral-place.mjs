@@ -9,6 +9,7 @@ import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import { buildNpcCardModel } from "./astral-npc-view.mjs";
 import { astralDiyPanel } from "./astral-diy-panel.mjs";
+import { todayHref } from "./astral-today.mjs";
 import { openAstralGazette } from "./astral-gazette.mjs";
 import {
   byId,
@@ -1285,7 +1286,14 @@ export function createAstralPlace({
         "小镇志",
       );
       chronicle.onclick = openChronicle;
-      toolbar.append(chronicle);
+      toolbar.append(
+        chronicle,
+        element(
+          "a",
+          { href: todayHref("place", place.id), class: "astral-back" },
+          "地点往事",
+        ),
+      );
       if (place.postOffice) {
         const post = element(
           "button",

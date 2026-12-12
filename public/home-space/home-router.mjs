@@ -62,6 +62,10 @@ const roomBookmarks = ["intro", "works", "gifts", "letters"];
 export function readAstralBookmark(places) {
   const url = new URL(location.href);
   const [oldPlace, detail, ...rest] = url.hash.slice(1).split("/");
+  if (oldPlace === "today") {
+    const type = ["item", "place", "all"].includes(detail) ? detail : undefined;
+    return { today: { type, id: decodePlace(rest[0]) } };
+  }
   if (oldPlace === "chat")
     return { chat: { type: detail, id: decodePlace(rest.join("/")) } };
   const legacy = Boolean(oldPlace && !["place", "world"].includes(oldPlace));

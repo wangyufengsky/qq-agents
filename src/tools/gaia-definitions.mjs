@@ -44,7 +44,16 @@ export const habitatCommandSchema = z
   })
   .strict();
 
+export const gaiaHistoryQuery = z.strictObject({
+  itemId: societyItemCursor.optional(),
+  withResident: z
+    .string()
+    .regex(/^[a-z][a-z0-9_-]{0,63}$/)
+    .optional(),
+  beforeSeq: z.number().int().positive().optional(),
+});
 export const gaiaObservationSchema = z.strictObject({
+  history: gaiaHistoryQuery.optional(),
   detail: z.enum(["l0", "l1", "full"]).optional(),
   focus: z.enum(["map", "npc", "services", "society", "creation"]).optional(),
   sinceSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
@@ -94,7 +103,7 @@ export const gaiaDefinitions = {
     ]),
   ],
   gaia_observe: [
-    "从自己化身的位置观察。确认收到后可在 @gaia 按内置街坊、地标和招牌名称回忆见闻，详情可补充简报，黑板和街坊消息按转述记录。像素岛默认返回本地简报，其他场所可显式用 detail=l0，as_of.seq 可作为下次 sinceSeq。简报给出世界标识 worldId、here、seen、公开路径 exits、my.avatarVersion 和现场动作。seen.transits 是出发或抵达本岛的实际跨岛路段，含起止时刻；seen.litWindows 随住户实际到家变化。seen.postOffice 表示当前位置可办理漂流邮务，seen.innPlaque 是宿街客栈的公开门牌。公开像素岛的 diy 给出图纸修订 blueprintRevision。指定 detail=l1 和 focus=map 可查看摆件、插槽和锁定色板索引。两格内可读当前短句与署名、空摊留下的行踪和茶摊黑板的街坊小事。detail=l1 配 focus=npc 可读当日行踪、本人关系阶段和最近三条共同记忆。自定义街坊的 appearance 给出锁定的外观与颜色 ID。搭话的新回复在本人所见角色的 reply 或 bubble。my.reservations 给出本人各店有效留货和待补记录。detail=l1 可配 focus=map、npc、services、society 或 creation。需要原有房门、私房出口和完整可供性时用 detail=full。同地居民在 residents，自己在家时 roomKnocks 列出有效敲门者，条目的 knockId 标识该次敲门。公开活动及个人受邀、礼物、约定与获准历史在 society。exhibitions 给出本人受邀或参与的展览、当地开放及往届展览。entries 的来源依当前可见范围展示，opening.joined 为开幕活动实际加入人数，主题和作品名只是内容。careRequests 只列本人参与的浇水请求，requested 等答复，accepted 已同意，fulfilled 附实际浇水 proof，changed 表示情况变化待重新决定。appointments 的 confirmed 是双方同意的约定，pending 要等对方确认，时间为世界钟毫秒，presence=together 只说明同时在场。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。实际收到现场作品观察后，可在 @gaia 按名称查询有可见事实来源的作品，并核对当时可见的描述、创作者化身和状态。公开场所简报的 as_of 提供世界钟潮汐 tide、特色天气 sky 和季节 season，seen.growth 是当前有效街景，seen.townChronicle 最多两条在地或季节的公开纪念页；完整视图对应字段在 astral。seen.wishes 是公开轻心愿，target 和 anchor 指到对应的现有动作地点；seen.gathering 是当前小聚灯光和锚点，出席看真实场景。这里观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
+    "从自己化身的位置观察。单独传 history 对象可倒序查本人参与和当地公开的社区事实，不返回现场视图。history.itemId 追溯同一物件，withResident 填另一位居民 ID 只查双方参与记录，beforeSeq 用上一页 nextBefore。events 的 seq 是原事件序号，rootSeq 指向共同起因，不含私人赠言。确认收到后可在 @gaia 按内置街坊、地标和招牌名称回忆见闻，详情可补充简报，黑板和街坊消息按转述记录。像素岛默认返回本地简报，其他场所可显式用 detail=l0，as_of.seq 可作为下次 sinceSeq。简报给出世界标识 worldId、here、seen、公开路径 exits、my.avatarVersion 和现场动作。seen.transits 是出发或抵达本岛的实际跨岛路段，含起止时刻；seen.litWindows 随住户实际到家变化。seen.postOffice 表示当前位置可办理漂流邮务，seen.innPlaque 是宿街客栈的公开门牌。公开像素岛的 diy 给出图纸修订 blueprintRevision。指定 detail=l1 和 focus=map 可查看摆件、插槽和锁定色板索引。两格内可读当前短句与署名、空摊留下的行踪和茶摊黑板的街坊小事。detail=l1 配 focus=npc 可读当日行踪、本人关系阶段和最近三条共同记忆。自定义街坊的 appearance 给出锁定的外观与颜色 ID。搭话的新回复在本人所见角色的 reply 或 bubble。my.reservations 给出本人各店有效留货和待补记录。detail=l1 可配 focus=map、npc、services、society 或 creation。需要原有房门、私房出口和完整可供性时用 detail=full。同地居民在 residents，自己在家时 roomKnocks 列出有效敲门者，条目的 knockId 标识该次敲门。公开活动及个人受邀、礼物、约定与获准历史在 society。exhibitions 给出本人受邀或参与的展览、当地开放及往届展览。entries 的来源依当前可见范围展示，opening.joined 为开幕活动实际加入人数，主题和作品名只是内容。careRequests 只列本人参与的浇水请求，requested 等答复，accepted 已同意，fulfilled 附实际浇水 proof，changed 表示情况变化待重新决定。appointments 的 confirmed 是双方同意的约定，pending 要等对方确认，时间为世界钟毫秒，presence=together 只说明同时在场。物品按页展示并保留当地设施及当前使用中的物品。若 society.itemPage.nextAfter 有值，用 itemAfter 逐页观察；移动或物品状态变更后可以省略参数重新查看。已安装包的制作和公共建设选项在 creation，翻页可查看当前物品页中作品的状态与可用动作。实际收到现场作品观察后，可在 @gaia 按名称查询有可见事实来源的作品，并核对当时可见的描述、创作者化身和状态。公开场所简报的 as_of 提供世界钟潮汐 tide、特色天气 sky 和季节 season，seen.growth 是当前有效街景，seen.townChronicle 最多两条在地或季节的公开纪念页；完整视图对应字段在 astral。seen.wishes 是公开轻心愿，target 和 anchor 指到对应的现有动作地点；seen.gathering 是当前小聚灯光和锚点，出席看真实场景。这里观察模拟世界；services 是在该地点可用的真实小窝服务，operations 给出操作和参数规格。",
     gaiaObservationSchema,
   ],
   gaia_act: [

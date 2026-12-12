@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { createServer } from "../src/server.mjs";
+import { astralToday, todayQuery } from "../src/gaia/astral-today.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
 import { performGardenAction } from "../src/home/garden-console.mjs";
@@ -2472,6 +2473,17 @@ test("Wave 2 grows from real local actions, preserves authored slots, and keeps 
   f.advance(dawn + 2 * 60_000);
   assert.equal((await f.act(a, voyage)).status, "completed");
   assert.equal(evidence("beacon"), 2);
+  const lamps = (params) =>
+    astralToday(f.runtime, todayQuery.parse(params)).entries.filter((e) =>
+      e.title.includes("码头点起导航灯"),
+    );
+  const fromWorld = lamps({});
+  assert.equal(fromWorld.length, 1);
+  assert.deepEqual(lamps({ place: f.island }), fromWorld);
+  const arrivals = fromWorld[0].evidence.filter((e) => e.source === "渡船抵达");
+  assert.equal(arrivals.length, 2);
+  assert.notEqual(arrivals[0].seq, arrivals[1].seq);
+  assert.doesNotMatch(JSON.stringify(fromWorld), /avatar|requestId|agent-/);
   assert.deepEqual(kinds(), ["basket", "beacon", "flowers"]);
 
   assert.equal(view().blueprintRevision, 6);

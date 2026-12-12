@@ -8,6 +8,7 @@ import {
   useHabitatService,
 } from "./habitat.mjs";
 import {
+  personalHistory,
   societyActionStatus,
   societyAct,
   societyEventsFor,
@@ -367,6 +368,22 @@ export class GaiaHost {
       world.observeWith(agentId, () =>
         this.#societyPage(world, agentId, after, limit, ctx),
       ),
+    );
+  }
+
+  /** @param {string} agentId @param {import("./society.mjs").HistoryQuery} query */
+  personalHistory(agentId, query) {
+    return this.#readBound(agentId, (world) =>
+      world.observeWith(agentId, () => {
+        if (query.withResident && this.boundWorld(query.withResident) !== world)
+          return {
+            worldId: world.clockState().worldId,
+            logicalMs: world.clockState().logicalMs,
+            events: [],
+            nextBefore: null,
+          };
+        return personalHistory(world, agentId, query);
+      }),
     );
   }
 

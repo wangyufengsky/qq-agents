@@ -20,7 +20,7 @@ import {
 
 // Resolve the current revision before checking membership. Someone who has
 // left must not get an earlier private copy through their old invitation.
-/** @param {Context} ctx @param {string} [id] @returns {(Show & {root:number})[]} */
+/** @param {{db:any}} ctx @param {string} [id] @returns {(Show & {root:number})[]} */
 function shows({ db }, id) {
   return db
     .prepare(
@@ -32,6 +32,22 @@ function shows({ db }, id) {
     .map((/** @type {any} */ r) => ({
       ...JSON.parse(r.payload),
       root: r.root,
+    }));
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db */
+export function publicExhibitions(db) {
+  const live = db.prepare(
+    "SELECT 1 FROM society_event_audiences a JOIN places p ON p.id=a.public_place WHERE a.seq=? AND a.public_place=? AND p.access='public'",
+  );
+  return shows({ db })
+    .filter((show) => show.openedSeq && live.get(show.openedSeq, show.placeId))
+    .map(({ id, placeId, theme, phase, activityId }) => ({
+      id,
+      placeId,
+      theme,
+      phase,
+      activityId,
     }));
 }
 
