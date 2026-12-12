@@ -370,14 +370,18 @@ export class GaiaHost {
     );
   }
 
-  /** @param {string} agentId @param {unknown} input */
-  societyActFor(agentId, input) {
+  /** @param {string} agentId @param {unknown} input @param {any} [ctx] */
+  societyActFor(agentId, input, ctx) {
     const world = this.worldFor(agentId);
     const eligibleAgentIds = this.#roles().filter(
       (id) => this.boundWorld(id) === world,
     );
     return societyAct(world, agentId, input, {
       eligibleAgentIds,
+      exhibit: {
+        runtime: this.runtime,
+        subject: ctx?.conversation === "@subject",
+      },
       authorize: () => this.#authorizeLocalWorldAction(world, agentId),
     });
   }

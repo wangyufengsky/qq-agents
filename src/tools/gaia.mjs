@@ -160,15 +160,20 @@ export function gaiaTool(runtime, ctx, name, args) {
       );
     }
     const social = societyCommandSchema.safeParse(args);
-    if (social.success)
+    if (social.success) {
+      if (social.data.action === "exhibition.create") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, social.data.theme);
+      }
       return sourcedOutput(
         runtime,
         ctx,
         name,
-        runtime.gaia.societyActFor(ctx.agentId, social.data),
+        runtime.gaia.societyActFor(ctx.agentId, social.data, ctx),
         available,
         (requestId) => runtime.gaia.societyStatus(ctx.agentId, requestId),
       );
+    }
   }
   if (name === "gaia_observe") {
     const { view, output } = runtime.gaia.modelObservation(

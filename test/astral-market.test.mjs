@@ -5110,3 +5110,96 @@ test("a rainy appointment crosses midnight with a real ferry estimate and no aut
   assert.equal(f.world().residentPresence(a).placeId, "garden");
   assert.equal(f.world().residentPresence(b).placeId, "garden");
 });
+
+test("an exhibition binds one authored library edition and rechecks its scope before delivery", async (t) => {
+  const f = setup(t, { subject: true });
+  const { runtime } = f;
+  for (const id of [a, b]) {
+    runtime.agent(id).subject.enabled = true;
+    runtime.agent(id).tools.push("story_circle");
+  }
+  const author = context(runtime, a, "@subject");
+  const story = (args) =>
+    runtime.callTool(author, "story_circle", {
+      ...args,
+      requestId: randomUUID(),
+    });
+  const title = "木桥旁的小船";
+  const { bookId } = await story({
+    kind: "open",
+    title,
+    text: "只在书里读到的句子",
+  });
+  const ending = await story({
+    kind: "ending",
+    bookId,
+    revision: 1,
+    text: "回家了",
+  });
+  const call = (agent, action, args) =>
+    runtime.callTool(context(runtime, agent, "@subject"), "gaia_act", {
+      action: "exhibition." + action,
+      requestId: randomUUID(),
+      ...args,
+    });
+  const start = await call(a, "create", {
+    recipient: b,
+    placeId: "garden",
+    theme: "港湾",
+  });
+  const send = (agent, action, prior, params) =>
+    call(agent, action, {
+      target: prior.target,
+      expectedVersion: prior.version,
+      ...params,
+    });
+  const ok = await send(b, "respond", start, { decision: "accept" });
+  const edition = { kind: "book", id: bookId, publishedAt: runtime.now() };
+  const contribute = (agent, source) =>
+    send(agent, "contribute", ok, { source });
+  assert.equal((await contribute(a, edition)).status, "rejected");
+  await story({
+    kind: "publish",
+    bookId,
+    endingId: ending.id,
+    title,
+    revision: 1,
+    synopsis: "短篇",
+  });
+  assert.equal((await contribute(b, edition)).status, "rejected");
+  assert.equal(
+    (await contribute(a, { ...edition, publishedAt: edition.publishedAt + 1 }))
+      .status,
+    "rejected",
+  );
+  const added = await contribute(a, edition);
+  assert.equal(added.status, "succeeded");
+  const ctx = context(runtime, b, "@subject");
+  const read = () => runtime.gaia.observeFor(b, ctx);
+  const delivered = () =>
+    runtime.callTool(ctx, "gaia_observe", { detail: "l1", focus: "society" });
+  const entry = (await delivered()).society.exhibitions[0].entries[0];
+  assert.equal(entry.title, title);
+  assert.doesNotMatch(JSON.stringify(entry), /只在书里读到的句子/);
+  const ready = await send(a, "arrange", added, {
+    selection: [{ id: entry.id, required: true }],
+  });
+  const opened = await send(a, "open", ready);
+  assert.equal(opened.phase, "open");
+  assert.equal(
+    (await delivered()).society.exhibitions[0].entries[0].title,
+    title,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(runtime.gaia.observeFor(c).society.exhibitions),
+    new RegExp(title),
+  );
+  const before = read();
+  f.world()
+    .db.prepare("DELETE FROM habitat_story_books WHERE id=?")
+    .run(bookId);
+  assert.equal(runtime.gaia.sameLocalVisibility(ctx, before), false);
+  assert.doesNotMatch(JSON.stringify(read().society), new RegExp(title));
+  assert.equal((await send(a, "close", opened)).phase, "ended");
+  assert.doesNotMatch(JSON.stringify(read().society), new RegExp(title));
+});

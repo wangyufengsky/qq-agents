@@ -655,3 +655,229 @@ test("appointment acceptance and rescheduling serialize on one revision", async 
     await Promise.all(workers.map((w) => w.terminate()));
   }
 });
+
+test("declining a private exhibition drops the invitation without exposing old revisions", (t) => {
+  const f = fixture(t);
+  const draft = succeeded(
+    f.act(owner, "exhibition.create", {
+      theme: "未公开的主题",
+      recipient: guest,
+      placeId: "garden",
+    }),
+  );
+  rejected(
+    command(f, guest, "exhibition.close", draft),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const declined = succeeded(
+    command(f, guest, "exhibition.respond", draft, { decision: "decline" }),
+  );
+  assert.deepEqual(f.view(guest).exhibitions, []);
+  rejected(
+    command(f, guest, "exhibition.respond", draft, { decision: "accept" }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const end = succeeded(command(f, owner, "exhibition.close", declined));
+  assert.equal(end.phase, "canceled");
+  assert.doesNotMatch(JSON.stringify(f.view(other)), /未公开的主题/);
+});
+
+test("an exhibition spans days and restarts without reserving a gathering or copying a private draft", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const put = (role) => {
+    const item = f
+      .view(role)
+      .items.find((x) => x.kind === "memento" && x.owned);
+    const placed = succeeded(
+      command(f, role, "item.place", item, { placement: "public" }),
+    );
+    return { kind: "item", id: item.id, version: placed.version };
+  };
+  const show = (role = owner) => f.view(role).exhibitions[0];
+  let draft = succeeded(
+    f.act(owner, "exhibition.create", {
+      theme: "来自远方",
+      placeId: "garden",
+      recipient: guest,
+    }),
+  );
+  const act = (role, name, params = {}) =>
+    command(f, role, "exhibition." + name, draft, params);
+  const commit = (role, name, params) =>
+    (draft = succeeded(act(role, name, params)));
+  assert.equal(show(other), undefined);
+  assert.ok(show(guest).canRespond);
+  rejected(
+    act(other, "respond", { decision: "accept" }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  commit(guest, "respond", { decision: "accept" });
+  const first = put(owner);
+  rejected(
+    act(guest, "contribute", { source: first }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const before = draft;
+  const add = { source: first, requestId: "selected-once" };
+  assert.equal(
+    societyCommandSchema.safeParse({
+      ...add,
+      action: "exhibition.contribute",
+      target: before.target,
+      expectedVersion: before.version,
+      source: { kind: "project", id: "private-draft" },
+    }).success,
+    false,
+  );
+  commit(owner, "contribute", add);
+  assert.deepEqual(
+    command(f, owner, "exhibition.contribute", before, add),
+    draft,
+  );
+  rejected(
+    act(owner, "contribute", { source: first }),
+    "GAIA_SOCIETY_CONFLICT",
+  );
+  f.advance(86400000);
+  f.restart();
+  const second = put(guest);
+  commit(guest, "contribute", { source: second });
+  const entries = show().entries;
+  assert.equal(entries.length, 2);
+  assert.ok(entries[1].atMs > entries[0].atMs);
+  assert.equal(f.view(guest).activities.length, 0);
+  const selection = entries.map(({ id }) => ({ id, required: true }));
+  rejected(act(guest, "arrange", { selection }), "GAIA_TARGET_UNAVAILABLE");
+  commit(owner, "arrange", { selection });
+  rejected(act(owner, "leave"), "GAIA_TARGET_UNAVAILABLE");
+  commit(owner, "transfer");
+  assert.equal(show().owner, true);
+  commit(guest, "respond", { decision: "accept" });
+  assert.equal(show(guest).owner, true);
+  rejected(act(owner, "open"), "GAIA_TARGET_UNAVAILABLE");
+  const opened = commit(guest, "open", {
+    opening: { capacity: 2, durationMs: 5000 },
+  });
+  assert.ok(opened.activityId);
+  assert.equal(show(other).entries.length, 2);
+  assert.equal(show(other).opening.joined, 1);
+  assert.equal(show(other).opening.id, opened.activityId);
+  const meeting = f.view(other).activities[0];
+  const joined = succeeded(command(f, other, "activity.join", meeting));
+  assert.equal(show(other).opening.joined, 2);
+  const started = succeeded(command(f, guest, "activity.start", joined));
+  const one = succeeded(
+    command(f, guest, "activity.contribute", started, {
+      contribution: "prepare",
+    }),
+  );
+  const two = succeeded(
+    command(f, other, "activity.contribute", one, { contribution: "reflect" }),
+  );
+  const result = succeeded(command(f, guest, "activity.end", two));
+  assert.equal(show(other).opening.resultSeq, result.eventSeq);
+  assert.equal(show(other).opening.status, "completed");
+  assert.equal(show(other).phase, "open");
+  assert.equal(
+    f.view(guest).items.filter((x) => x.kind === "memento" && x.owned).length,
+    2,
+  );
+  assert.equal(
+    f.view(owner).items.filter((x) => x.kind === "memento" && x.owned).length,
+    1,
+  );
+  assert.equal(
+    f.view(other).items.filter((x) => x.kind === "memento" && x.owned).length,
+    1,
+  );
+  create(f);
+  rejected(
+    act(guest, "withdraw", { contributionId: entries[0].id }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  commit(owner, "leave");
+  assert.equal(show(other).entries.length, 1);
+  commit(guest, "close");
+  assert.equal(show(other).phase, "ended");
+  commit(guest, "withdraw", { contributionId: entries[1].id });
+  assert.deepEqual(show(other).entries, []);
+  assert.ok(
+    f
+      .view(other)
+      .history.filter((x) => x.type.startsWith("society.exhibition."))
+      .every((x) => !x.payload),
+  );
+  assert.equal(
+    f.view(other).history.filter((x) => x.type === "society.exhibition.opened")
+      .length,
+    1,
+  );
+});
+
+for (const required of [true, false])
+  test(
+    "exhibition rechecks " +
+      (required ? "required" : "optional") +
+      " public items before opening",
+    (t) => {
+      const f = fixture(t);
+      jointResult(f);
+      let draft = succeeded(
+        f.act(owner, "exhibition.create", {
+          theme: "风从海上来",
+          placeId: "garden",
+          recipient: guest,
+        }),
+      );
+      const commit = (who, name, params) =>
+        (draft = succeeded(
+          command(f, who, "exhibition." + name, draft, params),
+        ));
+      commit(guest, "respond", { decision: "accept" });
+      const placed = [];
+      for (const who of [owner, guest]) {
+        const item = f
+          .view(who)
+          .items.find((x) => x.kind === "memento" && x.owned);
+        const entry = succeeded(
+          command(f, who, "item.place", item, { placement: "public" }),
+        );
+        placed.push(entry);
+        commit(who, "contribute", {
+          source: { kind: "item", id: item.id, version: entry.version },
+        });
+      }
+      const view = (who = owner) => f.view(who).exhibitions[0];
+      commit(owner, "arrange", {
+        selection: view().entries.map(({ id }, i) => ({
+          id,
+          required: i === 0 || required,
+        })),
+      });
+      const stored = succeeded(
+        command(f, guest, "item.place", placed[1], { placement: "stored" }),
+      );
+      succeeded(
+        command(f, guest, "item.place", stored, { placement: "public" }),
+      );
+      assert.equal(view().entries[1].available, false);
+      commit(owner, "open");
+      if (required) {
+        assert.equal(draft.change, "materials-changed");
+        assert.equal(view().phase, "preparing");
+        assert.equal(view(other), undefined);
+        commit(owner, "arrange", {
+          selection: [{ id: view().entries[0].id, required: true }],
+        });
+        commit(owner, "open");
+      }
+      assert.equal(view(other).entries.length, 1);
+      succeeded(
+        command(f, owner, "item.place", placed[0], { placement: "stored" }),
+      );
+      assert.deepEqual(view(other).entries, []);
+      commit(owner, "close");
+      assert.deepEqual(view(other).entries, []);
+    },
+  );

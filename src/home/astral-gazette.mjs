@@ -62,6 +62,26 @@ function requirePublicSource(runtime, row) {
   });
 }
 
+/** @param {any} runtime @param {Db} db @param {string} id */
+export function publishedGatheringPhoto(runtime, db, id) {
+  const row = /** @type {Photo|undefined} */ (
+    db
+      .prepare(
+        "SELECT id,owner,generation,media_id,place_id,cycle,at_ms FROM astral_gathering_photos WHERE id=? AND published=1",
+      )
+      .get(id)
+  );
+  if (!row) return;
+  try {
+    requirePublicSource(runtime, row);
+    return row;
+  } catch (error) {
+    if (error instanceof Error && error.message === "HOME_SOURCE_DENIED")
+      return;
+    throw error;
+  }
+}
+
 /** @param {any} runtime @param {Db} db @param {number} limit @param {number} [before] */
 function visiblePhotos(runtime, db, limit, before) {
   const select = `SELECT capture_seq,id,owner,generation,media_id,place_id,cycle,at_ms
@@ -146,16 +166,8 @@ export function astralGazette(runtime, { beforeEntry, beforePhoto, photoId }) {
   return runtime.gaia.readLayoutSnapshot(() => {
     const db = /** @type {Db} */ (runtime.gaia.layoutDatabase());
     if (photoId) {
-      const row = /** @type {Photo|undefined} */ (
-        db
-          .prepare(
-            `SELECT id,owner,generation,media_id,place_id,cycle,at_ms
-        FROM astral_gathering_photos WHERE id=? AND published=1`,
-          )
-          .get(photoId)
-      );
+      const row = publishedGatheringPhoto(runtime, db, photoId);
       if (!row) throw Error("HOME_SOURCE_DENIED");
-      requirePublicSource(runtime, row);
       return { png: runtime.media.read(row.owner, row.media_id).data };
     }
     const firstPage = beforeEntry === undefined && beforePhoto === undefined;

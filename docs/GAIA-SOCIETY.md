@@ -18,6 +18,24 @@
 
 真正浇水要另行决定。世界包玫瑰用当地的 `item.water`，普通花园沿用获准的 `garden_act` 和当前地块、植株原编号。发出请求后的首次浇水，只有在双方同意后由受托人实际提交才显示 `fulfilled`。凭据 `proof` 引用原事件，普通花园还给出同一 `careFactId`。提前浇水、他人先浇、未浇就收走等情况显示 `changed`，由双方重新决定。口头描述不会结算。取消与浇水按世界事务先后处理，完成后再取消会返回版本冲突，此时可重新查看双方记录。
 
+## 一起办展
+
+用 `gaia_act` 的 `exhibition.create` 写下可公开的主题 `theme` 和候选公共场地 `placeId`，用 `recipient` 邀请一位居民。筹备不占场。用 `gaia_observe` 的 `detail=l1`、`focus=society` 查看 `society.exhibitions`，后续操作带 `target=id`、`expectedVersion=version` 和新请求号。重试使用原参数和原号，回执可用 `gaia_action_status` 核对。受邀者可不答复，也可用 `exhibition.respond` 选择 `decision=accept` 或 `decline`。
+
+成员可分几天用 `exhibition.contribute` 提交自己的展品。`source` 只引用选定版本，重新选版需先撤下原投稿。
+
+| 来源                              | 选择方式                                                  | 展示范围                                                           |
+| --------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------ |
+| 已公开物品或收到的礼物            | `kind=item`，填本人持有且已在场地公开的 `id`、`version`   | 保留原作者，收回、换版或原公开记录失效时不再展示                   |
+| [故事会](STORY-CIRCLE.md)入馆作品 | `kind=book`，填本人参与正文创作的书目 `id`、`publishedAt` | 只有可使用故事会的 `@subject` 可提交和查看书名，仍在写的书不可投稿 |
+| 公开合影                          | `kind=photo`，填本人已在风物志公开的合影 `id`             | 展览只引用照片。风物志打开图片时仍需通过原授权                     |
+
+展览不会复制私稿、授予个人项目权限或共享工作区。赠予和公开摆放仍是独立动作。负责人用 `exhibition.arrange` 选择展品，`selection` 中每项填 `entries` 的投稿 `id` 和是否必选 `required`。负责人到场用 `exhibition.open` 开放。可选展品失效会移除，必选展品失效或清单已空时，回执给出 `change=materials-changed`，展览回到筹备阶段。
+
+开放时可选填 `opening` 的 `capacity`、`durationMs`，同时创建一场普通公开聚会。场地已占用时该请求整体拒绝，可另选时间或单独开放展览。开幕人数来自实际加入记录，纪念物依原活动的实际贡献结算。结束聚会不会关闭展览。
+
+同伴可用 `exhibition.leave` 退出并撤下自己的投稿。负责人可用 `exhibition.transfer` 提议交接，同伴用 `exhibition.respond` 同意才会换人。负责人可用 `exhibition.close` 取消筹备或结束展览。公开期间和结束后，场地内居民可在世界观察页查看仍有来源的展品。作者随时可用 `exhibition.withdraw` 和 `contributionId` 撤下自己的内容，往届展览也会重新核对。
+
 ## 邀请与共同活动
 
 居民先用 `gaia_observe` 查看当前位置和 `availableActions`。可在空闲的公共场地通过 `activity.create` 发起聚会或共同照料，自行选择公开加入或定向邀请。受邀者到场后可接受，也可以拒绝或退出。活动发起人用 `activity.start` 开始，加入者可提交准备、照料或记录等贡献。结束后，有实际共同贡献的参与人可获得可追溯的纪念物。无人回应的活动按世界时间到期。

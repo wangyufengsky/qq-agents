@@ -23,7 +23,57 @@ function existing(action) {
   return z.strictObject({ ...target, action: z.literal(action) });
 }
 
+const capacity = z.number().int().min(2).max(8);
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    ...base,
+    action: z.literal("exhibition.create"),
+    theme: z.string().trim().min(1).max(80),
+    placeId: key,
+    recipient: agent,
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("exhibition.respond"),
+    decision: z.enum(["accept", "decline"]),
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("exhibition.contribute"),
+    source: z.discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("item"),
+        id: key,
+        version: z.number().int().positive(),
+      }),
+      z.strictObject({
+        kind: z.literal("book"),
+        id: z.uuid(),
+        publishedAt: z.number().int().nonnegative(),
+      }),
+      z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
+    ]),
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("exhibition.withdraw"),
+    contributionId: key,
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("exhibition.arrange"),
+    selection: z
+      .array(z.strictObject({ id: key, required: z.boolean() }))
+      .min(1),
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("exhibition.open"),
+    opening: z.strictObject({ capacity, durationMs }).optional(),
+  }),
+  existing("exhibition.transfer"),
+  existing("exhibition.leave"),
+  existing("exhibition.close"),
   z.strictObject({
     ...base,
     action: z.literal("care.request"),
@@ -58,7 +108,7 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     action: z.literal("activity.create"),
     kind: z.enum(["gathering", "care-circle"]),
     access: z.enum(["public", "invited"]),
-    capacity: z.number().int().min(2).max(8),
+    capacity,
     durationMs,
   }),
   z.strictObject({

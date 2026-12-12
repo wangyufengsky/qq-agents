@@ -637,12 +637,52 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
     call({ publishPhotoId: parsed.photoId }),
     /HOME_WRITE_DENIED/,
   );
+  const readExhibition = async (agent = b) => {
+    const view = await f.call(agent, "gaia_observe", {
+      detail: "l1",
+      focus: "society",
+    });
+    assert.ok(view.society, JSON.stringify(Object.keys(view)));
+    return view.society.exhibitions[0];
+  };
+  const draft = await f.act(a, {
+    action: "exhibition.create",
+    recipient: b,
+    placeId: f.market,
+    theme: "夏萤",
+  });
+  const submit = (action, prior, params) =>
+    f.act(a, {
+      action: "exhibition." + action,
+      target: prior.target,
+      expectedVersion: prior.version,
+      ...params,
+    });
+  const source = { kind: "photo", id: parsed.photoId };
+  assert.equal(
+    (await submit("contribute", draft, { source })).status,
+    "rejected",
+  );
   await assert.rejects(publish(parsed.photoId, b), /HOME_SOURCE_DENIED/);
   const other = JSON.parse(
     (await call({ type: "current" }, b)).content[0].text,
   );
   assert.equal((await publish(parsed.photoId)).published, true);
   assert.equal((await publish(parsed.photoId)).published, true);
+  const included = await submit("contribute", draft, { source });
+  assert.equal(included.status, "succeeded");
+  const [entry] = (await readExhibition(a)).entries;
+  const arranged = await submit("arrange", included, {
+    selection: [{ id: entry.id, required: true }],
+  });
+  const opened = await submit("open", arranged);
+  assert.equal(opened.phase, "open");
+  assert.deepEqual((await readExhibition()).entries[0].source, source);
+  assert.doesNotMatch(
+    JSON.stringify(await readExhibition()),
+    /mediaId|media_id|generation|islandSource/,
+  );
+  assert.equal((await submit("close", opened)).phase, "ended");
   const result = gazette();
   assert.deepEqual(result.photos, [{ id: parsed.photoId, title: event.label }]);
   assert.equal(
@@ -759,7 +799,9 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
   const later = dialog
     .locator("figure")
     .nth(listed.findIndex(({ id }) => id === other.photoId));
+  assert.deepEqual((await readExhibition()).entries[0].source, source);
   await setPublishing(false);
+  assert.deepEqual((await readExhibition()).entries, []);
   const denied = page.waitForResponse((response) =>
     photoRequest(parsed.photoId)(new URL(response.url())),
   );

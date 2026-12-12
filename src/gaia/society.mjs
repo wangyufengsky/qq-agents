@@ -1,4 +1,5 @@
 // @ts-check
+import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
 import { appointmentAction, appointments } from "./appointments.mjs";
 import { createHash } from "node:crypto";
@@ -37,6 +38,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("exhibition.")) return exhibitionAction(ctx, args);
   if (args.action.startsWith("care.")) return careAction(ctx, args);
   if (args.action.startsWith("appointment."))
     return appointmentAction(ctx, args);
@@ -79,12 +81,12 @@ export function societyActionStatus(world, agentId, requestId) {
   });
 }
 
-/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void}} [options] */
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void,exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyAct(
   world,
   agentId,
   input,
-  { eligibleAgentIds, authorize } = {},
+  { eligibleAgentIds, authorize, exhibit } = {},
 ) {
   const parsed = societyCommandSchema.safeParse(input);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
@@ -116,7 +118,13 @@ export function societyAct(
     if (!world.settleActionTime()) return null;
     const current = state(world);
     const { now, worldId } = current;
-    const ctx = { ...current, actor, eligible, requestId: args.requestId };
+    const ctx = {
+      ...current,
+      actor,
+      eligible,
+      requestId: args.requestId,
+      exhibit,
+    };
     ensureFacilities(ctx);
     const receipt = {
       worldId,
@@ -264,7 +272,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -275,6 +283,7 @@ function drafts(
     proposals,
     appointments: meetings,
     careRequests: care,
+    exhibitions: shows,
   },
   eligible,
 ) {
@@ -308,6 +317,11 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const entry of shows) {
+    if (entry.canRespond)
+      for (const decision of ["accept", "decline"])
+        add("exhibition.respond", entry, { decision });
+  }
   for (const entry of care) {
     if (entry.canRespond)
       for (const decision of ["accept", "decline"])
@@ -426,12 +440,12 @@ function drafts(
   return [...itemActions, ...out].slice(0, 64);
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[]}} [options] */
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyView(
   world,
   agentId,
   view,
-  { eligibleAgentIds, itemAfter, gameRoomIds = [] } = {},
+  { eligibleAgentIds, itemAfter, gameRoomIds = [], exhibit } = {},
 ) {
   return read(world.db, () => {
     const current = state(world);
@@ -448,6 +462,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
+      exhibitions: exhibitions({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
       appointments: appointments(ctx),
       ...activityView(ctx),
