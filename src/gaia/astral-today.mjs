@@ -31,6 +31,7 @@ const publicTypes = new Map([
   ["society.exhibition.opened", "展览开放"],
   ["society.exhibition.ended", "展览结束"],
   ["creation.space.built", "公共空间建成"],
+  ["creation.pavilion.managed", "花亭经营变更"],
   ["society.item.placed", "物品公开摆放"],
   ["society.item.stored", "物品收回"],
   ["creation.item.planted", "种下作品"],

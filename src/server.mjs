@@ -17,6 +17,7 @@ import {
 } from "./gaia/astral-world.mjs";
 import { worldRequestIdPattern } from "./gaia/request-id.mjs";
 import { saveAstralTopology } from "./gaia/astral-topology.mjs";
+import { residentWorkshop } from "./gaia/pavilion.mjs";
 import { loadAstralContent } from "./gaia/astral-content.mjs";
 import {
   listWorkshopTemplates,
@@ -2211,6 +2212,12 @@ export function createServer({
           return send(workshopCatalog());
         const { islands, blueprints } = loadAstralContent();
         const id = url.searchParams.get("id");
+        if (url.searchParams.get("resident") === "1" && id !== null) {
+          return runtime.gaia.readLayoutSnapshot(() => {
+            const entry = residentWorkshop(runtime.gaia.layoutDatabase(), id);
+            return entry ? send(entry) : deny("NOT_FOUND", 404);
+          });
+        }
         if (id === null || id.startsWith("workshop-"))
           return runtime.gaia.readLayoutSnapshot(() => {
             const db = runtime.gaia.layoutDatabase();
@@ -2225,6 +2232,9 @@ export function createServer({
                   label,
                 })),
                 ...listWorkshopTemplates(db),
+                ...(url.searchParams.get("resident") === "1"
+                  ? residentWorkshop(db, null)
+                  : []),
               ],
             });
           });

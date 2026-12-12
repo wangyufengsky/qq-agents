@@ -130,7 +130,12 @@ export function gaiaTool(runtime, ctx, name, args) {
       );
     }
     const build = creationSceneCommandSchema.safeParse(args);
-    if (build.success)
+    if (build.success) {
+      if (build.data.action === "construct.design") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, build.data.name);
+        runtime.assertSafeOutput(ctx, build.data.purpose);
+      }
       return sourcedOutput(
         runtime,
         ctx,
@@ -139,6 +144,7 @@ export function gaiaTool(runtime, ctx, name, args) {
         available,
         (requestId) => runtime.gaia.creationStatus(ctx.agentId, requestId),
       );
+    }
     const craft = creationCommandSchema.safeParse(args);
     if (craft.success) {
       const command = craft.data;

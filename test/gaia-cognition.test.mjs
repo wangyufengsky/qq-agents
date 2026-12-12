@@ -266,6 +266,15 @@ test("subject discovery and intention feedback distinguish saving from automatic
     const observe = specs.find((s) => s.name === "gaia_observe");
     assert.match(observe.description, /history\.itemId/);
     assert.match(observe.description, /standLoans/);
+    assert.match(observe.description, /pavilionPlans/);
+    for (const action of [
+      "construct.design",
+      "construct.sponsor",
+      "construct.manage",
+    ]) {
+      assert.ok(act.description.includes(action));
+      assert.ok(JSON.stringify(act.inputSchema).includes(action));
+    }
     assert.match(act.description, /stand\.respond/);
     assert.match(JSON.stringify(act.inputSchema), /stand\.recall/);
     assert.match(JSON.stringify(observe.inputSchema), /withResident/);

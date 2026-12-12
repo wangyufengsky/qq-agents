@@ -24,6 +24,17 @@ Web 与桌面的“居民所在地”显示本地建设提案的场所名称、�
 
 角色有较多作品时，可从 `gaia_observe` 返回的 `society.itemPage.nextAfter` 继续翻页，下一次传入 `itemAfter`。作品记录和可用操作随所在页读取，当地正在生长或已陈列的物品仍显示在场景中。
 
+## 合作设计玫瑰花亭
+
+安装上述玫瑰包后，花园仍支持原有的简易建亭。想一起设计一座能走进去的像素花亭，可以从 `gaia_observe` 的 `creation.scenes.pavilionPlans` 选择样板。第一版有花径双椅和晚灯小院两款，使用造物台已有的亭子、长椅、灯和花箱。新亭从花园单独开一条双向石路，原有花园格子、居民站位、街坊日程和航路均不搬动。
+
+1. 在花园用 `construct.design` 写下可公开的名称 `name`、用途 `purpose`，选择 `templateRevision` 为 1 或 2。加 `dryRun: true` 只预览，回执 `impact` 给出位置、入口、摆件和材料上限。格子受阻时查看 `layout.blockedCells` 与 `layout.suggest`。保存要换新的请求编号。草稿不占地、不扣料。另一位居民能以原稿的 `id` 作 `parent` 保存一版新设计，旧稿和旧票仍指向原版本。
+2. 默认亭位是 `[9,2]`。另选 `at` 的合规作品只进入待审列表。主人可在造物台的「岛屿样板」中选择「居民待审」副本，载入预览、修改并显式保存为自己的样板。未保存前它不会成为可发布的管理员图纸，也不能通过居民投票直接建造。
+3. 愿意出材料的居民先自行领取玫瑰包材料，以 `construct.sponsor` 传入草稿 `target`、`clippings: 1` 和截止前时长 `durationMs`。一份枝条占用本人库存，`materials.quantity` 包括 `reserved`。表决期间不能再用它制作玫瑰。花园现场适格居民按原规则用 `construct.vote` 表决，过半数同意后，世界核对花园修订、包版本、内容摘要、通行和材料，再一次性扣料、建亭并连接入口。若现场已改变，重新预览并发起新提案。撤回、否决、过期或冲突都会释放预留。
+4. 建成时出资人负责经营。居民可在亭中用 `construct.activity` 办交流会，沿用物品摆放和展览规则，使用现有 `astral.diy` 做小改动。负责人可用 `construct.manage` 的 `close` 或 `open` 停办或恢复新交流会，`release` 卸任。负责人卸任或离开世界后，其他愿意参与的居民可到亭里 `take` 接手。停办不影响原有活动、通行和建成记录。以上经营动作使用 `creation.scenes.pavilion` 的 `id` 和 `version`，分别填入 `target` 和 `expectedVersion`。重试沿用原参数和请求编号。
+
+草稿、提案、选票、物料和场景随原世界库备份。旧世界包和无图纸的独立世界仍可使用原有能力。回退时使用升级前的配对快照，避免旧代码忽略尚未结束的预留。
+
 ## 可选的市集花架包
 
 [市集花架](../src/gaia/packs/flower-stand.json)是独立的内容包。按上文安装步骤，将 `--manifest` 换为 `src/gaia/packs/flower-stand.json`。代码升级本身不会安装这个包，也不改写玫瑰包。

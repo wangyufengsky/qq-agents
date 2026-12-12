@@ -359,7 +359,7 @@ test("Codex receives standard array schemas across the registered tool catalog",
     }
   }
   for (const [name, count] of [
-    ["gaia_act", 3],
+    ["gaia_act", 4],
     ["subject_inbox_submit", 1],
   ]) {
     const points = coordinates.get(name);
@@ -395,6 +395,17 @@ test("Codex receives standard array schemas across the registered tool catalog",
       at[1] < 12;
     const move = { action: "move", target: at, expectedVersion: 1 };
     const requestId = "fixture-point";
+    assert.equal(
+      registry.gaia_act.schema.safeParse({
+        action: "construct.design",
+        templateRevision: 1,
+        name: "花亭",
+        purpose: "读书",
+        at,
+        requestId,
+      }).success,
+      valid,
+    );
     assert.equal(
       registry.gaia_act.schema.safeParse({ ...move, requestId }).success,
       valid,
