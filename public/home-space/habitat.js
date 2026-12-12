@@ -23,6 +23,11 @@ const communityNames = {
   pavilion: "花亭",
   designed: "设计草稿",
   managed: "经营变更",
+  tea: "花亭茶会",
+  baked: "制成点心",
+  tasted: "品尝点心",
+  shared: "共享点心",
+  tradition: "提议延续",
   materials: "材料",
   proposed: "提议建设",
   built: "建成",
@@ -253,6 +258,31 @@ function showCommunity(view, element, content) {
         "建成记录 #" + pavilion.builtSeq,
       ].join(" · "),
     ]);
+  if (view.pastryDonation) {
+    const { shortfall } = view.pastryDonation;
+    section("花亭点心", [
+      "三份共享草莓可做三份点心 · 保留一个世界日",
+      shortfall ? "还差 " + shortfall + " 份草莓" : "共享草莓足够",
+    ]);
+  }
+  if (scenes?.tea) {
+    const { stock, lost } = scenes.tea;
+    section("花亭茶会", [
+      ...stock.map(
+        (item) =>
+          item.snack +
+          " · 剩 " +
+          item.remaining +
+          " 份（含预留 " +
+          item.reserved +
+          " 份） · 已品尝 " +
+          item.consumed +
+          " 份",
+      ),
+      ...(!stock.length ? ["目前没有可用点心"] : []),
+      ...(lost ? ["累计过期 " + lost + " 份"] : []),
+    ]);
+  }
   section(
     "场所建设提案",
     (view.creation?.scenes?.proposals ?? []).map(

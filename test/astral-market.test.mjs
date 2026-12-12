@@ -35,6 +35,8 @@ import {
 } from "../src/gaia/astral-npc-model.mjs";
 import { validateConfig } from "../src/core/config.mjs";
 import { astralChronicle } from "../src/gaia/astral-town.mjs";
+import teaPack from "../src/gaia/packs/pavilion-tea.json" with { type: "json" };
+import rosePack from "../src/gaia/packs/rose.json" with { type: "json" };
 import standManifest from "../src/gaia/packs/flower-stand.json" with { type: "json" };
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { WorldKernel } from "../src/gaia/kernel.mjs";
@@ -169,6 +171,343 @@ function setup(t, { sponsor, rain, draft, thirdManager, run, subject } = {}) {
     seeMerchant,
   };
 }
+
+const pastry = "pastry-chef";
+const donate = (ids) => ({
+  action: "npc.interact",
+  operation: "donate",
+  target: pastry,
+  harvestIds: ids,
+});
+async function teaTrial(t, quantity = 3) {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  const db = f.world().db;
+  installWorldPack(f.world(), rosePack);
+  const id = withImmediateTransaction(db, () =>
+    addGardenHarvest(db, {
+      cropId: "strawberry",
+      quality: "normal",
+      quantity,
+      harvestedAt: 0,
+      plantedBy: a,
+    }),
+  );
+  const seen = async (who) => f.call(who, "gaia_observe", { detail: "full" });
+  const ok = async (who, command) => {
+    const result = await f.act(who, command);
+    assert.equal(result.status, "succeeded", JSON.stringify(result));
+    return result;
+  };
+  const action = (who, action, ref, extra = {}) =>
+    ok(who, {
+      action,
+      target: ref.target,
+      expectedVersion: ref.version,
+      ...extra,
+    });
+  const p = await ok(a, {
+    action: "construct.propose",
+    packId: "rose-garden",
+    version: 1,
+    spaceId: "rose-pavilion",
+    durationMs: 60000,
+  });
+  const yes = await action(a, "construct.vote", p, { vote: "yes" });
+  const { placeId } = await action(b, "construct.vote", yes, { vote: "yes" });
+  const move = async (who, target) =>
+    assert.equal((await f.move(who, target)).status, "succeeded");
+  const atShop = (who) => move(who, "tide-market/pastry-shop");
+  const enter = async (who) => {
+    if (f.world().observe(who).place.id !== "garden") await move(who, "garden");
+    await move(who, placeId);
+  };
+  await atShop(a);
+  const gift = donate([id, id, id]);
+  const tea = async () => (await seen(a)).creation.scenes.tea;
+  const atCounter = async (who) => (await seen(who)).pastryDonation;
+  const party = (batch) => ({
+    action: "construct.activity",
+    packId: "rose-garden",
+    version: 1,
+    activityId: "garden-gathering",
+    teaBatch: batch,
+  });
+  const history = () =>
+    astralToday(f.runtime, todayQuery.parse({ place: placeId })).entries.filter(
+      (x) => x.title.includes("花亭点心"),
+    );
+  const quantityLeft = () =>
+    f
+      .world()
+      .db.prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
+      .get(id).quantity;
+  return {
+    ...f,
+    id,
+    seen,
+    ok,
+    action,
+    atShop,
+    enter,
+    placeId,
+    gift,
+    tea,
+    atCounter,
+    party,
+    history,
+    quantityLeft,
+  };
+}
+
+test("tea trial uses authorized strawberries once, then releases only untouched servings", async (t) => {
+  const f = await teaTrial(t);
+  assert.equal(await f.atCounter(a), undefined);
+  assert.equal((await f.act(a, f.gift)).status, "rejected");
+  installWorldPack(f.world(), teaPack);
+  const terms = await f.atCounter(a);
+  assert.equal(terms.expiresMs, 8 * HOUR + DAY);
+  await f.atShop(c);
+  assert.equal(await f.atCounter(c), undefined);
+  assert.equal((await f.act(c, f.gift)).reason, "GARDEN_ROLE_UNAVAILABLE");
+  assert.equal(
+    (await f.act(a, donate([f.id, f.id, randomUUID()]))).reason,
+    "GARDEN_STOCK_UNAVAILABLE",
+  );
+  assert.equal(f.quantityLeft(), 3);
+  const args = { ...f.gift, requestId: randomUUID() };
+  const baked = await f.ok(a, args);
+  assert.equal(baked.portions, 3);
+  assert.equal(baked.expiresMs, terms.expiresMs);
+  const inputs = f
+    .world()
+    .db.prepare("SELECT payload FROM events WHERE seq=?")
+    .get(baked.batch);
+  assert.deepEqual(JSON.parse(inputs.payload).inputs, [{ id: f.id, count: 3 }]);
+  f.runtime.gaia.close();
+  assert.equal((await f.ok(a, args)).batch, baked.batch);
+  assert.equal(f.quantityLeft(), 0);
+  assert.equal((await f.atCounter(a)).shortfall, 3);
+  assert.equal((await f.act(a, f.gift)).reason, "GARDEN_STOCK_UNAVAILABLE");
+  await f.enter(a);
+  await f.enter(b);
+  const cmd = f.party(baked.batch);
+  const first = await f.ok(a, cmd);
+  assert.equal((await f.tea()).stock[0].reserved, 2);
+  assert.equal((await f.act(b, cmd)).status, "rejected");
+  await f.action(a, "construct.cancelTea", first);
+  assert.equal((await f.tea()).stock[0].reserved, 0);
+  const begin = await f.action(a, "activity.start", await f.ok(a, cmd));
+  const one = await f.action(a, "construct.taste", begin);
+  assert.equal(one.remaining, 2);
+  const pin = (await f.tea()).stock[0];
+  assert.equal(pin.reserved, 1);
+  assert.equal(pin.consumed, 1);
+  await f.action(a, "construct.cancelTea", one);
+  const released = (await f.tea()).stock[0];
+  assert.equal(released.remaining, 2);
+  assert.equal(released.reserved, 0);
+  assert.equal(f.history().length, 0);
+  await f.ok(a, cmd);
+  f.advance(8 * HOUR + 300001);
+  assert.equal((await f.tea()).stock[0].reserved, 0);
+  f.advance(8 * HOUR + DAY);
+  assert.equal((await f.tea()).lost, 2);
+  assert.deepEqual((await f.tea()).stock, []);
+  assert.equal((await f.act(a, cmd)).status, "rejected");
+});
+
+test("tea trial preserves each batch, requires two real tasters and leaves traditions voluntary", async (t) => {
+  const f = await teaTrial(t, 6);
+  installWorldPack(f.world(), teaPack);
+  const orders = await Promise.all([f.ok(a, f.gift), f.ok(a, f.gift)]);
+  assert.notEqual(orders[0].batch, orders[1].batch);
+  assert.equal(f.quantityLeft(), 0);
+  await f.enter(a);
+  await f.enter(b);
+  await f.enter(c);
+  const tradition = { action: "construct.tradition", target: f.placeId };
+  for (const order of orders) {
+    const room = await f.ok(a, f.party(order.batch));
+    const joined = await f.action(b, "activity.join", room);
+    const started = await f.action(a, "activity.start", joined);
+    const requestId = randomUUID();
+    const one = await f.action(a, "construct.taste", started, { requestId });
+    assert.equal(
+      (await f.action(a, "construct.taste", started, { requestId })).eventSeq,
+      one.eventSeq,
+    );
+    for (const who of [a, c])
+      assert.equal(
+        (
+          await f.act(who, {
+            action: "construct.taste",
+            target: one.target,
+            expectedVersion: one.version,
+          })
+        ).status,
+        "rejected",
+      );
+    assert.equal((await f.act(a, tradition)).status, "rejected");
+    const two = await f.action(b, "construct.taste", one);
+    assert.equal(two.remaining, 1);
+    await f.action(a, "activity.end", two);
+    const batch = (await f.tea()).stock.find((x) => x.batch === order.batch);
+    assert.deepEqual(
+      [
+        batch.portions,
+        batch.remaining,
+        batch.consumed,
+        batch.reserved,
+        batch.lost,
+      ],
+      [3, 1, 2, 0, 0],
+    );
+  }
+  assert.equal(f.history().length, 2);
+  assert.doesNotMatch(JSON.stringify(await f.tea()), new RegExp(f.id));
+  await f.ok(b, tradition);
+  assert.equal((await f.act(b, tradition)).status, "rejected");
+  f.advance(8 * HOUR + DAY);
+  assert.equal((await f.tea()).lost, 2);
+  assert.equal(f.history().length, 2);
+});
+
+test("tea trial reports actual shortage and refuses an out-of-hours donation", async (t) => {
+  const f = await teaTrial(t, 2);
+  installWorldPack(f.world(), teaPack);
+  assert.equal((await f.atCounter(a)).shortfall, 1);
+  assert.equal((await f.act(a, f.gift)).reason, "GARDEN_STOCK_UNAVAILABLE");
+  f.advance(22 * HOUR);
+  assert.equal(await f.atCounter(a), undefined);
+  assert.equal((await f.act(a, f.gift)).reason, "GAIA_TARGET_UNAVAILABLE");
+  assert.equal(f.quantityLeft(), 2);
+});
+
+test("tea trial traces three separately picked berries and commits only one competing donation", async (t) => {
+  const f = setup(t);
+  installWorldPack(f.world(), rosePack);
+  installWorldPack(f.world(), teaPack);
+  const grow = (action) =>
+    performGardenAction(
+      f.runtime,
+      { kind: "agent", id: a, turnId: randomUUID() },
+      { action, requestId: randomUUID() },
+    );
+  const crops = [1, 2, 3].map((plot) => ({
+    plot,
+    plantId: grow({ kind: "plant", plot, cropId: "strawberry", buyPrice: 90 })
+      .plantId,
+  }));
+  for (let hour = 12; hour <= 60; hour += 12) {
+    f.advance(hour * HOUR);
+    for (const crop of crops) grow({ kind: "water", ...crop });
+  }
+  f.advance(3 * DAY + 8 * HOUR);
+  const ids = crops.map((crop) => grow({ kind: "harvest", ...crop }).harvestId);
+  for (const who of [a, b])
+    assert.equal(
+      (await f.move(who, "tide-market/pastry-shop")).status,
+      "succeeded",
+    );
+  const results = await Promise.all(
+    [a, b].map((who) => f.act(who, donate(ids))),
+  );
+  assert.equal(results.filter((r) => r.status === "succeeded").length, 1);
+  assert.equal(
+    results.filter((r) => r.reason === "GARDEN_STOCK_UNAVAILABLE").length,
+    1,
+  );
+  const db = f.world().db;
+  for (const [i, id] of ids.entries()) {
+    const row = db
+      .prepare(
+        "SELECT plant_id,quantity,last_use FROM property_garden_harvests WHERE id=?",
+      )
+      .get(id);
+    assert.equal(row.plant_id, crops[i].plantId);
+    assert.equal(row.last_use, "pavilion-tea");
+    assert.equal(row.quantity, 0);
+  }
+  assert.equal(
+    db
+      .prepare("SELECT count(*) n FROM events WHERE type='creation.tea.baked'")
+      .get().n,
+    1,
+  );
+});
+
+test("tea trial excludes private gifts and other crops, shares garden turn limits and identifies the original receipt", async (t) => {
+  const f = await teaTrial(t, 9);
+  const db = f.world().db;
+  installWorldPack(f.world(), teaPack);
+  const { receivedBatchId } = performGardenAction(
+    f.runtime,
+    { kind: "agent", id: a, turnId: randomUUID() },
+    {
+      requestId: randomUUID(),
+      action: {
+        kind: "gift",
+        harvestId: f.id,
+        quantity: 3,
+        recipient: { kind: "agent", id: b },
+      },
+    },
+  );
+  const carrot = withImmediateTransaction(db, () =>
+    addGardenHarvest(db, {
+      cropId: "carrot",
+      quality: "normal",
+      quantity: 3,
+      harvestedAt: 0,
+      plantedBy: a,
+    }),
+  );
+  await f.atShop(b);
+  const focused = await f.call(b, "gaia_observe", {
+    detail: "l1",
+    focus: "npc",
+  });
+  assert.deepEqual(focused.pastryDonation, await f.atCounter(b));
+  assert.equal(focused.pastryDonation.shortfall, 0);
+  for (const id of [carrot, receivedBatchId])
+    assert.equal(
+      (await f.act(b, donate([id, id, id]))).reason,
+      "GARDEN_STOCK_UNAVAILABLE",
+    );
+  assert.equal(f.quantityLeft(), 6);
+  const garden = new CultivatedGardenState(db);
+  const settings = garden.settings();
+  settings.turnLimit = 1;
+  withImmediateTransaction(db, () => garden.expandSettings(settings));
+  const ctx = context(f.runtime, b);
+  ctx.turnId = randomUUID();
+  const requestId = randomUUID();
+  const order = (id) =>
+    f.runtime.callTool(ctx, "gaia_act", { ...f.gift, requestId: id });
+  const result = await order(requestId);
+  assert.equal(result.status, "succeeded");
+  assert.equal((await order(randomUUID())).reason, "GARDEN_TURN_LIMIT");
+  assert.equal(
+    (await f.call(b, "gaia_action_status", { requestId })).batch,
+    result.batch,
+  );
+  assert.equal(f.quantityLeft(), 3);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT quantity FROM property_garden_received_batches WHERE id=?",
+      )
+      .get(receivedBatchId).quantity,
+    3,
+  );
+  assert.equal(
+    db
+      .prepare("SELECT quantity FROM property_garden_harvests WHERE id=?")
+      .get(carrot).quantity,
+    3,
+  );
+});
 
 const standKit = { packId: "flower-stand", version: 1 };
 async function displayStand(t, { flowers = true, sponsor = false } = {}) {

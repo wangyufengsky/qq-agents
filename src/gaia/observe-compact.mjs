@@ -32,7 +32,7 @@ import { flowerShow } from "./stand-loans.mjs";
 import { astralGathering, astralWishes } from "./astral-seasonal.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{worldId:string,place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
+/** @typedef {{worldId:string,place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown,pastryDonation?:unknown}} ProjectedView */
 
 /** @param {Db} db @param {{place:{id:string},avatar:{id:string}}} view @param {string} agentId */
 export function localAstralView(db, view, agentId) {
@@ -393,6 +393,7 @@ export function compactAstralObservation(
       })),
       shops,
       reservations: view.astral.reservations,
+      ...(view.pastryDonation ? { pastryDonation: view.pastryDonation } : {}),
     };
   if (focus === "services") return { ...brief, services: view.services };
   if (focus === "society" || focus === "creation")

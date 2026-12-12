@@ -67,5 +67,21 @@ export const creationSceneCommandSchema = z.discriminatedUnion("action", [
     ...packRef,
     action: z.literal("construct.activity"),
     activityId: key,
+    teaBatch: z.number().int().positive().optional(),
+  }),
+  z.strictObject({
+    ...operation,
+    ...proposalRef,
+    action: z.literal("construct.taste"),
+  }),
+  z.strictObject({
+    ...operation,
+    ...proposalRef,
+    action: z.literal("construct.cancelTea"),
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal("construct.tradition"),
+    target: key,
   }),
 ]);
