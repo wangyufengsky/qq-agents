@@ -183,6 +183,43 @@ function relocate(ctx, row, lifecycle, place) {
     .run(place, row.id);
 }
 
+/** @param {Db} db @param {Item} row @param {Pack} pack */
+function waterRule(db, row, pack) {
+  const rule = pack.manifest.rules.find(
+    (r) => r.itemId === row.item_key && r.from === row.stage,
+  );
+  if (
+    !rule ||
+    db
+      .prepare(
+        "SELECT 1 FROM scheduled_rules WHERE entity_id=? AND growth_source='pack'",
+      )
+      .get(row.id)
+  )
+    return;
+
+  return rule;
+}
+
+/** @param {Db} db @param {string} target @param {string} owner */
+export function canRequestPackWater(db, target, owner) {
+  const row = item(db, target);
+  if (
+    !row ||
+    row.owner !== owner ||
+    row.place_id !== "garden" ||
+    row.lifecycle !== "planted"
+  )
+    return false;
+  const pack = packRecord(db, row.pack_id, row.pack_version);
+  return !!(
+    pack &&
+    pack.status !== "unavailable" &&
+    pack.digest === row.digest &&
+    waterRule(db, row, pack)
+  );
+}
+
 /** @param {Context} ctx @param {Item} row @param {Pack} pack @param {Extract<CreationCommand,{expectedVersion:number}>} args @returns {Result} */
 function handleItem(ctx, row, pack, args) {
   const { db, actor, now } = ctx;
@@ -239,18 +276,8 @@ function handleItem(ctx, row, pack, args) {
     });
     return { target: row.id, eventSeq, version: row.version + 1 };
   }
-  const rule = pack.manifest.rules.find(
-    (r) => r.itemId === row.item_key && r.from === row.stage,
-  );
-  if (
-    !rule ||
-    db
-      .prepare(
-        "SELECT 1 FROM scheduled_rules WHERE entity_id=? AND growth_source='pack'",
-      )
-      .get(row.id)
-  )
-    deny();
+  const rule = waterRule(db, row, pack);
+  if (!rule) deny();
   const dueMs = now + rule.delayMs;
   const eventSeq = notice(ctx, "item.watered", row.id, {
     members: [row.owner, actor.avatar],

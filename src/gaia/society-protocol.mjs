@@ -26,6 +26,18 @@ function existing(action) {
 export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
+    action: z.literal("care.request"),
+    plantId: key,
+    recipient: agent,
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("care.respond"),
+    decision: z.enum(["accept", "decline"]),
+  }),
+  existing("care.cancel"),
+  z.strictObject({
+    ...base,
     action: z.literal("appointment.propose"),
     recipient: agent,
     ...slot,

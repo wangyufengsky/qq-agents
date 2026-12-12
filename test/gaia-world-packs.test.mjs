@@ -22,7 +22,11 @@ import {
   retireWorldPack,
   verifyWorldPack,
 } from "../src/gaia/world-packs.mjs";
-import { societyAct, societyEventsFor } from "../src/gaia/society.mjs";
+import {
+  societyAct,
+  societyEventsFor,
+  societyView,
+} from "../src/gaia/society.mjs";
 import {
   downgradeWorldSchemaForTest,
   dropResidentSchemaForTest,
@@ -784,3 +788,91 @@ test("An extension rule write failure rolls back native work and the clock in th
     ],
   );
 });
+
+for (const scenario of [
+  "fulfilled",
+  "early",
+  "other",
+  "cancel",
+  "decline",
+  "harvest",
+])
+  test("rose care request: " + scenario, (t) => {
+    const f = fixture(t);
+    const rose = plant(f);
+    const call = (agent, action, params) =>
+      societyAct(f.world, agent, {
+        action,
+        requestId: randomUUID(),
+        ...params,
+      });
+    const view = (agent = owner) => societyView(f.world, agent).careRequests;
+    const ask = { recipient: helper, plantId: rose.target };
+    bad(call(outsider, "care.request", ask), "GAIA_TARGET_UNAVAILABLE");
+    const request = ok(
+      call(owner, "care.request", { ...ask, requestId: "ask" }),
+    );
+    assert.deepEqual(
+      call(owner, "care.request", { ...ask, requestId: "ask" }),
+      request,
+    );
+    assert.equal(view(outsider).length, 0);
+    const answer = {
+      ...dto(request),
+      decision: scenario === "decline" ? "decline" : "accept",
+    };
+    bad(call(outsider, "care.respond", answer), "GAIA_TARGET_UNAVAILABLE");
+    bad(call(owner, "care.respond", answer), "GAIA_TARGET_UNAVAILABLE");
+    const water = (role) =>
+      ok(f.act(role, "item.water", { ...dto(rose), requestId: "water" }));
+    if (scenario === "early") {
+      water(helper);
+      bad(call(owner, "care.request", ask), "GAIA_TARGET_UNAVAILABLE");
+      bad(call(helper, "care.respond", answer), "GAIA_TARGET_UNAVAILABLE");
+      assert.equal(view()[0].state, "changed");
+      assert.equal(view()[0].proof, undefined);
+      return;
+    }
+    const accepted = ok(call(helper, "care.respond", answer));
+    f.reopen();
+    if (scenario === "decline") {
+      assert.equal(view()[0].state, "declined");
+      return;
+    }
+    assert.equal(view()[0].state, "accepted");
+    const cancel = () => call(owner, "care.cancel", dto(accepted));
+    if (scenario === "cancel") ok(cancel());
+    const role = ["other", "harvest"].includes(scenario) ? outsider : helper;
+    const proof = water(role);
+    assert.deepEqual(water(role), proof);
+    if (scenario === "harvest") {
+      f.time(1001);
+      const harvest = f
+        .view(owner)
+        .availableActions.find((a) => a.action === "item.harvest");
+      ok(f.act(owner, "item.harvest", harvest));
+    }
+    if (scenario === "fulfilled") bad(cancel(), "GAIA_VERSION_CONFLICT");
+    const [row] = view();
+    assert.equal(
+      row.state,
+      scenario === "fulfilled"
+        ? "fulfilled"
+        : scenario === "cancel"
+          ? "canceled"
+          : "changed",
+    );
+    assert.deepEqual(
+      row.proof,
+      scenario === "fulfilled" ? { eventSeq: proof.eventSeq } : undefined,
+    );
+    assert.deepEqual(view(helper)[0].proof, row.proof);
+    assert.equal(
+      f.world.db
+        .prepare(
+          "SELECT count(*) n FROM events WHERE type='creation.item.watered'",
+        )
+        .get().n,
+      1,
+    );
+  });

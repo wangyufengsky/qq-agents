@@ -263,6 +263,12 @@ test("subject discovery and intention feedback distinguish saving from automatic
     assert.match(JSON.stringify(intent.inputSchema), /"appointmentId"/);
     const act = specs.find((s) => s.name === "gaia_act");
     assert.match(act.description, /appointment\.reschedule/);
+    assert.match(act.description, /care\.request/);
+    assert.match(JSON.stringify(act.inputSchema), /care\.respond/);
+    assert.match(
+      specs.find((s) => s.name === "gaia_observe").description,
+      /careRequests/,
+    );
     assert.match(JSON.stringify(act.inputSchema), /appointment\.respond/);
     assert.match(JSON.stringify(intent.inputSchema), /"conditions"/);
     assert.match(

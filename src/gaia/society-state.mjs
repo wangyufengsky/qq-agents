@@ -124,6 +124,36 @@ export function expected(row, version) {
   if (row.version !== version) deny("GAIA_VERSION_CONFLICT");
 }
 
+// Each revision is a private society fact. SQLite's single max() selects
+// payload from the same unique event as the latest sequence for this root.
+/** @param {Context} ctx @param {string} domain @param {string} [id] */
+export function memberRevisions({ db, actor }, domain, id) {
+  return db
+    .prepare(
+      `SELECT a.root_seq AS root,e.payload,max(e.seq) AS seq
+FROM society_event_members m JOIN society_event_audiences a USING(seq) JOIN events e USING(seq)
+WHERE m.avatar=? AND e.type GLOB ? AND (? IS NULL OR a.target=?)
+GROUP BY a.root_seq ORDER BY max(e.seq) DESC`,
+    )
+    .all(actor.avatar, "society." + domain + ".*", id ?? null, id ?? null)
+    .map((/** @type {any} */ r) => ({
+      ...JSON.parse(r.payload),
+      root: r.root,
+      seq: r.seq,
+    }));
+}
+
+/** @param {Context} ctx @param {string} avatar */
+export function resident({ db }, avatar) {
+  return db
+    .prepare(
+      `SELECT a.agent_id AS id,a.generation,a.visit_epoch AS epoch,e.place_id AS place
+    FROM avatars a JOIN entities e ON e.id=a.entity_id
+    WHERE a.entity_id=? AND a.resident_active=1 AND a.agent_id NOT LIKE 'retired:%'`,
+    )
+    .get(avatar);
+}
+
 /** @param {Context} ctx @param {string} agentId */
 export function requireRecipient(ctx, agentId) {
   const recipient = actor(ctx.db, agentId);

@@ -1,4 +1,5 @@
 // @ts-check
+import { careAction, careRequests } from "./care-requests.mjs";
 import { appointmentAction, appointments } from "./appointments.mjs";
 import { createHash } from "node:crypto";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
@@ -36,6 +37,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("care.")) return careAction(ctx, args);
   if (args.action.startsWith("appointment."))
     return appointmentAction(ctx, args);
   if (args.action.startsWith("activity.")) return activityAction(ctx, args);
@@ -262,10 +264,18 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
-  { activities, invitations, items, gifts, proposals, appointments: meetings },
+  {
+    activities,
+    invitations,
+    items,
+    gifts,
+    proposals,
+    appointments: meetings,
+    careRequests: care,
+  },
   eligible,
 ) {
   /** @type {Record<string,unknown>[]} */
@@ -298,6 +308,12 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const entry of care) {
+    if (entry.canRespond)
+      for (const decision of ["accept", "decline"])
+        add("care.respond", entry, { decision });
+    if (entry.canCancel) add("care.cancel", entry);
+  }
   for (const entry of meetings) {
     if (entry.canRespond)
       for (const decision of ["accept", "decline"])
@@ -432,6 +448,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
+      careRequests: careRequests(ctx),
       appointments: appointments(ctx),
       ...activityView(ctx),
       ...itemsView(ctx, itemAfter),
