@@ -4952,51 +4952,69 @@ test("a personal plan checks settled rain and ferry hours, with two private hint
   assert.equal((await lookup(night.id)).progress.state, "expired");
 });
 
-test("a journey does not count as attendance at the departure place", async (t) => {
-  const f = setup(t, { subject: true });
-  f.runtime.agent(a).tools.push(GAIA_INTENTION);
-  f.runtime.agent(a).subject.enabled = true;
-  saveAstralTopology(f.runtime, {
-    action: "connect",
-    from: "garden",
-    to: f.island,
-    requestId: randomUUID(),
-    route: {
-      kind: "sea-route",
-      requiresBoat: true,
-      travelSeconds: 3,
-      toAnchorId: "pier",
+for (const cancel of [false, true])
+  test(
+    cancel
+      ? "an interrupted journey allows attendance after returning to the departure place"
+      : "a journey does not count as attendance at the departure place",
+    async (t) => {
+      const f = setup(t, { subject: true });
+      f.runtime.agent(a).tools.push(GAIA_INTENTION);
+      f.runtime.agent(a).subject.enabled = true;
+      saveAstralTopology(f.runtime, {
+        action: "connect",
+        from: "garden",
+        to: f.island,
+        requestId: randomUUID(),
+        route: {
+          kind: "sea-route",
+          requiresBoat: true,
+          travelSeconds: 3,
+          toAnchorId: "pier",
+        },
+      });
+      const now = f.world().clockState().logicalMs;
+      const offer = await f.act(a, {
+        action: "appointment.propose",
+        recipient: b,
+        placeId: "garden",
+        fromMs: now + 500,
+        untilMs: now + 2000,
+      });
+      const trip = cancel ? await f.move(a, f.island, "walk") : undefined;
+      const ok = await f.act(b, {
+        action: "appointment.respond",
+        target: offer.target,
+        expectedVersion: 1,
+        decision: "accept",
+      });
+      assert.equal(ok.status, "succeeded");
+      const read = async () =>
+        (
+          await f.runtime.callTool(
+            context(f.runtime, a, "@subject"),
+            GAIA_INTENTION,
+            { operation: "calendar", fromMs: 0 },
+          )
+        ).appointments[0].presence;
+      assert.equal(
+        (trip ?? (await f.move(b, f.island, "walk"))).status,
+        "running",
+      );
+      f.advance(now + 1000);
+      assert.equal(await read(), "unconfirmed");
+      if (trip) {
+        assert.equal(
+          (await f.act(a, { action: "cancel", target: trip.activityId }))
+            .status,
+          "canceled",
+        );
+        assert.equal(await read(), "unconfirmed");
+      }
+      f.advance(now + 4000);
+      assert.equal(await read(), cancel ? "together" : "unconfirmed");
     },
-  });
-  const now = f.world().clockState().logicalMs;
-  const offer = await f.act(a, {
-    action: "appointment.propose",
-    recipient: b,
-    placeId: "garden",
-    fromMs: now + 500,
-    untilMs: now + 2000,
-  });
-  const ok = await f.act(b, {
-    action: "appointment.respond",
-    target: offer.target,
-    expectedVersion: 1,
-    decision: "accept",
-  });
-  assert.equal(ok.status, "succeeded");
-  const read = async () =>
-    (
-      await f.runtime.callTool(
-        context(f.runtime, a, "@subject"),
-        GAIA_INTENTION,
-        { operation: "calendar", fromMs: 0 },
-      )
-    ).appointments[0].presence;
-  assert.equal((await f.move(b, f.island, "walk")).status, "running");
-  f.advance(now + 1000);
-  assert.equal(await read(), "unconfirmed");
-  f.advance(now + 4000);
-  assert.equal(await read(), "unconfirmed");
-});
+  );
 
 test("a rainy appointment crosses midnight with a real ferry estimate and no automatic attendance", async (t) => {
   const f = setup(t, { subject: true, rain: true });

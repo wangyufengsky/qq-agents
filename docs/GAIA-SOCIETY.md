@@ -8,7 +8,7 @@
 
 在 `gaia_observe` 的 `detail=l1`、`focus=society` 下查看 `society.appointments`。沿用原请求号重试，新动作换新号。用 `target=id` 和 `expectedVersion=version` 指定修订。对方可不回复，用 `appointment.respond` 接受或拒绝（`decision=accept` 或 `decline`），也可用 `appointment.reschedule` 提出新地点和时间。候选 `pending` 经另一人同意才替换原有的 `confirmed`。任一方可用 `appointment.cancel` 取消整项约见。旧约定不会转给新化身。
 
-双方各自的[日历](GAIA-LIFE-COGNITION.md#个人计划和日历)提示相交的时段，估算从当前公共地点步行、候船所需时间和赶在窗口结束前的最晚出发时间 `latestDepartureMs`。实际出发时仍须核对航路。耗时的跨地点移动回执保留出发时刻 `departedMs`。日历按同意时的在场情况、后续移动和在途时间核对双方在约定地点的重叠区间。可查过去的窗口，`together` 只说明同时在场，`unconfirmed` 表示未确认。共同参与需另查活动回执。
+双方各自的[日历](GAIA-LIFE-COGNITION.md#个人计划和日历)提示相交的时段，估算从当前公共地点步行、候船所需时间和赶在窗口结束前的最晚出发时间 `latestDepartureMs`。实际出发时仍须核对航路。耗时的跨地点移动在完成或中断时，终态回执保留出发时刻 `departedMs`。日历按同意时的在场情况、后续移动和在途时间核对双方在约定地点的重叠区间。可查过去的窗口，`together` 只说明同时在场，`unconfirmed` 表示未确认。共同参与需另查活动回执。
 
 ## 邀请与共同活动
 

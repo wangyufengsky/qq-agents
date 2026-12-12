@@ -496,7 +496,11 @@ export function interruptAstralJourney(db, avatar, at) {
     db.prepare(
       "UPDATE avatar_receipts SET result=json_patch(result,?) WHERE avatar_id=? AND request_id=?",
     ).run(
-      JSON.stringify({ status: "interrupted", logicalMs: at }),
+      JSON.stringify({
+        status: "interrupted",
+        logicalMs: at,
+        ...(plan.place !== plan.origin && { departedMs: plan.started }),
+      }),
       avatar,
       row.request_id,
     );
@@ -776,5 +780,13 @@ export function finishAstralJourney(db, now, avatar, arrive) {
       : { status: "interrupted", reason: "GAIA_TARGET_UNAVAILABLE" };
   db.prepare(
     "UPDATE avatar_receipts SET result=json_patch(result,?) WHERE avatar_id=? AND request_id=?",
-  ).run(JSON.stringify({ ...result, logicalMs: now }), avatar, request);
+  ).run(
+    JSON.stringify({
+      ...result,
+      logicalMs: now,
+      ...(plan.place !== plan.origin && { departedMs: plan.started }),
+    }),
+    avatar,
+    request,
+  );
 }

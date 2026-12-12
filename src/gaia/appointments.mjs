@@ -116,15 +116,7 @@ export function appointmentAction(ctx, args) {
             agreedAt: ctx.now,
             seq,
             epochs: pair.map((r) => r.epoch),
-            present: pair.map(
-              (r, i) =>
-                r.place === slot.placeId &&
-                !ctx.db
-                  .prepare(
-                    "SELECT 1 FROM astral_avatar_journeys WHERE avatar=? AND json_extract(plan,'$.place')<>?",
-                  )
-                  .get(item.pair[i], slot.placeId),
-            ),
+            present: pair.map((r) => r.place === slot.placeId),
           };
           change = "accepted";
         }
@@ -160,11 +152,15 @@ function overlap(ctx, item) {
   // transit intervals even if a crossing was interrupted or already settled.
   const trips = ctx.db
     .prepare(
-      `SELECT json_extract(result,'$.departedMs') AS start,
-    CASE WHEN json_extract(result,'$.status')='running' THEN ? ELSE json_extract(result,'$.logicalMs') END AS finish
-    FROM avatar_receipts WHERE avatar_id IN (?,?) AND start IS NOT NULL AND start<? AND finish>? ORDER BY start`,
+      `SELECT * FROM (
+       SELECT json_extract(result,'$.departedMs') AS start,json_extract(result,'$.logicalMs') AS finish
+       FROM avatar_receipts WHERE avatar_id IN (:a,:b)
+       UNION ALL
+       SELECT json_extract(plan,'$.started'),:now FROM astral_avatar_journeys
+       WHERE avatar IN (:a,:b) AND json_extract(plan,'$.place')<>json_extract(plan,'$.origin')
+      ) WHERE start<:until AND finish>:from ORDER BY start`,
     )
-    .all(ctx.now, ...item.pair, until, from);
+    .all({ a: item.pair[0], b: item.pair[1], now: ctx.now, until, from });
   const presentUntil = (/** @type {number} */ end) => {
     if (!here.every(Boolean)) return false;
     let at = from;

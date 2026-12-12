@@ -791,7 +791,7 @@ export class Embodiment {
   }
 
   /** @param {World} world @param {string} agentId @param {Avatar} avatar @param {Action} action @param {RoomPolicy} policy
-   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"departedMs"|"ownerAgentId"|"reservation">}
+   * @returns {Pick<Receipt,"status"|"reason"|"eventSeq"|"activityId"|"ownerAgentId"|"reservation">}
    */
   #execute(world, agentId, avatar, action, policy) {
     /** @param {string} reason @returns {{status:"rejected",reason:string}} */
@@ -874,12 +874,7 @@ export class Embodiment {
                 started: at,
               }),
             );
-          // The terminal receipt replaces logicalMs with arrival/interruption time.
-          return {
-            status: "running",
-            activityId: requestId,
-            ...(plan.place !== avatar.place_id && { departedMs: at }),
-          };
+          return { status: "running", activityId: requestId };
         }
         return {
           status: "succeeded",
