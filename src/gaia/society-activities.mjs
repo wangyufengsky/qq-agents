@@ -106,7 +106,7 @@ function addMember(ctx, activity) {
 }
 
 /** @param {import("./society-state.mjs").Context} ctx @param {{kind:string,access:string,capacity:number,durationMs:number}} params */
-function create(ctx, { kind, access, capacity, durationMs }) {
+export function createActivity(ctx, { kind, access, capacity, durationMs }) {
   local(ctx, ctx.actor.place);
   const { db } = ctx;
   if (activityPlaceOccupied(ctx, ctx.actor.place))
@@ -299,7 +299,7 @@ export function expireActivity(ctx, id) {
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 export function activityAction(ctx, args) {
   const { db, actor } = ctx;
-  if (args.action === "activity.create") return create(ctx, args);
+  if (args.action === "activity.create") return createActivity(ctx, args);
   if (args.action === "activity.respond") return respond(ctx, args);
   const activity = activityRow(db, args.target);
   if (
@@ -390,6 +390,19 @@ export function activityAction(ctx, args) {
     ...joined(db, activity.id),
   ]);
   return { target: activity.id, eventSeq, version: activity.version + 1 };
+}
+
+/** @param {import("./society-state.mjs").Context} ctx @param {string} id */
+export function openingView(ctx, id) {
+  const row = activityRow(ctx.db, id);
+  if (row?.place_id === ctx.actor.place && row.access === "public")
+    return {
+      id,
+      status: row.status,
+      resultSeq: row.result_seq,
+      capacity: row.capacity,
+      joined: seats(ctx, row),
+    };
 }
 
 /** @param {import("./society-state.mjs").Context} ctx */

@@ -13,6 +13,11 @@ const communityNames = {
   withdrawn: "已撤回",
   expired: "已到期",
   activity: "活动",
+  exhibition: "展览",
+  opened: "开放",
+  ended: "结束",
+  revised: "更新",
+  rose: "玫瑰",
   proposal: "提案",
   space: "场所",
   materials: "材料",
@@ -86,6 +91,50 @@ function showCommunity(view, element, content) {
     "同在这里的居民",
     view.residents.map((peer) => peer.name),
   );
+  const exhibitions = community.exhibitions ?? [];
+  for (const [title, phases] of [
+    ["筹备中的展览", ["preparing", "arranged"]],
+    ["正在展出", ["open"]],
+    ["往届展览", ["ended", "canceled"]],
+  ]) {
+    section(
+      title,
+      exhibitions
+        .filter((show) => phases.includes(show.phase))
+        .map((show) => {
+          const labels = [show.theme];
+          if (show.canRespond)
+            labels.push(show.invited ? "受邀" : "待答复交接");
+          else if (show.owner) labels.push("负责人");
+          if (show.phase === "arranged") labels.push("已布展");
+          if (show.phase === "canceled") labels.push("已取消");
+          for (const entry of show.entries) {
+            if (
+              (show.phase === "open" || show.phase === "ended") &&
+              entry.required === undefined
+            )
+              continue;
+            if (!entry.available) labels.push("来源已变化");
+            else if (entry.restricted) labels.push("仅限书房查看");
+            else if (entry.atVenue) labels.push("到场可见");
+            else
+              labels.push(
+                (entry.mine ? "我的投稿 · " : "") +
+                  (entry.title ?? communityName(entry.kind)),
+              );
+          }
+          if (show.opening)
+            labels.push(
+              "开幕活动 " +
+                show.opening.joined +
+                "/" +
+                show.opening.capacity +
+                " 人",
+            );
+          return labels.join(" · ");
+        }),
+    );
+  }
   section(
     "场内活动",
     community.activities.map(

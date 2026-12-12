@@ -876,3 +876,96 @@ for (const scenario of [
       1,
     );
   });
+
+test("exhibition of a named work and a flower stand keeps each public source across restart", (t) => {
+  const f = fixture(t, { install: false });
+  const kit = structuredClone(manifest);
+  kit.items.push({ id: "stand", label: "花架" });
+  kit.recipes.push({
+    ...kit.recipes[0],
+    id: "stand",
+    itemId: "stand",
+    label: "制作花架",
+  });
+  installWorldPack(f.world, kit);
+  const call = (who, action, args) =>
+    societyAct(f.world, who, { action, requestId: randomUUID(), ...args });
+  let draft = ok(
+    call(owner, "exhibition.create", {
+      theme: "花园",
+      placeId: "garden",
+      recipient: helper,
+    }),
+  );
+  const edit = (who, action, args) =>
+    (draft = ok(call(who, "exhibition." + action, { ...dto(draft), ...args })));
+  edit(helper, "respond", { decision: "accept" });
+  const contribute = (who, recipeId, name) => {
+    ok(f.act(who, "materials.claim", pack));
+    const work = ok(
+      f.act(who, "item.craft", {
+        ...pack,
+        recipeId,
+        name,
+        description: "仅在原作可见",
+      }),
+    );
+    const source = { kind: "item", id: work.target, version: work.version };
+    bad(
+      call(who, "exhibition.contribute", { ...dto(draft), source }),
+      "GAIA_TARGET_UNAVAILABLE",
+    );
+    const placed = ok(
+      call(who, "item.place", { ...dto(work), placement: "public" }),
+    );
+    edit(who, "contribute", { source: { ...source, version: placed.version } });
+    return placed;
+  };
+  const rose = contribute(owner, "rose", "玫瑰之夏");
+  f.time(86400000);
+  f.reopen();
+  contribute(helper, "stand", "风铃花架");
+  const view = (who) => societyView(f.world, who).exhibitions[0];
+  const selection = view(owner).entries.map(({ id }) => ({
+    id,
+    required: true,
+  }));
+  edit(owner, "arrange", { selection });
+  const busy = ok(
+    call(outsider, "activity.create", {
+      kind: "gathering",
+      capacity: 3,
+      access: "public",
+      durationMs: 5000,
+    }),
+  );
+  bad(
+    call(owner, "exhibition.open", {
+      ...dto(draft),
+      opening: { capacity: 2, durationMs: 3000 },
+    }),
+    "GAIA_SOCIETY_CONFLICT",
+  );
+  assert.equal(view(owner).phase, "arranged");
+  edit(owner, "open");
+  assert.equal(societyView(f.world, owner).activities[0].id, busy.target);
+  assert.deepEqual(
+    view(outsider).entries.map((e) => e.title),
+    ["玫瑰之夏", "风铃花架"],
+  );
+  assert.doesNotMatch(JSON.stringify(view(outsider)), /仅在原作可见/);
+  edit(owner, "close");
+  const revoke = f.world.db.prepare(
+    "UPDATE society_event_audiences SET public_place=NULL WHERE seq=?",
+  );
+  revoke.run(rose.eventSeq);
+  assert.deepEqual(
+    view(outsider).entries.map((e) => e.title),
+    ["风铃花架"],
+  );
+  const opened = societyView(f.world, outsider).history.find(
+    (e) => e.type === "society.exhibition.opened",
+  );
+  revoke.run(opened.seq);
+  assert.equal(view(outsider), undefined);
+});

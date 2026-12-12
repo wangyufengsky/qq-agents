@@ -51,6 +51,7 @@ export function projectSocietyRole(
     eligibleAgentIds,
     itemAfter,
     gameRoomIds: gameHistoryRoomIds(runtime, agentId, ctx),
+    exhibit: { runtime, subject: ctx?.conversation === "@subject" },
   });
   const society = {
     ...projected,
@@ -105,6 +106,13 @@ export function societySnapshotStillVisible(current, prior) {
       )
     )
       return false;
+  }
+  // A source may disappear without changing the exhibition's own version.
+  for (const priorShow of prior.society.exhibitions) {
+    const now = current.society.exhibitions.find(
+      (show) => show.id === priorShow.id,
+    );
+    if (!now || JSON.stringify(now) !== JSON.stringify(priorShow)) return false;
   }
   const visibleFacts = new Set(
     current.society.history.map((/** @type {{seq:number}} */ { seq }) => seq),

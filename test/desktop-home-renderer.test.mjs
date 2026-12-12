@@ -2692,6 +2692,32 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
             },
             activities: [],
             proposals: [],
+            exhibitions:
+              resident === "a"
+                ? [
+                    {
+                      phase: "preparing",
+                      theme: "<img src=x> 花展",
+                      canRespond: true,
+                      invited: true,
+                      entries: [],
+                    },
+                    {
+                      phase: "open",
+                      theme: "山海",
+                      entries: [
+                        {
+                          available: true,
+                          title: "<b>潮汐</b>",
+                          required: false,
+                        },
+                        { available: true, title: "未入选的稿件" },
+                      ],
+                      opening: { joined: 2, capacity: 5 },
+                    },
+                    { phase: "ended", theme: "春日", entries: [] },
+                  ]
+                : [],
             invitations:
               resident === "a"
                 ? [{ kind: "care-circle", canAccept: false }]
@@ -2789,6 +2815,13 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   const panel = page.locator("#society-renderer-test");
   await panel.getByText("收到的活动邀请").waitFor();
   assert.equal(await panel.getByText("共同照料 · 到场后可接受").count(), 1);
+  assert.equal(await panel.getByText("<img src=x> 花展 · 受邀").count(), 1);
+  assert.equal(
+    await panel.getByText("山海 · <b>潮汐</b> · 开幕活动 2/5 人").count(),
+    1,
+  );
+  assert.equal(await panel.getByText("往届展览").count(), 1);
+  assert.equal(await panel.getByText("未入选的稿件").count(), 0);
   assert.equal(await panel.getByText("收到的礼物").count(), 1);
   assert.equal(
     await panel.getByText("<img src=x> 赠来的花 · 暂不可接受，可婉拒").count(),
@@ -2831,7 +2864,9 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   await panel.getByRole("heading", { name: "乙的房间" }).waitFor();
   assert.equal(await panel.getByText("窗边的花 · 已陈列").count(), 1);
   assert.equal(
-    await panel.getByText(/春天的花|留在收藏里|赠来的花/).count(),
+    await panel
+      .getByText(/春天的花|留在收藏里|赠来的花|花展|山海|往届展览/)
+      .count(),
     0,
   );
   for (const title of [
