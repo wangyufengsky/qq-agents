@@ -4,6 +4,7 @@ import { astralGrowthView, astralSeasonLength } from "./astral-town.mjs";
 import {
   astralBlueprintAt,
   astralNpcWitnesses,
+  canReplyToNpc,
   marketPlace,
 } from "./astral-npcs.mjs";
 import {
@@ -15,7 +16,6 @@ import {
   deny,
   expected,
   fact,
-  local,
   memberRevisions,
   outputId,
 } from "./society-state.mjs";
@@ -154,6 +154,16 @@ function available(ctx, loan) {
     return item;
 }
 
+// A change of shift delays a reply without canceling the invitation.
+/** @param {Context} ctx @param {Loan} loan */
+function canRespond(ctx, loan) {
+  return (
+    ctx.actor.publicPlace &&
+    ctx.actor.place === loan.placeId &&
+    canReplyToNpc(ctx.db, ctx.actor.avatar, loan.placeId, keeper)
+  );
+}
+
 /** @param {Context} ctx */
 export function standLoans(ctx) {
   return memberRevisions(ctx, "stand").map((/** @type {Loan} */ row) => {
@@ -168,7 +178,7 @@ export function standLoans(ctx) {
       untilMs,
       sourceSeq,
       state: pending && !current ? "canceled" : row.state,
-      canRespond: Boolean(current && ctx.actor.place === row.placeId),
+      canRespond: Boolean(current && canRespond(ctx, row)),
     };
   });
 }
@@ -223,8 +233,7 @@ export function standAction(ctx, args) {
   if (entry.state !== "requested") deny();
   const item = available(ctx, entry);
   if (!item) deny("GAIA_VERSION_CONFLICT");
-  local(ctx, entry.placeId);
-  if (activeAstralJourney(ctx.db, entry.owner)) deny();
+  if (!canRespond(ctx, entry)) deny();
   entry.state = args.decision === "accept" ? "accepted" : "declined";
   entry.version++;
   const eventSeq = save(ctx, entry, root);

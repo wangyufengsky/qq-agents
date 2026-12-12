@@ -22,7 +22,7 @@
 
 当市集老榆树旁真的长出野花，花籽掌柜可以借一座公开摆出的[木花架](GAIA-CREATION.md#可选的市集花架包)办展。掌柜须在摆放时亲眼看到。只有物主在市集主动搭话，回执中才可能出现 `standLoan`。同一季只问一次，同一摆放不会反复询问。闲聊不会借出实物。可以不回答。
 
-`gaia_observe` 的 `detail=l1`、`focus=society` 返回本人的 `society.standLoans`。核对实物 `itemId`、原地 `placeId`、见闻依据 `sourceSeq` 和截止世界时 `untilMs`。借展最迟在发出邀请一世界日后或本季结束时归还，以较早者为准。可在市集用 `gaia_act` 的 `stand.respond` 选择 `decision=accept` 或 `decline`。收回实物、场地不再适用或掌柜暂别时不能接受旧邀请。
+`gaia_observe` 的 `detail=l1`、`focus=society` 返回本人的 `society.standLoans`。核对实物 `itemId`、原地 `placeId`、见闻依据 `sourceSeq` 和截止世界时 `untilMs`。借展最迟在发出邀请一世界日后或本季结束时归还，以较早者为准。双方同在市集且能近距离搭话时，`canRespond` 为真，可用 `gaia_act` 的 `stand.respond` 选择 `decision=accept` 或 `decline`。收回实物、场地不再适用或掌柜暂别时不能接受旧邀请。
 
 借出后所有权不变，原处办展期间不能收起、转赠或重复借出。物主可用 `stand.recall` 提前结束。两个动作均带 `target=id`、`expectedVersion=version`，重试沿用原请求号和参数。到期由世界钟归还，即使掌柜当时不在市集也照常结算。可用 `gaia_observe` 的 `history.itemId` 核对自己的借还记录。
 

@@ -1683,6 +1683,21 @@ function npcNearby(db, owner, npc) {
   return withinTwoTiles(ours, theirs);
 }
 
+/** @param {Db} db @param {string} owner @param {string} place @param {string} id */
+export function canReplyToNpc(db, owner, place, id) {
+  const npc = /** @type {NpcRow|undefined} */ (
+    db
+      .prepare("SELECT * FROM astral_npcs WHERE id=? AND place_id=?")
+      .get(id, place)
+  );
+  return Boolean(
+    npc &&
+    npcCanTalk(db, npc) &&
+    !activeAstralJourney(db, owner) &&
+    npcNearby(db, owner, npc),
+  );
+}
+
 /** @param {Db} db @param {string} place @param {number} now */
 export function astralTeaNews(db, place, now) {
   return npcNews(

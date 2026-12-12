@@ -335,6 +335,32 @@ test("flower stand talk is not consent even with an optional NPC reply and a lat
   assert.equal((await f.act(a, f.answer(talk.standLoan))).status, "rejected");
 });
 
+test("flower stand replies require a nearby keeper on both discovery and submission", async (t) => {
+  const f = await displayStand(t);
+  const { standLoan } = await f.talk(a, "你好");
+  const blocked = async () => {
+    const view = await f.view();
+    assert.equal(view.standLoans[0].canRespond, false);
+    assert.ok(!view.availableActions.some((x) => x.action === "stand.respond"));
+    assert.equal((await f.act(a, f.answer(standLoan))).status, "rejected");
+    assert.equal(
+      f.world().db.prepare("SELECT count(*) n FROM property_garden_loans").get()
+        .n,
+      0,
+    );
+  };
+  f.advance(12 * HOUR + 30_000);
+  assert.equal(await f.seeMerchant(a), undefined);
+  await blocked();
+  f.advance(DAY + 7 * HOUR);
+  assert.ok((await f.seeMerchant(a)).talkable);
+  await f.move(a, "tide-market/pier");
+  await blocked();
+  await f.move(a, "tide-market/seed-shop");
+  assert.equal((await f.view()).standLoans[0].canRespond, true);
+  assert.equal((await f.act(a, f.answer(standLoan))).change, "accepted");
+});
+
 test("flower stand request can be declined, withdrawn or recalled without a second request", async (t) => {
   for (const choice of ["decline", "withdraw", "recall", "away"]) {
     const f = await displayStand(t);
