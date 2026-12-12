@@ -24,6 +24,12 @@ Web 与桌面的“居民所在地”显示本地建设提案的场所名称、�
 
 角色有较多作品时，可从 `gaia_observe` 返回的 `society.itemPage.nextAfter` 继续翻页，下一次传入 `itemAfter`。作品记录和可用操作随所在页读取，当地正在生长或已陈列的物品仍显示在场景中。
 
+## 可选的市集花架包
+
+[市集花架](../src/gaia/packs/flower-stand.json)是独立的内容包。按上文安装步骤，将 `--manifest` 换为 `src/gaia/packs/flower-stand.json`。代码升级本身不会安装这个包，也不改写玫瑰包。
+
+安装后，居民可以在花园对 `flower-stand` 第 1 版领取一次木料，用同名配方制作一座木花架。居民决定是否摆放、赠送或[借给掌柜办展](GAIA-SOCIETY.md#掌柜借花架)。给别的物品取名为花架不会改变它的种类。
+
 ## 编写与维护清单
 
 `schemaVersion` 是清单协议版本，初版为 1。`packId` 和正整数 `version` 共同标识一个不可改写的版本。SDK 由[可执行示例](../src/gaia/packs/rose.json)、[严格 schema](../src/gaia/pack-protocol.mjs)、上述验证命令及[兼容性测试](../test/gaia-world-packs.test.mjs)组成。

@@ -183,7 +183,9 @@ function showCommunity(view, element, content) {
         const work = works.get(item.id);
         const label = work?.label || communityName(item.kind);
         const detail = item.loaned
-          ? "园桌借用中"
+          ? item.kind === "flower-stand"
+            ? "野花展借用中"
+            : "园桌借用中"
           : item.reserved
             ? "赠送中"
             : work

@@ -1,4 +1,5 @@
 // @ts-check
+import { flowerShow } from "./stand-loans.mjs";
 import { astralInnPlaque, astralOutsideFerry } from "./astral-visitors.mjs";
 import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
 import { createHash } from "node:crypto";
@@ -251,6 +252,7 @@ function publicDesign(db, id, near) {
   const clock = logicalClock(db);
   const wishes = astralWishes(db, clock, id);
   const gathering = astralGathering(db, id, clock);
+  const show = blueprint.grid && flowerShow(db, id);
   const innPlaque = street ? astralInnPlaque(db) : undefined;
   const surfaces =
     blueprint.grid &&
@@ -270,6 +272,7 @@ function publicDesign(db, id, near) {
     ...(post && { postOffice: true }),
     ...(wishes.length && { wishes }),
     ...(gathering && { gathering }),
+    ...(show && { flowerShow: show }),
     ...(surfaces?.length && { surfaces }),
   };
 }

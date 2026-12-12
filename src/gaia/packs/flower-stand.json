@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "packId": "flower-stand",
+  "version": 1,
+  "label": "市集花架",
+  "materials": [
+    {
+      "id": "wood",
+      "count": 1
+    }
+  ],
+  "items": [
+    {
+      "id": "flower-stand",
+      "label": "木花架"
+    }
+  ],
+  "recipes": [
+    {
+      "id": "flower-stand",
+      "label": "制作木花架",
+      "itemId": "flower-stand",
+      "materials": [
+        {
+          "id": "wood",
+          "count": 1
+        }
+      ]
+    }
+  ]
+}

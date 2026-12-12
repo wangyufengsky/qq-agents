@@ -1,6 +1,7 @@
 // @ts-check
 import { settleAstralVisitor } from "./astral-visitors.mjs";
 import { settleAstralBottle } from "./astral-post.mjs";
+import { returnStand } from "./stand-loans.mjs";
 import { expireActivity } from "./society-activities.mjs";
 import { expireGift, expireItemUse, expireProposal } from "./society-items.mjs";
 import { expireCreationProposal } from "./creation-scene.mjs";
@@ -20,6 +21,7 @@ import {
 /** @typedef {import("./society-state.mjs").State} State */
 
 const rules = {
+  stand: returnStand,
   activity: expireActivity,
   gift: expireGift,
   use: expireItemUse,
@@ -70,6 +72,11 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
       .prepare(
         "SELECT 1 FROM sqlite_schema WHERE name='ecology_garden_windows'",
       )
+      .get();
+  const loans =
+    astral &&
+    db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='property_garden_loans'")
       .get();
   const bottles = db
     .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_bottles'")
@@ -146,6 +153,13 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     UNION ALL SELECT 'astral-hold',id,due_ms FROM astral_npc_holds WHERE status='held' AND due_ms<=:target
     UNION ALL SELECT 'astral-npc',id,due_ms FROM astral_npcs WHERE due_ms<=:target
     UNION ALL SELECT 'astral-journey',avatar,due_ms FROM astral_avatar_journeys WHERE due_ms<=:target`
+        : ""
+    }
+    ${
+      loans
+        ? `UNION ALL SELECT 'stand',l.event_id,json_extract(e.payload,'$.untilMs')
+      FROM property_garden_loans l JOIN events e ON e.seq=CAST(substr(l.event_id,7) AS INTEGER)
+      WHERE l.event_id GLOB 'stand:*' AND e.type='society.stand.accepted' AND json_extract(e.payload,'$.untilMs')<=:target`
         : ""
     }
     ${bottles ? "UNION ALL SELECT 'astral-bottle',id,due_ms FROM astral_bottles WHERE status='sailing' AND due_ms<=:target" : ""}

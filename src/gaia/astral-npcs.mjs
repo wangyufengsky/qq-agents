@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
+import { askForStand } from "./stand-loans.mjs";
 import { loadAstralContent } from "./astral-content.mjs";
 import {
   readWorkshopNpc,
@@ -875,7 +876,7 @@ export async function runAstralNpcTurn(runtime, world, admin) {
               : view.holds?.some(({ status }) => status === "held"),
             relationship: view.relationship,
             journal: view.journal,
-            news: view.news,
+            news: view.news?.filter((n) => n.kind !== "flower-stand"),
             townChronicle: astralChronicle(db, { place: npc.place_id }),
           }),
         },
@@ -1682,6 +1683,21 @@ function npcNearby(db, owner, npc) {
   return withinTwoTiles(ours, theirs);
 }
 
+/** @param {Db} db @param {string} owner @param {string} place @param {string} id */
+export function canReplyToNpc(db, owner, place, id) {
+  const npc = /** @type {NpcRow|undefined} */ (
+    db
+      .prepare("SELECT * FROM astral_npcs WHERE id=? AND place_id=?")
+      .get(id, place)
+  );
+  return Boolean(
+    npc &&
+    npcCanTalk(db, npc) &&
+    !activeAstralJourney(db, owner) &&
+    npcNearby(db, owner, npc),
+  );
+}
+
 /** @param {Db} db @param {string} place @param {number} now */
 export function astralTeaNews(db, place, now) {
   return npcNews(
@@ -2109,7 +2125,10 @@ export function npcInteractionResult(
                 ? "铺里还有" + (offer.name ?? "花籽") + "。"
                 : stock && "手头暂时没有可售花籽。",
         canReserve && "想留一包的话，可以确认留货。",
-        !held && !waiting && news?.[0]?.text,
+        !held &&
+          !waiting &&
+          news?.[0]?.kind !== "flower-stand" &&
+          news?.[0]?.text,
         !held && !waiting && astralChronicle(db, { place, limit: 1 })[0]?.text,
       ]
         .filter(Boolean)
@@ -2141,9 +2160,30 @@ export function npcInteractionResult(
       reply,
       model: Boolean(agentId && npcModel && npc.activity !== "handoff"),
     });
+    const standLoan =
+      agentId && target === "seed-keeper" && askForStand(db, owner, place, at);
+    // Keep personal requests off the public bubble and the optional model's reply.
+    const sight = news?.find((n) => n.kind === "flower-stand");
+    const returned =
+      agentId &&
+      target === "seed-keeper" &&
+      text.includes("花架") &&
+      db
+        .prepare(
+          `SELECT m.fact FROM astral_npc_memories m JOIN events e ON e.seq=m.event_seq
+      WHERE m.npc_id=? AND m.owner=? AND e.type='society.stand.returned' ORDER BY e.seq DESC LIMIT 1`,
+        )
+        .get(target, owner);
     return {
       ...addressed,
-      message: reply.text,
+      ...(standLoan && { standLoan }),
+      message:
+        reply.text +
+        (standLoan
+          ? "我见过你摆的木花架。榆树旁开了野花，可以借它在原处办一场花展吗？"
+          : returned
+            ? returned.fact
+            : (sight?.text ?? "")),
       ...(reply.suggestedAction && { suggestedAction: reply.suggestedAction }),
     };
   }
