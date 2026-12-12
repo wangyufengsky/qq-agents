@@ -9,13 +9,17 @@ import {
   reviseWorldIntention,
   worldEventType,
 } from "../memory/world-intentions.mjs";
+import { outstandingPostcard, postcardEvent } from "../gaia/astral-post.mjs";
+import { postExpansion } from "../gaia/astral-topology-store.mjs";
+import { lifeConditions } from "../gaia/life.mjs";
 import { GAIA_INTENTION } from "./names.mjs";
 
-/** @typedef {import("../core/runtime.mjs").Runtime & {memory:{bind:(id:string)=>import("../memory/world-intentions.mjs").BoundMemory}}} Runtime */
+/** @typedef {import("../core/runtime.mjs").Runtime & {memory:{bind:(id:string)=>ReturnType<import("../memory/store.mjs").MemoryStore["bind"]>}}} Runtime */
 /** @typedef {import("zod").infer<typeof import("../core/config.mjs").configSchema>} Config */
 const target = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const key = { id: z.uuid(), expectedRevision: z.number().int().positive() };
 const input = z.discriminatedUnion("operation", [
+  z.strictObject({ operation: z.literal("conditions") }),
   z.strictObject({ operation: z.literal("list") }),
   z.strictObject({ operation: z.literal("read"), id: key.id }),
   z.strictObject({
@@ -46,7 +50,7 @@ const input = z.discriminatedUnion("operation", [
 ]);
 export const gaiaIntentionDefinitions = {
   [GAIA_INTENTION]: [
-    "在主人格保存你决定长期跟进的模拟世界意愿。先用 gaia_observe 确定 worldId 和可见对象，再 create，填自己的目标和一个世界事件类型。list/read 查看自己的条目、版本和历史。revise 改目标或触发条件，set-status 暂停、恢复或放弃。更新用当前 expectedRevision。link-action 只接受你已执行的原 requestId，可再次核对进行或终结状态。条目只提示可能值得关注的机会。世界行动仍需通过 gaia_act。",
+    "在主人格保存你决定长期跟进的模拟世界意愿。用 conditions 取得 worldId、常用条件、适用范围、提示方式 delivery 和生活唤醒设置，或从 gaia_observe 取 worldId 和可见对象。create 填目标和事件类型，可选 entityId 只填当前可见对象或自身化身。需在当地看见对象，社区与作品以有权查看的历史为准。未识别的条件仍保存目标，followUp=unsupported 表示无法按此条件提醒，manual 表示只能主动查看。关注回信时用 create 或 revise 明确指定 eventType=astral.postcard-landed，不填 entityId，仅绑定自己当前航行中的一只瓶子。未绑定时只保存目标。list/read 可在异地查看本人到岸状态，提示随已有生活回合出现，presented 表示已提示，unknown 表示提交未确认且不会自动重发，读信和领取仍须在邮局。list/read 查看自己的条目、版本和历史。revise 改目标或触发条件，set-status 暂停、恢复或放弃。更新用当前 expectedRevision。link-action 只接受你已执行的原 requestId，可再次核对进行或终结状态。条目只提示可能值得关注的机会。世界行动仍需通过 gaia_act。",
     input,
   ],
 };
@@ -74,10 +78,87 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
   const world = runtime.gaia.worldFor(ctx.agentId);
   const { worldId } = world.status();
   const memory = runtime.memory.bind(ctx.agentId);
+  const conditions = lifeConditions();
+  const lifeEnabled = runtime.subject.lifeAvailable(role);
+  const generation = String(runtime.home.generation(ctx.agentId));
+  const bottle = outstandingPostcard(world.db, generation);
+  const notice = memory.state("@subject").postcardNotice;
+  if (args.operation === "conditions") {
+    if (postExpansion(world.db))
+      conditions.push({
+        eventType: postcardEvent,
+        scope: "own",
+        target: "current-sailing-bottle",
+      });
+    return {
+      worldId,
+      lifeEnabled,
+      conditions: conditions.map((condition) => ({
+        ...condition,
+        delivery: !lifeEnabled
+          ? "manual"
+          : condition.eventType === postcardEvent
+            ? "next-eligible-turn"
+            : "opportunity",
+      })),
+    };
+  }
+  /** @param {import("../memory/world-intentions.mjs").WorldIntention} item */
+  function describe(item) {
+    if (item.eventType === postcardEvent) {
+      const { postcard, ...rest } = item;
+      const bound =
+        postcard?.generation === generation &&
+        bottle &&
+        bottle.id === postcard.bottleId;
+      const delivery =
+        notice?.worldId === worldId && notice.bottleId === postcard?.bottleId
+          ? notice.status
+          : undefined;
+      const followUp =
+        item.status !== "active"
+          ? item.status
+          : !postcard
+            ? "unbound"
+            : !bound
+              ? "ended"
+              : (delivery ?? (lifeEnabled ? "next-eligible-turn" : "manual"));
+      return {
+        ...rest,
+        followUp,
+        ...(bound && item.status !== "abandoned" && { postcard: bottle }),
+      };
+    }
+    const known = conditions.some(
+      ({ eventType }) => eventType === item.eventType,
+    );
+    const history = /^(society|creation)\./.test(item.eventType);
+    const followUp =
+      item.status !== "active"
+        ? item.status
+        : !known && !history
+          ? "unsupported"
+          : !lifeEnabled
+            ? "manual"
+            : known
+              ? "opportunity"
+              : "if-visible-in-history";
+    return { ...item, followUp };
+  }
   if (args.operation === "list")
-    return { intentions: listWorldIntentions(memory, worldId) };
-  if (args.operation === "read")
-    return readWorldIntention(memory, worldId, args.id);
+    return { intentions: listWorldIntentions(memory, worldId).map(describe) };
+  if (args.operation === "read") {
+    const result = readWorldIntention(memory, worldId, args.id);
+    return {
+      intention: describe(result.intention),
+      history: result.history.map(({ postcard, ...row }) => ({
+        ...row,
+        ...(postcard?.generation === generation && {
+          bottleId: postcard.bottleId,
+        }),
+      })),
+    };
+  }
   const now = runtime.now();
   if (args.operation === "create" && args.worldId !== worldId)
     throw Error("GAIA_TARGET_UNAVAILABLE");
@@ -96,50 +177,72 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
   }
   if ((args.operation === "create" || args.operation === "revise") && args.goal)
     runtime.assertSafeOutput(ctx, args.goal);
+  // A goal edit or a status change must never subscribe an old string to a new bottle.
+  const postcard =
+    (args.operation === "create" || args.operation === "revise") &&
+    args.eventType === postcardEvent &&
+    bottle?.status === "sailing"
+      ? { generation, bottleId: bottle.id }
+      : undefined;
   if (args.operation === "create") {
     const { goal, eventType, entityId } = args;
-    return createWorldIntention(
-      memory,
-      worldId,
-      { goal, eventType, entityId },
-      now,
+    if (eventType === postcardEvent && entityId)
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+    return describe(
+      createWorldIntention(
+        memory,
+        worldId,
+        { goal, eventType, entityId, postcard },
+        now,
+      ),
     );
   }
-  return reviseWorldIntention(
-    memory,
-    worldId,
-    args.id,
-    args.expectedRevision,
-    (prior) => {
-      if (args.operation === "set-status")
-        return { ...prior, status: args.status };
-      if (args.operation === "link-action") {
-        runtime.assertSafeOutput(ctx, args.requestId);
-        const receipt =
-          runtime.gaia.creationStatus(ctx.agentId, args.requestId) ??
-          runtime.gaia.societyStatus(ctx.agentId, args.requestId) ??
-          world.actionStatus(ctx.agentId, args.requestId);
-        if (receipt.worldId !== worldId) throw Error("GAIA_TARGET_UNAVAILABLE");
-        const { requestId, status, activityId, eventSeq } = receipt;
+  return describe(
+    reviseWorldIntention(
+      memory,
+      worldId,
+      args.id,
+      args.expectedRevision,
+      (prior) => {
+        if (args.operation === "set-status")
+          return { ...prior, status: args.status };
+        if (args.operation === "link-action") {
+          runtime.assertSafeOutput(ctx, args.requestId);
+          const receipt =
+            runtime.gaia.creationStatus(ctx.agentId, args.requestId) ??
+            runtime.gaia.societyStatus(ctx.agentId, args.requestId) ??
+            world.actionStatus(ctx.agentId, args.requestId);
+          if (receipt.worldId !== worldId)
+            throw Error("GAIA_TARGET_UNAVAILABLE");
+          const { requestId, status, activityId, eventSeq } = receipt;
+          return {
+            ...prior,
+            action: {
+              requestId,
+              status,
+              ...(activityId && { activityId }),
+              ...(eventSeq && { eventSeq }),
+            },
+          };
+        }
+        const { goal, eventType, entityId, clearLink } = args;
+        if ((eventType ?? prior.eventType) === postcardEvent && entityId)
+          throw Error("GAIA_TARGET_UNAVAILABLE");
         return {
           ...prior,
-          action: {
-            requestId,
-            status,
-            ...(activityId && { activityId }),
-            ...(eventSeq && { eventSeq }),
-          },
+          ...(goal !== undefined && { goal }),
+          ...(eventType !== undefined && {
+            eventType,
+            postcard:
+              postcard ??
+              (eventType === postcardEvent ? prior.postcard : undefined),
+            ...(eventType === postcardEvent && { entityId: undefined }),
+          }),
+          ...(entityId !== undefined && { entityId: entityId ?? undefined }),
+          ...(clearLink && { action: undefined }),
         };
-      }
-      const { goal, eventType, entityId, clearLink } = args;
-      return {
-        ...prior,
-        ...(goal !== undefined && { goal }),
-        ...(eventType !== undefined && { eventType }),
-        ...(entityId !== undefined && { entityId: entityId ?? undefined }),
-        ...(clearLink && { action: undefined }),
-      };
-    },
-    now,
+      },
+      now,
+    ),
   );
 }

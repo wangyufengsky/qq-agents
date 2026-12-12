@@ -1,8 +1,13 @@
 // @ts-check
+import { GAIA_INTENTION } from "../tools/names.mjs";
 import { residentLifeMode } from "./life-policy.mjs";
 import { societyFact } from "../memory/world-experience.mjs";
 import { randomUUID } from "node:crypto";
-import { matchingWorldIntentions } from "../memory/world-intentions.mjs";
+import { outstandingPostcard, postcardEvent } from "./astral-post.mjs";
+import {
+  matchingWorldIntentions,
+  watchingPostcard,
+} from "../memory/world-intentions.mjs";
 
 const STORE = "@gaia-life";
 const PAGE = 48;
@@ -54,6 +59,35 @@ const societyTypes = new Set([
   "society.proposal.rejected",
   "society.proposal.conflicted",
 ]);
+
+// Ordinary and opt-in events go through the same audience and location
+// checks. Society history can also carry events from installed packs.
+export function lifeConditions() {
+  return [
+    ...[...plantTypes, ...quietPlantTypes].map((eventType) => ({
+      eventType,
+      scope: "local-visible",
+      target: "plant",
+    })),
+    ...[...activityTypes].map((eventType) => ({
+      eventType,
+      scope: "local",
+      target: "own-avatar",
+    })),
+    ...[...gardenTypes, ...quietGardenTypes].map((eventType) => ({
+      eventType,
+      scope: "garden",
+      target: "visible-plant-or-event",
+    })),
+    ...[...societyTypes, "creation.item.grew", "creation.item.bloomed"].map(
+      (eventType) => ({
+        eventType,
+        scope: "visible-history",
+        target: "event-target",
+      }),
+    ),
+  ];
+}
 
 const prompts = {
   society:
@@ -215,6 +249,72 @@ export class GaiaLife {
       generation: r.home.generation(agent.id),
       memory: r.memory.bind(agent.id),
     };
+  }
+
+  // This is durable mail, not a local event. Only piggyback on an already
+  // admitted turn, after sleep and stamina checks, without starting a wake.
+  /** @param {any} ctx */
+  postcardOpening(ctx) {
+    if (
+      !ctx.turnId ||
+      (ctx.conversation !== "@subject" &&
+        !ctx.worldTurn?.useSharedModelBudget) ||
+      ctx.intentOnly ||
+      ctx.scheduleRunId
+    )
+      return "";
+    const r = this.runtime;
+    const agent = r.agent(ctx.agentId);
+    if (
+      !agent.tools.includes(GAIA_INTENTION) ||
+      r.worldResidents.resting(agent.id)
+    )
+      return "";
+    const scope = this.#scope(agent);
+    if (!scope) return "";
+    const { memory, generation, worldId, world } = scope;
+    const bottle = outstandingPostcard(world.db, generation);
+    if (bottle?.status !== "ready") return "";
+    const state = memory.state("@subject");
+    if (!state.stamina?.pending && !r.subject.canAct(agent)) return "";
+    const prior = state.postcardNotice;
+    if (prior?.worldId === worldId && prior.bottleId === bottle.id) return "";
+    if (
+      !watchingPostcard(
+        memory,
+        worldId,
+        generation,
+        bottle.id,
+        postcardEvent,
+      ) ||
+      !r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false })
+    )
+      return "";
+    // Persist before dispatch. After a crash an unacknowledged submission
+    // stays unknown, while a proven preflight failure can release the slot.
+    state.postcardNotice = {
+      worldId,
+      bottleId: bottle.id,
+      turnId: ctx.turnId,
+      status: "unknown",
+    };
+    memory.setState("@subject", state);
+    ctx.postcardNotice = true;
+    return "\n\n你关注的一封回信已到灯塔邮局，尚未领取。";
+  }
+
+  /** @param {any} ctx @param {"presented"|"not-submitted"} result */
+  settlePostcard(ctx, result) {
+    const memory = this.runtime.memory.bind(ctx.agentId);
+    const state = memory.state("@subject");
+    if (
+      state.postcardNotice?.turnId !== ctx.turnId ||
+      state.postcardNotice.status !== "unknown"
+    )
+      return;
+    if (result === "presented") state.postcardNotice.status = result;
+    else delete state.postcardNotice;
+    memory.setState("@subject", state);
   }
 
   /** @param {Agent} agent @returns {View} */

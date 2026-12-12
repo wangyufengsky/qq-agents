@@ -152,6 +152,7 @@ export function conversationExchange(
         ctx.projectWorkOpening = runtime.projectWork?.inbox(ctx) ?? [];
         return (
           worldOpening +
+          runtime.gaiaLife.postcardOpening(ctx) +
           recall +
           (mail ? "\n\n" + mail : "") +
           (ctx.projectWorkOpening.length
@@ -180,6 +181,7 @@ export function conversationExchange(
       if (runtime.stopped || ctx.controller.signal.aborted) return;
       if (ctx.gaiaLifeId)
         runtime.subject.submitLife(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
+      if (ctx.postcardNotice) runtime.gaiaLife.settlePostcard(ctx, "presented");
       if (ctx.worldTurn) runtime.worldResidents.submitted(ctx);
       runtime.contexts.commitOpening(ctx);
       runtime.projectWork?.acknowledge(

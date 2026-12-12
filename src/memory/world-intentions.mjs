@@ -29,6 +29,12 @@ const stored = z.strictObject({
   revision: z.number().int().positive(),
   updatedAt: z.number().int().nonnegative(),
   action: feedback.optional(),
+  postcard: z
+    .strictObject({
+      generation: z.string().min(1),
+      bottleId: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
 });
 
 /** @typedef {z.infer<typeof stored>} WorldIntention */
@@ -90,6 +96,24 @@ export function matchingWorldIntentions(memory, worldId, event) {
     });
 }
 
+/** @param {BoundMemory} memory @param {string} worldId @param {string} generation @param {string} bottleId @param {string} eventType */
+export function watchingPostcard(
+  memory,
+  worldId,
+  generation,
+  bottleId,
+  eventType,
+) {
+  return memory.db
+    .prepare(
+      `SELECT id FROM world_intentions WHERE agent_id=?
+    AND json_extract(value,'$.worldId')=? AND json_extract(value,'$.status')='active'
+    AND json_extract(value,'$.eventType')=? AND json_extract(value,'$.postcard.generation')=?
+    AND json_extract(value,'$.postcard.bottleId')=? LIMIT 1`,
+    )
+    .get(memory.agentId, worldId, eventType, generation, bottleId);
+}
+
 /** @param {BoundMemory} memory @param {string} worldId @param {string} id */
 function get(memory, worldId, id) {
   const row = memory.db
@@ -130,7 +154,7 @@ function save(memory, value) {
   return canonical;
 }
 
-/** @param {BoundMemory} memory @param {string} worldId @param {{goal:string,eventType:string,entityId?:string}} proposed @param {number} now */
+/** @param {BoundMemory} memory @param {string} worldId @param {Pick<WorldIntention,"goal"|"eventType"|"entityId"|"postcard">} proposed @param {number} now */
 export function createWorldIntention(memory, worldId, proposed, now) {
   return memory.store.transaction(() =>
     save(memory, {
