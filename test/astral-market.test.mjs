@@ -1398,10 +1398,18 @@ test("authenticated administrator visits answer once and cannot spend a resident
     requestId: "fixture-npc-admin-resume",
   });
   f.advance(9 * HOUR + later.validForMs + 10_000);
-  t.mock.method(f.runtime.subject, "reserveWorldModel", () => null);
-  const fallback = await act("admin-budget-empty", fresh.id);
-  assert.match(fallback.message, /账上/);
-  assert.equal(calls.length, 4);
+  const reserve = t.mock.method(
+    f.runtime.subject,
+    "reserveStamina",
+    () => false,
+  );
+  answer = { type: "say", text: "今天的纸包晒暖了。" };
+  assert.equal(
+    (await act("admin-budget-empty", fresh.id)).message,
+    answer.text,
+  );
+  assert.equal(calls.length, 5);
+  assert.equal(reserve.mock.callCount(), 0);
 });
 
 test("an unheard public sign is visible on the blackboard and absent from a shopkeeper's greetings", async (t) => {

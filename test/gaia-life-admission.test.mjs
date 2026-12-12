@@ -72,7 +72,7 @@ test("an eligible world wake reaches the existing subject while QQ is offline", 
     f.state().queue.find(({ id }) => id === candidateId).status,
     "presented",
   );
-  assert.equal(f.memory.state("@subject").checks.length, 1);
+  assert.equal(f.memory.state("@subject").stamina.amount, 96);
   assert.equal(
     f.store.db
       .prepare("SELECT count(*) AS n FROM events WHERE kind='gaia.experience'")
@@ -81,7 +81,7 @@ test("an eligible world wake reaches the existing subject while QQ is offline", 
   );
 });
 
-test("a due subject note reaches the model with a world wake and spends one check", async (t) => {
+test("a due subject note reaches the model with a world wake and charges once", async (t) => {
   const seen = [];
   const f = setup(t, (params) => seen.push(params.prompt));
   const note = "花开时读回自己的画稿";
@@ -101,7 +101,7 @@ test("a due subject note reaches the model with a world wake and spends one chec
     f.state().queue.find((item) => item.id === candidateId).status,
     "presented",
   );
-  assert.equal(f.memory.state(subject).checks.length, 1);
+  assert.equal(f.memory.state(subject).stamina.amount, 96);
   assert.equal(f.memory.state(subject).nextCheckNote, undefined);
   assert(f.memory.state(subject).nextCheckAt > f.runtime.now());
 });
@@ -145,6 +145,7 @@ test("an inbound message coalesced after reservation outranks Life even if its b
   assert.equal(fenced, true);
   assert.equal(submitted, false);
   assert.deepEqual(f.memory.state(subject).checks, [100]);
+  assert.equal(f.memory.state(subject).stamina.amount, 100);
   assert.equal(f.memory.state(subject).nextCheckAt, 101);
   assert.equal(f.memory.state(subject).nextCheckNote, "回到自己的花册");
   assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
@@ -241,7 +242,7 @@ test("uncertain provider submission survives a Life restart without repeat deliv
   });
   assert.equal(entered, 1);
   assert.equal(f.memory.state(subject).nextCheckNote, "核对雨后的花圃");
-  assert.equal(f.memory.state(subject).checks.length, 1);
+  assert.equal(f.memory.state(subject).stamina.amount, 100);
   assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.equal(
     f.state().queue.find(({ id }) => id === candidateId)?.status,
@@ -273,7 +274,7 @@ test("a failed inference budget write rolls back the world opportunity reservati
     f.runtime.subject.beginLife(f.agent, candidateId)?.id,
     candidateId,
   );
-  assert.equal(f.memory.state(subject).checks.length, 1);
+  assert.equal(f.memory.state(subject).stamina.amount, 92);
 });
 
 test("Life refunds and requeues a known reservation when context creation fails", async (t) => {
@@ -292,7 +293,7 @@ test("Life refunds and requeues a known reservation when context creation fails"
     /synthetic context preparation failure/,
   );
   f.runtime.makeContext = original;
-  assert.deepEqual(f.memory.state(subject).checks, []);
+  assert.equal(f.memory.state(subject).stamina.amount, 100);
   assert.equal(f.memory.state(subject).gaiaLifeBudget, undefined);
   assert.equal(
     f.state().queue.some(({ status }) => status === "reserved"),

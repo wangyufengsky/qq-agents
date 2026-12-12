@@ -464,7 +464,7 @@ export const mindDefinitions = {
     ]),
   ],
   subject_next_wake: [
-    "仅主人格可安排一次空闲唤醒。用 minutes 设置 10 至 1440 分钟后的时间，note 简记届时要做什么。新设定替换上次，仍受原有检查额度、作息与暂停规则约束。",
+    "仅主人格可安排一次空闲唤醒。用 minutes 设置 10 至 1440 分钟后的时间，note 简记届时要做什么。新设定替换上次，体力不足时会顺延，作息与暂停规则仍生效。",
     z
       .object({
         minutes: z.number().int().min(10).max(1440),
@@ -473,7 +473,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   subject_rest: [
-    "主人格自主决定休息 1 分钟至 24 小时。已有回合收尾后开始计时。earlyWake 选 none（到期）、owner（主人私聊）或 direct（也允许符合唤醒策略的 @ 或引用）；原有暂停、权限和额度仍生效。",
+    "主人格自主决定休息 1 分钟至 24 小时。已有回合收尾后开始计时，休息期间加速恢复体力，无需开启收件箱。earlyWake 选 none（到期）、owner（主人私聊）或 direct（也允许符合唤醒策略的 @ 或引用）；原有暂停、权限和额度仍生效。",
     z.object(restFields).strict(),
   ],
   intent_decide: [

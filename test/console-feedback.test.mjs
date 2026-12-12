@@ -97,7 +97,7 @@ async function setup(t) {
       }),
   });
   // Same load order as public/index.html: the overview renders the checklist.
-  for (const file of ["onboarding-ui.js", "app.js"])
+  for (const file of ["onboarding-ui.js", "app.js", "mind-ui.js"])
     vm.runInContext(
       fs.readFileSync(new URL("../public/" + file, import.meta.url), "utf8"),
       sandbox,

@@ -141,7 +141,7 @@ function consoleScripts(f, request) {
     initialConfig: f.runtime.config,
     rendered: [],
   });
-  run(sandbox, ["app.js", "people-ui.js"]);
+  run(sandbox, ["app.js", "people-ui.js", "mind-ui.js"]);
   vm.runInContext("config = initialConfig", sandbox);
   return { sandbox, node };
 }
@@ -554,25 +554,25 @@ function homeSandbox(f, request) {
   return { sandbox, node };
 }
 
-test("home shows when a full rolling free-time budget frees a slot", async (t) => {
+test("home shows the stamina recovery deadline and each operational state", async (t) => {
   const f = fixture(t, { clock: () => new Date(T0) });
   const a = f.runtime.config.agents[0];
   Object.assign(a.subject, {
     enabled: true,
     offlineReview: true,
-    maxChecksPerDay: 2,
+    staminaTier: "balanced",
   });
   const memory = f.store.bind(a.id);
   const nextCheckAt = T0 - 3600000;
-  const nextEligibleAt = T0 + 3600000;
+  const nextEligibleAt = T0 + 48 * 60000;
   memory.setState("@subject", {
     nextCheckAt,
-    checks: [nextEligibleAt - 86400000, T0 - 7200000],
+    stamina: { amount: 0, lastRefillAt: T0 },
   });
   const { api, request } = await consoleApi(t, f);
   const home = (await api("/api/home")).body;
   const card = home.agents.find((agent) => agent.agentId === a.id);
-  assert.equal(card.freeTimeCheck.state, "budget-exhausted");
+  assert.equal(card.freeTimeCheck.state, "depleted");
   assert.equal(card.freeTimeCheck.nextEligibleAt, nextEligibleAt);
   assert.equal(memory.state("@subject").nextCheckAt, nextCheckAt);
 
@@ -582,8 +582,33 @@ test("home shows when a full rolling free-time budget frees a slot", async (t) =
     'homeData = responseHome; homeRoleCard(find("agents", "agent-0"))',
     sandbox,
   );
-  assert.match(html, /空闲额度已用完 · .+ 可再检查/);
+  assert.match(html, /暂停自主活动 · 预计 .+ 恢复可行动/);
   assert.doesNotMatch(html, /即将开始/);
+  assert.match(html, /体力 0 \/ 100/);
+  for (const [state, label] of Object.entries({
+    running: "正在空闲思考",
+    "world-running": "正在世界活动中",
+    sleeping: "作息睡眠恢复中",
+    resting: "自主休息恢复中",
+    paused: "已暂停自主活动",
+    disabled: "自主思考未开启",
+    offline: "离线",
+    silenced: "勿扰中",
+    waiting: "下次空闲时间",
+    recovering: "后端恢复中",
+    due: "已到时间",
+  })) {
+    card.freeTimeCheck.state = state;
+    const view = vm.runInContext(
+      'homeRoleCard(find("agents","agent-0"))',
+      sandbox,
+    );
+    assert.ok(view.includes(label));
+    assert.doesNotMatch(
+      view.slice(view.indexOf('class="stamina')),
+      /最近 24 小时/,
+    );
+  }
 });
 
 test("a home card keeps one shape and distinguishes resident and QQ state", async (t) => {
@@ -605,7 +630,7 @@ test("a home card keeps one shape and distinguishes resident and QQ state", asyn
           sent: 7,
           freeTime: 3,
           freeTimeActive: 2,
-          freeTimeTraced: 3,
+          worldTurns: 15,
           reads: 1,
           diaries: 2,
         },
@@ -625,7 +650,7 @@ test("a home card keeps one shape and distinguishes resident and QQ state", asyn
           sent: 0,
           freeTime: 0,
           freeTimeActive: 0,
-          freeTimeTraced: 0,
+          worldTurns: 0,
           reads: 0,
           diaries: 0,
         },
@@ -661,7 +686,8 @@ test("a home card keeps one shape and distinguishes resident and QQ state", asyn
     /<title>[^<]+ 起的一小时：聊天 4 次，空闲时间 1 次<\/title>/,
   );
   assert.match(ready, /<dd>7<\/dd>/);
-  assert.match(ready, /<dt>空闲有行动<\/dt><dd>2\/3<\/dd>/);
+  assert.match(ready, /<dt>空闲行动<\/dt><dd>2<\/dd>/);
+  assert.match(ready, /<dt>世界活动<\/dt><dd>15<\/dd>/);
   assert.match(blocked, /世界会话<\/dt><dd[^>]*>星屿居民 · 休息中/);
   assert.match(blocked, /QQ 渠道<\/dt><dd[^>]*>10001 · 未连接 · 白名单/);
   assert.doesNotMatch(blocked.split("<dt>QQ 渠道</dt>")[0], /未连接|暂不发言/);
@@ -714,18 +740,30 @@ test("the home says how things stand and rises in only once", async (t) => {
     agents: [
       {
         agentId: "agent-0",
-        last24h: { sent: 3, freeTime: 2, reads: 1, diaries: 0 },
+        last24h: {
+          sent: 3,
+          freeTimeActive: 2,
+          worldTurns: 5,
+          reads: 1,
+          diaries: 0,
+        },
       },
       {
         agentId: "agent-1",
-        last24h: { sent: 4, freeTime: 1, reads: 0, diaries: 5 },
+        last24h: {
+          sent: 4,
+          freeTimeActive: 1,
+          worldTurns: 2,
+          reads: 0,
+          diaries: 5,
+        },
       },
     ],
   };
   vm.runInContext("homeData = this.homeData", sandbox);
   assert.equal(
     vm.runInContext("homeTotals()", sandbox),
-    "最近 24 小时：回复 <b>7</b> 条 · 空闲时间 <b>3</b> 次 · 读文章 <b>1</b> 篇 · 写日记 <b>5</b> 篇",
+    "最近 24 小时：回复 <b>7</b> 条 · 空闲行动 <b>3</b> 次 · 世界活动 <b>7</b> 次 · 读文章 <b>1</b> 篇 · 写日记 <b>5</b> 篇",
   );
   assert.match(vm.runInContext("homeHero(0)", sandbox), /没有待处理的事/);
   assert.match(

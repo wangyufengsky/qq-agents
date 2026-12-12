@@ -2,9 +2,12 @@
 const REST = "@subject-rest";
 
 /** @param {any} agent */
+export const subjectEnabled = (agent) =>
+  agent?.subject?.enabled || agent?.behavior?.proactive?.enabled;
+
+/** @param {any} agent */
 export const subjectInboxEnabled = (agent) =>
-  agent?.subject?.inboxEnabled === true &&
-  (agent.subject.enabled || agent.behavior.proactive.enabled);
+  agent?.subject?.inboxEnabled === true && subjectEnabled(agent);
 
 /** @param {any} runtime @param {string} agentId */
 export function roleTurnBusy(runtime, agentId) {
@@ -16,7 +19,7 @@ export function roleTurnBusy(runtime, agentId) {
 
 /** @param {any} runtime @param {any} agent */
 export function roleRest(runtime, agent) {
-  if (!subjectInboxEnabled(agent)) return null;
+  if (!subjectEnabled(agent)) return null;
   const rest = runtime.memory.bind(agent.id).state(REST).rest;
   return rest && (rest.until == null || rest.until > runtime.now())
     ? rest
@@ -32,6 +35,7 @@ export function beginRoleRest(runtime, agent, { durationMs, earlyWake }) {
       throw Error("SUBJECT_REST_ACTIVE");
     return existing;
   }
+  runtime.subject.refill(agent);
   const rest = {
     requestedAt: runtime.now(),
     durationMs,
@@ -48,10 +52,8 @@ export function settleRoleRest(runtime, agent) {
   const rest = memory.state(REST).rest;
   if (!rest) return false;
   const now = runtime.now();
-  if (
-    !subjectInboxEnabled(agent) ||
-    (rest.until != null && rest.until <= now)
-  ) {
+  if (!subjectEnabled(agent) || (rest.until != null && rest.until <= now)) {
+    runtime.subject.refill(agent);
     memory.setState(REST, {});
     return true;
   }
@@ -85,6 +87,7 @@ export function interruptRoleRest(
     (rest.earlyWake === "direct" && (owner || direct))
   ))
     return false;
+  runtime.subject.refill(agent);
   runtime.memory.bind(agent.id).setState(REST, {});
   return true;
 }

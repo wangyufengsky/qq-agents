@@ -896,7 +896,14 @@ export class SubjectInbox {
     return result;
   }
   rest(ctx, args) {
-    const a = this.assertScope(ctx, true);
+    const a = this.runtime.assertActive(ctx);
+    if (
+      ctx.conversation !== SUBJECT ||
+      ctx.intentOnly ||
+      ctx.scheduleRunId ||
+      !this.runtime.subject.enabled(a)
+    )
+      throw Error("TOOL_DISABLED");
     this.assertSource(a, ctx);
     return beginRoleRest(this.runtime, a, args);
   }

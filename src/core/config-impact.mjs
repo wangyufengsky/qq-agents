@@ -77,7 +77,7 @@ function agentPolicy(value) {
   } = value;
   const {
     intervalMs: _i,
-    maxChecksPerDay: _checks,
+    staminaTier: _tier,
     maxContactsPerDay: _contacts,
     contactCooldownMs: _cooldown,
     unansweredCooldownMs: _unanswered,

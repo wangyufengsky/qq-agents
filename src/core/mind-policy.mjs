@@ -27,12 +27,14 @@ export const contextPolicySchema = z
   })
   .strict()
   .prefault({});
+export const staminaTier = z.enum(["relaxed", "balanced", "energetic"]);
 export const subjectPolicySchema = z
   .object({
     enabled: z.boolean().default(false),
     inboxEnabled: z.boolean().default(false),
     intervalMs: ms(60000, 86400000, 3600000),
-    maxChecksPerDay: ms(1, 96, 6),
+    staminaTier: staminaTier.optional(),
+    maxChecksPerDay: z.number().int().min(1).max(96).optional(),
     maxContactsPerDay: ms(1, 100, 4),
     contactCooldownMs: ms(60000, 604800000, 3600000),
     unansweredCooldownMs: ms(60000, 2592000000, 86400000),
@@ -78,4 +80,14 @@ export const subjectPolicySchema = z
       .default([]),
   })
   .strict()
+  .transform(({ maxChecksPerDay = 24, ...subject }) => ({
+    ...subject,
+    staminaTier:
+      subject.staminaTier ??
+      (maxChecksPerDay < 12
+        ? "relaxed"
+        : maxChecksPerDay <= 24
+          ? "balanced"
+          : "energetic"),
+  }))
   .prefault({});

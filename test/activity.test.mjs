@@ -306,13 +306,19 @@ test("the home summary counts the last 24 hours and shows the latest entry", (t)
     payload: {},
   });
   m.setState("@subject", { nextCheckAt: T0 + 3600000 });
+  m.identity.put("model_turns", {
+    id: "world",
+    conversation: "@world",
+    startedAt: T0 + 123,
+    status: "completed-no-send",
+  });
   const h = homeSummary(store, "agent-0", { now: T0 + 600000 });
   assert.deepEqual(h.last24h, {
     chatTurns: 1,
     sent: 1,
     freeTime: 1,
     freeTimeActive: 1,
-    freeTimeTraced: 1,
+    worldTurns: 1,
     reads: 1,
     diaries: 0,
   });

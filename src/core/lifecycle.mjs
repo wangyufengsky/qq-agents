@@ -214,9 +214,6 @@ export class ContextLifecycle {
           ? {
               activityCursor: subjectState.activityCursor || 0,
               lastActivitySeq: subjectState.lastActivitySeq || 0,
-              checksLast24h: (subjectState.checks || []).filter(
-                (t) => t > this.runtime.now() - 86400000,
-              ).length,
               contactsLast24h: (subjectState.contacts || []).filter(
                 (t) => t > this.runtime.now() - 86400000,
               ).length,

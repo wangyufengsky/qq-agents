@@ -35,7 +35,6 @@ function fixture(
     lifeEnabled: true,
     lifeRoles: { [agentId]: "world" },
   };
-  cfg.agents[0].subject.maxChecksPerDay = 1;
   if (privateRooms) {
     cfg.gaia.lifeRoles[agentId] = "subject";
     cfg.agents[0].subject.enabled = true;
@@ -176,7 +175,7 @@ test("a private-room knock persists until input submission and uses the ordinary
   await f.restart();
   assert.deepEqual(pending(), []);
   f.advance(7000);
-  f.memory.setState("@subject", { checks: [] });
+  f.memory.setState("@subject", {});
   await dispatch(f);
   assert.equal(attempts, 1);
   assert.equal(move(peer, room, "persisted-knock").status, "pending");
@@ -190,11 +189,13 @@ test("a private-room knock persists until input submission and uses the ordinary
   assert.equal(attempts, 1);
   assert.deepEqual(pending(), ["persisted-knock"]);
   await setParticipation(true);
-  f.memory.setState("@subject", { checks: [f.now] });
+  f.memory.setState("@subject", {
+    stamina: { amount: 0, lastRefillAt: f.now },
+  });
   await dispatch(f);
   assert.equal(attempts, 1);
   assert.deepEqual(pending(), ["persisted-knock"]);
-  f.memory.setState("@subject", { checks: [] });
+  f.memory.setState("@subject", {});
   f.memory.setState(WORLD, { ...f.memory.state(WORLD), worldBudgetUsed: 2 });
   await dispatch(f);
   assert.equal(attempts, 1);
@@ -213,7 +214,7 @@ test("a private-room knock persists until input submission and uses the ordinary
   assert.equal(attempts, 2);
   assert.equal(prompts.length, 1);
   assert.deepEqual(pending(), ["persisted-knock"]);
-  assert.deepEqual(f.memory.state("@subject").checks, []);
+  assert.equal(f.memory.state("@subject").stamina.amount, 100);
   await f.restart();
   interrupt = false;
   f.advance(7000);
@@ -224,12 +225,12 @@ test("a private-room knock persists until input submission and uses the ordinary
     prompts[1],
     /"kind":"room-knock","guests":\[\{"guestAgentId":"agent-1","knockId":"[0-9a-f]{64}"\}\]/,
   );
-  assert.deepEqual(f.memory.state("@subject").checks, [f.now]);
+  assert.equal(f.memory.state("@subject").stamina.amount, 96);
   assert.deepEqual(pending(), []);
   assert.equal(world().roomKnocks(agentId).length, 1);
   assert.equal(move(peer, room, "persisted-knock").status, "pending");
   await f.restart();
-  f.memory.setState("@subject", { checks: [] });
+  f.memory.setState("@subject", {});
   for (let i = 0; i < 3; i++) {
     f.advance(60_000);
     await dispatch(f);
@@ -238,7 +239,7 @@ test("a private-room knock persists until input submission and uses the ordinary
   assert.deepEqual(pending(), []);
 });
 
-test("garden autonomy shares the subject's durable rolling model budget and coalesces after refill", async (t) => {
+test("garden autonomy shares the subject's durable stamina and coalesces after refill", async (t) => {
   const inputs = [];
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -252,8 +253,14 @@ test("garden autonomy shares the subject's durable rolling model budget and coal
     }
   });
   t.after(() => release.resolve());
-  f.memory.setState("@subject", { nextCheckAt: f.now });
+  f.memory.setState("@subject", {
+    nextCheckAt: f.now,
+    stamina: { amount: 8, lastRefillAt: f.now },
+  });
   assert.ok(f.runtime.subject.beginOpportunity(f.runtime.agent(agentId)));
+  f.runtime.subject.settleStamina(f.runtime.agent(agentId), [
+    { name: "memory_search" },
+  ]);
   const priorCheck = f.now;
   await dispatch(f);
   for (let i = 0; i < 3; i++) {
@@ -274,7 +281,7 @@ test("garden autonomy shares the subject's durable rolling model budget and coal
   assert.equal(inputs.length, 1);
   assert.match(inputs[0], /manual-one/);
   assert.match(inputs[0], /manual-two/);
-  assert.deepEqual(f.memory.state("@subject").checks, [priorCheck]);
+  assert.equal(f.memory.state("@subject").stamina.amount, 0);
 
   publish(f, "budget-first", "budget-flower-one");
   publish(f, "budget-second", "budget-flower-two");
@@ -282,7 +289,7 @@ test("garden autonomy shares the subject's durable rolling model budget and coal
   f.advance(10 * 60_000);
   await dispatch(f);
   assert.equal(inputs.length, 1);
-  f.advance(priorCheck + day - f.now);
+  f.advance(priorCheck + 3600000 - f.now);
   f.runtime.worldResidents.tick();
   await entered.promise;
   f.runtime.worldResidents.tick();
@@ -291,14 +298,14 @@ test("garden autonomy shares the subject's durable rolling model budget and coal
   assert.equal(inputs.length, 2);
   assert.match(inputs[1], /budget-flower-one/);
   assert.match(inputs[1], /budget-flower-two/);
-  assert.deepEqual(f.memory.state("@subject").checks, [f.now]);
+  assert.equal(f.memory.state("@subject").stamina.amount, 6);
   await f.restart();
   f.advance(10 * 60_000);
   await dispatch(f);
   assert.equal(inputs.length, 2);
 });
 
-test("known pre-input failures refund a shared world check, but uncertain delivery across restart keeps it charged", async (t) => {
+test("failed world turns refund stamina without replaying uncertain delivery across restart", async (t) => {
   let attempted = 0;
   const f = fixture(t, async (params) => {
     if (++attempted === 1)
@@ -310,11 +317,11 @@ test("known pre-input failures refund a shared world check, but uncertain delive
   publish(f, "budget-uncertain", "Keep my position in the mailbox");
   await dispatch(f);
   assert.equal(attempted, 1);
-  assert.deepEqual(f.memory.state("@subject").checks, []);
+  assert.equal(f.memory.state("@subject").stamina.amount, 100);
   f.advance(6000);
   await dispatch(f);
   assert.equal(attempted, 2);
-  assert.deepEqual(f.memory.state("@subject").checks, [f.now]);
+  assert.equal(f.memory.state("@subject").stamina.amount, 100);
   const resident = f.runtime.gaia.worldFor(agentId).residentPresence(agentId);
   assert.deepEqual(
     f.runtime.gaia
@@ -323,7 +330,7 @@ test("known pre-input failures refund a shared world check, but uncertain delive
     [],
   );
   await f.restart();
-  f.advance(10 * 60_000);
+  f.advance(60_000);
   await dispatch(f);
   assert.equal(attempted, 2);
   assert.equal(f.memory.state(WORLD).worldBudgetUsed, 1);
@@ -401,7 +408,7 @@ for (const mode of ["touch", "speech", "both"]) {
   });
 }
 
-test("a coalesced Gaia Life candidate and a resident utterance spend one shared check", async (t) => {
+test("a coalesced Gaia Life candidate and a resident utterance spend stamina once", async (t) => {
   const seen = [];
   const f = fixture(
     t,
@@ -424,7 +431,7 @@ test("a coalesced Gaia Life candidate and a resident utterance spend one shared 
   assert.equal(seen.length, 1);
   assert.match(seen[0], /附近的世界有了变化/);
   assert.match(seen[0], /garden utterance for coalescence/);
-  assert.deepEqual(f.memory.state("@subject").checks, [f.now]);
+  assert.equal(f.memory.state("@subject").stamina.amount, 96);
   assert.equal(
     f.memory.state("@gaia-life").queue.find(({ id }) => id === candidate.id)
       ?.status,
@@ -520,11 +527,9 @@ for (const backlog of [0, 12, 51]) {
     const state = f.runtime.worldResidents.prepareIdentity(agentId, presence);
     const restUntil = f.now + 20 * 60_000;
     f.memory.setState(WORLD, { ...state, worldRestUntil: restUntil });
-    assert.equal(
-      f.runtime.subject.reserveWorldModel(f.runtime.agent(agentId)),
-      f.now,
-    );
-    const before = f.now;
+    f.memory.setState("@subject", {
+      stamina: { amount: 0, lastRefillAt: f.now },
+    });
     const adminText = "Administrator attending to this turn";
     const admin = room.say(adminText);
 
@@ -535,7 +540,7 @@ for (const backlog of [0, 12, 51]) {
       [{ eventSeq: admin.eventSeq, text: adminText }],
     );
     assert.equal(f.memory.state(WORLD).worldRestUntil, restUntil);
-    assert.deepEqual(f.memory.state("@subject").checks, [before]);
+    assert.equal(f.memory.state("@subject").stamina.amount, 0);
     assert.deepEqual(signalStates(world), [
       ...old.map(({ eventSeq }) => ({ eventSeq, state: "pending" })),
       { eventSeq: admin.eventSeq, state: "presented" },
@@ -602,7 +607,7 @@ for (const outcome of ["presented", "unknown"]) {
     await dispatch(f);
     assert.equal(attempts, 1);
     assert.equal(f.memory.state(WORLD).worldBudgetUsed, 0);
-    assert.deepEqual(f.memory.state("@subject").checks, []);
+    assert.equal(f.memory.state("@subject").stamina.amount, 100);
     assert.deepEqual(signalStates(world), [
       { eventSeq: first.eventSeq, state: "pending" },
     ]);

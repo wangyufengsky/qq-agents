@@ -67,6 +67,7 @@ export async function createLegacyHomeFixture({
   for (const a of settings.agents) {
     // Keep this configuration within the frozen source schema.
     delete a.workDailyLimit;
+    delete a.subject.staminaTier;
     Object.assign(a.behavior.imageInput, {
       timeoutMs: 6000,
       maxBytes: 4194304,

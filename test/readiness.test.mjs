@@ -250,7 +250,7 @@ function consoleSandbox(initial) {
     fetch: async () => new Response("{}"),
     initial,
   });
-  for (const file of ["onboarding-ui.js", "app.js"])
+  for (const file of ["onboarding-ui.js", "app.js", "mind-ui.js"])
     vm.runInContext(
       fs.readFileSync(new URL("../public/" + file, import.meta.url), "utf8"),
       sandbox,

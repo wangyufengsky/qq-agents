@@ -48,8 +48,10 @@ test("console selections use the real world tools and grant only explicitly sele
   assert(
     !runtime.toolsFor(runtime.agent(a), "group:20000").includes("gaia_act"),
   );
-  view = await update([{ id: a, access: "act", life: true, budget: 3 }]);
-  assert.equal(view.residents[0].budget, 3);
+  view = await update([
+    { id: a, access: "act", life: true, staminaTier: "relaxed" },
+  ]);
+  assert.equal(view.residents[0].staminaTier, "relaxed");
   assert.equal(runtime.subject.internalAllowed(runtime.agent(a), true), true);
   assert.equal(runtime.subject.internalAllowed(runtime.agent(a)), false);
   assert.equal(runtime.subject.lifeAvailable(runtime.agent(b)), false);

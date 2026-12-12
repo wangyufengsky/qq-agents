@@ -123,7 +123,7 @@ export function defaultConfig() {
         dream: dreamConfigSchema.parse({}),
         memoryRecall: "auto",
         paused: true,
-        subject: { inboxEnabled: false },
+        subject: { inboxEnabled: false, staminaTier: "balanced" },
         home: {
           enabled: false,
           publishing: false,
@@ -229,7 +229,7 @@ export function defaultConfig() {
         dream: dreamConfigSchema.parse({}),
         memoryRecall: "auto",
         paused: true,
-        subject: { inboxEnabled: false },
+        subject: { inboxEnabled: false, staminaTier: "balanced" },
         home: {
           enabled: false,
           publishing: false,
