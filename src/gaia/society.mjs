@@ -1,4 +1,5 @@
 // @ts-check
+import { appointmentAction, appointments } from "./appointments.mjs";
 import { createHash } from "node:crypto";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
@@ -35,6 +36,8 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("appointment."))
+    return appointmentAction(ctx, args);
   if (args.action.startsWith("activity.")) return activityAction(ctx, args);
   if (args.action.startsWith("item.")) return itemAction(ctx, args);
   return proposalAction(ctx, args);
@@ -259,10 +262,10 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
-  { activities, invitations, items, gifts, proposals },
+  { activities, invitations, items, gifts, proposals, appointments: meetings },
   eligible,
 ) {
   /** @type {Record<string,unknown>[]} */
@@ -295,6 +298,12 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const entry of meetings) {
+    if (entry.canRespond)
+      for (const decision of ["accept", "decline"])
+        add("appointment.respond", entry, { decision });
+    add("appointment.cancel", entry);
+  }
   if (ctx.actor.publicPlace && !activityPlaceOccupied(ctx, ctx.actor.place))
     out.push({
       action: "activity.create",
@@ -423,6 +432,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
+      appointments: appointments(ctx),
       ...activityView(ctx),
       ...itemsView(ctx, itemAfter),
       proposals: proposalsView(ctx),

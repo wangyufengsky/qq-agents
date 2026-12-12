@@ -252,13 +252,18 @@ test("real Memory Agent can recall the role's confirmed world experiences by exp
 test("subject discovery and intention feedback distinguish saving from automatic follow-up", async (t) => {
   const { runtime } = setup(t);
   const ctx = context(runtime, subject, "@subject");
-  const names = [GAIA_INTENTION, "gaia_observe"];
+  const names = [GAIA_INTENTION, "gaia_observe", "gaia_act"];
   for (const specs of [
     toolSpecs(names),
     scopedCatalog(runtime, ctx, { names }).tools,
   ]) {
     const intent = specs.find((s) => s.name === GAIA_INTENTION);
     assert.match(intent.description, /conditions/);
+    assert.match(intent.description, /calendar/);
+    assert.match(JSON.stringify(intent.inputSchema), /"appointmentId"/);
+    const act = specs.find((s) => s.name === "gaia_act");
+    assert.match(act.description, /appointment\.reschedule/);
+    assert.match(JSON.stringify(act.inputSchema), /appointment\.respond/);
     assert.match(JSON.stringify(intent.inputSchema), /"conditions"/);
     assert.match(
       specs.find((s) => s.name === "gaia_observe").description,
@@ -500,5 +505,125 @@ test("the subject can revise a private world intention, verify action feedback, 
   assert.deepEqual(
     exported.tables.world_intention_revisions,
     memory.export().tables.world_intention_revisions,
+  );
+});
+
+test("a personal plan can start as a thought and survive rescheduling, completion and export", async (t) => {
+  const { runtime, store, tick } = setup(t);
+  const manage = (args, id = subject) =>
+    runtime.callTool(context(runtime, id, "@subject"), GAIA_INTENTION, args);
+  const wish = await manage({ operation: "create", goal: "去海边看看" });
+  assert.equal(wish.followUp, "manual");
+  const initial = await manage({ operation: "calendar" });
+  assert.equal(initial.clock, "world");
+  assert.equal(initial.plans[0].id, wish.id);
+  const start = initial.logicalMs + 1000;
+  const plan = {
+    nextStep: "想带一本书",
+    placeId: "garden",
+    fromMs: start,
+    untilMs: start + 1000,
+  };
+  const revise = {
+    operation: "revise",
+    id: wish.id,
+    expectedRevision: 1,
+    plan,
+  };
+  await assert.rejects(
+    manage({ ...revise, plan: { ...plan, untilMs: start } }),
+  );
+  await assert.rejects(
+    manage({ ...revise, plan: { placeId: "absent" } }),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  const scheduled = await manage(revise);
+  assert.equal(scheduled.progress.reason, "early");
+  assert.equal(
+    (await manage({ operation: "calendar", untilMs: start })).plans.length,
+    0,
+  );
+  assert.equal(
+    (await manage({ operation: "calendar" }, other)).plans.length,
+    0,
+  );
+  await assert.rejects(manage(revise), /GAIA_INTENTION_CONFLICT/);
+  tick(1000);
+  const read = async () =>
+    (await manage({ operation: "read", id: wish.id })).intention;
+  assert.equal((await read()).progress.state, "available");
+  tick(1000);
+  assert.equal((await read()).progress.state, "expired");
+  assert.equal((await manage({ operation: "calendar" })).plans.length, 0);
+  const later = await manage({
+    ...revise,
+    expectedRevision: 2,
+    plan: { ...plan, fromMs: start + 5000, untilMs: undefined },
+  });
+  assert.equal(later.progress.reason, "early");
+  await manage({
+    operation: "set-status",
+    status: "completed",
+    id: wish.id,
+    expectedRevision: 3,
+  });
+  assert.equal((await read()).progress.state, "completed");
+  const copy = new MemoryStore(":memory:");
+  t.after(() => copy.close());
+  restoreExport(copy.bind(subject), store.bind(subject).export());
+  assert.deepEqual(
+    copy.bind(subject).export().tables.world_intention_revisions,
+    store.bind(subject).export().tables.world_intention_revisions,
+  );
+});
+
+test("an appointment reports overlapping visits, without claiming a shared activity", async (t) => {
+  const { runtime, tick } = setup(t);
+  const call = (agent, name, args) =>
+    runtime.callTool(context(runtime, agent, "@subject"), name, args);
+  const calendar = () =>
+    call(subject, GAIA_INTENTION, { operation: "calendar", fromMs: 0 });
+  const { logicalMs } = await calendar();
+  const ask = await call(subject, "gaia_act", {
+    action: "appointment.propose",
+    recipient: other,
+    placeId: "hall",
+    fromMs: logicalMs,
+    untilMs: logicalMs + 8000,
+    requestId: "meet",
+  });
+  const ok = await call(other, "gaia_act", {
+    action: "appointment.respond",
+    target: ask.target,
+    expectedVersion: 1,
+    decision: "accept",
+    requestId: "join",
+  });
+  assert.equal(ok.status, "succeeded");
+  const move = async (agent, target) => {
+    const view = await call(agent, "gaia_observe", { detail: "full" });
+    const receipt = await call(agent, "gaia_act", {
+      action: "move",
+      target,
+      expectedVersion: view.avatar.version,
+      requestId: "visit-" + target,
+    });
+    assert.equal(receipt.status, "succeeded");
+  };
+  await move(subject, "hall");
+  tick(500);
+  assert.equal((await calendar()).appointments[0].presence, "unconfirmed");
+  await move(other, "hall");
+  tick(500);
+  assert.equal((await calendar()).appointments[0].presence, "together");
+  await move(subject, "garden");
+  tick(9000);
+  assert.equal((await calendar()).appointments[0].presence, "together");
+  assert.equal(
+    runtime.gaia
+      .worldFor(subject)
+      .db.prepare("SELECT count(*) n FROM society_contributions")
+      .get().n,
+    0,
   );
 });

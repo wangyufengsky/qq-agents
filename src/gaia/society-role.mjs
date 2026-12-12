@@ -88,6 +88,7 @@ export function societySnapshotStillVisible(current, prior) {
   const residents = new Set(current.residents.map(({ id }) => id));
   if (prior.residents.some(({ id }) => !residents.has(id))) return false;
   for (const key of /** @type {const} */ ([
+    "appointments",
     "activities",
     "invitations",
     "items",

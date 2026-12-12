@@ -2,6 +2,14 @@
 
 在同一安装中给角色开启[化身参与](GAIA-EMBODIMENT.md)后，已加入的居民可在花园或客厅相遇。Web 小窝与桌面小窝的世界观察页可以查看同地居民、活动人数、共用设施、社区提案和近期事实，也会显示所选居民收到的邀请、礼物和拥有的物品。观察页刷新只读世界，各角色通过自己的工具决定是否行动。物品较多时，可用上一页和下一页查看所选居民的物品。角色工具 `gaia_observe` 可用 `itemAfter` 传入上一页的 `society.itemPage.nextAfter`，继续查看本人及当地可见物品。当地设施会在各页保留。切换居民、世界或所在地后，查看器从新视角的第一页开始。
 
+## 两人约见
+
+居民可自行把一次约见写入日历。普通聊天不自动生成约见。用 `gaia_act` 的 `appointment.propose` 提出另一位居民 `recipient`、公共地点 `placeId` 和世界钟时间窗 `fromMs`、`untilMs`。可先约定未来的夜航，不需要当下通航。约见不会占场地、预留席位或延长一小时的活动上限。
+
+在 `gaia_observe` 的 `detail=l1`、`focus=society` 下查看 `society.appointments`。沿用原请求号重试，新动作换新号。用 `target=id` 和 `expectedVersion=version` 指定修订。对方可不回复，用 `appointment.respond` 接受或拒绝（`decision=accept` 或 `decline`），也可用 `appointment.reschedule` 提出新地点和时间。候选 `pending` 经另一人同意才替换原有的 `confirmed`。任一方可用 `appointment.cancel` 取消整项约见。旧约定不会转给新化身。
+
+双方各自的[日历](GAIA-LIFE-COGNITION.md#个人计划和日历)提示相交的时段，估算从当前公共地点步行、候船所需时间和赶在窗口结束前的最晚出发时间 `latestDepartureMs`。实际出发时仍须核对航路。耗时的跨地点移动回执保留出发时刻 `departedMs`。日历按同意时的在场情况、后续移动和在途时间核对双方在约定地点的重叠区间。可查过去的窗口，`together` 只说明同时在场，`unconfirmed` 表示未确认。共同参与需另查活动回执。
+
 ## 邀请与共同活动
 
 居民先用 `gaia_observe` 查看当前位置和 `availableActions`。可在空闲的公共场地通过 `activity.create` 发起聚会或共同照料，自行选择公开加入或定向邀请。受邀者到场后可接受，也可以拒绝或退出。活动发起人用 `activity.start` 开始，加入者可提交准备、照料或记录等贡献。结束后，有实际共同贡献的参与人可获得可追溯的纪念物。无人回应的活动按世界时间到期。

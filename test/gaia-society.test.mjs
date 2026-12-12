@@ -505,3 +505,153 @@ test("Society releases a use lease after logical expiry and invalidates a stale 
   rejected(command(f, guest, "item.claim", held), "GAIA_VERSION_CONFLICT");
   succeeded(command(f, guest, "item.claim", free));
 });
+
+test("appointments keep the confirmed slot through counters, conflicts and cancellation without reserving an activity", (t) => {
+  const f = fixture(t);
+  const fromMs = 7 * 86400000;
+  const slot = { placeId: "garden", fromMs, untilMs: fromMs + 60000 };
+  const ask = { ...slot, recipient: guest, requestId: "one-week" };
+  rejected(
+    f.act(owner, "appointment.propose", { ...slot, recipient: owner }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const room = f.world.db
+    .prepare("SELECT room_id AS id FROM avatars WHERE agent_id=?")
+    .get(owner);
+  rejected(
+    f.act(owner, "appointment.propose", {
+      ...slot,
+      recipient: guest,
+      placeId: room.id,
+    }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const first = succeeded(f.act(owner, "appointment.propose", ask));
+  assert.throws(
+    () => f.act(owner, "appointment.propose", { ...ask, placeId: "hall" }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+  assert.deepEqual(f.act(owner, "appointment.propose", ask), first);
+  assert.deepEqual(societyActionStatus(f.world, owner, ask.requestId), first);
+  assert.equal(f.view(other).appointments.length, 0);
+  assert.deepEqual(
+    societyEventsFor(f.world, other, first.eventSeq - 1, 1).events,
+    [],
+  );
+  const reply = (role, entry, decision = "accept") =>
+    command(f, role, "appointment.respond", entry, { decision });
+  rejected(reply(other, first), "GAIA_TARGET_UNAVAILABLE");
+  rejected(reply(owner, first), "GAIA_TARGET_UNAVAILABLE");
+  const agreed = succeeded(reply(guest, first));
+  const change = succeeded(
+    command(f, guest, "appointment.reschedule", agreed, {
+      ...slot,
+      placeId: "hall",
+    }),
+  );
+  f.restart();
+  const row = () =>
+    f.view(owner).appointments.find((x) => x.id === first.target);
+  assert.equal(row().confirmed.placeId, "garden");
+  assert.equal(row().pending.placeId, "hall");
+  rejected(reply(owner, agreed), "GAIA_VERSION_CONFLICT");
+  const kept = succeeded(reply(owner, change, "decline"));
+  assert.equal(row().confirmed.placeId, "garden");
+  assert.equal(row().pending, undefined);
+  const second = succeeded(
+    f.act(owner, "appointment.propose", { ...slot, recipient: other }),
+  );
+  succeeded(reply(other, second));
+  assert.deepEqual(row().conflicts, [second.target]);
+  assert.deepEqual(f.view(guest).appointments[0].conflicts, []);
+  const activity = create(f);
+  const full = succeeded(command(f, other, "activity.join", activity));
+  rejected(
+    command(f, guest, "activity.join", activity),
+    "GAIA_VERSION_CONFLICT",
+  );
+  rejected(command(f, guest, "activity.join", full), "GAIA_SOCIETY_CAPACITY");
+  assert.equal(row().confirmed.placeId, "garden");
+  const counter = succeeded(
+    command(f, guest, "appointment.reschedule", kept, {
+      ...slot,
+      placeId: "hall",
+    }),
+  );
+  const accepted = succeeded(reply(owner, counter));
+  assert.equal(row().confirmed.placeId, "hall");
+  const pending = succeeded(
+    command(f, owner, "appointment.reschedule", accepted, slot),
+  );
+  succeeded(command(f, guest, "appointment.cancel", pending));
+  rejected(reply(guest, pending), "GAIA_VERSION_CONFLICT");
+  assert.equal(row(), undefined);
+  assert.equal(f.view(guest).appointments.length, 0);
+  f.world.bindAvatar(other, "next-generation");
+  assert.deepEqual(f.view(other).appointments, []);
+  assert.deepEqual(f.view(owner).appointments, []);
+  assert.equal(
+    societyCommandSchema.safeParse({
+      action: "activity.create",
+      kind: "gathering",
+      access: "public",
+      capacity: 2,
+      durationMs: 3600001,
+      requestId: "week",
+    }).success,
+    false,
+  );
+});
+
+test("appointment acceptance and rescheduling serialize on one revision", async (t) => {
+  const f = fixture(t);
+  const slot = { placeId: "garden", fromMs: 5000, untilMs: 8000 };
+  const first = succeeded(
+    f.act(owner, "appointment.propose", { recipient: guest, ...slot }),
+  );
+  const gate = new SharedArrayBuffer(4);
+  const workers = [owner, guest].map(
+    (agent) =>
+      new Worker(
+        new URL("./fixtures/gaia-society-worker.mjs", import.meta.url),
+        {
+          workerData: {
+            file: f.file,
+            agent,
+            gate,
+            command: {
+              requestId: randomUUID(),
+              target: first.target,
+              expectedVersion: first.version,
+              ...(agent === owner
+                ? { action: "appointment.reschedule", ...slot, placeId: "hall" }
+                : { action: "appointment.respond", decision: "accept" }),
+            },
+          },
+        },
+      ),
+  );
+  try {
+    await Promise.all(workers.map((w) => once(w, "message")));
+    const results = workers.map((w) => once(w, "message"));
+    const flag = new Int32Array(gate);
+    Atomics.store(flag, 0, 1);
+    Atomics.notify(flag, 0);
+    const receipts = (await Promise.all(results)).map(([{ result }]) => result);
+    assert.equal(receipts.filter((x) => x.status === "succeeded").length, 1);
+    assert.equal(
+      receipts.filter((x) => x.reason === "GAIA_VERSION_CONFLICT").length,
+      1,
+    );
+    const [item] = f.view(guest).appointments;
+    assert.equal(item.version, 2);
+    assert.deepEqual(
+      [item.confirmed?.placeId, item.pending?.placeId],
+      receipts[0].status === "succeeded"
+        ? [undefined, "hall"]
+        : ["garden", undefined],
+    );
+  } finally {
+    await Promise.all(workers.map((w) => w.terminate()));
+  }
+});

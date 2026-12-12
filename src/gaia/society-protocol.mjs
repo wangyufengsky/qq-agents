@@ -4,6 +4,11 @@ import { z } from "zod";
 const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 export const societyItemCursor = key;
 const agent = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+const slot = {
+  placeId: key,
+  fromMs: z.number().int().nonnegative(),
+  untilMs: z.number().int().positive(),
+};
 const durationMs = z.number().int().min(1000).max(3_600_000);
 const useLimit = z.number().int().min(1).max(4);
 const base = { requestId: key };
@@ -19,6 +24,23 @@ function existing(action) {
 }
 
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    ...base,
+    action: z.literal("appointment.propose"),
+    recipient: agent,
+    ...slot,
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("appointment.reschedule"),
+    ...slot,
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("appointment.respond"),
+    decision: z.enum(["accept", "decline"]),
+  }),
+  existing("appointment.cancel"),
   z.strictObject({
     ...base,
     action: z.literal("activity.create"),

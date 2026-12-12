@@ -152,7 +152,7 @@ export function conversationExchange(
         ctx.projectWorkOpening = runtime.projectWork?.inbox(ctx) ?? [];
         return (
           worldOpening +
-          runtime.gaiaLife.postcardOpening(ctx) +
+          runtime.gaiaLife.personalOpening(ctx) +
           recall +
           (mail ? "\n\n" + mail : "") +
           (ctx.projectWorkOpening.length
@@ -182,6 +182,12 @@ export function conversationExchange(
       if (ctx.gaiaLifeId)
         runtime.subject.submitLife(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
       if (ctx.postcardNotice) runtime.gaiaLife.settlePostcard(ctx, "presented");
+      if (ctx.planNotices?.length) {
+        const state = memory.state("@subject");
+        const seen = (state.planNotices ??= {});
+        for (const { id, revision } of ctx.planNotices) seen[id] = revision;
+        memory.setState("@subject", state);
+      }
       if (ctx.worldTurn) runtime.worldResidents.submitted(ctx);
       runtime.contexts.commitOpening(ctx);
       runtime.projectWork?.acknowledge(

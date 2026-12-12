@@ -1,4 +1,5 @@
 // @ts-check
+import { duePlans, planProgress } from "./plans.mjs";
 import { GAIA_INTENTION } from "../tools/names.mjs";
 import { residentLifeMode } from "./life-policy.mjs";
 import { societyFact } from "../memory/world-experience.mjs";
@@ -6,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { outstandingPostcard, postcardEvent } from "./astral-post.mjs";
 import {
   matchingWorldIntentions,
-  watchingPostcard,
+  activeWorldPlans,
 } from "../memory/world-intentions.mjs";
 
 const STORE = "@gaia-life";
@@ -100,16 +101,16 @@ const prompts = {
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {ReturnType<import("../memory/store.mjs").MemoryStore["bind"]>} Memory */
 /** @typedef {{id:string}} Agent */
-/** @typedef {{world:{db:Db},worldId:string,generation:string,memory:Memory}} Scope */
+/** @typedef {{world:{db:Db,clockState:()=>{logicalMs:number}},worldId:string,generation:string,memory:Memory}} Scope */
 /** @typedef {{place:{id:string},avatar:{id:string},entities: {id:string,kind?:string}[]}} View */
 /** @typedef {{source:"world"|"garden",seq:number,type:string,rootSeq?:number}} Ref */
-/** @typedef {{seq:number,type:string,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null,rootSeq?:number,journalType?:string,relation?:"public"|"participant"}} Source */
+/** @typedef {{seq:number,type:string,atMs?:number,entityId?:string|null,placeId?:string|null,causeSeq?:number|null,requestId?:string|null,payload?:string|null,plants?:string,clock?:number|null,actorId?:string|null,rootSeq?:number,journalType?:string,relation?:"public"|"participant"}} Source */
 /** @typedef {{key:string,priority:number,prompt:keyof typeof prompts,intentIds:string[]}} Relevance */
 /** @typedef {{id:string,key:string,source:Ref,priority:number,readyAt:number,expiresAt:number,attempts:number,status:"pending"|"reserved"|"unknown"|"presented",intentIds?:string[],turnId?:string,settledAt?:number}} Candidate */
 /** @typedef {{worldId:string,generation:string,worldSeq:number,gardenSeq:number,epoch:string,nextAt:number,queue:Candidate[]}} Queue */
 
 const worldRows =
-  "SELECT seq,type,entity_id AS entityId,place_id AS placeId,cause_seq AS causeSeq,request_id AS requestId,payload FROM events";
+  "SELECT seq,type,at_ms AS atMs,entity_id AS entityId,place_id AS placeId,cause_seq AS causeSeq,request_id AS requestId,payload FROM events";
 const gardenRows =
   "SELECT id AS seq,type,plants,clock,CASE WHEN actor_kind='agent' THEN actor_id END AS actorId FROM history_garden_facts";
 
@@ -251,10 +252,10 @@ export class GaiaLife {
     };
   }
 
-  // This is durable mail, not a local event. Only piggyback on an already
+  // Plans and durable mail only piggyback on an already
   // admitted turn, after sleep and stamina checks, without starting a wake.
   /** @param {any} ctx */
-  postcardOpening(ctx) {
+  personalOpening(ctx) {
     if (
       !ctx.turnId ||
       (ctx.conversation !== "@subject" &&
@@ -273,23 +274,37 @@ export class GaiaLife {
     const scope = this.#scope(agent);
     if (!scope) return "";
     const { memory, generation, worldId, world } = scope;
-    const bottle = outstandingPostcard(world.db, generation);
-    if (bottle?.status !== "ready") return "";
+    const plans = activeWorldPlans(memory, worldId);
+    if (!plans.length) return "";
     const state = memory.state("@subject");
     if (!state.stamina?.pending && !r.subject.canAct(agent)) return "";
-    const prior = state.postcardNotice;
-    if (prior?.worldId === worldId && prior.bottleId === bottle.id) return "";
-    if (
-      !watchingPostcard(
-        memory,
-        worldId,
-        generation,
-        bottle.id,
-        postcardEvent,
-      ) ||
-      !r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false })
-    )
+    if (!r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false }))
       return "";
+    const now = world.clockState().logicalMs;
+    const due =
+      ctx.conversation === "@subject"
+        ? duePlans(plans, world.db, now, state.planNotices)
+        : [];
+    ctx.planNotices = due;
+    const hints = due.length
+      ? "\n\n个人计划当前可考虑（世界钟，gaia_intention 可查详情）" +
+        JSON.stringify(due)
+      : "";
+    const bottle = outstandingPostcard(world.db, generation);
+    if (bottle?.status !== "ready") return hints;
+    const prior = state.postcardNotice;
+    if (prior?.worldId === worldId && prior.bottleId === bottle.id)
+      return hints;
+    if (
+      !plans.some(
+        (p) =>
+          p.eventType === postcardEvent &&
+          p.postcard?.generation === generation &&
+          p.postcard.bottleId === bottle.id &&
+          (!p.plan || planProgress(world.db, p, now).state === "available"),
+      )
+    )
+      return hints;
     // Persist before dispatch. After a crash an unacknowledged submission
     // stays unknown, while a proven preflight failure can release the slot.
     state.postcardNotice = {
@@ -300,7 +315,7 @@ export class GaiaLife {
     };
     memory.setState("@subject", state);
     ctx.postcardNotice = true;
-    return "\n\n你关注的一封回信已到灯塔邮局，尚未领取。";
+    return hints + "\n\n你关注的一封回信已到灯塔邮局，尚未领取。";
   }
 
   /** @param {any} ctx @param {"presented"|"not-submitted"} result */
@@ -389,7 +404,19 @@ export class GaiaLife {
       entityId,
       requestId: event.requestId,
       activityId,
-    }).map(({ id }) => id);
+    })
+      .filter(
+        (item) =>
+          !item.plan ||
+          ((item.plan.fromMs === undefined ||
+            (event.atMs ?? event.clock ?? -1) >= item.plan.fromMs) &&
+            planProgress(
+              scope.world.db,
+              item,
+              scope.world.clockState().logicalMs,
+            ).state === "available"),
+      )
+      .map(({ id }) => id);
     if (!ordinary && !intentIds.length) return undefined;
     return {
       key: society
