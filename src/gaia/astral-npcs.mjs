@@ -216,6 +216,16 @@ export const npcInteraction = z
 /** @type {ReturnType<typeof loadAstralContent>|undefined} */
 let content;
 const staticContent = () => (content ??= loadAstralContent());
+
+/** @param {string} id @param {string} label */
+export function builtInLandmark(id, label) {
+  return [...staticContent().blueprints.values()].some((board) =>
+    board.anchors.some(
+      (/** @type {{id:string,label:string}} */ anchor) =>
+        anchor.id === id && anchor.label === label,
+    ),
+  );
+}
 /** @param {string} id */
 const visitingNpc = (id) =>
   staticContent().characters.some((entry) => entry.id === id && entry.visitor);

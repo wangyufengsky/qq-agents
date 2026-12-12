@@ -27,6 +27,11 @@ const signLabels = {
   "sign-star-moon": "星月招牌",
 };
 
+/** @param {string} label */
+export function builtInSign(label) {
+  return Object.values(signLabels).includes(label);
+}
+
 /** @param {PixelBlueprint|undefined} board */
 export function astralLandmarkSigns(board) {
   return (board?.objects ?? []).flatMap(({ id, ref, at, name }) => {

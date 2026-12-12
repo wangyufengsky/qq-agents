@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { createServer } from "../src/server.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
@@ -54,9 +55,13 @@ import { config, context, fixture, settle, temp } from "./helpers.mjs";
 const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
 const merchant = "seed-keeper";
 
-function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
+function setup(t, { sponsor, rain, draft, thirdManager, run, subject } = {}) {
   const cfg = config(3);
   cfg.gaia.avatarRoles = [a, b, c];
+  if (subject) {
+    cfg.agents[0].subject.enabled = true;
+    cfg.agents[0].subject.offlineReview = true;
+  }
   if (sponsor) cfg.gaia.npcModelRole = a;
   if (run) {
     cfg.gaia.lifeEnabled = true;
@@ -157,6 +162,126 @@ function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
     seeMerchant,
   };
 }
+
+test("market brief survives leaving the island and changing conversations", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  assert.equal((await f.move(a, "tide-market/seed-shop")).status, "succeeded");
+  const { runtime } = f;
+  const ctx = context(runtime, a);
+  const raw = await runtime.callModelTool(
+    ctx,
+    "gaia_observe",
+    {},
+    { deferInput: true },
+  );
+  assert.equal(raw.worldId, f.world().status().worldId);
+  assert.ok(raw.seen.landmarks.includes("蓝鱼招牌"));
+  assert.ok(raw.seen.npcs.some(({ label }) => label === "花籽杂货铺掌柜"));
+  const response = await runtime.finalizeToolOutput(ctx, raw, {
+    encode(value) {
+      const text = JSON.stringify(value);
+      return { text, wire: text };
+    },
+  });
+  assert.equal(
+    runtime.commitToolOutput(ctx, response.receipt, response.wire),
+    true,
+  );
+  const search = (who, query) =>
+    runtime.callTool(who, "memory_search", {
+      type: "event",
+      conversation: "@gaia",
+      query,
+    });
+  f.advance(8 * HOUR + 1);
+  await f.call(a, "gaia_observe", { detail: "l1", focus: "map" });
+  await f.call(a, "gaia_observe", { detail: "full" });
+  const other = context(runtime, a, "group:20001");
+  assert.equal((await f.move(a, "garden")).status, "succeeded");
+  const found = await search(other, "蓝鱼招牌");
+  assert.equal(found.items.length, 1);
+  const read = await runtime.callTool(other, "memory_read", {
+    id: found.items[0].id,
+  });
+  const { body } = JSON.parse(read.chunk);
+  for (const label of ["潮汐市集", "花籽杂货铺掌柜", "老榆树"])
+    assert.ok(body.includes(label), body);
+  assert.doesNotMatch(body, /没有可见物件/);
+  assert.equal((await search(context(runtime, b), "蓝鱼招牌")).items.length, 0);
+  assert.equal((await f.move(a, "hall")).status, "succeeded");
+});
+
+test("reading public feed news keeps the original root and leaves garden care available", async (t) => {
+  const f = setup(t, { subject: true });
+  const { runtime } = f;
+  f.advance(12 * HOUR + 30000);
+  await f.move(a, "tide-market/shallow");
+  withImmediateTransaction(f.world().db, () =>
+    addGardenHarvest(f.world().db, {
+      cropId: "strawberry",
+      plantedBy: a,
+      quality: "normal",
+      quantity: 1,
+      harvestedAt: 0,
+    }),
+  );
+  const feed = await f.interact(a, "feed", undefined, "tail-bird");
+  assert.equal(feed.status, "succeeded");
+  for (const agentId of [a, b]) {
+    await f.move(agentId, "tide-market/tea-stall");
+    const brief = await f.call(agentId, "gaia_observe", {});
+    assert.ok(brief.seen.teaNews.some((n) => n.eventSeq === feed.eventSeq));
+    const rows = runtime.memory.db
+      .prepare(
+        "SELECT id,body FROM events WHERE agent_id=? AND kind='gaia.experience' AND json_extract(payload,'$.eventSeq')=?",
+      )
+      .all(agentId, feed.eventSeq);
+    assert.equal(rows.length, agentId === a ? 2 : 1);
+    assert.ok(
+      rows.some(({ body }) => /茶摊黑板.*投喂|茶摊黑板.*喂了/.test(body)),
+    );
+    const reader = dreamSources(
+      runtime,
+      { agentId, conversation: "@dream" },
+      allDreamSources,
+    );
+    for (const row of rows)
+      assert.equal(
+        reader.read(row.id).observed,
+        !row.body.includes("茶摊黑板"),
+      );
+    for (const row of rows)
+      assert.deepEqual(
+        reader.readLineage(row.id).roots.map((r) => r.key),
+        ["gaia:" + feed.worldId + ":" + feed.eventSeq],
+      );
+  }
+  await f.move(a, "garden");
+  const ctx = context(runtime, a, "@subject");
+  ctx.turnId = "after-news";
+  ctx.subjectToolBudget = 16;
+  const key = a + "|@subject";
+  runtime.running.set(key, ctx);
+  t.after(() => runtime.running.delete(key));
+  const search = await runtime.callTool(ctx, "memory_search", {
+    type: "event",
+    conversation: "@gaia",
+    query: "茶摊黑板",
+  });
+  assert.ok(search.items.length);
+  const { plantId } = await runtime.callTool(ctx, "garden_act", {
+    kind: "plant",
+    args: { plot: 2, cropId: "clover" },
+    requestId: "sow-after-news",
+  });
+  const water = await runtime.callTool(ctx, "garden_act", {
+    kind: "water",
+    args: { plot: 2, plantId },
+    requestId: "water-after-news",
+  });
+  assert.ok(water.careFactId);
+});
 
 test("garden hold survives reopening and a public sellout, then settles once in the island shop", async (t) => {
   const f = setup(t);
@@ -2920,6 +3045,27 @@ test("DIY keeps flag ownership, private places and time-limited public notes wit
     focus: "map",
   });
   assert.doesNotMatch(JSON.stringify(expired), /清晨海面/);
+  const memory = f.runtime.memory.bind(b);
+  assert.doesNotMatch(JSON.stringify(memory.export()), /清晨海面/);
+  const reader = dreamSources(
+    f.runtime,
+    { agentId: b, conversation: "@dream" },
+    allDreamSources,
+  );
+  const records = memory.db
+    .prepare(
+      "SELECT id FROM events WHERE agent_id=? AND kind='gaia.experience'",
+    )
+    .all(b);
+  assert.ok(records.length);
+  for (const { id } of records)
+    assert.doesNotMatch(JSON.stringify(reader.read(id)), /清晨海面/);
+  const hits = await f.call(b, "memory_search", {
+    type: "event",
+    conversation: "@gaia",
+    query: "清晨海面",
+  });
+  assert.deepEqual(hits.items, []);
   assert.equal(
     (await edit(a, 3, { ...flag, pixels: null })).blueprintRevision,
     4,

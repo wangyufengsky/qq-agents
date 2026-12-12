@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
+import { withExport } from "../src/memory/export.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
@@ -42,6 +43,63 @@ function stage(runtime, ctx, name = "gaia_observe", args = {}) {
 function finalize(runtime, ctx, result, options = {}) {
   return runtime.finalizeToolOutput(ctx, result, { encode, ...options });
 }
+
+test("observation order preserves delivered details without multiplying evidence", async (t) => {
+  async function observeInOrder(order) {
+    const { runtime, store, ctx } = experienceFixture(t);
+    for (const detail of order) {
+      const raw = await stage(runtime, ctx, "gaia_observe", { detail });
+      const result = await finalize(runtime, ctx, raw);
+      assert.equal(
+        runtime.commitToolOutput(ctx, result.receipt, result.wire),
+        true,
+      );
+    }
+    return rows(store)
+      .map(({ body, payload }) => {
+        const { facts, objects } = JSON.parse(payload);
+        return { body, facts, objects };
+      })
+      .sort((a, b) => a.body.localeCompare(b.body));
+  }
+  const first = await observeInOrder(["l0", "full"]);
+  const reverse = await observeInOrder(["full", "l0"]);
+  assert.deepEqual(first, reverse);
+  assert.equal(first.filter(({ body }) => body.includes("测试植物")).length, 1);
+  assert.match(JSON.stringify(first), /测试花盆/);
+  const brief = await observeInOrder(["l0", "l0"]);
+  assert.equal(brief.length, 1);
+  assert.doesNotMatch(
+    JSON.stringify(brief),
+    /没有可见物件|植物|花盆|plant|pot/,
+  );
+  assert.deepEqual(await observeInOrder(["l0", "full", "full", "l0"]), first);
+});
+
+test("old empty observations describe missing detail without rewriting history", async (t) => {
+  const { runtime, store, ctx } = experienceFixture(t);
+  const body = "在世界地点 花园 看见：没有可见物件。";
+  const old = store.bind(ctx.agentId).append({
+    dedupe: "old-brief",
+    kind: "gaia.experience",
+    origin: "gaia",
+    conversation: "@gaia",
+    direction: "internal",
+    status: "observed",
+    connectionId: runtime.agent(ctx.agentId).connectionId,
+    body,
+    payload: {
+      tool: "gaia_observe",
+      observationId: "old",
+      placeId: "garden",
+      objects: [],
+      facts: [],
+    },
+  });
+  const read = await runtime.callTool(ctx, "memory_read", { id: old.id });
+  assert.match(JSON.parse(read.chunk).body, /这次观察没有保存物件详情/);
+  assert.equal(rows(store)[0].body, body);
+});
 
 test("staging, an unacknowledged response, and altered or truncated wires do not create experiences", async (t) => {
   const { runtime, store, ctx } = experienceFixture(t);
@@ -232,6 +290,15 @@ test("ordinary world progression preserves a previously encoded observation", as
     JSON.parse(observed.payload).objects.find(({ id }) => id === "plant").stage,
     "seed",
   );
+  await runtime.callTool(ctx, "gaia_observe", { detail: "full" });
+  await runtime.callTool(ctx, "gaia_observe", { detail: "full" });
+  assert.deepEqual(
+    rows(store).map(
+      ({ payload }) =>
+        JSON.parse(payload).objects.find(({ id }) => id === "plant").stage,
+    ),
+    ["seed", "flower"],
+  );
 });
 
 test("confirmed work observations retain visible names and historical state under the source audience", async (t) => {
@@ -328,6 +395,15 @@ test("confirmed work observations retain visible names and historical state unde
     new Set([historical.id, current.id]),
   );
 
+  const inline = () => store.bind(observer.agentId).export().tables.events;
+  const streamed = () =>
+    withExport(
+      store,
+      observer.agentId,
+      ({ path }) => JSON.parse(readFileSync(path, "utf8")).tables.events,
+    );
+  for (const exported of [inline(), await streamed()])
+    assert.ok(exported.some((row) => row.id === first.id));
   world.db.exec(
     "UPDATE places SET access='private',owner='agent-0' WHERE id='garden'",
   );
@@ -337,6 +413,11 @@ test("confirmed work observations retain visible names and historical state unde
     /RECALL_SOURCE_NOT_ALLOWED/,
   );
   assert.equal(source().readLineage(first.id), null);
+  for (const exported of [inline(), await streamed()])
+    assert.ok(
+      !exported.some((row) => row.id === first.id || row.body.includes(name)),
+    );
+  assert.ok(archived(observer).some((row) => row.id === first.id));
   assert.ok(
     (
       await runtime.callTool(other, "diary_write", {

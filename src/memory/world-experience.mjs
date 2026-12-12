@@ -16,6 +16,20 @@ export function isWorldExperience(row) {
   );
 }
 
+/** @param {{kind?:string,body:string}} row @param {any} payload */
+export function experienceBody(row, payload) {
+  if (
+    row.kind === "gaia.experience" &&
+    payload.tool === "gaia_observe" &&
+    payload.objects?.length === 0
+  )
+    return row.body.replace(
+      "看见：没有可见物件。",
+      "这次观察没有保存物件详情。",
+    );
+  return row.body;
+}
+
 /** @param {any} payload */
 export function worldExperienceRoots(payload) {
   const { worldId, facts, eventSeq, status, gardenCareFact } = payload ?? {};
@@ -32,6 +46,11 @@ export function worldExperienceRoots(payload) {
   if (social && positiveSequence(social.rootSeq))
     return [`gaia:${worldId}:${social.rootSeq}`];
   if (status === "rejected") return [];
+  if (
+    Array.isArray(payload.sights) &&
+    /^[a-f0-9]{64}$/.test(payload.observationId)
+  )
+    return [`gaia:${worldId}:observation:${payload.observationId}`];
   if (positiveSequence(gardenCareFact?.id))
     return [`gaia:${worldId}:garden:${gardenCareFact.id}`];
   /** @type {unknown[]} */
@@ -141,6 +160,20 @@ export function currentSocietyFact(runtime, agentId, worldId, seen, ctx) {
  * @param {any} runtime @param {string} agentId @param {any} payload
  */
 export function confirmedWorkSource(runtime, agentId, payload) {
+  try {
+    const generation = runtime.home.generation(agentId);
+    return runtime.gaia.readHistory(
+      (/** @type {import("node:sqlite").DatabaseSync} */ db) =>
+        workSourceIn(db, "main", agentId, generation, payload),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {"main"|"gaia_evidence"} schema
+ * @param {string} agentId @param {string} generation @param {any} payload */
+export function workSourceIn(db, schema, agentId, generation, payload) {
   const { worldId, observedAvatarId, object, placeId } = payload;
   const seen = societyFact(payload.objectSource);
   if (
@@ -159,41 +192,32 @@ export function confirmedWorkSource(runtime, agentId, payload) {
     seen.placeId !== placeId
   )
     return false;
-  try {
-    const generation = runtime.home.generation(agentId);
-    return runtime.gaia.readHistory(
-      (/** @type {import("node:sqlite").DatabaseSync} */ db) => {
-        const row = db
-          .prepare(
-            `
+  const row = db
+    .prepare(
+      `
           SELECT e.seq,e.at_ms AS atMs,e.type,a.target AS entityId,
             a.public_place AS placeId,e.cause_seq AS causeSeq,a.root_seq AS rootSeq,
             CASE WHEN m.avatar IS NULL THEN 'public' ELSE 'participant' END AS relation
-          FROM events e JOIN society_event_audiences a ON a.seq=e.seq
-          JOIN events root ON root.seq=a.root_seq
-          JOIN world w ON w.id=:worldId
-          JOIN avatars v ON v.agent_id=:agentId AND v.entity_id=:avatarId AND v.generation=:generation
-          LEFT JOIN events cause ON cause.seq=e.cause_seq
-          LEFT JOIN places p ON p.id=a.public_place
-          LEFT JOIN society_event_members m ON m.seq=e.seq AND m.avatar=v.entity_id
+          FROM ${schema}.events e JOIN ${schema}.society_event_audiences a ON a.seq=e.seq
+          JOIN ${schema}.events root ON root.seq=a.root_seq
+          JOIN ${schema}.world w ON w.id=:worldId
+          JOIN ${schema}.avatars v ON v.agent_id=:agentId AND v.entity_id=:avatarId AND v.generation=:generation
+          LEFT JOIN ${schema}.events cause ON cause.seq=e.cause_seq
+          LEFT JOIN ${schema}.places p ON p.id=a.public_place
+          LEFT JOIN ${schema}.society_event_members m ON m.seq=e.seq AND m.avatar=v.entity_id
           WHERE e.seq=:seq AND (e.cause_seq IS NULL OR cause.seq IS NOT NULL)
           AND ((a.public_place IS NULL AND m.avatar IS NOT NULL AND v.room_id=:placeId) OR p.access='public')
         `,
-          )
-          .get({
-            worldId,
-            agentId,
-            avatarId: observedAvatarId,
-            placeId,
-            generation,
-            seq: seen.seq,
-          });
-        return sameEvidence(societyFact(row), seen);
-      },
-    );
-  } catch {
-    return false;
-  }
+    )
+    .get({
+      worldId,
+      agentId,
+      avatarId: observedAvatarId,
+      placeId,
+      generation,
+      seq: seen.seq,
+    });
+  return sameEvidence(societyFact(row), seen);
 }
 
 /** A delivered fact remains part of the resident's history when they

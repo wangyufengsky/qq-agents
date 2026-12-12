@@ -1,5 +1,5 @@
 // @ts-check
-import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
+import { exportEvidenceAllowed } from "./garden-export-privacy.mjs";
 import { propertyPrincipalKey } from "../gaia/property-ownership.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -20,7 +20,7 @@ export function legacyGardenExportAllowed(db, row) {
     row.kind !== "garden.item_gift" &&
     row.kind !== "garden.gift"
   )
-    return gardenEvidenceAllowed(db, row, false);
+    return exportEvidenceAllowed(db, row, false);
   const payload = JSON.parse(String(row.payload));
   const generation = payload?.generation;
   if (
