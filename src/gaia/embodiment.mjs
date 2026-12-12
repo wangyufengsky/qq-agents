@@ -33,7 +33,7 @@ export const CARE_RULE = "activity.care@1";
 /** @typedef {{id:string,kind:string,version:number,state:string}} EntityRow */
 /** @typedef {{id:string,avatar_id:string,target_id:string,place_id:string,started_at_ms:number,due_at_ms:number,started_event_seq:number,terminal_event_seq:number|null,status:"running"|"completed"|"canceled"|"interrupted"}} Activity */
 /** @typedef {RoomAction|import("zod").infer<typeof npcInteraction>|import("zod").infer<typeof moveCommand>|{requestId:string,action:"start-care",target:string,expectedVersion:number}|{requestId:string,action:"set-moisture",target:string,expectedVersion:number,moist:boolean}|{requestId:string,action:"cancel",target:string}} Action */
-/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,reason?:string,ownerAgentId?:string,reservation?:{id:string,expiresAt:number,status?:"waiting"}}} Receipt */
+/** @typedef {{worldId:string,requestId:string,action:Action["action"],status:"succeeded"|"pending"|"rejected"|Activity["status"],logicalMs:number,eventSeq?:number,activityId?:string,departedMs?:number,reason?:string,ownerAgentId?:string,reservation?:{id:string,expiresAt:number,status?:"waiting"}}} Receipt */
 /** @typedef {{guest_agent_id:string,guest_generation:string,request_id:string}} KnockReceiptKey */
 /** @typedef {{action:Action["action"],target?:string,expectedVersion?:number,knockId?:string,operation?:string}} Affordance */
 

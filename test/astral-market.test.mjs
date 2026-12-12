@@ -4553,7 +4553,7 @@ test("a watched postcard survives sleep and restart and joins one ordinary turn 
     .run(f.bookId);
   f.advance(3 * DAY);
   const local = () =>
-    runtime.gaiaLife.postcardOpening({
+    runtime.gaiaLife.personalOpening({
       agentId: a,
       conversation: "@subject",
       turnId: randomUUID(),
@@ -4585,7 +4585,7 @@ test("a watched postcard survives sleep and restart and joins one ordinary turn 
   const peer = f.world().residentPresence(b);
   assert.equal(peer.placeId, placeId);
   assert.equal(
-    runtime.gaiaLife.postcardOpening({
+    runtime.gaiaLife.personalOpening({
       agentId: b,
       conversation: "@subject",
       turnId: randomUUID(),
@@ -4674,7 +4674,7 @@ test("private postcard attention stops at pause, abandonment, generation change 
   const check = async () =>
     (await manage({ operation: "read", id: intention.id })).intention;
   const opening = () =>
-    runtime.gaiaLife.postcardOpening({
+    runtime.gaiaLife.personalOpening({
       agentId: a,
       conversation: "@subject",
       turnId: randomUUID(),
@@ -4730,11 +4730,11 @@ test("private postcard reservations retry only before submission and survive exp
   const life = runtime.gaiaLife;
   const ctx = { agentId: a, conversation: "@subject", turnId: randomUUID() };
   const next = () => ({ ...ctx, turnId: randomUUID() });
-  assert.match(life.postcardOpening(ctx), /回信/);
-  assert.equal(life.postcardOpening(next()), "");
+  assert.match(life.personalOpening(ctx), /回信/);
+  assert.equal(life.personalOpening(next()), "");
   life.settlePostcard(ctx, "not-submitted");
   const pending = next();
-  assert.match(life.postcardOpening(pending), /回信/);
+  assert.match(life.personalOpening(pending), /回信/);
   life.settlePostcard(ctx, "presented");
   const check = async () =>
     (await manage({ operation: "read", id: intention.id })).intention;
@@ -4750,11 +4750,11 @@ test("private postcard reservations retry only before submission and survive exp
     listWorldIntentions(memory, f.worldId)[0].postcard.bottleId,
     f.bottle.id,
   );
-  assert.equal(life.postcardOpening(next()), "");
+  assert.equal(life.personalOpening(next()), "");
   life.settlePostcard(pending, "presented");
   life.settlePostcard(pending, "not-submitted");
   assert.equal((await check()).followUp, "presented");
-  assert.equal(life.postcardOpening(next()), "");
+  assert.equal(life.personalOpening(next()), "");
 });
 
 test("resident postal tools list actual library entries, reject a walking dispatch, and replay a claimed card", async (t) => {
@@ -4897,4 +4897,216 @@ test("the post expansion validates the old inn and a departed traveler releases 
   );
   assert.doesNotThrow(() => save(post, changed, 1, true));
   assert.equal(save(post, changed, 1).blueprintRevision, 2);
+});
+
+test("a personal plan checks settled rain and ferry hours, with two private hints per ordinary turn", async (t) => {
+  const prompts = [];
+  const f = setup(t, {
+    rain: true,
+    subject: true,
+    run: async (p) => prompts.push(p.prompt),
+  });
+  const { runtime } = f;
+  runtime.agent(a).tools.push(GAIA_INTENTION);
+  const manage = (args) =>
+    runtime.callTool(context(runtime, a, "@subject"), GAIA_INTENTION, args);
+  f.advance(12 * HOUR);
+  const create = (condition) =>
+    manage({
+      operation: "create",
+      goal: "只记在日历里的理由",
+      plan: { condition, fromMs: DAY / 2, untilMs: DAY + HOUR },
+    });
+  const dry = await create("dry");
+  assert.equal(dry.progress.state, "waiting");
+  assert.equal(dry.progress.current.weather, "drizzle");
+  const night = await create("night-ferry");
+  assert.equal(night.progress.state, "waiting");
+  const rain = await create("rain");
+  assert.equal(rain.progress.state, "available");
+  assert.equal(rain.progress.current.atMs, 12 * HOUR);
+  const extra = await create("rain");
+  f.advance(19 * HOUR);
+  const lookup = async (id) =>
+    (await manage({ operation: "read", id })).intention;
+  assert.equal((await lookup(night.id)).progress.state, "available");
+  assert.equal(prompts.length, 0);
+  for (let i = 0; i < 3; i++) {
+    await runtime.wake(a, "@subject", { reasons: [{ reason: "manual" }] });
+    await settle(runtime);
+  }
+  assert.equal(prompts.length, 3);
+  assert.deepEqual(
+    prompts.map(
+      (text) =>
+        [rain, night, extra].filter(({ id }) => text.includes(id)).length,
+    ),
+    [2, 1, 0],
+  );
+  assert.ok(
+    prompts.every(
+      (text) => !text.includes(dry.id) && !text.includes("只记在日历里的理由"),
+    ),
+  );
+  f.advance(DAY + HOUR);
+  assert.equal((await lookup(night.id)).progress.state, "expired");
+});
+
+for (const cancel of [false, true])
+  test(
+    cancel
+      ? "an interrupted journey allows attendance after returning to the departure place"
+      : "a journey does not count as attendance at the departure place",
+    async (t) => {
+      const f = setup(t, { subject: true });
+      f.runtime.agent(a).tools.push(GAIA_INTENTION);
+      f.runtime.agent(a).subject.enabled = true;
+      saveAstralTopology(f.runtime, {
+        action: "connect",
+        from: "garden",
+        to: f.island,
+        requestId: randomUUID(),
+        route: {
+          kind: "sea-route",
+          requiresBoat: true,
+          travelSeconds: 3,
+          toAnchorId: "pier",
+        },
+      });
+      const now = f.world().clockState().logicalMs;
+      const offer = await f.act(a, {
+        action: "appointment.propose",
+        recipient: b,
+        placeId: "garden",
+        fromMs: now + 500,
+        untilMs: now + 2000,
+      });
+      const trip = cancel ? await f.move(a, f.island, "walk") : undefined;
+      const ok = await f.act(b, {
+        action: "appointment.respond",
+        target: offer.target,
+        expectedVersion: 1,
+        decision: "accept",
+      });
+      assert.equal(ok.status, "succeeded");
+      const read = async () =>
+        (
+          await f.runtime.callTool(
+            context(f.runtime, a, "@subject"),
+            GAIA_INTENTION,
+            { operation: "calendar", fromMs: 0 },
+          )
+        ).appointments[0].presence;
+      assert.equal(
+        (trip ?? (await f.move(b, f.island, "walk"))).status,
+        "running",
+      );
+      f.advance(now + 1000);
+      assert.equal(await read(), "unconfirmed");
+      if (trip) {
+        assert.equal(
+          (await f.act(a, { action: "cancel", target: trip.activityId }))
+            .status,
+          "canceled",
+        );
+        assert.equal(await read(), "unconfirmed");
+      }
+      f.advance(now + 4000);
+      assert.equal(await read(), cancel ? "together" : "unconfirmed");
+    },
+  );
+
+test("a rainy appointment crosses midnight with a real ferry estimate and no automatic attendance", async (t) => {
+  const f = setup(t, { subject: true, rain: true });
+  const { runtime } = f;
+  for (const id of [a, b, c]) {
+    runtime.agent(id).tools.push(GAIA_INTENTION);
+    runtime.agent(id).subject.enabled = true;
+  }
+  saveAstralTopology(runtime, {
+    action: "connect",
+    from: "garden",
+    to: f.island,
+    requestId: randomUUID(),
+    route: {
+      kind: "sea-route",
+      requiresBoat: true,
+      travelSeconds: 3,
+      openWhen: "night",
+      toAnchorId: "pier",
+    },
+  });
+  f.advance(12 * HOUR);
+  const manage = (agent, args) =>
+    runtime.callTool(context(runtime, agent, "@subject"), GAIA_INTENTION, args);
+  const calendar = (id, extra) =>
+    manage(id, { operation: "calendar", ...extra });
+  const slot = { placeId: f.island, fromMs: 23 * HOUR, untilMs: DAY + HOUR };
+  const offered = await f.act(a, {
+    action: "appointment.propose",
+    recipient: b,
+    placeId: "garden",
+    fromMs: 14 * HOUR,
+    untilMs: 15 * HOUR,
+  });
+  assert.equal(offered.status, "succeeded");
+  const view = await f.call(b, "gaia_observe", {
+    detail: "l1",
+    focus: "society",
+  });
+  const invitation = view.society.appointments[0];
+  assert.equal(invitation.canRespond, true);
+  assert.equal(invitation.id, offered.target);
+  const accepted = await f.act(b, {
+    action: "appointment.respond",
+    target: invitation.id,
+    expectedVersion: invitation.version,
+    decision: "accept",
+  });
+  assert.equal(accepted.status, "succeeded");
+  const change = await f.act(b, {
+    action: "appointment.reschedule",
+    target: offered.target,
+    expectedVersion: accepted.version,
+    ...slot,
+  });
+  const [before] = (await calendar(a)).appointments;
+  assert.equal(before.confirmed.fromMs, 14 * HOUR);
+  assert.equal(before.pending.fromMs, slot.fromMs);
+  assert.equal(
+    (
+      await f.act(a, {
+        action: "appointment.respond",
+        target: offered.target,
+        expectedVersion: change.version,
+        decision: "accept",
+      })
+    ).status,
+    "succeeded",
+  );
+  const [meeting] = (await calendar(a)).appointments;
+  assert.equal(meeting.confirmed.route.arrivalMs, 18 * HOUR + 3000);
+  assert.equal(meeting.confirmed.route.latestDepartureMs, slot.untilMs - 3001);
+  const personal = {
+    operation: "create",
+    goal: "另一个私人的理由",
+    plan: { appointmentId: offered.target, nextStep: "把草稿藏好" },
+  };
+  const thought = await manage(a, personal);
+  await assert.rejects(manage(c, personal), /GAIA_TARGET_UNAVAILABLE/);
+  assert.deepEqual((await calendar(c)).appointments, []);
+  assert.doesNotMatch(JSON.stringify(await calendar(b)), /私人的理由|草稿藏好/);
+  await manage(a, {
+    operation: "set-status",
+    id: thought.id,
+    expectedRevision: 1,
+    status: "abandoned",
+  });
+  assert.equal((await calendar(b)).appointments[0].confirmed.placeId, f.island);
+  f.advance(DAY + 2 * HOUR);
+  assert.equal((await calendar(a)).appointments.length, 0);
+  const [past] = (await calendar(b, { fromMs: 0 })).appointments;
+  assert.equal(past.presence, "unconfirmed");
+  assert.equal(f.world().residentPresence(a).placeId, "garden");
+  assert.equal(f.world().residentPresence(b).placeId, "garden");
 });

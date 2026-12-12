@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   createWorldIntention,
   goalText,
+  planDetails,
+  worldMs,
   intentState,
   listWorldIntentions,
   readWorldIntention,
@@ -11,6 +13,9 @@ import {
 } from "../memory/world-intentions.mjs";
 import { outstandingPostcard, postcardEvent } from "../gaia/astral-post.mjs";
 import { postExpansion } from "../gaia/astral-topology-store.mjs";
+import { appointments } from "../gaia/appointments.mjs";
+import { requireActor, state as worldState } from "../gaia/society-state.mjs";
+import { planProgress } from "../gaia/plans.mjs";
 import { lifeConditions } from "../gaia/life.mjs";
 import { GAIA_INTENTION } from "./names.mjs";
 
@@ -20,20 +25,27 @@ const target = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const key = { id: z.uuid(), expectedRevision: z.number().int().positive() };
 const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("conditions") }),
+  z.strictObject({
+    operation: z.literal("calendar"),
+    fromMs: worldMs.optional(),
+    untilMs: worldMs.optional(),
+  }),
   z.strictObject({ operation: z.literal("list") }),
   z.strictObject({ operation: z.literal("read"), id: key.id }),
   z.strictObject({
     operation: z.literal("create"),
-    worldId: z.uuid(),
+    worldId: z.uuid().optional(),
     goal: goalText,
-    eventType: worldEventType,
+    plan: planDetails.optional(),
+    eventType: worldEventType.optional(),
     entityId: target.optional(),
   }),
   z.strictObject({
     operation: z.literal("revise"),
     ...key,
     goal: goalText.optional(),
-    eventType: worldEventType.optional(),
+    eventType: worldEventType.nullable().optional(),
+    plan: planDetails.nullable().optional(),
     entityId: target.nullable().optional(),
     clearLink: z.literal(true).optional(),
   }),
@@ -50,7 +62,7 @@ const input = z.discriminatedUnion("operation", [
 ]);
 export const gaiaIntentionDefinitions = {
   [GAIA_INTENTION]: [
-    "在主人格保存你决定长期跟进的模拟世界意愿。用 conditions 取得 worldId、常用条件、适用范围、提示方式 delivery 和生活唤醒设置，或从 gaia_observe 取 worldId 和可见对象。create 填目标和事件类型，可选 entityId 只填当前可见对象或自身化身。需在当地看见对象，社区与作品以有权查看的历史为准。未识别的条件仍保存目标，followUp=unsupported 表示无法按此条件提醒，manual 表示只能主动查看。关注回信时用 create 或 revise 明确指定 eventType=astral.postcard-landed，不填 entityId，仅绑定自己当前航行中的一只瓶子。未绑定时只保存目标。list/read 可在异地查看本人到岸状态，提示随已有生活回合出现，presented 表示已提示，unknown 表示提交未确认且不会自动重发，读信和领取仍须在邮局。list/read 查看自己的条目、版本和历史。revise 改目标或触发条件，set-status 暂停、恢复或放弃。更新用当前 expectedRevision。link-action 只接受你已执行的原 requestId，可再次核对进行或终结状态。条目只提示可能值得关注的机会。世界行动仍需通过 gaia_act。",
+    "在主人格保存你决定长期跟进的模拟世界意愿。用 conditions 取得 worldId、常用条件、适用范围、提示方式 delivery 和生活唤醒设置，或从 gaia_observe 取 worldId 和可见对象。create 只需 goal，可选 worldId、eventType 和 plan。plan 可含私有 nextStep、placeId、自己参与的约定 appointmentId（只作关联）、世界毫秒 fromMs（含）及 untilMs（不含）、condition（dry 无雨、rain 有雨、night-ferry 夜船）。calendar 按可选时间窗查看本人计划、当前世界钟和双方约定，包括改期候选、时间冲突和从这里步行含候船的估计。latestDepartureMs 是赶上时间窗结束前的最晚出发时刻，实际走动需重查。现实备忘沿用主人格。revise 整体替换 plan，传 null 清除计划详情或事件条件。set-status 可用 completed 标为完成。可选 entityId 只填当前可见对象或自身化身。需在当地看见对象，社区与作品以有权查看的历史为准。未识别的条件仍保存目标，followUp=unsupported 表示无法按此条件提醒，manual 表示只能主动查看。关注回信时用 create 或 revise 明确指定 eventType=astral.postcard-landed，不填 entityId，仅绑定自己当前航行中的一只瓶子。未绑定时只保存目标。list/read 可在异地查看本人到岸状态，提示随已有生活回合出现，presented 表示已提示，unknown 表示提交未确认且不会自动重发，读信和领取仍须在邮局。list/read 查看自己的条目、版本和历史。revise 改目标或触发条件，set-status 暂停、恢复或放弃。更新用当前 expectedRevision。link-action 只接受你已执行的原 requestId，可再次核对进行或终结状态。条目只提示可能值得关注的机会。世界行动仍需通过 gaia_act。",
     input,
   ],
 };
@@ -76,8 +88,13 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
   )
     throw Error("TOOL_DISABLED");
   const world = runtime.gaia.worldFor(ctx.agentId);
-  const { worldId } = world.status();
+  const { worldId, logicalMs, paused } = world.clockState();
   const memory = runtime.memory.bind(ctx.agentId);
+  const social = () => ({
+    ...worldState(world),
+    actor: requireActor(world.db, role.id),
+    eligible: new Set(runtime.config.gaia.avatarRoles),
+  });
   const conditions = lifeConditions();
   const lifeEnabled = runtime.subject.lifeAvailable(role);
   const generation = String(runtime.home.generation(ctx.agentId));
@@ -92,6 +109,8 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
       });
     return {
       worldId,
+      logicalMs,
+      paused,
       lifeEnabled,
       conditions: conditions.map((condition) => ({
         ...condition,
@@ -105,6 +124,23 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
   }
   /** @param {import("../memory/world-intentions.mjs").WorldIntention} item */
   function describe(item) {
+    const progress = item.plan
+      ? planProgress(world.db, item, logicalMs)
+      : undefined;
+    if (!item.eventType)
+      return {
+        ...item,
+        progress,
+        followUp:
+          item.status !== "active"
+            ? item.status
+            : lifeEnabled &&
+                (item.plan?.condition ||
+                  item.plan?.fromMs !== undefined ||
+                  item.plan?.untilMs !== undefined)
+              ? "next-eligible-turn"
+              : "manual",
+      };
     if (item.eventType === postcardEvent) {
       const { postcard, ...rest } = item;
       const bound =
@@ -125,6 +161,7 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
               : (delivery ?? (lifeEnabled ? "next-eligible-turn" : "manual"));
       return {
         ...rest,
+        progress,
         followUp,
         ...(bound && item.status !== "abandoned" && { postcard: bottle }),
       };
@@ -143,7 +180,43 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
             : known
               ? "opportunity"
               : "if-visible-in-history";
-    return { ...item, followUp };
+    return { ...item, progress, followUp };
+  }
+  if (args.operation === "calendar") {
+    const from = args.fromMs ?? logicalMs,
+      until = args.untilMs ?? Infinity;
+    if (until <= from) throw Error("GAIA_CLOCK_INVALID");
+    // Filter the requested window before imposing any recent-history cutoff.
+    const plans = listWorldIntentions(memory, worldId, -1)
+      .filter(
+        ({ plan, status, eventType }) =>
+          (plan || !eventType) &&
+          status !== "abandoned" &&
+          status !== "completed" &&
+          (plan?.fromMs ?? 0) < until &&
+          (plan?.untilMs ?? Infinity) > from,
+      )
+      .sort(
+        (a, b) => (a.plan?.fromMs ?? Infinity) - (b.plan?.fromMs ?? Infinity),
+      )
+      .map(describe);
+    const state = memory.state("@subject");
+    return {
+      worldId,
+      clock: "world",
+      logicalMs,
+      paused,
+      plans,
+      appointments: appointments(social(), {
+        fromMs: from,
+        untilMs: until,
+        travel: true,
+      }),
+      ...(state.nextCheckNote &&
+        state.nextCheckAt && {
+          reminder: { clock: "wall", atMs: state.nextCheckAt },
+        }),
+    };
   }
   if (args.operation === "list")
     return { intentions: listWorldIntentions(memory, worldId).map(describe) };
@@ -160,7 +233,11 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
     };
   }
   const now = runtime.now();
-  if (args.operation === "create" && args.worldId !== worldId)
+  if (
+    args.operation === "create" &&
+    args.worldId !== undefined &&
+    args.worldId !== worldId
+  )
     throw Error("GAIA_TARGET_UNAVAILABLE");
   if (
     (args.operation === "create" || args.operation === "revise") &&
@@ -177,6 +254,24 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
   }
   if ((args.operation === "create" || args.operation === "revise") && args.goal)
     runtime.assertSafeOutput(ctx, args.goal);
+  if (
+    (args.operation === "create" || args.operation === "revise") &&
+    args.plan
+  ) {
+    const { nextStep, placeId, appointmentId } = args.plan;
+    if (appointmentId && !appointments(social(), { id: appointmentId }).length)
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+    if (nextStep) runtime.assertSafeOutput(ctx, nextStep);
+    if (
+      placeId &&
+      !world.db
+        .prepare(
+          "SELECT 1 FROM places WHERE id=? AND (access='public' OR owner=?)",
+        )
+        .get(placeId, ctx.agentId)
+    )
+      throw Error("GAIA_TARGET_UNAVAILABLE");
+  }
   // A goal edit or a status change must never subscribe an old string to a new bottle.
   const postcard =
     (args.operation === "create" || args.operation === "revise") &&
@@ -192,7 +287,7 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
       createWorldIntention(
         memory,
         worldId,
-        { goal, eventType, entityId, postcard },
+        { goal, eventType, entityId, postcard, plan: args.plan },
         now,
       ),
     );
@@ -226,13 +321,18 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
           };
         }
         const { goal, eventType, entityId, clearLink } = args;
-        if ((eventType ?? prior.eventType) === postcardEvent && entityId)
+        if (
+          (eventType === undefined ? prior.eventType : eventType) ===
+            postcardEvent &&
+          entityId
+        )
           throw Error("GAIA_TARGET_UNAVAILABLE");
         return {
           ...prior,
           ...(goal !== undefined && { goal }),
+          ...(args.plan !== undefined && { plan: args.plan ?? undefined }),
           ...(eventType !== undefined && {
-            eventType,
+            eventType: eventType ?? undefined,
             postcard:
               postcard ??
               (eventType === postcardEvent ? prior.postcard : undefined),

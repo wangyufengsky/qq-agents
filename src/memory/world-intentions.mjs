@@ -5,7 +5,26 @@ import { z } from "zod";
 const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 export const worldEventType = z.string().regex(/^[a-z][a-z0-9_.-]{1,79}$/);
 export const goalText = z.string().trim().min(1).max(240);
-export const intentState = z.enum(["active", "paused", "abandoned"]);
+export const intentState = z.enum([
+  "active",
+  "paused",
+  "completed",
+  "abandoned",
+]);
+export const worldMs = z.number().int().nonnegative();
+export const planDetails = z
+  .strictObject({
+    nextStep: goalText.optional(),
+    appointmentId: key.optional(),
+    placeId: key.optional(),
+    fromMs: worldMs.optional(),
+    untilMs: worldMs.optional(),
+    condition: z.enum(["dry", "rain", "night-ferry"]).optional(),
+  })
+  .refine(
+    (p) => p.untilMs === undefined || p.untilMs > (p.fromMs ?? 0),
+    "结束时间须晚于开始时间",
+  );
 const feedback = z.strictObject({
   requestId: key,
   status: z.enum([
@@ -23,7 +42,8 @@ const stored = z.strictObject({
   id: z.uuid(),
   worldId: z.uuid(),
   goal: goalText,
-  eventType: worldEventType,
+  eventType: worldEventType.optional(),
+  plan: planDetails.optional(),
   entityId: key.optional(),
   status: intentState,
   revision: z.number().int().positive(),
@@ -49,13 +69,13 @@ export function validateRestoredWorldIntention(id, raw) {
   return parsed.data;
 }
 
-/** @param {BoundMemory} memory @param {string} worldId */
-export function listWorldIntentions(memory, worldId) {
+/** @param {BoundMemory} memory @param {string} worldId @param {number} [limit] */
+export function listWorldIntentions(memory, worldId, limit = 100) {
   return memory.db
     .prepare(
-      "SELECT value FROM world_intentions WHERE agent_id=? AND json_extract(value,'$.worldId')=? ORDER BY rowid DESC LIMIT 100",
+      "SELECT value FROM world_intentions WHERE agent_id=? AND json_extract(value,'$.worldId')=? ORDER BY rowid DESC LIMIT ?",
     )
-    .all(memory.agentId, worldId)
+    .all(memory.agentId, worldId, limit)
     .map(({ value }) => stored.parse(JSON.parse(String(value))));
 }
 
@@ -96,22 +116,16 @@ export function matchingWorldIntentions(memory, worldId, event) {
     });
 }
 
-/** @param {BoundMemory} memory @param {string} worldId @param {string} generation @param {string} bottleId @param {string} eventType */
-export function watchingPostcard(
-  memory,
-  worldId,
-  generation,
-  bottleId,
-  eventType,
-) {
+/** @param {BoundMemory} memory @param {string} worldId */
+export function activeWorldPlans(memory, worldId) {
   return memory.db
     .prepare(
-      `SELECT id FROM world_intentions WHERE agent_id=?
-    AND json_extract(value,'$.worldId')=? AND json_extract(value,'$.status')='active'
-    AND json_extract(value,'$.eventType')=? AND json_extract(value,'$.postcard.generation')=?
-    AND json_extract(value,'$.postcard.bottleId')=? LIMIT 1`,
+      `SELECT value FROM world_intentions
+  WHERE agent_id=? AND json_extract(value,'$.worldId')=? AND json_extract(value,'$.status')='active'
+  AND (json_type(value,'$.plan')='object' OR json_type(value,'$.postcard')='object')`,
     )
-    .get(memory.agentId, worldId, eventType, generation, bottleId);
+    .all(memory.agentId, worldId)
+    .map(({ value }) => stored.parse(JSON.parse(String(value))));
 }
 
 /** @param {BoundMemory} memory @param {string} worldId @param {string} id */
@@ -154,7 +168,7 @@ function save(memory, value) {
   return canonical;
 }
 
-/** @param {BoundMemory} memory @param {string} worldId @param {Pick<WorldIntention,"goal"|"eventType"|"entityId"|"postcard">} proposed @param {number} now */
+/** @param {BoundMemory} memory @param {string} worldId @param {Pick<WorldIntention,"goal"|"eventType"|"entityId"|"postcard"|"plan">} proposed @param {number} now */
 export function createWorldIntention(memory, worldId, proposed, now) {
   return memory.store.transaction(() =>
     save(memory, {
