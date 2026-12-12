@@ -20,6 +20,9 @@ const communityNames = {
   rose: "玫瑰",
   proposal: "提案",
   space: "场所",
+  pavilion: "花亭",
+  designed: "设计草稿",
+  managed: "经营变更",
   materials: "材料",
   proposed: "提议建设",
   built: "建成",
@@ -223,11 +226,41 @@ function showCommunity(view, element, content) {
         " 票反对",
     ),
   );
+  const scenes = view.creation?.scenes;
+  section(
+    "花亭设计",
+    (scenes?.pavilionPlans?.drafts ?? []).map((d) =>
+      [
+        d.name,
+        d.purpose,
+        d.reviewOnly
+          ? "待主人审阅"
+          : "样板 " + d.templateRevision + " · 提案需一份枝条",
+      ].join(" · "),
+    ),
+  );
+  const pavilion = scenes?.pavilion;
+  if (pavilion)
+    section("花亭经营", [
+      [
+        pavilion.design.purpose,
+        pavilion.open ? "交流会开放" : "交流会停办",
+        pavilion.options.includes("take")
+          ? "可接手"
+          : pavilion.options.includes("release")
+            ? "本人负责"
+            : "有人照料",
+        "建成记录 #" + pavilion.builtSeq,
+      ].join(" · "),
+    ]);
   section(
     "场所建设提案",
     (view.creation?.scenes?.proposals ?? []).map(
       (proposal) =>
         proposal.label +
+        (proposal.design
+          ? " · " + proposal.design.purpose + " · 枝条 1 份"
+          : "") +
         " · " +
         communityName(proposal.status) +
         (proposal.ownVote === "yes"

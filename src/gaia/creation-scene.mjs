@@ -1,4 +1,16 @@
 // @ts-check
+import { HomeStore } from "../home/store.mjs";
+import { publicBlueprintKey } from "./astral-topology-store.mjs";
+import {
+  pavilionPack,
+  designPavilion,
+  sponsorPavilion,
+  sponsoredDesign,
+  preparePavilion,
+  pavilionAt,
+  managePavilion,
+  pavilionView,
+} from "./pavilion.mjs";
 import { createHash } from "node:crypto";
 import { connectLivingToHallNeighbors } from "./community-routes.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
@@ -51,6 +63,8 @@ function placeKey(pack, key) {
   );
 }
 
+const pavilionPlace = placeKey(pavilionPack, pavilionPack.spaceId);
+
 /** @param {WorldKernel} world @param {string} placeId */
 export function creationPlaceLabel(world, placeId) {
   const row = world.db
@@ -73,8 +87,8 @@ function spaceProposalAvailable(ctx, pack, spaceId) {
   );
 }
 
-/** @param {Context} ctx @param {Extract<Command,{action:"construct.propose"}>} args */
-function propose(ctx, args) {
+/** @param {Context} ctx @param {Extract<Command,{action:"construct.propose"}>} args @param {ReturnType<typeof sponsorPavilion>} [design] */
+function propose(ctx, args, design) {
   const pack = packFor(ctx.world, args.packId, args.version);
   const space = pack?.manifest.spaces?.find(({ id }) => id === args.spaceId);
   if (!space || !pack) return deny();
@@ -98,7 +112,7 @@ function propose(ctx, args) {
     target: id,
     members: [actor.avatar],
     publicPlace: actor.place,
-    payload: { label: space.label },
+    payload: { label: design?.name ?? space.label, design },
   });
   db.prepare(
     "INSERT INTO creation_space_proposals VALUES(?,?,?,?,?,?,?,'open',?,1,?)",
@@ -140,12 +154,22 @@ function build(ctx, row) {
     )
     .all(row.id)
     .map(({ avatar }) => String(avatar));
+  const design = sponsoredDesign(ctx.db, row.root_seq);
+  const board = design && preparePavilion(ctx.db, id, design, row.proposer);
+  if (design && !board) return;
+  const label = design?.name ?? space.label;
   const eventSeq = fact(ctx, "creation.space.built", {
     target: id,
     root: row.root_seq,
     members: [row.proposer, ...voters],
     publicPlace: row.place_id,
-    payload: { label: space.label },
+    payload: {
+      label,
+      ...(design && {
+        design,
+        management: { manager: row.proposer, open: true },
+      }),
+    },
   });
   ctx.db.prepare("INSERT INTO places(id,access) VALUES(?,'public')").run(id);
   ctx.db
@@ -160,10 +184,42 @@ function build(ctx, row) {
       pack.version,
       space.id,
       pack.digest,
-      space.label,
+      label,
       row.place_id,
       eventSeq,
     );
+  if (board) {
+    new HomeStore(ctx.db).commit(
+      publicBlueprintKey(id),
+      { expectedRevision: 0, requestId: "pavilion-" + eventSeq, layout: board },
+      null,
+      () => board,
+      ctx.now,
+    );
+    const link = ctx.db.prepare(
+      "INSERT INTO habitat_connection_routes VALUES(?,?,?)",
+    );
+    link.run(
+      row.place_id,
+      id,
+      JSON.stringify({
+        kind: "stone-path",
+        toAnchorId: board.access.entry,
+        travelSeconds: 0,
+        requiresBoat: false,
+      }),
+    );
+    link.run(
+      id,
+      row.place_id,
+      JSON.stringify({
+        kind: "stone-path",
+        fromAnchorId: board.access.entry,
+        travelSeconds: 0,
+        requiresBoat: false,
+      }),
+    );
+  }
   return { id, eventSeq };
 }
 
@@ -237,6 +293,7 @@ function startActivity(ctx, args) {
   if (!activity || !pack) return deny();
   const place = placeKey(pack, activity.spaceId);
   local(ctx, place);
+  if (pavilionAt(ctx)?.open === false) return deny();
   if (
     !ctx.db
       .prepare(
@@ -275,6 +332,35 @@ export function expireCreationProposal(ctx, id) {
     members: [row.proposer],
     publicPlace: row.place_id,
   });
+}
+
+/** @param {Context} ctx @param {Command} args */
+function execute(ctx, args) {
+  switch (args.action) {
+    case "construct.design":
+      return designPavilion(ctx, args, pavilionPlace);
+    case "construct.sponsor":
+      return propose(
+        ctx,
+        {
+          action: "construct.propose",
+          packId: pavilionPack.id,
+          version: pavilionPack.version,
+          spaceId: pavilionPack.spaceId,
+          requestId: args.requestId,
+          durationMs: args.durationMs,
+        },
+        sponsorPavilion(ctx, args.target, pavilionPlace),
+      );
+    case "construct.manage":
+      return managePavilion(ctx, args);
+    case "construct.propose":
+      return propose(ctx, args);
+    case "construct.activity":
+      return startActivity(ctx, args);
+    default:
+      return decide(ctx, args);
+  }
 }
 
 /** @param {WorldKernel} world @param {string} agentId @param {unknown} input @param {string[]} eligibleIds @param {()=>void} [authorize] */
@@ -336,11 +422,7 @@ export function creationSceneAct(
       result = {
         ...receipt,
         status: "succeeded",
-        ...(args.action === "construct.propose"
-          ? propose(ctx, args)
-          : args.action === "construct.activity"
-            ? startActivity(ctx, args)
-            : decide(ctx, args)),
+        ...execute(ctx, args),
       };
     } catch (error) {
       if (!isRejection(error)) throw error;
@@ -390,11 +472,11 @@ export function creationScenesView(world, agentId) {
   const ctx = state(world);
   const actor = requireActor(world.db, agentId);
   const proposals =
-    /** @type {(Proposal & {label:string,ownVote:string|null,eligible:number})[]} */ (
+    /** @type {(Proposal & {label:string,design:string|null,ownVote:string|null,eligible:number})[]} */ (
       ctx.db
         .prepare(
           `
-    SELECT p.*,json_extract(source.payload,'$.label') AS label,e.vote AS ownVote,e.avatar IS NOT NULL AS eligible
+    SELECT p.*,json_extract(source.payload,'$.label') AS label,json_extract(source.payload,'$.design') AS design,e.vote AS ownVote,e.avatar IS NOT NULL AS eligible
     FROM creation_space_proposals p JOIN events source ON source.seq=p.root_seq
     LEFT JOIN creation_space_electors e ON e.proposal=p.id AND e.avatar=?
     WHERE p.place_id=? ORDER BY (p.status='open' AND p.due_ms>?) DESC,p.rowid DESC LIMIT 16
@@ -411,6 +493,7 @@ export function creationScenesView(world, agentId) {
       status: p.status,
       dueMs: p.due_ms,
       rootSeq: p.root_seq,
+      ...(p.design && { design: JSON.parse(p.design) }),
       own: p.proposer === actor.avatar,
       canVote:
         !ctx.paused &&
@@ -428,6 +511,15 @@ export function creationScenesView(world, agentId) {
           entry === actor.place && spaceProposalAvailable(ctx, pack, id),
       )
       .map((space) => ({ ...space, packId: pack.id, version: pack.version })),
+  );
+  const { pavilion, plans, actions } = pavilionView(
+    { ...ctx, actor },
+    spaces.some(
+      (s) =>
+        s.packId === pavilionPack.id &&
+        s.version === 1 &&
+        s.id === pavilionPack.spaceId,
+    ),
   );
   const activities = active.flatMap((pack) =>
     (pack.manifest.activities ?? [])
@@ -447,7 +539,8 @@ export function creationScenesView(world, agentId) {
           spaceId: id,
           durationMs: 300_000,
         })),
-        ...(!activityPlaceOccupied(ctx, actor.place)
+        ...actions,
+        ...(pavilion?.open !== false && !activityPlaceOccupied(ctx, actor.place)
           ? activities.map(({ packId, version, id }) => ({
               action: "construct.activity",
               packId,
@@ -475,5 +568,12 @@ export function creationScenesView(world, agentId) {
             : []),
         ]),
       ];
-  return { proposals, spaces, activities, availableActions };
+  return {
+    proposals,
+    spaces,
+    activities,
+    availableActions,
+    ...(plans && { pavilionPlans: plans }),
+    ...(pavilion && { pavilion }),
+  };
 }

@@ -1,5 +1,7 @@
 /* global window */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -91,6 +93,58 @@ async function setup(t) {
     },
   };
 }
+
+test("a resident variation can only become a workshop template by explicit admin copy", async (t) => {
+  const f = await setup(t);
+  const world = f.runtime.gaia.worldFor(actor);
+  installWorldPack(
+    world,
+    JSON.parse(
+      readFileSync(new URL("../src/gaia/packs/rose.json", import.meta.url)),
+    ),
+  );
+  const receipt = await f.runtime.callTool(
+    context(f.runtime, actor),
+    "gaia_act",
+    {
+      action: "construct.design",
+      templateRevision: 1,
+      name: "小小花亭",
+      purpose: "看海",
+      at: [5, 2],
+      requestId: randomUUID(),
+    },
+  );
+  assert.equal(receipt.impact.reviewOnly, true);
+  const id = receipt.target;
+  assert.ok(!(await f.read(catalog)).templates.some((x) => x.id === id));
+  assert.ok(
+    (await f.read(catalog + "?resident=1")).templates.some((x) => x.id === id),
+  );
+  const copy = await f.read(
+    catalog + "?resident=1&id=" + encodeURIComponent(id),
+  );
+  assert.equal(copy.id, undefined);
+  assert.equal(copy.label, "小小花亭");
+  assert.deepEqual(
+    copy.blueprint.objects.find((x) => x.id === "pavilion").at,
+    [5, 2],
+  );
+  const request = save({
+    label: copy.label,
+    draft: copyWorkshopDraft(copy.blueprint),
+  });
+  await f.expect(catalog, "POST", request, 200);
+  assert.ok(
+    !(await f.read(catalog)).templates.some((x) => x.label === copy.label),
+  );
+  const saved = await f.expect(catalog, "PUT", request, 200);
+  assert.match(saved.id, /^workshop-/);
+  assert.equal(
+    f.db().prepare("SELECT count(*) n FROM creation_spaces").get().n,
+    0,
+  );
+});
 
 test("custom market art persists without market admission on a pre-workshop world", async (t) => {
   const f = await setup(t);

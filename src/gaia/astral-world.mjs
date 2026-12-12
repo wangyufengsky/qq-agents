@@ -800,7 +800,7 @@ function authorizeLayoutChange(runtime) {
 }
 
 /** @param {any} runtime @param {Db} db @param {string} id @param {unknown} value */
-function validatePublicLayout(runtime, db, id, value) {
+export function validatePublicLayout(runtime, db, id, value) {
   const routes = routeAnchorIds(db, id);
   const schedule = townScheduleAnchors(db, id);
   const workshop = workshopNpcAnchorUses(db, id);

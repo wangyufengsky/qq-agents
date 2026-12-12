@@ -462,7 +462,7 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
     }
   }
   async function refreshSources(selection = source.value) {
-    const { templates } = await request();
+    const { templates } = await request("?resident=1");
     source.replaceChildren(
       option("", "标准海岛空地"),
       ...templates.map(({ id, label, revision }) =>
@@ -503,7 +503,10 @@ export function openAstralWorkshop({ token, onInvalid, onClose }) {
       loadDraft(emptyWorkshopDraft(), "");
       return;
     }
-    const template = await request("?id=" + encodeURIComponent(value));
+    const template = await request(
+      (value.startsWith("pavilion:") ? "?resident=1&id=" : "?id=") +
+        encodeURIComponent(value),
+    );
     if (template.archived) {
       conflict = true;
       await refreshSources("");
