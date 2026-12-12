@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
+import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { createServer } from "../src/server.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import { CultivatedGardenState } from "../src/gaia/ecology-garden-state.mjs";
@@ -41,7 +42,11 @@ import {
 } from "../src/gaia/property-economy.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
 import { DAY, HOUR, defaultGardenSettings } from "../src/home/garden-rules.mjs";
-import { GAIA_TOOLS } from "../src/tools/names.mjs";
+import { adminAstralPost } from "../src/gaia/astral-post.mjs";
+import { MemoryStore } from "../src/memory/store.mjs";
+import { restoreExport } from "../src/memory/migrate.mjs";
+import { listWorldIntentions } from "../src/memory/world-intentions.mjs";
+import { GAIA_INTENTION, GAIA_TOOLS } from "../src/tools/names.mjs";
 import {
   visualFrame,
   visualPath,
@@ -54,9 +59,13 @@ import { config, context, fixture, settle, temp } from "./helpers.mjs";
 const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
 const merchant = "seed-keeper";
 
-function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
+function setup(t, { sponsor, rain, draft, thirdManager, run, subject } = {}) {
   const cfg = config(3);
   cfg.gaia.avatarRoles = [a, b, c];
+  if (subject) {
+    cfg.agents[0].subject.enabled = true;
+    cfg.agents[0].subject.offlineReview = true;
+  }
   if (sponsor) cfg.gaia.npcModelRole = a;
   if (run) {
     cfg.gaia.lifeEnabled = true;
@@ -157,6 +166,126 @@ function setup(t, { sponsor, rain, draft, thirdManager, run } = {}) {
     seeMerchant,
   };
 }
+
+test("market brief survives leaving the island and changing conversations", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  assert.equal((await f.move(a, "tide-market/seed-shop")).status, "succeeded");
+  const { runtime } = f;
+  const ctx = context(runtime, a);
+  const raw = await runtime.callModelTool(
+    ctx,
+    "gaia_observe",
+    {},
+    { deferInput: true },
+  );
+  assert.equal(raw.worldId, f.world().status().worldId);
+  assert.ok(raw.seen.landmarks.includes("蓝鱼招牌"));
+  assert.ok(raw.seen.npcs.some(({ label }) => label === "花籽杂货铺掌柜"));
+  const response = await runtime.finalizeToolOutput(ctx, raw, {
+    encode(value) {
+      const text = JSON.stringify(value);
+      return { text, wire: text };
+    },
+  });
+  assert.equal(
+    runtime.commitToolOutput(ctx, response.receipt, response.wire),
+    true,
+  );
+  const search = (who, query) =>
+    runtime.callTool(who, "memory_search", {
+      type: "event",
+      conversation: "@gaia",
+      query,
+    });
+  f.advance(8 * HOUR + 1);
+  await f.call(a, "gaia_observe", { detail: "l1", focus: "map" });
+  await f.call(a, "gaia_observe", { detail: "full" });
+  const other = context(runtime, a, "group:20001");
+  assert.equal((await f.move(a, "garden")).status, "succeeded");
+  const found = await search(other, "蓝鱼招牌");
+  assert.equal(found.items.length, 1);
+  const read = await runtime.callTool(other, "memory_read", {
+    id: found.items[0].id,
+  });
+  const { body } = JSON.parse(read.chunk);
+  for (const label of ["潮汐市集", "花籽杂货铺掌柜", "老榆树"])
+    assert.ok(body.includes(label), body);
+  assert.doesNotMatch(body, /没有可见物件/);
+  assert.equal((await search(context(runtime, b), "蓝鱼招牌")).items.length, 0);
+  assert.equal((await f.move(a, "hall")).status, "succeeded");
+});
+
+test("reading public feed news keeps the original root and leaves garden care available", async (t) => {
+  const f = setup(t, { subject: true });
+  const { runtime } = f;
+  f.advance(12 * HOUR + 30000);
+  await f.move(a, "tide-market/shallow");
+  withImmediateTransaction(f.world().db, () =>
+    addGardenHarvest(f.world().db, {
+      cropId: "strawberry",
+      plantedBy: a,
+      quality: "normal",
+      quantity: 1,
+      harvestedAt: 0,
+    }),
+  );
+  const feed = await f.interact(a, "feed", undefined, "tail-bird");
+  assert.equal(feed.status, "succeeded");
+  for (const agentId of [a, b]) {
+    await f.move(agentId, "tide-market/tea-stall");
+    const brief = await f.call(agentId, "gaia_observe", {});
+    assert.ok(brief.seen.teaNews.some((n) => n.eventSeq === feed.eventSeq));
+    const rows = runtime.memory.db
+      .prepare(
+        "SELECT id,body FROM events WHERE agent_id=? AND kind='gaia.experience' AND json_extract(payload,'$.eventSeq')=?",
+      )
+      .all(agentId, feed.eventSeq);
+    assert.equal(rows.length, agentId === a ? 2 : 1);
+    assert.ok(
+      rows.some(({ body }) => /茶摊黑板.*投喂|茶摊黑板.*喂了/.test(body)),
+    );
+    const reader = dreamSources(
+      runtime,
+      { agentId, conversation: "@dream" },
+      allDreamSources,
+    );
+    for (const row of rows)
+      assert.equal(
+        reader.read(row.id).observed,
+        !row.body.includes("茶摊黑板"),
+      );
+    for (const row of rows)
+      assert.deepEqual(
+        reader.readLineage(row.id).roots.map((r) => r.key),
+        ["gaia:" + feed.worldId + ":" + feed.eventSeq],
+      );
+  }
+  await f.move(a, "garden");
+  const ctx = context(runtime, a, "@subject");
+  ctx.turnId = "after-news";
+  ctx.subjectToolBudget = 16;
+  const key = a + "|@subject";
+  runtime.running.set(key, ctx);
+  t.after(() => runtime.running.delete(key));
+  const search = await runtime.callTool(ctx, "memory_search", {
+    type: "event",
+    conversation: "@gaia",
+    query: "茶摊黑板",
+  });
+  assert.ok(search.items.length);
+  const { plantId } = await runtime.callTool(ctx, "garden_act", {
+    kind: "plant",
+    args: { plot: 2, cropId: "clover" },
+    requestId: "sow-after-news",
+  });
+  const water = await runtime.callTool(ctx, "garden_act", {
+    kind: "water",
+    args: { plot: 2, plantId },
+    requestId: "water-after-news",
+  });
+  assert.ok(water.careFactId);
+});
 
 test("garden hold survives reopening and a public sellout, then settles once in the island shop", async (t) => {
   const f = setup(t);
@@ -2920,6 +3049,27 @@ test("DIY keeps flag ownership, private places and time-limited public notes wit
     focus: "map",
   });
   assert.doesNotMatch(JSON.stringify(expired), /清晨海面/);
+  const memory = f.runtime.memory.bind(b);
+  assert.doesNotMatch(JSON.stringify(memory.export()), /清晨海面/);
+  const reader = dreamSources(
+    f.runtime,
+    { agentId: b, conversation: "@dream" },
+    allDreamSources,
+  );
+  const records = memory.db
+    .prepare(
+      "SELECT id FROM events WHERE agent_id=? AND kind='gaia.experience'",
+    )
+    .all(b);
+  assert.ok(records.length);
+  for (const { id } of records)
+    assert.doesNotMatch(JSON.stringify(reader.read(id)), /清晨海面/);
+  const hits = await f.call(b, "memory_search", {
+    type: "event",
+    conversation: "@gaia",
+    query: "清晨海面",
+  });
+  assert.deepEqual(hits.items, []);
   assert.equal(
     (await edit(a, 3, { ...flag, pixels: null })).blueprintRevision,
     4,
@@ -4277,6 +4427,334 @@ test("merchant sales are per visit and an old successful receipt cannot debit la
     ).offer.quantity,
     4,
   );
+});
+
+async function mailFixture(t, run) {
+  const f = setup(t, { subject: true, run });
+  const { runtime } = f;
+  const { placeId } = saveAstralTopology(runtime, {
+    action: "install-post",
+    preview: false,
+  });
+  for (const id of [a, b]) {
+    const agent = runtime.agent(id);
+    agent.tools.push("story_circle", GAIA_INTENTION);
+    agent.subject.enabled = true;
+    agent.subject.offlineReview = true;
+  }
+  const owner = { key: "admin", name: "你" };
+  const story = (args) =>
+    runtime.home.stories.perform(
+      owner,
+      { ...args, requestId: randomUUID() },
+      0,
+    );
+  const title = "海岛旧信";
+  const { bookId } = story({ kind: "open", title, text: "书中页" });
+  const ending = story({ kind: "ending", bookId, revision: 1, text: "尾声" });
+  story({
+    kind: "publish",
+    title,
+    bookId,
+    endingId: ending.id,
+    revision: 1,
+    synopsis: "短笺",
+  });
+  const travel = async (id, target) => {
+    const r = await f.move(id, target);
+    if (r.status === "running") {
+      const due = f
+        .world()
+        .db.prepare("SELECT due_ms FROM astral_avatar_journeys")
+        .get().due_ms;
+      f.advance(due);
+    } else assert.equal(r.status, "succeeded", target);
+  };
+  const post = (id, operation, args) =>
+    runtime.withContext(id, "@world", (ctx) => {
+      const world = f.world();
+      ctx.worldTurn = { world, presence: world.residentPresence(id) };
+      return runtime.callTool(ctx, "gaia_act", {
+        action: "astral.post",
+        operation,
+        ...args,
+      });
+    });
+  const manage = (args, id = a) =>
+    runtime.callTool(context(runtime, id, "@subject"), GAIA_INTENTION, args);
+  const { worldId, conditions } = await manage({ operation: "conditions" });
+  const eventType = "astral.postcard-landed";
+  assert.ok(
+    conditions.some(
+      (c) =>
+        c.eventType === eventType &&
+        c.scope === "own" &&
+        c.delivery === "next-eligible-turn",
+    ),
+  );
+  const watch = {
+    operation: "create",
+    worldId,
+    goal: "想等这封回信",
+    eventType,
+  };
+  const old = await manage(watch, b);
+  assert.equal(old.followUp, "unbound");
+  const send = () => ({ bookId, requestId: randomUUID(), motif: "sail" });
+  for (const id of [a, b]) await travel(id, placeId + "/postbox");
+  const { bottle } = await post(a, "send", send());
+  await post(b, "send", send());
+  adminAstralPost(runtime, {
+    placeId,
+    command: { action: "astral.post", operation: "send", ...send() },
+  });
+  const intention = await manage(watch);
+  assert.equal(intention.postcard.id, bottle.id);
+  assert.equal(intention.postcard.status, "sailing");
+  assert.equal(
+    (await manage({ operation: "read", id: old.id }, b)).intention.followUp,
+    "unbound",
+  );
+  await assert.rejects(
+    manage({ ...watch, entityId: bottle.id }, b),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+  await travel(a, "tide-market/pier");
+  for (const target of ["garden", "hall", "living", "study"])
+    await travel(a, target);
+  assert.equal(f.world().residentPresence(a).placeId, "study");
+  return {
+    ...f,
+    manage,
+    travel,
+    post,
+    placeId,
+    bottle,
+    bookId,
+    send,
+    intention,
+    worldId,
+  };
+}
+
+test("a watched postcard survives sleep and restart and joins one ordinary turn away from the post office", async (t) => {
+  const prompts = [];
+  const f = await mailFixture(t, async (params) => prompts.push(params.prompt));
+  const { runtime, manage, post, bottle, placeId, intention } = f;
+  const check = async () =>
+    (await manage({ operation: "read", id: intention.id })).intention;
+  const memory = runtime.memory.bind(a);
+  memory.setState("@world", {
+    ...memory.state("@world"),
+    worldRestUntil: 4 * DAY,
+  });
+  f.world()
+    .db.prepare("DELETE FROM habitat_story_books WHERE id=?")
+    .run(f.bookId);
+  f.advance(3 * DAY);
+  const local = () =>
+    runtime.gaiaLife.postcardOpening({
+      agentId: a,
+      conversation: "@subject",
+      turnId: randomUUID(),
+    });
+  assert.equal(local(), "");
+  assert.equal((await check()).postcard.status, "ready");
+  assert.doesNotMatch(
+    JSON.stringify(astralWorld(runtime)),
+    new RegExp(bottle.id + "|海岛旧信|书中页"),
+  );
+  assert.equal(
+    f
+      .world()
+      .db.prepare("SELECT count(*) n FROM astral_bottles WHERE status='ready'")
+      .get().n,
+    3,
+  );
+  await assert.rejects(post(a, "read"), /GAIA_TARGET_UNAVAILABLE/);
+  runtime.gaia.close();
+  runtime.home.garden.syncClock(runtime.now(), false, false);
+  f.advance(4 * DAY + HOUR);
+  assert.equal(prompts.length, 0);
+  assert.equal((await check()).postcard.status, "ready");
+  runtime.config.gaia.lifeEnabled = false;
+  assert.equal((await check()).followUp, "manual");
+  assert.equal(local(), "");
+  runtime.config.gaia.lifeEnabled = true;
+  runtime.config.gaia.lifeRoles[b] = "world";
+  const peer = f.world().residentPresence(b);
+  assert.equal(peer.placeId, placeId);
+  assert.equal(
+    runtime.gaiaLife.postcardOpening({
+      agentId: b,
+      conversation: "@subject",
+      turnId: randomUUID(),
+    }),
+    "",
+  );
+  for (let i = 0; i < 2; i++) {
+    await runtime.wake(a, "@subject", { reasons: [{ reason: "manual" }] });
+    await settle(runtime);
+  }
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /关注的一封回信已到/);
+  assert.doesNotMatch(prompts[0], /海岛旧信|书中页|信纸有些潮/);
+  assert.doesNotMatch(prompts[1], /关注的一封回信已到/);
+  assert.equal((await check()).followUp, "presented");
+  assert.equal((await check()).postcard.status, "ready");
+  for (const target of ["living", "hall", "garden", placeId + "/postbox"])
+    await f.travel(a, target);
+  const claim = { bottleId: bottle.id, requestId: randomUUID() };
+  const received = await post(a, "claim", claim);
+  assert.equal(received.bottle.text, "信纸有些潮，远海捎来一声平安。");
+  assert.deepEqual(await post(a, "claim", claim), received);
+  assert.equal((await check()).followUp, "ended");
+});
+
+test("a full life queue and depleted stamina defer mail to one paid world turn", async (t) => {
+  const prompts = [];
+  const f = await mailFixture(t, async ({ prompt }) => prompts.push(prompt));
+  const { runtime, manage, intention } = f;
+  const memory = runtime.memory.bind(a);
+  const agent = runtime.agent(a);
+  runtime.gaiaLife.tick(agent);
+  const queue = Array.from({ length: 8 }, (_, i) => ({
+    id: randomUUID(),
+    key: "waiting-" + i,
+    source: { source: "world", type: "plant.grew", seq: i + 1 },
+    status: "pending",
+    priority: 1,
+    attempts: 0,
+    readyAt: 4 * DAY,
+    expiresAt: 5 * DAY,
+  }));
+  memory.setState("@gaia-life", { ...memory.state("@gaia-life"), queue });
+  runtime.config.globalPaused = true;
+  f.advance(3 * DAY);
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(prompts.length, 0);
+  runtime.config.globalPaused = false;
+  assert.equal(
+    (await manage({ operation: "read", id: intention.id })).intention.postcard
+      .status,
+    "ready",
+  );
+  for (const place of ["hall", "living", "study"]) await f.travel(c, place);
+  f.world().publishResidentSpeech(f.world().residentPresence(c), {
+    requestId: "study-note",
+    text: "书房的窗户开着",
+  });
+  const setAmount = (amount) =>
+    memory.setState("@subject", {
+      ...memory.state("@subject"),
+      stamina: { amount, lastRefillAt: runtime.now() },
+    });
+  setAmount(0);
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(prompts.length, 0);
+  assert.equal(memory.state("@subject").postcardNotice, undefined);
+  assert.equal(memory.state("@gaia-life").queue.length, 8);
+  setAmount(8);
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /书房的窗户开着/);
+  assert.match(prompts[0], /关注的一封回信已到/);
+  assert.equal(memory.state("@subject").postcardNotice.status, "presented");
+  assert.equal(memory.state("@subject").stamina.amount, 4);
+  assert.equal(memory.state("@gaia-life").queue.length, 8);
+});
+
+test("private postcard attention stops at pause, abandonment, generation change and the next bottle", async (t) => {
+  const f = await mailFixture(t, async () => {});
+  const { runtime, intention, manage, post, placeId } = f;
+  f.advance(3 * DAY);
+  const check = async () =>
+    (await manage({ operation: "read", id: intention.id })).intention;
+  const opening = () =>
+    runtime.gaiaLife.postcardOpening({
+      agentId: a,
+      conversation: "@subject",
+      turnId: randomUUID(),
+    });
+  const status = (status, expectedRevision) =>
+    manage({
+      operation: "set-status",
+      id: intention.id,
+      status,
+      expectedRevision,
+    });
+  await status("paused", 1);
+  assert.equal(opening(), "");
+  await status("active", 2);
+  const db = f.world().db;
+  const generation = runtime.home.generation(a);
+  const replace = db.prepare(
+    "UPDATE habitat_residents SET generation=? WHERE agent_id=?",
+  );
+  replace.run("replacement", a);
+  assert.equal(opening(), "");
+  replace.run(generation, a);
+  assert.equal((await check()).postcard.status, "ready");
+  for (const target of ["living", "hall", "garden", placeId + "/postbox"])
+    await f.travel(a, target);
+  await post(a, "claim", { bottleId: f.bottle.id, requestId: randomUUID() });
+  const second = await post(a, "send", f.send());
+  assert.equal((await check()).followUp, "ended");
+  const edited = await manage({
+    operation: "revise",
+    id: intention.id,
+    goal: "再等等",
+    expectedRevision: 3,
+  });
+  assert.equal(edited.followUp, "ended");
+  const watched = await manage({
+    operation: "revise",
+    id: intention.id,
+    eventType: intention.eventType,
+    expectedRevision: 4,
+  });
+  assert.equal(watched.postcard.id, second.bottle.id);
+  await status("abandoned", 5);
+  f.advance(second.bottle.dueMs);
+  assert.equal(opening(), "");
+  assert.equal((await check()).postcard, undefined);
+});
+
+test("private postcard reservations retry only before submission and survive export", async (t) => {
+  const f = await mailFixture(t, async () => {});
+  const { runtime, intention, manage } = f;
+  f.advance(3 * DAY);
+  const life = runtime.gaiaLife;
+  const ctx = { agentId: a, conversation: "@subject", turnId: randomUUID() };
+  const next = () => ({ ...ctx, turnId: randomUUID() });
+  assert.match(life.postcardOpening(ctx), /回信/);
+  assert.equal(life.postcardOpening(next()), "");
+  life.settlePostcard(ctx, "not-submitted");
+  const pending = next();
+  assert.match(life.postcardOpening(pending), /回信/);
+  life.settlePostcard(ctx, "presented");
+  const check = async () =>
+    (await manage({ operation: "read", id: intention.id })).intention;
+  assert.equal((await check()).followUp, "unknown");
+  const exported = runtime.memory.bind(a).export();
+  const copy = new MemoryStore(":memory:");
+  t.after(() => copy.close());
+  const memory = copy.bind(a);
+  restoreExport(memory, exported);
+  assert.equal(memory.state("@subject").postcardNotice.status, "unknown");
+  assert.equal(listWorldIntentions(memory, randomUUID()).length, 0);
+  assert.equal(
+    listWorldIntentions(memory, f.worldId)[0].postcard.bottleId,
+    f.bottle.id,
+  );
+  assert.equal(life.postcardOpening(next()), "");
+  life.settlePostcard(pending, "presented");
+  life.settlePostcard(pending, "not-submitted");
+  assert.equal((await check()).followUp, "presented");
+  assert.equal(life.postcardOpening(next()), "");
 });
 
 test("resident postal tools list actual library entries, reject a walking dispatch, and replay a claimed card", async (t) => {

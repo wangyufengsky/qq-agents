@@ -9,6 +9,8 @@ import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { restoreExport } from "../src/memory/migrate.mjs";
 import { MemoryStore } from "../src/memory/store.mjs";
 import { matchingWorldIntentions } from "../src/memory/world-intentions.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
+import { toolSpecs } from "../src/tools/index.mjs";
 import { GAIA_INTENTION, GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture, raw } from "./helpers.mjs";
 
@@ -245,6 +247,74 @@ test("real Memory Agent can recall the role's confirmed world experiences by exp
     assert.match(JSON.stringify(returned), /world-experience/, stage);
     assert.match(JSON.stringify(returned), new RegExp(expected), stage);
   }
+});
+
+test("subject discovery and intention feedback distinguish saving from automatic follow-up", async (t) => {
+  const { runtime } = setup(t);
+  const ctx = context(runtime, subject, "@subject");
+  const names = [GAIA_INTENTION, "gaia_observe"];
+  for (const specs of [
+    toolSpecs(names),
+    scopedCatalog(runtime, ctx, { names }).tools,
+  ]) {
+    const intent = specs.find((s) => s.name === GAIA_INTENTION);
+    assert.match(intent.description, /conditions/);
+    assert.match(JSON.stringify(intent.inputSchema), /"conditions"/);
+    assert.match(
+      specs.find((s) => s.name === "gaia_observe").description,
+      /@gaia.*worldId/,
+    );
+  }
+  const manage = (args) =>
+    runtime.callTool(
+      context(runtime, subject, "@subject"),
+      GAIA_INTENTION,
+      args,
+    );
+  const { worldId, conditions, lifeEnabled } = await manage({
+    operation: "conditions",
+  });
+  assert.equal(lifeEnabled, false);
+  assert.equal(
+    worldId,
+    (await runtime.callTool(ctx, "gaia_observe", { detail: "l0" })).worldId,
+  );
+  assert.ok(
+    conditions.some(
+      (c) =>
+        c.eventType === "plant.moisture-set" &&
+        c.scope === "local-visible" &&
+        c.delivery === "manual",
+    ),
+  );
+  assert.ok(!conditions.some((c) => c.eventType === "future.unknown"));
+  await assert.rejects(
+    manage({ operation: "conditions", agentId: other }),
+    /Unrecognized key/,
+  );
+  const goal = await manage({
+    operation: "create",
+    worldId,
+    goal: "想看看花",
+    eventType: "future.unknown",
+  });
+  assert.equal(goal.followUp, "unsupported");
+  assert.equal(
+    (await manage({ operation: "list" })).intentions[0].followUp,
+    "unsupported",
+  );
+  const current = await manage({
+    operation: "revise",
+    id: goal.id,
+    expectedRevision: 1,
+    eventType: "plant.grew",
+    entityId: "plant",
+  });
+  assert.equal(current.followUp, "manual");
+  runtime.config.gaia.lifeEnabled = true;
+  const read = await manage({ operation: "read", id: goal.id });
+  assert.equal(read.intention.followUp, "opportunity");
+  assert.equal(read.history[1].eventType, "future.unknown");
 });
 
 test("the subject can revise a private world intention, verify action feedback, export it, and leave it abandoned", async (t) => {

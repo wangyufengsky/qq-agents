@@ -1,6 +1,8 @@
-import { redactExcludedGardenRoots } from "./garden-export-privacy.mjs";
+import {
+  exportEvidenceAllowed,
+  redactExcludedGardenRoots,
+} from "./garden-export-privacy.mjs";
 import { legacyGardenExportAllowed } from "./export-legacy-garden.mjs";
-import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import { socialSafeExportRow, storedSocialEvidence } from "./protection.mjs";
 import { withoutClosenessCache } from "../core/closeness.mjs";
 import fs from "node:fs";
@@ -163,7 +165,7 @@ try {
   const gardenAllowed = (database, row) =>
     workerData.offline && !evidence
       ? legacyGardenExportAllowed(database, row)
-      : gardenEvidenceAllowed(database, row, Boolean(evidence));
+      : exportEvidenceAllowed(database, row, Boolean(evidence));
   db.exec("PRAGMA cache_size=-2048; PRAGMA mmap_size=0");
   if (
     db.prepare("PRAGMA user_version").get().user_version !==

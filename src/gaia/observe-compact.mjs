@@ -31,7 +31,7 @@ import { astralChronicle, astralGrowthView } from "./astral-town.mjs";
 import { astralGathering, astralWishes } from "./astral-seasonal.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
+/** @typedef {{worldId:string,place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown}} ProjectedView */
 
 /** @param {Db} db @param {{place:{id:string},avatar:{id:string}}} view @param {string} agentId */
 export function localAstralView(db, view, agentId) {
@@ -285,6 +285,7 @@ export function compactAstralObservation(
     }));
   const journey = activeAstralJourney(db, view.avatar.id);
   const brief = {
+    worldId: view.worldId,
     as_of: {
       seq,
       at: hour + ":" + minute,

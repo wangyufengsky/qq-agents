@@ -1,6 +1,9 @@
-import { withGardenExportPrivacy } from "./garden-export-privacy.mjs";
+import { experienceBody } from "./world-experience.mjs";
+import {
+  exportEvidenceAllowed,
+  withGardenExportPrivacy,
+} from "./garden-export-privacy.mjs";
 import { registeredWorldId } from "../gaia/host-identity.mjs";
-import { gardenEvidenceAllowed } from "../gaia/property-gift-evidence.mjs";
 import {
   attachWorldEvidence,
   worldEvidenceConnection,
@@ -486,7 +489,7 @@ class AgentMemory {
     const body = recall
       ? RECALL_NOTICE_BODY
       : display
-        ? chatText(this.db, row.body)
+        ? chatText(this.db, experienceBody(row, payload))
         : row.body;
     const transcript = row.kind === "voice.transcript",
       voiceTranscript = this.voiceTranscript(row, summary),
@@ -1557,7 +1560,7 @@ class AgentMemory {
         .all(this.agentId);
     }
     tables.events = tables.events.filter((row) =>
-      gardenEvidenceAllowed(this.db, row, Boolean(worldId)),
+      exportEvidenceAllowed(this.db, row, Boolean(worldId)),
     );
     tables.person_notes = tables.person_notes.map((row) => ({
       ...row,

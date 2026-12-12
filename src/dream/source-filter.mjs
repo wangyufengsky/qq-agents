@@ -1,5 +1,6 @@
 // @ts-check
 import {
+  experienceBody,
   isWorldExperience,
   worldExperienceRoots,
 } from "../memory/world-experience.mjs";
@@ -255,7 +256,7 @@ export function dreamSources(
           ? worldExperienceRoots(payload)
           : [];
       observed =
-        worldRoots.length > 0 ||
+        (worldRoots.length > 0 && !payload.via) ||
         (row.kind === "message.received" &&
           row.direction === "in" &&
           row.status === "observed") ||
@@ -276,7 +277,7 @@ export function dreamSources(
         if (assertion) isRoot = false;
         if (!isRoot) trace.incomplete = true;
       }
-      text = chatText(db, row.body);
+      text = chatText(db, experienceBody(row, payload));
       time = row.occurred_at;
       eventFields = {
         direction: row.direction,

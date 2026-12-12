@@ -80,6 +80,21 @@ const seasons = {
 };
 const tideNote = "信纸有些潮，远海捎来一声平安。";
 
+export const postcardEvent = "astral.postcard-landed";
+
+// A resident can have just one outstanding bottle. The public arrival
+// event deliberately carries no identity, so it cannot prove ownership.
+/** @param {Db} db @param {string} owner */
+export function outstandingPostcard(db, owner) {
+  return /** @type {Pick<Bottle,"id"|"status">|undefined} */ (
+    db
+      .prepare(
+        "SELECT id,status FROM astral_bottles WHERE owner=? AND status IN ('sailing','ready')",
+      )
+      .get(owner)
+  );
+}
+
 /** @param {Db} db @param {string|null} id */
 function publishedBook(db, id) {
   if (!id) return undefined;
@@ -180,13 +195,7 @@ export function astralPost(db, actor, action, settle) {
     if (action.operation === "send") {
       const book = actor.canRead && publishedBook(db, action.bookId);
       if (!book) throw Error("GAIA_TARGET_UNAVAILABLE");
-      if (
-        db
-          .prepare(
-            "SELECT 1 FROM astral_bottles WHERE owner=? AND status IN ('sailing','ready')",
-          )
-          .get(actor.owner)
-      )
+      if (outstandingPostcard(db, actor.owner))
         throw Error("GAIA_ACTIVITY_BUSY");
       id = createHash("sha256")
         .update(JSON.stringify([actor.owner, action.requestId]))
@@ -260,7 +269,7 @@ export function settleAstralBottle({ db, now }, id) {
   db.prepare(
     "UPDATE astral_bottles SET status='ready',book_id=? WHERE id=?",
   ).run(book?.published === bottle.published_ms ? book.id : null, id);
-  const seq = npcEvent(db, now, "astral.postcard-landed", post.place, {});
+  const seq = npcEvent(db, now, postcardEvent, post.place, {});
   const witnesses = db
     .prepare(
       "SELECT id FROM astral_npcs WHERE place_id=? AND journey IS NULL AND anchor='postbox' AND activity='hosting'",

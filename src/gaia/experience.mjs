@@ -13,6 +13,8 @@ import {
 } from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
 import { createHash } from "node:crypto";
+import { builtInLandmark } from "./astral-npcs.mjs";
+import { builtInSign } from "./astral-navigation.mjs";
 import { observedAstralSigns, rememberAstralSign } from "./observe-compact.mjs";
 
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} seen */
@@ -116,70 +118,154 @@ function workExperiences(view) {
     });
 }
 
-/** Only retain fields with an established personal-history policy. Provider
- * objects, transport tokens, unfiltered event payloads and future pack fields
- * must not become searchable here by virtue of being present in a tool result.
- * @param {string} tool @param {any} view
- */
-function experience(tool, view) {
-  if (tool === "gaia_observe") {
-    const placeLabel =
-      !view.place.visited && visibleText(view.place.label, 100);
-    const objects = view.entities
-      .slice(0, observationLimit)
-      .map((/** @type {any} */ entity) => {
-        const label =
-          entity.kind !== "created-item" &&
-          !view.place.visited &&
-          visibleText(entity.label, 80);
-        const result = {
-          id: entity.id,
-          kind: entity.kind,
-          version: entity.version,
-          ...(label && { label }),
-        };
-        if (!["plant", "potted-plant", "garden-plant"].includes(entity.kind))
-          return result;
-        return {
-          ...result,
-          ...(typeof entity.state.cropId === "string" && {
-            cropId: entity.state.cropId,
-          }),
-          stage: entity.state.stage,
-          moist: entity.state.moist,
-        };
+/** @param {any} output @param {any} evidence @returns {ExperienceEntry[]} */
+function observationExperiences(output, evidence) {
+  // The compact output omits entities and may include only part of the map.
+  // Use the snapshot to identify delivered labels, never to complete a view.
+  const { observationId } = evidence;
+  const place = output.here ?? output.place;
+  const placeLabel = !evidence.place.visited && visibleText(place.label, 100);
+  const where = placeLabel || place.id;
+  const base = {
+    observationId,
+    placeId: place.id,
+    ...(placeLabel && { placeLabel }),
+  };
+  const seen = output.seen ?? output.astral;
+  const entries = /** @type {ExperienceEntry[]} */ ([]);
+  const landmarks = new Set();
+  for (const { id, label } of evidence.astral?.landmarks ?? []) {
+    if (
+      output.seen &&
+      !output.seen.landmarks.includes(id + ":" + label) &&
+      !output.map?.anchors.some(
+        (/** @type {any} */ a) => a.id === id && a.label === label,
+      )
+    )
+      continue;
+    if (builtInLandmark(id, label)) landmarks.add(label);
+  }
+  for (const { label, name } of evidence.astral?.signs ?? []) {
+    if (
+      output.seen &&
+      !output.seen.landmarks.includes(name ? label + "「" + name + "」" : label)
+    )
+      continue;
+    landmarks.add(builtInSign(label) ? label : "招牌");
+  }
+  const npcs = (seen?.npcs ?? []).map((/** @type {any} */ npc) =>
+    npc.appearance ? "街坊" : npc.label + "（" + npc.state + "）",
+  );
+  const sights = [...npcs, ...landmarks].sort();
+  if (sights.length) {
+    const recorded = sights.slice(0, observationLimit);
+    entries.push({
+      key: ["sights", place.id, recorded],
+      body: `我在${where}看见了${recorded.join("、")}。${recorded.length < sights.length ? "本次只记录了其中一部分。" : ""}`,
+      payload: { ...base, sights: recorded },
+    });
+  }
+  // News is a report, even when the reader also has the original action
+  // receipt. Retain the actual event number, never the pagination cursor.
+  /** @param {string} via @param {any[]} [news] */
+  function reports(via, news = []) {
+    for (const { eventSeq, text, heardFrom } of news) {
+      entries.push({
+        key: ["report", place.id, eventSeq, via, heardFrom],
+        body: `在${where}从${via}得知：${text}`,
+        payload: { ...base, eventSeq, via, ...(heardFrom && { heardFrom }) },
       });
-    const facts = view.facts
-      .slice(0, observationLimit)
-      .map((/** @type {any} */ event) => ({
-        seq: event.seq,
-        type: event.type,
-        atMs: event.atMs,
-      }));
-    const activities = (view.creation?.scenes?.activities ?? [])
-      .slice(0, observationLimit)
-      .flatMap((/** @type {any} */ activity) => {
-        const label = visibleText(activity.label, 80);
-        return label
-          ? [{ id: activity.id, packId: activity.packId, label }]
-          : [];
-      });
-    const available = activities
-      .map((/** @type {{label:string}} */ activity) => activity.label)
+    }
+  }
+  reports(
+    "茶摊黑板",
+    seen?.teaNews ??
+      output.astral?.diy?.surfaces.find(
+        (/** @type {any} */ s) => s.news?.length,
+      )?.news,
+  );
+  for (const npc of output.npcs ?? output.astral?.npcs ?? [])
+    reports(npc.appearance ? "街坊" : npc.label, npc.news);
+  // Keep a distinct dedupe key for the full entity list. A prior brief must
+  // neither suppress this evidence nor be rewritten after the fact.
+  const objects = (output.entities ?? [])
+    .filter((/** @type {any} */ e) => e.kind !== "npc")
+    .slice(0, observationLimit)
+    .map((/** @type {any} */ entity) => {
+      const label =
+        entity.kind !== "created-item" &&
+        !evidence.place.visited &&
+        visibleText(entity.label, 80);
+      const result = {
+        id: entity.id,
+        kind: entity.kind,
+        version: entity.version,
+        ...(label && { label }),
+      };
+      if (!["plant", "potted-plant", "garden-plant"].includes(entity.kind))
+        return result;
+      return {
+        ...result,
+        ...(typeof entity.state.cropId === "string" && {
+          cropId: entity.state.cropId,
+        }),
+        stage: entity.state.stage,
+        moist: entity.state.moist,
+      };
+    });
+  const facts = (output.facts ?? [])
+    .slice(0, observationLimit)
+    .map((/** @type {any} */ event) => ({
+      seq: event.seq,
+      type: event.type,
+      atMs: event.atMs,
+    }));
+  const activities = (output.creation?.scenes?.activities ?? [])
+    .slice(0, observationLimit)
+    .flatMap((/** @type {any} */ activity) => {
+      const label = visibleText(activity.label, 80);
+      return label ? [{ id: activity.id, packId: activity.packId, label }] : [];
+    });
+  const available = activities
+    .map((/** @type {{label:string}} */ activity) => activity.label)
+    .join("、");
+
+  if (objects.length || activities.length || facts.length || !entries.length) {
+    const names = objects
+      .map((/** @type {any} */ e) =>
+        [
+          e.label,
+          e.id,
+          e.cropId,
+          e.stage,
+          typeof e.moist === "boolean" ? (e.moist ? "湿润" : "干燥") : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      )
       .join("、");
-    return {
-      key: ["observation", view.observationId],
-      body: `在世界地点 ${placeLabel || view.place.id} 看见：${objects.map((/** @type {any} */ e) => [e.label, e.id, e.cropId, e.stage, typeof e.moist === "boolean" ? (e.moist ? "湿润" : "干燥") : null].filter(Boolean).join(" ")).join("、") || "没有可见物件"}。${available ? " 此地定义的活动：" + available + "。" : ""}`,
+    entries.push({
+      key: [
+        "observation",
+        place.id,
+        objects.map((/** @type {any} */ o) => JSON.stringify(o)).sort(),
+        facts.map((/** @type {any} */ f) => f.seq).sort(),
+        activities.map((/** @type {any} */ a) => JSON.stringify(a)).sort(),
+      ],
+      body: `在世界地点 ${where} ${names ? "看见：" + names : "观察了周围"}。${available ? " 此地定义的活动：" + available + "。" : ""}`,
       payload: {
-        observationId: view.observationId,
-        placeId: view.place.id,
-        ...(placeLabel && { placeLabel }),
-        ...(activities.length > 0 && { activities }),
+        ...base,
         objects,
         facts,
+        ...(activities.length && { activities }),
       },
-    };
+    });
   }
+  return entries;
+}
+
+/** @param {any} view */
+function actionExperience(view) {
   return {
     key: ["action", view.requestId, view.status, view.eventSeq ?? null],
     body: `收到世界行动 ${view.action} 的回执，状态为 ${view.status}${view.reason ? "（" + view.reason + "）" : ""}。`,
@@ -240,29 +326,27 @@ export function offerWorldExperience(
   current,
   output = projection,
 ) {
-  const delivered =
-    output === projection
-      ? projection
-      : {
-          ...projection,
-          entities: [],
-          facts: [],
-          society: output.society,
-          creation: output.creation,
-        };
   const socialAction =
     ["society", "creation", "creation-scene", "subworld"].includes(
       projection.domain,
     ) && projection.eventSeq !== undefined;
   const facts =
     tool === "gaia_observe"
-      ? societyFacts(delivered.society?.history)
+      ? societyFacts(output.society?.history)
       : socialAction
         ? societyFacts([projection.societyFact])
         : [];
   // A society receipt and a later history read name the exact same fact.
   // Do not create a second generic receipt root for that event.
-  const works = tool === "gaia_observe" ? workExperiences(delivered) : [];
+  const entries =
+    tool === "gaia_observe"
+      ? [
+          ...observationExperiences(output, projection),
+          ...(output.entities ? workExperiences(output) : []),
+        ]
+      : socialAction
+        ? []
+        : [actionExperience(projection)];
   return stageExperiences(
     runtime,
     ctx,
@@ -270,7 +354,7 @@ export function offerWorldExperience(
     output,
     current,
     facts,
-    socialAction ? [] : [experience(tool, delivered), ...works],
+    entries,
     projection,
   );
 }

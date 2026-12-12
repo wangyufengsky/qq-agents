@@ -588,6 +588,8 @@ export class TurnRunner {
     } finally {
       try {
         runtime.worldResidents.finishAdmission(ctx);
+        if (ctx.postcardNotice && ctx.inputNotSubmitted)
+          runtime.gaiaLife.settlePostcard(ctx, "not-submitted");
         if (ctx.gaiaLifeId)
           runtime.subject.finishLife(
             agentId,
