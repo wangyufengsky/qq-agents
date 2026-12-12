@@ -14,6 +14,7 @@ export function createAstralSync({
   routePlace,
   shouldDefer,
   onWorld,
+  onVerified,
   onClear,
 }) {
   const status = byId("astral-status");
@@ -119,6 +120,7 @@ export function createAstralSync({
       else applyWorld(value);
     }
     await projection.accept(result);
+    onVerified?.();
   }
 
   function authorizedToken() {

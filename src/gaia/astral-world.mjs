@@ -96,7 +96,7 @@ function ownerArt(runtime, role) {
 /** Only current identities with a world body have a physical location. An archived
  * avatar or someone whose membership ended must not appear as a resident.
  * @param {any} runtime @param {Db} db @param {string} [placeId] */
-function occupants(runtime, db, placeId) {
+export function occupants(runtime, db, placeId) {
   const byRole = new Map(
     runtime.config.agents.map((/** @type {any} */ agent) => [agent.id, agent]),
   );

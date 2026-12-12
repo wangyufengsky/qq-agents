@@ -30,6 +30,7 @@ import {
   workshopNpcCatalog,
 } from "./gaia/astral-workshop-npcs.mjs";
 import { adminAstralPost } from "./gaia/astral-post.mjs";
+import { astralToday, todayQuery } from "./gaia/astral-today.mjs";
 import { astralChronicle } from "./gaia/astral-town.mjs";
 import {
   astralAdminAction,
@@ -2145,6 +2146,15 @@ export function createServer({
       if (url.pathname === "/api/gaia/astral-post") {
         if (req.method !== "POST") return deny("METHOD", 405);
         return send(adminAstralPost(runtime, await readBody(4096)));
+      }
+      if (url.pathname === "/api/gaia/astral-today") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        return send(
+          astralToday(
+            runtime,
+            todayQuery.parse(Object.fromEntries(url.searchParams)),
+          ),
+        );
       }
       if (url.pathname === "/api/gaia/astral-town-chronicle") {
         if (req.method !== "GET") return deny("METHOD", 405);

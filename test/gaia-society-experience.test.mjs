@@ -369,3 +369,77 @@ test("a confirmed public experience survives a move, while new delivery and with
   );
   assert.equal(dream().readLineage(observed.id), null);
 });
+
+test("shared history follows both participant records at delivery without blocking unrelated actions", async (t) => {
+  const { runtime, store } = fixture(t, { cfg: configuration() });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  const owner = context(runtime, first);
+  const query = { history: { withResident: second } };
+  const world = runtime.gaia.boundWorld(first);
+  for (let n = 0; n < 21; n++)
+    runtime.gaia.societyActFor(first, {
+      action: "exhibition.create",
+      recipient: second,
+      placeId: "garden",
+      theme: "仅受邀者能读的主题",
+      requestId: randomUUID(),
+    });
+  const prepared = await runtime.callModelTool(owner, "gaia_observe", query, {
+    deferInput: true,
+  });
+  assert.equal(prepared.events.length, 20);
+  assert.doesNotMatch(JSON.stringify(prepared), /仅受邀者能读的主题/);
+  const delivery = await finalize(runtime, owner, prepared);
+  assert.ok(delivery.receipt);
+  world.db
+    .prepare(
+      "DELETE FROM society_event_members WHERE seq=? AND avatar=(SELECT entity_id FROM avatars WHERE agent_id=?)",
+    )
+    .run(prepared.events[0].seq, second);
+  assert.equal(
+    runtime.commitToolOutput(owner, delivery.receipt, delivery.wire),
+    false,
+  );
+  assert.equal(historyRows(store, first).length, 0);
+  const earlier = await runtime.callModelTool(
+    owner,
+    "gaia_observe",
+    {
+      history: { ...query.history, beforeSeq: prepared.nextBefore },
+    },
+    { deferInput: true },
+  );
+  const pending = await finalize(runtime, owner, earlier);
+  const firstPage = await runtime.callModelTool(owner, "gaia_observe", query, {
+    deferInput: true,
+  });
+  const firstDelivery = await finalize(runtime, owner, firstPage);
+  runtime.gaia.societyActFor(first, {
+    action: "exhibition.create",
+    recipient: second,
+    placeId: "garden",
+    theme: "新增的邀请",
+    requestId: randomUUID(),
+  });
+  assert.equal(
+    runtime.commitToolOutput(owner, pending.receipt, pending.wire),
+    true,
+  );
+  assert.equal(earlier.events.length, 1);
+  assert.equal(earlier.nextBefore, null);
+  assert.equal(historyRows(store, first).length, 1);
+  assert.equal(
+    runtime.commitToolOutput(owner, firstDelivery.receipt, firstDelivery.wire),
+    true,
+  );
+  const other = await runtime.callTool(owner, "gaia_act", {
+    action: "activity.create",
+    requestId: randomUUID(),
+    kind: "gathering",
+    access: "public",
+    capacity: 3,
+    durationMs: 3000,
+  });
+  assert.equal(other.status, "succeeded");
+});

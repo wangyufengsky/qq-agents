@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { astralToday, todayQuery } from "../src/gaia/astral-today.mjs";
 import { createSocietyItem } from "../src/gaia/society-items.mjs";
 import { requireActor, state } from "../src/gaia/society-state.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
@@ -217,6 +218,62 @@ test("shared activity produces a giftable memento and a local agreement changes 
     ),
   );
 
+  const trace = (who, history) =>
+    runtime.callTool(who, "gaia_observe", { history });
+  const giftQuery = { itemId: own.id, withResident: owner.agentId };
+  const joint = await trace(peer, giftQuery);
+  assert.deepEqual(
+    joint.events.map((e) => e.seq),
+    [gifted.eventSeq],
+  );
+  assert.equal(joint.nextBefore, null);
+  assert.deepEqual(
+    (await trace(peer, { ...giftQuery, beforeSeq: gifted.eventSeq })).events,
+    [],
+  );
+  assert.deepEqual((await trace(bystander, giftQuery)).events, []);
+  assert.deepEqual(
+    (await trace(peer, { ...giftQuery, withResident: bystander.agentId }))
+      .events,
+    [],
+  );
+  assert.ok(
+    (await trace(peer, { withResident: owner.agentId })).events.some(
+      (e) => e.seq === done.eventSeq,
+    ),
+  );
+  const publicLog = (q = {}) =>
+    astralToday(runtime, todayQuery.parse(q)).entries;
+  assert.deepEqual(publicLog({ item: own.id }), []);
+  const both = (await observe(runtime, peer)).society.items.filter(
+    (i) => i.owned && i.kind === "memento",
+  );
+  assert.equal(both.length, 2);
+  for (const { id } of both)
+    await doAction(
+      peer,
+      "item.place",
+      "place-" + id,
+      (a) => a.target === id && a.placement === "public",
+    );
+  const visible = publicLog().filter((e) => e.item);
+  assert.deepEqual(
+    new Set(visible.map((e) => e.item)),
+    new Set(both.map((i) => i.id)),
+  );
+  await doAction(
+    peer,
+    "item.place",
+    "store-again",
+    (a) => a.target === own.id && a.placement === "stored",
+  );
+  const traceItem = publicLog({ item: own.id });
+  assert.equal(traceItem.length, 1);
+  assert.deepEqual(
+    traceItem[0].evidence.map((p) => p.source),
+    ["物品公开摆放", "物品收回"],
+  );
+  assert.ok(!JSON.stringify(traceItem).includes(gifted.target));
   const proposal = await doAction(owner, "proposal.create", "bench-proposal");
   await doAction(
     owner,

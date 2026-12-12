@@ -739,6 +739,27 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
     gazette().entries.filter(({ text }) => text.includes("岸边合影")).length,
     1,
   );
+  const today = await page.context().browser().newPage();
+  await today.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  const todayURL =
+    url + "/home-space/#today/place/" + encodeURIComponent(f.market);
+  await today.goto(todayURL);
+  const record = today
+    .locator("#today-changes details")
+    .filter({ hasText: "岸边合影" });
+  await record.locator("summary").click();
+  await record.getByRole("button", { name: "查看当时的合影" }).click();
+  await record.getByRole("img", { name: "当时的公开合影" }).waitFor();
+  assert.equal(
+    await today
+      .locator("#today-changes details")
+      .filter({ hasText: "夏萤 · 展览结束" })
+      .count(),
+    1,
+  );
   const privateRoom = await call({ type: "room" }, b);
   assert.equal(JSON.parse(privateRoom.content[0].text).photoId, undefined);
   const publicImage = await fetch(
@@ -802,6 +823,19 @@ test("Wave 5: real scene camera freezes one private group photo and the public s
   assert.deepEqual((await readExhibition()).entries[0].source, source);
   await setPublishing(false);
   assert.deepEqual((await readExhibition()).entries, []);
+  await today.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await today.evaluate(() => window.dispatchEvent(new Event("online")));
+  await record.locator("summary").waitFor();
+  assert.equal(await record.locator("img").count(), 0);
+  const timeline = await (
+    await fetch(
+      url + "/api/gaia/astral-today?place=" + encodeURIComponent(f.market),
+      { headers: { "x-admin-token": token } },
+    )
+  ).json();
+  assert.equal(JSON.stringify(timeline).includes(parsed.photoId), false);
+  assert.ok(JSON.stringify(timeline).includes(other.photoId));
+  await today.close();
   const denied = page.waitForResponse((response) =>
     photoRequest(parsed.photoId)(new URL(response.url())),
   );

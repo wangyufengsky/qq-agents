@@ -37,6 +37,7 @@
         </a>
         <nav aria-label="星屿导航">
           <a id="astral-world-link" href="#world">星图漫游</a>
+          <a id="astral-today-link" href="#today">今日</a>
           <a id="astral-chat-open" href="#chat" hidden>
             世界会话
             <span id="astral-chat-dot" class="astral-unread" hidden></span>
@@ -73,6 +74,32 @@
             <a id="astral-login" href="/?view=overview" hidden
               >前往管理台登录</a
             >
+          </div>
+        </section>
+        <section id="astral-today" aria-labelledby="astral-today-title" hidden>
+          <header>
+            <div>
+              <p id="today-time"></p>
+              <h1 id="astral-today-title" tabindex="-1">今日星屿</h1>
+            </div>
+            <a id="today-all" href="#today/all">全部往事 →</a>
+            <a id="today-return" href="#today" hidden>← 回到今日</a>
+          </header>
+          <div class="today-grid">
+            <section class="today-present">
+              <h2>此刻</h2>
+              <ul id="today-now"></ul>
+            </section>
+            <section class="today-log">
+              <h2 id="today-changes-title" tabindex="-1">上次来过以后</h2>
+              <p role="status" id="today-status"></p>
+              <div id="today-changes"></div>
+              <div id="today-pages" class="today-links"></div>
+            </section>
+            <section class="today-next">
+              <h2>接下来</h2>
+              <ul id="today-next"></ul>
+            </section>
           </div>
         </section>
         <section id="astral-world" class="astral-world" hidden>

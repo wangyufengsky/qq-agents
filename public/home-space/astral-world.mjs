@@ -3,6 +3,7 @@ import { createAstralChatPage } from "./astral-chat-page.mjs";
 import { createAstralCamera } from "./astral-camera.mjs";
 import { byId, createAstralMap, element } from "./astral-map.mjs";
 import { createAstralPlace } from "./astral-place.mjs";
+import { createToday } from "./astral-today.mjs";
 import { createAstralSync } from "./astral-sync.mjs";
 import { astralPlaceId, readAstralBookmark } from "./home-router.mjs";
 import { homeRequestSignal } from "./projection-poll.mjs";
@@ -255,7 +256,9 @@ async function openWorld() {
       if (scrollX !== window.scrollX || scrollY !== window.scrollY)
         window.scrollTo(scrollX, scrollY);
     },
+    onVerified: () => void today.refresh(),
     onClear() {
+      today.hide();
       worldPage.hidden = placePage.hidden = directory.hidden = true;
       directory.open = false;
       renderedLocation = undefined;
@@ -274,6 +277,7 @@ async function openWorld() {
       announce("");
     },
   });
+  const today = createToday(data);
   const chronicle = createTownChronicle(data);
   byId("astral-town-chronicle-open").onclick = chronicle.open;
   const worldMap = createAstralMap({ worldPage, data, editorSlot, announce });
@@ -333,16 +337,24 @@ async function openWorld() {
     }
     const inPlace = Boolean(bookmark.id);
     const wasInPlace = !placePage.hidden;
-    const enteringMap = worldPage.hidden && !inPlace && !bookmark.chat;
+    const enteringMap =
+      worldPage.hidden && !inPlace && !bookmark.chat && !bookmark.today;
     gate.hidden = true;
     directory.hidden = false;
     if (bookmark.missingRoom) announce("这个书签没有可用的居民房间。");
     const restorePlaceFocus = chatPage.route(bookmark.chat, bookmark.id);
-    worldPage.hidden = inPlace || Boolean(bookmark.chat);
+    worldPage.hidden = inPlace || Boolean(bookmark.chat || bookmark.today);
+    if (entered) today.route(bookmark.today);
+    const todayLink = byId("astral-today-link");
+    if (bookmark.today) todayLink.setAttribute("aria-current", "page");
+    else todayLink.removeAttribute("aria-current");
     placePage.hidden = !inPlace;
     const worldLink = byId("astral-world-link");
     const chatLink = byId("astral-chat-open");
-    if (bookmark.chat) {
+    if (bookmark.today) {
+      worldLink.removeAttribute("aria-current");
+      chatLink.removeAttribute("aria-current");
+    } else if (bookmark.chat) {
       worldLink.removeAttribute("aria-current");
       chatLink.setAttribute("aria-current", "page");
     } else {
@@ -365,6 +377,7 @@ async function openWorld() {
       if (wasInPlace) place.clear();
       if (enteringMap) camera.fitIfFitted();
       if (bookmark.chat) heading = byId("astral-chat-title");
+      if (bookmark.today) heading = byId("astral-today-title");
     }
     if (
       focus &&
