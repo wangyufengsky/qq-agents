@@ -893,6 +893,24 @@ test("the subject can advance an existing project in ordinary and idle turns", a
   );
 });
 
+test("world tools only offer project work with a working runner", (t) => {
+  const cfg = config(1);
+  cfg.gaia = {
+    ...cfg.gaia,
+    avatarRoles: [agentId],
+    lifeEnabled: true,
+    lifeRoles: { [agentId]: "world" },
+  };
+  const { runtime, service } = setup(t, { cfg });
+  runtime.initializeRuntime();
+  const role = runtime.agent(agentId);
+  const names = () => runtime.toolsFor(role, "@world");
+  assert(names().includes("project_work"));
+  t.mock.method(service, "runnerFor", () => undefined);
+  assert(names().includes("gaia_observe"));
+  assert(!names().includes("project_work"));
+});
+
 test("world work shares quota, with exemptions only for current on-site administrator speech", async (t) => {
   const cfg = config(2);
   const peer = "agent-1";
@@ -908,6 +926,7 @@ test("world work shares quota, with exemptions only for current on-site administ
   let f;
   let opening;
   let worldCall;
+  let worldTools;
   let outcome;
   f = setup(t, {
     cfg,
@@ -922,8 +941,8 @@ test("world work shares quota, with exemptions only for current on-site administ
       if (conversation !== "@world") return;
       opening = prompt;
       if (!worldCall) return;
+      worldTools = tools.map(({ name }) => name);
       try {
-        assert(tools.some(({ name }) => name === "project_work"));
         outcome = await worldCall(callTool, prompt);
       } catch (error) {
         outcome = error;
@@ -991,6 +1010,8 @@ test("world work shares quota, with exemptions only for current on-site administ
     worldCall = run;
     await dispatch();
     assert.notEqual(outcome, undefined, "expected a presented world turn");
+    assert.equal(new Set(worldTools).size, worldTools.length);
+    assert(worldTools.includes("project_work"));
     return outcome;
   };
   const submit = (id, sourceEventId) => (callTool) =>
