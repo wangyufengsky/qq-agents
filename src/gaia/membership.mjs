@@ -82,6 +82,7 @@ export function worldMembership(runtime) {
         bound,
         stamina,
         staminaTier: agent.subject.staminaTier,
+        customRates: Boolean(agent.subject.staminaRules.rates),
         state,
       };
     }),
@@ -141,7 +142,10 @@ export async function updateWorldMembership(runtime, input) {
       if (edit.life) lives[agent.id] = "world";
       else delete lives[agent.id];
     }
-    if (edit.staminaTier) agent.subject.staminaTier = edit.staminaTier;
+    if (edit.staminaTier) {
+      agent.subject.staminaTier = edit.staminaTier;
+      delete agent.subject.staminaRules.rates;
+    }
     selectLife ||= edit.life !== undefined || edit.access !== undefined;
   }
   policy.avatarRoles = [...roles];

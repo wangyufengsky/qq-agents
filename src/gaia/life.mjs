@@ -1,5 +1,7 @@
 // @ts-check
 import { duePlans, planProgress } from "./plans.mjs";
+import { appointments } from "./appointments.mjs";
+import { actor, state as worldState } from "./society-state.mjs";
 import { GAIA_INTENTION } from "../tools/names.mjs";
 import { residentLifeMode } from "./life-policy.mjs";
 import { societyFact } from "../memory/world-experience.mjs";
@@ -252,6 +254,40 @@ export class GaiaLife {
     };
   }
 
+  // A calendar can qualify an existing opportunity, never schedule a new one.
+  /** @param {Agent & {tools:string[]}} agent @param {boolean} subject */
+  hasDueSchedule(agent, subject) {
+    const scope = this.#scope(agent);
+    if (!scope) return false;
+    const { world, memory, worldId } = scope;
+    const clock = worldState(world);
+    const { db, now } = clock;
+    if (
+      subject &&
+      agent.tools.includes(GAIA_INTENTION) &&
+      duePlans(
+        activeWorldPlans(memory, worldId),
+        db,
+        now,
+        memory.state("@subject").planNotices,
+      ).length
+    )
+      return true;
+    const me = actor(db, agent.id);
+    if (!me) return false;
+    const ctx = {
+      ...clock,
+      actor: me,
+      eligible: new Set(
+        /** @type {string[]} */ (this.runtime.config.gaia.avatarRoles),
+      ),
+    };
+    return appointments(ctx, { untilMs: now + 1 }).some(
+      ({ confirmed, presence }) =>
+        confirmed && confirmed.fromMs <= now && presence !== "together",
+    );
+  }
+
   // Plans and durable mail only piggyback on an already
   // admitted turn, after sleep and stamina checks, without starting a wake.
   /** @param {any} ctx */
@@ -286,10 +322,26 @@ export class GaiaLife {
         ? duePlans(plans, world.db, now, state.planNotices)
         : [];
     ctx.planNotices = due;
+    const next =
+      ctx.conversation === "@subject"
+        ? Math.min(
+            ...plans.flatMap(({ plan, eventType }) =>
+              !eventType && plan?.fromMs !== undefined && plan.fromMs > now
+                ? [plan.fromMs]
+                : [],
+            ),
+          )
+        : Infinity;
+    const upcoming = Number.isFinite(next)
+      ? "\n下一项个人计划距开始约 " +
+        Math.ceil((next - now) / 60000) +
+        " 分钟（世界钟）。"
+      : "";
     const hints = due.length
       ? "\n\n个人计划当前可考虑（世界钟，gaia_intention 可查详情）" +
-        JSON.stringify(due)
-      : "";
+        JSON.stringify(due) +
+        upcoming
+      : upcoming;
     const bottle = outstandingPostcard(world.db, generation);
     if (bottle?.status !== "ready") return hints;
     const prior = state.postcardNotice;

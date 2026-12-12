@@ -239,6 +239,47 @@ test("a private-room knock persists until input submission and uses the ordinary
   assert.deepEqual(pending(), []);
 });
 
+test("a quiet world waits for 24, but speech reaches a resident at 8 and rest alone is free", async (t) => {
+  const inputs = [];
+  const f = fixture(t, async (params) => {
+    await params.beforeInputSubmitted?.();
+    inputs.push({
+      signal: submit(params),
+      prompt: params.prompt,
+      description: params.tools.find((t) => t.name === "gaia_rest")
+        ?.description,
+    });
+    await params.callTool("gaia_rest", { minutes: 30 });
+  });
+  f.runtime.worldResidents.tick();
+  f.memory.setState("@subject", {
+    stamina: { amount: 8, lastRefillAt: f.now },
+  });
+  f.memory.setState(WORLD, {
+    ...f.memory.state(WORLD),
+    worldAutonomyAt: f.now,
+  });
+  await dispatch(f);
+  assert.equal(inputs.length, 0);
+  assert.equal(f.memory.state(WORLD).worldAutonomyAt, f.now);
+  publish(f, "low-energy", "fresh signal");
+  await dispatch(f);
+  assert.equal(inputs.length, 1);
+  assert.match(inputs[0].signal, /fresh signal/);
+  assert.match(inputs[0].description, /不消耗体力/);
+  assert.match(inputs[0].prompt, /当前体力 8.0\/100/);
+  assert.equal(f.memory.state("@subject").stamina.amount, 8);
+  assert.equal(f.memory.state(WORLD).worldRestUntil, f.now + 30 * 60000);
+  f.advance(30 * 60000);
+  await dispatch(f);
+  assert.equal(inputs.length, 1);
+  f.advance(21 * 60000);
+  await dispatch(f);
+  assert.equal(inputs.length, 2);
+  assert.equal(f.memory.state("@subject").stamina.amount, 24);
+  assert.match(inputs[1].prompt, /上次自主活动消耗 0 点/);
+});
+
 test("garden autonomy shares the subject's durable stamina and coalesces after refill", async (t) => {
   const inputs = [];
   const entered = Promise.withResolvers();
@@ -255,11 +296,12 @@ test("garden autonomy shares the subject's durable stamina and coalesces after r
   t.after(() => release.resolve());
   f.memory.setState("@subject", {
     nextCheckAt: f.now,
+    nextCheckNote: "看花",
     stamina: { amount: 8, lastRefillAt: f.now },
   });
   assert.ok(f.runtime.subject.beginOpportunity(f.runtime.agent(agentId)));
   f.runtime.subject.settleStamina(f.runtime.agent(agentId), [
-    { name: "memory_search" },
+    { name: "gaia_act" },
   ]);
   const priorCheck = f.now;
   await dispatch(f);

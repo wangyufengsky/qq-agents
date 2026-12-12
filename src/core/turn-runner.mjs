@@ -6,6 +6,7 @@ import { prepareMessageImages } from "./message-images.mjs";
 import { releaseVideoTransfers } from "../multimodal/video-assets.mjs";
 import { randomUUID } from "node:crypto";
 import { WORLD } from "./world-scope.mjs";
+import { staminaFacts } from "./stamina.mjs";
 import { SUBJECT } from "./lifecycle.mjs";
 import { prepareRecallOpening, finishRecallOpening } from "./memory-recall.mjs";
 import {
@@ -139,13 +140,12 @@ export class TurnRunner {
     }
   }
   addStaminaHint(admission, params) {
-    if (
-      admission.agent &&
-      this.runtime.memory.bind(admission.agent.id).state(SUBJECT).stamina
-        .amount < 25
-    )
-      params.prompt +=
-        "\n今天已经忙了不少，精力偏低，可以做点轻松的事或歇一会儿。";
+    if (!admission.agent) return;
+    const { stamina } = this.runtime.memory
+      .bind(admission.agent.id)
+      .state(SUBJECT);
+    params.prompt +=
+      "\n" + staminaFacts(admission.agent, stamina, admission.ctx.allowedTools);
   }
   async runPrivateRoleMail(
     agent,
@@ -499,7 +499,13 @@ export class TurnRunner {
         worldTurn.useSharedModelBudget !== false &&
         !ctx.gaiaLifeId
       ) {
-        if (!runtime.subject.reserveStamina(a, "world"))
+        if (
+          !runtime.subject.reserveStamina(
+            a,
+            "world",
+            worldTurn.idle ? a.subject.staminaRules.idleEntry : undefined,
+          )
+        )
           return { status: "queued" };
         admission.agent = a;
         admission.ctx = ctx;

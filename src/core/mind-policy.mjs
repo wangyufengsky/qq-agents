@@ -28,12 +28,33 @@ export const contextPolicySchema = z
   .strict()
   .prefault({});
 export const staminaTier = z.enum(["relaxed", "balanced", "energetic"]);
+const points = z.number().int().min(1).max(100);
+export const staminaRules = z
+  .strictObject({
+    rates: z.strictObject({ awake: points, rest: points }).optional(),
+    idleEntry: points.default(24),
+    lightCost: points.default(4),
+    normalCost: points.default(8),
+    heavyCost: points.default(12),
+  })
+  .refine(
+    ({ rates }) => !rates || rates.rest >= rates.awake,
+    "休息恢复速度不能低于清醒时",
+  )
+  .refine(
+    ({ idleEntry, lightCost, normalCost, heavyCost }) =>
+      lightCost <= normalCost &&
+      normalCost <= heavyCost &&
+      normalCost <= idleEntry,
+    "轻量消耗不能高于常规消耗，复杂消耗与例行检查门槛不能低于常规消耗",
+  );
 export const subjectPolicySchema = z
   .object({
     enabled: z.boolean().default(false),
     inboxEnabled: z.boolean().default(false),
     intervalMs: ms(60000, 86400000, 3600000),
     staminaTier: staminaTier.optional(),
+    staminaRules: staminaRules.prefault({}),
     maxChecksPerDay: z.number().int().min(1).max(96).optional(),
     maxContactsPerDay: ms(1, 100, 4),
     contactCooldownMs: ms(60000, 604800000, 3600000),

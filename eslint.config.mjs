@@ -98,6 +98,7 @@ const browserScripts = {
     "renderMind",
     "subjectCheckStates",
     "staminaBar",
+    "staminaAmount",
     "staminaTiers",
     "staminaHelp",
   ],

@@ -611,8 +611,63 @@ test("a personal plan can start as a thought and survive rescheduling, completio
   );
 });
 
+test("only the owner's due, unseen plan qualifies an existing opportunity at 8", async (t) => {
+  const cfg = configured();
+  cfg.gaia.lifeEnabled = true;
+  const prompts = [];
+  const { runtime, store, tick } = setup(t, {
+    cfg,
+    run: ({ prompt }) => prompts.push(prompt),
+  });
+  const manage = (args) =>
+    runtime.callTool(
+      context(runtime, subject, "@subject"),
+      GAIA_INTENTION,
+      args,
+    );
+  const { logicalMs } = await manage({ operation: "calendar" });
+  const fromMs = logicalMs + 60000;
+  await manage({
+    operation: "create",
+    goal: "海边散步",
+    plan: { fromMs, untilMs: fromMs + 60000 },
+  });
+  const me = runtime.agent(subject);
+  const m = store.bind(subject);
+  const reset = (amount) =>
+    m.setState("@subject", {
+      ...m.state("@subject"),
+      nextCheckAt: runtime.now(),
+      stamina: { amount, lastRefillAt: runtime.now() },
+    });
+  const wake = () =>
+    runtime.runTurn(subject, "@subject", {
+      reasons: [{ reason: "subject-opportunity" }],
+    });
+  reset(24);
+  assert.equal(runtime.subject.checkStatus(me).entry, 24);
+  await wake();
+  assert.match(prompts[0], /下一项个人计划距开始约 1 分钟/);
+  tick(60000);
+  reset(8);
+  assert.equal(runtime.subject.checkStatus(me).entry, 8);
+  assert.equal(runtime.gaiaLife.hasDueSchedule(me, false), false);
+  assert.equal(
+    runtime.gaiaLife.hasDueSchedule(runtime.agent(other), true),
+    false,
+  );
+  assert.equal(prompts.length, 1);
+  await wake();
+  assert.match(prompts[1], /个人计划当前可考虑/);
+  assert.equal(runtime.subject.checkStatus(me).entry, 24);
+});
+
 test("an appointment reports overlapping visits, without claiming a shared activity", async (t) => {
-  const { runtime, tick } = setup(t);
+  const cfg = configured();
+  cfg.gaia.lifeEnabled = true;
+  const { runtime, tick } = setup(t, { cfg });
+  const qualifies = () =>
+    runtime.gaiaLife.hasDueSchedule(runtime.agent(subject), false);
   const call = (agent, name, args) =>
     runtime.callTool(context(runtime, agent, "@subject"), name, args);
   const calendar = () =>
@@ -626,6 +681,7 @@ test("an appointment reports overlapping visits, without claiming a shared activ
     untilMs: logicalMs + 8000,
     requestId: "meet",
   });
+  assert.equal(qualifies(), false);
   const ok = await call(other, "gaia_act", {
     action: "appointment.respond",
     target: ask.target,
@@ -634,6 +690,7 @@ test("an appointment reports overlapping visits, without claiming a shared activ
     requestId: "join",
   });
   assert.equal(ok.status, "succeeded");
+  assert.equal(qualifies(), true);
   const move = async (agent, target) => {
     const view = await call(agent, "gaia_observe", { detail: "full" });
     const receipt = await call(agent, "gaia_act", {
@@ -650,6 +707,7 @@ test("an appointment reports overlapping visits, without claiming a shared activ
   await move(other, "hall");
   tick(500);
   assert.equal((await calendar()).appointments[0].presence, "together");
+  assert.equal(qualifies(), false);
   await move(subject, "garden");
   tick(9000);
   assert.equal((await calendar()).appointments[0].presence, "together");

@@ -7,6 +7,7 @@ import {
 import { dreamConfigSchema, validateConfig } from "./config.mjs";
 import { imagePreviewLimits } from "../multimodal/limits.mjs";
 import { DEFAULT_MAX_OPEN_DRAFTS } from "./policy.mjs";
+import { staminaRules } from "./mind-policy.mjs";
 
 // Reuse schema defaults for the console's new-role form and shipped examples.
 export function defaultAgentCapabilities() {
@@ -123,7 +124,11 @@ export function defaultConfig() {
         dream: dreamConfigSchema.parse({}),
         memoryRecall: "auto",
         paused: true,
-        subject: { inboxEnabled: false, staminaTier: "balanced" },
+        subject: {
+          inboxEnabled: false,
+          staminaTier: "balanced",
+          staminaRules: staminaRules.parse({}),
+        },
         home: {
           enabled: false,
           publishing: false,
@@ -229,7 +234,11 @@ export function defaultConfig() {
         dream: dreamConfigSchema.parse({}),
         memoryRecall: "auto",
         paused: true,
-        subject: { inboxEnabled: false, staminaTier: "balanced" },
+        subject: {
+          inboxEnabled: false,
+          staminaTier: "balanced",
+          staminaRules: staminaRules.parse({}),
+        },
         home: {
           enabled: false,
           publishing: false,

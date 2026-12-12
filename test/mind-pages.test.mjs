@@ -261,13 +261,16 @@ test("free time shows its log first and folds checks and settings, their state o
   const form = page.node("#subject-form");
   form.fields = formFields(html);
   form.fields.set("groups", "20001");
-  form.fields.set("staminaTier", "energetic");
+  assert.match(html, /id="stamina-form"/);
+  assert.equal(section(html, "stamina-settings").open, false);
+  assert.match(html, /清醒 48 分钟可处理来信，144 分钟可做例行检查/);
   form.onsubmit({ preventDefault() {}, target: form });
   await until(() => page.notices.length);
   assert.match(page.notices[0], /空闲时间设置已/);
   const saved = f.runtime.config.agents[0].subject;
   assert.deepEqual(saved.groups, ["20001"]);
-  assert.equal(saved.staminaTier, "energetic");
+  assert.equal(saved.staminaTier, "balanced");
+  assert.equal(saved.staminaRules.idleEntry, 24);
   assert.deepEqual(saved.users, ["30000"]);
   assert.equal(
     saved.maxToolCallsPerTurn,

@@ -89,6 +89,140 @@ test("lazy recovery unions overnight sleep with world and subject rest, includin
     [75, 10],
   );
 });
+test("idle checks wait for 24 without moving the clock, but a due note uses 8", async (t) => {
+  const prompts = [];
+  const f = setup(t, 8, async ({ prompt }) => prompts.push(prompt));
+  assert.equal(f.status().readyAt, start);
+  assert.equal(f.status().nextEligibleAt, start + 96 * 60000);
+  f.r.subject.tick();
+  assert.equal(await f.wake(), undefined);
+  assert.equal(f.m.state(scope).nextCheckAt, start);
+  assert.equal(prompts.length, 0);
+  f.m.setState(scope, { ...f.m.state(scope), nextCheckNote: "看花" });
+  assert.equal(f.status().nextEligibleAt, start);
+  await f.wake();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /看花/);
+  assert.equal(f.status().amount, 4);
+  f.advance(2 * HOUR);
+  await f.wake();
+  assert.equal(prompts.length, 2);
+  assert.equal(f.status().amount, 20);
+});
+
+test("choosing only rest in a real subject turn is free and keeps the hold until settlement", async (t) => {
+  let offered;
+  let held;
+  const f = setup(t, 24, async ({ tools, callTool }) => {
+    offered = tools.find((tool) => tool.name === "subject_rest")?.description;
+    await callTool("subject_rest", { durationMs: HOUR, earlyWake: "none" });
+    held = f.status().amount;
+  });
+  await f.wake();
+  assert.equal(held, 16);
+  assert.equal(f.status().amount, 24);
+  assert.equal(f.status().changes.at(-1).delta, 0);
+  assert.match(offered, /不消耗体力/);
+  f.r.subject.tick();
+  f.advance(HOUR);
+  assert.equal(f.status().amount, 49);
+});
+
+test("a rest decision near full stamina only credits recovery up to the cap", (t) => {
+  const f = setup(t, 98);
+  assert.ok(f.r.subject.beginOpportunity(f.a));
+  f.advance(HOUR);
+  assert.equal(f.status().amount, 100);
+  f.r.subject.settleStamina(f.a, [{ name: "subject_rest" }]);
+  assert.equal(f.status().amount, 100);
+  assert.deepEqual(
+    f.status().changes.map((c) => [c.kind, c.delta]),
+    [
+      ["rest-choice", 0],
+      ["awake", 2],
+    ],
+  );
+});
+
+test("rest never discounts other work or counts towards a heavy turn", (t) => {
+  const f = setup(t, 50);
+  for (const [names, cost] of [
+    [["subject_log", "subject_rest"], 0],
+    [["gaia_rest"], 0],
+    [["gaia_observe", "memory_read", "gaia_rest"], 4],
+    [["gaia_act", "gaia_rest"], 8],
+    [["a", "b", "c", "d", "e", "subject_rest"], 8],
+    [["a", "b", "c", "d", "e", "f", "subject_rest"], 12],
+    [[], 4],
+  ]) {
+    f.m.setState(scope, { stamina: { amount: 50, lastRefillAt: start } });
+    f.r.subject.reserveStamina(f.a, "world");
+    f.r.subject.settleStamina(f.a, [
+      ...names.map((name) => ({ name })),
+      { name: "gaia_rest", ok: false },
+      { name: "gaia_act", ok: false },
+    ]);
+    assert.equal(f.status().amount, 50 - cost, names.join(","));
+  }
+});
+
+test("custom rates and prices apply to both scopes and a hold refunds its original amount after restart", async (t) => {
+  const prompts = [];
+  const f = setup(t, 12, async (p) => {
+    prompts.push(p.prompt);
+    await p.callTool("subject_rest", { durationMs: HOUR, earlyWake: "none" });
+  });
+  const rules = {
+    idleEntry: 18,
+    lightCost: 2,
+    normalCost: 6,
+    heavyCost: 9,
+    rates: { awake: 12, rest: 30 },
+  };
+  const cfg = config(1);
+  cfg.agents[0].subject.staminaRules = rules;
+  f.a.subject.staminaRules = validateConfig(cfg).agents[0].subject.staminaRules;
+  assert.equal(f.status().nextEligibleAt, start + HOUR / 2);
+  f.advance(HOUR / 2);
+  await f.wake();
+  assert.match(
+    prompts[0],
+    /预扣 6 点.*清醒每小时恢复 12 点.*休息或睡眠每小时恢复 30 点.*例行检查需 18 点.*轻量查看消耗 2 点.*其他行动 6 点.*9 点/,
+  );
+  assert.equal(f.status().amount, 18);
+  f.r.subject.tick();
+  f.advance(HOUR);
+  assert.equal(f.status().amount, 48);
+  for (const [names, cost] of [
+    [["gaia_observe"], 2],
+    [["gaia_act"], 6],
+    [["a", "b", "c", "d", "e", "f"], 9],
+    [["gaia_rest"], 0],
+  ]) {
+    const before = f.status().amount;
+    assert.ok(f.r.subject.reserveStamina(f.a, "world"));
+    assert.equal(f.status().amount, before - 6);
+    f.r.subject.settleStamina(
+      f.a,
+      names.map((name) => ({ name })),
+    );
+    assert.equal(f.status().amount, before - cost);
+  }
+  assert.ok(f.r.subject.reserveStamina(f.a, "world"));
+  f.a.subject.staminaRules = { ...rules, normalCost: 7 };
+  assert.equal(new SubjectCoordinator(f.r).checkStatus(f.a).amount, 31);
+  for (const invalid of [
+    { idleEntry: 5 },
+    { normalCost: 0 },
+    { heavyCost: 4 },
+    { lightCost: 7 },
+    { rates: { awake: 20, rest: 10 } },
+  ]) {
+    cfg.agents[0].subject.staminaRules = { ...rules, ...invalid };
+    assert.throws(() => validateConfig(cfg));
+  }
+});
+
 test("frequent reads keep the exact same recovery deadline and bounded ledger", (t) => {
   const f = setup(t, 0);
   for (let i = 1; i <= 96; i++) {
@@ -97,6 +231,9 @@ test("frequent reads keep the exact same recovery deadline and bounded ledger", 
   }
   assert.equal(f.status().amount, 8);
   assert.equal(f.status().changes.length, 1);
+  assert.equal(f.r.subject.beginOpportunity(f.a), null);
+  f.advance(96 * 60000);
+  assert.equal(f.status().amount, 24);
   assert.ok(f.r.subject.beginOpportunity(f.a));
 });
 test("a deadline crossing bedtime uses both rates and waits for wake-up", (t) => {
@@ -132,6 +269,7 @@ test("subject rest works with inbox off, starts after the turn and earns nothing
 });
 test("one atomic hold across scopes, interrupted holds refund once, duplicate actions coalesce", (t) => {
   const f = setup(t, 8);
+  f.m.setState(scope, { ...f.m.state(scope), nextCheckNote: "看花" });
   assert.ok(f.r.subject.beginOpportunity(f.a));
   assert.equal(f.r.subject.reserveStamina(f.a, "world"), false);
   assert.equal(f.status().amount, 0);
@@ -140,7 +278,8 @@ test("one atomic hold across scopes, interrupted holds refund once, duplicate ac
   assert.equal(new SubjectCoordinator(f.r).checkStatus(f.a).amount, 8);
   for (const [names, cost] of [
     [["subject_log"], 4],
-    [Array(6).fill("memory_search"), 8],
+    [Array(6).fill("memory_search"), 4],
+    [Array(6).fill("gaia_act"), 8],
     [["a", "b", "c", "d", "e", "f"], 12],
   ]) {
     f.m.setState(scope, { stamina: { amount: 50, lastRefillAt: start } });
@@ -155,7 +294,7 @@ test("one atomic hold across scopes, interrupted holds refund once, duplicate ac
 });
 for (const stage of ["setup", "not-submitted", "failed", "no-ack"]) {
   test("idle failure refunds the full hold: " + stage, async (t) => {
-    const f = setup(t, 20, () => {
+    const f = setup(t, 24, () => {
       throw Error("fixture-failure");
     });
     if (stage === "setup")
@@ -169,7 +308,7 @@ for (const stage of ["setup", "not-submitted", "failed", "no-ack"]) {
       };
     if (stage === "setup") await assert.rejects(f.wake(), /fixture-setup/);
     else await f.wake();
-    assert.equal(f.status().amount, 20);
+    assert.equal(f.status().amount, 24);
     assert.deepEqual(
       f.status().changes.map((c) => c.delta),
       [-8, 8],
@@ -203,6 +342,13 @@ test("zero stamina permits group and private replies with no fatigue hint and no
     assert.doesNotMatch(prompt, /体力|精力偏低|stamina/i);
   f.advance(HOUR);
   await f.wake();
-  assert.match(prompts.at(-1), /精力偏低/);
+  assert.equal(prompts.length, 2);
+  f.m.setState(scope, { ...f.m.state(scope), nextCheckNote: "看花" });
+  await f.wake();
+  assert.match(
+    prompts.at(-1),
+    /当前体力 10.0\/100.*预扣 8 点.*清醒每小时恢复 10 点.*休息或睡眠每小时恢复 25 点/,
+  );
+  assert.doesNotMatch(prompts.at(-1), /精力偏低/);
   assert.equal(f.status().amount, 6);
 });

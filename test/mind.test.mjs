@@ -425,7 +425,7 @@ test("subject opportunities have one per-agent budget, pause and offline gates; 
   f.runtime.clock = () => new Date(now);
   f.store
     .bind("agent-0")
-    .setState("@subject", { stamina: { amount: 10, lastRefillAt: now } });
+    .setState("@subject", { stamina: { amount: 24, lastRefillAt: now } });
   for (let n = 0; n < 10; n++)
     f.store.bind("agent-0").setState("group:" + n, {});
   f.runtime.tick();

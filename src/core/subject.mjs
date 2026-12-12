@@ -1,4 +1,4 @@
-import { ENTRY, recovery, reserve, settle } from "./stamina.mjs";
+import { recovery, reserve, settle } from "./stamina.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { dispatchWorldProposalFeedback } from "./world-proposal-dispatch.mjs";
 import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
@@ -129,7 +129,11 @@ export class SubjectCoordinator {
         // The process owns at most one autonomous turn per role. An interrupted
         // turn did not complete, even if its input was already acknowledged.
         if (subject.stamina?.pending)
-          settle(recovery(a, m, subject, runtime.now()).stamina, undefined);
+          settle(
+            recovery(a, m, subject, runtime.now()).stamina,
+            undefined,
+            a.subject.staminaRules,
+          );
         m.setState(SUBJECT, {
           ...subject,
           contacts: contacts.filter((t) => t > runtime.now() - 86400000),
@@ -190,6 +194,28 @@ export class SubjectCoordinator {
     recovery(a, m, state, this.runtime.now());
     m.setState(SUBJECT, state);
   }
+  reviewCandidates(m, now) {
+    return m.identity
+      .list("self_candidates")
+      .filter(
+        (c) =>
+          ["pending", "observing"].includes(c.status) && c.reviewAfter <= now,
+      )
+      .map((c) => c.id);
+  }
+  opportunityEntry(a, state, worldOnly = false) {
+    const { idleEntry, normalCost } = a.subject.staminaRules;
+    if (
+      !worldOnly &&
+      (state.nextCheckNote ||
+        this.pendingActivities(a.id) ||
+        this.reviewCandidates(this.memory(a.id), this.runtime.now()).length)
+    )
+      return normalCost;
+    return this.runtime.gaiaLife.hasDueSchedule(a, !worldOnly)
+      ? normalCost
+      : idleEntry;
+  }
   checkStatus(a, worldLife = false) {
     const r = this.runtime,
       now = r.now(),
@@ -198,11 +224,12 @@ export class SubjectCoordinator {
     const stamina = recovery(a, m, s, now).status();
     m.setState(SUBJECT, s);
     const worldOnly = worldLife && !this.enabled(a);
+    const entry = this.opportunityEntry(a, s, worldOnly);
     const dueAt = Math.max(
       worldOnly
         ? (m.state(WORLD).worldAutonomyAt ?? now)
         : (s.nextCheckAt ?? now + a.subject.intervalMs),
-      stamina.readyAt,
+      entry === stamina.idleEntry ? stamina.idleReadyAt : stamina.readyAt,
       stamina.restUntil,
     );
     const nextEligibleAt = sleepWindow(a.behavior, dueAt)?.end ?? dueAt;
@@ -223,11 +250,12 @@ export class SubjectCoordinator {
     else if (r.running.has(a.id + "|" + WORLD)) state = "world-running";
     else if (stamina.recoveryMode !== "awake") state = stamina.recoveryMode;
     else if (roleRest(r, a)) state = "rest-pending";
-    else if (stamina.amount < ENTRY) state = "depleted";
+    else if (stamina.amount < stamina.normalCost) state = "depleted";
     else state = nextEligibleAt > now ? "waiting" : "due";
     return {
       state,
       ...stamina,
+      entry,
       worldOnly,
       nextEligibleAt: [
         "depleted",
@@ -251,24 +279,30 @@ export class SubjectCoordinator {
     m.setState(SUBJECT, { ...state, nextCheckAt, nextCheckNote: note });
     return { nextCheckAt };
   }
-  canAct(a) {
+  canAct(a, minimum = a.subject.staminaRules.normalCost) {
     const m = this.memory(a.id),
       state = m.state(SUBJECT);
     if (state.stamina?.pending) return false;
     // The scheduler polls each second. Only a shortfall needs a projection.
     return (
       !state.stamina ||
-      state.stamina.amount >= ENTRY ||
-      recovery(a, m, state, this.runtime.now()).stamina.amount >= ENTRY
+      state.stamina.amount >= minimum ||
+      recovery(a, m, state, this.runtime.now()).stamina.amount >= minimum
     );
   }
-  reserveStamina(a, kind, update = () => {}) {
+  reserveStamina(
+    a,
+    kind,
+    minimum = a.subject.staminaRules.normalCost,
+    update = () => {},
+  ) {
     const m = this.memory(a.id);
     const apply = () => {
       const state = m.state(SUBJECT),
         now = this.runtime.now();
       const { stamina } = recovery(a, m, state, now);
-      if (!reserve(stamina, kind)) return false;
+      if (!reserve(stamina, kind, minimum, a.subject.staminaRules.normalCost))
+        return false;
       update(state, now);
       m.setState(SUBJECT, state);
       return true;
@@ -282,7 +316,11 @@ export class SubjectCoordinator {
       const state = m.state(SUBJECT);
       const current =
         this.runtime.config.agents.find((agent) => agent.id === a.id) ?? a;
-      settle(recovery(current, m, state, this.runtime.now()).stamina, calls);
+      settle(
+        recovery(current, m, state, this.runtime.now()).stamina,
+        calls,
+        a.subject.staminaRules,
+      );
       m.setState(SUBJECT, state);
     });
   }
@@ -388,21 +426,26 @@ export class SubjectCoordinator {
     if (!this.lifeHasPriority(a)) return;
     let note;
     const candidate = this.runtime.gaiaLife.begin(a, id, () =>
-      this.reserveStamina(a, "world", (state, now) => {
-        note = state.nextCheckNote;
-        const nextCheckAt = Math.max(
-          state.nextCheckAt || 0,
-          now + a.subject.intervalMs,
-        );
-        state.gaiaLifeBudget = {
-          id,
-          incomingSeq: state.lastActivitySeq || 0,
-          ...(note && { note }),
-          nextCheckAt,
-          priorNextCheckAt: state.nextCheckAt,
-        };
-        state.nextCheckAt = nextCheckAt;
-      }),
+      this.reserveStamina(
+        a,
+        "world",
+        a.subject.staminaRules.normalCost,
+        (state, now) => {
+          note = state.nextCheckNote;
+          const nextCheckAt = Math.max(
+            state.nextCheckAt || 0,
+            now + a.subject.intervalMs,
+          );
+          state.gaiaLifeBudget = {
+            id,
+            incomingSeq: state.lastActivitySeq || 0,
+            ...(note && { note }),
+            nextCheckAt,
+            priorNextCheckAt: state.nextCheckAt,
+          };
+          state.nextCheckAt = nextCheckAt;
+        },
+      ),
     );
     return candidate && { ...candidate, ...(note && { nextCheckNote: note }) };
   }
@@ -442,11 +485,16 @@ export class SubjectCoordinator {
     )
       return null;
     if (
-      !this.reserveStamina(a, "subject", (s, now) => {
-        delete s.nextCheckNote;
-        s.nextCheckAt = now + a.subject.intervalMs;
-        s.lastOpportunityAt = now;
-      })
+      !this.reserveStamina(
+        a,
+        "subject",
+        this.opportunityEntry(a, state),
+        (s, now) => {
+          delete s.nextCheckNote;
+          s.nextCheckAt = now + a.subject.intervalMs;
+          s.lastOpportunityAt = now;
+        },
+      )
     )
       return null;
     return { nextCheckNote: state.nextCheckNote };
@@ -1021,7 +1069,7 @@ export class SubjectCoordinator {
         continue;
       }
       if (s.nextCheckAt > now) continue;
-      if (!this.canAct(a)) continue;
+      if (!this.canAct(a, this.opportunityEntry(a, s))) continue;
       // Busy chats outpace one batch an hour; reading the oldest first left
       // free time a day behind. Show the newest and let older rows be skipped.
       const activities = m.db
@@ -1031,13 +1079,7 @@ export class SubjectCoordinator {
         .all(a.id, s.activityCursor || 0)
         .reverse();
       const pending = this.pendingActivities(a.id);
-      const candidates = m.identity
-        .list("self_candidates")
-        .filter(
-          (c) =>
-            ["pending", "observing"].includes(c.status) && c.reviewAfter <= now,
-        )
-        .map((c) => c.id);
+      const candidates = this.reviewCandidates(m, now);
       r.trackJob(
         r.wake(a.id, SUBJECT, {
           reasons: [

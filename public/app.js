@@ -1782,7 +1782,7 @@ async function operate(kind, id) {
       const row = document.createElement("fieldset");
       row.className = "wide";
       row.innerHTML = `<legend>${esc(resident.name)}</legend>
-      <p class="hint">${bound ? "化身已在场" : "化身未在场"} · ${life ? esc(subjectCheckStates[state] || state) : "自主生活关闭"} · 体力 ${esc(Math.floor(stamina.amount))} / 100 · 每小时恢复 ${esc(stamina.ratePerHour)} 点</p>
+      <p class="hint">${bound ? "化身已在场" : "化身未在场"} · ${life ? esc(subjectCheckStates[state] || state) : "自主生活关闭"} · 体力 ${esc(staminaAmount(stamina.amount))} / 100 · 每小时恢复 ${esc(stamina.ratePerHour)} 点</p>
       <label>参与方式<select name="access-${esc(id)}"></select></label>
       <label><input type="checkbox" name="life-${esc(id)}" ${life ? "checked" : ""}>允许世界事件唤醒主人格</label>
       <label>精力档位<select name="tier-${esc(id)}"></select></label>
@@ -1796,8 +1796,17 @@ async function operate(kind, id) {
       const [accessField, tierField] = row.querySelectorAll("select");
       for (const [value, label] of options)
         accessField.add(new Option(label, value, false, value === access));
+      if (resident.customRates)
+        tierField.add(new Option("保留自定义速度", "custom", true, true));
       for (const [value, label] of staminaTiers)
-        tierField.add(new Option(label, value, false, value === staminaTier));
+        tierField.add(
+          new Option(
+            label,
+            value,
+            false,
+            !resident.customRates && value === staminaTier,
+          ),
+        );
       fields.append(row);
     }
     $("#editor").showModal();
@@ -2554,7 +2563,10 @@ $("#edit-form").onsubmit = (e) => {
         const edit = { id };
         if (access !== resident.access) edit.access = access;
         if (life !== resident.life) edit.life = life;
-        if (staminaTier !== resident.staminaTier)
+        if (
+          staminaTier !==
+          (resident.customRates ? "custom" : resident.staminaTier)
+        )
           edit.staminaTier = staminaTier;
         if (Object.keys(edit).length > 1) residents.push(edit);
       }
