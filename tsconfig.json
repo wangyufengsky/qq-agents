@@ -10,6 +10,7 @@
     "skipLibCheck": true
   },
   "include": [
+    ".githooks/cleanup.mjs",
     "src/core/sqlite-transaction.mjs",
     "src/core/world-proposal.mjs",
     "src/home/world-proposal-geometry.mjs",

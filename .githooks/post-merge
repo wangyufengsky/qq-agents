@@ -1,0 +1,6 @@
+#!/bin/sh
+# Never delete files or turn a successful merge into a failed checkout.
+if [ "$(git symbolic-ref -q HEAD)" = refs/heads/main ]; then
+  node .githooks/cleanup.mjs --summary || echo "开发空间检查失败，请手动复核" >&2
+fi
+exit 0
