@@ -3299,6 +3299,37 @@ a.pill {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.stamina-options {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.stamina-options label {
+  flex: 1;
+  min-width: 140px;
+}
+.stamina-options button {
+  align-self: end;
+  margin-bottom: 12px;
+}
+.stamina-preview {
+  font-size: 14px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+  background: var(--fill-1);
+  border-left: 3px solid var(--brand);
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+}
+.stamina-preview.invalid {
+  border-color: #d68a2c;
+}
+@media (max-width: 640px) {
+  #stamina-form .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .stamina.fast {
   --bar: var(--cyan);
 }

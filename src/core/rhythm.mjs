@@ -272,7 +272,12 @@ export function refreshRhythm(runtime, before, after) {
     const changed = policy(old) !== policy(agent);
     if (
       old &&
-      (changed || old.subject.staminaTier !== agent.subject.staminaTier)
+      (changed ||
+        old.subject.staminaTier !== agent.subject.staminaTier ||
+        old.subject.staminaRules.rates?.awake !==
+          agent.subject.staminaRules.rates?.awake ||
+        old.subject.staminaRules.rates?.rest !==
+          agent.subject.staminaRules.rates?.rest)
     )
       runtime.subject.refill(old);
     const cleared =

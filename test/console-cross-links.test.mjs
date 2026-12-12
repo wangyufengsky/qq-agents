@@ -564,7 +564,7 @@ test("home shows the stamina recovery deadline and each operational state", asyn
   });
   const memory = f.store.bind(a.id);
   const nextCheckAt = T0 - 3600000;
-  const nextEligibleAt = T0 + 48 * 60000;
+  const nextEligibleAt = T0 + 144 * 60000;
   memory.setState("@subject", {
     nextCheckAt,
     stamina: { amount: 0, lastRefillAt: T0 },
@@ -582,9 +582,22 @@ test("home shows the stamina recovery deadline and each operational state", asyn
     'homeData = responseHome; homeRoleCard(find("agents", "agent-0"))',
     sandbox,
   );
-  assert.match(html, /暂停自主活动 · 预计 .+ 恢复可行动/);
+  assert.equal(card.freeTimeCheck.readyAt, T0 + 48 * 60000);
+  assert.match(html, /暂停自主活动 · 预计 .+ 恢复到 8 点.*空闲检查需 24 点/);
   assert.doesNotMatch(html, /即将开始/);
   assert.match(html, /体力 0 \/ 100/);
+  Object.assign(card.freeTimeCheck, {
+    amount: 3.68,
+    state: "waiting",
+    changes: [{ kind: "rest-choice", at: T0, delta: 0 }],
+  });
+  const bar = vm.runInContext(
+    "staminaBar(responseHome.agents[0].freeTimeCheck)",
+    sandbox,
+  );
+  assert.match(bar, /体力 3.6 \/ 100/);
+  assert.match(bar, /决定休息 · 消耗 0 点/);
+  assert.match(bar, /10 点\/小时/);
   for (const [state, label] of Object.entries({
     running: "正在空闲思考",
     "world-running": "正在世界活动中",

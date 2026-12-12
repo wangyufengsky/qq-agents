@@ -199,11 +199,16 @@ test("three residents share a bounded world across contention, rest, budget and 
     const m = store.bind(id);
     m.setState(subject, {
       ...m.state(subject),
-      stamina: { amount: id === first ? 10 : 20, lastRefillAt: now },
+      // One observation leaves the first resident below 8. The others can afford two.
+      stamina: { amount: id === first ? 10 : 12, lastRefillAt: now },
     });
   }
   await dispatch(runtime);
   assert.deepEqual(Object.values(submissions), [1, 1, 1]);
+  assert.deepEqual(
+    roles.map((id) => store.bind(id).state(subject).stamina.amount),
+    [6, 8, 8],
+  );
   assert.ok(roleRest(runtime, runtime.agent(resting)));
   const experience = (mem, id, seq) =>
     mem.db

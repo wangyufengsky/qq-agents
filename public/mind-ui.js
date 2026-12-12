@@ -229,7 +229,7 @@ function selfMarkup(a, data) {
 // stand, then the settings. Both of the latter fold, their state on the
 // title line.
 function subjectMarkup(a, data) {
-  return `${staminaBar(data.subject.checkStatus)}${subjectLogMarkup(data.subject)}${subjectNotebook(a, data.subject)}${subjectStatusMarkup(data.subject)}${subjectFormMarkup(a)}`;
+  return `${staminaBar(data.subject.checkStatus)}${subjectLogMarkup(data.subject)}${subjectNotebook(a, data.subject)}${subjectStatusMarkup(data.subject)}${staminaSettings(a)}${subjectFormMarkup(a)}`;
 }
 const proposalLabels = {
   contact: "联系",
@@ -365,15 +365,31 @@ const staminaTiers = [
   ["energetic", "充沛"],
 ];
 const staminaHelp =
-  "体力只用于空闲思考和世界自主活动，休息或睡眠恢复更快，真人聊天不扣体力。";
+  "精力档位调整恢复速度。需要自定速度、例行检查门槛或行动消耗，可在该角色的「主人格」页打开「体力设置」。";
+function staminaAmount(amount) {
+  // Rounding up would show 8 or 24 just before the actual threshold.
+  return Math.floor(amount * 10) / 10;
+}
 function staminaBar(s) {
   if (!s) return '<span class="hint">正在读取体力</span>';
-  const amount = Math.floor(s.amount);
+  const amount = staminaAmount(s.amount);
+  const last = s.changes?.findLast(({ kind }) =>
+    ["subject", "world", "rest-choice"].includes(kind),
+  );
+  const recent = s.pending
+    ? `本轮预扣 ${s.held} 点，结束后结算`
+    : last &&
+      (last.kind === "rest-choice"
+        ? "决定休息 · 消耗 0 点"
+        : (last.kind === "subject" ? "上次空闲行动" : "上次世界活动") +
+          " · 消耗 " +
+          +Math.abs(last.delta).toFixed(2) +
+          " 点");
   const fast = s.recoveryMode !== "awake";
-  const mode = amount === 100 ? "已满" : fast ? "加速恢复" : "自然恢复中";
+  const mode = amount === 100 ? "已满" : fast ? "休息恢复中" : "自然恢复中";
   let label = subjectCheckStates[s.state] || "等待调度";
   if (s.state === "depleted")
-    label += " · 预计 " + mindClock(s.nextEligibleAt) + " 恢复可行动";
+    label += " · 预计 " + mindClock(s.readyAt) + ` 恢复到 ${s.normalCost} 点`;
   if (s.state === "waiting") {
     const minutes = Math.ceil((s.nextEligibleAt - s.lastRefillAt) / 60000);
     label =
@@ -383,9 +399,21 @@ function staminaBar(s) {
       minutes +
       " 分钟后";
   }
+  if (
+    ["depleted", "waiting"].includes(s.state) &&
+    s.entry === s.idleEntry &&
+    s.idleEntry > s.normalCost &&
+    amount < s.idleEntry
+  ) {
+    label +=
+      ` · 空闲检查需 ${s.idleEntry} 点` +
+      (s.state === "depleted"
+        ? "，最早 " + mindClock(s.nextEligibleAt)
+        : `，有事时 ${s.normalCost} 点`);
+  }
   if (["resting", "sleeping"].includes(s.state))
     label += " · 至 " + mindClock(s.restUntil);
-  return `<div class="stamina${fast ? " fast" : s.state === "depleted" ? " low" : ""}"><div><strong>体力 ${amount} / 100</strong><span>${mode}${amount < 100 ? " · " + esc(s.ratePerHour) + " 点/小时" : ""}</span></div><progress aria-label="体力" value="${esc(s.amount)}" max="100"></progress><span>${esc(label)}</span></div>`;
+  return `<div class="stamina${fast ? " fast" : s.state === "depleted" ? " low" : ""}"><div><strong>体力 ${amount} / 100</strong><span>${mode}${amount < 100 ? " · " + esc(s.ratePerHour) + " 点/小时" : ""}</span></div><progress aria-label="体力" value="${esc(s.amount)}" max="100"></progress><span>${esc(label)}</span>${recent ? "<span>" + esc(recent) + "</span>" : ""}</div>`;
 }
 function subjectStatusMarkup(subject) {
   const checkStatus = subject.checkStatus,
@@ -402,7 +430,7 @@ function subjectStatusMarkup(subject) {
     .join("");
   const summary = [
     subjectCheckStates[checkStatus.state] || checkStatus.state,
-    `体力 ${Math.floor(checkStatus.amount)} / 100`,
+    `体力 ${staminaAmount(checkStatus.amount)} / 100`,
     checkStatus.nextEligibleAt
       ? `下次最早 ${mindClock(checkStatus.nextEligibleAt)}`
       : "",
@@ -412,6 +440,7 @@ function subjectStatusMarkup(subject) {
   const kinds = {
     subject: "空闲行动",
     world: "世界活动",
+    "rest-choice": "决定休息",
     reserved: "活动预扣",
     awake: "自然恢复",
     rest: "休息恢复",
@@ -422,7 +451,7 @@ function subjectStatusMarkup(subject) {
     .reverse()
     .map(
       ({ kind, at, delta }) =>
-        `<li>${mindAt(at)} ${esc(kinds[kind])} <b>${delta > 0 ? "+" : ""}${Math.abs(delta) < 0.005 ? "&lt;0.01" : +delta.toFixed(2)}</b></li>`,
+        `<li>${mindAt(at)} ${esc(kinds[kind])} <b>${delta > 0 ? "+" : ""}${delta === 0 ? "0 点" : Math.abs(delta) < 0.005 ? "&lt;0.01" : +delta.toFixed(2)}</b></li>`,
     )
     .join("");
   return mindFold(
@@ -432,6 +461,118 @@ function subjectStatusMarkup(subject) {
     { summary: esc(summary) },
   );
 }
+const staminaPresets = {
+  relaxed: { awake: 4, rest: 10 },
+  balanced: { awake: 10, rest: 25 },
+  energetic: { awake: 14, rest: 35 },
+};
+function staminaPreview({ awake, rest, normalCost, idleEntry }) {
+  const minutes = (points, rate) => Math.ceil((60 * points) / rate);
+  return `从 0 点开始，清醒 ${minutes(normalCost, awake)} 分钟可处理来信，${minutes(idleEntry, awake)} 分钟可做例行检查。休息时约 ${minutes(idleEntry, rest)} 分钟恢复到 ${idleEntry} 点。`;
+}
+function staminaSettings(a) {
+  const { staminaTier, staminaRules: r } = a.subject;
+  const rates = r.rates ?? staminaPresets[staminaTier];
+  const slider = (name, label, value) =>
+    range(name, label, value, { min: 1, max: 100, step: 1, unit: " 点" });
+  return mindFold(
+    "stamina-settings",
+    "体力设置",
+    `<form id="stamina-form">
+    <p class="hint">设置只对 ${esc(a.name)} 生效。主人格和星屿共用 100 点体力，决定休息和回复真人聊天都免费。</p>
+    <div class="stamina-options">${select("staminaTier", "恢复预设", r.rates ? "custom" : staminaTier, [...staminaTiers, ["custom", "自定义"]])}<button type="button" class="ghost" id="stamina-defaults">恢复推荐值</button></div>
+    <div class="form-grid">
+    ${slider("awake", "清醒每小时恢复", rates.awake)}
+    ${slider("rest", "休息或睡眠每小时恢复", rates.rest)}
+    ${slider("idleEntry", "例行检查所需体力", r.idleEntry)}
+    ${slider("normalCost", "常规行动消耗（也是有事时的门槛）", r.normalCost)}
+    ${slider("lightCost", "轻量查看、只记日志或无行动", r.lightCost)}
+    ${slider("heavyCost", "复杂行动（含非轻量操作的 6 种以上工具）", r.heavyCost)}
+    </div>
+    <p class="stamina-preview" id="stamina-preview" aria-live="polite">${esc(staminaPreview({ ...rates, ...r }))}</p>
+    <p class="hint">回合开始时预扣常规消耗，结束后按实际行动结算。降低门槛或加快恢复可能增加模型调用。新费用从下一轮生效。</p>
+    <button class="primary">保存体力设置</button></form>`,
+    {
+      summary: esc(
+        `清醒 ${rates.awake} · 休息 ${rates.rest} 点/小时 · 例行检查 ${r.idleEntry} 点`,
+      ),
+    },
+  );
+}
+function bindStamina(a) {
+  const form = $("#stamina-form"),
+    tier = $("#stamina-form select"),
+    preview = $("#stamina-preview");
+  const values = () =>
+    Object.fromEntries(
+      Array.from(form.querySelectorAll("input[data-range]"), (el) => [
+        el.dataset.range,
+        Number(el.value),
+      ]),
+    );
+  function refresh() {
+    const v = values();
+    const problem =
+      v.rest < v.awake
+        ? "休息恢复速度不能低于清醒时。"
+        : v.lightCost > v.normalCost || v.normalCost > v.heavyCost
+          ? "请让轻量消耗 ≤ 常规消耗 ≤ 复杂消耗。"
+          : v.idleEntry < v.normalCost
+            ? "例行检查门槛不能低于常规消耗。"
+            : "";
+    preview.textContent = problem || staminaPreview(v);
+    preview.classList.toggle("invalid", Boolean(problem));
+    form.querySelector("button.primary").disabled = Boolean(problem);
+    return !problem;
+  }
+  function apply(settings) {
+    for (const [key, value] of Object.entries(settings)) {
+      const el = form.querySelector(`[data-range="${key}"]`);
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    refresh();
+  }
+  form.oninput = (e) => {
+    if (!e.target.dataset.range) return;
+    if (["awake", "rest"].includes(e.target.dataset.range))
+      tier.value = "custom";
+    refresh();
+  };
+  tier.onchange = () => {
+    const preset = tier.value;
+    if (preset !== "custom") {
+      apply(staminaPresets[preset]);
+      tier.value = preset;
+    }
+  };
+  $("#stamina-defaults").onclick = () => {
+    apply({
+      ...staminaPresets.balanced,
+      idleEntry: 24,
+      normalCost: 8,
+      lightCost: 4,
+      heavyCost: 12,
+    });
+    tier.value = "balanced";
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!refresh()) return;
+    action(async () => {
+      const next = structuredClone(config);
+      const subject = next.agents.find((x) => x.id === a.id).subject;
+      const { awake, rest, ...rules } = values();
+      if (tier.value === "custom") rules.rates = { awake, rest };
+      else subject.staminaTier = tier.value;
+      subject.staminaRules = rules;
+      await api("/api/config", { config: next, revision }, "PUT");
+      await load();
+      notice("体力设置已生效，已有体力和当前回合保留");
+    });
+  };
+}
+
 function subjectFormMarkup(a) {
   const p = a.subject,
     enabled = p.enabled || a.behavior.proactive.enabled,
@@ -447,7 +588,7 @@ function subjectFormMarkup(a) {
   return mindFold(
     "subject-settings",
     "空闲时间设置与联系范围",
-    `<form id="subject-form"><div class="form-grid">${check("enabled", "启用主体空闲思考", enabled)}${check("inboxEnabled", "允许会话提议与递话", p.inboxEnabled)}${check("subjectVideo", "允许主人格自主看公开 B 站视频", p.readTools?.includes("video_read"))}${check("owners", "允许主动联系主人", p.owners)}${check("peers", "允许主动联系同伴角色", p.peers)}${ids("groups", "明确启用的群", p.groups, { kind: "group" })}${ids("users", "额外启用的私聊", p.users, { kind: "person", hint: "联系范围还受回复白名单约束。" })}</div><p class="hint">${esc(agentForm.videoHint(backend, a.model || backend?.model, a.apps, true))}</p><div class="form-grid">${input("interval", "检查间隔（分钟）", p.intervalMs / 60000, 'type="number" min="1" required')}${select("staminaTier", "精力档位", p.staminaTier, staminaTiers)}${input("contacts", "24 小时主动联系上限", p.maxContactsPerDay, 'type="number" min="1" required')}${range("toolCalls", "每次空闲时间最多调用工具数", p.maxToolCallsPerTurn ?? 8, { min: 1, max: 30, step: 1, unit: " 个" })}${input("cooldown", "联系冷却（分钟）", p.contactCooldownMs / 60000, 'type="number" min="1" required')}${input("unanswered", "未回应冷却（小时）", p.unansweredCooldownMs / 3600000, 'type="number" min="1" required')}</div><p class="hint">${staminaHelp}</p>${advanced("离线与勿扰时", `${check("offlineReview", "离线时允许内部回顾", p.offlineReview)}${check("reviewInSilence", "勿扰期间允许内部回顾", p.reviewInSilence)}`)}<p class="hint">全局暂停会阻止模型检查；每次空闲时间结束，主体会用日志记下做了什么或为什么休息。仅修改检查间隔和精力档位会立即生效，保留连接与当前回合；修改权限或联系范围会结束该角色当前的回合，QQ 连接不受影响。</p><button class="primary">保存空闲时间设置</button></form>`,
+    `<form id="subject-form"><div class="form-grid">${check("enabled", "启用主体空闲思考", enabled)}${check("inboxEnabled", "允许会话提议与递话", p.inboxEnabled)}${check("subjectVideo", "允许主人格自主看公开 B 站视频", p.readTools?.includes("video_read"))}${check("owners", "允许主动联系主人", p.owners)}${check("peers", "允许主动联系同伴角色", p.peers)}${ids("groups", "明确启用的群", p.groups, { kind: "group" })}${ids("users", "额外启用的私聊", p.users, { kind: "person", hint: "联系范围还受回复白名单约束。" })}</div><p class="hint">${esc(agentForm.videoHint(backend, a.model || backend?.model, a.apps, true))}</p><div class="form-grid">${input("interval", "检查间隔（分钟）", p.intervalMs / 60000, 'type="number" min="1" required')}${input("contacts", "24 小时主动联系上限", p.maxContactsPerDay, 'type="number" min="1" required')}${range("toolCalls", "每次空闲时间最多调用工具数", p.maxToolCallsPerTurn ?? 8, { min: 1, max: 30, step: 1, unit: " 个" })}${input("cooldown", "联系冷却（分钟）", p.contactCooldownMs / 60000, 'type="number" min="1" required')}${input("unanswered", "未回应冷却（小时）", p.unansweredCooldownMs / 3600000, 'type="number" min="1" required')}</div>${advanced("离线与勿扰时", `${check("offlineReview", "离线时允许内部回顾", p.offlineReview)}${check("reviewInSilence", "勿扰期间允许内部回顾", p.reviewInSilence)}`)}<p class="hint">全局暂停会阻止模型检查；每次空闲时间结束，主体会用日志记下做了什么或为什么休息。仅修改检查间隔会立即生效，保留连接与当前回合；修改权限或联系范围会结束该角色当前的回合，QQ 连接不受影响。</p><button class="primary">保存空闲时间设置</button></form>`,
     { summary: esc(summary) },
   );
 }
@@ -647,7 +788,6 @@ function bindSubject(a) {
         offlineReview: f.has("offlineReview"),
         reviewInSilence: f.has("reviewInSilence"),
         intervalMs: Number(f.get("interval")) * 60000,
-        staminaTier: f.get("staminaTier"),
         maxToolCallsPerTurn: Number(f.get("toolCalls")),
         maxContactsPerDay: Number(f.get("contacts")),
         contactCooldownMs: Number(f.get("cooldown")) * 60000,
@@ -730,6 +870,7 @@ async function renderMind() {
   } else if (view === "subject") {
     body.innerHTML = subjectMarkup(a, data);
     bindSubject(a);
+    bindStamina(a);
     bindSubjectNotebook(a, data.subject);
     fillIds(body, a.id);
   } else if (view === "intents") {

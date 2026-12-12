@@ -171,7 +171,8 @@ test("subject status shows recovery and the real offline gate", async (t) => {
   const before = m.state("@subject");
   let data = await f.api("/api/mind?agentId=agent-0");
   assert.equal(data.subject.checkStatus.state, "depleted");
-  assert.equal(data.subject.checkStatus.nextEligibleAt, now + 48 * 60000);
+  assert.equal(data.subject.checkStatus.readyAt, now + 48 * 60000);
+  assert.equal(data.subject.checkStatus.nextEligibleAt, now + 144 * 60000);
   assert.equal(data.subject.checkStatus.amount, 0);
   assert.match(await render(f), /暂停自主活动/);
   f.runtime.transports.get("qq-0").close();
@@ -198,6 +199,7 @@ test("changing tier preserves connection, old history and earned stamina", async
   m.setState("@subject", {
     checks: [now - 7200000],
     stamina: { amount: 10, lastRefillAt: now },
+    nextCheckNote: "看花",
     lastOpportunityAt: now - 7200000,
     nextCheckAt: now - 3600000,
   });
@@ -225,7 +227,57 @@ test("changing tier preserves connection, old history and earned stamina", async
   assert.equal(calls, 1);
   const data = await f.api("/api/mind?agentId=agent-0");
   assert.equal(data.subject.checkStatus.state, "depleted");
-  assert.equal(data.subject.checkStatus.nextEligibleAt, now + 3600000);
+  assert.equal(data.subject.checkStatus.nextEligibleAt, now + 108 * 60000);
+});
+
+test("a stamina edit checkpoints old recovery and keeps the running turn's original price", async (t) => {
+  const cfg = config(1);
+  cfg.agents[0].subject.enabled = true;
+  const entered = Promise.withResolvers(),
+    finish = Promise.withResolvers();
+  const f = await consoleFixture(t, {
+    cfg,
+    run: async () => {
+      entered.resolve();
+      await finish.promise;
+    },
+  });
+  t.after(() => finish.resolve());
+  let now = Date.UTC(2026, 1, 3, 12);
+  const r = f.runtime;
+  r.clock = () => new Date(now);
+  const m = f.store.bind("agent-0");
+  m.setState("@subject", {
+    nextCheckAt: now,
+    stamina: { amount: 40, lastRefillAt: now },
+  });
+  const job = r.runTurn("agent-0", "@subject", {
+    reasons: [{ reason: "subject-opportunity" }],
+  });
+  await entered.promise;
+  now += 3600000;
+  const next = structuredClone(r.config);
+  next.agents[0].subject.staminaRules = {
+    idleEntry: 30,
+    lightCost: 3,
+    normalCost: 6,
+    heavyCost: 10,
+    rates: { awake: 16, rest: 36 },
+  };
+  const result = await f.api(
+    "/api/config",
+    { config: next, revision: f.configStore.revision },
+    "PUT",
+  );
+  assert.equal(result.reconnectRequired, false);
+  assert.equal(m.state("@subject").stamina.amount, 42);
+  finish.resolve();
+  await job;
+  assert.equal(m.state("@subject").stamina.amount, 46);
+  now += 3600000;
+  const check = (await f.api("/api/mind?agentId=agent-0")).subject.checkStatus;
+  assert.equal(check.amount, 62);
+  assert.equal(check.entry, 30);
 });
 
 test("interval changes recompute due time while current model work and permissions remain intact", async (t) => {

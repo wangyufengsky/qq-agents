@@ -28,7 +28,7 @@ const ref = z.uuid();
 const privateCatalogue = {
   gaia_rest: {
     description:
-      "为自己的世界会话设置休息时间（分钟）。休息加速恢复体力，不发表消息。",
+      "为自己的世界会话设置休息时间（分钟）。只决定休息不消耗体力，同轮其他行动照常结算。休息加速恢复体力，不发表消息。",
     schema: gaiaRestInputSchema,
   },
   [DESKTOP_SCREEN_VIEW]: {
@@ -397,13 +397,13 @@ export class WorldResidents {
         notices.length ||
         hasRoomKnocks ||
         life;
+      const routine =
+        !hasSignals && !explicitWake && !feedback && !proposed && !subjectMail;
+      if (routine && !autonomous) continue;
+      const idle = routine && !r.gaiaLife.hasDueSchedule(agent, false);
       if (
-        !hasSignals &&
-        !explicitWake &&
-        !autonomous &&
-        !feedback &&
-        !proposed &&
-        !subjectMail
+        idle &&
+        !r.subject.canAct(agent, agent.subject.staminaRules.idleEntry)
       )
         continue;
       const limit = policy.maxTurns;
@@ -426,6 +426,7 @@ export class WorldResidents {
         presence,
         local: explicitWake ? local : undefined,
         useSharedModelBudget,
+        idle,
         heard: heard.map(({ wakePlan: _wakePlan, ...item }) => item),
         arrivals,
         notices,

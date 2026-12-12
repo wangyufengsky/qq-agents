@@ -33,6 +33,21 @@ async function setup(t, cfg) {
   return { runtime, request, update };
 }
 
+test("membership keeps custom rates until a preset is selected and leaves prices alone", async (t) => {
+  const cfg = config(1);
+  const a = cfg.agents[0];
+  a.subject.staminaRules.rates = { awake: 11, rest: 32 };
+  a.subject.staminaRules.idleEntry = 32;
+  const { runtime, update } = await setup(t, cfg);
+  const view = await update([{ id: a.id, access: "observe" }]);
+  assert.equal(view.residents[0].customRates, true);
+  assert.equal(view.residents[0].stamina.ratePerHour, 11);
+  const changed = await update([{ id: a.id, staminaTier: "balanced" }]);
+  assert.equal(changed.residents[0].customRates, false);
+  assert.equal(changed.residents[0].stamina.ratePerHour, 10);
+  assert.equal(runtime.agent(a.id).subject.staminaRules.idleEntry, 32);
+});
+
 test("console selections use the real world tools and grant only explicitly selected life work", async (t) => {
   const { runtime, request, update } = await setup(t, config(2));
   const [a, b] = runtime.config.agents.map((r) => r.id);

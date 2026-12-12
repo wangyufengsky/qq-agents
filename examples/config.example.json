@@ -162,7 +162,13 @@
       "paused": true,
       "subject": {
         "inboxEnabled": false,
-        "staminaTier": "balanced"
+        "staminaTier": "balanced",
+        "staminaRules": {
+          "idleEntry": 24,
+          "lightCost": 4,
+          "normalCost": 8,
+          "heavyCost": 12
+        }
       },
       "home": {
         "enabled": false,
@@ -318,7 +324,13 @@
       "paused": true,
       "subject": {
         "inboxEnabled": false,
-        "staminaTier": "balanced"
+        "staminaTier": "balanced",
+        "staminaRules": {
+          "idleEntry": 24,
+          "lightCost": 4,
+          "normalCost": 8,
+          "heavyCost": 12
+        }
       },
       "home": {
         "enabled": false,
