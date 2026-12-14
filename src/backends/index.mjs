@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CodexRpc } from "../../vendor/local-bridge/codex-rpc.mjs";
-import { NodeApiClient } from "../../vendor/dsh-qq/dsh-client.js";
+import { createDshClient } from "./dsh-desktop.mjs";
 import { buildChildEnv } from "../core/child-env.mjs";
 import { resolveDshInstance } from "./dsh-discovery.mjs";
 import { CodexBackend } from "./codex.mjs";
@@ -60,11 +60,7 @@ export class BackendRegistry {
   ) {
     if (config.type === "dsh") {
       const client = async () =>
-        new NodeApiClient(
-          (await discoverDsh(config, reservedEndpoint)).url,
-          30000,
-          {},
-        );
+        createDshClient(await discoverDsh(config, reservedEndpoint), root);
       const runner = nativeProjectWorkRunner(
         "local-dsh",
         async (cwd) =>

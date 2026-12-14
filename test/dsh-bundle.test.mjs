@@ -71,3 +71,67 @@ test("DSH bundle points only to the data directory's private derived relay crede
       0o600,
     );
 });
+
+test("optional desktop pairing panel requires explicit owner action on one matching local ticket", async (t) => {
+  const { runInNewContext } = await import("node:vm");
+  const out = path.join(temp(t), "panel");
+  execFileSync(process.execPath, ["scripts/dsh-pair-ui.mjs", "--out", out]);
+  let factory, Panel;
+  runInNewContext(fs.readFileSync(path.join(out, "client.js"), "utf8"), {
+    window: { __ModuleLoader__: { load: (m) => (factory = m.factory) } },
+    dshDesktop: {},
+    AbortSignal,
+  });
+  const code = "ABCDEFGH",
+    decisions = [];
+  const react = {
+    createElement: (tag, props, ...children) => ({ tag, props, children }),
+    useState: (v) => [v === "" ? code : v, () => {}],
+    useRef: () => ({ current: false }),
+  };
+  const row = {
+    code,
+    id: "one",
+    sourceIp: "127.0.0.1",
+    authority: "http://127.0.0.1:1234",
+    expiresInMs: 5000,
+  };
+  let requests = [row];
+  const scope = {
+    slots: {
+      inject: (_, fn) => fn(),
+      register: (_, component) => (Panel = component),
+    },
+    remote: {
+      remoteConnection: {
+        pairingRequests: async () => ({ ok: true, value: { requests } }),
+        decidePairing: async (id, d) => {
+          decisions.push([id, d]);
+          return { ok: true, value: d === "allow" ? "approved" : "denied" };
+        },
+      },
+    },
+  };
+  factory(() => react).apply({ inject: (_, fn) => fn(scope) });
+  const [deny, approve] = Panel().children.find(
+    (c) => c.tag === "div",
+  ).children;
+  await approve.props.onClick({ isTrusted: false });
+  for (const invalid of [
+    [row, row],
+    [{ ...row, sourceIp: "192.0.2.1" }],
+    [{ ...row, code: "ZZZZZZZZ" }],
+    [{ ...row, expiresInMs: 0 }],
+  ]) {
+    requests = invalid;
+    await approve.props.onClick({ isTrusted: true });
+  }
+  assert.deepEqual(decisions, []);
+  requests = [row];
+  await approve.props.onClick({ isTrusted: true });
+  await deny.props.onClick({ isTrusted: true });
+  assert.deepEqual(decisions, [
+    ["one", "allow"],
+    ["one", "deny"],
+  ]);
+});

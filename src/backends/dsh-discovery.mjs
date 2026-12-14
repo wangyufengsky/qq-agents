@@ -14,7 +14,7 @@ const exec = promisify(execFile);
 /**
  * @typedef {{pid: number | null | undefined, url: string}} DshListener
  * @typedef {{id: string, label: string, url: string, pid: number | null,
- *   startedAt?: unknown, home?: string, followsRestart: boolean}} DshCandidate
+ *   pairing?: boolean, authorityId?: string, ownerEpoch?: number, startedAt?: unknown, home?: string, followsRestart: boolean}} DshCandidate
  */
 /** @param {string} text */
 export function parseDshListeners(text) {
@@ -77,6 +77,66 @@ export function localDshUrl(value) {
     throw Error("DSH_ENDPOINT_INVALID");
   return u.origin;
 }
+// A cached client can outlive the listener. Never send its credential to a reused port.
+/** @param {DshCandidate} host */
+export async function assertDesktopOwner(host) {
+  try {
+    if (!host.home || !host.pid) throw Error();
+    const dir = path.join(host.home, "plugins", "dsh-relay", "desktop");
+    const [endpoint, status] = await Promise.all([
+      json(path.join(dir, "relay-endpoint.json")),
+      json(path.join(dir, "relay-status.json")),
+    ]);
+    if (
+      status.state !== "ready" ||
+      status.profile !== "desktop" ||
+      status.ownerPid !== host.pid ||
+      status.processStartedAt !== host.startedAt ||
+      localDshUrl(endpoint.hostWebUrl) !== host.url ||
+      path.resolve(status.dshHome) !== path.resolve(host.home) ||
+      ![endpoint, status].every(
+        (x) =>
+          x.mode === "embedded" &&
+          x.authorityId === host.authorityId &&
+          x.ownerEpoch === host.ownerEpoch,
+      )
+    )
+      throw Error();
+    process.kill(host.pid, 0);
+  } catch {
+    throw Error("DSH_INSTANCE_UNAVAILABLE");
+  }
+}
+
+// Only a verified desktop descriptor can opt into the device pairing protocol.
+/** @param {string} url */
+async function pairingPage(url) {
+  const response = await fetch(url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(1500),
+    headers: { accept: "text/html" },
+  });
+  try {
+    if (
+      ![200, 401].includes(response.status) ||
+      !response.headers.get("content-type")?.startsWith("text/html") ||
+      !response.body
+    )
+      return false;
+    let page = "";
+    for await (const chunk of response.body) {
+      page += Buffer.from(chunk).toString();
+      if (page.length > 131072) return false;
+    }
+    return (
+      page.includes("<dsh-device-pairing>") &&
+      page.includes('src="./pairing/client.js"')
+    );
+  } finally {
+    await response.body?.cancel();
+  }
+}
+
 // Read published routing metadata, never Relay credentials or conversation data.
 /**
  * @param {{home?: string, list?: () => Promise<DshListener[]>,
@@ -116,11 +176,30 @@ export async function discoverDshInstances({
         endpoint.authorityId !== status.authorityId ||
         endpoint.ownerEpoch !== status.ownerEpoch ||
         path.resolve(status.dshHome || "") !== path.resolve(home) ||
-        !live.some((x) => x.pid === status.ownerPid && x.url === url) ||
-        !(await probe(url))
+        !live.some((x) => x.pid === status.ownerPid && x.url === url)
+      )
+        continue;
+      const pairing = !(await probe(url));
+      if (
+        pairing &&
+        (profile !== "desktop" ||
+          status.profile !== profile ||
+          !Number.isSafeInteger(status.ownerPid) ||
+          status.ownerPid <= 0 ||
+          !status.authorityId ||
+          typeof status.authorityId !== "string" ||
+          !Number.isSafeInteger(status.ownerEpoch) ||
+          !(await pairingPage(url)))
       )
         continue;
       result.push({
+        ...(pairing
+          ? {
+              pairing: true,
+              authorityId: status.authorityId,
+              ownerEpoch: status.ownerEpoch,
+            }
+          : {}),
         id: "relay:" + profile,
         label: "桌面 DSH · " + profile,
         url,
@@ -164,6 +243,12 @@ export function selectDshInstance(
   const binding = selectedId || config.recovery?.dshInstance;
   if (binding) {
     const selected = candidates.find((x) => x.id === binding);
+    if (
+      !selected &&
+      binding === "relay:web" &&
+      candidates.some((x) => x.pairing)
+    )
+      throw Error("DSH_SELECTION_REQUIRED");
     if (!selected) throw Error("DSH_INSTANCE_UNAVAILABLE");
     return selected;
   }
@@ -173,15 +258,16 @@ export function selectDshInstance(
       (x) =>
         x.url === /** @type {string} */ (config.baseUrl).replace(/\/$/, ""),
     );
-  if (configured) return configured;
+  if (configured && !configured.pairing) return configured;
   if (automatic && config.baseUrl) throw Error("DSH_SELECTION_REQUIRED");
-  if (candidates.length > 1) throw Error("DSH_SELECTION_REQUIRED");
+  if (candidates.length > 1 || candidates[0]?.pairing)
+    throw Error("DSH_SELECTION_REQUIRED");
   if (!candidates.length) throw Error("DSH_NOT_FOUND");
   return candidates[0];
 }
 /** @param {import("./session-contract.mjs").BackendConfig} config
  * @param {(url: string) => boolean} reserved
- * @returns {Promise<{url: string}>} */
+ * @returns {Promise<{url:string, pairing?:false} | DshCandidate>} */
 export async function resolveDshInstance(config, reserved = () => false) {
   // An explicit endpoint stays explicit until the administrator chooses an instance.
   if (!config.recovery?.dshInstance && config.baseUrl) {

@@ -31,6 +31,17 @@
 
 Codex 仍使用各角色独立的 `CODEX_HOME` 和桥接拥有的 app-server 子进程，不操作日常 Codex 应用。旧子进程延迟到达的退出/错误/输出事件不会破坏替换后的连接。
 
+## DSH 0.3 桌面配对
+
+适用于 macOS 上启用设备配对、由内嵌 Relay 发布 `relay:desktop` 的 DSH 0.3 桌面 Host。旧版 `relay:web` 继续使用原有连接与 `session/modelCatalog`。桥接不会按端口猜测绑定，也不会在自动检测时发起配对。仅使用旧版时无需操作。
+
+DSH 0.3.0-rc.2 的 Electron 窗口隐藏了浏览器的远程连接设置。没有其他已登录的所有者审批入口时，可在联调维护窗口运行 `node scripts/dsh-pair-ui.mjs --out "<新目录>"`，再通过 DSH 本地插件流程将此目录作为 `qq-agents-pairing` bundle 加入 desktop profile，按 DSH 要求重新加载。生成命令不会自行安装、改动 QQ 预设或重启应用。该页面只接受本机申请，调用 DSH 原有所有者审批接口。配对成功后如移除插件会重启 Host，请预留重新配对的入口。
+
+1. 在管理台的“AI 后端 → 选择实例”确认能看到目标 desktop。原绑定不可用且发现新版时，管理台会提示选择实例。先不要提交切换。
+2. **批准配对会授予本机桥接该 Host 的所有者权限**。仅在信任这份桥接且需要连接该 Host 时，从对应发布目录运行 `node scripts/dsh-pair.mjs --data "<桥接数据目录>"`。使用运行桥接的同一个系统用户和 DSH home。命令只在本机终端显示配对码。到 DSH 设置中的“QQ Agents 配对”输入本机配对码并手动批准，或在已登录的所有者浏览器中核对远程连接申请，一致才批准。没有审批入口、配对码不符或来源不明时按 Ctrl+C 取消。不要分享配对码、登录链接或凭据。
+3. 配对成功后，手动选择 `relay:desktop` 并恢复连接，检查提供方、模型和角色状态。切换前会请求 `models/catalog` 验证登录。切换实例会改变会话契约，旧模型会话可能归档，原有经历和投递账本保留。桌面默认模型不会覆盖桥接指定的提供方和模型。
+4. 私有文件 `credentials.dsh-desktop` 保存于桥接数据根目录，权限为 0600。不要提交或跨机器复制。身份、端口或进程变化后，旧凭据不能复用。出现 `DSH_PAIRING_REQUIRED` 时重新配对并恢复连接。停用时在 DSH 端撤销对应设备授权，并移除本机配对文件。回退到旧 Host 时显式选择原 Web 实例。
+
 ## 接口与验证
 
 `GET /api/status` 的 `backends` 提供状态快照。管理员使用 `POST /api/backend`，传 `id` 和 `action`（`check`、`recover`、`discover`、`settings`）；选择实例额外传 `candidateId`，开关传 `autoReconnect`。沿用管理员认证、Origin/Host 防护和 live 模式边界，模型工具目录不暴露这些运维接口。响应只显示归一化错误，不向管理台传递底层凭据诊断。
