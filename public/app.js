@@ -1346,6 +1346,8 @@ const backendErrors = {
   DSH_CONTEXT_WINDOW_EXCEEDED:
     "DSH 模型拒绝了超过上下文窗口的请求，本轮不会自动重试。",
   DSH_NOT_FOUND: "未找到 DSH，请先打开桌面应用，再恢复连接。",
+  DSH_PAIRING_REQUIRED:
+    "请在桥接主机运行 DSH 桌面配对命令，核对配对码并批准后恢复连接。",
   DSH_INSTANCE_UNAVAILABLE:
     "绑定的 DSH 实例尚未就绪。请等待启动完成，或选择其他实例。",
   DSH_SELECTION_REQUIRED:

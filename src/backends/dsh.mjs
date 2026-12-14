@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import { runNativeDesktop } from "./native-desktop.mjs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { NodeApiClient, unwrap } from "../../vendor/dsh-qq/dsh-client.js";
+/** @typedef {import("../../vendor/dsh-qq/dsh-client.js").NodeApiClient} NodeApiClient */
+import { unwrap } from "../../vendor/dsh-qq/dsh-client.js";
+import { createDshClient, DesktopClient } from "./dsh-desktop.mjs";
 import { resolveDshInstance } from "./dsh-discovery.mjs";
 import { ExternalTools } from "./external.mjs";
 import {
@@ -147,7 +149,7 @@ export class DshBackend {
     const base = found.url;
     if (this.reservedEndpoint(base)) throw Error("DSH_SELECTION_REQUIRED");
     this.endpoint = base;
-    this.client = new NodeApiClient(base, 30000, {});
+    this.client = createDshClient(found, this.root);
     return this.client;
   }
   /** @param {AbortSignal} [signal] */
@@ -155,7 +157,11 @@ export class DshBackend {
     const c = await this.ready();
     let response;
     try {
-      response = await c.callUnary("session.modelCatalog", {}, signal);
+      response = await c.callUnary(
+        c instanceof DesktopClient ? "models/catalog" : "session.modelCatalog",
+        {},
+        signal,
+      );
     } catch (e) {
       // The desktop app quit or moved: the remembered endpoint now fails as a
       // bare "fetch failed", which would otherwise leave as INTERNAL_ERROR.

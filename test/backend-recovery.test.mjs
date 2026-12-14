@@ -532,3 +532,30 @@ test("manual recovery waits for finalization after the model capability is gone"
     "finalizing-session",
   );
 });
+
+test("a stale desktop cannot replace the original binding or drain an active adapter", async (t) => {
+  const f = await setup(t),
+    manager = f.runtime.backendConnections;
+  const cfg = f.runtime.config.backends[0];
+  cfg.type = "dsh";
+  cfg.recovery.dshInstance = "relay:web";
+  const old = { close: async () => assert.fail("closed before pairing") };
+  f.runtime.backends.set("agent-0", old);
+  t.after(() => f.runtime.backends.delete("agent-0"));
+  manager.discover = async () => [
+    {
+      id: "relay:desktop",
+      pairing: true,
+      url: "http://127.0.0.1:9001",
+      followsRestart: true,
+    },
+  ];
+  const result = await manager.handle({
+    id: "fixture",
+    action: "recover",
+    candidateId: "relay:desktop",
+  });
+  assert.equal(result.error, "DSH_INSTANCE_UNAVAILABLE");
+  assert.equal(f.runtime.config.backends[0].recovery.dshInstance, "relay:web");
+  assert.equal(f.runtime.backends.get("agent-0"), old);
+});

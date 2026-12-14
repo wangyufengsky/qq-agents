@@ -1,3 +1,4 @@
+import { createDshClient } from "../backends/dsh-desktop.mjs";
 import { looksLikeDsh } from "../../vendor/dsh-qq/dsh-endpoint.mjs";
 import { z } from "zod";
 import { backendCapabilities } from "../backends/capabilities.mjs";
@@ -31,6 +32,7 @@ const known = new Set([
   "ANTIGRAVITY_GIT_REQUIRED",
   "ANTIGRAVITY_WORKSPACE_UNSAFE",
   "DSH_NOT_FOUND",
+  "DSH_PAIRING_REQUIRED",
   "DSH_RECOVERY_STATE_UNVERIFIED",
   "DSH_INSTANCE_UNAVAILABLE",
   "DSH_SELECTION_REQUIRED",
@@ -54,7 +56,8 @@ export const isConnectionFailure = (error) => known.has(error?.message);
 export const connectionError = (e) =>
   known.has(e?.message) ? e.message : "BACKEND_PROBE_FAILED";
 function failureState(code) {
-  return code === "CODEX_DEDICATED_LOGIN_REQUIRED" ||
+  return code === "DSH_PAIRING_REQUIRED" ||
+    code === "CODEX_DEDICATED_LOGIN_REQUIRED" ||
     code === "ANTIGRAVITY_LOGIN_REQUIRED" ||
     code === "OPENAI_AUTH_FAILED" ||
     code === "OPENAI_API_KEY_ENV_MISSING"
@@ -416,6 +419,20 @@ export class BackendConnections {
             candidateId,
             { automatic },
           );
+          // Authenticate a new desktop before draining a working backend or saving the binding.
+          if (
+            selected.pairing &&
+            candidateId &&
+            config.recovery?.dshInstance !== selected.id
+          ) {
+            const client = createDshClient(selected, r.installationRoot);
+            const catalog = await client.callUnary("models/catalog", {});
+            if (
+              !catalog.result?.ok ||
+              !Array.isArray(catalog.result.value?.groups)
+            )
+              throw Error("BACKEND_PROBE_FAILED");
+          }
         } else if (candidateId) throw Error("BACKEND_RECOVERY_FAILED");
         if (
           automatic &&
