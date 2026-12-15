@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 发布 QQ Agents 0.7.1
+
+本次同步应用和锁文件版本，修复新版 Codex 启动和世界会话工具重复声明问题，支持 DSH 0.3 桌面配对，并调整自主活动的体力消耗。从 0.7.0 升级无需迁移数据库。切换到桌面实例需手动配对，回退到 0.7.0 时请恢复配套的旧配置。
+
 ### 修复新版 Codex 专用进程启动失败（[#572](https://github.com/wangyufengsky/qq-agents/pull/572)）
 
 新版 Codex CLI 会拒绝旧的本机图片读取开关，导致角色后端断开。启动和会话配置统一使用 `features.view_image=false`，继续禁止原生图片读取。无需迁移数据或重新登录，兼容性检查见[后端恢复](docs/BACKEND-RECOVERY.md)。
