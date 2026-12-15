@@ -31,6 +31,8 @@
 
 Codex 仍使用各角色独立的 `CODEX_HOME` 和桥接拥有的 app-server 子进程，不操作日常 Codex 应用。旧子进程延迟到达的退出/错误/输出事件不会破坏替换后的连接。
 
+若升级 CLI 后反复出现 `CODEX_PROCESS_EXITED`，可用该后端实际配置的可执行文件运行 `codex -c features.view_image=false features list`，确认 `view_image` 显示为 `false`。新版 CLI 会拒绝旧参数 `tools.view_image`。桥接在启动和会话中使用同一功能开关，禁用原生本机图片读取。若 CLI 不支持该开关，请先换用支持它的版本，不要直接删除限制。
+
 ## DSH 0.3 桌面配对
 
 适用于 macOS 上启用设备配对、由内嵌 Relay 发布 `relay:desktop` 的 DSH 0.3 桌面 Host。旧版 `relay:web` 继续使用原有连接与 `session/modelCatalog`。桥接不会按端口猜测绑定，也不会在自动检测时发起配对。仅使用旧版时无需操作。
