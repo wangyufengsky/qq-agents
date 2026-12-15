@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 修复新版 Codex 专用进程启动失败
+### 修复新版 Codex 专用进程启动失败（[#572](https://github.com/wangyufengsky/qq-agents/pull/572)）
 
 新版 Codex CLI 会拒绝旧的本机图片读取开关，导致角色后端断开。启动和会话配置统一使用 `features.view_image=false`，继续禁止原生图片读取。无需迁移数据或重新登录，兼容性检查见[后端恢复](docs/BACKEND-RECOVERY.md)。
 
