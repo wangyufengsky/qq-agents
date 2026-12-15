@@ -139,7 +139,7 @@ export const restrictions = {
   "features.skill_search": false,
   "features.js_repl": false,
   "features.code_mode": false,
-  "tools.view_image": false,
+  "features.view_image": false,
   web_search: "disabled",
   project_doc_max_bytes: 0,
   "apps._default.enabled": false,

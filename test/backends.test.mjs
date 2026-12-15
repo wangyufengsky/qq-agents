@@ -287,6 +287,8 @@ test("Codex protocol uses restricted dynamic tools and isolated session state", 
   const start = rpc.calls.find((c) => c.method === "thread/start").args;
   assert.equal(start.sandbox, "read-only");
   assert.equal(start.config["features.shell_tool"], false);
+  assert.equal(start.config["features.view_image"], false);
+  assert.ok(!Object.hasOwn(start.config, "tools.view_image"));
   assert.deepEqual(
     start.dynamicTools.map((t) => t.name),
     ["memory_search"],
@@ -1169,7 +1171,15 @@ test("DSH guard only permits new capability-bound tools, leaving global applicat
   assert.ok(gate({ name: "bash" }));
   assert.ok(gate({ name: "mcp__unknown__read_file" }));
 });
-test("Codex restrictions apply only to the dedicated spawned instance", () => {
+test("Codex restrictions apply only to the dedicated spawned instance", (t) => {
+  const cfg = config();
+  const backend = new CodexBackend(cfg.backends[0], cfg.agents[0], {
+    root: temp(t),
+  });
+  t.after(() => backend.close());
+  const args = backend.rpc.args;
+  assert.ok(args.includes("features.view_image=false"));
+  assert.ok(!args.some((arg) => arg.startsWith("tools.view_image=")));
   assert.equal(restrictions["features.memories"], false);
   assert.equal(restrictions["apps._default.enabled"], false);
   assert.ok(!Object.hasOwn(process.env, "QQ_UNIFIED_MODIFIED_DAILY_CODEX"));

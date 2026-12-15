@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 修复新版 Codex 专用进程启动失败
+
+新版 Codex CLI 会拒绝旧的本机图片读取开关，导致角色后端断开。启动和会话配置统一使用 `features.view_image=false`，继续禁止原生图片读取。无需迁移数据或重新登录，兼容性检查见[后端恢复](docs/BACKEND-RECOVERY.md)。
+
 ### 支持显式配对 DSH 0.3 桌面实例（[#571](https://github.com/wangyufengsky/qq-agents/pull/571)）
 
 新版桌面 Host 改用了设备配对和新的模型目录。管理台可识别经过进程和 Relay 描述符核对的桌面实例，聊天和项目工作共用配对连接。提供可选的桌面配对审批页生成命令。旧版 Web 绑定保持原样。迁移需在本机核对配对码、批准所有者权限并手动选择实例，Host 更换后需要重新配对。详见[后端恢复](docs/BACKEND-RECOVERY.md#dsh-03-桌面配对)。
