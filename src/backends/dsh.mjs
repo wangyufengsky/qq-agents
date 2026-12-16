@@ -1,7 +1,8 @@
 // @ts-check
 import { closeDesktopSessions } from "./desktop-sessions.mjs";
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
+import { openNoFollow } from "../core/no-follow.mjs";
+import { createHash, randomUUID } from "node:crypto";
 import { runNativeDesktop } from "./native-desktop.mjs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -115,6 +116,40 @@ export function dshRecoveryReady(snapshot, failure) {
     last.data?.reason?.kind === "error" &&
     last.data.reason.error?.code === failure.code
   );
+}
+
+// DSH registers workspaces by canonical path even after a directory is gone.
+// The preset reads from cwd on agent creation, possibly after a lost receipt.
+// Never overwrite another session's selection, even during a model change.
+/** @param {string} parent @param {import("./session-contract.mjs").ModelSelection} selection */
+function npcWorkspace(parent, { provider, model, effort }) {
+  const data = JSON.stringify({ provider, model, effort });
+  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const dir = path.join(parent, "gaia-npc-" + key);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(dir).isDirectory())
+    throw Error("BACKEND_MODEL_UNAVAILABLE");
+  const file = path.join(dir, "npc-model.json");
+  try {
+    fs.writeFileSync(file, data, { flag: "wx", mode: 0o600 });
+    return dir;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST")
+      throw error;
+  }
+  const fd = openNoFollow(file);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.size !== Buffer.byteLength(data) ||
+      fs.readFileSync(fd, "utf8") !== data
+    )
+      throw Error("BACKEND_MODEL_UNAVAILABLE");
+  } finally {
+    fs.closeSync(fd);
+  }
+  return dir;
 }
 
 export class DshBackend {
@@ -590,8 +625,6 @@ export class DshBackend {
     /** @type {any} */
     let sessionId = session?.id;
     const initializing = !sessionId;
-    /** @type {string|undefined} */
-    let npcWorkspace;
     if (!sessionId) {
       const presetId = npcText ? "qq-town-npc" : this.config.preset;
       const presets = unwrap(
@@ -613,32 +646,18 @@ export class DshBackend {
             : "dsh-workspaces",
         desktop ? this.agent.id + "-desktop" : this.agent.id,
       );
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (npcText) dir = npcWorkspace = fs.mkdtempSync(path.join(dir, "npc-"));
-      let workspaceId;
-      try {
-        if (npcWorkspace)
-          fs.writeFileSync(
-            path.join(npcWorkspace, "npc-model.json"),
-            JSON.stringify(selection),
-            { mode: 0o600 },
-          );
-        const { workspace } = unwrap(
-          await client.workspace.create(
-            { path: dir },
-            selection ? signal : undefined,
-          ),
-          "workspace",
-        );
-        workspaceId = workspace.workspaceId;
-        if ((standalone || desktop) && signal.aborted) throw Error("ABORTED");
-      } catch (error) {
-        if (npcWorkspace)
-          fs.rmSync(npcWorkspace, { recursive: true, force: true });
-        throw error;
-      }
+      if (npcText && selection) dir = npcWorkspace(dir, selection);
+      else fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const { workspace } = unwrap(
+        await client.workspace.create(
+          { path: dir },
+          selection ? signal : undefined,
+        ),
+        "workspace",
+      );
+      const workspaceId = workspace.workspaceId;
+      if ((standalone || desktop) && signal.aborted) throw Error("ABORTED");
       // Keep the create receipt even on abort: it names the session to clean up.
-      // A lost receipt leaves the invocation's workspace intact.
       sessionId = unwrap(
         await client.sessions.create({
           workspaceId,
@@ -969,8 +988,6 @@ export class DshBackend {
             pendingSubmission,
             active,
           );
-          if (npcWorkspace)
-            fs.rmSync(npcWorkspace, { recursive: true, force: true });
         }
         // Desktop cleanup must wait for the native admission request to settle
         // before the isolated wrapper stops the session and releases QQ.

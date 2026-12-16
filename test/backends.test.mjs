@@ -1,13 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CodexBackend,
@@ -916,7 +910,7 @@ for (const receiptLost of [false, true])
     assert.equal(backend.functionalSessionUnverified, receiptLost);
   });
 
-test("DSH NPC cleans only its own workspace after verified stop", async (t) => {
+test("DSH NPC reuses a workspace per selection but isolates native sessions", async (t) => {
   for (const mode of ["success", "before submit", "unverified stop"]) {
     await t.test(mode, { timeout: 5000 }, async (t) => {
       const root = temp(t);
@@ -986,44 +980,77 @@ test("DSH NPC cleans only its own workspace after verified stop", async (t) => {
         }
         return { result: { ok: true, value: { accepted: true } } };
       };
-      let owned;
-      client.stopSessionWork = async () => {
-        owned = client.calls.find(({ name }) => name === "workspace").args.path;
-        assert.equal(
-          readFileSync(join(owned, "npc-model.json"), "utf8"),
-          JSON.stringify(selection),
-        );
+      const stopped = [];
+      const calls = (kind) =>
+        client.calls
+          .filter(({ name }) => name === kind)
+          .map(({ args }) => args);
+      client.stopSessionWork = async (id) => {
+        stopped.push(id);
         if (mode === "unverified stop") throw Error("stop receipt unavailable");
       };
-      const reply = backend.run({
-        npcText: true,
-        signal: controller.signal,
-        tools: [],
-        prompt: "Synthetic",
-        modelSelection: selection,
-        onInputDispatch: () => {
-          if (mode === "before submit")
-            throw Error("rejected before transport");
-        },
-        saveSession: (session) => assert.equal(session, null),
-      });
-      if (mode === "success") assert.equal((await reply).text, "Hello");
-      else
+      const run = () => {
+        prompted = false;
+        return backend.run({
+          npcText: true,
+          signal: controller.signal,
+          tools: [],
+          prompt: "Synthetic",
+          modelSelection: selection,
+          onInputDispatch: () => {
+            if (mode === "before submit")
+              throw Error("rejected before transport");
+          },
+          saveSession: (session) => assert.equal(session, null),
+        });
+      };
+      if (mode === "success") {
+        assert.equal((await run()).text, "Hello");
+        assert.equal((await run()).text, "Hello");
+        assert.equal(
+          new Set(calls("workspace").map(({ path }) => path)).size,
+          1,
+        );
+        assert.equal(new Set(stopped).size, 2);
+      } else {
         await assert.rejects(
-          reply,
+          run(),
           mode === "before submit"
             ? /rejected before transport/
             : /FUNCTIONAL_AGENT_BACKEND_UNAVAILABLE/,
         );
-      assert.ok(owned);
+        assert.equal(stopped.length, 1);
+      }
       assert.equal(prompted, mode !== "before submit");
-      assert.equal(existsSync(owned), mode === "unverified stop");
+      const first = calls("workspace")[0].path;
+      const file = join(first, "npc-model.json");
+      const original = JSON.stringify(selection);
+      assert.equal(readFileSync(file, "utf8"), original);
+      assert.deepEqual(readdirSync(first), ["npc-model.json"]);
+      if (mode === "success") {
+        selection.model = "another";
+        assert.equal((await run()).text, "Hello");
+        const other = calls("workspace").at(-1).path;
+        assert.notEqual(other, first);
+        assert.equal(readFileSync(file, "utf8"), original);
+        const otherFile = join(other, "npc-model.json");
+        assert.equal(
+          readFileSync(otherFile, "utf8"),
+          JSON.stringify(selection),
+        );
+        writeFileSync(otherFile, "unexpected");
+        await assert.rejects(run(), /BACKEND_MODEL_UNAVAILABLE/);
+        assert.equal(readFileSync(otherFile, "utf8"), "unexpected");
+        assert.equal(calls("workspace").length, 3);
+      }
+      assert.deepEqual(
+        stopped,
+        calls("create").map(({ sessionId }) => sessionId),
+      );
       assert.equal(
         readFileSync(join(prior, "npc-model.json"), "utf8"),
         "previous turn",
       );
-      if (mode !== "unverified stop")
-        assert.deepEqual(readdirSync(parent), ["npc-prior"]);
     });
   }
 });
