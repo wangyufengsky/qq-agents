@@ -910,7 +910,7 @@ for (const receiptLost of [false, true])
     assert.equal(backend.functionalSessionUnverified, receiptLost);
   });
 
-test("DSH NPC reuses a workspace per selection but isolates native sessions", async (t) => {
+test("DSH NPC without a continuation uses isolated sessions in one workspace per selection", async (t) => {
   for (const mode of ["success", "before submit", "unverified stop"]) {
     await t.test(mode, { timeout: 5000 }, async (t) => {
       const root = temp(t);
@@ -927,6 +927,16 @@ test("DSH NPC reuses a workspace per selection but isolates native sessions", as
       t.after(() => backend.close());
       const selection = { provider: "fixture", model: "flash", effort: "" };
       const replyRecords = [
+        { event: { type: "turn/start", data: { turn: "t" } } },
+        {
+          event: {
+            type: "user/message",
+            data: {
+              source: { kind: "user" },
+              content: [{ type: "text", text: "Synthetic" }],
+            },
+          },
+        },
         {
           event: {
             type: "request/header",
@@ -936,12 +946,22 @@ test("DSH NPC reuses a workspace per selection but isolates native sessions", as
         {
           event: {
             type: "assistant/message",
-            data: { message: { content: [{ type: "text", text: "Hello" }] } },
+            data: {
+              turn: "t",
+              message: { content: [{ type: "text", text: "Hello" }] },
+            },
+          },
+        },
+        {
+          event: {
+            type: "turn/end",
+            seq: 4,
+            data: { turn: "t", reason: { kind: "completed" } },
           },
         },
       ];
       client.agentPresets.list = async () => ({
-        result: { ok: true, value: { presets: [{ id: "qq-town-npc" }] } },
+        result: { ok: true, value: { presets: [{ id: "qq-town-npc-v2" }] } },
       });
       let prompted = false;
       client.events.follow = (sessionId) =>
@@ -1545,4 +1565,128 @@ test("DSH private mail runs in an invocation-owned session and never parks a mod
   });
   await run;
   assert.deepEqual(stopped, [sessionId]);
+});
+
+test("DSH NPC resumes only an idle proven conversation and never returns a previous answer", async (t) => {
+  const root = temp(t);
+  const selection = { provider: "fixture", model: "flash", effort: "" };
+  const history = new Map();
+  const inputs = [],
+    stopped = [];
+  let reason = "completed",
+    mode = "",
+    queued = false,
+    used = 20;
+  async function run(previous, scope = "visit") {
+    const { client, push } = dshFake();
+    client.agentPresets.list = async () => ({
+      result: {
+        ok: true,
+        value: { presets: [{ id: "qq-town-npc-v2" }, { id: "qq-town-npc" }] },
+      },
+    });
+    client.events.follow = (sessionId) =>
+      push({
+        payload: {
+          type: "session/snapshot",
+          sessionId,
+          snapshot: {
+            records: [...(history.get(sessionId) ?? [])],
+            projections: {
+              values: {
+                modelSelection: { next: selection },
+                inbox: { "next-turn": queued ? [{}] : [], "next-step": [] },
+                contextPressure: {
+                  projectedTokens: used,
+                  contextWindow: 10000,
+                },
+              },
+            },
+          },
+        },
+      });
+    client.sessions.prompt = async ({ sessionId, content }) => {
+      const records = history.get(sessionId) ?? [];
+      history.set(sessionId, records);
+      const turn = inputs.length + 1;
+      inputs.push({ sessionId, text: content[0].text });
+      const add = (type, data) => {
+        const event = { type, data, seq: records.length };
+        records.push({ event });
+        push({ payload: { type: "session/event", sessionId, event } });
+      };
+      add("turn/start", { turn });
+      add("user/message", {
+        source: { kind: "user" },
+        content:
+          mode === "foreign" ? [{ type: "text", text: "other" }] : content,
+      });
+      add("request/header", {
+        header: { config: selection, tools: mode === "tools" ? [{}] : [] },
+      });
+      if (mode === "called") add("tool/call", { turn });
+      if (mode !== "missing")
+        add("assistant/message", {
+          turn,
+          message: { content: [{ type: "text", text: "reply " + turn }] },
+        });
+      add("turn/end", { turn, reason: { kind: reason } });
+      return { result: { ok: true, value: { accepted: true } } };
+    };
+    client.stopSessionWork = async (id) => stopped.push(id);
+    const backend = new DshBackend(
+      { id: "fixture", preset: "qq-unified" },
+      { id: "astral-npc" },
+      { root, client },
+    );
+    try {
+      return await backend.run({
+        npcText: true,
+        npcContinuity: { scope, previous },
+        modelSelection: selection,
+        signal: new AbortController().signal,
+        tools: [],
+        instructions: "role",
+        prompt: "input " + inputs.length,
+        saveSession: () => assert.fail(),
+      });
+    } finally {
+      await backend.close();
+    }
+  }
+  const first = await run();
+  assert.ok(first.npcSession);
+  const second = await run(first.npcSession);
+  assert.equal(second.text, "reply 2");
+  assert.equal(inputs[0].sessionId, inputs[1].sessionId);
+  assert.match(inputs[1].text, /role/);
+  await assert.rejects(run(first.npcSession), /DSH_SESSION_UNAVAILABLE/);
+  await assert.rejects(
+    run(second.npcSession, "other"),
+    /DSH_SESSION_UNAVAILABLE/,
+  );
+  queued = true;
+  await assert.rejects(run(second.npcSession), /DSH_SESSION_UNAVAILABLE/);
+  queued = false;
+  used = 7500;
+  await assert.rejects(run(second.npcSession), /DSH_SESSION_UNAVAILABLE/);
+  assert.equal(inputs.length, 2);
+  assert.equal(stopped.length, 0);
+  used = 20;
+  reason = "max-tokens";
+  const clipped = await run(second.npcSession);
+  assert.ok(clipped.npcSession);
+  assert.equal(clipped.text, undefined);
+  reason = "completed";
+  mode = "missing";
+  await assert.rejects(
+    run(clipped.npcSession),
+    /DSH_RECOVERY_STATE_UNVERIFIED/,
+  );
+  mode = "foreign";
+  await assert.rejects(run(), /DSH_RECOVERY_STATE_UNVERIFIED/);
+  mode = "tools";
+  assert.equal((await run()).text, "reply 6");
+  mode = "called";
+  await assert.rejects(run(), /DSH_RECOVERY_STATE_UNVERIFIED/);
 });
