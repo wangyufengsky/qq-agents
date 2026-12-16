@@ -30,6 +30,16 @@ import { dshTurnFailure, BackendTurnFailure } from "./turn-failure.mjs";
  * @typedef {import("./session-contract.mjs").DisconnectHook} DisconnectHook
  */
 
+const handshakeMs = 10000;
+const evidenceMs = 10000;
+const reconnectDelays = [250, 500, 1000];
+// The deadline starts at disconnect, before backoff or the first handshake.
+// Allow one final snapshot window, without resetting the cap on each socket.
+const reattachmentMs = reconnectDelays.reduce(
+  (budget, backoff) => budget + backoff + handshakeMs,
+  evidenceMs,
+);
+
 function deferred() {
   /** @type {(value?: unknown) => void} */
   let resolve = () => {};
@@ -253,14 +263,14 @@ export class DshBackend {
         let retries = 0;
         for (;;) {
           if (retries) {
-            await delay(250 * 2 ** (retries - 1), undefined, {
+            await delay(reconnectDelays[retries - 1], undefined, {
               signal: lifetime.signal,
             });
             if (!this.turns.size) break;
           }
           const started = performance.now();
           const connection = new AbortController();
-          const timer = setTimeout(() => connection.abort(), 10000);
+          const timer = setTimeout(() => connection.abort(), handshakeMs);
           try {
             await this.pumpEvents(
               client,
@@ -277,14 +287,14 @@ export class DshBackend {
           }
           if (lifetime.signal.aborted || !this.turns.size) break;
           if (
-            performance.now() - started >= 10000 &&
+            performance.now() - started >= handshakeMs &&
             !connection.signal.aborted
           )
             retries = 0;
-          if (++retries > 3) break;
+          if (++retries > reconnectDelays.length) break;
           for (const t of this.turns.values()) {
             t.interrupted = true;
-            if (t.promptPending) t.awaitEvidence();
+            if (t.promptPending) t.awaitEvidence(reattachmentMs);
           }
           // NodeApiClient retains desired follows and opens them on the
           // replacement socket. Keep the original client and native session IDs.
@@ -690,9 +700,9 @@ export class DshBackend {
         onInputSubmitted?.();
       },
       failReattachment: () => reject(unverified),
-      awaitEvidence: () => {
+      awaitEvidence: (timeout = evidenceMs) => {
         if (this.turns.get(sessionId) === active)
-          reconnectTimer ??= setTimeout(active.failReattachment, 10000);
+          reconnectTimer ??= setTimeout(active.failReattachment, timeout);
       },
       reattached: () => {
         clearTimeout(reconnectTimer);

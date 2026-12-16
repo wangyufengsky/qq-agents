@@ -361,6 +361,104 @@ test("DSH matches the opening input if both turn boundaries were lost", async (t
   assert.equal(f.m.identity.list("session_history").length, 0);
 });
 
+test("DSH keeps the original QQ turn through a timed-out first handshake and a verified second follow", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const stalled = Promise.withResolvers();
+  const resumed = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = setup(t, "dsh", {
+    reasons: [{ kind: "completed" }],
+    beforeEnd: () => {
+      started.resolve();
+      return finish.promise;
+    },
+    onFollow: (client) => {
+      if (client.streams === 2) resumed.resolve();
+    },
+  });
+  const mux = f.client.events.mux;
+  let attempts = 0;
+  f.client.events.mux = async function* (args, signal, ready) {
+    if (++attempts === 2) {
+      stalled.resolve();
+      await new Promise((resolve) =>
+        signal.addEventListener("abort", resolve, { once: true }),
+      );
+      return;
+    }
+    yield* mux(args, signal, ready);
+  };
+  const wake = f.runtime.wake("agent-0", chat);
+  await started.promise;
+  const ctx = f.ctx();
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await flush();
+  f.client.disconnect();
+  await flush();
+  t.mock.timers.tick(250);
+  await stalled.promise;
+  t.mock.timers.tick(10000);
+  await flush();
+  assert.equal(f.runtime.capability(ctx.token), ctx);
+  t.mock.timers.tick(500);
+  await resumed.promise;
+  await flush();
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.equal(f.runtime.capability(ctx.token), ctx);
+  await f.runtime.send(ctx, {
+    requestId: "original-after-slow-reconnect",
+    text: "继续回复",
+  });
+  finish.resolve();
+  assert.equal((await wake).status, "sent");
+  assert.equal(f.m.delivery("original-after-slow-reconnect").status, "sent");
+  assert.equal(f.client.prompts.length, 1);
+  assert.equal(f.client.creates, 1);
+  assert.equal(attempts, 3);
+});
+
+test("DSH still requires bounded evidence when a new socket opens without a matching snapshot", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const opened = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = setup(t, "dsh", {
+    reasons: [{ kind: "completed" }],
+    beforeEnd: () => {
+      started.resolve();
+      return finish.promise;
+    },
+  });
+  const mux = f.client.events.mux;
+  f.client.events.mux = async function* (args, signal, ready) {
+    if (!f.client.streams) {
+      yield* mux(args, signal, ready);
+      return;
+    }
+    ready();
+    opened.resolve();
+    await new Promise((resolve) =>
+      signal.addEventListener("abort", resolve, { once: true }),
+    );
+  };
+  const wake = f.runtime.wake("agent-0", chat);
+  await started.promise;
+  const ctx = f.ctx();
+  await new Promise((resolve) => setImmediate(resolve));
+  f.client.disconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(250);
+  await opened.promise;
+  t.mock.timers.tick(42000);
+  assert.equal((await wake).status, "failed");
+  finish.resolve();
+  assert.throws(() => f.runtime.capability(ctx.token), /INVALID_CAPABILITY/);
+  assert.equal(f.m.state(chat).session.dshStreamUnverified, true);
+  assert.equal(f.client.prompts.length, 1);
+});
+
 test("DSH retains an unverified session through adapter replacement and waits for idle evidence", async (t) => {
   let f;
   f = setup(t, "dsh", {
