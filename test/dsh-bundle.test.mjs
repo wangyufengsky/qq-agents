@@ -139,17 +139,27 @@ test("optional desktop pairing panel requires explicit owner action on one match
 test("the bundled NPC preset masks scoped tools and independently blocks execution", async (t) => {
   const { pathToFileURL } = await import("node:url");
   const out = path.join(temp(t), "bundle");
+  // Simulate a desktop Host which already imported the old fixed path.
+  const installed = temp(t);
+  const legacy = path.join(installed, "npc.mjs");
+  fs.writeFileSync(
+    legacy,
+    "export function apply(ctx) { ctx.on('agent/request', async () => ({ maxTokens: 192 })) }",
+  );
+  await import(pathToFileURL(legacy));
   execFileSync(process.execPath, ["scripts/dsh-bundle.mjs", "--out", out]);
+  fs.cpSync(out, installed, { recursive: true });
   const patch = YAML.load(
     fs.readFileSync(path.join(out, "unified.patch.yml"), "utf8"),
   );
   const npc = patch[0].insert.find(
     (entry) => entry.config.id === "qq-town-npc-v2",
   );
-  assert.ok(
-    npc.config.plugins.some((p) => p.name === "qq-unified-dsh/npc.mjs"),
+  const plugin = npc.config.plugins.find((p) => p.id === "qq-npc-text-only");
+  const moduleName = plugin.name.slice("qq-unified-dsh/".length);
+  const { apply } = await import(
+    pathToFileURL(path.join(installed, moduleName))
   );
-  const { apply } = await import(pathToFileURL(path.join(out, "npc.mjs")));
   const hooks = new Map();
   let root, deny, restriction;
   apply({

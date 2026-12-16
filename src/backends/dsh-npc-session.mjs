@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { npcOutputTokens } from "./dsh-npc-preset.mjs";
 import { SessionUnavailableFailure } from "./turn-failure.mjs";
 
 /** @typedef {import("./session-contract.mjs").ModelSelection} Selection */
@@ -74,6 +75,7 @@ function exchange(snapshot, selection) {
     seq: end.seq,
     input: content[0].text,
     text: reason === "max-tokens" ? undefined : text,
+    maxTokens: request.config.maxTokens,
     usage: message?.usage,
     capacity: events.findLast((e) => e.type === "request/context")?.data
       .contextWindow,
@@ -94,6 +96,8 @@ export function checkNpcResume(snapshot, selection, continuity, idle, input) {
   if (
     !previous ||
     !last ||
+    // Retained sessions can still run the old module under the same preset ID.
+    (last.maxTokens !== undefined && last.maxTokens < npcOutputTokens) ||
     proof(continuity, previous.id, last) !== previous.proof
   )
     throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
@@ -117,7 +121,7 @@ export function checkNpcResume(snapshot, selection, continuity, idle, input) {
     !Number.isSafeInteger(capacity) ||
     !Number.isSafeInteger(used) ||
     used <= 0 ||
-    used + Buffer.byteLength(input) + 1024 >= capacity * 0.75
+    used + Buffer.byteLength(input) + npcOutputTokens >= capacity * 0.75
   )
     throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
 }
