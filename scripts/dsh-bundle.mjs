@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as YAML from "js-yaml";
+import { npcPreset } from "../src/backends/dsh-npc-session.mjs";
 import { MCP_ENTRY_NAMES } from "../src/tools/catalog.mjs";
 import { installGuard } from "../src/backends/dsh-guard.mjs";
 import { RESTRICTED_TOOL_NAMES } from "../vendor/dsh-qq/qq-tool-restrict.mjs";
@@ -70,9 +71,9 @@ const patch = [
         id: "preset-qq-town-npc",
         name: "@deepseek-ai/dsh-agent-preset",
         config: {
-          id: "qq-town-npc",
+          id: npcPreset,
           name: "QQ Town NPC",
-          description: "One isolated text-only exchange",
+          description: "Text-only town dialogue with one visitor",
           plugins: [
             {
               id: "persona",

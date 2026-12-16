@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from "node:crypto";
 import { DAY } from "./ecology-cultivated.mjs";
 import { supportsIndependentNpc } from "./astral-npc-model-policy.mjs";
 
@@ -59,7 +60,8 @@ export function resolveNpcModel(runtime) {
 
 /** @param {Runtime} runtime @param {World} world
  * @param {NonNullable<ReturnType<typeof resolveNpcModel>>} choice
- * @param {number} id @param {Message[]} messages @param {()=>boolean} admitted */
+ * @param {number} id @param {Message[]} messages @param {()=>boolean} admitted
+ * @param {{npcId:string,owner:string|null,agentId:string|null,generation:unknown,revision?:number}} [visitor] */
 export async function requestNpcText(
   runtime,
   world,
@@ -67,6 +69,7 @@ export async function requestNpcText(
   id,
   messages,
   admitted,
+  visitor,
 ) {
   if (!admitted()) return;
   const signal = AbortSignal.timeout("sponsor" in choice ? 6000 : 25_000);
@@ -100,6 +103,7 @@ export async function requestNpcText(
   if (!eligible() || occupied.get(dailyTurns, id, now - DAY)?.blocked) return;
   // Both adapters call this synchronously at the transport boundary. Until
   // then catalog, session, and permission failures leave the quota untouched.
+  let dispatched = false;
   const onInputDispatch = () => {
     if (!eligible()) throw Error("GAIA_TARGET_UNAVAILABLE");
     const at = runtime.now();
@@ -115,6 +119,7 @@ export async function requestNpcText(
       )
       .run(id, at, dailyTurns);
     if (!reserved.changes) throw Error("GAIA_TARGET_UNAVAILABLE");
+    dispatched = true;
   };
   independentTurns.add(world);
   /** @type {any} */
@@ -149,26 +154,86 @@ export async function requestNpcText(
           ) ?? candidates[0])
         : undefined);
     if (!selected || !eligible()) return;
-    const reply = await backend.run({
-      npcText: true,
-      modelSelection: { provider: selected.id, model, effort: "" },
-      instructions: messages[0].content,
-      prompt: messages[1].content,
-      tools: [],
-      callTool: () => {
-        throw Error("TOOL_DISABLED");
-      },
-      saveSession: () => {},
-      signal,
-      onInputDispatch,
-    });
+    // A slot belongs to one relationship. Its proof is consumed before
+    // following the session, so a crash can never replay an uncertain turn.
+    const owner = visitor?.owner;
+    const scope = createHash("sha256")
+      .update(
+        JSON.stringify([
+          db.prepare("SELECT id FROM world").get()?.id,
+          visitor,
+          config.id,
+          config.baseUrl,
+          config.recovery?.dshInstance,
+          selected.id,
+          model,
+          messages[0].content,
+        ]),
+      )
+      .digest("hex");
+    const saved =
+      owner &&
+      db
+        .prepare(
+          "DELETE FROM astral_npc_sessions WHERE npc_id=? AND owner=? RETURNING scope,id,proof",
+        )
+        .get(visitor.npcId, owner);
+    const previous =
+      saved &&
+      saved.scope === scope &&
+      typeof saved.id === "string" &&
+      typeof saved.proof === "string"
+        ? { id: saved.id, proof: saved.proof }
+        : undefined;
+    /** @param {import("../backends/dsh-npc-session.mjs").NpcSession} [prior] */
+    const run = (prior) =>
+      backend.run({
+        npcText: true,
+        npcContinuity: owner ? { scope, previous: prior } : undefined,
+        modelSelection: { provider: selected.id, model, effort: "" },
+        instructions: messages[0].content,
+        prompt: messages[1].content,
+        tools: [],
+        callTool: () => {
+          throw Error("TOOL_DISABLED");
+        },
+        saveSession: () => {},
+        signal,
+        onInputDispatch,
+      });
+    let reply;
+    try {
+      reply = await run(previous);
+    } catch (error) {
+      if (
+        !previous ||
+        dispatched ||
+        !backend.isSessionUnavailable(error) ||
+        signal.aborted ||
+        !eligible()
+      )
+        throw error;
+      reply = await run();
+    }
     if (
       reply.model === model &&
       reply.provider === selected.id &&
       reply.tools.length === 0 &&
-      eligible()
-    )
+      eligible() &&
+      !signal.aborted
+    ) {
+      if (owner && dispatched && reply.npcSession)
+        db.prepare(
+          "INSERT INTO astral_npc_sessions(npc_id,owner,scope,id,proof) VALUES(?,?,?,?,?)",
+        ).run(
+          visitor.npcId,
+          owner,
+          scope,
+          reply.npcSession.id,
+          reply.npcSession.proof,
+        );
       return reply.text;
+    }
   } finally {
     try {
       await backend?.close?.();

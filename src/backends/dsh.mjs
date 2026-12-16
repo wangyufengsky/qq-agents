@@ -1,4 +1,5 @@
 // @ts-check
+import { npcPreset, checkNpcResume, readNpcReply } from "./dsh-npc-session.mjs";
 import { closeDesktopSessions } from "./desktop-sessions.mjs";
 import fs from "node:fs";
 import { openNoFollow } from "../core/no-follow.mjs";
@@ -176,6 +177,10 @@ export class DshBackend {
     this.functionalSessionUnverified = false;
     /** @type {AbortController | null} */
     this.streamAbort = null;
+  }
+  /** @param {unknown} error */
+  isSessionUnavailable(error) {
+    return error instanceof SessionUnavailableFailure;
   }
   async ready() {
     if (this.client) {
@@ -572,6 +577,7 @@ export class DshBackend {
     tools,
     modelSelection,
     npcText,
+    npcContinuity,
     effort,
     session,
     saveSession,
@@ -582,8 +588,8 @@ export class DshBackend {
     appendPrompt,
     recovery,
   }) {
-    // Capture the requested selection before any await. It applies only to
-    // this invocation's newly created native session.
+    // NPC continuation is independent of ordinary role and functional sessions.
+    if (npcContinuity && !npcText) throw Error("SESSION_REQUIRES_HANDOFF");
     const selection = modelSelection && { ...modelSelection };
     if (
       npcText
@@ -623,10 +629,11 @@ export class DshBackend {
     if (signal.aborted) throw Error("ABORTED");
     // The SDK brands session ids; this holds the raw id it handed out.
     /** @type {any} */
-    let sessionId = session?.id;
+    let sessionId = npcContinuity?.previous?.id ?? session?.id;
+    let npcFinished = false;
     const initializing = !sessionId;
-    if (!sessionId) {
-      const presetId = npcText ? "qq-town-npc" : this.config.preset;
+    const presetId = npcText ? npcPreset : this.config.preset;
+    if (!sessionId || npcText) {
       const presets = unwrap(
         await client.agentPresets.list({}, selection ? signal : undefined),
         "presets",
@@ -637,6 +644,8 @@ export class DshBackend {
       );
       if (!preset) throw Error("DSH_UNIFIED_PRESET_NOT_INSTALLED");
       if (preset.broken) throw Error("DSH_UNIFIED_PRESET_BROKEN");
+    }
+    if (!sessionId) {
       let dir = path.join(
         /** @type {string} */ (this.root),
         desktop
@@ -731,7 +740,10 @@ export class DshBackend {
         active.terminalObserved = true;
         active.reattached();
         active.submitInput();
-        if (["completed", "done", "stop"].includes(event.data.reason?.kind))
+        if (
+          ["completed", "done", "stop"].includes(event.data.reason?.kind) ||
+          (npcText && event.data.reason?.kind === "max-tokens")
+        )
           resolve();
         else reject(dshTurnFailure(event.data.reason, event.data.turn));
       },
@@ -742,7 +754,9 @@ export class DshBackend {
       /** @type {string | null} */
       observedTurn: null,
       inputText:
-        initializing && instructions ? instructions + "\n\n" + prompt : prompt,
+        (initializing || npcText) && instructions
+          ? instructions + "\n\n" + prompt
+          : prompt,
       bindTurn: (/** @type {string | null} */ id) => {
         if (!id) return;
         active.turn = id;
@@ -791,15 +805,26 @@ export class DshBackend {
       if (recovery && !dshRecoveryReady(snapshot, recovery))
         throw Error("DSH_RECOVERY_STATE_UNVERIFIED");
       const chosen = selection || this.config;
-      if (npcText) {
+      if (npcText && selection) {
+        if (npcContinuity?.previous)
+          checkNpcResume(
+            snapshot,
+            selection,
+            npcContinuity,
+            dshInboxEmpty(snapshot),
+            active.inputText,
+          );
         const next = /** @type {any} */ (snapshot)?.projections?.values
           ?.modelSelection?.next;
         if (
           !next ||
           next.provider !== selection?.provider ||
-          next.model !== selection?.model
-        )
+          next.model !== selection.model
+        ) {
+          if (npcContinuity?.previous)
+            throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
           throw Error("BACKEND_MODEL_UNAVAILABLE");
+        }
       } else if (chosen.model)
         await beforeSessionInput(session, async () => {
           const result = await client.sessions.selectModel(
@@ -893,7 +918,7 @@ export class DshBackend {
         ),
         done.then(() => active.submitInput()),
       ]);
-      if (npcText) {
+      if (npcText && selection) {
         const snapshot = await new Promise((resolve, reject) => {
           const abort = () => reject(signal.reason);
           active.followed = (value) => {
@@ -906,29 +931,18 @@ export class DshBackend {
           client.events.forget?.(sessionId);
           client.events.follow(sessionId);
         });
-        const records = /** @type {any} */ (snapshot).records;
-        const request = records.findLast(
-          (/** @type {any} */ { event }) => event.type === "request/header",
-        )?.event.data.header;
-        if (
-          request?.config.provider !== selection?.provider ||
-          request.config.model !== selection?.model ||
-          request.tools?.length
-        )
-          throw Error("BACKEND_MODEL_UNAVAILABLE");
-        const message = records.findLast(
-          (/** @type {any} */ { event }) => event.type === "assistant/message",
-        )?.event.data;
-        const text = message?.message?.content
-          .filter((/** @type {{type:string}} */ { type }) => type === "text")
-          .map((/** @type {{text:string}} */ { text }) => text)
-          .join("");
-        return {
-          text,
-          model: request.config.model,
-          provider: request.config.provider,
-          tools: [],
-        };
+        // A terminal snapshot may already contain unrelated desktop work.
+        // Only an idle exchange is eligible for continuation.
+        npcFinished = Boolean(npcContinuity);
+        return readNpcReply(
+          snapshot,
+          selection,
+          npcContinuity,
+          sessionId,
+          active.turn,
+          active.inputText,
+          dshInboxEmpty(snapshot),
+        );
       }
       return { streamReattached: active.interrupted };
     } catch (/** @type {any} */ e) {
@@ -981,7 +995,12 @@ export class DshBackend {
       active.reattached();
       signal.removeEventListener("abort", active.abort);
       try {
-        if (standalone) {
+        // A failed resume probe does not own work already in the desktop inbox.
+        if (
+          standalone &&
+          !npcFinished &&
+          (!npcContinuity?.previous || pendingSubmission)
+        ) {
           await this.stopFunctionalSession(
             client,
             sessionId,

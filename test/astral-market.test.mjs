@@ -5840,3 +5840,98 @@ test("an exhibition binds one authored library edition and rechecks its scope be
   assert.equal((await send(a, "close", opened)).phase, "ended");
   assert.doesNotMatch(JSON.stringify(read().society), new RegExp(title));
 });
+
+test("NPC continuation belongs to one world, visitor generation, NPC and selected model", async (t) => {
+  const { SessionUnavailableFailure } =
+    await import("../src/backends/turn-failure.mjs");
+  const f = setup(t);
+  const file = join(temp(t), "world.sqlite");
+  await backup(f.world().db, file);
+  const legacy = new DatabaseSync(file);
+  legacy.exec("DROP TABLE astral_npc_sessions");
+  legacy.close();
+  let world = new WorldKernel(file);
+  t.after(() => world.close());
+  const runtime = f.runtime;
+  const visitor = {
+    npcId: merchant,
+    owner: "one",
+    agentId: a,
+    generation: "v1",
+  };
+  let mode = "ok",
+    count = 0,
+    model = "flash",
+    live = true;
+  const seen = [];
+  t.mock.method(runtime.backendConnections, "npcAdapter", () => ({
+    models: async () => ({
+      groups: [{ id: "fixture", models: [{ id: model }] }],
+    }),
+    isSessionUnavailable: (error) => error instanceof SessionUnavailableFailure,
+    run: async ({ npcContinuity, onInputDispatch }) => {
+      seen.push(npcContinuity.previous?.id);
+      if (mode === "missing" && npcContinuity.previous)
+        throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
+      onInputDispatch();
+      count++;
+      if (mode === "lost")
+        throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
+      if (mode === "left") live = false;
+      return {
+        tools: [],
+        model,
+        provider: "fixture",
+        text: "response",
+        npcSession: {
+          id: npcContinuity.previous?.id ?? "s" + count,
+          proof: "proof",
+        },
+      };
+    },
+  }));
+  const ask = (id, changes = {}) =>
+    requestNpcText(
+      runtime,
+      world,
+      { backend: { id: "fixture", type: "dsh" }, model },
+      id,
+      [
+        { role: "system", content: "role" },
+        { role: "user", content: "input" },
+      ],
+      () => live,
+      { ...visitor, ...changes },
+    );
+  await ask(1);
+  await ask(2, { owner: "administrator", agentId: null, generation: null });
+  await ask(3, { npcId: "post-keeper" });
+  world.close();
+  world = new WorldKernel(file);
+  await ask(4);
+  assert.deepEqual(seen, [undefined, undefined, undefined, "s1"]);
+  await ask(5, { generation: "v2" });
+  await ask(6, { revision: 2 });
+  model = "another";
+  await ask(7, { revision: 2 });
+  assert.deepEqual(seen.slice(-3), [undefined, undefined, undefined]);
+  mode = "missing";
+  await ask(8, { revision: 2 });
+  assert.deepEqual(seen.slice(-2), ["s7", undefined]);
+  assert.equal(count, 8);
+  mode = "lost";
+  await assert.rejects(ask(9, { revision: 2 }), /DSH_SESSION_UNAVAILABLE/);
+  assert.equal(count, 9);
+  assert.equal(await ask(9, { revision: 2 }), undefined);
+  assert.equal(count, 9);
+  mode = "left";
+  assert.equal(await ask(10, { revision: 2 }), undefined);
+  live = true;
+  mode = "ok";
+  await ask(11, { revision: 2 });
+  assert.deepEqual(seen.slice(-2), [undefined, undefined]);
+  assert.equal(
+    world.db.prepare("SELECT count(*) AS n FROM astral_npc_sessions").get().n,
+    3,
+  );
+});

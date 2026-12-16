@@ -135,3 +135,48 @@ test("optional desktop pairing panel requires explicit owner action on one match
     ["one", "deny"],
   ]);
 });
+
+test("the bundled NPC preset masks scoped tools and independently blocks execution", async (t) => {
+  const { pathToFileURL } = await import("node:url");
+  const out = path.join(temp(t), "bundle");
+  execFileSync(process.execPath, ["scripts/dsh-bundle.mjs", "--out", out]);
+  const patch = YAML.load(
+    fs.readFileSync(path.join(out, "unified.patch.yml"), "utf8"),
+  );
+  const npc = patch[0].insert.find(
+    (entry) => entry.config.id === "qq-town-npc-v2",
+  );
+  assert.ok(
+    npc.config.plugins.some((p) => p.name === "qq-unified-dsh/npc.mjs"),
+  );
+  const { apply } = await import(pathToFileURL(path.join(out, "npc.mjs")));
+  const hooks = new Map();
+  let root, deny, restriction;
+  apply({
+    effect: (f) => f(),
+    on: (name, f) => hooks.set(name, f),
+    tools: {
+      restrict: (value) => {
+        restriction = value;
+        return () => {};
+      },
+      guard: (guard) => {
+        deny = guard;
+        return () => {};
+      },
+      setRoot: (value) => {
+        root = value;
+        return () => {};
+      },
+    },
+  });
+  assert.deepEqual(restriction, { allow: [] });
+  root.include({ getAll: () => [{ name: "fixture" }] });
+  assert.deepEqual(root.getAll(), []);
+  assert.equal(root.get("fixture"), undefined);
+  assert.ok(deny({ name: "fixture" }));
+  assert.deepEqual(
+    await hooks.get("agent/request")({}, async () => ({ model: "fixture" })),
+    { model: "fixture", maxTokens: 1024 },
+  );
+});
