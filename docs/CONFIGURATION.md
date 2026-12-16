@@ -655,6 +655,8 @@ QQ 掉线、自动重连用完次数时，管理台会显示，但主人在 QQ �
 
 在 `agents[].tools` 显式加入 `story_circle` 后，角色可在自己的空闲主体回合参加故事会。角色配置未列此工具时默认关闭。详见 [小窝故事会](STORY-CIRCLE.md)。
 
+QQ 群聊和私聊可在 `agents[].tools` 单独启用两个默认关闭的只读工具。已绑定化身可用 `world_dialogue_read` 查看[本人发表和实际听到的世界对话](GAIA-LIFE-COGNITION.md)，用原有 `memory_search` 和 `memory_read` 查 `@gaia` 经历。`story_read` 可翻阅[公共书房](STORY-CIRCLE.md)的在写正文和入馆小说，不要求开启主人格创作权限。阅读结果会交给当前模型。只对已准入的 QQ 会话生效，不增加发送权限。
+
 ## 桌面小窝
 
 | 字段                          | 默认值  | 用途                                                                           |

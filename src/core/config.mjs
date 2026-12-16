@@ -604,6 +604,8 @@ export const configSchema = z
                     "garden_read",
                     "garden_act",
                     "story_circle",
+                    "world_dialogue_read",
+                    "story_read",
                   ].includes(name),
               ),
             ),

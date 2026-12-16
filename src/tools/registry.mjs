@@ -41,6 +41,7 @@ import { gaiaDefinitions } from "./gaia-definitions.mjs";
 import { gaiaTool } from "./gaia.mjs";
 import { gardenDefinitions, gardenTool } from "./garden.mjs";
 import { homeDefinitions, homeTool } from "./home.mjs";
+import { chatReadingDefinitions, chatReadingTool } from "./chat-reading.mjs";
 import { storyDefinitions, storyTool } from "./story-circle.mjs";
 import { boardDefinitions, boardTool } from "./board.mjs";
 
@@ -132,6 +133,7 @@ for (const [group, dispatch] of [
   [gaiaIntentionDefinitions, gaiaIntentionTool],
   [gardenDefinitions, gardenTool],
   [storyDefinitions, storyTool],
+  [chatReadingDefinitions, chatReadingTool],
 ])
   for (const name of Object.keys(group)) {
     if (Object.hasOwn(handlers, name)) throw Error("DUPLICATE_TOOL_HANDLER");

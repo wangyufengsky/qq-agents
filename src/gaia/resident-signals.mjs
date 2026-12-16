@@ -638,3 +638,46 @@ export function speechDelivery(db, receipt) {
       : listeners.map(({ agentId }) => agentId),
   };
 }
+
+/** Read only committed speech. Presence today cannot establish who heard an earlier exchange.
+ * @param {Database} db @param {ResidentPresence} presence
+ * @param {{beforeSeq?:number,placeId?:string,limit:number}} options */
+export function residentDialogue(
+  db,
+  presence,
+  { beforeSeq = Number.MAX_SAFE_INTEGER, placeId, limit },
+) {
+  const { agentId, generation, worldId } = presence;
+  const rows =
+    /** @type {(Omit<Signal, "generation"> & {senderId:string,senderGeneration:string,text:string,wallMs:number})[]} */ (
+      db
+        .prepare(
+          `
+    SELECT m.event_seq AS eventSeq, e.place_id AS placeId, e.at_ms AS atMs,
+      m.wall_ms AS wallMs, m.sender_id AS senderId, m.sender_generation AS senderGeneration,
+      m.text, COALESCE(s.listener_epoch,json_extract(e.payload,'$.speakerVisitEpoch')) AS visitEpoch
+    FROM resident_speech m JOIN events e ON e.seq=m.event_seq
+    JOIN avatars a ON a.agent_id=@agentId AND a.generation=@generation AND a.resident_active=1
+    LEFT JOIN resident_signals s ON s.event_seq=m.event_seq AND s.listener_id=a.entity_id
+      AND s.listener_agent=a.agent_id AND s.listener_generation=a.generation AND s.state='presented'
+    WHERE m.event_seq<@beforeSeq AND e.type='resident.spoke' AND (@placeId IS NULL OR e.place_id=@placeId)
+      AND (s.event_seq IS NOT NULL OR (m.sender_id=a.agent_id AND m.sender_generation=a.generation))
+      AND EXISTS (SELECT 1 FROM world WHERE id=@worldId)
+    ORDER BY m.event_seq DESC LIMIT @count
+  `,
+        )
+        .all({
+          agentId,
+          generation,
+          beforeSeq,
+          placeId: placeId ?? null,
+          worldId,
+          count: limit + 1,
+        })
+    );
+  return rows.map(({ senderId, senderGeneration, ...row }) => ({
+    ...row,
+    mine: senderId === agentId && senderGeneration === generation,
+    speaker: speaker(senderId, senderGeneration),
+  }));
+}

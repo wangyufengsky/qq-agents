@@ -1,3 +1,4 @@
+import { chatReadingAvailable } from "./chat-reading.mjs";
 import { WORLD } from "../core/world-scope.mjs";
 import { gaiaIntentionAvailable } from "./gaia-intention.mjs";
 import { gaiaToolAvailable } from "./gaia-definitions.mjs";
@@ -191,6 +192,8 @@ const otherScopeTools = new Set([
   ...GAIA_WORLD_TOOLS,
   "self_review",
   "story_circle",
+  "world_dialogue_read",
+  "story_read",
   "room_intent_resolve",
   "room_scene_patch",
   "room_scene_undo",
@@ -328,6 +331,8 @@ export function toolAvailable(
       (agent.subject?.enabled === true ||
         agent.behavior?.proactive?.enabled === true)
     );
+  if (name === "world_dialogue_read" || name === "story_read")
+    return chatReadingAvailable(agent, name, conversation, config);
   if (name === "story_circle")
     return conversation === "@subject" && agent.tools.includes(name);
   if (name === "garden_read") return gardenPublicScope(conversation);

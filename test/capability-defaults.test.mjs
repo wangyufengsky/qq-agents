@@ -19,6 +19,8 @@ const defaultTools = TOOL_NAMES.filter(
       "garden_read",
       "garden_act",
       "story_circle",
+      "world_dialogue_read",
+      "story_read",
       CREATIVE_INTENTION,
       GAIA_INTENTION,
     ].includes(name),
