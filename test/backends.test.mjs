@@ -1622,7 +1622,10 @@ test("DSH NPC resumes only an idle proven conversation and never returns a previ
           mode === "foreign" ? [{ type: "text", text: "other" }] : content,
       });
       add("request/header", {
-        header: { config: selection, tools: mode === "tools" ? [{}] : [] },
+        header: {
+          config: { ...selection, maxTokens: mode === "legacy" ? 192 : 1024 },
+          tools: mode === "tools" ? [{}] : [],
+        },
       });
       if (mode === "called") add("tool/call", { turn });
       if (mode !== "missing")
@@ -1689,4 +1692,12 @@ test("DSH NPC resumes only an idle proven conversation and never returns a previ
   assert.equal((await run()).text, "reply 6");
   mode = "called";
   await assert.rejects(run(), /DSH_RECOVERY_STATE_UNVERIFIED/);
+  mode = "legacy";
+  reason = "max-tokens";
+  const stale = await run();
+  assert.equal(stale.text, undefined);
+  assert.ok(stale.npcSession);
+  const count = inputs.length;
+  await assert.rejects(run(stale.npcSession), /DSH_SESSION_UNAVAILABLE/);
+  assert.equal(inputs.length, count);
 });

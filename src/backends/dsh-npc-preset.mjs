@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+export const npcOutputTokens = 1024;
 export const inject = ["tools", "llm"];
 
 /** @typedef {{provider:string,model:string}} Selection */
@@ -42,7 +43,7 @@ export function apply(ctx) {
   });
   ctx.on("agent/request", async (_payload, next) => ({
     ...(await next()),
-    maxTokens: 1024,
+    maxTokens: npcOutputTokens,
   }));
   ctx.on("agent/request-error", () => undefined);
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,12 +44,12 @@ write(
   "guard.mjs",
   `export const name='qq-unified-tool-guard';\nexport const inject=['tools'];\n${installGuard.toString()}\nexport function apply(ctx){installGuard(ctx,${JSON.stringify(RESTRICTED_TOOL_NAMES)},${JSON.stringify(MCP_ENTRY_NAMES.map((t) => "mcp__qq-unified__" + t))});}\n`,
 );
-write(
-  "npc.mjs",
-  fs.readFileSync(
-    new URL("../src/backends/dsh-npc-preset.mjs", import.meta.url),
-  ),
+// A long-lived Desktop Host can retain an ESM import across preset reloads.
+const npcSource = fs.readFileSync(
+  new URL("../src/backends/dsh-npc-preset.mjs", import.meta.url),
 );
+const npcModule = `npc-${createHash("sha256").update(npcSource).digest("hex").slice(0, 16)}.mjs`;
+write(npcModule, npcSource);
 const patch = [
   {
     insert: [
@@ -85,7 +86,7 @@ const patch = [
                 includeRuntimeContext: false,
               },
             },
-            { id: "qq-npc-text-only", name: "qq-unified-dsh/npc.mjs" },
+            { id: "qq-npc-text-only", name: `qq-unified-dsh/${npcModule}` },
           ],
         },
       },

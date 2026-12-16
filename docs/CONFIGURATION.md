@@ -209,7 +209,7 @@ Antigravity 可选 `cliReuse` 只适用于此后端：`enabled` 默认 `false`�
 - 沿用角色。现有 `gaia.npcModelRole` 指定已配置 OpenAI 兼容模型的角色，继续检查该角色暂停状态，NPC 搭话不消耗居民体力。
 - 关闭（`gaia.npcModel: "off"`）。使用纯规则回复，优先于保留的旧角色设置。
 
-DSH 用户需更新所选普通后端的 [DSH bundle](#dsh-bundle) 并重启对应 Host，确认已加载 `qq-town-npc-v2` 预设。仅有旧预设时使用规则回复。普通聊天和记忆专用的 `functionalAgentOnly` 后端不使用 NPC 预设。OpenAI 兼容后端仍逐次请求。
+DSH 用户需更新所选普通后端的 [DSH bundle](#dsh-bundle) 并重启对应 Host，确认已加载 `qq-town-npc-v2` 预设。仅有旧预设时使用规则回复。更新时完整安装生成的 bundle，保留 NPC 模块文件名中的内容摘要。仅核对预设名称或创建空会话无法验证实际输出上限。可在下一次自然搭话后检查 DSH 轨迹中 `request/header` 的 `config.maxTokens` 是否为 1024。若旧会话仍记录较低上限，下一次搭话在提交前重建会话，保留历史且不重放旧输入。普通聊天和记忆专用的 `functionalAgentOnly` 后端不使用 NPC 预设。OpenAI 兼容后端仍逐次请求。
 
 - **工作区**。同一数据目录下，相同服务商、模型和推理等级共用一个 `gaia-npc-*` 工作区。桥接仅在其中保存 `npc-model.json` 选模文件。旧版的随机工作区和历史会话不会自动清理。
 - **会话**。同一世界、同一 NPC 和同一来客可跨搭话和重启续接。管理员和不同居民分别使用各自的会话。身份代次、街坊修订、角色指令、后端或选模改变时重建。每轮重新提供当前事实，提交和接纳回复时仍检查身份、访次、在场、当前世界与暂停状态。
