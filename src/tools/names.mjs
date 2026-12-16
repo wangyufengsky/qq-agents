@@ -173,6 +173,8 @@ export const TOOL_NAMES = Object.freeze([
   "garden_read",
   "garden_act",
   "story_circle",
+  "world_dialogue_read",
+  "story_read",
   "memory_search",
   "memory_recall",
   "memory_related",

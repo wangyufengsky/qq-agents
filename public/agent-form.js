@@ -60,6 +60,7 @@ const AGENT_TOOL_GROUPS = [
     desc: "回忆过去的经历、翻阅聊天记录、写日记。",
     tools: {
       memory_search: "检索经历与日记",
+      world_dialogue_read: "QQ 聊天回看自己说过和听到的世界对话",
       memory_recall: "主动回想",
       memory_related: "查看引用与撤回关系",
       memory_read: "展开记录原文",
@@ -290,8 +291,8 @@ const AGENT_TOOL_GROUPS = [
   {
     id: "story-circle",
     title: "小窝故事会",
-    desc: "允许主人格自由开书、续写、批注和查阅图书馆。",
-    tools: { story_circle: "参加故事会" },
+    desc: "QQ 聊天可单独授权阅读在写和已入馆的小说。开书、续写和批注只在主人格开放。",
+    tools: { story_circle: "参加故事会", story_read: "QQ 聊天只读书房小说" },
   },
   {
     id: "gaia-life",

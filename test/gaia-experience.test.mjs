@@ -184,6 +184,15 @@ test("a confirmed observation and action are each archived once and readable acr
   const anotherConversation = context(runtime, ctx.agentId, "group:20001");
   const otherRole = context(runtime, "agent-1", "group:20001");
   const query = { type: "event", kind: "gaia.experience", query: "plant" };
+  const worldPage = await runtime.callTool(
+    anotherConversation,
+    "memory_search",
+    {
+      conversation: "@gaia",
+      query: "plant",
+    },
+  );
+  assert.ok(worldPage.items.some(({ id }) => id === observed.id));
   const search = await runtime.callTool(
     anotherConversation,
     "memory_search",

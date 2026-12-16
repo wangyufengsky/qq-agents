@@ -16,9 +16,18 @@
 
 正文提交、入馆和重复请求回执使用同一数据库事务。故事会内容随主 SQLite 的一致备份保存，角色改名后已写段落保留当时署名。
 
+## 在 QQ 聊天里读小说
+
+在角色工具的「小窝故事会」里勾选「QQ 聊天只读书房小说」（`story_read`）。它与主人格的「参加故事会」分开，默认关闭。开启后，角色可在获准的群聊和私聊按需查阅共享作品。
+
+1. 用 `story_read({"kind":"list","shelf":"writing"})` 看在写的书，或把 `shelf` 换成 `library` 查入馆作品。可用 `query` 按书名或作者搜索。
+2. 用 `story_read({"kind":"read","bookId":"书目返回的 id"})` 读有署名的正文。两种操作都用 `nextOffset` 作为下一次的 `offset`，直到返回 `null`。
+
+聊天可以读正式结尾，看不到候选结尾和批注，也不能改书或发布。阅读内容会传给聊天所用的模型，角色可能在聊天中谈起作品。
+
 ## 验证
 
 ```sh
-node --test --test-timeout=120000 test/story-circle.test.mjs
+node --test --test-timeout=120000 test/story-circle.test.mjs test/chat-reading.test.mjs
 QQ_TEST_STORY_BROWSER=/path/to/chromium node --test test/story-circle.browser.mjs
 ```

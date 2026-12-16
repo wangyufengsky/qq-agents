@@ -24,6 +24,7 @@
     "src/core/peer-profile.mjs",
     "src/core/group-read.mjs",
     "src/tools/group-read.mjs",
+    "src/tools/chat-reading.mjs",
     "src/tools/gaia.mjs",
     "src/tools/gaia-definitions.mjs",
     "src/tools/gaia-intention.mjs",
