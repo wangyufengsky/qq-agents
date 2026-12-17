@@ -14,13 +14,9 @@ import {
 
 /** @typedef {import("./session-contract.mjs").RunParams} Run */
 /** @typedef {import("./session-contract.mjs").BackendConfig} Config */
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+import { openAcpSession, uuid, selection } from "./dsh-acp-session.mjs";
+import { runNpcAcp } from "./dsh-acp-npc.mjs";
 const mcp = fileURLToPath(new URL("../mcp.mjs", import.meta.url));
-
-/** @param {any[]} options @param {string} key */
-function selection(options, key) {
-  return options?.find((item) => item.id === key);
-}
 
 /** @param {any[]} options */
 function catalog(options) {
@@ -166,48 +162,41 @@ export class DshAcpBackend extends DshRoleSessions {
         },
       ],
     };
-    const previous = params.session?.id;
-    const opened = previous
-      ? await worker.rpc
-          .request("session/resume", { ...scope, sessionId: previous })
-          .catch((/** @type {any} */ error) => {
-            if (error?.rpcRejected && error.rpcCode === -32602)
-              throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
-            throw Error("DSH_NOT_READY");
-          })
-      : await worker.rpc.request("session/new", scope);
-    const id = previous ?? opened?.sessionId;
-    if (!uuid.test(id) || (opened.sessionId && opened.sessionId !== id))
-      throw Error("DSH_NOT_READY");
-    let options = opened.configOptions;
-    const expected = JSON.stringify([this.config.provider, this.config.model]);
-    // DSH ACP exposes opaque selections. A restored session must not silently
-    // continue on a different provider, even for an identically named model.
-    if (selection(options, "model")?.currentValue !== expected)
-      throw Error("BACKEND_MODEL_UNAVAILABLE");
-    const effort = params.effort ?? this.config.effort;
-    if (
-      effort &&
-      selection(options, "reasoning_effort")?.currentValue !== effort
-    ) {
-      signal.throwIfAborted();
-      options = (
-        await worker.rpc.request("session/set_config_option", {
-          sessionId: id,
-          configId: "reasoning_effort",
-          value: effort,
-        })
-      ).configOptions;
-      if (
-        selection(options, "reasoning_effort")?.currentValue !== effort ||
-        selection(options, "model")?.currentValue !== expected
-      )
-        throw Error("BACKEND_MODEL_UNAVAILABLE");
-    }
-    return String(id);
+    return openAcpSession(
+      worker,
+      scope,
+      params.session?.id,
+      signal,
+      params.effort ?? this.config.effort,
+    );
   }
   /** @param {Run} params */
   async run(params) {
+    if (
+      params.npcText &&
+      !this.closing &&
+      !params.session &&
+      !params.recovery &&
+      !params.tools.length &&
+      !this.config.functionalAgentOnly &&
+      this.config.preset === "qq-unified"
+    ) {
+      const controller = new AbortController();
+      this.active.add(controller);
+      try {
+        return await runNpcAcp(
+          this.config,
+          path.join(this.root, "dsh-npc"),
+          {
+            ...params,
+            signal: AbortSignal.any([controller.signal, params.signal]),
+          },
+          this.spawn,
+        );
+      } finally {
+        this.active.delete(controller);
+      }
+    }
     if (
       params.modelSelection ||
       params.npcText ||

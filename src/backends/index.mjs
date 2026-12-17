@@ -6,6 +6,7 @@ import { createDshClient } from "./dsh-desktop.mjs";
 import { buildChildEnv } from "../core/child-env.mjs";
 import { resolveDshInstance } from "./dsh-discovery.mjs";
 import { CodexBackend } from "./codex.mjs";
+import { DshAcpProjectWork } from "./project-work-dsh-acp.mjs";
 import { DshAcpBackend } from "./dsh-acp.mjs";
 import { DshBackend } from "./dsh.mjs";
 import { OpenAIBackend } from "./openai.mjs";
@@ -58,15 +59,20 @@ export class BackendRegistry {
   /**
    * @param {Parameters<BackendFactory>[0]} config
    * @param {Parameters<BackendFactory>[1]} agent
-   * @param {{root:string, reservedEndpoint?:(url:string)=>boolean, discoverDsh?:typeof resolveDshInstance}} options
+   * @param {{root:string, spawn?:typeof import("cross-spawn"), reservedEndpoint?:(url:string)=>boolean, discoverDsh?:typeof resolveDshInstance}} options
    */
   createProjectWork(
     config,
     agent,
-    { root, reservedEndpoint, discoverDsh = resolveDshInstance },
+    { root, spawn, reservedEndpoint, discoverDsh = resolveDshInstance },
   ) {
     if (config.type === "dsh") {
-      if (config.dshMode === "cli") return undefined;
+      if (config.functionalAgentOnly) return undefined;
+      if (config.dshMode === "cli")
+        return nativeProjectWorkRunner(
+          "local-dsh-acp-v1",
+          (cwd) => new DshAcpProjectWork(config, cwd, spawn),
+        );
       const client = async () =>
         createDshClient(await discoverDsh(config, reservedEndpoint), root);
       const runner = nativeProjectWorkRunner(

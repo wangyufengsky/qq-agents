@@ -126,7 +126,11 @@ export async function requestNpcText(
   let backend;
   try {
     backend = runtime.backendConnections.npcAdapter(
-      config.type === "openai" ? { ...config, model } : config,
+      config.type === "openai"
+        ? { ...config, model }
+        : config.dshMode === "cli"
+          ? { ...config, model, provider, effort: "" }
+          : config,
     );
     if (config.type === "openai") {
       const models = await backend.models(signal);
@@ -163,6 +167,9 @@ export async function requestNpcText(
           db.prepare("SELECT id FROM world").get()?.id,
           visitor,
           config.id,
+          ...(config.dshMode === "cli"
+            ? ["dsh-acp-npc-v1", config.command]
+            : []),
           config.baseUrl,
           config.recovery?.dshInstance,
           selected.id,

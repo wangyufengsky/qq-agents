@@ -204,12 +204,12 @@ Antigravity 可选 `cliReuse` 只适用于此后端：`enabled` 默认 `false`�
 
 在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」中可以选择以下模式。
 
-- 自动（`gaia.npcModel: "auto"` 或旧配置缺省）。普通角色使用的非 CLI DSH 后端若目录提供可用的 `deepseek-v4.1-flash`，以该目录中的 provider/model 配对运行。无可用模型时使用规则回复。
-- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向非 CLI 的普通 `qq-unified` DSH 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
+- 自动（`gaia.npcModel: "auto"` 或旧配置缺省）。普通角色使用的 DSH 后端（含 CLI）若目录提供可用的 `deepseek-v4.1-flash`，以该目录中的 provider/model 配对运行。无可用模型时使用规则回复。
+- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向普通 `qq-unified` DSH（含 CLI） 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
 - 沿用角色。现有 `gaia.npcModelRole` 指定已配置 OpenAI 兼容模型的角色，继续检查该角色暂停状态，NPC 搭话不消耗居民体力。
 - 关闭（`gaia.npcModel: "off"`）。使用纯规则回复，优先于保留的旧角色设置。
 
-DSH 用户需更新所选普通后端的 [DSH bundle](#dsh-bundle) 并重启对应 Host，确认已加载 `qq-town-npc-v2` 预设。仅有旧预设时使用规则回复。更新时完整安装生成的 bundle，保留 NPC 模块文件名中的内容摘要。仅核对预设名称或创建空会话无法验证实际输出上限。可在下一次自然搭话后检查 DSH 轨迹中 `request/header` 的 `config.maxTokens` 是否为 1024。若旧会话仍记录较低上限，下一次搭话在提交前重建会话，保留历史且不重放旧输入。普通聊天和记忆专用的 `functionalAgentOnly` 后端不使用 NPC 预设。OpenAI 兼容后端仍逐次请求。
+桌面或独立 Host 用户需更新所选普通后端的 [DSH bundle](#dsh-bundle) 并重启对应 Host，确认已加载 `qq-town-npc-v2` 预设。仅有旧预设时使用规则回复。更新时完整安装生成的 bundle，保留 NPC 模块文件名中的内容摘要。仅核对预设名称或创建空会话无法验证实际输出上限。可在下一次自然搭话后检查 DSH 轨迹中 `request/header` 的 `config.maxTokens` 是否为 1024。若旧会话仍记录较低上限，下一次搭话在提交前重建会话，保留历史且不重放旧输入。普通聊天和记忆专用的 `functionalAgentOnly` 后端不使用 NPC 预设。OpenAI 兼容后端仍逐次请求。
 
 - **工作区**。同一数据目录下，相同服务商、模型和推理等级共用一个 `gaia-npc-*` 工作区。桥接仅在其中保存 `npc-model.json` 选模文件。旧版的随机工作区和历史会话不会自动清理。
 - **会话**。同一世界、同一 NPC 和同一来客可跨搭话和重启续接。管理员和不同居民分别使用各自的会话。身份代次、街坊修订、角色指令、后端或选模改变时重建。每轮重新提供当前事实，提交和接纳回复时仍检查身份、访次、在场、当前世界与暂停状态。
@@ -357,7 +357,14 @@ Gaia 随桥接启动，默认不为角色开通世界工具或自主生活。可
 2. 确认 `dsh --profile qq-agents-acp --help` 显示 ACP 服务。后台服务找不到命令时填写可执行文件绝对路径。模型、提供方必填，思考强度须与模型匹配。省略 `baseUrl` 和 `recovery.dshInstance`。启动时桥接通过临时补丁装入工具限制和模型检查，经标准输入输出调用 ACP。无需给 CLI 安装下文的桌面 bundle。
 3. 将目标角色绑定到这个后端，保持角色 ID、QQ 连接、工具和白名单不变。检测连接并检查角色状态。CLI 和桌面使用不同的原生会话协议，切换时按原有会话交接机制创建新会话，保留角色的持久经历、日记、Self 和投递记录。切回时重新绑定原后端。回退到不支持 `dshMode` 的旧代码前恢复相配的配置备份。
 
-角色对话只开放 `bridge_tools` 和 `bridge_call`，沿用本轮工具目录、凭据与回执。图片输入要求模型路由和 ACP 同时支持图片。ACP 回报上下文用量，DSH 负责原生自动压缩，未提供手动压缩接口，桥接仍按容量策略交接。项目工作需要单独用 `functionalAgents.work.backendId` 指向可执行项目工作的后端。世界 NPC 仍用带专用预设的独立 Host 或 OpenAI 兼容后端。记忆查证继续使用固定地址的专用 DSH。它们不会借用 CLI 对话进程。详见[后端恢复](BACKEND-RECOVERY.md#dsh-cli)。
+角色对话只开放 `bridge_tools` 和 `bridge_call`，沿用本轮工具目录、凭据与回执。图片输入要求模型路由和 ACP 同时支持图片。ACP 回报上下文用量，DSH 负责原生自动压缩，未提供手动压缩接口，桥接仍按容量策略交接。
+
+同一 CLI 后端可以同时供角色、世界 NPC 和个人项目使用。每种用途独立启动进程，分别处理工具和会话。以下是引用上例后端的配置片段，须合并到已有配置并保留原有字段。
+
+- 在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」选择 CLI 的提供方和模型。例如将 `gaia.npcModel` 设为 `{ "backendId": "dsh-cli", "provider": "deepseek-official", "model": "deepseek-v4-flash" }`。CLI 自动加载纯文本限制和 1024 token 输出上限，无需安装 NPC 桌面预设。超时、工具调用或没有可核验的回复时使用规则回复。
+- 个人项目默认沿用角色后端，也可将该角色的 `functionalAgents.work` 设为 `{ "kind": "work", "backendId": "dsh-cli", "publicOnly": true }`。工作在本机项目目录运行，能操作文件、执行命令和联网。详见[个人项目工作](PROJECT-WORK-ACCEPTANCE.md)。
+- 修改现有后端的连接方式会作用于引用该 ID 的所有用途。需保留桌面绑定时，另建 CLI 后端并逐项更改引用。切换前先等在途项目结束，确认没有待停止的原生会话。切换后原生会话按协议隔离，项目文件和进度摘要保留。
+- 专用记忆查证仍需固定地址的独立 DSH Host。详见[后端恢复](BACKEND-RECOVERY.md#dsh-cli)。
 
 ## DSH bundle
 

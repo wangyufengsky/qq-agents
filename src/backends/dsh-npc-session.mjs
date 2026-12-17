@@ -89,7 +89,7 @@ function proof({ scope }, id, { turn, seq, input, text }) {
     .digest("hex");
 }
 
-/** @param {any} snapshot @param {Selection} selection @param {NpcContinuity} continuity @param {boolean} idle @param {string} input */
+/** @param {any} snapshot @param {Selection} selection @param {NpcContinuity} continuity @param {boolean} idle @param {string|number} input */
 export function checkNpcResume(snapshot, selection, continuity, idle, input) {
   const previous = continuity.previous;
   const last = idle && exchange(snapshot, selection);
@@ -121,7 +121,10 @@ export function checkNpcResume(snapshot, selection, continuity, idle, input) {
     !Number.isSafeInteger(capacity) ||
     !Number.isSafeInteger(used) ||
     used <= 0 ||
-    used + Buffer.byteLength(input) + npcOutputTokens >= capacity * 0.75
+    used +
+      (typeof input === "number" ? input : Buffer.byteLength(input)) +
+      npcOutputTokens >=
+      capacity * 0.75
   )
     throw new SessionUnavailableFailure("DSH_SESSION_UNAVAILABLE");
 }

@@ -493,18 +493,33 @@ export const configSchema = z
           (backend) => backend.dshMode === undefined || backend.type === "dsh",
           "DSH mode requires DSH",
         )
-        .refine(
-          (backend) =>
-            backend.dshMode !== "cli" ||
-            (!backend.baseUrl &&
-              !backend.recovery.dshInstance &&
-              !backend.functionalAgentOnly &&
-              backend.preset === "qq-unified" &&
-              backend.command.trim() &&
-              backend.model.trim() &&
-              backend.provider.trim()),
-          "DSH CLI requires a dedicated ACP profile, model and provider",
-        )
+        .superRefine((backend, ctx) => {
+          if (backend.dshMode !== "cli") return;
+          for (const key of ["command", "model", "provider"]) {
+            if (!backend[key].trim())
+              ctx.addIssue({
+                code: "custom",
+                path: [key],
+                message: "Required for DSH CLI",
+              });
+          }
+          if (backend.preset !== "qq-unified")
+            ctx.addIssue({
+              code: "custom",
+              path: ["preset"],
+              message: "DSH CLI uses qq-unified",
+            });
+          if (
+            backend.baseUrl ||
+            backend.recovery.dshInstance ||
+            backend.functionalAgentOnly
+          )
+            ctx.addIssue({
+              code: "custom",
+              path: ["dshMode"],
+              message: "Incompatible DSH host binding",
+            });
+        })
         .refine(
           (backend) =>
             backend.type !== "antigravity" ||
@@ -803,8 +818,9 @@ export function validateConfig(input) {
   if (typeof c.gaia.npcModel === "object") {
     const { backendId } = c.gaia.npcModel;
     const backend = c.backends.find(({ id }) => id === backendId);
-    if (!backend) throw Error("INVALID_REFERENCE");
-    if (!supportsIndependentNpc(backend)) throw Error("CONFIG_SCHEMA_INVALID");
+    if (!backend) throw Error("CONFIG_NPC_BACKEND_MISSING");
+    if (!supportsIndependentNpc(backend))
+      throw Error("CONFIG_NPC_BACKEND_UNSUPPORTED");
   }
   const ordinaryPorts = new Set(
     c.backends
@@ -840,7 +856,7 @@ export function validateConfig(input) {
       workBackendId &&
       !c.backends.some((b) => b.id === workBackendId && !b.functionalAgentOnly)
     )
-      throw Error("INVALID_REFERENCE");
+      throw Error("CONFIG_WORK_BACKEND_INVALID");
     const memory = a.functionalAgents?.memory;
     if (!memory) continue;
     if (

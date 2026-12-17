@@ -4363,7 +4363,7 @@ test("review: NPC-only backend validates its reference and uses connection check
   const roleBackend = c.backends[0];
   c.gaia.npcModel = { backendId: roleBackend.id, model: "unsuitable" };
   const unsupportedRole = () => validateConfig(c);
-  assert.throws(unsupportedRole, /CONFIG_SCHEMA_INVALID/);
+  assert.throws(unsupportedRole, /CONFIG_NPC_BACKEND_UNSUPPORTED/);
   const selection = { backendId: "npc-only", model: "deepseek-v4.1-flash" };
   c.gaia.npcModel = selection;
   const rejectsMissing = (() => {
@@ -4371,7 +4371,7 @@ test("review: NPC-only backend validates its reference and uses connection check
       validateConfig(c);
       return false;
     } catch (error) {
-      return error.message === "INVALID_REFERENCE";
+      return error.message === "CONFIG_NPC_BACKEND_MISSING";
     }
   })();
   c.backends.push({
@@ -4420,7 +4420,10 @@ test("review: NPC-only backend validates its reference and uses connection check
   assert.equal(resolveNpcModel(runtime)?.backend.id, selection.backendId);
   const unsupported = structuredClone(runtime.config);
   unsupported.backends.at(-1).functionalAgentOnly = true;
-  assert.throws(() => validateConfig(unsupported), /CONFIG_SCHEMA_INVALID/);
+  assert.throws(
+    () => validateConfig(unsupported),
+    /CONFIG_NPC_BACKEND_UNSUPPORTED/,
+  );
   const off = structuredClone(runtime.config);
   off.gaia.npcModel = "off";
   await runtime.changeConfig(off, runtime.configStore.revision);

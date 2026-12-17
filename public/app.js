@@ -145,6 +145,8 @@ function fieldErrorHint(fields) {
     [
       named.length && `格式不正确：${named.join("、")}，已在表单中标出`,
       unmatched.length && `配置校验未通过的字段：${unmatched.join("、")}`,
+      fields.some((p) => p.endsWith(".dshMode")) &&
+        "DSH CLI 不能保留桌面绑定、固定服务地址或记忆查证专用设置",
     ]
       .filter(Boolean)
       .join("；") + "。"
@@ -168,6 +170,15 @@ async function api(url, data, method, signal, request = fetch) {
         UNAUTHORIZED:
           "令牌不正确，请复制数据目录中 admin-token 文件的全部内容。",
         INVALID_REQUEST: "提交内容格式不正确，请检查后重试。",
+        CONFIG_NPC_BACKEND_MISSING:
+          "小镇 NPC 使用的后端已不存在。请在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」重新选择。",
+        CONFIG_NPC_BACKEND_UNSUPPORTED:
+          "小镇 NPC 正在使用不兼容的后端。请保留普通 DSH（桌面或 CLI，qq-unified）或 OpenAI 兼容后端，或先在「小镇 NPC 搭话模型」更换后端。",
+        CONFIG_WORK_BACKEND_INVALID:
+          "个人项目工作引用的后端不存在或仅供记忆查证。请检查角色的项目工作后端。",
+        CONFIG_SCHEMA_INVALID:
+          "配置无法保存。请核对角色、专用记忆后端和模型设置的关联，原配置仍然有效。",
+        INVALID_REFERENCE: "配置引用的角色连接或后端不存在，请先更新相关绑定。",
         CONFIG_SAVE_FAILED:
           "配置保存失败，当前配置和回合保持原状。请检查最近错误中的磁盘诊断。",
         CONFIG_CONFLICT: "配置已变化，请刷新页面后重新核对修改。",
@@ -1834,9 +1845,7 @@ async function operate(kind, id) {
         backend.functionalAgentOnly ||
         !(
           backend.type === "openai" ||
-          (backend.type === "dsh" &&
-            backend.dshMode !== "cli" &&
-            backend.preset === "qq-unified")
+          (backend.type === "dsh" && backend.preset === "qq-unified")
         )
       )
         continue;
@@ -2394,7 +2403,7 @@ function backendForm(row, id, html) {
           ])) +
         input(
           "provider",
-          "模型提供方（可选）",
+          "模型提供方（CLI 必填）",
           row.provider,
           'list="backend-providers" autocomplete="off" placeholder="例如 deepseek-official；留空不限"',
         ),
@@ -2420,7 +2429,7 @@ function backendForm(row, id, html) {
     `<p class="hint" id="backend-models-state">${esc(backendCatalogState(catalog))}${readOff ? " " + esc(readOff) : ""}</p>` +
     linkFor(
       "dsh",
-      '<p class="hint">DSH 指定模型时需要明确的一档思考强度。CLI 需先准备 qq-agents-acp 配置，填写提供方和模型，保存后解除桌面绑定。</p>',
+      '<p class="hint">CLI 需要 qq-agents-acp 配置、提供方、模型和命令，预设使用 qq-unified。切换时解除桌面绑定，引用此后端的小镇 NPC 和项目工作也会切换。</p>',
     ) +
     linkFor(
       "openai",
@@ -2483,7 +2492,7 @@ function backendForm(row, id, html) {
         "command",
         "CLI 命令（DSH 桌面模式忽略）",
         row.command || (type === "antigravity" ? "agy" : "codex"),
-        'placeholder="codex 或 agy，也可填写完整路径"',
+        'placeholder="dsh、codex 或 agy，也可填写完整路径"',
       ),
     ) +
     area(
@@ -2527,10 +2536,16 @@ function bindLinkForm(root, type) {
       )
       .join("");
     model.placeholder = backendModelExamples[pick.value] || "";
-    baseUrl.placeholder = backendUrlExamples[pick.value] || "";
+    const cli = pick.value === "dsh" && mode?.value === "cli";
+    baseUrl.disabled = cli;
+    baseUrl.placeholder = cli
+      ? "CLI 不使用服务地址"
+      : backendUrlExamples[pick.value] || "";
   };
   const mode = root.querySelector('[name="dshMode"]');
+  if (mode?.value === "cli") refresh();
   mode?.addEventListener("change", () => {
+    refresh();
     const command = root.querySelector('[name="command"]');
     if (mode.value === "cli" && ["", "codex", "agy"].includes(command.value))
       command.value = "dsh";

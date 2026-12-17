@@ -16,7 +16,7 @@ export const inject = ["tools", "llm"];
  * ((event:"agent/request-error",hook:()=>undefined)=>void)}} PresetContext */
 
 /** @param {PresetContext} ctx */
-export function apply(ctx) {
+export function applyNpcPolicy(ctx) {
   ctx.effect(() => ctx.tools.restrict({ allow: [] }));
   // Scoped registrations can bypass the inherited-tool mask. Publish an
   // empty registry on hosts supporting scoped roots and deny execution
@@ -27,6 +27,16 @@ export function apply(ctx) {
     getAll: () => [],
   });
   ctx.tools.guard(() => "NPC dialogue is text only");
+  ctx.on("agent/request", async (_payload, next) => ({
+    ...(await next()),
+    maxTokens: npcOutputTokens,
+  }));
+  ctx.on("agent/request-error", () => undefined);
+}
+
+/** @param {PresetContext} ctx */
+export function apply(ctx) {
+  applyNpcPolicy(ctx);
   ctx.on("agent/created", async ({ agent, signal }) => {
     const selection = JSON.parse(
       await readFile(join(agent.session.header.cwd, "npc-model.json"), "utf8"),
@@ -41,9 +51,4 @@ export function apply(ctx) {
       throw Error("NPC model selection changed");
     agent.model.select({ provider, model });
   });
-  ctx.on("agent/request", async (_payload, next) => ({
-    ...(await next()),
-    maxTokens: npcOutputTokens,
-  }));
-  ctx.on("agent/request-error", () => undefined);
 }
