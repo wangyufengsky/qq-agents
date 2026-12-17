@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { closeDesktopSessions } from "./desktop-sessions.mjs";
 import { DshAcpProcess } from "./dsh-acp-process.mjs";
-import { DshRoleSessions } from "./dsh-role-sessions.mjs";
+import { deferred, DshRoleSessions } from "./dsh-role-sessions.mjs";
 import { assertSession } from "./session-contract.mjs";
 import {
   beforeSessionInput,
@@ -49,10 +49,17 @@ export class DshAcpBackend extends DshRoleSessions {
   /** @type {Set<AbortController>} */
   active = new Set();
   /** @param {Config} config @param {import("./session-contract.mjs").BackendAgent} agent
-   * @param {{root:string,port:number,spawn?:typeof import("cross-spawn")}} options */
-  constructor(config, agent, { root, port, spawn }) {
+   * @param {{root:string,port:number,host?:string,spawn?:typeof import("cross-spawn")}} options */
+  constructor(config, agent, { root, port, host, spawn }) {
     super(config, agent, root);
     this.port = port;
+    // Never send bridge capabilities to a non-loopback listen address.
+    this.loopback =
+      host === "::1" || host === "::"
+        ? "[::1]"
+        : host === "localhost"
+          ? host
+          : "127.0.0.1";
     this.spawn = spawn;
     this.cwd = path.join(root, "dsh-workspaces", agent.id);
   }
@@ -147,7 +154,10 @@ export class DshAcpBackend extends DshRoleSessions {
           command: process.execPath,
           args: [mcp],
           env: [
-            { name: "QQ_UNIFIED_URL", value: "http://127.0.0.1:" + this.port },
+            {
+              name: "QQ_UNIFIED_URL",
+              value: `http://${this.loopback}:${this.port}`,
+            },
             {
               name: "QQ_UNIFIED_RELAY_TOKEN_FILE",
               value: path.join(this.root, "relay-token"),
@@ -265,6 +275,9 @@ export class DshAcpBackend extends DshRoleSessions {
   /** @param {DshAcpProcess} worker @param {string} sessionId @param {any[]} prompt @param {Run} params @param {AbortSignal} signal */
   async prompt(worker, sessionId, prompt, params, signal) {
     let accepted = false;
+    const terminal = deferred();
+    /** @type {string|undefined} */
+    let turnId;
     /** @type {ReturnType<typeof dshTurnFailure>|undefined} */
     let failure;
     const acceptedInput = () => {
@@ -282,10 +295,13 @@ export class DshAcpBackend extends DshRoleSessions {
     worker.marker = (event) => {
       if (event.sessionId !== sessionId || signal.aborted) return;
       if (event.type === "turn/start") {
+        turnId = event.turn;
         acceptedInput();
         params.onBackendTurn?.({ turnId: event.turn, inputAccepted: true });
       }
-      if (event.type === "turn/end" && event.code) {
+      if (event.type !== "turn/end" || !turnId || event.turn !== turnId) return;
+      terminal.resolve();
+      if (event.code) {
         failure = dshTurnFailure(
           { kind: "error", error: { code: event.code } },
           event.turn,
@@ -319,9 +335,22 @@ export class DshAcpBackend extends DshRoleSessions {
         3600000,
       );
       signal.throwIfAborted();
-      if (result?.stopReason !== "end_turn") throw Error("BACKEND_TURN_FAILED");
+      if (result?.stopReason !== "end_turn" || failure)
+        throw Error("BACKEND_TURN_FAILED");
       acceptedInput();
     } catch {
+      signal.throwIfAborted();
+      // ACP replies and the native marker stream are independent pipes.
+      // A rejected prompt may also have failed before a turn was created.
+      const timeout = setTimeout(() => terminal.resolve(), 1000);
+      const abort = () => terminal.resolve();
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        await terminal.promise;
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abort);
+      }
       signal.throwIfAborted();
       throw (
         failure ??

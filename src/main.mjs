@@ -119,7 +119,7 @@ try {
       process.env.QQ_AGENTS_MESSAGE_TIMING === "1"
         ? new MessageTiming()
         : undefined,
-    backendFactory: (c, a) => registry.create(c, a, { root, port }),
+    backendFactory: (c, a) => registry.create(c, a, { root, port, host }),
     projectWorkRunner: (c, a) =>
       registry.createProjectWork(c, a, {
         root,

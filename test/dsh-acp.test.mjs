@@ -26,7 +26,7 @@ const cfg = (patch = {}) =>
 const script = fileURLToPath(
   new URL("./fixtures/dsh-acp-fixture.mjs", import.meta.url),
 );
-function setup(t, model = cli.model) {
+function setup(t, model = cli.model, host = "127.0.0.1") {
   const root = temp(t);
   const c = cfg({ model });
   const registry = new BackendRegistry();
@@ -34,6 +34,7 @@ function setup(t, model = cli.model) {
     registry.create(c.backends[0], c.agents[0], {
       root,
       port: 4123,
+      host,
       spawn: (cmd, args, opts) => {
         assert.equal(cmd, "dsh");
         return spawn(process.execPath, [script, ...args], opts);
@@ -148,6 +149,7 @@ test("CLI verifies the route, supplies scoped MCP, resumes across process restar
       /SESSION_REQUIRES_HANDOFF/,
     );
     const rows = trace();
+    assert.equal(rows.find((r) => r.url).url, "http://127.0.0.1:4123");
     assert.deepEqual(
       rows.filter((r) => r.method === "session/resume").map((r) => r.session),
       [session.id, session.id],
@@ -251,4 +253,27 @@ test("doctor leaves an active DSH CLI profile to its owner", async (t) => {
     report.checks.find((c) => c.id === "backend:fixture")?.status,
     "skip",
   );
+});
+
+test("CLI associates a delayed native refusal with the failed ACP turn", async (t) => {
+  const { backend, trace } = setup(t);
+  try {
+    await assert.rejects(backend.run(turn({ prompt: "refused" })), {
+      category: "content-refused",
+      turnId: "1",
+      recoverable: false,
+    });
+    assert.equal(trace().filter((r) => r.prompt).length, 1);
+  } finally {
+    await backend.close();
+  }
+});
+test("CLI connects its MCP child to the IPv6 loopback listener", async (t) => {
+  const { backend, trace } = setup(t, cli.model, "::1");
+  try {
+    await backend.run(turn());
+    assert.equal(trace().find((r) => r.url).url, "http://[::1]:4123");
+  } finally {
+    await backend.close();
+  }
 });

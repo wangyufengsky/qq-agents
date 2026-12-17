@@ -47,7 +47,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (p.mcpServers.length) {
       assert.equal(p.mcpServers.length, 1);
       assert.equal(p.mcpServers[0].name, "qq-unified");
-      assert.equal(p.mcpServers[0].env[0].value, "http://127.0.0.1:4123");
+      log({ url: p.mcpServers[0].env[0].value });
       assert.deepEqual(
         p.mcpServers[0].env.map((x) => x.name),
         ["QQ_UNIFIED_URL", "QQ_UNIFIED_RELAY_TOKEN_FILE"],
@@ -62,6 +62,23 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === "session/prompt") {
     log({ prompt: p.prompt });
     marker({ type: "turn/start", sessionId: p.sessionId, turn: "1" });
+    if (p.prompt[0].text === "refused") {
+      send({ id, error: { code: -32000, message: "synthetic failure" } });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      marker({
+        type: "turn/end",
+        sessionId: p.sessionId,
+        turn: "0",
+        code: "TRANSPORT",
+      });
+      marker({
+        type: "turn/end",
+        sessionId: p.sessionId,
+        turn: "1",
+        code: "CONTENT_REFUSED",
+      });
+      continue;
+    }
     if (p.prompt[0].text === "disconnect") process.exit(2);
     if (p.prompt[0].text === "pending") continue;
     send({ method: "session/request_permission", id: 999, params: {} });
@@ -72,6 +89,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         update: { sessionUpdate: "usage_update", used: 76, size: 20000 },
       },
     });
+    marker({ type: "turn/end", sessionId: p.sessionId, turn: "1" });
     result = { stopReason: "end_turn" };
   }
   if (method === "session/cancel") continue;
