@@ -1,6 +1,6 @@
 # 独立本机启停与旧桥接退役
 
-`scripts/robots.mjs` 统一管理本项目桥接和已明确登记的 macOS 原生 QQ。无需启动旧桥接管理台，DSH 桌面仍需先启动；Codex 使用数据目录下的独立 CLI 登录。此入口不会修改日常 Codex 登录、清空会话或启动 Docker。
+`scripts/robots.mjs` 统一管理本项目桥接和已明确登记的 macOS 原生 QQ。无需启动旧桥接管理台，使用 DSH 桌面模式时仍需先启动桌面，使用 [DSH CLI](CONFIGURATION.md#dsh-cliacp) 时由桥接启动独立进程；Codex 使用数据目录下的独立 CLI 登录。此入口不会修改日常 Codex 登录、清空会话或启动 Docker。
 
 ```sh
 node scripts/robots.mjs status --data /absolute/private/bridge-data

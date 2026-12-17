@@ -1345,6 +1345,7 @@ const backendErrors = {
     "DSH 内容审核拒绝。普通 QQ 聊天已单独暂停，可在设置中更新屏蔽词。",
   DSH_CONTEXT_WINDOW_EXCEEDED:
     "DSH 模型拒绝了超过上下文窗口的请求，本轮不会自动重试。",
+  DSH_NOT_READY: "DSH CLI 尚未就绪，请检查命令、专用配置、登录和模型。",
   DSH_NOT_FOUND: "未找到 DSH，请先打开桌面应用，再恢复连接。",
   DSH_PAIRING_REQUIRED:
     "请在桥接主机运行 DSH 桌面配对命令，核对配对码并批准后恢复连接。",
@@ -1414,14 +1415,17 @@ function backendCard(b) {
   // The same seven rows for every adapter; the two in the middle say where
   // it runs and what it needs, in that adapter's terms.
   const where = {
-    dsh: [
-      "绑定实例",
-      s.dshInstance?.replace(/^relay:/, "桌面 DSH · ") ||
-        b.baseUrl ||
-        "尚未选择",
-      "Preset",
-      b.preset,
-    ],
+    dsh:
+      b.dshMode === "cli"
+        ? ["通道", "CLI · ACP", "命令", b.command]
+        : [
+            "绑定实例",
+            s.dshInstance?.replace(/^relay:/, "桌面 DSH · ") ||
+              b.baseUrl ||
+              "尚未选择",
+            "Preset",
+            b.preset,
+          ],
     codex: ["进程", "每个角色一个专用 Codex 进程", "命令", b.command],
     antigravity: [
       "通道",
@@ -1445,7 +1449,7 @@ function backendCard(b) {
         `${find("agents", a.id)?.name || a.id}：${backendLabels[a.state] || a.state}${a.endpoint ? " · " + (a.endpoint === "stdio" ? "专用 Codex 进程" : a.endpoint) : ""}`,
     )
     .join("；");
-  return `<article class="card link-card">${linkHead("chip", b.label, `${b.id} · ${backendTypeNames[b.type] || b.type}`, tag(s.waitingForTurns > 0 ? `等待 ${s.waitingForTurns} 个活跃回合结束` : busy ? "处理中" : backendLabels[s.state] || s.state, s.state === "ready" ? "live" : "warn"))}<dl class="link-meta">${linkRow("模型", (b.model || "后端默认") + (b.provider ? ` · ${b.provider}` : ""), "mono")}${linkRow("思考强度", effort)}${linkRow(where[0], where[1], "mono")}${linkRow(where[2], where[3], "mono")}${linkRow("外部工具", `${b.toolServers.length} 个 MCP 服务`)}${linkRow("最近检测", checked)}${linkRow("自动恢复", `${s.autoReconnect ? "已开启" : "已关闭"}${s.attempts ? ` · 已尝试 ${s.attempts}/3 次` : ""}`)}</dl><div class="link-notes">${linkNote(s.error ? backendErrors[s.error] || "连接检查未通过：" + s.error : backendKinds[b.type] || "", !!s.error)}${s.attempts >= 3 ? linkNote("自动恢复已停止，请检查原因后手动恢复。", true) : linkNote(roles)}</div><div class="card-actions link-actions"><div><button data-do="backend-check" data-id="${esc(b.id)}" ${disabled}>检测连接</button><button data-do="backend-recover" data-id="${esc(b.id)}" ${disabled}>恢复连接</button><button data-do="backend-auto" data-id="${esc(b.id)}" ${disabled}>${s.autoReconnect ? "关闭" : "开启"}自动恢复</button></div><div><button class="ghost" data-do="edit-backend" data-id="${esc(b.id)}" ${disabled}>${icon("settings", "sm")}编辑</button><button class="ghost" data-do="models" data-id="${esc(b.id)}" ${disabled}>模型目录</button>${b.type === "dsh" ? `<button class="ghost" data-do="backend-discover" data-id="${esc(b.id)}" ${disabled}>选择实例</button>` : ""}</div></div>${disabledHints(off)}</article>`;
+  return `<article class="card link-card">${linkHead("chip", b.label, `${b.id} · ${backendTypeNames[b.type] || b.type}`, tag(s.waitingForTurns > 0 ? `等待 ${s.waitingForTurns} 个活跃回合结束` : busy ? "处理中" : backendLabels[s.state] || s.state, s.state === "ready" ? "live" : "warn"))}<dl class="link-meta">${linkRow("模型", (b.model || "后端默认") + (b.provider ? ` · ${b.provider}` : ""), "mono")}${linkRow("思考强度", effort)}${linkRow(where[0], where[1], "mono")}${linkRow(where[2], where[3], "mono")}${linkRow("外部工具", `${b.toolServers.length} 个 MCP 服务`)}${linkRow("最近检测", checked)}${linkRow("自动恢复", `${s.autoReconnect ? "已开启" : "已关闭"}${s.attempts ? ` · 已尝试 ${s.attempts}/3 次` : ""}`)}</dl><div class="link-notes">${linkNote(s.error ? backendErrors[s.error] || "连接检查未通过：" + s.error : b.dshMode === "cli" ? "由桥接管理独立 DSH ACP 进程。" : backendKinds[b.type] || "", !!s.error)}${s.attempts >= 3 ? linkNote("自动恢复已停止，请检查原因后手动恢复。", true) : linkNote(roles)}</div><div class="card-actions link-actions"><div><button data-do="backend-check" data-id="${esc(b.id)}" ${disabled}>检测连接</button><button data-do="backend-recover" data-id="${esc(b.id)}" ${disabled}>恢复连接</button><button data-do="backend-auto" data-id="${esc(b.id)}" ${disabled}>${s.autoReconnect ? "关闭" : "开启"}自动恢复</button></div><div><button class="ghost" data-do="edit-backend" data-id="${esc(b.id)}" ${disabled}>${icon("settings", "sm")}编辑</button><button class="ghost" data-do="models" data-id="${esc(b.id)}" ${disabled}>模型目录</button>${b.type === "dsh" && b.dshMode !== "cli" ? `<button class="ghost" data-do="backend-discover" data-id="${esc(b.id)}" ${disabled}>选择实例</button>` : ""}</div></div>${disabledHints(off)}</article>`;
 }
 const backendTypeNames = {
   antigravity: "Antigravity CLI",
@@ -1830,7 +1834,9 @@ async function operate(kind, id) {
         backend.functionalAgentOnly ||
         !(
           backend.type === "openai" ||
-          (backend.type === "dsh" && backend.preset === "qq-unified")
+          (backend.type === "dsh" &&
+            backend.dshMode !== "cli" &&
+            backend.preset === "qq-unified")
         )
       )
         continue;
@@ -2380,12 +2386,18 @@ function backendForm(row, id, html) {
     ) +
     linkFor(
       "dsh",
-      input(
-        "provider",
-        "模型提供方（可选）",
-        row.provider,
-        'list="backend-providers" autocomplete="off" placeholder="例如 deepseek-official；留空不限"',
-      ),
+      (row.functionalAgentOnly
+        ? ""
+        : select("dshMode", "DSH 连接方式", row.dshMode ?? "desktop", [
+            ["desktop", "桌面或独立 Host"],
+            ["cli", "CLI · ACP（独立配置）"],
+          ])) +
+        input(
+          "provider",
+          "模型提供方（可选）",
+          row.provider,
+          'list="backend-providers" autocomplete="off" placeholder="例如 deepseek-official；留空不限"',
+        ),
     ) +
     linkFor(
       "dsh codex openai",
@@ -2408,7 +2420,7 @@ function backendForm(row, id, html) {
     `<p class="hint" id="backend-models-state">${esc(backendCatalogState(catalog))}${readOff ? " " + esc(readOff) : ""}</p>` +
     linkFor(
       "dsh",
-      '<p class="hint">DSH 指定模型时需要明确的一档思考强度。</p>',
+      '<p class="hint">DSH 指定模型时需要明确的一档思考强度。CLI 需先准备 qq-agents-acp 配置，填写提供方和模型，保存后解除桌面绑定。</p>',
     ) +
     linkFor(
       "openai",
@@ -2466,10 +2478,10 @@ function backendForm(row, id, html) {
       ),
     ) +
     linkFor(
-      "codex antigravity",
+      "dsh codex antigravity",
       input(
         "command",
-        "CLI 命令（Codex / Antigravity）",
+        "CLI 命令（DSH 桌面模式忽略）",
         row.command || (type === "antigravity" ? "agy" : "codex"),
         'placeholder="codex 或 agy，也可填写完整路径"',
       ),
@@ -2517,11 +2529,22 @@ function bindLinkForm(root, type) {
     model.placeholder = backendModelExamples[pick.value] || "";
     baseUrl.placeholder = backendUrlExamples[pick.value] || "";
   };
+  const mode = root.querySelector('[name="dshMode"]');
+  mode?.addEventListener("change", () => {
+    const command = root.querySelector('[name="command"]');
+    if (mode.value === "cli" && ["", "codex", "agy"].includes(command.value))
+      command.value = "dsh";
+  });
   pick.addEventListener("change", refresh);
   pick.addEventListener("change", () => {
     const command = root.querySelector('[name="command"]');
-    if (["", "codex", "agy"].includes(command.value))
-      command.value = pick.value === "antigravity" ? "agy" : "codex";
+    if (["", "codex", "agy", "dsh"].includes(command.value))
+      command.value =
+        pick.value === "antigravity"
+          ? "agy"
+          : pick.value === "dsh" && mode?.value === "cli"
+            ? "dsh"
+            : "codex";
   });
   model.addEventListener("change", refresh);
   const read = root.querySelector("[data-models-read]");
@@ -2670,8 +2693,13 @@ $("#edit-form").onsubmit = (e) => {
           provider: get("type") === "antigravity" ? "" : get("provider"),
           model: get("model"),
           effort: get("effort"),
+          dshMode:
+            get("type") === "dsh" && get("dshMode") === "cli"
+              ? "cli"
+              : undefined,
           baseUrl:
-            get("type") === "antigravity"
+            get("type") === "antigravity" ||
+            (get("type") === "dsh" && get("dshMode") === "cli")
               ? undefined
               : get("baseUrl") || undefined,
           ...(get("type") === "antigravity"
@@ -2679,7 +2707,8 @@ $("#edit-form").onsubmit = (e) => {
             : {}),
           recovery: {
             ...row.recovery,
-            ...(get("baseUrl") !== (row.baseUrl || "")
+            ...(get("dshMode") === "cli" ||
+            get("baseUrl") !== (row.baseUrl || "")
               ? { dshInstance: undefined }
               : {}),
           },

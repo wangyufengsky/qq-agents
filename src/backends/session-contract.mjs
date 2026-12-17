@@ -15,7 +15,7 @@ export { canonical } from "../core/canonical-value.mjs";
  *   requestTimeoutMs?: number, vision?: boolean, sendEffort?: boolean, functionalAgentOnly?: boolean,
  *   recovery: {autoReconnect: boolean, dshInstance?: string}, command: string,
  *   env?: Record<string, string>, home?: string, preset: string, model: string, effort: string,
- *   cliProtocol?: "headless" | "acp",
+ *   dshMode?: "desktop" | "cli", cliProtocol?: "headless" | "acp",
  *   cliReuse?: {enabled: boolean, idleTimeoutMs: number, maxIdleProcesses: number},
  *   toolServers: ToolServerConfig[]}} BackendConfig
  * @typedef {{id: string}} BackendAgent
@@ -68,6 +68,10 @@ export function backendSessionConfig(config) {
         ...shared,
         baseUrl: config.baseUrl,
         dshInstance: config.recovery?.dshInstance,
+        ...(config.dshMode === "cli" && {
+          dshMode: "cli",
+          command: config.command,
+        }),
         provider: config.provider,
         preset: config.preset,
       };
