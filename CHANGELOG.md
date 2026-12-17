@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 修复切换 ACP 适配器后读到旧模型目录和思考强度的问题（[#582](https://github.com/wangyufengsky/qq-agents/pull/582)）
+
+管理台按表单里当前的 OpenCode 2 或 Claude Code 模型查询思考强度。切换适配器时移除旧目录，避免把 DSH 短名称当作 OpenCode 模型保存。新增后端和角色编辑也可以先预览，未保存的命令不会执行。现有绑定、模型配置和运行权限保持原样。
+
 ### OpenCode 2 和 Claude Code 通过 ACP 支持角色、世界 NPC 与个人项目（[#581](https://github.com/wangyufengsky/qq-agents/pull/581)）
 
 提取公共 ACP 通信、会话与工具接入能力，新增两个可选 CLI 后端。管理台允许先检测后绑定，Claude Code 可明确选择 DeepSeek 路线。角色、NPC 与项目使用各自的进程、会话和工具权限。原有后端与默认绑定保持不变，Codex 继续使用 app-server。使用前需安装对应客户端并准备模型凭据。

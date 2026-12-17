@@ -382,12 +382,13 @@ const SILENCE_DAYS = [
 // value as `reasoning_effort` only when its `sendEffort` is on.
 const AGENT_EFFORTS = {
   opencode2: [],
-  claude: ["low", "medium", "high", "max"],
+  claude: [],
   dsh: ["low", "medium", "high"],
   codex: ["minimal", "low", "medium", "high", "xhigh"],
   openai: ["minimal", "low", "medium", "high"],
 };
 const EFFORT_NAMES = {
+  default: "客户端默认",
   none: "不思考",
   minimal: "最低",
   low: "低",
@@ -1127,9 +1128,10 @@ const agentForm = {
     options[0] = ["", "继承角色的思考强度"];
     return options;
   },
-  // The catalog is read through the saved role, so it needs one on the
-  // backend it was saved with, outside isolated mode.
+  // Managed ACP can inspect a saved backend without binding a role.
   modelsOff(row, backendId) {
+    if (managedAcp(this.backendOf(backendId)?.type))
+      return disabledReason([[status?.mode === "isolated", "isolatedBackend"]]);
     return !row.id
       ? "保存角色后可读取后端的模型目录"
       : backendId !== row.backendId
@@ -1307,7 +1309,8 @@ const agentForm = {
       tool = root.querySelector('select[name="asrTool"]');
     const imageHint = root.querySelector("[data-auto-image-hint]"),
       videoHint = root.querySelector("[data-video-hint]");
-    let catalog = null;
+    let catalog = null,
+      generation = 0;
     const fill = (select, options) => {
       const current = select.value;
       select.innerHTML = options
@@ -1356,27 +1359,52 @@ const agentForm = {
       refreshMedia();
     };
     backend.addEventListener("change", () => {
+      generation++;
       catalog = null;
       refresh();
       fill(tool, this.asrToolOptions(backend.value, row.voice?.asr));
     });
     refreshEfforts();
     model.addEventListener("input", () => {
+      generation++;
+      if (managedAcp(this.backendOf(backend.value)?.type)) effort.value = "";
+      button.disabled = Boolean(this.modelsOff(row, backend.value));
       refreshEfforts();
       refreshMedia();
     });
-    button.onclick = () =>
-      action(async () => {
-        const backendId = backend.value;
-        const r = await api("/api/models", { agentId: row.id });
-        rememberModels(backendId, r.models);
-        if (backend.value !== backendId) return;
-        catalog = this.catalogModels(
-          r.models,
-          this.backendOf(backend.value)?.provider,
-        );
+    const read = async () => {
+      const backendId = backend.value,
+        b = this.backendOf(backendId);
+      const acp = managedAcp(b.type),
+        selected = model.value.trim() || b.model;
+      const data = acp
+        ? acpCatalogRequest(backendId, { ...b, model: selected })
+        : { agentId: row.id };
+      const seq = ++generation;
+      const live = () => seq === generation && root.contains(button);
+      button.disabled = true;
+      try {
+        const r = await api("/api/models", data);
+        if (!live()) return;
+        if (!acp || selected === b.model) rememberModels(backendId, r.models);
+        catalog = this.catalogModels(r.models, b.provider);
         refresh();
-      });
+      } catch (error) {
+        if (live()) throw error;
+      } finally {
+        if (live()) button.disabled = Boolean(this.modelsOff(row, backendId));
+      }
+    };
+    model.addEventListener("change", () => {
+      const b = this.backendOf(backend.value);
+      if (
+        managedAcp(b.type) &&
+        !button.disabled &&
+        catalog?.some((m) => m.id === (model.value.trim() || b.model))
+      )
+        void action(read);
+    });
+    button.onclick = () => action(read);
   },
 
   // Words as removable chips, the text version of ids() in app.js. The hidden

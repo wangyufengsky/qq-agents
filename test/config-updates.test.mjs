@@ -984,3 +984,55 @@ test("saved ACP catalog and manual check need no role change", async (t) => {
   assert.equal(closes, 2);
   assert.equal(f.runtime.agent("agent-0").backendId, "fixture");
 });
+
+test("ACP previews select the draft route, never execute draft commands or reuse a saved role", async (t) => {
+  const cfg = config(1);
+  cfg.backends.push({
+    id: "cc",
+    label: "Claude",
+    type: "claude",
+    command: "trusted-adapter",
+    model: "demo",
+    effort: "high",
+  });
+  const f = fixture(t, { cfg }),
+    request = await httpConfig(t, f),
+    calls = [];
+  let closed = 0;
+  t.mock.method(f.runtime.backendConnections, "npcAdapter", (c) => {
+    calls.push(c);
+    return {
+      models: async () => [{ id: c.model }],
+      close: async () => {
+        closed++;
+      },
+    };
+  });
+  const read = async (data) =>
+    request("/api/models", { method: "POST", body: JSON.stringify(data) });
+  const acp = { type: "opencode2", provider: "", model: "opencode-go/flash" };
+  for (const payload of [{ acp }, { acp, backendId: "fixture" }]) {
+    assert.deepEqual((await (await read(payload)).json()).models, [
+      { id: acp.model },
+    ]);
+    assert.equal(calls.at(-1).command, "opencode2");
+    assert.equal(calls.at(-1).type, "opencode2");
+  }
+  const cc = { type: "claude", provider: "deepseek", model: "deepseek-flash" };
+  assert.equal((await read({ backendId: "cc", acp: cc })).ok, true);
+  assert.equal(calls.at(-1).command, "trusted-adapter");
+  assert.equal(calls.at(-1).effort, "");
+  assert.equal(calls.at(-1).provider, "deepseek");
+  for (const data of [
+    { acp: { ...acp, command: "other" } },
+    { acp, agentId: "agent-0" },
+    { acp: { ...acp, model: "flash" } },
+    { acp: { ...acp, type: "codex" } },
+    { acp: { ...cc, model: "opus" } },
+  ])
+    assert.equal((await read(data)).ok, false);
+  assert.equal(calls.length, 3);
+  assert.equal(closed, 3);
+  assert.equal(f.runtime.config.backends[0].type, "codex");
+  assert.equal(f.runtime.config.backends[1].model, "demo");
+});

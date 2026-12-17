@@ -101,6 +101,7 @@ import { withExport, streamExport } from "./memory/export.mjs";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { configSchema } from "./core/config.mjs";
 import { mcpResult, TOOL_NAMES } from "./tools/index.mjs";
 import { readiness } from "./core/readiness.mjs";
 import {
@@ -2414,9 +2415,38 @@ export function createServer({
         if (!allowLive || runtime.config.mode !== "live")
           throw Error("ISOLATED_MODE");
         const data = await readBody();
-        if (data.backendId && !data.agentId) {
-          const config = runtime.backendConnections.config(data.backendId);
-          if (!["opencode2", "claude"].includes(config.type))
+        if (data.acp !== undefined || (data.backendId && !data.agentId)) {
+          const input = z
+            .strictObject({
+              backendId: z.string().min(1).optional(),
+              acp: z
+                .strictObject({
+                  type: z.enum(["opencode2", "claude"]),
+                  model: z.string().trim().max(200),
+                  provider: z.enum(["", "deepseek"]),
+                })
+                .optional(),
+            })
+            .safeParse(data);
+          if (!input.success) throw Error("INVALID_REQUEST");
+          const { backendId, acp } = input.data;
+          const saved = backendId
+            ? runtime.backendConnections.config(backendId)
+            : undefined;
+          let config = saved;
+          if (acp) {
+            // Catalog reads may preview a model, never an executable, environment
+            // or MCP server from a draft. Use only the saved or built-in command.
+            const parsed = configSchema.shape.backends.element.safeParse({
+              id: backendId ?? "acp-preview",
+              label: "ACP",
+              ...acp,
+              command: saved?.type === acp.type ? saved.command : undefined,
+            });
+            if (!parsed.success) throw Error("BACKEND_MODEL_UNAVAILABLE");
+            config = parsed.data;
+          }
+          if (!config || !["opencode2", "claude"].includes(config.type))
             throw Error("BACKEND_NO_AGENTS");
           const probe = runtime.backendConnections.npcAdapter(config);
           try {
