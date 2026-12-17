@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### OpenCode 2 和 Claude Code 通过 ACP 支持角色、世界 NPC 与个人项目
+### OpenCode 2 和 Claude Code 通过 ACP 支持角色、世界 NPC 与个人项目（[#581](https://github.com/wangyufengsky/qq-agents/pull/581)）
 
 提取公共 ACP 通信、会话与工具接入能力，新增两个可选 CLI 后端。管理台允许先检测后绑定，Claude Code 可明确选择 DeepSeek 路线。角色、NPC 与项目使用各自的进程、会话和工具权限。原有后端与默认绑定保持不变，Codex 继续使用 app-server。使用前需安装对应客户端并准备模型凭据。
 
