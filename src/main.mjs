@@ -108,6 +108,7 @@ try {
       worldId: selected.current?.worldId,
     },
   ));
+  let port = Number(option("--port") ?? configStore.value.port);
   const registry = new BackendRegistry();
   const runtime = (lifecycle.runtime = new Runtime({
     diagnostics,
@@ -118,7 +119,7 @@ try {
       process.env.QQ_AGENTS_MESSAGE_TIMING === "1"
         ? new MessageTiming()
         : undefined,
-    backendFactory: (c, a) => registry.create(c, a, { root }),
+    backendFactory: (c, a) => registry.create(c, a, { root, port, host }),
     projectWorkRunner: (c, a) =>
       registry.createProjectWork(c, a, {
         root,
@@ -154,12 +155,7 @@ try {
       ? new DesktopLauncher(root)
       : undefined,
   }));
-  const port = await server.listen(
-    option("--port") === undefined
-      ? configStore.value.port
-      : Number(option("--port")),
-    host,
-  );
+  port = await server.listen(port, host);
   runtime.autoResume = new AutoResume(runtime, { enabled: resume });
   runtime.startTimers();
   if (resume) void runtime.trackJob(runtime.autoResume.run(), "auto-resume");

@@ -204,8 +204,8 @@ Antigravity 可选 `cliReuse` 只适用于此后端：`enabled` 默认 `false`�
 
 在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」中可以选择以下模式。
 
-- 自动（`gaia.npcModel: "auto"` 或旧配置缺省）。普通角色使用的 DSH 后端若目录提供可用的 `deepseek-v4.1-flash`，以该目录中的 provider/model 配对运行。无可用模型时使用规则回复。
-- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向普通 `qq-unified` DSH 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
+- 自动（`gaia.npcModel: "auto"` 或旧配置缺省）。普通角色使用的非 CLI DSH 后端若目录提供可用的 `deepseek-v4.1-flash`，以该目录中的 provider/model 配对运行。无可用模型时使用规则回复。
+- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向非 CLI 的普通 `qq-unified` DSH 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
 - 沿用角色。现有 `gaia.npcModelRole` 指定已配置 OpenAI 兼容模型的角色，继续检查该角色暂停状态，NPC 搭话不消耗居民体力。
 - 关闭（`gaia.npcModel: "off"`）。使用纯规则回复，优先于保留的旧角色设置。
 
@@ -333,6 +333,31 @@ Gaia 随桥接启动，默认不为角色开通世界工具或自主生活。可
 | `maxPerHour`    | 每个角色每小时最多外发的语音条数，默认 60；计数在进程内，重启后清零。                         |
 
 转写服务的凭据沿用该 MCP 服务已有的 `env`/`headers` 环境变量映射，不新增凭据字段，见 [凭据边界](CREDENTIAL-BOUNDARIES.md)。
+
+## DSH CLI（ACP）
+
+在「连接 → AI 后端」添加一个 DSH 后端，连接方式选「CLI · ACP」。原有 DSH 后端省略 `dshMode` 时仍使用桌面或独立 Host。示例中的模型和提供方需换成实际登录的组合。
+
+```json
+{
+  "id": "dsh-cli",
+  "label": "DSH CLI",
+  "type": "dsh",
+  "dshMode": "cli",
+  "command": "dsh",
+  "provider": "deepseek-official",
+  "model": "deepseek-v4-flash",
+  "effort": "high",
+  "preset": "qq-unified",
+  "recovery": { "autoReconnect": true }
+}
+```
+
+1. 用运行桥接的系统用户准备 DSH。已验证的 CLI 为 0.3.0-rc.2。首次创建前确认不存在同名 profile，再运行 `dsh qq-agents-acp --from-default-profile acp --help`。此命令会覆盖同名配置，不要用它更新现有 profile。按提供方要求在此独立 profile 安装模型插件并完成登录，仅加载信任的模型提供方。沿用该用户的 DSH 登录目录，避免加载桌面扩展或其他工具插件。
+2. 确认 `dsh --profile qq-agents-acp --help` 显示 ACP 服务。后台服务找不到命令时填写可执行文件绝对路径。模型、提供方必填，思考强度须与模型匹配。省略 `baseUrl` 和 `recovery.dshInstance`。启动时桥接通过临时补丁装入工具限制和模型检查，经标准输入输出调用 ACP。无需给 CLI 安装下文的桌面 bundle。
+3. 将目标角色绑定到这个后端，保持角色 ID、QQ 连接、工具和白名单不变。检测连接并检查角色状态。CLI 和桌面使用不同的原生会话协议，切换时按原有会话交接机制创建新会话，保留角色的持久经历、日记、Self 和投递记录。切回时重新绑定原后端。回退到不支持 `dshMode` 的旧代码前恢复相配的配置备份。
+
+角色对话只开放 `bridge_tools` 和 `bridge_call`，沿用本轮工具目录、凭据与回执。图片输入要求模型路由和 ACP 同时支持图片。ACP 回报上下文用量，DSH 负责原生自动压缩，未提供手动压缩接口，桥接仍按容量策略交接。项目工作需要单独用 `functionalAgents.work.backendId` 指向可执行项目工作的后端。世界 NPC 仍用带专用预设的独立 Host 或 OpenAI 兼容后端。记忆查证继续使用固定地址的专用 DSH。它们不会借用 CLI 对话进程。详见[后端恢复](BACKEND-RECOVERY.md#dsh-cli)。
 
 ## DSH bundle
 

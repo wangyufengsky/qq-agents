@@ -31,6 +31,7 @@ const known = new Set([
   "ANTIGRAVITY_PROFILE_UNSAFE",
   "ANTIGRAVITY_GIT_REQUIRED",
   "ANTIGRAVITY_WORKSPACE_UNSAFE",
+  "DSH_NOT_READY",
   "DSH_NOT_FOUND",
   "DSH_PAIRING_REQUIRED",
   "DSH_RECOVERY_STATE_UNVERIFIED",
@@ -121,7 +122,10 @@ export class BackendConnections {
       ...s,
       autoReconnect: config.recovery?.autoReconnect === true,
       dshInstance: config.recovery?.dshInstance || null,
-      capabilities: backendCapabilities(config.type),
+      capabilities:
+        config.dshMode === "cli"
+          ? { ...backendCapabilities(config.type), compaction: false }
+          : backendCapabilities(config.type),
     };
   }
   list() {
@@ -403,7 +407,11 @@ export class BackendConnections {
           !agents.length &&
           config.baseUrl &&
           !config.recovery?.dshInstance;
-        if (config.type === "dsh" && !retryFixedNpcEndpoint) {
+        if (
+          config.type === "dsh" &&
+          config.dshMode !== "cli" &&
+          !retryFixedNpcEndpoint
+        ) {
           const candidates = await this.discover({
             configuredUrl: config.baseUrl,
           });
@@ -537,7 +545,8 @@ export class BackendConnections {
     )
       throw Error("DSH_SELECTION_REQUIRED");
     if (args.action === "discover") {
-      if (config.type !== "dsh") throw Error("DSH_BACKEND_REQUIRED");
+      if (config.type !== "dsh" || config.dshMode === "cli")
+        throw Error("DSH_BACKEND_REQUIRED");
       return {
         candidates: (
           await this.discover({ configuredUrl: config.baseUrl })

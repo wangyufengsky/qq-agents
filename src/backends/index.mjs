@@ -6,6 +6,7 @@ import { createDshClient } from "./dsh-desktop.mjs";
 import { buildChildEnv } from "../core/child-env.mjs";
 import { resolveDshInstance } from "./dsh-discovery.mjs";
 import { CodexBackend } from "./codex.mjs";
+import { DshAcpBackend } from "./dsh-acp.mjs";
 import { DshBackend } from "./dsh.mjs";
 import { OpenAIBackend } from "./openai.mjs";
 import { AntigravityBackend } from "./antigravity.mjs";
@@ -20,7 +21,7 @@ import {
 export { BACKEND_CAPABILITIES, backendCapabilities } from "./capabilities.mjs";
 
 /**
- * @typedef {DshBackend | CodexBackend | OpenAIBackend | AntigravityBackend} Backend
+ * @typedef {DshBackend | DshAcpBackend | CodexBackend | OpenAIBackend | AntigravityBackend} Backend
  * @typedef {(config: import("./session-contract.mjs").BackendConfig,
  *   agent: import("./session-contract.mjs").BackendAgent, options?: any) => Backend} BackendFactory
  */
@@ -29,7 +30,13 @@ export class BackendRegistry {
     /** @type {Map<string, BackendFactory>} */
     this.factories = new Map(
       /** @type {[string, BackendFactory][]} */ ([
-        ["dsh", (c, a, o) => new DshBackend(c, a, o)],
+        [
+          "dsh",
+          (c, a, o) =>
+            c.dshMode === "cli"
+              ? new DshAcpBackend(c, a, o)
+              : new DshBackend(c, a, o),
+        ],
         ["codex", (c, a, o) => new CodexBackend(c, a, o)],
         ["openai", (c, a, o) => new OpenAIBackend(c, a, o)],
         ["antigravity", (c, a, o) => new AntigravityBackend(c, a, o)],
@@ -59,6 +66,7 @@ export class BackendRegistry {
     { root, reservedEndpoint, discoverDsh = resolveDshInstance },
   ) {
     if (config.type === "dsh") {
+      if (config.dshMode === "cli") return undefined;
       const client = async () =>
         createDshClient(await discoverDsh(config, reservedEndpoint), root);
       const runner = nativeProjectWorkRunner(

@@ -78,6 +78,7 @@ const backendFix = {
   BACKEND_MODEL_UNAVAILABLE: "服务可用但没有配置的模型：改成服务商列出的模型名",
   CODEX_DEDICATED_LOGIN_REQUIRED:
     "Codex 专用目录尚未登录：以该目录为 CODEX_HOME 运行 codex login（见 docs/GETTING-STARTED.md）",
+  DSH_NOT_READY: "请核对 DSH CLI 命令、qq-agents-acp 配置、登录和模型。",
   DSH_NOT_FOUND: "未找到 DSH：先打开 DeepSeek Harness 桌面应用",
 };
 
@@ -284,7 +285,7 @@ export async function runDoctor({
         // is out of reach (another container, a non-default port).
         if (
           (running || fs.existsSync(path.join(root, "process.lock"))) &&
-          ["codex", "antigravity"].includes(b.type)
+          (["codex", "antigravity"].includes(b.type) || b.dshMode === "cli")
         ) {
           add(
             "backend:" + b.id,

@@ -431,6 +431,7 @@ export const configSchema = z
           requestTimeoutMs: z.number().int().min(5000).max(600000).optional(),
           vision: z.boolean().optional(),
           sendEffort: z.boolean().optional(),
+          dshMode: z.enum(["desktop", "cli"]).optional(),
           cliProtocol: z.enum(["headless", "acp"]).optional(),
           cliReuse: z
             .object({
@@ -482,8 +483,28 @@ export const configSchema = z
           }),
           command:
             backend.command ??
-            (backend.type === "antigravity" ? "agy" : "codex"),
+            (backend.dshMode === "cli"
+              ? "dsh"
+              : backend.type === "antigravity"
+                ? "agy"
+                : "codex"),
         }))
+        .refine(
+          (backend) => backend.dshMode === undefined || backend.type === "dsh",
+          "DSH mode requires DSH",
+        )
+        .refine(
+          (backend) =>
+            backend.dshMode !== "cli" ||
+            (!backend.baseUrl &&
+              !backend.recovery.dshInstance &&
+              !backend.functionalAgentOnly &&
+              backend.preset === "qq-unified" &&
+              backend.command.trim() &&
+              backend.model.trim() &&
+              backend.provider.trim()),
+          "DSH CLI requires a dedicated ACP profile, model and provider",
+        )
         .refine(
           (backend) =>
             backend.type !== "antigravity" ||
