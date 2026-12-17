@@ -4595,6 +4595,48 @@ test("a selected NPC-only DSH backend reconnects before the next in-person talk"
   assert.deepEqual([catalogs, turns], [1, 1]);
 });
 
+test("CLI automatic NPC discovery starts on the backend route before selecting a different provider", async (t) => {
+  const f = setup(t);
+  const backend = {
+    id: "fixture",
+    type: "dsh",
+    dshMode: "cli",
+    provider: "default",
+    model: "role-model",
+  };
+  const model = "deepseek-v4.1-flash";
+  t.mock.method(f.runtime.backendConnections, "npcAdapter", (route) => ({
+    models: async () => {
+      assert.equal(route.provider, backend.provider);
+      assert.equal(route.model, backend.model);
+      return { groups: [{ id: "other", models: [{ id: model }] }] };
+    },
+    run: async ({ modelSelection, onInputDispatch }) => {
+      assert.deepEqual(modelSelection, {
+        provider: "other",
+        model,
+        effort: "",
+      });
+      onInputDispatch();
+      return { model, provider: "other", tools: [], text: "Hello" };
+    },
+  }));
+  assert.equal(
+    await requestNpcText(
+      f.runtime,
+      f.world(),
+      { backend, provider: backend.provider, model, automatic: true },
+      1,
+      [
+        { role: "system", content: "Synthetic" },
+        { role: "user", content: "Hello" },
+      ],
+      () => true,
+    ),
+    "Hello",
+  );
+});
+
 test("review: missing model catalogs never spend independent input quota", async (t) => {
   const f = setup(t);
   const world = f.world();

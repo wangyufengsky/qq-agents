@@ -125,10 +125,12 @@ export async function requestNpcText(
   /** @type {any} */
   let backend;
   try {
+    // Automatic selection can find Flash on a different provider. The CLI
+    // must start on its configured route to read that catalog first.
     backend = runtime.backendConnections.npcAdapter(
       config.type === "openai"
         ? { ...config, model }
-        : config.dshMode === "cli"
+        : config.dshMode === "cli" && !automatic
           ? { ...config, model, provider, effort: "" }
           : config,
     );
