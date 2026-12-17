@@ -657,6 +657,33 @@ test("real console backend form drops OpenAI-only fields on a type change and cl
   ])
     assert.equal(Object.hasOwn(codex, key), false, key);
   assert.equal(f.runtime.config.backends[0].type, "codex");
+  const host = {
+    ...common,
+    type: "dsh",
+    provider: "mock",
+    command: "dsh",
+    baseUrl: "http://127.0.0.1:3213",
+  };
+  await submit(host);
+  const next = structuredClone(f.runtime.config);
+  next.gaia.npcModel = { backendId: "fixture", model: "m" };
+  next.agents[0].functionalAgents = {
+    work: { kind: "work", backendId: "fixture", publicOnly: true },
+  };
+  await f.runtime.changeConfig(next, f.configStore.revision);
+  await assert.rejects(
+    submit({ ...common, type: "codex", baseUrl: "" }),
+    /小镇 NPC.*后端/,
+  );
+  const cli = await submit({ ...host, dshMode: "cli" });
+  assert.equal(cli.dshMode, "cli");
+  assert.equal(cli.baseUrl, undefined);
+  assert.equal(f.runtime.config.gaia.npcModel.backendId, "fixture");
+  assert.equal(
+    f.runtime.config.agents[0].functionalAgents.work.backendId,
+    "fixture",
+  );
+  assert.equal((await submit(host)).baseUrl, host.baseUrl);
 });
 
 test("editing one agent revokes its capability but preserves unrelated work and both QQ transports", async (t) => {

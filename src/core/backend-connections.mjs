@@ -156,6 +156,7 @@ export class BackendConnections {
         ...config,
         model: selected.model,
         provider: selected.provider ?? config.provider,
+        ...(config.dshMode === "cli" && { effort: "" }),
       };
   }
   adapter(a) {

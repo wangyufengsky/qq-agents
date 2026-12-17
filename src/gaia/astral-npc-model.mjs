@@ -125,8 +125,14 @@ export async function requestNpcText(
   /** @type {any} */
   let backend;
   try {
+    // Automatic selection can find Flash on a different provider. The CLI
+    // must start on its configured route to read that catalog first.
     backend = runtime.backendConnections.npcAdapter(
-      config.type === "openai" ? { ...config, model } : config,
+      config.type === "openai"
+        ? { ...config, model }
+        : config.dshMode === "cli" && !automatic
+          ? { ...config, model, provider, effort: "" }
+          : config,
     );
     if (config.type === "openai") {
       const models = await backend.models(signal);
@@ -163,6 +169,9 @@ export async function requestNpcText(
           db.prepare("SELECT id FROM world").get()?.id,
           visitor,
           config.id,
+          ...(config.dshMode === "cli"
+            ? ["dsh-acp-npc-v1", config.command]
+            : []),
           config.baseUrl,
           config.recovery?.dshInstance,
           selected.id,

@@ -59,7 +59,7 @@ const turn = (overrides = {}) => ({
   signal: AbortSignal.timeout(20000),
   ...overrides,
 });
-test("CLI is opt-in, changes the session contract and cannot claim a dedicated endpoint or NPC preset", () => {
+test("CLI is opt-in, changes the session contract and can serve NPC and work without claiming a dedicated endpoint", () => {
   const b = cfg().backends[0];
   assert.equal(b.command, "dsh");
   const legacy = cfg({ dshMode: undefined }).backends[0];
@@ -68,10 +68,11 @@ test("CLI is opt-in, changes the session contract and cannot claim a dedicated e
     backendSessionConfig({ ...legacy, dshMode: "desktop" }),
   );
   assert.notDeepEqual(backendSessionConfig(legacy), backendSessionConfig(b));
-  assert.equal(supportsIndependentNpc(b), false);
+  assert.equal(supportsIndependentNpc(b), true);
   assert.equal(
-    new BackendRegistry().createProjectWork(b, { id: "a" }, { root: "." }),
-    undefined,
+    new BackendRegistry().createProjectWork(b, { id: "a" }, { root: "." })
+      .signature,
+    "local-dsh-acp-v1",
   );
   for (const patch of [
     { baseUrl: "http://127.0.0.1:3210" },
@@ -276,4 +277,162 @@ test("CLI connects its MCP child to the IPv6 loopback listener", async (t) => {
   } finally {
     await backend.close();
   }
+});
+test("CLI NPC dispatch verifies continuity before charging and rejects missing native evidence", async (t) => {
+  const { backend } = setup(t);
+  const modelSelection = {
+    model: "npc-model",
+    provider: "fixture-provider",
+    effort: "",
+  };
+  let count = 0;
+  const run = (previous, prompt = "greet") =>
+    backend.run(
+      turn({
+        npcText: true,
+        npcContinuity: { scope: "visitor", previous },
+        modelSelection,
+        instructions: "NPC",
+        prompt,
+        onInputDispatch: () => count++,
+      }),
+    );
+  try {
+    const r = await run();
+    assert.equal(r.text, "hello");
+    assert.equal(r.provider, modelSelection.provider);
+    assert.equal(r.model, modelSelection.model);
+    assert.deepEqual(r.tools, []);
+    const next = await run(r.npcSession);
+    assert.equal(next.npcSession.id, r.npcSession.id);
+    await assert.rejects(run({ ...r.npcSession, proof: "invalid" }), (e) =>
+      backend.isSessionUnavailable(e),
+    );
+    assert.equal(count, 2);
+    await assert.rejects(
+      run(undefined, "bad-result"),
+      /DSH_RECOVERY_STATE_UNVERIFIED/,
+    );
+    assert.equal(count, 3);
+    await assert.rejects(
+      backend.run(
+        turn({ npcText: true, modelSelection, tools: [{ name: "qq_send" }] }),
+      ),
+      /UNSUPPORTED/,
+    );
+  } finally {
+    await backend.close();
+  }
+});
+
+function project(t) {
+  const cwd = temp(t);
+  const runner = new BackendRegistry().createProjectWork(
+    cfg().backends[0],
+    { id: "owner" },
+    {
+      root: cwd,
+      discoverDsh: () => assert.fail("no desktop"),
+      spawn: (command, args, options) => {
+        assert.equal(fs.realpathSync(options.cwd), fs.realpathSync(cwd));
+        assert.notEqual(path.dirname(path.dirname(args.at(-1))), cwd);
+        return spawn(process.execPath, [script, ...args], options);
+      },
+    },
+  );
+  const trace = () =>
+    fs
+      .readFileSync(path.join(cwd, "trace.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((s) => JSON.parse(s));
+  async function run(patch = {}) {
+    const workId = "fixture";
+    try {
+      return await runner.run({
+        cwd,
+        workId,
+        instruction: "build",
+        signal: AbortSignal.timeout(15000),
+        ...patch,
+      });
+    } finally {
+      await runner.quiesce({ workId });
+    }
+  }
+  return { run, trace };
+}
+test("CLI project work uses the project cwd, scoped approvals, result chunks and only compatible sessions", async (t) => {
+  const { run, trace } = project(t);
+  const first = await run();
+  assert.equal(first.summary, "test");
+  assert.deepEqual(first.artifacts, ["a.txt"]);
+  const second = await run({ session: first.session });
+  assert.equal(second.session, first.session);
+  assert.deepEqual(
+    trace()
+      .filter((x) => x.permission)
+      .map((x) => x.permission),
+    ["once", "denied", "once", "denied"],
+  );
+  assert.equal(
+    trace().find((x) => x.method === "session/resume").session,
+    first.session,
+  );
+  for (const session of [
+    "session-" + first.session,
+    "dead0000-0000-0000-0000-000000000000",
+  ])
+    await assert.rejects(run({ session }), {
+      code: "PROJECT_WORK_RESUME_REJECTED",
+      inputSubmitted: false,
+    });
+  await assert.rejects(
+    run({ session: "beef0000-0000-0000-0000-000000000000" }),
+    /PROJECT_WORK_BACKEND_FAILED/,
+  );
+  await assert.rejects(
+    run({ instruction: "fail" }),
+    /PROJECT_WORK_BACKEND_FAILED/,
+  );
+  assert.equal(trace().filter((x) => x.method === "session/prompt").length, 3);
+});
+test("CLI project cancellation shuts down the owned process and releases the execution slot", async (t) => {
+  const { run } = project(t);
+  const controller = new AbortController();
+  await assert.rejects(
+    run({
+      instruction: "wait",
+      signal: controller.signal,
+      onProgress: (phase) => {
+        if (phase === "submitted") setTimeout(() => controller.abort(), 30);
+      },
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal((await run()).summary, "test");
+});
+test("project guard permits only known native tools and rejects the QQ bridge", () => {
+  let guard;
+  apply(
+    {
+      tools: {
+        guard: (fn) => {
+          guard = fn;
+        },
+      },
+      on: (name, fn) => {
+        if (name === "dispose") fn();
+      },
+    },
+    { purpose: { kind: "work" } },
+  );
+  assert.equal(guard({ name: "write" }), undefined);
+  for (const name of [
+    "mcp__qq-unified__bridge_call",
+    "mcp__qq-unified__bridge_tools",
+    "unregistered",
+    "subagent",
+  ])
+    assert.ok(guard({ name }));
 });

@@ -4363,7 +4363,7 @@ test("review: NPC-only backend validates its reference and uses connection check
   const roleBackend = c.backends[0];
   c.gaia.npcModel = { backendId: roleBackend.id, model: "unsuitable" };
   const unsupportedRole = () => validateConfig(c);
-  assert.throws(unsupportedRole, /CONFIG_SCHEMA_INVALID/);
+  assert.throws(unsupportedRole, /CONFIG_NPC_BACKEND_UNSUPPORTED/);
   const selection = { backendId: "npc-only", model: "deepseek-v4.1-flash" };
   c.gaia.npcModel = selection;
   const rejectsMissing = (() => {
@@ -4371,7 +4371,7 @@ test("review: NPC-only backend validates its reference and uses connection check
       validateConfig(c);
       return false;
     } catch (error) {
-      return error.message === "INVALID_REFERENCE";
+      return error.message === "CONFIG_NPC_BACKEND_MISSING";
     }
   })();
   c.backends.push({
@@ -4420,7 +4420,10 @@ test("review: NPC-only backend validates its reference and uses connection check
   assert.equal(resolveNpcModel(runtime)?.backend.id, selection.backendId);
   const unsupported = structuredClone(runtime.config);
   unsupported.backends.at(-1).functionalAgentOnly = true;
-  assert.throws(() => validateConfig(unsupported), /CONFIG_SCHEMA_INVALID/);
+  assert.throws(
+    () => validateConfig(unsupported),
+    /CONFIG_NPC_BACKEND_UNSUPPORTED/,
+  );
   const off = structuredClone(runtime.config);
   off.gaia.npcModel = "off";
   await runtime.changeConfig(off, runtime.configStore.revision);
@@ -4590,6 +4593,48 @@ test("a selected NPC-only DSH backend reconnects before the next in-person talk"
   await tick();
   assert.equal(probes.length, 4);
   assert.deepEqual([catalogs, turns], [1, 1]);
+});
+
+test("CLI automatic NPC discovery starts on the backend route before selecting a different provider", async (t) => {
+  const f = setup(t);
+  const backend = {
+    id: "fixture",
+    type: "dsh",
+    dshMode: "cli",
+    provider: "default",
+    model: "role-model",
+  };
+  const model = "deepseek-v4.1-flash";
+  t.mock.method(f.runtime.backendConnections, "npcAdapter", (route) => ({
+    models: async () => {
+      assert.equal(route.provider, backend.provider);
+      assert.equal(route.model, backend.model);
+      return { groups: [{ id: "other", models: [{ id: model }] }] };
+    },
+    run: async ({ modelSelection, onInputDispatch }) => {
+      assert.deepEqual(modelSelection, {
+        provider: "other",
+        model,
+        effort: "",
+      });
+      onInputDispatch();
+      return { model, provider: "other", tools: [], text: "Hello" };
+    },
+  }));
+  assert.equal(
+    await requestNpcText(
+      f.runtime,
+      f.world(),
+      { backend, provider: backend.provider, model, automatic: true },
+      1,
+      [
+        { role: "system", content: "Synthetic" },
+        { role: "user", content: "Hello" },
+      ],
+      () => true,
+    ),
+    "Hello",
+  );
 });
 
 test("review: missing model catalogs never spend independent input quota", async (t) => {

@@ -233,13 +233,14 @@ export class ProjectWork {
         type: config.type,
         signature: hash([config, runner.signature]),
         // Native cancellation depends on the host, independently of the model.
-        ...(config.type === "dsh" && {
-          dshHost: hash(
-            config.recovery?.dshInstance ??
-              config.baseUrl?.replace(/\/$/, "") ??
-              `auto:${config.id}`,
-          ),
-        }),
+        ...(config.type === "dsh" &&
+          config.dshMode !== "cli" && {
+            dshHost: hash(
+              config.recovery?.dshInstance ??
+                config.baseUrl?.replace(/\/$/, "") ??
+                `auto:${config.id}`,
+            ),
+          }),
       }
     );
   }

@@ -5,7 +5,12 @@ import assert from "node:assert/strict";
 const patch = JSON.parse(fs.readFileSync(process.argv.at(-1)));
 const route = patch.find((x) => x.id === "acp").config;
 assert.equal(process.argv[3], "qq-agents-acp");
-assert.ok(patch.some((x) => x.id === "tool-bash" && x.disabled));
+const purpose = patch.find((x) => x.insert).insert[0].config.purpose;
+assert.equal(
+  patch.some((x) => x.id === "tool-bash" && x.disabled),
+  purpose.kind !== "work",
+);
+assert.equal(process.env.QQ_UNIFIED_RELAY_TOKEN_FILE, undefined);
 assert.equal(process.env.QQ_ADMIN_TOKEN, undefined);
 const log = (event) =>
   fs.appendFileSync("trace.jsonl", JSON.stringify(event) + "\n");
@@ -26,7 +31,12 @@ const options = (effort) => ({
   ],
 });
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params: p, error } = JSON.parse(line);
+  const { id, method, params: p, error, result: approval } = JSON.parse(line);
+  if (id === 991 || id === 992) {
+    if (approval) assert.equal(approval.outcome.outcome, "selected");
+    log({ id, permission: approval?.outcome?.optionId ?? "denied" });
+    continue;
+  }
   if (id === 999) {
     log({ denied: error?.code === -32601 });
     continue;
@@ -44,6 +54,17 @@ for await (const line of createInterface({ input: process.stdin })) {
     };
   if (method === "session/new" || method === "session/resume") {
     assert.equal(fs.realpathSync(p.cwd), fs.realpathSync(process.cwd()));
+    if (purpose.kind !== "role") assert.deepEqual(p.mcpServers, []);
+    if (purpose.kind === "work" && /^(dead|beef)/.test(p.sessionId)) {
+      send({
+        id,
+        error: {
+          code: -32602,
+          message: `Invalid params: session is ${p.sessionId.startsWith("dead") ? "not resumable" : "already active"}: ${p.sessionId}`,
+        },
+      });
+      continue;
+    }
     if (p.mcpServers.length) {
       assert.equal(p.mcpServers.length, 1);
       assert.equal(p.mcpServers[0].name, "qq-unified");
@@ -57,11 +78,71 @@ for await (const line of createInterface({ input: process.stdin })) {
       ...options(""),
       ...(p.sessionId ? {} : { sessionId: randomUUID() }),
     };
+    if (purpose.kind === "npc")
+      marker({
+        type: "npc/open",
+        sessionId: p.sessionId ?? result.sessionId,
+        verified: purpose.continuity?.previous?.proof !== "invalid",
+      });
   }
   if (method === "session/set_config_option") result = options(p.value);
   if (method === "session/prompt") {
     log({ prompt: p.prompt });
     marker({ type: "turn/start", sessionId: p.sessionId, turn: "1" });
+    if (purpose.kind === "npc") {
+      const invalid = p.prompt[0].text.includes("bad-result");
+      const npcReply = {
+        text: "hello",
+        model: route.model,
+        provider: route.provider,
+        tools: [],
+        npcSession: { id: p.sessionId, proof: "valid" },
+      };
+      send({ id, result: { stopReason: "end_turn" } });
+      marker({
+        type: "turn/end",
+        sessionId: p.sessionId,
+        turn: "1",
+        reason: "completed",
+        ...(!invalid && { npcReply }),
+      });
+      continue;
+    }
+    if (purpose.kind === "work") {
+      if (p.prompt[0].text.endsWith("wait")) continue;
+      for (const n of [991, 992])
+        send({
+          method: "session/request_permission",
+          id: n,
+          params: {
+            sessionId: n === 991 ? p.sessionId : randomUUID(),
+            toolCall: { toolCallId: "test" },
+            options: [
+              { kind: "allow_always", optionId: "always" },
+              { kind: "allow_once", optionId: "once" },
+            ],
+          },
+        });
+      for (const text of ['{"summary":"test",', '"artifacts":["a.txt"]}'])
+        send({
+          method: "session/update",
+          params: {
+            sessionId: p.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text },
+            },
+          },
+        });
+      marker({
+        type: "turn/end",
+        sessionId: p.sessionId,
+        turn: "1",
+        reason: p.prompt[0].text.endsWith("fail") ? "error" : "completed",
+      });
+      send({ id, result: { stopReason: "end_turn" } });
+      continue;
+    }
     if (p.prompt[0].text === "refused") {
       send({ id, error: { code: -32000, message: "synthetic failure" } });
       await new Promise((resolve) => setTimeout(resolve, 60));
