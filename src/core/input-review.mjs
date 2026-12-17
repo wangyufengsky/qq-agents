@@ -36,7 +36,11 @@ export function usesInlineChatInput(runtime, ctx) {
   const backend = runtime.config.backends.find(
     (/** @type {any} */ backend) => backend.id === backendId,
   );
-  return backend?.type === "antigravity" && backend.cliProtocol === "acp";
+  return (
+    backend?.type === "opencode2" ||
+    backend?.type === "claude" ||
+    (backend?.type === "antigravity" && backend.cliProtocol === "acp")
+  );
 }
 
 /**

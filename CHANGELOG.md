@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### OpenCode 2 和 Claude Code 通过 ACP 支持角色、世界 NPC 与个人项目（[#581](https://github.com/wangyufengsky/qq-agents/pull/581)）
+
+提取公共 ACP 通信、会话与工具接入能力，新增两个可选 CLI 后端。管理台允许先检测后绑定，Claude Code 可明确选择 DeepSeek 路线。角色、NPC 与项目使用各自的进程、会话和工具权限。原有后端与默认绑定保持不变，Codex 继续使用 app-server。使用前需安装对应客户端并准备模型凭据。
+
 ### DSH CLI 支持小镇 NPC 与个人项目工作（[#580](https://github.com/wangyufengsky/qq-agents/pull/580)）
 
 修复小镇 NPC 已绑定的普通 DSH 后端切换 CLI 时无法保存的问题。NPC 用独立纯文本进程核验会话、用量和回复，个人项目在项目目录使用独立的原生工具进程。管理台指出依赖冲突或缺失字段。桌面模式和默认配置保持兼容。切换前先结束进行中的工作，跨模式保留项目文件和进展摘要，重新建立原生会话。

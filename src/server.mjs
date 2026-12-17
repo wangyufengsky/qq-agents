@@ -2413,8 +2413,19 @@ export function createServer({
       if (req.method === "POST" && url.pathname === "/api/models") {
         if (!allowLive || runtime.config.mode !== "live")
           throw Error("ISOLATED_MODE");
-        const data = await readBody(),
-          a = runtime.agent(data.agentId),
+        const data = await readBody();
+        if (data.backendId && !data.agentId) {
+          const config = runtime.backendConnections.config(data.backendId);
+          if (!["opencode2", "claude"].includes(config.type))
+            throw Error("BACKEND_NO_AGENTS");
+          const probe = runtime.backendConnections.npcAdapter(config);
+          try {
+            return send({ models: await probe.models() });
+          } finally {
+            await probe.close();
+          }
+        }
+        const a = runtime.agent(data.agentId),
           b = runtime.config.backends.find((b) => b.id === a.backendId);
         const existing = runtime.backends.get(a.id),
           backend = existing || runtime.backendFactory(b, a);

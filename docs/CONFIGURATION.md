@@ -12,7 +12,7 @@ DSH 明确拒绝普通聊天的内容后，管理台会显示该来源已暂停�
 
 每个角色可以在 `agents[].functionalAgents` 配置功能 Agent。字段省略时，现有主人格和 QQ 对话沿用原来的行为、提示和工具。定义键 `subject` 对应主人格（`kind: "subject"`），`qq` 对应普通 QQ 对话（`kind: "qq-dialogue"`）。两者可设置 `instructions`，并用可选的 `tools` 从当前授权的工具中进一步限缩。使用 DSH 且角色或后端指定了模型时，可以分别设置 `functionalAgents.qq.effort` 和 `functionalAgents.subject.effort`，例如 QQ 对话用 `low`、主人格用 `high`。请选模型目录实际支持的档位。省略时继承角色或后端的思考强度。修改这两项从下一回合生效，沿用已有 Session。 DSH 的选档接口也会保存当前 profile 的默认档位，同一 profile 新开的会话可能继承最近一次选择。
 
-个人项目的 `functionalAgents.work` 可省略。填写时设置 `kind` 为 `work`，可用 `backendId` 或 `model` 覆盖角色当前选择。`publicOnly` 固定为 `true`，材料仍须通过发起会话的来源校验。角色启用文件库后，可以在管理台、已准入的 QQ 会话、活跃的主人格和已开启的世界会话派活。DSH、Codex 和 Antigravity ACP 直接沿用角色现有登录在项目目录执行。工作可按需联网。参见 [个人项目工作验收](PROJECT-WORK-ACCEPTANCE.md)。
+个人项目的 `functionalAgents.work` 可省略。填写时设置 `kind` 为 `work`，可用 `backendId` 或 `model` 覆盖角色当前选择。`publicOnly` 固定为 `true`，材料仍须通过发起会话的来源校验。角色启用文件库后，可以在管理台、已准入的 QQ 会话、活跃的主人格和已开启的世界会话派活。DSH、Codex、OpenCode 2、Claude Code 和 Antigravity ACP 可在项目目录执行。工作可按需联网。参见 [个人项目工作验收](PROJECT-WORK-ACCEPTANCE.md)。
 
 `memory`（`kind: "memory"`）是记忆查证的可选角色定义。显式定义时须启用并指定带 `functionalAgentOnly: true` 的 DSH 后端；此后端使用 `qq-unified` 预设、固定回环地址和独立 DSH profile。未配置角色定义且只有一个带模型和提供方的专用后端时，开启记忆查证的角色可以自动选用它。QQ 定义可以显式通过 `delegatesTo` 缩小委托范围。DSH 会把选模型操作保存为当前 profile 的默认值，所以不同端口仍须分别使用独立 profile。普通角色后端与委托后端须使用不同的 DSH 实例。每次委托都指定有效提供方和模型，`model` 与 `effort` 可覆盖专用后端的默认配置。记忆工具限 `memory_search`、`memory_read`、`memory_related`，实际仍取调用方权限与该范围的交集。查证预算通过 `onDemand.timeoutMs` 和 `onDemand.maxLookups` 缩小，默认分别为 10000 毫秒和 3 次。
 
@@ -136,6 +136,38 @@ b9837c19ce154ff0726d398ee77abbc03a7faf0476c6f93016c84e531be7ebb5  model_int8.onn
 
 OneBot 令牌填写环境变量名 `tokenEnv`，配置里只保存变量名，不保存令牌本身；启动桥接的进程环境中必须有这个变量，否则连接时报 `ONEBOT_TOKEN_ENV_MISSING`。Codex 后端、外部 MCP 和原生进程的 `env` 使用“目标变量名 → 本进程环境变量名”的映射，不把密钥写入仓库。Codex 和管理台原生 QQ 子进程默认仅继承运行所需的环境白名单，专用变量须显式映射。Codex home 固定在数据目录 `codex/<agentId>/home`，不继承日常 Codex home。审批 ID、环境白名单和升级说明见 [凭据边界](CREDENTIAL-BOUNDARIES.md)。
 
+## OpenCode 2 与 Claude Code
+
+在「连接 → 添加 AI 后端」选择适配器。在运行模式下保存后即可单独检测、读取模型目录，无需先更换角色。默认配置不启用这两个后端。下面是 `backends` 的两个可选条目。
+
+```json
+[
+  {
+    "id": "oc2",
+    "type": "opencode2",
+    "label": "OpenCode 2",
+    "command": "opencode2",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  {
+    "id": "cc",
+    "type": "claude",
+    "label": "Claude Code",
+    "command": "claude-agent-acp",
+    "provider": "deepseek",
+    "model": "deepseek-flash[1m]"
+  }
+]
+```
+
+- **OpenCode 2**。用运行服务的系统用户安装 2.x CLI 并完成对应提供方的 API 登录。已验证 2.4.6。命令填实际可执行文件名或绝对路径，桥接自动添加 `acp` 参数。模型必填，格式为 `提供方/模型`。Go 优先使用服务的 `OPENCODE_GO_API_KEY`。否则只读 OpenCode 数据库中该提供方唯一启用的 API 凭据。没有凭据表的旧安装可读 `auth.json` 中对应的 API 条目。验证失败不会改用别的登录或模型。此入口不支持依赖自定义插件或交互式 OAuth 的提供方。
+- **Claude Code**。安装 ACP 适配器，例如 `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1`。在 `command` 填 `claude-agent-acp`，可用服务环境的 `CLAUDE_CODE_EXECUTABLE` 指定 Claude Code 可执行文件。上例使用 DeepSeek 的 Anthropic 兼容接口，需要 `DEEPSEEK_API_KEY` 和明确的 DeepSeek 模型。只使用 Anthropic 时省略 `provider`，改填对应 Claude 模型或留空，设置 `ANTHROPIC_API_KEY` 或 `CLAUDE_CODE_OAUTH_TOKEN`。两条路线不自动互换。
+- **服务环境**。命令不带参数，不执行交互式 shell 函数。通过服务环境或本机私有密钥文件提供所需变量，不在后端 JSON 中填写密钥。两者均省略 `home`、`env`、`baseUrl`、`dshMode` 及桌面实例。思考强度默认留空，指定时需由客户端目录确认。客户端和所选模型都支持图片时可启用角色自动附图。
+
+角色只通过当轮 MCP 入口查询和调用获准工具。独立 NPC 使用纯文本会话，不挂载工具。例如 `gaia.npcModel` 可填 `{"backendId":"oc2","model":"opencode-go/deepseek-v4.1-flash"}`。自动选择规则保持原样。角色、NPC 和项目在数据目录的 `acp/` 下分开保存原生状态，按私有数据保护。个人项目可单独指定 `functionalAgents.work` 为 `{"kind":"work","backendId":"cc","publicOnly":true}`，详见[项目验收](PROJECT-WORK-ACCEPTANCE.md)。
+
+切换前先结束进行中的工作，清空或更新不兼容的角色模型和思考强度覆盖。保留角色 ID 和 QQ 连接。切换后端后，旧原生会话按现有机制交接，持久记忆、项目文件和发送账本继续保留。专用记忆查证仍使用独立 DSH。回退至旧程序前先恢复兼容配置。
+
 ## Antigravity CLI 后端
 
 `type: "antigravity"` 使用官方 `agy` headless CLI。管理台和安装向导均支持；按角色隔离 profile，按聊天明确续接，工具继续执行统一权限检查。它不需要 `baseUrl` 或 API 密钥，不自动切换现有角色。支持范围、配置片段与真实模型隔离验收见 [Antigravity 指南](ANTIGRAVITY.md)。
@@ -205,7 +237,7 @@ Antigravity 可选 `cliReuse` 只适用于此后端：`enabled` 默认 `false`�
 在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」中可以选择以下模式。
 
 - 自动（`gaia.npcModel: "auto"` 或旧配置缺省）。普通角色使用的 DSH 后端（含 CLI）若目录提供可用的 `deepseek-v4.1-flash`，以该目录中的 provider/model 配对运行。无可用模型时使用规则回复。
-- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向普通 `qq-unified` DSH（含 CLI） 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
+- 独立后端与模型。使用 `gaia.npcModel: { "backendId": "town-backend", "model": "模型 ID" }`。`backendId` 必须指向普通 `qq-unified` DSH（含 CLI）、OpenCode 2、Claude Code 或 OpenAI 兼容后端。DSH 可指定 `provider`，也可从所选后端的可用模型目录选取。没有居民绑定的独立后端也可在管理台检查和恢复连接。选中的独立后端开启 `recovery.autoReconnect` 后，系统会自动检查并按现有退避规则恢复，全局暂停时停止监测。仅供 NPC 使用的固定 DSH 地址按原地址重试。独立模式每个世界滚动 24 小时最多提交 24 次，同时最多一轮。目录缺少指定模型、准备失败或在场校验失效时无需扣额度。提交后按原请求去重，结果不确定时仍计入额度。
 - 沿用角色。现有 `gaia.npcModelRole` 指定已配置 OpenAI 兼容模型的角色，继续检查该角色暂停状态，NPC 搭话不消耗居民体力。
 - 关闭（`gaia.npcModel: "off"`）。使用纯规则回复，优先于保留的旧角色设置。
 
@@ -723,7 +755,7 @@ QQ 群聊和私聊可在 `agents[].tools` 单独启用两个默认关闭的只�
 
 ## 新消息自动看图（behavior.imageInput）
 
-角色高级设置的“新消息自动看图”可将新消息图片预览随文字送入 DSH、Codex 或 Antigravity ACP，模型不用先调用图片工具。仍需允许 `qq_image_read`；Antigravity headless 和 OpenAI 兼容后端继续按原有工具方式读取。自动附图缺省关闭，已有角色的开关设置会保留。管理台根据角色所选后端和目录已声明的模型能力提示可用范围。
+角色高级设置的“新消息自动看图”可将新消息图片预览随文字送入 DSH、Codex、OpenCode 2、Claude Code 或 Antigravity ACP，模型不用先调用图片工具。仍需允许 `qq_image_read`；Antigravity headless 和 OpenAI 兼容后端继续按原有工具方式读取。自动附图缺省关闭，已有角色的开关设置会保留。管理台根据角色所选后端和目录已声明的模型能力提示可用范围。
 
 ```json
 {

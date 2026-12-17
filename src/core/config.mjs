@@ -17,7 +17,10 @@ import {
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "../backends/capabilities.mjs";
+import {
+  DEFAULT_ANTIGRAVITY_PROTOCOL,
+  validAcpModel,
+} from "../backends/capabilities.mjs";
 import { supportsIndependentNpc } from "../gaia/astral-npc-model-policy.mjs";
 import {
   allowed,
@@ -418,7 +421,14 @@ export const configSchema = z
       z
         .object({
           id,
-          type: z.enum(["dsh", "codex", "openai", "antigravity"]),
+          type: z.enum([
+            "dsh",
+            "codex",
+            "openai",
+            "antigravity",
+            "opencode2",
+            "claude",
+          ]),
           label: z.string(),
           provider: z.string().default(""),
           baseUrl: z.string().optional(),
@@ -472,7 +482,7 @@ export const configSchema = z
           home: z.string().optional(),
           preset: z.string().default("qq-unified"),
           model: z.string().default(""),
-          effort: z.string().default("high"),
+          effort: z.string().optional(),
           toolServers: z.array(toolServer).default([]),
         })
         .strict()
@@ -481,19 +491,44 @@ export const configSchema = z
           ...(backend.type === "antigravity" && {
             cliProtocol: backend.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL,
           }),
+          effort:
+            backend.effort ??
+            (["opencode2", "claude"].includes(backend.type) ? "" : "high"),
           command:
             backend.command ??
-            (backend.dshMode === "cli"
-              ? "dsh"
-              : backend.type === "antigravity"
-                ? "agy"
-                : "codex"),
+            (backend.type === "opencode2"
+              ? "opencode2"
+              : backend.type === "claude"
+                ? "claude-agent-acp"
+                : backend.dshMode === "cli"
+                  ? "dsh"
+                  : backend.type === "antigravity"
+                    ? "agy"
+                    : "codex"),
         }))
         .refine(
           (backend) => backend.dshMode === undefined || backend.type === "dsh",
           "DSH mode requires DSH",
         )
         .superRefine((backend, ctx) => {
+          if (backend.type === "opencode2" || backend.type === "claude") {
+            const invalid = (/** @type {string} */ key) =>
+              ctx.addIssue({
+                code: "custom",
+                path: [key],
+                message: "Invalid ACP setting",
+              });
+            if (!backend.command.trim() || /[\r\n\0]/.test(backend.command))
+              invalid("command");
+            if (backend.baseUrl || backend.recovery.dshInstance || backend.home)
+              invalid("baseUrl");
+            if (
+              backend.provider &&
+              !(backend.type === "claude" && backend.provider === "deepseek")
+            )
+              invalid("provider");
+            if (!validAcpModel(backend)) invalid("model");
+          }
           if (backend.dshMode !== "cli") return;
           for (const key of ["command", "model", "provider"]) {
             if (!backend[key].trim())
@@ -819,6 +854,13 @@ export function validateConfig(input) {
     const { backendId } = c.gaia.npcModel;
     const backend = c.backends.find(({ id }) => id === backendId);
     if (!backend) throw Error("CONFIG_NPC_BACKEND_MISSING");
+    if (
+      (["opencode2", "claude"].includes(backend.type) &&
+        c.gaia.npcModel.provider &&
+        c.gaia.npcModel.provider !== backend.provider) ||
+      !validAcpModel({ ...backend, model: c.gaia.npcModel.model })
+    )
+      throw Error("CONFIG_NPC_BACKEND_UNSUPPORTED");
     if (!supportsIndependentNpc(backend))
       throw Error("CONFIG_NPC_BACKEND_UNSUPPORTED");
   }

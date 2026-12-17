@@ -65,7 +65,7 @@ const titles = {
   activity: ["动态", "每个角色最近做了什么：聊天回复、空闲时间、浏览与日记。"],
   agents: ["角色", "人格与经历归属于稳定身份，切换后端也能延续。"],
   connections: ["QQ 账号", "每个 QQ 账号独立连接，启停连接不影响登录数据。"],
-  backends: ["AI 后端", "管理 DSH、Codex 与各自的模型和工具。"],
+  backends: ["AI 后端", "管理模型后端、命令和工具。"],
   memory: ["记忆", "查看实际发生的消息与经历，按人物、来源和关键词回查。"],
   diary: ["日记", "阅读角色自主书写的日记、正文与修订历史。"],
   visits: ["访问", "查看角色作客或接待时留下的访问经历与对话记录。"],
@@ -173,7 +173,7 @@ async function api(url, data, method, signal, request = fetch) {
         CONFIG_NPC_BACKEND_MISSING:
           "小镇 NPC 使用的后端已不存在。请在「运行设置 → 模拟世界 → 小镇 NPC 搭话模型」重新选择。",
         CONFIG_NPC_BACKEND_UNSUPPORTED:
-          "小镇 NPC 正在使用不兼容的后端。请保留普通 DSH（桌面或 CLI，qq-unified）或 OpenAI 兼容后端，或先在「小镇 NPC 搭话模型」更换后端。",
+          "小镇 NPC 正在使用不兼容的后端。请保留普通 DSH（桌面或 CLI，qq-unified）、OpenCode 2、Claude Code 或 OpenAI 兼容后端，或先在「小镇 NPC 搭话模型」更换后端。",
         CONFIG_WORK_BACKEND_INVALID:
           "个人项目工作引用的后端不存在或仅供记忆查证。请检查角色的项目工作后端。",
         CONFIG_SCHEMA_INVALID:
@@ -1331,6 +1331,15 @@ const backendLabels = {
   "selection-required": "请选择 DSH 实例",
 };
 const backendErrors = {
+  ACP_NOT_FOUND:
+    "找不到 ACP 命令。请安装对应的 CLI 或适配器，在高级设置填写可执行文件完整路径。",
+  ACP_LOGIN_REQUIRED:
+    "请检查服务进程使用的模型凭据。OpenCode 2 需要所选提供方的 API 登录，Claude Code 请核对提供方和对应密钥。",
+  ACP_PROTOCOL_ERROR:
+    "ACP 握手或请求失败，请核对客户端版本、启动命令和模型目录。",
+  ACP_SESSION_UNAVAILABLE: "原 ACP 会话已不可用。",
+  ACP_IMAGE_UNSUPPORTED: "当前 ACP 客户端不支持图片输入。",
+  ACP_TURN_FAILED: "ACP 回合未正常结束，请检查服务状态。",
   BACKEND_DRAIN_TIMEOUT:
     "等待活跃回合结束超时，原后端和会话已保留；请稍后恢复。",
   ANTIGRAVITY_NOT_FOUND:
@@ -1374,7 +1383,11 @@ const backendErrors = {
   OPENAI_AUTH_FAILED: "API 密钥被拒绝，请检查密钥和服务地址。",
   OPENAI_UNREACHABLE: "无法访问 API 服务地址，请检查网络和 baseUrl。",
 };
+const managedAcp = (type) => ["opencode2", "claude"].includes(type);
 const backendKinds = {
+  opencode2:
+    "通过 opencode2 acp 调用。使用独立工作目录和选中提供方的 API 凭据。",
+  claude: "通过 claude-agent-acp 调用。按所选提供方使用服务进程的凭据。",
   antigravity:
     "官方 agy CLI；使用本机官方登录。ACP 可直接看图片预览或按本轮授权读取原图，动态图需要 FFmpeg。",
   dsh: "选择桌面实例后可跟随重启后的地址。",
@@ -1438,6 +1451,8 @@ function backendCard(b) {
             b.preset,
           ],
     codex: ["进程", "每个角色一个专用 Codex 进程", "命令", b.command],
+    opencode2: ["通道", "CLI · ACP", "命令", b.command],
+    claude: ["通道", "CLI · ACP", "命令", b.command],
     antigravity: [
       "通道",
       b.cliProtocol === "headless" ? "Headless（兼容）" : "ACP",
@@ -1463,6 +1478,8 @@ function backendCard(b) {
   return `<article class="card link-card">${linkHead("chip", b.label, `${b.id} · ${backendTypeNames[b.type] || b.type}`, tag(s.waitingForTurns > 0 ? `等待 ${s.waitingForTurns} 个活跃回合结束` : busy ? "处理中" : backendLabels[s.state] || s.state, s.state === "ready" ? "live" : "warn"))}<dl class="link-meta">${linkRow("模型", (b.model || "后端默认") + (b.provider ? ` · ${b.provider}` : ""), "mono")}${linkRow("思考强度", effort)}${linkRow(where[0], where[1], "mono")}${linkRow(where[2], where[3], "mono")}${linkRow("外部工具", `${b.toolServers.length} 个 MCP 服务`)}${linkRow("最近检测", checked)}${linkRow("自动恢复", `${s.autoReconnect ? "已开启" : "已关闭"}${s.attempts ? ` · 已尝试 ${s.attempts}/3 次` : ""}`)}</dl><div class="link-notes">${linkNote(s.error ? backendErrors[s.error] || "连接检查未通过：" + s.error : b.dshMode === "cli" ? "由桥接管理独立 DSH ACP 进程。" : backendKinds[b.type] || "", !!s.error)}${s.attempts >= 3 ? linkNote("自动恢复已停止，请检查原因后手动恢复。", true) : linkNote(roles)}</div><div class="card-actions link-actions"><div><button data-do="backend-check" data-id="${esc(b.id)}" ${disabled}>检测连接</button><button data-do="backend-recover" data-id="${esc(b.id)}" ${disabled}>恢复连接</button><button data-do="backend-auto" data-id="${esc(b.id)}" ${disabled}>${s.autoReconnect ? "关闭" : "开启"}自动恢复</button></div><div><button class="ghost" data-do="edit-backend" data-id="${esc(b.id)}" ${disabled}>${icon("settings", "sm")}编辑</button><button class="ghost" data-do="models" data-id="${esc(b.id)}" ${disabled}>模型目录</button>${b.type === "dsh" && b.dshMode !== "cli" ? `<button class="ghost" data-do="backend-discover" data-id="${esc(b.id)}" ${disabled}>选择实例</button>` : ""}</div></div>${disabledHints(off)}</article>`;
 }
 const backendTypeNames = {
+  opencode2: "OpenCode 2",
+  claude: "Claude Code",
   antigravity: "Antigravity CLI",
   dsh: "DSH",
   codex: "Codex",
@@ -1687,9 +1704,7 @@ async function operate(kind, id) {
     return;
   }
   if (kind === "models") {
-    const a = config.agents.find((a) => a.backendId === id);
-    if (!a) throw Error("请先将此后端绑定到一个角色");
-    const r = await api("/api/models", { agentId: a.id });
+    const r = await api("/api/models", catalogRequest(id));
     const catalog = rememberModels(id, r.models);
     editing = { type: "read" };
     $("#edit-title").textContent = "后端模型目录";
@@ -1844,6 +1859,7 @@ async function operate(kind, id) {
       if (
         backend.functionalAgentOnly ||
         !(
+          managedAcp(backend.type) ||
           backend.type === "openai" ||
           (backend.type === "dsh" && backend.preset === "qq-unified")
         )
@@ -2287,6 +2303,8 @@ function connectionForm(row, id, html) {
 // each model supports in their model catalog, which replaces these once read;
 // a stored value outside the list stays selectable so it saves unchanged.
 const backendEfforts = {
+  opencode2: [],
+  claude: ["low", "medium", "high", "max"],
   antigravity: ["low", "medium", "high", "xhigh", "max"],
   dsh: ["low", "medium", "high"],
   codex: ["minimal", "low", "medium", "high", "xhigh"],
@@ -2321,6 +2339,8 @@ function backendEffortOptions(type, model, current, catalog) {
   ];
 }
 const backendModelExamples = {
+  opencode2: "提供方/模型，例如 opencode-go/deepseek-v4.1-flash",
+  claude: "例如 deepseek-flash[1m] 或目录中的 Claude 模型",
   antigravity: "读取 agy 模型目录后选择",
   dsh: "例如 deepseek-chat；留空使用 DSH 当前模型",
   codex: "例如 gpt-5-codex；留空使用 Codex 默认",
@@ -2364,13 +2384,34 @@ const backendCatalogState = (catalog) =>
   catalog
     ? `已读取 ${catalog.models.length} 个模型（${homeWhen(catalog.at)}），可以直接选择。`
     : "还没有读取模型目录，可以手动填写。";
+function backendCommand(type, dshMode) {
+  return (
+    {
+      opencode2: "opencode2",
+      claude: "claude-agent-acp",
+      antigravity: "agy",
+      dsh: dshMode === "cli" ? "dsh" : "codex",
+    }[type] || "codex"
+  );
+}
+function catalogRequest(id) {
+  const a = config.agents.find((a) => a.backendId === id);
+  if (a) return { agentId: a.id };
+  if (managedAcp(config.backends.find((b) => b.id === id)?.type))
+    return { backendId: id };
+  throw Error("请先将此后端绑定到一个角色");
+}
 function backendForm(row, id, html) {
   const type = row.type || "dsh",
     catalog = id ? backendModels.get(id) : null,
     effort = row.effort ?? "high";
   const readOff = disabledReason([
     [status.mode === "isolated", "isolatedBackend"],
-    [!config.agents.some((a) => a.backendId === id), "backendUnbound"],
+    [
+      !(id && managedAcp(type)) &&
+        !config.agents.some((a) => a.backendId === id),
+      "backendUnbound",
+    ],
   ]);
   const main =
     html +
@@ -2384,6 +2425,8 @@ function backendForm(row, id, html) {
       ["dsh", "DeepSeek Harness"],
       ["codex", "Codex app-server"],
       ["antigravity", "Google Antigravity CLI"],
+      ["opencode2", "OpenCode 2 · ACP"],
+      ["claude", "Claude Code · ACP"],
       ["openai", "OpenAI 兼容 API"],
     ]) +
     `<label>默认模型（留空使用后端默认）<span class="input-row"><input name="model" value="${esc(row.model)}" list="backend-models" autocomplete="off" placeholder="${esc(backendModelExamples[type])}"><button type="button" class="ghost" data-models-read ${disabledAttr(readOff)}>读取目录</button></span></label>` +
@@ -2407,6 +2450,18 @@ function backendForm(row, id, html) {
           row.provider,
           'list="backend-providers" autocomplete="off" placeholder="例如 deepseek-official；留空不限"',
         ),
+    ) +
+    linkFor(
+      "claude",
+      select("claudeProvider", "Claude Code 提供方", row.provider || "", [
+        ["", "Anthropic"],
+        ["deepseek", "DeepSeek（Anthropic 兼容接口）"],
+      ]) +
+        '<p class="hint">需要 claude-agent-acp。DeepSeek 请填写 deepseek- 开头的模型，服务需要 DEEPSEEK_API_KEY。Anthropic 使用 ANTHROPIC_API_KEY 或 CLAUDE_CODE_OAUTH_TOKEN。</p>',
+    ) +
+    linkFor(
+      "opencode2",
+      '<p class="hint">使用 OpenCode 2 的 acp 子命令。模型必填，格式为提供方/模型，例如 opencode-go/deepseek-v4.1-flash。使用当前提供方的 API 登录。</p>',
     ) +
     linkFor(
       "dsh codex openai",
@@ -2487,12 +2542,12 @@ function backendForm(row, id, html) {
       ),
     ) +
     linkFor(
-      "dsh codex antigravity",
+      "dsh codex antigravity opencode2 claude",
       input(
         "command",
         "CLI 命令（DSH 桌面模式忽略）",
-        row.command || (type === "antigravity" ? "agy" : "codex"),
-        'placeholder="dsh、codex 或 agy，也可填写完整路径"',
+        row.command || backendCommand(type, row.dshMode),
+        'placeholder="可执行文件名或完整路径，不含参数"',
       ),
     ) +
     area(
@@ -2550,27 +2605,28 @@ function bindLinkForm(root, type) {
     if (mode.value === "cli" && ["", "codex", "agy"].includes(command.value))
       command.value = "dsh";
   });
-  pick.addEventListener("change", refresh);
+  let previous = pick.value;
   pick.addEventListener("change", () => {
     const command = root.querySelector('[name="command"]');
-    if (["", "codex", "agy", "dsh"].includes(command.value))
-      command.value =
-        pick.value === "antigravity"
-          ? "agy"
-          : pick.value === "dsh" && mode?.value === "cli"
-            ? "dsh"
-            : "codex";
+    if (managedAcp(pick.value) || managedAcp(previous)) {
+      command.value = backendCommand(pick.value, mode?.value);
+      model.value = "";
+      effort.value = "";
+    } else if (["", "codex", "agy", "dsh"].includes(command.value)) {
+      command.value = backendCommand(pick.value, mode?.value);
+    }
+    previous = pick.value;
+    refresh();
   });
   model.addEventListener("change", refresh);
   const read = root.querySelector("[data-models-read]");
   if (read)
     read.onclick = () =>
       action(async () => {
-        const a = config.agents.find((x) => x.backendId === id);
-        if (!a) throw Error("请先将此后端绑定到一个角色");
+        const data = catalogRequest(id);
         read.disabled = true;
         try {
-          const r = await api("/api/models", { agentId: a.id }),
+          const r = await api("/api/models", data),
             catalog = rememberModels(id, r.models);
           if (editing?.id !== id || !root.contains(read)) return;
           root.querySelector("#backend-models").innerHTML =
@@ -2705,7 +2761,12 @@ $("#edit-form").onsubmit = (e) => {
           id: row.id,
           label: get("label"),
           type: get("type"),
-          provider: get("type") === "antigravity" ? "" : get("provider"),
+          provider:
+            get("type") === "claude"
+              ? get("claudeProvider")
+              : ["antigravity", "opencode2"].includes(get("type"))
+                ? ""
+                : get("provider"),
           model: get("model"),
           effort: get("effort"),
           dshMode:
@@ -2713,16 +2774,18 @@ $("#edit-form").onsubmit = (e) => {
               ? "cli"
               : undefined,
           baseUrl:
+            managedAcp(get("type")) ||
             get("type") === "antigravity" ||
             (get("type") === "dsh" && get("dshMode") === "cli")
               ? undefined
               : get("baseUrl") || undefined,
-          ...(get("type") === "antigravity"
+          ...(managedAcp(get("type")) || get("type") === "antigravity"
             ? { home: undefined, env: undefined }
             : {}),
           recovery: {
             ...row.recovery,
-            ...(get("dshMode") === "cli" ||
+            ...(managedAcp(get("type")) ||
+            get("dshMode") === "cli" ||
             get("baseUrl") !== (row.baseUrl || "")
               ? { dshInstance: undefined }
               : {}),

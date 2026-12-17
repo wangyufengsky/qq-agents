@@ -381,6 +381,8 @@ const SILENCE_DAYS = [
 // Codex `supportedReasoningEfforts`). An OpenAI-compatible backend sends the
 // value as `reasoning_effort` only when its `sendEffort` is on.
 const AGENT_EFFORTS = {
+  opencode2: [],
+  claude: ["low", "medium", "high", "max"],
   dsh: ["low", "medium", "high"],
   codex: ["minimal", "low", "medium", "high", "xhigh"],
   openai: ["minimal", "low", "medium", "high"],
@@ -996,7 +998,9 @@ const agentForm = {
   mediaSupport(backend) {
     if (backend?.type === "antigravity")
       return backend.cliProtocol === "headless" ? "headless" : "native";
-    return ["dsh", "codex"].includes(backend?.type) ? "samples" : "unavailable";
+    return ["dsh", "codex", "claude", "opencode2"].includes(backend?.type)
+      ? "samples"
+      : "unavailable";
   },
   autoImageHint(backend, model) {
     switch (this.mediaSupport(backend)) {

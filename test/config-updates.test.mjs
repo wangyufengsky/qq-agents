@@ -683,6 +683,37 @@ test("real console backend form drops OpenAI-only fields on a type change and cl
     f.runtime.config.agents[0].functionalAgents.work.backendId,
     "fixture",
   );
+  const linked = structuredClone(f.runtime.config);
+  linked.gaia.npcModel = { backendId: "fixture", model: "opencode-go/demo" };
+  await f.runtime.changeConfig(linked, f.configStore.revision);
+  const oc = await submit({
+    ...host,
+    type: "opencode2",
+    command: "opencode2",
+    model: "opencode-go/demo",
+    effort: "",
+  });
+  assert.equal(oc.provider, "");
+  assert.equal(oc.command, "opencode2");
+  assert.equal(oc.baseUrl, undefined);
+  assert.equal(oc.dshMode, undefined);
+  assert.equal(
+    f.runtime.config.agents[0].functionalAgents.work.backendId,
+    "fixture",
+  );
+  const standalone = structuredClone(f.runtime.config);
+  standalone.gaia.npcModel = "off";
+  await f.runtime.changeConfig(standalone, f.configStore.revision);
+  const claude = await submit({
+    ...host,
+    type: "claude",
+    command: "claude-agent-acp",
+    model: "deepseek-flash[1m]",
+    claudeProvider: "deepseek",
+    effort: "",
+  });
+  assert.equal(claude.provider, "deepseek");
+  assert.equal(claude.baseUrl, undefined);
   assert.equal((await submit(host)).baseUrl, host.baseUrl);
 });
 
@@ -914,4 +945,42 @@ test("private-like group console saves the global list through the revisioned AP
   await f.runtime.changeConfig(external, f.configStore.revision);
   await assert.rejects(submit("20005"), /配置已变化/);
   assert.deepEqual(f.runtime.config.privateLikeGroups, ["20004"]);
+});
+
+test("saved ACP catalog and manual check need no role change", async (t) => {
+  const cfg = config(1);
+  cfg.backends.push({
+    id: "spare",
+    type: "opencode2",
+    label: "New",
+    model: "opencode-go/demo",
+  });
+  const f = fixture(t, { cfg });
+  const request = await httpConfig(t, f);
+  let closes = 0;
+  t.mock.method(f.runtime.backendConnections, "npcAdapter", (c) => {
+    assert.equal(c.id, "spare");
+    return {
+      models: async () => [{ id: "opencode-go/demo" }],
+      health: async () => ({ models: [] }),
+      close: async () => {
+        closes++;
+      },
+    };
+  });
+  const read = async (backendId) =>
+    request("/api/models", {
+      method: "POST",
+      body: JSON.stringify({ backendId }),
+    });
+  assert.deepEqual((await (await read("spare")).json()).models, [
+    { id: "opencode-go/demo" },
+  ]);
+  assert.equal((await read("fixture")).ok, false);
+  assert.equal(
+    (await f.runtime.backendConnections.check("spare")).state,
+    "ready",
+  );
+  assert.equal(closes, 2);
+  assert.equal(f.runtime.agent("agent-0").backendId, "fixture");
 });

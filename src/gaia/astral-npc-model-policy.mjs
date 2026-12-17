@@ -4,7 +4,7 @@
 export function supportsIndependentNpc(backend) {
   return (
     !backend.functionalAgentOnly &&
-    (backend.type === "openai" ||
+    (["openai", "opencode2", "claude"].includes(backend.type) ||
       (backend.type === "dsh" && backend.preset === "qq-unified"))
   );
 }
