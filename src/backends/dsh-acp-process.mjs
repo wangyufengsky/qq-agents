@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import crossSpawn from "cross-spawn";
 import { buildChildEnv } from "../core/child-env.mjs";
-import { ProjectWorkAcpRpc } from "./project-work-acp.mjs";
+import { AcpRpc } from "./acp-rpc.mjs";
 import { deferred } from "./dsh-role-sessions.mjs";
 import { stopTree } from "./process-tree.mjs";
 
@@ -127,9 +127,7 @@ export class DshAcpProcess {
     child.stderr?.resume();
     child.once("error", () => this.fail());
     child.once("exit", () => this.fail());
-    this.rpc = new ProjectWorkAcpRpc(
-      /** @type {any} */ ({ spawnProcess: () => child }),
-    );
+    this.rpc = new AcpRpc(/** @type {any} */ ({ spawnProcess: () => child }));
     this.rpc.on("request", ({ id, method, params }) => {
       try {
         if (

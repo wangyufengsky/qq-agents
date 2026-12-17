@@ -63,6 +63,8 @@ QQ Agents 是一个可以直接部署的应用，不是 SDK。它留了三个有
 - **只暴露 `tools` 里的工具。** 不要给模型 shell、文件系统或供应商自带的工具；OpenAI 兼容后端只把 `tools` 转成 function calling。
 - **错误不要带原文。** 供应商的错误正文、HTML、工具参数都可能含密钥或聊天内容，只保留状态码和协议定义的错误码。`OpenAIBackend.request` 是可以照抄的写法。
 
+OpenCode 2 和 Claude Code 共用 `acp-rpc.mjs`、`acp-client.mjs` 和 `acp-bridge.mjs`。角色通过 `bridge_tools` 读取当轮工具名与单项规格，通过 `bridge_call` 提交 `name` 和序列化参数 `argumentsJson`。新增工具时验证其授权、拒绝、输出投影和回执。项目与独立 NPC 都不挂接这个入口。
+
 Antigravity 通过每回合临时 MCP 入口返回 `callTool`，并用原生 hook 限制工具；其会话和取消约束见 [Antigravity 指南](ANTIGRAVITY.md)。
 
 ### 声明能力

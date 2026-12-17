@@ -58,6 +58,25 @@ export function resolveNpcModel(runtime) {
   );
 }
 
+/** @param {any} backend @param {string} model @param {string} provider @param {boolean|undefined} automatic @param {AbortSignal} signal */
+async function dshRoute(backend, model, provider, automatic, signal) {
+  const catalog = await backend.models(signal);
+  const candidates = catalog.groups.filter(
+    (/** @type {any} */ group) =>
+      (!catalog.routableProviders ||
+        catalog.routableProviders.includes(group.id)) &&
+      group.models.some((/** @type {any} */ item) => item.id === model),
+  );
+  return (
+    candidates.find((/** @type {any} */ group) => group.id === provider) ??
+    (automatic || !provider
+      ? (candidates.find(
+          (/** @type {any} */ group) => group.id === catalog.default?.provider,
+        ) ?? candidates[0])
+      : undefined)
+  );
+}
+
 /** @param {Runtime} runtime @param {World} world
  * @param {NonNullable<ReturnType<typeof resolveNpcModel>>} choice
  * @param {number} id @param {Message[]} messages @param {()=>boolean} admitted
@@ -127,10 +146,11 @@ export async function requestNpcText(
   try {
     // Automatic selection can find Flash on a different provider. The CLI
     // must start on its configured route to read that catalog first.
+    const acp = config.type === "opencode2" || config.type === "claude";
     backend = runtime.backendConnections.npcAdapter(
       config.type === "openai"
         ? { ...config, model }
-        : config.dshMode === "cli" && !automatic
+        : acp || (config.dshMode === "cli" && !automatic)
           ? { ...config, model, provider, effort: "" }
           : config,
     );
@@ -144,21 +164,11 @@ export async function requestNpcText(
       const reply = await completions(backend, model, onInputDispatch);
       return eligible() ? reply : undefined;
     }
-    const catalog = await backend.models(signal);
-    const candidates = catalog.groups.filter(
-      (/** @type {any} */ group) =>
-        (!catalog.routableProviders ||
-          catalog.routableProviders.includes(group.id)) &&
-        group.models.some((/** @type {any} */ item) => item.id === model),
-    );
-    const selected =
-      candidates.find((/** @type {any} */ group) => group.id === provider) ??
-      (automatic || !provider
-        ? (candidates.find(
-            (/** @type {any} */ group) =>
-              group.id === catalog.default?.provider,
-          ) ?? candidates[0])
-        : undefined);
+    // The CLI validates the exact model in session/new before dispatch. A
+    // second catalog process would consume much of the NPC deadline.
+    const selected = acp
+      ? { id: provider }
+      : await dshRoute(backend, model, provider, automatic, signal);
     if (!selected || !eligible()) return;
     // A slot belongs to one relationship. Its proof is consumed before
     // following the session, so a crash can never replay an uncertain turn.
@@ -169,9 +179,11 @@ export async function requestNpcText(
           db.prepare("SELECT id FROM world").get()?.id,
           visitor,
           config.id,
-          ...(config.dshMode === "cli"
-            ? ["dsh-acp-npc-v1", config.command]
-            : []),
+          ...(acp
+            ? [config.type, config.command, "managed-acp-v1"]
+            : config.dshMode === "cli"
+              ? ["dsh-acp-npc-v1", config.command]
+              : []),
           config.baseUrl,
           config.recovery?.dshInstance,
           selected.id,

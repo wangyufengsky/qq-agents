@@ -73,6 +73,10 @@ const onebotFix = {
     "连不上 NapCat：确认 NapCat 正在运行，且 OneBot HTTP 服务器的地址和端口与配置一致",
 };
 const backendFix = {
+  ACP_LOGIN_REQUIRED:
+    "请检查 OpenCode 2 对应提供方或 Claude Code 所选路线在服务环境中的凭据。",
+  ACP_PROTOCOL_ERROR: "请确认 ACP 客户端版本、模型和启动参数。",
+  ACP_NOT_FOUND: "请检查 OpenCode 2 或 claude-agent-acp 的可执行路径。",
   OPENAI_AUTH_FAILED: "API key 被拒绝：重新运行 setup secret 写入正确的 key",
   OPENAI_UNREACHABLE: "连不上模型服务：检查 baseUrl 和网络",
   BACKEND_MODEL_UNAVAILABLE: "服务可用但没有配置的模型：改成服务商列出的模型名",
@@ -285,7 +289,8 @@ export async function runDoctor({
         // is out of reach (another container, a non-default port).
         if (
           (running || fs.existsSync(path.join(root, "process.lock"))) &&
-          (["codex", "antigravity"].includes(b.type) || b.dshMode === "cli")
+          (["codex", "antigravity", "opencode2", "claude"].includes(b.type) ||
+            b.dshMode === "cli")
         ) {
           add(
             "backend:" + b.id,

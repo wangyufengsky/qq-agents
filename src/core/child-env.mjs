@@ -66,6 +66,7 @@ const desktop = [
 // Read-only helpers that run third-party code or render untrusted content get
 // the same base environment plus only the variables their programs document.
 const components = {
+  acp: { network: true },
   dsh: { network: true, names: ["DSH_HOME"] },
   codex: { network: true },
   antigravity: { network: true },

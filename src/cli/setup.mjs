@@ -25,6 +25,17 @@ const qq = z.string().regex(/^\d{5,20}$/);
 const envName = z.string().regex(/^[A-Z][A-Z0-9_]{0,100}$/);
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const backendAnswers = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("opencode2"),
+    model: z.string().min(1),
+    command: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("claude"),
+    provider: z.enum(["", "deepseek"]).default(""),
+    model: z.string().default(""),
+    command: z.string().min(1).optional(),
+  }),
   z
     .object({
       type: z.literal("openai"),
@@ -106,6 +117,8 @@ export function buildConfig(answers) {
     codex: "codex",
     dsh: "dsh",
     antigravity: "antigravity",
+    opencode2: "opencode2",
+    claude: "claude",
   }[a.backend.type];
   const backend =
     a.backend.type === "openai"
@@ -123,6 +136,13 @@ export function buildConfig(answers) {
         }
       : {
           ...base.backends.find((b) => b.type === a.backend.type),
+          ...(["opencode2", "claude"].includes(a.backend.type)
+            ? {
+                ...a.backend,
+                label:
+                  a.backend.type === "opencode2" ? "OpenCode 2" : "Claude Code",
+              }
+            : {}),
           ...(a.backend.type === "antigravity"
             ? {
                 type: "antigravity",

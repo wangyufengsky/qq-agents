@@ -5980,3 +5980,62 @@ test("NPC continuation belongs to one world, visitor generation, NPC and selecte
     3,
   );
 });
+
+for (const type of ["opencode2", "claude"])
+  test(
+    type + " NPC keeps a relationship-specific proof and no role tools",
+    async (t) => {
+      const f = setup(t),
+        world = f.world(),
+        runtime = f.runtime;
+      const provider = type === "opencode2" ? "" : "deepseek",
+        model = provider ? "deepseek-flash" : "opencode-go/demo";
+      const backend = {
+        id: "fixture",
+        type,
+        provider,
+        model,
+        command: "fixture",
+      };
+      let attempts = 0;
+      t.mock.method(runtime.backendConnections, "npcAdapter", (route) => {
+        assert.equal(route.effort, "");
+        return {
+          run: async (p) => {
+            assert.deepEqual(p.tools, []);
+            assert.deepEqual(p.modelSelection, { provider, model, effort: "" });
+            assert.equal(
+              p.npcContinuity.previous?.proof,
+              attempts === 1 ? "proof" : undefined,
+            );
+            attempts++;
+            p.onInputDispatch();
+            return {
+              model,
+              provider,
+              tools: [],
+              text: "Hi",
+              npcSession: { id: "demo", proof: "proof" },
+            };
+          },
+        };
+      });
+      for (const [i, owner] of ["a", "a", "b"].entries())
+        assert.equal(
+          await requestNpcText(
+            runtime,
+            world,
+            { backend, provider, model },
+            i + 1,
+            [
+              { role: "system", content: "Hello" },
+              { role: "user", content: "Hi" },
+            ],
+            () => true,
+            { npcId: "demo", owner, agentId: null, generation: 1 },
+          ),
+          "Hi",
+        );
+      assert.equal(attempts, 3);
+    },
+  );

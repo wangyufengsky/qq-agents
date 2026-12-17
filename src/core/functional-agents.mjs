@@ -60,6 +60,13 @@ export function projectWorkBackend(role, config) {
   const backend = config.backends.find(
     ({ id }) => id === (work?.backendId ?? role.backendId),
   );
+  // A role override can name a model or reasoning mode of a different CLI.
+  if (
+    backend &&
+    backend.id !== role.backendId &&
+    ["opencode2", "claude"].includes(backend.type)
+  )
+    return { ...backend, model: work?.model || backend.model };
   return (
     backend &&
     roleBackendConfig({ ...role, model: work?.model ?? role.model }, backend)

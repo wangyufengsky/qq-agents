@@ -25,6 +25,9 @@ const request = z
   })
   .strict();
 const known = new Set([
+  "ACP_NOT_FOUND",
+  "ACP_LOGIN_REQUIRED",
+  "ACP_PROTOCOL_ERROR",
   "ANTIGRAVITY_NOT_FOUND",
   "ANTIGRAVITY_LOGIN_REQUIRED",
   "ANTIGRAVITY_PROBE_FAILED",
@@ -59,6 +62,7 @@ export const connectionError = (e) =>
 function failureState(code) {
   return code === "DSH_PAIRING_REQUIRED" ||
     code === "CODEX_DEDICATED_LOGIN_REQUIRED" ||
+    code === "ACP_LOGIN_REQUIRED" ||
     code === "ANTIGRAVITY_LOGIN_REQUIRED" ||
     code === "OPENAI_AUTH_FAILED" ||
     code === "OPENAI_API_KEY_ENV_MISSING"
@@ -149,6 +153,12 @@ export class BackendConnections {
       adapter.reservedEndpoint = (url) => this.reservedEndpoint(url);
     return adapter;
   }
+  manualProbeConfig(config) {
+    return (
+      this.npcProbeConfig(config) ??
+      (["opencode2", "claude"].includes(config.type) ? config : undefined)
+    );
+  }
   npcProbeConfig(config) {
     const selected = this.runtime.config.gaia.npcModel;
     if (selected?.backendId === config.id && supportsIndependentNpc(config))
@@ -156,7 +166,9 @@ export class BackendConnections {
         ...config,
         model: selected.model,
         provider: selected.provider ?? config.provider,
-        ...(config.dshMode === "cli" && { effort: "" }),
+        ...((config.dshMode === "cli" ||
+          config.type === "opencode2" ||
+          config.type === "claude") && { effort: "" }),
       };
   }
   adapter(a) {
@@ -324,7 +336,7 @@ export class BackendConnections {
     const agents = this.agents(id),
       results = [];
     if (!agents.length) {
-      const npcConfig = this.npcProbeConfig(config);
+      const npcConfig = this.manualProbeConfig(config);
       if (!npcConfig) throw Error("BACKEND_NO_AGENTS");
       const backend = this.npcAdapter(npcConfig);
       try {
@@ -400,7 +412,7 @@ export class BackendConnections {
       state.error = null;
       let selected;
       try {
-        if (!agents.length && !this.npcProbeConfig(config))
+        if (!agents.length && !this.manualProbeConfig(config))
           throw Error("BACKEND_NO_AGENTS");
         // A pinned NPC endpoint can be probed directly when it comes back up.
         const retryFixedNpcEndpoint =

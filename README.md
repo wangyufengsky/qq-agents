@@ -76,6 +76,8 @@ npm start
 | OpenAI 兼容 API         | 服务地址、模型名，以及服务要求的密钥。已有兼容服务时可以直接使用。 [配置说明](docs/CONFIGURATION.md#openai-兼容后端)                                   |
 | DeepSeek Harness（DSH） | 已登录的 DSH 和本项目的 preset/MCP bundle，支持由框架发起会话压缩。 [安装与配置](docs/GETTING-STARTED.md)                                              |
 | Codex                   | Codex CLI，每个角色使用独立登录目录。支持会话压缩和原生生图。 [入门指南](docs/GETTING-STARTED.md)                                                      |
+| OpenCode 2              | 2.x CLI 和提供方 API 登录，支持角色、世界 NPC 与个人项目。[ACP 配置](docs/CONFIGURATION.md#opencode-2-与-claude-code)                                  |
+| Claude Code             | `claude-agent-acp` 适配器，可选择 Anthropic 或 DeepSeek。[ACP 配置](docs/CONFIGURATION.md#opencode-2-与-claude-code)                                   |
 | Antigravity CLI         | Git、已登录的官方 `agy`。默认使用 ACP，角色开启自动附图后可将新消息图片预览随提示输入。Headless 兼容通道可按需读图。 [通道与验收](docs/ANTIGRAVITY.md) |
 
 若让本机的 AI 助手代装，可以直接说「请按 `docs/AI-INSTALL.md` 安装 QQ Agents，先让我确认角色、能力和发言范围，再接入测试群」。已有部署请从更新手册开始，以便复用原数据目录和登录。[AI 安装手册](docs/AI-INSTALL.md) · [AI 更新手册](docs/AI-UPDATE.md)

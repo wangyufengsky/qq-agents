@@ -10,7 +10,7 @@ export { canonical } from "../core/canonical-value.mjs";
  * @typedef {{id: string, transport: "stdio" | "http" | "sse", command?: string, url?: string,
  *   headers: Record<string, string>, args: string[], env: Record<string, string>,
  *   allowedTools: string[]}} ToolServerConfig
- * @typedef {{id: string, type: "dsh" | "codex" | "openai" | "antigravity", label: string, provider: string,
+ * @typedef {{id: string, type: "dsh" | "codex" | "openai" | "antigravity" | "opencode2" | "claude", label: string, provider: string,
  *   baseUrl?: string, apiKeyEnv?: string, contextWindow?: number, maxToolRounds?: number,
  *   requestTimeoutMs?: number, vision?: boolean, sendEffort?: boolean, functionalAgentOnly?: boolean,
  *   recovery: {autoReconnect: boolean, dshInstance?: string}, command: string,
@@ -88,6 +88,14 @@ export function backendSessionConfig(config) {
         baseUrl: config.baseUrl,
         apiKeyEnv: config.apiKeyEnv,
         vision: config.vision === true,
+      };
+    case "claude":
+    case "opencode2":
+      return {
+        ...shared,
+        provider: config.provider,
+        command: config.command,
+        cliProtocol: "acp-v1",
       };
     case "antigravity":
       return {
