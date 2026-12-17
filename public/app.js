@@ -124,7 +124,7 @@ function fieldErrorHint(fields) {
     el.setAttribute("aria-invalid", "true");
     first ||= el;
     const label = [...(el.closest("label")?.childNodes || [])]
-      .filter((n) => n.nodeType === 3)
+      .filter((n) => n.nodeType === 3 || n.hasAttribute?.("data-model-label"))
       .map((n) => n.textContent)
       .join("")
       .trim();
@@ -220,6 +220,7 @@ async function api(url, data, method, signal, request = fetch) {
         RUNTIME_CLOSING: "服务正在停止，请等待服务恢复后刷新。",
         INTERNAL_ERROR: "服务内部故障，请查看概览中的最近错误。",
       }[value.error] ||
+      (url === "/api/models" && backendErrors[value.error]) ||
       value.error ||
       "请求失败";
     const error = Error(
@@ -1498,7 +1499,15 @@ try {
 } catch {
   // A missing or unreadable copy only means the catalog is read again.
 }
-function rememberModels(id, raw) {
+function cachedCatalog(backend) {
+  const hit = backendModels.get(backend.id);
+  if (!hit || hit.type !== backend.type) return null;
+  if (managedAcp(backend.type) && hit.route !== catalogRoute(backend))
+    return null;
+  return hit;
+}
+const catalogRoute = (b) => JSON.stringify([b.command, b.provider, b.model]);
+function normalizeCatalog(backend, raw) {
   const groups = Array.isArray(raw?.groups) ? raw.groups : null,
     list = groups
       ? groups.flatMap((g) =>
@@ -1512,6 +1521,11 @@ function rememberModels(id, raw) {
   const models = list
     .map((m) => ({
       id: String(m.id ?? m.model ?? ""),
+      ...(managedAcp(backend.type) && {
+        queried: backend.model
+          ? m.id === backend.model
+          : Array.isArray(m.supportedReasoningEfforts),
+      }),
       name: String(m.name ?? m.displayName ?? ""),
       ...(m.model && m.id && m.model !== m.id
         ? { model: String(m.model) }
@@ -1530,14 +1544,20 @@ function rememberModels(id, raw) {
     }))
     .filter((m) => m.id)
     .slice(0, 300);
-  const catalog = {
-    type: find("backends", id)?.type,
+  return {
+    type: backend.type,
+    ...(managedAcp(backend.type) && { route: catalogRoute(backend) }),
     models,
     providers: (groups || [])
       .filter((g) => g.id)
       .map((g) => ({ id: String(g.id), name: String(g.name || "") })),
     at: Date.now(),
   };
+}
+function rememberModels(id, raw) {
+  const backend = find("backends", id);
+  if (!backend) throw Error("后端已变化，请刷新页面。");
+  const catalog = normalizeCatalog(backend, raw);
   backendModels.set(id, catalog);
   try {
     sessionStorage.setItem(
@@ -1551,8 +1571,8 @@ function rememberModels(id, raw) {
 }
 function modelExcludesImages(backend, model) {
   if (!backend || !model) return false;
-  const catalog = backendModels.get(backend.id);
-  if (!catalog || catalog.type !== backend.type) return false;
+  const catalog = cachedCatalog(backend);
+  if (!catalog) return false;
   const matches = catalog.models.filter(
     (m) =>
       (m.id === model || m.model === model) &&
@@ -1865,7 +1885,7 @@ async function operate(kind, id) {
         )
       )
         continue;
-      const models = backendModels.get(backend.id)?.models ?? [];
+      const models = cachedCatalog(backend)?.models ?? [];
       for (const { id, model = id, provider } of [
         ...(backend.model
           ? [{ id: backend.model, provider: backend.provider }]
@@ -2304,13 +2324,14 @@ function connectionForm(row, id, html) {
 // a stored value outside the list stays selectable so it saves unchanged.
 const backendEfforts = {
   opencode2: [],
-  claude: ["low", "medium", "high", "max"],
+  claude: [],
   antigravity: ["low", "medium", "high", "xhigh", "max"],
   dsh: ["low", "medium", "high"],
   codex: ["minimal", "low", "medium", "high", "xhigh"],
   openai: ["minimal", "low", "medium", "high"],
 };
 const backendEffortNames = {
+  default: "客户端默认",
   none: "不思考",
   minimal: "最低",
   low: "低",
@@ -2394,6 +2415,36 @@ function backendCommand(type, dshMode) {
     }[type] || "codex"
   );
 }
+function acpCatalogRequest(id, { type, provider = "", model }) {
+  if (
+    type === "opencode2" &&
+    !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\/[^\s{}]+$/.test(model)
+  )
+    throw Error(
+      "请填写完整的 OpenCode 2 模型，例如 opencode-go/deepseek-v4.1-flash。",
+    );
+  if (
+    type === "claude" &&
+    provider === "deepseek" &&
+    !model.startsWith("deepseek-")
+  )
+    throw Error("请选择 DeepSeek 模型，例如 deepseek-flash[1m]。");
+  return { ...(id && { backendId: id }), acp: { type, provider, model } };
+}
+function catalogDisabled(id, b) {
+  const saved = id && find("backends", id);
+  if (status.mode === "isolated")
+    return disabledReason([[true, "isolatedBackend"]]);
+  if (managedAcp(b.type)) {
+    const command =
+      saved?.type === b.type ? saved.command : backendCommand(b.type);
+    return b.command === command ? "" : "请先保存自定义命令，再读取目录。";
+  }
+  if (saved && saved.type !== b.type) return "请先保存适配器变更，再读取目录。";
+  return disabledReason([
+    [!config.agents.some((a) => a.backendId === id), "backendUnbound"],
+  ]);
+}
 function catalogRequest(id) {
   const a = config.agents.find((a) => a.backendId === id);
   if (a) return { agentId: a.id };
@@ -2403,16 +2454,9 @@ function catalogRequest(id) {
 }
 function backendForm(row, id, html) {
   const type = row.type || "dsh",
-    catalog = id ? backendModels.get(id) : null,
+    catalog = cachedCatalog(row),
     effort = row.effort ?? "high";
-  const readOff = disabledReason([
-    [status.mode === "isolated", "isolatedBackend"],
-    [
-      !(id && managedAcp(type)) &&
-        !config.agents.some((a) => a.backendId === id),
-      "backendUnbound",
-    ],
-  ]);
+  const readOff = catalogDisabled(id, { ...row, type });
   const main =
     html +
     input(
@@ -2429,7 +2473,7 @@ function backendForm(row, id, html) {
       ["claude", "Claude Code · ACP"],
       ["openai", "OpenAI 兼容 API"],
     ]) +
-    `<label>默认模型（留空使用后端默认）<span class="input-row"><input name="model" value="${esc(row.model)}" list="backend-models" autocomplete="off" placeholder="${esc(backendModelExamples[type])}"><button type="button" class="ghost" data-models-read ${disabledAttr(readOff)}>读取目录</button></span></label>` +
+    `<label><span data-model-label>默认模型（留空使用后端默认）</span><span class="input-row"><input name="model" value="${esc(row.model)}" list="backend-models" autocomplete="off" placeholder="${esc(backendModelExamples[type])}"><button type="button" class="ghost" data-models-read ${disabledAttr(readOff)}>读取目录</button></span></label>` +
     select(
       "effort",
       "默认思考强度",
@@ -2572,74 +2616,182 @@ function bindLinkForm(root, type) {
   pick.addEventListener("change", show);
   show();
   if (type !== "backends") return;
-  const model = root.querySelector('[name="model"]'),
-    effort = root.querySelector('[name="effort"]'),
-    baseUrl = root.querySelector('[name="baseUrl"]'),
-    id = editing?.id;
-  const refresh = () => {
-    const current = effort.value,
-      catalog = id ? backendModels.get(id) : null;
-    effort.innerHTML = backendEffortOptions(
-      pick.value,
-      model.value.trim(),
-      current,
-      catalog,
-    )
-      .map(
-        ([v, l]) =>
-          `<option value="${esc(v)}"${v === current ? " selected" : ""}>${esc(l)}</option>`,
-      )
-      .join("");
-    model.placeholder = backendModelExamples[pick.value] || "";
-    const cli = pick.value === "dsh" && mode?.value === "cli";
+  const snapshot = editing,
+    id = snapshot.id,
+    saved = snapshot.row;
+  const field = (name) => root.querySelector('[name="' + name + '"]');
+  const model = field("model"),
+    effort = field("effort"),
+    baseUrl = field("baseUrl"),
+    command = field("command"),
+    mode = field("dshMode"),
+    provider = field("claudeProvider");
+  const read = root.querySelector("[data-models-read]"),
+    hint = root.querySelector("#backend-models-state");
+  const route = () => ({
+    type: pick.value,
+    provider: pick.value === "claude" ? provider.value : "",
+    model: model.value.trim(),
+    command: command.value.trim(),
+  });
+  let catalog = cachedCatalog(saved),
+    previous = pick.value,
+    generation = 0,
+    loading = false;
+  const drafts = new Map();
+  const refresh = (current = effort.value) => {
+    const b = route();
+    effort.replaceChildren(
+      ...backendEffortOptions(b.type, b.model, current, catalog).map(
+        ([value, label]) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          option.selected = value === current;
+          return option;
+        },
+      ),
+    );
+    const cli = b.type === "dsh" && mode?.value === "cli";
     baseUrl.disabled = cli;
     baseUrl.placeholder = cli
       ? "CLI 不使用服务地址"
-      : backendUrlExamples[pick.value] || "";
+      : backendUrlExamples[b.type] || "";
+    model.placeholder = backendModelExamples[b.type] || "";
+    const required = b.type === "opencode2" || b.provider === "deepseek";
+    root.querySelector("[data-model-label]").textContent = required
+      ? "默认模型（必填）"
+      : "默认模型（留空使用后端默认）";
+    model.required = required;
+    const off = catalogDisabled(id, b);
+    read.disabled = loading || !!off;
+    read.title = off;
+    const selected = catalog?.models.find((m) => m.id === b.model);
+    const message =
+      managedAcp(b.type) && catalog && b.model
+        ? !selected?.queried
+          ? "请读取当前模型的思考强度。"
+          : !selected.efforts.length
+            ? "当前模型没有返回可选的思考强度。"
+            : ""
+        : "";
+    hint.textContent = loading
+      ? "正在读取模型和思考强度…"
+      : [
+          backendCatalogState(catalog),
+          off || message,
+          id && config.gaia?.npcModel?.backendId === id && saved.type !== b.type
+            ? "小镇 NPC 正在使用此后端。只想试用时请另加后端，直接更换可能与原 NPC 模型冲突。"
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
   };
-  const mode = root.querySelector('[name="dshMode"]');
-  if (mode?.value === "cli") refresh();
-  mode?.addEventListener("change", () => {
+  const display = (next, current) => {
+    catalog = next;
+    root.querySelector("#backend-models").innerHTML =
+      backendModelOptions(catalog);
+    root.querySelector("#backend-providers").innerHTML =
+      backendProviderOptions(catalog);
+    refresh(current);
+  };
+  // A reply for an older model or a closed editor must not change the draft
+  // or overwrite the persisted adapter's catalog.
+  const invalidate = () => {
+    generation++;
+    loading = false;
+  };
+  const fetchCatalog = async () => {
+    const b = route();
+    if (loading || catalogDisabled(id, b)) return;
+    const payload = managedAcp(b.type)
+      ? acpCatalogRequest(id, b)
+      : catalogRequest(id);
+    const seq = ++generation;
+    const live = () =>
+      generation === seq && snapshot === editing && root.contains(read);
+    loading = true;
     refresh();
-    const command = root.querySelector('[name="command"]');
+    try {
+      const r = await api("/api/models", payload);
+      if (!live()) return;
+      const matching =
+        id &&
+        saved.type === b.type &&
+        (!managedAcp(b.type) ||
+          (saved.provider === b.provider && saved.model === b.model));
+      display(
+        matching ? rememberModels(id, r.models) : normalizeCatalog(b, r.models),
+      );
+    } catch (error) {
+      if (live()) throw error;
+    } finally {
+      if (live()) {
+        loading = false;
+        refresh();
+      }
+    }
+  };
+  mode?.addEventListener("change", () => {
+    invalidate();
     if (mode.value === "cli" && ["", "codex", "agy"].includes(command.value))
       command.value = "dsh";
-  });
-  let previous = pick.value;
-  pick.addEventListener("change", () => {
-    const command = root.querySelector('[name="command"]');
-    if (managedAcp(pick.value) || managedAcp(previous)) {
-      command.value = backendCommand(pick.value, mode?.value);
-      model.value = "";
-      effort.value = "";
-    } else if (["", "codex", "agy", "dsh"].includes(command.value)) {
-      command.value = backendCommand(pick.value, mode?.value);
-    }
-    previous = pick.value;
     refresh();
   });
-  model.addEventListener("change", refresh);
-  const read = root.querySelector("[data-models-read]");
-  if (read)
-    read.onclick = () =>
-      action(async () => {
-        const data = catalogRequest(id);
-        read.disabled = true;
-        try {
-          const r = await api("/api/models", data),
-            catalog = rememberModels(id, r.models);
-          if (editing?.id !== id || !root.contains(read)) return;
-          root.querySelector("#backend-models").innerHTML =
-            backendModelOptions(catalog);
-          root.querySelector("#backend-providers").innerHTML =
-            backendProviderOptions(catalog);
-          root.querySelector("#backend-models-state").textContent =
-            backendCatalogState(catalog);
-          refresh();
-        } finally {
-          read.disabled = false;
-        }
-      });
+  pick.addEventListener("change", () => {
+    invalidate();
+    drafts.set(previous, {
+      model: model.value,
+      effort: effort.value,
+      command: command.value,
+    });
+    const b = drafts.get(pick.value);
+    if (b || managedAcp(pick.value) || managedAcp(previous)) {
+      command.value = b?.command ?? backendCommand(pick.value, mode?.value);
+      // This mapping is specific to the DSH OpenCode Go provider. Other
+      // provider names do not imply a matching OpenCode installation.
+      const go =
+        pick.value === "opencode2" &&
+        previous === "dsh" &&
+        field("provider").value === "dsh-opencode-go" &&
+        model.value &&
+        !model.value.includes("/");
+      model.value = b?.model ?? (go ? "opencode-go/" + model.value.trim() : "");
+      effort.value = "";
+    } else if (["", "codex", "agy", "dsh"].includes(command.value))
+      command.value = backendCommand(pick.value, mode?.value);
+    previous = pick.value;
+    const restore =
+      pick.value === saved.type &&
+      (!managedAcp(pick.value) ||
+        catalogRoute(route()) === catalogRoute(saved));
+    display(restore ? cachedCatalog(saved) : null, b?.effort);
+  });
+  provider.addEventListener("change", () => {
+    invalidate();
+    model.value = "";
+    effort.value = "";
+    display(null);
+  });
+  command.addEventListener("input", () => {
+    invalidate();
+    display(null);
+  });
+  model.addEventListener("input", () => {
+    invalidate();
+    if (managedAcp(pick.value)) effort.value = "";
+    refresh();
+  });
+  model.addEventListener("change", () => {
+    refresh();
+    if (
+      managedAcp(pick.value) &&
+      catalog?.models.some((m) => m.id === model.value.trim() && !m.queried)
+    )
+      void action(fetchCatalog);
+  });
+  read.onclick = () => action(fetchCatalog);
+  refresh();
 }
 $("#edit-form").onsubmit = (e) => {
   e.preventDefault();
@@ -2826,6 +2978,8 @@ $("#edit-form").onsubmit = (e) => {
                 sendEffort: undefined,
               }),
         };
+      if (editing.type === "backends" && managedAcp(row.type))
+        acpCatalogRequest(editing.id, row);
       const index = next[editing.type].findIndex((x) => x.id === editing.id);
       if (index < 0) next[editing.type].push(row);
       else next[editing.type][index] = row;

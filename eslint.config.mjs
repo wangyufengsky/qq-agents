@@ -44,6 +44,8 @@ const browserScripts = {
     "readConversation",
     "readMemory",
     "render",
+    "managedAcp",
+    "acpCatalogRequest",
     "rememberModels",
     "modelExcludesImages",
     "revision",
