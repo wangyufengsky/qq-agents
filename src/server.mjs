@@ -122,6 +122,7 @@ import {
   BOARD_SORTS,
   boardDay,
 } from "./core/board.mjs";
+import { readBoardPhoto, boardPhotoSource } from "./home/board-photo.mjs";
 import { boardAuthors } from "./tools/board.mjs";
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
 // The running release, shown in the console's sidebar.
@@ -1233,6 +1234,21 @@ export function createServer({
             items: posts.items.map(show),
           });
         }
+        if (req.method === "GET" && url.pathname === "/api/board/photo") {
+          try {
+            return send(
+              readBoardPhoto(
+                runtime,
+                z.uuid().parse(url.searchParams.get("id")),
+              ),
+            );
+          } catch (error) {
+            // A withdrawn print must not invalidate the viewer's home session.
+            if (error.message === "HOME_SOURCE_DENIED")
+              return send({ error: "HOME_SOURCE_DENIED" }, 404);
+            throw error;
+          }
+        }
         if (req.method === "GET" && url.pathname === "/api/board/post") {
           const thread = board.thread(
             z.string().uuid().parse(url.searchParams.get("id")),
@@ -1281,18 +1297,23 @@ export function createServer({
           const data = z
             .object({
               postId: z.string().uuid(),
-              body: z.string().min(1).max(BOARD_LIMITS.comment),
+              stamp: z.boolean().optional(),
+              body: z.string().min(1).max(BOARD_LIMITS.comment).optional(),
               replyTo: z.string().uuid().optional(),
               mentions: mentionIds,
               requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
             })
             .strict()
             .parse(await readBody(32 * 1024));
+          if (data.stamp) boardPhotoSource(runtime, data.postId);
+          const stamp = data.stamp ? "管理员印" : undefined;
           return send(
             show(
               board.write({
                 author: ADMIN_AUTHOR,
                 ...data,
+                stamp,
+                body: data.body ?? stamp,
                 mentions: mentioned(data.mentions),
                 now: runtime.now(),
                 timeZone: policy.timezone,

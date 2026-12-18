@@ -19,6 +19,8 @@ export function initializeBoardStorage(db) {
       CREATE TABLE IF NOT EXISTS habitat_board_reactions(entry_seq INTEGER NOT NULL,actor_kind TEXT NOT NULL,actor_id TEXT NOT NULL,emoji TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(entry_seq,actor_kind,actor_id,emoji));
       CREATE INDEX IF NOT EXISTS habitat_board_reaction_quota ON habitat_board_reactions(actor_kind,actor_id,day);
       CREATE TABLE IF NOT EXISTS habitat_board_removals(entry_seq INTEGER PRIMARY KEY,by_kind TEXT NOT NULL,by_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS habitat_board_photos(entry_seq INTEGER PRIMARY KEY,media_id TEXT NOT NULL,generation TEXT NOT NULL,place_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS habitat_board_stamps(entry_seq INTEGER PRIMARY KEY,stamp TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS habitat_board_post_tags(entry_seq INTEGER PRIMARY KEY,tag TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS habitat_board_encounters (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -43,14 +43,28 @@ body{margin:0;background:#efe6d4;color:#57436b;font-family:system-ui,sans-serif}
 #photo canvas{display:block;width:100%;height:auto;image-rendering:pixelated}
 #photo .astral-pixel-scene{position:relative}
 #photo .astral-pixel-facilities{position:absolute;inset:0;width:100%;height:100%}
+#photo.souvenir{padding:2.5vw 2.5vw 0;background:#fffaf0;color:#3d3b37}
+.souvenir header{display:flex;align-items:center;justify-content:space-between;gap:2vw;padding:0 1vw 1.9vw;font:600 3.2vw "Kaiti SC",serif;letter-spacing:.09em;overflow-wrap:anywhere}
+.souvenir small{flex:none;color:#a2472c;font:500 1.8vw system-ui;letter-spacing:.15em;border:2px solid;padding:.3em .7em;border-radius:2em;transform:rotate(3deg)}
+.souvenir section{display:flex;flex-wrap:wrap;justify-content:center;position:relative;margin-top:-20vw;gap:1.2vw;padding:0 1vw 1.8vw}
+.souvenir figure{margin:0;flex:1 1 14vw;min-width:0;max-width:28vw;text-align:center;font-size:2.1vw;overflow-wrap:anywhere}
+.souvenir img,.souvenir b{display:grid;width:100%;aspect-ratio:1;object-fit:cover;place-items:center;font-size:6vw;color:#753b29;filter:drop-shadow(0 4px 3px #43241245)}
+.souvenir figcaption{margin-top:-.5em;font-family:"Kaiti SC",serif;letter-spacing:.09em}
 #photo footer{padding:4px 12px 8px;font-size:10px;text-align:center;overflow-wrap:anywhere}
 </style><body><main id="photo"></main></body></html>`;
 
 /** @param {import("playwright-core").BrowserContext} context
  * @param {any} place
  * @param {AbortSignal} [signal]
- * @param {Date} [capturedAt] */
-export async function drawAstralPhoto(context, place, signal, capturedAt) {
+ * @param {Date} [capturedAt]
+ * @param {boolean} [souvenir] */
+export async function drawAstralPhoto(
+  context,
+  place,
+  signal,
+  capturedAt,
+  souvenir = false,
+) {
   await context.route("**/*", async (route) => {
     const {
       origin: requested,
@@ -81,7 +95,7 @@ export async function drawAstralPhoto(context, place, signal, capturedAt) {
   const page = await context.newPage();
   await page.goto(origin, { waitUntil: "load", timeout: 10000 });
   await page.evaluate(
-    async ({ place, attribution, pixelPhase }) => {
+    async ({ place, attribution, pixelPhase, souvenir }) => {
       const { renderAstralScene, astralPixelReady } = await import(
         String("/home-space/astral-scene.mjs")
       );
@@ -89,17 +103,54 @@ export async function drawAstralPhoto(context, place, signal, capturedAt) {
         place.kind === "garden"
           ? await import(String("/garden-art/art.js"))
           : undefined;
-      const canvas = renderAstralScene(place, {
-        document,
-        preview: true,
-        gardenArt,
-        pixelPhase,
-        pixelScale: 3,
-      });
+      // A posed print brings each resident forward once, without moving the world avatar.
+      const canvas = renderAstralScene(
+        souvenir ? { ...place, residents: [] } : place,
+        {
+          document,
+          preview: true,
+          gardenArt,
+          pixelPhase,
+          pixelScale: 3,
+        },
+      );
       const root = document.getElementById("photo");
       if (!root) throw Error("photo");
+      if (souvenir) {
+        root.className = "souvenir";
+        const label = document.createElement("header");
+        const season = document.createElement("small");
+        season.textContent = place.season?.label ?? "星屿";
+        label.append(place.name, season);
+        root.append(label);
+      }
       root.append(canvas);
       await astralPixelReady(canvas);
+      if (souvenir) {
+        const { astralPetPortrait } = await import(
+          String("/home-space/astral-pet.mjs")
+        );
+        const group = document.createElement("section");
+        for (const resident of place.residents) {
+          const figure = document.createElement("figure");
+          const url = astralPetPortrait(resident);
+          if (url) {
+            const portrait = document.createElement("img");
+            portrait.src = url;
+            await portrait.decode();
+            figure.append(portrait);
+          } else {
+            const initial = document.createElement("b");
+            initial.textContent = Array.from(String(resident.name))[0];
+            figure.append(initial);
+          }
+          const name = document.createElement("figcaption");
+          name.textContent = resident.name;
+          figure.append(name);
+          group.append(figure);
+        }
+        root.append(group);
+      }
       const images = /** @type {SVGImageElement[]} */ (
         Array.from(canvas.querySelectorAll("image"))
       );
@@ -113,6 +164,7 @@ export async function drawAstralPhoto(context, place, signal, capturedAt) {
         ),
       );
       if (
+        root.querySelector("figure img") ||
         canvas.hasAttribute("data-astral-pixel-portraits") ||
         canvas.querySelector("[data-astral-pet-portrait]")
       ) {
@@ -139,6 +191,7 @@ export async function drawAstralPhoto(context, place, signal, capturedAt) {
     },
     {
       place,
+      souvenir,
       attribution: astralPetAttribution,
       pixelPhase: astralPixelPhase(capturedAt),
     },

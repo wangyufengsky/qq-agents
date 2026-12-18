@@ -220,8 +220,167 @@ function createBoardView({
       },
     );
   }
+  function createPhoto(post, comments) {
+    const photo = document.createElement("div");
+    photo.className = "board-photo";
+    photo.innerHTML = `<div class="board-photo-front"><span role="status">正在取照片…</span></div>
+      <div class="board-photo-back" hidden>
+        <div class="board-photo-title"></div>
+        <div class="board-imprints"></div>
+        <form data-board-sign>
+          <input name="body" aria-label="照片背签" placeholder="写一句话，也可以只盖章" maxlength="80">
+          <button type="submit">盖管理员印</button>
+        </form>
+      </div>
+      <div class="board-photo-controls">
+        <button type="button" data-board-flip></button>
+        <button type="button" data-board-save>保存原图</button>
+      </div>`;
+    photo.querySelector(".board-photo-front").dataset.boardPhoto = post.id;
+    photo.querySelector(".board-photo-title").textContent =
+      "照片背签 · " + post.author.name + " 摄";
+    const paths = {
+      鱼尾印:
+        "M25 18C17 8 9 7 4 6Q11 18 4 30Q18 28 25 18ZM25 18Q29 12 35 14M25 18Q29 24 35 22M11 12L19 17M11 24L19 19",
+      猫爪印:
+        "M10 26Q8 22 16 16Q20 12 24 16Q32 22 30 26Q29 31 24 29Q20 27 16 29Q11 31 10 26ZM8 11a3 4 0 1 1 0 8a3 4 0 1 1 0 -8M16 4a3 4 0 1 1 0 8a3 4 0 1 1 0 -8M24 4a3 4 0 1 1 0 8a3 4 0 1 1 0 -8M32 11a3 4 0 1 1 0 8a3 4 0 1 1 0 -8",
+      龙鳞印:
+        "M20 4Q11 4 11 11Q11 18 20 23Q29 18 29 11Q29 4 20 4ZM11 10Q1 11 5 20L12 27L17 22M29 10Q39 11 35 20L28 27L23 22M13 26L20 33L27 26M16 13L20 17L24 13",
+      管理员印: "M20 31L6 17C-2 6 12 -1 20 10C28 -1 42 6 34 17Z",
+    };
+    const prints = photo.querySelector(".board-imprints");
+    const signatures = comments.filter((c) => c.stamp && !c.removedAt);
+    for (const c of signatures) {
+      const card = document.createElement("div");
+      card.className = "board-imprint";
+      const seal = document.createElement("span");
+      seal.className = "board-seal";
+      seal.dataset.seal = c.stamp;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 40 36");
+      const path = document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute(
+        "d",
+        paths[c.stamp] ?? "M20 2L24 14L36 18L24 22L20 34L16 22L4 18L16 14Z",
+      );
+      svg.append(path);
+      seal.append(svg, c.stamp);
+      const who = document.createElement("strong");
+      who.textContent = c.author.name;
+      card.append(seal, who);
+      if (c.body !== c.stamp) {
+        const body = document.createElement("p");
+        body.textContent = c.body;
+        card.append(body);
+      }
+      prints.append(card);
+    }
+    if (!signatures.length) prints.textContent = "第一枚章，留给你。";
+    photo.querySelector("[data-board-flip]").textContent =
+      `翻到背面 · ${signatures.length} 枚章`;
+    return photo;
+  }
+  // Both board mounts already authenticate JSON requests. Decode locally so
+  // neither mount needs an access-bearing image URL or a looser image policy.
+  const getPhoto = async (id) => {
+    const { png, souvenir } = await api(
+      "/api/board/photo?id=" + encodeURIComponent(id),
+    );
+    const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+    return { blob: new Blob([bytes], { type: "image/png" }), souvenir };
+  };
+  let photoObserver;
+  async function loadPhoto(front, ticket) {
+    const current = () =>
+      isActive() && boardRequest === ticket && front.isConnected;
+    try {
+      const { blob, souvenir } = await getPhoto(front.dataset.boardPhoto);
+      if (!current()) return;
+      const bitmap = await createImageBitmap(blob);
+      try {
+        if (!current()) return;
+        const print = document.createElement("canvas");
+        const ratio = Math.min(
+          1,
+          (front.closest(".board-note") ? 480 : bitmap.width) / bitmap.width,
+        );
+        print.width = Math.round(bitmap.width * ratio);
+        print.height = Math.round(bitmap.height * ratio);
+        print.setAttribute("role", "img");
+        print.setAttribute(
+          "aria-label",
+          souvenir
+            ? [souvenir.place, souvenir.season, ...souvenir.residents].join(
+                " · ",
+              )
+            : "星屿现场照片",
+        );
+        print
+          .getContext("2d")
+          .drawImage(bitmap, 0, 0, print.width, print.height);
+        front.replaceChildren(print);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      if (!current()) return;
+      front.textContent = "这张照片暂不可见。";
+      const photo = front.closest(".board-photo");
+      if (photo) {
+        photo.querySelector("[data-board-save]").hidden = true;
+        photo.querySelector("[data-board-sign]").hidden = true;
+      }
+    }
+  }
+  function bindPhoto(root, post, ticket, initiallyBack) {
+    const front = root.querySelector("[data-board-photo]");
+    const back = root.querySelector(".board-photo-back");
+    const flip = root.querySelector("[data-board-flip]");
+    const label = flip.textContent;
+    const showBack = (on) => {
+      front.hidden = on;
+      back.hidden = !on;
+      flip.textContent = on ? "翻回正面" : label;
+    };
+    flip.onclick = () => showBack(back.hidden);
+    void loadPhoto(front, ticket);
+    const form = root.querySelector("[data-board-sign]");
+    const submit = form.querySelector("button");
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const body = String(new FormData(form).get("body")).trim();
+      submit.disabled = true;
+      action(async () => {
+        try {
+          await api("/api/board/comment", {
+            postId: post.id,
+            stamp: true,
+            ...(body && { body }),
+            requestId: boardRequestId(),
+          });
+          if (!isActive() || boardRequest !== ticket) return;
+          boardShown = Infinity;
+          notice("已在背面盖章。");
+          await renderBoard(true);
+        } finally {
+          submit.disabled = false;
+        }
+      });
+    };
+    root.querySelector("[data-board-save]").onclick = () =>
+      action(async () => {
+        const { blob } = await getPhoto(post.id);
+        if (!isActive() || boardRequest !== ticket) return;
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "星屿留影-" + post.id + ".png";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      });
+    showBack(initiallyBack);
+  }
   function boardNote(p) {
-    return `<article class="board-note ${boardTilt(p)} ${boardTone(p.author)}${p.pinnedAt ? " is-pinned" : ""}${p.removedAt ? " is-removed" : ""}${p.mentionsMe ? " mentions-me" : ""}"><span class="board-pin" aria-hidden="true"></span>${p.pinnedAt ? '<span class="board-ribbon">置顶</span>' : ""}${boardWho(p)}${boardLabel(p)}<h3><button type="button" data-board-open="${esc(p.id)}" title="${esc(p.title)}">${esc(p.title)}</button></h3>${p.removedAt ? boardRemoved(p) : boardText(p, "board-note-body")}<p class="board-note-foot"><span>${p.comments ? `${p.comments} 条评论` : "还没有评论"}</span>${p.comments ? `<span>${esc(boardWhen(p.lastActivityAt))}活跃</span>` : ""}${boardReactSummary(p)}${p.mentionsMe ? '<span class="board-tag">@你</span>' : ""}</p></article>`;
+    return `<article class="board-note ${boardTilt(p)} ${boardTone(p.author)}${p.pinnedAt ? " is-pinned" : ""}${p.removedAt ? " is-removed" : ""}${p.mentionsMe ? " mentions-me" : ""}"><span class="board-pin" aria-hidden="true"></span>${p.pinnedAt ? '<span class="board-ribbon">置顶</span>' : ""}${boardWho(p)}${boardLabel(p)}<h3><button type="button" data-board-open="${esc(p.id)}" title="${esc(p.title)}">${esc(p.title)}</button></h3>${p.photo && !p.removedAt ? `<div class="board-photo-front" data-board-photo="${esc(p.id)}"><span role="status">正在取照片…</span></div>` : ""}${p.removedAt ? boardRemoved(p) : boardText(p, "board-note-body")}<p class="board-note-foot"><span>${p.comments ? `${p.comments} 条评论` : "还没有评论"}</span>${p.comments ? `<span>${esc(boardWhen(p.lastActivityAt))}活跃</span>` : ""}${boardReactSummary(p)}${p.mentionsMe ? '<span class="board-tag">@你</span>' : ""}</p></article>`;
   }
   const boardOption = (value, label, current) =>
     `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(label)}</option>`;
@@ -293,11 +452,13 @@ function createBoardView({
         }),
     );
   }
-  async function renderBoard() {
+  async function renderBoard(back = false) {
+    photoObserver?.disconnect();
     const ticket = ++boardRequest,
       root = getRoot();
     const active = () => isActive() && boardRequest === ticket;
-    if (boardThread) return renderBoardThread(boardThread, ticket);
+    if (boardThread)
+      return renderBoardThread(boardThread, ticket, back === true);
     if (!root.querySelector(".board-wall"))
       root.innerHTML = '<section class="card">正在读取留言板…</section>';
     const data = await api(boardQuery(0));
@@ -313,6 +474,18 @@ function createBoardView({
       data.items.map(boardNote).join("") ||
       `<div class="board-empty"><strong>${boardFiltered() ? "没有符合条件的便签" : "墙上还空着"}</strong><span>${boardFiltered() ? "换个关键词或清除筛选试试。" : "可以贴第一张便签，或开启后等室友们来写。"}</span></div>`;
     root.innerHTML = `<section class="board-wall"><header class="board-head"><button type="button" class="primary" data-board-write>写一张便签</button><details class="board-search-drawer" ${boardFilterOpen || boardFiltered() ? "open" : ""}><summary>找一张便签</summary>${boardFilterBar(data)}</details></header>${boardComposer()}<div class="board-cork">${notes}</div><div class="board-wall-foot"><span class="hint">${boardFiltered() ? `筛出 ${data.total} 张` : `共 ${data.total} 张`}便签</span>${data.nextOffset !== null ? `<button type="button" data-board-more-posts>再看 ${Math.min(20, data.total - data.items.length)} 张（还有 ${data.total - data.items.length} 张）</button>` : ""}</div></section>${boardSettings(data)}`;
+    const photos = root.querySelectorAll("[data-board-photo]");
+    if (photos.length) {
+      const observer = new IntersectionObserver((entries) => {
+        for (const { isIntersecting, target } of entries)
+          if (isIntersecting) {
+            observer.unobserve(target);
+            void loadPhoto(target, ticket);
+          }
+      });
+      photoObserver = observer;
+      for (const front of photos) observer.observe(front);
+    }
     const searchDrawer = root.querySelector(".board-search-drawer");
     searchDrawer.ontoggle = () => {
       boardFilterOpen = searchDrawer.open;
@@ -413,9 +586,9 @@ function createBoardView({
   }
   function boardReply(c, names) {
     const target = c.replyTo ? names.get(c.replyTo) : null;
-    return `<article class="board-paper board-reply ${boardTilt(c)} ${boardTone(c.author)}${c.removedAt ? " is-removed" : ""}${c.mentionsMe ? " mentions-me" : ""}${c.replyTo ? " is-nested" : ""}" id="board-${esc(c.id)}"><div class="board-reply-head">${boardWho(c)}${c.mentionsMe ? '<span class="board-tag">@你</span>' : ""}</div>${target ? `<p class="board-quote"><span>回复 ${esc(target.name)}：</span>${esc([...target.body].slice(0, 40).join("") || "（已移除）")}</p>` : c.replyTo ? '<p class="board-quote">回复一条评论</p>' : ""}${c.removedAt ? boardRemoved(c) : boardText(c, "board-text")}${boardReactBar(c)}<div class="board-actions">${c.removedAt ? "" : `<button type="button" class="ghost" data-board-reply="${esc(c.id)}" data-board-name="${esc(c.author.name)}">回复</button><button type="button" class="ghost" data-board-remove="${esc(c.id)}">移除</button>`}</div></article>`;
+    return `<article class="board-paper board-reply ${boardTilt(c)} ${boardTone(c.author)}${c.removedAt ? " is-removed" : ""}${c.mentionsMe ? " mentions-me" : ""}${c.replyTo ? " is-nested" : ""}" id="board-${esc(c.id)}"><div class="board-reply-head">${boardWho(c)}${c.stamp ? `<span class="board-tag">背签 · ${esc(c.stamp)}</span>` : ""}${c.mentionsMe ? '<span class="board-tag">@你</span>' : ""}</div>${target ? `<p class="board-quote"><span>回复 ${esc(target.name)}：</span>${esc([...target.body].slice(0, 40).join("") || "（已移除）")}</p>` : c.replyTo ? '<p class="board-quote">回复一条评论</p>' : ""}${c.removedAt ? boardRemoved(c) : boardText(c, "board-text")}${boardReactBar(c)}<div class="board-actions">${c.removedAt ? "" : `<button type="button" class="ghost" data-board-reply="${esc(c.id)}" data-board-name="${esc(c.author.name)}">回复</button><button type="button" class="ghost" data-board-remove="${esc(c.id)}">移除</button>`}</div></article>`;
   }
-  async function renderBoardThread(id, ticket) {
+  async function renderBoardThread(id, ticket, back) {
     const root = getRoot();
     const url = (offset) =>
       `/api/board/post?id=${encodeURIComponent(id)}&offset=${offset}`;
@@ -432,6 +605,11 @@ function createBoardView({
     );
     const p = data.post;
     root.innerHTML = `<section class="board-wall"><div class="board-thread-bar"><button type="button" class="ghost" data-board-back>← 回到留言墙</button><span class="board-spacer"></span>${p.removedAt ? "" : `<button type="button" data-board-pin="${p.pinnedAt ? "off" : "on"}">${p.pinnedAt ? "取消置顶" : "置顶"}</button><button type="button" class="ghost" data-board-remove="${esc(p.id)}">移除帖子</button>`}</div><div class="board-cork board-cork-thread"><article class="board-paper board-sheet ${boardTone(p.author)}${p.pinnedAt ? " is-pinned" : ""}${p.removedAt ? " is-removed" : ""}"><span class="board-pin" aria-hidden="true"></span>${p.pinnedAt ? '<span class="board-ribbon">置顶</span>' : ""}${boardWho(p)}${boardLabel(p)}<h2>${esc(p.title)}</h2>${p.removedAt ? boardRemoved(p) : boardText(p, "board-body")}${boardReactBar(p)}</article><h3 class="board-replies-title">评论 · ${data.total}</h3>${data.comments.length ? `<div class="board-replies">${data.comments.map((c) => boardReply(c, names)).join("")}</div>${data.nextOffset !== null ? `<div class="board-wall-foot"><button type="button" data-board-more>加载更多评论（还有 ${data.total - data.comments.length} 条）</button></div>` : ""}` : '<p class="board-quiet">还没有评论，来写第一条吧。</p>'}${p.removedAt ? "" : boardComposer(p.id)}</div></section>`;
+    if (p.photo && !p.removedAt) {
+      const photo = createPhoto(p, data.comments);
+      root.querySelector(".board-sheet h2").after(photo);
+      bindPhoto(photo, p, ticket, back);
+    }
     const refresh = () => renderBoard();
     root.querySelector("[data-board-back]").onclick = () => {
       boardThread = null;
@@ -478,6 +656,7 @@ function createBoardView({
     render: renderBoard,
     close: () => {
       boardRequest++;
+      photoObserver?.disconnect();
       getRoot().replaceChildren();
     },
   };
