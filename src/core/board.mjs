@@ -52,7 +52,7 @@ const actorKey = (a) => `${a.kind}:${a.id}`;
 /** @typedef {{emoji: string, by: Author[]}} Reaction */
 /** What each entry carries besides its own row, loaded per page.
  * @typedef {{mentions?: Author[], tag?: string, removedBy?: string,
- *   reactions?: Reaction[]}} Extra */
+ *   photo?:boolean, stamp?:string, reactions?: Reaction[]}} Extra */
 
 /** @param {any} row @param {Extra} [extra] */
 function entry(row, extra = {}) {
@@ -67,6 +67,8 @@ function entry(row, extra = {}) {
     author: { kind: row.author_kind, id: row.author_id },
     ...(row.post_id ? {} : { title: row.title }),
     ...(extra.tag ? { tag: extra.tag } : {}),
+    ...(!row.removed_at && extra.photo && { photo: true }),
+    ...(!row.removed_at && extra.stamp && { stamp: extra.stamp }),
     body: row.removed_at ? "" : row.body,
     ...(mentions.length && !row.removed_at ? { mentions } : {}),
     ...(reactions.length && !row.removed_at ? { reactions } : {}),
@@ -99,6 +101,19 @@ export class Board {
         "SELECT e.*,pin.pinned_at FROM habitat_board_entries e LEFT JOIN habitat_board_pins pin ON pin.post_id=e.id WHERE e.id=?",
       )
       .get(id);
+  }
+  // A board reader addresses the post. Never let them select a media owner or hash.
+  /** @param {string} id */
+  photoSource(id) {
+    return /** @type {{owner:string,media_id:string,generation:string,place_id:string}|undefined} */ (
+      this.db
+        .prepare(
+          `SELECT e.author_id AS owner,p.media_id,p.generation,p.place_id
+       FROM habitat_board_entries e JOIN habitat_board_photos p ON p.entry_seq=e.seq
+       WHERE e.id=? AND e.post_id IS NULL AND e.author_kind='agent' AND e.removed_at IS NULL`,
+        )
+        .get(id)
+    );
   }
   /** @param {Author} author @param {string} requestId */
   #request(author, requestId) {
@@ -158,6 +173,18 @@ export class Board {
         rows,
       ).map((t) => [t.entry_seq, t.tag]),
     );
+    const photos = new Set(
+      this.side(
+        "SELECT entry_seq FROM habitat_board_photos WHERE entry_seq IN (?)",
+        rows,
+      ).map((r) => r.entry_seq),
+    );
+    const stamps = new Map(
+      this.side(
+        "SELECT entry_seq,stamp FROM habitat_board_stamps WHERE entry_seq IN (?)",
+        rows,
+      ).map((r) => [r.entry_seq, r.stamp]),
+    );
     const removals = new Map(
       this.side(
         "SELECT entry_seq,by_kind FROM habitat_board_removals WHERE entry_seq IN (?)",
@@ -181,6 +208,8 @@ export class Board {
       entry(row, {
         mentions: mentions.get(row.seq),
         tag: tags.get(row.seq),
+        photo: photos.has(row.seq),
+        stamp: stamps.get(row.seq),
         removedBy: removals.get(row.seq),
         reactions: reactions.get(row.seq),
       }),
@@ -232,6 +261,7 @@ export class Board {
    * author mentioning themselves is dropped.
    * @param {{author: Author, title?: string, body: string, postId?: string,
    *   replyTo?: string, restatesEntryId?: string, requestId?: string, mentions?: Author[], tag?: string,
+   *   photo?:{mediaId:string,generation:string,placeId:string}, stamp?:string,
    *   now: number, timeZone: string, limit?: number}} input
    */
   write(input) {
@@ -241,6 +271,8 @@ export class Board {
       replyTo,
       restatesEntryId,
       requestId,
+      photo,
+      stamp,
       now,
       timeZone,
     } = input;
@@ -260,6 +292,9 @@ export class Board {
       !body ||
       [...body].length > (postId ? BOARD_LIMITS.comment : BOARD_LIMITS.post) ||
       mentions.length > BOARD_LIMITS.mentions ||
+      (photo && (author.kind !== "agent" || postId || restatesEntryId)) ||
+      (stamp &&
+        (!postId || replyTo || restatesEntryId || [...body].length > 80)) ||
       (postId && input.tag)
     )
       throw Error("BOARD_ENTRY_INVALID");
@@ -278,7 +313,19 @@ export class Board {
               "SELECT source_id FROM habitat_board_restatements WHERE entry_id=?",
             )
             .get(old.id)?.source_id;
+          const oldPhoto = this.db
+            .prepare(
+              "SELECT media_id,generation,place_id FROM habitat_board_photos WHERE entry_seq=?",
+            )
+            .get(old.seq);
+          const oldStamp = this.db
+            .prepare("SELECT stamp FROM habitat_board_stamps WHERE entry_seq=?")
+            .get(old.seq);
           if (
+            oldPhoto?.media_id !== photo?.mediaId ||
+            oldPhoto?.generation !== photo?.generation ||
+            oldPhoto?.place_id !== photo?.placeId ||
+            Boolean(oldStamp) !== Boolean(stamp) ||
             (source || null) !== (restatesEntryId || null) ||
             (old.post_id || null) !== (postId || null) ||
             (old.reply_to || null) !== (replyTo || null) ||
@@ -300,6 +347,8 @@ export class Board {
         const post = /** @type {any} */ (this.get(postId));
         if (!post || post.post_id || post.removed_at)
           throw Error("BOARD_POST_NOT_FOUND");
+        if (stamp && !this.photoSource(postId))
+          throw Error("BOARD_ENTRY_INVALID");
         if (replyTo) {
           const target = /** @type {any} */ (this.get(replyTo));
           if (!target || target.post_id !== postId || target.removed_at)
@@ -344,6 +393,18 @@ export class Board {
           day,
           new Date(now).toISOString(),
         );
+      if (photo)
+        this.db
+          .prepare(
+            "INSERT INTO habitat_board_photos(entry_seq,media_id,generation,place_id) VALUES(?,?,?,?)",
+          )
+          .run(lastInsertRowid, photo.mediaId, photo.generation, photo.placeId);
+      if (stamp)
+        this.db
+          .prepare(
+            "INSERT INTO habitat_board_stamps(entry_seq,stamp) VALUES(?,?)",
+          )
+          .run(lastInsertRowid, stamp);
       if (restatesEntryId)
         this.db
           .prepare(

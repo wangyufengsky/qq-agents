@@ -1,4 +1,5 @@
 /* global document, window */
+import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { fullTestTier } from "../scripts/lib/test-tier.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -65,7 +66,7 @@ function setup(t, count = 2, clock) {
 }
 
 async function act({ runtime, ctx }, action, target) {
-  const view = await runtime.callTool(ctx, "gaia_observe", {});
+  const view = await runtime.callTool(ctx, "gaia_observe", { detail: "full" });
   const command = view.availableActions.find(
     (entry) => entry.action === action && (!target || entry.target === target),
   );
@@ -2307,3 +2308,284 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+async function cameraFixture(t) {
+  const f = setup(t, 3);
+  const { runtime } = f;
+  runtime.config.board.enabled = true;
+  runtime.agent("agent-1").model = "deepseek";
+  runtime.agent("agent-2").model = "gemini";
+  const placeId = saveAstralTopology(runtime, {
+    action: "create-island",
+    from: "garden",
+    name: "测试灯塔",
+    blueprintTemplateId: "lighthouse-post",
+    requestId: randomUUID(),
+  }).placeId;
+  const ctx = [f.ctx, context(runtime, "agent-1"), context(runtime, "agent-2")];
+  const call = (index, name, args) => runtime.callTool(ctx[index], name, args);
+  for (const at of ctx) await act({ ...f, ctx: at }, "move", placeId);
+  const attach = async (mediaId) =>
+    call(0, "board_post", {
+      title: "一起看海",
+      body: "海风正好",
+      mediaId,
+      requestId: "test_photo_post",
+    });
+  return { ...f, placeId, call, attach, reader: ctx[1] };
+}
+
+test("a daily souvenir can be pinned and signed without a gathering or a new media grant", async (t) => {
+  const { runtime, ctx, call, attach, reader, world, placeId } =
+    await cameraFixture(t);
+  const specs = scopedCatalog(runtime, ctx, {
+    names: ["room_scene_view", "board_post", "board_read", "board_comment"],
+  });
+  const [camera, postTool, read, sign] = specs.tools;
+  assert.match(camera.description, /souvenir.*boardPostId/);
+  assert.equal(camera.inputSchema.properties.boardPostId.format, "uuid");
+  assert.ok(postTool.inputSchema.properties.mediaId);
+  assert.match(read.description, /photo=true/);
+  assert.equal(sign.inputSchema.properties.stamp.type, "boolean");
+  const photo = image(
+    await homeSceneView(
+      runtime,
+      ctx,
+      { ...args, souvenir: true },
+      async (frame) => {
+        assert.equal(frame.souvenir, true);
+        assert.equal(frame.place.residents.length, 3);
+        return png;
+      },
+    ),
+  );
+  assert.equal(photo.photoId, undefined);
+  assert.equal(photo.souvenir, true);
+  await act({ runtime, ctx }, "move", "garden");
+  assert.equal((await call(1, "board_read", { mode: "posts" })).total, 0);
+  await assert.rejects(
+    call(1, "board_post", {
+      title: "other",
+      body: "fixture",
+      mediaId: photo.mediaId,
+    }),
+    /HOME_SOURCE_DENIED|RECALL_SOURCE_NOT_ALLOWED/,
+  );
+  const post = await attach(photo.mediaId);
+  assert.equal(post.photo, true);
+  assert.equal(post.mediaId, undefined);
+  assert.equal((await attach(photo.mediaId)).duplicate, true);
+  await assert.rejects(attach(undefined), /BOARD_REQUEST_CONFLICT/);
+  const postId = post.id;
+  const plain = await call(0, "board_post", {
+    title: "plain",
+    body: "fixture",
+  });
+  await assert.rejects(
+    call(1, "board_comment", { postId: plain.id, stamp: true, body: "留印" }),
+    /HOME_SOURCE_DENIED|BOARD_ENTRY_INVALID/,
+  );
+  const view = () => call(1, "room_scene_view", { boardPostId: postId });
+  const seen = await view();
+  reader.allowedTools = ["room_scene_view"];
+  assert.equal(seen[mediaLease](), false);
+  await assert.rejects(view(), /TOOL_DISABLED/);
+  delete reader.allowedTools;
+  assert.deepEqual(
+    image(seen).souvenir.residents,
+    runtime.config.agents.map((a) => a.name),
+  );
+  assert.equal(image(seen).mediaId, undefined);
+  assert.equal(seen.content[1].data, png.toString("base64"));
+  assert.equal(seen[mediaLease](), true);
+  assert.equal(runtime.media.metadata(reader.agentId, photo.mediaId), null);
+  const signature = {
+    postId,
+    stamp: true,
+    body: "下次见",
+    requestId: "stamp_request",
+  };
+  const first = await call(1, "board_comment", signature);
+  assert.equal(first.stamp, "鱼尾印");
+  assert.equal((await call(1, "board_comment", signature)).duplicate, true);
+  await assert.rejects(
+    call(1, "board_comment", { ...signature, stamp: false }),
+    /BOARD_REQUEST_CONFLICT/,
+  );
+  assert.equal(
+    (await call(2, "board_comment", { postId, stamp: true, body: "晴天" }))
+      .stamp,
+    "猫爪印",
+  );
+  const thread = await call(0, "board_read", { postId });
+  assert.deepEqual(
+    thread.comments.map((c) => c.stamp),
+    ["鱼尾印", "猫爪印"],
+  );
+  assert.equal(thread.post.photo, true);
+  await call(1, "board_retract", { id: first.id });
+  assert.equal((await call(0, "board_read", { postId })).comments.length, 1);
+  runtime.agent(ctx.agentId).home.publishing = false;
+  assert.equal(seen[mediaLease](), false);
+  await assert.rejects(view(), /HOME_SOURCE_DENIED/);
+  await assert.rejects(
+    call(2, "board_comment", { postId, stamp: true, body: "晴天" }),
+    /HOME_SOURCE_DENIED/,
+  );
+  runtime.agent(ctx.agentId).home.publishing = true;
+  runtime.config.board.enabled = false;
+  assert.equal(seen[mediaLease](), false);
+  await assert.rejects(view(), /TOOL_DISABLED/);
+  runtime.config.board.enabled = true;
+  world.db
+    .prepare("UPDATE places SET access='private' WHERE id=?")
+    .run(placeId);
+  assert.equal(seen[mediaLease](), false);
+  world.db.prepare("UPDATE places SET access='public' WHERE id=?").run(placeId);
+  assert.equal(seen[mediaLease](), true);
+  await call(0, "board_retract", { id: postId });
+  assert.equal(seen[mediaLease](), false);
+  await assert.rejects(view(), /HOME_SOURCE_DENIED/);
+  assert.equal(
+    (await call(1, "board_post", { title: "later", body: "ordinary" })).kind,
+    "post",
+  );
+});
+
+test("room photos and merged restricted copies cannot be pinned or silently read", async (t) => {
+  const { runtime, ctx, attach, call } = await cameraFixture(t);
+  const own = image(
+    await homeSceneView(runtime, ctx, { type: "room" }, async () => png),
+  );
+  await assert.rejects(attach(own.mediaId), /HOME_SOURCE_DENIED/);
+  const other = context(runtime, "agent-1");
+  const island = image(
+    await homeSceneView(runtime, other, args, async () => png),
+  );
+  const post = await call(1, "board_post", {
+    title: "test",
+    body: "image",
+    mediaId: island.mediaId,
+  });
+  const result = await call(0, "room_scene_view", { boardPostId: post.id });
+  runtime.media.put(other.agentId, png, "image/png", {
+    protectedOperations: true,
+  });
+  assert.equal(result[mediaLease](), false);
+  await assert.rejects(
+    call(0, "room_scene_view", { boardPostId: post.id }),
+    /HOME_SOURCE_DENIED/,
+  );
+  await assert.rejects(
+    call(1, "board_post", {
+      title: "test",
+      body: "copy",
+      mediaId: island.mediaId,
+    }),
+    /HOME_SOURCE_DENIED|RECALL_SOURCE_NOT_ALLOWED/,
+  );
+});
+
+test("the board wall and print show real pixels, signed backs and revocation on mobile", async (t) => {
+  const browser = await browserForTest(t);
+  if (!browser) return;
+  const { runtime, attach, call } = await cameraFixture(t);
+  const picture = await call(0, "room_scene_view", {
+    type: "current",
+    souvenir: true,
+  });
+  assert.ok(picture.content, picture.reason);
+  const { mediaId } = image(picture);
+  const { id: postId } = await attach(mediaId);
+  for (const index of [0, 1, 2])
+    await call(index, "board_comment", {
+      postId,
+      stamp: true,
+      body: ["海风真好", "寄一片夏天", "<em>晴天</em>"][index],
+    });
+  const token = "test-admin-token-placeholder";
+  const server = createServer({ runtime, token });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  t.after(() => server.close());
+  const url = base + "/api/board/photo?id=" + postId;
+  assert.equal((await fetch(url)).status, 401);
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 1280, height: 960 },
+  });
+  await page.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.setDefaultTimeout(12000);
+  const open = async () => {
+    await page.goto(base + "/home-space/?open=board");
+    await page.locator(".board-note canvas").waitFor();
+    await page.locator("[data-board-open]").click();
+  };
+  await open();
+  const canvas = page.locator(".board-sheet .board-photo-front canvas");
+  await canvas.waitFor();
+  assert.equal(await canvas.getAttribute("width"), "960");
+  assert.match(
+    await canvas.getAttribute("aria-label"),
+    /测试灯塔.*角色0.*角色1.*角色2/,
+  );
+  const shot = async (name) => {
+    if (process.env.XINGYU_SCREENSHOT_DIR)
+      await page.locator(".board-sheet").screenshot({
+        path: path.join(process.env.XINGYU_SCREENSHOT_DIR, name + ".png"),
+      });
+  };
+  await shot("board-photo");
+  await page.getByRole("button", { name: "翻到背面 · 3 枚章" }).click();
+  assert.equal(await canvas.isVisible(), false);
+  assert.equal(await page.locator(".board-imprint em").count(), 0);
+  assert.deepEqual(await page.locator(".board-seal").allTextContents(), [
+    "龙鳞印",
+    "鱼尾印",
+    "猫爪印",
+  ]);
+  await page.getByLabel("照片背签").fill("留一张给我");
+  await page.getByRole("button", { name: "盖管理员印" }).click();
+  await page.locator(".board-seal[data-seal='管理员印']").waitFor();
+  await shot("board-signed");
+  await page.setViewportSize({ width: 375, height: 850 });
+  const fits = () =>
+    page
+      .locator(".board-photo")
+      .evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.getBoundingClientRect().right <= window.innerWidth,
+      );
+  assert.ok(await fits());
+  await shot("board-signed-mobile");
+  await page.getByRole("button", { name: "翻回正面" }).click();
+  await canvas.waitFor();
+  assert.ok(await fits());
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "保存原图" }).click(),
+  ]);
+  assert.equal(
+    (await readFile(await download.path())).toString("base64"),
+    picture.content[1].data,
+  );
+  runtime.agent("agent-0").home.publishing = false;
+  assert.equal(
+    (await fetch(url, { headers: { "x-admin-token": token } })).status,
+    404,
+  );
+  await page.goto(base + "/home-space/?open=board");
+  await page.getByText("这张照片暂不可见。").waitFor();
+  await page.locator("[data-board-open]").click();
+  await page
+    .locator(".board-photo-front")
+    .getByText("这张照片暂不可见。")
+    .waitFor();
+  assert.equal(await page.locator("[data-board-save]").isVisible(), false);
+  assert.deepEqual(errors, []);
+  assert.ok([...runtime.transports.values()].every((v) => !v.sent.length));
+});

@@ -1,4 +1,5 @@
 // @ts-check
+import { mergeProtection } from "../memory/protection.mjs";
 import { homeSceneIslandSources } from "../core/media-record.mjs";
 import { isPublicAstralIslandSource } from "../gaia/astral-world.mjs";
 import { describeHomeScene } from "./layout.mjs";
@@ -38,6 +39,16 @@ export function saveHomeSceneMedia(runtime, ctx, snapshot, buffer, capturedAt) {
   }
   const homeScene = {
     version: 1,
+    ...(snapshot.souvenir && {
+      souvenir: {
+        place: snapshot.place.name,
+        season: snapshot.place.season?.label,
+        residents: snapshot.place.residents.map(
+          (/** @type {any} */ r) => r.name,
+        ),
+        capturedAt,
+      },
+    }),
     ownerAgentId: a.id,
     identityGeneration: snapshot.identityGeneration,
     layoutRevision: boundPublicPhoto
@@ -126,4 +137,33 @@ export function assertHomeSceneMedia(
       throw Error("HOME_SOURCE_DENIED");
     }
   }
+}
+
+/** @param {any} runtime @param {{owner:string,media_id:string,generation?:string,place_id?:string}} row */
+export function requirePublicSource(runtime, row) {
+  const agent = runtime.config.agents.find(
+    (/** @type {{id:string}} */ a) => a.id === row.owner,
+  );
+  const meta = runtime.media?.metadata(row.owner, row.media_id);
+  if (
+    !agent?.home.publishing ||
+    !meta ||
+    meta.id !== row.media_id ||
+    meta.mimeType !== "image/png" ||
+    meta.homeScene?.placeType !== "current" ||
+    (row.place_id !== undefined &&
+      meta.homeScene.islandSource?.placeId !== row.place_id) ||
+    (row.generation !== undefined &&
+      meta.homeScene.identityGeneration !== row.generation) ||
+    Object.keys(mergeProtection(meta)).length ||
+    meta.conversation ||
+    meta.sources?.length ||
+    meta.fileIds?.length ||
+    meta.appRecordIds?.length
+  )
+    throw Error("HOME_SOURCE_DENIED");
+  assertHomeSceneMedia(runtime, { agentId: row.owner }, meta, {
+    sharing: true,
+  });
+  return meta;
 }

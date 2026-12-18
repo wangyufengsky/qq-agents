@@ -151,6 +151,7 @@
     "src/home/layout.mjs",
     "src/home/astral-layout.mjs",
     "src/home/astral-photo.mjs",
+    "src/home/board-photo.mjs",
     "src/home/astral-gazette.mjs",
     "src/gaia/astral-content.mjs",
     "src/gaia/astral-diy.mjs",

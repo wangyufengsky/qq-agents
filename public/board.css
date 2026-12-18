@@ -821,3 +821,149 @@
   background: rgba(255, 255, 255, 0.7);
   border: 1px solid rgba(43, 39, 32, 0.22);
 }
+
+/* Keep the print distinct from its author's coloured note. */
+.board-photo,
+.board-note .board-photo-front {
+  min-width: 0;
+  background: #fffaf0;
+  padding: 10px;
+  box-shadow: 0 2px 6px #512d2530;
+}
+.board-note .board-photo-front {
+  padding: 4px;
+  pointer-events: none;
+}
+.board-sheet:has(.board-photo) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.board-photo-front canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.board-photo-controls,
+.board-photo [data-board-sign] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 4px 0;
+}
+.board-wall .board-photo button {
+  font: inherit;
+  font-size: 14px;
+  border-radius: 20px;
+  border: 1px solid #bba890;
+  background: #fffdf8;
+  color: #553c2e;
+  padding: 7px 14px;
+  min-height: 40px;
+}
+.board-photo button:hover {
+  background: #f4e8d6;
+}
+.board-photo-back {
+  padding: clamp(10px, 3vw, 26px);
+  background: repeating-linear-gradient(
+    transparent 0 31px,
+    #9a7e5a20 31px 32px
+  );
+  overflow-wrap: anywhere;
+  min-height: 210px;
+}
+.board-photo-title {
+  font:
+    20px "Kaiti SC",
+    STKaiti,
+    KaiTi,
+    serif;
+  color: #765240;
+  letter-spacing: 0.08em;
+}
+.board-imprints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr));
+  gap: 18px;
+  margin: 26px 0;
+}
+.board-imprint {
+  text-align: center;
+  min-width: 0;
+}
+.board-imprint strong {
+  display: block;
+  font-size: 14px;
+}
+.board-imprint p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+  font:
+    18px/1.45 "Kaiti SC",
+    STKaiti,
+    KaiTi,
+    serif;
+}
+.board-seal {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 10px;
+  width: 76px;
+  height: 76px;
+  box-sizing: border-box;
+  border: 3px double currentColor;
+  border-radius: 50%;
+  font:
+    600 13px "Kaiti SC",
+    STKaiti,
+    KaiTi,
+    serif;
+  letter-spacing: 0.06em;
+  color: #a94134;
+  transform: rotate(-9deg);
+}
+.board-seal[data-seal="鱼尾印"] {
+  color: #296596;
+  transform: rotate(8deg);
+}
+.board-seal[data-seal="猫爪印"] {
+  color: #904473;
+  transform: rotate(-13deg);
+}
+.board-seal[data-seal="龙鳞印"] {
+  color: #41756a;
+  transform: rotate(7deg);
+}
+.board-photo [data-board-sign] input {
+  flex: 1 1 160px;
+  width: 0;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: #fffdf8;
+  border: 1px solid #bba890;
+  color: var(--paper-ink);
+}
+.board-photo [data-board-sign] input::placeholder {
+  color: #786552;
+}
+.board-photo [data-board-sign] button {
+  background: #a53f2c;
+  border-color: #a53f2c;
+  color: #fffaf0;
+}
+.board-photo [data-board-sign][hidden] {
+  display: none;
+}
+.board-seal svg {
+  width: 36px;
+  height: 32px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 2.4;
+}

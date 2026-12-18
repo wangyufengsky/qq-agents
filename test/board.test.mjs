@@ -450,6 +450,31 @@ test("a whole-entry restatement links only a source read by the writer and each 
   );
 });
 
+test("daily photos and stamps remain optional for existing native sessions", (t) => {
+  const { runtime } = setup(t);
+  const current = toolSpecs(["room_scene_view", "board_post", "board_comment"]);
+  const previous = structuredClone(current);
+  const [view, post, comment] = previous.map((t) => t.inputSchema);
+  assert.deepEqual([...comment.required].sort(), ["body", "postId"]);
+  delete view.properties.souvenir;
+  delete view.properties.boardPostId;
+  delete post.properties.mediaId;
+  delete comment.properties.stamp;
+  const backend = { config: runtime.config.backends[0] };
+  assert.ok(
+    acceptsSession(
+      backend,
+      {
+        id: "test-camera-session",
+        backend: backend.config.type,
+        signature: sessionSignature(backend, previous),
+      },
+      current,
+      sessionContract(backend, previous),
+    ),
+  );
+});
+
 test("turn discovery adds optional restatements without invalidating an authenticated old board contract", (t) => {
   const { runtime } = setup(t);
   const names = ["board_read", "board_post", "board_comment"];

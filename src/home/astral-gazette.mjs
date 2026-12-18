@@ -7,8 +7,7 @@ import {
   astralSeason,
 } from "../gaia/astral-town.mjs";
 import { astralGatheringLabel } from "../gaia/astral-seasonal.mjs";
-import { assertHomeSceneMedia } from "./scene-media.mjs";
-import { mergeProtection } from "../memory/protection.mjs";
+import { requirePublicSource } from "./scene-media.mjs";
 
 /** @typedef {import('node:sqlite').DatabaseSync} Db */
 /** @typedef {{id:string,owner:string,generation:string,media_id:string,place_id:string,cycle:number,at_ms:number}} Photo */
@@ -34,32 +33,6 @@ export function storeGatheringCapture(
     JSON.stringify(group.members),
   );
   return id;
-}
-
-/** @param {any} runtime @param {Photo} row */
-function requirePublicSource(runtime, row) {
-  const agent = runtime.config.agents.find(
-    (/** @type {{id:string}} */ a) => a.id === row.owner,
-  );
-  const meta = runtime.media.metadata(row.owner, row.media_id);
-  if (
-    !agent?.home.publishing ||
-    !meta ||
-    meta.mimeType !== "image/png" ||
-    meta.homeScene?.placeType !== "current" ||
-    meta.homeScene?.islandSource?.placeId !== row.place_id ||
-    meta.homeScene?.identityGeneration !== row.generation ||
-    Object.keys(mergeProtection(meta)).length ||
-    meta.protectedPeerQzoneTargets?.length ||
-    meta.conversation ||
-    meta.sources?.length ||
-    meta.fileIds?.length ||
-    meta.appRecordIds?.length
-  )
-    throw Error("HOME_SOURCE_DENIED");
-  assertHomeSceneMedia(runtime, { agentId: row.owner }, meta, {
-    sharing: true,
-  });
 }
 
 /** @param {any} runtime @param {Db} db @param {string} id */
