@@ -2582,7 +2582,7 @@ test("the board wall and print show real pixels, signed backs and revocation on 
   await page.getByText("这张照片暂不可见。").waitFor();
   await page.locator("[data-board-open]").click();
   await page
-    .locator(".board-photo-front")
+    .locator(".board-sheet .board-photo-front")
     .getByText("这张照片暂不可见。")
     .waitFor();
   assert.equal(await page.locator("[data-board-save]").isVisible(), false);
