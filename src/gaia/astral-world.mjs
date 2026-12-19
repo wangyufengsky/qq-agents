@@ -1,4 +1,5 @@
 // @ts-check
+import { publicExhibitions } from "./exhibitions.mjs";
 import { flowerShow } from "./stand-loans.mjs";
 import { astralInnPlaque, astralOutsideFerry } from "./astral-visitors.mjs";
 import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
@@ -616,6 +617,9 @@ export function astralWorld(
     const livingExists = db
       .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
       .get();
+    const shows = publicExhibitions(db, runtime).filter(
+      (s) => s.phase !== "ended",
+    );
     const places = visiblePlaces(db, roles).map(
       ({ id, kind, name, owner, adminRoom }) => {
         const garden =
@@ -633,6 +637,7 @@ export function astralWorld(
           id,
           kind,
           name,
+          exhibitions: shows.filter((s) => s.placeId === id),
           chatSummary: placeChatSummary(db, id),
           ...(owner
             ? {

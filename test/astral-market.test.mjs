@@ -6039,3 +6039,181 @@ for (const type of ["opencode2", "claude"])
       assert.equal(attempts, 3);
     },
   );
+
+test("Continuum piggybacks on admitted subject and world turns and accepts a world library exhibit", async (t) => {
+  const f = setup(t, {
+    subject: true,
+    run: () => assert.fail("unexpected wake"),
+  });
+  const { runtime } = f;
+  runtime.config.gaia.lifeRoles[b] = "world";
+  for (const id of [a, b]) {
+    const agent = runtime.agent(id);
+    agent.subject.enabled = true;
+    agent.subject.offlineReview = true;
+    agent.tools.push("story_circle", GAIA_INTENTION);
+  }
+  const act = (id, conversation, action, args) =>
+    runtime.callTool(context(runtime, id, conversation), "gaia_act", {
+      requestId: randomUUID(),
+      action: "exhibition." + action,
+      ...args,
+    });
+  const opening = (agentId, conversation, extra = {}) =>
+    runtime.gaiaLife.personalOpening({
+      agentId,
+      conversation,
+      turnId: randomUUID(),
+      ...(conversation === "@world" && {
+        worldTurn: { useSharedModelBudget: true },
+      }),
+      ...extra,
+    });
+  const mem = runtime.memory.bind(b);
+  mem.setState("@world", { ...mem.state("@world"), worldRestUntil: 1000 });
+  const start = await act(a, "@subject", "create", {
+    theme: "夜航",
+    recipient: b,
+    placeId: "garden",
+    fromMs: 5000,
+  });
+  assert.equal(opening(b, "@subject"), "");
+  assert.equal(opening(b, "@world"), "");
+  assert.equal(runtime.gaiaLife.hasDueSchedule(runtime.agent(b), true), false);
+  const place = () =>
+    astralWorld(runtime).places.find((p) => p.id === "garden").exhibitions;
+  const today = () => astralToday(runtime, todayQuery.parse({})).exhibitions;
+  assert.equal(place()[0].quiet, true);
+  assert.deepEqual(today(), []);
+  assert.doesNotMatch(JSON.stringify(place()), /agent-1|5000|pending/);
+  f.advance(1100);
+  const previous = mem.state("@subject");
+  mem.setState("@subject", {
+    ...previous,
+    stamina: { amount: 0, lastRefillAt: runtime.now() },
+  });
+  assert.equal(opening(b, "@subject"), "");
+  assert.equal(opening(b, "@world"), "");
+  mem.setState("@subject", previous);
+  const behavior = runtime.agent(b).behavior;
+  const rhythm = behavior.rhythm;
+  behavior.rhythm = {
+    ...rhythm,
+    enabled: true,
+    timezone: "UTC",
+    sleep: { start: "23:00", end: "07:00" },
+  };
+  assert.equal(opening(b, "@subject"), "");
+  assert.equal(opening(b, "@world"), "");
+  behavior.rhythm = rhythm;
+  for (const entry of ["@subject", "@world"]) {
+    const read = await runtime.callTool(
+      context(runtime, b, entry),
+      "gaia_observe",
+      { detail: "l1", focus: "society" },
+    );
+    assert.equal(read.society.exhibitions[0].pending.fromMs, 5000);
+    assert.match(opening(b, entry), /夜航.*expectedVersion/);
+    assert.equal(opening(b, entry, { intentOnly: true }), "");
+  }
+  const ref = (x) => ({ target: x.target, expectedVersion: x.version });
+  const counter = await act(b, "@subject", "reschedule", {
+    ...ref(start),
+    fromMs: 9000,
+  });
+  assert.match(opening(a, "@world"), /商量换个时间/);
+  const agreed = await act(a, "@world", "respond", {
+    ...ref(counter),
+    decision: "accept",
+  });
+  assert.match(today()[0].statusLabel, /已定档/);
+  const story = (args) =>
+    runtime.callTool(context(runtime, a, "@subject"), "story_circle", {
+      requestId: randomUUID(),
+      ...args,
+    });
+  const title = "海风中的灯塔";
+  const { bookId } = await story({ kind: "open", title, text: "不公开的内页" });
+  const ending = await story({
+    kind: "ending",
+    bookId,
+    revision: 1,
+    text: "晚安",
+  });
+  await story({
+    kind: "publish",
+    title,
+    bookId,
+    endingId: ending.id,
+    revision: 1,
+    synopsis: "短篇",
+  });
+  const source = { kind: "book", id: bookId, publishedAt: runtime.now() };
+  assert.equal(
+    (await act(a, "group:20000", "contribute", { ...ref(agreed), source }))
+      .status,
+    "rejected",
+  );
+  const added = await act(a, "@world", "contribute", {
+    ...ref(agreed),
+    source,
+  });
+  assert.equal(added.status, "succeeded");
+  assert.equal(place()[0].entries[0].title, title);
+  f.advance(5100);
+  assert.equal(today()[0].phase, "preparing");
+  f.advance(9100);
+  assert.equal(today()[0].phase, "open");
+  assert.doesNotMatch(
+    JSON.stringify(today()),
+    /不公开的内页|publishedAt|pending/,
+  );
+});
+test("Continuum arrives with ordinary speech and a subject note without requesting a turn itself", async (t) => {
+  const prompts = [];
+  const f = setup(t, {
+    subject: true,
+    run: async ({ prompt }) => prompts.push(prompt),
+  });
+  const { runtime } = f;
+  runtime.config.gaia.lifeRoles[b] = "subject";
+  for (const id of [a, b]) {
+    const agent = runtime.agent(id);
+    agent.subject.enabled = true;
+    agent.subject.offlineReview = true;
+  }
+  const invite = (from, to) =>
+    runtime.gaia.societyActFor(from, {
+      requestId: randomUUID(),
+      action: "exhibition.create",
+      recipient: to,
+      theme: "山间看星",
+      placeId: "garden",
+      fromMs: 1200000,
+    });
+  invite(a, b);
+  invite(b, a);
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.equal(prompts.length, 0);
+  f.world().publishResidentSpeech(f.world().residentPresence(c), {
+    requestId: "world-note",
+    text: "大家一起来看花",
+  });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  assert.ok(
+    prompts.some((p) => p.includes("大家一起来看花") && p.includes("山间看星")),
+  );
+  prompts.length = 0;
+  runtime.subject.scheduleNextWake(runtime.makeContext(b, "@subject"), {
+    minutes: 10,
+    note: "整理春天的相册",
+  });
+  f.advance(600000);
+  runtime.subject.tick();
+  await settle(runtime);
+  assert.ok(
+    prompts.some((p) => p.includes("整理春天的相册") && p.includes("山间看星")),
+  );
+});

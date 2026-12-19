@@ -186,7 +186,7 @@ export function astralToday(runtime, q) {
       Number(high?.event),
     );
     const window = { ...q, throughPage, throughEvent };
-    const shows = publicExhibitions(db);
+    const shows = publicExhibitions(db, runtime);
     const changes = [
       ...townPages(runtime, db, window),
       ...community(db, window, shows),
@@ -246,8 +246,14 @@ export function astralToday(runtime, q) {
       residents,
       activities,
       exhibitions: shows
-        .filter((s) => s.phase === "open")
-        .map(({ theme, placeId }) => ({ theme, place: placeId })),
+        .filter((s) => !s.quiet && s.phase !== "ended")
+        .map(({ theme, placeId, phase, statusLabel, entries }) => ({
+          theme,
+          place: placeId,
+          phase,
+          statusLabel,
+          entries,
+        })),
       season: astralSeason(now).label,
       nextSeason: { at: boundary, label: astralSeason(boundary).label },
       ...(gathering &&

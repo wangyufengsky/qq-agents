@@ -20,7 +20,10 @@ import {
 
 /** @typedef {import("./society-state.mjs").State} State */
 
+import { settleExhibition } from "./exhibitions.mjs";
 const rules = {
+  "exhibition-open": settleExhibition,
+  "exhibition-invite-expire": settleExhibition,
   stand: returnStand,
   activity: expireActivity,
   gift: expireGift,
@@ -47,6 +50,11 @@ const rules = {
  * @param {number} [schemaVersion] Supply the existing schema for an offline snapshot.
  */
 export function nextWorldDeadline(db, schemaVersion = 6) {
+  const schedules = db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='society_exhibition_schedules'",
+    )
+    .get();
   const unifiedGrowth = schemaVersion >= 6;
   const society = schemaVersion >= 4;
   const creation = schemaVersion >= 5;
@@ -136,6 +144,7 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     }
     SELECT kind,id,dueMs FROM (
     SELECT kind,id,dueMs FROM queued
+    ${schedules ? `UNION ALL SELECT kind,id,due_ms FROM society_exhibition_schedules WHERE due_ms<=:target` : ""}
     ${
       society
         ? `
@@ -187,7 +196,7 @@ export function nextWorldDeadline(db, schemaVersion = 6) {
     );
 }
 
-/** @param {State} ctx @param {keyof typeof rules} kind @param {string} id */
+/** @param {State & {exhibitionRuntime?:any}} ctx @param {keyof typeof rules} kind @param {string} id */
 export function settleWorldDeadline(ctx, kind, id) {
   rules[kind](ctx, id);
 }

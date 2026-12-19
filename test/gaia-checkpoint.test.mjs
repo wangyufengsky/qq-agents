@@ -751,3 +751,55 @@ test("paired checkpoint requires new resident memory to reference a presented si
   const cut = await createGaiaCheckpoint(source);
   assert.equal(cut.world.eventSeq >= receipt.eventSeq, true);
 });
+
+test("Continuum paired restore reconstructs the latest deadline and consumes it just once", async (t) => {
+  const { societyAct, societyView } = await import("../src/gaia/society.mjs");
+  const f = fixture(t);
+  f.kernel.setupCommunity();
+  for (const id of ["agent-a", "agent-b"])
+    f.kernel.bindAvatar(id, "generation-" + id);
+  const draft = societyAct(f.kernel, "agent-a", {
+    action: "exhibition.create",
+    theme: "晚星",
+    placeId: "garden",
+    recipient: "agent-b",
+    requestId: "create",
+    fromMs: 3000,
+  });
+  const reply = societyAct(f.kernel, "agent-b", {
+    action: "exhibition.respond",
+    target: draft.target,
+    expectedVersion: 1,
+    decision: "accept",
+    requestId: "accept",
+  });
+  assert.equal(reply.status, "succeeded");
+  f.kernel.db.exec("DELETE FROM society_exhibition_schedules");
+  const source = f.file("checkpoint"),
+    destination = f.file("restore");
+  await createGaiaCheckpoint({
+    world: f.world,
+    memory: f.memory,
+    destination: source,
+  });
+  await restoreGaiaCheckpoint({ source, destination });
+  const open = () =>
+    f.keep(
+      new WorldKernel(path.join(destination, "gaia.sqlite"), {
+        clock: () => 4000,
+      }),
+    );
+  const restored = open();
+  assert.equal(
+    restored.db.prepare("SELECT due_ms FROM society_exhibition_schedules").get()
+      .due_ms,
+    3000,
+  );
+  restored.advance();
+  f.close(restored);
+  const reopened = open();
+  reopened.advance();
+  const [show] = societyView(reopened, "agent-b").exhibitions;
+  assert.equal(show.openBlockedReason, "empty");
+  assert.equal(show.version, 3);
+});

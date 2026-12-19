@@ -38,6 +38,7 @@ import {
   residentPresence,
   residentsAt,
 } from "./resident-signals.mjs";
+import { rebuildExhibitionSchedules } from "./exhibitions.mjs";
 import { nextWorldDeadline, settleWorldDeadline } from "./world-rules.mjs";
 import { seedAstralSeasonal } from "./astral-seasonal.mjs";
 import {
@@ -98,6 +99,7 @@ export class WorldKernel {
   #adminBudget = () => ({ maxTurns: 6, refreshMinutes: 10 });
   /** @type {import("./ecology-calendar-queue.mjs").CultivatedCalendarRuntime|undefined} */
   #cultivatedCalendar;
+  /** @type {any} */ exhibitionRuntime;
 
   /** @param {string} file @param {{clock?:()=>number,batchSize?:number,create?:boolean,readOnly?:boolean,expectedWorldId?:string,personalHistory?:import("node:sqlite").DatabaseSync}} [options] */
   constructor(
@@ -120,7 +122,12 @@ export class WorldKernel {
       throw Error("GAIA_OPTIONS_INVALID");
     this.db = openWorldDatabase(file, { create, readOnly, expectedWorldId });
     try {
-      if (!readOnly) retireGenesisPot(this.db, personalHistory);
+      if (!readOnly) {
+        retireGenesisPot(this.db, personalHistory);
+        withImmediateTransaction(this.db, () =>
+          rebuildExhibitionSchedules(this.db),
+        );
+      }
       // Older read-only snapshots keep their original schema.
       this.#islandLabels =
         !readOnly ||
@@ -904,6 +911,7 @@ export class WorldKernel {
             db: this.db,
             worldId: world.id,
             now: Math.max(settledAt, due.dueMs),
+            exhibitionRuntime: this.exhibitionRuntime,
             paused: false,
           },
           due.kind,

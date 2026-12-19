@@ -1,5 +1,4 @@
 // @ts-check
-import { publishedGatheringPhoto } from "../home/astral-gazette.mjs";
 import { createActivity, openingView } from "./society-activities.mjs";
 import { itemRestrictions, propertyUnavailable } from "./property-state.mjs";
 import {
@@ -12,11 +11,13 @@ import {
   resident,
 } from "./society-state.mjs";
 
-/** @typedef {{runtime:any,subject:boolean}} Access */
+/** @typedef {{runtime:any,bookAccess:boolean}} Access */
 /** @typedef {import("./society-state.mjs").Context & {exhibit?:Access}} Context */
+/** @typedef {Pick<Context,"db"|"exhibit"|"eligible">} Sources */
+/** @typedef {Sources & Pick<Context,"now"|"requestId">} Revision */
 /** @typedef {{kind:"item",id:string,version:number}|{kind:"book",id:string,publishedAt:number}|{kind:"photo",id:string}} Source */
 /** @typedef {{id:string,by:string,source:Source,placementSeq?:number,atMs:number,required?:boolean}} Entry */
-/** @typedef {{id:string,theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number}} Show */
+/** @typedef {{id:string,theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number,confirmed?:{fromMs:number},pending?:{fromMs:number,by:string,expiresAtMs?:number},renewedFrom?:string,expired?:{at:number,fromMs:number,peer:string},openBlockedReason?:string,missingRequired?:boolean}} Show */
 
 // Resolve the current revision before checking membership. Someone who has
 // left must not get an earlier private copy through their old invitation.
@@ -35,29 +36,96 @@ function shows({ db }, id) {
     }));
 }
 
-/** @param {import("node:sqlite").DatabaseSync} db */
-export function publicExhibitions(db) {
-  const live = db.prepare(
-    "SELECT 1 FROM society_event_audiences a JOIN places p ON p.id=a.public_place WHERE a.seq=? AND a.public_place=? AND p.access='public'",
+/** @param {number} ms */
+function when(ms) {
+  return (
+    "第" +
+    (Math.floor(ms / 86400000) + 1) +
+    "天 " +
+    new Date(ms % 86400000).toISOString().slice(11, 16)
   );
-  return shows({ db })
-    .filter((show) => show.openedSeq && live.get(show.openedSeq, show.placeId))
-    .map(({ id, placeId, theme, phase, activityId }) => ({
-      id,
-      placeId,
-      theme,
-      phase,
-      activityId,
-    }));
+}
+/** @param {import("node:sqlite").DatabaseSync} db @param {any} [runtime] */
+export function publicExhibitions(db, runtime) {
+  const ctx = /** @type {Sources} */ ({
+    db,
+    exhibit: runtime && { runtime, bookAccess: true },
+  });
+  return shows({ db }).flatMap((show) => {
+    if (
+      !db
+        .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+        .get(show.placeId)
+    )
+      return [];
+    if (show.openedSeq) {
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM society_event_audiences WHERE seq=? AND public_place=?",
+          )
+          .get(show.openedSeq, show.placeId)
+      )
+        return [];
+    } else if (
+      !show.confirmed &&
+      !show.pending &&
+      !(show.partner && show.phase === "arranged")
+    )
+      return [];
+    if (show.phase === "canceled") return [];
+    const quiet = !!show.invite;
+    const entries = quiet
+      ? []
+      : show.entries.flatMap((e) => {
+          if (
+            (show.phase === "arranged" || show.openedSeq) &&
+            e.required === undefined
+          )
+            return [];
+          const live = resolve(ctx, show, e);
+          return live ? [{ kind: e.source.kind, title: live.title }] : [];
+        });
+    if (!show.openedSeq && !show.confirmed && !show.pending && !entries.length)
+      return [];
+    const statusLabel = quiet
+      ? "筹备中 · 等待伙伴回应"
+      : show.phase === "open"
+        ? "展出中"
+        : show.phase === "ended"
+          ? "已结束"
+          : show.pending
+            ? "改期协商中（双方在重新挑时间）"
+            : show.openBlockedReason
+              ? "筹备中 · 等待补展品"
+              : (show.confirmed
+                  ? "已定档 · " + when(show.confirmed.fromMs)
+                  : "筹备中") +
+                (entries.length ? " · 已摆 " + entries.length + " 件" : "");
+    const { id, theme, placeId, phase, activityId } = show;
+    return [
+      {
+        id,
+        theme: quiet ? "" : theme,
+        placeId,
+        phase: quiet ? "preparing" : phase,
+        activityId,
+        quiet,
+        statusLabel,
+        scheduledFromMs: show.confirmed?.fromMs,
+        entries,
+      },
+    ];
+  });
 }
 
-/** @param {Context} ctx @param {string} avatar */
+/** @param {Sources} ctx @param {string} avatar */
 function current(ctx, avatar) {
   const person = resident(ctx, avatar);
   if (person && (!ctx.eligible || ctx.eligible.has(person.id))) return person;
 }
 
-/** @param {Context} ctx @param {Show} show @param {Entry} entry */
+/** @param {Sources} ctx @param {Show} show @param {Entry} entry */
 function resolve(ctx, show, { source, by, placementSeq }) {
   const author = current(ctx, by);
   if (!author) return;
@@ -83,12 +151,16 @@ function resolve(ctx, show, { source, by, placementSeq }) {
   if (!exhibit || !author.generation) return;
   const { runtime } = exhibit;
   if (source.kind === "photo") {
-    const photo = publishedGatheringPhoto(runtime, db, source.id);
+    const photo = runtime.gaia.exhibitionPhoto(db, source.id);
     if (photo?.generation === author.generation && photo?.owner === author.id)
       return { title: "星屿合影" };
     return;
   }
-  if (!runtime.agent(author.id).tools.includes("story_circle")) return;
+  if (
+    !runtime.config.gaia.avatarRoles.includes(author.id) ||
+    !runtime.agent(author.id).tools.includes("story_circle")
+  )
+    return;
   const book = db
     .prepare(
       `SELECT json_extract(document,'$.title') AS title
@@ -101,7 +173,7 @@ function resolve(ctx, show, { source, by, placementSeq }) {
 /** @param {Context} ctx */
 function readsBooks(ctx) {
   return (
-    ctx.exhibit?.subject &&
+    ctx.exhibit?.bookAccess &&
     ctx.exhibit.runtime.agent(ctx.actor.agentId).tools.includes("story_circle")
   );
 }
@@ -113,6 +185,8 @@ function withdraw(show, by, id) {
   );
   if (id && !removed.length) deny();
   show.entries = show.entries.filter((e) => !removed.includes(e));
+  if (show.phase === "arranged" && removed.some((e) => e.required))
+    show.missingRequired = true;
   if (
     show.phase === "arranged" &&
     (removed.some((e) => e.required) ||
@@ -127,41 +201,95 @@ export function exhibitionAction(ctx, args) {
   /** @type {Show} */
   let show;
   let root;
+  let previous;
   let change = args.action.slice("exhibition.".length);
   if (args.action === "exhibition.create") {
-    const invite = requireRecipient(ctx, args.recipient).avatar;
+    const old = args.renewedFrom && shows(ctx, args.renewedFrom)[0];
+    if (
+      args.renewedFrom &&
+      (!old?.expired ||
+        ![old.owner, old.expired.peer].includes(me) ||
+        !args.fromMs)
+    )
+      deny();
+    if (!old && !args.recipient) deny();
+    const invite = old
+      ? me === old.owner
+        ? old.expired.peer
+        : old.owner
+      : requireRecipient(ctx, args.recipient).avatar;
+    const placeId = old?.placeId ?? args.placeId;
+    if (
+      !placeId ||
+      !(old?.theme ?? args.theme) ||
+      (!args.fromMs && args.expiresAtMs !== undefined)
+    )
+      deny();
     if (
       !current(ctx, invite) ||
       !ctx.db
         .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
-        .get(args.placeId)
+        .get(placeId)
     )
       deny();
     show = {
       id: outputId("exhibition"),
-      theme: args.theme,
-      placeId: args.placeId,
+      theme: old?.theme ?? args.theme,
+      placeId,
+      ...(old && { renewedFrom: old.id }),
       version: 1,
       owner: me,
       invite,
       entries: [],
       phase: "preparing",
     };
+    if (args.fromMs !== undefined) propose(show, ctx, args);
   } else {
     const prior = shows(ctx, args.target)[0];
-    if (!prior || ![prior.owner, prior.partner, prior.invite].includes(me))
+    if (!prior) deny();
+    if (![prior.owner, prior.partner, prior.invite].includes(me)) {
+      if (
+        args.action === "exhibition.respond" &&
+        ctx.db
+          .prepare(
+            "SELECT 1 FROM society_event_members m JOIN society_event_audiences a USING(seq) JOIN events e USING(seq) WHERE a.target=? AND m.avatar=? AND json_extract(e.payload,'$.version')=? AND json_extract(e.payload,'$.pending') IS NOT NULL",
+          )
+          .get(prior.id, me, args.expectedVersion)
+      )
+        deny("GAIA_VERSION_CONFLICT");
       deny();
+    }
     expected(prior, args.expectedVersion);
+    previous = prior;
+    if (prior.expired) deny();
     ({ root, ...show } = prior);
     const owner = show.owner === me;
     const preparing = show.phase === "preparing" || show.phase === "arranged";
     const active = preparing || show.phase === "open";
-    if (show.invite === me && args.action !== "exhibition.respond") deny();
+    if (
+      show.invite === me &&
+      args.action !== "exhibition.respond" &&
+      args.action !== "exhibition.reschedule"
+    )
+      deny();
     switch (args.action) {
+      case "exhibition.reschedule":
+        if (!preparing || !(show.partner || show.invite)) deny();
+        propose(show, ctx, args);
+        break;
       case "exhibition.respond": {
         if (!active || !current(ctx, show.owner)) deny();
         const yes = args.decision === "accept";
-        if (show.invite === me) {
+        if (show.pending && !args.transfer && show.pending.by !== me) {
+          if (!current(ctx, show.pending.by)) deny();
+          if (yes) {
+            show.confirmed = { fromMs: show.pending.fromMs };
+            delete show.openBlockedReason;
+            if (show.invite) show.partner = show.invite;
+          }
+          delete show.invite;
+          delete show.pending;
+        } else if (!show.pending && !args.transfer && show.invite === me) {
           if (yes) show.partner = me;
           delete show.invite;
         } else if (show.transfer && show.partner === me) {
@@ -189,6 +317,7 @@ export function exhibitionAction(ctx, args) {
         if (!active || show.partner !== me) deny();
         withdraw(show, me);
         delete show.partner;
+        clearDates(show);
         delete show.transfer;
         break;
       case "exhibition.contribute": {
@@ -245,12 +374,13 @@ export function exhibitionAction(ctx, args) {
           } else delete entry.required;
         }
         if (picks.size) deny();
+        delete show.missingRequired;
         show.phase = "arranged";
         break;
       }
       case "exhibition.open": {
         if (!owner || show.phase !== "arranged") deny();
-        local(ctx, show.placeId);
+        if (args.opening) local(ctx, show.placeId);
         const lost = show.entries.filter(
           (e) => e.required !== undefined && !resolve(ctx, show, e),
         );
@@ -259,6 +389,7 @@ export function exhibitionAction(ctx, args) {
           lost.some((e) => e.required) ||
           !show.entries.some((e) => e.required !== undefined)
         ) {
+          if (lost.some((e) => e.required)) show.missingRequired = true;
           show.phase = "preparing";
           change = "materials-changed";
           break;
@@ -269,19 +400,14 @@ export function exhibitionAction(ctx, args) {
             access: "public",
             ...args.opening,
           }).target;
-        show.phase = "open";
-        show.openedAt = ctx.now;
-        delete show.invite;
-        show.openedSeq = fact(ctx, "society.exhibition.opened", {
-          target: show.id,
-          publicPlace: show.placeId,
-        });
+        openShow(ctx, show);
         break;
       }
       case "exhibition.close":
         if (!owner || !active) deny();
         show.phase = preparing ? "canceled" : "ended";
         show.endedAt = ctx.now;
+        clearDates(show);
         delete show.transfer;
         delete show.invite;
         if (!preparing)
@@ -293,20 +419,11 @@ export function exhibitionAction(ctx, args) {
       default:
         deny();
     }
+    if (show.openBlockedReason && ["contribute", "arrange"].includes(change))
+      autoOpen(ctx, show);
     show.version++;
   }
-  const members = [
-    show.owner,
-    ...(show.partner ? [show.partner] : []),
-    ...(show.invite ? [show.invite] : []),
-    me,
-  ];
-  const eventSeq = fact(ctx, "society.exhibition.revised", {
-    target: show.id,
-    root,
-    members,
-    payload: { ...show },
-  });
+  const eventSeq = save(ctx, show, root, change, previous);
   return {
     target: show.id,
     version: show.version,
@@ -319,10 +436,17 @@ export function exhibitionAction(ctx, args) {
 
 /** @param {Context} ctx */
 export function exhibitions(ctx) {
+  const visible = new Map(
+    publicExhibitions(ctx.db, ctx.exhibit?.runtime).map((s) => [s.id, s]),
+  );
   return shows(ctx).flatMap((show) => {
     const me = ctx.actor.avatar;
     const member = me === show.owner || me === show.partner;
     const invited = me === show.invite;
+    const expired = me === show.expired?.peer || (member && !!show.expired);
+    const summary = visible.get(show.id);
+    const response = !!show.pending && show.pending.by !== me;
+    const transfer = !!show.transfer && show.partner === me;
     const localPublic =
       ctx.actor.publicPlace &&
       ctx.actor.place === show.placeId &&
@@ -332,9 +456,29 @@ export function exhibitions(ctx) {
           "SELECT 1 FROM society_event_audiences WHERE seq=? AND public_place=?",
         )
         .get(show.openedSeq, show.placeId);
-    if (!member && !invited && !localPublic) return [];
+    if (
+      !member &&
+      !invited &&
+      !expired &&
+      !localPublic &&
+      !(
+        ctx.actor.publicPlace &&
+        ctx.actor.place === show.placeId &&
+        summary &&
+        !summary.quiet
+      )
+    )
+      return [];
     const entries = show.entries.flatMap((entry) => {
-      if (!member && (!localPublic || entry.required === undefined)) return [];
+      if (
+        !member &&
+        (invited ||
+          expired ||
+          !summary ||
+          ((show.openedSeq || show.phase === "arranged") &&
+            entry.required === undefined))
+      )
+        return [];
       const live = resolve(ctx, show, entry);
       const info = {
         id: entry.id,
@@ -375,22 +519,287 @@ export function exhibitions(ctx) {
         ...(show.endedAt !== undefined && { endedAt: show.endedAt }),
         entries,
         ...(activity && { opening: activity }),
-        ...(member || invited
+        ...(summary && {
+          statusLabel: summary.statusLabel,
+          ...(summary.scheduledFromMs !== undefined && {
+            scheduledFromMs: summary.scheduledFromMs,
+          }),
+        }),
+        ...(member || invited || expired
           ? {
               owner: me === show.owner,
               invited,
+              ...(show.confirmed && { confirmed: show.confirmed }),
+              ...(show.pending && {
+                pending: {
+                  fromMs: show.pending.fromMs,
+                  expiresAtMs: show.pending.expiresAtMs ?? show.pending.fromMs,
+                  mine: !response,
+                },
+              }),
+              ...(show.renewedFrom && { renewedFrom: show.renewedFrom }),
+              ...(show.expired && {
+                expiredAtMs: show.expired.at,
+                expiredFromMs: show.expired.fromMs,
+              }),
+              ...(show.openBlockedReason && {
+                openBlockedReason: show.openBlockedReason,
+              }),
+              canReschedule:
+                !!(show.partner || show.invite) &&
+                !show.openedSeq &&
+                !show.endedAt,
+              canRespondTime: response,
+              canRespondTransfer: transfer,
               peer:
                 current(
                   ctx,
                   me === show.owner
-                    ? (show.partner ?? show.invite ?? "")
+                    ? (show.partner ?? show.invite ?? show.expired?.peer ?? "")
                     : show.owner,
                 )?.id ?? null,
               transferPending: !!show.transfer,
-              canRespond: invited || (!!show.transfer && show.partner === me),
+              canRespond: response || (!show.pending && invited) || transfer,
             }
           : {}),
       },
     ];
+  });
+}
+
+/** @param {Show} show @param {Context} ctx @param {any} args */
+function propose(show, ctx, { fromMs, expiresAtMs }) {
+  if (
+    fromMs <= ctx.now ||
+    (expiresAtMs !== undefined &&
+      (expiresAtMs <= ctx.now || expiresAtMs > fromMs))
+  )
+    deny("GAIA_CLOCK_INVALID");
+  show.pending = { fromMs, by: ctx.actor.avatar, expiresAtMs };
+}
+/** @param {Show} show */
+function clearDates(show) {
+  delete show.pending;
+  delete show.confirmed;
+  delete show.openBlockedReason;
+}
+/** @param {Revision} ctx @param {Show} show */
+function openShow(ctx, show) {
+  clearDates(show);
+  delete show.invite;
+  show.phase = "open";
+  show.openedAt = ctx.now;
+  show.openedSeq = fact(ctx, "society.exhibition.opened", {
+    target: show.id,
+    publicPlace: show.placeId,
+  });
+}
+/** @param {Revision} ctx @param {Show} show */
+function autoOpen(ctx, show) {
+  const selected = show.entries.filter(
+    (e) => show.phase !== "arranged" || e.required !== undefined,
+  );
+  const valid = selected.filter((e) => resolve(ctx, show, e));
+  if (
+    show.missingRequired ||
+    selected.some((e) => e.required && !valid.includes(e))
+  )
+    show.openBlockedReason = "missing-required";
+  else if (!valid.length) show.openBlockedReason = "empty";
+  else {
+    for (const e of valid) e.required ??= false;
+    openShow(ctx, show);
+  }
+}
+/** @param {any} db @param {Show} show */
+function indexSchedule(db, show) {
+  // Keep only the earlier deadline. Settling it reindexes the remaining slot.
+  db.prepare("DELETE FROM society_exhibition_schedules WHERE id=?").run(
+    show.id,
+  );
+  const expiry = show.pending?.expiresAtMs ?? show.pending?.fromMs ?? Infinity;
+  const open = show.openBlockedReason
+    ? Infinity
+    : (show.confirmed?.fromMs ?? Infinity);
+  const due = Math.min(expiry, open);
+  if (Number.isFinite(due))
+    db.prepare("INSERT INTO society_exhibition_schedules VALUES(?,?,?)").run(
+      show.id,
+      due,
+      expiry <= open ? "exhibition-invite-expire" : "exhibition-open",
+    );
+}
+/** @param {import("node:sqlite").DatabaseSync} db */
+export function rebuildExhibitionSchedules(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS society_exhibition_schedules(id TEXT PRIMARY KEY,due_ms INTEGER NOT NULL,kind TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS exhibition_due ON society_exhibition_schedules(due_ms,kind,id);
+ DELETE FROM society_exhibition_schedules`);
+  for (const show of shows({ db }))
+    if (show.pending || show.confirmed) indexSchedule(db, show);
+}
+/** @param {Revision} ctx @param {Show} show @param {number|undefined} root @param {string} change @param {Show} [previous] */
+function save(ctx, show, root, change, previous) {
+  const members = [
+    show.owner,
+    show.partner,
+    show.invite,
+    previous?.invite,
+    previous?.partner,
+  ].filter(/** @returns {v is string} */ (v) => !!v);
+  const seq = fact(ctx, "society.exhibition.revised", {
+    target: show.id,
+    root,
+    members,
+    payload: {
+      ...show,
+      change,
+      previousPending: previous?.pending?.fromMs,
+      previousConfirmed: previous?.confirmed?.fromMs,
+    },
+  });
+  indexSchedule(ctx.db, show);
+  return seq;
+}
+/** @param {import("./society-state.mjs").State & {exhibitionRuntime?:any}} state @param {string} id */
+export function settleExhibition(state, id) {
+  const prior = shows(state, id)[0];
+  const { root, ...show } = prior;
+  const ctx = {
+    ...state,
+    exhibit: state.exhibitionRuntime && {
+      runtime: state.exhibitionRuntime,
+      bookAccess: true,
+    },
+  };
+  const pending = show.pending;
+  let change;
+  if (pending && (pending.expiresAtMs ?? pending.fromMs) <= ctx.now) {
+    if (show.invite) {
+      show.expired = {
+        peer: show.invite,
+        at: pending.expiresAtMs ?? pending.fromMs,
+        fromMs: pending.fromMs,
+      };
+      delete show.invite;
+      show.phase = "canceled";
+      show.endedAt = ctx.now;
+    }
+    delete show.pending;
+    change = "expired";
+  } else {
+    autoOpen(ctx, show);
+    change = show.openBlockedReason ?? "opened";
+  }
+  show.version++;
+  save(ctx, show, root, change, prior);
+}
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} exhibitionId */
+export function exhibitionTrace(db, exhibitionId) {
+  return db
+    .prepare(
+      `SELECT seq,at_ms AS atMs,type,json_extract(payload,'$.change') AS reason,json_extract(payload,'$.previousConfirmed') AS previousConfirmed,json_extract(payload,'$.previousPending') AS previousPending,json_extract(payload,'$.version') AS version,json_extract(payload,'$.confirmed.fromMs') AS confirmed,json_extract(payload,'$.pending.fromMs') AS pending FROM events JOIN society_event_audiences USING(seq) WHERE target=? AND type GLOB 'society.exhibition.*' ORDER BY seq`,
+    )
+    .all(exhibitionId);
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatarId @param {number} nowMs @param {any} [runtime] */
+export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
+  const ctx = /** @type {Sources} */ ({
+    db,
+    exhibit: runtime && { runtime, bookAccess: true },
+  });
+  return shows({ db }).flatMap((s) => {
+    if (![s.owner, s.invite, s.partner, s.expired?.peer].includes(avatarId))
+      return [];
+    const peer =
+      avatarId === s.owner
+        ? (s.partner ?? s.invite ?? s.expired?.peer)
+        : s.owner;
+    if (!peer) return [];
+    const id = current(ctx, peer)?.id;
+    if (!id) return [];
+    if (runtime && !runtime.config.gaia.avatarRoles.includes(id)) return [];
+    const who = runtime?.agent(id)?.name ?? id;
+    const place =
+      s.placeId === "garden"
+        ? "花园"
+        : s.placeId === "hall"
+          ? "大厅"
+          : s.placeId === "living"
+            ? "客厅"
+            : String(
+                db
+                  .prepare(
+                    "SELECT label FROM habitat_world_islands WHERE place_id=?",
+                  )
+                  .get(s.placeId)?.label ?? s.placeId,
+              );
+    const theme = "「" + s.theme + "」展";
+    let text, actions;
+    if (s.expired && nowMs - s.expired.at <= 48 * 3600000) {
+      text =
+        who +
+        "之前约在" +
+        place +
+        "办" +
+        theme +
+        "的邀请（" +
+        when(s.expired.fromMs) +
+        "）已经过期，旧邀请留作记录。如果还想一起办，可以直接另约个新时间。";
+      actions = ["exhibition.create renewedFrom=" + s.id + " fromMs"];
+    } else if (s.pending && s.pending.by !== avatarId) {
+      text = s.confirmed
+        ? who +
+          "想把" +
+          theme +
+          "（" +
+          place +
+          "）改到" +
+          when(s.pending.fromMs) +
+          "，原定的" +
+          when(s.confirmed.fromMs) +
+          "先保留着。你看新时间合适吗？可以同意、再挑个时间，或保持原样。"
+        : who +
+          "想在" +
+          when(s.pending.fromMs) +
+          "和你一起在" +
+          place +
+          "办" +
+          theme +
+          "。你愿意的话可以答应、商量换个时间，或者婉拒，暂时没想好也可以先放着。";
+      actions = [
+        "exhibition.respond accept/decline",
+        "exhibition.reschedule fromMs",
+      ];
+    } else if (s.confirmed) {
+      const count = s.entries.filter(
+        (e) =>
+          (s.phase !== "arranged" || e.required !== undefined) &&
+          resolve(ctx, s, e),
+      ).length;
+      text =
+        theme +
+        "已定在" +
+        when(s.confirmed.fromMs) +
+        "（" +
+        place +
+        "），目前摆好了 " +
+        count +
+        " 件展品。" +
+        (s.openBlockedReason
+          ? (s.openBlockedReason === "empty"
+              ? "到点时展台还是空的。"
+              : "有必选展品无法展出，请负责人重新布展。") +
+            "补展品或改时间即可接着办。"
+          : "你和" + who + "随时可以先挑喜欢的展品放上去，到点就开场。");
+      actions = [
+        "exhibition.contribute",
+        "exhibition.reschedule",
+        ...(avatarId === s.owner
+          ? ["exhibition.arrange", "exhibition.close"]
+          : ["exhibition.leave"]),
+      ];
+    } else return [];
+    return [{ target: s.id, expectedVersion: s.version, text, actions }];
   });
 }

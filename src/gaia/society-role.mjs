@@ -51,7 +51,11 @@ export function projectSocietyRole(
     eligibleAgentIds,
     itemAfter,
     gameRoomIds: gameHistoryRoomIds(runtime, agentId, ctx),
-    exhibit: { runtime, subject: ctx?.conversation === "@subject" },
+    exhibit: {
+      runtime,
+      bookAccess:
+        ctx?.conversation === "@subject" || ctx?.conversation === "@world",
+    },
   });
   const society = {
     ...projected,

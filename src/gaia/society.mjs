@@ -363,9 +363,16 @@ function drafts(
       ...parameters,
     });
   for (const entry of shows) {
+    if (entry.expiredAtMs !== undefined)
+      out.push({ action: "exhibition.create", renewedFrom: entry.id });
+    if (entry.canReschedule) add("exhibition.reschedule", entry);
     if (entry.canRespond)
-      for (const decision of ["accept", "decline"])
-        add("exhibition.respond", entry, { decision });
+      for (const decision of ["accept", "decline"]) {
+        if (entry.canRespondTransfer)
+          add("exhibition.respond", entry, { decision, transfer: true });
+        if (entry.canRespondTime || (!entry.pending && entry.invited))
+          add("exhibition.respond", entry, { decision });
+      }
   }
   for (const entry of loans) {
     if (entry.canRespond)

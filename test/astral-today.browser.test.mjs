@@ -171,3 +171,51 @@ test("today is read-only and restores position, clears on denial and commits onl
   assert.equal(await timeline.locator("summary").count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test("Continuum shows a quiet invitation only in the aside and updates the same place after acceptance", async (t) => {
+  const browser = await browserFor(t);
+  if (!browser) return;
+  const { runtime } = setup(t);
+  const start = runtime.gaia.societyActFor("agent-0", {
+    requestId: "quiet",
+    action: "exhibition.create",
+    theme: "微光与花",
+    recipient: "agent-1",
+    placeId: "living",
+    fromMs: 900000,
+  });
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 1200, height: 850 },
+  });
+  page.setDefaultTimeout(30000);
+  await page.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  await page.goto(base + "/home-space/#place/living");
+  const panel = page.locator("aside .astral-exhibitions");
+  await panel.getByText(/等待伙伴回应/).waitFor();
+  const subtitle = page.locator(".astral-place-subtitle");
+  assert.doesNotMatch(await subtitle.innerText(), /微光与花/);
+  const original = await panel.elementHandle();
+  runtime.gaia.societyActFor("agent-1", {
+    requestId: "accept",
+    action: "exhibition.respond",
+    target: start.target,
+    expectedVersion: 1,
+    decision: "accept",
+  });
+  await subtitle.filter({ hasText: "已定档" }).waitFor();
+  assert.ok(await original.evaluate((node) => node.isConnected));
+  await page.getByRole("link", { name: "今日", exact: true }).click();
+  await page
+    .locator("#today-next")
+    .getByText(/微光与花/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(await page.locator("#today-now").innerText(), /微光与花/);
+});

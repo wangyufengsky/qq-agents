@@ -84,3 +84,7 @@ node scripts/gaia-property-check.mjs /path/to/world.sqlite
 旧双人串门的角色代次、邀请、访问、消息、回执和来源证明随 Gaia 配对恢复。由更早的分库安装升级时，使用[统一世界升级](MIGRATION.md#gaia-统一世界升级)导入旧 `home_identities` 和 `home_social_*`。已完成搬家的安装读取活动代次的世界库。停用后重新添加同名角色会分配新的身份代次，已归档条目继续引用原身份。
 
 新版启动后，旧 pending 邀请、active 窗口、待投递任务仅作为历史记录。恢复无需旧串门恢复脚本，也不会恢复专用模型会话或重放投递。管理台仍执行正文到期、隐藏、撤回和审计要求。`homeSocial.retentionDays` 用于清理到期正文，原编号、时间和状态可查。完整备份含备份时的隐私数据，应按原有双库私密边界保存。
+
+## 展览档期
+
+恢复副本首次可写打开时，在同一事务内按每场展览最新的 `society.exhibition.revised` 重建 `society_exhibition_schedules`。旧无档期记录不会获得开场时间，已经开放、撤回或到点受阻的展览不会重放已消费的截止项。只读检查不改旧库。运维排查可从 `src/gaia/exhibitions.mjs` 调用只读的 `exhibitionTrace(db, exhibitionId)`，按事件序号核对旧时间、变更原因和开场次数。该时间线包含私人协商信息，仅供本地排查。

@@ -634,7 +634,32 @@ export function createAstralPlace({
         "aria-pressed",
         String(button.value === place.privateDoorMode),
       );
+    const shows = place.exhibitions ?? [];
+    const key = JSON.stringify(shows);
+    if (placeView.showKey !== key) {
+      placeView.showKey = key;
+      placeView.exhibitionPanel.hidden = !shows.length;
+      placeView.exhibitionPanel.replaceChildren(
+        element("h3", {}, "展场进度"),
+        ...shows.map((show) =>
+          element(
+            show.quiet ? "small" : "p",
+            {},
+            [
+              show.theme,
+              show.statusLabel,
+              ...show.entries.map((e) => e.title ?? e.kind),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+        ),
+      );
+    }
     const subtitle = [
+      ...shows
+        .filter((s) => !s.quiet)
+        .map((s) => s.theme + " · " + s.statusLabel),
       place.description,
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
       place.blueprint?.grid && place.season?.label,
@@ -1193,6 +1218,8 @@ export function createAstralPlace({
     });
     stage.append(scene);
     const aside = element("aside", { class: "astral-place-aside" });
+    const exhibitionPanel = element("section", { class: "astral-exhibitions" });
+    aside.append(exhibitionPanel);
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
         ? (previousDiy ??
@@ -1234,6 +1261,7 @@ export function createAstralPlace({
     placeView = {
       scene,
       aside,
+      exhibitionPanel,
       diy,
       worldId: data.current.world.worldId,
       subtitle,
@@ -1456,6 +1484,7 @@ export function createAstralPlace({
         tide,
         sky,
         growth,
+        exhibitions,
         litWindows,
         logicalMs,
         clockMoving,

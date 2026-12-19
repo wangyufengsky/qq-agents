@@ -1,4 +1,5 @@
 // @ts-check
+import { publishedGatheringPhoto } from "../home/astral-gazette.mjs";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -138,6 +139,7 @@ export class GaiaHost {
       expectedWorldId: validatedWorldId,
     });
     try {
+      world.exhibitionRuntime = this.runtime;
       if (initialize) world.initialize();
       const { worldId } = world.clockState();
       this.#assertWorldPair(world.db, expected);
@@ -387,6 +389,12 @@ export class GaiaHost {
     );
   }
 
+  // Keep media integrations out of standalone clock and recovery processes.
+  /** @param {import("node:sqlite").DatabaseSync} db @param {string} id */
+  exhibitionPhoto(db, id) {
+    return publishedGatheringPhoto(this.runtime, db, id);
+  }
+
   /** @param {string} agentId @param {unknown} input @param {any} [ctx] */
   societyActFor(agentId, input, ctx) {
     const world = this.worldFor(agentId);
@@ -397,7 +405,8 @@ export class GaiaHost {
       eligibleAgentIds,
       exhibit: {
         runtime: this.runtime,
-        subject: ctx?.conversation === "@subject",
+        bookAccess:
+          ctx?.conversation === "@subject" || ctx?.conversation === "@world",
       },
       authorize: () => this.#authorizeLocalWorldAction(world, agentId),
     });

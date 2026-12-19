@@ -169,7 +169,7 @@ export function gaiaTool(runtime, ctx, name, args) {
     if (social.success) {
       if (social.data.action === "exhibition.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
-        runtime.assertSafeOutput(ctx, social.data.theme);
+        if (social.data.theme) runtime.assertSafeOutput(ctx, social.data.theme);
       }
       return sourcedOutput(
         runtime,
