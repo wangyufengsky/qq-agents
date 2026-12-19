@@ -17,7 +17,7 @@ import {
 /** @typedef {Pick<Context,"db"|"exhibit"|"eligible">} Sources */
 /** @typedef {Sources & Pick<Context,"now"|"requestId"> & Partial<Pick<Context,"actor">>} Revision */
 /** @typedef {{kind:"item",id:string,version:number}|{kind:"book",id:string,publishedAt:number}|{kind:"photo",id:string}} Source */
-/** @typedef {{id:string,by:string,source:Source,slot?:number,placementSeq?:number,atMs:number,required?:boolean}} Entry */
+/** @typedef {{id:string,by:string,source:Source,authorName?:string,legacyOptional?:boolean,slot?:number,placementSeq?:number,atMs:number,required?:boolean}} Entry */
 /** @typedef {{id:string,series?:{id:string,name:string},edition?:number,continuedFrom?:string,continuationOwner?:string,additionalInvite?:boolean,vacantSlots?:number[],theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number,confirmed?:{fromMs:number},pending?:{fromMs:number,by:string,expiresAtMs?:number},renewedFrom?:string,expired?:{at:number,fromMs:number,peer:string},openBlockedReason?:string,missingRequired?:boolean,needsSelection?:boolean}} Show */
 
 // Resolve the current revision before checking membership. Someone who has
@@ -32,17 +32,45 @@ function shows({ db }, id) {
     )
     .all(id ?? null, id ?? null)
     .map((/** @type {any} */ r) => ({
-      ...normalize(JSON.parse(r.payload)),
+      ...normalize(db, r.root, JSON.parse(r.payload)),
       root: r.root,
     }));
 }
 
-// Older revisions only recorded selection, in display order.
-/** @param {Show} show */
-function normalize(show) {
+// Automatic opening only added required=false to valid unarranged entries.
+// An explicit optional pick already had that flag even when it never opened.
+/** @param {any} db @param {number} root @param {Show} show */
+function normalize(db, root, show) {
   if (show.openedSeq && !show.vacantSlots) {
+    const before = db
+      .prepare(
+        `SELECT e.payload FROM events e JOIN society_event_audiences a USING(seq)
+WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq<? ORDER BY e.seq DESC LIMIT 1`,
+      )
+      .get(root, show.openedSeq);
+    const opened = db
+      .prepare(
+        `SELECT json_extract(e.payload,'$.change') AS reason FROM events e JOIN society_event_audiences a USING(seq)
+WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq>? ORDER BY e.seq LIMIT 1`,
+      )
+      .get(root, show.openedSeq);
+    const previous = before && JSON.parse(before.payload);
     let slot = 0;
-    for (const e of show.entries) if (e.required !== undefined) e.slot = ++slot;
+    for (const e of show.entries) {
+      if (e.required === undefined) continue;
+      if (
+        e.required ||
+        opened?.reason === "open" ||
+        (previous?.phase === "preparing" &&
+          opened?.reason !== "arrange" &&
+          !previous.entries.some(
+            /** @param {Entry} pick */ (pick) =>
+              pick.id === e.id && pick.required !== undefined,
+          ))
+      )
+        e.slot = ++slot;
+      else e.legacyOptional = true;
+    }
     show.vacantSlots = [];
   }
   return show;
@@ -112,7 +140,13 @@ export function publicExhibitions(db, runtime, eligible) {
           return [
             {
               kind: e.source.kind,
-              title: live.title,
+              title:
+                live.title ??
+                (live.kind === "memento"
+                  ? "纪念物"
+                  : e.source.kind === "item"
+                    ? "物品"
+                    : undefined),
               authorName: live.authorName,
               ...(e.slot && { slot: e.slot }),
               ...("derivedFrom" in live &&
@@ -164,8 +198,30 @@ function current(ctx, avatar) {
   if (person && (!ctx.eligible || ctx.eligible.has(person.id))) return person;
 }
 
+// A creator may have left the active roster. Never attribute an old work
+// to a replacement identity that merely shares the same role ID.
+/** @param {Sources} ctx @param {string} avatar */
+function creatorName(ctx, avatar) {
+  const bound = ctx.db
+    .prepare(
+      "SELECT agent_id AS id,generation FROM avatars WHERE entity_id=? AND agent_id NOT LIKE 'retired:%'",
+    )
+    .get(avatar);
+  if (!bound) return;
+  const runtime = ctx.exhibit?.runtime;
+  if (!runtime) return bound.id;
+  const agent = runtime.config.agents?.find(
+    /** @param {{id:string}} a */ (a) => a.id === bound.id,
+  );
+  if (
+    agent &&
+    bound.generation &&
+    runtime.home.generation(agent.id) === bound.generation
+  )
+    return agent.name;
+}
 /** @param {Sources} ctx @param {Show} show @param {Entry} entry */
-function resolve(ctx, show, { source, by, placementSeq }) {
+function resolve(ctx, show, { source, by, placementSeq, authorName: signed }) {
   const author = current(ctx, by);
   if (
     !author ||
@@ -188,15 +244,10 @@ function resolve(ctx, show, { source, by, placementSeq }) {
     if (item && !propertyUnavailable(item)) {
       const work = JSON.parse(item.work ?? "null");
       const creatorAvatarId = item.creatorAvatarId ?? by;
-      const creator =
-        creatorAvatarId === by ? author.id : resident(ctx, creatorAvatarId)?.id;
       const authorName =
+        signed ??
         work?.creatorName ??
-        (creatorAvatarId === by
-          ? name
-          : (exhibit?.runtime.config.agents?.find(
-              /** @param {{id:string}} agent */ (agent) => agent.id === creator,
-            )?.name ?? (exhibit ? "原作者" : (creator ?? creatorAvatarId))));
+        (creatorAvatarId === by ? name : creatorName(ctx, creatorAvatarId));
       return {
         title: item.title,
         kind: item.kind,
@@ -230,13 +281,16 @@ function resolve(ctx, show, { source, by, placementSeq }) {
   if (book) {
     const authors = new Map();
     for (const { author: a } of JSON.parse(book.document).paragraphs)
-      authors.set(a.key, a.name ?? name);
+      authors.set(
+        a.key,
+        a.name || (a.key === author.generation ? name : undefined),
+      );
     const first = db
       .prepare("SELECT entity_id FROM avatars WHERE generation=?")
       .get(authors.keys().next().value);
     return {
       title: book.title,
-      authorName: [...authors.values()].join("、"),
+      authorName: [...authors.values()].filter(Boolean).join("、"),
       creatorAvatarId: first?.entity_id ?? null,
     };
   }
@@ -253,7 +307,7 @@ function readsBooks(ctx) {
 /** @param {Show} show @param {Entry} entry */
 function selected(show, entry) {
   return show.openedSeq
-    ? !!entry.slot
+    ? !!entry.slot || !!entry.legacyOptional
     : entry.required !== undefined ||
         (show.phase === "preparing" &&
           !show.needsSelection &&
@@ -302,11 +356,17 @@ export function exhibitionAction(ctx, args) {
         old ||
         !parent ||
         (parent.continuationOwner ?? parent.owner) !== me ||
-        parent.transfer
+        (parent.transfer && parent.phase !== "ended")
       )
         deny();
       expected(parent, args.expectedVersion);
       if (!latestEdition(shows(ctx), parent)) deny("GAIA_SOCIETY_CONFLICT");
+      if (parent.transfer) {
+        const { root, ...updated } = parent;
+        delete updated.transfer;
+        updated.version++;
+        save(ctx, updated, root, "continued", parent);
+      }
     } else if (args.expectedVersion !== undefined) deny();
     const invite = old
       ? me === old.owner
@@ -491,14 +551,20 @@ export function exhibitionAction(ctx, args) {
                 .get(source.id)?.seq ?? null,
           }),
         };
-        if (!resolve(ctx, show, entry)) deny();
+        const live = resolve(ctx, show, entry);
+        if (!live) deny();
         if (
           show.entries.some(
             (e) => e.source.kind === source.kind && e.source.id === source.id,
           )
         )
           deny("GAIA_SOCIETY_CONFLICT");
-        show.entries.push(entry);
+        show.entries.push({
+          ...entry,
+          ...(source.kind === "item" &&
+            ctx.exhibit &&
+            live.authorName && { authorName: live.authorName }),
+        });
         break;
       }
       case "exhibition.withdraw":
@@ -580,6 +646,8 @@ export function exhibitionAction(ctx, args) {
     show.version++;
   }
   const eventSeq = save(ctx, show, root, change, previous);
+  if (change === "withdraw" && ![show.owner, show.partner].includes(me))
+    return { target: show.id, version: show.version, eventSeq, change };
   return {
     target: show.id,
     version: show.version,
@@ -657,6 +725,7 @@ export function exhibitions(ctx) {
       const info = {
         id: entry.id,
         ...(entry.slot && { slot: entry.slot }),
+        ...(entry.legacyOptional && live && { legacyVisible: true }),
         atMs: entry.atMs,
         ...(entry.required !== undefined && { required: entry.required }),
         mine: me === entry.by,
@@ -676,6 +745,11 @@ export function exhibitions(ctx) {
         },
       ];
     });
+    if (!member)
+      for (const own of show.entries) {
+        if (own.by === me && !entries.some((e) => e.id === own.id))
+          entries.push({ id: own.id, mine: true });
+      }
     const activity =
       localPublic && show.activityId && openingView(ctx, show.activityId);
     return [
@@ -730,7 +804,7 @@ export function exhibitions(ctx) {
               canCancelInvite: me === show.owner && !!show.invite,
               canContinue:
                 (show.continuationOwner ?? show.owner) === me &&
-                !show.transfer &&
+                (!show.transfer || show.phase === "ended") &&
                 latestEdition(all, show),
               canTransfer:
                 me === show.owner &&
@@ -785,7 +859,7 @@ function derive(ctx, show, args) {
       entryId: entry.id,
       sourceKind: entry.source.kind,
       originalAuthorAvatarId: live.creatorAvatarId,
-      originalAuthorName: live.authorName,
+      originalAuthorName: live.authorName ?? null,
     },
   };
   const target = createSocietyItem(ctx, {
@@ -978,12 +1052,18 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
         ? (s.partner ?? s.invite ?? s.expired?.peer)
         : s.owner;
     const id = peer && current(ctx, peer)?.id;
-    if (
+    const unavailable =
       peer &&
-      (!id || (runtime && !runtime.config.gaia.avatarRoles.includes(id)))
+      (!id || (runtime && !runtime.config.gaia.avatarRoles.includes(id)));
+    if (
+      unavailable &&
+      !(
+        s.owner === avatarId &&
+        (s.additionalInvite || (s.transfer && s.phase === "ended"))
+      )
     )
       return [];
-    const who = id && (runtime?.agent(id)?.name ?? id);
+    const who = !unavailable && id && (runtime?.agent(id)?.name ?? id);
     const place =
       s.placeId === "garden"
         ? "花园"
@@ -1004,7 +1084,29 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       s.theme +
       "」展";
     let text, actions;
-    if (s.transfer && avatarId === s.partner) {
+    if (s.transfer && s.phase === "ended" && avatarId === s.owner) {
+      text =
+        theme + "的续办权还未交接。你也可以直接续办，原交接请求会随之撤回。";
+      actions = [
+        "exhibition.create continuedFrom=" +
+          s.id +
+          " expectedVersion=" +
+          s.version,
+      ];
+    } else if (unavailable && s.additionalInvite) {
+      text =
+        theme +
+        "的受邀伙伴暂时不在。" +
+        (s.confirmed ? "原定" + when(s.confirmed.fromMs) + "仍有效。" : "") +
+        "可以撤邀或继续布展。";
+      actions = ["exhibition.cancel_invite", "exhibition.contribute"];
+    } else if (s.invite === avatarId && s.pending?.by === avatarId) {
+      text =
+        theme +
+        "的新时间正在等对方回应。" +
+        (s.confirmed ? "原定" + when(s.confirmed.fromMs) + "仍有效。" : "");
+      actions = ["exhibition.reschedule fromMs"];
+    } else if (s.transfer && avatarId === s.partner) {
       text =
         who +
         "想把" +

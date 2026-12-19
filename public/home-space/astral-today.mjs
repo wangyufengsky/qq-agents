@@ -14,7 +14,9 @@ export function appendExhibits(row, show) {
     ...(show.entries ?? []),
     ...(show.vacantSlots ?? []).map((slot) => ({ slot, vacant: true })),
   ];
-  for (const entry of slots.sort((a, b) => a.slot - b.slot)) {
+  for (const entry of slots.sort(
+    (a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity),
+  )) {
     const line = el(
       "span",
       {},

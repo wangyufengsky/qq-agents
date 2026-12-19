@@ -165,6 +165,9 @@ function setup(t, { sponsor, rain, draft, thirdManager, run, subject } = {}) {
     publish,
     world,
     advance,
+    elapseWithoutSync(value) {
+      at = value;
+    },
     call,
     act,
     move,
@@ -6277,9 +6280,18 @@ test("Continuum piggybacks on admitted subject and world turns and accepts a wor
   });
   for (const entry of ["@subject", "@world"])
     assert.match(opening(b, entry), /第 2 届.*已定/);
-  await act(b, "@world", "invite", { ...ref(dated), recipient: a });
+  const invited = await act(b, "@world", "invite", {
+    ...ref(dated),
+    recipient: a,
+  });
   for (const entry of ["@subject", "@world"])
     assert.match(opening(a, entry), /邀请你.*第 2 届/);
+  await act(a, "@subject", "reschedule", { ...ref(invited), fromMs: 35000 });
+  for (const entry of ["@subject", "@world"]) {
+    const hint = opening(a, entry);
+    assert.match(hint, /等对方回应.*原定/);
+    assert.doesNotMatch(hint, /exhibition.contribute|exhibition.leave/);
+  }
   assert.doesNotMatch(
     JSON.stringify(today()),
     /不公开的内页|publishedAt|pending/,
@@ -6458,5 +6470,87 @@ for (const [arranged, manual] of [
         act(a, "respond", { decision: "decline" });
         visible(/已定档/);
       }
+    },
+  );
+
+for (const arriving of [false, true])
+  test(
+    "Guild first derive settles the ferry before checking visibility arriving=" +
+      arriving,
+    async (t) => {
+      const f = setup(t);
+      const { createSocietyItem } =
+        await import("../src/gaia/society-items.mjs");
+      const { requireActor, state } =
+        await import("../src/gaia/society-state.mjs");
+      const world = f.world();
+      saveAstralTopology(f.runtime, {
+        action: "connect",
+        from: "garden",
+        to: f.island,
+        requestId: randomUUID(),
+        route: {
+          kind: "sea-route",
+          requiresBoat: true,
+          travelSeconds: 3,
+          openWhen: "day",
+          toAnchorId: "pier",
+        },
+      });
+      f.advance(8 * HOUR);
+      const item = createSocietyItem(state(world), {
+        itemType: "memento",
+        owner: requireActor(world.db, a),
+      });
+      const doAct = (action, args) =>
+        f.runtime.gaia.societyActFor(
+          a,
+          { requestId: randomUUID(), action, ...args },
+          { conversation: "@world" },
+        );
+      const placed = doAct("item.place", {
+        target: item,
+        expectedVersion: 1,
+        placement: "public",
+      });
+      const draft = doAct("exhibition.create", {
+        placeId: "garden",
+        theme: "潮",
+        fromMs: 8 * HOUR + 1000,
+      });
+      const added = doAct("exhibition.contribute", {
+        target: draft.target,
+        expectedVersion: draft.version,
+        source: { kind: "item", id: item, version: placed.version },
+      });
+      assert.equal(added.status, "succeeded");
+      f.advance(8 * HOUR + 1000);
+      const show = f.runtime.gaia.observeFor(c, { conversation: "@world" })
+        .society.exhibitions[0];
+      assert.equal(show.phase, "open");
+      assert.equal((await f.move(c, f.island)).status, "running");
+      if (arriving) {
+        f.advance(8 * HOUR + 4001);
+        assert.equal((await f.move(c, "garden")).status, "running");
+      }
+      f.elapseWithoutSync(8 * HOUR + (arriving ? 7002 : 4001));
+      const result = f.runtime.gaia.societyActFor(
+        c,
+        {
+          requestId: randomUUID(),
+          action: "exhibition.derive",
+          target: show.id,
+          expectedVersion: show.version,
+          entryId: show.entries[0].id,
+          title: "帆",
+          description: "海风",
+        },
+        { conversation: "@world" },
+      );
+      assert.equal(
+        requireActor(world.db, c).place,
+        arriving ? "garden" : f.island,
+      );
+      assert.equal(result.status, arriving ? "succeeded" : "rejected");
     },
   );

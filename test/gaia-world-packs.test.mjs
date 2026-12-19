@@ -969,3 +969,79 @@ test("exhibition of a named work and a flower stand keeps each public source acr
   revoke.run(opened.seq);
   assert.equal(view(outsider), undefined);
 });
+
+test("Guild gifted crafted work retains verified creator after departure", (t) => {
+  const f = fixture(t);
+  const agents = [owner, helper, outsider].map((id, i) => ({
+    id,
+    name: ["海风", "白云", "青山"][i],
+  }));
+  const runtime = {
+    config: { agents, gaia: { avatarRoles: [owner, helper, outsider] } },
+    agent: (id) => agents.find((x) => x.id === id),
+    home: { generation: (id) => "fixture-" + id },
+  };
+  const options = { exhibit: { runtime, bookAccess: true } };
+  const call = (who, action, args) =>
+    ok(
+      societyAct(
+        f.world,
+        who,
+        { action, requestId: randomUUID(), ...args },
+        options,
+      ),
+    );
+  ok(f.act(owner, "materials.claim", pack));
+  const work = ok(
+    f.act(owner, "item.craft", {
+      ...pack,
+      recipeId: "rose",
+      name: "花架",
+      description: "竹制",
+    }),
+  );
+  call(owner, "item.offer", { ...dto(work), recipient: helper });
+  const received = societyView(f.world, helper).items.find(
+    (x) => x.id === work.target,
+  );
+  const placed = call(helper, "item.place", {
+    target: received.id,
+    expectedVersion: received.version,
+    placement: "public",
+  });
+  const draft = call(helper, "exhibition.create", {
+    theme: "夏",
+    placeId: "garden",
+    fromMs: 3000,
+  });
+  call(helper, "exhibition.contribute", {
+    ...dto(draft),
+    source: { kind: "item", id: work.target, version: placed.version },
+  });
+  f.time(4000);
+  f.world.releaseResidents((id) => id === owner);
+  runtime.config.gaia.avatarRoles.shift();
+  const read = () => societyView(f.world, outsider, undefined, options);
+  const show = read().exhibitions[0];
+  assert.equal(show.entries[0].authorName, "海风");
+  const made = call(outsider, "exhibition.derive", {
+    target: show.id,
+    expectedVersion: show.version,
+    entryId: show.entries[0].id,
+    title: "竹",
+    description: "清风",
+  });
+  assert.equal(
+    read().items.find((i) => i.id === made.target).work.derivedFrom
+      .originalAuthorName,
+    "海风",
+  );
+  agents[0].name = "改名";
+  assert.equal(read().exhibitions[0].entries[0].authorName, "海风");
+  f.world.db.exec(
+    "UPDATE events SET payload=json_remove(payload,'$.entries[0].authorName') WHERE type='society.exhibition.revised'",
+  );
+  assert.equal(read().exhibitions[0].entries[0].authorName, "改名");
+  runtime.home.generation = () => "replacement";
+  assert.equal(read().exhibitions[0].entries[0].authorName, undefined);
+});

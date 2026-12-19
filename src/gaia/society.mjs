@@ -122,7 +122,8 @@ export function societyAct(
     const { now, worldId } = current;
     const ctx = {
       ...current,
-      actor,
+      // Settling a voyage can move the actor before this command runs.
+      actor: requireActor(db, agentId),
       eligible,
       requestId: args.requestId,
       exhibit,

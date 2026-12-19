@@ -1571,3 +1571,179 @@ test("Guild opens legacy exhibitions read-only and upgrades the first withdrawal
   assert.deepEqual(publicExhibitions(f.world.db)[0].vacantSlots, [1]);
   assert.deepEqual(publicExhibitions(f.world.db)[0].entries, []);
 });
+
+for (const retired of [false, true])
+  test(
+    "Guild unanswered ended handover does not veto continuation retired=" +
+      retired,
+    (t) => {
+      const f = fixture(t);
+      jointResult(f);
+      exhibitItem(f, owner, confirmedShow(f));
+      f.advance(5100);
+      const closed = succeeded(
+        command(f, owner, "exhibition.close", f.view(owner).exhibitions[0]),
+      );
+      const offer = succeeded(command(f, owner, "exhibition.transfer", closed));
+      if (retired) f.world.releaseResidents((id) => id === guest);
+      f.advance(86400000);
+      f.restart();
+      assert.equal(f.view(owner).exhibitions[0].canContinue, true);
+      assert.match(
+        residentExhibitionTodos(
+          f.world.db,
+          f.world.observe(owner).avatar.id,
+          86405100,
+        )[0].text,
+        /直接续办/,
+      );
+      const params = {
+        continuedFrom: offer.target,
+        expectedVersion: offer.version,
+      };
+      succeeded(f.act(owner, "exhibition.create", params));
+      const parent = f
+        .view(owner)
+        .exhibitions.find((x) => x.id === offer.target);
+      assert.equal(parent.transferPending, false);
+      assert.equal(parent.phase, "ended");
+      assert.equal(parent.owner, true);
+      assert.equal(parent.version, offer.version + 1);
+      if (retired) f.world.bindAvatar(guest, "generation:" + guest);
+      rejected(
+        command(f, guest, "exhibition.respond", offer, {
+          transfer: true,
+          decision: "accept",
+        }),
+        "GAIA_VERSION_CONFLICT",
+      );
+      assert.deepEqual(
+        residentExhibitionTodos(
+          f.world.db,
+          f.world.observe(guest).avatar.id,
+          86405100,
+        ),
+        [],
+      );
+    },
+  );
+
+test("Guild unselected submission remains withdrawable locally, away and after reinvitation", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const both = exhibitItem(f, guest, exhibitItem(f, owner, confirmedShow(f)));
+  const [a, b] = f.view(owner).exhibitions[0].entries;
+  const arranged = succeeded(
+    command(f, owner, "exhibition.arrange", both, {
+      selection: [{ id: a.id, required: true }],
+    }),
+  );
+  const left = succeeded(
+    command(f, guest, "exhibition.leave", arranged, {
+      keepContributions: true,
+    }),
+  );
+  const check = () => {
+    const view = f.view(guest);
+    const show = view.exhibitions[0];
+    assert.deepEqual(
+      show.entries.filter((e) => e.mine),
+      [{ id: b.id, mine: true }],
+    );
+    assert.ok(
+      view.availableActions.some(
+        (x) =>
+          x.action === "exhibition.withdraw" &&
+          x.contributionId === b.id &&
+          x.expectedVersion === show.version,
+      ),
+    );
+    assert.ok(!show.owner);
+  };
+  check();
+  succeeded(
+    f.world.act(guest, {
+      ...f.world
+        .observe(guest)
+        .availableActions.find((x) => x.action === "move"),
+      requestId: randomUUID(),
+    }),
+  );
+  check();
+  const again = succeeded(
+    command(f, owner, "exhibition.invite", left, { recipient: guest }),
+  );
+  check();
+  const opened = succeeded(
+    command(f, owner, "exhibition.open", again, {
+      opening: { capacity: 2, durationMs: 60000 },
+    }),
+  );
+  check();
+  const args = { contributionId: b.id, requestId: randomUUID() };
+  const withdraw = () =>
+    succeeded(command(f, guest, "exhibition.withdraw", opened, args));
+  const result = withdraw();
+  assert.deepEqual(withdraw(), result);
+  assert.deepEqual(societyActionStatus(f.world, guest, args.requestId), result);
+  assert.ok(!("phase" in result) && !("activityId" in result));
+  assert.deepEqual(publicExhibitions(f.world.db)[0].vacantSlots, []);
+});
+
+test("Guild old automatic selection cannot prove optional positions", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const last = exhibitItem(f, guest, exhibitItem(f, owner, confirmedShow(f)));
+  succeeded(
+    command(f, owner, "exhibition.arrange", last, {
+      selection: f
+        .view(owner)
+        .exhibitions[0].entries.map(({ id }) => ({ id, required: false })),
+    }),
+  );
+  f.world.releaseResidents((id) => id === owner);
+  f.advance(5100);
+  // Phase I retained false on both entries, even when only one resolved.
+  f.world.db.exec(
+    "UPDATE events SET payload=json_remove(payload,'$.vacantSlots','$.entries[0].slot','$.entries[1].slot') WHERE type='society.exhibition.revised'",
+  );
+  const old = new WorldKernel(f.file, { readOnly: true });
+  try {
+    const [show] = publicExhibitions(old.db);
+    assert.deepEqual(show.vacantSlots, []);
+    assert.deepEqual(
+      show.entries.map((e) => e.authorName),
+      [guest],
+    );
+    assert.equal(show.entries[0].slot, undefined);
+  } finally {
+    old.close();
+  }
+  f.restart();
+  f.world.bindAvatar(owner, "generation:" + owner);
+  assert.ok(
+    !publicExhibitions(f.world.db)[0].entries.some(
+      (e) => e.authorName === owner && e.slot,
+    ),
+  );
+});
+
+test("Guild retains organizer options when an invited resident departs", (t) => {
+  const f = fixture(t);
+  const solo = succeeded(
+    f.act(owner, "exhibition.create", {
+      theme: "潮",
+      placeId: "garden",
+      fromMs: 9000,
+    }),
+  );
+  succeeded(command(f, owner, "exhibition.invite", solo, { recipient: guest }));
+  f.world.releaseResidents((id) => id === guest);
+  const [hint] = residentExhibitionTodos(
+    f.world.db,
+    f.world.observe(owner).avatar.id,
+    100,
+  );
+  assert.match(hint.text, /原定.*仍有效/);
+  assert.ok(hint.actions.includes("exhibition.cancel_invite"));
+});
