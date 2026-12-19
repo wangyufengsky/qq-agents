@@ -4,6 +4,32 @@ import {
   projectionAccessDenied,
 } from "./projection-poll.mjs";
 
+export function showTitle(show) {
+  return show.series
+    ? show.series.name + " · 第 " + show.edition + " 届 · " + show.theme
+    : show.theme;
+}
+export function appendExhibits(row, show) {
+  const slots = [
+    ...(show.entries ?? []),
+    ...(show.vacantSlots ?? []).map((slot) => ({ slot, vacant: true })),
+  ];
+  for (const entry of slots.sort((a, b) => a.slot - b.slot)) {
+    const line = el(
+      "span",
+      {},
+      entry.vacant
+        ? "此处暂空 · 展品已收起"
+        : [entry.title ?? entry.kind, entry.authorName]
+            .filter(Boolean)
+            .join(" · ") +
+            (entry.credit ? "（灵感源自 " + entry.credit + " 的展品）" : ""),
+    );
+    if (entry.vacant) line.style.opacity = "0.65";
+    row.append(el("br"), line);
+  }
+  return row;
+}
 const day = 86400000;
 function time(ms, dayOnly = false) {
   const date = "第 " + (Math.floor(ms / day) + 1) + " 日";
@@ -178,13 +204,10 @@ export function createToday(data) {
       const row = el(
         "li",
         {},
-        (show.statusLabel ?? "展出中") + " · " + show.theme + " · ",
+        (show.statusLabel ?? "展出中") + " · " + showTitle(show) + " · ",
       );
       row.append(here(show.place));
-      if (show.entries?.length)
-        row.append(
-          " · " + show.entries.map((e) => e.title ?? e.kind).join("、"),
-        );
+      appendExhibits(row, show);
       (show.phase && show.phase !== "open" ? schedule : lines).push(row);
     }
     showRows(

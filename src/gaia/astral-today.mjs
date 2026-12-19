@@ -247,13 +247,27 @@ export function astralToday(runtime, q) {
       activities,
       exhibitions: shows
         .filter((s) => !s.quiet && s.phase !== "ended")
-        .map(({ theme, placeId, phase, statusLabel, entries }) => ({
-          theme,
-          place: placeId,
-          phase,
-          statusLabel,
-          entries,
-        })),
+        .map(
+          ({
+            theme,
+            placeId,
+            phase,
+            statusLabel,
+            entries,
+            series,
+            edition,
+            vacantSlots,
+          }) => ({
+            theme,
+            place: placeId,
+            phase,
+            statusLabel,
+            series,
+            edition,
+            vacantSlots,
+            entries,
+          }),
+        ),
       season: astralSeason(now).label,
       nextSeason: { at: boundary, label: astralSeason(boundary).label },
       ...(gathering &&

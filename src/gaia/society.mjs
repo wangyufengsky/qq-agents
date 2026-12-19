@@ -316,7 +316,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -365,6 +365,25 @@ function drafts(
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
+    if (entry.canContinue)
+      out.push({
+        action: "exhibition.create",
+        continuedFrom: entry.id,
+        expectedVersion: entry.version,
+      });
+    if (entry.canInvite) add("exhibition.invite", entry);
+    if (entry.canCancelInvite) add("exhibition.cancel_invite", entry);
+    if (entry.canTransfer) add("exhibition.transfer", entry);
+    for (const e of entry.entries) {
+      if (e.mine) add("exhibition.withdraw", entry, { contributionId: e.id });
+      if (
+        entry.phase === "open" &&
+        e.slot &&
+        e.source &&
+        (!ctx.exhibit || ctx.exhibit.bookAccess)
+      )
+        add("exhibition.derive", entry, { entryId: e.id });
+    }
     if (entry.canReschedule) add("exhibition.reschedule", entry);
     if (entry.canRespond)
       for (const decision of ["accept", "decline"]) {
@@ -533,7 +552,7 @@ export function societyView(
       ...result,
       availableActions: current.paused
         ? []
-        : drafts(ctx, result, eligibleAgentIds),
+        : drafts({ ...ctx, exhibit }, result, eligibleAgentIds),
     };
   });
 }

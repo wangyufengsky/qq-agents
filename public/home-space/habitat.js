@@ -92,7 +92,8 @@ function showCommunity(view, element, content) {
   function section(title, rows) {
     if (!rows.length) return;
     const list = element("ul");
-    for (const row of rows) list.append(element("li", row));
+    for (const row of rows)
+      list.append(typeof row === "string" ? element("li", row) : row);
     content.append(element("h4", title), list);
   }
   section(
@@ -115,7 +116,15 @@ function showCommunity(view, element, content) {
       exhibitions
         .filter((show) => phases.includes(show.phase))
         .map((show) => {
-          const labels = [show.theme];
+          const labels = [
+            show.series
+              ? show.series.name +
+                " · 第 " +
+                show.edition +
+                " 届 · " +
+                show.theme
+              : show.theme,
+          ];
           if (show.statusLabel && !show.pending) labels.push(show.statusLabel);
           if (show.expiredAtMs !== undefined)
             labels.push("邀请已过期 · 可另约");
@@ -135,7 +144,40 @@ function showCommunity(view, element, content) {
             labels.push("已布展");
           if (show.phase === "canceled" && show.expiredAtMs === undefined)
             labels.push("已取消");
-          for (const entry of show.entries) {
+          const row = element("li");
+          const slots = [
+            ...show.entries,
+            ...(show.vacantSlots ?? []).map((slot) => ({ slot, vacant: true })),
+          ];
+          for (const entry of slots.sort((a, b) => a.slot - b.slot)) {
+            if (entry.vacant) {
+              const gap = element("span", "此处暂空 · 展品已收起");
+              gap.style.opacity = "0.65";
+              row.append(element("br"), gap);
+              continue;
+            }
+            if (entry.slot) {
+              if (!entry.available) continue;
+              row.append(
+                element("br"),
+                entry.restricted
+                  ? "仅限书房查看"
+                  : entry.atVenue
+                    ? "到场可见"
+                    : [
+                        entry.title ?? communityName(entry.kind),
+                        entry.authorName,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") +
+                      (entry.derivedFrom
+                        ? "（灵感源自 " +
+                          entry.derivedFrom.originalAuthorName +
+                          " 的展品）"
+                        : ""),
+              );
+              continue;
+            }
             if (
               (show.phase === "open" || show.phase === "ended") &&
               entry.required === undefined
@@ -158,7 +200,8 @@ function showCommunity(view, element, content) {
                 show.opening.capacity +
                 " 人",
             );
-          return labels.join(" · ");
+          row.prepend(labels.join(" · "));
+          return row;
         }),
     );
   }

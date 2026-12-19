@@ -180,6 +180,7 @@ test("Continuum shows a quiet invitation only in the aside and updates the same 
     requestId: "quiet",
     action: "exhibition.create",
     theme: "微光与花",
+    seriesName: "四季展",
     recipient: "agent-1",
     placeId: "living",
     fromMs: 900000,
@@ -211,6 +212,7 @@ test("Continuum shows a quiet invitation only in the aside and updates the same 
   });
   await subtitle.filter({ hasText: "已定档" }).waitFor();
   assert.ok(await original.evaluate((node) => node.isConnected));
+  assert.match(await panel.innerText(), /四季展 · 第 1 届/);
   await page.getByRole("link", { name: "今日", exact: true }).click();
   await page
     .locator("#today-next")
@@ -260,4 +262,67 @@ test("Continuum shows a quiet invitation only in the aside and updates the same 
     await page.locator("#today-next").innerText(),
     /微光与花/,
   );
+  const now = page.locator("#today-now");
+  await now.getByText(/月光花园 · 策展人/).waitFor();
+  const show = runtime.gaia.observeFor("agent-0", { conversation: "@world" })
+    .society.exhibitions[0];
+  const artist = "agent-1";
+  runtime.agent(artist).tools.push("story_circle");
+  const perform = (action, params) => {
+    const result = runtime.gaia.societyActFor(
+      artist,
+      { action, requestId: "artist-" + action, ...params },
+      { conversation: "@world" },
+    );
+    assert.equal(result.status, "succeeded", result.reason);
+    return result;
+  };
+  const work = perform("exhibition.derive", {
+    target: show.id,
+    expectedVersion: show.version,
+    entryId: show.entries[0].id,
+    title: "花瓣信",
+    description: "写给春天",
+  });
+  runtime.gaia.societyActFor("agent-0", {
+    action: "exhibition.withdraw",
+    requestId: "remove",
+    target: show.id,
+    expectedVersion: show.version,
+    contributionId: show.entries[0].id,
+  });
+  await now.getByText("此处暂空 · 展品已收起").waitFor();
+  assert.doesNotMatch(await now.innerText(), /月光花园|策展人/);
+  const placed = perform("item.place", {
+    target: work.target,
+    expectedVersion: work.version,
+    placement: "public",
+  });
+  const next = perform("exhibition.create", {
+    placeId: runtime.gaia.observeFor(artist).place.id,
+    theme: "花语",
+  });
+  const contributed = perform("exhibition.contribute", {
+    target: next.target,
+    expectedVersion: next.version,
+    source: { kind: "item", id: work.target, version: placed.version },
+  });
+  const entry = runtime.gaia
+    .observeFor(artist)
+    .society.exhibitions.find((x) => x.id === next.target).entries[0];
+  const arranged = perform("exhibition.arrange", {
+    target: next.target,
+    expectedVersion: contributed.version,
+    selection: [{ id: entry.id, required: true }],
+  });
+  perform("exhibition.open", {
+    target: next.target,
+    expectedVersion: arranged.version,
+  });
+  await now
+    .getByText(
+      "花瓣信 · " + runtime.agent(artist).name + "（灵感源自 策展人 的展品）",
+    )
+    .waitFor();
+  assert.doesNotMatch(await now.innerText(), /月光花园/);
 });
