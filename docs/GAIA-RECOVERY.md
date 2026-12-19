@@ -87,4 +87,4 @@ node scripts/gaia-property-check.mjs /path/to/world.sqlite
 
 ## 展览档期
 
-恢复副本首次可写打开时，在同一事务内按每场展览最新的 `society.exhibition.revised` 重建 `society_exhibition_schedules`。旧无档期记录不会获得开场时间，已经开放、撤回或到点受阻的展览不会重放已消费的截止项。只读检查不改旧库。运维排查可从 `src/gaia/exhibitions.mjs` 调用只读的 `exhibitionTrace(db, exhibitionId)`，按事件序号核对旧时间、变更原因和开场次数。该时间线包含私人协商信息，仅供本地排查。
+恢复副本首次可写打开时，在同一事务内按每场展览最新的 `society.exhibition.revised` 重建 `society_exhibition_schedules`。旧无档期记录不会获得开场时间，已经开放、撤回或到点受阻的展览不会重放已消费的截止项。独立运行器可核验物品，但无法确认当前故事会权限或合影发布授权。选有此类来源的展览延后至宿主重新打开并推进世界钟时复核，期间其他展览和邀请到期照常结算。只读检查不改旧库。运维排查可从 `src/gaia/exhibitions.mjs` 调用只读的 `exhibitionTrace(db, exhibitionId)`，按事件序号核对旧时间、变更原因和开场次数。该时间线包含私人协商信息，仅供本地排查。

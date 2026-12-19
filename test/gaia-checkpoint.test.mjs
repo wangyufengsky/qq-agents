@@ -774,6 +774,41 @@ test("Continuum paired restore reconstructs the latest deadline and consumes it 
     requestId: "accept",
   });
   assert.equal(reply.status, "succeeded");
+  const act = (who, action, prior, extra = {}) => {
+    const result = societyAct(f.kernel, who, {
+      action,
+      requestId: action + who,
+      ...(prior && {
+        target: prior.target ?? prior.id,
+        expectedVersion: prior.version,
+      }),
+      ...extra,
+    });
+    assert.equal(result.status, "succeeded");
+    return result;
+  };
+  const party = act("agent-a", "activity.create", null, {
+    kind: "gathering",
+    access: "public",
+    capacity: 2,
+    durationMs: 60000,
+  });
+  const joined = act("agent-b", "activity.join", party);
+  const started = act("agent-a", "activity.start", joined);
+  const one = act("agent-a", "activity.contribute", started, {
+    contribution: "prepare",
+  });
+  const two = act("agent-b", "activity.contribute", one, {
+    contribution: "reflect",
+  });
+  act("agent-a", "activity.end", two);
+  const item = societyView(f.kernel, "agent-a").items.find(
+    (x) => x.kind === "memento" && x.owned,
+  );
+  const placed = act("agent-a", "item.place", item, { placement: "public" });
+  act("agent-a", "exhibition.contribute", reply, {
+    source: { kind: "item", id: item.id, version: placed.version },
+  });
   f.kernel.db.exec("DELETE FROM society_exhibition_schedules");
   const source = f.file("checkpoint"),
     destination = f.file("restore");
@@ -800,6 +835,14 @@ test("Continuum paired restore reconstructs the latest deadline and consumes it 
   const reopened = open();
   reopened.advance();
   const [show] = societyView(reopened, "agent-b").exhibitions;
-  assert.equal(show.openBlockedReason, "empty");
-  assert.equal(show.version, 3);
+  assert.equal(show.phase, "open");
+  assert.equal(show.version, 4);
+  assert.equal(
+    reopened.db
+      .prepare(
+        "SELECT count(*) n FROM events WHERE type='society.exhibition.opened'",
+      )
+      .get().n,
+    1,
+  );
 });

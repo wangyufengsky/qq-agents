@@ -202,7 +202,7 @@ test("Continuum shows a quiet invitation only in the aside and updates the same 
   const subtitle = page.locator(".astral-place-subtitle");
   assert.doesNotMatch(await subtitle.innerText(), /微光与花/);
   const original = await panel.elementHandle();
-  runtime.gaia.societyActFor("agent-1", {
+  const agreed = runtime.gaia.societyActFor("agent-1", {
     requestId: "accept",
     action: "exhibition.respond",
     target: start.target,
@@ -218,4 +218,46 @@ test("Continuum shows a quiet invitation only in the aside and updates the same 
     .first()
     .waitFor();
   assert.doesNotMatch(await page.locator("#today-now").innerText(), /微光与花/);
+  runtime.agent("agent-0").tools.push("story_circle");
+  const author = { key: runtime.home.generation("agent-0"), name: "策展人" };
+  const story = (args) =>
+    runtime.home.stories.perform(
+      author,
+      { ...args, requestId: "story-" + args.kind },
+      1000,
+    );
+  const title = "月光花园";
+  const { bookId } = story({ kind: "open", title, text: "一朵花" });
+  const ending = story({ kind: "ending", bookId, revision: 1, text: "花开了" });
+  story({
+    kind: "publish",
+    bookId,
+    endingId: ending.id,
+    revision: 1,
+    title,
+    synopsis: "短篇",
+  });
+  const added = runtime.gaia.societyActFor(
+    "agent-0",
+    {
+      action: "exhibition.contribute",
+      target: start.target,
+      expectedVersion: agreed.version,
+      requestId: "book",
+      source: { kind: "book", id: bookId, publishedAt: 1000 },
+    },
+    { conversation: "@world" },
+  );
+  assert.equal(added.status, "succeeded");
+  runtime.clock = () => new Date(902000);
+  runtime.syncGaia();
+  await page
+    .locator("#today-now")
+    .getByText(/微光与花/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(
+    await page.locator("#today-next").innerText(),
+    /微光与花/,
+  );
 });

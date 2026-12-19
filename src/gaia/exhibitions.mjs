@@ -17,7 +17,7 @@ import {
 /** @typedef {Sources & Pick<Context,"now"|"requestId">} Revision */
 /** @typedef {{kind:"item",id:string,version:number}|{kind:"book",id:string,publishedAt:number}|{kind:"photo",id:string}} Source */
 /** @typedef {{id:string,by:string,source:Source,placementSeq?:number,atMs:number,required?:boolean}} Entry */
-/** @typedef {{id:string,theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number,confirmed?:{fromMs:number},pending?:{fromMs:number,by:string,expiresAtMs?:number},renewedFrom?:string,expired?:{at:number,fromMs:number,peer:string},openBlockedReason?:string,missingRequired?:boolean}} Show */
+/** @typedef {{id:string,theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number,confirmed?:{fromMs:number},pending?:{fromMs:number,by:string,expiresAtMs?:number},renewedFrom?:string,expired?:{at:number,fromMs:number,peer:string},openBlockedReason?:string,missingRequired?:boolean,needsSelection?:boolean}} Show */
 
 // Resolve the current revision before checking membership. Someone who has
 // left must not get an earlier private copy through their old invitation.
@@ -39,9 +39,9 @@ function shows({ db }, id) {
 /** @param {number} ms */
 function when(ms) {
   return (
-    "第" +
+    "第 " +
     (Math.floor(ms / 86400000) + 1) +
-    "天 " +
+    " 日 " +
     new Date(ms % 86400000).toISOString().slice(11, 16)
   );
 }
@@ -67,27 +67,17 @@ export function publicExhibitions(db, runtime) {
           .get(show.openedSeq, show.placeId)
       )
         return [];
-    } else if (
-      !show.confirmed &&
-      !show.pending &&
-      !(show.partner && show.phase === "arranged")
-    )
-      return [];
+    } else if (!show.confirmed && !show.pending) return [];
     if (show.phase === "canceled") return [];
     const quiet = !!show.invite;
     const entries = quiet
       ? []
       : show.entries.flatMap((e) => {
-          if (
-            (show.phase === "arranged" || show.openedSeq) &&
-            e.required === undefined
-          )
-            return [];
+          if (!selected(show, e)) return [];
           const live = resolve(ctx, show, e);
           return live ? [{ kind: e.source.kind, title: live.title }] : [];
         });
-    if (!show.openedSeq && !show.confirmed && !show.pending && !entries.length)
-      return [];
+
     const statusLabel = quiet
       ? "筹备中 · 等待伙伴回应"
       : show.phase === "open"
@@ -97,7 +87,9 @@ export function publicExhibitions(db, runtime) {
           : show.pending
             ? "改期协商中（双方在重新挑时间）"
             : show.openBlockedReason
-              ? "筹备中 · 等待补展品"
+              ? show.openBlockedReason === "empty"
+                ? "筹备中 · 等待补展品"
+                : "筹备中 · 等待重新选展品"
               : (show.confirmed
                   ? "已定档 · " + when(show.confirmed.fromMs)
                   : "筹备中") +
@@ -178,6 +170,16 @@ function readsBooks(ctx) {
   );
 }
 
+// Preparing again after a withdrawal must not turn unselected drafts into exhibits.
+/** @param {Show} show @param {Entry} entry */
+function selected(show, entry) {
+  return (
+    entry.required !== undefined ||
+    (show.phase === "preparing" &&
+      !show.needsSelection &&
+      !show.missingRequired)
+  );
+}
 /** @param {Show} show @param {string} by @param {string} [id] */
 function withdraw(show, by, id) {
   const removed = show.entries.filter(
@@ -191,8 +193,10 @@ function withdraw(show, by, id) {
     show.phase === "arranged" &&
     (removed.some((e) => e.required) ||
       !show.entries.some((e) => e.required !== undefined))
-  )
+  ) {
+    show.needsSelection = true;
     show.phase = "preparing";
+  }
 }
 
 /** @param {Context} ctx @param {any} args */
@@ -292,7 +296,12 @@ export function exhibitionAction(ctx, args) {
         } else if (!show.pending && !args.transfer && show.invite === me) {
           if (yes) show.partner = me;
           delete show.invite;
-        } else if (show.transfer && show.partner === me) {
+        } else if (
+          show.transfer &&
+          show.partner === me &&
+          (args.transfer === true ||
+            (args.transfer === undefined && !show.pending))
+        ) {
           if (yes) {
             show.partner = show.owner;
             show.owner = me;
@@ -375,6 +384,7 @@ export function exhibitionAction(ctx, args) {
         }
         if (picks.size) deny();
         delete show.missingRequired;
+        delete show.needsSelection;
         show.phase = "arranged";
         break;
       }
@@ -390,6 +400,7 @@ export function exhibitionAction(ctx, args) {
           !show.entries.some((e) => e.required !== undefined)
         ) {
           if (lost.some((e) => e.required)) show.missingRequired = true;
+          show.needsSelection = true;
           show.phase = "preparing";
           change = "materials-changed";
           break;
@@ -470,14 +481,7 @@ export function exhibitions(ctx) {
     )
       return [];
     const entries = show.entries.flatMap((entry) => {
-      if (
-        !member &&
-        (invited ||
-          expired ||
-          !summary ||
-          ((show.openedSeq || show.phase === "arranged") &&
-            entry.required === undefined))
-      )
+      if (!member && (invited || expired || !summary || !selected(show, entry)))
         return [];
       const live = resolve(ctx, show, entry);
       const info = {
@@ -548,7 +552,7 @@ export function exhibitions(ctx) {
               canReschedule:
                 !!(show.partner || show.invite) &&
                 !show.openedSeq &&
-                !show.endedAt,
+                show.endedAt === undefined,
               canRespondTime: response,
               canRespondTransfer: transfer,
               peer:
@@ -596,15 +600,14 @@ function openShow(ctx, show) {
 }
 /** @param {Revision} ctx @param {Show} show */
 function autoOpen(ctx, show) {
-  const selected = show.entries.filter(
-    (e) => show.phase !== "arranged" || e.required !== undefined,
-  );
-  const valid = selected.filter((e) => resolve(ctx, show, e));
+  const picks = show.entries.filter((e) => selected(show, e));
+  const valid = picks.filter((e) => resolve(ctx, show, e));
   if (
     show.missingRequired ||
-    selected.some((e) => e.required && !valid.includes(e))
+    picks.some((e) => e.required && !valid.includes(e))
   )
     show.openBlockedReason = "missing-required";
+  else if (show.needsSelection) show.openBlockedReason = "selection-empty";
   else if (!valid.length) show.openBlockedReason = "empty";
   else {
     for (const e of valid) e.required ??= false;
@@ -612,15 +615,16 @@ function autoOpen(ctx, show) {
   }
 }
 /** @param {any} db @param {Show} show */
-function indexSchedule(db, show) {
+function indexSchedule(db, show, deferOpen = false) {
   // Keep only the earlier deadline. Settling it reindexes the remaining slot.
   db.prepare("DELETE FROM society_exhibition_schedules WHERE id=?").run(
     show.id,
   );
   const expiry = show.pending?.expiresAtMs ?? show.pending?.fromMs ?? Infinity;
-  const open = show.openBlockedReason
-    ? Infinity
-    : (show.confirmed?.fromMs ?? Infinity);
+  const open =
+    deferOpen || show.openBlockedReason
+      ? Infinity
+      : (show.confirmed?.fromMs ?? Infinity);
   const due = Math.min(expiry, open);
   if (Number.isFinite(due))
     db.prepare("INSERT INTO society_exhibition_schedules VALUES(?,?,?)").run(
@@ -687,6 +691,16 @@ export function settleExhibition(state, id) {
     delete show.pending;
     change = "expired";
   } else {
+    // Offline advancement has no authority to verify a library role or a
+    // photo release. Keep the revision intact and still process later expiry.
+    // Writable reopen rebuilds this derived index from the same revision.
+    if (
+      !ctx.exhibit &&
+      show.entries.some((e) => selected(show, e) && e.source.kind !== "item")
+    ) {
+      indexSchedule(ctx.db, show, true);
+      return;
+    }
     autoOpen(ctx, show);
     change = show.openBlockedReason ?? "opened";
   }
@@ -708,7 +722,9 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
     db,
     exhibit: runtime && { runtime, bookAccess: true },
   });
-  return shows({ db }).flatMap((s) => {
+  const latest = shows({ db });
+  const renewed = new Set(latest.map((s) => s.renewedFrom));
+  return latest.flatMap((s) => {
     if (![s.owner, s.invite, s.partner, s.expired?.peer].includes(avatarId))
       return [];
     const peer =
@@ -736,9 +752,13 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
               );
     const theme = "「" + s.theme + "」展";
     let text, actions;
-    if (s.expired && nowMs - s.expired.at <= 48 * 3600000) {
+    if (
+      s.expired &&
+      !renewed.has(s.id) &&
+      nowMs - s.expired.at <= 48 * 3600000
+    ) {
       text =
-        who +
+        (avatarId === s.owner ? "你" : who) +
         "之前约在" +
         place +
         "办" +
@@ -773,9 +793,7 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       ];
     } else if (s.confirmed) {
       const count = s.entries.filter(
-        (e) =>
-          (s.phase !== "arranged" || e.required !== undefined) &&
-          resolve(ctx, s, e),
+        (e) => selected(s, e) && resolve(ctx, s, e),
       ).length;
       text =
         theme +
@@ -787,10 +805,11 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
         count +
         " 件展品。" +
         (s.openBlockedReason
-          ? (s.openBlockedReason === "empty"
-              ? "到点时展台还是空的。"
-              : "有必选展品无法展出，请负责人重新布展。") +
-            "补展品或改时间即可接着办。"
+          ? s.openBlockedReason === "empty"
+            ? "到点时展台还是空的。补展品或改时间即可接着办。"
+            : (s.openBlockedReason === "missing-required"
+                ? "有必选展品无法展出。"
+                : "选中的展品已撤空。") + "请负责人重新选择展品后再开展。"
           : "你和" + who + "随时可以先挑喜欢的展品放上去，到点就开场。");
       actions = [
         "exhibition.contribute",

@@ -116,7 +116,7 @@ function showCommunity(view, element, content) {
         .filter((show) => phases.includes(show.phase))
         .map((show) => {
           const labels = [show.theme];
-          if (show.statusLabel) labels.push(show.statusLabel);
+          if (show.statusLabel && !show.pending) labels.push(show.statusLabel);
           if (show.expiredAtMs !== undefined)
             labels.push("邀请已过期 · 可另约");
           if (show.renewedFrom) labels.push("重新邀约");
@@ -128,17 +128,13 @@ function showCommunity(view, element, content) {
             );
           if (show.confirmed && show.pending)
             labels.push("原定 " + slotTime(show.confirmed.fromMs));
-          if (show.canRespond)
-            labels.push(
-              show.canRespondTime
-                ? "待答复时间"
-                : show.invited
-                  ? "受邀"
-                  : "待答复交接",
-            );
-          else if (show.owner) labels.push("负责人");
-          if (show.phase === "arranged") labels.push("已布展");
-          if (show.phase === "canceled") labels.push("已取消");
+          if (show.canRespondTransfer) labels.push("待答复交接");
+          if (show.invited && !show.pending) labels.push("受邀");
+          if (show.owner) labels.push("负责人");
+          if (show.phase === "arranged" && !show.statusLabel)
+            labels.push("已布展");
+          if (show.phase === "canceled" && show.expiredAtMs === undefined)
+            labels.push("已取消");
           for (const entry of show.entries) {
             if (
               (show.phase === "open" || show.phase === "ended") &&

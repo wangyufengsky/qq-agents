@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { openOfflineWorld } from "../src/gaia/offline-world.mjs";
 import { backup, DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
@@ -6160,6 +6162,43 @@ test("Continuum piggybacks on admitted subject and world turns and accepts a wor
   });
   assert.equal(added.status, "succeeded");
   assert.equal(place()[0].entries[0].title, title);
+  const root = temp(t);
+  mkdirSync(join(root, "gaia"));
+  writeFileSync(join(root, "config.json"), "{}");
+  const snapshot = join(root, "gaia", "gaia.sqlite");
+  await backup(f.world().db, snapshot);
+  await backup(runtime.memory.db, join(root, "memory.sqlite"));
+  const offline = openOfflineWorld(root);
+  try {
+    offline.world.advance(10000);
+    assert.equal(offline.world.clockState().logicalMs, 10000);
+    assert.equal(
+      offline.world.db
+        .prepare(
+          "SELECT count(*) n FROM events WHERE type='society.exhibition.opened'",
+        )
+        .get().n,
+      0,
+    );
+  } finally {
+    offline.close();
+  }
+  const hosted = new WorldKernel(snapshot, { clock: () => 10001 });
+  try {
+    hosted.exhibitionRuntime = runtime;
+    hosted.advance();
+    hosted.advance();
+    assert.equal(
+      hosted.db
+        .prepare(
+          "SELECT count(*) n FROM events WHERE type='society.exhibition.opened'",
+        )
+        .get().n,
+      1,
+    );
+  } finally {
+    hosted.close();
+  }
   f.advance(5100);
   assert.equal(today()[0].phase, "preparing");
   f.advance(9100);
@@ -6169,51 +6208,67 @@ test("Continuum piggybacks on admitted subject and world turns and accepts a wor
     /不公开的内页|publishedAt|pending/,
   );
 });
-test("Continuum arrives with ordinary speech and a subject note without requesting a turn itself", async (t) => {
-  const prompts = [];
-  const f = setup(t, {
-    subject: true,
-    run: async ({ prompt }) => prompts.push(prompt),
-  });
-  const { runtime } = f;
-  runtime.config.gaia.lifeRoles[b] = "subject";
-  for (const id of [a, b]) {
-    const agent = runtime.agent(id);
-    agent.subject.enabled = true;
-    agent.subject.offlineReview = true;
-  }
-  const invite = (from, to) =>
-    runtime.gaia.societyActFor(from, {
-      requestId: randomUUID(),
-      action: "exhibition.create",
-      recipient: to,
-      theme: "山间看星",
-      placeId: "garden",
-      fromMs: 1200000,
-    });
-  invite(a, b);
-  invite(b, a);
-  runtime.worldResidents.tick();
-  await settle(runtime);
-  assert.equal(prompts.length, 0);
-  f.world().publishResidentSpeech(f.world().residentPresence(c), {
-    requestId: "world-note",
-    text: "大家一起来看花",
-  });
-  runtime.worldResidents.tick();
-  await settle(runtime);
-  assert.ok(
-    prompts.some((p) => p.includes("大家一起来看花") && p.includes("山间看星")),
+for (const futureNote of [false, true])
+  test(
+    "Continuum arrives with ordinary speech and a subject note without requesting a turn itself, future note=" +
+      futureNote,
+    async (t) => {
+      const prompts = [];
+      const f = setup(t, {
+        subject: true,
+        run: async ({ prompt }) => prompts.push(prompt),
+      });
+      const { runtime } = f;
+      runtime.config.gaia.lifeRoles[b] = "subject";
+      for (const id of [a, b]) {
+        const agent = runtime.agent(id);
+        agent.subject.enabled = true;
+        agent.subject.offlineReview = true;
+      }
+      const invite = (from, to) =>
+        runtime.gaia.societyActFor(from, {
+          requestId: randomUUID(),
+          action: "exhibition.create",
+          recipient: to,
+          theme: "山间看星",
+          placeId: "garden",
+          fromMs: 1200000,
+        });
+
+      invite(b, a);
+      if (futureNote)
+        runtime.subject.scheduleNextWake(runtime.makeContext(a, "@subject"), {
+          minutes: 10,
+          note: "未来的便笺",
+        });
+      runtime.worldResidents.tick();
+      await settle(runtime);
+      assert.equal(prompts.length, 0);
+      f.world().publishResidentSpeech(f.world().residentPresence(c), {
+        requestId: "world-note",
+        text: "大家一起来看花",
+      });
+      runtime.worldResidents.tick();
+      await settle(runtime);
+      assert.ok(
+        prompts.some(
+          (p) => p.includes("大家一起来看花") && p.includes("山间看星"),
+        ),
+      );
+      invite(a, b);
+      prompts.length = 0;
+      runtime.config.gaia.lifeEnabled = !futureNote;
+      runtime.subject.scheduleNextWake(runtime.makeContext(b, "@subject"), {
+        minutes: 10,
+        note: "整理春天的相册",
+      });
+      f.advance(600000);
+      runtime.subject.tick();
+      await settle(runtime);
+      assert.ok(
+        prompts.some(
+          (p) => p.includes("整理春天的相册") && p.includes("山间看星"),
+        ),
+      );
+    },
   );
-  prompts.length = 0;
-  runtime.subject.scheduleNextWake(runtime.makeContext(b, "@subject"), {
-    minutes: 10,
-    note: "整理春天的相册",
-  });
-  f.advance(600000);
-  runtime.subject.tick();
-  await settle(runtime);
-  assert.ok(
-    prompts.some((p) => p.includes("整理春天的相册") && p.includes("山间看星")),
-  );
-});

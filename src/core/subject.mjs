@@ -335,6 +335,19 @@ export class SubjectCoordinator {
         true)
     );
   }
+  // A turn already paid for by another source does not compete with future notes.
+  canReadExhibitionTodos(a, ctx) {
+    const r = this.runtime;
+    const tools = resolveFunctionalAgent(a, ctx.conversation)?.definition.tools;
+    return (
+      ["gaia_observe", "gaia_act"].every(
+        (tool) => a.tools.includes(tool) && (!tools || tools.includes(tool)),
+      ) &&
+      r.writable(a, ctx.conversation, ctx) &&
+      !roleRest(r, a) &&
+      rhythmStatus(r, a, false).state !== "sleeping"
+    );
+  }
   lifeHasPriority(a, activeContext, { persistRhythm = true } = {}) {
     const r = this.runtime;
     if (

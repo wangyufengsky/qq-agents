@@ -238,9 +238,9 @@ export class GaiaLife {
   }
 
   /** @param {Agent} agent @returns {Scope|undefined} */
-  #scope(agent) {
+  #scope(agent, admitted = false) {
     const r = this.runtime;
-    if (r.closed || !residentLifeMode(r.config.gaia, agent.id))
+    if (r.closed || (!admitted && !residentLifeMode(r.config.gaia, agent.id)))
       return undefined;
     const world = r.gaia.boundWorld(agent.id);
     if (!world) return undefined;
@@ -310,7 +310,7 @@ export class GaiaLife {
       r.worldResidents.resting(agent.id)
     )
       return "";
-    const scope = this.#scope(agent);
+    const scope = this.#scope(agent, true);
     if (!scope) return "";
     const { memory, generation, worldId, world } = scope;
     const plans = agent.tools.includes(GAIA_INTENTION)
@@ -318,10 +318,10 @@ export class GaiaLife {
       : [];
     const state = memory.state("@subject");
     if (!state.stamina?.pending && !r.subject.canAct(agent)) return "";
-    if (!r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false }))
-      return "";
+
     const now = world.clockState().logicalMs;
-    const me = agent.tools.includes("gaia_act") && actor(world.db, agent.id);
+    const me =
+      r.subject.canReadExhibitionTodos(agent, ctx) && actor(world.db, agent.id);
     const todos = me
       ? residentExhibitionTodos(world.db, me.avatar, now, r).slice(0, 3)
       : [];
@@ -341,7 +341,11 @@ export class GaiaLife {
           .join("\n") +
         "\n想先歇着也可以先不管。"
       : "";
-    if (!plans.length) return exhibitions;
+    if (
+      !plans.length ||
+      !r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false })
+    )
+      return exhibitions;
     const due =
       ctx.conversation === "@subject"
         ? duePlans(plans, world.db, now, state.planNotices)
