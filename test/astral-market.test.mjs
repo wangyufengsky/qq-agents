@@ -6086,6 +6086,9 @@ test("Continuum piggybacks on admitted subject and world turns and accepts a wor
     astralWorld(runtime).places.find((p) => p.id === "garden").exhibitions;
   const today = () => astralToday(runtime, todayQuery.parse({})).exhibitions;
   assert.equal(place()[0].quiet, true);
+  assert.equal(place()[0].theme, "");
+  assert.deepEqual(place()[0].entries, []);
+  assert.deepEqual(runtime.gaia.observeFor(c).society.exhibitions, []);
   assert.deepEqual(today(), []);
   assert.doesNotMatch(JSON.stringify(place()), /agent-1|5000|pending/);
   f.advance(1100);
@@ -6270,5 +6273,116 @@ for (const futureNote of [false, true])
           (p) => p.includes("整理春天的相册") && p.includes("山间看星"),
         ),
       );
+    },
+  );
+
+for (const [arranged, manual] of [
+  [false, false],
+  [true, false],
+  [true, true],
+])
+  test(
+    "Continuum first slot stays private until agreement or manual opening, arranged=" +
+      arranged +
+      ", manual=" +
+      manual,
+    async (t) => {
+      const f = setup(t, { subject: true });
+      const { runtime } = f;
+      for (const id of [a, c]) runtime.agent(id).tools.push("story_circle");
+      const author = context(runtime, a, "@subject");
+      const story = (args) =>
+        runtime.callTool(author, "story_circle", {
+          requestId: randomUUID(),
+          ...args,
+        });
+      const title = "落在岛上的星光",
+        theme = "还在商量的展览";
+      const { bookId } = await story({ kind: "open", title, text: "第一页" });
+      const ending = await story({
+        kind: "ending",
+        bookId,
+        revision: 1,
+        text: "最后一页",
+      });
+      await story({
+        kind: "publish",
+        title,
+        bookId,
+        endingId: ending.id,
+        revision: 1,
+        synopsis: "短篇",
+      });
+      const view = (id) =>
+        runtime.gaia.observeFor(id, context(runtime, id, "@world")).society
+          .exhibitions;
+      const projections = () => [
+        view(c),
+        astralWorld(runtime).places.find((p) => p.id === "garden").exhibitions,
+        astralToday(runtime, todayQuery.parse({})).exhibitions,
+      ];
+      const hidden = () => assert.deepEqual(projections(), [[], [], []]);
+      const visible = (label) => {
+        for (const [show] of projections()) {
+          assert.equal(show.theme, theme);
+          assert.equal(show.entries[0].title, title);
+          assert.match(show.statusLabel, label);
+          assert.equal(show.pending, undefined);
+        }
+      };
+      let last;
+      const act = (who, action, args = {}) => {
+        last = runtime.gaia.societyActFor(
+          who,
+          {
+            action: "exhibition." + action,
+            requestId: randomUUID(),
+            ...(last && { target: last.target, expectedVersion: last.version }),
+            ...args,
+          },
+          { conversation: "@world" },
+        );
+        assert.equal(last.status, "succeeded");
+      };
+      act(a, "create", { theme, placeId: "garden", recipient: b });
+      act(b, "respond", { decision: "accept" });
+      act(a, "contribute", {
+        source: { kind: "book", id: bookId, publishedAt: runtime.now() },
+      });
+      const arrange = () =>
+        act(a, "arrange", {
+          selection: [{ id: view(a)[0].entries[0].id, required: false }],
+        });
+      if (arranged) arrange();
+      hidden();
+      act(b, "reschedule", { fromMs: 5000 });
+      for (const who of [a, b]) assert.equal(view(who)[0].pending.fromMs, 5000);
+      hidden();
+      act(a, "respond", { decision: "decline" });
+      hidden();
+      act(b, "reschedule", { fromMs: 6000, expiresAtMs: 1000 });
+      hidden();
+      f.advance(1100);
+      hidden();
+      const current = view(a)[0];
+      assert.equal(current.pending, undefined);
+      last = { target: current.id, version: current.version };
+      act(b, "reschedule", { fromMs: 7000 });
+      hidden();
+      if (manual) {
+        act(a, "open");
+        visible(/展出中/);
+      } else {
+        act(a, "respond", { decision: "accept" });
+        visible(/已定档/);
+        act(b, "reschedule", { fromMs: 9000 });
+        visible(/改期协商中/);
+        assert.doesNotMatch(
+          JSON.stringify(projections()),
+          /"(?:scheduledFromMs|fromMs)":9000/,
+        );
+        act(a, "respond", { decision: "decline" });
+        visible(/已定档/);
+      }
     },
   );

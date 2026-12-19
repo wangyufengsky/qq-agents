@@ -1069,7 +1069,17 @@ test("Continuum empty and missing required shows consume the deadline until repa
           selection: [{ id: view().entries[0].id, required: true }],
         }),
       );
-    else exhibitItem(f, owner, view());
+    else {
+      assert.match(
+        residentExhibitionTodos(
+          f.world.db,
+          f.world.observe(owner).avatar.id,
+          5200,
+        )[0].text,
+        /补展品或改时间/,
+      );
+      exhibitItem(f, owner, view());
+    }
     assert.equal(view().phase, "open");
   }
 });
@@ -1162,16 +1172,16 @@ for (const required of [true, false])
       f.restart();
       assert.deepEqual(publicExhibitions(f.world.db)[0].entries, []);
       assert.deepEqual(f.view(other).exhibitions[0].entries, []);
-      assert.match(
+      const hint = () =>
         residentExhibitionTodos(
           f.world.db,
           f.world.observe(owner).avatar.id,
-          0,
-        )[0].text,
-        /摆好了 0 件/,
-      );
+          f.world.clockState().logicalMs,
+        )[0].text;
+      assert.match(hint(), /摆好了 0 件.*负责人重新选择展品/);
       f.advance(5100);
       assert.notEqual(view().phase, "open");
+      assert.match(hint(), /负责人重新选择展品/);
       succeeded(
         command(f, owner, "exhibition.arrange", view(), {
           selection: [{ id: two.id, required }],
@@ -1298,3 +1308,32 @@ for (const mode of ["book", "revoked", "photo", "mixed"])
       );
     else assert.equal(show.phase, "open");
   });
+
+test("Continuum all optional picks unavailable need reselection before and after the deadline", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const last = exhibitItem(f, owner, confirmedShow(f));
+  const view = () => f.view(owner).exhibitions[0];
+  const entry = view().entries[0];
+  succeeded(
+    command(f, owner, "exhibition.arrange", last, {
+      selection: [{ id: entry.id, required: false }],
+    }),
+  );
+  succeeded(
+    command(f, owner, "item.place", entry.source, { placement: "stored" }),
+  );
+  const check = () => {
+    const hint = residentExhibitionTodos(
+      f.world.db,
+      f.world.observe(owner).avatar.id,
+      f.world.clockState().logicalMs,
+    )[0].text;
+    assert.match(hint, /负责人重新选择展品/);
+    assert.doesNotMatch(hint, /补展品或改时间|到点就开场/);
+  };
+  check();
+  f.advance(5100);
+  check();
+  assert.equal(view().openBlockedReason, "selection-empty");
+});

@@ -58,6 +58,9 @@ export function publicExhibitions(db, runtime) {
         .get(show.placeId)
     )
       return [];
+    // An invitation may show a quiet notice. A partner proposing the first
+    // slot cannot publish the exhibition on behalf of both curators.
+    const quiet = !!(show.invite && show.pending);
     if (show.openedSeq) {
       if (
         !db
@@ -67,9 +70,8 @@ export function publicExhibitions(db, runtime) {
           .get(show.openedSeq, show.placeId)
       )
         return [];
-    } else if (!show.confirmed && !show.pending) return [];
+    } else if (!show.confirmed && !quiet) return [];
     if (show.phase === "canceled") return [];
-    const quiet = !!show.invite;
     const entries = quiet
       ? []
       : show.entries.flatMap((e) => {
@@ -598,17 +600,23 @@ function openShow(ctx, show) {
     publicPlace: show.placeId,
   });
 }
-/** @param {Revision} ctx @param {Show} show */
-function autoOpen(ctx, show) {
+/** @param {Sources} ctx @param {Show} show */
+function assessSelection(ctx, show) {
   const picks = show.entries.filter((e) => selected(show, e));
   const valid = picks.filter((e) => resolve(ctx, show, e));
   if (
     show.missingRequired ||
     picks.some((e) => e.required && !valid.includes(e))
   )
-    show.openBlockedReason = "missing-required";
-  else if (show.needsSelection) show.openBlockedReason = "selection-empty";
-  else if (!valid.length) show.openBlockedReason = "empty";
+    return { valid, reason: "missing-required" };
+  if (show.needsSelection || (show.phase === "arranged" && !valid.length))
+    return { valid, reason: "selection-empty" };
+  return { valid, reason: valid.length ? undefined : "empty" };
+}
+/** @param {Revision} ctx @param {Show} show */
+function autoOpen(ctx, show) {
+  const { valid, reason } = assessSelection(ctx, show);
+  if (reason) show.openBlockedReason = reason;
   else {
     for (const e of valid) e.required ??= false;
     openShow(ctx, show);
@@ -792,9 +800,10 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
         "exhibition.reschedule fromMs",
       ];
     } else if (s.confirmed) {
-      const count = s.entries.filter(
-        (e) => selected(s, e) && resolve(ctx, s, e),
-      ).length;
+      const { valid, reason } = assessSelection(ctx, s);
+      const count = valid.length;
+      const reselect =
+        reason === "missing-required" || reason === "selection-empty";
       text =
         theme +
         "已定在" +
@@ -804,13 +813,13 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
         "），目前摆好了 " +
         count +
         " 件展品。" +
-        (s.openBlockedReason
-          ? s.openBlockedReason === "empty"
+        (reselect
+          ? (reason === "missing-required"
+              ? "有必选展品无法展出。"
+              : "选中的展品已撤空或不可用。") + "请负责人重新选择展品后再开展。"
+          : s.openBlockedReason === "empty"
             ? "到点时展台还是空的。补展品或改时间即可接着办。"
-            : (s.openBlockedReason === "missing-required"
-                ? "有必选展品无法展出。"
-                : "选中的展品已撤空。") + "请负责人重新选择展品后再开展。"
-          : "你和" + who + "随时可以先挑喜欢的展品放上去，到点就开场。");
+            : "你和" + who + "随时可以先挑喜欢的展品放上去，到点就开场。");
       actions = [
         "exhibition.contribute",
         "exhibition.reschedule",
