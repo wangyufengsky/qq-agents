@@ -53,12 +53,13 @@ function revision(db, item) {
 
 // Creation can reuse this insertion contract after validating its own recipe,
 // budget, owner and event inside the same world transaction.
-/** @param {import("./society-state.mjs").State} ctx @param {{id?:string,itemType:string,owner?:{avatar:string,agentId:string,room:string}|null,place?:string,portable?:boolean,useLimit?:number,originSeq?:number|null}} options */
+/** @param {import("./society-state.mjs").State} ctx @param {{id?:string,itemType:string,work?:Record<string,unknown>,owner?:{avatar:string,agentId:string,room:string}|null,place?:string,portable?:boolean,useLimit?:number,originSeq?:number|null}} options */
 export function createSocietyItem(
   ctx,
   {
     id = outputId("item"),
     itemType,
+    work,
     owner = null,
     place = owner?.room,
     portable = true,
@@ -78,7 +79,7 @@ export function createSocietyItem(
   db.prepare(
     `INSERT INTO entities(id,place_id,kind,version,state,owner)
     VALUES(?,?,'society-item',1,?,?)`,
-  ).run(id, place, JSON.stringify({ itemType }), owner?.agentId ?? null);
+  ).run(id, place, JSON.stringify({ itemType, work }), owner?.agentId ?? null);
   db.prepare("INSERT INTO society_items VALUES(?,?,?,?,?,?,?)").run(
     id,
     owner ? ownerForBoundAvatar(db, owner.avatar) : null,
@@ -376,7 +377,7 @@ export function itemsView(ctx, itemAfter) {
         SELECT id,1 AS pinned FROM pinned
         UNION ALL SELECT id,0 FROM visible_page
       )
-      SELECT i.*,e.version,e.place_id,s.pinned, ${itemRestrictions} FROM selected s
+      SELECT i.*,e.version,e.place_id,CASE WHEN i.item_type='derivative' THEN json_extract(e.state,'$.work') END AS derivative,s.pinned, ${itemRestrictions} FROM selected s
       JOIN society_items i ON i.id=s.id JOIN entities e ON e.id=s.id
       ORDER BY s.pinned DESC,i.id`,
     )
@@ -405,6 +406,7 @@ export function itemsView(ctx, itemAfter) {
       return {
         id: i.id,
         kind: i.item_type,
+        ...(i.derivative && { work: JSON.parse(i.derivative) }),
         version: i.version,
         placement: offsite ? "stored" : i.placement,
         owned: i.owner === owner,

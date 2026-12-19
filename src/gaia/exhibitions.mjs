@@ -1,4 +1,5 @@
 // @ts-check
+import { createSocietyItem } from "./society-items.mjs";
 import { createActivity, openingView } from "./society-activities.mjs";
 import { itemRestrictions, propertyUnavailable } from "./property-state.mjs";
 import {
@@ -14,10 +15,10 @@ import {
 /** @typedef {{runtime:any,bookAccess:boolean}} Access */
 /** @typedef {import("./society-state.mjs").Context & {exhibit?:Access}} Context */
 /** @typedef {Pick<Context,"db"|"exhibit"|"eligible">} Sources */
-/** @typedef {Sources & Pick<Context,"now"|"requestId">} Revision */
+/** @typedef {Sources & Pick<Context,"now"|"requestId"> & Partial<Pick<Context,"actor">>} Revision */
 /** @typedef {{kind:"item",id:string,version:number}|{kind:"book",id:string,publishedAt:number}|{kind:"photo",id:string}} Source */
-/** @typedef {{id:string,by:string,source:Source,placementSeq?:number,atMs:number,required?:boolean}} Entry */
-/** @typedef {{id:string,theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number,confirmed?:{fromMs:number},pending?:{fromMs:number,by:string,expiresAtMs?:number},renewedFrom?:string,expired?:{at:number,fromMs:number,peer:string},openBlockedReason?:string,missingRequired?:boolean,needsSelection?:boolean}} Show */
+/** @typedef {{id:string,by:string,source:Source,authorName?:string,legacyOptional?:boolean,slot?:number,placementSeq?:number,atMs:number,required?:boolean}} Entry */
+/** @typedef {{id:string,series?:{id:string,name:string},edition?:number,continuedFrom?:string,continuationOwner?:string,additionalInvite?:boolean,vacantSlots?:number[],theme:string,placeId:string,version:number,owner:string,partner?:string,invite?:string,transfer?:boolean,entries:Entry[],phase:"preparing"|"arranged"|"open"|"ended"|"canceled",activityId?:string,openedSeq?:number,openedAt?:number,endedAt?:number,confirmed?:{fromMs:number},pending?:{fromMs:number,by:string,expiresAtMs?:number},renewedFrom?:string,expired?:{at:number,fromMs:number,peer:string},openBlockedReason?:string,missingRequired?:boolean,needsSelection?:boolean}} Show */
 
 // Resolve the current revision before checking membership. Someone who has
 // left must not get an earlier private copy through their old invitation.
@@ -31,11 +32,72 @@ function shows({ db }, id) {
     )
     .all(id ?? null, id ?? null)
     .map((/** @type {any} */ r) => ({
-      ...JSON.parse(r.payload),
+      ...normalize(db, r.root, JSON.parse(r.payload)),
       root: r.root,
     }));
 }
 
+// Use the opening list, not today's survivors: a later withdrawal must
+// neither shift the remaining slots nor prove a formerly ambiguous pick.
+/** @param {any} db @param {number} root @param {Show} show */
+function normalize(db, root, show) {
+  if (!show.openedSeq || show.vacantSlots) return show;
+  const first = db
+    .prepare(
+      `SELECT e.payload FROM events e JOIN society_event_audiences a USING(seq)
+WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq>? ORDER BY e.seq LIMIT 1`,
+    )
+    .get(root, show.openedSeq);
+  const before = db
+    .prepare(
+      `SELECT e.payload FROM events e JOIN society_event_audiences a USING(seq)
+WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq<? ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(root, show.openedSeq);
+  /** @type {Show & {change:string}} */
+  const opening = JSON.parse(first.payload);
+  /** @type {Show|undefined} */
+  const previous = before && JSON.parse(before.payload);
+  const picks = opening.entries.filter((e) => e.required !== undefined);
+  const alreadySelected = new Set(
+    previous?.entries.filter((e) => e.required !== undefined).map((e) => e.id),
+  );
+  const currentById = new Map(show.entries.map((e) => [e.id, e]));
+  show.vacantSlots = [];
+  let slot = 0;
+  // Manual opening drops invalid picks. A same-command rearrangement
+  // validates every pick. Automatic opening needs at least one valid pick.
+  const allProven =
+    picks.length === 1 ||
+    opening.change === "open" ||
+    opening.change === "arrange";
+  for (const pick of picks) {
+    const entry = currentById.get(pick.id);
+    const implicit =
+      previous?.phase === "preparing" && !alreadySelected.has(pick.id);
+    if (allProven || pick.required || implicit) {
+      slot++;
+      if (entry) entry.slot = slot;
+      else show.vacantSlots.push(slot);
+    } else if (entry) entry.legacyOptional = true;
+  }
+  return show;
+}
+/** @param {Show} s */
+function seriesView(s) {
+  return {
+    ...(s.series && { series: s.series }),
+    ...(s.edition && { edition: s.edition }),
+    ...(s.continuedFrom && { continuedFrom: s.continuedFrom }),
+  };
+}
+/** @param {Show[]} all @param {Show} s */
+function latestEdition(all, s) {
+  return (
+    ["open", "ended"].includes(s.phase) &&
+    !all.some((x) => x.continuedFrom === s.id && x.phase !== "canceled")
+  );
+}
 /** @param {number} ms */
 function when(ms) {
   return (
@@ -45,10 +107,11 @@ function when(ms) {
     new Date(ms % 86400000).toISOString().slice(11, 16)
   );
 }
-/** @param {import("node:sqlite").DatabaseSync} db @param {any} [runtime] */
-export function publicExhibitions(db, runtime) {
+/** @param {import("node:sqlite").DatabaseSync} db @param {any} [runtime] @param {Sources["eligible"]} [eligible] */
+export function publicExhibitions(db, runtime, eligible) {
   const ctx = /** @type {Sources} */ ({
     db,
+    eligible,
     exhibit: runtime && { runtime, bookAccess: true },
   });
   return shows({ db }).flatMap((show) => {
@@ -60,7 +123,7 @@ export function publicExhibitions(db, runtime) {
       return [];
     // An invitation may show a quiet notice. A partner proposing the first
     // slot cannot publish the exhibition on behalf of both curators.
-    const quiet = !!(show.invite && show.pending);
+    const quiet = !!(show.invite && show.pending && !show.confirmed);
     if (show.openedSeq) {
       if (
         !db
@@ -72,12 +135,34 @@ export function publicExhibitions(db, runtime) {
         return [];
     } else if (!show.confirmed && !quiet) return [];
     if (show.phase === "canceled") return [];
+    const vacantSlots = [...(show.vacantSlots ?? [])];
     const entries = quiet
       ? []
       : show.entries.flatMap((e) => {
           if (!selected(show, e)) return [];
           const live = resolve(ctx, show, e);
-          return live ? [{ kind: e.source.kind, title: live.title }] : [];
+          if (!live) {
+            if (e.slot) vacantSlots.push(e.slot);
+            return [];
+          }
+          return [
+            {
+              kind: e.source.kind,
+              title:
+                live.title ??
+                (live.kind === "memento"
+                  ? "纪念物"
+                  : e.source.kind === "item"
+                    ? "物品"
+                    : undefined),
+              authorName: live.authorName,
+              ...(e.slot && { slot: e.slot }),
+              ...("derivedFrom" in live &&
+                live.derivedFrom && {
+                  credit: live.derivedFrom.originalAuthorName,
+                }),
+            },
+          ];
         });
 
     const statusLabel = quiet
@@ -100,6 +185,8 @@ export function publicExhibitions(db, runtime) {
     return [
       {
         id,
+        ...(!quiet && seriesView(show)),
+        vacantSlots: vacantSlots.sort((a, b) => a - b),
         theme: quiet ? "" : theme,
         placeId,
         phase: quiet ? "preparing" : phase,
@@ -119,27 +206,64 @@ function current(ctx, avatar) {
   if (person && (!ctx.eligible || ctx.eligible.has(person.id))) return person;
 }
 
+// A creator may have left the active roster. Never attribute an old work
+// to a replacement identity that merely shares the same role ID.
+/** @param {Sources} ctx @param {string} avatar */
+function creatorName(ctx, avatar) {
+  const bound = ctx.db
+    .prepare(
+      "SELECT agent_id AS id,generation FROM avatars WHERE entity_id=? AND agent_id NOT LIKE 'retired:%'",
+    )
+    .get(avatar);
+  if (!bound) return;
+  const runtime = ctx.exhibit?.runtime;
+  if (!runtime) return bound.id;
+  const agent = runtime.config.agents?.find(
+    /** @param {{id:string}} a */ (a) => a.id === bound.id,
+  );
+  if (
+    agent &&
+    bound.generation &&
+    runtime.home.generation(agent.id) === bound.generation
+  )
+    return agent.name;
+}
 /** @param {Sources} ctx @param {Show} show @param {Entry} entry */
-function resolve(ctx, show, { source, by, placementSeq }) {
+function resolve(ctx, show, { source, by, placementSeq, authorName: signed }) {
   const author = current(ctx, by);
-  if (!author) return;
+  if (
+    !author ||
+    (ctx.exhibit?.runtime.config.gaia.avatarRoles &&
+      !ctx.exhibit.runtime.config.gaia.avatarRoles.includes(author.id))
+  )
+    return;
   const { db, exhibit } = ctx;
+  const name = exhibit?.runtime.agent(author.id)?.name ?? author.id;
   if (source.kind === "item") {
     const item = db
       .prepare(
-        `SELECT i.item_type AS kind,json_extract(e.state,'$.work.name') AS title,
+        `SELECT i.item_type AS kind,json_extract(e.state,'$.work') AS work,json_extract(e.state,'$.work.name') AS title,
    json_extract(e.state,'$.work.creatorAvatarId') AS creatorAvatarId, ${itemRestrictions}
    FROM society_items i JOIN entities e ON e.id=i.id JOIN property_principals p ON p.id=i.owner
    JOIN society_event_audiences a ON a.target=i.id AND a.public_place=e.place_id AND a.seq=?
    WHERE i.id=? AND e.version=? AND i.placement='public' AND e.place_id=? AND p.avatar_id=?`,
       )
       .get(placementSeq, source.id, source.version, show.placeId, by);
-    if (item && !propertyUnavailable(item))
+    if (item && !propertyUnavailable(item)) {
+      const work = JSON.parse(item.work ?? "null");
+      const creatorAvatarId = item.creatorAvatarId ?? by;
+      const authorName =
+        signed ??
+        work?.creatorName ??
+        (creatorAvatarId === by ? name : creatorName(ctx, creatorAvatarId));
       return {
         title: item.title,
         kind: item.kind,
-        creatorAvatarId: item.creatorAvatarId,
+        creatorAvatarId,
+        authorName,
+        ...(work?.derivedFrom && { derivedFrom: work.derivedFrom }),
       };
+    }
     return;
   }
   if (!exhibit || !author.generation) return;
@@ -147,7 +271,7 @@ function resolve(ctx, show, { source, by, placementSeq }) {
   if (source.kind === "photo") {
     const photo = runtime.gaia.exhibitionPhoto(db, source.id);
     if (photo?.generation === author.generation && photo?.owner === author.id)
-      return { title: "星屿合影" };
+      return { title: "星屿合影", authorName: name, creatorAvatarId: by };
     return;
   }
   if (
@@ -157,12 +281,27 @@ function resolve(ctx, show, { source, by, placementSeq }) {
     return;
   const book = db
     .prepare(
-      `SELECT json_extract(document,'$.title') AS title
+      `SELECT document,json_extract(document,'$.title') AS title
  FROM habitat_story_books WHERE id=? AND shelf='library' AND json_extract(document,'$.publishedAt')=?
  AND EXISTS(SELECT 1 FROM json_each(document,'$.paragraphs') WHERE json_extract(value,'$.author.key')=?)`,
     )
     .get(source.id, source.publishedAt, author.generation);
-  if (book) return { title: book.title };
+  if (book) {
+    const authors = new Map();
+    for (const { author: a } of JSON.parse(book.document).paragraphs)
+      authors.set(
+        a.key,
+        a.name || (a.key === author.generation ? name : undefined),
+      );
+    const first = db
+      .prepare("SELECT entity_id FROM avatars WHERE generation=?")
+      .get(authors.keys().next().value);
+    return {
+      title: book.title,
+      authorName: [...authors.values()].filter(Boolean).join("、"),
+      creatorAvatarId: first?.entity_id ?? null,
+    };
+  }
 }
 /** @param {Context} ctx */
 function readsBooks(ctx) {
@@ -175,12 +314,12 @@ function readsBooks(ctx) {
 // Preparing again after a withdrawal must not turn unselected drafts into exhibits.
 /** @param {Show} show @param {Entry} entry */
 function selected(show, entry) {
-  return (
-    entry.required !== undefined ||
-    (show.phase === "preparing" &&
-      !show.needsSelection &&
-      !show.missingRequired)
-  );
+  return show.openedSeq
+    ? !!entry.slot || !!entry.legacyOptional
+    : entry.required !== undefined ||
+        (show.phase === "preparing" &&
+          !show.needsSelection &&
+          !show.missingRequired);
 }
 /** @param {Show} show @param {string} by @param {string} [id] */
 function withdraw(show, by, id) {
@@ -188,6 +327,7 @@ function withdraw(show, by, id) {
     (e) => e.by === by && (!id || e.id === id),
   );
   if (id && !removed.length) deny();
+  for (const e of removed) if (e.slot) show.vacantSlots?.push(e.slot);
   show.entries = show.entries.filter((e) => !removed.includes(e));
   if (show.phase === "arranged" && removed.some((e) => e.required))
     show.missingRequired = true;
@@ -218,29 +358,55 @@ export function exhibitionAction(ctx, args) {
         !args.fromMs)
     )
       deny();
-    if (!old && !args.recipient) deny();
+    const parent = args.continuedFrom && shows(ctx, args.continuedFrom)[0];
+    if (args.continuedFrom) {
+      if (
+        old ||
+        !parent ||
+        (parent.continuationOwner ?? parent.owner) !== me ||
+        (parent.transfer && parent.phase !== "ended")
+      )
+        deny();
+      expected(parent, args.expectedVersion);
+      if (!latestEdition(shows(ctx), parent)) deny("GAIA_SOCIETY_CONFLICT");
+      if (parent.transfer) {
+        const { root, ...updated } = parent;
+        delete updated.transfer;
+        updated.version++;
+        save(ctx, updated, root, "continued", parent);
+      }
+    } else if (args.expectedVersion !== undefined) deny();
     const invite = old
       ? me === old.owner
         ? old.expired.peer
         : old.owner
-      : requireRecipient(ctx, args.recipient).avatar;
-    const placeId = old?.placeId ?? args.placeId;
-    if (
-      !placeId ||
-      !(old?.theme ?? args.theme) ||
-      (!args.fromMs && args.expiresAtMs !== undefined)
-    )
+      : args.recipient && requireRecipient(ctx, args.recipient).avatar;
+    const placeId = old?.placeId ?? args.placeId ?? parent?.placeId;
+    const theme = old?.theme ?? args.theme ?? parent?.theme;
+    if (!placeId || !theme || (!args.fromMs && args.expiresAtMs !== undefined))
       deny();
     if (
-      !current(ctx, invite) ||
+      (invite && !current(ctx, invite)) ||
       !ctx.db
         .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
         .get(placeId)
     )
       deny();
+    const id = outputId("exhibition");
+    let series = parent?.series;
+    if (!series && args.seriesName) {
+      let first = parent;
+      while (first?.continuedFrom) first = shows(ctx, first.continuedFrom)[0];
+      series = { id: first?.id ?? id, name: args.seriesName };
+    }
     show = {
-      id: outputId("exhibition"),
-      theme: old?.theme ?? args.theme,
+      id,
+      theme,
+      ...(series && { series, edition: 1 }),
+      ...(parent && {
+        continuedFrom: parent.id,
+        edition: (parent.edition ?? 1) + 1,
+      }),
       placeId,
       ...(old && { renewedFrom: old.id }),
       version: 1,
@@ -253,7 +419,14 @@ export function exhibitionAction(ctx, args) {
   } else {
     const prior = shows(ctx, args.target)[0];
     if (!prior) deny();
-    if (![prior.owner, prior.partner, prior.invite].includes(me)) {
+    if (args.action === "exhibition.derive") return derive(ctx, prior, args);
+    const ownWithdrawal =
+      args.action === "exhibition.withdraw" &&
+      prior.entries.some((e) => e.by === me && e.id === args.contributionId);
+    if (
+      !ownWithdrawal &&
+      ![prior.owner, prior.partner, prior.invite].includes(me)
+    ) {
       if (
         args.action === "exhibition.respond" &&
         ctx.db
@@ -267,24 +440,46 @@ export function exhibitionAction(ctx, args) {
     }
     expected(prior, args.expectedVersion);
     previous = prior;
-    if (prior.expired) deny();
+    if (prior.expired && !ownWithdrawal) deny();
     ({ root, ...show } = prior);
     const owner = show.owner === me;
     const preparing = show.phase === "preparing" || show.phase === "arranged";
     const active = preparing || show.phase === "open";
     if (
+      !ownWithdrawal &&
       show.invite === me &&
       args.action !== "exhibition.respond" &&
       args.action !== "exhibition.reschedule"
     )
       deny();
     switch (args.action) {
+      case "exhibition.invite":
+        if (!preparing || !owner || show.partner || show.invite) deny();
+        show.invite = requireRecipient(ctx, args.recipient).avatar;
+        if (!current(ctx, show.invite)) deny();
+        show.additionalInvite = true;
+        break;
+      case "exhibition.cancel_invite":
+        if (!owner || !preparing || !show.invite) deny();
+        delete show.invite;
+        delete show.pending;
+        delete show.additionalInvite;
+        break;
       case "exhibition.reschedule":
-        if (!preparing || !(show.partner || show.invite)) deny();
+        if (!preparing) deny();
         propose(show, ctx, args);
         break;
       case "exhibition.respond": {
-        if (!active || !current(ctx, show.owner)) deny();
+        if (
+          (!active &&
+            !(
+              show.phase === "ended" &&
+              show.transfer &&
+              latestEdition(shows(ctx), show)
+            )) ||
+          !current(ctx, show.owner)
+        )
+          deny();
         const yes = args.decision === "accept";
         if (show.pending && !args.transfer && show.pending.by !== me) {
           if (!current(ctx, show.pending.by)) deny();
@@ -305,18 +500,27 @@ export function exhibitionAction(ctx, args) {
             (args.transfer === undefined && !show.pending))
         ) {
           if (yes) {
-            show.partner = show.owner;
-            show.owner = me;
+            if (show.phase === "ended") show.continuationOwner = me;
+            else {
+              show.partner = show.owner;
+              show.owner = me;
+            }
           }
           delete show.transfer;
         } else deny();
+        if (!show.invite) delete show.additionalInvite;
         change = args.decision;
         break;
       }
       case "exhibition.transfer":
         if (
           !owner ||
-          !active ||
+          (!active &&
+            !(
+              show.phase === "ended" &&
+              !show.continuationOwner &&
+              latestEdition(shows(ctx), show)
+            )) ||
           !show.partner ||
           !current(ctx, show.partner) ||
           show.transfer
@@ -326,9 +530,11 @@ export function exhibitionAction(ctx, args) {
         break;
       case "exhibition.leave":
         if (!active || show.partner !== me) deny();
-        withdraw(show, me);
+        if (!args.keepContributions) {
+          withdraw(show, me);
+          clearDates(show);
+        } else delete show.pending;
         delete show.partner;
-        clearDates(show);
         delete show.transfer;
         break;
       case "exhibition.contribute": {
@@ -353,14 +559,20 @@ export function exhibitionAction(ctx, args) {
                 .get(source.id)?.seq ?? null,
           }),
         };
-        if (!resolve(ctx, show, entry)) deny();
+        const live = resolve(ctx, show, entry);
+        if (!live) deny();
         if (
           show.entries.some(
             (e) => e.source.kind === source.kind && e.source.id === source.id,
           )
         )
           deny("GAIA_SOCIETY_CONFLICT");
-        show.entries.push(entry);
+        show.entries.push({
+          ...entry,
+          ...(source.kind === "item" &&
+            ctx.exhibit &&
+            live.authorName && { authorName: live.authorName }),
+        });
         break;
       }
       case "exhibition.withdraw":
@@ -413,7 +625,11 @@ export function exhibitionAction(ctx, args) {
             access: "public",
             ...args.opening,
           }).target;
-        openShow(ctx, show);
+        openShow(
+          ctx,
+          show,
+          show.entries.filter((e) => e.required !== undefined),
+        );
         break;
       }
       case "exhibition.close":
@@ -423,6 +639,7 @@ export function exhibitionAction(ctx, args) {
         clearDates(show);
         delete show.transfer;
         delete show.invite;
+        delete show.additionalInvite;
         if (!preparing)
           fact(ctx, "society.exhibition.ended", {
             target: show.id,
@@ -437,6 +654,8 @@ export function exhibitionAction(ctx, args) {
     show.version++;
   }
   const eventSeq = save(ctx, show, root, change, previous);
+  if (change === "withdraw" && ![show.owner, show.partner].includes(me))
+    return { target: show.id, version: show.version, eventSeq, change };
   return {
     target: show.id,
     version: show.version,
@@ -447,12 +666,40 @@ export function exhibitionAction(ctx, args) {
   };
 }
 
+/** @param {Context} ctx @param {Show} show */
+function publicOpening(ctx, show) {
+  return (
+    ctx.actor.publicPlace &&
+    ctx.actor.place === show.placeId &&
+    show.openedSeq &&
+    ctx.db
+      .prepare(
+        "SELECT 1 FROM society_event_audiences WHERE seq=? AND public_place=?",
+      )
+      .get(show.openedSeq, show.placeId)
+  );
+}
+/** @param {Context} ctx @param {Show} show @param {Entry} entry */
+function restriction(ctx, show, entry) {
+  if (entry.source.kind === "book" && !readsBooks(ctx))
+    return { restricted: true };
+  if (
+    entry.source.kind === "item" &&
+    ctx.actor.place !== show.placeId &&
+    ctx.actor.avatar !== entry.by
+  )
+    return { atVenue: true };
+}
 /** @param {Context} ctx */
 export function exhibitions(ctx) {
   const visible = new Map(
-    publicExhibitions(ctx.db, ctx.exhibit?.runtime).map((s) => [s.id, s]),
+    publicExhibitions(ctx.db, ctx.exhibit?.runtime, ctx.eligible).map((s) => [
+      s.id,
+      s,
+    ]),
   );
-  return shows(ctx).flatMap((show) => {
+  const all = shows(ctx);
+  return all.flatMap((show) => {
     const me = ctx.actor.avatar;
     const member = me === show.owner || me === show.partner;
     const invited = me === show.invite;
@@ -460,15 +707,7 @@ export function exhibitions(ctx) {
     const summary = visible.get(show.id);
     const response = !!show.pending && show.pending.by !== me;
     const transfer = !!show.transfer && show.partner === me;
-    const localPublic =
-      ctx.actor.publicPlace &&
-      ctx.actor.place === show.placeId &&
-      show.openedSeq &&
-      ctx.db
-        .prepare(
-          "SELECT 1 FROM society_event_audiences WHERE seq=? AND public_place=?",
-        )
-        .get(show.openedSeq, show.placeId);
+    const localPublic = publicOpening(ctx, show);
     if (
       !member &&
       !invited &&
@@ -480,28 +719,30 @@ export function exhibitions(ctx) {
         summary &&
         !summary.quiet
       )
-    )
-      return [];
+    ) {
+      const own = show.entries
+        .filter((e) => e.by === me)
+        .map((e) => ({ id: e.id, mine: true }));
+      if (!own.length) return [];
+      return [{ id: show.id, version: show.version, entries: own }];
+    }
     const entries = show.entries.flatMap((entry) => {
       if (!member && (invited || expired || !summary || !selected(show, entry)))
         return [];
       const live = resolve(ctx, show, entry);
       const info = {
         id: entry.id,
+        ...(entry.slot && { slot: entry.slot }),
+        ...(entry.legacyOptional && live && { legacyVisible: true }),
         atMs: entry.atMs,
         ...(entry.required !== undefined && { required: entry.required }),
         mine: me === entry.by,
       };
       // Never copy an old title, a private draft, or a media access handle.
       if (!live) return member ? [{ ...info, available: false }] : [];
-      if (entry.source.kind === "book" && !readsBooks(ctx))
-        return member ? [{ ...info, available: true, restricted: true }] : [];
-      if (
-        entry.source.kind === "item" &&
-        ctx.actor.place !== show.placeId &&
-        me !== entry.by
-      )
-        return member ? [{ ...info, available: true, atVenue: true }] : [];
+      const limited = restriction(ctx, show, entry);
+      if (limited)
+        return member ? [{ ...info, available: true, ...limited }] : [];
       return [
         {
           ...info,
@@ -512,11 +753,18 @@ export function exhibitions(ctx) {
         },
       ];
     });
+    if (!member)
+      for (const own of show.entries) {
+        if (own.by === me && !entries.some((e) => e.id === own.id))
+          entries.push({ id: own.id, mine: true });
+      }
     const activity =
       localPublic && show.activityId && openingView(ctx, show.activityId);
     return [
       {
         id: show.id,
+        ...seriesView(show),
+        vacantSlots: summary?.vacantSlots ?? [],
         theme: show.theme,
         version: show.version,
         placeId: show.placeId,
@@ -552,9 +800,28 @@ export function exhibitions(ctx) {
                 openBlockedReason: show.openBlockedReason,
               }),
               canReschedule:
-                !!(show.partner || show.invite) &&
+                (member || invited) &&
                 !show.openedSeq &&
                 show.endedAt === undefined,
+              canInvite:
+                me === show.owner &&
+                !show.partner &&
+                !show.invite &&
+                !show.openedSeq &&
+                show.endedAt === undefined,
+              canCancelInvite: me === show.owner && !!show.invite,
+              canContinue:
+                (show.continuationOwner ?? show.owner) === me &&
+                (!show.transfer || show.phase === "ended") &&
+                latestEdition(all, show),
+              canTransfer:
+                me === show.owner &&
+                !!show.partner &&
+                !show.transfer &&
+                !show.continuationOwner &&
+                (show.phase !== "ended"
+                  ? show.phase !== "canceled"
+                  : latestEdition(all, show)),
               canRespondTime: response,
               canRespondTransfer: transfer,
               peer:
@@ -573,6 +840,47 @@ export function exhibitions(ctx) {
   });
 }
 
+/** @param {Context} ctx @param {Show} show @param {any} args */
+function derive(ctx, show, args) {
+  const entry = show.entries.find((e) => e.id === args.entryId);
+  if (show.phase !== "open" || !entry?.slot) deny();
+  // Use the same venue and reading rules as the resident projection. A curator
+  // can still read a book remotely, but a visitor needs the public opening.
+  if (ctx.exhibit && !ctx.exhibit.bookAccess) deny();
+  if (
+    ![show.owner, show.partner].includes(ctx.actor.avatar) &&
+    !publicOpening(ctx, show)
+  )
+    deny();
+  if (restriction(ctx, show, entry)) deny();
+  expected(show, args.expectedVersion);
+  const live = resolve(ctx, show, entry);
+  if (!live) deny();
+  const work = {
+    name: args.title,
+    description: args.description,
+    creatorAvatarId: ctx.actor.avatar,
+    creatorName:
+      ctx.exhibit?.runtime.agent(ctx.actor.agentId)?.name ?? ctx.actor.agentId,
+    derivedFrom: {
+      exhibitionId: show.id,
+      entryId: entry.id,
+      sourceKind: entry.source.kind,
+      originalAuthorAvatarId: live.creatorAvatarId,
+      originalAuthorName: live.authorName ?? null,
+    },
+  };
+  const target = createSocietyItem(ctx, {
+    itemType: "derivative",
+    owner: ctx.actor,
+    work,
+  });
+  const eventSeq = fact(ctx, "society.item.derived", {
+    target,
+    members: [ctx.actor.avatar],
+  });
+  return { target, version: 1, eventSeq };
+}
 /** @param {Show} show @param {Context} ctx @param {any} args */
 function propose(show, ctx, { fromMs, expiresAtMs }) {
   if (
@@ -581,7 +889,11 @@ function propose(show, ctx, { fromMs, expiresAtMs }) {
       (expiresAtMs <= ctx.now || expiresAtMs > fromMs))
   )
     deny("GAIA_CLOCK_INVALID");
-  show.pending = { fromMs, by: ctx.actor.avatar, expiresAtMs };
+  if (!show.partner && !show.invite) {
+    if (expiresAtMs !== undefined) deny("GAIA_CLOCK_INVALID");
+    show.confirmed = { fromMs };
+    delete show.openBlockedReason;
+  } else show.pending = { fromMs, by: ctx.actor.avatar, expiresAtMs };
 }
 /** @param {Show} show */
 function clearDates(show) {
@@ -589,10 +901,13 @@ function clearDates(show) {
   delete show.confirmed;
   delete show.openBlockedReason;
 }
-/** @param {Revision} ctx @param {Show} show */
-function openShow(ctx, show) {
+/** @param {Revision} ctx @param {Show} show @param {Entry[]} valid */
+function openShow(ctx, show, valid) {
   clearDates(show);
   delete show.invite;
+  delete show.additionalInvite;
+  show.vacantSlots = [];
+  for (const [index, entry] of valid.entries()) entry.slot = index + 1;
   show.phase = "open";
   show.openedAt = ctx.now;
   show.openedSeq = fact(ctx, "society.exhibition.opened", {
@@ -619,7 +934,7 @@ function autoOpen(ctx, show) {
   if (reason) show.openBlockedReason = reason;
   else {
     for (const e of valid) e.required ??= false;
-    openShow(ctx, show);
+    openShow(ctx, show, valid);
   }
 }
 /** @param {any} db @param {Show} show */
@@ -657,6 +972,8 @@ function save(ctx, show, root, change, previous) {
     show.invite,
     previous?.invite,
     previous?.partner,
+    // The former contributor must be able to replay this receipt.
+    ctx.actor?.avatar,
   ].filter(/** @returns {v is string} */ (v) => !!v);
   const seq = fact(ctx, "society.exhibition.revised", {
     target: show.id,
@@ -686,7 +1003,10 @@ export function settleExhibition(state, id) {
   const pending = show.pending;
   let change;
   if (pending && (pending.expiresAtMs ?? pending.fromMs) <= ctx.now) {
-    if (show.invite) {
+    if (show.invite && (show.confirmed || show.additionalInvite)) {
+      delete show.invite;
+      delete show.additionalInvite;
+    } else if (show.invite) {
       show.expired = {
         peer: show.invite,
         at: pending.expiresAtMs ?? pending.fromMs,
@@ -739,11 +1059,19 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       avatarId === s.owner
         ? (s.partner ?? s.invite ?? s.expired?.peer)
         : s.owner;
-    if (!peer) return [];
-    const id = current(ctx, peer)?.id;
-    if (!id) return [];
-    if (runtime && !runtime.config.gaia.avatarRoles.includes(id)) return [];
-    const who = runtime?.agent(id)?.name ?? id;
+    const id = peer && current(ctx, peer)?.id;
+    const unavailable =
+      peer &&
+      (!id || (runtime && !runtime.config.gaia.avatarRoles.includes(id)));
+    if (
+      unavailable &&
+      !(
+        s.owner === avatarId &&
+        (s.additionalInvite || (s.transfer && s.phase === "ended"))
+      )
+    )
+      return [];
+    const who = !unavailable && id && (runtime?.agent(id)?.name ?? id);
     const place =
       s.placeId === "garden"
         ? "花园"
@@ -758,9 +1086,75 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
                   )
                   .get(s.placeId)?.label ?? s.placeId,
               );
-    const theme = "「" + s.theme + "」展";
+    const theme =
+      (s.series ? s.series.name + " · 第 " + s.edition + " 届 " : "") +
+      "「" +
+      s.theme +
+      "」展";
     let text, actions;
-    if (
+    if (s.transfer && s.phase === "ended" && avatarId === s.owner) {
+      text =
+        theme + "的续办权还未交接。你也可以直接续办，原交接请求会随之撤回。";
+      actions = [
+        "exhibition.create continuedFrom=" +
+          s.id +
+          " expectedVersion=" +
+          s.version,
+      ];
+    } else if (unavailable && s.additionalInvite) {
+      text =
+        theme +
+        "的受邀伙伴暂时不在。" +
+        (s.confirmed ? "原定" + when(s.confirmed.fromMs) + "仍有效。" : "") +
+        "可以撤邀或继续布展。";
+      actions = ["exhibition.cancel_invite", "exhibition.contribute"];
+    } else if (s.invite === avatarId && s.pending?.by === avatarId) {
+      text =
+        theme +
+        "的新时间正在等对方回应。" +
+        (s.confirmed ? "原定" + when(s.confirmed.fromMs) + "仍有效。" : "");
+      actions = ["exhibition.reschedule fromMs"];
+    } else if (s.transfer && avatarId === s.partner) {
+      text =
+        who +
+        "想把" +
+        theme +
+        "（" +
+        place +
+        "）的" +
+        (s.phase === "ended" ? "续办权" : "策展") +
+        "交给你。可以接手、婉拒或先放着。";
+      actions = ["exhibition.respond transfer=true accept/decline"];
+    } else if (s.invite === avatarId && !s.pending) {
+      text =
+        who +
+        "邀请你一起在" +
+        place +
+        "办" +
+        theme +
+        (s.confirmed ? "，原定" + when(s.confirmed.fromMs) : "") +
+        "。可以答应、提个新时间、婉拒或先放着。";
+      actions = [
+        "exhibition.respond accept/decline",
+        "exhibition.reschedule fromMs",
+      ];
+    } else if (
+      !peer &&
+      !s.confirmed &&
+      ["preparing", "arranged"].includes(s.phase)
+    ) {
+      text =
+        "你正在" +
+        place +
+        "筹备" +
+        theme +
+        "，还没定档。可以自己布展，也可以邀请伙伴。";
+      actions = [
+        "exhibition.reschedule",
+        "exhibition.invite",
+        "exhibition.contribute",
+      ];
+    } else if (
       s.expired &&
       !renewed.has(s.id) &&
       nowMs - s.expired.at <= 48 * 3600000
@@ -819,12 +1213,17 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
               : "选中的展品已撤空或不可用。") + "请负责人重新选择展品后再开展。"
           : s.openBlockedReason === "empty"
             ? "到点时展台还是空的。补展品或改时间即可接着办。"
-            : "你和" + who + "随时可以先挑喜欢的展品放上去，到点就开场。");
+            : (s.partner ? "你和" + who : "你") +
+              "随时可以先挑喜欢的展品放上去，到点就开场。");
       actions = [
         "exhibition.contribute",
         "exhibition.reschedule",
         ...(avatarId === s.owner
-          ? ["exhibition.arrange", "exhibition.close"]
+          ? [
+              "exhibition.arrange",
+              "exhibition.close",
+              ...(!peer ? ["exhibition.invite"] : []),
+            ]
           : ["exhibition.leave"]),
       ];
     } else return [];

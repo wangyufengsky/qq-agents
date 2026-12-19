@@ -165,6 +165,9 @@ function setup(t, { sponsor, rain, draft, thirdManager, run, subject } = {}) {
     publish,
     world,
     advance,
+    elapseWithoutSync(value) {
+      at = value;
+    },
     call,
     act,
     move,
@@ -5814,10 +5817,19 @@ test("an exhibition binds one authored library edition and rechecks its scope be
     title,
     text: "只在书里读到的句子",
   });
+  runtime.agent(c).subject.enabled = true;
+  runtime.agent(c).tools.push("story_circle");
+  await runtime.callTool(context(runtime, c, "@subject"), "story_circle", {
+    kind: "append",
+    bookId,
+    revision: 1,
+    text: "桥边的灯",
+    requestId: randomUUID(),
+  });
   const ending = await story({
     kind: "ending",
     bookId,
-    revision: 1,
+    revision: 2,
     text: "回家了",
   });
   const call = (agent, action, args) =>
@@ -5847,23 +5859,29 @@ test("an exhibition binds one authored library edition and rechecks its scope be
     bookId,
     endingId: ending.id,
     title,
-    revision: 1,
+    revision: 2,
     synopsis: "短篇",
   });
-  assert.equal((await contribute(b, edition)).status, "rejected");
+
   assert.equal(
     (await contribute(a, { ...edition, publishedAt: edition.publishedAt + 1 }))
       .status,
     "rejected",
   );
+  assert.equal((await contribute(b, edition)).status, "rejected");
   const added = await contribute(a, edition);
   assert.equal(added.status, "succeeded");
+  runtime.agent(c).tools.pop();
   const ctx = context(runtime, b, "@subject");
   const read = () => runtime.gaia.observeFor(b, ctx);
   const delivered = () =>
     runtime.callTool(ctx, "gaia_observe", { detail: "l1", focus: "society" });
   const entry = (await delivered()).society.exhibitions[0].entries[0];
   assert.equal(entry.title, title);
+  assert.equal(
+    entry.authorName,
+    [runtime.agent(a).name, runtime.agent(c).name].join("、"),
+  );
   assert.doesNotMatch(JSON.stringify(entry), /只在书里读到的句子/);
   const ready = await send(a, "arrange", added, {
     selection: [{ id: entry.id, required: true }],
@@ -5878,11 +5896,41 @@ test("an exhibition binds one authored library edition and rechecks its scope be
     JSON.stringify(runtime.gaia.observeFor(c).society.exhibitions),
     new RegExp(title),
   );
+  const data = {
+    entryId: entry.id,
+    title: "归航",
+    description: "夜色中亮起灯",
+  };
+  assert.equal((await send(c, "derive", opened, data)).status, "rejected");
+  const safe = t.mock.method(runtime, "assertSafeOutput");
+  const protectedSource = t.mock.method(
+    runtime.home.rooms,
+    "assertNoProtectedSource",
+  );
+  const derived = await send(b, "derive", opened, {
+    entryId: entry.id,
+    title: "归航",
+    description: "夜色中亮起灯",
+  });
+  assert.equal(derived.status, "succeeded");
+  assert.ok(protectedSource.mock.callCount() > 0);
+  for (const text of [data.title, data.description])
+    assert.ok(safe.mock.calls.some((call) => call.arguments[1] === text));
+  assert.equal(
+    read().society.items.find((x) => x.id === derived.target).work.derivedFrom
+      .originalAuthorName,
+    entry.authorName,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(read().society.items.find((x) => x.id === derived.target)),
+    /木桥旁的小船|只在书里读到的句子/,
+  );
   const before = read();
   f.world()
     .db.prepare("DELETE FROM habitat_story_books WHERE id=?")
     .run(bookId);
   assert.equal(runtime.gaia.sameLocalVisibility(ctx, before), false);
+  assert.equal((await send(b, "derive", opened, data)).status, "rejected");
   assert.doesNotMatch(JSON.stringify(read().society), new RegExp(title));
   assert.equal((await send(a, "close", opened)).phase, "ended");
   assert.doesNotMatch(JSON.stringify(read().society), new RegExp(title));
@@ -6206,6 +6254,44 @@ test("Continuum piggybacks on admitted subject and world turns and accepts a wor
   assert.equal(today()[0].phase, "preparing");
   f.advance(9100);
   assert.equal(today()[0].phase, "open");
+  const show = runtime.gaia.observeFor(a, context(runtime, a, "@world")).society
+    .exhibitions[0];
+  const transfer = await act(a, "@world", "transfer", {
+    target: show.id,
+    expectedVersion: show.version,
+  });
+  for (const entry of ["@subject", "@world"])
+    assert.match(opening(b, entry), /交给你/);
+  const taken = await act(b, "@subject", "respond", {
+    ...ref(transfer),
+    decision: "accept",
+    transfer: true,
+  });
+  const next = await act(b, "@world", "create", {
+    continuedFrom: show.id,
+    expectedVersion: taken.version,
+    seriesName: "夜游",
+  });
+  for (const entry of ["@subject", "@world"])
+    assert.match(opening(b, entry), /第 2 届.*还没定档/);
+  const dated = await act(b, "@subject", "reschedule", {
+    ...ref(next),
+    fromMs: 30000,
+  });
+  for (const entry of ["@subject", "@world"])
+    assert.match(opening(b, entry), /第 2 届.*已定/);
+  const invited = await act(b, "@world", "invite", {
+    ...ref(dated),
+    recipient: a,
+  });
+  for (const entry of ["@subject", "@world"])
+    assert.match(opening(a, entry), /邀请你.*第 2 届/);
+  await act(a, "@subject", "reschedule", { ...ref(invited), fromMs: 35000 });
+  for (const entry of ["@subject", "@world"]) {
+    const hint = opening(a, entry);
+    assert.match(hint, /等对方回应.*原定/);
+    assert.doesNotMatch(hint, /exhibition.contribute|exhibition.leave/);
+  }
   assert.doesNotMatch(
     JSON.stringify(today()),
     /不公开的内页|publishedAt|pending/,
@@ -6384,5 +6470,87 @@ for (const [arranged, manual] of [
         act(a, "respond", { decision: "decline" });
         visible(/已定档/);
       }
+    },
+  );
+
+for (const arriving of [false, true])
+  test(
+    "Guild first derive settles the ferry before checking visibility arriving=" +
+      arriving,
+    async (t) => {
+      const f = setup(t);
+      const { createSocietyItem } =
+        await import("../src/gaia/society-items.mjs");
+      const { requireActor, state } =
+        await import("../src/gaia/society-state.mjs");
+      const world = f.world();
+      saveAstralTopology(f.runtime, {
+        action: "connect",
+        from: "garden",
+        to: f.island,
+        requestId: randomUUID(),
+        route: {
+          kind: "sea-route",
+          requiresBoat: true,
+          travelSeconds: 3,
+          openWhen: "day",
+          toAnchorId: "pier",
+        },
+      });
+      f.advance(8 * HOUR);
+      const item = createSocietyItem(state(world), {
+        itemType: "memento",
+        owner: requireActor(world.db, a),
+      });
+      const doAct = (action, args) =>
+        f.runtime.gaia.societyActFor(
+          a,
+          { requestId: randomUUID(), action, ...args },
+          { conversation: "@world" },
+        );
+      const placed = doAct("item.place", {
+        target: item,
+        expectedVersion: 1,
+        placement: "public",
+      });
+      const draft = doAct("exhibition.create", {
+        placeId: "garden",
+        theme: "潮",
+        fromMs: 8 * HOUR + 1000,
+      });
+      const added = doAct("exhibition.contribute", {
+        target: draft.target,
+        expectedVersion: draft.version,
+        source: { kind: "item", id: item, version: placed.version },
+      });
+      assert.equal(added.status, "succeeded");
+      f.advance(8 * HOUR + 1000);
+      const show = f.runtime.gaia.observeFor(c, { conversation: "@world" })
+        .society.exhibitions[0];
+      assert.equal(show.phase, "open");
+      assert.equal((await f.move(c, f.island)).status, "running");
+      if (arriving) {
+        f.advance(8 * HOUR + 4001);
+        assert.equal((await f.move(c, "garden")).status, "running");
+      }
+      f.elapseWithoutSync(8 * HOUR + (arriving ? 7002 : 4001));
+      const result = f.runtime.gaia.societyActFor(
+        c,
+        {
+          requestId: randomUUID(),
+          action: "exhibition.derive",
+          target: show.id,
+          expectedVersion: show.version,
+          entryId: show.entries[0].id,
+          title: "帆",
+          description: "海风",
+        },
+        { conversation: "@world" },
+      );
+      assert.equal(
+        requireActor(world.db, c).place,
+        arriving ? "garden" : f.island,
+      );
+      assert.equal(result.status, arriving ? "succeeded" : "rejected");
     },
   );

@@ -2697,6 +2697,16 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
                 ? [
                     {
                       phase: "preparing",
+                      theme: "投稿记录",
+                      entries: [{ id: "mine", mine: true }],
+                    },
+                    {
+                      phase: "preparing",
+                      theme: "旧来源",
+                      entries: [{ available: false }],
+                    },
+                    {
+                      phase: "preparing",
                       theme: "<img src=x> 花展",
                       canRespond: true,
                       invited: true,
@@ -2705,13 +2715,21 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
                     {
                       phase: "open",
                       theme: "山海",
+                      vacantSlots: [1],
                       entries: [
                         {
                           available: true,
                           title: "<b>潮汐</b>",
+                          derivedFrom: { originalAuthorName: null },
+                          slot: 2,
+                          authorName: "海风",
                           required: false,
                         },
-                        { available: true, title: "未入选的稿件" },
+                        {
+                          available: true,
+                          title: "未入选的稿件",
+                          required: false,
+                        },
                       ],
                       opening: { joined: 2, capacity: 5 },
                     },
@@ -2749,6 +2767,17 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
             items:
               resident === "a"
                 ? [
+                    {
+                      kind: "derivative",
+                      id: "test-derivative",
+                      owned: true,
+                      placement: "stored",
+                      work: {
+                        name: "归帆",
+                        creatorName: "夕阳",
+                        derivedFrom: { originalAuthorName: "海风" },
+                      },
+                    },
                     {
                       kind: itemAfter ? "table" : "memento",
                       owned: true,
@@ -2817,7 +2846,25 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   assert.equal(await panel.getByText("共同照料 · 到场后可接受").count(), 1);
   assert.equal(await panel.getByText("<img src=x> 花展 · 受邀").count(), 1);
   assert.equal(
-    await panel.getByText("山海 · <b>潮汐</b> · 开幕活动 2/5 人").count(),
+    await panel.getByText("投稿记录 · 我的投稿", { exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await panel.getByText("旧来源 · 来源已变化", { exact: true }).count(),
+    1,
+  );
+  assert.doesNotMatch(
+    await panel.innerText(),
+    /灵感源自 null|灵感源自 undefined/,
+  );
+  assert.match(
+    await panel.innerText(),
+    /山海 · 开幕活动 2\/5 人\s*此处暂空 · 展品已收起\s*<b>潮汐<\/b> · 海风/,
+  );
+  assert.equal(
+    await panel
+      .getByText("归帆 · 夕阳（灵感源自 海风 的展品） · 已收起")
+      .count(),
     1,
   );
   assert.equal(await panel.getByText("往届展览").count(), 1);

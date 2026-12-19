@@ -9,7 +9,7 @@ import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import { buildNpcCardModel } from "./astral-npc-view.mjs";
 import { astralDiyPanel } from "./astral-diy-panel.mjs";
-import { todayHref } from "./astral-today.mjs";
+import { todayHref, showTitle, appendExhibits } from "./astral-today.mjs";
 import { openAstralGazette } from "./astral-gazette.mjs";
 import {
   byId,
@@ -642,16 +642,13 @@ export function createAstralPlace({
       placeView.exhibitionPanel.replaceChildren(
         element("h3", {}, "展场进度"),
         ...shows.map((show) =>
-          element(
-            show.quiet ? "small" : "p",
-            {},
-            [
-              show.theme,
-              show.statusLabel,
-              ...show.entries.map((e) => e.title ?? e.kind),
-            ]
-              .filter(Boolean)
-              .join(" · "),
+          appendExhibits(
+            element(
+              show.quiet ? "small" : "p",
+              {},
+              [showTitle(show), show.statusLabel].filter(Boolean).join(" · "),
+            ),
+            show,
           ),
         ),
       );
@@ -659,7 +656,7 @@ export function createAstralPlace({
     const subtitle = [
       ...shows
         .filter((s) => !s.quiet)
-        .map((s) => s.theme + " · " + s.statusLabel),
+        .map((s) => showTitle(s) + " · " + s.statusLabel),
       place.description,
       { offline: "房主离线", paused: "房主已暂停" }[place.ownerStatus],
       place.blueprint?.grid && place.season?.label,

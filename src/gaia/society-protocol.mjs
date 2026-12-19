@@ -32,6 +32,9 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     placeId: key.optional(),
     recipient: agent.optional(),
     renewedFrom: key.optional(),
+    continuedFrom: key.optional(),
+    seriesName: z.string().trim().min(1).max(80).optional(),
+    expectedVersion: target.expectedVersion.optional(),
     fromMs: slot.fromMs.optional(),
     expiresAtMs: slot.fromMs.optional(),
   }),
@@ -85,7 +88,16 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     opening: z.strictObject({ capacity, durationMs }).optional(),
   }),
   existing("exhibition.transfer"),
-  existing("exhibition.leave"),
+  existing("exhibition.leave").extend({
+    keepContributions: z.boolean().optional(),
+  }),
+  existing("exhibition.invite").extend({ recipient: agent }),
+  existing("exhibition.cancel_invite"),
+  existing("exhibition.derive").extend({
+    entryId: key,
+    title: z.string().trim().min(1).max(80),
+    description: z.string().trim().min(1).max(500),
+  }),
   existing("exhibition.close"),
   z.strictObject({
     ...base,

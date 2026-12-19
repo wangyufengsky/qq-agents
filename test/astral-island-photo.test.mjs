@@ -2589,3 +2589,61 @@ test("the board wall and print show real pixels, signed backs and revocation on 
   assert.deepEqual(errors, []);
   assert.ok([...runtime.transports.values()].every((v) => !v.sent.length));
 });
+
+test("Guild photo publication revocation hides the exhibit but preserves independent text", async (t) => {
+  const { storeGatheringCapture } =
+    await import("../src/home/astral-gazette.mjs");
+  const { runtime, ctx, world, placeId, reader } = await cameraFixture(t);
+  const photo = image(
+    await homeSceneView(
+      runtime,
+      ctx,
+      { ...args, souvenir: true },
+      async () => png,
+    ),
+  );
+  const id = storeGatheringCapture(world.db, {
+    owner: ctx.agentId,
+    generation: runtime.home.generation(ctx.agentId),
+    mediaId: photo.mediaId,
+    place: placeId,
+    group: { cycle: 1, at: 100, members: [ctx.agentId, reader.agentId] },
+  });
+  world.db
+    .prepare("UPDATE astral_gathering_photos SET published=1 WHERE id=?")
+    .run(id);
+  const run = (who, action, prior, params) =>
+    runtime.gaia.societyActFor(
+      who.agentId,
+      {
+        requestId: randomUUID(),
+        action: "exhibition." + action,
+        ...(prior && { target: prior.target, expectedVersion: prior.version }),
+        ...params,
+      },
+      { conversation: "@world" },
+    );
+  const draft = run(ctx, "create", null, { placeId, theme: "海岛" });
+  const added = run(ctx, "contribute", draft, {
+    source: { kind: "photo", id },
+  });
+  assert.equal(added.status, "succeeded");
+  const view = (who) =>
+    runtime.gaia.observeFor(who.agentId, { conversation: "@world" }).society;
+  const entryId = view(ctx).exhibitions[0].entries[0].id;
+  const arranged = run(ctx, "arrange", added, {
+    selection: [{ id: entryId, required: true }],
+  });
+  const opened = run(ctx, "open", arranged);
+  const data = { entryId, title: "灯塔", description: "海上的星星" };
+  const made = run(reader, "derive", opened, data);
+  assert.equal(made.status, "succeeded");
+  runtime.agent(ctx.agentId).home.publishing = false;
+  const after = view(reader);
+  assert.deepEqual(after.exhibitions[0].vacantSlots, [1]);
+  assert.deepEqual(after.exhibitions[0].entries, []);
+  assert.equal(run(reader, "derive", opened, data).status, "rejected");
+  const work = after.items.find((i) => i.id === made.target).work;
+  assert.equal(work.name, "灯塔");
+  assert.ok(!JSON.stringify(work).includes(photo.mediaId));
+});

@@ -761,6 +761,7 @@ test("Continuum paired restore reconstructs the latest deadline and consumes it 
   const draft = societyAct(f.kernel, "agent-a", {
     action: "exhibition.create",
     theme: "晚星",
+    seriesName: "群星",
     placeId: "garden",
     recipient: "agent-b",
     requestId: "create",
@@ -837,6 +838,93 @@ test("Continuum paired restore reconstructs the latest deadline and consumes it 
   const [show] = societyView(reopened, "agent-b").exhibitions;
   assert.equal(show.phase, "open");
   assert.equal(show.version, 4);
+  assert.equal(show.series.name, "群星");
+  assert.equal(show.entries[0].slot, 1);
+  const work = societyAct(reopened, "agent-b", {
+    action: "exhibition.derive",
+    requestId: "derive",
+    target: show.id,
+    expectedVersion: show.version,
+    entryId: show.entries[0].id,
+    title: "远星",
+    description: "灯火",
+  });
+  assert.equal(work.status, "succeeded");
+  const gone = societyAct(reopened, "agent-a", {
+    action: "exhibition.withdraw",
+    target: show.id,
+    expectedVersion: show.version,
+    requestId: "remove",
+    contributionId: show.entries[0].id,
+  });
+  assert.equal(gone.status, "succeeded");
+  const offer = societyAct(reopened, "agent-a", {
+    action: "exhibition.transfer",
+    target: show.id,
+    expectedVersion: gone.version,
+    requestId: "handover",
+  });
+  const taken = societyAct(reopened, "agent-b", {
+    action: "exhibition.respond",
+    target: show.id,
+    expectedVersion: offer.version,
+    requestId: "take",
+    decision: "accept",
+    transfer: true,
+  });
+  assert.equal(taken.status, "succeeded");
+  const next = societyAct(reopened, "agent-b", {
+    action: "exhibition.create",
+    requestId: "second",
+    continuedFrom: show.id,
+    expectedVersion: taken.version,
+    fromMs: 7000,
+  });
+  assert.equal(next.status, "succeeded");
+  const again = f.file("again"),
+    copy = f.file("copy");
+  await createGaiaCheckpoint({
+    world: path.join(destination, "gaia.sqlite"),
+    memory: path.join(destination, "memory.sqlite"),
+    destination: again,
+  });
+  await restoreGaiaCheckpoint({ source: again, destination: copy });
+  const recovered = f.keep(
+    new WorldKernel(path.join(copy, "gaia.sqlite"), { clock: () => 4000 }),
+  );
+  const view = societyView(recovered, "agent-b");
+  assert.deepEqual(
+    view.exhibitions.find((x) => x.id === show.id).vacantSlots,
+    [1],
+  );
+  assert.equal(view.items.find((x) => x.id === work.target).work.name, "远星");
+  assert.equal(view.exhibitions[0].edition, 2);
+  assert.equal(view.exhibitions[0].owner, true);
+  const displayed = societyAct(recovered, "agent-b", {
+    action: "item.place",
+    target: work.target,
+    expectedVersion: work.version,
+    requestId: "display",
+    placement: "public",
+  });
+  const submitted = societyAct(recovered, "agent-b", {
+    action: "exhibition.contribute",
+    target: next.target,
+    expectedVersion: next.version,
+    requestId: "submit",
+    source: { kind: "item", id: work.target, version: displayed.version },
+  });
+  assert.equal(submitted.status, "succeeded");
+  assert.equal(
+    recovered.db
+      .prepare("SELECT due_ms FROM society_exhibition_schedules")
+      .get().due_ms,
+    7000,
+  );
+  recovered.advance(8000);
+  const encore = societyView(recovered, "agent-b").exhibitions[0];
+  assert.equal(encore.phase, "open");
+  assert.equal(encore.entries[0].derivedFrom.originalAuthorName, "agent-a");
   assert.equal(
     reopened.db
       .prepare(

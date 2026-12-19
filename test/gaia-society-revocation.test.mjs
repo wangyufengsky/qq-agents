@@ -169,3 +169,45 @@ test("removing a pending gift donor from current Gaia eligibility prevents owner
   assert.equal(f.item(a, item.id).reserved, false);
   assert.equal(f.item(a, item.id).owned, true);
 });
+
+test("Guild retired contributor temporarily vacates one slot without revoking the derivative", (t) => {
+  const f = worldFixture(t);
+  privateActivity(f);
+  const ref = (x) => ({ target: x.id ?? x.target, expectedVersion: x.version });
+  const item = f.item(a);
+  const placed = f.act(a, "item.place", { ...ref(item), placement: "public" });
+  const draft = f.act(a, "exhibition.create", {
+    theme: "夏夜",
+    placeId: "garden",
+  });
+  const added = f.act(a, "exhibition.contribute", {
+    ...ref(draft),
+    source: { kind: "item", id: item.id, version: placed.version },
+  });
+  const view = () => societyView(f.world, c).exhibitions[0];
+  const entryId = societyView(f.world, a).exhibitions[0].entries[0].id;
+  const arranged = f.act(a, "exhibition.arrange", {
+    ...ref(added),
+    selection: [{ id: entryId, required: true }],
+  });
+  const open = f.act(a, "exhibition.open", ref(arranged));
+  const args = {
+    ...ref(open),
+    entryId,
+    title: "夏风",
+    description: "夜晚的风",
+  };
+  const made = f.act(c, "exhibition.derive", args);
+  assert.equal(made.status, "succeeded");
+  const active = f.world.db.prepare(
+    "UPDATE avatars SET resident_active=? WHERE agent_id=?",
+  );
+  active.run(0, a);
+  assert.deepEqual(view().entries, []);
+  assert.deepEqual(view().vacantSlots, [1]);
+  assert.equal(f.act(c, "exhibition.derive", args, [b, c]).status, "rejected");
+  assert.equal(f.item(c, made.target).work.name, "夏风");
+  active.run(1, a);
+  assert.equal(view().entries[0].slot, 1);
+  assert.deepEqual(view().vacantSlots, []);
+});

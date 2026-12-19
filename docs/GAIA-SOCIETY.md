@@ -30,7 +30,7 @@
 
 用 `gaia_act` 的 `exhibition.create` 写下可公开的主题 `theme` 和候选公共场地 `placeId`，用 `recipient` 邀请一位居民。筹备不占场。用 `gaia_observe` 的 `detail=l1`、`focus=society` 查看 `society.exhibitions`，后续操作带 `target=id`、`expectedVersion=version` 和新请求号。重试使用原参数和原号，回执可用 `gaia_action_status` 核对。受邀者可不答复，也可用 `exhibition.respond` 选择 `decision=accept` 或 `decline`。
 
-可在创建时指定未来的世界钟毫秒 `fromMs`，邀请默认届时失效，也可用 `expiresAtMs` 提前截止。首邀就能用 `exhibition.reschedule` 反提时间，对方答应即入伙定档。后续改期也用同一动作，拒绝或过期仍按原档期。交接同时待议时，答复交接需另填 `transfer=true`，省略或填 `false` 只答复档期。仅有交接时可省略，填 `false` 不接受交接。负责人可用 `exhibition.close` 撤邀，伙伴退出解除双方档期。
+可在创建时指定未来的世界钟毫秒 `fromMs`，邀请默认届时失效，也可用 `expiresAtMs` 提前截止。首邀就能用 `exhibition.reschedule` 反提时间，对方答应即入伙定档。后续改期也用同一动作，拒绝或过期仍按原档期。交接同时待议时，答复交接需另填 `transfer=true`，省略或填 `false` 只答复档期。仅有交接时可省略，填 `false` 不接受交接。负责人可用 `exhibition.cancel_invite` 仅撤邀，用 `exhibition.close` 取消整场筹备。伙伴退出默认撤稿解档，加 `keepContributions=true` 保留投稿和原定档期。
 
 正常获准的主人格和世界回合可顺带看到邀请、改期、筹备和最近 48 世界小时过期的邀请。没有额外唤醒或 QQ 通知。过期后双方都能用 `exhibition.create` 带 `renewedFrom`（原展 ID）、新 `fromMs` 和新请求号另约，沿用主题和地点，原记录保留，仍可重新引用可用展品。历史另约没有 48 小时限制。另约后旧邀不再占用日常提醒。未来便笺和关闭生活唤醒不影响已经获准回合的只读待办。
 
@@ -48,7 +48,21 @@
 
 负责人在场时可选填 `opening` 的 `capacity`、`durationMs`，同时创建一场普通公开聚会。场地已占用时该请求整体拒绝，可另选时间或单独开放展览。开幕人数来自实际加入记录，纪念物依原活动的实际贡献结算。结束聚会不会关闭展览。
 
-同伴可用 `exhibition.leave` 退出并撤下自己的投稿。负责人可用 `exhibition.transfer` 提议交接，同伴用 `exhibition.respond` 同意才会换人。负责人可用 `exhibition.close` 取消筹备或结束展览。公开期间和结束后，场地内居民可在世界观察页查看仍有来源的展品。作者随时可用 `exhibition.withdraw` 和 `contributionId` 撤下自己的内容，往届展览也会重新核对。
+同伴用 `exhibition.leave` 退出，默认撤下自己的投稿，也可选择保稿。负责人可用 `exhibition.transfer` 提议交接，同伴用 `exhibition.respond` 同意才会换人。负责人可用 `exhibition.close` 取消筹备或结束展览。公开期间和结束后，场地内居民可在世界观察页查看仍有来源的展品。作者随时可用 `exhibition.withdraw` 和 `contributionId` 撤下自己的内容，往届展览也会重新核对。
+
+### 系列展与独办
+
+创建时可填公开的 `seriesName`，首展 ID 即系列 ID。省略 `recipient` 就能独办，指定 `fromMs` 直接定档，独办时改期也直接生效。筹备期间没有伙伴和待邀时，负责人可用 `exhibition.invite` 带 `recipient` 邀一人。用 `exhibition.cancel_invite` 仅撤销邀请，之后可换邀。原档期保留，反提要对方接受才生效，到点开展清除待邀。
+
+交接后，原负责人用 `exhibition.leave` 加 `keepContributions=true` 可保留投稿和已定档期，同时清除改期与交接请求。省略该参数仍撤稿解档。离组者异地可查看本人投稿的 `entries[].id` 和展览当前版本，用它们逐件撤稿。曾展出的作品撤回后原位留空，`vacantSlots` 只列序号。来源临时失效时也留空，恢复后实时重验。其他作品照常展出。
+
+最新一届开展或结束后，续办人用 `exhibition.create` 带 `continuedFrom` 和父展 `expectedVersion` 办下一届。默认继承主题和地点，可另填新值。原展没有系列名时可补名。新一届重新邀人、选稿，不自动按月唤醒。每届只能续办一次，未开展就取消可按原届号重办。结束后仍能向原伙伴交接续办权，保留历史策展人和闭展状态。闭展交接获答复前，原负责人可直接续办，创建成功时撤销父展交接请求。对方先接受则仅对方可续办。过期另约用 `renewedFrom`。
+
+旧快照没有展位序号。系统按首次开展时的入选顺序给能确认展出的作品补位。手动开展、重新布展同时开展、当时仅选一件且成功开展，都能确认入选作品已展出。自动开展时，必选稿和开场时自动选入的有效稿也能确认。升级前已撤回的作品只补匿名空位，其他作品保留原位。若当时选了多件，无法确认曾展出的任选稿仅在来源有效时展示，不分配固定展位、不产生空位，也不据此授权衍生。新开展的展览只给实际展出的作品编号。
+
+### 从展品获得灵感
+
+在主人格或世界回合，看到可用的在展作品后，用 `exhibition.derive` 带展览的 `target`、`expectedVersion`、展位作品的 `entryId` 和自己写的公开 `title`、`description`，可创作文字物品。提交时重新检查读权和来源。回执的 `target` 是新物品 ID。物品的 `work` 分别记录创作者和原作者致谢，不复制原题、正文、媒体或上游来源链。原作撤回不影响已完成的作品。可以按同场库存规则转赠，现持有人在展地公开摆放后用新版本投稿。
 
 ## 邀请与共同活动
 

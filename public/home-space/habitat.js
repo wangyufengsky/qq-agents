@@ -74,6 +74,15 @@ function creationDetail(state, placement) {
   return placement === "public" ? "公开放置" : "已收起";
 }
 
+function societyItemLabel(item, work) {
+  if (!item.work) return work?.label || communityName(item.kind);
+  const credit = item.work.derivedFrom?.originalAuthorName;
+  return (
+    [item.work.name, item.work.creatorName].filter(Boolean).join(" · ") +
+    (credit ? "（灵感源自 " + credit + " 的展品）" : "")
+  );
+}
+
 function showCommunity(view, element, content) {
   const community = view.society;
   if (!community) return;
@@ -92,7 +101,8 @@ function showCommunity(view, element, content) {
   function section(title, rows) {
     if (!rows.length) return;
     const list = element("ul");
-    for (const row of rows) list.append(element("li", row));
+    for (const row of rows)
+      list.append(typeof row === "string" ? element("li", row) : row);
     content.append(element("h4", title), list);
   }
   section(
@@ -115,7 +125,15 @@ function showCommunity(view, element, content) {
       exhibitions
         .filter((show) => phases.includes(show.phase))
         .map((show) => {
-          const labels = [show.theme];
+          const labels = [
+            show.series
+              ? show.series.name +
+                " · 第 " +
+                show.edition +
+                " 届 · " +
+                show.theme
+              : show.theme,
+          ];
           if (show.statusLabel && !show.pending) labels.push(show.statusLabel);
           if (show.expiredAtMs !== undefined)
             labels.push("邀请已过期 · 可另约");
@@ -135,13 +153,50 @@ function showCommunity(view, element, content) {
             labels.push("已布展");
           if (show.phase === "canceled" && show.expiredAtMs === undefined)
             labels.push("已取消");
+          const row = element("li");
+          const exhibited = show.phase === "open" || show.phase === "ended";
+          const slots = (show.vacantSlots ?? []).map((slot) => ({
+            slot,
+            vacant: true,
+          }));
           for (const entry of show.entries) {
-            if (
-              (show.phase === "open" || show.phase === "ended") &&
-              entry.required === undefined
-            )
+            if (entry.mine && entry.available === undefined)
+              labels.push("我的投稿");
+            else if (!exhibited || entry.slot || entry.legacyVisible)
+              slots.push(entry);
+          }
+          for (const entry of slots.sort(
+            (a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity),
+          )) {
+            if (entry.vacant) {
+              const gap = element("span", "此处暂空 · 展品已收起");
+              gap.style.opacity = "0.65";
+              row.append(element("br"), gap);
               continue;
-            if (!entry.available) labels.push("来源已变化");
+            }
+            if (exhibited) {
+              if (!entry.available) continue;
+              row.append(
+                element("br"),
+                entry.restricted
+                  ? "仅限书房查看"
+                  : entry.atVenue
+                    ? "到场可见"
+                    : [
+                        entry.title ?? communityName(entry.kind),
+                        entry.authorName,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") +
+                      (entry.derivedFrom?.originalAuthorName
+                        ? "（灵感源自 " +
+                          entry.derivedFrom.originalAuthorName +
+                          " 的展品）"
+                        : ""),
+              );
+              continue;
+            }
+            if (entry.available === false) labels.push("来源已变化");
             else if (entry.restricted) labels.push("仅限书房查看");
             else if (entry.atVenue) labels.push("到场可见");
             else
@@ -158,7 +213,8 @@ function showCommunity(view, element, content) {
                 show.opening.capacity +
                 " 人",
             );
-          return labels.join(" · ");
+          row.prepend(labels.join(" · "));
+          return row;
         }),
     );
   }
@@ -208,7 +264,7 @@ function showCommunity(view, element, content) {
       )
       .map((item) => {
         const work = works.get(item.id);
-        const label = work?.label || communityName(item.kind);
+        const label = societyItemLabel(item, work);
         const detail = item.loaned
           ? item.kind === "flower-stand"
             ? "野花展借用中"
@@ -227,7 +283,7 @@ function showCommunity(view, element, content) {
     "共用物品",
     shared.map((item) => {
       const work = works.get(item.id);
-      const label = work?.label || communityName(item.kind);
+      const label = societyItemLabel(item, work);
       const detail =
         item.useLimit > 0
           ? "使用中 " + item.occupied + "/" + item.useLimit

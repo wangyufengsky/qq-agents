@@ -169,7 +169,13 @@ export function gaiaTool(runtime, ctx, name, args) {
     if (social.success) {
       if (social.data.action === "exhibition.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
+        if (social.data.seriesName)
+          runtime.assertSafeOutput(ctx, social.data.seriesName);
         if (social.data.theme) runtime.assertSafeOutput(ctx, social.data.theme);
+      } else if (social.data.action === "exhibition.derive") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, social.data.title);
+        runtime.assertSafeOutput(ctx, social.data.description);
       }
       return sourcedOutput(
         runtime,
