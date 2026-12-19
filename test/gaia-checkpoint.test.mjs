@@ -1001,3 +1001,61 @@ test("Forge paired recovery keeps two displays independent of a deleted template
     );
   }
 });
+
+test("Genesis paired recovery resumes distinct human and avatar runs", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { societyAct } = await import("../src/gaia/society.mjs");
+  const { adminHallGame } = await import("../src/gaia/hall-games.mjs");
+  const f = fixture(t);
+  let world = f.kernel;
+  world.setupCommunity();
+  world.bindAvatar("agent-a", "generation-a");
+  const { target } = societyAct(world, "agent-a", {
+    action: "game.create",
+    requestId: "new",
+    ...hunt,
+  });
+  const ai = (params) =>
+    societyAct(world, "agent-a", {
+      action: "game.play",
+      target,
+      gameVersion: 1,
+      ...params,
+    });
+  const human = (params) =>
+    adminHallGame(
+      {
+        config: {},
+        maintenance: { snapshot: () => ({}) },
+        gaia: { publicWorld: () => world },
+      },
+      { gameId: target, gameVersion: 1, ...params },
+    );
+  const runs = [ai, human].map(
+    (play) => play({ requestId: "begin", operation: "start" }).runId,
+  );
+  assert.notEqual(...runs);
+  const source = f.file("checkpoint"),
+    destination = f.file("restored");
+  await createGaiaCheckpoint({
+    world: f.world,
+    memory: f.memory,
+    destination: source,
+  });
+  await restoreGaiaCheckpoint({ source, destination });
+  world = f.keep(
+    new WorldKernel(path.join(destination, "gaia.sqlite"), {
+      clock: () => 100,
+    }),
+  );
+  for (const play of [ai, human])
+    assert.equal(
+      play({
+        requestId: "resume",
+        runId: runs.shift(),
+        operation: "inspect",
+        clueId: "lamp",
+      }).game.clues[0].text,
+      "hidden-lamp",
+    );
+});

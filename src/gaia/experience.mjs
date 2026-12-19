@@ -1,4 +1,5 @@
 // @ts-check
+import { gameDelivery } from "./society-role.mjs";
 import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
 import {
@@ -571,6 +572,8 @@ function stageExperiences(
   const expected = structuredClone(projection);
   const history = facts.map((fact) => {
     const entry = societyExperience(fact);
+    if (fact.type === "society.game.solved" && fact.relation === "participant")
+      entry.body = "我在展厅解开了全部谜题，寻宝通关了。";
     if (
       fact.type === "society.item.used" &&
       projection.action === "item.use" &&
@@ -599,7 +602,7 @@ function stageExperiences(
       return false;
     }
   };
-  runtime.stageToolOutput(ctx, projection, [
+  const variants = [
     {
       value: projection,
       expected,
@@ -698,6 +701,9 @@ function stageExperiences(
         return true;
       },
     },
+  ];
+  runtime.stageToolOutput(ctx, projection, [
+    ...gameDelivery(runtime, ctx, variants[0]),
     { value: { status: "withheld" } },
   ]);
   return projection;

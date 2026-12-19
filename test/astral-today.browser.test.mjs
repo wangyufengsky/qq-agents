@@ -1,4 +1,4 @@
-/* global document, window */
+/* global document, window, getComputedStyle */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
@@ -447,4 +447,78 @@ test("Forge displays two independent pieces and routes each to its own history",
       .waitFor();
     assert.ok(page.url().endsWith("#today/item/" + encodeURIComponent(id)));
   }
+});
+
+test("Genesis visitor explores, solves, replays and suspends in the hall", async (t) => {
+  const browser = await browserFor(t);
+  if (!browser) return;
+  const { runtime, db, read } = setup(t);
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const place = runtime.gaia.worldFor("agent-0").observe("agent-0").place.id;
+  runtime.gaia.societyActFor("agent-0", {
+    action: "game.create",
+    requestId: "new",
+    ...hunt,
+    puzzles: [
+      ...hunt.puzzles,
+      {
+        id: "star",
+        prompt: "哪颗星？",
+        choices: ["北星", "南星"],
+        correctAnswer: "北星",
+      },
+    ],
+  });
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 1200, height: 850 },
+  });
+  page.setDefaultTimeout(30000);
+  await page.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  await page.goto(base + "/home-space/#place/" + place);
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("进入游玩");
+  const dialog = page.getByRole("dialog", { name: "展厅寻宝" });
+  assert.notEqual(
+    await dialog.evaluate((node) => getComputedStyle(node).backgroundColor),
+    "rgba(0, 0, 0, 0)",
+  );
+  assert.doesNotMatch(await dialog.innerText(), /secret-|hidden-/);
+  await click("查看线索 · 木匣");
+  await dialog.getByText(/先去看看/).waitFor();
+  await click("查看线索 · 小灯");
+  await dialog.getByText(/hidden-lamp/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /secret-|hidden-box/);
+  await click("查看线索 · 木匣");
+  await dialog.getByText(/hidden-box/).waitFor();
+  const input = dialog.getByRole("textbox");
+  await input.fill("wrong-marker");
+  await click("试试看");
+  await dialog.getByText(/差一点/).waitFor();
+  await input.fill("secret-moon");
+  await page.waitForResponse((r) => r.url().includes("/api/gaia/astral-world"));
+  assert.equal(await input.inputValue(), "secret-moon");
+  await click("试试看");
+  await dialog.getByText(/已解开/).waitFor();
+  await click("北星");
+  await dialog.getByText(/secret-ending/).waitFor();
+  assert.match(JSON.stringify(read()), /展厅寻宝通关/);
+  await click("重玩一局");
+  await dialog.getByRole("textbox").waitFor();
+  await click("回到展厅");
+  await click("暂时停用");
+  await click("恢复开放");
+  await click("接着玩");
+  await dialog.getByRole("textbox").waitFor();
+  assert.doesNotMatch(
+    JSON.stringify(db.prepare("SELECT * FROM hall_game_human_requests").all()),
+    /secret-|hidden-|wrong-marker|acceptedAnswers/,
+  );
 });

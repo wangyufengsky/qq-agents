@@ -443,3 +443,109 @@ test("shared history follows both participant records at delivery without blocki
   });
   assert.equal(other.status, "succeeded");
 });
+
+test("Genesis resident discovers and solves, with safe history and isolated delivery revocation", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { adminHallGame } = await import("../src/gaia/hall-games.mjs");
+  const { worldEventPage } = await import("../src/gaia/event-page.mjs");
+  const { astralToday, todayQuery } =
+    await import("../src/gaia/astral-today.mjs");
+  const { runtime, store } = fixture(t, { cfg: configuration() });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  const world = runtime.gaia.boundWorld(first),
+    owner = context(runtime, first),
+    player = context(runtime, second);
+  const create = (requestId) =>
+    runtime.callTool(owner, "gaia_act", {
+      action: "game.create",
+      requestId,
+      ...hunt,
+    });
+  const { target } = await create("hunt");
+  const other = await create("other");
+  assert.equal(
+    (await runtime.callTool(owner, "gaia_observe", { gameDraft: target }))
+      .definition.ending,
+    hunt.ending,
+  );
+  await assert.rejects(
+    runtime.callTool(player, "gaia_observe", { gameDraft: target }),
+  );
+  const brief = await runtime.callTool(player, "gaia_observe", {
+    detail: "l0",
+  });
+  assert.deepEqual(Object.keys(brief.seen.games[0]).sort(), [
+    "id",
+    "progress",
+    "status",
+    "title",
+  ]);
+  const detail = { detail: "l1", focus: "society" };
+  const view = await runtime.callTool(player, "gaia_observe", detail);
+  const start = view.society.games[0].availableActions[0];
+  const act = (requestId, params) =>
+    runtime.callTool(player, "gaia_act", { ...start, requestId, ...params });
+  const result = await act("begin", {});
+  assert.doesNotMatch(
+    JSON.stringify([view, result]),
+    /hidden-|secret-|acceptedAnswers/,
+  );
+  const { runId } = result;
+  for (const clueId of ["lamp", "box"])
+    await act(clueId, { runId, operation: "inspect", clueId });
+  const solve = (answer) =>
+    act(answer === "wrong-marker" ? "guess" : "finish", {
+      runId,
+      operation: "solve",
+      puzzleId: "moon",
+      answer,
+    });
+  assert.match((await solve("wrong-marker")).feedback, /差一点/);
+  for (let i = 0; i < 2; i++)
+    assert.equal((await solve("secret-moon")).game.ending, hunt.ending);
+  const staged = await runtime.callTool(player, "gaia_observe", detail, {
+    deferInput: true,
+  });
+  adminHallGame(runtime, {
+    gameId: target,
+    operation: "disable",
+    requestId: "hide",
+  });
+  const replay = await runtime.callTool(player, "gaia_action_status", {
+    requestId: "finish",
+  });
+  assert.equal(replay.societyFact.type, "society.game.solved");
+  assert.equal(replay.game, undefined);
+  const delivered = await finalize(runtime, player, staged);
+  const scene = JSON.parse(delivered.wire);
+  assert.deepEqual(
+    scene.society.games.map((g) => g.id),
+    [other.target],
+  );
+  assert.ok(scene.society.exhibitions);
+  assert.equal(
+    runtime.commitToolOutput(player, delivered.receipt, delivered.wire),
+    true,
+  );
+  const rows = historyRows(store, second);
+  assert.equal(
+    rows.filter((x) => x.societyFact.type === "society.game.solved").length,
+    1,
+  );
+  const history = [
+    runtime.gaia.societyEventsFor(second, 0, 100),
+    runtime.gaia.personalHistory(second, {}),
+    worldEventPage(world.db, 0, 1000),
+    astralToday(runtime, todayQuery.parse({})),
+    rows,
+    scene,
+    ...["avatar_receipts", "hall_game_human_requests"].map((table) =>
+      world.db.prepare("SELECT * FROM " + table).all(),
+    ),
+  ];
+  assert.doesNotMatch(
+    JSON.stringify(history),
+    /secret-|hidden-|acceptedAnswers|wrong-marker/,
+  );
+});

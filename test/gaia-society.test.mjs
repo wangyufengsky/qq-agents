@@ -2146,3 +2146,115 @@ test("Forge bulk templates leave drafts for local use and exhibition invitations
       action,
     );
 });
+
+test("Genesis validates definitions, isolates versions, runs and author privileges", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { adminHallGame, hallGames, editGame } =
+    await import("../src/gaia/hall-games.mjs");
+  const { openWorldDatabase } = await import("../src/gaia/storage.mjs");
+  const f = fixture(t);
+  const human = (operation, params = {}) =>
+    adminHallGame(
+      {
+        config: {},
+        maintenance: { snapshot: () => ({}) },
+        gaia: { publicWorld: () => f.world },
+      },
+      { gameId: target, operation, requestId: randomUUID(), ...params },
+    );
+  for (const patch of [
+    { clues: [{ ...hunt.clues[0], requiresClueId: "lamp" }] },
+    { puzzles: [{ ...hunt.puzzles[0], choices: ["a", "b"] }] },
+    { clues: [hunt.clues[0], hunt.clues[0]] },
+    { puzzles: [{ ...hunt.puzzles[0], requiresClues: ["none"] }] },
+  ])
+    rejected(
+      f.act(owner, "game.create", { ...hunt, ...patch }),
+      "GAIA_ACTION_INVALID",
+    );
+  const { target } = succeeded(f.act(owner, "game.create", hunt));
+  const db = f.world.db;
+  assert.throws(() => editGame(db, f.world.observe(guest).avatar.id, target));
+  const play = (operation, params = {}) =>
+    f.act(guest, "game.play", { operation, target, gameVersion: 1, ...params });
+  const { runId } = succeeded(play("start"));
+  const h = succeeded(human("start", { gameVersion: 1, requestId: "same" }));
+  assert.notEqual(h.runId, runId);
+  assert.equal(
+    human("start", { gameVersion: 1, requestId: "same" }).runId,
+    h.runId,
+  );
+  assert.throws(
+    () => human("start", { gameVersion: 2, requestId: "same" }),
+    /CONFLICT/,
+  );
+  assert.match(play("inspect", { runId, clueId: "box" }).feedback, /小灯/);
+  assert.equal(
+    play("inspect", { runId, clueId: "lamp" }).game.clues[0].text,
+    "hidden-lamp",
+  );
+  assert.doesNotMatch(JSON.stringify(human("read")), /hidden-|secret-/);
+  const humanRun = { gameVersion: 1, runId: h.runId };
+  succeeded(human("inspect", { ...humanRun, clueId: "lamp" }));
+  succeeded(human("disable"));
+  rejected(human("reset", humanRun), "GAIA_TARGET_UNAVAILABLE");
+  rejected(play("reset", { runId }), "GAIA_TARGET_UNAVAILABLE");
+  assert.equal(human("read").game.progress.state, "playing");
+  rejected(
+    f.act(owner, "game.update", {
+      target,
+      expectedVersion: 2,
+      status: "active",
+    }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  succeeded(human("enable"));
+  const resumed = succeeded(human("inspect", { ...humanRun, clueId: "box" }));
+  assert.equal(resumed.game.progress.found, 2);
+  const answer = {
+    ...humanRun,
+    requestId: "finish",
+    puzzleId: "moon",
+    answer: "secret-moon",
+  };
+  for (let i = 0; i < 2; i++)
+    assert.equal(succeeded(human("solve", answer)).game.ending, hunt.ending);
+  assert.equal(
+    db
+      .prepare("SELECT count(*) n FROM events WHERE type='society.game.solved'")
+      .get().n,
+    1,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(db.prepare("SELECT * FROM hall_game_human_requests").all()),
+    /hidden-|secret-|acceptedAnswers/,
+  );
+  assert.equal(f.view(guest).games[0].progress.found, 1);
+  const updated = succeeded(
+    f.act(owner, "game.update", { target, expectedVersion: 3, ending: "新版" }),
+  );
+  assert.equal(updated.gameVersion, 2);
+  assert.match(play("start", { runId }).feedback, /重开/);
+  const reset = succeeded(play("reset", { gameVersion: 2, runId }));
+  assert.notEqual(reset.runId, runId);
+  rejected(
+    play("inspect", { gameVersion: 2, runId, clueId: "lamp" }),
+    "GAIA_VERSION_CONFLICT",
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  db.exec(
+    "DROP TABLE hall_game_runs;DROP TABLE hall_game_human_requests;DROP TABLE hall_games",
+  );
+  const old = openWorldDatabase(f.file, { readOnly: true });
+  try {
+    assert.deepEqual(hallGames(old, "garden"), []);
+  } finally {
+    old.close();
+  }
+  f.restart();
+  assert.equal(
+    f.world.db.prepare("PRAGMA user_version").get().user_version,
+    11,
+  );
+  assert.deepEqual(f.view(guest).games, []);
+});

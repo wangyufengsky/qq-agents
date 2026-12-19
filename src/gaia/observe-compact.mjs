@@ -291,7 +291,7 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{games?:any[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
   const works = society?.items
@@ -320,6 +320,14 @@ export function compactAstralObservation(
       ...(counterTrace && { counterTrace }),
     },
     seen: {
+      ...(society?.games?.length && {
+        games: society.games.map(({ id, title, status, progress }) => ({
+          id,
+          title,
+          status,
+          progress,
+        })),
+      }),
       ...(works?.length && { works }),
       residents: (view.residents ?? [])
         .slice(0, 4)

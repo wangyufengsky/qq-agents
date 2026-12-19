@@ -6869,3 +6869,108 @@ test("Forge protected context can inherit, replay and narrow sharing without sub
     /GAIA_REQUEST_CONFLICT/,
   );
 });
+
+test("Genesis HTTP enforces admin and origin, isolates a corrupt work and retains chat", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { runtime, world } = setup(t);
+  const create = (requestId) =>
+    runtime.gaia.societyActFor(a, {
+      requestId,
+      action: "game.create",
+      ...hunt,
+    });
+  const { target } = create("first"),
+    other = create("second");
+  world()
+    .db.prepare("UPDATE hall_games SET definition='!' WHERE id=?")
+    .run(target);
+  const games = () => astralWorld(runtime).places.flatMap((p) => p.games ?? []);
+  assert.ok(games().find((g) => g.id === target).unavailable);
+  assert.equal(games().find((g) => g.id === other.target).title, hunt.title);
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const post = (headers) =>
+    fetch(base + "/api/gaia/astral-game", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({
+        operation: "disable",
+        gameId: target,
+        requestId: "disable",
+      }),
+    });
+  assert.equal((await post({})).status, 401);
+  assert.equal(
+    (await post({ "x-admin-token": token, origin: "https://example.invalid" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await (await post({ "x-admin-token": token })).json()).status,
+    "succeeded",
+  );
+  assert.equal(games().find((g) => g.id === target).status, "disabled");
+  for (const route of [
+    "chats",
+    "chats/messages?placeId=" + world().observe(a).place.id,
+  ])
+    assert.equal(
+      (
+        await fetch(base + "/api/gaia/" + route, {
+          headers: { "x-admin-token": token },
+        })
+      ).status,
+      200,
+    );
+});
+
+test("Genesis checks protected text and settles a ferry before the first play", async (t) => {
+  const f = setup(t);
+  const guarded = context(f.runtime, c, "@world");
+  guarded.privateRead.add("operations:fixture");
+  const command = {
+    action: "game.create",
+    requestId: "one",
+    title: "潮水",
+    placeId: f.island,
+    clues: [{ id: "pier", label: "码头", text: "潮声" }],
+    puzzles: [{ id: "sky", prompt: "天色", acceptedAnswers: ["晴"] }],
+  };
+  await assert.rejects(
+    f.runtime.callTool(guarded, "gaia_act", command),
+    /HOME_SOURCE_DENIED/,
+  );
+  const created = await f.act(b, command);
+  assert.equal(created.status, "succeeded");
+  const play = {
+    action: "game.play",
+    target: created.target,
+    operation: "start",
+    gameVersion: 1,
+  };
+  assert.equal((await f.act(c, play)).status, "rejected");
+  f.advance(8 * HOUR);
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    from: "garden",
+    to: f.island,
+    requestId: randomUUID(),
+    route: {
+      kind: "sea-route",
+      requiresBoat: true,
+      travelSeconds: 3,
+      openWhen: "day",
+      toAnchorId: "pier",
+    },
+  });
+  assert.equal((await f.move(c, f.island)).status, "running");
+  f.elapseWithoutSync(8 * HOUR + 4001);
+  const started = f.runtime.gaia.societyActFor(c, {
+    ...play,
+    requestId: "arrival",
+  });
+  assert.equal(started.status, "succeeded");
+  assert.equal(started.game.title, command.title);
+});

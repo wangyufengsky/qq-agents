@@ -24,6 +24,8 @@ export const todayQuery = z.strictObject({
 /** @typedef {{key:number,atMs:number,place:string|null,title:string,kind:string,dayOnly?:boolean,item?:string,photos?:string[],evidence:{source:string,seq:number,atMs?:number}[]}} Entry */
 
 const publicTypes = new Map([
+  ["society.game.created", "展厅寻宝上线"],
+  ["society.game.solved", "展厅寻宝通关"],
   ["society.activity.created", "公开聚会开始招募"],
   ["society.activity.started", "公开聚会开始"],
   ["society.activity.completed", "公开聚会结束"],
@@ -137,13 +139,15 @@ function community(db, q, shows) {
       (x) => x.id === row.target || x.activityId === row.target,
     );
     if (type.startsWith("society.exhibition.") && !show) continue;
-    const kind = type.includes(".item.")
-      ? "item"
-      : row.label
-        ? "space"
-        : show
-          ? "exhibition"
-          : "activity";
+    const kind = type.startsWith("society.game.")
+      ? "game"
+      : type.includes(".item.")
+        ? "item"
+        : row.label
+          ? "space"
+          : show
+            ? "exhibition"
+            : "activity";
     // One gathering may produce several keepsakes with the same origin.
     const root = JSON.stringify([
       place,

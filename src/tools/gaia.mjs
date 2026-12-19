@@ -6,6 +6,8 @@ import {
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
+import { editGame } from "../gaia/hall-games.mjs";
+import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { astralPost, astralPostCommand } from "../gaia/astral-post.mjs";
 import { npcInteraction } from "../gaia/astral-npcs.mjs";
@@ -169,6 +171,28 @@ export function gaiaTool(runtime, ctx, name, args) {
     if (social.success) {
       const data = social.data;
       if (
+        data.action === "game.create" ||
+        data.action === "game.update" ||
+        data.action === "game.play"
+      ) {
+        const textFields =
+          data.action === "game.play"
+            ? [data.answer]
+            : [
+                data.title,
+                data.description,
+                data.ending,
+                data.clues,
+                data.puzzles,
+              ];
+        if (textFields.some((value) => value !== undefined)) {
+          runtime.home.rooms.assertNoProtectedSource(ctx);
+          JSON.stringify(textFields, (_, value) => {
+            if (typeof value === "string") runtime.assertSafeOutput(ctx, value);
+            return value;
+          });
+        }
+      } else if (
         data.action === "template.create" ||
         data.action === "template.update" ||
         data.action === "template.craft"
@@ -206,6 +230,31 @@ export function gaiaTool(runtime, ctx, name, args) {
   }
   if (name === "gaia_observe") {
     const options = gaiaObservationSchema.parse(args);
+    if (options.gameDraft) {
+      const id = options.gameDraft;
+      const read = () =>
+        editGame(world.db, requireActor(world.db, ctx.agentId).avatar, id);
+      const draft = read();
+      runtime.stageToolOutput(ctx, draft, [
+        {
+          value: draft,
+          expected: structuredClone(draft),
+          current: () => {
+            try {
+              return (
+                available() &&
+                runtime.gaia.boundWorld(ctx.agentId) === world &&
+                read().revision === draft.revision
+              );
+            } catch {
+              return false;
+            }
+          },
+        },
+        { value: { status: "withheld" } },
+      ]);
+      return draft;
+    }
     if (options.history) {
       const query = { ...options.history };
       const read = () => runtime.gaia.personalHistory(ctx.agentId, query);

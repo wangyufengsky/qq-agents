@@ -1,4 +1,5 @@
 // @ts-check
+import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
@@ -40,6 +41,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("game.")) return hallAction(ctx, args);
   if (args.action.startsWith("template.")) return templateAction(ctx, args);
   if (args.action.startsWith("exhibition.")) return exhibitionAction(ctx, args);
   if (args.action.startsWith("stand.")) return standAction(ctx, args);
@@ -69,7 +71,7 @@ function visibleReceipt(db, avatar, result) {
       .get(result.eventSeq, avatar)
   )
     throw Error("GAIA_ACTION_NOT_FOUND");
-  return result;
+  return projectPlay(db, avatar, result);
 }
 
 /** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {string} requestId */
@@ -156,7 +158,7 @@ export function societyAct(
     db.prepare(
       "INSERT INTO avatar_receipts(avatar_id,request_id,digest,result) VALUES(?,?,?,?)",
     ).run(actor.avatar, args.requestId, digest, JSON.stringify(result));
-    return result;
+    return projectPlay(db, actor.avatar, result);
   });
   if (!outcome) throw Error("GAIA_BACKLOG_PENDING");
   return outcome;
@@ -555,6 +557,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
+      games: hallGames(current.db, actor.place, actor.avatar, current.paused),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),

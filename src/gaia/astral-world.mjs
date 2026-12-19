@@ -1,4 +1,5 @@
 // @ts-check
+import { hallGames } from "./hall-games.mjs";
 import { publicExhibitions } from "./exhibitions.mjs";
 import { flowerShow } from "./stand-loans.mjs";
 import { astralInnPlaque, astralOutsideFerry } from "./astral-visitors.mjs";
@@ -649,6 +650,7 @@ export function astralWorld(
           id,
           kind,
           name,
+          games: hallGames(db, id),
           exhibitions: shows.filter((s) => s.placeId === id),
           chatSummary: placeChatSummary(db, id),
           ...(owner

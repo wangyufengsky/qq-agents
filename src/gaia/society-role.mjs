@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
+import { hallGames } from "./hall-games.mjs";
+import { requireActor, state } from "./society-state.mjs";
 import { societyView } from "./society.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
@@ -128,10 +130,60 @@ export function societySnapshotStillVisible(current, prior) {
     );
     if (!now || JSON.stringify(now) !== JSON.stringify(priorShow)) return false;
   }
-  const visibleFacts = new Set(
-    current.society.history.map((/** @type {{seq:number}} */ { seq }) => seq),
-  );
-  return prior.society.history.every((/** @type {{seq:number}} */ { seq }) =>
-    visibleFacts.has(seq),
-  );
+  // stageExperiences checks each delivered fact by sequence, including those
+  // pushed off the recent page by new activity during encoding.
+  return true;
+}
+
+// Only compare the fields actually offered. Game actions live under each game,
+// so removing a stale game removes its drafts without affecting the rest.
+/** @param {any} runtime @param {any} ctx @param {any} variant */
+export function gameDelivery(runtime, ctx, variant) {
+  const output = variant.expected;
+  if (
+    !(output.action === "game.play" && output.game) &&
+    !output.seen?.games?.length &&
+    !output.society?.games?.length
+  )
+    return [variant];
+  const render = () => {
+    const world = runtime.gaia.worldFor(ctx.agentId);
+    const actor = requireActor(world.db, ctx.agentId);
+    const current = new Map(
+      hallGames(world.db, actor.place, actor.avatar, state(world).paused).map(
+        (game) => [game.id, game],
+      ),
+    );
+    const value = structuredClone(output);
+    /** @param {any} entry */
+    const visible = (entry) => {
+      const latest = current.get(entry.id);
+      return (
+        latest &&
+        Object.keys(entry).every(
+          (k) => JSON.stringify(entry[k]) === JSON.stringify(latest[k]),
+        )
+      );
+    };
+    if (value.game && !visible(value.game)) delete value.game;
+    if (value.society?.games)
+      value.society.games = value.society.games.filter(visible);
+    if (value.seen?.games) value.seen.games = value.seen.games.filter(visible);
+    return value;
+  };
+  // Re-render once if visibility changed while the first wire was encoding.
+  const attempt = () => {
+    let sent = "";
+    return {
+      ...variant,
+      render() {
+        const value = render();
+        sent = JSON.stringify(value);
+        return value;
+      },
+      current: () =>
+        variant.current() && (!sent || sent === JSON.stringify(render())),
+    };
+  };
+  return [attempt(), attempt()];
 }
