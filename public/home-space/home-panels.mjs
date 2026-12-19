@@ -105,7 +105,13 @@ export const homePanels = {
           el("p", "", "制作者 · " + work.creatorName),
           el("p", "", work.description),
           el("p", "", "用途 · " + work.interaction.label),
-          el("small", "", "按 " + work.template.authorName + " 分享的做法制成"),
+          el(
+            "small",
+            "",
+            work.template.authorAvatarId === work.creatorAvatarId
+              ? "按自己的做法制成"
+              : "按 " + work.template.authorName + " 分享的做法制成",
+          ),
           history,
         );
       }

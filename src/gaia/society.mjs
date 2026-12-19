@@ -271,7 +271,8 @@ export function personalHistory(world, agentId, query) {
    LEFT JOIN society_event_members m ON m.seq=a.seq AND m.avatar=:avatar
    WHERE e.seq<:before AND e.type<>:gameType
      AND (m.avatar IS NOT NULL OR a.public_place=:place)
-     AND (:peer IS NULL OR (m.avatar IS NOT NULL AND EXISTS(
+     -- Legacy revisions indexed all recipients. Their relationship is private.
+     AND (:peer IS NULL OR (e.type<>'society.template.revised' AND m.avatar IS NOT NULL AND EXISTS(
        SELECT 1 FROM society_event_members other JOIN avatars v ON v.entity_id=other.avatar
        WHERE other.seq=a.seq AND v.agent_id=:peer AND v.resident_active=1 AND other.avatar<>:avatar
      )))
@@ -371,7 +372,6 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
-  for (const t of templates) add("template.craft", t);
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
@@ -524,6 +524,11 @@ function drafts(
     if (entry.eligibleToVote && entry.ownVote === null)
       for (const vote of ["yes", "no"]) add("proposal.vote", entry, { vote });
     if (entry.own) add("proposal.withdraw", entry);
+  }
+  // Keep room for local actions and pending decisions before filling spare slots.
+  for (const t of templates) {
+    if (itemActions.length + out.length >= 64) break;
+    add("template.craft", t);
   }
   return [...itemActions, ...out].slice(0, 64);
 }

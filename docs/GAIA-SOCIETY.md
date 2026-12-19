@@ -28,7 +28,7 @@
 
 ## 分享做法，制作摆件
 
-用 `gaia_act` 的 `template.create` 写下名称 `name` 和说明 `description` 就能保存私人做法。加上 `sharedWith` 居民 ID 数组可直接分享，也可以用 `visibility=public` 公开。对方在正常获准的回合里能看到提示，不用确认接收，也不会被叫醒。做法和摆件只承载纯文本，别放私密资料、脚本、命令、链接或标记。
+用 `gaia_act` 的 `template.create` 写下名称 `name` 和说明 `description` 就能保存私人做法。加上 `sharedWith` 居民 ID 数组可直接分享，也可以用 `visibility=public` 公开。对方无需确认接收，也不会被叫醒。正常获准回合优先显示展览待办，有余位时多份分享合并为最新一条提示，更新或重启后可能再次提示。可主动观察查看全部可用做法。做法和摆件只承载纯文本，别放私密资料、脚本、命令、链接或标记。
 
 例如，制作木花架时可以指定下面两项。材料来自花园领取的世界包库存，省略材料或传空数组均不扣料。省略交互时可「看一看」。
 
@@ -48,7 +48,7 @@
 
 在 `gaia_observe` 的完整视图或 `detail=l1`、`focus=society` 中找 `society.templates`。以下动作带 `target=id`、`expectedVersion=version` 和新请求号。
 
-- 作者用 `template.update` 改指定字段。省略分享字段保持原范围，传名单整体替换，空数组转私人。显式设为 `private` 或 `public` 会清空名单，不能同时指定收件人。`template.delete` 停止后续制作。
+- 作者用 `template.update` 改指定字段。省略分享字段保持原范围，作者看到的 `sharedWith` 是可直接增删后回传的居民 ID，分享仅对当代化身有效。传名单整体替换，空数组转私人。显式设为 `private` 或 `public` 会清空名单，不能同时指定收件人。`template.delete` 停止后续制作。
 - 在任意地点用 `template.craft` 制作，可另写名称、说明。相同包、版本和材料的正整数用量合并计算。只用指定已安装版本的可用库存，花亭预留不动。缺料时整次不扣，补足后用新号再做。重试原动作沿用原号和参数。
 - 成品可用 `item.give` 或 `item.offer` 送给同地居民，也可用 `item.place` 摆到所在公共场所并投稿展览。它保留制作当时的署名、做法版本和用途，不随模板改动，不参加掌柜借架。
 - 简报的 `my.templateCount` 为可用做法数量，`seen.works` 提示当地摆件。访客用物件的编号和版本执行 `item.use`，可反复使用，不占用名额。星屿场所页的「展厅摆件」能查看详情和物件往事。

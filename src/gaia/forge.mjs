@@ -6,6 +6,7 @@ import {
   fact,
   outputId,
   requireRecipient,
+  resident,
 } from "./society-state.mjs";
 import { spendMaterial } from "./world-packs.mjs";
 
@@ -34,11 +35,17 @@ function latest(db, avatar, id) {
 }
 /** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar */
 export function templatesFor(db, avatar) {
-  return latest(db, avatar).map(({ template, seq }) => ({
-    ...template,
-    seq,
-    ...(template.authorAvatarId !== avatar && { sharedWith: undefined }),
-  }));
+  return latest(db, avatar).map(
+    ({ template: { sharedWith, ...template }, seq }) => {
+      // Omit private fields before the snapshot crosses the JSON boundary.
+      if (template.authorAvatarId !== avatar) return { ...template, seq };
+      const recipients = sharedWith.flatMap((id) => {
+        const peer = resident({ db }, id);
+        return peer ? [peer.id] : [];
+      });
+      return { ...template, seq, sharedWith: recipients };
+    },
+  );
 }
 /** @param {Material[]} rows */
 function combine(rows) {
@@ -137,7 +144,7 @@ export function templateAction(ctx, args) {
   const eventSeq = fact(ctx, "society.template.revised", {
     target: template.id,
     root: prior?.root,
-    members: [actor.avatar, ...sharedWith],
+    members: [actor.avatar],
     payload: template,
   });
   return { target: template.id, eventSeq, version: template.version };

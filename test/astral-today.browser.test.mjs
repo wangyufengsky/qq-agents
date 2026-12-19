@@ -333,6 +333,13 @@ test("Forge displays two independent pieces and routes each to its own history",
   const { runtime } = setup(t);
   const world = runtime.gaia.worldFor("agent-0");
   const pieces = [];
+  const recipe = runtime.gaia.societyActFor("agent-0", {
+    action: "template.create",
+    requestId: "share",
+    name: "庭院花架",
+    description: "手磨木架",
+    sharedWith: ["agent-1"],
+  });
   for (const who of ["agent-0", "agent-1"]) {
     const act = (action, prior, extra = {}) => {
       const r = runtime.gaia.societyActFor(who, {
@@ -356,14 +363,28 @@ test("Forge displays two independent pieces and routes each to its own history",
           "succeeded",
         );
     const name = who === "agent-0" ? "庭院花架" : "窗边花架";
-    const recipe = act("template.create", null, {
-      name,
-      description: "手磨木架",
-    });
-    const piece = act("item.place", act("template.craft", recipe), {
-      placement: "public",
-    });
-    act("template.delete", recipe);
+    const [visible] = runtime.gaia.observeFor(who).society.templates;
+    const piece = act(
+      "item.place",
+      act(
+        "template.craft",
+        { target: visible.id, version: visible.version },
+        { name },
+      ),
+      {
+        placement: "public",
+      },
+    );
+    if (who === "agent-1")
+      assert.equal(
+        runtime.gaia.societyActFor("agent-0", {
+          action: "template.delete",
+          requestId: "delete",
+          target: recipe.target,
+          expectedVersion: 1,
+        }).status,
+        "succeeded",
+      );
     act("item.use", piece);
     pieces.push({
       place: world.observe(who).place.id,
@@ -413,7 +434,10 @@ test("Forge displays two independent pieces and routes each to its own history",
     await button.click();
     const reader = page.locator("#astral-reader");
     await reader.getByText(/手磨木架/).waitFor();
-    assert.match(await reader.innerText(), /分享的做法制成/);
+    assert.match(
+      await reader.innerText(),
+      who === "agent-0" ? /按自己的做法制成/ : /分享的做法制成/,
+    );
     assert.doesNotMatch(await reader.innerText(), /已删除|失效/);
     await reader.getByText("看看这件物件的往事").click();
     await page

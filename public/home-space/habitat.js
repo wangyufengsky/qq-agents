@@ -83,7 +83,7 @@ function societyItemLabel(item, work) {
   const credit = item.work.derivedFrom?.originalAuthorName;
   return (
     [
-      item.work.name,
+      item.work.name || work?.label || communityName(item.kind),
       item.work.creatorName,
       ...(item.work.interaction
         ? [item.work.description, item.work.interaction.label]

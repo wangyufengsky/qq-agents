@@ -27,8 +27,22 @@ function existing(action) {
 const prose = (max) =>
   z
     .string()
-    .regex(/^[^\p{Cc}\p{Cf}<>`{}]*$/u)
-    .refine((s) => !/(?:[a-z]+:\/\/|www\.|javascript:|data:|\$\()/iu.test(s))
+    .max(max)
+    .refine(
+      (s) =>
+        !/[\p{Cc}\p{Cf}]/u.test(
+          s.replace(/\u200d(?=\p{Extended_Pictographic})/gu, ""),
+        ),
+    )
+    .refine(
+      (s) => !/<(?:\/?[a-z][\w:-]*(?:[\s/][^>]*)?>|[!?])|\$[({]|`/iu.test(s),
+    )
+    .refine(
+      (s) =>
+        !/(?:\b(?:javascript|data|vbscript|file):|\/\/(?:\[|[\p{L}\d_-])|\bwww\.)/iu.test(
+          s,
+        ),
+    )
     .pipe(z.string().trim().min(1).max(max));
 const identity = { name: prose(60), description: prose(240) };
 export const interactionSchema = z.strictObject({

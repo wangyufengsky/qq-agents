@@ -1998,3 +1998,126 @@ test("Forge serializes simultaneous crafts and charges one last wood exactly onc
     }
   }
 });
+
+test("Forge author can round-trip resident IDs without handing a recipe to a replacement", (t) => {
+  const f = fixture(t);
+  const first = succeeded(
+    f.act(owner, "template.create", {
+      name: "风车",
+      description: "纸制",
+      sharedWith: [guest],
+    }),
+  );
+  const list = () => f.view(owner).templates[0].sharedWith;
+  assert.deepEqual(list(), [guest]);
+  const next = succeeded(
+    command(f, owner, "template.update", first, {
+      sharedWith: [...list(), other],
+    }),
+  );
+  assert.deepEqual(list(), [guest, other]);
+  succeeded(
+    command(f, owner, "template.update", next, {
+      sharedWith: list().filter((id) => id !== other),
+    }),
+  );
+  assert.deepEqual(f.view(other).templates, []);
+  f.world.bindAvatar(guest, "replacement");
+  assert.deepEqual(list(), []);
+  assert.deepEqual(f.view(guest).templates, []);
+});
+
+test("Forge legacy template members never reveal co-recipients through history", async (t) => {
+  const { personalHistory } = await import("../src/gaia/society.mjs");
+  const f = fixture(t);
+  const first = succeeded(
+    f.act(owner, "template.create", {
+      name: "风车",
+      description: "纸制",
+      sharedWith: [guest, other],
+    }),
+  );
+  const db = f.world.db;
+  const members = db
+    .prepare("SELECT count(*) n FROM society_event_members WHERE seq=?")
+    .get(first.eventSeq).n;
+  db.prepare(
+    "INSERT OR IGNORE INTO society_event_members SELECT ?,entity_id FROM avatars",
+  ).run(first.eventSeq);
+  const check = () =>
+    assert.deepEqual(
+      personalHistory(f.world, guest, {
+        withResident: other,
+        itemId: first.target,
+      }).events,
+      [],
+    );
+  check();
+  const revoked = succeeded(
+    command(f, owner, "template.update", first, { sharedWith: [] }),
+  );
+  check();
+  succeeded(command(f, owner, "template.delete", revoked));
+  check();
+  assert.equal(members, 1);
+  assert.equal(
+    personalHistory(f.world, owner, { itemId: first.target }).events.length,
+    3,
+  );
+});
+
+test("Forge text distinguishes ordinary prose from markup and network references", () => {
+  const valid = (description) =>
+    societyCommandSchema.safeParse({
+      requestId: "text",
+      action: "template.create",
+      name: "作品",
+      description,
+    }).success;
+  for (const text of [
+    "木牌（宽度 < 20 cm）",
+    "花架 <3",
+    "手绘👩‍🎨",
+    "metadata: 色卡",
+  ])
+    assert.ok(valid(text), text);
+  for (const text of [
+    "//example.org/a",
+    "https://example.org",
+    "<svg onload=x>",
+    "<svg/onload=x>",
+    "<br/>",
+    "javascript:alert(1)",
+    "data:text/html,hello",
+    "a\nb",
+    "a\u202eb",
+    "a".repeat(241),
+  ])
+    assert.ok(!valid(text), text);
+});
+
+test("Forge bulk templates leave drafts for local use and exhibition invitations", (t) => {
+  const f = fixture(t);
+  const make = () =>
+    succeeded(
+      f.act(guest, "template.create", { name: "风车", description: "纸制" }),
+    );
+  const piece = succeeded(command(f, guest, "template.craft", make()));
+  succeeded(command(f, guest, "item.place", piece, { placement: "public" }));
+  for (let i = 0; i < 64; i++) make();
+  succeeded(
+    f.act(owner, "exhibition.create", {
+      theme: "风",
+      recipient: guest,
+      placeId: "garden",
+    }),
+  );
+  const { templates, availableActions } = f.view(guest);
+  assert.equal(templates.length, 65);
+  assert.equal(availableActions.length, 64);
+  for (const action of ["item.use", "exhibition.respond", "template.craft"])
+    assert.ok(
+      availableActions.some((x) => x.action === action),
+      action,
+    );
+});

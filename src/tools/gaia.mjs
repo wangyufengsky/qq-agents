@@ -173,15 +173,17 @@ export function gaiaTool(runtime, ctx, name, args) {
         data.action === "template.update" ||
         data.action === "template.craft"
       ) {
-        runtime.home.rooms.assertNoProtectedSource(ctx);
         const use = "interaction" in data ? data.interaction : undefined;
-        for (const text of [
+        const texts = [
           data.name,
           data.description,
           use?.label,
           use?.effect,
-        ])
-          if (text) runtime.assertSafeOutput(ctx, text);
+        ].filter((text) => text !== undefined);
+        if (texts.length) {
+          runtime.home.rooms.assertNoProtectedSource(ctx);
+          for (const text of texts) runtime.assertSafeOutput(ctx, text);
+        }
       } else if (social.data.action === "exhibition.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         if (social.data.seriesName)
