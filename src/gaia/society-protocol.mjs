@@ -28,13 +28,26 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
     action: z.literal("exhibition.create"),
-    theme: z.string().trim().min(1).max(80),
-    placeId: key,
-    recipient: agent,
+    theme: z.string().trim().min(1).max(80).optional(),
+    placeId: key.optional(),
+    recipient: agent.optional(),
+    renewedFrom: key.optional(),
+    fromMs: slot.fromMs.optional(),
+    expiresAtMs: slot.fromMs.optional(),
+  }),
+  z.strictObject({
+    ...target,
+    action: z.literal("exhibition.reschedule"),
+    fromMs: slot.fromMs,
+    expiresAtMs: slot.fromMs.optional(),
   }),
   z.strictObject({
     ...target,
     action: z.literal("exhibition.respond"),
+    transfer: z
+      .boolean()
+      .optional()
+      .describe("true 仅答交接，false 仅答邀请或档期。只有交接时可省略。"),
     decision: z.enum(["accept", "decline"]),
   }),
   z.strictObject({

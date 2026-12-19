@@ -2315,3 +2315,10 @@ body:has(#astral-home:not([hidden])) {
     flex-direction: column;
   }
 }
+
+.astral-exhibitions small {
+  opacity: 0.72;
+}
+.astral-exhibitions p {
+  font-weight: 600;
+}

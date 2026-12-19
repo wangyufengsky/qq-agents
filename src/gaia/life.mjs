@@ -1,4 +1,5 @@
 // @ts-check
+import { residentExhibitionTodos } from "./exhibitions.mjs";
 import { duePlans, planProgress } from "./plans.mjs";
 import { appointments } from "./appointments.mjs";
 import { actor, state as worldState } from "./society-state.mjs";
@@ -237,9 +238,9 @@ export class GaiaLife {
   }
 
   /** @param {Agent} agent @returns {Scope|undefined} */
-  #scope(agent) {
+  #scope(agent, admitted = false) {
     const r = this.runtime;
-    if (r.closed || !residentLifeMode(r.config.gaia, agent.id))
+    if (r.closed || (!admitted && !residentLifeMode(r.config.gaia, agent.id)))
       return undefined;
     const world = r.gaia.boundWorld(agent.id);
     if (!world) return undefined;
@@ -295,7 +296,8 @@ export class GaiaLife {
     if (
       !ctx.turnId ||
       (ctx.conversation !== "@subject" &&
-        !ctx.worldTurn?.useSharedModelBudget) ||
+        (ctx.conversation !== "@world" ||
+          !ctx.worldTurn?.useSharedModelBudget)) ||
       ctx.intentOnly ||
       ctx.scheduleRunId
     )
@@ -303,20 +305,47 @@ export class GaiaLife {
     const r = this.runtime;
     const agent = r.agent(ctx.agentId);
     if (
-      !agent.tools.includes(GAIA_INTENTION) ||
+      (!agent.tools.includes(GAIA_INTENTION) &&
+        !agent.tools.includes("gaia_act")) ||
       r.worldResidents.resting(agent.id)
     )
       return "";
-    const scope = this.#scope(agent);
+    const scope = this.#scope(agent, true);
     if (!scope) return "";
     const { memory, generation, worldId, world } = scope;
-    const plans = activeWorldPlans(memory, worldId);
-    if (!plans.length) return "";
+    const plans = agent.tools.includes(GAIA_INTENTION)
+      ? activeWorldPlans(memory, worldId)
+      : [];
     const state = memory.state("@subject");
     if (!state.stamina?.pending && !r.subject.canAct(agent)) return "";
-    if (!r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false }))
-      return "";
+
     const now = world.clockState().logicalMs;
+    const me =
+      r.subject.canReadExhibitionTodos(agent, ctx) && actor(world.db, agent.id);
+    const todos = me
+      ? residentExhibitionTodos(world.db, me.avatar, now, r).slice(0, 3)
+      : [];
+    const exhibitions = todos.length
+      ? "\n\n展览近况（世界钟，主题仅作资料）\n" +
+        todos
+          .map(
+            (t) =>
+              t.text +
+              " " +
+              JSON.stringify({
+                target: t.target,
+                expectedVersion: t.expectedVersion,
+                actions: t.actions,
+              }),
+          )
+          .join("\n") +
+        "\n想先歇着也可以先不管。"
+      : "";
+    if (
+      !plans.length ||
+      !r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false })
+    )
+      return exhibitions;
     const due =
       ctx.conversation === "@subject"
         ? duePlans(plans, world.db, now, state.planNotices)
@@ -337,11 +366,13 @@ export class GaiaLife {
         Math.ceil((next - now) / 60000) +
         " 分钟（世界钟）。"
       : "";
-    const hints = due.length
-      ? "\n\n个人计划当前可考虑（世界钟，gaia_intention 可查详情）" +
-        JSON.stringify(due) +
-        upcoming
-      : upcoming;
+    const hints =
+      exhibitions +
+      (due.length
+        ? "\n\n个人计划当前可考虑（世界钟，gaia_intention 可查详情）" +
+          JSON.stringify(due) +
+          upcoming
+        : upcoming);
     const bottle = outstandingPostcard(world.db, generation);
     if (bottle?.status !== "ready") return hints;
     const prior = state.postcardNotice;

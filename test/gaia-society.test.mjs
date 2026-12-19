@@ -750,6 +750,8 @@ test("an exhibition spans days and restarts without reserving a gathering or cop
   const selection = entries.map(({ id }) => ({ id, required: true }));
   rejected(act(guest, "arrange", { selection }), "GAIA_TARGET_UNAVAILABLE");
   commit(owner, "arrange", { selection });
+  assert.deepEqual(publicExhibitions(f.world.db), []);
+  assert.equal(show(other), undefined);
   rejected(act(owner, "leave"), "GAIA_TARGET_UNAVAILABLE");
   commit(owner, "transfer");
   assert.equal(show().owner, true);
@@ -881,3 +883,457 @@ for (const required of [true, false])
       assert.deepEqual(view(other).entries, []);
     },
   );
+
+import {
+  exhibitionTrace,
+  residentExhibitionTodos,
+  publicExhibitions,
+} from "../src/gaia/exhibitions.mjs";
+function scheduled(f, fromMs = 5000) {
+  return succeeded(
+    f.act(owner, "exhibition.create", {
+      recipient: guest,
+      theme: "星光",
+      placeId: "garden",
+      fromMs,
+    }),
+  );
+}
+function exhibitItem(f, who, draft) {
+  const item = f.view(who).items.find((x) => x.kind === "memento" && x.owned);
+  const placed = succeeded(
+    command(f, who, "item.place", item, { placement: "public" }),
+  );
+  return succeeded(
+    command(f, who, "exhibition.contribute", draft, {
+      source: { kind: "item", id: item.id, version: placed.version },
+    }),
+  );
+}
+test("Continuum counter, recovery, independent transfer, expiry and one opening", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const start = scheduled(f);
+  const counter = succeeded(
+    command(f, guest, "exhibition.reschedule", start, { fromMs: 9000 }),
+  );
+  const accept = { decision: "accept", requestId: randomUUID() };
+  const agreed = succeeded(
+    command(f, owner, "exhibition.respond", counter, accept),
+  );
+  assert.deepEqual(
+    command(f, owner, "exhibition.respond", counter, accept),
+    agreed,
+  );
+  rejected(
+    command(f, owner, "exhibition.respond", counter, { decision: "accept" }),
+    "GAIA_VERSION_CONFLICT",
+  );
+  const first = exhibitItem(f, guest, agreed);
+  const proposal = succeeded(
+    command(f, owner, "exhibition.reschedule", first, {
+      fromMs: 12000,
+      expiresAtMs: 6000,
+    }),
+  );
+  const transfer = succeeded(
+    command(f, owner, "exhibition.transfer", proposal),
+  );
+  succeeded(
+    command(f, guest, "exhibition.respond", transfer, {
+      transfer: true,
+      decision: "accept",
+    }),
+  );
+  assert.equal(f.view(guest).exhibitions[0].pending.mine, false);
+  assert.doesNotMatch(
+    JSON.stringify(publicExhibitions(f.world.db)),
+    /12000|pending|invite/,
+  );
+  f.world.db.exec("DROP TABLE society_exhibition_schedules");
+  const old = new WorldKernel(f.file, { readOnly: true });
+  try {
+    old.clockState();
+  } finally {
+    old.close();
+  }
+  f.restart();
+  const index = () =>
+    f.world.db.prepare("SELECT * FROM society_exhibition_schedules").all();
+  assert.equal(index()[0].due_ms, 6000);
+  f.advance(6100);
+  const show = f.view(owner).exhibitions[0];
+  assert.equal(show.confirmed.fromMs, 9000);
+  assert.equal(show.pending, undefined);
+  assert.equal(index()[0].due_ms, 9000);
+  exhibitItem(f, owner, show);
+  f.advance(3000);
+  f.restart();
+  f.advance(5000);
+  assert.equal(index().length, 0);
+  assert.equal(f.view(other).exhibitions[0].entries.length, 2);
+  assert.equal(f.view(other).activities.length, 0);
+  const trace = exhibitionTrace(f.world.db, start.target);
+  assert.ok(
+    trace.some((e) => e.previousPending === 5000 && e.reason === "reschedule"),
+  );
+  assert.equal(
+    trace.filter((e) => e.type === "society.exhibition.opened").length,
+    1,
+  );
+});
+test("Continuum expired invitation can be renewed beyond the summary window and withdrawn", (t) => {
+  const f = fixture(t);
+  const start = scheduled(f);
+  f.advance(5100);
+  const avatar = f.world.observe(guest).avatar.id;
+  const todos = (now) => residentExhibitionTodos(f.world.db, avatar, now);
+  assert.equal(todos(5200).length, 1);
+  const mine = () =>
+    residentExhibitionTodos(f.world.db, f.world.observe(owner).avatar.id, 5200);
+  assert.match(mine()[0].text, /你之前约/);
+  const next = succeeded(
+    f.act(owner, "exhibition.create", {
+      renewedFrom: start.target,
+      fromMs: 8000,
+    }),
+  );
+  assert.deepEqual(mine(), []);
+  assert.equal(todos(5200).length, 1);
+  assert.equal(todos(5200)[0].target, next.target);
+  succeeded(command(f, owner, "exhibition.close", next));
+  assert.deepEqual(todos(5001 + 48 * 3600000), []);
+  f.advance(49 * 3600000);
+  const renewed = succeeded(
+    f.act(guest, "exhibition.create", {
+      renewedFrom: start.target,
+      fromMs: 51 * 3600000,
+    }),
+  );
+  assert.equal(f.view(owner).exhibitions[0].theme, "星光");
+  succeeded(command(f, guest, "exhibition.close", renewed));
+  f.advance(3 * 3600000);
+  assert.deepEqual(publicExhibitions(f.world.db), []);
+  assert.equal(f.view(guest).exhibitions[0].phase, "canceled");
+});
+test("Continuum empty and missing required shows consume the deadline until repaired", (t) => {
+  for (const required of [false, true]) {
+    const f = fixture(t);
+    jointResult(f);
+    let last = succeeded(
+      command(f, guest, "exhibition.respond", scheduled(f), {
+        decision: "accept",
+      }),
+    );
+    const view = () => f.view(owner).exhibitions[0];
+    if (required) {
+      last = exhibitItem(f, owner, last);
+      last = exhibitItem(f, guest, last);
+      const entries = view().entries;
+      succeeded(
+        command(f, owner, "exhibition.arrange", last, {
+          selection: entries.map(({ id }) => ({ id, required: true })),
+        }),
+      );
+      succeeded(
+        command(f, guest, "item.place", entries[1].source, {
+          placement: "stored",
+        }),
+      );
+    }
+    f.advance(5100);
+    f.restart();
+    f.advance(100);
+    assert.equal(
+      view().openBlockedReason,
+      required ? "missing-required" : "empty",
+    );
+    assert.equal(
+      f.world.db
+        .prepare("SELECT count(*) n FROM society_exhibition_schedules")
+        .get().n,
+      0,
+    );
+    if (required) {
+      const hint = residentExhibitionTodos(
+        f.world.db,
+        f.world.observe(owner).avatar.id,
+        5200,
+      )[0].text;
+      assert.match(hint, /负责人重新选择展品/);
+      assert.doesNotMatch(hint, /补展品或改时间/);
+    }
+    if (required)
+      succeeded(
+        command(f, owner, "exhibition.arrange", view(), {
+          selection: [{ id: view().entries[0].id, required: true }],
+        }),
+      );
+    else {
+      assert.match(
+        residentExhibitionTodos(
+          f.world.db,
+          f.world.observe(owner).avatar.id,
+          5200,
+        )[0].text,
+        /补展品或改时间/,
+      );
+      exhibitItem(f, owner, view());
+    }
+    assert.equal(view().phase, "open");
+  }
+});
+
+test("Continuum concurrent replies serialize and a write at opening settles the old slot first", async (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const start = scheduled(f);
+  const gate = new SharedArrayBuffer(4);
+  const workers = [1, 2].map(
+    () =>
+      new Worker(
+        new URL("./fixtures/gaia-society-worker.mjs", import.meta.url),
+        {
+          workerData: {
+            file: f.file,
+            agent: guest,
+            gate,
+            command: {
+              requestId: randomUUID(),
+              action: "exhibition.respond",
+              target: start.target,
+              expectedVersion: 1,
+              decision: "accept",
+            },
+          },
+        },
+      ),
+  );
+  try {
+    await Promise.all(workers.map((w) => once(w, "message")));
+    const results = workers.map((w) => once(w, "message"));
+    const flag = new Int32Array(gate);
+    Atomics.store(flag, 0, 1);
+    Atomics.notify(flag, 0);
+    const receipts = (await Promise.all(results)).map(([{ result }]) => result);
+    assert.equal(
+      receipts.filter((r) => r.reason === "GAIA_VERSION_CONFLICT").length,
+      1,
+    );
+    const added = exhibitItem(
+      f,
+      owner,
+      receipts.find((r) => r.status === "succeeded"),
+    );
+    const wall = f.world.clock();
+    const now = f.world.clockState().logicalMs;
+    f.world.clock = () => wall + 5000 - now;
+    rejected(
+      command(f, guest, "exhibition.reschedule", added, { fromMs: 8000 }),
+      "GAIA_VERSION_CONFLICT",
+    );
+    assert.equal(f.view(owner).exhibitions[0].phase, "open");
+  } finally {
+    await Promise.all(workers.map((w) => w.terminate()));
+  }
+});
+
+function confirmedShow(f, fromMs = 5000) {
+  return succeeded(
+    command(f, guest, "exhibition.respond", scheduled(f, fromMs), {
+      decision: "accept",
+    }),
+  );
+}
+for (const required of [true, false])
+  test(
+    "Continuum preserves explicit selection after withdrawing the last pick required=" +
+      required,
+    (t) => {
+      const f = fixture(t);
+      jointResult(f);
+      const added = exhibitItem(
+        f,
+        guest,
+        exhibitItem(f, owner, confirmedShow(f)),
+      );
+      const view = () => f.view(owner).exhibitions[0];
+      const [one, two] = view().entries;
+      const arranged = succeeded(
+        command(f, owner, "exhibition.arrange", added, {
+          selection: [{ id: one.id, required }],
+        }),
+      );
+      succeeded(
+        command(f, owner, "exhibition.withdraw", arranged, {
+          contributionId: one.id,
+        }),
+      );
+      f.restart();
+      assert.deepEqual(publicExhibitions(f.world.db)[0].entries, []);
+      assert.deepEqual(f.view(other).exhibitions[0].entries, []);
+      const hint = () =>
+        residentExhibitionTodos(
+          f.world.db,
+          f.world.observe(owner).avatar.id,
+          f.world.clockState().logicalMs,
+        )[0].text;
+      assert.match(hint(), /摆好了 0 件.*负责人重新选择展品/);
+      f.advance(5100);
+      assert.notEqual(view().phase, "open");
+      assert.match(hint(), /负责人重新选择展品/);
+      succeeded(
+        command(f, owner, "exhibition.arrange", view(), {
+          selection: [{ id: two.id, required }],
+        }),
+      );
+      f.restart();
+      f.advance(1000);
+      assert.equal(view().phase, "open");
+      assert.equal(
+        exhibitionTrace(f.world.db, added.target).filter(
+          (e) => e.type === "society.exhibition.opened",
+        ).length,
+        1,
+      );
+    },
+  );
+for (const decision of ["accept", "decline"])
+  test(
+    "Continuum never infers transfer while a time is pending " + decision,
+    (t) => {
+      const f = fixture(t);
+      const proposed = succeeded(
+        command(f, guest, "exhibition.reschedule", confirmedShow(f), {
+          fromMs: 7000,
+        }),
+      );
+      const offer = succeeded(
+        command(f, owner, "exhibition.transfer", proposed),
+      );
+      const before = f.view(guest).exhibitions[0];
+      for (const args of [{ decision }, { decision, transfer: false }]) {
+        rejected(
+          command(f, guest, "exhibition.respond", offer, args),
+          "GAIA_TARGET_UNAVAILABLE",
+        );
+        assert.deepEqual(f.view(guest).exhibitions[0], before);
+      }
+      succeeded(
+        command(f, guest, "exhibition.respond", offer, {
+          decision,
+          transfer: true,
+        }),
+      );
+      const after = f.view(guest).exhibitions[0];
+      assert.equal(after.owner, decision === "accept");
+      assert.deepEqual(after.pending, before.pending);
+      assert.deepEqual(after.confirmed, before.confirmed);
+      const only = succeeded(
+        command(f, owner, "exhibition.transfer", confirmedShow(f)),
+      );
+      succeeded(command(f, guest, "exhibition.respond", only, { decision }));
+      assert.equal(f.view(guest).exhibitions[0].owner, decision === "accept");
+    },
+  );
+test("Continuum cancellation at zero has no reschedule action", (t) => {
+  const f = fixture(t);
+  succeeded(command(f, owner, "exhibition.close", confirmedShow(f)));
+  assert.equal(f.view(owner).exhibitions[0].canReschedule, false);
+});
+for (const mode of ["book", "revoked", "photo", "mixed"])
+  test("Continuum offline advancement defers host sources " + mode, (t) => {
+    const f = fixture(t);
+    const db = f.world.db;
+    const book = { kind: "book", id: randomUUID(), publishedAt: 100 };
+    const photo = { kind: "photo", id: randomUUID() };
+    const tools = ["story_circle"];
+    const runtime = {
+      config: { gaia: { avatarRoles: [owner, guest] } },
+      agent: () => ({ tools }),
+      gaia: {
+        exhibitionPhoto: () => ({ owner, generation: "generation:" + owner }),
+      },
+    };
+    db.exec(
+      "CREATE TABLE habitat_story_books(id TEXT,shelf TEXT,document TEXT)",
+    );
+    db.prepare("INSERT INTO habitat_story_books VALUES(?,'library',?)").run(
+      book.id,
+      JSON.stringify({
+        title: "花",
+        publishedAt: 100,
+        paragraphs: [{ author: { key: "generation:" + owner } }],
+      }),
+    );
+    let last = confirmedShow(f, 9000);
+    const act = (action, params) =>
+      (last = succeeded(
+        f.act(
+          owner,
+          "exhibition." + action,
+          { target: last.target, expectedVersion: last.version, ...params },
+          { exhibit: { runtime, bookAccess: true } },
+        ),
+      ));
+    for (const source of mode === "mixed"
+      ? [book, photo]
+      : [mode === "photo" ? photo : book])
+      act("contribute", { source });
+    if (mode === "mixed")
+      act("arrange", {
+        selection: f
+          .view(owner)
+          .exhibitions[0].entries.map((e) => ({ id: e.id, required: true })),
+      });
+    const otherShow = confirmedShow(f, 9500);
+    f.restart();
+    f.advance(10000);
+    f.advance(100);
+    const view = (id) => f.view(owner).exhibitions.find((e) => e.id === id);
+    assert.equal(view(otherShow.target).openBlockedReason, "empty");
+    assert.equal(view(last.target).version, last.version);
+    assert.equal(f.world.clockState().logicalMs, 10100);
+    if (mode === "revoked" || mode === "mixed") tools.length = 0;
+    f.restart();
+    f.world.exhibitionRuntime = runtime;
+    f.advance(1);
+    f.advance(1);
+    const show = view(last.target);
+    assert.equal(show.version, last.version + 1);
+    if (mode === "revoked" || mode === "mixed")
+      assert.equal(
+        show.openBlockedReason,
+        mode === "mixed" ? "missing-required" : "empty",
+      );
+    else assert.equal(show.phase, "open");
+  });
+
+test("Continuum all optional picks unavailable need reselection before and after the deadline", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const last = exhibitItem(f, owner, confirmedShow(f));
+  const view = () => f.view(owner).exhibitions[0];
+  const entry = view().entries[0];
+  succeeded(
+    command(f, owner, "exhibition.arrange", last, {
+      selection: [{ id: entry.id, required: false }],
+    }),
+  );
+  succeeded(
+    command(f, owner, "item.place", entry.source, { placement: "stored" }),
+  );
+  const check = () => {
+    const hint = residentExhibitionTodos(
+      f.world.db,
+      f.world.observe(owner).avatar.id,
+      f.world.clockState().logicalMs,
+    )[0].text;
+    assert.match(hint, /负责人重新选择展品/);
+    assert.doesNotMatch(hint, /补展品或改时间|到点就开场/);
+  };
+  check();
+  f.advance(5100);
+  check();
+  assert.equal(view().openBlockedReason, "selection-empty");
+});

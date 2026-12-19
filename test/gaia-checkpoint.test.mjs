@@ -751,3 +751,98 @@ test("paired checkpoint requires new resident memory to reference a presented si
   const cut = await createGaiaCheckpoint(source);
   assert.equal(cut.world.eventSeq >= receipt.eventSeq, true);
 });
+
+test("Continuum paired restore reconstructs the latest deadline and consumes it just once", async (t) => {
+  const { societyAct, societyView } = await import("../src/gaia/society.mjs");
+  const f = fixture(t);
+  f.kernel.setupCommunity();
+  for (const id of ["agent-a", "agent-b"])
+    f.kernel.bindAvatar(id, "generation-" + id);
+  const draft = societyAct(f.kernel, "agent-a", {
+    action: "exhibition.create",
+    theme: "晚星",
+    placeId: "garden",
+    recipient: "agent-b",
+    requestId: "create",
+    fromMs: 3000,
+  });
+  const reply = societyAct(f.kernel, "agent-b", {
+    action: "exhibition.respond",
+    target: draft.target,
+    expectedVersion: 1,
+    decision: "accept",
+    requestId: "accept",
+  });
+  assert.equal(reply.status, "succeeded");
+  const act = (who, action, prior, extra = {}) => {
+    const result = societyAct(f.kernel, who, {
+      action,
+      requestId: action + who,
+      ...(prior && {
+        target: prior.target ?? prior.id,
+        expectedVersion: prior.version,
+      }),
+      ...extra,
+    });
+    assert.equal(result.status, "succeeded");
+    return result;
+  };
+  const party = act("agent-a", "activity.create", null, {
+    kind: "gathering",
+    access: "public",
+    capacity: 2,
+    durationMs: 60000,
+  });
+  const joined = act("agent-b", "activity.join", party);
+  const started = act("agent-a", "activity.start", joined);
+  const one = act("agent-a", "activity.contribute", started, {
+    contribution: "prepare",
+  });
+  const two = act("agent-b", "activity.contribute", one, {
+    contribution: "reflect",
+  });
+  act("agent-a", "activity.end", two);
+  const item = societyView(f.kernel, "agent-a").items.find(
+    (x) => x.kind === "memento" && x.owned,
+  );
+  const placed = act("agent-a", "item.place", item, { placement: "public" });
+  act("agent-a", "exhibition.contribute", reply, {
+    source: { kind: "item", id: item.id, version: placed.version },
+  });
+  f.kernel.db.exec("DELETE FROM society_exhibition_schedules");
+  const source = f.file("checkpoint"),
+    destination = f.file("restore");
+  await createGaiaCheckpoint({
+    world: f.world,
+    memory: f.memory,
+    destination: source,
+  });
+  await restoreGaiaCheckpoint({ source, destination });
+  const open = () =>
+    f.keep(
+      new WorldKernel(path.join(destination, "gaia.sqlite"), {
+        clock: () => 4000,
+      }),
+    );
+  const restored = open();
+  assert.equal(
+    restored.db.prepare("SELECT due_ms FROM society_exhibition_schedules").get()
+      .due_ms,
+    3000,
+  );
+  restored.advance();
+  f.close(restored);
+  const reopened = open();
+  reopened.advance();
+  const [show] = societyView(reopened, "agent-b").exhibitions;
+  assert.equal(show.phase, "open");
+  assert.equal(show.version, 4);
+  assert.equal(
+    reopened.db
+      .prepare(
+        "SELECT count(*) n FROM events WHERE type='society.exhibition.opened'",
+      )
+      .get().n,
+    1,
+  );
+});

@@ -287,6 +287,9 @@ export function compactAstralObservation(
       ...(notice && { notice }),
     }));
   const journey = activeAstralJourney(db, view.avatar.id);
+  const exhibitionCount = /** @type {{exhibitions?:unknown[]}|undefined} */ (
+    view.society
+  )?.exhibitions?.length;
   const brief = {
     worldId: view.worldId,
     as_of: {
@@ -356,6 +359,7 @@ export function compactAstralObservation(
     },
     exits,
     my: {
+      ...(exhibitionCount && { exhibitionCount }),
       avatarVersion: view.avatar.version,
       ...(reservations.length && { reservations }),
       ...(journey && { journey }),

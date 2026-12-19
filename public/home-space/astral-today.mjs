@@ -173,16 +173,25 @@ export function createToday(data) {
         );
       lines.push(row);
     }
+    const schedule = [];
     for (const show of v.exhibitions) {
-      const row = el("li", {}, "展出中 · " + show.theme + " · ");
+      const row = el(
+        "li",
+        {},
+        (show.statusLabel ?? "展出中") + " · " + show.theme + " · ",
+      );
       row.append(here(show.place));
-      lines.push(row);
+      if (show.entries?.length)
+        row.append(
+          " · " + show.entries.map((e) => e.title ?? e.kind).join("、"),
+        );
+      (show.phase && show.phase !== "open" ? schedule : lines).push(row);
     }
     showRows(
       now,
       lines.length ? lines : [el("li", {}, "此刻没有公开的在场记录。")],
     );
-    const schedule = [];
+
     for (const entry of v.activities) {
       const row = el(
         "li",

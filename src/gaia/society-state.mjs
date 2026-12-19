@@ -143,7 +143,7 @@ GROUP BY a.root_seq ORDER BY max(e.seq) DESC`,
     }));
 }
 
-/** @param {Context} ctx @param {string} avatar */
+/** @param {Pick<Context,"db">} ctx @param {string} avatar */
 export function resident({ db }, avatar) {
   return db
     .prepare(
