@@ -155,12 +155,16 @@ function showCommunity(view, element, content) {
             labels.push("已取消");
           const row = element("li");
           const exhibited = show.phase === "open" || show.phase === "ended";
-          const slots = [
-            ...show.entries.filter(
-              (e) => !exhibited || e.slot || e.legacyVisible,
-            ),
-            ...(show.vacantSlots ?? []).map((slot) => ({ slot, vacant: true })),
-          ];
+          const slots = (show.vacantSlots ?? []).map((slot) => ({
+            slot,
+            vacant: true,
+          }));
+          for (const entry of show.entries) {
+            if (entry.mine && entry.available === undefined)
+              labels.push("我的投稿");
+            else if (!exhibited || entry.slot || entry.legacyVisible)
+              slots.push(entry);
+          }
           for (const entry of slots.sort(
             (a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity),
           )) {
@@ -184,7 +188,7 @@ function showCommunity(view, element, content) {
                       ]
                         .filter(Boolean)
                         .join(" · ") +
-                      (entry.derivedFrom
+                      (entry.derivedFrom?.originalAuthorName
                         ? "（灵感源自 " +
                           entry.derivedFrom.originalAuthorName +
                           " 的展品）"
@@ -192,7 +196,7 @@ function showCommunity(view, element, content) {
               );
               continue;
             }
-            if (!entry.available) labels.push("来源已变化");
+            if (entry.available === false) labels.push("来源已变化");
             else if (entry.restricted) labels.push("仅限书房查看");
             else if (entry.atVenue) labels.push("到场可见");
             else

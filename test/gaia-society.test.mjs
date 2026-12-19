@@ -1747,3 +1747,77 @@ test("Guild retains organizer options when an invited resident departs", (t) => 
   assert.match(hint.text, /原定.*仍有效/);
   assert.ok(hint.actions.includes("exhibition.cancel_invite"));
 });
+
+for (const mode of ["single", "repair", "oldwithdraw"])
+  test(
+    "Guild recovers proven positions from the first opening: " + mode,
+    (t) => {
+      const f = fixture(t);
+      jointResult(f);
+      const both = exhibitItem(
+        f,
+        guest,
+        exhibitItem(f, owner, confirmedShow(f)),
+      );
+      const read = (who) => f.view(who).exhibitions[0];
+      const [a, b] = read(owner).entries;
+      const selection = (mode === "single" ? [a] : [a, b]).map(({ id }) => ({
+        id,
+        required: mode === "oldwithdraw",
+      }));
+      const arrange = (prior) =>
+        succeeded(
+          command(f, owner, "exhibition.arrange", prior, { selection }),
+        );
+      arrange(both);
+      if (mode === "repair")
+        f.world.releaseResidents((id) => id === owner || id === guest);
+      f.advance(5100);
+      if (mode === "repair") {
+        assert.notEqual(read(owner).phase, "open");
+        for (const id of [owner, guest])
+          f.world.bindAvatar(id, "generation:" + id);
+        assert.equal(arrange(read(owner)).phase, "open");
+      }
+      const withdraw = () =>
+        succeeded(
+          command(f, owner, "exhibition.withdraw", read(owner), {
+            contributionId: a.id,
+          }),
+        );
+      if (mode === "oldwithdraw") withdraw();
+      // Phase I wrote the same revision history without slot or vacancy fields.
+      f.world.db.exec(
+        "UPDATE events SET payload=json_remove(payload,'$.vacantSlots','$.entries[0].slot','$.entries[1].slot') WHERE type='society.exhibition.revised'",
+      );
+      f.restart();
+      const derive = (e) =>
+        command(f, other, "exhibition.derive", read(other), {
+          entryId: e.id,
+          title: "星",
+          description: "星光",
+        });
+      const slots = () => read(other).entries.map((e) => [e.id, e.slot]);
+      if (mode !== "oldwithdraw") {
+        assert.deepEqual(
+          slots(),
+          mode === "single"
+            ? [[a.id, 1]]
+            : [
+                [a.id, 1],
+                [b.id, 2],
+              ],
+        );
+        succeeded(derive(a));
+        if (mode === "repair") succeeded(derive(b));
+        else rejected(derive(b), "GAIA_TARGET_UNAVAILABLE");
+        withdraw();
+      }
+      assert.deepEqual(slots(), mode === "single" ? [] : [[b.id, 2]]);
+      assert.deepEqual(read(other).vacantSlots, [1]);
+      rejected(derive(a), "GAIA_TARGET_UNAVAILABLE");
+      if (mode !== "single") succeeded(derive(b));
+      else rejected(derive(b), "GAIA_TARGET_UNAVAILABLE");
+      assert.ok(!JSON.stringify(read(other)).includes(a.source.id));
+    },
+  );

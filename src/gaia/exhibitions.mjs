@@ -37,41 +37,49 @@ function shows({ db }, id) {
     }));
 }
 
-// Automatic opening only added required=false to valid unarranged entries.
-// An explicit optional pick already had that flag even when it never opened.
+// Use the opening list, not today's survivors: a later withdrawal must
+// neither shift the remaining slots nor prove a formerly ambiguous pick.
 /** @param {any} db @param {number} root @param {Show} show */
 function normalize(db, root, show) {
-  if (show.openedSeq && !show.vacantSlots) {
-    const before = db
-      .prepare(
-        `SELECT e.payload FROM events e JOIN society_event_audiences a USING(seq)
-WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq<? ORDER BY e.seq DESC LIMIT 1`,
-      )
-      .get(root, show.openedSeq);
-    const opened = db
-      .prepare(
-        `SELECT json_extract(e.payload,'$.change') AS reason FROM events e JOIN society_event_audiences a USING(seq)
+  if (!show.openedSeq || show.vacantSlots) return show;
+  const first = db
+    .prepare(
+      `SELECT e.payload FROM events e JOIN society_event_audiences a USING(seq)
 WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq>? ORDER BY e.seq LIMIT 1`,
-      )
-      .get(root, show.openedSeq);
-    const previous = before && JSON.parse(before.payload);
-    let slot = 0;
-    for (const e of show.entries) {
-      if (e.required === undefined) continue;
-      if (
-        e.required ||
-        opened?.reason === "open" ||
-        (previous?.phase === "preparing" &&
-          opened?.reason !== "arrange" &&
-          !previous.entries.some(
-            /** @param {Entry} pick */ (pick) =>
-              pick.id === e.id && pick.required !== undefined,
-          ))
-      )
-        e.slot = ++slot;
-      else e.legacyOptional = true;
-    }
-    show.vacantSlots = [];
+    )
+    .get(root, show.openedSeq);
+  const before = db
+    .prepare(
+      `SELECT e.payload FROM events e JOIN society_event_audiences a USING(seq)
+WHERE a.root_seq=? AND e.type='society.exhibition.revised' AND e.seq<? ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(root, show.openedSeq);
+  /** @type {Show & {change:string}} */
+  const opening = JSON.parse(first.payload);
+  /** @type {Show|undefined} */
+  const previous = before && JSON.parse(before.payload);
+  const picks = opening.entries.filter((e) => e.required !== undefined);
+  const alreadySelected = new Set(
+    previous?.entries.filter((e) => e.required !== undefined).map((e) => e.id),
+  );
+  const currentById = new Map(show.entries.map((e) => [e.id, e]));
+  show.vacantSlots = [];
+  let slot = 0;
+  // Manual opening drops invalid picks. A same-command rearrangement
+  // validates every pick. Automatic opening needs at least one valid pick.
+  const allProven =
+    picks.length === 1 ||
+    opening.change === "open" ||
+    opening.change === "arrange";
+  for (const pick of picks) {
+    const entry = currentById.get(pick.id);
+    const implicit =
+      previous?.phase === "preparing" && !alreadySelected.has(pick.id);
+    if (allProven || pick.required || implicit) {
+      slot++;
+      if (entry) entry.slot = slot;
+      else show.vacantSlots.push(slot);
+    } else if (entry) entry.legacyOptional = true;
   }
   return show;
 }
