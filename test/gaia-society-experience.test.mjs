@@ -1491,6 +1491,7 @@ test("Civilization shrinks pointers before sacrificing actions across 36 schedul
   for (let i = 0; i < 36; i++)
     act(first, "exhibition.create", {
       theme: "合展" + i,
+      ...(i === 0 && { seriesName: "合展0" }),
       placeId: "garden",
       fromMs: 900000,
     });
@@ -1527,6 +1528,9 @@ test("Civilization shrinks pointers before sacrificing actions across 36 schedul
   const data = JSON.parse(wire.content[0].text);
   assert.equal(data.society.exhibitions.length, 36);
   assert.equal(data.society.exhibitions[0].series, undefined);
+  const named = data.society.exhibitions.find((x) => x.theme === "合展0");
+  assert.deepEqual(named.series, { id: named.id, name: named.theme });
+  assert.equal(named.edition, 1);
   assert.ok(runtime.commitToolOutput(maker, receipt, wire.content[0].text));
   const delivered = historyRows(store, second).map((e) => e.eventSeq);
   assert.ok(data.society.history.length);
@@ -1573,7 +1577,84 @@ test("Civilization shrinks pointers before sacrificing actions across 36 schedul
   }
 });
 
-for (const operation of ["withdraw", "open", "both"])
+test("Civilization preserves the original rows of an unnamed 36-edition series under wire pressure", async (t) => {
+  const { act, maker, observe, runtime, price, itemId } =
+    await industryScene(t);
+  const source = {
+    kind: "item",
+    id: price,
+    version: act(first, "item.place", {
+      target: price,
+      expectedVersion: 1,
+      placement: "public",
+    }).version,
+  };
+  let parent;
+  const ids = [];
+  for (let i = 0; i < 36; i++) {
+    const { target } = act(first, "exhibition.create", {
+      theme: i
+        ? "合展" + i
+        : "在春天最后一场雨里，沿着花园长廊寻找每一盏由小镇居民亲手制作的花灯",
+      placeId: "garden",
+      ...(parent && {
+        continuedFrom: parent.target,
+        expectedVersion: parent.version,
+      }),
+    });
+    ids.push(target);
+    act(first, "exhibition.contribute", { target, expectedVersion: 1, source });
+    const { entries } = runtime.gaia
+      .observeFor(first)
+      .society.exhibitions.find((s) => s.id === target);
+    act(first, "exhibition.arrange", {
+      target,
+      expectedVersion: 2,
+      selection: [{ id: entries[0].id, required: true }],
+    });
+    act(first, "exhibition.open", { target, expectedVersion: 3 });
+    parent = act(first, "exhibition.close", { target, expectedVersion: 4 });
+  }
+  for (let i = 2; i < 21; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  for (const orders of [0, 1]) {
+    if (orders)
+      act(first, "commission.create", { recipient: second, title: "帮忙" });
+    const prior = runtime.gaia.observeFor(second, maker).society
+      .availableActions;
+    for (const opts of [
+      { detail: "full" },
+      { detail: "l1", focus: "society" },
+    ]) {
+      const { society: s } = await observe(maker, opts);
+      assert.equal(s.exhibitions.length, 36);
+      for (const [i, id] of ids.entries()) {
+        const row = s.exhibitions.find((x) => x.id === id);
+        assert.equal(row.series, undefined);
+        assert.equal(row.continuedFrom, ids[i - 1]);
+        assert.equal(row.edition, i ? i + 1 : undefined);
+      }
+      assert.equal(s.commissions.length, orders);
+      assert.equal(s.templates.length, 21);
+      assert.equal(s.games.length, 1);
+      assert.ok(s.items.some((x) => x.id === itemId));
+
+      assert.deepEqual(
+        s.availableActions.filter((d) => d.action !== "template.craft"),
+        prior.filter((d) => d.action !== "template.craft"),
+      );
+      assert.equal(
+        s.availableActions.filter((d) => d.action === "template.craft").length,
+        orders && opts.detail === "full" ? 1 : 21,
+      );
+    }
+  }
+});
+
+for (const operation of ["withdraw", "open", "both", "cancel", "recreate"])
   test(
     "Civilization MCP and Astral resume an arranged edition after " + operation,
     async (t) => {
@@ -1660,7 +1741,21 @@ for (const operation of ["withdraw", "open", "both"])
           target,
           expectedVersion: arranged.version,
         });
-      else {
+      else if (operation === "cancel" || operation === "recreate") {
+        act(first, "exhibition.close", {
+          target,
+          expectedVersion: arranged.version,
+        });
+        if (operation === "recreate")
+          act(first, "exhibition.create", {
+            continuedFrom: seriesId,
+            expectedVersion: 4,
+            fromMs: 900000,
+          });
+        const page = await observe(maker, { seriesId, seriesCursor: cursor });
+        assert.equal(page.restart, true);
+        assert.equal(page.series, undefined);
+      } else {
         let version = arranged.version;
         for (const i of operation === "both" ? [5, 6] : [0])
           act(first, "exhibition.withdraw", {
@@ -1673,7 +1768,8 @@ for (const operation of ["withdraw", "open", "both"])
         await observe(maker, { ...opts, seriesCursor: cursor }),
         await api(cursor),
       ]) {
-        if (operation === "both") assert.equal(result.restart, true);
+        if (["both", "cancel", "recreate"].includes(operation))
+          assert.equal(result.restart, true);
         else
           assert.deepEqual(
             result.series.editions[0].entries.map((e) => e.title),

@@ -30,6 +30,10 @@ function pager(data, host, params, render, label) {
         host.closest("dialog")?.close();
         return data.hideAccess();
       }
+      if (response.status === 404 && params.id) {
+        host.close();
+        return;
+      }
       if (!response.ok) throw Error();
       const page = await response.json();
       if (!host.isConnected || token !== data.authorizedToken()) return;

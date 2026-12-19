@@ -816,7 +816,10 @@ export function exhibitions(ctx) {
         id: show.id,
         ...seriesView(show),
         ...(summary?.series && {
-          series: summary.series,
+          // The archive name may be derived from a different edition's theme.
+          series: show.series
+            ? { ...summary.series, named: true }
+            : summary.series,
           edition: show.edition ?? 1,
         }),
         vacantSlots: summary?.vacantSlots ?? [],
@@ -1618,6 +1621,9 @@ export function seriesPage(
           (!seriesEdition || (s.edition ?? 1) === seriesEdition) &&
           (s.edition ?? 1) <= before,
       );
+    // Cancellation may leave earlier editions public but invalidate this page.
+    if (mode === "p" && (!rows.length || (rows[0].edition ?? 1) !== before))
+      return { restart: true, observe: { seriesId, seriesEdition } };
     if (seriesEdition && !rows.length) return;
     for (const s of rows) {
       const edition = s.edition ?? 1;

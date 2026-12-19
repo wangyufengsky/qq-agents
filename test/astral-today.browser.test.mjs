@@ -729,3 +729,115 @@ test("Civilization keeps the place mounted and opens the archive from the venue 
       path: join(process.env.GAIA_SERIES_SCREENSHOTS, "habitat.png"),
     });
 });
+
+for (const whole of [false, true])
+  test(
+    "Civilization removes canceled archive content on paging, whole series " +
+      whole,
+    async (t) => {
+      const browser = await browserFor(t);
+      if (!browser) return;
+      const { runtime } = setup(t);
+      let request = 0;
+      const who = "agent-0";
+      const act = (action, extra) => {
+        const result = runtime.gaia.societyActFor(who, {
+          action,
+          requestId: "archive-" + ++request,
+          ...extra,
+        });
+        assert.equal(result.status, "succeeded", result.reason);
+        return result;
+      };
+      function arrange(theme, count, extra) {
+        const { target } = act("exhibition.create", {
+          theme,
+          placeId: "garden",
+          ...extra,
+        });
+        for (let i = 1; i <= count; i++) {
+          const item = act("template.craft", {
+            target: act("template.create", {
+              name: theme + i,
+              description: "夜色",
+            }).target,
+            expectedVersion: 1,
+          });
+          const placed = act("item.place", {
+            target: item.target,
+            expectedVersion: 1,
+            placement: "public",
+          });
+          act("exhibition.contribute", {
+            target,
+            expectedVersion: i,
+            source: { kind: "item", id: item.target, version: placed.version },
+          });
+        }
+        const { entries } = runtime.gaia
+          .observeFor(who)
+          .society.exhibitions.find((x) => x.id === target);
+        return act("exhibition.arrange", {
+          target,
+          expectedVersion: count + 1,
+          selection: entries.map(({ id }) => ({ id, required: false })),
+        });
+      }
+      const extra = { fromMs: 900000 };
+      if (!whole) {
+        const first = arrange("春灯", 1);
+        const opened = act("exhibition.open", {
+          target: first.target,
+          expectedVersion: first.version,
+        });
+        extra.continuedFrom = opened.target;
+        extra.expectedVersion = opened.version;
+      }
+      const show = arrange("冬灯", 8, extra);
+      const token = "test-admin-token-placeholder";
+      const app = createServer({ runtime, token, allowLive: true });
+      const base = "http://127.0.0.1:" + (await app.listen());
+      t.after(() => app.close());
+      const page = await newTestPage(t, browser);
+      await page.addInitScript(
+        (v) => window.sessionStorage.setItem("qq-unified-token", v),
+        token,
+      );
+      await page.goto(base + "/home-space/#place/garden");
+      await page
+        .locator("aside .astral-exhibitions")
+        .getByText("系列传承")
+        .first()
+        .click();
+      const dialog = page.locator("dialog.astral-series");
+      await dialog.getByText(/冬灯6/).waitFor();
+      act("exhibition.close", {
+        target: show.target,
+        expectedVersion: show.version,
+      });
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().includes("astral-series?") && r.url().includes("cursor="),
+      );
+      await dialog.getByText("加载更早届次").click();
+      if (whole) {
+        assert.equal((await response).status(), 404);
+        await dialog.waitFor({ state: "detached" });
+      } else {
+        assert.equal((await (await response).json()).restart, true);
+        const reload = dialog.getByText("展品有变化，重新查看");
+        await reload.waitFor();
+        assert.doesNotMatch(await dialog.innerText(), /冬灯|已办 2 届/);
+        await reload.click();
+        await dialog.getByText(/春灯1/).waitFor();
+        assert.doesNotMatch(await dialog.innerText(), /冬灯|已办 2 届/);
+      }
+      if (process.env.GAIA_SERIES_SCREENSHOTS)
+        await page.screenshot({
+          path: join(
+            process.env.GAIA_SERIES_SCREENSHOTS,
+            whole ? "removed.png" : "reread.png",
+          ),
+        });
+    },
+  );

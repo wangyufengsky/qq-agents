@@ -209,9 +209,9 @@ function compactExhibition(show) {
   if (!show.series?.observe) return show;
   const { id, name } = show.series;
   const row = { ...show };
-  if (show.id === id && name === show.theme) {
+  if (!show.series.named) {
     delete row.series;
-    delete row.edition;
+    if (!show.continuedFrom) delete row.edition;
   } else row.series = { id, name };
   return row;
 }
